@@ -107,6 +107,9 @@ async def test_rpc_outbox_single_and_multipart_dispatch_and_target_pinning(
     assert any(c.domain == "light" and c.service == "turn_on" for c in calls)
 
     # 3b. Single-frame area_action set_color passes plaintext #RRGGBB without brightness override and pushes 9-col light slots
+    await coord_a.async_handle_device_hello("a1b2", "")
+    await hass.async_block_till_done()
+    assert coord_a.is_online is True
     calls.clear()
     hass.states.async_set(
         "light.kitchen_ceiling",
