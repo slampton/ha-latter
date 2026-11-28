@@ -16,6 +16,7 @@ from custom_components.latter.areas.catalogs import (
     get_areas_summary,
     get_home_wide_entities,
 )
+from custom_components.latter.areas.curation import get_light_color_state
 from custom_components.latter.areas.registry import match_area_by_name_or_id
 from custom_components.latter.areas.telemetry import (
     get_available_home_categories,
@@ -607,5 +608,75 @@ async def test_wrapped_pin_enforced_on_area_and_shortcut_rpc(
         {"entity_id": "lock.front_door", "action": "unlock", "code": wrapped_sc},
     )
     assert len(unlocked_calls) == 2
+
+    assert await hass.config_entries.async_unload(entry.entry_id) is True
+
+
+async def test_light_color_kelvin_export_and_kelvin_bounds_clamping(
+    hass: Any, setup_latter_hub: Any
+) -> None:
+    """Verify Area light slots export #RRGGBB + kelvin across color modes and clamp set_kelvin."""
+    entry, _sys_obj, coord = await setup_latter_hub(hass)
+
+    lights: list[tuple[str, str, dict[str, Any]]] = [
+        (
+            "light.rgb_bulb",
+            "on",
+            {
+                "friendly_name": "RGB Bulb",
+                "brightness": 191,
+                "rgb_color": (51, 136, 255),
+                "color_temp_kelvin": 2700,
+                "min_color_temp_kelvin": 2200,
+                "max_color_temp_kelvin": 5000,
+            },
+        ),
+        (
+            "light.hs_bulb",
+            "on",
+            {"friendly_name": "HS Bulb", "hs_color": (120.0, 100.0)},
+        ),
+        (
+            "light.xy_bulb",
+            "on",
+            {"friendly_name": "XY Bulb", "xy_color": (0.68, 0.31)},
+        ),
+        (
+            "light.ct_bulb",
+            "on",
+            {"friendly_name": "CT Bulb", "color_temp_kelvin": 3000},
+        ),
+        (
+            "light.off_bulb",
+            "off",
+            {"friendly_name": "Off Bulb", "rgb_color": (255, 0, 0), "color_temp_kelvin": 4000},
+        ),
+    ]
+    for eid, st_val, attrs in lights:
+        register_entity(hass, eid, platform="hue", area_id="office")
+        hass.states.async_set(eid, st_val, attrs)
+    await hass.async_block_till_done()
+
+    by_id = {
+        item["id"]: item
+        for item in get_area_entities(hass, "office", "light", coord.local_speaker)
+    }
+    assert by_id["light.rgb_bulb"]["color_hex"] == "#3388FF"
+    assert by_id["light.rgb_bulb"]["kelvin"] == 2700
+    assert by_id["light.hs_bulb"]["color_hex"] == "#00FF00"
+    assert "kelvin" not in by_id["light.hs_bulb"]
+    assert by_id["light.xy_bulb"]["color_hex"].startswith("#")
+    assert by_id["light.ct_bulb"]["color_hex"].startswith("#")
+    assert by_id["light.ct_bulb"]["kelvin"] == 3000
+    assert "color_hex" not in by_id["light.off_bulb"]
+    assert "kelvin" not in by_id["light.off_bulb"]
+    assert get_light_color_state(hass.states.get("light.off_bulb")) == ("", None)
+
+    light_calls: list[dict[str, Any]] = []
+    mock_service(hass, "light", "turn_on", lambda call: light_calls.append(dict(call.data)))
+    await async_execute_area_action(hass, "light.rgb_bulb", "set_kelvin", level=2000)
+    await async_execute_area_action(hass, "light.rgb_bulb", "set_kelvin", level=6200)
+    await async_execute_area_action(hass, "light.ct_bulb", "set_kelvin", level=1500)
+    assert [c["color_temp_kelvin"] for c in light_calls] == [2200, 5000, 2000]
 
     assert await hass.config_entries.async_unload(entry.entry_id) is True

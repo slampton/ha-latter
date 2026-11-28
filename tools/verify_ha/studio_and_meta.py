@@ -37,7 +37,7 @@ TEXT_EXTS: Final[frozenset[str]] = frozenset(
     {".py", ".json", ".yaml", ".yml", ".js", ".ts", ".mjs", ".md", ".toml"}
 )
 
-MIN_CORE_REV_FLOOR: Final = 2026112501
+MIN_CORE_REV_FLOOR: Final = 2026112801
 MIN_STUDIO_REV_FLOOR: Final = 52
 MIN_OPEN_ARGS: Final = 2
 

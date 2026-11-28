@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+import colorsys
 import math
 from typing import Any, Final
 
@@ -13,6 +15,7 @@ from homeassistant.const import (
 )
 from homeassistant.core import HomeAssistant, State
 from homeassistant.helpers import entity_registry as er
+from homeassistant.util.color import color_temperature_to_rgb, color_xy_to_RGB
 
 from ..const import DOMAIN
 from ..media.linking import is_music_assistant_player
@@ -140,6 +143,68 @@ def get_entity_level(state_obj: State) -> int:
 
     pct_f = _safe_finite_float(attrs.get("percentage"))
     return max(1, min(100, round(pct_f))) if pct_f is not None else 100
+
+
+def _clamp_rgb_byte(val: float) -> int:
+    return max(0, min(255, round(val)))
+
+
+def _rgb_seq_to_hex(raw: object) -> str:
+    if not isinstance(raw, Sequence) or isinstance(raw, (str, bytes)) or len(raw) < 3:
+        return ""
+    r_f = _safe_finite_float(raw[0])
+    g_f = _safe_finite_float(raw[1])
+    b_f = _safe_finite_float(raw[2])
+    if r_f is None or g_f is None or b_f is None:
+        return ""
+    r = _clamp_rgb_byte(r_f)
+    g = _clamp_rgb_byte(g_f)
+    b = _clamp_rgb_byte(b_f)
+    if (r | g | b) == 0:
+        return ""
+    return f"#{r:02X}{g:02X}{b:02X}"
+
+
+def _extract_light_color_hex(attrs: dict[str, Any], kelvin: int | None) -> str:
+    if hex_rgb := _rgb_seq_to_hex(attrs.get("rgb_color")):
+        return hex_rgb
+
+    hs_raw = attrs.get("hs_color")
+    if isinstance(hs_raw, Sequence) and not isinstance(hs_raw, (str, bytes)) and len(hs_raw) >= 2:
+        h_f = _safe_finite_float(hs_raw[0])
+        s_f = _safe_finite_float(hs_raw[1])
+        if h_f is not None and s_f is not None:
+            r_u, g_u, b_u = colorsys.hsv_to_rgb(
+                (h_f % 360.0) / 360.0,
+                max(0.0, min(100.0, s_f)) / 100.0,
+                1.0,
+            )
+            return _rgb_seq_to_hex((r_u * 255.0, g_u * 255.0, b_u * 255.0))
+
+    for key in ("rgbw_color", "rgbww_color"):
+        if hex_rgb := _rgb_seq_to_hex(attrs.get(key)):
+            return hex_rgb
+
+    xy_raw = attrs.get("xy_color")
+    if isinstance(xy_raw, Sequence) and not isinstance(xy_raw, (str, bytes)) and len(xy_raw) >= 2:
+        x_f = _safe_finite_float(xy_raw[0])
+        y_f = _safe_finite_float(xy_raw[1])
+        if x_f is not None and y_f is not None and y_f > 0.0:
+            return _rgb_seq_to_hex(color_xy_to_RGB(x_f, y_f))
+
+    if kelvin is not None:
+        return _rgb_seq_to_hex(color_temperature_to_rgb(kelvin))
+    return ""
+
+
+def get_light_color_state(state_obj: State) -> tuple[str, int | None]:
+    """Return `(color_hex, kelvin)` for an active `light` entity, or `("", None)`."""
+    if state_obj.domain != "light" or state_obj.state != STATE_ON:
+        return ("", None)
+    attrs = state_obj.attributes
+    k_f = _safe_finite_float(attrs.get("color_temp_kelvin"))
+    kelvin = round(k_f) if k_f is not None and k_f >= 1000.0 else None
+    return (_extract_light_color_hex(attrs, kelvin), kelvin)
 
 
 def format_entity_slot_name(state_obj: State, area_name: str = "") -> str:

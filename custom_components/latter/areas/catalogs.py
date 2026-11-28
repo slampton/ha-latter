@@ -24,6 +24,7 @@ from .curation import (
     format_entity_slot_name,
     get_entity_level,
     get_home_alarm_summary,
+    get_light_color_state,
     is_curated_area_entity,
 )
 from .registry import (
@@ -302,18 +303,23 @@ def get_area_entities(
             tgt_val, _ = extract_climate_temps(state_obj)
             if tgt_val is not None:
                 level = round(float(tgt_val))
-        items.append(
-            {
-                "name": format_entity_slot_name(state_obj, area_name),
-                "id": state_obj.entity_id,
-                "type": state_obj.domain,
-                "active": state_obj.state in _ACTIVE_ENTITY_STATES,
-                "level": level,
-                "_prio": _DOMAIN_PRIORITY.get(
-                    state_obj.domain, _DEFAULT_DOMAIN_PRIORITY
-                ),
-            }
-        )
+        item: dict[str, Any] = {
+            "name": format_entity_slot_name(state_obj, area_name),
+            "id": state_obj.entity_id,
+            "type": state_obj.domain,
+            "active": state_obj.state in _ACTIVE_ENTITY_STATES,
+            "level": level,
+            "_prio": _DOMAIN_PRIORITY.get(
+                state_obj.domain, _DEFAULT_DOMAIN_PRIORITY
+            ),
+        }
+        if state_obj.domain == "light":
+            color_hex, kelvin = get_light_color_state(state_obj)
+            if color_hex:
+                item["color_hex"] = color_hex
+            if kelvin is not None:
+                item["kelvin"] = kelvin
+        items.append(item)
 
     items.sort(key=lambda x: (x["_prio"], not x["active"], x["name"].lower()))
     return items

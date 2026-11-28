@@ -103,6 +103,40 @@ async def test_rpc_outbox_single_and_multipart_dispatch_and_target_pinning(
     await hass.async_block_till_done()
     assert any(c.domain == "light" and c.service == "turn_on" for c in calls)
 
+    # 3b. Single-frame area_action set_color passes plaintext #RRGGBB without brightness override and pushes 9-col light slots
+    calls.clear()
+    hass.states.async_set(
+        "light.kitchen_ceiling",
+        "on",
+        {"friendly_name": "Kitchen Ceiling", "brightness": 128, "rgb_color": (51, 136, 255), "color_temp_kelvin": 3200},
+    )
+    set_color_env = json.dumps(
+        {
+            "s": "area_action",
+            "d": {
+                "entity_id": "light.kitchen_ceiling",
+                "action": "set_color",
+                "level": "-1",
+                "area_id": "kitchen",
+                "code": "#3388FF",
+            },
+        }
+    )
+    hass.states.async_set("sensor.pocket_assistant_system_rpc_outbox", f"a1b2:3:1/1|{set_color_env}")
+    await hass.async_block_till_done()
+    light_color_calls = [
+        c for c in calls if c.domain == "light" and c.service == "turn_on" and "rgb_color" in c.data
+    ]
+    assert len(light_color_calls) == 1
+    assert light_color_calls[0].data == {
+        "entity_id": "light.kitchen_ceiling",
+        "rgb_color": [51, 136, 255],
+    }
+    slot_pushes = [
+        c for c in calls if c.domain == "esphome" and c.service == "pocket_assistant_latter_set_slots"
+    ]
+    assert slot_pushes and "#3388FF\x1f3200" in str(slot_pushes[-1].data.get("slots", ""))
+
     # 4. Disconnect (`unavailable`) -> reconnect (`unknown`) clears push cache and republishes all 5 v3 domains
     before_reconnect_idx = len(calls)
     hass.states.async_set("sensor.pocket_assistant_system_rpc_outbox", "unavailable")

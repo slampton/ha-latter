@@ -192,7 +192,21 @@ def _pack_browse_slot_rows(
         s_act = 1 if bool(slot.get("active", False)) else 0
         s_lvl = parse_int(slot.get("level"), -1) if include_levels else -1
         raw_qid = slot.get("queue_item_id")
-        if raw_qid is not None or "is_current" in slot:
+        s_col = _clean_slot_text(slot.get("color_hex", ""), 16, 16)
+        raw_k = slot.get("kelvin")
+        s_kelvin = (
+            str(raw_k)
+            if isinstance(raw_k, int) and not isinstance(raw_k, bool) and raw_k > 0
+            else ""
+        )
+        if s_col or s_kelvin:
+            s_qid = _clean_slot_text(raw_qid or "", 128, 128)
+            s_cur = 1 if bool(slot.get("is_current", False)) else 0
+            packed_rows.append(
+                f"{s_name}\x1f{s_id}\x1f{s_type}\x1f{s_act}\x1f{s_lvl}"
+                f"\x1f{s_qid}\x1f{s_cur}\x1f{s_col}\x1f{s_kelvin}"
+            )
+        elif raw_qid is not None or "is_current" in slot:
             s_qid = _clean_slot_text(raw_qid or "", 128, 128)
             s_cur = 1 if bool(slot.get("is_current", False)) else 0
             packed_rows.append(

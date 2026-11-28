@@ -153,7 +153,7 @@ def test_rpc_slots_parsers_and_receiver_frame_reassembler_edge_cases() -> None:
     assert isinstance(end_dt, datetime)
     assert end_dt - start_dt == timedelta(minutes=60)
 
-    # 6. _pack_browse_slot_rows with queue metadata fields
+    # 6. _pack_browse_slot_rows with queue metadata fields & 9-column light color/kelvin fields
     rows = _pack_browse_slot_rows(
         [
             {
@@ -169,6 +169,33 @@ def test_rpc_slots_parsers_and_receiver_frame_reassembler_edge_cases() -> None:
         include_levels=False,
     )
     assert rows == ["Track One\x1flibrary://track/1\x1ftrack\x1f1\x1f-1\x1fqi_1\x1f1"]
+
+    light_rows = _pack_browse_slot_rows(
+        [
+            {
+                "name": "Desk Lamp",
+                "id": "light.desk_lamp",
+                "type": "light",
+                "active": True,
+                "level": 65,
+                "color_hex": "#3388FF",
+                "kelvin": 2700,
+            },
+            {
+                "name": "Accent Light",
+                "id": "light.accent_light",
+                "type": "light",
+                "active": False,
+                "level": 0,
+            },
+        ],
+        "entities",
+        include_levels=True,
+    )
+    assert light_rows == [
+        "Desk Lamp\x1flight.desk_lamp\x1flight\x1f1\x1f65\x1f\x1f0\x1f#3388FF\x1f2700",
+        "Accent Light\x1flight.accent_light\x1flight\x1f0\x1f0",
+    ]
 
     # 7. rpc_receiver header & envelope validation
     assert parse_rpc_frame("onlytwo:1|{}") is None

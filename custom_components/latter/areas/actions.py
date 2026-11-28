@@ -177,12 +177,13 @@ async def _execute_media_step(
 
 async def _try_light_special_action(
     hass: HomeAssistant,
-    entity_id: str,
+    state_obj: State,
     action: str,
     params: tuple[float | None, str | None],
     *,
     blocking: bool,
 ) -> bool:
+    entity_id = state_obj.entity_id
     level, code = params
     if action == "set_color" and code:
         hex_s = code.strip().lstrip("#")
@@ -199,7 +200,26 @@ async def _try_light_special_action(
             )
             return True
     if action == "set_kelvin" and level is not None:
-        kelvin = max(_MIN_KELVIN, min(_MAX_KELVIN, int(level)))
+        attrs = state_obj.attributes
+        raw_min = attrs.get("min_color_temp_kelvin")
+        raw_max = attrs.get("max_color_temp_kelvin")
+        min_k = (
+            round(float(raw_min))
+            if isinstance(raw_min, (int, float))
+            and not isinstance(raw_min, bool)
+            and math.isfinite(float(raw_min))
+            and float(raw_min) >= 1000.0
+            else _MIN_KELVIN
+        )
+        max_k = (
+            round(float(raw_max))
+            if isinstance(raw_max, (int, float))
+            and not isinstance(raw_max, bool)
+            and math.isfinite(float(raw_max))
+            and float(raw_max) >= min_k
+            else _MAX_KELVIN
+        )
+        kelvin = max(min_k, min(max_k, int(level)))
         await hass.services.async_call(
             "light",
             "turn_on",
@@ -620,7 +640,7 @@ async def _try_domain_specific_action(
         )
         return True
     if domain == "light" and await _try_light_special_action(
-        hass, entity_id, eff_action, (level, code), blocking=blocking
+        hass, state_obj, eff_action, (level, code), blocking=blocking
     ):
         return True
     if domain == "climate" and await _try_climate_action(
