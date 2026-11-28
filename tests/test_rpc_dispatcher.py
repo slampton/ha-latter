@@ -101,6 +101,9 @@ async def test_rpc_outbox_single_and_multipart_dispatch_and_target_pinning(
     hass.states.async_set("sensor.pocket_assistant_system_rpc_outbox", f"a1b2:2:2/3|{c2}")
     hass.states.async_set("sensor.pocket_assistant_system_rpc_outbox", f"a1b2:2:3/3|{c3}")
     await hass.async_block_till_done()
+    if coord_a._background_tasks:
+        await asyncio.gather(*list(coord_a._background_tasks))
+    await hass.async_block_till_done()
     assert any(c.domain == "light" and c.service == "turn_on" for c in calls)
 
     # 3b. Single-frame area_action set_color passes plaintext #RRGGBB without brightness override and pushes 9-col light slots
@@ -123,6 +126,9 @@ async def test_rpc_outbox_single_and_multipart_dispatch_and_target_pinning(
         }
     )
     hass.states.async_set("sensor.pocket_assistant_system_rpc_outbox", f"a1b2:3:1/1|{set_color_env}")
+    await hass.async_block_till_done()
+    if coord_a._background_tasks:
+        await asyncio.gather(*list(coord_a._background_tasks))
     await hass.async_block_till_done()
     light_color_calls = [
         c for c in calls if c.domain == "light" and c.service == "turn_on" and "rgb_color" in c.data
