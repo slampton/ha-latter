@@ -34,6 +34,7 @@ pythonpath = ["."]
 testpaths = ["tests"]
 
 [tool.coverage.run]
+core = "sysmon"
 source = ["custom_components.latter"]
 omit = ["custom_components/latter/frontend/*"]
 
