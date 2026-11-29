@@ -11,6 +11,7 @@ import {
   renderTrashIconButton,
 } from "../components/controls.js";
 import { focusSafe, html, live, type TemplateResult } from "../lib/lit.js";
+import { getVolumeOverrideSourceChoices } from "../state/lists-ops.js";
 import type { StudioStore } from "../state/store.js";
 
 export function renderSystemRemotesView(store: StudioStore): TemplateResult {
@@ -22,7 +23,7 @@ export function renderSystemRemotesView(store: StudioStore): TemplateResult {
   const remoteGroups = sc?.remote_groups || [];
   const areas = cat.areas || [];
 
-  const speakerChoices = cat.ma_speakers || [];
+  const speakerChoices = getVolumeOverrideSourceChoices(cat);
   const targetChoices = cat.volume_targets || cat.remotes || [];
   const inventoryIds = remotes.filter(Boolean);
 

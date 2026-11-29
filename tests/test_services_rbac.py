@@ -585,6 +585,11 @@ async def test_remote_calendar_notify_intercom_and_doorbell_services(
     await sys_obj.rpc_dispatcher.async_dispatch(
         coord,
         RPC_REMOTE_ACTION,
+        {"slot": 2, "action": "long_press", "command": "home"},
+    )
+    await sys_obj.rpc_dispatcher.async_dispatch(
+        coord,
+        RPC_REMOTE_ACTION,
         {"slot": 3, "action": "long_press", "command": "select"},
     )
     await hass.async_block_till_done()
@@ -603,11 +608,16 @@ async def test_remote_calendar_notify_intercom_and_doorbell_services(
     assert {
         "entity_id": "remote.lounge_atv",
         "command": "select",
-        "hold_secs": 1.0,
+        "hold_secs": 0.6,
     } in remote_send_calls
     assert {
         "entity_id": "remote.lounge_atv",
         "command": "menu",
+        "hold_secs": 0.6,
+    } in remote_send_calls
+    assert {
+        "entity_id": "remote.lounge_atv",
+        "command": "home_hold",
         "hold_secs": 1.0,
     } in remote_send_calls
     adb_calls = [

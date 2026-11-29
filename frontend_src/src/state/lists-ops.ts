@@ -3,7 +3,7 @@
  * Broadcast/Camera List Operations.
  */
 
-import type { RemoteGroup, VolumeOverride } from "../types.js";
+import type { CatalogChoice, RemoteGroup, VolumeOverride } from "../types.js";
 import {
   cleanPersistedStringList,
   mergePersistedWithBlankSlots,
@@ -216,13 +216,34 @@ export function reorderStringListRowsOp(
   }
 }
 
+export function getVolumeOverrideSourceChoices(catalog?: {
+  ma_speakers?: CatalogChoice[];
+  remotes?: CatalogChoice[];
+}): CatalogChoice[] {
+  const out: CatalogChoice[] = [];
+  const seen = new Set<string>();
+  for (const item of catalog?.ma_speakers || []) {
+    if (item.id && !seen.has(item.id)) {
+      seen.add(item.id);
+      out.push(item);
+    }
+  }
+  for (const item of catalog?.remotes || []) {
+    if (item.id && !seen.has(item.id)) {
+      seen.add(item.id);
+      out.push(item);
+    }
+  }
+  return out;
+}
+
 export function addVolumeOverrideRowOp(store: StudioStoreContext): void {
   const list: VolumeOverride[] = [...(store.state?.system_config?.volume_overrides || [])];
   if (list.length >= 10) {
     store.showToast("Maximum of 10 volume overrides reached", true);
     return;
   }
-  const speakers = store.state?.catalog?.ma_speakers || [];
+  const speakers = getVolumeOverrideSourceChoices(store.state?.catalog);
   const targets = store.state?.catalog?.volume_targets || store.state?.catalog?.remotes || [];
   list.push({
     speaker: speakers[0]?.id || "",

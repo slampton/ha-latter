@@ -20,6 +20,7 @@ import {
   overlayPendingBlankListSlots,
   overlayPendingEntityStates,
 } from "../../src/state/group-overlay.js";
+import { addVolumeOverrideRowOp, getVolumeOverrideSourceChoices } from "../../src/state/lists-ops.js";
 import { deviceHasView } from "../../src/state/routing.js";
 import {
   isProtectedNativeDockItem,
@@ -51,6 +52,7 @@ import {
   renderGroupBaselineDrawer,
 } from "../../src/views/groups/group-baseline-drawer.js";
 import { renderSystemOverviewView } from "../../src/views/system-overview-view.js";
+import { renderSystemRemotesView } from "../../src/views/system-remotes-view.js";
 
 function flattenTemplate(node: unknown): string {
   if (node === null || node === undefined || node === nothing) return "";
@@ -1543,5 +1545,76 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
     assert.equal(powerHtml.includes("Power & battery"), false);
     assert.equal(powerHtml.includes("Battery Voltage"), false);
     assert.equal(powerHtml.includes("Battery Level"), false);
+  });
+
+  it("merges and deduplicates ma_speakers and remotes in volume_overrides source choices and addVolumeOverrideRowOp", () => {
+    const deduped = getVolumeOverrideSourceChoices({
+      ma_speakers: [
+        { id: "media_player.kitchen", name: "Kitchen — built-in speaker (media_player.kitchen)" },
+        { id: "", name: "Empty id ignored" },
+      ],
+      remotes: [
+        { id: "media_player.kitchen", name: "Kitchen (media_player.kitchen)" },
+        { id: "remote.shield_tv", name: "Shield TV (remote.shield_tv)" },
+        { id: "media_player.lg_oled", name: "LG OLED (media_player.lg_oled)" },
+      ],
+    });
+    assert.deepEqual(deduped, [
+      { id: "media_player.kitchen", name: "Kitchen — built-in speaker (media_player.kitchen)" },
+      { id: "remote.shield_tv", name: "Shield TV (remote.shield_tv)" },
+      { id: "media_player.lg_oled", name: "LG OLED (media_player.lg_oled)" },
+    ]);
+
+    const { store: viewStore } = createHeadlessStore({
+      catalog: {
+        ma_speakers: [
+          { id: "media_player.kitchen", name: "Kitchen — built-in speaker (media_player.kitchen)" },
+        ],
+        remotes: [
+          { id: "media_player.kitchen", name: "Kitchen (media_player.kitchen)" },
+          { id: "remote.shield_tv", name: "Shield TV (remote.shield_tv)" },
+        ],
+        volume_targets: [
+          { id: "media_player.marantz_avr", name: "Marantz AVR (media_player.marantz_avr)" },
+        ],
+      },
+      system_config: {
+        weather_entity: "",
+        alarm_entity: "",
+        thermostat_entities: [],
+        lock_entities: [],
+        garage_entities: [],
+        vacuum_entities: [],
+        broadcast_speakers: [],
+        broadcast_phrases: [],
+        camera_entities: [],
+        remotes_list: ["remote.shield_tv"],
+        remote_groups: [],
+        volume_overrides: [
+          { speaker: "remote.shield_tv", target: "media_player.marantz_avr" },
+        ],
+        calendar_entities: [],
+        custom_palettes: [],
+        doorbell_noise_reduction: "strong",
+      },
+    });
+    const remotesHtml = flattenTemplate(renderSystemRemotesView(viewStore));
+    assert.ok(remotesHtml.includes("Kitchen — built-in speaker (media_player.kitchen)"));
+    assert.ok(remotesHtml.includes("Shield TV (remote.shield_tv)"));
+    const kitchenOptionMatches = remotesHtml.match(/value=media_player\.kitchen\b|value="media_player\.kitchen"/g) || [];
+    assert.equal(kitchenOptionMatches.length, 1);
+
+    // Fallback when ma_speakers is empty uses remotes[0].id
+    const { store: fallbackStore } = createHeadlessStore({
+      catalog: {
+        ma_speakers: [],
+        remotes: [{ id: "remote.shield_tv", name: "Shield TV (remote.shield_tv)" }],
+        volume_targets: [{ id: "number.avr_master", name: "AVR Master (number.avr_master)" }],
+      },
+    });
+    addVolumeOverrideRowOp(fallbackStore);
+    assert.deepEqual(fallbackStore.state?.system_config?.volume_overrides, [
+      { speaker: "remote.shield_tv", target: "number.avr_master" },
+    ]);
   });
 });

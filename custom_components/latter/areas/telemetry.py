@@ -809,9 +809,12 @@ def bind_coordinator_area_listeners(coordinator: Any) -> None:
     )
 
     tracked_rem: list[str] = []
+    vol_overrides = getattr(coordinator, "volume_overrides", None) or {}
     for slot in coordinator.get_remote_slots():
-        for key in ("remote_entity", "media_player_entity"):
-            ent = slot.get(key)
+        mp_ent = slot.get("media_player_entity") or ""
+        rem_ent = slot.get("remote_entity") or ""
+        ov_ent = vol_overrides.get(mp_ent) or vol_overrides.get(rem_ent) or ""
+        for ent in (rem_ent, mp_ent, ov_ent):
             if ent and ent not in tracked_rem:
                 tracked_rem.append(ent)
     @callback

@@ -33,10 +33,13 @@ from custom_components.latter.doorbell import (
 )
 from custom_components.latter.hub_registry import get_global_config
 from custom_components.latter.remotes import (
-    _async_step_remote_volume_target,
-    _parse_mp_volume_flags,
+    REM_VOL_HAS_LEVEL,
+    REM_VOL_MUTE,
+    REM_VOL_SET,
+    REM_VOL_STEP,
     _resolve_slot_platform,
     async_execute_remote_action,
+    build_remote_config_payload,
     resolve_effective_remote_entities,
     resolve_remote_slot_pair,
 )
@@ -732,89 +735,124 @@ async def test_remotes_slot_resolution_effective_lists_and_platform_lookup(
     )
 
 
-async def test_remotes_volume_targets_and_flags(hass: Any) -> None:
-    """Cover number/input_number stepping, domain guards, feature flag parsing, and mp mute/step."""
-    calls_log: list[tuple[str, str, dict[str, Any]]] = []
-    for dom, svcs in (
-        ("number", ("set_value",)),
-        ("input_number", ("set_value",)),
-        ("media_player", ("volume_mute", "volume_up", "volume_down")),
-    ):
-        for svc in svcs:
-            mock_service(
-                hass,
-                dom,
-                svc,
-                lambda call, d=dom, s=svc: calls_log.append((d, s, dict(call.data))),
+async def test_remotes_volume_targets_and_flags(
+    hass: Any, setup_latter_hub: Any
+) -> None:
+    """Cover number/input_number stepping, domain guards, feature flag telemetry, and mp mute/step."""
+    entry, _sys_obj, coord = await setup_latter_hub(
+        hass, extra_device_data={CONF_DEVICE_REMOTE_GROUP: "all"}
+    )
+    try:
+        calls_log: list[tuple[str, str, dict[str, Any]]] = []
+        for dom, svcs in (
+            ("number", ("set_value",)),
+            ("input_number", ("set_value",)),
+            ("media_player", ("volume_set", "volume_mute", "volume_up", "volume_down")),
+        ):
+            for svc in svcs:
+                mock_service(
+                    hass,
+                    dom,
+                    svc,
+                    lambda call, d=dom, s=svc: calls_log.append((d, s, dict(call.data))),
+                )
+
+        hass.states.async_set("media_player.tv_target", "on", {"friendly_name": "TV", "supported_features": 0})
+        global_cfg = get_global_config(hass)
+        global_cfg[CONF_REMOTES_LIST] = ["media_player.tv_target"]
+
+        # Invalid target format & unsupported domain
+        for bad_target in ("", "no_domain_dot", "light.lamp"):
+            global_cfg[CONF_VOLUME_OVERRIDES] = [{"speaker": "media_player.tv_target", "target": bad_target}]
+            await async_execute_remote_action(hass, coord, slot=1, action="volume_up")
+
+        # `number` / `input_number` volume stepping & guard edge cases
+        global_cfg[CONF_VOLUME_OVERRIDES] = [{"speaker": "media_player.tv_target", "target": "number.avr_vol"}]
+        await async_execute_remote_action(hass, coord, slot=1, action="volume_mute")
+        global_cfg[CONF_VOLUME_OVERRIDES] = [{"speaker": "media_player.tv_target", "target": "number.missing_vol"}]
+        await async_execute_remote_action(hass, coord, slot=1, action="volume_up")
+
+        hass.states.async_set("number.bad_vol", STATE_UNAVAILABLE, {"min": 0, "max": 100})
+        global_cfg[CONF_VOLUME_OVERRIDES] = [{"speaker": "media_player.tv_target", "target": "number.bad_vol"}]
+        await async_execute_remote_action(hass, coord, slot=1, action="volume_up")
+        coord.cached_remote_payload = None
+        _, bad_attrs = build_remote_config_payload(coord)
+        assert bad_attrs["vol_caps"] == 0
+
+        hass.states.async_set("number.bad_bounds", "50", {"min": 100, "max": 10, "step": 5})
+        global_cfg[CONF_VOLUME_OVERRIDES] = [{"speaker": "media_player.tv_target", "target": "number.bad_bounds"}]
+        await async_execute_remote_action(hass, coord, slot=1, action="volume_up")
+
+        hass.states.async_set("number.nan_vol", "nan", {"min": 0, "max": 100})
+        global_cfg[CONF_VOLUME_OVERRIDES] = [{"speaker": "media_player.tv_target", "target": "number.nan_vol"}]
+        await async_execute_remote_action(hass, coord, slot=1, action="volume_up")
+
+        hass.states.async_set("number.avr_vol", "40", {"min": 0, "max": 100, "step": 5, "friendly_name": "AVR Vol"})
+        global_cfg[CONF_VOLUME_OVERRIDES] = [{"speaker": "media_player.tv_target", "target": "number.avr_vol"}]
+        await async_execute_remote_action(hass, coord, slot=1, action="volume_up")
+        coord.cached_remote_payload = None
+        _, num_attrs = build_remote_config_payload(coord)
+        assert num_attrs["vol_target_name"] == "AVR Vol"
+        assert num_attrs["vol_pct"] == 40
+        assert num_attrs["vol_caps"] == (REM_VOL_SET | REM_VOL_STEP | REM_VOL_HAS_LEVEL)
+
+        # `input_number` without explicit `step` defaults to 5% of span and clamps to `min`
+        hass.states.async_set("input_number.amp_vol", "2", {"min": 0, "max": 100})
+        global_cfg[CONF_VOLUME_OVERRIDES] = [{"speaker": "media_player.tv_target", "target": "input_number.amp_vol"}]
+        await async_execute_remote_action(hass, coord, slot=1, action="volume_down")
+
+        # `media_player` step-only vs mute-only vs missing/bool/non-int features
+        global_cfg[CONF_VOLUME_OVERRIDES] = []
+        hass.states.async_set("media_player.step_only", "on", {"supported_features": 1024})
+        global_cfg[CONF_REMOTES_LIST] = ["media_player.step_only"]
+        await async_execute_remote_action(hass, coord, slot=1, action="volume_mute")
+        await async_execute_remote_action(hass, coord, slot=1, action="volume_down")
+        coord.cached_remote_payload = None
+        assert build_remote_config_payload(coord)[1]["vol_caps"] == REM_VOL_STEP
+
+        hass.states.async_set(
+            "media_player.mute_only",
+            "on",
+            {"supported_features": 8, "is_volume_muted": True},
+        )
+        global_cfg[CONF_REMOTES_LIST] = ["media_player.mute_only"]
+        await async_execute_remote_action(hass, coord, slot=1, action="volume_mute")
+        await async_execute_remote_action(hass, coord, slot=1, action="volume_up")
+        coord.cached_remote_payload = None
+        _, mute_attrs = build_remote_config_payload(coord)
+        assert mute_attrs["vol_caps"] == REM_VOL_MUTE
+        assert mute_attrs["vol_muted"] is True
+
+        for raw_sf in (None, True, "not_an_int"):
+            attrs: dict[str, Any] = {"is_volume_muted": False}
+            if raw_sf is not None:
+                attrs["supported_features"] = raw_sf
+            hass.states.async_set("media_player.no_sf", "on", attrs)
+            global_cfg[CONF_REMOTES_LIST] = ["media_player.no_sf"]
+            coord.cached_remote_payload = None
+            assert build_remote_config_payload(coord)[1]["vol_caps"] == (
+                REM_VOL_SET | REM_VOL_STEP | REM_VOL_MUTE
             )
+        await async_execute_remote_action(hass, coord, slot=1, action="volume_mute")
 
-    # Invalid target format & unsupported domain
-    assert await _async_step_remote_volume_target(hass, "", "volume_up") is False
-    assert await _async_step_remote_volume_target(hass, "no_domain_dot", "volume_up") is False
-    assert await _async_step_remote_volume_target(hass, "light.lamp", "volume_up") is False
-
-    # `number` / `input_number` volume stepping edge cases
-    assert await _async_step_remote_volume_target(hass, "number.avr_vol", "volume_mute") is False
-    assert await _async_step_remote_volume_target(hass, "number.missing_vol", "volume_up") is False
-
-    hass.states.async_set("number.bad_vol", STATE_UNAVAILABLE, {"min": 0, "max": 100})
-    assert await _async_step_remote_volume_target(hass, "number.bad_vol", "volume_up") is False
-
-    hass.states.async_set("number.bad_bounds", "50", {"min": 100, "max": 10, "step": 5})
-    assert await _async_step_remote_volume_target(hass, "number.bad_bounds", "volume_up") is False
-
-    hass.states.async_set("number.nan_vol", "nan", {"min": 0, "max": 100})
-    assert await _async_step_remote_volume_target(hass, "number.nan_vol", "volume_up") is False
-
-    hass.states.async_set("number.avr_vol", "40", {"min": 0, "max": 100, "step": 5})
-    assert await _async_step_remote_volume_target(hass, "number.avr_vol", "volume_up") is True
-
-    # `input_number` without explicit `step` defaults to 5% of span and clamps to `min`
-    hass.states.async_set("input_number.amp_vol", "2", {"min": 0, "max": 100})
-    assert await _async_step_remote_volume_target(hass, "input_number.amp_vol", "volume_down") is True
-
-    # `_parse_mp_volume_flags` None, bool, invalid string, and bitmasks
-    assert _parse_mp_volume_flags(None) == (True, True)
-    assert _parse_mp_volume_flags(State("media_player.x", "on", {"supported_features": True})) == (
-        True,
-        True,
-    )
-    assert _parse_mp_volume_flags(
-        State("media_player.x", "on", {"supported_features": "not_an_int"})
-    ) == (True, True)
-
-    # `media_player` step-only vs mute-only vs missing features
-    hass.states.async_set("media_player.step_only", "on", {"supported_features": 1024})
-    assert await _async_step_remote_volume_target(hass, "media_player.step_only", "volume_mute") is False
-    assert await _async_step_remote_volume_target(hass, "media_player.step_only", "volume_down") is True
-
-    hass.states.async_set(
-        "media_player.mute_only",
-        "on",
-        {"supported_features": 8, "is_volume_muted": True},
-    )
-    assert await _async_step_remote_volume_target(hass, "media_player.mute_only", "volume_mute") is True
-    assert await _async_step_remote_volume_target(hass, "media_player.mute_only", "volume_up") is False
-
-    hass.states.async_set("media_player.no_sf", "on", {"is_volume_muted": False})
-    assert await _async_step_remote_volume_target(hass, "media_player.no_sf", "volume_mute") is True
-
-    await hass.async_block_till_done()
-    assert calls_log == [
-        ("number", "set_value", {"entity_id": "number.avr_vol", "value": 45.0}),
-        ("input_number", "set_value", {"entity_id": "input_number.amp_vol", "value": 0.0}),
-        ("media_player", "volume_down", {"entity_id": "media_player.step_only"}),
-        (
-            "media_player",
-            "volume_mute",
-            {"entity_id": "media_player.mute_only", "is_volume_muted": False},
-        ),
-        (
-            "media_player",
-            "volume_mute",
-            {"entity_id": "media_player.no_sf", "is_volume_muted": True},
-        ),
-    ]
+        await hass.async_block_till_done()
+        assert calls_log == [
+            ("number", "set_value", {"entity_id": "number.avr_vol", "value": 45.0}),
+            ("input_number", "set_value", {"entity_id": "input_number.amp_vol", "value": 0.0}),
+            ("media_player", "volume_down", {"entity_id": "media_player.step_only"}),
+            (
+                "media_player",
+                "volume_mute",
+                {"entity_id": "media_player.mute_only", "is_volume_muted": False},
+            ),
+            (
+                "media_player",
+                "volume_mute",
+                {"entity_id": "media_player.no_sf", "is_volume_muted": True},
+            ),
+        ]
+    finally:
+        assert await hass.config_entries.async_unload(entry.entry_id) is True
 
 
 async def test_remotes_dispatch_media_volume_denon_webos_and_guards(

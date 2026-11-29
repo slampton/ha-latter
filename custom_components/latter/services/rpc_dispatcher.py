@@ -457,6 +457,9 @@ class LatterRpcDispatcher:
         hold_val = parse_opt_float(data.get("hold_secs"))
         if hold_val is not None:
             hold_val = max(0.0, min(5.0, hold_val))
+        vol_level = parse_opt_float(data.get("volume_level"))
+        if vol_level is not None:
+            vol_level = None if vol_level < 0.0 else min(100.0, vol_level)
         await async_execute_remote_action(
             self.hass,
             coord,
@@ -464,6 +467,7 @@ class LatterRpcDispatcher:
             action=str(data.get("action") or ""),
             command=str(data.get("command")) if data.get("command") is not None else None,
             hold_secs=hold_val,
+            volume_level=vol_level,
         )
 
     async def _rpc_intercom_broadcast(

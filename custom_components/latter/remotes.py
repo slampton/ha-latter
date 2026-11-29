@@ -2,15 +2,24 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+from dataclasses import dataclass, field
 import math
 import time
 from typing import TYPE_CHECKING, Any, Final
 
-from homeassistant.const import ATTR_ENTITY_ID
+from homeassistant.const import ATTR_ENTITY_ID, STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
 from .hub_registry import get_area_state_index
+from .media.playback import (
+    VOLUME_MUTE_FLAG,
+    VOLUME_SET_FLAG,
+    VOLUME_STEP_FLAG,
+    async_execute_volume_action,
+    read_volume_from_target,
+)
 from .protocol_codec import V3Records, ha_value, remote_slot_records
 
 if TYPE_CHECKING:
@@ -48,6 +57,80 @@ ANDROIDTV_COMMAND_MAP: Final[dict[str, str]] = {
     "play_pause": "MEDIA_PLAY_PAUSE",
 }
 
+BRAVIA_COMMAND_MAP: Final[dict[str, str]] = {
+    "up": "Up",
+    "down": "Down",
+    "left": "Left",
+    "right": "Right",
+    "select": "Confirm",
+    "back": "Return",
+    "home": "Home",
+    "menu": "Options",
+    "info": "Display",
+    "option": "Options",
+    "exit": "Exit",
+    "play": "Play",
+    "pause": "Pause",
+    "play_pause": "Play",
+}
+
+APPLETV_COMMAND_MAP: Final[dict[str, str]] = {
+    "up": "up",
+    "down": "down",
+    "left": "left",
+    "right": "right",
+    "select": "select",
+    "back": "menu",
+    "home": "home",
+    "menu": "top_menu",
+    "play": "play",
+    "pause": "pause",
+    "play_pause": "play_pause",
+}
+
+ROKU_COMMAND_MAP: Final[dict[str, str]] = {
+    "up": "up",
+    "down": "down",
+    "left": "left",
+    "right": "right",
+    "select": "select",
+    "back": "back",
+    "home": "home",
+    "menu": "info",
+    "info": "info",
+    "play": "play",
+    "pause": "pause",
+    "play_pause": "play",
+}
+
+SAMSUNGTV_COMMAND_MAP: Final[dict[str, str]] = {
+    "up": "KEY_UP",
+    "down": "KEY_DOWN",
+    "left": "KEY_LEFT",
+    "right": "KEY_RIGHT",
+    "select": "KEY_ENTER",
+    "back": "KEY_RETURN",
+    "home": "KEY_HOME",
+    "menu": "KEY_MENU",
+    "info": "KEY_INFO",
+    "exit": "KEY_EXIT",
+    "play": "KEY_PLAY",
+    "pause": "KEY_PAUSE",
+    "play_pause": "KEY_PLAYPAUSE",
+}
+
+KODI_COMMAND_MAP: Final[dict[str, str]] = {
+    "up": "Input.Up",
+    "down": "Input.Down",
+    "left": "Input.Left",
+    "right": "Input.Right",
+    "select": "Input.Select",
+    "back": "Input.Back",
+    "home": "Input.Home",
+    "menu": "Input.ContextMenu",
+    "info": "Input.Info",
+}
+
 STANDARD_REMOTE_COMMAND_MAP: Final[dict[str, str]] = {
     "up": "up",
     "down": "down",
@@ -71,7 +154,7 @@ DENONAVR_COMMAND_MAP: Final[dict[str, str]] = {
     "select": "/goform/formiPhoneAppDirect.xml?MNENT",
     "back": "/goform/formiPhoneAppDirect.xml?MNRTN",
     "home": "/goform/formiPhoneAppDirect.xml?MNMEN%20ON",
-    "menu": "/goform/formiPhoneAppDirect.xml?MNMEN%20ON",
+    "menu": "/goform/formiPhoneAppDirect.xml?MNOPT",
     "info": "/goform/formiPhoneAppDirect.xml?MNINF",
     "option": "/goform/formiPhoneAppDirect.xml?MNOPT",
 }
@@ -107,18 +190,118 @@ ADB_KEYCODE_MAP: Final[dict[str, int]] = {
     "play_pause": 85,
 }
 
+REM_VOL_SET: Final[int] = 1
+REM_VOL_STEP: Final[int] = 2
+REM_VOL_MUTE: Final[int] = 4
+REM_VOL_HAS_LEVEL: Final[int] = 8
+
 DEFAULT_ANDROIDTV_HOLD_SECS: Final = 0.6
 MIN_APPLETV_HOLD_SECS: Final = 1.0
 _MAX_SLOTS: Final = 10
 _REMOTE_LABEL_MAX: Final = 32
 _PAYLOAD_CACHE_TTL_S: Final = 0.15
 _MP_PLAY_PAUSE_MASK: Final = 1 | 4096 | 16384
-_MP_VOLUME_MUTE_FLAG: Final = 8
-_MP_VOLUME_STEP_FLAG: Final = 1024
-_VOL_STEP_FRAC: Final = 0.05
-_ANDROID_TV_PLATFORMS: Final[frozenset[str]] = frozenset(
-    {"androidtv_remote", "androidtv", "braviatv", "firetv"}
+_UNAVAILABLE_STATES: Final[tuple[str, str]] = (STATE_UNAVAILABLE, STATE_UNKNOWN)
+
+
+@dataclass(frozen=True, slots=True)
+class _PlatformSpec:
+    nav_map: Mapping[str, str]
+    vol_map: Mapping[str, str]
+    default_hold_secs: float = DEFAULT_ANDROIDTV_HOLD_SECS
+    long_press_cmds: Mapping[str, tuple[str, float]] = field(default_factory=dict)
+    upper_unknown: bool = False
+    transport: str = "remote"
+    adb_fallback: bool = False
+
+
+_DEFAULT_REMOTE_SPEC: Final[_PlatformSpec] = _PlatformSpec(
+    nav_map=STANDARD_REMOTE_COMMAND_MAP,
+    vol_map={
+        "volume_up": "volume_up",
+        "volume_down": "volume_down",
+        "volume_mute": "volume_mute",
+    },
 )
+
+_ANDROIDTV_VOL_MAP: Final[dict[str, str]] = {
+    "volume_up": "VOLUME_UP",
+    "volume_down": "VOLUME_DOWN",
+    "volume_mute": "MUTE",
+}
+
+_PLATFORM_SPECS: Final[dict[str, _PlatformSpec]] = {
+    "androidtv_remote": _PlatformSpec(
+        nav_map=ANDROIDTV_COMMAND_MAP,
+        vol_map={
+            "volume_up": "VOLUME_UP",
+            "volume_down": "VOLUME_DOWN",
+            "volume_mute": "VOLUME_MUTE",
+        },
+        upper_unknown=True,
+    ),
+    "androidtv": _PlatformSpec(
+        nav_map=ANDROIDTV_COMMAND_MAP,
+        vol_map=_ANDROIDTV_VOL_MAP,
+        upper_unknown=True,
+        adb_fallback=True,
+    ),
+    "firetv": _PlatformSpec(
+        nav_map=ANDROIDTV_COMMAND_MAP,
+        vol_map=_ANDROIDTV_VOL_MAP,
+        upper_unknown=True,
+        adb_fallback=True,
+    ),
+    "braviatv": _PlatformSpec(
+        nav_map=BRAVIA_COMMAND_MAP,
+        vol_map={
+            "volume_up": "VolumeUp",
+            "volume_down": "VolumeDown",
+            "volume_mute": "Mute",
+        },
+    ),
+    "apple_tv": _PlatformSpec(
+        nav_map=APPLETV_COMMAND_MAP,
+        vol_map={"volume_up": "volume_up", "volume_down": "volume_down"},
+        long_press_cmds={"home": ("home_hold", MIN_APPLETV_HOLD_SECS)},
+    ),
+    "webostv": _PlatformSpec(
+        nav_map=WEBOSTV_BUTTON_MAP,
+        vol_map={
+            "volume_up": "VOLUMEUP",
+            "volume_down": "VOLUMEDOWN",
+            "volume_mute": "MUTE",
+        },
+        upper_unknown=True,
+        transport="webostv",
+    ),
+    "denonavr": _PlatformSpec(
+        nav_map=DENONAVR_COMMAND_MAP,
+        vol_map={},
+        transport="denonavr",
+    ),
+    "roku": _PlatformSpec(
+        nav_map=ROKU_COMMAND_MAP,
+        vol_map={
+            "volume_up": "volume_up",
+            "volume_down": "volume_down",
+            "volume_mute": "volume_mute",
+        },
+    ),
+    "samsungtv": _PlatformSpec(
+        nav_map=SAMSUNGTV_COMMAND_MAP,
+        vol_map={
+            "volume_up": "KEY_VOLUP",
+            "volume_down": "KEY_VOLDOWN",
+            "volume_mute": "KEY_MUTE",
+        },
+    ),
+    "kodi": _PlatformSpec(
+        nav_map=KODI_COMMAND_MAP,
+        vol_map={},
+        transport="kodi",
+    ),
+}
 
 
 def resolve_remote_slot_pair(hass: HomeAssistant, configured_entity_id: str | None) -> dict[str, str]:
@@ -223,6 +406,137 @@ def resolve_effective_remote_entities(
     return all_inventory[:_MAX_SLOTS] if not groups else []
 
 
+def _parse_supported_features(st: Any) -> int | None:
+    raw_sf = st.attributes.get("supported_features") if st is not None else None
+    if raw_sf is None or isinstance(raw_sf, bool):
+        return None
+    try:
+        return int(raw_sf)
+    except (TypeError, ValueError):
+        return None
+
+
+def _parse_mp_volume_caps(st: Any) -> int:
+    sf = _parse_supported_features(st)
+    if sf is None:
+        return REM_VOL_SET | REM_VOL_STEP | REM_VOL_MUTE
+    return (
+        (REM_VOL_SET if (sf & VOLUME_SET_FLAG) else 0)
+        | (REM_VOL_STEP if (sf & VOLUME_STEP_FLAG) else 0)
+        | (REM_VOL_MUTE if (sf & VOLUME_MUTE_FLAG) else 0)
+    )
+
+
+def _is_valid_number_volume_target(hass: HomeAssistant, target: str) -> bool:
+    st = hass.states.get(target)
+    if st is None or st.state in _UNAVAILABLE_STATES:
+        return False
+    try:
+        cur = float(st.state)
+        lo = float(st.attributes.get("min", 0.0))
+        hi = float(st.attributes.get("max", 100.0))
+    except (TypeError, ValueError):
+        return False
+    return math.isfinite(cur) and math.isfinite(lo) and math.isfinite(hi) and hi > lo
+
+
+def _can_dispatch_volume_target(hass: HomeAssistant, target: str) -> bool:
+    if not target:
+        return False
+    if target.startswith(("number.", "input_number.")):
+        return _is_valid_number_volume_target(hass, target)
+    if target.startswith("media_player."):
+        st = hass.states.get(target)
+        return st is not None and st.state not in _UNAVAILABLE_STATES
+    return False
+
+
+def _resolve_slot_platform(hass: HomeAssistant, slot_info: Mapping[str, str]) -> str:
+    platform = str(slot_info.get("platform") or "").lower()
+    if platform:
+        return platform
+    ent_reg = er.async_get(hass)
+    for cand_ent in (slot_info.get("remote_entity", ""), slot_info.get("media_player_entity", "")):
+        if cand_ent and (reg_entry := ent_reg.async_get(cand_ent)) and reg_entry.platform:
+            return str(reg_entry.platform).lower()
+    return ""
+
+
+def _resolve_slot_volume_target(coord: Any, slot_info: Mapping[str, str]) -> tuple[str, str]:
+    remote_ent = str(slot_info.get("remote_entity") or "")
+    mp_ent = str(slot_info.get("media_player_entity") or "")
+    vol_overrides = getattr(coord, "volume_overrides", None) or {}
+    vol_override = str(vol_overrides.get(mp_ent) or vol_overrides.get(remote_ent) or "").strip()
+    eff_vol_target = vol_override or (mp_ent if mp_ent.startswith("media_player.") else "")
+    return eff_vol_target, vol_override
+
+
+def _resolve_remote_volume_override_name(hass: HomeAssistant, entity_id: str) -> str:
+    st = hass.states.get(entity_id)
+    friendly = st.attributes.get("friendly_name") if st is not None else None
+    if not friendly:
+        entry = er.async_get(hass).async_get(entity_id)
+        if entry is not None:
+            friendly = entry.name or entry.original_name
+    if not friendly:
+        friendly = entity_id.split(".", 1)[-1].replace("_", " ").title()
+    return str(friendly)[:_REMOTE_LABEL_MAX]
+
+
+def _remote_fallback_caps(hass: HomeAssistant, slot_info: Mapping[str, str]) -> int:
+    platform = _resolve_slot_platform(hass, slot_info)
+    spec = _PLATFORM_SPECS.get(platform, _DEFAULT_REMOTE_SPEC)
+    has_step = "volume_up" in spec.vol_map or "volume_down" in spec.vol_map
+    has_mute = "volume_mute" in spec.vol_map
+    return (REM_VOL_STEP if has_step else 0) | (REM_VOL_MUTE if has_mute else 0)
+
+
+def _resolve_active_remote_volume_telemetry(
+    hass: HomeAssistant, coord: Any, slot_info: Mapping[str, str]
+) -> tuple[str, int | None, bool, int]:
+    eff_vol_target, vol_override = _resolve_slot_volume_target(coord, slot_info)
+    vol_target_name = (
+        _resolve_remote_volume_override_name(hass, vol_override)
+        if vol_override
+        else str(slot_info.get("name") or "")[:_REMOTE_LABEL_MAX]
+    )
+    remote_ent = str(slot_info.get("remote_entity") or "")
+
+    if eff_vol_target.startswith(("number.", "input_number.")):
+        if not _is_valid_number_volume_target(hass, eff_vol_target):
+            return vol_target_name, None, False, 0
+        vol = read_volume_from_target(hass, eff_vol_target, {})
+        vol_pct = round(max(0.0, min(1.0, vol)) * 100.0) if vol is not None else None
+        vol_caps = REM_VOL_SET | REM_VOL_STEP | (REM_VOL_HAS_LEVEL if vol_pct is not None else 0)
+        return vol_target_name, vol_pct, False, vol_caps
+
+    if eff_vol_target.startswith("media_player."):
+        st = hass.states.get(eff_vol_target)
+        if st is not None and st.state not in _UNAVAILABLE_STATES:
+            mp_caps = _parse_mp_volume_caps(st)
+            if mp_caps != 0:
+                vol = read_volume_from_target(hass, eff_vol_target, {})
+                vol_pct = round(max(0.0, min(1.0, vol)) * 100.0) if vol is not None else None
+                vol_muted = bool(st.attributes.get("is_volume_muted", False))
+                fallback_caps = (
+                    _remote_fallback_caps(hass, slot_info)
+                    if not vol_override and remote_ent.startswith("remote.")
+                    else 0
+                )
+                vol_caps = (
+                    mp_caps
+                    | fallback_caps
+                    | (REM_VOL_HAS_LEVEL if vol_pct is not None else 0)
+                )
+                return vol_target_name, vol_pct, vol_muted, vol_caps
+        if vol_override or not remote_ent.startswith("remote."):
+            return vol_target_name, None, False, 0
+
+    if not vol_override and remote_ent.startswith("remote."):
+        return vol_target_name, None, False, _remote_fallback_caps(hass, slot_info)
+    return vol_target_name, None, False, 0
+
+
 def build_remote_config_payload(
     coordinator: Any,
 ) -> tuple[str | None, dict[str, Any]]:
@@ -255,13 +569,31 @@ def build_remote_config_payload(
     active_slot = clamped_active if populated_count else None
     slots_summary = remote_slot_records(slot_rows) if populated_count else V3Records()
     state_str = (slots[clamped_active - 1]["name"] or None) if populated_count else None
+    hass = getattr(coordinator, "hass", None)
+    if populated_count and hass is not None:
+        vol_target_name, vol_pct, vol_muted, vol_caps = _resolve_active_remote_volume_telemetry(
+            hass, coordinator, slots[clamped_active - 1]
+        )
+    else:
+        vol_target_name, vol_pct, vol_muted, vol_caps = "", None, False, 0
     rem_rev, rem_payload = coordinator.pack_domain_payload(
-        "remote_config", active_slot, populated_count, slots_summary
+        "remote_config",
+        active_slot,
+        populated_count,
+        slots_summary,
+        vol_target_name,
+        vol_pct,
+        vol_muted,
+        vol_caps,
     )
     attrs: dict[str, Any] = {
         "active_slot": active_slot,
         "configured_count": populated_count,
         "slots_summary": slots_summary,
+        "vol_target_name": vol_target_name,
+        "vol_pct": vol_pct,
+        "vol_muted": vol_muted,
+        "vol_caps": vol_caps,
         "rev": rem_rev,
         "payload": rem_payload,
     }
@@ -270,123 +602,64 @@ def build_remote_config_payload(
     return res
 
 
-async def _async_step_number_volume(hass: HomeAssistant, target: str, domain: str, action: str) -> bool:
-    if action == "volume_mute":
-        return False
-    st = hass.states.get(target)
-    if st is None:
-        return False
-    try:
-        cur = float(st.state)
-        lo = float(st.attributes.get("min", 0.0))
-        hi = float(st.attributes.get("max", 100.0))
-        step_raw = st.attributes.get("step")
-        step = float(step_raw) if step_raw is not None else max(1.0, (hi - lo) * _VOL_STEP_FRAC)
-    except (TypeError, ValueError):
-        return False
-    if not (math.isfinite(cur) and math.isfinite(lo) and math.isfinite(hi) and hi > lo):
-        return False
-    delta = step if action == "volume_up" else -step
-    new_val = max(lo, min(hi, cur + delta))
-    await hass.services.async_call(
-        domain, "set_value", {ATTR_ENTITY_ID: target, "value": new_val}, blocking=False
-    )
-    return True
-
-
-def _parse_mp_volume_flags(st: Any) -> tuple[bool, bool]:
-    raw_sf = st.attributes.get("supported_features") if st is not None else None
-    if raw_sf is None or isinstance(raw_sf, bool):
-        return True, True
-    try:
-        sf = int(raw_sf)
-    except (TypeError, ValueError):
-        return True, True
-    return (sf & _MP_VOLUME_MUTE_FLAG) != 0, (sf & _MP_VOLUME_STEP_FLAG) != 0
-
-
-async def _async_step_mp_volume(hass: HomeAssistant, target: str, st: Any, action: str) -> bool:
-    can_mute, can_step = _parse_mp_volume_flags(st)
-    if action == "volume_mute":
-        if not can_mute:
-            return False
-        cur_muted = bool(st.attributes.get("is_volume_muted", False)) if st is not None else False
-        await hass.services.async_call(
-            "media_player",
-            "volume_mute",
-            {ATTR_ENTITY_ID: target, "is_volume_muted": not cur_muted},
-            blocking=False,
-        )
-        return True
-    if not can_step:
-        return False
-    await hass.services.async_call(
-        "media_player", action, {ATTR_ENTITY_ID: target}, blocking=False
-    )
-    return True
-
-
-async def _async_step_remote_volume_target(
-    hass: HomeAssistant, target_entity_id: str, action: str
-) -> bool:
-    """Execute `volume_up`, `volume_down`, or `volume_mute` on a volume target directly."""
-    target = (target_entity_id or "").strip()
-    if not target or "." not in target:
-        return False
-    st = hass.states.get(target)
-    domain = st.domain if st is not None else target.split(".", 1)[0]
-    if domain in ("number", "input_number"):
-        return await _async_step_number_volume(hass, target, domain, action)
-    if domain != "media_player":
-        return False
-    return await _async_step_mp_volume(hass, target, st, action)
-
-
-def _resolve_slot_platform(hass: HomeAssistant, slot_info: dict[str, str]) -> str:
-    platform = str(slot_info.get("platform") or "").lower()
-    if platform:
-        return platform
-    ent_reg = er.async_get(hass)
-    for cand_ent in (slot_info["remote_entity"], slot_info["media_player_entity"]):
-        if cand_ent and (reg_entry := ent_reg.async_get(cand_ent)) and reg_entry.platform:
-            return str(reg_entry.platform).lower()
-    return ""
-
-
 async def _async_dispatch_media_or_volume_cmd(
     hass: HomeAssistant,
     coord: LatterCoordinator,
     slot_info: dict[str, str],
     effective_media_cmd: str,
     *,
-    is_android_tv: bool,
+    spec: _PlatformSpec,
+    volume_level: float | None = None,
 ) -> bool:
     remote_ent = slot_info["remote_entity"]
     mp_ent = slot_info["media_player_entity"]
     if effective_media_cmd == "media_play_pause":
         if mp_ent and mp_ent.startswith("media_player."):
-            mp_state = hass.states.get(mp_ent)
-            mp_sf = int((mp_state.attributes.get("supported_features") if mp_state else 0) or 0)
-            if mp_sf == 0 or bool(mp_sf & _MP_PLAY_PAUSE_MASK):
+            mp_sf = _parse_supported_features(hass.states.get(mp_ent))
+            if mp_sf is None or mp_sf == 0 or bool(mp_sf & _MP_PLAY_PAUSE_MASK):
                 await hass.services.async_call(
                     "media_player", "media_play_pause", {ATTR_ENTITY_ID: mp_ent}, blocking=False
                 )
                 return True
-    else:
-        vol_override = coord.volume_overrides.get(mp_ent) or coord.volume_overrides.get(remote_ent)
-        eff_vol_target = vol_override or mp_ent
-        if eff_vol_target and await _async_step_remote_volume_target(hass, eff_vol_target, effective_media_cmd):
+        if remote_ent and remote_ent.startswith("remote."):
+            rem_cmd = spec.nav_map.get("play_pause", "play_pause")
+            await hass.services.async_call(
+                "remote", "send_command", {ATTR_ENTITY_ID: remote_ent, "command": rem_cmd}, blocking=False
+            )
             return True
+        return False
 
-    if remote_ent and remote_ent.startswith("remote."):
-        if effective_media_cmd == "media_play_pause":
-            rem_cmd = "MEDIA_PLAY_PAUSE" if is_android_tv else "play_pause"
-        else:
-            rem_cmd = effective_media_cmd.upper() if is_android_tv else effective_media_cmd
+    eff_vol_target, vol_override = _resolve_slot_volume_target(coord, slot_info)
+    if effective_media_cmd == "volume_set":
+        if (
+            volume_level is None
+            or isinstance(volume_level, bool)
+            or not isinstance(volume_level, (int, float))
+            or not math.isfinite(volume_level)
+            or volume_level < 0.0
+        ):
+            return False
+        if not _can_dispatch_volume_target(hass, eff_vol_target):
+            return False
+        return await async_execute_volume_action(
+            hass, eff_vol_target, "volume_set", volume_pct=min(100.0, float(volume_level))
+        )
+
+    if _can_dispatch_volume_target(
+        hass, eff_vol_target
+    ) and await async_execute_volume_action(hass, eff_vol_target, effective_media_cmd):
+        return True
+
+    if (
+        not vol_override
+        and remote_ent
+        and remote_ent.startswith("remote.")
+        and (vol_cmd := spec.vol_map.get(effective_media_cmd))
+    ):
         await hass.services.async_call(
             "remote",
             "send_command",
-            {ATTR_ENTITY_ID: remote_ent, "command": rem_cmd},
+            {ATTR_ENTITY_ID: remote_ent, "command": vol_cmd},
             blocking=False,
         )
         return True
@@ -401,62 +674,59 @@ async def _async_dispatch_platform_nav_cmd(
     intent: str | None,
     remote_ent: str,
     mp_ent: str,
-    platform: str,
+    spec: _PlatformSpec,
     is_long_press: bool,
     parsed_hold: float,
 ) -> None:
-    is_android_tv = platform in _ANDROID_TV_PLATFORMS
-    if platform == "denonavr" and mp_ent and hass.services.has_service("denonavr", "get_command"):
-        denon_path = DENONAVR_COMMAND_MAP.get(intent or cmd_low) or (
-            raw_cmd if raw_cmd.startswith("/goform/") else ""
-        )
+    key = intent or cmd_low
+    if spec.transport == "denonavr" and mp_ent and hass.services.has_service("denonavr", "get_command"):
+        denon_path = spec.nav_map.get(key) or (raw_cmd if raw_cmd.startswith("/goform/") else "")
         if denon_path:
             await hass.services.async_call(
                 "denonavr", "get_command", {ATTR_ENTITY_ID: mp_ent, "command": denon_path}, blocking=False
             )
             return
 
-    if platform == "webostv" and mp_ent and hass.services.has_service("webostv", "button"):
-        webos_btn = WEBOSTV_BUTTON_MAP.get(intent or cmd_low, raw_cmd.upper())
+    if spec.transport == "webostv" and mp_ent and hass.services.has_service("webostv", "button"):
+        webos_btn = spec.nav_map.get(key, raw_cmd.upper())
         await hass.services.async_call(
             "webostv", "button", {ATTR_ENTITY_ID: mp_ent, "button": webos_btn}, blocking=False
         )
         return
 
-    if remote_ent and remote_ent.startswith("remote."):
-        if is_android_tv:
-            out_cmd = ANDROIDTV_COMMAND_MAP.get(intent or cmd_low, raw_cmd.upper())
-        elif intent is not None:
-            out_cmd = (
-                "menu"
-                if platform == "apple_tv" and intent == "back"
-                else STANDARD_REMOTE_COMMAND_MAP.get(intent, raw_cmd)
+    if spec.transport == "kodi" and mp_ent and hass.services.has_service("kodi", "call_method"):
+        kodi_method = spec.nav_map.get(key) or (raw_cmd if "." in raw_cmd else "")
+        if kodi_method:
+            await hass.services.async_call(
+                "kodi", "call_method", {ATTR_ENTITY_ID: mp_ent, "method": kodi_method}, blocking=False
             )
-        else:
-            out_cmd = raw_cmd
+            return
 
+    if remote_ent and remote_ent.startswith("remote."):
+        long_spec = spec.long_press_cmds.get(key) if is_long_press else None
+        if long_spec is not None:
+            out_cmd, min_hold = long_spec
+            hold_val = max(min_hold, parsed_hold) if parsed_hold > 0.0 else min_hold
+        else:
+            out_cmd = spec.nav_map.get(key) or (raw_cmd.upper() if spec.upper_unknown else raw_cmd)
+            hold_val = parsed_hold if parsed_hold > 0.0 else spec.default_hold_secs
         svc_data: dict[str, Any] = {ATTR_ENTITY_ID: remote_ent, "command": out_cmd}
         if is_long_press:
-            if platform == "apple_tv":
-                svc_data["hold_secs"] = max(
-                    MIN_APPLETV_HOLD_SECS, parsed_hold if parsed_hold > 0.0 else MIN_APPLETV_HOLD_SECS
-                )
-            else:
-                svc_data["hold_secs"] = parsed_hold if parsed_hold > 0.0 else DEFAULT_ANDROIDTV_HOLD_SECS
+            svc_data["hold_secs"] = hold_val
         await hass.services.async_call("remote", "send_command", svc_data, blocking=False)
         return
 
     if (
-        is_long_press
-        and is_android_tv
+        spec.adb_fallback
         and mp_ent
         and hass.services.has_service("androidtv", "adb_command")
-        and (keycode := ADB_KEYCODE_MAP.get(intent or cmd_low)) is not None
+        and (keycode := ADB_KEYCODE_MAP.get(key)) is not None
     ):
+        adb_cmd = f"input keyevent --longpress {keycode}" if is_long_press else f"input keyevent {keycode}"
         await hass.services.async_call(
             "androidtv",
             "adb_command",
-            {ATTR_ENTITY_ID: mp_ent, "command": f"input keyevent --longpress {keycode}"},
+            {ATTR_ENTITY_ID: mp_ent, "command": adb_cmd},
             blocking=False,
         )
 
@@ -469,6 +739,7 @@ async def async_execute_remote_action(
     action: str = "",
     command: str | None = None,
     hold_secs: float | None = None,
+    volume_level: float | None = None,
 ) -> None:
     """Execute a unified TV/AV remote slot switch, power, volume, navigation, or long-press command."""
     slots = coord.get_remote_slots()
@@ -498,16 +769,23 @@ async def async_execute_remote_action(
         return
 
     platform = _resolve_slot_platform(hass, slot_info)
+    spec = _PLATFORM_SPECS.get(platform, _DEFAULT_REMOTE_SPEC)
     effective_media_cmd = cmd_low if norm_action == "command" else norm_action
-    if effective_media_cmd in ("volume_up", "volume_down", "volume_mute", "media_play_pause") and (
+    if effective_media_cmd in (
+        "volume_set",
+        "volume_up",
+        "volume_down",
+        "volume_mute",
+        "media_play_pause",
+    ):
         await _async_dispatch_media_or_volume_cmd(
             hass,
             coord,
             slot_info,
             effective_media_cmd,
-            is_android_tv=platform in _ANDROID_TV_PLATFORMS,
+            spec=spec,
+            volume_level=volume_level,
         )
-    ):
         return
 
     if not raw_cmd:
@@ -520,7 +798,7 @@ async def async_execute_remote_action(
         intent=CANONICAL_NAV_INTENT.get(cmd_low),
         remote_ent=remote_ent,
         mp_ent=mp_ent,
-        platform=platform,
+        spec=spec,
         is_long_press=norm_action == "long_press" or parsed_hold > 0.0,
         parsed_hold=parsed_hold,
     )
