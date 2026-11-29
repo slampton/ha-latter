@@ -215,9 +215,15 @@ def test_rpc_slots_parsers_and_receiver_frame_reassembler_edge_cases() -> None:
     )
     assert reassembler.feed('a1b2:6:1/1|{"s":"device_hello","d":["bad"]}', now_mono=10.0) is None
 
-    # 8. Inflight partial TTL pruning (_prune)
+    # 8. Inflight partial TTL pruning (_prune): tolerates transient multi-second Wi-Fi stalls (45 s TTL)
+    assert PARTIAL_TTL_SECONDS == 45.0
     assert reassembler.feed('a1b2:7:1/2|{"s":"device', now_mono=20.0) is None
     assert ("a1b2", 7) in reassembler._inflight
+    assert reassembler.feed('a1b2:7:2/2|_hello"}', now_mono=40.0) == ("device_hello", {})
+    assert ("a1b2", 7) not in reassembler._inflight
+
+    assert reassembler.feed('a1b2:17:1/2|{"s":"device', now_mono=20.0) is None
+    assert ("a1b2", 17) in reassembler._inflight
     assert (
         reassembler.feed(
             'a1b2:8:1/1|{"s":"device_hello"}',
@@ -225,7 +231,7 @@ def test_rpc_slots_parsers_and_receiver_frame_reassembler_edge_cases() -> None:
         )
         == ("device_hello", {})
     )
-    assert ("a1b2", 7) not in reassembler._inflight
+    assert ("a1b2", 17) not in reassembler._inflight
 
     # 9. seed_silent across a boot_id rollover clears inflight & completed history
     assert reassembler.feed('a1b2:9:1/2|{"s":"part', now_mono=50.0) is None

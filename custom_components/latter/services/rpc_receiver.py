@@ -23,7 +23,7 @@ _LOGGER = logging.getLogger(__name__)
 
 MAX_RPC_PARTS: int = 32
 MAX_RPC_BYTES: int = 8192
-PARTIAL_TTL_SECONDS: float = 15.0
+PARTIAL_TTL_SECONDS: float = 45.0
 DEDUP_HISTORY_LIMIT: int = 64
 RECONNECT_DEFER_SECONDS: Final[float] = 0.5
 

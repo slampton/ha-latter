@@ -3380,7 +3380,9 @@ class LatterCoordinator:
         self._cached_prefs_payload = None
         self.schedule_persist_runtime_state()
         transport_just_synced = (
-            self._transport_reconnect_sync_mono > 0.0
+            not is_new_boot
+            and not incoming_prefs
+            and self._transport_reconnect_sync_mono > 0.0
             and (time.monotonic() - self._transport_reconnect_sync_mono)
             < _RECONNECT_SYNC_DEDUP_S
         )

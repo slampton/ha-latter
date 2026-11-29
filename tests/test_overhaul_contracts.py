@@ -826,6 +826,38 @@ async def test_reconnect_deferral_multipart_hello_fallback_and_unload_cleanup(
         }
         assert {"active_media", "weather_forecast", "area_context", "device_prefs"} <= fallback_domains
 
+        # 2b) Cold-boot `device_hello` arriving shortly after fallback reconnect MUST still republish
+        # (never dedup-skipped on `is_new_boot`), while same-boot clean `device_hello` within 5 s dedups.
+        calls.clear()
+        await coord.async_handle_device_hello(
+            boot_id="cafe4402",
+            manifest_raw=full_manifest,
+            prefs_seq=7,
+            dirty_prefs="",
+        )
+        await hass.async_block_till_done()
+        await flush_debouncers(hass)
+        reboot_domains = {
+            str(c.data.get("domain"))
+            for c in calls
+            if c.service.endswith("_latter_push_v3")
+        }
+        assert {"active_media", "weather_forecast", "area_context", "device_prefs"} <= reboot_domains
+
+        coord.on_transport_reconnected()
+        await hass.async_block_till_done()
+        await flush_debouncers(hass)
+        calls.clear()
+        await coord.async_handle_device_hello(
+            boot_id="cafe4402",
+            manifest_raw=full_manifest,
+            prefs_seq=7,
+            dirty_prefs="",
+        )
+        await hass.async_block_till_done()
+        await flush_debouncers(hass)
+        assert not [c for c in calls if c.service.endswith("_latter_push_v3")]
+
     # 3) Re-disconnecting cancels pending timer; unloading while timer is armed cancels cleanly
     hass.states.async_set(outbox_eid, STATE_UNAVAILABLE)
     await hass.async_block_till_done()
