@@ -990,7 +990,12 @@ async def test_telemetry_prefs_timer_commands_v3_transport_and_target_matching(
     mock_service(hass, "esphome", push_svc, handler=_disconnect_after_first)
     hass.states.async_set(outbox_eid, "")
     coord.clear_last_pushed_v3()
-    await coord._async_push_shortcuts_frames(push_svc, ("frame_1", "frame_2"))
+    assert await coord._async_push_shortcuts_frames(push_svc, ("frame_1", "frame_2")) is False
+    assert coord._last_pushed_v3 == {}
+    mock_service(hass, "esphome", push_svc, handler=_disconnect_and_raise)
+    hass.states.async_set(outbox_eid, "")
+    coord.clear_last_pushed_v3()
+    assert await coord._async_push_shortcuts_frames(push_svc, ("frame_1",)) is False
     assert coord._last_pushed_v3 == {}
     hass.states.async_set(outbox_eid, "")
     mock_service(hass, "esphome", push_svc)

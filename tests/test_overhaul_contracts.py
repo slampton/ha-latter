@@ -366,6 +366,12 @@ async def test_reconnect_storm_deduplicated_across_rpc_receiver_and_device_hello
     # Must NOT republish the 6 non-prefs display domains twice!
     for dom in ("active_media", "weather_forecast", "area_context", "calendar_agenda", "remote_config", "shortcuts"):
         assert pushed_domains.count(dom) == 1, f"Domain {dom} pushed {pushed_domains.count(dom)} times"
+    # Structural dock/chrome domains must land before heavy telemetry feeds (and remote_config before area_context/shortcuts).
+    assert pushed_domains.index("remote_config") < pushed_domains.index("area_context")
+    assert pushed_domains.index("area_context") < pushed_domains.index("shortcuts")
+    assert pushed_domains.index("shortcuts") < pushed_domains.index("weather_forecast")
+    assert pushed_domains.index("shortcuts") < pushed_domains.index("calendar_agenda")
+    assert pushed_domains.index("shortcuts") < pushed_domains.index("active_media")
 
     # Case B: unavailable -> device_hello in a single state transition
     with patch("custom_components.latter.coordinator.core.async_call_later", return_value=lambda: None):

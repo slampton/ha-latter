@@ -3725,7 +3725,7 @@ class LatterCoordinator:
         except Exception as err:  # noqa: BLE001
             _LOGGER.debug("esphome.%s failed: %s", svc, err)
 
-    def _collect_domain_payload_pairs(self) -> tuple[tuple[str, str], ...]:
+    def _collect_priority_domain_pairs(self) -> tuple[tuple[str, str], ...]:
         prefs_pair = (
             "device_prefs",
             str(self.get_device_prefs_payload()[1].get("payload") or ""),
@@ -3733,25 +3733,53 @@ class LatterCoordinator:
         if not self.has_display:
             return (prefs_pair,)
         return (
-            ("active_media", str(self.get_active_media_payload()[1].get("payload") or "")),
-            ("weather_forecast", str(self.weather_attributes.get("payload") or "")),
-            ("area_context", str(self.get_area_context_payload()[1].get("payload") or "")),
-            ("calendar_agenda", str(self.get_calendar_agenda_payload()[1].get("payload") or "")),
-            ("remote_config", str(self.get_remote_config_payload()[1].get("payload") or "")),
             prefs_pair,
+            ("remote_config", str(self.get_remote_config_payload()[1].get("payload") or "")),
+            ("area_context", str(self.get_area_context_payload()[1].get("payload") or "")),
         )
+
+    def _collect_feed_domain_pairs(self) -> tuple[tuple[str, str], ...]:
+        if not self.has_display:
+            return ()
+        return (
+            ("weather_forecast", str(self.weather_attributes.get("payload") or "")),
+            ("calendar_agenda", str(self.get_calendar_agenda_payload()[1].get("payload") or "")),
+            ("active_media", str(self.get_active_media_payload()[1].get("payload") or "")),
+        )
+
+    async def _async_push_domain_pairs(
+        self, svc: str, pairs: tuple[tuple[str, str], ...]
+    ) -> bool:
+        for dom, payload in pairs:
+            if self.is_rpc_outbox_unavailable():
+                self._last_pushed_v3.clear()
+                return False
+            if not payload or self._last_pushed_v3.get(dom) == payload:
+                continue
+            try:
+                await self.hass.services.async_call(
+                    "esphome", svc, {"domain": dom, "payload": payload}, blocking=True
+                )
+                self._last_pushed_v3[dom] = payload
+            except Exception as err:  # noqa: BLE001
+                self._last_pushed_v3.pop(dom, None)
+                _LOGGER.debug("esphome.%s (%s) failed: %s", svc, dom, err)
+                if self.is_rpc_outbox_unavailable():
+                    self._last_pushed_v3.clear()
+                    return False
+        return True
 
     async def _async_push_shortcuts_frames(
         self, svc: str, shortcuts_frames: tuple[str, ...]
-    ) -> None:
+    ) -> bool:
         shortcuts_sig = "\n".join(shortcuts_frames)
         if not shortcuts_frames or self._last_pushed_v3.get("shortcuts") == shortcuts_sig:
-            return
+            return True
         try:
             for frame in shortcuts_frames:
                 if self.is_rpc_outbox_unavailable():
                     self._last_pushed_v3.clear()
-                    return
+                    return False
                 await self.hass.services.async_call(
                     "esphome",
                     svc,
@@ -3762,6 +3790,10 @@ class LatterCoordinator:
         except Exception as err:  # noqa: BLE001
             self._last_pushed_v3.pop("shortcuts", None)
             _LOGGER.debug("esphome.%s (shortcuts) failed: %s", svc, err)
+            if self.is_rpc_outbox_unavailable():
+                self._last_pushed_v3.clear()
+                return False
+        return True
 
     async def async_push_dirty_v3_domains(self) -> None:
         """Push dirty Protocol v3 domain frames, aborting immediately on disconnect."""
@@ -3777,27 +3809,16 @@ class LatterCoordinator:
         if self._rpc_receiver is not None and self._rpc_receiver.is_reconnect_deferred:
             return
 
-        for dom, payload in self._collect_domain_payload_pairs():
-            if self.is_rpc_outbox_unavailable():
-                self._last_pushed_v3.clear()
-                return
-            if not payload or self._last_pushed_v3.get(dom) == payload:
-                continue
-            try:
-                await self.hass.services.async_call(
-                    "esphome", svc, {"domain": dom, "payload": payload}, blocking=True
-                )
-                self._last_pushed_v3[dom] = payload
-            except Exception as err:  # noqa: BLE001
-                self._last_pushed_v3.pop(dom, None)
-                _LOGGER.debug("esphome.%s (%s) failed: %s", svc, dom, err)
-                if self.is_rpc_outbox_unavailable():
-                    self._last_pushed_v3.clear()
-                    return
+        if not await self._async_push_domain_pairs(
+            svc, self._collect_priority_domain_pairs()
+        ):
+            return
 
         if self.has_display:
             _, shortcuts_frames = self.get_shortcuts_payload()
-            await self._async_push_shortcuts_frames(svc, shortcuts_frames)
+            if not await self._async_push_shortcuts_frames(svc, shortcuts_frames):
+                return
+            await self._async_push_domain_pairs(svc, self._collect_feed_domain_pairs())
 
     @callback
     def force_republish_all_domains(self) -> None:
