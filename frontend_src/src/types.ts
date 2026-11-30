@@ -656,6 +656,8 @@ export interface LiveDeviceTelemetry {
   active_area_lux_display?: string;
   active_area_ambient_pct?: number | null;
   ma_link_matched?: boolean;
+  resolved_ma_player?: string;
+  ma_link_source?: string;
   ble_closest_proxy?: string;
   ble_detected_ref_power?: number | null;
   ble_transmitter_status?: BleTransmitterStatus | null;

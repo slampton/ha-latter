@@ -1447,11 +1447,18 @@ export const EN_STRINGS = {
     "Primary speaker controlled from Music and Home when this Device starts up.",
   "dev_audio.default_speaker_auto": "— Automatic (built-in or Area) —",
   "dev_audio.ma_player_label": "Music Assistant player",
+  "dev_audio.ma_player_auto_linked_desc":
+    "Auto-linked to {entity} ({source}). Select another player to override.",
   "dev_audio.ma_player_unmatched_desc":
-    "Automatic match did not find {entity} in Music Assistant. Choose this Device's player for library playback, queues, and lyrics.",
+    "No Music Assistant player matched automatically. Choose this Device's player for library playback, queues, and lyrics.",
   "dev_audio.ma_player_manual_desc":
-    "Linked manually ({entity} was not used). Clear to return to automatic matching.",
-  "dev_audio.ma_player_fallback_target": "this Device's player",
+    "Manual override: {entity}. Select Automatic match to resume auto-detection.",
+  "dev_audio.ma_source_sendspin": "Sendspin",
+  "dev_audio.ma_source_device_registry": "Device Registry",
+  "dev_audio.ma_source_mac": "MAC address",
+  "dev_audio.ma_source_model": "Hardware model",
+  "dev_audio.ma_source_direct": "Music Assistant",
+  "dev_audio.ma_source_auto": "Automatic",
   "dev_audio.ma_player_auto": "— Automatic match —",
   "dev_audio.area_handoff_desc":
     "Transfers active Music Assistant playback when this Device moves to or selects another Area.",

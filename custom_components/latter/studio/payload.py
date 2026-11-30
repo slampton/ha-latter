@@ -105,7 +105,11 @@ from ..hub_registry import (
     peek_global_config,
 )
 from ..identity import esphome_service, get_discovered_latter_devices
-from ..media.linking import is_music_assistant_player, ma_player_entities
+from ..media.linking import (
+    is_music_assistant_player,
+    ma_player_entities,
+    resolve_ma_counterpart_with_source,
+)
 from ..presence.ble_discovery import (
     describe_ble_target_model,
     get_discovered_ble_candidates,
@@ -2463,6 +2467,18 @@ def _build_device_live_payload(
     )
     local_spk_id = coordinator.local_speaker
     local_ma_id = coordinator.local_ma_speaker
+    has_ma = bool(hass.config_entries.async_entries("music_assistant"))
+    resolved_ma_id = local_ma_id or ""
+    ma_link_source = ""
+    if local_spk_id and has_ma:
+        res_ent, res_src = resolve_ma_counterpart_with_source(hass, local_spk_id)
+        if res_ent:
+            resolved_ma_id = res_ent
+            ma_link_source = res_src
+        elif resolved_ma_id:
+            ma_link_source = "manual"
+        else:
+            ma_link_source = "unmatched"
     tracker = coordinator.ble_tracker
 
     live: dict[str, Any] = {
@@ -2472,11 +2488,9 @@ def _build_device_live_payload(
         "active_area_name": active_area_name,
         "active_area_lux_display": active_ambient["lux_display"],
         "active_area_ambient_pct": active_ambient["ambient_pct"],
-        "ma_link_matched": bool(
-            local_ma_id
-            or not local_spk_id
-            or not hass.config_entries.async_entries("music_assistant")
-        ),
+        "ma_link_matched": bool(resolved_ma_id or not local_spk_id or not has_ma),
+        "resolved_ma_player": resolved_ma_id,
+        "ma_link_source": ma_link_source,
         "ble_closest_proxy": tracker.closest_scanner if tracker is not None else "",
         "ble_detected_ref_power": (
             round(float(getattr(tracker, "effective_ref_power_dbm", _DEFAULT_BLE_REF_POWER_DBM)))

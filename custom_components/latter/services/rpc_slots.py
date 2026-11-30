@@ -182,7 +182,7 @@ def _pack_browse_slot_rows(
 ) -> list[str]:
     """Encode paginated slot dictionaries into `\x1f`-delimited wire rows."""
     mode_low = str(mode).strip().lower()
-    name_cap = _LONG_TEXT_CAP if mode_low in ("bio", "track_info", "lyrics") else _SHORT_TEXT_CAP
+    name_cap = _LONG_TEXT_CAP if mode_low == "bio" else _SHORT_TEXT_CAP
     byte_cap = _LONG_TEXT_CAP if name_cap >= _LONG_TEXT_CAP else _DEFAULT_BYTE_CAP
     packed_rows: list[str] = []
     for slot in page_slice:
@@ -266,10 +266,11 @@ async def async_push_browse_slots(
     """Paginate items and push them to the Device's bound `esphome.<node>_latter_set_slots` action."""
     esphome_action = esphome_service(hass, coord.esphome_device_id, "latter_set_slots")
     is_area_slots = bool(opts.get("is_area_slots", False))
-    include_levels = is_area_slots and esphome_action is not None
+    mode_low = str(mode).strip().lower()
+    include_levels = (is_area_slots or mode_low == "speakers") and esphome_action is not None
 
     slot_capacity = (
-        coord.card_slot_capacity if include_levels else coord.list_slot_capacity
+        coord.card_slot_capacity if is_area_slots else coord.list_slot_capacity
     )
     raw_ps = opts.get("page_size", slot_capacity)
     eff_page_size = max(1, min(slot_capacity, int(raw_ps)))

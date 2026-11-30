@@ -12,7 +12,7 @@ from unittest.mock import patch
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import STATE_IDLE, STATE_PAUSED, STATE_PLAYING, STATE_UNAVAILABLE
 from homeassistant.core import State
-from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.util import dt as dt_util
 from PIL import Image
 import pytest
@@ -29,7 +29,6 @@ from custom_components.latter.media.linking import (
     _collect_sendspin_from_config_entries,
     _extract_esphome_sendspin_info,
     _extract_mass_player_identity,
-    _lookup_mass_player,
     _record_protocol_or_entity,
     async_heal_coordinator_ma_links,
     clear_ma_counterpart_cache,
@@ -43,10 +42,13 @@ from custom_components.latter.media.linking import (
     suggest_ma_player_for,
 )
 from custom_components.latter.media.lyrics import clear_lyrics_cache
+from custom_components.latter.media.ma_backend import (
+    _async_apply_mass_favorite,
+    lookup_mass_player,
+)
 from custom_components.latter.media.playback import (
     VOLUME_SET_FLAG,
     VOLUME_STEP_FLAG,
-    _async_apply_mass_favorite_mutation,
     async_execute_volume_action,
     execute_coordinator_media_command,
     normalize_repeat_mode,
@@ -287,10 +289,10 @@ async def test_playback_volume_parsers_repeat_and_favorite_helpers(hass: Any) ->
     assert resolve_raw_source_favorite({}, {"favorite": "false"}, True) is False
     assert resolve_raw_source_favorite({"favorite": 0}, {}, True) is False
 
-    # _async_apply_mass_favorite_mutation edge branches
-    assert await _async_apply_mass_favorite_mutation(None, "library://track/1", target_fav=True) is False
+    # _async_apply_mass_favorite edge branches
+    assert await _async_apply_mass_favorite(None, "library://track/1", target_fav=True) is False
     assert (
-        await _async_apply_mass_favorite_mutation(SimpleNamespace(), "", target_fav=True) is False
+        await _async_apply_mass_favorite(SimpleNamespace(), "", target_fav=True) is False
     )
 
     # Non-library URI resolves item_id & media_type via get_item_by_uri
@@ -307,7 +309,7 @@ async def test_playback_volume_parsers_repeat_and_favorite_helpers(hass: Any) ->
         remove_item_from_favorites=_rem_2arg,
     )
     assert (
-        await _async_apply_mass_favorite_mutation(
+        await _async_apply_mass_favorite(
             ctrl_lookup, "spotify://track/abc", target_fav=False
         )
         is True
@@ -322,7 +324,7 @@ async def test_playback_volume_parsers_repeat_and_favorite_helpers(hass: Any) ->
 
     ctrl_fb = SimpleNamespace(remove_item_from_favorites=_rem_fb)
     assert (
-        await _async_apply_mass_favorite_mutation(
+        await _async_apply_mass_favorite(
             ctrl_fb, "spotify://track/fallback42", target_fav=False
         )
         is True
@@ -337,7 +339,7 @@ async def test_playback_volume_parsers_repeat_and_favorite_helpers(hass: Any) ->
 
     ctrl_1arg = SimpleNamespace(remove_item_from_favorites=_rem_1arg)
     assert (
-        await _async_apply_mass_favorite_mutation(
+        await _async_apply_mass_favorite(
             ctrl_1arg, "library://track/55", target_fav=False
         )
         is True
@@ -350,7 +352,7 @@ async def test_playback_volume_parsers_repeat_and_favorite_helpers(hass: Any) ->
 
     ctrl_boom = SimpleNamespace(add_item_to_favorites=_add_boom)
     assert (
-        await _async_apply_mass_favorite_mutation(
+        await _async_apply_mass_favorite(
             ctrl_boom, "library://track/1", target_fav=True
         )
         is False
@@ -371,8 +373,7 @@ async def test_playback_queue_state_listeners_and_coordinator_commands(
     mute_calls = mock_service(hass, "media_player", "volume_mute")
     join_calls = mock_service(hass, "media_player", "join")
     clear_calls = mock_service(hass, "media_player", "clear_playlist")
-    fav_add_svc_calls = mock_service(hass, "music_assistant", "add_to_favorites")
-    fav_rem_svc_calls = mock_service(hass, "music_assistant", "remove_from_favorites")
+    btn_press_calls = mock_service(hass, "button", "press")
     lyrics_push_calls = mock_service(
         hass, "esphome", f"{coord.device_slug}_latter_set_music_lyrics"
     )
@@ -500,8 +501,7 @@ async def test_playback_queue_state_listeners_and_coordinator_commands(
         assert len(coord.media_favorite_overrides) <= 32
         assert "library://track/old_0" not in coord.media_favorite_overrides
         assert "library://track/cap_new" in coord.media_favorite_overrides
-        fav_add_svc_calls.clear()
-        fav_rem_svc_calls.clear()
+        btn_press_calls.clear()
 
         # Pause command syncs persisted media position cleanly
         coord.last_media_position = 51.0
@@ -591,20 +591,27 @@ async def test_playback_queue_state_listeners_and_coordinator_commands(
             "shuffle": False,
         }
 
-        # 8. favorite_toggle falls back to music_assistant.add_to_favorites / remove_from_favorites
+        # 8. favorite_toggle prefers native button.<player>_favorite_current_song for add & degrades cleanly without mass
+        ma_ent_reg = er.async_get(hass).async_get("media_player.ma_pocket")
+        assert ma_ent_reg is not None and ma_ent_reg.device_id is not None
+        er.async_get(hass).async_get_or_create(
+            "button",
+            "music_assistant",
+            "ma_pocket_fav_btn",
+            suggested_object_id="ma_pocket_favorite_current_song",
+            config_entry=ma_entry,
+            device_id=ma_ent_reg.device_id,
+            translation_key="favorite_now_playing",
+        )
         ma_entry.runtime_data = None
+        btn_press_calls.clear()
         await execute_coordinator_media_command(coord, "favorite_toggle")
-        assert len(fav_add_svc_calls) == 1
-        assert fav_add_svc_calls[0].data == {
-            "entity_id": "media_player.ma_pocket",
-            "media_id": "library://track/321",
+        assert len(btn_press_calls) == 1
+        assert btn_press_calls[0].data == {
+            "entity_id": "button.ma_pocket_favorite_current_song",
         }
+        # Unfavorite without `mass` degrades cleanly without raising
         await execute_coordinator_media_command(coord, "favorite_toggle")
-        assert len(fav_rem_svc_calls) == 1
-        assert fav_rem_svc_calls[0].data == {
-            "entity_id": "media_player.ma_pocket",
-            "media_id": "library://track/321",
-        }
 
         # 9. play respects resuming_guard_until early return
         coord.resuming_guard_until = time.monotonic() + 60.0
@@ -923,17 +930,19 @@ async def test_linking_helpers_sendspin_mass_identity_and_grace_timer(hass: Any)
     assert suggest_ma_player((None, "BoardX"), [("media_player.a", "Latter", "BoardX")]) is None
     assert suggest_ma_player(("Latter", ""), [("media_player.a", "Latter", "BoardX")]) is None
 
-    # 3. _lookup_mass_player error handling and iterable list fallback
+    # 3. lookup_mass_player error handling and iterable list fallback
     class _BoomPlayers:
         def get(self, _pid: str) -> Any:
             raise RuntimeError("lookup failed")
 
-    assert _lookup_mass_player(SimpleNamespace(players=_BoomPlayers()), "p1") is None
+    with patch("custom_components.latter.media.ma_backend.get_ma_mass_client", return_value=SimpleNamespace(players=_BoomPlayers())):
+        assert lookup_mass_player(hass, "p1") is None
     iter_mass = SimpleNamespace(
         players=[{"player_id": "p0"}, {"player_id": "p2", "name": "Found"}]
     )
-    assert _lookup_mass_player(iter_mass, "p2") == {"player_id": "p2", "name": "Found"}
-    assert _lookup_mass_player(iter_mass, "missing") is None
+    with patch("custom_components.latter.media.ma_backend.get_ma_mass_client", return_value=iter_mass):
+        assert lookup_mass_player(hass, "p2") == {"player_id": "p2", "name": "Found"}
+        assert lookup_mass_player(hass, "missing") is None
 
     # 4. get_ma_mass_client direct runtime_data (no .mass wrapper) & resolve_ma_queue_id_sync
     direct_runtime = SimpleNamespace(
@@ -1144,7 +1153,7 @@ async def test_linking_hub_peers_pending_sendspin_cache_and_healing(
         )
         assert resolve_ma_counterpart_entity(hass, "media_player.pocket_assistant_music") is None
         repaired = domain_data.ma_counterpart_cache["media_player.pocket_assistant_music"]
-        assert isinstance(repaired, tuple) and len(repaired) == 3
+        assert isinstance(repaired, tuple) and len(repaired) == 4
 
         # 5. async_heal_coordinator_ma_links re-entrancy guard returns early when flag is set
         domain_data.healing_ma_links = True

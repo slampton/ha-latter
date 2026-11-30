@@ -551,7 +551,7 @@ class LatterCoordinator:
         self._persisted_media_position: float = 0.0
         self._resuming_guard_until: float = 0.0
         self._local_needs_cold_resume: bool = True
-        self._browsed_album_track_uris: list[str] = []
+        self._browsed_container: tuple[str, str, frozenset[str]] | None = None
         self._lyrics_watch_active: bool = False
         self._last_pushed_lyrics_key: str = ""
         self._media_favorite_overrides: dict[str, tuple[bool, bool | None]] = {}
@@ -891,12 +891,12 @@ class LatterCoordinator:
         self._resuming_guard_until = float(value)
 
     @property
-    def browsed_album_track_uris(self) -> list[str]:
-        return self._browsed_album_track_uris
+    def browsed_container(self) -> tuple[str, str, frozenset[str]] | None:
+        return self._browsed_container
 
-    @browsed_album_track_uris.setter
-    def browsed_album_track_uris(self, value: list[str]) -> None:
-        self._browsed_album_track_uris = list(value)
+    @browsed_container.setter
+    def browsed_container(self, value: tuple[str, str, frozenset[str]] | None) -> None:
+        self._browsed_container = value
 
     @property
     def last_art_track_key(self) -> str:

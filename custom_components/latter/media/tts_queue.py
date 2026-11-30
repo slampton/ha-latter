@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Sequence
 import logging
 from typing import Any, Final
 
@@ -23,14 +22,13 @@ from homeassistant.helpers.event import async_track_state_change_event
 
 from ..const import DOMAIN
 from ..hub_registry import get_area_state_index, iter_coordinators, peek_domain_data
-from .browse import async_browse_media_items, async_lookup_ma_track_uri, extract_item_dict
+from .browse import async_lookup_ma_track_uri
 from .linking import (
-    get_ma_mass_client,
     is_music_assistant_player,
     resolve_ma_counterpart_entity,
-    resolve_ma_queue_id_sync,
     safe_float,
 )
+from .ma_backend import async_queue_mutate, read_live_ma_queue_state_sync
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -162,44 +160,6 @@ async def _async_query_ma_queue_for_resume(
         return [], "", "", "", pos
 
 
-async def _async_expand_album_tail_uris(
-    hass: HomeAssistant,
-    speaker_entity_id: str,
-    cur_uri: str,
-    eff_album_ref: str,
-    fallbacks: tuple[str, str, str],
-) -> list[str]:
-    last_title, last_artist, last_album = fallbacks
-    try:
-        raw_tracks = await async_browse_media_items(
-            hass,
-            "album_tracks",
-            speaker_entity_id,
-            speaker_entity_id,
-            speaker_entity_id,
-            search=eff_album_ref,
-            fallback_title=last_title,
-            fallback_artist=last_artist,
-            fallback_album=last_album,
-        )
-        track_slots = [
-            s
-            for s in (raw_tracks or [])
-            if isinstance(s, dict) and s.get("type") == "track" and s.get("id")
-        ]
-        if len(track_slots) <= 1:
-            return []
-        track_uris = [str(s["id"]) for s in track_slots]
-        if cur_uri in track_uris:
-            return track_uris[track_uris.index(cur_uri) :]
-        active_indices = [i for i, s in enumerate(track_slots) if s.get("active")]
-        if active_indices:
-            return track_uris[active_indices[0] :]
-    except Exception as err:  # noqa: BLE001
-        _LOGGER.debug("Album tail expansion on resume for '%s' failed: %s", eff_album_ref, err)
-    return []
-
-
 async def async_find_queue_resume_items(
     hass: HomeAssistant,
     speaker_entity_id: str,
@@ -209,14 +169,18 @@ async def async_find_queue_resume_items(
     last_media_title: str = "",
     last_media_artist: str = "",
     last_media_album: str = "",
-) -> tuple[list[str], float]:
-    """Query Music Assistant queue or album context to preserve upcoming tracks on cold resume."""
+) -> tuple[list[str], float, str | None, str | None]:
+    """Resolve a lightweight fallback replay target if MA's persistent queue is empty.
+
+    Returns `(resume_uris, resume_pos, container_uri, start_item)`.
+    """
+    _ = last_media_album
     ma_entity = resolve_ma_counterpart_entity(hass, speaker_entity_id)
     direct_uris, cur_uri, next_uri, album_ref, pos = await _async_query_ma_queue_for_resume(
         hass, ma_entity, last_media_position
     )
     if direct_uris:
-        return direct_uris, pos
+        return direct_uris, pos, None, None
 
     if not cur_uri and last_media_uri and not is_ephemeral_announcement_uri(last_media_uri):
         cur_uri = last_media_uri
@@ -229,69 +193,19 @@ async def async_find_queue_resume_items(
             pos = last_media_position
 
     if not cur_uri:
-        return [], last_media_position
+        return [], last_media_position, None, None
 
-    eff_album_ref = album_ref or last_media_album.strip()
-    if eff_album_ref and parse_media_uri_type(cur_uri) in ("", "track"):
-        expanded = await _async_expand_album_tail_uris(
-            hass,
-            speaker_entity_id,
-            cur_uri,
-            eff_album_ref,
-            (last_media_title, last_media_artist, last_media_album),
-        )
-        if expanded:
-            return expanded, pos
+    # Use MA's native `start_item` when an album URI is available on the queue item.
+    if album_ref and "://" in album_ref and parse_media_uri_type(cur_uri) in ("", "track"):
+        return [cur_uri], pos, album_ref, cur_uri
 
     if next_uri and next_uri != cur_uri:
-        return [cur_uri, next_uri], pos
-    return [cur_uri], pos
-
-
-async def _async_expand_and_play_container(
-    hass: HomeAssistant,
-    target_spk: str,
-    ma_target: str,
-    container: tuple[str, str, str],
-    *,
-    radio_mode: bool,
-) -> bool:
-    media_id, eff_type, norm_enqueue = container
-    try:
-        alb_uri = media_id
-        if eff_type == "artist":
-            album_slots = await async_browse_media_items(
-                hass, "artist_albums", target_spk, target_spk, target_spk, search=media_id
-            )
-            if not album_slots or not album_slots[0].get("id"):
-                return False
-            alb_uri = str(album_slots[0]["id"])
-        raw_tracks = await async_browse_media_items(
-            hass, "album_tracks", target_spk, target_spk, target_spk, search=alb_uri
-        )
-        track_uris = [str(s["id"]) for s in (raw_tracks or []) if s.get("id")]
-        if not track_uris:
-            return False
-        fb_payload: dict[str, Any] = {
-            ATTR_ENTITY_ID: ma_target,
-            "media_id": track_uris[0] if radio_mode else track_uris,
-            "media_type": "track",
-            "enqueue": norm_enqueue or "replace",
-        }
-        if radio_mode:
-            fb_payload["radio_mode"] = True
-        await hass.services.async_call("music_assistant", "play_media", fb_payload, blocking=True)
-        return True
-    except Exception as err:  # noqa: BLE001
-        _LOGGER.debug(
-            "Fallback container track expansion for %s (%s) failed: %s", media_id, eff_type, err
-        )
-        return False
+        return [cur_uri, next_uri], pos, None, None
+    return [cur_uri], pos, None, None
 
 
 async def _async_try_ma_play_media(
     hass: HomeAssistant,
-    target_spk: str,
     ma_target: str | None,
     req: tuple[str | list[str], str, str],
     *,
@@ -324,17 +238,7 @@ async def _async_try_ma_play_media(
             ma_target,
             err,
         )
-        return bool(
-            isinstance(media_id, str)
-            and eff_type in ("artist", "album")
-            and await _async_expand_and_play_container(
-                hass,
-                target_spk,
-                ma_target,
-                (media_id, eff_type, norm_enqueue),
-                radio_mode=radio_mode,
-            )
-        )
+        return False
 
 
 async def async_play_media_with_ma_fallback(
@@ -346,7 +250,7 @@ async def async_play_media_with_ma_fallback(
     radio_mode: bool = False,
     start_item: str | None = None,
 ) -> None:
-    """Play media via Music Assistant, expanding full artist/album containers without track caps."""
+    """Play media natively via Music Assistant (with HA `media_player.play_media` fallback for non-Sendspin)."""
     if isinstance(media_id, list):
         cleaned_ids = [str(x).strip() for x in media_id if str(x or "").strip()]
         if not cleaned_ids:
@@ -369,7 +273,6 @@ async def async_play_media_with_ma_fallback(
 
     if await _async_try_ma_play_media(
         hass,
-        target_spk,
         ma_target,
         (media_id, eff_type, norm_enqueue),
         radio_mode=radio_mode,
@@ -603,7 +506,24 @@ async def async_resume_idle_speaker_queue(
         return True
 
     cur_state = hass.states.get(speaker_entity_id)
-    resume_uris, resume_pos = await async_find_queue_resume_items(
+    live_q = read_live_ma_queue_state_sync(hass, ma_entity) if ma_entity else None
+    if (
+        ma_entity
+        and live_q is not None
+        and live_q.item_count is not None
+        and live_q.item_count > 0
+        and not already_tried_ma
+    ):
+        try:
+            await hass.services.async_call(
+                "media_player", "media_play", {ATTR_ENTITY_ID: ma_entity}, blocking=True
+            )
+            if await _async_wait_entities_playing(hass, watched_entities, _COUNTERPART_PLAY_WAIT_S):
+                return True
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.debug("Persistent MA queue media_play on %s failed: %s", ma_entity, err)
+
+    resume_uris, resume_pos, container_uri, start_item = await async_find_queue_resume_items(
         hass,
         speaker_entity_id,
         last_media_uri,
@@ -616,8 +536,16 @@ async def async_resume_idle_speaker_queue(
         _LOGGER.debug("No resumable queue URI found for idle speaker '%s'", speaker_entity_id)
         return False
 
-    play_payload: str | list[str] = resume_uris[0] if len(resume_uris) == 1 else resume_uris
-    eff_media_type = "track" if len(resume_uris) > 1 else (last_media_type or "music")
+    play_payload: str | list[str] = (
+        container_uri
+        if container_uri
+        else (resume_uris[0] if len(resume_uris) == 1 else resume_uris)
+    )
+    eff_media_type = (
+        parse_media_uri_type(container_uri) or "album"
+        if container_uri
+        else ("track" if len(resume_uris) > 1 else (last_media_type or "music"))
+    )
     play_target = ma_entity or speaker_entity_id
     try:
         if hass.services.has_service("music_assistant", "play_media") and (
@@ -628,7 +556,8 @@ async def async_resume_idle_speaker_queue(
                 play_target,
                 play_payload,
                 media_type=eff_media_type,
-                enqueue="replace" if len(resume_uris) > 1 else None,
+                enqueue="replace" if (container_uri or len(resume_uris) > 1) else None,
+                start_item=start_item,
             )
         else:
             await hass.services.async_call(
@@ -659,92 +588,6 @@ async def async_resume_idle_speaker_queue(
     return True
 
 
-_QUEUE_PAGE_LIMIT: Final[int] = 100
-_QUEUE_MAX_SCAN: Final[int] = 500
-
-
-async def _async_resolve_ma_queue_context(
-    hass: HomeAssistant, ma_target: str
-) -> tuple[Any | None, str, dict[str, Any]]:
-    mass = get_ma_mass_client(hass)
-    q_data: dict[str, Any] = {}
-    queue_id = ""
-    if ma_target and hass.services.has_service("music_assistant", "get_queue"):
-        try:
-            resp = await hass.services.async_call(
-                "music_assistant",
-                "get_queue",
-                {ATTR_ENTITY_ID: ma_target},
-                blocking=True,
-                return_response=True,
-            )
-            cand = (resp.get(ma_target) or resp) if isinstance(resp, dict) else None
-            if isinstance(cand, dict):
-                q_data = cand
-                queue_id = str(q_data.get("queue_id") or "").strip()
-        except Exception as err:  # noqa: BLE001
-            _LOGGER.debug("music_assistant.get_queue context lookup failed: %s", err)
-    queue_id = queue_id or resolve_ma_queue_id_sync(hass, ma_target, mass) or ma_target
-    return mass, queue_id, q_data
-
-
-async def _async_resolve_queue_next_shift(
-    pqs: Any, queue_id: str, q_data: dict[str, Any], clean_qid: str
-) -> int:
-    cur_raw = q_data.get("current_item")
-    cur_qid = (
-        str(extract_item_dict(cur_raw).get("queue_item_id") or "").strip()
-        if cur_raw is not None
-        else ""
-    )
-    items_list: list[dict[str, Any]] = []
-    if hasattr(pqs, "fetch_player_queue_items"):
-        for page_offset in range(0, _QUEUE_MAX_SCAN, _QUEUE_PAGE_LIMIT):
-            fetched = await pqs.fetch_player_queue_items(
-                queue_id, limit=_QUEUE_PAGE_LIMIT, offset=page_offset
-            )
-            if not (isinstance(fetched, Sequence) and not isinstance(fetched, (str, bytes))):
-                break
-            batch = [extract_item_dict(x) for x in fetched]
-            items_list.extend(batch)
-            found_target = any(
-                str(it.get("queue_item_id") or "").strip() == clean_qid for it in items_list
-            )
-            found_cur = (
-                not cur_qid
-                or isinstance(q_data.get("current_index"), int)
-                or any(str(it.get("queue_item_id") or "").strip() == cur_qid for it in items_list)
-            )
-            if (found_target and found_cur) or len(batch) < _QUEUE_PAGE_LIMIT:
-                break
-    if not items_list:
-        for list_key in ("queue_items", "items"):
-            if isinstance(cand_l := q_data.get(list_key), list):
-                items_list = [extract_item_dict(x) for x in cand_l]
-                break
-    item_index = next(
-        (idx for idx, it in enumerate(items_list) if str(it.get("queue_item_id") or "").strip() == clean_qid),
-        -1,
-    )
-    if item_index < 0:
-        return 0
-
-    current_index: int | None = None
-    raw_cur_idx = q_data.get("current_index")
-    if isinstance(raw_cur_idx, int) and not isinstance(raw_cur_idx, bool):
-        current_index = raw_cur_idx
-    elif hasattr(pqs, "get") and (q_obj := pqs.get(queue_id)) is not None:
-        cand_idx = getattr(q_obj, "current_index", None)
-        if isinstance(cand_idx, int) and not isinstance(cand_idx, bool):
-            current_index = cand_idx
-    if current_index is None:
-        current_index = next(
-            (idx for idx, it in enumerate(items_list) if cur_qid and str(it.get("queue_item_id") or "").strip() == cur_qid),
-            0,
-        )
-    return (current_index - item_index) if item_index < current_index else ((current_index + 1) - item_index)
-
-
 async def async_handle_queue_mutation_command(
     hass: HomeAssistant,
     cmd: str,
@@ -758,38 +601,14 @@ async def async_handle_queue_mutation_command(
     clean_qid = str(queue_item_id or "").strip()
     if not clean_qid or not ma_target:
         return True, False
-    mass, queue_id, q_data = await _async_resolve_ma_queue_context(hass, ma_target)
-    pqs = getattr(mass, "player_queues", None) if mass is not None else None
-    if pqs is None or not queue_id:
-        return True, False
-
-    notified = False
-    if cmd == "queue_play":
-        await pqs.play_index(queue_id, clean_qid)
-        notified = True
-    elif cmd == "queue_delete":
-        await pqs.delete_item(queue_id, item_id_or_index=clean_qid)
-        if (domain_data := peek_domain_data(hass)) is not None:
-            q_counts = domain_data.ma_queue_counts
-            if q_counts.get(ma_target, 0) > 0:
-                q_counts[ma_target] = q_counts[ma_target] - 1
-        notified = True
-    elif pos_shift is not None:
-        raw_shift_str = str(pos_shift).strip().lower()
-        shift_int = (
-            await _async_resolve_queue_next_shift(pqs, queue_id, q_data, clean_qid)
-            if raw_shift_str == "next"
-            else 0
-        )
-        if raw_shift_str != "next":
-            try:
-                shift_int = int(raw_shift_str)
-            except ValueError:
-                shift_int = 0
-        if shift_int != 0:
-            await pqs.move_item(queue_id, clean_qid, pos_shift=shift_int)
-            notified = True
-    return True, notified
+    mutated = await async_queue_mutate(
+        hass, ma_target, cmd, clean_qid, pos_shift=pos_shift
+    )
+    if mutated and cmd == "queue_delete" and (domain_data := peek_domain_data(hass)) is not None:
+        q_counts = domain_data.ma_queue_counts
+        if q_counts.get(ma_target, 0) > 0:
+            q_counts[ma_target] = q_counts[ma_target] - 1
+    return True, mutated
 
 
 def _collect_candidate_device_ids(

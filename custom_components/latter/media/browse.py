@@ -6,38 +6,60 @@ import asyncio
 from collections.abc import Iterable, Mapping, Sequence
 import logging
 import re
+import time
 from typing import Any, Final
 
-from homeassistant.const import ATTR_ENTITY_ID
 from homeassistant.core import HomeAssistant, State
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
-from ..hub_registry import get_area_state_index, get_domain_data
+from ..hub_registry import get_area_state_index, get_domain_data, peek_domain_data
 from .linking import (
-    get_ma_mass_client,
     resolve_ma_counterpart_entity,
-    resolve_ma_queue_id_sync,
     safe_int,
+    safe_opt_float,
 )
 from .lyrics import (
     BROWSE_LYRICS_BIO_CACHE as BROWSE_LYRICS_BIO_CACHE,
-    browse_track_lyrics_or_bio,
+    browse_track_bio,
     cache_get as cache_get,
     cache_put as cache_put,
-    call_ma_get_library,
     clear_lyrics_cache,
     extract_artist_name,
     extract_item_dict as extract_item_dict,
     get_ma_config_entry_id,
     resolve_speaker_playing_metadata,
 )
+from .ma_backend import (
+    async_call_ma_get_library as call_ma_get_library,
+    async_get_queue_items_page,
+    async_get_recently_played_items,
+    parse_media_uri_type,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
 ARTIST_SEPARATOR: Final = " - "
 NO_MA_PLAYER_TEXT: Final = "No Music Assistant player to browse with"
-_UNKNOWN_YEAR_SORT_FALLBACK: Final[int] = 9999
 _MUSIC_SUFFIX_LEN: Final[int] = 6
+_HA_FEATURE_GROUPING: Final[int] = 524288
+_BROWSE_CACHE_TTL_S: Final[float] = 45.0
+_BROWSE_CACHE_MAX_ENTRIES: Final[int] = 32
+_CACHEABLE_BROWSE_MODES: Final[frozenset[str]] = frozenset(
+    {
+        "favorites",
+        "playlist",
+        "artist",
+        "album",
+        "radio",
+        "podcast",
+        "audiobook",
+        "track",
+        "artist_albums",
+        "album_tracks",
+        "current_album_tracks",
+        "podcast_episodes",
+    }
+)
 
 LIBRARY_MEDIA_TYPES: set[str] = {
     "playlist",
@@ -60,9 +82,24 @@ _FAVORITE_MEDIA_TYPES: Final[tuple[str, ...]] = (
 )
 
 
-def clear_browse_cache() -> None:
+def invalidate_browse_cache(hass: HomeAssistant, mode: str | None = None) -> None:
+    """Invalidate all or one mode from the bounded per-Hub TTL browse cache."""
+    domain_data = peek_domain_data(hass)
+    if domain_data is None:
+        return
+    if mode is None:
+        domain_data.ma_browse_cache.clear()
+        return
+    mode_low = mode.strip().lower()
+    for key in [k for k in domain_data.ma_browse_cache if k and k[0] == mode_low]:
+        domain_data.ma_browse_cache.pop(key, None)
+
+
+def clear_browse_cache(hass: HomeAssistant | None = None) -> None:
     """Clear the bounded LRU browse & lyrics caches on unload."""
     clear_lyrics_cache()
+    if hass is not None:
+        invalidate_browse_cache(hass)
 
 
 def choose_browse_entity(
@@ -258,6 +295,47 @@ def _format_local_speaker_name(hass: HomeAssistant, state_obj: State) -> str:
     return friendly
 
 
+def _resolve_active_speaker_group_members(
+    hass: HomeAssistant, active_speaker: str
+) -> set[str]:
+    """Return the set of MA/HA speaker entity IDs in the active group (empty if ungrouped)."""
+    if not active_speaker:
+        return set()
+    active_ma = resolve_ma_counterpart_entity(hass, active_speaker)
+    for cand in (active_ma, active_speaker):
+        if not cand or (st := hass.states.get(cand)) is None:
+            continue
+        raw = st.attributes.get("group_members")
+        if isinstance(raw, (list, tuple, set)):
+            members = {str(x).strip() for x in raw if str(x or "").strip()}
+            if len(members) > 1:
+                return members
+    return set()
+
+
+def _speaker_volume_and_grouping(
+    hass: HomeAssistant,
+    state_obj: State,
+    *,
+    is_local: bool,
+    local_ma: str | None,
+) -> tuple[int, bool]:
+    """Return `(volume_pct_or_neg1, supports_grouping)` for a speaker row."""
+    ma_st = hass.states.get(local_ma) if (is_local and local_ma and local_ma != state_obj.entity_id) else None
+    vol_val = safe_opt_float(state_obj.attributes.get("volume_level"))
+    if vol_val is None and ma_st is not None:
+        vol_val = safe_opt_float(ma_st.attributes.get("volume_level"))
+    vol_pct = max(0, min(100, round(vol_val * 100.0))) if vol_val is not None else -1
+
+    feats = safe_int(
+        (ma_st.attributes.get("supported_features") if ma_st is not None else None)
+        or state_obj.attributes.get("supported_features"),
+        0,
+    )
+    can_group = bool(feats & _HA_FEATURE_GROUPING)
+    return vol_pct, can_group
+
+
 async def _browse_speakers(
     hass: HomeAssistant, active_speaker: str, last_speaker: str, local_speaker: str
 ) -> list[dict[str, Any]]:
@@ -268,6 +346,7 @@ async def _browse_speakers(
         and (st_loc := hass.states.get(local_speaker)) is not None
         and st_loc.state not in ("unavailable", "unknown")
     )
+    active_group = _resolve_active_speaker_group_members(hass, active_speaker)
 
     ent_reg = er.async_get(hass)
     ranked_rows: list[tuple[tuple[bool, bool, bool, str], dict[str, Any]]] = []
@@ -290,6 +369,15 @@ async def _browse_speakers(
         )
         is_active = (active_speaker in local_ids) if is_local else (ent_id == active_speaker)
         is_last = (last_speaker in local_ids) if is_local else (ent_id == last_speaker)
+        vol_pct, can_group = _speaker_volume_and_grouping(
+            hass, state_obj, is_local=is_local, local_ma=local_ma
+        )
+        in_group = bool(active_group & local_ids) if is_local else (ent_id in active_group)
+        slot_type = (
+            "speaker_grouped"
+            if in_group
+            else ("speaker" if can_group else "speaker_nogroup")
+        )
         sort_key = (not is_local, not is_active, not is_last, friendly.lower())
         ranked_rows.append(
             (
@@ -297,8 +385,9 @@ async def _browse_speakers(
                 {
                     "name": friendly,
                     "id": local_speaker if (is_local and local_speaker) else ent_id,
-                    "type": "speaker",
+                    "type": slot_type,
                     "active": is_active,
+                    "level": vol_pct,
                 },
             )
         )
@@ -344,22 +433,10 @@ async def _browse_library_category(
     raw_items = await call_ma_get_library(
         hass, config_entry_id, mode, limit=500, order_by=order_by
     )
-
-    if mode == "album":
-        if album_sort == "year_desc":
-            raw_items.sort(
-                key=lambda x: (safe_int(x.get("year"), 0), str(x.get("name") or "").lower()),
-                reverse=True,
-            )
-        elif album_sort == "year":
-            raw_items.sort(
-                key=lambda x: (
-                    safe_int(x.get("year") or _UNKNOWN_YEAR_SORT_FALLBACK, _UNKNOWN_YEAR_SORT_FALLBACK),
-                    str(x.get("name") or "").lower(),
-                )
-            )
-        else:
-            raw_items.sort(key=lambda x: str(x.get("name") or "").lower())
+    # Trust Music Assistant's native SQL `year`/`year_desc` ordering (HA strips `year`
+    # from get_library responses); only apply case-insensitive name sort for `name` mode.
+    if mode == "album" and album_sort not in ("year_desc", "year"):
+        raw_items.sort(key=lambda x: str(x.get("name") or x.get("title") or "").lower())
 
     results: list[dict[str, Any]] = []
     for item in raw_items:
@@ -367,10 +444,23 @@ async def _browse_library_category(
         name = str(item.get("name") or item.get("title") or "")
         if not uri or not name:
             continue
-        year = item.get("year")
-        display_name = f"{name} ({year})" if (mode == "album" and year) else name
-        results.append({"name": display_name, "id": uri, "type": mode, "active": False})
+        results.append({"name": name, "id": uri, "type": mode, "active": False})
     return results
+
+
+def _album_matches_artist(item: dict[str, Any], artist_low: str, artist_uri: str) -> bool:
+    if artist_uri and any(
+        extract_item_dict(x).get("uri") == artist_uri for x in (item.get("artists") or [])
+    ):
+        return True
+    if not artist_low:
+        return False
+    if extract_artist_name(item).strip().lower() == artist_low:
+        return True
+    return any(
+        str(extract_item_dict(x).get("name") or "").strip().lower() == artist_low
+        for x in (item.get("artists") or [])
+    )
 
 
 async def _browse_artist_albums(
@@ -383,6 +473,33 @@ async def _browse_artist_albums(
     artist_query = artist_search.strip()
     if not artist_query:
         return []
+    order_by = artist_album_sort if artist_album_sort in ("year", "year_desc") else "name"
+
+    # Single-query native MA library path when browsing by artist name (works without a live player).
+    if "://" not in artist_query:
+        artist_low = artist_query.lower()
+        raw_albums = await call_ma_get_library(
+            hass, config_entry_id, "album", search=artist_query, limit=500, order_by=order_by
+        )
+        matched = [
+            a for a in raw_albums if _album_matches_artist(a, artist_low, "")
+        ]
+        if matched:
+            rows = [
+                (
+                    strip_artist_prefix(str(a.get("name") or a.get("title") or "").strip(), artist_query),
+                    str(a.get("uri") or a.get("media_content_id") or "").strip(),
+                )
+                for a in matched
+            ]
+            rows = [(n, u) for n, u in rows if n and u]
+            if order_by == "name":
+                rows.sort(key=lambda r: r[0].lower())
+            return [{"name": n, "id": u, "type": "album", "active": False} for n, u in rows]
+
+    # URI-based or fallback browse_media path when artist_query is a URI or unmatched by album search.
+    if not browse_entity:
+        return text_slot(NO_MA_PLAYER_TEXT)
     artist_uri = artist_query if "://" in artist_query else ""
     if not artist_uri:
         artists = await call_ma_get_library(
@@ -417,7 +534,7 @@ async def _browse_artist_albums(
         year_order = [
             str(a.get("uri") or "")
             for a in ranked
-            if any(extract_item_dict(x).get("uri") == artist_uri for x in a.get("artists") or [])
+            if _album_matches_artist(a, artist_name.lower(), artist_uri)
         ]
     return artist_album_slots(node["children"], artist_name, artist_album_sort, year_order)
 
@@ -453,84 +570,15 @@ async def _browse_album_tracks(
         if not album_uri:
             return text_slot("Album not found in the library")
 
-    node = await _browse_ma_node(hass, browse_entity, "album", album_uri)
-    return album_track_slots(node["children"], current_track_title) if node else []
-
-
-async def _fetch_ma_queue_metadata_and_items(
-    hass: HomeAssistant, ma_target: str, mass: Any | None, limit: int, offset: int
-) -> tuple[dict[str, Any], str, list[dict[str, Any]]]:
-    q_data: dict[str, Any] = {}
-    current_queue_item_id = ""
-    queue_id = ""
-    if hass.services.has_service("music_assistant", "get_queue"):
-        try:
-            resp = await hass.services.async_call(
-                "music_assistant",
-                "get_queue",
-                {ATTR_ENTITY_ID: ma_target},
-                blocking=True,
-                return_response=True,
-            )
-            cand_q = (resp.get(ma_target) or resp) if isinstance(resp, dict) else None
-            if isinstance(cand_q, dict):
-                q_data = cand_q
-                queue_id = str(q_data.get("queue_id") or "").strip()
-                if (cur_raw := q_data.get("current_item")) is not None:
-                    current_queue_item_id = str(
-                        extract_item_dict(cur_raw).get("queue_item_id") or ""
-                    ).strip()
-        except Exception as err:  # noqa: BLE001
-            _LOGGER.debug("music_assistant.get_queue failed: %s", err)
-
-    queue_id = queue_id or resolve_ma_queue_id_sync(hass, ma_target, mass)
-    raw_queue_items: list[dict[str, Any]] = []
-    pqs = getattr(mass, "player_queues", None) if mass is not None else None
-    if pqs is not None:
-        eff_qid = queue_id or ma_target
-        if not current_queue_item_id and hasattr(pqs, "get"):
-            try:
-                q_obj = pqs.get(eff_qid)
-                cur_obj = getattr(q_obj, "current_item", None) if q_obj is not None else None
-                if cur_obj is not None:
-                    current_queue_item_id = str(
-                        extract_item_dict(cur_obj).get("queue_item_id") or ""
-                    ).strip()
-            except (AttributeError, KeyError, TypeError, ValueError, RuntimeError) as err:
-                _LOGGER.debug("Reading current queue item for %s skipped: %s", eff_qid, err)
-        if eff_qid and hasattr(pqs, "fetch_player_queue_items"):
-            try:
-                fetched = await pqs.fetch_player_queue_items(eff_qid, limit=limit, offset=offset)
-                if isinstance(fetched, Sequence) and not isinstance(fetched, (str, bytes)):
-                    raw_queue_items = [extract_item_dict(x) for x in fetched]
-            except Exception as err:  # noqa: BLE001
-                _LOGGER.debug(
-                    "mass.player_queues.fetch_player_queue_items(%s) failed: %s", eff_qid, err
-                )
-    return q_data, current_queue_item_id, raw_queue_items
-
-
-def _fallback_queue_items_from_get_queue(q_data: dict[str, Any]) -> list[dict[str, Any]]:
-    for list_key in ("queue_items", "items"):
-        cand_list = q_data.get(list_key)
-        if isinstance(cand_list, list) and cand_list:
-            return [extract_item_dict(x) for x in cand_list]
-    out: list[dict[str, Any]] = []
-    if (cur_raw := q_data.get("current_item")) is not None and (
-        cur_d := extract_item_dict(cur_raw)
-    ):
-        out.append(cur_d)
-    if (
-        (nxt_raw := q_data.get("next_item")) is not None
-        and (nxt_d := extract_item_dict(nxt_raw))
-        and (
-            not out
-            or not nxt_d.get("queue_item_id")
-            or nxt_d.get("queue_item_id") != out[0].get("queue_item_id")
-        )
-    ):
-        out.append(nxt_d)
-    return out
+    container_type = parse_media_uri_type(album_uri) or "album"
+    node = await _browse_ma_node(hass, browse_entity, container_type, album_uri)
+    if not node:
+        return []
+    slots = album_track_slots(node["children"], current_track_title)
+    for slot in slots:
+        slot["container_id"] = album_uri
+        slot["container_type"] = container_type
+    return slots
 
 
 async def _browse_active_queue(
@@ -544,26 +592,14 @@ async def _browse_active_queue(
     ma_target = resolve_ma_counterpart_entity(hass, speaker)
     if not ma_target:
         return []
-    mass = get_ma_mass_client(hass)
-    if not hass.services.has_service("music_assistant", "get_queue") and mass is None:
-        return []
-
-    q_data, current_queue_item_id, raw_queue_items = await _fetch_ma_queue_metadata_and_items(
-        hass, ma_target, mass, limit, offset
-    )
-    if not raw_queue_items and q_data:
-        raw_queue_items = _fallback_queue_items_from_get_queue(q_data)
-
-    raw_count = q_data.get("items")
+    page = await async_get_queue_items_page(hass, ma_target, limit=limit, offset=offset)
     q_counts = get_domain_data(hass).ma_queue_counts
-    if isinstance(raw_count, int) and not isinstance(raw_count, bool):
-        q_counts[ma_target] = max(0, raw_count)
-    elif offset == 0:
-        q_counts[ma_target] = len(raw_queue_items)
+    if page.total_items > 0 or offset == 0:
+        q_counts[ma_target] = max(0, page.total_items)
 
     cur_lower = current_track_title.strip().lower()
     results: list[dict[str, Any]] = []
-    for item in raw_queue_items:
+    for item in page.items:
         media_item = extract_item_dict(item.get("media_item") or {})
         name = str(
             item.get("media_title")
@@ -589,8 +625,8 @@ async def _browse_active_queue(
             continue
         queue_item_id = str(item.get("queue_item_id") or "").strip()
         is_current = (
-            bool(queue_item_id and queue_item_id == current_queue_item_id)
-            if current_queue_item_id
+            bool(queue_item_id and queue_item_id == page.current_item_id)
+            if page.current_item_id
             else bool(cur_lower and name.lower() == cur_lower)
         )
         results.append(
@@ -634,16 +670,8 @@ async def _browse_podcast_episodes(
     podcast_uri = podcast_uri or podcast_ref
 
     node = await _browse_ma_node(hass, browse_entity, "podcast", podcast_uri)
-    raw_episodes = node["children"] if node else []
-    if any(
-        x.get("position") is not None or x.get("track_number") is not None
-        for x in raw_episodes
-    ):
-        raw_episodes.sort(
-            key=lambda x: safe_int(x.get("position") or x.get("track_number"), 0),
-            reverse=(podcast_sort != "oldest"),
-        )
-    elif podcast_sort == "oldest":
+    raw_episodes = list(node["children"]) if node else []
+    if podcast_sort == "oldest":
         raw_episodes.reverse()
 
     cur_lower = current_track_title.strip().lower()
@@ -653,12 +681,15 @@ async def _browse_podcast_episodes(
         uri = str(ep.get("uri") or ep.get("media_content_id") or "")
         if not name or not uri:
             continue
+        clean_name = re.sub(r"^\d{4}-\d{2}-\d{2}\s*[-:]\s*", "", name)
         results.append(
             {
-                "name": re.sub(r"^\d{4}-\d{2}-\d{2}\s*[-:]\s*", "", name),
+                "name": clean_name,
                 "id": uri,
                 "type": "podcast_episode",
-                "active": bool(cur_lower and name.strip().lower() == cur_lower),
+                "active": bool(cur_lower and cur_lower in (name.strip().lower(), clean_name.strip().lower())),
+                "container_id": podcast_uri,
+                "container_type": "podcast",
             }
         )
     return results
@@ -674,6 +705,8 @@ async def _dispatch_library_browse_mode(
     search, album_sort, artist_album_sort, current_title, current_artist = params
     if mode == "favorites":
         return await _browse_favorites(hass, config_entry_id)
+    if mode == "recently_played":
+        return await async_get_recently_played_items(hass, config_entry_id, limit=40)
     if mode in LIBRARY_MEDIA_TYPES:
         return await _browse_library_category(hass, config_entry_id, mode, album_sort)
     if mode == "artist_albums":
@@ -692,6 +725,57 @@ async def _dispatch_library_browse_mode(
     return []
 
 
+def _refresh_cached_active_flags(
+    mode: str, cached_rows: list[dict[str, Any]], current_title: str
+) -> list[dict[str, Any]]:
+    if mode not in ("album_tracks", "current_album_tracks", "podcast_episodes"):
+        return [dict(r) for r in cached_rows]
+    cur_low = current_title.strip().lower()
+    out: list[dict[str, Any]] = []
+    for row in cached_rows:
+        copy = dict(row)
+        if copy.get("type") in ("track", "podcast_episode"):
+            raw_name = str(copy.get("name") or "").strip().lower()
+            stripped = re.sub(r"^\d+\.\s*", "", raw_name)
+            copy["active"] = bool(cur_low and cur_low in (raw_name, stripped))
+        out.append(copy)
+    return out
+
+
+def _browse_cache_key(
+    mode: str,
+    config_entry_id: str | None,
+    params: tuple[str, str, str, str, str, str, str],
+) -> tuple[str, ...] | None:
+    if mode not in _CACHEABLE_BROWSE_MODES:
+        return None
+    search, album_sort, artist_album_sort, podcast_sort, _cur_t, cur_artist, cur_album = params
+    eff_search = (search.strip() or cur_album.strip()) if mode == "current_album_tracks" else search.strip()
+    sort_tok = (
+        album_sort
+        if mode == "album"
+        else (
+            artist_album_sort
+            if mode == "artist_albums"
+            else (podcast_sort if mode == "podcast_episodes" else "")
+        )
+    )
+    artist_tok = cur_artist.strip().lower() if mode == "current_album_tracks" else ""
+    return (mode, str(config_entry_id or ""), eff_search.lower(), sort_tok, artist_tok)
+
+
+def _put_browse_cache(
+    hass: HomeAssistant, cache_key: tuple[str, ...], items: list[dict[str, Any]]
+) -> None:
+    if not items or (len(items) == 1 and items[0].get("type") == "text"):
+        return
+    cache = get_domain_data(hass).ma_browse_cache
+    cache.pop(cache_key, None)
+    cache[cache_key] = (time.monotonic(), [dict(r) for r in items])
+    while len(cache) > _BROWSE_CACHE_MAX_ENTRIES:
+        cache.pop(next(iter(cache)), None)
+
+
 async def _dispatch_ma_browse_tail(
     hass: HomeAssistant,
     mode: str,
@@ -701,26 +785,44 @@ async def _dispatch_ma_browse_tail(
 ) -> list[dict[str, Any]]:
     local_speaker, default_speaker, speaker = speakers
     search, album_sort, artist_album_sort, podcast_sort, cur_title, cur_artist, cur_album = params
+
+    cache_key = _browse_cache_key(mode, config_entry_id, params)
+    if cache_key is not None:
+        cache = get_domain_data(hass).ma_browse_cache
+        if (entry := cache.get(cache_key)) is not None:
+            cached_ts, cached_rows = entry
+            if (time.monotonic() - cached_ts) < _BROWSE_CACHE_TTL_S:
+                return _refresh_cached_active_flags(mode, cached_rows, cur_title)
+            cache.pop(cache_key, None)
+
     browse_entity = ""
-    if mode in ("podcast_episodes", "artist_albums", "album_tracks", "current_album_tracks"):
+    if mode in ("podcast_episodes", "album_tracks", "current_album_tracks"):
         browse_entity = _ma_browse_entity(hass, [local_speaker, default_speaker, speaker]) or ""
         if not browse_entity:
             return text_slot(NO_MA_PLAYER_TEXT)
+    elif mode == "artist_albums":
+        browse_entity = _ma_browse_entity(hass, [local_speaker, default_speaker, speaker]) or ""
+
     if mode == "podcast_episodes":
-        return await _browse_podcast_episodes(
+        result = await _browse_podcast_episodes(
             hass, config_entry_id, browse_entity, search, (podcast_sort, cur_title)
         )
-    if not config_entry_id:
+    elif not config_entry_id:
         _LOGGER.warning("Music Assistant integration not found or not loaded in Home Assistant.")
         return []
-    eff_search = (search.strip() or cur_album) if mode == "current_album_tracks" else search
-    return await _dispatch_library_browse_mode(
-        hass,
-        mode,
-        config_entry_id,
-        browse_entity,
-        (eff_search, album_sort, artist_album_sort, cur_title, cur_artist),
-    )
+    else:
+        eff_search = (search.strip() or cur_album) if mode == "current_album_tracks" else search
+        result = await _dispatch_library_browse_mode(
+            hass,
+            mode,
+            config_entry_id,
+            browse_entity,
+            (eff_search, album_sort, artist_album_sort, cur_title, cur_artist),
+        )
+
+    if cache_key is not None:
+        _put_browse_cache(hass, cache_key, result)
+    return result
 
 
 async def async_browse_media_items(
@@ -756,12 +858,11 @@ async def async_browse_media_items(
         )
 
     config_entry_id = get_ma_config_entry_id(hass)
-    if mode in ("lyrics", "bio", "track_info"):
-        return await browse_track_lyrics_or_bio(
+    if mode == "bio":
+        return await browse_track_bio(
             hass,
             config_entry_id,
             speaker,
-            "bio" if mode == "track_info" else mode,
             search,
             current_title,
             current_artist,

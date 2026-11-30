@@ -70,16 +70,39 @@ export function renderDeviceAudioView(store: StudioStore): TemplateResult {
     Boolean(cfg.native_ble_tracking) && caps.is_roaming_device !== false;
   const dwellSeconds = Number(cfg.area_follow_dwell_s ?? 10);
 
-  const espNode = data?.esphome?.device?.node_name || cfg.device_slug || "";
-  const autoMaEntity = espNode ? `media_player.${espNode}` : "";
   const savedMa = String(cfg.ma_player_entity || "").trim();
+  const resolvedMa = String(live.resolved_ma_player || "").trim();
+  const maLinkSource = String(live.ma_link_source || "").trim();
   const maUnmatched = live.ma_link_matched === false;
-  const hasCustomMaOverride = Boolean(savedMa && savedMa !== autoMaEntity);
-  const showMaOverrideRow = maUnmatched || hasCustomMaOverride;
-  const maTargetName = autoMaEntity || store.t("dev_audio.ma_player_fallback_target");
+  const maPlayersCatalog = data?.catalog?.ma_players;
+  const showMaRow = Boolean(
+    (maPlayersCatalog && maPlayersCatalog.length > 0) ||
+      resolvedMa ||
+      savedMa ||
+      maUnmatched,
+  );
+  const maSourceLabel =
+    maLinkSource === "sendspin"
+      ? store.t("dev_audio.ma_source_sendspin")
+      : maLinkSource === "device_registry"
+        ? store.t("dev_audio.ma_source_device_registry")
+        : maLinkSource === "mac"
+          ? store.t("dev_audio.ma_source_mac")
+          : maLinkSource === "model"
+            ? store.t("dev_audio.ma_source_model")
+            : maLinkSource === "direct"
+              ? store.t("dev_audio.ma_source_direct")
+              : store.t("dev_audio.ma_source_auto");
   const maDescription = maUnmatched
-    ? store.t("dev_audio.ma_player_unmatched_desc", { entity: maTargetName })
-    : store.t("dev_audio.ma_player_manual_desc", { entity: maTargetName });
+    ? store.t("dev_audio.ma_player_unmatched_desc")
+    : maLinkSource === "manual" || (Boolean(savedMa) && Boolean(resolvedMa) && savedMa !== resolvedMa)
+      ? store.t("dev_audio.ma_player_manual_desc", { entity: resolvedMa || savedMa })
+      : resolvedMa
+        ? store.t("dev_audio.ma_player_auto_linked_desc", {
+            entity: resolvedMa,
+            source: maSourceLabel,
+          })
+        : store.t("dev_audio.ma_player_unmatched_desc");
 
   const speakerChoices = data?.catalog?.ma_speakers;
 
@@ -155,7 +178,7 @@ export function renderDeviceAudioView(store: StudioStore): TemplateResult {
               onChange: (val) =>
                 store.entity.stageDeviceSetting("default_speaker", val, "cfg-default_speaker"),
             })}
-            ${showMaOverrideRow
+            ${showMaRow
               ? renderSelectRow({
                   rowId: "row-ma-player-entity",
                   id: "cfg-ma_player_entity",
@@ -163,7 +186,7 @@ export function renderDeviceAudioView(store: StudioStore): TemplateResult {
                   description: maDescription,
                   descId: "desc-ma-player-entity",
                   value: savedMa,
-                  choices: data?.catalog?.ma_players,
+                  choices: maPlayersCatalog,
                   emptyOptionLabel: store.t("dev_audio.ma_player_auto"),
                   onChange: (val) =>
                     store.entity.stageDeviceSetting(

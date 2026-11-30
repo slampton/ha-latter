@@ -1,0 +1,470 @@
+"""Real-HA tests for `MaBackendAdapter` and the v3.0.0 Music Assistant audit upgrades."""
+
+from __future__ import annotations
+
+from types import SimpleNamespace
+from typing import Any
+
+from homeassistant.config_entries import ConfigEntryState
+from homeassistant.core import SupportsResponse
+from homeassistant.helpers import device_registry as dr, entity_registry as er
+import pytest
+import voluptuous as vol
+
+from custom_components.latter.media import (
+    browse as ma_browse,
+    lyrics as ma_lyrics,
+    ma_backend,
+)
+from custom_components.latter.media.linking import (
+    clear_ma_counterpart_cache,
+    resolve_ma_counterpart_with_source,
+)
+from custom_components.latter.media.playback import execute_coordinator_media_command
+from custom_components.latter.protocol_codec import FIELD_SEP, RECORD_SEP
+from custom_components.latter.services.rpc_slots import async_push_browse_slots
+from custom_components.latter.studio.payload import build_studio_state_payload
+from tests.helpers import (
+    add_mock_entry,
+    mock_service,
+    register_device,
+    register_entity,
+)
+
+
+def _seed_ma_with_player(
+    hass: Any,
+    *,
+    entry_id: str = "entry_ma_adapter",
+    ma_entity: str = "media_player.ma_office",
+    queue_id: str = "up_office",
+    mac: str = "aa:bb:cc:dd:ee:99",
+    runtime_data: Any = None,
+    state: str = "playing",
+    extra_attrs: dict[str, Any] | None = None,
+) -> tuple[Any, Any]:
+    ma_entry = add_mock_entry(
+        hass,
+        domain="music_assistant",
+        title="Music Assistant",
+        entry_id=entry_id,
+        data={},
+    )
+    if hasattr(ma_entry, "mock_state"):
+        ma_entry.mock_state(hass, ConfigEntryState.LOADED)
+    ma_entry.runtime_data = runtime_data
+    dev = register_device(
+        hass,
+        config_entry_id=ma_entry.entry_id,
+        entry_domain="music_assistant",
+        identifiers={("music_assistant", queue_id)},
+        connections={(dr.CONNECTION_NETWORK_MAC, mac)},
+        name="Office Assistant",
+    )
+    register_entity(
+        hass,
+        ma_entity,
+        platform="music_assistant",
+        unique_id=queue_id,
+        config_entry=ma_entry,
+        device_id=dev.id,
+    )
+    attrs = {
+        "friendly_name": "Office Assistant",
+        "active_queue": queue_id,
+        "supported_features": 8320575,
+        **(extra_attrs or {}),
+    }
+    hass.states.async_set(ma_entity, state, attrs)
+    return ma_entry, dev
+
+
+def test_format_ma_audio_format_variants() -> None:
+    """Verify concise formatting of MA `AudioFormat` payloads."""
+    assert (
+        ma_backend.format_ma_audio_format(
+            {"content_type": "flac", "sample_rate": 44100, "bit_depth": 16}
+        )
+        == "FLAC 44.1 kHz · 16-bit"
+    )
+    assert (
+        ma_backend.format_ma_audio_format(
+            {"content_type": SimpleNamespace(value="mp3"), "sample_rate": 48000, "bit_rate": 320000}
+        )
+        == "MP3 48 kHz · 320 kbps"
+    )
+    assert (
+        ma_backend.format_ma_audio_format({"content_type": "opus", "sample_rate": 48000})
+        == "OPUS 48 kHz"
+    )
+    assert ma_backend.format_ma_audio_format({"content_type": "?"}) == ""
+    assert ma_backend.format_ma_audio_format(None) == ""
+
+
+@pytest.mark.asyncio
+async def test_ma_backend_favorite_queue_pagination_and_recently_played(hass: Any) -> None:
+    """Verify native-first Favorite button, HA 2026.12 get_queue pagination probe, and Recently Played."""
+    try:
+        rem_calls: list[tuple[str, Any]] = []
+        recent_calls: list[int] = []
+
+        async def _rem_fav(mtype: str, item_id: Any) -> None:
+            rem_calls.append((mtype, item_id))
+
+        async def _send_cmd(cmd: str, **kwargs: Any) -> Any:
+            if cmd == "music/recently_played_items":
+                recent_calls.append(int(kwargs.get("limit", 0)))
+                return [
+                    {"name": "Dookie", "uri": "library://album/1", "media_type": "album"},
+                    {"name": "500 Random Tracks", "uri": "library://playlist/4", "media_type": "playlist"},
+                ]
+            return None
+
+        mass_client = SimpleNamespace(
+            music=SimpleNamespace(remove_item_from_favorites=_rem_fav),
+            send_command=_send_cmd,
+        )
+        ma_entry, ma_dev = _seed_ma_with_player(
+            hass,
+            runtime_data=SimpleNamespace(mass=mass_client),
+        )
+        # Register native MA `button.<player>_favorite_current_song`
+        er.async_get(hass).async_get_or_create(
+            "button",
+            "music_assistant",
+            "up_office_fav",
+            suggested_object_id="ma_office_favorite_current_song",
+            config_entry=ma_entry,
+            device_id=ma_dev.id,
+            translation_key="favorite_now_playing",
+        )
+        btn_calls = mock_service(hass, "button", "press")
+
+        # 1. Adding current song uses native button.press first
+        assert (
+            await ma_backend.async_set_favorite(
+                hass,
+                "media_player.ma_office",
+                "library://track/10",
+                target_fav=True,
+                is_current_track=True,
+            )
+            is True
+        )
+        assert len(btn_calls) == 1
+        assert btn_calls[0].data == {"entity_id": "button.ma_office_favorite_current_song"}
+
+        # 2. Removing favorite uses `mass.music.remove_item_from_favorites`
+        assert (
+            await ma_backend.async_set_favorite(
+                hass,
+                "media_player.ma_office",
+                "library://track/10",
+                target_fav=False,
+                is_current_track=True,
+            )
+            is True
+        )
+        assert rem_calls == [("track", "10")]
+
+        # 3. Native HA 2026.12 `get_queue(limit, offset)` schema probe adopts automatically
+        native_q_calls: list[dict[str, Any]] = []
+
+        async def _native_get_queue(call: Any) -> dict[str, Any]:
+            native_q_calls.append(dict(call.data))
+            return {
+                "media_player.ma_office": {
+                    "total_items": 42,
+                    "current_index": 5,
+                    "current_item": {"queue_item_id": "q5"},
+                    "items": [
+                        {"queue_item_id": "q5", "media_item": {"name": "Basket Case", "uri": "library://track/5"}},
+                        {"queue_item_id": "q6", "media_item": {"name": "She", "uri": "library://track/6"}},
+                    ],
+                }
+            }
+
+        hass.services.async_register(
+            "music_assistant",
+            "get_queue",
+            _native_get_queue,
+            schema=vol.Schema(
+                {
+                    vol.Required("entity_id"): str,
+                    vol.Optional("limit"): int,
+                    vol.Optional("offset"): int,
+                }
+            ),
+            supports_response=SupportsResponse.ONLY,
+        )
+        page = await ma_backend.async_get_queue_items_page(
+            hass, "media_player.ma_office", limit=50, offset=0
+        )
+        assert page.source == "ha_service"
+        assert page.total_items == 42
+        assert page.current_item_id == "q5"
+        assert len(page.items) == 2
+        assert native_q_calls == [{"entity_id": "media_player.ma_office", "limit": 50, "offset": 0}]
+
+        # 4. Recently Played prefers cross-type MA playlog and falls back to native `get_library(last_played_desc)`
+        recent = await ma_backend.async_get_recently_played_items(hass, ma_entry.entry_id, limit=20)
+        assert recent_calls == [20]
+        assert [(r["name"], r["type"]) for r in recent] == [
+            ("Dookie", "album"),
+            ("500 Random Tracks", "playlist"),
+        ]
+
+        # Clear `mass` -> falls back seamlessly to native `music_assistant.get_library(order_by="last_played_desc")`
+        ma_entry.runtime_data = None
+        lib_orders: list[tuple[str, str]] = []
+
+        def _mock_recent_lib(call: Any) -> dict[str, Any]:
+            lib_orders.append((str(call.data.get("media_type")), str(call.data.get("order_by"))))
+            if call.data.get("media_type") == "album":
+                return {"items": [{"name": "Insomniac", "uri": "library://album/2"}]}
+            return {"items": []}
+
+        mock_service(
+            hass,
+            "music_assistant",
+            "get_library",
+            _mock_recent_lib,
+            supports_response=SupportsResponse.ONLY,
+        )
+        fb_recent = await ma_backend.async_get_recently_played_items(hass, ma_entry.entry_id, limit=20)
+        assert [(r["name"], r["type"]) for r in fb_recent] == [("Insomniac", "album")]
+        assert all(order == "last_played_desc" for _, order in lib_orders)
+    finally:
+        clear_ma_counterpart_cache(hass)
+
+
+@pytest.mark.asyncio
+async def test_b1_b2_b4_b6_b7_shuffle_and_browse_cache(
+    hass: Any, setup_latter_hub: Any
+) -> None:
+    """End-to-end verification of B-1, B-2, B-4, B-6, B-7, Play Shuffled, and 45s TTL browse cache."""
+    entry, _sys_obj, coord = await setup_latter_hub(hass)
+    assert coord is not None
+    ma_browse.clear_browse_cache(hass)
+    ma_lyrics.clear_lyrics_cache()
+    try:
+        queue_obj = SimpleNamespace(
+            shuffle_enabled=False,
+            repeat_mode="off",
+            items=3,
+            is_dynamic=False,
+            current_item=SimpleNamespace(
+                favorite=False,
+                uri="library://track/42",
+                media_item={
+                    "name": "Basket Case",
+                    "uri": "library://track/42",
+                    "year": 1994,
+                    "metadata": {"description": "Third studio album by Green Day."},
+                },
+                streamdetails={
+                    "audio_format": {
+                        "content_type": "flac",
+                        "sample_rate": 44100,
+                        "bit_depth": 16,
+                    }
+                },
+            ),
+        )
+        mass = SimpleNamespace(
+            player_queues=SimpleNamespace(get=lambda qid: queue_obj if qid == "up_office" else None),
+            music=SimpleNamespace(add_item_to_favorites=lambda _u: None),
+        )
+        ma_entry, _ = _seed_ma_with_player(
+            hass,
+            entry_id="entry_ma_e2e",
+            ma_entity="media_player.ma_office",
+            queue_id="up_office",
+            mac=coord.device_mac,
+            runtime_data=SimpleNamespace(mass=mass),
+            extra_attrs={
+                "volume_level": 0.44,
+                "group_members": ["media_player.ma_office", "media_player.ma_kitchen"],
+            },
+        )
+        # Seed a grouped peer speaker and a non-grouping speaker
+        register_entity(
+            hass,
+            "media_player.ma_kitchen",
+            platform="music_assistant",
+            unique_id="up_kitchen",
+            config_entry=ma_entry,
+        )
+        hass.states.async_set(
+            "media_player.ma_kitchen",
+            "playing",
+            {
+                "friendly_name": "Kitchen",
+                "volume_level": 0.62,
+                "supported_features": 8320575,
+            },
+        )
+        register_entity(
+            hass,
+            "media_player.ma_mono",
+            platform="music_assistant",
+            unique_id="up_mono",
+            config_entry=ma_entry,
+        )
+        hass.states.async_set(
+            "media_player.ma_mono",
+            "idle",
+            {
+                "friendly_name": "Mono",
+                "volume_level": 0.25,
+                "supported_features": 4,
+            },
+        )
+        clear_ma_counterpart_cache(hass)
+
+        # B-7: resolve_ma_counterpart_with_source + Studio payload expose resolved_ma_player & ma_link_source
+        ent_id, link_src = resolve_ma_counterpart_with_source(hass, coord.local_speaker)
+        assert ent_id == "media_player.ma_office"
+        assert link_src == "mac"
+        studio_payload = build_studio_state_payload(
+            hass, coord, include_logs=False
+        )
+        assert studio_payload["live"]["resolved_ma_player"] == "media_player.ma_office"
+        assert studio_payload["live"]["ma_link_source"] == "mac"
+
+        # B-1: Album library trusts MA SQL `year` order even when HA strips `year`
+        lib_calls = 0
+
+        def _mock_lib(call: Any) -> dict[str, Any]:
+            nonlocal lib_calls
+            lib_calls += 1
+            if (
+                call.data.get("media_type") == "album"
+                and call.data.get("order_by") == "year"
+            ):
+                return {
+                    "items": [
+                        {"name": "Kerplunk!", "uri": "library://album/2"},
+                        {"name": "Dookie", "uri": "library://album/1"},
+                        {"name": "American Idiot", "uri": "library://album/3"},
+                    ]
+                }
+            return {"items": []}
+
+        mock_service(
+            hass,
+            "music_assistant",
+            "get_library",
+            _mock_lib,
+            supports_response=SupportsResponse.ONLY,
+        )
+        yr_albums = await ma_browse.async_browse_media_items(
+            hass, "album", coord.local_speaker, coord.local_speaker, coord.local_speaker, album_sort="year"
+        )
+        assert [a["name"] for a in yr_albums] == ["Kerplunk!", "Dookie", "American Idiot"]
+        assert lib_calls == 1
+
+        # 45s TTL browse cache serves identical album request without calling get_library again
+        yr_albums_cached = await ma_browse.async_browse_media_items(
+            hass, "album", coord.local_speaker, coord.local_speaker, coord.local_speaker, album_sort="year"
+        )
+        assert yr_albums_cached == yr_albums
+        assert lib_calls == 1
+
+        # Play Shuffled (`enqueue="shuffle"`): calls shuffle_set(True) BEFORE play_media(enqueue="replace")
+        call_order: list[tuple[str, dict[str, Any]]] = []
+        mock_service(
+            hass,
+            "media_player",
+            "shuffle_set",
+            lambda call: call_order.append(("shuffle_set", dict(call.data))),
+        )
+        mock_service(
+            hass,
+            "music_assistant",
+            "play_media",
+            lambda call: call_order.append(("play_media", dict(call.data))),
+        )
+        await execute_coordinator_media_command(
+            coord,
+            "play_slot",
+            speaker=coord.local_speaker,
+            media_id="library://playlist/4",
+            media_type="playlist",
+            enqueue="shuffle",
+        )
+        assert [name for name, _ in call_order] == ["shuffle_set", "play_media"]
+        assert call_order[0][1] == {"entity_id": "media_player.ma_office", "shuffle": True}
+        assert call_order[1][1]["media_id"] == "library://playlist/4"
+        assert call_order[1][1]["enqueue"] == "replace"
+
+        # B-2: Long-press single-track Play Next inside a browsed album does NOT expand container
+        coord.browsed_container = (
+            "library://album/1",
+            "album",
+            frozenset({"library://track/10", "library://track/11"}),
+        )
+        call_order.clear()
+        await execute_coordinator_media_command(
+            coord,
+            "play_slot",
+            speaker=coord.local_speaker,
+            media_id="library://track/11",
+            media_type="track",
+            enqueue="next",
+        )
+        assert call_order == [
+            (
+                "play_media",
+                {
+                    "entity_id": "media_player.ma_office",
+                    "media_id": "library://track/11",
+                    "media_type": "track",
+                    "enqueue": "next",
+                },
+            )
+        ]
+
+        # B-4: Track Info includes Release + Format + Bio and omits duplicate Artist/Album
+        bio_rows = await ma_lyrics.browse_track_bio(
+            hass,
+            ma_entry.entry_id,
+            coord.local_speaker,
+            "Basket Case|Green Day|Dookie",
+            "",
+        )
+        bio_texts = [r["name"] for r in bio_rows]
+        assert "Release: 1994" in bio_texts
+        assert "Format: FLAC 44.1 kHz · 16-bit" in bio_texts
+        assert "Third studio album by Green Day." in bio_texts
+        assert not any(t.startswith(("Artist:", "Album:")) for t in bio_texts)
+
+        # B-6: Speakers carry live volume level + group state, and rpc_slots packs level without shrinking list_slot_capacity
+        spk_rows = await ma_browse.async_browse_media_items(
+            hass, "speakers", coord.local_speaker, coord.local_speaker, coord.local_speaker
+        )
+        by_id = {r["id"]: r for r in spk_rows}
+        assert by_id["media_player.ma_kitchen"]["type"] == "speaker_grouped"
+        assert by_id["media_player.ma_kitchen"]["level"] == 62
+        assert by_id["media_player.ma_mono"]["type"] == "speaker_nogroup"
+        assert by_id["media_player.ma_mono"]["level"] == 25
+
+        pushed: list[dict[str, Any]] = []
+        mock_service(
+            hass,
+            "esphome",
+            f"{coord.device_slug}_latter_set_slots",
+            lambda call: pushed.append(dict(call.data)),
+        )
+        await async_push_browse_slots(
+            hass, coord, mode="speakers", page=1, items=spk_rows, req_id=77
+        )
+        assert len(pushed) == 1
+        packed_rows = [r.split(FIELD_SEP) for r in pushed[0]["slots"].split(RECORD_SEP)]
+        kitchen_packed = next(r for r in packed_rows if r[1] == "media_player.ma_kitchen")
+        assert kitchen_packed[2] == "speaker_grouped"
+        assert kitchen_packed[4] == "62"
+    finally:
+        clear_ma_counterpart_cache(hass)
+        ma_lyrics.clear_lyrics_cache()
+        assert await hass.config_entries.async_unload(entry.entry_id) is True

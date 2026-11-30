@@ -700,7 +700,10 @@ class LatterDomainData:
     ma_reconnect_until: dict[str, float] = field(default_factory=dict)
     ma_reconnect_timer: Callable[[], None] | None = None
     ma_cache_unsubs: tuple[Callable[[], None], ...] | None = None
-    ma_counterpart_cache: dict[str, tuple[str | None, bool, float]] = field(
+    ma_counterpart_cache: dict[str, tuple[str | None, str, bool, float]] = field(
+        default_factory=dict
+    )
+    ma_browse_cache: dict[tuple[str, ...], tuple[float, list[dict[str, Any]]]] = field(
         default_factory=dict
     )
     healing_ma_links: bool = False

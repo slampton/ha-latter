@@ -17,6 +17,7 @@ from custom_components.latter.hub_registry import get_domain_data
 from custom_components.latter.media import (
     browse as ma_browse,
     lyrics as ma_lyrics,
+    ma_backend,
     tts_queue,
 )
 from custom_components.latter.media.linking import clear_ma_counterpart_cache
@@ -224,9 +225,12 @@ async def test_tts_queue_resume_queries_expansion_and_single_item(hass: Any) -> 
             },
             supports_response=SupportsResponse.ONLY,
         )
-        uris, pos = await tts_queue.async_find_queue_resume_items(hass, spk, "", 0.0)
+        uris, pos, c_uri, s_item = await tts_queue.async_find_queue_resume_items(
+            hass, spk, "", 0.0
+        )
         assert uris == ["library://track/2", "library://track/3"]
         assert pos == 34.5
+        assert c_uri is None and s_item is None
 
         # 3. List `queue_items` without `current_index`, matching `cur_uri`
         mock_service(
@@ -291,63 +295,39 @@ async def test_tts_queue_resume_queries_expansion_and_single_item(hass: Any) -> 
             9.5,
         )
 
-        # 6. `_async_expand_album_tail_uris`: <= 1 track, active-slot fallback, unmatched, and exception
-        async def _browse_single(*_a: Any, **_kw: Any) -> list[dict[str, Any]]:
-            return [{"type": "track", "id": "library://track/1", "active": True}]
-
-        with patch.object(tts_queue, "async_browse_media_items", side_effect=_browse_single):
-            assert (
-                await tts_queue._async_expand_album_tail_uris(
-                    hass, spk, "library://track/1", "Dirt", ("T", "A", "Dirt")
-                )
-                == []
-            )
-
-        async def _browse_active_match(*_a: Any, **_kw: Any) -> list[dict[str, Any]]:
-            return [
-                {"type": "track", "id": "library://track/10", "active": False},
-                {"type": "track", "id": "library://track/11", "active": True},
-                {"type": "track", "id": "library://track/12", "active": False},
-            ]
-
-        with patch.object(
-            tts_queue, "async_browse_media_items", side_effect=_browse_active_match
-        ):
-            assert await tts_queue._async_expand_album_tail_uris(
-                hass, spk, "library://track/other", "Dirt", ("T", "A", "Dirt")
-            ) == ["library://track/11", "library://track/12"]
-
-        async def _browse_no_match(*_a: Any, **_kw: Any) -> list[dict[str, Any]]:
-            return [
-                {"type": "track", "id": "library://track/10", "active": False},
-                {"type": "track", "id": "library://track/11", "active": False},
-            ]
-
-        with patch.object(tts_queue, "async_browse_media_items", side_effect=_browse_no_match):
-            assert (
-                await tts_queue._async_expand_album_tail_uris(
-                    hass, spk, "library://track/other", "Dirt", ("T", "A", "Dirt")
-                )
-                == []
-            )
-
-        async def _browse_err(*_a: Any, **_kw: Any) -> list[dict[str, Any]]:
-            raise RuntimeError("browse failed")
-
-        with patch.object(tts_queue, "async_browse_media_items", side_effect=_browse_err):
-            assert (
-                await tts_queue._async_expand_album_tail_uris(
-                    hass, spk, "library://track/10", "Dirt", ("T", "A", "Dirt")
-                )
-                == []
-            )
-
-        # 7. No resumable URI -> `async_find_queue_resume_items` returns []
-        empty_uris, empty_pos = await tts_queue.async_find_queue_resume_items(
+        # 6. No resumable URI -> `async_find_queue_resume_items` returns empty tuple
+        empty_uris, empty_pos, empty_c, empty_s = await tts_queue.async_find_queue_resume_items(
             hass, spk, "/api/tts_proxy/ephemeral.mp3", 14.0
         )
         assert empty_uris == []
         assert empty_pos == 14.0
+        assert empty_c is None and empty_s is None
+
+        # 7. `current_item` with album URI -> native `start_item` container tuple
+        mock_service(
+            hass,
+            "music_assistant",
+            "get_queue",
+            lambda _call: {
+                ma_ent: {
+                    "elapsed_time": 18.0,
+                    "current_item": {
+                        "media_item": {
+                            "uri": "library://track/50",
+                            "album": {"uri": "library://album/7"},
+                        }
+                    },
+                }
+            },
+            supports_response=SupportsResponse.ONLY,
+        )
+        alb_uris, alb_pos, alb_c, alb_s = await tts_queue.async_find_queue_resume_items(
+            hass, spk, "", 0.0
+        )
+        assert alb_uris == ["library://track/50"]
+        assert alb_pos == 18.0
+        assert alb_c == "library://album/7"
+        assert alb_s == "library://track/50"
 
         # 8. `current_item` + distinct `next_item` fallback -> `[cur_uri, next_uri]`
         mock_service(
@@ -363,17 +343,18 @@ async def test_tts_queue_resume_queries_expansion_and_single_item(hass: Any) -> 
             },
             supports_response=SupportsResponse.ONLY,
         )
-        pair_uris, pair_pos = await tts_queue.async_find_queue_resume_items(
+        pair_uris, pair_pos, pair_c, pair_s = await tts_queue.async_find_queue_resume_items(
             hass, spk, "", 0.0
         )
         assert pair_uris == ["library://track/50", "library://track/51"]
         assert pair_pos == 21.0
+        assert pair_c is None and pair_s is None
     finally:
         clear_ma_counterpart_cache(hass)
 
 
 async def test_tts_queue_play_media_container_expansion_and_validation(hass: Any) -> None:
-    """Cover empty list guard, unavailable MA target, Sendspin validation error, and container expansion."""
+    """Cover empty list guard, unavailable MA target, Sendspin validation error, and native play_media / start_item."""
     try:
         spk = "media_player.desk_speaker_music"
         ma_ent = "media_player.ma_desk"
@@ -412,92 +393,32 @@ async def test_tts_queue_play_media_container_expansion_and_validation(hass: Any
         )
         clear_ma_counterpart_cache(hass)
 
-        # 3. Artist container failure triggers `_async_expand_and_play_container`
-        def _fail_container_play(call: Any) -> None:
+        # 3. Failing MA play_media raises ServiceValidationError on ESPHome Sendspin, falls back to media_player.play_media on non-ESPHome
+        def _fail_ma_play(call: Any) -> None:
             ma_calls.append(dict(call.data))
-            if call.data.get("media_type") in ("artist", "album"):
-                raise RuntimeError("container play rejected")
+            raise RuntimeError("ma play rejected")
 
-        mock_service(hass, "music_assistant", "play_media", _fail_container_play)
+        mock_service(hass, "music_assistant", "play_media", _fail_ma_play)
         mock_service(
             hass,
             "media_player",
             "play_media",
             lambda call: ha_calls.append(dict(call.data)),
         )
-
-        # 3a. Artist has no albums -> returns False -> ServiceValidationError on ESPHome
-        async def _empty_browse(*_a: Any, **_kw: Any) -> list[dict[str, Any]]:
-            return []
-
-        with (
-            patch.object(tts_queue, "async_browse_media_items", side_effect=_empty_browse),
-            pytest.raises(ServiceValidationError),
-        ):
+        with pytest.raises(ServiceValidationError):
             await tts_queue.async_play_media_with_ma_fallback(
                 hass, spk, "library://artist/1", media_type="artist"
             )
 
-        # 3b. Artist expands -> album -> tracks with radio_mode=True
-        async def _expand_browse(
-            _hass: Any, mode: str, *_a: Any, **_kw: Any
-        ) -> list[dict[str, Any]]:
-            if mode == "artist_albums":
-                return [{"id": "library://album/67", "type": "album"}]
-            return [
-                {"id": "library://track/101", "type": "track"},
-                {"id": "library://track/102", "type": "track"},
-            ]
-
-        ma_calls.clear()
-        with patch.object(tts_queue, "async_browse_media_items", side_effect=_expand_browse):
-            await tts_queue.async_play_media_with_ma_fallback(
-                hass,
-                spk,
-                "library://artist/1",
-                media_type="artist",
-                radio_mode=True,
-            )
-        assert ma_calls[-1] == {
-            "entity_id": ma_ent,
-            "media_id": "library://track/101",
-            "media_type": "track",
-            "enqueue": "replace",
-            "radio_mode": True,
-        }
-
-        # 3c. Artist expands -> album -> full track list with radio_mode=False & enqueue="next"
-        ma_calls.clear()
-        with patch.object(tts_queue, "async_browse_media_items", side_effect=_expand_browse):
-            await tts_queue.async_play_media_with_ma_fallback(
-                hass,
-                spk,
-                "library://artist/1",
-                media_type="artist",
-                enqueue="next",
-                radio_mode=False,
-            )
-        assert ma_calls[-1] == {
-            "entity_id": ma_ent,
-            "media_id": ["library://track/101", "library://track/102"],
-            "media_type": "track",
-            "enqueue": "next",
-        }
-
-        # 3d. Album expansion raises during browse -> caught in `_async_expand_and_play_container`
-        async def _raising_browse(*_a: Any, **_kw: Any) -> list[dict[str, Any]]:
-            raise RuntimeError("browse crashed")
-
-        with patch.object(tts_queue, "async_browse_media_items", side_effect=_raising_browse):
-            await tts_queue.async_play_media_with_ma_fallback(
-                hass, ma_ent, "library://album/67", media_type="album"
-            )
+        await tts_queue.async_play_media_with_ma_fallback(
+            hass, ma_ent, "library://album/67", media_type="album"
+        )
         await hass.async_block_till_done()
         assert len(ha_calls) == 1
         assert ha_calls[0]["entity_id"] == ma_ent
         assert ha_calls[0]["media_content_id"] == "library://album/67"
 
-        # 3e. `start_item` is forwarded for single string URIs and omitted when blank or a list
+        # 4. `start_item` is forwarded for single string URIs and omitted when blank or a list
         ma_calls.clear()
         mock_service(
             hass,
@@ -880,7 +801,7 @@ async def test_tts_queue_mutation_commands_and_next_shift(hass: Any) -> None:
             ]
         }
         assert (
-            await tts_queue._async_resolve_queue_next_shift(
+            await ma_backend._async_resolve_queue_next_shift(
                 pqs, "ma_q_mut", q_items_data, "q_missing"
             )
             == 0
@@ -888,7 +809,7 @@ async def test_tts_queue_mutation_commands_and_next_shift(hass: Any) -> None:
 
         # 5b. `current_index` resolved from `pqs.get(queue_id)` (1); moving `q3` -> (1 + 1) - 3 = -1
         assert (
-            await tts_queue._async_resolve_queue_next_shift(
+            await ma_backend._async_resolve_queue_next_shift(
                 pqs, "ma_q_mut", q_items_data, "q3"
             )
             == -1
@@ -901,7 +822,7 @@ async def test_tts_queue_mutation_commands_and_next_shift(hass: Any) -> None:
             "items": q_items_data["queue_items"],
         }
         assert (
-            await tts_queue._async_resolve_queue_next_shift(
+            await ma_backend._async_resolve_queue_next_shift(
                 pqs, "ma_q_mut", q_cur_scan, "q0"
             )
             == 2
@@ -1269,11 +1190,21 @@ async def test_browse_favorites_library_sort_artist_albums_album_tracks_and_podc
                 return {"items": []}
 
             if mtype == "album" and not search:
+                order_by = str(call.data.get("order_by") or "name")
+                if order_by == "year":
+                    return {
+                        "items": [
+                            {"name": "Alpha", "uri": "library://album/1"},
+                            {"name": "Beta", "uri": "library://album/2"},
+                            {"name": "Timeless", "uri": "library://album/3"},
+                            {"name": "MissingUri", "uri": ""},
+                        ]
+                    }
                 return {
                     "items": [
-                        {"name": "Beta", "uri": "library://album/2", "year": 1994},
-                        {"name": "Alpha", "uri": "library://album/1", "year": 1992},
-                        {"name": "Timeless", "uri": "library://album/3", "year": None},
+                        {"name": "Beta", "uri": "library://album/2"},
+                        {"name": "Alpha", "uri": "library://album/1"},
+                        {"name": "Timeless", "uri": "library://album/3"},
                         {"name": "MissingUri", "uri": ""},
                     ]
                 }
@@ -1359,8 +1290,8 @@ async def test_browse_favorites_library_sort_artist_albums_album_tracks_and_podc
             hass, "album", ma_ent, ma_ent, ma_ent, album_sort="year_desc"
         )
         assert [s["name"] for s in desc_albums] == [
-            "Beta (1994)",
-            "Alpha (1992)",
+            "Beta",
+            "Alpha",
             "Timeless",
         ]
 
@@ -1368,8 +1299,8 @@ async def test_browse_favorites_library_sort_artist_albums_album_tracks_and_podc
             hass, "album", ma_ent, ma_ent, ma_ent, album_sort="year"
         )
         assert [s["name"] for s in asc_albums] == [
-            "Alpha (1992)",
-            "Beta (1994)",
+            "Alpha",
+            "Beta",
             "Timeless",
         ]
 
@@ -1377,8 +1308,8 @@ async def test_browse_favorites_library_sort_artist_albums_album_tracks_and_podc
             hass, "album", ma_ent, ma_ent, ma_ent, album_sort="name"
         )
         assert [s["name"] for s in name_albums] == [
-            "Alpha (1992)",
-            "Beta (1994)",
+            "Alpha",
+            "Beta",
             "Timeless",
         ]
 
@@ -1485,9 +1416,9 @@ async def test_browse_favorites_library_sort_artist_albums_album_tracks_and_podc
         browse_payloads[("podcast", "library://podcast/10")] = {
             "title": "Tech Talk",
             "children": [
-                {"name": "Ep 1", "uri": "library://ep/1", "position": 1},
-                {"name": "Ep 3", "uri": "library://ep/3", "position": 3},
-                {"name": "Ep 2", "uri": "library://ep/2", "position": 2},
+                {"name": "Ep 3", "uri": "library://ep/3"},
+                {"name": "Ep 2", "uri": "library://ep/2"},
+                {"name": "Ep 1", "uri": "library://ep/1"},
             ],
         }
         pod_newest = await ma_browse.async_browse_media_items(
@@ -1542,12 +1473,16 @@ async def test_browse_favorites_library_sort_artist_albums_album_tracks_and_podc
                 "id": "library://ep/202",
                 "type": "podcast_episode",
                 "active": False,
+                "container_id": "library://podcast/20",
+                "container_type": "podcast",
             },
             {
                 "name": "First Ep",
                 "id": "library://ep/201",
                 "type": "podcast_episode",
                 "active": True,
+                "container_id": "library://podcast/20",
+                "container_type": "podcast",
             },
         ]
 
@@ -1746,16 +1681,15 @@ def test_lyrics_pure_parsers_extractors_and_bio_formatting() -> None:
             is None
         )
 
-        # `_format_and_cache_bio_lines`: empty bio fallback + bonus lyrics caching
+        # `_format_and_cache_bio_lines`: empty bio caches fallback cleanly + bonus lyrics caching
         lines = ma_lyrics._format_and_cache_bio_lines(
             "unknown_key",
-            ("", "", "", ""),
-            ("", "", None, "[00:02.00]Cached from bio"),
+            ("", "", None, "[00:02.00]Cached from bio", ""),
         )
-        assert lines == ["Unknown Track by Unknown Artist"]
+        assert lines == []
         cached = ma_lyrics.cache_get("unknown_key")
         assert cached is not None
-        assert cached["bio_fallback"] == ["Unknown Track by Unknown Artist"]
+        assert cached["bio_fallback"] == []
         assert cached["bio_miss_until"] > 0
         assert cached["lyrics_payload"]["synced"] is True
         assert [row["text"] for row in cached["lyrics_payload"]["lines"]] == [
@@ -1769,8 +1703,8 @@ async def test_lyrics_ma_queue_controller_library_cache_and_bio(hass: Any) -> No
     """Cover `call_ma_get_library`, queue item reading, MA controller lyrics, caching, and bio lookup."""
     ma_lyrics.clear_lyrics_cache()
     try:
-        # 1. `call_ma_get_library` without service, then raising with `favorite=True`
-        assert await ma_lyrics.call_ma_get_library(hass, "missing", "track") == []
+        # 1. `async_call_ma_get_library` without service, then raising with `favorite=True`
+        assert await ma_backend.async_call_ma_get_library(hass, "missing", "track") == []
 
         def _raise_lib(_call: Any) -> dict[str, Any]:
             raise RuntimeError("library error")
@@ -1783,7 +1717,7 @@ async def test_lyrics_ma_queue_controller_library_cache_and_bio(hass: Any) -> No
             supports_response=SupportsResponse.ONLY,
         )
         assert (
-            await ma_lyrics.call_ma_get_library(
+            await ma_backend.async_call_ma_get_library(
                 hass, "entry_x", "track", favorite=True
             )
             == []
@@ -1922,33 +1856,19 @@ async def test_lyrics_ma_queue_controller_library_cache_and_bio(hass: Any) -> No
         assert synced is True
         assert lines == [{"t_ms": 12000, "text": "In my eyes indisposed"}]
 
-        # Cached bio seeded by `async_fetch_track_lyrics` is served immediately by `browse_track_lyrics_or_bio`
-        cached_bio_rows = await ma_lyrics.browse_track_lyrics_or_bio(
+        # Cached bio seeded by `async_fetch_track_lyrics` is served immediately by `browse_track_bio` (deduplicated)
+        cached_bio_rows = await ma_lyrics.browse_track_bio(
             hass,
             ma_entry.entry_id,
             ma_ent,
-            "bio",
             "Black Hole Sun|Soundgarden|Superunknown",
             "",
         )
         cached_bio_texts = [r["name"] for r in cached_bio_rows]
-        assert "Artist: Soundgarden" in cached_bio_texts
-        assert "Album: Superunknown" in cached_bio_texts
+        assert "Artist: Soundgarden" not in cached_bio_texts
+        assert "Album: Superunknown" not in cached_bio_texts
         assert "Release: 1994" in cached_bio_texts
-        assert "Album: Superunknown fourth studio album." in cached_bio_texts
-
-        # `browse_track_lyrics_or_bio(mode="lyrics")` hit
-        lyr_rows = await ma_lyrics.browse_track_lyrics_or_bio(
-            hass,
-            ma_entry.entry_id,
-            ma_ent,
-            "lyrics",
-            "Black Hole Sun|Soundgarden|Superunknown",
-            "",
-        )
-        assert lyr_rows == [
-            {"name": "In my eyes indisposed", "id": "", "type": "text", "active": False}
-        ]
+        assert "Superunknown fourth studio album." in cached_bio_texts
 
         # Now make `get_queue` raise -> falls through to `pqs.get` in-memory media_item, then error
         def _raise_q(_call: Any) -> dict[str, Any]:
@@ -1967,7 +1887,7 @@ async def test_lyrics_ma_queue_controller_library_cache_and_bio(hass: Any) -> No
         assert await ma_lyrics._read_current_queue_media_item(hass, ma_ent) is None
         mem_q_raise[0] = False
 
-        # Negative lyrics cache (miss -> cached miss on second call) & `browse_track_lyrics_or_bio(mode="lyrics")` empty
+        # Negative lyrics cache (miss -> cached miss on second call)
         mock_service(
             hass,
             "music_assistant",
@@ -1977,22 +1897,9 @@ async def test_lyrics_ma_queue_controller_library_cache_and_bio(hass: Any) -> No
         )
         ctrl_response[0] = ""
         mem_q_state[0] = None
-        miss_rows = await ma_lyrics.browse_track_lyrics_or_bio(
-            hass,
-            ma_entry.entry_id,
-            ma_ent,
-            "lyrics",
-            "Instrumental Track|NoBand|NoAlbum",
-            "",
-        )
-        assert miss_rows == [
-            {
-                "name": "No lyrics found for this track.",
-                "id": "",
-                "type": "text",
-                "active": False,
-            }
-        ]
+        assert await ma_lyrics.async_fetch_track_lyrics(
+            hass, ma_ent, "Instrumental Track|NoBand|NoAlbum"
+        ) == ("Instrumental Track|NoBand", False, [])
         # Second call hits `lyrics_miss_until` negative cache
         assert await ma_lyrics.async_fetch_track_lyrics(
             hass, ma_ent, "Instrumental Track|NoBand|NoAlbum"
@@ -2003,7 +1910,7 @@ async def test_lyrics_ma_queue_controller_library_cache_and_bio(hass: Any) -> No
             hass, None, "Band", "Alb", ("seed_bio", 2000)
         ) == ("", "seed_bio", 2000)
 
-        # `browse_track_lyrics_or_bio(mode="bio")`: reads queue item + artist library bio
+        # `browse_track_bio`: reads queue item + artist library bio
         mem_q_state[0] = SimpleNamespace(
             current_item=SimpleNamespace(
                 media_item={
@@ -2031,17 +1938,16 @@ async def test_lyrics_ma_queue_controller_library_cache_and_bio(hass: Any) -> No
             ),
             supports_response=SupportsResponse.ONLY,
         )
-        artist_bio_rows = await ma_lyrics.browse_track_lyrics_or_bio(
+        artist_bio_rows = await ma_lyrics.browse_track_bio(
             hass,
             ma_entry.entry_id,
             ma_ent,
-            "bio",
             "Spoonman|Soundgarden|Superunknown",
             "",
         )
         assert "Formed in Seattle in 1984." in [r["name"] for r in artist_bio_rows]
 
-        # `browse_track_lyrics_or_bio(mode="bio")`: negative bio fallback cache hit on 2nd call
+        # `browse_track_bio`: negative bio fallback cache hit on 2nd call
         mem_q_state[0] = None
         mock_service(
             hass,
@@ -2050,14 +1956,13 @@ async def test_lyrics_ma_queue_controller_library_cache_and_bio(hass: Any) -> No
             lambda _call: {"items": []},
             supports_response=SupportsResponse.ONLY,
         )
-        fb_1 = await ma_lyrics.browse_track_lyrics_or_bio(
-            hass, ma_entry.entry_id, ma_ent, "bio", "Ghost|VoidArtist|VoidAlbum", ""
+        fb_1 = await ma_lyrics.browse_track_bio(
+            hass, ma_entry.entry_id, ma_ent, "Ghost|VoidArtist|VoidAlbum", ""
         )
-        fb_2 = await ma_lyrics.browse_track_lyrics_or_bio(
-            hass, ma_entry.entry_id, ma_ent, "bio", "Ghost|VoidArtist|VoidAlbum", ""
+        fb_2 = await ma_lyrics.browse_track_bio(
+            hass, ma_entry.entry_id, ma_ent, "Ghost|VoidArtist|VoidAlbum", ""
         )
-        assert fb_1 == fb_2
-        assert [r["name"] for r in fb_2] == ["Artist: VoidArtist", "Album: VoidAlbum"]
+        assert fb_1 == fb_2 == []
     finally:
         clear_ma_counterpart_cache(hass)
         ma_lyrics.clear_lyrics_cache()
@@ -2270,20 +2175,16 @@ async def test_lyrics_schema_fallback_send_command_and_artist_disambiguation(
         assert ma_lyrics._pick_better_lyrics("plain", "") == "plain"
         assert ma_lyrics._pick_better_lyrics("plain", "other plain") == "plain"
         assert ma_lyrics._pick_better_lyrics("plain", "[00:03.00]lrc") == "[00:03.00]lrc"
-        assert await ma_lyrics._hydrate_ma_item_by_uri(None, "library://track/1") is None
-        assert await ma_lyrics._hydrate_ma_item_by_uri(SimpleNamespace(), "library://track/1") is None
-        assert await ma_lyrics._fetch_provider_track_dict(None, "tidal", "1") is None
-        assert await ma_lyrics._fetch_provider_track_dict(SimpleNamespace(), "tidal", "1") is None
-        assert await ma_lyrics._call_ma_get_track_lyrics(SimpleNamespace(), {}) == ""
 
-        # Exception branches on `send_command` hydration / track fetch / lyrics call
+        # Exception branches on `send_command` hydration / track fetch / lyrics call via `ma_backend`
         async def _always_fail(_command: str, **_kwargs: Any) -> Any:
             raise RuntimeError("ws error")
 
         fail_mass = SimpleNamespace(send_command=_always_fail)
-        assert await ma_lyrics._hydrate_ma_item_by_uri(fail_mass, "library://track/1") is None
-        assert await ma_lyrics._fetch_provider_track_dict(fail_mass, "tidal", "1") is None
-        assert await ma_lyrics._call_ma_get_track_lyrics(fail_mass, {"item_id": "1", "provider": "tidal"}) == ""
+        ma_entry.runtime_data = SimpleNamespace(mass=fail_mass)
+        assert await ma_backend.async_hydrate_item_by_uri(hass, "library://track/1") is None
+        assert await ma_backend.async_fetch_provider_track(hass, "tidal", "1") is None
+        assert await ma_backend.async_get_track_lyrics_raw(hass, {"item_id": "1", "provider": "tidal"}) is None
 
         # `async_fetch_track_lyrics` distinct `matched_track` controller fallback when queue item fails
         ma_entry.runtime_data = SimpleNamespace(

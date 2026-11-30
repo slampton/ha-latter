@@ -11,7 +11,6 @@ import re
 import time
 from typing import TYPE_CHECKING, Any, Final
 
-from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import EVENT_STATE_CHANGED, STATE_PLAYING, STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.core import Event, HomeAssistant, State, callback
 from homeassistant.helpers import device_registry as dr, entity_registry as er, issue_registry as ir
@@ -22,6 +21,12 @@ from ..const import CONF_ESPHOME_DEVICE_ID, CONF_MA_PLAYER_ENTITY, DOMAIN, SUBEN
 from ..hub_registry import get_domain_data, iter_coordinators, peek_domain_data
 from ..identity import device_entities, find_device_entity_by_suffix, get_bound_esphome_device
 from ..repairs_keys import link_ma_player_issue_id
+from .ma_backend import (
+    attr_or_key as _attr_or_key,
+    get_ma_mass_client as get_ma_mass_client,
+    lookup_mass_player as _lookup_mass_player_by_hass,
+    resolve_ma_queue_id_sync as resolve_ma_queue_id_sync,
+)
 
 if TYPE_CHECKING:
     from homeassistant.helpers.device_registry import DeviceEntry
@@ -36,7 +41,7 @@ _STRICT_MAC_RE: Final = re.compile(
 )
 _MA_RECONNECT_GRACE_SECONDS: Final[float] = 45.0
 _MA_OFFLINE_CACHE_TTL_SECONDS: Final[float] = 120.0
-_CACHE_TUPLE_LEN: Final[int] = 3
+_CACHE_TUPLE_LEN: Final[int] = 4
 type CandidateRow = tuple["RegistryEntry", "DeviceEntry | None", set[str], set[str], set[str]]
 _SPEAKER_REBIND_CALLBACK: Callable[[Any], None] | None = None
 
@@ -76,41 +81,6 @@ def is_music_assistant_player(hass: HomeAssistant, state_obj: State) -> bool:
     """Return True if the `media_player` entity is provided by Music Assistant."""
     entry = er.async_get(hass).async_get(state_obj.entity_id)
     return entry is not None and entry.platform == "music_assistant"
-
-
-def get_ma_mass_client(hass: HomeAssistant) -> Any | None:
-    """Resolve the active Music Assistant runtime client (`ma_entry.runtime_data.mass`), or None."""
-    for entry in sorted(
-        hass.config_entries.async_entries("music_assistant"),
-        key=lambda e: 0 if e.state is ConfigEntryState.LOADED else 1,
-    ):
-        if (runtime_data := getattr(entry, "runtime_data", None)) is None:
-            continue
-        if (mass := getattr(runtime_data, "mass", None)) is not None:
-            return mass
-        if hasattr(runtime_data, "player_queues") or hasattr(runtime_data, "music"):
-            return runtime_data
-    return None
-
-
-def resolve_ma_queue_id_sync(hass: HomeAssistant, ma_target: str, mass: Any | None = None) -> str:
-    """Synchronously resolve the Music Assistant `queue_id` for a `media_player` entity."""
-    if not ma_target:
-        return ""
-    if (st := hass.states.get(ma_target)) is not None and (active_q := str(st.attributes.get("active_queue") or "").strip()):
-        return active_q
-    ent_entry = er.async_get(hass).async_get(ma_target)
-    uid = str(ent_entry.unique_id or "").strip() if ent_entry is not None else ""
-    if uid and (players := getattr(mass, "players", None)) is not None and hasattr(players, "get"):
-        try:
-            p_obj = players.get(uid)
-            act_src = str(getattr(p_obj, "active_source", None) or getattr(p_obj, "active_group", None) or "").strip()
-            pqs = getattr(mass, "player_queues", None)
-            if act_src and pqs is not None and hasattr(pqs, "get") and pqs.get(act_src) is not None:
-                return act_src
-        except (AttributeError, KeyError, TypeError, ValueError, RuntimeError) as err:
-            _LOGGER.debug("resolve_ma_queue_id_sync(%s) skipped: %s", ma_target, err)
-    return uid
 
 
 def safe_opt_float(val: Any) -> float | None:
@@ -179,12 +149,6 @@ def _extract_strict_mac(raw: str | None) -> str | None:
     return dr.format_mac(match.group(1)) if match else None
 
 
-def _attr_or_key(obj: Any, key: str) -> Any:
-    if obj is None:
-        return None
-    return obj.get(key) if isinstance(obj, Mapping) else getattr(obj, key, None)
-
-
 def _extract_macs_from_device_or_entry(dev: DeviceEntry | None, ent: RegistryEntry | None = None) -> set[str]:
     macs: set[str] = set()
     if dev is not None:
@@ -194,23 +158,6 @@ def _extract_macs_from_device_or_entry(dev: DeviceEntry | None, ent: RegistryEnt
     if ent is not None and ent.unique_id:
         macs.update(_extract_macs_from_string(str(ent.unique_id)))
     return macs
-
-
-def _lookup_mass_player(mass: Any, player_id: str) -> Any | None:
-    players = getattr(mass, "players", None) if (mass is not None and player_id) else None
-    if players is None:
-        return None
-    if hasattr(players, "get"):
-        try:
-            if (found := players.get(player_id)) is not None:
-                return found
-        except (AttributeError, KeyError, TypeError, ValueError, RuntimeError) as err:
-            _LOGGER.debug("mass.players.get(%s) skipped: %s", player_id, err)
-    if isinstance(players, Iterable) and not isinstance(players, (str, bytes, Mapping)):
-        for item in players:
-            if str(_attr_or_key(item, "player_id") or "").strip() == player_id:
-                return item
-    return None
 
 
 def _collect_sendspin_from_config_entries(
@@ -289,7 +236,7 @@ def _extract_mass_player_identity(
 ) -> tuple[set[str], set[str], set[str]]:
     if ent is None or not ent.unique_id:
         return set(), set(), set()
-    if (p_obj := _lookup_mass_player(get_ma_mass_client(hass), str(ent.unique_id).strip())) is None:
+    if (p_obj := _lookup_mass_player_by_hass(hass, str(ent.unique_id).strip())) is None:
         return set(), set(), set()
 
     macs, ha_entities, protocol_ids = set[str](), set[str](), set[str]()
@@ -370,6 +317,7 @@ def clear_ma_counterpart_cache(hass: HomeAssistant) -> None:
     if domain_data is None:
         return
     domain_data.ma_counterpart_cache.clear()
+    domain_data.ma_browse_cache.clear()
     domain_data.ma_known_macs.clear()
     domain_data.ma_known_protocols.clear()
     domain_data.ma_reconnect_until.clear()
@@ -536,20 +484,26 @@ def _collect_device_target_identity(
     return _DeviceTargetIdentity(target_dev_ids, target_macs, target_ha_entities, target_protos, pending_ss, spk_dev)
 
 
-def _match_ma_by_identity(candidates: Iterable[CandidateRow], target: _DeviceTargetIdentity) -> str | None:
+def _match_ma_by_identity_with_source(
+    candidates: Iterable[CandidateRow], target: _DeviceTargetIdentity
+) -> tuple[str | None, str]:
     cand_list = list(candidates)
-    checks: tuple[tuple[bool, Callable[[CandidateRow], bool]], ...] = (
-        (bool(target.dev_ids), lambda r: bool(r[0].device_id and (r[0].device_id in target.dev_ids or (r[1] and r[1].via_device_id in target.dev_ids)))),
-        (bool(target.ha_entities), lambda r: bool(target.ha_entities & r[3])),
-        (bool(target.protocol_ids), lambda r: bool(target.protocol_ids & r[4])),
-        (bool(target.macs), lambda r: bool(target.macs & r[2])),
+    checks: tuple[tuple[str, bool, Callable[[CandidateRow], bool]], ...] = (
+        ("device_registry", bool(target.dev_ids), lambda r: bool(r[0].device_id and (r[0].device_id in target.dev_ids or (r[1] and r[1].via_device_id in target.dev_ids)))),
+        ("device_registry", bool(target.ha_entities), lambda r: bool(target.ha_entities & r[3])),
+        ("sendspin", bool(target.protocol_ids), lambda r: bool(target.protocol_ids & r[4])),
+        ("mac", bool(target.macs), lambda r: bool(target.macs & r[2])),
     )
-    for enabled, pred in checks:
+    for src, enabled, pred in checks:
         if enabled:
             for row in cand_list:
                 if pred(row):
-                    return str(row[0].entity_id)
-    return None
+                    return str(row[0].entity_id), src
+    return None, "unmatched"
+
+
+def _match_ma_by_identity(candidates: Iterable[CandidateRow], target: _DeviceTargetIdentity) -> str | None:
+    return _match_ma_by_identity_with_source(candidates, target)[0]
 
 
 def _build_ma_candidates(hass: HomeAssistant) -> tuple[list[CandidateRow], list[CandidateRow]]:
@@ -795,26 +749,38 @@ def async_heal_coordinator_ma_links(hass: HomeAssistant) -> None:
 def _lookup_counterpart_cache(
     hass: HomeAssistant,
     ent_reg: er.EntityRegistry,
-    cache: dict[str, tuple[str | None, bool, float]],
+    cache: dict[str, tuple[str | None, str, bool, float]],
     speaker_entity_id: str,
-) -> tuple[bool, str | None]:
+) -> tuple[bool, str | None, str]:
     cached_val = cache.get(speaker_entity_id)
     if not isinstance(cached_val, tuple) or len(cached_val) != _CACHE_TUPLE_LEN:
         cache.pop(speaker_entity_id, None)
-        return False, None
-    cached_ent, cached_live, cached_at = cached_val
+        return False, None, "unmatched"
+    cached_ent, cached_src, cached_live, cached_at = cached_val
     if cached_live:
         if cached_ent and ent_reg.async_get(cached_ent) is not None and _is_entity_live(hass, cached_ent):
-            return True, cached_ent
+            return True, cached_ent, cached_src
     elif (time.monotonic() - cached_at) < _MA_OFFLINE_CACHE_TTL_SECONDS and (
         cached_ent is None or (ent_reg.async_get(cached_ent) is not None and not _is_entity_live(hass, cached_ent))
     ):
-        return True, cached_ent
+        return True, cached_ent, cached_src
     cache.pop(speaker_entity_id, None)
-    return False, None
+    return False, None, "unmatched"
 
 
-def _resolve_live_ma_match(ctx: _MaResolveCtx) -> str | None:
+def _classify_configured_match_source(
+    matched: str, candidates: Sequence[CandidateRow], target: _DeviceTargetIdentity
+) -> str:
+    """Return the real automatic identity source if `matched` matches automatically, else `'manual'`."""
+    matching_rows = [r for r in candidates if r[0].entity_id == matched]
+    if matching_rows:
+        ident_ent, ident_src = _match_ma_by_identity_with_source(matching_rows, target)
+        if ident_ent == matched:
+            return ident_src
+    return "manual"
+
+
+def _resolve_live_ma_match(ctx: _MaResolveCtx) -> tuple[str | None, str]:
     if ctx.raw_configured and (
         matched := configured_link(
             ctx.raw_configured,
@@ -825,11 +791,12 @@ def _resolve_live_ma_match(ctx: _MaResolveCtx) -> str | None:
             ),
         )
     ):
-        return matched
+        return matched, _classify_configured_match_source(matched, ctx.live_candidates, ctx.target)
     if not ctx.live_candidates:
-        return None
-    if matched := _match_ma_by_identity(ctx.live_candidates, ctx.target):
-        return matched
+        return None, "unmatched"
+    ident_ent, ident_src = _match_ma_by_identity_with_source(ctx.live_candidates, ctx.target)
+    if ident_ent is not None:
+        return ident_ent, ident_src
     esp_dev = (
         get_bound_esphome_device(ctx.hass, getattr(ctx.owner_coord, "esphome_device_id", None))
         if ctx.owner_coord is not None
@@ -839,12 +806,14 @@ def _resolve_live_ma_match(ctx: _MaResolveCtx) -> str | None:
     peers = _collect_bound_peer_ma_links(
         ctx.hass, esp_dev.id if esp_dev is not None else None, all_ma_ids, exclude_coord=ctx.owner_coord
     )
-    return _match_unique_model_bijection(ctx.hass, esp_dev, ctx.target, ctx.live_candidates, peers)
+    if bij := _match_unique_model_bijection(ctx.hass, esp_dev, ctx.target, ctx.live_candidates, peers):
+        return bij, "model"
+    return None, "unmatched"
 
 
-def _resolve_offline_ma_match(ctx: _MaResolveCtx) -> str | None:
+def _resolve_offline_ma_match(ctx: _MaResolveCtx) -> tuple[str | None, str]:
     if not ctx.offline_candidates:
-        return None
+        return None, "unmatched"
     if ctx.raw_configured:
         both_online = _is_entity_live(ctx.hass, ctx.speaker_entity_id) and bool(ctx.live_candidates)
         fallback_pool = (
@@ -860,25 +829,25 @@ def _resolve_offline_ma_match(ctx: _MaResolveCtx) -> str | None:
                 if not _belongs_to_other_esphome(c_macs, c_protos, ctx.target, ctx.other_esp_macs, ctx.other_esp_protos)
             ),
         ):
-            return matched
-    return _match_ma_by_identity(ctx.offline_candidates, ctx.target)
+            return matched, _classify_configured_match_source(matched, ctx.offline_candidates, ctx.target)
+    return _match_ma_by_identity_with_source(ctx.offline_candidates, ctx.target)
 
 
-def resolve_ma_counterpart_entity(hass: HomeAssistant, speaker_entity_id: str) -> str | None:
-    """Find the Music Assistant `media_player` for a speaker by explicit link, `device_id`, Sendspin/MAC, or bijection."""
+def resolve_ma_counterpart_with_source(hass: HomeAssistant, speaker_entity_id: str) -> tuple[str | None, str]:
+    """Return `(ma_entity_id, match_source)` for a speaker (`manual|device_registry|sendspin|mac|model|direct|unmatched`)."""
     if not speaker_entity_id:
-        return None
+        return None, "unmatched"
     ent_reg = er.async_get(hass)
     spk_entry = ent_reg.async_get(speaker_entity_id)
     if spk_entry is not None and spk_entry.platform == "music_assistant":
-        return speaker_entity_id
+        return speaker_entity_id, "direct"
 
     _ensure_ma_cache_listeners(hass)
     cache = get_domain_data(hass).ma_counterpart_cache
     if speaker_entity_id in cache:
-        hit, cached_ent = _lookup_counterpart_cache(hass, ent_reg, cache, speaker_entity_id)
+        hit, cached_ent, cached_src = _lookup_counterpart_cache(hass, ent_reg, cache, speaker_entity_id)
         if hit:
-            return cached_ent
+            return cached_ent, cached_src
 
     owner_coord: Any = next(
         (coord for coord in iter_coordinators(hass) if getattr(coord, "local_speaker", None) == speaker_entity_id),
@@ -896,12 +865,12 @@ def resolve_ma_counterpart_entity(hass: HomeAssistant, speaker_entity_id: str) -
         hass, speaker_entity_id, spk_entry, owner_coord, target, live_candidates, offline_candidates,
         raw_configured, other_esp_macs, other_esp_protos,
     )
-    matched_entity = _resolve_live_ma_match(ctx)
+    matched_entity, match_source = _resolve_live_ma_match(ctx)
     if matched_entity is None and target.pending_sendspin:
         _arm_ma_reconnect_grace(hass, speaker_entity_id)
     ctx.in_reconnect_grace = _in_ma_reconnect_grace(hass, speaker_entity_id, raw_configured)
     if matched_entity is None:
-        matched_entity = _resolve_offline_ma_match(ctx)
+        matched_entity, match_source = _resolve_offline_ma_match(ctx)
 
     if owner_coord is not None:
         if matched_entity is not None or not hass.config_entries.async_entries("music_assistant"):
@@ -910,5 +879,10 @@ def resolve_ma_counterpart_entity(hass: HomeAssistant, speaker_entity_id: str) -
             _update_ma_link_issue(hass, owner_coord, speaker_entity_id, False)
 
     is_live = matched_entity is not None and _is_entity_live(hass, matched_entity)
-    cache[speaker_entity_id] = (matched_entity, is_live, time.monotonic())
-    return matched_entity
+    cache[speaker_entity_id] = (matched_entity, match_source, is_live, time.monotonic())
+    return matched_entity, match_source
+
+
+def resolve_ma_counterpart_entity(hass: HomeAssistant, speaker_entity_id: str) -> str | None:
+    """Find the Music Assistant `media_player` for a speaker by explicit link, `device_id`, Sendspin/MAC, or bijection."""
+    return resolve_ma_counterpart_with_source(hass, speaker_entity_id)[0]

@@ -25,7 +25,6 @@ from custom_components.latter import (
 )
 from custom_components.latter.http import camera_views, wallpaper_views
 from custom_components.latter.media import (
-    browse as media_browse,
     lyrics as media_lyrics,
     playback as media_playback,
 )
@@ -259,7 +258,7 @@ class BleDeviceTrackerAndPersonTests(unittest.TestCase):
         self.assertIn("sys_obj.async_cleanup_feeds()", init_src)
 
     def test_canonical_module_exports(self) -> None:
-        self.assertTrue(callable(vars(media_lyrics).get("_resolve_speaker_playing_metadata") or vars(media_lyrics).get("browse_track_lyrics_or_bio") or vars(media_browse).get("_resolve_speaker_playing_metadata")))
+        self.assertTrue(callable(vars(media_lyrics).get("resolve_speaker_playing_metadata") or vars(media_lyrics).get("browse_track_bio")))
         self.assertTrue(callable(media_playback.async_execute_volume_action))
         self.assertTrue(callable(media_playback.async_play_media_with_ma_fallback))
         self.assertEqual(presence.RSSI_HYSTERESIS_DEADBAND_DBM, 3.0)

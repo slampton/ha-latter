@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
-import inspect
 import logging
 import time
 from typing import Any, Final
@@ -25,17 +24,20 @@ from homeassistant.helpers.event import async_track_state_change_event
 
 from ..const import CONF_DEFAULT_SPEAKER, CONF_MUSIC_AUTO_OPEN, TRANSFER_HOLD_WINDOW_SECONDS
 from ..hub_registry import is_media_position_only_tick, peek_domain_data
-from .browse import async_lookup_ma_track_uri, extract_item_dict
+from .browse import async_lookup_ma_track_uri, invalidate_browse_cache
 from .linking import (
-    get_ma_mass_client,
     interpolate_speaker_position,
     register_speaker_rebind_callback,
     resolve_ma_counterpart_entity,
-    resolve_ma_queue_id_sync,
     safe_float,
     safe_opt_float,
 )
 from .lyrics import async_fetch_and_push_music_lyrics, build_lyrics_track_key
+from .ma_backend import (
+    async_set_favorite,
+    normalize_repeat_mode as _ma_normalize_repeat_mode,
+    read_live_ma_queue_state_sync,
+)
 from .tts_queue import (
     async_execute_ma_queue_transfer,
     async_handle_queue_mutation_command,
@@ -53,7 +55,6 @@ VOLUME_STEP_FLAG: Final[int] = 1024
 _DEFAULT_NUMBER_MIDPOINT: Final[float] = 50.0
 _DEFAULT_NUMBER_MAX: Final[float] = 100.0
 _DEFAULT_STEP_FRACTION: Final[float] = 0.05
-_LIBRARY_URI_PREFIX_LEN: Final[int] = 10
 _SPINUP_GUARD_S: Final[float] = 2.5
 _PLAY_GUARD_S: Final[float] = 2.5
 _COLD_RESUME_GUARD_S: Final[float] = 3.5
@@ -713,67 +714,15 @@ def set_coordinator_active_speaker(
 
 def normalize_repeat_mode(val: Any) -> str:
     """Normalize HA / Music Assistant repeat mode to `'off'`, `'all'`, `'one'`, or `''`."""
-    if val is None:
-        return ""
-    if hasattr(val, "value"):
-        val = val.value
-    if isinstance(val, bool):
-        return "all" if val else "off"
-    raw = str(val).strip().lower()
-    if raw in ("one", "repeat_one", "single"):
-        return "one"
-    if raw in ("all", "repeat_all"):
-        return "all"
-    return "off" if raw in ("off", "none", "false", "0") else ""
+    return _ma_normalize_repeat_mode(val) or ""
 
 
 def read_live_ma_queue_state(
     hass: HomeAssistant, ma_target: str | None
 ) -> tuple[bool | None, str, bool | None, int | None, str, bool]:
-    """Read `(shuffle, repeat, favorite, queue_count, current_uri, is_dynamic)` from `mass.player_queues`."""
-    if not ma_target:
-        return None, "", None, None, "", False
-    mass = get_ma_mass_client(hass)
-    pqs = getattr(mass, "player_queues", None) if mass is not None else None
-    if pqs is None:
-        return None, "", None, None, "", False
-    qid = resolve_ma_queue_id_sync(hass, ma_target, mass) or ma_target
-    q_obj: Any = None
-    try:
-        if hasattr(pqs, "get") or isinstance(pqs, dict):
-            q_obj = pqs.get(qid)
-    except (AttributeError, KeyError, TypeError, ValueError, RuntimeError) as err:
-        _LOGGER.debug("mass.player_queues.get(%s) skipped: %s", qid, err)
-    if q_obj is None:
-        return None, "", None, None, "", False
-
-    q_dict = extract_item_dict(q_obj) if isinstance(q_obj, dict) else None
-    raw_shuf = q_dict.get("shuffle_enabled") if q_dict is not None else getattr(q_obj, "shuffle_enabled", None)
-    shuf = bool(raw_shuf) if raw_shuf is not None else None
-    raw_rep = q_dict.get("repeat_mode") if q_dict is not None else getattr(q_obj, "repeat_mode", None)
-    rep = normalize_repeat_mode(raw_rep)
-
-    raw_items = q_dict.get("items") if q_dict is not None else getattr(q_obj, "items", None)
-    q_cnt: int | None = None
-    if isinstance(raw_items, int) and not isinstance(raw_items, bool):
-        q_cnt = max(0, raw_items)
-    elif isinstance(raw_items, list):
-        q_cnt = len(raw_items)
-
-    cur_item = q_dict.get("current_item") if q_dict is not None else getattr(q_obj, "current_item", None)
-    fav: bool | None = None
-    cur_uri = ""
-    if cur_item is not None:
-        cur_d = extract_item_dict(cur_item)
-        m_item = extract_item_dict(cur_d.get("media_item") or {})
-        raw_fav = m_item.get("favorite")
-        if raw_fav is None:
-            raw_fav = cur_d.get("favorite")
-        if raw_fav is not None:
-            fav = bool(raw_fav)
-        cur_uri = str(m_item.get("uri") or cur_d.get("uri") or cur_d.get("media_content_id") or "").strip()
-    raw_dyn = q_dict.get("is_dynamic") if q_dict is not None else getattr(q_obj, "is_dynamic", None)
-    return shuf, rep, fav, q_cnt, cur_uri, (bool(raw_dyn) if raw_dyn is not None else False)
+    """Read `(shuffle, repeat, favorite, queue_count, current_uri, is_dynamic)` via `MaBackendAdapter`."""
+    st = read_live_ma_queue_state_sync(hass, ma_target)
+    return st.shuffle, st.repeat or "", st.favorite, st.item_count, st.current_uri, st.is_dynamic
 
 
 def resolve_raw_source_favorite(
@@ -818,51 +767,13 @@ def resolve_effective_favorite(
     return bool(raw_source_fav) if raw_source_fav is not None else False
 
 
-async def _async_apply_mass_favorite_mutation(
-    music_ctrl: Any, item_uri: str, *, target_fav: bool
-) -> bool:
-    if music_ctrl is None or not item_uri:
-        return False
-    try:
-        if target_fav and hasattr(music_ctrl, "add_item_to_favorites"):
-            await music_ctrl.add_item_to_favorites(item_uri)
-            return True
-        if not target_fav and hasattr(music_ctrl, "remove_item_from_favorites"):
-            rem_fn = music_ctrl.remove_item_from_favorites
-            mtype = parse_media_uri_type(item_uri) or "track"
-            item_id: str | int = ""
-            if item_uri.startswith("library://") and "/" in item_uri[_LIBRARY_URI_PREFIX_LEN:]:
-                item_id = item_uri.rsplit("/", 1)[-1]
-            elif hasattr(music_ctrl, "get_item_by_uri"):
-                item_d = extract_item_dict(await music_ctrl.get_item_by_uri(item_uri))
-                if item_d.get("item_id") is not None:
-                    item_id = item_d["item_id"]
-                if item_d.get("media_type"):
-                    mtype = str(item_d["media_type"])
-            if not item_id and "://" in item_uri:
-                item_id = item_uri.rsplit("/", 1)[-1]
-            pos_params = [
-                p
-                for p in inspect.signature(rem_fn).parameters.values()
-                if p.kind in (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)
-            ]
-            if len(pos_params) == 1:
-                await rem_fn(item_uri)
-            else:
-                await rem_fn(mtype, item_id or item_uri)
-            return True
-    except Exception as err:  # noqa: BLE001
-        _LOGGER.debug("mass.music favorite toggle for '%s' failed: %s", item_uri, err)
-    return False
-
-
 async def _async_execute_favorite_toggle(
     coordinator: Any,
     targets: tuple[str, str | None],
     states: tuple[State | None, State | None],
     explicit_media_id: str | None,
 ) -> None:
-    target_spk, ma_target = targets
+    _target_spk, ma_target = targets
     state_obj, ma_state_obj = states
     hass = coordinator.hass
     attrs = dict(state_obj.attributes) if state_obj is not None else {}
@@ -906,18 +817,15 @@ async def _async_execute_favorite_toggle(
     while len(overrides) > _MAX_FAVORITE_OVERRIDES:
         overrides.pop(next(iter(overrides)), None)
 
-    mass = get_ma_mass_client(hass)
-    handled = await _async_apply_mass_favorite_mutation(
-        getattr(mass, "music", None), item_uri, target_fav=target_fav
+    is_current_track = not bool(raw_explicit) or (bool(live_q_uri) and item_uri == live_q_uri)
+    await async_set_favorite(
+        hass,
+        ma_target,
+        item_uri,
+        target_fav=target_fav,
+        is_current_track=is_current_track,
     )
-    if not handled:
-        svc_name = "add_to_favorites" if target_fav else "remove_from_favorites"
-        if hass.services.has_service("music_assistant", svc_name):
-            svc_payload: dict[str, Any] = {
-                ATTR_ENTITY_ID: ma_target or target_spk,
-                **({"media_id": item_uri} if item_uri else {}),
-            }
-            await hass.services.async_call("music_assistant", svc_name, svc_payload, blocking=True)
+    invalidate_browse_cache(hass, "favorites")
     coordinator.async_notify_listeners()
 
 
@@ -1127,32 +1035,52 @@ def _resolve_podcast_start_item(
 async def _async_execute_play_slot_command(
     coordinator: Any,
     target_spk: str,
+    cmd_target: str,
     media_id: str,
     opts: tuple[str | None, str | None, bool],
 ) -> None:
     media_type, enqueue, radio_mode = opts
     coordinator.local_needs_cold_resume = False
     coordinator.resuming_guard_until = 0.0
+    norm_enq = (enqueue or "").strip().lower()
+    if norm_enq == "shuffle":
+        try:
+            await coordinator.hass.services.async_call(
+                "media_player",
+                "shuffle_set",
+                {ATTR_ENTITY_ID: cmd_target, "shuffle": True},
+                blocking=True,
+            )
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.debug("Pre-play shuffle_set(True) on %s skipped: %s", cmd_target, err)
+        enqueue = "replace"
+        norm_enq = "replace"
+
     play_payload_id: str | list[str] = media_id
-    browsed_uris = coordinator.browsed_album_track_uris
-    if (
-        not radio_mode
-        and (media_type or "").strip().lower() == "track"
-        and (enqueue or "replace").strip().lower() == "replace"
-        and media_id in browsed_uris
-    ):
-        remaining = browsed_uris[browsed_uris.index(media_id) :]
-        if len(remaining) > 1:
-            play_payload_id = remaining
+    eff_media_type = media_type
+    eff_enqueue = enqueue
     start_item = _resolve_podcast_start_item(
         coordinator, media_id, media_type, radio_mode=radio_mode
     )
+    browsed = getattr(coordinator, "browsed_container", None)
+    if (
+        not radio_mode
+        and browsed is not None
+        and (media_type or "").strip().lower() in ("track", "podcast_episode")
+        and (norm_enq or "replace") in ("replace", "play")
+        and media_id in browsed[2]
+    ):
+        play_payload_id = browsed[0]
+        eff_media_type = browsed[1]
+        eff_enqueue = "replace"
+        start_item = media_id
+
     await async_play_media_with_ma_fallback(
         coordinator.hass,
         target_spk,
         play_payload_id,
-        media_type=media_type,
-        enqueue=enqueue,
+        media_type=eff_media_type,
+        enqueue=eff_enqueue,
         radio_mode=radio_mode,
         start_item=start_item,
     )
@@ -1195,7 +1123,7 @@ async def execute_coordinator_media_command(
 
     if cmd in ("play_media", "play_slot") and media_id:
         await _async_execute_play_slot_command(
-            coordinator, target_spk, media_id, (media_type, enqueue, radio_mode)
+            coordinator, target_spk, cmd_target, media_id, (media_type, enqueue, radio_mode)
         )
         return
 

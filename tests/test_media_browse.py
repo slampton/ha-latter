@@ -378,7 +378,7 @@ async def test_lyrics_fetch_local_ma_synced_preference_chunk_push_cache_and_unwr
         == f"-1{FIELD_SEP}Long unsynced plain lyric line preserved without thirty-two char wrapping"
     )
 
-    # Bio / track_info emits unwrapped logical metadata + full unwrapped paragraphs (>64 chars preserved!)
+    # Bio emits deduplicated metadata (Release/Format + full unwrapped paragraphs, no duplicate Artist/Album)
     pushed_slots.clear()
     await sys_obj.rpc_dispatcher.async_dispatch(
         coord,
@@ -395,8 +395,8 @@ async def test_lyrics_fetch_local_ma_synced_preference_chunk_push_cache_and_unwr
     bio_rows = [
         r.split(FIELD_SEP)[0] for r in pushed_slots[0]["slots"].split(RECORD_SEP)
     ]
-    assert "Artist: Alice In Chains" in bio_rows
-    assert "Album: Dirt" in bio_rows
+    assert "Artist: Alice In Chains" not in bio_rows
+    assert "Album: Dirt" not in bio_rows
     assert "Release: 1992" in bio_rows
     assert long_album_bio in bio_rows
 
@@ -630,11 +630,10 @@ async def test_lyrics_client_1_6_0_slim_queue_provider_bypass_and_bio_hydration(
     assert any(cmd == "metadata/get_track_lyrics" for cmd, _ in send_commands)
 
     # 2. Slim `get_library` artist & album rows hydrate via `get_item_by_uri` for `bio`
-    bio_rows = await ma_lyrics.browse_track_lyrics_or_bio(
+    bio_rows = await ma_lyrics.browse_track_bio(
         hass,
         ma_entry.entry_id,
         "media_player.ma_pocket",
-        "bio",
         "¡Viva La Gloria!|Green Day|21st Century Breakdown",
         "",
     )

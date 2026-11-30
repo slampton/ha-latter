@@ -1,6 +1,6 @@
 {
   "studio_contract": {
-    "studio_rev": 52,
+    "studio_rev": 53,
     "allowed_device_actions": [
       "restart",
       "find_my",

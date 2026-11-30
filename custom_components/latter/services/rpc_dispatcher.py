@@ -603,25 +603,36 @@ class LatterRpcDispatcher:
             return raw_q_total
         return None
 
-    def _sync_browsed_album_uris(
+    def _sync_browsed_container(
         self,
         coord: LatterCoordinator,
         mode_norm: str,
+        search: str,
         items: list[dict[str, object]],
     ) -> None:
-        if mode_norm in ("album_tracks", "current_album_tracks"):
-            coord.browsed_album_track_uris = [
+        if mode_norm in ("album_tracks", "current_album_tracks", "podcast_episodes"):
+            child_uris = frozenset(
                 str(it["id"])
                 for it in items
-                if isinstance(it, dict) and it.get("type") == "track" and it.get("id")
-            ]
-        elif mode_norm not in (
-            "speakers",
-            "lyrics_fetch",
-            "bio",
-            "track_info",
-        ):
-            coord.browsed_album_track_uris = []
+                if isinstance(it, dict)
+                and it.get("type") in ("track", "podcast_episode")
+                and it.get("id")
+            )
+            container_id = next(
+                (str(it["container_id"]) for it in items if isinstance(it, dict) and it.get("container_id")),
+                search.strip() if "://" in search else "",
+            )
+            container_type = next(
+                (str(it["container_type"]) for it in items if isinstance(it, dict) and it.get("container_type")),
+                "podcast" if mode_norm == "podcast_episodes" else "album",
+            )
+            coord.browsed_container = (
+                (container_id, container_type, child_uris)
+                if (container_id and child_uris)
+                else None
+            )
+        elif mode_norm not in ("speakers", "lyrics_fetch", "bio"):
+            coord.browsed_container = None
 
     async def _rpc_music_browse(
         self, coord: LatterCoordinator, data: dict[str, object]
@@ -667,7 +678,7 @@ class LatterRpcDispatcher:
                 queue_offset = 0
                 items = await self._fetch_music_browse_items(coord, data, mode, 0)
             total_items_override = self._resolve_active_queue_total(speaker, items)
-        self._sync_browsed_album_uris(coord, mode_norm, items)
+        self._sync_browsed_container(coord, mode_norm, search, items)
         if not items and mode != "speakers":
             queue_offset = 0
             items = [{"name": "No items found", "id": "", "type": "text", "active": False}]

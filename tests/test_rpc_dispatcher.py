@@ -675,7 +675,7 @@ async def test_cold_boot_resume_and_album_drilldown_preserve_remaining_tracks_an
     assert ma_play_calls == []
     assert coord.local_needs_cold_resume is False
 
-    # 3. Cold-boot Play when media_play raises empty-queue error: expands remaining album tracks [42, 43, 44]
+    # 3. Cold-boot Play when media_play raises empty-queue error: uses native start_item on album URI
     hass.states.async_set(coord.local_speaker, "idle", {})
     coord.local_needs_cold_resume = True
     coord.resuming_guard_until = 0.0
@@ -687,15 +687,12 @@ async def test_cold_boot_resume_and_album_drilldown_preserve_remaining_tracks_an
     await execute_coordinator_media_command(coord, "play")
 
     assert len(ma_play_calls) == 1
-    assert ma_play_calls[0]["media_id"] == [
-        "library://track/42",
-        "library://track/43",
-        "library://track/44",
-    ]
-    assert ma_play_calls[0]["media_type"] == "track"
+    assert ma_play_calls[0]["media_id"] == "library://album/4"
+    assert ma_play_calls[0]["media_type"] == "album"
+    assert ma_play_calls[0]["start_item"] == "library://track/42"
     assert ma_play_calls[0]["enqueue"] == "replace"
 
-    # 4. Drilling into album_tracks via music_browse and tapping track 2 queues [42, 43, 44]
+    # 4. Drilling into album_tracks via music_browse and tapping track 2 uses native start_item (B-2)
     ma_play_calls.clear()
     await sys_obj.rpc_dispatcher.async_dispatch(
         coord,
@@ -718,10 +715,9 @@ async def test_cold_boot_resume_and_album_drilldown_preserve_remaining_tracks_an
         enqueue="replace",
     )
     assert len(ma_play_calls) == 1
-    assert ma_play_calls[0]["media_id"] == [
-        "library://track/42",
-        "library://track/43",
-        "library://track/44",
-    ]
+    assert ma_play_calls[0]["media_id"] == "library://album/4"
+    assert ma_play_calls[0]["media_type"] == "album"
+    assert ma_play_calls[0]["start_item"] == "library://track/42"
+    assert ma_play_calls[0]["enqueue"] == "replace"
 
     assert await hass.config_entries.async_unload(entry.entry_id) is True

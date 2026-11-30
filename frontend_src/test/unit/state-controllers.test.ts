@@ -37,6 +37,7 @@ import type {
   StudioStatePayload,
   SystemDeviceEntry,
 } from "../../src/types.js";
+import { renderDeviceAudioView } from "../../src/views/device-audio-view.js";
 import { renderDeviceDisplayView } from "../../src/views/device-display-view.js";
 import { renderDeviceInterfaceView } from "../../src/views/device-interface-view.js";
 import { renderDeviceOverviewView } from "../../src/views/device-overview-view.js";
@@ -475,7 +476,7 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
     assert.equal(store.currentViewId, "photos");
   });
 
-  it("constructs STUDIO_REV=52 WS payloads with snapshot-isolated saves and expected_config_rev", async () => {
+  it("constructs STUDIO_REV=53 WS payloads with snapshot-isolated saves and expected_config_rev", async () => {
     const { store, wsLog } = createHeadlessStore();
     store.applyRoute({ prefix: "/latter", path: "devices/sub_desk/overview" });
 
@@ -493,10 +494,10 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
         config: { do_not_disturb: true },
         expected_config_rev: 7,
       },
-      studio_rev: 52,
+      studio_rev: 53,
     });
 
-    // System setting save on System scope sends `subentry_id: null` + `expected_config_rev` + `studio_rev: 52`
+    // System setting save on System scope sends `subentry_id: null` + `expected_config_rev` + `studio_rev: 53`
     wsLog.length = 0;
     store.applyRoute({ prefix: "/latter", path: "system/presence" });
     store.entity.stageSystemSetting("ble_away_timeout_s", 240, undefined, 60_000);
@@ -510,7 +511,7 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
         config: { ble_away_timeout_s: 240 },
         expected_config_rev: 3,
       },
-      studio_rev: 52,
+      studio_rev: 53,
     });
 
     // `studio_rev_mismatch` sets `studioRevMismatch = true`
@@ -1616,5 +1617,83 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
     assert.deepEqual(fallbackStore.state?.system_config?.volume_overrides, [
       { speaker: "remote.shield_tv", target: "number.avr_master" },
     ]);
+  });
+
+  it("always renders resolved_ma_player and ma_link_source on Device Audio without node_name guessing (B-7)", () => {
+    const flattenTemplate = (node: unknown): string => {
+      if (node == null || node === false || node === true || node === nothing) {
+        return "";
+      }
+      if (typeof node === "string" || typeof node === "number") {
+        return String(node);
+      }
+      if (Array.isArray(node)) {
+        return node.map(flattenTemplate).join("");
+      }
+      if (typeof node === "object") {
+        const tpl = node as { strings?: readonly string[]; values?: readonly unknown[] };
+        if (Array.isArray(tpl.strings)) {
+          let out = "";
+          for (let i = 0; i < tpl.strings.length; i += 1) {
+            out += tpl.strings[i] ?? "";
+            if (Array.isArray(tpl.values) && i < tpl.values.length) {
+              out += flattenTemplate(tpl.values[i]);
+            }
+          }
+          return out;
+        }
+      }
+      return "";
+    };
+
+    const maChoices = [
+      { id: "media_player.office_sendspin", name: "Office Assistant (media_player.office_sendspin)" },
+      { id: "media_player.kitchen", name: "Kitchen (media_player.kitchen)" },
+    ];
+
+    // 1. Auto-linked via Sendspin: row stays visible and shows backend resolved_ma_player + Sendspin source
+    const { store: autoStore } = createHeadlessStore({
+      config: { device_slug: "desk_panel", ma_player_entity: "" } as StudioStatePayload["config"],
+      live: {
+        ma_link_matched: true,
+        resolved_ma_player: "media_player.office_sendspin",
+        ma_link_source: "sendspin",
+      },
+      catalog: { ma_players: maChoices, ma_speakers: maChoices },
+    });
+    const autoHtml = flattenTemplate(renderDeviceAudioView(autoStore));
+    assert.ok(autoHtml.includes("row-ma-player-entity"));
+    assert.ok(autoHtml.includes("Auto-linked to media_player.office_sendspin (Sendspin)"));
+    assert.ok(!autoHtml.includes("media_player.desk_panel"));
+
+    // 2. Manual override shows explicit manual description
+    const { store: manualStore } = createHeadlessStore({
+      config: {
+        device_slug: "desk_panel",
+        ma_player_entity: "media_player.kitchen",
+      } as StudioStatePayload["config"],
+      live: {
+        ma_link_matched: true,
+        resolved_ma_player: "media_player.kitchen",
+        ma_link_source: "manual",
+      },
+      catalog: { ma_players: maChoices, ma_speakers: maChoices },
+    });
+    const manualHtml = flattenTemplate(renderDeviceAudioView(manualStore));
+    assert.ok(manualHtml.includes("Manual override: media_player.kitchen"));
+
+    // 3. Unmatched renders warning without fabricating node_name entity ID
+    const { store: unmatchedStore } = createHeadlessStore({
+      config: { device_slug: "desk_panel", ma_player_entity: "" } as StudioStatePayload["config"],
+      live: {
+        ma_link_matched: false,
+        resolved_ma_player: "",
+        ma_link_source: "unmatched",
+      },
+      catalog: { ma_players: maChoices, ma_speakers: maChoices },
+    });
+    const unmatchedHtml = flattenTemplate(renderDeviceAudioView(unmatchedStore));
+    assert.ok(unmatchedHtml.includes("No Music Assistant player matched automatically"));
+    assert.ok(!unmatchedHtml.includes("media_player.desk_panel"));
   });
 });

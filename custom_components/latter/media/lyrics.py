@@ -16,11 +16,15 @@ from homeassistant.core import HomeAssistant
 
 from ..identity import esphome_service
 from ..protocol_codec import escape_v3_subfield, unescape_v3_subfield, utf8_safe_truncate
-from .linking import (
-    get_ma_mass_client,
-    resolve_ma_counterpart_entity,
-    resolve_ma_queue_id_sync,
-    safe_int,
+from .linking import resolve_ma_counterpart_entity, safe_int
+from .ma_backend import (
+    async_fetch_provider_track,
+    async_get_library_items_rich,
+    async_get_track_lyrics_raw,
+    async_hydrate_item_by_uri,
+    extract_item_dict as extract_item_dict,
+    read_current_queue_media_item_sync,
+    read_live_ma_queue_state_sync,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -47,42 +51,6 @@ _LRC_META_TAG_RE: Final = re.compile(
 _LRC_EMPTY_MARKER_RE: Final = re.compile(r"^[\s♪♫♬♩·•…\-\u2013\u2014~*._|/\\]+$")
 _UNSAFE_CTRL_RE: Final = re.compile(r"[\x00-\x1f\x7f\u2028\u2029]+")
 
-_ITEM_DICT_ATTRS: Final[tuple[str, ...]] = (
-    "name",
-    "title",
-    "uri",
-    "item_id",
-    "provider",
-    "provider_instance",
-    "provider_domain",
-    "provider_mappings",
-    "stream_details",
-    "available",
-    "priority",
-    "media_type",
-    "media_content_id",
-    "media_content_type",
-    "media_title",
-    "media_artist",
-    "media_album_name",
-    "year",
-    "position",
-    "duration",
-    "favorite",
-    "track_number",
-    "disc_number",
-    "artists",
-    "artist_str",
-    "album",
-    "metadata",
-    "lrc_lyrics",
-    "lyrics",
-    "description",
-    "queue_item_id",
-    "media_item",
-    "children",
-)
-
 
 def clear_lyrics_cache() -> None:
     """Clear the bounded 64-entry LRU lyrics and artist/album metadata cache."""
@@ -108,31 +76,6 @@ def cache_put(cache_key: str, entry: dict[str, Any] | None = None) -> dict[str, 
     return bucket
 
 
-def extract_item_dict(raw: Any) -> dict[str, Any]:
-    """Convert a Music Assistant model, `BrowseMedia` dict, or object into a normalized dict."""
-    if isinstance(raw, dict):
-        return raw
-    if hasattr(raw, "as_dict") and callable(raw.as_dict):
-        as_dict_res = raw.as_dict()
-        if isinstance(as_dict_res, dict):
-            return as_dict_res
-    if hasattr(raw, "to_dict") and callable(raw.to_dict):
-        try:
-            to_dict_res = raw.to_dict()
-            if isinstance(to_dict_res, dict):
-                return to_dict_res
-        except (AttributeError, TypeError, ValueError, RuntimeError) as err:
-            _LOGGER.debug("to_dict() conversion skipped: %s", err)
-    result: dict[str, Any] = {}
-    for attr in _ITEM_DICT_ATTRS:
-        if hasattr(raw, attr):
-            val = getattr(raw, attr)
-            if hasattr(val, "value"):
-                val = val.value
-            result[attr] = val
-    return result
-
-
 def extract_artist_name(item: dict[str, Any]) -> str:
     """Extract primary artist name from a Music Assistant item dict."""
     if item.get("artist_str"):
@@ -155,50 +98,6 @@ def get_ma_config_entry_id(hass: HomeAssistant) -> str | None:
         if entry.state is ConfigEntryState.LOADED:
             return str(entry.entry_id)
     return str(entries[0].entry_id) if entries else None
-
-
-async def call_ma_get_library(
-    hass: HomeAssistant,
-    config_entry_id: str,
-    media_type: str,
-    *,
-    favorite: bool | None = None,
-    search: str | None = None,
-    limit: int = 500,
-    order_by: str | None = None,
-) -> list[dict[str, Any]]:
-    """Call `music_assistant.get_library` and return normalized item dicts."""
-    if not hass.services.has_service("music_assistant", "get_library"):
-        return []
-    payload: dict[str, Any] = {
-        "config_entry_id": config_entry_id,
-        "media_type": media_type,
-        "limit": limit,
-    }
-    if favorite is not None:
-        payload["favorite"] = favorite
-    if search:
-        payload["search"] = search
-    if order_by:
-        payload["order_by"] = order_by
-    try:
-        resp = await hass.services.async_call(
-            "music_assistant",
-            "get_library",
-            payload,
-            blocking=True,
-            return_response=True,
-        )
-    except Exception as err:  # noqa: BLE001
-        _LOGGER.debug(
-            "music_assistant.get_library(%s, order_by=%s) failed: %s",
-            media_type,
-            order_by,
-            err,
-        )
-        return []
-    raw_items = resp.get("items") if isinstance(resp, dict) else None
-    return [extract_item_dict(x) for x in raw_items] if isinstance(raw_items, list) else []
 
 
 def resolve_speaker_playing_metadata(
@@ -398,25 +297,6 @@ def _titles_conflict(requested_clean: str, candidate_name: str) -> bool:
     )
 
 
-async def _hydrate_ma_item_by_uri(mass: Any, uri: str) -> dict[str, Any] | None:
-    if mass is None or "://" not in uri:
-        return None
-    get_by_uri = getattr(getattr(mass, "music", None), "get_item_by_uri", None)
-    send_cmd = getattr(mass, "send_command", None)
-    try:
-        if callable(get_by_uri):
-            raw = await get_by_uri(uri)
-        elif callable(send_cmd):
-            raw = await send_cmd("music/item_by_uri", uri=uri)
-        else:
-            return None
-    except Exception as err:  # noqa: BLE001
-        _LOGGER.debug("MA item hydration failed for %s: %s", uri, err)
-        return None
-    d = extract_item_dict(raw)
-    return d or None
-
-
 def _extract_provider_track_ref(item: dict[str, Any]) -> tuple[str, str] | None:
     raw_mappings = item.get("provider_mappings")
     if not isinstance(raw_mappings, Iterable) or isinstance(
@@ -441,62 +321,13 @@ def _extract_provider_track_ref(item: dict[str, Any]) -> tuple[str, str] | None:
     return candidates[0][1], candidates[0][2]
 
 
-async def _fetch_provider_track_dict(
-    mass: Any, provider_instance: str, item_id: str
-) -> dict[str, Any] | None:
-    if mass is None or not provider_instance or not item_id:
-        return None
-    get_track = getattr(getattr(mass, "music", None), "get_track", None)
-    send_cmd = getattr(mass, "send_command", None)
-    try:
-        if callable(get_track):
-            raw = await get_track(item_id, provider_instance)
-        elif callable(send_cmd):
-            raw = await send_cmd(
-                "music/tracks/get",
-                item_id=item_id,
-                provider_instance_id_or_domain=provider_instance,
-            )
-        else:
-            return None
-    except Exception as err:  # noqa: BLE001
-        _LOGGER.debug(
-            "MA provider track fetch failed (%s/%s): %s",
-            provider_instance,
-            item_id,
-            err,
-        )
-        return None
-    d = extract_item_dict(raw)
-    return d or None
-
-
-async def _call_ma_get_track_lyrics(mass: Any, track_item: dict[str, Any]) -> str:
-    get_lyr = getattr(getattr(mass, "metadata", None), "get_track_lyrics", None)
-    if callable(get_lyr):
-        try:
-            return _parse_ma_lyrics_response(await get_lyr(track_item))
-        except Exception as err:  # noqa: BLE001
-            _LOGGER.debug("mass.metadata.get_track_lyrics skipped: %s", err)
-
-    send_cmd = getattr(mass, "send_command", None)
-    if callable(send_cmd):
-        try:
-            return _parse_ma_lyrics_response(
-                await send_cmd("metadata/get_track_lyrics", track=track_item)
-            )
-        except Exception as err:  # noqa: BLE001
-            _LOGGER.debug("mass.send_command('metadata/get_track_lyrics') skipped: %s", err)
-    return ""
-
-
 async def _hydrate_if_slim(
-    mass: Any, item: dict[str, Any]
+    hass: HomeAssistant, item: dict[str, Any]
 ) -> dict[str, Any]:
     if _is_full_ma_item(item):
         return item
     uri = str(item.get("uri") or "").strip()
-    if not uri or (hydrated := await _hydrate_ma_item_by_uri(mass, uri)) is None:
+    if not uri or (hydrated := await async_hydrate_item_by_uri(hass, uri)) is None:
         return item
     if item.get("metadata") and not hydrated.get("metadata"):
         hydrated["metadata"] = item["metadata"]
@@ -512,20 +343,7 @@ async def _read_current_queue_media_item(
     if not ma_target:
         return None
 
-    mass = get_ma_mass_client(hass)
-    mem_dict: dict[str, Any] | None = None
-    pqs = getattr(mass, "player_queues", None) if mass is not None else None
-    if pqs is not None and hasattr(pqs, "get"):
-        qid = resolve_ma_queue_id_sync(hass, ma_target, mass) or ma_target
-        try:
-            q_obj = pqs.get(qid)
-            cur_obj = getattr(q_obj, "current_item", None) if q_obj is not None else None
-            m_obj = getattr(cur_obj, "media_item", None) if cur_obj is not None else None
-            if m_obj is not None:
-                mem_dict = extract_item_dict(m_obj)
-        except (AttributeError, KeyError, TypeError, ValueError, RuntimeError) as err:
-            _LOGGER.debug("Reading in-memory queue media_item for %s skipped: %s", qid, err)
-
+    mem_dict = read_current_queue_media_item_sync(hass, ma_target)
     if _is_full_ma_item(mem_dict):
         return mem_dict
 
@@ -542,12 +360,12 @@ async def _read_current_queue_media_item(
             if isinstance(q_data, dict) and (cur_item := q_data.get("current_item")) is not None:
                 m_item = extract_item_dict(cur_item).get("media_item")
                 if m_item is not None:
-                    return await _hydrate_if_slim(mass, extract_item_dict(m_item))
+                    return await _hydrate_if_slim(hass, extract_item_dict(m_item))
         except Exception as err:  # noqa: BLE001
             _LOGGER.debug("music_assistant.get_queue metadata lookup failed: %s", err)
 
     if mem_dict is not None:
-        return await _hydrate_if_slim(mass, mem_dict)
+        return await _hydrate_if_slim(hass, mem_dict)
     return None
 
 
@@ -562,7 +380,7 @@ def _pick_better_lyrics(current: str, candidate: str) -> str:
 async def _fetch_local_ma_controller_lyrics(
     hass: HomeAssistant, media_item: dict[str, Any] | None
 ) -> str:
-    if not media_item or (mass := get_ma_mass_client(hass)) is None:
+    if not media_item:
         return ""
 
     track_item = dict(media_item)
@@ -570,7 +388,7 @@ async def _fetch_local_ma_controller_lyrics(
     if (
         not _is_full_ma_item(track_item)
         and (uri := str(track_item.get("uri") or "").strip())
-        and (hydrated := await _hydrate_ma_item_by_uri(mass, uri)) is not None
+        and (hydrated := await async_hydrate_item_by_uri(hass, uri)) is not None
     ):
         track_item = hydrated
         hyd_lyr, _ = _extract_meta_strings(track_item)
@@ -578,14 +396,16 @@ async def _fetch_local_ma_controller_lyrics(
             return hyd_lyr
         best = hyd_lyr
 
-    best = _pick_better_lyrics(best, await _call_ma_get_track_lyrics(mass, track_item))
+    best = _pick_better_lyrics(
+        best, _parse_ma_lyrics_response(await async_get_track_lyrics_raw(hass, track_item))
+    )
     if (
         (not best or not _LRC_TAG_RE.search(best))
         and str(track_item.get("provider") or "") == "library"
         and (prov_ref := _extract_provider_track_ref(track_item)) is not None
         and (
-            prov_track := await _fetch_provider_track_dict(
-                mass, prov_ref[0], prov_ref[1]
+            prov_track := await async_fetch_provider_track(
+                hass, prov_ref[0], prov_ref[1]
             )
         )
         is not None
@@ -594,41 +414,12 @@ async def _fetch_local_ma_controller_lyrics(
         best = _pick_better_lyrics(best, prov_meta_lyr)
         if not best or not _LRC_TAG_RE.search(best):
             best = _pick_better_lyrics(
-                best, await _call_ma_get_track_lyrics(mass, prov_track)
+                best,
+                _parse_ma_lyrics_response(
+                    await async_get_track_lyrics_raw(hass, prov_track)
+                ),
             )
     return best
-
-
-async def _fetch_ma_library_items(
-    hass: HomeAssistant,
-    config_entry_id: str | None,
-    media_type: str,
-    search: str,
-    limit: int,
-) -> list[dict[str, Any]]:
-    mass = get_ma_mass_client(hass)
-    music = getattr(mass, "music", None) if mass is not None else None
-    method_name = {
-        "track": "get_library_tracks",
-        "artist": "get_library_artists",
-        "album": "get_library_albums",
-    }.get(media_type, "")
-    if method_name and callable(fn := getattr(music, method_name, None)):
-        try:
-            res = await fn(search=search, limit=limit)
-            if (
-                isinstance(res, Sequence)
-                and not isinstance(res, (str, bytes))
-                and res
-            ):
-                return [extract_item_dict(x) for x in res]
-        except Exception as err:  # noqa: BLE001
-            _LOGGER.debug("mass.music.%s(%r) failed: %s", method_name, search, err)
-    if not config_entry_id:
-        return []
-    return await call_ma_get_library(
-        hass, config_entry_id, media_type, search=search, limit=limit
-    )
 
 
 def _artist_match_rank(trk: dict[str, Any], artist_lower: str) -> int:
@@ -650,7 +441,7 @@ async def _search_library_track_lyrics(
 ) -> tuple[str, dict[str, Any] | None]:
     if not config_entry_id or (seed_lyrics and "[" in seed_lyrics) or not clean_title:
         return seed_lyrics, None
-    tracks = await _fetch_ma_library_items(
+    tracks = await async_get_library_items_rich(
         hass, config_entry_id, "track", clean_title, 10
     )
     if artist_lower := artist.strip().lower():
@@ -691,7 +482,7 @@ async def async_fetch_track_lyrics(
     max_lines: int = MAX_LYRIC_LINES,
 ) -> tuple[str, bool, list[dict[str, Any]]]:
     """Fetch full-track LRC or plain lyrics strictly from local Music Assistant."""
-    title, artist, album, clean_title, _clean_album, cache_key = _normalize_search_metadata(
+    title, artist, _album, clean_title, _clean_album, cache_key = _normalize_search_metadata(
         hass, speaker, search, (fallback_title, fallback_artist, fallback_album)
     )
     track_key = build_lyrics_track_key(title, artist)
@@ -752,10 +543,8 @@ async def async_fetch_track_lyrics(
         cache_entry["lyrics_payload"] = {"synced": synced, "lines": parsed_lines}
         if raw_album_bio and "bio" not in cache_entry:
             bio_seed = [
-                *( [f"Artist: {artist}"] if artist else [] ),
-                *( [f"Album: {album}"] if album else [] ),
                 *( [f"Release: {release_year}"] if release_year else [] ),
-                *_unwrap_logical_lines(f"Album: {raw_album_bio}"),
+                *_unwrap_logical_lines(raw_album_bio),
             ]
             cache_entry["bio"] = bio_seed
     else:
@@ -776,9 +565,8 @@ async def _fetch_library_artist_album_bio(
     if not config_entry_id:
         return raw_artist_bio, raw_album_bio, release_year
 
-    mass = get_ma_mass_client(hass)
     if artist:
-        ar_items = await _fetch_ma_library_items(
+        ar_items = await async_get_library_items_rich(
             hass, config_entry_id, "artist", artist, 5
         )
         for ar_obj in ar_items:
@@ -790,12 +578,12 @@ async def _fetch_library_artist_album_bio(
             not raw_artist_bio
             and ar_items
             and (uri := str(ar_items[0].get("uri") or "").strip())
-            and (hyd_ar := await _hydrate_ma_item_by_uri(mass, uri)) is not None
+            and (hyd_ar := await async_hydrate_item_by_uri(hass, uri)) is not None
         ):
             _, raw_artist_bio = _extract_meta_strings(hyd_ar)
 
     if (not raw_album_bio or release_year is None) and clean_album:
-        al_items = await _fetch_ma_library_items(
+        al_items = await async_get_library_items_rich(
             hass, config_entry_id, "album", clean_album, 5
         )
         for al_obj in al_items:
@@ -810,7 +598,7 @@ async def _fetch_library_artist_album_bio(
             (not raw_album_bio or release_year is None)
             and al_items
             and (uri := str(al_items[0].get("uri") or "").strip())
-            and (hyd_al := await _hydrate_ma_item_by_uri(mass, uri)) is not None
+            and (hyd_al := await async_hydrate_item_by_uri(hass, uri)) is not None
         ):
             if release_year is None:
                 release_year = _extract_release_year(hyd_al)
@@ -826,21 +614,13 @@ def _text_rows(lines: Sequence[str]) -> list[dict[str, Any]]:
 
 def _format_and_cache_bio_lines(
     cache_key: str,
-    meta_names: tuple[str, str, str, str],
-    bio_data: tuple[str, str, int | None, str],
+    bio_data: tuple[str, str, int | None, str, str],
 ) -> list[str]:
-    artist, album, clean_title, clean_album = meta_names
-    raw_artist_bio, raw_album_bio, release_year, raw_lyrics = bio_data
+    """Build deduplicated Track Info lines (`Release`, `Format`, album & artist bio)."""
+    raw_artist_bio, raw_album_bio, release_year, raw_lyrics, audio_format = bio_data
     bio_lines = [
-        *(
-            [f"Artist: {artist}"] if artist else []
-        ),
-        *(
-            [f"Album: {album or clean_album}"] if (album or clean_album) else []
-        ),
-        *(
-            [f"Release: {release_year}"] if release_year is not None else []
-        ),
+        *([f"Release: {release_year}"] if release_year is not None else []),
+        *([f"Format: {audio_format}"] if audio_format else []),
     ]
     rich_paragraphs = [
         *(_unwrap_logical_lines(raw_album_bio) if raw_album_bio else []),
@@ -851,14 +631,9 @@ def _format_and_cache_bio_lines(
         ),
     ]
     bio_lines.extend(rich_paragraphs)
-    if not bio_lines:
-        bio_lines = [
-            f"{clean_title or 'Unknown Track'} by {artist or 'Unknown Artist'}"
-            + (f" — {clean_album}" if clean_album else "")
-        ]
 
     cache_entry = cache_put(cache_key)
-    if rich_paragraphs:
+    if rich_paragraphs or release_year is not None or audio_format:
         cache_entry.pop("bio_miss_until", None)
         cache_entry.pop("bio_fallback", None)
         cache_entry["bio"] = bio_lines
@@ -873,39 +648,30 @@ def _format_and_cache_bio_lines(
     return bio_lines
 
 
-async def browse_track_lyrics_or_bio(
+async def browse_track_bio(
     hass: HomeAssistant,
     config_entry_id: str | None,
     speaker: str,
-    mode: str,
     search: str,
     fallback_title: str,
     fallback_artist: str = "",
     fallback_album: str = "",
 ) -> list[dict[str, Any]]:
-    """Fetch unwrapped lyrics or artist/album metadata strictly from local Music Assistant."""
-    if mode == "lyrics":
-        _tkey, _synced, parsed_lines = await async_fetch_track_lyrics(
-            hass,
-            speaker,
-            search,
-            fallback_title=fallback_title,
-            fallback_artist=fallback_artist,
-            fallback_album=fallback_album,
-        )
-        return (
-            _text_rows([str(row["text"]) for row in parsed_lines])
-            if parsed_lines
-            else _text_rows(("No lyrics found for this track.",))
-        )
-
-    _title, artist, album, clean_title, clean_album, cache_key = _normalize_search_metadata(
+    """Fetch deduplicated Track Info (`Release`, `Format`, album & artist bio) from Music Assistant."""
+    _title, artist, _album, _clean_title, clean_album, cache_key = _normalize_search_metadata(
         hass, speaker, search, (fallback_title, fallback_artist, fallback_album)
     )
+    ma_target = resolve_ma_counterpart_entity(hass, speaker)
+    audio_format = read_live_ma_queue_state_sync(hass, ma_target).audio_format if ma_target else ""
+
     now_m = time.monotonic()
     if (cached := cache_get(cache_key)) is not None:
         if cached.get("bio"):
-            return _text_rows(cached["bio"])
+            lines = list(cached["bio"])
+            if audio_format and not any(ln.startswith("Format: ") for ln in lines):
+                insert_at = 1 if lines and lines[0].startswith("Release: ") else 0
+                lines.insert(insert_at, f"Format: {audio_format}")
+            return _text_rows(lines)
         if now_m < float(cached.get("bio_miss_until") or 0.0) and isinstance(
             cached.get("bio_fallback"), list
         ):
@@ -923,8 +689,7 @@ async def browse_track_lyrics_or_bio(
     )
     bio_lines = _format_and_cache_bio_lines(
         cache_key,
-        (artist, album, clean_title, clean_album),
-        (raw_artist_bio, raw_album_bio, release_year, raw_lyrics),
+        (raw_artist_bio, raw_album_bio, release_year, raw_lyrics, audio_format),
     )
     return _text_rows(bio_lines)
 
