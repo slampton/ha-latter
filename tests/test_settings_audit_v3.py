@@ -1,0 +1,396 @@
+"""Comprehensive tests for the Latter Device Settings Audit (v3.0.0, STUDIO_REV = 54)."""
+
+from __future__ import annotations
+
+from typing import Any
+from unittest.mock import AsyncMock, MagicMock
+
+from homeassistant.const import EntityCategory
+from homeassistant.helpers import entity_registry as er
+
+from custom_components.latter.backup import (
+    async_restore_backup_bundle,
+    build_backup_bundle,
+)
+from custom_components.latter.const import (
+    CONF_AREA_HANDOFF,
+    CONF_BLE_AUTO_SWITCH,
+    CONF_DOORBELL_REPLY_PHRASES,
+    CONF_SECURITY_PIN_HASH,
+    CONF_SYNC_DEVICE_AREA,
+    DEFAULT_DOORBELL_REPLY_PHRASES,
+    DOMAIN,
+    STUDIO_REV,
+)
+from custom_components.latter.groups.device_groups import (
+    resolve_effective_device_group,
+)
+from custom_components.latter.hub_registry import get_global_config
+from custom_components.latter.protocol_policy import (
+    hash_security_pin,
+    wrap_pin_code,
+)
+from custom_components.latter.protocol_specs import (
+    GROUP_DRIFT_EXEMPT_KEYS,
+    normalize_screensaver_brightness,
+)
+from custom_components.latter.studio.settings_cleaners import (
+    clean_system_settings,
+    system_settings_view,
+)
+from tests.helpers import call_ws, make_ws_connection
+
+_TIER_A_ENTITIES: tuple[tuple[str, str], ...] = (
+    ("select", "screensaver_mode"),
+    ("select", "screensaver_style"),
+    ("select", "auto_brightness_mode"),
+    ("select", "color_profile"),
+    ("select", "start_screen"),
+    ("switch", "home_screen"),
+    ("switch", "wake_screen_on_assist"),
+    ("switch", "media_handoff"),
+)
+
+_TIER_B_ENTITIES: tuple[tuple[str, str], ...] = (
+    ("select", "bedtime_display"),
+    ("select", "music_auto_open"),
+    ("select", "tap_to_wake"),
+    ("select", "pickup_to_wake"),
+    ("select", "clock_face"),
+    ("switch", "ble_auto_switch"),
+    ("switch", "voice_follows_me"),
+    ("number", "bedtime_brightness"),
+)
+
+
+def test_normalize_screensaver_brightness_and_doorbell_phrases_cleaners() -> None:
+    """Verify screensaver_brightness clamping and doorbell_reply_phrases max-6 cleaning."""
+    assert normalize_screensaver_brightness(0) == 0
+    assert normalize_screensaver_brightness(-5) == 0
+    assert normalize_screensaver_brightness(1) == 5
+    assert normalize_screensaver_brightness(4) == 5
+    assert normalize_screensaver_brightness(12) == 12
+    assert normalize_screensaver_brightness(140) == 100
+
+    cleaned = clean_system_settings(
+        {
+            CONF_DOORBELL_REPLY_PHRASES: [
+                "  Be right out! ",
+                "",
+                "Be right out!",
+                "Drop at porch",
+                "Third",
+                "Fourth",
+                "Fifth",
+                "Sixth",
+                "Seventh should truncate",
+            ]
+        }
+    )
+    phrases = cleaned[CONF_DOORBELL_REPLY_PHRASES]
+    assert len(phrases) == 6
+    assert phrases[0] == "Be right out!"
+    assert phrases[-1] == "Sixth"
+
+    default_view = system_settings_view({})
+    assert default_view["doorbell_reply_phrases"] == list(DEFAULT_DOORBELL_REPLY_PHRASES)
+
+
+async def test_sixteen_new_config_entities_gating_options_and_pruning(
+    hass: Any, setup_latter_hub: Any
+) -> None:
+    """Verify all 16 new EntityCategory.CONFIG entities, Tier A/B registry state, option filters, and capability pruning."""
+    _entry, _sys_obj, coord = await setup_latter_hub(hass)
+    slug = coord.device_slug
+    ent_reg = er.async_get(hass)
+
+    # All 8 Tier A entities are enabled by default and EntityCategory.CONFIG
+    for domain, suffix in _TIER_A_ENTITIES:
+        eid = f"{domain}.{slug}_{suffix}"
+        reg_entry = ent_reg.async_get(eid)
+        assert reg_entry is not None, f"Missing Tier A entity {eid}"
+        assert reg_entry.disabled_by is None, f"Tier A entity {eid} should be enabled by default"
+        assert reg_entry.entity_category == EntityCategory.CONFIG
+        st = hass.states.get(eid)
+        assert st is not None and st.state not in ("unavailable", "unknown")
+
+    # All 8 Tier B entities exist in registry as disabled by default (Integration) and EntityCategory.CONFIG
+    for domain, suffix in _TIER_B_ENTITIES:
+        eid = f"{domain}.{slug}_{suffix}"
+        reg_entry = ent_reg.async_get(eid)
+        assert reg_entry is not None, f"Missing Tier B entity {eid}"
+        assert reg_entry.disabled_by == er.RegistryEntryDisabler.INTEGRATION, (
+            f"Tier B entity {eid} should default disabled"
+        )
+        assert reg_entry.entity_category == EntityCategory.CONFIG
+
+    # Enable Tier B entities and verify state + mutations work sleep-safely
+    for domain, suffix in _TIER_B_ENTITIES:
+        ent_reg.async_update_entity(f"{domain}.{slug}_{suffix}", disabled_by=None)
+    await hass.config_entries.async_reload(_entry.entry_id)
+    await hass.async_block_till_done()
+
+    # Fetch reloaded coordinator
+    reloaded_coord = next(iter(_entry.runtime_data.coordinators.values()))
+
+    # Round display includes "Modern Analog"; rectangular display filters it out
+    reloaded_coord._runtime.hello_manifest = {
+        "w": 466,
+        "h": 466,
+        "shape": "circle",
+        "display": 1,
+        "touch": 1,
+        "imu": 1,
+        "mic": 1,
+        "spk": 1,
+        "battery": 1,
+        "stationary": 0,
+        "beacon": {"tx_power": -59},
+    }
+    reloaded_coord.async_update_listeners()
+    await hass.async_block_till_done()
+    cf_state = hass.states.get(f"select.{slug}_clock_face")
+    assert cf_state is not None
+    assert "Modern Analog" in cf_state.attributes["options"]
+
+    reloaded_coord._runtime.hello_manifest = {
+        "w": 480,
+        "h": 480,
+        "shape": "square",
+        "display": 1,
+        "touch": 1,
+        "imu": 1,
+        "mic": 1,
+        "spk": 1,
+        "battery": 1,
+        "stationary": 0,
+        "beacon": {"tx_power": -59},
+    }
+    reloaded_coord.async_update_listeners()
+    await hass.async_block_till_done()
+    cf_state_sq = hass.states.get(f"select.{slug}_clock_face")
+    assert cf_state_sq is not None
+    assert "Modern Analog" not in cf_state_sq.attributes["options"]
+
+    # Disabling home_screen filters "Home" from start_screen options
+    await hass.services.async_call(
+        "switch", "turn_off", {"entity_id": f"switch.{slug}_home_screen"}, blocking=True
+    )
+    assert reloaded_coord.get_device_pref("home_screen_enabled") is False
+    ss_state = hass.states.get(f"select.{slug}_start_screen")
+    assert ss_state is not None
+    assert "Home" not in ss_state.attributes["options"]
+
+    # Mutate Tier A select, Tier B number, and option switches
+    await hass.services.async_call(
+        "select",
+        "select_option",
+        {"entity_id": f"select.{slug}_screensaver_style", "option": "Aurora"},
+        blocking=True,
+    )
+    assert reloaded_coord.get_device_pref("screensaver_style") == "Aurora"
+
+    await hass.services.async_call(
+        "number",
+        "set_value",
+        {"entity_id": f"number.{slug}_bedtime_brightness", "value": 25},
+        blocking=True,
+    )
+    assert reloaded_coord.get_device_pref("bedtime_brightness") == 25
+
+    await hass.services.async_call(
+        "switch", "turn_on", {"entity_id": f"switch.{slug}_media_handoff"}, blocking=True
+    )
+    assert bool(reloaded_coord.get_opt(CONF_AREA_HANDOFF)) is True
+
+    await hass.services.async_call(
+        "switch", "turn_off", {"entity_id": f"switch.{slug}_ble_auto_switch"}, blocking=True
+    )
+    assert bool(reloaded_coord.get_opt(CONF_BLE_AUTO_SWITCH)) is False
+
+    await hass.services.async_call(
+        "switch", "turn_off", {"entity_id": f"switch.{slug}_voice_follows_me"}, blocking=True
+    )
+    assert bool(reloaded_coord.get_opt(CONF_SYNC_DEVICE_AREA)) is False
+
+    # Reconcile capability pruning: stationary wall panel with no IMU/mic prunes roaming/IMU/mic entities
+    reloaded_coord._runtime.hello_manifest = {
+        "w": 720,
+        "h": 720,
+        "shape": "square",
+        "display": 1,
+        "touch": 1,
+        "imu": 0,
+        "mic": 0,
+        "spk": 1,
+        "battery": 0,
+        "stationary": 1,
+    }
+    reloaded_coord.reconcile_capability_entities()
+    assert ent_reg.async_get(f"select.{slug}_pickup_to_wake") is None
+    assert ent_reg.async_get(f"switch.{slug}_ble_auto_switch") is None
+    assert ent_reg.async_get(f"switch.{slug}_voice_follows_me") is None
+    assert ent_reg.async_get(f"switch.{slug}_wake_screen_on_assist") is None
+    assert ent_reg.async_get(f"select.{slug}_screensaver_mode") is not None
+
+
+async def test_group_drift_exempt_keys_push_without_detaching(
+    hass: Any, setup_latter_hub: Any
+) -> None:
+    """Verify GROUP_DRIFT_EXEMPT_KEYS push on Group apply but never detach a Device to Custom."""
+    _entry, _sys_obj, coord = await setup_latter_hub(hass)
+    conn = make_ws_connection(hass)
+
+    await call_ws(
+        hass,
+        conn,
+        1,
+        "latter/device/command",
+        studio_rev=STUDIO_REV,
+        subentry_id=coord.subentry_id,
+        command="save_device_config",
+        payload={"config": {"device_group": "handhelds"}},
+    )
+    assert conn.errors == []
+    assert resolve_effective_device_group(hass, coord) == "handhelds"
+
+    # Every drift-exempt key edited individually preserves group membership
+    await coord.async_update_device_prefs(
+        {
+            "manual_brightness": 42,
+            "day_brightness": 77,
+            "night_brightness": 19,
+            "bedtime_brightness": 10,
+            "screensaver_brightness": 25,
+            "alert_volume": 65,
+        }
+    )
+    assert {
+        "manual_brightness",
+        "day_brightness",
+        "night_brightness",
+        "bedtime_brightness",
+        "screensaver_brightness",
+        "alert_volume",
+    } == set(GROUP_DRIFT_EXEMPT_KEYS)
+    assert resolve_effective_device_group(hass, coord) == "handhelds"
+
+
+async def test_verify_settings_pin_rpc_ok_denied_locked_and_no_pin(
+    hass: Any, setup_latter_hub: Any
+) -> None:
+    """Verify verify_settings_pin RPC emits settings_unlock:<ok|denied|locked|no_pin> cleanly."""
+    _entry, sys_obj, coord = await setup_latter_hub(hass)
+    sent_cmds: list[str] = []
+
+    async def _capture_cmd(cmd: str, **_kwargs: Any) -> None:
+        sent_cmds.append(cmd)
+
+    coord.async_send_device_command = AsyncMock(side_effect=_capture_cmd)  # type: ignore[method-assign]
+
+    # 1. No PIN configured -> settings_unlock:no_pin
+    await sys_obj.rpc_dispatcher.async_dispatch(
+        coord, "verify_settings_pin", {"code": "1234"}
+    )
+    assert sent_cmds[-1] == "settings_unlock:no_pin"
+
+    # 2. Configure Device PIN and mint session key -> valid wrapped PIN returns ok
+    pin_hash = hash_security_pin("2468")
+    coord.update_device_config({**coord.device_data, CONF_SECURITY_PIN_HASH: pin_hash})
+    nonce = 0
+
+    def _wrap(pin: str) -> str:
+        nonlocal nonce
+        nonce += 1
+        return wrap_pin_code(
+            coord.pin_session_key_id,
+            coord.pin_session_key_bytes,
+            nonce,
+            "system.settings",
+            "unlock",
+            pin,
+        )
+
+    await sys_obj.rpc_dispatcher.async_dispatch(
+        coord, "verify_settings_pin", {"code": _wrap("2468")}
+    )
+    assert sent_cmds[-1] == "settings_unlock:ok"
+
+    # 3. Wrong wrapped PIN returns denied, and repeated failures trigger locked
+    for _ in range(4):
+        await sys_obj.rpc_dispatcher.async_dispatch(
+            coord, "verify_settings_pin", {"code": _wrap("9999")}
+        )
+        assert sent_cmds[-1] == "settings_unlock:denied"
+    await sys_obj.rpc_dispatcher.async_dispatch(
+        coord, "verify_settings_pin", {"code": _wrap("9999")}
+    )
+    assert sent_cmds[-1] == "settings_unlock:locked"
+
+
+async def test_dnd_allow_critical_and_doorbell_reply_phrases_wire_and_backup(
+    hass: Any, setup_latter_hub: Any
+) -> None:
+    """Verify dnd_allow_critical suppression in latter.notify and doorbell_reply_phrases packing & backup."""
+    _entry, _sys_obj, coord = await setup_latter_hub(hass)
+    conn = make_ws_connection(hass)
+
+    # Save custom doorbell reply phrases and verify area_context[43] + backup export/restore
+    custom_phrases = ["Coming right out!", "Leave on bench"]
+    await call_ws(
+        hass,
+        conn,
+        10,
+        "latter/system/command",
+        studio_rev=STUDIO_REV,
+        command="save_system_config",
+        payload={"config": {CONF_DOORBELL_REPLY_PHRASES: custom_phrases}},
+    )
+    assert conn.errors == []
+    assert get_global_config(hass)[CONF_DOORBELL_REPLY_PHRASES] == custom_phrases
+
+    coord.cached_area_payload = None
+    _st, area_attrs = coord.get_area_context_payload()
+    wire = area_attrs["payload"].split("\x1f")
+    assert len(wire) == 44
+    assert "Coming right out!" in wire[43]
+    assert "Leave on bench" in wire[43]
+
+    bundle = build_backup_bundle(hass, "system", [coord])
+    assert bundle["global_config"][CONF_DOORBELL_REPLY_PHRASES] == custom_phrases
+    restored = await async_restore_backup_bundle(hass, bundle, [coord])
+    assert restored["scope"] == "system"
+    assert get_global_config(hass)[CONF_DOORBELL_REPLY_PHRASES] == custom_phrases
+
+    # Verify dnd_allow_critical=False suppresses non-doorbell critical alerts during DND
+    coord.async_dispatch_notification = MagicMock(return_value=True)  # type: ignore[method-assign]
+    await coord.async_update_device_prefs(
+        {"do_not_disturb": True, "dnd_allow_critical": False}
+    )
+    await hass.services.async_call(
+        DOMAIN,
+        "notify",
+        {
+            "target_device": coord.device_slug,
+            "title": "Water Leak",
+            "message": "Basement sensor wet",
+            "priority": "critical",
+        },
+        blocking=True,
+    )
+    assert coord.async_dispatch_notification.call_count == 0
+
+    # Enabling dnd_allow_critical=True delivers critical alert despite DND
+    await coord.async_update_device_prefs({"dnd_allow_critical": True})
+    await hass.services.async_call(
+        DOMAIN,
+        "notify",
+        {
+            "target_device": coord.device_slug,
+            "title": "Water Leak",
+            "message": "Basement sensor wet",
+            "priority": "critical",
+        },
+        blocking=True,
+    )
+    assert coord.async_dispatch_notification.call_count == 1

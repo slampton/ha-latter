@@ -300,6 +300,13 @@ export function renderAppConfigModalBody(store: StudioStore): TemplateResult | t
         caps,
         store.t("dialogs.camera_stream_mode_desc"),
       )}
+      ${renderEditableSelectPref(
+        store,
+        "camera_hud_timeout",
+        "cfg-camera_hud_timeout",
+        caps,
+        store.t("dialogs.camera_hud_timeout_desc"),
+      )}
       ${caps?.hw_jpeg === true
         ? renderEditableSelectPref(
             store,
@@ -374,6 +381,7 @@ export function renderAppConfigModalBody(store: StudioStore): TemplateResult | t
     </div>`;
   } else if (app === "music") {
     const musicKeys = [
+      "music_default_tab",
       "album_art_style",
       "music_overlay_style",
       "music_auto_open",
@@ -388,7 +396,11 @@ export function renderAppConfigModalBody(store: StudioStore): TemplateResult | t
           k,
           `cfg-${k}`,
           caps,
-          k === "music_auto_open" ? store.t("dialogs.music_auto_open_desc") : undefined,
+          k === "music_auto_open"
+            ? store.t("dialogs.music_auto_open_desc")
+            : k === "music_default_tab"
+              ? store.t("dialogs.music_default_tab_desc")
+              : undefined,
         ),
       )}
     </div>`;
@@ -474,9 +486,29 @@ export function renderAppConfigModalBody(store: StudioStore): TemplateResult | t
     donePrimary = false;
     body = renderTimeAppConfigBody(store);
   } else if (app === "clock") {
+    const showSecPref = store.entity.getPref("show_clock_seconds");
+    const showSecRaw = showSecPref?.value ?? cfg.show_clock_seconds;
+    const showSecOn =
+      showSecRaw !== undefined && showSecRaw !== null
+        ? typeof showSecRaw === "string"
+          ? !["", "0", "false", "off", "disabled"].includes(showSecRaw.trim().toLowerCase())
+          : Boolean(showSecRaw)
+        : true;
     body = html`<div class="settings-list">
       ${renderEditableSelectPref(store, "clock_face", "cfg-clock_face", caps)}
       ${renderEditableSelectPref(store, "time_format", "cfg-time_format", caps)}
+      ${renderSwitchRow({
+        id: "cfg-show_clock_seconds",
+        label: store.tPrefLabel("show_clock_seconds"),
+        description: store.t("dialogs.show_clock_seconds_desc"),
+        checked: showSecOn,
+        onChange: (checked) =>
+          store.entity.stageDeviceSetting(
+            "show_clock_seconds",
+            checked,
+            "cfg-show_clock_seconds",
+          ),
+      })}
     </div>`;
   } else if (app === "calendar") {
     const lookaheadPref = store.entity.getPref("calendar_lookahead_days");
@@ -493,6 +525,13 @@ export function renderAppConfigModalBody(store: StudioStore): TemplateResult | t
     );
 
     body = html`<div class="settings-list">
+      ${renderEditableSelectPref(
+        store,
+        "calendar_default_tab",
+        "cfg-calendar_default_tab",
+        caps,
+        store.t("dialogs.calendar_default_tab_desc"),
+      )}
       ${renderSelectRow({
         id: "cfg-calendar_lookahead_days",
         label: store.t("dialogs.calendar_lookahead_label"),

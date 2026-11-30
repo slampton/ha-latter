@@ -346,7 +346,7 @@ export function runStaticGuardrails(frontendDir, metafile, bundleText, mdiBundle
     "audio_voice",
     "power",
     "presence",
-    "tools",
+    "system",
   ];
   for (const vid of twoColumnViews) {
     const secRe = new RegExp(`<section id="view-${vid}"[\\s\\S]*?<\\/section>`);

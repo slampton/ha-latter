@@ -45,7 +45,7 @@ export const EN_STRINGS = {
   "view.audio_voice": "Audio",
   "view.power": "Power",
   "view.presence": "Presence",
-  "view.tools": "Tools",
+  "view.device_system": "System",
 
   // Common actions & labels
   "action.cancel": "Cancel",
@@ -333,6 +333,9 @@ export const EN_STRINGS = {
   "shared.doorbell_filter_label": "Doorbell audio filter",
   "shared.doorbell_filter_desc":
     "Noise-reduction preset applied when listening to camera audio.",
+  "shared.doorbell_reply_phrases": "Doorbell quick replies",
+  "shared.doorbell_reply_placeholder": "Enter a quick doorbell reply…",
+  "shared.doorbell_reply_aria": "Doorbell quick reply",
   "shared.filter_strong": "Strong",
   "shared.filter_light": "Light",
   "shared.filter_off": "Off",
@@ -497,7 +500,7 @@ export const EN_STRINGS = {
   "batch.cat_audio": "Audio",
   "batch.cat_power": "Power",
   "batch.cat_presence": "Presence",
-  "batch.cat_security": "Security",
+  "batch.cat_system": "System",
   "batch.staged_count": "{count} staged",
   "batch.staged_badge": "Staged",
   "batch.mixed_badge": "Mixed",
@@ -786,6 +789,8 @@ export const EN_STRINGS = {
   "dialogs.camera_carousel_interval_desc": "How often Carousel advances to the next camera.",
   "dialogs.camera_stream_mode_desc":
     "Balances live video frame rate against network bandwidth and battery.",
+  "dialogs.camera_hud_timeout_desc":
+    "How long the single-camera overlay controls stay visible after your last tap.",
   "dialogs.camera_doorbell_popup_desc":
     "Choose whether doorbell rings open a still snapshot or live video.",
   "dialogs.camera_visible_label": "Visible cameras",
@@ -829,6 +834,12 @@ export const EN_STRINGS = {
   "dialogs.toast_dup_world_clock": "That world clock is already added",
   "dialogs.toast_city_empty": "City label cannot be empty",
   "dialogs.calendar_lookahead_label": "Overview lookahead",
+  "dialogs.calendar_default_tab_desc":
+    "Initial view shown when opening the Calendar app from the App Dock.",
+  "dialogs.music_default_tab_desc":
+    "Initial view shown when opening the Music app from the App Dock.",
+  "dialogs.show_clock_seconds_desc":
+    "Show seconds on the Clock face (turning off pauses the sweeping second hand on Modern analog).",
   "dialogs.calendar_lookahead_desc":
     "Number of upcoming days shown on the Overview tab (days with no events are omitted).",
   "dialogs.calendar_week_start_label": "Start week on",
@@ -1308,6 +1319,11 @@ export const EN_STRINGS = {
   "dev_display.exit_screensaver_btn": "Exit screensaver",
   "dev_display.screensaver_photo_clock_desc":
     "Draws a compact subtle clock in the corner while displaying photos.",
+  "dev_display.screensaver_match_active_label": "Match active brightness",
+  "dev_display.screensaver_match_active_desc":
+    "Uses the current screen brightness while the screensaver is active. Turn off to set a dedicated dim level.",
+  "dev_display.wallpaper_scrim_desc":
+    "Darkens the backdrop overlay over wallpapers to keep foreground text and controls readable.",
   "dev_display.screensaver_pool_label": "Photo frame photos",
   "dev_display.screensaver_pool_empty": "No photos selected — choose photos or a collection.",
   "dev_display.screensaver_choose_photos": "Choose photos…",
@@ -1463,11 +1479,16 @@ export const EN_STRINGS = {
   "dev_audio.area_handoff_desc":
     "Transfers active Music Assistant playback when this Device moves to or selects another Area.",
 
-  // Device -> Power (D-027 / D-068)
+  // Device -> Power (D-027 / D-068 / D-091)
   "dev_power.card_sleep_wake": "Sleep & wake",
+  "dev_power.idle_screen_timeout_label": "Idle screen timeout",
+  "dev_power.card_power_battery": "Power & battery",
+  "dev_power.card_dnd_notifications": "Do not disturb & notifications",
+  "dev_power.card_dnd_notifications_subtitle":
+    "Controls whether incoming alerts wake the screen or bypass Do not disturb.",
   "dev_power.card_bedtime": "Bedtime mode",
   "dev_power.card_bedtime_subtitle":
-    "Turns off or dims the display overnight and silences non-critical notification chimes.",
+    "Turns off or dims the display overnight, optionally mutes wake word, and silences non-critical chimes.",
   "dev_power.empty": "No sleep or bedtime settings reported by this Device.",
 
   // Device -> Presence (D-032 / D-066)
@@ -1573,12 +1594,16 @@ export const EN_STRINGS = {
   "dev_tools.telem_nvs_writes": "NVS flash writes",
   "dev_tools.telem_nvs_value":
     "{writes} writes ({erases} erases, {maxMs} ms max)",
+  "dev_system.settings_access_policy_desc":
+    "Controls access to the on-device Settings menu. Quick actions always remain available.",
+  "dev_system.pin_required_warning":
+    "No security PIN is set for this Device or System. Configure a PIN below so PIN-protected actions and settings can be unlocked.",
 } as const;
 
 export type StudioTranslationKey = keyof typeof EN_STRINGS;
 
 /**
- * Sentence-case labels for all 61 `DevicePrefSpec` keys + group/device setting keys.
+ * Sentence-case labels for all 80 `DevicePrefSpec` keys + group/device setting keys.
  */
 export const PREF_LABELS: Readonly<Record<string, string>> = {
   wake_word_mode: "Wake word mode",
@@ -1589,11 +1614,15 @@ export const PREF_LABELS: Readonly<Record<string, string>> = {
   battery_hibernate_timeout: "Battery hibernate timeout",
   screensaver_mode: "Screensaver mode",
   screensaver_style: "Screensaver style",
+  screensaver_brightness: "Screensaver brightness",
   screensaver_photo_clock: "Show subtle clock",
   bedtime_active: "Bedtime mode",
   do_not_disturb: "Do not disturb",
+  notify_wake_policy: "Wake screen on notifications",
+  dnd_allow_critical: "Allow critical alerts in Do not disturb",
   bedtime_display: "Idle display in bedtime",
   bedtime_brightness: "Bedtime brightness",
+  bedtime_mute_wake_word: "Mute wake word in bedtime",
   bedtime_schedule: "Bedtime schedule",
   bedtime_start_hour: "Bedtime starts",
   bedtime_end_hour: "Bedtime ends",
@@ -1605,17 +1634,20 @@ export const PREF_LABELS: Readonly<Record<string, string>> = {
   night_start_hour: "Night start hour",
   color_profile: "Color profile",
   glass_style: "Glass style",
+  wallpaper_scrim: "Wallpaper scrim",
   va_visual_profile: "Visual profile",
   home_screen_enabled: "Enable Home screen",
   start_screen: "Start screen",
   return_to_home_timeout: "Return to Home timeout",
   clock_face: "Clock face",
+  show_clock_seconds: "Show seconds",
   time_format: "Time format",
   weather_background: "Live weather background on Home",
   weather_app_background: "Live weather background",
   home_sun: "Sun",
   home_moon: "Moon",
   wake_greeting: "Wake greeting",
+  music_default_tab: "Default music view",
   album_art_style: "Album art style",
   music_overlay_style: "Overlay style",
   music_auto_open: "Auto-open on play",
@@ -1632,6 +1664,7 @@ export const PREF_LABELS: Readonly<Record<string, string>> = {
   volume_step_size: "Local volume step",
   game_sound_effects: "Game sound effects",
   ble_beacon_mode: "BLE beacon mode",
+  settings_access_policy: "On-device Settings access",
   weather_sim_condition: "Weather simulation",
   home_clock_tap_action: "Home time tap",
   home_date_tap_action: "Home date tap",
@@ -1644,12 +1677,14 @@ export const PREF_LABELS: Readonly<Record<string, string>> = {
   show_utc_clock: "Show UTC clock",
   world_clocks: "World clocks",
   alarms_summary: "Alarms",
+  calendar_default_tab: "Default calendar view",
   calendar_lookahead_days: "Overview lookahead",
   calendar_week_start: "Start week on",
   camera_default_view: "Default view",
   camera_carousel_interval: "Carousel interval",
   camera_framing: "Video framing",
   camera_stream_mode: "Stream mode",
+  camera_hud_timeout: "Overlay auto-hide",
   camera_doorbell_popup: "Doorbell ring popup",
   // Non-pref group & Device config keys
   native_ble_tracking: "BLE Area tracking",
@@ -1814,6 +1849,22 @@ export const PREF_OPTION_LABELS: Readonly<Record<string, string>> = {
   allow: "Allow without PIN",
   require_pin: "Require PIN",
   block: "Block unlock & disarm",
+
+  // Settings access, notifications, scrim & app defaults
+  Open: "Open",
+  "Require PIN": "Require PIN",
+  "Studio Only": "Studio only",
+  "Warning & Critical": "Warning & critical",
+  "Critical Only": "Critical only",
+  Light: "Light",
+  Medium: "Medium",
+  Day: "Day",
+  Week: "Week",
+  Month: "Month",
+  Library: "Library",
+  Queue: "Queue",
+  "3s": "3 seconds",
+  "6s": "6 seconds",
 };
 
 /**

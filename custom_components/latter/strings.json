@@ -169,11 +169,44 @@
       },
       "glass_style": {
         "name": "Glass style"
+      },
+      "screensaver_mode": {
+        "name": "Screensaver mode"
+      },
+      "screensaver_style": {
+        "name": "Screensaver style"
+      },
+      "auto_brightness_mode": {
+        "name": "Auto-brightness mode"
+      },
+      "color_profile": {
+        "name": "Color profile"
+      },
+      "start_screen": {
+        "name": "Start screen"
+      },
+      "bedtime_display": {
+        "name": "Bedtime display"
+      },
+      "music_auto_open": {
+        "name": "Music auto-open"
+      },
+      "tap_to_wake": {
+        "name": "Tap to wake"
+      },
+      "pickup_to_wake": {
+        "name": "Pickup to wake"
+      },
+      "clock_face": {
+        "name": "Clock face"
       }
     },
     "number": {
       "alert_volume": {
         "name": "Alert volume"
+      },
+      "bedtime_brightness": {
+        "name": "Bedtime brightness"
       }
     },
     "button": {
@@ -193,6 +226,21 @@
       },
       "screensaver": {
         "name": "Screensaver"
+      },
+      "home_screen": {
+        "name": "Home screen"
+      },
+      "wake_screen_on_assist": {
+        "name": "Wake screen on Assist"
+      },
+      "media_handoff": {
+        "name": "Media handoff"
+      },
+      "ble_auto_switch": {
+        "name": "BLE auto-switch"
+      },
+      "voice_follows_me": {
+        "name": "Voice follows me"
       }
     },
     "device_tracker": {

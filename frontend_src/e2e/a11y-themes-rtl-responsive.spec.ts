@@ -28,7 +28,7 @@ const CORE_ROUTES: ReadonlyArray<{ label: string; path: string; openDrawers?: bo
   { label: "Device -> Audio", path: "/latter/devices/sub_desk/audio" },
   { label: "Device -> Power", path: "/latter/devices/sub_desk/power" },
   { label: "Device -> Presence", path: "/latter/devices/sub_pocket/presence" },
-  { label: "Device -> Tools", path: "/latter/devices/sub_desk/tools", openDrawers: true },
+  { label: "Device -> System", path: "/latter/devices/sub_desk/system", openDrawers: true },
 ];
 
 test.describe("WCAG 2.2 AA axe-core, Light/Dark Themes, Mobile 360x800 & RTL E2E", () => {
@@ -93,7 +93,7 @@ test.describe("WCAG 2.2 AA axe-core, Light/Dark Themes, Mobile 360x800 & RTL E2E
       await page.locator("#latter-shortcut-modal").getByRole("button", { name: "Cancel" }).click();
 
       await page.evaluate(() => {
-        window.history.pushState(null, "", "/latter/devices/sub_desk/tools");
+        window.history.pushState(null, "", "/latter/devices/sub_desk/system");
         window.dispatchEvent(new Event("location-changed"));
       });
       await page.getByRole("button", { name: "Clear PIN" }).click();

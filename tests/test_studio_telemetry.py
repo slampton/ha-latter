@@ -34,16 +34,16 @@ class TestStudioStoreTelemetryAndPresenceState(unittest.TestCase):
               capabilities: { has_display: false, has_audio: false, has_voice: false, has_power: false },
               system_devices: [{ subentry_id: "sub_ble", kind: "ble_tag" }],
             };
-            const bleViews = ["dashboard", "display", "interface", "audio_voice", "power", "presence", "tools"]
+            const bleViews = ["dashboard", "display", "interface", "audio_voice", "power", "presence", "system"]
               .filter((v) => store.deviceHasView(v));
-            const headlessViews = ["dashboard", "display", "interface", "audio_voice", "power", "presence", "tools"]
+            const headlessViews = ["dashboard", "display", "interface", "audio_voice", "power", "presence", "system"]
               .filter((v) => deviceHasView(v, { has_display: false, has_audio: true, has_voice: true, has_power: false }, "device"));
             process.stdout.write(JSON.stringify({ bleViews, headlessViews }));
             """
         )
-        self.assertEqual(got["bleViews"], ["dashboard", "presence", "tools"])
+        self.assertEqual(got["bleViews"], ["dashboard", "presence", "system"])
         self.assertEqual(
-            got["headlessViews"], ["dashboard", "audio_voice", "presence", "tools"]
+            got["headlessViews"], ["dashboard", "audio_voice", "presence", "system"]
         )
 
     def test_system_presence_walk_around_state_and_ble_stream_pause_resume(self) -> None:

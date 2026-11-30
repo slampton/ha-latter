@@ -229,13 +229,13 @@ class TestProtocolUsage(unittest.TestCase):
         all_rpc_tuple = _const_tuple_values("ALL_RPC_METHODS", rpc_consts)
         dispatched, read_strings = _rpc_dispatcher_dispatched_methods_and_fields()
 
-        self.assertEqual(len(SCHEMA["rpc_methods"]), 20)
+        self.assertEqual(len(SCHEMA["rpc_methods"]), 21)
         self.assertEqual(all_rpc_tuple, set(SCHEMA["rpc_methods"]))
         self.assertEqual(dispatched, set(SCHEMA["rpc_methods"]))
 
         # Internal-only RPC methods must NEVER leak onto public services.yaml or hass.services
         private_only = set(SCHEMA["rpc_methods"]) - EXPECTED_PUBLIC_SERVICES
-        self.assertEqual(len(private_only), 17)
+        self.assertEqual(len(private_only), 18)
         self.assertFalse(private_only & set(_services_yaml_fields()))
         self.assertFalse(private_only & set(_registered_schema_keys()))
 
@@ -263,7 +263,7 @@ async def test_live_hub_registers_only_seven_public_services_and_private_rpc_dis
     entry, sys_obj, coord = await setup_latter_hub(hass)
     live_services = set(hass.services.async_services_for_domain(DOMAIN))
     assert live_services == set(PUBLIC_SERVICES) == EXPECTED_PUBLIC_SERVICES
-    assert len(ALL_RPC_METHODS) == 20
+    assert len(ALL_RPC_METHODS) == 21
     assert isinstance(sys_obj.rpc_dispatcher, LatterRpcDispatcher)
     for internal_rpc in set(ALL_RPC_METHODS) - set(PUBLIC_SERVICES):
         assert not hass.services.has_service(DOMAIN, internal_rpc)

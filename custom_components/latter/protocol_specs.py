@@ -74,6 +74,9 @@ DEVICE_COMMANDS: Final[frozenset[str]] = frozenset(STUDIO_CONTRACT["device_comma
 ALLOWED_DEVICE_ACTIONS: Final[tuple[str, ...]] = tuple(
     STUDIO_CONTRACT["allowed_device_actions"]
 )
+GROUP_DRIFT_EXEMPT_KEYS: Final[frozenset[str]] = frozenset(
+    STUDIO_CONTRACT["group_drift_exempt_keys"]
+)
 DEVICE_ENTITY_VERBS: Final[frozenset[str]] = frozenset(
     {"press", "install", "check", "toggle", "turn_on", "turn_off"}
 )
@@ -84,6 +87,7 @@ PrefCapability = Literal[
     "touch",
     "display_imu",
     "display_battery",
+    "display_speaker",
     "display_or_audio",
     "hw_jpeg",
     "mic",
@@ -139,6 +143,23 @@ def snap_calendar_lookahead_days(val: object) -> int:
     if ival <= _LOOKAHEAD_SNAP_30:
         return _DEFAULT_LOOKAHEAD_DAYS
     return 60
+
+
+_SCREENSAVER_BRI_MIN_PCT: Final = 5
+_SCREENSAVER_BRI_MAX_PCT: Final = 100
+
+
+def normalize_screensaver_brightness(val: object) -> int:
+    """Normalize `screensaver_brightness`: 0 = Match Active, otherwise 5..100% (1..4 -> 5)."""
+    if isinstance(val, bool) or not isinstance(val, (int, float, str)):
+        return 0
+    try:
+        ival = round(float(val))
+    except (TypeError, ValueError, OverflowError):
+        return 0
+    if ival <= 0:
+        return 0
+    return max(_SCREENSAVER_BRI_MIN_PCT, min(_SCREENSAVER_BRI_MAX_PCT, ival))
 
 
 MAX_WORLD_CLOCKS: Final = 4
@@ -1205,6 +1226,24 @@ RETURN_TO_HOME_TIMEOUT_OPTIONS: Final[tuple[str, ...]] = tuple(
 GLASS_STYLE_OPTIONS: Final[tuple[str, ...]] = tuple(
     DEVICE_PREF_SPEC_MAP["glass_style"].options
 )
+SETTINGS_ACCESS_POLICY_OPTIONS: Final[tuple[str, ...]] = tuple(
+    DEVICE_PREF_SPEC_MAP["settings_access_policy"].options
+)
+NOTIFY_WAKE_POLICY_OPTIONS: Final[tuple[str, ...]] = tuple(
+    DEVICE_PREF_SPEC_MAP["notify_wake_policy"].options
+)
+WALLPAPER_SCRIM_OPTIONS: Final[tuple[str, ...]] = tuple(
+    DEVICE_PREF_SPEC_MAP["wallpaper_scrim"].options
+)
+CALENDAR_DEFAULT_TAB_OPTIONS: Final[tuple[str, ...]] = tuple(
+    DEVICE_PREF_SPEC_MAP["calendar_default_tab"].options
+)
+MUSIC_DEFAULT_TAB_OPTIONS: Final[tuple[str, ...]] = tuple(
+    DEVICE_PREF_SPEC_MAP["music_default_tab"].options
+)
+CAMERA_HUD_TIMEOUT_OPTIONS: Final[tuple[str, ...]] = tuple(
+    DEVICE_PREF_SPEC_MAP["camera_hud_timeout"].options
+)
 
 
 def _resolve_text_pref(key: str, raw: object) -> str:
@@ -1220,6 +1259,8 @@ def _resolve_text_pref(key: str, raw: object) -> str:
 def _resolve_number_pref(spec: DevicePrefSpec, raw: object) -> bool | int | str:
     if spec.key == "calendar_lookahead_days":
         return snap_calendar_lookahead_days(raw)
+    if spec.key == "screensaver_brightness":
+        return normalize_screensaver_brightness(raw)
     if isinstance(raw, bool) or not isinstance(raw, (int, float, str)):
         return spec.default
     try:

@@ -194,7 +194,7 @@ _SHARED_SECTION_TITLES: Final[dict[str, str]] = {
     "audio": "Audio",
     "power": "Power",
     "presence": "Presence",
-    "security": "Security",
+    "system": "System",
 }
 
 _SHARED_SECTION_ORDER: Final[dict[str, int]] = {
@@ -203,7 +203,7 @@ _SHARED_SECTION_ORDER: Final[dict[str, int]] = {
     "audio": 2,
     "power": 3,
     "presence": 4,
-    "security": 5,
+    "system": 5,
 }
 
 _LOCALE_OVERLAYS_CACHE: dict[str, dict[str, str]] = {}
@@ -1157,7 +1157,7 @@ def _append_behavior_shared_controls(
     if pin_targets:
         controls.append(
             _make_shared_control(
-                (CONF_SECURITY_PIN_POLICY, "behavior", "security", "select"),
+                (CONF_SECURITY_PIN_POLICY, "behavior", "system", "select"),
                 "Perimeter Security Policy",
                 pin_targets,
                 state="auto",

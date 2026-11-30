@@ -58,6 +58,7 @@ from .protocol_specs import (
     normalize_mdi_icon as normalize_mdi_icon,
     normalize_pinned_items as normalize_pinned_items,
     normalize_pinned_page_titles as normalize_pinned_page_titles,
+    normalize_screensaver_brightness as normalize_screensaver_brightness,
     normalize_shortcut_accent as normalize_shortcut_accent,
     normalize_shortcut_badge_style as normalize_shortcut_badge_style,
     normalize_shortcut_item as normalize_shortcut_item,
@@ -121,6 +122,8 @@ VACUUMS_MAX_RECORDS: Final = 6
 AREA_CLIMATES_MAX_RECORDS: Final = 6
 BROADCAST_PHRASES_MAX_RECORDS: Final = 12
 BROADCAST_PHRASE_MAX_LEN: Final = 64
+DOORBELL_REPLY_PHRASES_MAX_RECORDS: Final = 6
+DOORBELL_REPLY_PHRASE_MAX_LEN: Final = 64
 REMOTE_MAX_RECORDS: Final = 10
 REMOTE_LABEL_MAX: Final = 32
 REMOTE_KINDS: Final[tuple[str, ...]] = ("remote", "media_player")
@@ -366,6 +369,22 @@ def broadcast_phrase_records(phrases: Iterable[object]) -> V3Records:
             if len(rows) >= BROADCAST_PHRASES_MAX_RECORDS:
                 break
     return build_v3_records(rows, (BROADCAST_PHRASE_MAX_LEN,), BROADCAST_PHRASES_MAX_RECORDS)
+
+
+def doorbell_reply_phrase_records(phrases: Iterable[object]) -> V3Records:
+    """Pack ordered Doorbell Quick Reply phrases for `area_context.doorbell_reply_phrases`."""
+    rows: list[tuple[str]] = []
+    seen: set[str] = set()
+    for item in phrases:
+        clean = str(item or "").strip()
+        if clean and clean not in seen:
+            seen.add(clean)
+            rows.append((clean,))
+            if len(rows) >= DOORBELL_REPLY_PHRASES_MAX_RECORDS:
+                break
+    return build_v3_records(
+        rows, (DOORBELL_REPLY_PHRASE_MAX_LEN,), DOORBELL_REPLY_PHRASES_MAX_RECORDS
+    )
 
 
 def remote_slot_records(slots: Iterable[Mapping[str, Any]]) -> V3Records:
@@ -820,6 +839,8 @@ def _parse_dirty_number_spec_value(spec: DevicePrefSpec, val: str) -> int | None
         return None
     if spec.key == "calendar_lookahead_days":
         return snap_calendar_lookahead_days(ival)
+    if spec.key == "screensaver_brightness":
+        return normalize_screensaver_brightness(ival)
     if spec.min_val is not None:
         ival = max(spec.min_val, ival)
     if spec.max_val is not None:

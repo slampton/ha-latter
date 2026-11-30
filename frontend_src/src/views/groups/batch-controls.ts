@@ -35,7 +35,7 @@ const BATCH_CATEGORY_META: ReadonlyArray<{
   { id: "audio", labelKey: "batch.cat_audio" },
   { id: "power", labelKey: "batch.cat_power" },
   { id: "presence", labelKey: "batch.cat_presence" },
-  { id: "security", labelKey: "batch.cat_security" },
+  { id: "system", labelKey: "batch.cat_system" },
 ];
 
 function renderBatchControlRow(

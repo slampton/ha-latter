@@ -224,8 +224,10 @@ async def test_studio_device_action_and_sleep_safe_device_groups(
     assert coord.get_device_pref("alert_volume") == 60
     assert resolve_effective_device_group(hass, coord) == "handhelds"
 
-    # Customize one preference on the sleeping Device -> effective group switches to `custom`
+    # Drift-exempt preference (`alert_volume`) keeps the Device in `handhelds`; enforced key detaches to `custom`
     await coord.async_update_device_prefs({"alert_volume": 95})
+    assert resolve_effective_device_group(hass, coord) == "handhelds"
+    await coord.async_update_device_prefs({"tap_to_wake": "Double Tap"})
     assert resolve_effective_device_group(hass, coord) == "custom"
 
     # Update group baseline from sleeping Device -> captures all subentry preferences cleanly

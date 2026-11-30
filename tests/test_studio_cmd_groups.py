@@ -149,10 +149,16 @@ async def test_studio_commands_device_groups_and_backup_restore(
     assert coord.pinned_page_titles == {"0": "Nightstand"}
     assert coord.device_group == "guest_suites"
 
-    # Operational one-off batch tweak diverges from Guest Suites baseline -> auto-switches to 'custom'
+    # Drift-exempt batch tweak (`alert_volume`) pushes without detaching; enforced key (`tap_to_wake`) switches to 'custom'
     await _sys_cmd(
         "apply_batch_device_setting",
         {"target": "group:guest_suites", "config": {"alert_volume": 40}},
+    )
+    assert coord.get_device_pref("alert_volume") == 40
+    assert coord.device_group == "guest_suites"
+    await _sys_cmd(
+        "apply_batch_device_setting",
+        {"target": "group:guest_suites", "config": {"tap_to_wake": "Double Tap"}},
     )
     assert coord.device_group == "custom"
 

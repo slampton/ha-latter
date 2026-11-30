@@ -45,6 +45,7 @@ from ..const import (
     RPC_SET_DEVICE_PREFS,
     RPC_SHORTCUT_ACTION,
     RPC_TIMER_ALARM_STATE,
+    RPC_VERIFY_SETTINGS_PIN,
 )
 from ..coordinator import LatterCoordinator
 from ..doorbell import async_execute_doorbell_intercom
@@ -397,6 +398,7 @@ class LatterRpcDispatcher:
             (method == RPC_SHORTCUT_ACTION, self._rpc_shortcut_action),
             (method == RPC_SET_DEVICE_PREFS, self._rpc_set_device_prefs),
             (method == RPC_TIMER_ALARM_STATE, self._rpc_timer_alarm_state),
+            (method == RPC_VERIFY_SETTINGS_PIN, self._rpc_verify_settings_pin),
         ):
             if matched:
                 return await handler(caller_coord, data)
@@ -501,6 +503,36 @@ class LatterRpcDispatcher:
             stopwatch_elapsed_sec=max(
                 0, parse_int(data.get("stopwatch_elapsed_sec"), 0)
             ),
+        )
+
+    async def _rpc_verify_settings_pin(
+        self, coord: LatterCoordinator, data: dict[str, object]
+    ) -> None:
+        """Verify an encrypted Settings PIN submission and reply with `settings_unlock:<status>`."""
+        if not coord.security_pin_hash:
+            await coord.async_send_device_command(
+                "settings_unlock:no_pin", raise_if_offline=False
+            )
+            return
+        try:
+            pin_digits = unwrap_rpc_pin_code(
+                coord, "system.settings", "unlock", data.get("code")
+            )
+            await _async_verify_stored_policy_pin(
+                coord, "system.settings", "unlock", "require_pin", pin_digits
+            )
+        except ServiceValidationError as err:
+            tkey = err.translation_key
+            if tkey == "security_pin_locked_out":
+                reply = "settings_unlock:locked"
+            elif tkey == "security_pin_not_configured":
+                reply = "settings_unlock:no_pin"
+            else:
+                reply = "settings_unlock:denied"
+            await coord.async_send_device_command(reply, raise_if_offline=False)
+            return
+        await coord.async_send_device_command(
+            "settings_unlock:ok", raise_if_offline=False
         )
 
     async def _rpc_media_command(

@@ -158,12 +158,12 @@ actions:
       transition: 30
 ```
 
-## Switch Do Not Disturb, Bedtime Mode, or wake-word mode on a schedule (even while sleeping)
+## Switch Do Not Disturb, Bedtime Mode, kiosk mode, or display profiles on a schedule (even while sleeping)
 
-Because `switch.<slug>_do_not_disturb`, `switch.<slug>_bedtime_mode`, `select.<slug>_device_group`, `select.<slug>_wake_word_mode`, and `number.<slug>_alert_volume` write to the Device's sleep-safe subentry (`device_prefs`), automations succeed even if a battery handheld is currently hibernating (while live `light.<slug>_screen`, `switch.<slug>_screensaver`, and `button.<slug>_dismiss_alert` control awake displays directly):
+Because Latter's `EntityCategory.CONFIG` entities (`switch.<slug>_do_not_disturb`, `switch.<slug>_bedtime_mode`, `switch.<slug>_home_screen`, `select.<slug>_start_screen`, `select.<slug>_screensaver_mode`, `select.<slug>_screensaver_style`, `select.<slug>_auto_brightness_mode`, `select.<slug>_color_profile`, `select.<slug>_device_group`, `select.<slug>_wake_word_mode`, and `number.<slug>_alert_volume`) write to the Device's sleep-safe subentry (`device_prefs`), automations succeed even if a battery handheld is currently hibernating (while live `light.<slug>_screen`, `switch.<slug>_screensaver`, and `button.<slug>_dismiss_alert` control awake displays directly):
 
 ```yaml
-alias: Quiet bedside alert volume at night
+alias: Quiet bedside alert volume and switch to Ambient Clock at night
 triggers:
   - trigger: time
     at: "22:30:00"
@@ -171,9 +171,33 @@ actions:
   - action: switch.turn_on
     target:
       entity_id: switch.pocket_assistant_do_not_disturb
+  - action: select.select_option
+    target:
+      entity_id: select.pocket_assistant_screensaver_style
+    data:
+      option: Ambient Clock
   - action: number.set_value
     target:
       entity_id: number.pocket_assistant_alert_volume
     data:
       value: 35
+```
+
+You can also lock a display into a dedicated kiosk screen (for example, switching a hallway panel to **Cameras** when armed away, then restoring **Home** when disarmed) using `switch.<slug>_home_screen` and `select.<slug>_start_screen`:
+
+```yaml
+alias: Switch hallway panel to Cameras kiosk when armed away
+triggers:
+  - trigger: state
+    entity_id: alarm_control_panel.home_alarm
+    to: armed_away
+actions:
+  - action: select.select_option
+    target:
+      entity_id: select.hallway_panel_start_screen
+    data:
+      option: Cameras
+  - action: switch.turn_off
+    target:
+      entity_id: switch.hallway_panel_home_screen
 ```

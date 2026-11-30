@@ -1,8 +1,9 @@
 /**
- * Device Tools View (`tools`, `D-027`, `D-064`, `D-066`):
+ * Device System View (`system`, `D-027`, `D-064`, `D-066`, `D-090`):
  * - Column 1: Diagnostics + collapsed Developer & telemetry drawer + `Open in Home Assistant`.
- * - Column 2: Perimeter security policy + write-only PIN (`focusSafe` + `requestClearSecurityPin`),
- *   Replace hardware (lossless Home Assistant Reconfigure + `Download backup`), & Danger zone.
+ * - Column 2: Perimeter security policy, on-device Settings access policy, & write-only PIN
+ *   (`focusSafe` + `requestClearSecurityPin`), Replace hardware (lossless Home Assistant
+ *   Reconfigure + `Download backup`), & Danger zone.
  */
 
 import {
@@ -241,7 +242,7 @@ export function handleDeveloperTelemetryDrawerToggle(
   return true;
 }
 
-export function renderDeviceToolsView(store: StudioStore): TemplateResult {
+export function renderDeviceSystemView(store: StudioStore): TemplateResult {
   const data = store.state;
   const cfg = data?.config || {};
   const live = data?.live || {};
@@ -360,18 +361,39 @@ export function renderDeviceToolsView(store: StudioStore): TemplateResult {
   const hasDeveloperDrawer = !isBleOnly;
 
   const curPinPolicy = String(cfg.security_pin_policy || "auto");
+  const effectivePinPolicy = live.effective_security_pin_policy || curPinPolicy;
   const effectivePinPolicyLabel = store.tPrefOption(
     "security_pin_policy",
-    live.effective_security_pin_policy || curPinPolicy,
+    effectivePinPolicy,
   );
   const localizedPinPolicyOptions = SECURITY_PIN_POLICY_OPTIONS.map((opt) => ({
     value: opt.value,
     label: store.tPrefOption("security_pin_policy", opt.value),
   }));
+  const settingsAccessPref = store.entity.getPref("settings_access_policy");
+  const settingsAccessSpec = store.entity.getPrefSpec("settings_access_policy");
+  const settingsAccessOptions =
+    settingsAccessPref?.options && settingsAccessPref.options.length > 0
+      ? settingsAccessPref.options
+      : settingsAccessSpec?.options && settingsAccessSpec.options.length > 0
+        ? settingsAccessSpec.options
+        : ["Open", "Require PIN", "Studio Only"];
+  const curSettingsAccessPolicy = String(
+    settingsAccessPref?.value ??
+      cfg.settings_access_policy ??
+      settingsAccessSpec?.default ??
+      "Open",
+  );
+  const showSettingsAccessPolicy = data?.capabilities?.has_display !== false;
   const hasPin = store.hasConfiguredSecurityPin;
+  const pinRequiredWithoutPin =
+    !hasPin &&
+    (curPinPolicy === "require_pin" ||
+      effectivePinPolicy === "require_pin" ||
+      (showSettingsAccessPolicy && curSettingsAccessPolicy === "Require PIN"));
   const hasOpenInHa = Boolean(links.esphome_device_id || links.latter_device_id);
 
-  return html`<section id="view-tools">
+  return html`<section id="view-system">
     ${renderDeviceOfflineBanner(store)}
     ${renderFirmwareOutdatedBanner(store)}
 
@@ -587,6 +609,36 @@ export function renderDeviceToolsView(store: StudioStore): TemplateResult {
                         "cfg-security_pin_policy",
                       ),
                   })}
+                  ${showSettingsAccessPolicy
+                    ? renderSelectRow({
+                        id: "cfg-settings_access_policy",
+                        label: store.tPrefLabel(
+                          "settings_access_policy",
+                          settingsAccessSpec?.label,
+                        ),
+                        description: store.t("dev_system.settings_access_policy_desc"),
+                        value: settingsAccessOptions.includes(curSettingsAccessPolicy)
+                          ? curSettingsAccessPolicy
+                          : settingsAccessOptions[0] || "Open",
+                        rawOptions: settingsAccessOptions.map((opt) => ({
+                          value: opt,
+                          label: store.tPrefOption("settings_access_policy", opt),
+                        })),
+                        onChange: (val) =>
+                          store.entity.stageDeviceSetting(
+                            "settings_access_policy",
+                            val,
+                            "cfg-settings_access_policy",
+                          ),
+                      })
+                    : nothing}
+                  ${pinRequiredWithoutPin
+                    ? html`<div id="dev-pin-missing-alert" class="alert alert-warning">
+                        <div class="alert-body">
+                          <span>${store.t("dev_system.pin_required_warning")}</span>
+                        </div>
+                      </div>`
+                    : nothing}
                   ${renderSettingsRow({
                     label: store.t("dev_tools.security_pin_label"),
                     description: store.t("dev_tools.security_pin_desc"),

@@ -23,6 +23,7 @@ from ..const import (
     CONF_BROADCAST_SPEAKERS,
     CONF_WORLD_CLOCKS,
     DEFAULT_BROADCAST_PHRASES,
+    DEFAULT_DOORBELL_REPLY_PHRASES,
     DOMAIN,
 )
 from ..hub_registry import peek_global_config
@@ -38,6 +39,7 @@ from ..protocol_codec import (
     broadcast_phrase_records,
     build_time_zone_payloads,
     camera_records,
+    doorbell_reply_phrase_records,
     entry_records,
     ha_value,
     thermostat_records,
@@ -403,6 +405,13 @@ def _build_broadcast_phrases_summary(coordinator: Any) -> V3Records:
     return broadcast_phrase_records(phrases)
 
 
+def _build_doorbell_reply_phrases_summary(coordinator: Any) -> V3Records:
+    phrases = getattr(coordinator, "doorbell_reply_phrases", None)
+    if not isinstance(phrases, (list, tuple)):
+        phrases = DEFAULT_DOORBELL_REPLY_PHRASES
+    return doorbell_reply_phrase_records(phrases)
+
+
 def _build_cameras_summary(coordinator: Any) -> V3Records:
     visible_cams = getattr(
         coordinator, "visible_camera_entities", coordinator.camera_entities
@@ -553,6 +562,7 @@ def build_area_context_payload(coordinator: Any) -> tuple[str, dict[str, Any]]:
         "cameras_summary": _build_cameras_summary(coordinator),
         "doorbell_talk_state": coordinator.doorbell_talk_state,
         "broadcast_phrases": _build_broadcast_phrases_summary(coordinator),
+        "doorbell_reply_phrases": _build_doorbell_reply_phrases_summary(coordinator),
         "alert_id": coordinator.alert_id,
         "alert_title": coordinator.alert_title,
         "alert_message": coordinator.alert_message,
@@ -620,6 +630,7 @@ def build_area_context_payload(coordinator: Any) -> tuple[str, dict[str, Any]]:
         alert_camera_entity,
         area_attrs["screensaver_photo_url"],
         area_ambient_wire,
+        area_attrs["doorbell_reply_phrases"],
     )
     area_attrs["rev"] = area_rev
     area_attrs["payload"] = area_payload

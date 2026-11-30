@@ -1,17 +1,19 @@
 /**
- * Device Display View (`display`, `D-027`, `D-029`, `D-034`, `D-036`, `D-069`, `D-072`):
+ * Device Display View (`display`, `D-027`, `D-029`, `D-034`, `D-036`, `D-069`, `D-072`, `D-091`):
  * Hardware & OS surface aesthetics across screens:
- * - Column 1: Screensaver (`screensaver_mode`, `screensaver_style`, `docked_idle_timeout`,
+ * - Column 1: Screensaver (`screensaver_mode`, `screensaver_style`, `screensaver_brightness`,
  *   conditional Photo Frame pool preview / rotation / shuffle / `screensaver_photo_clock`, Preview),
  *   Voice assistant, & Brightness.
  * - Column 2: Colors & Wallpapers (compact active pool preview + Choose wallpaper… / Turn off,
- *   rotation interval, clear Home + Sky & weather live-background override note, & Manage photo library).
+ *   rotation interval, `wallpaper_scrim`, clear Home + Sky & weather live-background override note,
+ *   & Manage photo library).
  */
 
 import {
   renderCard,
   renderDeviceOfflineBanner,
   renderPrefControlRow,
+  renderRangeRow,
   renderSettingsRow,
   renderSwitchRow,
 } from "../components/controls.js";
@@ -26,7 +28,12 @@ import {
 } from "../state/photo-ops.js";
 import { isCatalogItemSupported, type StudioStore } from "../state/store.js";
 import type { PhotoItem } from "../types.js";
-import { defaultThemeHex, fmtNumber, isValidHexColor } from "../utils/format.js";
+import {
+  defaultLocaleTimeFormat,
+  defaultThemeHex,
+  fmtNumber,
+  isValidHexColor,
+} from "../utils/format.js";
 
 function rotationLabel(store: StudioStore, minutes: number, fallback: string): string {
   const key = `dev_display.rot_${minutes}` as StudioTranslationKey;
@@ -118,13 +125,18 @@ export function renderDeviceDisplayView(store: StudioStore): TemplateResult {
   // Screensaver card
   const ssModePref = store.entity.getPref("screensaver_mode");
   const ssStylePref = store.entity.getPref("screensaver_style");
-  const ssIdlePref = store.entity.getPref("docked_idle_timeout");
+  const ssBrightPref = store.entity.getPref("screensaver_brightness");
   const ssPhotoClockPref = store.entity.getPref("screensaver_photo_clock");
 
   const ssModeVal = String(ssModePref?.value ?? cfg.screensaver_mode ?? "Docked Only");
   const ssNever = ssModeVal === "Never";
   const ssStyleVal = String(ssStylePref?.value ?? cfg.screensaver_style ?? "Ambient Clock");
   const ssIsPhotoFrame = !ssNever && ssStyleVal === "Photo Frame";
+  const rawSsBright = Number(ssBrightPref?.value ?? cfg.screensaver_brightness ?? 0);
+  const ssBrightVal = Number.isFinite(rawSsBright) && rawSsBright >= 5
+    ? Math.min(100, Math.max(5, Math.round(rawSsBright / 5) * 5))
+    : 0;
+  const ssBrightMatchActive = ssBrightVal === 0;
   const ssPhotoClockOn = parseBoolPref(
     ssPhotoClockPref?.value ?? cfg.screensaver_photo_clock,
     false,
@@ -165,7 +177,7 @@ export function renderDeviceDisplayView(store: StudioStore): TemplateResult {
   }
 
   const ssActive = Boolean(liveData.screensaver_active);
-  const hasScreensaverCard = Boolean(ssModePref || ssStylePref || ssIdlePref);
+  const hasScreensaverCard = Boolean(ssModePref || ssStylePref || ssBrightPref);
 
   // Voice assistant card
   const voiceVisualPref = store.entity.getPref("va_visual_profile");
@@ -317,6 +329,17 @@ export function renderDeviceDisplayView(store: StudioStore): TemplateResult {
     }
   }
 
+  const wpScrimPref = store.entity.getPref("wallpaper_scrim");
+  const wpScrimSpec = store.entity.getPrefSpec("wallpaper_scrim");
+  const wpScrimOptions =
+    wpScrimPref?.options && wpScrimPref.options.length > 0
+      ? wpScrimPref.options
+      : wpScrimSpec?.options && wpScrimSpec.options.length > 0
+        ? wpScrimSpec.options
+        : ["Light", "Medium", "Dark"];
+  const rawWpScrim = String(wpScrimPref?.value ?? cfg.wallpaper_scrim ?? wpScrimSpec?.default ?? "Medium");
+  const wpScrimVal = wpScrimOptions.includes(rawWpScrim) ? rawWpScrim : "Medium";
+
   return html`<section id="view-display">
     ${renderDeviceOfflineBanner(store)}
 
@@ -330,7 +353,39 @@ export function renderDeviceDisplayView(store: StudioStore): TemplateResult {
               body: html`<div class="settings-list">
                   ${ssModePref ? renderPrefControlRow(store, ssModePref) : nothing}
                   ${!ssNever && ssStylePref ? renderPrefControlRow(store, ssStylePref) : nothing}
-                  ${!ssNever && ssIdlePref ? renderPrefControlRow(store, ssIdlePref) : nothing}
+                  ${!ssNever
+                    ? html`${renderSwitchRow({
+                          id: "cfg-screensaver_brightness_match",
+                          label: store.t("dev_display.screensaver_match_active_label"),
+                          description: store.t("dev_display.screensaver_match_active_desc"),
+                          checked: ssBrightMatchActive,
+                          onChange: (checked) =>
+                            store.entity.stageDeviceSetting(
+                              "screensaver_brightness",
+                              checked ? 0 : 20,
+                              "cfg-screensaver_brightness_match",
+                            ),
+                        })}
+                        ${!ssBrightMatchActive
+                          ? renderRangeRow({
+                              id: "cfg-screensaver_brightness",
+                              label: store.tPrefLabel("screensaver_brightness"),
+                              value: ssBrightVal,
+                              min: 5,
+                              max: 100,
+                              step: 5,
+                              unit: "%",
+                              is24h: defaultLocaleTimeFormat(store.hass).startsWith("24"),
+                              hass: store.hass,
+                              onCommit: (val) =>
+                                store.entity.stageDeviceSetting(
+                                  "screensaver_brightness",
+                                  val,
+                                  "cfg-screensaver_brightness",
+                                ),
+                            })
+                          : nothing}`
+                    : nothing}
                 </div>
 
                 ${ssIsPhotoFrame
@@ -647,6 +702,31 @@ export function renderDeviceDisplayView(store: StudioStore): TemplateResult {
                   })}
                 </div>`
               : nothing}
+
+            <div class="settings-list">
+              ${renderSettingsRow({
+                id: "wp-scrim-row",
+                label: store.tPrefLabel("wallpaper_scrim", wpScrimSpec?.label),
+                description: store.t("dev_display.wallpaper_scrim_desc"),
+                forId: "cfg-wallpaper_scrim",
+                control: html`<select
+                  id="cfg-wallpaper_scrim"
+                  .value=${live(wpScrimVal)}
+                  @change=${(ev: Event) =>
+                    store.entity.stageDeviceSetting(
+                      "wallpaper_scrim",
+                      (ev.currentTarget as HTMLSelectElement).value,
+                      "cfg-wallpaper_scrim",
+                    )}
+                >
+                  ${wpScrimOptions.map(
+                    (opt) => html`<option value=${opt} .selected=${live(opt === wpScrimVal)}>
+                      ${store.tPrefOption("wallpaper_scrim", opt)}
+                    </option>`,
+                  )}
+                </select>`,
+              })}
+            </div>
 
             ${wpOverrideNote
               ? html`<div id="wp-weather-override-note" class="alert">

@@ -22,9 +22,26 @@ from .groups.device_groups import (
     get_device_groups,
 )
 from .hub_registry import LatterSystemHub
-from .protocol_specs import GLASS_STYLE_OPTIONS, WAKE_WORD_MODE_OPTIONS
+from .protocol_specs import (
+    DEVICE_PREF_SPEC_MAP,
+    GLASS_STYLE_OPTIONS,
+    START_SCREEN_OPTIONS,
+    WAKE_WORD_MODE_OPTIONS,
+)
 
 PARALLEL_UPDATES = 0
+
+_DISPLAY_TIER_A_SELECTS: tuple[str, ...] = (
+    CONF_GLASS_STYLE,
+    "screensaver_mode",
+    "screensaver_style",
+    "auto_brightness_mode",
+    "color_profile",
+)
+_DISPLAY_TIER_B_SELECTS: tuple[str, ...] = (
+    "bedtime_display",
+    "music_auto_open",
+)
 
 
 async def async_setup_entry(
@@ -42,7 +59,24 @@ async def async_setup_entry(
         if coordinator.has_mic:
             dev_entities.append(LatterWakeWordModeSelect(coordinator))
         if coordinator.has_display:
-            dev_entities.append(LatterGlassStyleSelect(coordinator))
+            dev_entities.extend(
+                LatterPrefSelect(coordinator, key, enabled_default=True)
+                for key in _DISPLAY_TIER_A_SELECTS
+            )
+            dev_entities.append(LatterStartScreenSelect(coordinator))
+            dev_entities.extend(
+                LatterPrefSelect(coordinator, key, enabled_default=False)
+                for key in _DISPLAY_TIER_B_SELECTS
+            )
+            dev_entities.append(LatterClockFaceSelect(coordinator))
+            if coordinator.has_touch:
+                dev_entities.append(
+                    LatterPrefSelect(coordinator, "tap_to_wake", enabled_default=False)
+                )
+            if coordinator.has_imu:
+                dev_entities.append(
+                    LatterPrefSelect(coordinator, "pickup_to_wake", enabled_default=False)
+                )
         async_add_entities(dev_entities, config_subentry_id=coordinator.subentry_id)
 
 
@@ -58,6 +92,8 @@ class _BaseLatterSelect(SelectEntity):
         coordinator: LatterCoordinator,
         pref_key: str,
         options: tuple[str, ...],
+        *,
+        enabled_default: bool = True,
     ) -> None:
         """Initialize the select entity for `pref_key`."""
         self.coordinator = coordinator
@@ -65,6 +101,7 @@ class _BaseLatterSelect(SelectEntity):
         self._attr_translation_key = pref_key
         self._attr_options = list(options)
         self._attr_unique_id = f"{coordinator.subentry_id}_{pref_key}"
+        self._attr_entity_registry_enabled_default = enabled_default
 
     @property
     def device_info(self) -> DeviceInfo:
@@ -190,3 +227,57 @@ class LatterGlassStyleSelect(_BaseLatterSelect):
     def __init__(self, coordinator: LatterCoordinator) -> None:
         """Initialize Glass Style select."""
         super().__init__(coordinator, CONF_GLASS_STYLE, GLASS_STYLE_OPTIONS)
+
+
+class LatterPrefSelect(_BaseLatterSelect):
+    """Exposes a sleep-safe `select.<device_slug>_<pref_key>` backed by Protocol v3 `device_prefs`."""
+
+    def __init__(
+        self,
+        coordinator: LatterCoordinator,
+        pref_key: str,
+        *,
+        enabled_default: bool = True,
+    ) -> None:
+        """Initialize a preference-backed select entity from `DEVICE_PREF_SPEC_MAP`."""
+        super().__init__(
+            coordinator,
+            pref_key,
+            DEVICE_PREF_SPEC_MAP[pref_key].options,
+            enabled_default=enabled_default,
+        )
+
+
+class LatterStartScreenSelect(_BaseLatterSelect):
+    """Exposes `select.<device_slug>_start_screen` with dynamic Home filtering."""
+
+    def __init__(self, coordinator: LatterCoordinator) -> None:
+        """Initialize Start Screen select."""
+        super().__init__(coordinator, "start_screen", START_SCREEN_OPTIONS)
+
+    @property
+    def options(self) -> list[str]:
+        """Hide `'Home'` when Home screen is disabled on this Device."""
+        home_on = bool(self.coordinator.get_device_pref("home_screen_enabled"))
+        return [o for o in START_SCREEN_OPTIONS if home_on or o != "Home"]
+
+
+class LatterClockFaceSelect(_BaseLatterSelect):
+    """Exposes `select.<device_slug>_clock_face` with round-display Modern Analog filtering."""
+
+    def __init__(self, coordinator: LatterCoordinator) -> None:
+        """Initialize Clock Face select (disabled by default)."""
+        super().__init__(
+            coordinator,
+            "clock_face",
+            DEVICE_PREF_SPEC_MAP["clock_face"].options,
+            enabled_default=False,
+        )
+
+    @property
+    def options(self) -> list[str]:
+        """Exclude `'Modern Analog'` on non-round displays."""
+        all_opts = DEVICE_PREF_SPEC_MAP["clock_face"].options
+        if self.coordinator.is_round_display:
+            return list(all_opts)
+        return [o for o in all_opts if o != "Modern Analog"]

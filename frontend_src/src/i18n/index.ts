@@ -44,7 +44,7 @@ export const VIEW_TITLE_KEYS: Readonly<Record<StudioViewId, StudioTranslationKey
   audio_voice: "view.audio_voice",
   power: "view.power",
   presence: "view.presence",
-  tools: "view.tools",
+  system: "view.device_system",
 };
 
 export const CALENDAR_LOOKAHEAD_OPTIONS: ReadonlyArray<{ value: number; label: string }> = [

@@ -118,7 +118,11 @@ async def _async_deliver_notify_to_coord(
         and (coord.has_display or coord.has_speaker)
         and coord.do_not_disturb
     )
-    if in_dnd and env.priority in ("normal", "warning"):
+    dnd_allow_crit = bool(coord.get_device_pref("dnd_allow_critical"))
+    if in_dnd and (
+        env.priority in ("normal", "warning")
+        or (env.priority == "critical" and not dnd_allow_crit and not env.cam_ent)
+    ):
         return
 
     suppress_quiet = (in_bedtime and env.priority != "critical") or (

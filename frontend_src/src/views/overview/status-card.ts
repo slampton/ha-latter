@@ -272,7 +272,7 @@ export function renderOverviewStatusCard(
         @click=${() =>
           isBleOnly
             ? store.switchView("presence")
-            : store.openDeviceSection("tools", "card-device-diagnostics")}
+            : store.openDeviceSection("system", "card-device-diagnostics")}
         class="status-tile"
       >
         <div class="status-tile-head">
@@ -314,7 +314,7 @@ export function renderOverviewStatusCard(
           </button>`
         : html`<button
             type="button"
-            @click=${() => store.openDeviceSection("tools", "card-device-diagnostics")}
+            @click=${() => store.openDeviceSection("system", "card-device-diagnostics")}
             class="status-tile"
           >
             <div class="status-tile-head">

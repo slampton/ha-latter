@@ -1,7 +1,7 @@
 // AUTO-GENERATED FROM protocol_v3.json + studio_contract.json BY tools/gen_studio_schema.py — DO NOT EDIT MANUALLY.
 
 export const PROTOCOL_CONTRACT_VERSION = 3;
-export const STUDIO_REV = 53;
+export const STUDIO_REV = 54;
 
 export const ALLOWED_DEVICE_ACTIONS: ReadonlyArray<string> = [
   "restart",
@@ -60,6 +60,15 @@ export const DEVICE_WS_COMMANDS: ReadonlySet<string> = new Set([
   "save_device_config",
 ]);
 
+export const GROUP_DRIFT_EXEMPT_KEYS: ReadonlySet<string> = new Set([
+  "manual_brightness",
+  "day_brightness",
+  "night_brightness",
+  "bedtime_brightness",
+  "screensaver_brightness",
+  "alert_volume",
+]);
+
 export interface CatalogItem {
   token: string;
   label: string;
@@ -89,7 +98,6 @@ export const SHORTCUT_ROUTES_CATALOG: ReadonlyArray<CatalogItem> = [
   {token: "cameras:grid", label: "Cameras: Grid", group: "Cameras"},
   {token: "cameras:single", label: "Cameras: Live", group: "Cameras"},
   {token: "cameras:carousel", label: "Cameras: Carousel", group: "Cameras"},
-  {token: "cameras:settings", label: "Cameras: Settings", group: "Cameras"},
   {token: "area:picker", label: "Switch Area", group: "Area Control"},
   {token: "area:scene", label: "Area: Scenes", group: "Area Control"},
   {token: "area:light", label: "Area: Lights", group: "Area Control"},
@@ -133,15 +141,14 @@ export const SHORTCUT_ROUTES_CATALOG: ReadonlyArray<CatalogItem> = [
   {token: "games:blocks", label: "Blocks", group: "Games", capability: "no_imu"},
   {token: "games:snake", label: "Snake", group: "Games", capability: "no_imu"},
   {token: "games:drop_four", label: "Drop Four", group: "Games", capability: "no_imu"},
-  {token: "settings:display", label: "Display Settings", group: "Settings"},
-  {token: "settings:sleep", label: "Sleep & Wake", group: "Settings"},
-  {token: "settings:sound", label: "Sound Settings", group: "Settings"},
-  {token: "settings:voice", label: "Voice Settings", group: "Settings"},
-  {token: "settings:music", label: "Music Settings", group: "Settings"},
-  {token: "settings:home", label: "Home Settings", group: "Settings"},
-  {token: "settings:actions", label: "Device Actions", group: "Settings"},
+  {token: "settings:display", label: "Display", group: "Settings"},
+  {token: "settings:interface", label: "Interface", group: "Settings"},
+  {token: "settings:audio", label: "Audio", group: "Settings"},
+  {token: "settings:power", label: "Power", group: "Settings"},
+  {token: "settings:presence", label: "Presence", group: "Settings"},
+  {token: "settings:system", label: "System", group: "Settings"},
   {token: "settings:update", label: "Software Update", group: "Settings"},
-  {token: "settings:info", label: "System Info", group: "Settings"},
+  {token: "settings:info", label: "Device Info", group: "Settings"},
 ];
 
 export const ACTIVITY_SOURCES_CATALOG: ReadonlyArray<CatalogItem> = [
@@ -288,7 +295,7 @@ export const DEVICE_PREF_SPECS_CATALOG: ReadonlyArray<DevicePrefSpecItem> = [
   {key: "tap_to_wake", label: "Tap to wake", domain: "select", default: "Docked Only", section: "power", group_tier: "behavior", options: ["Single Tap", "Double Tap", "Docked Only", "Disabled"], min: null, max: null, step: null, unit: "", capability: "touch" },
   {key: "pickup_to_wake", label: "Pickup to wake", domain: "select", default: "Docked Only", section: "power", group_tier: "behavior", options: ["Always On", "Docked Only", "Disabled"], min: null, max: null, step: null, unit: "", capability: "display_imu" },
   {key: "battery_screen_timeout", label: "Battery screen timeout", domain: "select", default: "30s", section: "power", group_tier: "behavior", options: ["10s", "15s", "30s", "1 min", "2 min", "Never"], min: null, max: null, step: null, unit: "", capability: "display_battery" },
-  {key: "docked_idle_timeout", label: "Docked idle timeout", domain: "select", default: "1 min", section: "display", group_tier: "behavior", options: ["10s", "15s", "30s", "1 min", "2 min", "5 min", "Never"], min: null, max: null, step: null, unit: "", capability: "display" },
+  {key: "docked_idle_timeout", label: "Docked idle timeout", domain: "select", default: "1 min", section: "power", group_tier: "behavior", options: ["10s", "15s", "30s", "1 min", "2 min", "5 min", "Never"], min: null, max: null, step: null, unit: "", capability: "display" },
   {key: "battery_hibernate_timeout", label: "Battery hibernate timeout", domain: "select", default: "15 min", section: "power", group_tier: "behavior", options: ["5 min", "10 min", "15 min", "30 min", "Disabled"], min: null, max: null, step: null, unit: "", capability: "display_battery" },
   {key: "screensaver_mode", label: "Screensaver mode", domain: "select", default: "Docked Only", section: "display", group_tier: "behavior", options: ["Docked Only", "Always", "Never"], min: null, max: null, step: null, unit: "", capability: "display" },
   {key: "screensaver_style", label: "Screensaver style", domain: "select", default: "Ambient Clock", section: "display", group_tier: "display", options: ["Ambient Clock", "Photo Frame", "Aurora", "Starfield", "Digital Rain", "Fireworks"], min: null, max: null, step: null, unit: "", capability: "display" },
@@ -323,15 +330,15 @@ export const DEVICE_PREF_SPECS_CATALOG: ReadonlyArray<DevicePrefSpecItem> = [
   {key: "wake_screen_on_assist", label: "Wake screen on Assist", domain: "switch", default: true, section: "audio", group_tier: "behavior", options: [], min: null, max: null, step: null, unit: "", capability: "display" },
   {key: "alert_volume", label: "Alert volume", domain: "number", default: 80, section: "audio", group_tier: "behavior", options: [], min: 20, max: 100, step: 5, unit: "%", capability: "speaker" },
   {key: "volume_step_size", label: "Local volume step", domain: "number", default: 5, section: "audio", group_tier: "behavior", options: [], min: 1, max: 10, step: 1, unit: "%", capability: "speaker" },
-  {key: "game_sound_effects", label: "Game sound effects", domain: "switch", default: true, section: "audio", group_tier: "behavior", options: [], min: null, max: null, step: null, unit: "", capability: "display" },
+  {key: "game_sound_effects", label: "Game sound effects", domain: "switch", default: true, section: "audio", group_tier: "behavior", options: [], min: null, max: null, step: null, unit: "", capability: "display_speaker" },
   {key: "ble_beacon_mode", label: "BLE beacon mode", domain: "select", default: "Handheld Only", section: "presence", group_tier: "behavior", options: ["Handheld Only", "Handheld + Screen Off", "Always"], min: null, max: null, step: null, unit: "", capability: "beacon_battery" },
   {key: "weather_sim_condition", label: "Weather simulation", domain: "select", default: "Live (Home Assistant)", section: "developer", group_tier: null, options: ["Live (Home Assistant)", "Clear Night", "Sunny / Clear Day", "Partly Cloudy (Day)", "Partly Cloudy (Night)", "Cloudy / Overcast (Day)", "Cloudy / Overcast (Night)", "Fog / Mist (Day)", "Fog / Mist (Night)", "Rainy (Day)", "Rainy (Night)", "Pouring / Heavy Rain (Day)", "Pouring / Heavy Rain (Night)", "Snow (Day)", "Snow (Night)", "Thunderstorm (Day)", "Thunderstorm (Night)", "Windy (Day)", "Windy (Night)"], min: null, max: null, step: null, unit: "", capability: "display" },
   {key: "home_clock_tap_action", label: "Home time tap", domain: "select", default: "Time App", section: "interface", group_tier: "interface", options: ["Time App", "Clock Face", "None"], min: null, max: null, step: null, unit: "", capability: "display" },
   {key: "home_date_tap_action", label: "Home date tap", domain: "select", default: "Overview", section: "interface", group_tier: "interface", options: ["Day View", "Overview", "None"], min: null, max: null, step: null, unit: "", capability: "display" },
-  {key: "local_clock_label", label: "Local clock label", domain: "text", default: "", section: "time", group_tier: null, options: [], min: null, max: null, step: null, unit: "", capability: "display" },
+  {key: "local_clock_label", label: "Local clock label", domain: "text", default: "", section: "interface", group_tier: null, options: [], min: null, max: null, step: null, unit: "", capability: "display" },
   {key: "show_utc_clock", label: "Show UTC clock", domain: "switch", default: false, section: "interface", group_tier: "interface", options: [], min: null, max: null, step: null, unit: "", capability: "display" },
   {key: "world_clocks", label: "World clocks", domain: "text", default: "", section: "interface", group_tier: "interface", options: [], min: null, max: null, step: null, unit: "", capability: "display" },
-  {key: "alarms_summary", label: "Alarms", domain: "text", default: "07:00|0|1;08:30|0|2;09:00|0|2", section: "time", group_tier: null, options: [], min: null, max: null, step: null, unit: "", capability: "display" },
+  {key: "alarms_summary", label: "Alarms", domain: "text", default: "07:00|0|1;08:30|0|2;09:00|0|2", section: "overview", group_tier: null, options: [], min: null, max: null, step: null, unit: "", capability: "display" },
   {key: "calendar_lookahead_days", label: "Overview lookahead", domain: "number", default: 30, section: "interface", group_tier: "interface", options: [], min: 7, max: 60, step: 1, unit: "d", capability: "display" },
   {key: "calendar_week_start", label: "Start week on", domain: "select", default: "Sunday", section: "interface", group_tier: "interface", options: ["Sunday", "Monday"], min: null, max: null, step: null, unit: "", capability: "display" },
   {key: "bedtime_active", label: "Bedtime mode", domain: "switch", default: false, section: "power", group_tier: null, options: [], min: null, max: null, step: null, unit: "", capability: "display" },
@@ -354,6 +361,16 @@ export const DEVICE_PREF_SPECS_CATALOG: ReadonlyArray<DevicePrefSpecItem> = [
   {key: "home_show_weather", label: "Show weather", domain: "switch", default: true, section: "interface", group_tier: "interface", options: [], min: null, max: null, step: null, unit: "", capability: "display" },
   {key: "home_weather_tap_action", label: "Home weather tap", domain: "select", default: "Current Weather", section: "interface", group_tier: "interface", options: ["Current Weather", "5-Day Forecast", "None"], min: null, max: null, step: null, unit: "", capability: "display" },
   {key: "home_show_battery", label: "Show battery", domain: "switch", default: true, section: "interface", group_tier: "interface", options: [], min: null, max: null, step: null, unit: "", capability: "display_battery" },
+  {key: "settings_access_policy", label: "On-device settings access", domain: "select", default: "Open", section: "system", group_tier: "behavior", options: ["Open", "Require PIN", "Studio Only"], min: null, max: null, step: null, unit: "", capability: "display" },
+  {key: "bedtime_mute_wake_word", label: "Mute wake word in bedtime", domain: "switch", default: false, section: "power", group_tier: "behavior", options: [], min: null, max: null, step: null, unit: "", capability: "mic" },
+  {key: "notify_wake_policy", label: "Wake screen on notifications", domain: "select", default: "Always", section: "power", group_tier: "behavior", options: ["Always", "Warning & Critical", "Critical Only", "Never"], min: null, max: null, step: null, unit: "", capability: "display" },
+  {key: "dnd_allow_critical", label: "Allow critical alerts in DND", domain: "switch", default: true, section: "power", group_tier: "behavior", options: [], min: null, max: null, step: null, unit: "", capability: "display_or_audio" },
+  {key: "screensaver_brightness", label: "Screensaver brightness", domain: "number", default: 0, section: "display", group_tier: "display", options: [], min: 0, max: 100, step: 5, unit: "%", capability: "display" },
+  {key: "wallpaper_scrim", label: "Wallpaper scrim", domain: "select", default: "Medium", section: "display", group_tier: "display", options: ["Light", "Medium", "Dark"], min: null, max: null, step: null, unit: "", capability: "display" },
+  {key: "calendar_default_tab", label: "Default calendar view", domain: "select", default: "Overview", section: "interface", group_tier: "interface", options: ["Overview", "Day", "Week", "Month"], min: null, max: null, step: null, unit: "", capability: "display" },
+  {key: "music_default_tab", label: "Default music view", domain: "select", default: "Now Playing", section: "interface", group_tier: "interface", options: ["Now Playing", "Library", "Queue"], min: null, max: null, step: null, unit: "", capability: "display" },
+  {key: "camera_hud_timeout", label: "Camera HUD auto-hide", domain: "select", default: "6s", section: "interface", group_tier: "interface", options: ["3s", "6s", "10s", "Always On"], min: null, max: null, step: null, unit: "", capability: "display" },
+  {key: "show_clock_seconds", label: "Show seconds on clock face", domain: "switch", default: true, section: "interface", group_tier: "interface", options: [], min: null, max: null, step: null, unit: "", capability: "display" },
 ];
 
 export const DEVICE_PREF_SPECS_MAP: Readonly<Record<string, DevicePrefSpecItem>> = Object.fromEntries(DEVICE_PREF_SPECS_CATALOG.map((s) => [s.key, s]));

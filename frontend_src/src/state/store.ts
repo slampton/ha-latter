@@ -332,6 +332,7 @@ export class StudioStore implements ReactiveController, StudioStoreContext {
     vacuum_entities: 0,
     broadcast_speakers: 0,
     broadcast_phrases: 0,
+    doorbell_reply_phrases: 0,
   };
   readonly pendingDeviceBuckets = new Map<string, DevicePendingBucket>();
   readonly pendingEntityStates = new Map<string, PendingEntityEntry>();

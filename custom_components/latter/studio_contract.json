@@ -1,6 +1,14 @@
 {
   "studio_contract": {
-    "studio_rev": 53,
+    "studio_rev": 54,
+    "group_drift_exempt_keys": [
+      "manual_brightness",
+      "day_brightness",
+      "night_brightness",
+      "bedtime_brightness",
+      "screensaver_brightness",
+      "alert_volume"
+    ],
     "allowed_device_actions": [
       "restart",
       "find_my",
@@ -141,7 +149,6 @@
       "cameras:grid": "Cameras",
       "cameras:single": "Cameras",
       "cameras:carousel": "Cameras",
-      "cameras:settings": "Cameras",
       "area:picker": "Area Control",
       "area:scene": "Area Control",
       "area:light": "Area Control",
@@ -186,12 +193,11 @@
       "games:snake": "Games",
       "games:drop_four": "Games",
       "settings:display": "Settings",
-      "settings:sleep": "Settings",
-      "settings:sound": "Settings",
-      "settings:voice": "Settings",
-      "settings:music": "Settings",
-      "settings:home": "Settings",
-      "settings:actions": "Settings",
+      "settings:interface": "Settings",
+      "settings:audio": "Settings",
+      "settings:power": "Settings",
+      "settings:presence": "Settings",
+      "settings:system": "Settings",
       "settings:update": "Settings",
       "settings:info": "Settings"
     },
@@ -854,7 +860,7 @@
     },
     "docked_idle_timeout": {
       "label": "Docked idle timeout",
-      "section": "display",
+      "section": "power",
       "group_tier": "behavior",
       "unit": ""
     },
@@ -1094,7 +1100,7 @@
     },
     "local_clock_label": {
       "label": "Local clock label",
-      "section": "time",
+      "section": "interface",
       "group_tier": null,
       "unit": ""
     },
@@ -1112,7 +1118,7 @@
     },
     "alarms_summary": {
       "label": "Alarms",
-      "section": "time",
+      "section": "overview",
       "group_tier": null,
       "unit": ""
     },
@@ -1244,6 +1250,66 @@
     },
     "home_show_battery": {
       "label": "Show battery",
+      "section": "interface",
+      "group_tier": "interface",
+      "unit": ""
+    },
+    "settings_access_policy": {
+      "label": "On-device settings access",
+      "section": "system",
+      "group_tier": "behavior",
+      "unit": ""
+    },
+    "bedtime_mute_wake_word": {
+      "label": "Mute wake word in bedtime",
+      "section": "power",
+      "group_tier": "behavior",
+      "unit": ""
+    },
+    "notify_wake_policy": {
+      "label": "Wake screen on notifications",
+      "section": "power",
+      "group_tier": "behavior",
+      "unit": ""
+    },
+    "dnd_allow_critical": {
+      "label": "Allow critical alerts in DND",
+      "section": "power",
+      "group_tier": "behavior",
+      "unit": ""
+    },
+    "screensaver_brightness": {
+      "label": "Screensaver brightness",
+      "section": "display",
+      "group_tier": "display",
+      "unit": "%"
+    },
+    "wallpaper_scrim": {
+      "label": "Wallpaper scrim",
+      "section": "display",
+      "group_tier": "display",
+      "unit": ""
+    },
+    "calendar_default_tab": {
+      "label": "Default calendar view",
+      "section": "interface",
+      "group_tier": "interface",
+      "unit": ""
+    },
+    "music_default_tab": {
+      "label": "Default music view",
+      "section": "interface",
+      "group_tier": "interface",
+      "unit": ""
+    },
+    "camera_hud_timeout": {
+      "label": "Camera HUD auto-hide",
+      "section": "interface",
+      "group_tier": "interface",
+      "unit": ""
+    },
+    "show_clock_seconds": {
+      "label": "Show seconds on clock face",
       "section": "interface",
       "group_tier": "interface",
       "unit": ""

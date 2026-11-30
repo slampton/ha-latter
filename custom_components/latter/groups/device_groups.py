@@ -85,6 +85,7 @@ from ..protocol_specs import (
     DEVICE_PREF_KEYS,
     DEVICE_PREF_SPEC_MAP,
     DEVICE_PREF_SPECS,
+    GROUP_DRIFT_EXEMPT_KEYS,
     DevicePrefSpec,
     default_dock_items,
     normalize_activity_sources,
@@ -135,6 +136,7 @@ _CAPABILITY_ATTRS: Final[dict[str, tuple[tuple[str, bool], ...]]] = {
     "touch": (("has_display", True), ("has_touch", True)),
     "display_imu": (("has_display", True), ("has_imu", True)),
     "display_battery": (("has_display", True), ("has_battery", True)),
+    "display_speaker": (("has_display", True), ("has_speaker", True)),
     "hw_jpeg": (("has_display", True), ("supports_hw_jpeg", False)),
     "mic": (("has_mic", True),),
     "speaker": (("has_speaker", True),),
@@ -555,7 +557,12 @@ def _matches_enforced_keys(
 ) -> bool:
     is_round = bool(getattr(coordinator, "is_round_display", True))
     for k in enforced_keys:
-        if k not in base_dev or base_dev[k] is None or not coordinator_supports_group_key(coordinator, k):
+        if (
+            k in GROUP_DRIFT_EXEMPT_KEYS
+            or k not in base_dev
+            or base_dev[k] is None
+            or not coordinator_supports_group_key(coordinator, k)
+        ):
             continue
         want_v = base_dev[k]
         if k == "clock_face" and want_v == "Modern Analog" and not is_round:

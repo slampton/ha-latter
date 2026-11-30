@@ -44,7 +44,7 @@ export function deviceHasView(
     viewId === "discovered_devices" ||
     viewId === "dashboard" ||
     viewId === "presence" ||
-    viewId === "tools"
+    viewId === "system"
   ) {
     return true;
   }

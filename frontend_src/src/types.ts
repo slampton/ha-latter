@@ -1,5 +1,5 @@
 /**
- * TypeScript domain & Home Assistant panel types for Latter Studio (`STUDIO_REV = 52`).
+ * TypeScript domain & Home Assistant panel types for Latter Studio (`STUDIO_REV = 54`).
  */
 
 import type {
@@ -28,7 +28,7 @@ export type DeviceViewId =
   | "audio_voice"
   | "power"
   | "presence"
-  | "tools";
+  | "system";
 
 export type SystemViewId =
   | "system_overview"
@@ -324,6 +324,7 @@ export interface SystemConfig {
   vacuum_entities: string[];
   broadcast_speakers: string[];
   broadcast_phrases: string[];
+  doorbell_reply_phrases?: string[];
   camera_entities: string[];
   camera_configs?: Record<string, CameraConfig>;
   remotes_list: string[];

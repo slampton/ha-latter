@@ -15,11 +15,11 @@ from .protocol_specs import (
 
 DOMAIN: Final = "latter"
 INTEGRATION_VERSION: Final = "3.0.0"
-STUDIO_REV: Final[int] = 53
+STUDIO_REV: Final[int] = 54
 if int(STUDIO_CONTRACT["studio_rev"]) != STUDIO_REV:
     raise RuntimeError("const.py STUDIO_REV is out of sync with studio_contract.json")
 
-MIN_FIRMWARE_CORE_REV: Final = 2026112903
+MIN_FIRMWARE_CORE_REV: Final = 2026113001
 PLATFORMS: Final[tuple[str, ...]] = (
     "sensor",
     "binary_sensor",
@@ -89,11 +89,17 @@ CONF_CAMERA_VISIBLE_ENTITIES: Final = "camera_visible_entities"
 CONF_CAMERA_CAROUSEL_ENTITIES: Final = "camera_carousel_entities"
 CONF_BROADCAST_SPEAKERS: Final = "broadcast_speakers"
 CONF_BROADCAST_PHRASES: Final = "broadcast_phrases"
+CONF_DOORBELL_REPLY_PHRASES: Final = "doorbell_reply_phrases"
 CONF_BROADCAST_SPEAKER_ENTITIES: Final = "broadcast_speaker_entities"
 DEFAULT_BROADCAST_PHRASES: Final[tuple[str, ...]] = (
     "Dinner is ready",
     "Come upstairs",
     "Leaving soon",
+)
+DEFAULT_DOORBELL_REPLY_PHRASES: Final[tuple[str, ...]] = (
+    "Be right there.",
+    "Leave it at the door.",
+    "Not interested, thanks.",
 )
 CONF_TOOLS_ITEMS: Final = "tools_items"
 CONF_GAMES_ITEMS: Final = "games_items"
@@ -202,6 +208,7 @@ RPC_SAVE_CUSTOM_COLOR: Final = "save_custom_color"
 RPC_SHORTCUT_ACTION: Final = "shortcut_action"
 RPC_SET_DEVICE_PREFS: Final = "set_device_prefs"
 RPC_TIMER_ALARM_STATE: Final = "timer_alarm_state"
+RPC_VERIFY_SETTINGS_PIN: Final = "verify_settings_pin"
 
 ALL_RPC_METHODS: Final[tuple[str, ...]] = (
     RPC_DEVICE_HELLO,
@@ -224,6 +231,7 @@ ALL_RPC_METHODS: Final[tuple[str, ...]] = (
     RPC_SHORTCUT_ACTION,
     RPC_SET_DEVICE_PREFS,
     RPC_TIMER_ALARM_STATE,
+    RPC_VERIFY_SETTINGS_PIN,
 )
 if set(ALL_RPC_METHODS) != set(PROTOCOL_V3_DATA["rpc_methods"].keys()):
     raise RuntimeError("const.py ALL_RPC_METHODS is out of sync with protocol_v3.json rpc_methods")
@@ -270,6 +278,7 @@ GLOBAL_CONFIG_KEYS: Final[tuple[str, ...]] = (
     CONF_VACUUM_ENTITIES,
     CONF_BROADCAST_SPEAKERS,
     CONF_BROADCAST_PHRASES,
+    CONF_DOORBELL_REPLY_PHRASES,
     CONF_VOLUME_OVERRIDES,
     CONF_BLE_SCANNER_OFFSETS,
     CONF_BLE_AREA_SIGNATURES,

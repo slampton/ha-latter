@@ -209,7 +209,7 @@ class TestDevicePrefsProtocol(unittest.TestCase):
             self.assertNotIn(retired_key, studio_scope.DEVICE_SETTING_KEYS)
             with self.assertRaises(studio_scope.SettingsScopeError):
                 studio_scope.clean_device_settings({retired_key: "1"})
-        self.assertEqual(len(studio_scope.DEVICE_PREF_SPECS), 70)
+        self.assertEqual(len(studio_scope.DEVICE_PREF_SPECS), 80)
         self.assertEqual(
             studio_scope.DEVICE_PREF_SPEC_MAP["home_clock_tap_action"].options,
             ("Time App", "Clock Face", "None"),

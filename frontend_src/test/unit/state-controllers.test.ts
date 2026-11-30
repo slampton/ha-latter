@@ -46,8 +46,8 @@ import {
   DEV_TELEMETRY_REFRESH_DEBOUNCE_MS,
   handleDeveloperTelemetryDrawerToggle,
   parseDeviceRuntimeTelemetryRows,
-  renderDeviceToolsView,
-} from "../../src/views/device-tools-view.js";
+  renderDeviceSystemView,
+} from "../../src/views/device-system-view.js";
 import {
   deriveGroupCapabilities,
   renderGroupBaselineDrawer,
@@ -476,7 +476,7 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
     assert.equal(store.currentViewId, "photos");
   });
 
-  it("constructs STUDIO_REV=53 WS payloads with snapshot-isolated saves and expected_config_rev", async () => {
+  it("constructs STUDIO_REV=54 WS payloads with snapshot-isolated saves and expected_config_rev", async () => {
     const { store, wsLog } = createHeadlessStore();
     store.applyRoute({ prefix: "/latter", path: "devices/sub_desk/overview" });
 
@@ -494,10 +494,10 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
         config: { do_not_disturb: true },
         expected_config_rev: 7,
       },
-      studio_rev: 53,
+      studio_rev: 54,
     });
 
-    // System setting save on System scope sends `subentry_id: null` + `expected_config_rev` + `studio_rev: 53`
+    // System setting save on System scope sends `subentry_id: null` + `expected_config_rev` + `studio_rev: 54`
     wsLog.length = 0;
     store.applyRoute({ prefix: "/latter", path: "system/presence" });
     store.entity.stageSystemSetting("ble_away_timeout_s", 240, undefined, 60_000);
@@ -511,7 +511,7 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
         config: { ble_away_timeout_s: 240 },
         expected_config_rev: 3,
       },
-      studio_rev: 53,
+      studio_rev: 54,
     });
 
     // `studio_rev_mismatch` sets `studioRevMismatch = true`
@@ -1025,7 +1025,7 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
 
     const { store: renderStore, wsLog: renderWs } = createHeadlessStore();
     renderStore.applyRoute({ prefix: "/latter", path: "devices/sub_desk/tools" });
-    const onlineToggle = findDrawerToggle(renderDeviceToolsView(renderStore));
+    const onlineToggle = findDrawerToggle(renderDeviceSystemView(renderStore));
     assert.ok(onlineToggle, "Expected @toggle handler on Developer & telemetry <details>");
     onlineToggle({ currentTarget: { open: false } } as unknown as Event);
     assert.equal(renderWs.length, 0);
@@ -1039,7 +1039,7 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
 
     // Offline `sub_pocket` (`is_online: false`) skips auto-refresh when its drawer opens
     renderStore.applyRoute({ prefix: "/latter", path: "devices/sub_pocket/tools" });
-    const offlineToggle = findDrawerToggle(renderDeviceToolsView(renderStore));
+    const offlineToggle = findDrawerToggle(renderDeviceSystemView(renderStore));
     assert.ok(offlineToggle);
     offlineToggle({ currentTarget: { open: true } } as unknown as Event);
     await new Promise<void>((r) => setTimeout(r, 0));
@@ -1117,7 +1117,7 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
     assert.ok(summaryText.includes("Minimum firmware core: 2026112402"));
     assert.equal(summaryText.includes("SDK"), false);
     assert.equal(renderFirmwareOutdatedBanner(currentStore), nothing);
-    const currentToolsHtml = flattenTemplate(renderDeviceToolsView(currentStore));
+    const currentToolsHtml = flattenTemplate(renderDeviceSystemView(currentStore));
     assert.ok(currentToolsHtml.includes("diag-core-rev"));
     assert.ok(currentToolsHtml.includes("2026112402"));
     assert.equal(currentToolsHtml.includes("diag-firmware-outdated-badge"), false);
@@ -1138,7 +1138,7 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
     assert.ok(overviewHtml.includes("device-firmware-outdated-banner"));
     assert.ok(overviewHtml.includes("Firmware update required"));
 
-    const outdatedToolsHtml = flattenTemplate(renderDeviceToolsView(outdatedStore));
+    const outdatedToolsHtml = flattenTemplate(renderDeviceSystemView(outdatedStore));
     assert.ok(outdatedToolsHtml.includes("device-firmware-outdated-banner"));
     assert.ok(outdatedToolsHtml.includes("diag-core-rev"));
     assert.ok(outdatedToolsHtml.includes("diag-firmware-outdated-badge"));
@@ -1448,7 +1448,7 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
     assert.ok(pocketGrpHtml.includes("Show battery"));
   });
 
-  it("deduplicates Wi-Fi Signal in Device Tools and keeps Device Power settings-only with battery telemetry in Tools", () => {
+  it("deduplicates Wi-Fi Signal in Device System and surfaces Power & battery telemetry in Device Power", () => {
     const { store } = createHeadlessStore({
       capabilities: { has_display: true, has_battery: true, has_power: true },
       system_devices: [
@@ -1533,7 +1533,7 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
       } as StudioStatePayload["esphome"],
     });
 
-    const toolsHtml = flattenTemplate(renderDeviceToolsView(store));
+    const toolsHtml = flattenTemplate(renderDeviceSystemView(store));
     const wifiOccurrences = toolsHtml.match(/Wi-Fi signal|Wi-Fi Signal|System Wi-Fi Signal/g) || [];
     assert.equal(wifiOccurrences.length, 1);
     assert.ok(toolsHtml.includes("diag-battery-row"));
@@ -1543,9 +1543,9 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
     assert.ok(toolsHtml.includes("Uptime"));
 
     const powerHtml = flattenTemplate(renderDevicePowerView(store));
-    assert.equal(powerHtml.includes("Power & battery"), false);
-    assert.equal(powerHtml.includes("Battery Voltage"), false);
-    assert.equal(powerHtml.includes("Battery Level"), false);
+    assert.ok(powerHtml.includes("Power &amp; battery") || powerHtml.includes("Power & battery"));
+    assert.ok(powerHtml.includes("Battery Voltage"));
+    assert.ok(powerHtml.includes("Battery Level"));
   });
 
   it("merges and deduplicates ma_speakers and remotes in volume_overrides source choices and addVolumeOverrideRowOp", () => {
@@ -1695,5 +1695,80 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
     const unmatchedHtml = flattenTemplate(renderDeviceAudioView(unmatchedStore));
     assert.ok(unmatchedHtml.includes("No Music Assistant player matched automatically"));
     assert.ok(!unmatchedHtml.includes("media_player.desk_panel"));
+  });
+
+  it("supports Device System routing, display_speaker capability gate, group drift-exempt keys, and PIN missing alert (D-090/D-091)", () => {
+    // 1. Device System route & capability gate
+    assert.equal(deviceHasView("system", { has_display: false }), true);
+    assert.equal(
+      isCatalogItemSupported({ capability: "display_speaker" }, { has_display: true, has_audio: true }),
+      true,
+    );
+    assert.equal(
+      isCatalogItemSupported({ capability: "display_speaker" }, { has_display: true, has_audio: false }),
+      false,
+    );
+    assert.equal(
+      isCatalogItemSupported({ capability: "display_speaker" }, { has_display: false, has_audio: true }),
+      false,
+    );
+
+    // 2. Group drift-exempt brightness & alert_volume keys never detach a grouped Device to Custom
+    const payload = {
+      subentry_id: "sub_desk",
+      config: {
+        device_group: "handhelds",
+        day_brightness: 90,
+        night_brightness: 35,
+        bedtime_brightness: 15,
+        screensaver_brightness: 0,
+        alert_volume: 80,
+        tap_to_wake: "Single Tap",
+      },
+      device_groups: [
+        {
+          id: "handhelds",
+          name: "Handhelds",
+          include_display: true,
+          include_interface: false,
+          device_config: {
+            day_brightness: 90,
+            night_brightness: 35,
+            bedtime_brightness: 15,
+            screensaver_brightness: 0,
+            alert_volume: 80,
+            tap_to_wake: "Single Tap",
+          },
+        },
+      ],
+      device_prefs: [
+        { key: "day_brightness", group_tier: "behavior", value: 90 },
+        { key: "screensaver_brightness", group_tier: "display", value: 0 },
+        { key: "alert_volume", group_tier: "behavior", value: 80 },
+        { key: "tap_to_wake", group_tier: "behavior", value: "Single Tap" },
+      ],
+      system_devices: [{ subentry_id: "sub_desk", device_group: "handhelds" }],
+    } as unknown as StudioStatePayload;
+    overlayDevicePrefsOnSections(payload, { day_brightness: 55, alert_volume: 60, screensaver_brightness: 25 });
+    assert.equal(payload.config?.device_group, "handhelds");
+    overlayDevicePrefsOnSections(payload, { tap_to_wake: "Double Tap" });
+    assert.equal(payload.config?.device_group, "custom");
+
+    // 3. Device System view renders settings_access_policy & missing-PIN warning alert
+    const { store: sysStore } = createHeadlessStore({
+      capabilities: { has_display: true },
+      config: {
+        device_slug: "desk_panel",
+        security_pin_policy: "auto",
+        settings_access_policy: "Require PIN",
+        has_security_pin: false,
+      } as StudioStatePayload["config"],
+      live: { effective_security_pin_policy: "allow" },
+    });
+    sysStore.applyRoute({ prefix: "/latter", path: "devices/sub_desk/system" });
+    assert.equal(sysStore.currentViewId, "system");
+    const sysHtml = flattenTemplate(renderDeviceSystemView(sysStore));
+    assert.ok(sysHtml.includes("cfg-settings_access_policy"));
+    assert.ok(sysHtml.includes("dev-pin-missing-alert"));
   });
 });

@@ -166,7 +166,7 @@ def validate_contracts(
     studio_contract = studio_data["studio_contract"]
     if not isinstance(studio_contract, dict) or not isinstance(studio_contract.get("studio_rev"), int):
         raise ValueError("studio_contract.json['studio_contract']['studio_rev'] must be an integer")
-    for list_key in ("allowed_device_actions", "system_commands", "device_commands"):
+    for list_key in ("allowed_device_actions", "system_commands", "device_commands", "group_drift_exempt_keys"):
         vals = studio_contract.get(list_key)
         if not isinstance(vals, list) or not vals or not all(isinstance(v, str) and v for v in vals):
             raise ValueError(f"studio_contract.json['studio_contract'][{list_key!r}] must be a non-empty string list")
@@ -339,6 +339,10 @@ def build_typescript_schema(
         "",
         "export const DEVICE_WS_COMMANDS: ReadonlySet<string> = new Set([",
         *(f"  {_ts_json(str(cmd))}," for cmd in studio_contract["device_commands"]),
+        "]);",
+        "",
+        "export const GROUP_DRIFT_EXEMPT_KEYS: ReadonlySet<string> = new Set([",
+        *(f"  {_ts_json(str(key))}," for key in studio_contract["group_drift_exempt_keys"]),
         "]);",
         "",
     ]

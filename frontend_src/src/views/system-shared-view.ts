@@ -456,6 +456,70 @@ export function renderSystemSharedView(store: StudioStore): TemplateResult {
               onRemove: (idx) => store.entity.removeStringListRow("camera_entities", idx),
             })}
 
+            ${(() => {
+              const replyPhrases = sc?.doorbell_reply_phrases || [];
+              const replyCount = replyPhrases.filter((s) => Boolean(String(s || "").trim())).length;
+              return html`<div id="hub-domain-doorbell_reply_phrases" class="hub-domain-box">
+                <div class="hub-domain-head">
+                  <span class="hub-domain-title">
+                    ${renderSvgIcon(ICON_PHRASE)}
+                    <span>${store.t("shared.doorbell_reply_phrases")}</span>
+                    ${replyCount > 0
+                      ? html`<span class="chip chip-primary">
+                          ${fmtNumber(replyCount, store.hass, 0)}
+                        </span>`
+                      : html`<span class="hub-domain-empty">
+                          ${store.t("common.none_configured")}
+                        </span>`}
+                  </span>
+                  <button
+                    type="button"
+                    ?disabled=${replyPhrases.length >= 6}
+                    @click=${() => store.entity.addStringListRow("doorbell_reply_phrases", "", 6)}
+                    class="btn btn-secondary btn-compact"
+                  >
+                    ${store.t("shared.add_phrase")}
+                  </button>
+                </div>
+                ${replyPhrases.length
+                  ? renderSortableList({
+                      id: "hub-list-doorbell_reply_phrases",
+                      ariaLabel: store.t("shared.doorbell_reply_phrases"),
+                      items: replyPhrases,
+                      overlay: store.localeOverlay,
+                      getKey: (val, idx) => (val ? `reply:${val}` : `empty:${idx}`),
+                      getLabel: (val, idx) =>
+                        val || `${store.t("shared.doorbell_reply_aria")} ${idx + 1}`,
+                      onReorder: (fromIdx, toIdx) =>
+                        store.entity.reorderStringListRows(
+                          "doorbell_reply_phrases",
+                          fromIdx,
+                          toIdx,
+                        ),
+                      renderContent: (val, idx) => html`<div class="hub-slot-row">
+                        <input
+                          type="text"
+                          maxlength="64"
+                          aria-label=${`${store.t("shared.doorbell_reply_aria")} ${idx + 1}`}
+                          placeholder=${store.t("shared.doorbell_reply_placeholder")}
+                          .value=${focusSafe(val)}
+                          @change=${(ev: Event) =>
+                            store.entity.updateStringListRow(
+                              "doorbell_reply_phrases",
+                              idx,
+                              (ev.currentTarget as HTMLInputElement).value,
+                            )}
+                        />
+                      </div>`,
+                      renderActions: (_val, idx) =>
+                        renderTrashIconButton(store.t("shared.remove_phrase"), () =>
+                          store.entity.removeStringListRow("doorbell_reply_phrases", idx),
+                        ),
+                    })
+                  : nothing}
+              </div>`;
+            })()}
+
             ${store.cameraPreviewUrl
               ? html`<div id="cam-preview-box" class="cam-preview">
                   <div class="input-action-row">

@@ -48,7 +48,7 @@ const DEVICE_NAV_ITEMS: ReadonlyArray<{
   { viewId: "audio_voice", labelKey: "view.audio_voice", id: "nav-btn-audio_voice" },
   { viewId: "power", labelKey: "view.power", id: "nav-btn-power" },
   { viewId: "presence", labelKey: "view.presence" },
-  { viewId: "tools", labelKey: "view.tools" },
+  { viewId: "system", labelKey: "view.device_system" },
 ];
 
 export class LatterStudio extends LitElement {

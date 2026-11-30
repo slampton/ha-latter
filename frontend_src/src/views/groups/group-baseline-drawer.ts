@@ -450,7 +450,6 @@ function renderBaselineBehaviorSection(
   const vfm = Boolean(cfg.sync_device_area);
   const handoff = Boolean(cfg.area_handoff);
   const pinPolicy = String(cfg.security_pin_policy || "auto");
-  const groupSsMode = String(cfg.screensaver_mode ?? "Docked Only");
 
   return html`<details class="sub-collapsible" open>
       <summary>${store.t("groups.section_power_brightness")}</summary>
@@ -458,11 +457,9 @@ function renderBaselineBehaviorSection(
         ${h.renderSpecSelect("tap_to_wake", cfg.tap_to_wake)}
         ${h.renderSpecSelect("pickup_to_wake", cfg.pickup_to_wake)}
         ${h.renderSpecSelect("battery_screen_timeout", cfg.battery_screen_timeout)}
+        ${h.renderSpecSelect("docked_idle_timeout", cfg.docked_idle_timeout)}
         ${h.renderSpecSelect("battery_hibernate_timeout", cfg.battery_hibernate_timeout)}
         ${h.renderSpecSelect("screensaver_mode", cfg.screensaver_mode)}
-        ${caps.has_battery !== false || groupSsMode !== "Never"
-          ? h.renderSpecSelect("docked_idle_timeout", cfg.docked_idle_timeout)
-          : nothing}
         ${h.renderSpecSelect("auto_brightness_mode", cfg.auto_brightness_mode)}
         ${autoBrt === "Disabled"
           ? h.renderSpecRange("manual_brightness", cfg.manual_brightness)
@@ -472,8 +469,11 @@ function renderBaselineBehaviorSection(
           ? html`${h.renderSpecHourSelect("day_start_hour", cfg.day_start_hour)}
               ${h.renderSpecHourSelect("night_start_hour", cfg.night_start_hour)}`
           : nothing}
+        ${h.renderSpecSelect("notify_wake_policy", cfg.notify_wake_policy)}
+        ${h.renderSpecSwitch("dnd_allow_critical", cfg.dnd_allow_critical)}
         ${h.renderSpecSelect("bedtime_display", cfg.bedtime_display)}
         ${h.renderSpecRange("bedtime_brightness", cfg.bedtime_brightness)}
+        ${h.renderSpecSwitch("bedtime_mute_wake_word", cfg.bedtime_mute_wake_word)}
         ${h.renderSpecSwitch("bedtime_schedule", cfg.bedtime_schedule)}
         ${Boolean(cfg.bedtime_schedule)
           ? html`${h.renderSpecHourSelect("bedtime_start_hour", cfg.bedtime_start_hour)}
@@ -566,6 +566,7 @@ function renderBaselineBehaviorSection(
           })),
           "auto",
         )}
+        ${h.renderSpecSelect("settings_access_policy", cfg.settings_access_policy)}
       </div>
     </details>`;
 }
@@ -684,7 +685,47 @@ function renderBaselineDisplaySection(
         "0",
         true,
       )}
+      ${h.renderSpecSelect("wallpaper_scrim", cfg.wallpaper_scrim)}
       ${h.renderSpecSelect("screensaver_style", cfg.screensaver_style)}
+      ${(() => {
+        const rawSsBri = Number(cfg.screensaver_brightness ?? 0);
+        const ssBriVal = Number.isFinite(rawSsBri) && rawSsBri >= 5
+          ? Math.min(100, Math.max(5, Math.round(rawSsBri / 5) * 5))
+          : 0;
+        const ssMatch = ssBriVal === 0;
+        return html`${renderSwitchRow({
+            label: store.t("dev_display.screensaver_match_active_label"),
+            ariaLabel: store.t("groups.for_group_aria", {
+              label: store.t("dev_display.screensaver_match_active_label"),
+              group: group.name,
+            }),
+            checked: ssMatch,
+            onChange: (checked) =>
+              void store.groups.updateGroupBaseline(gid, {
+                screensaver_brightness: checked ? 0 : 20,
+              }),
+          })}
+          ${!ssMatch
+            ? renderRangeRow({
+                label: store.tPrefLabel("screensaver_brightness"),
+                ariaLabel: store.t("groups.for_group_aria", {
+                  label: store.tPrefLabel("screensaver_brightness"),
+                  group: group.name,
+                }),
+                value: ssBriVal,
+                min: 5,
+                max: 100,
+                step: 5,
+                unit: "%",
+                is24h: defaultLocaleTimeFormat(store.hass).startsWith("24"),
+                hass: store.hass,
+                onCommit: (nextVal) =>
+                  void store.groups.updateGroupBaseline(gid, {
+                    screensaver_brightness: nextVal,
+                  }),
+              })
+            : nothing}`;
+      })()}
       ${groupSsStyle === "Photo Frame"
         ? html`${renderSettingsRow({
               label: store.t("groups.screensaver_pool_label"),
@@ -820,6 +861,7 @@ function renderBaselineInterfaceSection(
         ? h.renderSpecSelect("home_clock_tap_action", cfg.home_clock_tap_action)
         : nothing}
       ${h.renderSpecSelect("clock_face", cfg.clock_face)}
+      ${h.renderSpecSwitch("show_clock_seconds", cfg.show_clock_seconds)}
       ${h.renderSpecSwitch("home_show_date", cfg.home_show_date)}
       ${cfg.home_show_date !== false
         ? h.renderSpecSelect("home_date_tap_action", cfg.home_date_tap_action)
@@ -886,6 +928,7 @@ function renderBaselineInterfaceSection(
         "area_auto",
       )}
       ${h.renderSpecSwitch("show_utc_clock", cfg.show_utc_clock)}
+      ${h.renderSpecSelect("calendar_default_tab", cfg.calendar_default_tab)}
       ${h.renderLabeledSelect(
         "calendar_lookahead_days",
         cfg.calendar_lookahead_days ?? 30,
@@ -894,6 +937,7 @@ function renderBaselineInterfaceSection(
         true,
       )}
       ${h.renderSpecSelect("calendar_week_start", cfg.calendar_week_start)}
+      ${h.renderSpecSelect("music_default_tab", cfg.music_default_tab)}
       ${h.renderSpecSelect("album_art_style", cfg.album_art_style)}
       ${h.renderSpecSelect("music_overlay_style", cfg.music_overlay_style)}
       ${h.renderSpecSelect("music_auto_open", cfg.music_auto_open)}
@@ -904,6 +948,7 @@ function renderBaselineInterfaceSection(
       ${h.renderSpecSelect("camera_framing", cfg.camera_framing)}
       ${h.renderSpecSelect("camera_carousel_interval", cfg.camera_carousel_interval)}
       ${h.renderSpecSelect("camera_stream_mode", cfg.camera_stream_mode)}
+      ${h.renderSpecSelect("camera_hud_timeout", cfg.camera_hud_timeout)}
       ${h.renderSpecSelect("camera_doorbell_popup", cfg.camera_doorbell_popup)}
       ${h.hasLatterDevices
         ? html`${renderSettingsRow({

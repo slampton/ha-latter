@@ -160,8 +160,8 @@ describe("crop-math, alarms, world-clocks, MDI catalog & combobox ranking", () =
     );
   });
 
-  it("maintains 7,447-icon MDI firmware parity, solid route preview icons, style filters, synonyms, and STUDIO_REV = 53", () => {
-    assert.equal(STUDIO_REV, 53);
+  it("maintains 7,447-icon MDI firmware parity, solid route preview icons, style filters, synonyms, and STUDIO_REV = 54", () => {
+    assert.equal(STUDIO_REV, 54);
     assert.deepEqual(DEVICE_PREF_SPECS_MAP.home_clock_tap_action?.options, [
       "Time App",
       "Clock Face",
@@ -235,16 +235,23 @@ describe("crop-math, alarms, world-clocks, MDI catalog & combobox ranking", () =
     // Item 1: 1:1 solid route preview parity with firmware `draw_route_icon()` (zero `-outline`)
     assert.equal(ROUTE_PREVIEW_ICONS["music:library"], "mdi:music-box");
     assert.equal(ROUTE_PREVIEW_ICONS["music:info"], "mdi:information");
-    assert.equal(ROUTE_PREVIEW_ICONS["cameras:settings"], "mdi:cog");
+    assert.equal(ROUTE_PREVIEW_ICONS["cameras:settings"], undefined);
+    assert.equal(ROUTE_PREVIEW_ICONS["cameras:grid"], "mdi:view-grid");
     assert.equal(ROUTE_PREVIEW_ICONS["app:time"], "mdi:clock");
     assert.equal(ROUTE_PREVIEW_ICONS["time:clock"], "mdi:clock");
     assert.equal(ROUTE_PREVIEW_ICONS["app:clock"], "mdi:clock");
     assert.equal(ROUTE_PREVIEW_ICONS["time:stopwatch"], "mdi:timer");
     assert.equal(ROUTE_PREVIEW_ICONS["tools:stopwatch"], "mdi:timer");
     assert.equal(ROUTE_PREVIEW_ICONS["app:tools"], "mdi:view-grid");
-    assert.equal(ROUTE_PREVIEW_ICONS["settings:music"], "mdi:music-box");
-    assert.equal(ROUTE_PREVIEW_ICONS["settings:home"], "mdi:home");
+    assert.equal(ROUTE_PREVIEW_ICONS["settings:display"], "mdi:brightness-6");
+    assert.equal(ROUTE_PREVIEW_ICONS["settings:interface"], "mdi:apps");
+    assert.equal(ROUTE_PREVIEW_ICONS["settings:audio"], "mdi:volume-high");
+    assert.equal(ROUTE_PREVIEW_ICONS["settings:power"], "mdi:power-sleep");
+    assert.equal(ROUTE_PREVIEW_ICONS["settings:presence"], "mdi:bluetooth-connect");
+    assert.equal(ROUTE_PREVIEW_ICONS["settings:system"], "mdi:cog");
     assert.equal(ROUTE_PREVIEW_ICONS["settings:info"], "mdi:information");
+    assert.equal(ROUTE_PREVIEW_ICONS["settings:home"], undefined);
+    assert.equal(ROUTE_PREVIEW_ICONS["settings:music"], undefined);
     for (const [route, icon] of Object.entries(ROUTE_PREVIEW_ICONS)) {
       assert.equal(
         icon.endsWith("-outline"),

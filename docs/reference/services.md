@@ -3,7 +3,7 @@
 Latter separates its service surface cleanly into two layers ([`services/`](../../custom_components/latter/services/), [`services.yaml`](../../custom_components/latter/services.yaml)):
 
 1. **7 Public Home Assistant Actions (`hass.services` under `latter.*`):** `latter.notify`, `latter.intercom_broadcast`, `latter.set_active_area`, `latter.set_active_speaker`, `latter.reset_device`, `latter.navigate`, and `latter.dump_ble_diagnostics`—registered for Home Assistant automations, scripts, and Developer Tools.
-2. **20 Private Bound-Device Wire RPCs (`LatterRpcDispatcher`):** invoked strictly by bound ESPHome displays over their Zero-Privilege **System: RPC Outbox** (`LatterRpcReceiver` in `services/rpc_receiver.py` -> private `LatterRpcDispatcher` in `services/rpc_dispatcher.py`, authenticated by bound `esphome_device_id` so `allow_service_calls` is never required and internal wire RPCs never pollute `hass.services`).
+2. **21 Private Bound-Device Wire RPCs (`LatterRpcDispatcher`):** invoked strictly by bound ESPHome displays over their Zero-Privilege **System: RPC Outbox** (`LatterRpcReceiver` in `services/rpc_receiver.py` -> private `LatterRpcDispatcher` in `services/rpc_dispatcher.py`, authenticated by bound `esphome_device_id` so `allow_service_calls` is never required and internal wire RPCs never pollute `hass.services`).
 
 ---
 
@@ -21,13 +21,13 @@ Actions that target a device accept `target_device` (a device slug such as `pock
 | *(No match)* | Delivers nothing | No-op (never broadcasts to unoccupied Areas) |
 
 ### `latter.notify`
-Wakes target displays via `esphome.<node>_latter_show_notification` (respecting sleep-safe `switch.<slug>_do_not_disturb` on non-critical alerts), shows an alert banner, optionally plays an embedded chime or speaks TTS, optionally attaches a signed camera snapshot, and fires `latter_event` (`type: notification_dispatched`).
+Wakes target displays via `esphome.<node>_latter_show_notification` (respecting `switch.<slug>_do_not_disturb`, `dnd_allow_critical`, and `notify_wake_policy`), shows an alert banner, optionally plays an embedded chime or speaks TTS, optionally attaches a signed camera snapshot, and fires `latter_event` (`type: notification_dispatched`).
 
 | Field | Type | Default | Notes |
 | :--- | :--- | :--- | :--- |
 | `message` | string | **required** | Truncated to 160 characters on the device |
 | `title` | string | `Notification` | Truncated to 48 characters |
-| `priority` | `normal` \| `warning` \| `critical` | `normal` | `critical` bypasses Do Not Disturb |
+| `priority` | `normal` \| `warning` \| `critical` | `normal` | `critical` bypasses Do Not Disturb when **Allow critical alerts during DND** (`dnd_allow_critical`) is enabled (doorbell popups always remain visually accessible) |
 | `duration` | int (seconds) | `8` | Clamped to 2–60 |
 | `chime` | bool | `true` | Skipped when `announce: true` |
 | `camera_entity` | `camera.*` | — | Mints a signed baseline-JPEG snapshot URL |
@@ -49,7 +49,7 @@ Admin-only action that resets `target_device` (**required**; never falls back to
 - `latter_options` (`true` default): resets Studio per-device settings back to onboarding defaults while preserving the bound ESPHome device, MAC, slug, and Music Assistant player link.
 
 ### `latter.navigate`
-Switches one or more Latter displays to any canonical Protocol v3 page or subpage route (`home`, `app:home`, `app:settings`, `quick_actions`, or any route token from `catalogs.shortcut_routes` such as `cameras:grid`, `weather:forecast`, `music:lyrics`, `home_hub:thermostat`, `area:light`, or `time:timers`; requires firmware core rev `2026112201+`).
+Switches one or more Latter displays to any canonical Protocol v3 page or subpage route (`home`, `app:home`, `app:settings`, `quick_actions`, or any route token from `catalogs.shortcut_routes` such as `cameras:grid`, `weather:forecast`, `music:lyrics`, `home_hub:thermostat`, `area:light`, `time:timers`, or `settings:display|interface|audio|power|presence|system|update|info`; requires firmware core rev `2026112201+`).
 
 | Field | Type | Default | Notes |
 | :--- | :--- | :--- | :--- |
@@ -77,8 +77,9 @@ Bound ESPHome displays emit compact chunked frames on `sensor.<node>_system_rpc_
 | | `device_telemetry` | Streams on-demand internal SRAM, PSRAM low-water, BLE radio state, profiler state, and `[PROF:LINK]` metrics into Studio's `live.telemetry`. |
 | | `display_state` | Reports live `power_state`, `brightness_pct`, and `screensaver_active` for `light.<slug>_screen` and `switch.<slug>_screensaver`. |
 | | `timer_alarm_state` | Reports `timer_running`, `timer_paused`, `remaining_sec`, `ringing`, and stopwatch state for Tier 2 timer/alarm entities and Studio Overview. |
-| **Preferences & Appearance** | `set_device_prefs` | Reconciles on-device typed preference edits (`base_seq`, `changes`), detaching `device_group` to `custom` if an enforced baseline diverges. |
+| **Preferences & Appearance** | `set_device_prefs` | Reconciles on-device typed preference edits (`base_seq`, `changes`), detaching `device_group` to `custom` if an enforced non-exempt baseline diverges. |
 | | `save_custom_color` | Saves `#RRGGBB` into the 24-swatch System color library and switches the calling Device's `color_profile` to `Custom`. |
+| | `verify_settings_pin` | Verifies a session-key-wrapped `4–12` digit PIN for PIN-gated on-device Settings (`settings_access_policy: "Require PIN"`), emitting `settings_unlock:<ok\|denied\|locked\|no_pin>`. |
 | **Media & Remotes** | `music_browse` | Paginates local Music Assistant library categories, speakers, active queues, track info, and local Music Assistant lyrics (`lyrics` / `lyrics_fetch` -> `latter_set_music_lyrics`, 100% Zero-WAN). |
 | | `media_command` | Executes `play`, `pause`, `toggle`, `next`, `previous`, `stop`, `seek`, `clear_queue`, `play_media`, `join`, `unjoin`, and queue reordering (auto-healing cold Sendspin queues). |
 | | `media_volume` | Adjusts `set` \| `up` \| `down` \| `mute` volume, routing through any configured Studio **Speaker volume override**. |

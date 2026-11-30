@@ -83,6 +83,7 @@ from ..const import (
     CONF_DO_NOT_DISTURB,
     CONF_DOCK_ITEMS,
     CONF_DOORBELL_NOISE_REDUCTION,
+    CONF_DOORBELL_REPLY_PHRASES,
     CONF_ESPHOME_DEVICE_ID,
     CONF_GAMES_ITEMS,
     CONF_GARAGE_ENTITIES,
@@ -135,6 +136,7 @@ from ..const import (
     DEFAULT_DEVICE_REMOTE_GROUP,
     DEFAULT_DISPLAY_SHAPE,
     DEFAULT_DOORBELL_NOISE_REDUCTION,
+    DEFAULT_DOORBELL_REPLY_PHRASES,
     DEFAULT_GAMES_ITEMS,
     DEFAULT_HOME_CATEGORIES,
     DEFAULT_LIST_SLOT_COUNT,
@@ -313,8 +315,24 @@ _CAPABILITY_GATED_ENTITIES: tuple[tuple[str, str, str], ...] = (
     ("light", "screen", "display"),
     ("button", "dismiss_alert", "display"),
     ("select", "glass_style", "display"),
+    ("select", "screensaver_mode", "display"),
+    ("select", "screensaver_style", "display"),
+    ("select", "auto_brightness_mode", "display"),
+    ("select", "color_profile", "display"),
+    ("select", "start_screen", "display"),
+    ("select", "bedtime_display", "display"),
+    ("select", "music_auto_open", "display"),
+    ("select", "clock_face", "display"),
+    ("select", "tap_to_wake", "touch"),
+    ("select", "pickup_to_wake", "display_imu"),
     ("switch", "bedtime_mode", "display"),
     ("switch", "screensaver", "display"),
+    ("switch", "home_screen", "display"),
+    ("switch", "wake_screen_on_assist", "display_mic"),
+    ("switch", "ble_auto_switch", "portable_ble"),
+    ("switch", "voice_follows_me", "portable_mic"),
+    ("switch", "media_handoff", "speaker"),
+    ("number", "bedtime_brightness", "display"),
     ("select", "wake_word_mode", "mic"),
     ("button", "find_my_device", "speaker"),
     ("number", "alert_volume", "speaker"),
@@ -1689,6 +1707,23 @@ class LatterCoordinator:
                 seen.add(clean)
                 out.append(clean)
         return out[:12]
+
+    @property
+    def doorbell_reply_phrases(self) -> list[str]:
+        global_cfg = peek_global_config(self.hass) if self.hass is not None else {}
+        if CONF_DOORBELL_REPLY_PHRASES not in global_cfg:
+            return list(DEFAULT_DOORBELL_REPLY_PHRASES)
+        raw = global_cfg.get(CONF_DOORBELL_REPLY_PHRASES)
+        if not isinstance(raw, (list, tuple)):
+            return []
+        seen: set[str] = set()
+        out: list[str] = []
+        for item in raw:
+            clean = str(item or "").strip()[:64]
+            if clean and clean not in seen:
+                seen.add(clean)
+                out.append(clean)
+        return out[:6]
 
     @property
     def camera_entity(self) -> str | None:
@@ -3360,24 +3395,39 @@ class LatterCoordinator:
         else:
             ir.async_delete_issue(self.hass, DOMAIN, issue_id)
 
-    def _capability_fingerprint(self) -> tuple[bool, bool, bool, bool, bool]:
+    def _capability_fingerprint(
+        self,
+    ) -> tuple[bool, bool, bool, bool, bool, bool, bool, bool]:
         return (
             self.has_display,
+            self.has_touch,
             self.has_mic,
             self.has_speaker,
             self.has_imu,
             self.has_battery,
+            self.has_ble_beacon,
+            self.is_roaming_device,
         )
 
     def _supports_entity_capability(self, cap: str) -> bool:
         if cap == "display":
             return self.has_display
+        if cap == "touch":
+            return self.has_display and self.has_touch
+        if cap == "display_imu":
+            return self.has_display and self.has_imu
+        if cap == "display_mic":
+            return self.has_display and self.has_mic
         if cap == "mic":
             return self.has_mic
         if cap == "speaker":
             return self.has_speaker
         if cap == "display_or_speaker":
             return self.has_display or self.has_speaker
+        if cap == "portable_ble":
+            return self.has_ble_beacon and self.is_roaming_device
+        if cap == "portable_mic":
+            return self.has_mic and self.is_roaming_device
         return True
 
     @callback

@@ -34,12 +34,12 @@ class TestProtocolV3Contract(unittest.TestCase):
     def test_domain_field_counts_and_contiguous_indices(self) -> None:
         """Every v3 domain must have contiguous 3..COUNT-1 indices matching expected counts."""
         expected_counts = {
-            "area_context": 40,
+            "area_context": 41,
             "active_media": 21,
             "remote_config": 7,
             "weather_forecast": 15,
             "calendar_agenda": 4,
-            "device_prefs": 75,
+            "device_prefs": 85,
             "shortcuts": 6,
         }
         domains = self.schema.get("domains", {})
@@ -275,6 +275,7 @@ class TestRecordsFields(unittest.TestCase):
             {
                 ("area_context", "cameras_summary"),
                 ("area_context", "broadcast_phrases"),
+                ("area_context", "doorbell_reply_phrases"),
                 ("area_context", "thermostats_summary"),
                 ("area_context", "locks_summary"),
                 ("area_context", "garages_summary"),

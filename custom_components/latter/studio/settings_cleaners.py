@@ -70,6 +70,7 @@ from ..protocol_specs import (
     normalize_mdi_icon as normalize_mdi_icon,
     normalize_pinned_items as normalize_pinned_items,
     normalize_pinned_page_titles as normalize_pinned_page_titles,
+    normalize_screensaver_brightness as normalize_screensaver_brightness,
     normalize_shortcut_accent as normalize_shortcut_accent,
     normalize_shortcut_badge_style as normalize_shortcut_badge_style,
     normalize_shortcut_item as normalize_shortcut_item,
@@ -139,6 +140,7 @@ class SystemSettingsViewDict(TypedDict):
     vacuum_entities: list[str]
     broadcast_speakers: list[str]
     broadcast_phrases: list[str]
+    doorbell_reply_phrases: list[str]
     camera_entities: list[str]
     camera_configs: dict[str, CameraConfigEntryDict]
     remotes_list: list[str]
@@ -174,7 +176,8 @@ SYSTEM_ENTITY_KEYS: Final[tuple[str, ...]] = ("weather_entity", "alarm_entity")
 SYSTEM_SETTING_KEYS: Final[tuple[str, ...]] = (
     *SYSTEM_ENTITY_KEYS,
     "thermostat_entities", "lock_entities", "garage_entities", "vacuum_entities",
-    "broadcast_speakers", "broadcast_phrases", "camera_entities", "camera_configs",
+    "broadcast_speakers", "broadcast_phrases", "doorbell_reply_phrases",
+    "camera_entities", "camera_configs",
     "remotes_list", "remote_groups", "volume_overrides", "calendar_entities",
     "custom_palettes", "doorbell_noise_reduction", "ble_attenuation",
     "ble_max_radius_m", "ble_max_velocity_mps", "ble_away_timeout_s", "ignored_discovered_devices",
@@ -216,6 +219,11 @@ MAX_BROADCAST_PHRASES: Final = 12
 MAX_BROADCAST_PHRASE_LEN: Final = 64
 DEFAULT_STUDIO_BROADCAST_PHRASES: Final[tuple[str, ...]] = (
     "Dinner is ready", "Come upstairs", "Leaving soon",
+)
+MAX_DOORBELL_REPLY_PHRASES: Final = 6
+MAX_DOORBELL_REPLY_PHRASE_LEN: Final = 64
+DEFAULT_STUDIO_DOORBELL_REPLY_PHRASES: Final[tuple[str, ...]] = (
+    "Be right there.", "Leave it at the door.", "Not interested, thanks.",
 )
 MAX_CALENDARS: Final = 50
 MAX_CUSTOM_PALETTES: Final = 24
@@ -309,6 +317,21 @@ def _broadcast_phrases(val: object, *, strict: bool = False) -> list[str]:
         if phrase and phrase not in out:
             out.append(phrase)
     return out[:MAX_BROADCAST_PHRASES]
+
+
+def _doorbell_reply_phrases(val: object, *, strict: bool = False) -> list[str]:
+    if val is None:
+        return []
+    if not isinstance(val, (list, tuple)):
+        if strict:
+            raise SettingsScopeError("doorbell_reply_phrases must be a list of strings")
+        return []
+    out: list[str] = []
+    for item in val:
+        phrase = _text(item)[:MAX_DOORBELL_REPLY_PHRASE_LEN]
+        if phrase and phrase not in out:
+            out.append(phrase)
+    return out[:MAX_DOORBELL_REPLY_PHRASES]
 
 
 def _clean_single_camera_config(
@@ -702,6 +725,10 @@ def clean_system_settings(incoming: Mapping[str, object]) -> dict[str, SettingVa
             out[key] = _domain_entity_list(incoming[key], prefix, limit, key)
     if "broadcast_phrases" in incoming:
         out["broadcast_phrases"] = _broadcast_phrases(incoming["broadcast_phrases"], strict=True)
+    if "doorbell_reply_phrases" in incoming:
+        out["doorbell_reply_phrases"] = _doorbell_reply_phrases(
+            incoming["doorbell_reply_phrases"], strict=True
+        )
     if "camera_configs" in incoming:
         out["camera_configs"] = _camera_configs(incoming["camera_configs"], strict=True)
     if "remotes_list" in incoming:
@@ -901,6 +928,8 @@ def _clean_single_pref_spec(spec: DevicePrefSpec, raw_v: object) -> bool | int |
     num_v = _require_int(raw_v, spec.key)
     if spec.key == "calendar_lookahead_days":
         return snap_calendar_lookahead_days(num_v)
+    if spec.key == "screensaver_brightness":
+        return normalize_screensaver_brightness(num_v)
     if spec.min_val is not None:
         num_v = max(spec.min_val, num_v)
     if spec.max_val is not None:
@@ -1016,6 +1045,11 @@ def system_settings_view(global_cfg: Mapping[str, object]) -> SystemSettingsView
             _broadcast_phrases(global_cfg.get("broadcast_phrases"))
             if "broadcast_phrases" in global_cfg
             else list(DEFAULT_STUDIO_BROADCAST_PHRASES)
+        ),
+        "doorbell_reply_phrases": (
+            _doorbell_reply_phrases(global_cfg.get("doorbell_reply_phrases"))
+            if "doorbell_reply_phrases" in global_cfg
+            else list(DEFAULT_STUDIO_DOORBELL_REPLY_PHRASES)
         ),
         "camera_entities": _safe_domain_entity_list(global_cfg.get("camera_entities"), "camera.", MAX_LIST_ITEMS),
         "camera_configs": _camera_configs(global_cfg.get("camera_configs")),

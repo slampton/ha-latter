@@ -76,6 +76,8 @@ export function isCatalogItemSupported(
       return caps.has_voice !== false;
     case "speaker":
       return caps.has_audio !== false;
+    case "display_speaker":
+      return caps.has_display !== false && caps.has_audio !== false;
     case "hw_jpeg":
       return caps.hw_jpeg === true;
     default:
@@ -107,6 +109,7 @@ export const STRING_LIST_KEYS = [
   "vacuum_entities",
   "broadcast_speakers",
   "broadcast_phrases",
+  "doorbell_reply_phrases",
 ] as const;
 
 export type StringListKey = (typeof STRING_LIST_KEYS)[number];
@@ -121,6 +124,7 @@ export const STRING_LIST_MAX_ITEMS: Readonly<Record<StringListKey, number>> = {
   vacuum_entities: 6,
   broadcast_speakers: 32,
   broadcast_phrases: 12,
+  doorbell_reply_phrases: 6,
 };
 
 export function isStringListKey(key: string): key is StringListKey {
@@ -133,7 +137,8 @@ export function isStringListKey(key: string): key is StringListKey {
     key === "garage_entities" ||
     key === "vacuum_entities" ||
     key === "broadcast_speakers" ||
-    key === "broadcast_phrases"
+    key === "broadcast_phrases" ||
+    key === "doorbell_reply_phrases"
   );
 }
 

@@ -16,6 +16,9 @@ PARALLEL_UPDATES = 0
 _MIN_ALERT_VOL = 20
 _MAX_ALERT_VOL = 100
 _STEP_ALERT_VOL = 5
+_MIN_BEDTIME_BRI = 5
+_MAX_BEDTIME_BRI = 50
+_STEP_BEDTIME_BRI = 5
 
 
 async def async_setup_entry(
@@ -27,31 +30,51 @@ async def async_setup_entry(
     coordinators: list[LatterCoordinator] = list(entry.runtime_data.coordinators.values())
 
     for coordinator in coordinators:
-        if coordinator.is_ble_tag or not coordinator.has_speaker:
+        if coordinator.is_ble_tag:
             continue
-        async_add_entities(
-            [LatterAlertVolumeNumber(coordinator)],
-            config_subentry_id=coordinator.subentry_id,
-        )
+        dev_entities: list[NumberEntity] = []
+        if coordinator.has_speaker:
+            dev_entities.append(LatterAlertVolumeNumber(coordinator))
+        if coordinator.has_display:
+            dev_entities.append(LatterBedtimeBrightnessNumber(coordinator))
+        if dev_entities:
+            async_add_entities(
+                dev_entities,
+                config_subentry_id=coordinator.subentry_id,
+            )
 
 
-class LatterAlertVolumeNumber(NumberEntity):
-    """Exposes `number.<device_slug>_alert_volume` backed by the Device subentry."""
+class _BaseLatterPrefNumber(NumberEntity):
+    """Base sleep-safe percentage number entity backed by Protocol v3 `device_prefs`."""
 
     _attr_has_entity_name = True
     _attr_should_poll = False
     _attr_entity_category = EntityCategory.CONFIG
-    _attr_translation_key = "alert_volume"
-    _attr_native_min_value = float(_MIN_ALERT_VOL)
-    _attr_native_max_value = float(_MAX_ALERT_VOL)
-    _attr_native_step = float(_STEP_ALERT_VOL)
     _attr_native_unit_of_measurement = PERCENTAGE
     _attr_mode = NumberMode.SLIDER
 
-    def __init__(self, coordinator: LatterCoordinator) -> None:
-        """Initialize Alert Volume number control."""
+    def __init__(
+        self,
+        coordinator: LatterCoordinator,
+        pref_key: str,
+        min_val: int,
+        max_val: int,
+        step: int,
+        *,
+        enabled_default: bool = True,
+    ) -> None:
+        """Initialize the preference-backed number entity."""
         self.coordinator = coordinator
-        self._attr_unique_id = f"{coordinator.subentry_id}_alert_volume"
+        self._pref_key = pref_key
+        self._min_val = min_val
+        self._max_val = max_val
+        self._step = step
+        self._attr_translation_key = pref_key
+        self._attr_unique_id = f"{coordinator.subentry_id}_{pref_key}"
+        self._attr_native_min_value = float(min_val)
+        self._attr_native_max_value = float(max_val)
+        self._attr_native_step = float(step)
+        self._attr_entity_registry_enabled_default = enabled_default
 
     @property
     def device_info(self) -> DeviceInfo:
@@ -76,13 +99,43 @@ class LatterAlertVolumeNumber(NumberEntity):
 
     @property
     def native_value(self) -> float:
-        """Return the configured alert volume percentage."""
-        return float(self.coordinator.get_device_pref("alert_volume"))
+        """Return the configured preference percentage."""
+        return float(self.coordinator.get_device_pref(self._pref_key))
 
     async def async_set_native_value(self, value: float) -> None:
-        """Persist the alert volume in the Device subentry (pushes immediately when online)."""
+        """Persist the stepped preference value in the Device subentry."""
         stepped = max(
-            _MIN_ALERT_VOL,
-            min(_MAX_ALERT_VOL, int(round(value / _STEP_ALERT_VOL) * _STEP_ALERT_VOL)),
+            self._min_val,
+            min(self._max_val, int(round(value / self._step) * self._step)),
         )
-        await self.coordinator.async_update_device_prefs({"alert_volume": stepped})
+        await self.coordinator.async_update_device_prefs({self._pref_key: stepped})
+
+
+class LatterAlertVolumeNumber(_BaseLatterPrefNumber):
+    """Exposes `number.<device_slug>_alert_volume` backed by the Device subentry."""
+
+    def __init__(self, coordinator: LatterCoordinator) -> None:
+        """Initialize Alert Volume number control."""
+        super().__init__(
+            coordinator,
+            "alert_volume",
+            _MIN_ALERT_VOL,
+            _MAX_ALERT_VOL,
+            _STEP_ALERT_VOL,
+            enabled_default=True,
+        )
+
+
+class LatterBedtimeBrightnessNumber(_BaseLatterPrefNumber):
+    """Exposes `number.<device_slug>_bedtime_brightness` (disabled by default)."""
+
+    def __init__(self, coordinator: LatterCoordinator) -> None:
+        """Initialize Bedtime Brightness number control."""
+        super().__init__(
+            coordinator,
+            "bedtime_brightness",
+            _MIN_BEDTIME_BRI,
+            _MAX_BEDTIME_BRI,
+            _STEP_BEDTIME_BRI,
+            enabled_default=False,
+        )

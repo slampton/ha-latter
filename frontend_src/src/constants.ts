@@ -25,6 +25,7 @@ import {
   type DevicePrefSpecItem,
   DEVICE_WS_COMMANDS,
   GAMES_ITEMS_CATALOG,
+  GROUP_DRIFT_EXEMPT_KEYS,
   HOME_CATEGORIES_CATALOG,
   SHORTCUT_ACCENTS_CATALOG,
   SHORTCUT_BADGE_STYLES_CATALOG,
@@ -63,6 +64,7 @@ export {
   type DevicePrefSpecItem,
   DEVICE_WS_COMMANDS,
   GAMES_ITEMS_CATALOG,
+  GROUP_DRIFT_EXEMPT_KEYS,
   HOME_CATEGORIES_CATALOG,
   SHORTCUT_ACCENTS_CATALOG,
   SHORTCUT_BADGE_STYLES_CATALOG,
@@ -144,7 +146,7 @@ export const DEVICE_VIEW_SLUGS: Readonly<
   audio_voice: "audio",
   power: "power",
   presence: "presence",
-  tools: "tools",
+  system: "system",
 };
 
 export const SYSTEM_VIEW_SLUGS: Readonly<Record<SystemViewId, string>> = {

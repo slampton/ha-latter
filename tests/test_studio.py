@@ -142,9 +142,10 @@ class TestViewLayout(unittest.TestCase):
             v for k, v in en_json.items() if k.startswith("view.")
         ]
         self.assertEqual(names.count("Overview"), 2)
-        self.assertEqual(names.count("Tools"), 2)
+        self.assertEqual(names.count("Tools"), 1)
+        self.assertEqual(names.count("System"), 1)
         self.assertEqual(names.count("BLE & Area presence"), 1)
-        for short_dev_title in ("Display", "Interface", "Audio", "Power", "Presence"):
+        for short_dev_title in ("Display", "Interface", "Audio", "Power", "Presence", "System"):
             self.assertIn(short_dev_title, names)
         self.assertNotIn("Display & Home", names)
         self.assertNotIn("Audio & Voice", names)
@@ -227,7 +228,7 @@ class TestViewLayout(unittest.TestCase):
         self.assertNotIn("TRACKER_KIND_TOKENS", ts_src)
         self.assertIn("ignoreDiscoveredDevice", discovered_view)
         self.assertIn("unignoreDiscoveredDevice", discovered_view)
-        self.assertEqual(latter_const.STUDIO_REV, 53)
+        self.assertEqual(latter_const.STUDIO_REV, 54)
         self.assertNotIn("hold_crown_power_off", ts_src)
         self.assertIn(f"const STUDIO_REV = {latter_const.STUDIO_REV};", ts_src)
         self.assertIn(".card.handoff-active", ts_src)
@@ -310,7 +311,7 @@ class TestViewLayout(unittest.TestCase):
             )
 
         tools, sys_tools, groups_sec, overview, display_view, interface_view, remotes_view, shared_entities = (
-            section("tools"),
+            section("system"),
             section("system_tools"),
             section("system_sync"),
             section("dashboard"),
@@ -485,10 +486,10 @@ class TestViewLayout(unittest.TestCase):
         start = power_src.index('<section id="view-power"')
         power = power_src[start:power_src.index("</section>", start)]
         self.assertEqual(power.count('<div class="card" data-entity-card>'), 1)
-        self.assertIn("sleepItems.length", power)
-        self.assertNotIn("batteryItems", power_src)
-        tools_src = _read_frontend_ts("views/device-tools-view.ts")
-        self.assertIn('getSectionItems("battery")', tools_src)
+        self.assertIn("sleepPrefs.length", power)
+        self.assertIn("showBatteryCard", power)
+        sys_src = _read_frontend_ts("views/device-system-view.ts")
+        self.assertIn('getSectionItems("battery")', sys_src)
 
     def test_home_sun_and_moon_switches_in_home_section(self) -> None:
         self.assertEqual(
@@ -610,7 +611,7 @@ class TestViewLayout(unittest.TestCase):
         self.assertNotIn("grid-2", ts_src)
         for view in (
             "system_overview", "shared_entities", "remotes", "system_sync", "area_tracking", "system_tools",
-            "dashboard", "display", "interface", "audio_voice", "power", "presence", "tools",
+            "dashboard", "display", "interface", "audio_voice", "power", "presence", "system",
         ):
             start = views_ts.index(f'<section id="view-{view}"')
             body = views_ts[start:views_ts.index("</section>", start)]

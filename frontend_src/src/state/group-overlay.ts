@@ -7,6 +7,7 @@
 import {
   GROUP_BEHAVIOR_NON_PREF_KEYS,
   GROUP_DISPLAY_NON_PREF_KEYS,
+  GROUP_DRIFT_EXEMPT_KEYS,
   GROUP_INTERFACE_NON_PREF_KEYS,
 } from "../constants.js";
 import type { StudioStatePayload, SystemConfig } from "../types.js";
@@ -123,6 +124,7 @@ export function overlayDevicePrefsOnSections(
       if (grp?.device_config) {
         const enforcedKeys = activeGroupKeySet(grp, devicePrefs);
         for (const [ek, ev] of Object.entries(expanded)) {
+          if (GROUP_DRIFT_EXEMPT_KEYS.has(ek)) continue;
           if ((ek === "sync_device_area" || ek === "area_follow_dwell_s") && !isRoaming) continue;
           if (
             enforcedKeys.has(ek) &&

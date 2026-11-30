@@ -197,7 +197,7 @@ test.describe("Devices List & Per-Device Views E2E", () => {
     await expect(page.locator("#cfg-camera_doorbell_popup")).toHaveCount(0);
   });
 
-  test("renders Audio, Power Bedtime mode, and Tools Developer & telemetry live metrics", async ({
+  test("renders Audio, Power Bedtime mode, and System Developer & telemetry live metrics", async ({
     page,
   }) => {
     const ctrl = await mountStudio(page, { path: "/latter/devices/sub_desk/audio" });
@@ -205,15 +205,16 @@ test.describe("Devices List & Per-Device Views E2E", () => {
     await expect(page.locator("#cfg-sync_device_area")).toHaveCount(0);
     await expect(page.locator("#cfg-area_handoff")).toBeVisible();
 
-    // Navigate to Power -> Bedtime mode card + Do not disturb
+    // Navigate to Power -> Bedtime mode card + Do not disturb & notifications card
     await page.locator("#nav-btn-power").click();
+    await expect(page.locator("#card-dnd-notifications")).toBeVisible();
     await expect(page.locator("#card-bedtime-mode")).toBeVisible();
     await expect(
       page.locator("#card-bedtime-mode").getByRole("slider", { name: "Bedtime brightness" }),
     ).toBeVisible();
 
-    // Navigate to Tools -> expand Developer & telemetry drawer and verify live `device_telemetry` rows
-    await page.locator("a[data-view='tools']").click();
+    // Navigate to System -> expand Developer & telemetry drawer and verify live `device_telemetry` rows
+    await page.locator("a[data-view='system']").click();
     await expect(page.locator("#diag-core-rev")).toHaveText("2026112402");
     const devDrawer = page.locator("#card-device-diagnostics details.sub-collapsible");
     await devDrawer.locator("summary").click();
@@ -252,7 +253,7 @@ test.describe("Devices List & Per-Device Views E2E", () => {
       "Firmware update required",
     );
     await expect(page.locator("#st-status-chip")).toContainText("Firmware update required");
-    await page.locator("a[data-view='tools']").click();
+    await page.locator("a[data-view='system']").click();
     await expect(page.locator("#device-firmware-outdated-banner")).toBeVisible();
     await expect(page.locator("#diag-core-rev")).toHaveText("2026112202");
     await expect(page.locator("#diag-firmware-outdated-badge")).toContainText(
