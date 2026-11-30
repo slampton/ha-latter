@@ -559,6 +559,7 @@ export const EN_STRINGS = {
   "presence_sys.clear_chip": "Clear",
   "presence_sys.signature_proxies_one": "Signature (1 proxy)",
   "presence_sys.signature_proxies_many": "Signature ({count} proxies)",
+  "presence_sys.signature_spots_proxies": "Signature ({spots} spots • {proxies} proxies)",
   "presence_sys.presence_mode": "Presence mode",
   "presence_sys.presence_mode_aria": "Presence mode for {area}",
   "presence_sys.sensor_threshold_drawer": "Sensor & threshold settings",
@@ -616,19 +617,25 @@ export const EN_STRINGS = {
     "Create at least one Home Assistant Area before saving a Bluetooth signature.",
   "presence_sys.cal_desc_replace":
     "Updates the saved {count}-proxy Bluetooth signature for {area} using live signal readings.",
+  "presence_sys.cal_desc_add_spot":
+    "Adds another standing spot ({spots} of {max} saved, {count} proxies) for {area} to cover Area corners and body orientation.",
   "presence_sys.cal_desc_proxyless":
     "Saves readings from nearby Bluetooth proxies so {area} can detect presence even without its own proxy.",
   "presence_sys.cal_desc_new":
     "Saves Bluetooth signal strengths from nearby proxies while you stand in {area} for more accurate Area boundaries.",
   "presence_sys.suffix_saved": " (signature saved)",
+  "presence_sys.suffix_spots": " ({spots} spots)",
   "presence_sys.suffix_no_proxy": " (no BLE proxy)",
   "presence_sys.no_ha_areas_option": "No Home Assistant Areas configured",
   "presence_sys.calibrate_area_btn": "Calibrate Area",
+  "presence_sys.add_spot_btn": "Add spot",
   "presence_sys.nearby_proxies": "Nearby Bluetooth proxies",
   "presence_sys.unassigned_proxy": "Unassigned proxy",
   "presence_sys.assign_area_in_ha": "Assign Area in Home Assistant",
   "presence_sys.active_winner": "Active winner",
+  "presence_sys.low_rate_chip": "Low scan rate",
   "presence_sys.stale_suffix": " (stale)",
+  "presence_sys.rate_suffix": " • {rate} Hz",
   "presence_sys.trim_suffix": " • trim {offset}",
   "presence_sys.antenna_trim": "Antenna trim",
   "presence_sys.antenna_trim_help":
@@ -1489,6 +1496,18 @@ export const EN_STRINGS = {
   "dev_presence.companion_default_power": "default",
   "dev_presence.ibeacon_uuid_label": "iBeacon UUID",
   "dev_presence.ibeacon_uuid_placeholder": "Generated automatically per System",
+  "dev_presence.advanced_overrides": "Advanced BLE overrides",
+  "dev_presence.system_default_placeholder": "System default ({val})",
+  "dev_presence.override_attenuation_label": "Wall signal drop-off",
+  "dev_presence.override_attenuation_help":
+    "Leave blank to inherit the System setting ({val}), or enter 1.5 to 4.5 for this Device.",
+  "dev_presence.override_max_radius_label": "Maximum Area radius (m)",
+  "dev_presence.override_max_radius_ft_label": "Maximum Area radius (ft)",
+  "dev_presence.override_max_radius_help":
+    "Leave blank to inherit the System setting ({val}), or enter a custom distance ceiling for this Device.",
+  "dev_presence.override_away_timeout_label": "Away timeout (seconds)",
+  "dev_presence.override_away_timeout_help":
+    "Leave blank to inherit the System setting ({val} s), or enter 30 to 900 seconds for slow-advertising tags.",
 
   // Device -> Tools (D-027 / D-064 / D-066)
   "dev_tools.ble_signal": "BLE signal",

@@ -63,6 +63,9 @@ DEFAULT_BLE_CATEGORY: Final = "auto"
 CONF_BLE_SCANNER_OFFSETS: Final = "ble_scanner_offsets"
 CONF_BLE_AREA_SIGNATURES: Final = "ble_area_signatures"
 CONF_BLE_REF_POWER: Final = "ble_ref_power"
+CONF_BLE_DEVICE_ATTENUATION: Final = "ble_device_attenuation"
+CONF_BLE_DEVICE_MAX_RADIUS_M: Final = "ble_device_max_radius_m"
+CONF_BLE_DEVICE_AWAY_TIMEOUT_S: Final = "ble_device_away_timeout_s"
 CONF_BLE_ATTENUATION: Final = "ble_attenuation"
 CONF_BLE_MAX_RADIUS_M: Final = "ble_max_radius_m"
 CONF_BLE_MAX_VELOCITY_MPS: Final = "ble_max_velocity_mps"
@@ -167,6 +170,7 @@ SERVICE_SET_ACTIVE_AREA: Final = "set_active_area"
 SERVICE_SET_ACTIVE_SPEAKER: Final = "set_active_speaker"
 SERVICE_RESET_DEVICE: Final = "reset_device"
 SERVICE_NAVIGATE: Final = "navigate"
+SERVICE_DUMP_BLE_DIAGNOSTICS: Final = "dump_ble_diagnostics"
 PUBLIC_SERVICES: Final[tuple[str, ...]] = (
     SERVICE_NOTIFY,
     SERVICE_INTERCOM_BROADCAST,
@@ -174,6 +178,7 @@ PUBLIC_SERVICES: Final[tuple[str, ...]] = (
     SERVICE_SET_ACTIVE_SPEAKER,
     SERVICE_RESET_DEVICE,
     SERVICE_NAVIGATE,
+    SERVICE_DUMP_BLE_DIAGNOSTICS,
 )
 
 # Private Bound Firmware Outbox RPC Methods (`latter_rpc_outbox` -> LatterRpcDispatcher)

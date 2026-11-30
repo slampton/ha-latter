@@ -143,10 +143,33 @@ async def async_setup_entry(
             hass, entry, tracking, async_add_entities, event
         )
 
+    @callback
+    def _async_on_ble_areas_changed(ble_area_ids: set[str]) -> None:
+        added: list[LatterAreaOccupancyBinarySensor] = []
+        reg = ar.async_get(hass)
+        for area_id in sorted(ble_area_ids):
+            if area_id in tracking.created_areas:
+                continue
+            area_obj = reg.async_get_area(area_id)
+            if area_obj is None:
+                continue
+            tracking.created_areas.add(area_id)
+            tracking.entry_area_ids.add(area_id)
+            ent = LatterAreaOccupancyBinarySensor(hass, area_obj.id, area_obj.name)
+            tracking.area_entities_by_id[area_id] = ent
+            added.append(ent)
+        if added:
+            async_add_entities(added)
+
     entry.async_on_unload(tracking.cleanup)
     entry.async_on_unload(
         hass.bus.async_listen(
             ar.EVENT_AREA_REGISTRY_UPDATED, _async_on_area_registry_updated
+        )
+    )
+    entry.async_on_unload(
+        get_ble_fabric(hass).register_area_discovery_listener(
+            _async_on_ble_areas_changed
         )
     )
 

@@ -48,6 +48,8 @@ _PRESENCE_UNRECORDED_ATTRS: Final[frozenset[str]] = frozenset(
         "closest_distance_m",
         "confidence_pct",
         "ref_power_dbm",
+        "last_seen",
+        "area_last_seen",
     }
 )
 
@@ -333,6 +335,24 @@ async def async_setup_entry(
     def _async_on_floor_registry_updated(_event: Event[Any]) -> None:
         _async_ensure_floor_sensors()
 
+    @callback
+    def _async_on_ble_areas_changed(ble_area_ids: set[str]) -> None:
+        added: list[SensorEntity] = []
+        reg = ar.async_get(hass)
+        for area_id in sorted(ble_area_ids):
+            if area_id in tracking.created_area_occupants:
+                continue
+            area_obj = reg.async_get_area(area_id)
+            if area_obj is None:
+                continue
+            tracking.created_area_occupants.add(area_id)
+            tracking.entry_area_ids.add(area_id)
+            ent = LatterAreaOccupantsSensor(hass, area_obj.id, area_obj.name)
+            tracking.area_entities_by_id[area_id] = ent
+            added.append(ent)
+        if added:
+            async_add_entities(added)
+
     _async_ensure_person_sensors()
     entry.async_on_unload(tracking.cleanup)
     entry.async_on_unload(
@@ -343,6 +363,11 @@ async def async_setup_entry(
     entry.async_on_unload(
         hass.bus.async_listen(
             EVENT_FLOOR_REGISTRY_UPDATED, _async_on_floor_registry_updated
+        )
+    )
+    entry.async_on_unload(
+        get_ble_fabric(hass).register_area_discovery_listener(
+            _async_on_ble_areas_changed
         )
     )
     for coordinator in coordinators:

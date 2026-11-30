@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 import math
 import re
+import time
 from typing import Any, Final
 
 from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN
@@ -467,17 +468,85 @@ def resolve_active_area_entry(coordinator: Any) -> ar.AreaEntry | None:
     return area_reg.async_get_area(eff_id) if eff_id else None
 
 
+_FRESH_PERSON_BLE_WINDOW_S: Final = 30.0
+_PERSON_CARRY_RANK_FALLBACK: Final = 2
+_RSSI_BUCKET_STEP_DB: Final = 3.0
+_MISSING_RSSI_BUCKET: Final = -40
+
+
+def _person_coordinator_sort_key(
+    coord: Any, now_mono: float
+) -> tuple[bool, bool, int, float, float, int, str]:
+    """Build deterministic carry-priority sort key preventing multi-device 1 Hz ping-pong."""
+    bt = getattr(coord, "ble_tracker", None)
+    last_pkt = (
+        float(getattr(bt, "last_packet_monotonic", 0.0) or 0.0)
+        if bt is not None
+        else 0.0
+    )
+    pkts = int(getattr(bt, "packets_seen", 0) or 0) if bt is not None else 0
+    is_fresh = (
+        pkts > 0
+        and last_pkt > 0.0
+        and (now_mono - last_pkt) <= _FRESH_PERSON_BLE_WINDOW_S
+    )
+    has_area = bool(coord.get_current_area_and_distance()[1].get("area_id"))
+    carry_rank = int(getattr(coord, "person_carry_rank", _PERSON_CARRY_RANK_FALLBACK))
+    last_switch = (
+        float(getattr(bt, "last_switch_monotonic", 0.0) or 0.0)
+        if bt is not None
+        else 0.0
+    )
+    win_rssi = getattr(bt, "winning_rssi", None) if bt is not None else None
+    rssi_bucket = (
+        round(float(win_rssi) / _RSSI_BUCKET_STEP_DB)
+        if isinstance(win_rssi, (int, float))
+        else _MISSING_RSSI_BUCKET
+    )
+    slug = str(getattr(coord, "device_slug", "") or "")
+    return (
+        has_area,
+        is_fresh,
+        carry_rank,
+        last_switch if is_fresh else 0.0,
+        last_pkt if not is_fresh else 0.0,
+        rssi_bucket,
+        slug,
+    )
+
+
+def resolve_person_primary_coordinator(
+    hass: HomeAssistant,
+    person_entity: str,
+    *,
+    coordinators: Iterable[Any] | None = None,
+) -> Any | None:
+    """Select the canonical active Device for `person_entity` using carry-priority arbitration."""
+    target_low = str(person_entity or "").strip().lower()
+    if not target_low:
+        return None
+    source_coords = coordinators if coordinators is not None else iter_coordinators(hass)
+    p_coords = [
+        v
+        for v in source_coords
+        if str(getattr(v, "assigned_person", "") or "").strip().lower() == target_low
+    ]
+    if not p_coords:
+        return None
+    home_coords = [c for c in p_coords if not c.is_device_away()]
+    pool = home_coords if home_coords else p_coords
+    if len(pool) == 1:
+        return pool[0]
+    now_mono = time.monotonic()
+    return max(pool, key=lambda c: _person_coordinator_sort_key(c, now_mono))
+
+
 def resolve_person_area_and_distance(
     hass: HomeAssistant, person_entity: str
 ) -> tuple[str, dict[str, Any]]:
-    """Resolve the freshest Area and metric BLE distance across all Latter devices carried by a person."""
-    target_low = str(person_entity or "").strip().lower()
-    p_coords = [
-        v
-        for v in iter_coordinators(hass)
-        if str(getattr(v, "assigned_person", "") or "").lower() == target_low
-    ]
-    if not p_coords:
+    """Resolve the canonical Area and metric BLE distance across all Latter devices carried by a person."""
+    best_c = resolve_person_primary_coordinator(hass, person_entity)
+    if best_c is None:
         return "Unassigned", {
             "person_entity": person_entity,
             "area_id": "",
@@ -490,17 +559,6 @@ def resolve_person_area_and_distance(
             "match_method": "",
             "source_device": "",
         }
-    home_coords = [c for c in p_coords if not c.is_device_away()]
-    pool = home_coords if home_coords else p_coords
-    best_c = max(
-        pool,
-        key=lambda x: (
-            x.ble_tracker.last_packet_monotonic
-            if x.ble_tracker is not None
-            else 0.0,
-            bool(x.get_current_area_and_distance()[1]["area_id"]),
-        ),
-    )
     area_name, r_attrs = best_c.get_current_area_and_distance()
     return str(area_name), {
         "person_entity": person_entity,

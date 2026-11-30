@@ -17,7 +17,11 @@ from homeassistant.helpers import (
 
 from ..const import CONF_BLE_AREA_SIGNATURES
 from ..hub_registry import get_domain_data, peek_domain_data, peek_global_config
-from .ble_math import EDDYSTONE_UUID_PREFIX
+from .ble_math import (
+    EDDYSTONE_UUID_PREFIX,
+    MAX_SIGNATURE_SPOTS,
+    extract_signature_spots,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -635,10 +639,7 @@ def get_ble_signature_area_ids(hass: HomeAssistant) -> set[str]:
     return {
         str(area_id)
         for area_id, sig in raw_sigs.items()
-        if area_id
-        and isinstance(sig, dict)
-        and isinstance(sig.get("scanners"), dict)
-        and bool(sig["scanners"])
+        if area_id and extract_signature_spots(sig)
     }
 
 
@@ -651,29 +652,21 @@ def get_area_signatures_summary(hass: HomeAssistant) -> list[dict[str, Any]]:
 
     rows: list[dict[str, Any]] = []
     for area in sorted(area_reg.async_list_areas(), key=lambda a: a.name.lower()):
-        sig = sig_map.get(area.id)
-        raw_scanners = sig.get("scanners") if isinstance(sig, dict) else None
-        scanners_dict: dict[str, Any] = (
-            raw_scanners if isinstance(raw_scanners, dict) else {}
-        )
-        has_sig = len(scanners_dict) > 0
-        sample_count = (
-            int(
-                sig.get("sample_count")
-                or sum(
-                    int(v.get("n", 1))
-                    for v in scanners_dict.values()
-                    if isinstance(v, dict)
-                )
-            )
-            if (has_sig and isinstance(sig, dict))
-            else 0
-        )
-        captured_at = (
-            str(sig.get("captured_at") or "")
-            if (has_sig and isinstance(sig, dict))
-            else ""
-        )
+        spots = extract_signature_spots(sig_map.get(area.id))
+        has_sig = len(spots) > 0
+        unique_scanners: set[str] = set()
+        sample_count = 0
+        captured_at = ""
+        for sp in spots:
+            sc_map = sp.get("scanners")
+            if isinstance(sc_map, Mapping):
+                unique_scanners.update(sc_map.keys())
+            raw_cnt = sp.get("sample_count")
+            if isinstance(raw_cnt, int):
+                sample_count += raw_cnt
+            sp_ts = str(sp.get("captured_at") or "")
+            if sp_ts:
+                captured_at = sp_ts
         rows.append(
             {
                 "area_id": area.id,
@@ -681,7 +674,9 @@ def get_area_signatures_summary(hass: HomeAssistant) -> list[dict[str, Any]]:
                 "floor_id": str(getattr(area, "floor_id", "") or ""),
                 "has_ble_proxy": area.id in proxy_areas,
                 "has_signature": has_sig,
-                "scanner_count": len(scanners_dict) if has_sig else 0,
+                "spot_count": len(spots),
+                "max_spots": MAX_SIGNATURE_SPOTS,
+                "scanner_count": len(unique_scanners),
                 "sample_count": sample_count,
                 "captured_at": captured_at,
             }

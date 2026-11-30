@@ -218,10 +218,11 @@ def _check_icons_json(
             "set_active_speaker",
             "reset_device",
             "navigate",
+            "dump_ble_diagnostics",
         }
         if not isinstance(svc_icons, dict) or not expected_svcs.issubset(svc_icons.keys()):
             failures.append(
-                "[HASSFEST ICONS] icons.json['services'] must declare icons for all 6 public services"
+                "[HASSFEST ICONS] icons.json['services'] must declare icons for all 7 public services"
             )
 
 

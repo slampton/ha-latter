@@ -17,6 +17,7 @@ EXPECTED_PUBLIC_SERVICES: Final[frozenset[str]] = frozenset(
         "set_active_speaker",
         "reset_device",
         "navigate",
+        "dump_ble_diagnostics",
     }
 )
 

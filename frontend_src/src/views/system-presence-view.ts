@@ -58,10 +58,14 @@ export function renderSystemPresenceView(store: StudioStore): TemplateResult {
     areaChoices.find((a) => a.area_id === targetAreaId)?.area_name ||
     store.t("presence_sys.this_area");
 
+  const selectedSpots = selectedSig?.spot_count ?? (selectedSig?.has_signature ? 1 : 0);
+  const selectedMaxSpots = selectedSig?.max_spots ?? 6;
   const calibrateDescription = !areaChoices.length
     ? store.t("presence_sys.cal_desc_no_areas")
     : selectedSig?.has_signature
-      ? store.t("presence_sys.cal_desc_replace", {
+      ? store.t("presence_sys.cal_desc_add_spot", {
+          spots: fmtNumber(selectedSpots, store.hass, 0),
+          max: fmtNumber(selectedMaxSpots, store.hass, 0),
           count: fmtNumber(selectedSig.scanner_count, store.hass, 0),
           area: selectedAreaName,
         })
@@ -276,11 +280,16 @@ export function renderSystemPresenceView(store: StudioStore): TemplateResult {
                       : html`<span class="chip">${store.t("presence_sys.clear_chip")}</span>`}
                     ${floorLabel ? html`<span class="chip">${floorLabel}</span>` : nothing}
                     ${sig?.has_signature
-                      ? html`<span class="chip chip-primary">${sig.scanner_count === 1
-                          ? store.t("presence_sys.signature_proxies_one")
-                          : store.t("presence_sys.signature_proxies_many", {
-                              count: fmtNumber(sig.scanner_count, store.hass, 0),
-                            })}</span>`
+                      ? html`<span class="chip chip-primary">${(sig.spot_count ?? 1) > 1
+                          ? store.t("presence_sys.signature_spots_proxies", {
+                              spots: fmtNumber(sig.spot_count ?? 1, store.hass, 0),
+                              proxies: fmtNumber(sig.scanner_count, store.hass, 0),
+                            })
+                          : sig.scanner_count === 1
+                            ? store.t("presence_sys.signature_proxies_one")
+                            : store.t("presence_sys.signature_proxies_many", {
+                                count: fmtNumber(sig.scanner_count, store.hass, 0),
+                              })}</span>`
                       : hasBleProxy
                         ? html`<span class="chip">${store.t("sys_overview.ble_proxy")}</span>`
                         : html`<span class="chip chip-warning">${store.t("sys_overview.no_ble_proxy")}</span>`}
@@ -670,8 +679,13 @@ export function renderSystemPresenceView(store: StudioStore): TemplateResult {
                           ${areaChoices.length
                             ? areaChoices.map((a) => {
                                 const aSig = sigByArea.get(a.area_id);
+                                const aSpots = aSig?.spot_count ?? (aSig?.has_signature ? 1 : 0);
                                 const suffix = aSig?.has_signature
-                                  ? store.t("presence_sys.suffix_saved")
+                                  ? aSpots > 1
+                                    ? store.t("presence_sys.suffix_spots", {
+                                        spots: fmtNumber(aSpots, store.hass, 0),
+                                      })
+                                    : store.t("presence_sys.suffix_saved")
                                   : aSig && !aSig.has_ble_proxy
                                     ? store.t("presence_sys.suffix_no_proxy")
                                     : "";
@@ -694,7 +708,9 @@ export function renderSystemPresenceView(store: StudioStore): TemplateResult {
                             void store.groups.captureBleAreaSignature(targetAreaId)}
                           class="btn btn-primary"
                         >
-                          ${store.t("presence_sys.calibrate_area_btn")}
+                          ${selectedSig?.has_signature
+                            ? store.t("presence_sys.add_spot_btn")
+                            : store.t("presence_sys.calibrate_area_btn")}
                         </button>
                       </div>`,
                     })}
@@ -727,11 +743,27 @@ export function renderSystemPresenceView(store: StudioStore): TemplateResult {
                             row.age_seconds !== null && row.age_seconds !== undefined
                               ? ` • ${fmtAgo(row.age_seconds, store.hass)}${row.is_fresh === false ? store.t("presence_sys.stale_suffix") : ""}`
                               : "";
+                          const rawRate = row.packet_rate_hz;
+                          const hasRate =
+                            rawRate !== null &&
+                            rawRate !== undefined &&
+                            Number.isFinite(Number(rawRate)) &&
+                            Number(rawRate) > 0;
+                          const ratePart = hasRate
+                            ? store.t("presence_sys.rate_suffix", {
+                                rate: fmtNumber(Number(rawRate), store.hass, 1),
+                              })
+                            : "";
+                          const isLowRate =
+                            Boolean(row.is_fresh) &&
+                            hasRate &&
+                            (row.packet_count ?? 0) >= 2 &&
+                            Number(rawRate) < 0.25;
                           const trimPart =
                             Math.abs(offVal) >= 0.1
                               ? store.t("presence_sys.trim_suffix", { offset: offTxt })
                               : "";
-                          const metaText = `${effTxt}${distPart}${agePart}${trimPart}`;
+                          const metaText = `${effTxt}${distPart}${agePart}${ratePart}${trimPart}`;
                           const isTrimOpen = Boolean(scannerSrc) && store.openProxyTrims.has(scannerSrc);
 
                           return html`<div class="signal-row ${row.is_winner ? "winner" : ""}">
@@ -741,6 +773,9 @@ export function renderSystemPresenceView(store: StudioStore): TemplateResult {
                                 <span class="chip">${scannerBadge}</span>
                                 ${!row.area_name
                                   ? html`<span class="chip chip-warning">${store.t("presence_sys.assign_area_in_ha")}</span>`
+                                  : nothing}
+                                ${isLowRate
+                                  ? html`<span class="chip chip-warning">${store.t("presence_sys.low_rate_chip")}</span>`
                                   : nothing}
                                 ${row.is_winner
                                   ? html`<span class="chip chip-primary">${store.t("presence_sys.active_winner")}</span>`

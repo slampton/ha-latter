@@ -499,6 +499,20 @@
           "description": "Wake a sleeping or screensaver display when switching pages. Bedtime Mode always forces silent navigation."
         }
       }
+    },
+    "dump_ble_diagnostics": {
+      "name": "Dump BLE diagnostics",
+      "description": "Return a live diagnostic snapshot of Bluetooth proxies, per-scanner filtered RSSI and metric distances, packet rates, and Person resolution.",
+      "fields": {
+        "target_device": {
+          "name": "Target device",
+          "description": "Optional Latter device to inspect. Leave blank to include all tracked Devices."
+        },
+        "include_untracked_scanners": {
+          "name": "Include unassigned scanners",
+          "description": "Include registered Bluetooth proxies not yet assigned to a Home Assistant Area."
+        }
+      }
     }
   }
 }

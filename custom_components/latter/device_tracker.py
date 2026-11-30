@@ -50,6 +50,8 @@ class LatterBleDeviceTracker(TrackerEntity):
             "closest_distance_m",
             "confidence_pct",
             "ref_power_dbm",
+            "last_seen",
+            "area_last_seen",
         }
     )
 
@@ -109,6 +111,8 @@ class LatterBleDeviceTracker(TrackerEntity):
             "rssi": attrs["rssi"],
             "match_method": attrs["match_method"],
             "assigned_person": attrs["assigned_person"],
+            "last_seen": attrs["last_seen"],
+            "area_last_seen": attrs["area_last_seen"],
         }
 
     async def async_added_to_hass(self) -> None:

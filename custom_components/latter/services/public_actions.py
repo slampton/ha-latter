@@ -1,10 +1,11 @@
-"""Registration and flattened handlers for the 6 public Latter user actions."""
+"""Registration and flattened handlers for the 7 public Latter user actions."""
 
 from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass
 import logging
+import time
 
 from homeassistant.core import (
     HomeAssistant,
@@ -14,13 +15,17 @@ from homeassistant.core import (
     callback,
 )
 from homeassistant.exceptions import ServiceValidationError
-from homeassistant.helpers import config_validation as cv
-from homeassistant.util.json import JsonObjectType
+from homeassistant.helpers import area_registry as ar, config_validation as cv
+from homeassistant.util import dt as dt_util
+from homeassistant.util.json import JsonObjectType, JsonValueType
 import probatio as vol
 
+from ..areas.registry import resolve_person_area_and_distance
 from ..const import (
+    CONF_BLE_SCANNER_OFFSETS,
     DOMAIN,
     PUBLIC_SERVICES,
+    SERVICE_DUMP_BLE_DIAGNOSTICS,
     SERVICE_INTERCOM_BROADCAST,
     SERVICE_NAVIGATE,
     SERVICE_NOTIFY,
@@ -32,11 +37,13 @@ from ..const import (
 )
 from ..coordinator import LatterCoordinator
 from ..groups.device_groups import async_reset_device
-from ..hub_registry import iter_coordinators
+from ..hub_registry import iter_coordinators, peek_global_config
 from ..identity import esphome_service
 from ..media.tts_queue import async_announce_on_targets, resolve_assist_satellite_entity
+from ..presence.ble_registry import current_ble_scanners, resolve_scanner_area_id
 from ..protocol_codec import utf8_safe_truncate
 from ..protocol_specs import normalize_navigate_route
+from ..studio.settings_cleaners import system_settings_view
 from .rpc_slots import (
     BASE_TARGET_FIELDS,
     async_execute_intercom_broadcast,
@@ -284,8 +291,142 @@ async def _async_handle_navigate(call: ServiceCall) -> None:
         await asyncio.gather(*(_nav_one(coord) for coord in target_coords))
 
 
+_SCANNER_STALE_DIAG_S = 90.0
+
+
+def _build_ble_scanners_diagnostic(
+    hass: HomeAssistant, now_mono: float, *, include_untracked: bool
+) -> list[JsonValueType]:
+    area_reg = ar.async_get(hass)
+    raw_offsets = peek_global_config(hass).get(CONF_BLE_SCANNER_OFFSETS, {})
+    offsets = (
+        {str(k).strip().upper(): float(v) for k, v in raw_offsets.items()}
+        if isinstance(raw_offsets, dict)
+        else {}
+    )
+    rows: list[JsonValueType] = []
+    for scanner in current_ble_scanners(hass):
+        source = str(getattr(scanner, "source", "") or "").strip().upper()
+        if not source:
+            continue
+        area_id = resolve_scanner_area_id(hass, source) or ""
+        if not include_untracked and not area_id:
+            continue
+        area_obj = area_reg.async_get_area(area_id) if area_id else None
+        dev_adv = getattr(scanner, "discovered_devices_and_advertisement_data", None)
+        timestamps = getattr(scanner, "discovered_device_timestamps", None)
+        last_age_s: float | None = None
+        if isinstance(timestamps, dict) and timestamps:
+            newest_ts = max(float(ts) for ts in timestamps.values())
+            last_age_s = round(max(0.0, now_mono - newest_ts), 1)
+        rows.append(
+            {
+                "source": source,
+                "name": str(getattr(scanner, "name", "") or source),
+                "area_id": area_id,
+                "area_name": area_obj.name if area_obj else "",
+                "floor_id": str(getattr(area_obj, "floor_id", "") or "")
+                if area_obj
+                else "",
+                "offset_db": round(offsets.get(source, 0.0), 1),
+                "discovered_count": len(dev_adv) if isinstance(dev_adv, dict) else 0,
+                "last_seen_age_s": last_age_s,
+                "is_stale": last_age_s is not None and last_age_s > _SCANNER_STALE_DIAG_S,
+            }
+        )
+    return rows
+
+
+def _build_ble_device_diagnostic(coord: LatterCoordinator) -> JsonObjectType:
+    area_name, attrs = coord.get_current_area_and_distance()
+    bt = coord.ble_tracker
+    scanner_rows: list[JsonValueType] = (
+        list(bt.get_scanner_calibration_telemetry()) if bt is not None else []
+    )
+    return {
+        "title": coord.device_title,
+        "kind": "ble_tag" if coord.is_ble_tag else "device",
+        "native_ble_tracking": coord.native_ble_tracking_enabled,
+        "assigned_person": coord.assigned_person,
+        "person_carry_rank": coord.person_carry_rank,
+        "is_usb_docked": coord.is_usb_docked,
+        "area_id": str(attrs.get("area_id") or ""),
+        "area_name": str(area_name),
+        "floor_id": str(attrs.get("floor_id") or ""),
+        "floor_name": str(attrs.get("floor_name") or ""),
+        "is_away": coord.is_device_away(),
+        "match_method": str(attrs.get("match_method") or ""),
+        "closest_scanner": str(attrs.get("closest_proxy") or ""),
+        "distance_m": attrs.get("distance_m"),
+        "rssi": attrs.get("rssi"),
+        "raw_rssi": attrs.get("raw_rssi"),
+        "ref_power_dbm": attrs.get("ref_power_dbm"),
+        "attenuation": coord.ble_attenuation,
+        "max_radius_m": coord.ble_max_radius_m,
+        "away_timeout_s": coord.ble_away_timeout_s,
+        "packets_seen": int(bt.packets_seen) if bt is not None else 0,
+        "last_seen": str(attrs.get("last_seen") or ""),
+        "area_last_seen": str(attrs.get("area_last_seen") or ""),
+        "scanners": scanner_rows,
+    }
+
+
+async def _async_handle_dump_ble_diagnostics(call: ServiceCall) -> ServiceResponse:
+    """Return a structured BLE diagnostic snapshot of scanners, filtered distances, and Person resolution."""
+    hass = call.hass
+    raw_target = str(call.data.get("target_device") or "").strip()
+    include_untracked = parse_bool(
+        call.data.get("include_untracked_scanners"), default=True
+    )
+    coords = (
+        [resolve_coordinator_from_call(hass, call)]
+        if raw_target
+        else sorted(iter_coordinators(hass), key=lambda c: c.device_slug)
+    )
+    now_mono = time.monotonic()
+    sys_view = system_settings_view(peek_global_config(hass))
+
+    devices_map: dict[str, JsonValueType] = {
+        coord.device_slug: _build_ble_device_diagnostic(coord) for coord in coords
+    }
+    person_ids = sorted(
+        {
+            coord.assigned_person
+            for coord in coords
+            if coord.assigned_person and coord.assigned_person.startswith("person.")
+        }
+    )
+    persons_map: dict[str, JsonValueType] = {}
+    for p_ent in person_ids:
+        p_area_name, p_attrs = resolve_person_area_and_distance(hass, p_ent)
+        persons_map[p_ent] = {
+            "area_id": str(p_attrs.get("area_id") or ""),
+            "area_name": str(p_area_name),
+            "floor_id": str(p_attrs.get("floor_id") or ""),
+            "floor_name": str(p_attrs.get("floor_name") or ""),
+            "source_device": str(p_attrs.get("source_device") or ""),
+            "distance_m": p_attrs.get("distance_m"),
+            "match_method": str(p_attrs.get("match_method") or ""),
+        }
+
+    return {
+        "generated_at": dt_util.utcnow().isoformat(timespec="seconds"),
+        "system_settings": {
+            "ble_attenuation": sys_view["ble_attenuation"],
+            "ble_max_radius_m": sys_view["ble_max_radius_m"],
+            "ble_max_velocity_mps": sys_view["ble_max_velocity_mps"],
+            "ble_away_timeout_s": sys_view["ble_away_timeout_s"],
+        },
+        "scanners": _build_ble_scanners_diagnostic(
+            hass, now_mono, include_untracked=include_untracked
+        ),
+        "devices": devices_map,
+        "persons": persons_map,
+    }
+
+
 async def async_setup_services(hass: HomeAssistant) -> None:
-    """Register ONLY the 6 public Latter user actions on `hass.services`."""
+    """Register ONLY the 7 public Latter user actions on `hass.services`."""
     if hass.services.has_service(DOMAIN, SERVICE_NOTIFY):
         return
 
@@ -372,6 +513,18 @@ async def async_setup_services(hass: HomeAssistant) -> None:
             }
         ),
     )
+    hass.services.async_register(
+        DOMAIN,
+        SERVICE_DUMP_BLE_DIAGNOSTICS,
+        _async_handle_dump_ble_diagnostics,
+        schema=vol.Schema(
+            {
+                **BASE_TARGET_FIELDS,
+                vol.Optional("include_untracked_scanners", default=True): cv.boolean,
+            }
+        ),
+        supports_response=SupportsResponse.ONLY,
+    )
 
 
 @callback
@@ -383,6 +536,6 @@ def _remove_service_if_present(hass: HomeAssistant, service: str) -> None:
 
 
 async def async_unload_services(hass: HomeAssistant) -> None:
-    """Unregister all 6 public Latter user actions from `hass.services`."""
+    """Unregister all 7 public Latter user actions from `hass.services`."""
     for svc in PUBLIC_SERVICES:
         _remove_service_if_present(hass, svc)

@@ -207,6 +207,8 @@ export interface BleSurveyRow {
   distance_m?: number | null;
   distance_ft?: number | null;
   age_seconds?: number | null;
+  packet_count?: number;
+  packet_rate_hz?: number | null;
   is_fresh?: boolean;
   is_winner: boolean;
 }
@@ -217,6 +219,8 @@ export interface BleAreaSignatureSummary {
   floor_id?: string | null;
   has_ble_proxy: boolean;
   has_signature: boolean;
+  spot_count?: number;
+  max_spots?: number;
   scanner_count: number;
   sample_count: number;
   captured_at: string;
@@ -351,6 +355,9 @@ export interface DeviceConfig {
   ble_category?: "auto" | "phone" | "ble_tag" | string;
   effective_ble_category?: "phone" | "ble_tag" | "" | string;
   ble_ref_power?: number | null;
+  ble_device_attenuation?: number | null;
+  ble_device_max_radius_m?: number | null;
+  ble_device_away_timeout_s?: number | null;
   assigned_person?: string;
   ble_auto_switch?: boolean;
   sync_device_area?: boolean;

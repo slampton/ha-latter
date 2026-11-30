@@ -85,6 +85,7 @@ from ..identity import (
 )
 from ..presence.area_fusion import area_fusion_sensor_choices
 from ..presence.ble_fabric import get_ble_fabric
+from ..presence.ble_math import MAX_SIGNATURE_SPOTS, extract_signature_spots
 from ..protocol_policy import hash_security_pin
 from ..wallpapers.media_import import (
     import_media_photos_sync,
@@ -1414,16 +1415,39 @@ async def _cmd_capture_ble_area_signature(
             "No fresh Bluetooth proxy readings yet for this Device — wait a few seconds and try again",
         )
 
+    mode = str(body.get("mode") or "add").strip().lower()
+    if mode not in ("add", "replace"):
+        raise StudioCommandError("invalid_format", f"Unknown signature capture mode '{mode}'")
+
+    captured_at = dt_util.utcnow().isoformat(timespec="seconds")
+    new_spot = {
+        "scanners": scanners_sig,
+        "captured_at": captured_at,
+        "sample_count": sum(int(v.get("n", 1)) for v in scanners_sig.values()),
+    }
+
     async with get_system_config_lock(hass):
         live_cfg = get_global_config(hass)
         raw_sigs = live_cfg.get(CONF_BLE_AREA_SIGNATURES)
         signatures = dict(raw_sigs) if isinstance(raw_sigs, dict) else {}
+        existing_spots = (
+            []
+            if mode == "replace"
+            else extract_signature_spots(signatures.get(target_area_id))
+        )
+        next_spots = [*existing_spots, new_spot][-MAX_SIGNATURE_SPOTS:]
         signatures[target_area_id] = {
+            "spots": next_spots,
             "scanners": scanners_sig,
-            "captured_at": dt_util.utcnow().isoformat(timespec="seconds"),
-            "sample_count": sum(int(v.get("n", 1)) for v in scanners_sig.values()),
+            "captured_at": captured_at,
+            "sample_count": sum(
+                int(sp["sample_count"])
+                for sp in next_spots
+                if isinstance(sp.get("sample_count"), int)
+            ),
         }
         await async_save_and_broadcast_global_config(hass, {CONF_BLE_AREA_SIGNATURES: signatures})
+    get_ble_fabric(hass).notify_ble_areas_changed()
     survey_coord.async_set_active_area(
         target_area_id, handoff_media=False, sync_device_registry=True
     )
@@ -1787,6 +1811,7 @@ SYSTEM_COMMAND_SCHEMAS: dict[str, vol.Schema] = {
     "capture_ble_area_signature": _schema({
         vol.Optional("area_id"): _str_cap(128),
         vol.Optional("survey_subentry_id"): _str_cap(128),
+        vol.Optional("mode"): _str_cap(16),
     }),
     "clear_ble_area_signature": _schema({vol.Optional("area_id"): _str_cap(128)}),
     "check_system_updates": _schema({}),

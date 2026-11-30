@@ -228,3 +228,22 @@ navigate:
       default: true
       selector:
         boolean:
+
+dump_ble_diagnostics:
+  name: Dump BLE diagnostics
+  description: Return a live diagnostic snapshot of registered Bluetooth proxies, per-scanner filtered RSSI and metric distances, packet rates, Area match scores, and canonical Person resolution for troubleshooting or external tools.
+  fields:
+    target_device:
+      name: Target device
+      description: Optional Latter device slug or Home Assistant device ID to inspect. Leave blank to dump all tracked Devices and scanners.
+      required: false
+      selector:
+        device:
+          integration: latter
+    include_untracked_scanners:
+      name: Include unassigned scanners
+      description: Include registered Bluetooth proxies that are not yet assigned to a Home Assistant Area (default true).
+      required: false
+      default: true
+      selector:
+        boolean:

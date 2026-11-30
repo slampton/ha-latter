@@ -200,6 +200,7 @@ DEVICE_SETTING_KEYS: Final[tuple[str, ...]] = (
     "wallpaper_favorites", "wallpaper_cycle_minutes",
     "screensaver_photo_ids", "screensaver_cycle_minutes",
     "device_custom_color", "area_follow_dwell_s", "ble_ref_power",
+    "ble_device_attenuation", "ble_device_max_radius_m", "ble_device_away_timeout_s",
     *DEVICE_PREF_KEYS,
 )
 
@@ -760,6 +761,38 @@ def _clean_device_ble_ref_power(raw_ref: object) -> int | None:
     return max(BLE_REF_POWER_MIN_DBM, min(BLE_REF_POWER_MAX_DBM, round(ref_f)))
 
 
+def _clean_nullable_device_float(
+    raw: object, key: str, lo: float, hi: float, ndigits: int
+) -> float | None:
+    if raw is None or (isinstance(raw, str) and not raw.strip()):
+        return None
+    if isinstance(raw, bool) or not isinstance(raw, (int, float, str)):
+        raise SettingsScopeError(f"{key} must be a number in {lo}..{hi}")
+    try:
+        fval = float(raw)
+    except (TypeError, ValueError) as err:
+        raise SettingsScopeError(f"Invalid {key}: {err}") from None
+    if not math.isfinite(fval):
+        raise SettingsScopeError(f"{key} must be a finite number")
+    return round(max(lo, min(hi, fval)), ndigits)
+
+
+def _clean_nullable_device_int(
+    raw: object, key: str, lo: int, hi: int
+) -> int | None:
+    if raw is None or (isinstance(raw, str) and not raw.strip()):
+        return None
+    if isinstance(raw, bool) or not isinstance(raw, (int, float, str)):
+        raise SettingsScopeError(f"{key} must be an integer in {lo}..{hi}")
+    try:
+        fval = float(raw)
+    except (TypeError, ValueError) as err:
+        raise SettingsScopeError(f"Invalid {key}: {err}") from None
+    if not math.isfinite(fval):
+        raise SettingsScopeError(f"{key} must be a finite number")
+    return max(lo, min(hi, round(fval)))
+
+
 def _clean_device_pools_and_ble(incoming: Mapping[str, object], out: dict[str, SettingValue]) -> None:
     for pool_mode_key in ("wallpaper_mode", "screensaver_photo_mode"):
         if pool_mode_key in out:
@@ -785,6 +818,29 @@ def _clean_device_pools_and_ble(incoming: Mapping[str, object], out: dict[str, S
 
     if "ble_ref_power" in incoming:
         out["ble_ref_power"] = _clean_device_ble_ref_power(incoming["ble_ref_power"])
+    if "ble_device_attenuation" in incoming:
+        out["ble_device_attenuation"] = _clean_nullable_device_float(
+            incoming["ble_device_attenuation"],
+            "ble_device_attenuation",
+            BLE_ATTENUATION_MIN,
+            BLE_ATTENUATION_MAX,
+            2,
+        )
+    if "ble_device_max_radius_m" in incoming:
+        out["ble_device_max_radius_m"] = _clean_nullable_device_float(
+            incoming["ble_device_max_radius_m"],
+            "ble_device_max_radius_m",
+            BLE_MAX_RADIUS_MIN_M,
+            BLE_MAX_RADIUS_MAX_M,
+            1,
+        )
+    if "ble_device_away_timeout_s" in incoming:
+        out["ble_device_away_timeout_s"] = _clean_nullable_device_int(
+            incoming["ble_device_away_timeout_s"],
+            "ble_device_away_timeout_s",
+            BLE_AWAY_TIMEOUT_MIN_S,
+            BLE_AWAY_TIMEOUT_MAX_S,
+        )
 
 
 def _clean_device_lists_and_shortcuts(incoming: Mapping[str, object], out: dict[str, SettingValue]) -> None:

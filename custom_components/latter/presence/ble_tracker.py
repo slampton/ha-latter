@@ -16,6 +16,7 @@ from homeassistant.helpers import (
     entity_registry as er,
 )
 from homeassistant.helpers.event import async_call_later, async_track_state_change_event
+from homeassistant.util import dt as dt_util
 
 from ..const import (
     DEFAULT_BLE_ATTENUATION,
@@ -34,6 +35,9 @@ from .ble_math import (
     KALMAN_MEASUREMENT_VAR,
     RSSI_HYSTERESIS_DEADBAND_DBM,
     SIGNATURE_CAPTURE_WINDOW_SECONDS,
+    SIGNATURE_ERR_SLOPE,
+    SIGNATURE_MATCH_BONUS_DB,
+    SIGNATURE_MAX_COMBINED_ERR_DB,
     SIGNATURE_PEAK_SCORE_DBM,
     SIGNATURE_RING_MAX_SAMPLES,
     SIGNATURE_RING_WINDOW_SECONDS,
@@ -47,6 +51,7 @@ from .ble_math import (
     continuous_distance_m,
     decide_area,
     distance_m_to_norm_dbm,
+    extract_signature_spots,
     resolve_companion_tx_ref_power_dbm,
     rssi_to_distance_m,
     safe_rssi_int,
@@ -390,9 +395,24 @@ def score_signature_vector(
             abs_rmse_db + missing_penalty + unexpected_penalty + single_pen
         )
 
+    if combined_err_db > SIGNATURE_MAX_COMBINED_ERR_DB:
+        return None
+
+    max_spot_mu = max(
+        (
+            float(st.get("mean", -75.0))
+            for st in sig_scanners.values()
+            if isinstance(st, Mapping)
+        ),
+        default=-75.0,
+    )
+    spot_peak_dbm = min(
+        SIGNATURE_PEAK_SCORE_DBM,
+        max_spot_mu + SIGNATURE_MATCH_BONUS_DB,
+    )
     min_age_s = min(fresh_ages[s] for s in matched_srcs)
     decay_db = SILENCE_DECAY_DB_PER_S * max(0.0, min_age_s - SILENCE_GRACE_SECONDS)
-    score = SIGNATURE_PEAK_SCORE_DBM - (1.35 * combined_err_db) - decay_db
+    score = spot_peak_dbm - (SIGNATURE_ERR_SLOPE * combined_err_db) - decay_db
     if is_cross_floor(area_id):
         score -= CROSS_FLOOR_ATTENUATION_DB
 
@@ -401,6 +421,43 @@ def score_signature_vector(
         key=lambda s: (-round(fresh_norm[s], _SCORE_ROUND_DIGITS), s),
     )
     return score, best_src
+
+
+def score_signature_area(
+    area_id: str,
+    sig: Mapping[str, Any],
+    *,
+    fresh_norm: Mapping[str, float],
+    fresh_ages: Mapping[str, float],
+    resolve_scanner_area: Callable[[str], str | None],
+    is_cross_floor: Callable[[str], bool],
+) -> tuple[float, str, Mapping[str, Any]] | None:
+    """Evaluate all saved training spots for `area_id` and return the highest-scoring spot."""
+    spots = sig.get("spots")
+    spot_list: list[Mapping[str, Any]] = (
+        [sp for sp in spots if isinstance(sp, Mapping)]
+        if isinstance(spots, list) and spots
+        else [sig]
+    )
+    best: tuple[float, str, Mapping[str, Any]] | None = None
+    for spot in spot_list:
+        res = score_signature_vector(
+            area_id,
+            spot,
+            fresh_norm=fresh_norm,
+            fresh_ages=fresh_ages,
+            resolve_scanner_area=resolve_scanner_area,
+            is_cross_floor=is_cross_floor,
+        )
+        if res is None:
+            continue
+        sp_score, sp_best_src = res
+        sp_scanners = spot.get("scanners")
+        if not isinstance(sp_scanners, Mapping):
+            continue
+        if best is None or sp_score > best[0]:
+            best = (sp_score, sp_best_src, sp_scanners)
+    return best
 
 
 def _clean_scanner_offsets(offsets: Mapping[str, float]) -> dict[str, float]:
@@ -419,28 +476,24 @@ def _clean_area_signatures_map(
 ) -> dict[str, dict[str, Any]]:
     cleaned: dict[str, dict[str, Any]] = {}
     for area_id, sig in area_signatures.items():
-        raw_sc = sig.get("scanners") if (area_id and isinstance(sig, Mapping)) else None
-        if not isinstance(raw_sc, Mapping) or not raw_sc:
+        if not area_id:
             continue
-        norm_sc: dict[str, dict[str, float | int]] = {}
-        for src, stats in raw_sc.items():
-            s_key = str(src or "").strip().upper()
-            if not s_key or not isinstance(stats, Mapping):
-                continue
-            try:
-                norm_sc[s_key] = {
-                    "mean": float(stats.get("mean", -75.0)),
-                    "std": max(2.5, float(stats.get("std", 3.5))),
-                    "n": max(1, int(stats.get("n", 1))),
-                }
-            except (TypeError, ValueError):
-                continue
-        if norm_sc and isinstance(sig, Mapping):
-            cleaned[str(area_id)] = {
-                "scanners": norm_sc,
-                "captured_at": str(sig.get("captured_at") or ""),
-                "sample_count": int(sig.get("sample_count") or len(norm_sc)),
-            }
+        spots = extract_signature_spots(sig)
+        if not spots:
+            continue
+        latest_scanners = spots[-1]["scanners"]
+        latest_captured = str(spots[-1].get("captured_at") or "")
+        total_samples = sum(
+            cnt
+            for sp in spots
+            if isinstance(cnt := sp.get("sample_count"), int)
+        )
+        cleaned[str(area_id)] = {
+            "spots": spots,
+            "scanners": latest_scanners,
+            "captured_at": latest_captured,
+            "sample_count": total_samples,
+        }
     return cleaned
 
 
@@ -543,6 +596,8 @@ class LatterNativeBleTracker:
         self.match_method: str = ""
         self.packets_seen: int = 0
         self.last_packet_monotonic: float = 0.0
+        self.last_seen_iso: str = ""
+        self.area_last_seen_iso: str = ""
         self._started_monotonic: float = now_init
         self._ble_wake_monotonic: float = 0.0
         self._last_switch_monotonic: float = 0.0
@@ -550,6 +605,11 @@ class LatterNativeBleTracker:
         self.winning_rssi: int | None = None
         self.winning_raw_rssi: int | None = None
         self.winning_distance_m: float | None = None
+
+    @property
+    def last_switch_monotonic(self) -> float:
+        """Return monotonic timestamp of the most recent confirmed Area transition."""
+        return self._last_switch_monotonic
 
     @property
     def raw_slug(self) -> str:
@@ -1275,6 +1335,8 @@ class LatterNativeBleTracker:
         dist_m: float | None = None
         age_s: int | None = None
         is_fresh = False
+        packet_count = int(st.packet_count) if st is not None else 0
+        packet_rate_hz: float | None = None
         if obs_sample is not None and obs_sample[2] <= SURVEY_RETENTION_SECONDS:
             raw_rssi, x_val, elapsed = obs_sample
             filtered_rssi = round(x_val, 1)
@@ -1283,6 +1345,21 @@ class LatterNativeBleTracker:
             dist_m = rssi_to_distance_m(norm_dbm, attenuation=self._attenuation)
             age_s = round(elapsed)
             is_fresh = elapsed <= STALE_PROXY_SECONDS
+            if st is not None and st.ring_buffer:
+                recent_ts = [
+                    ts
+                    for ts, _val in st.ring_buffer
+                    if (now - ts) <= SIGNATURE_CAPTURE_WINDOW_SECONDS
+                ]
+                if len(recent_ts) >= _MIN_PAIR_SCANNERS:
+                    span_s = max(1.0, recent_ts[-1] - recent_ts[0])
+                    packet_rate_hz = round(len(recent_ts) / span_s, 2)
+                elif len(recent_ts) == 1:
+                    packet_rate_hz = round(
+                        1.0 / max(1.0, now - recent_ts[0]), 2
+                    )
+                else:
+                    packet_rate_hz = 0.0
 
         return {
             "scanner_source": src,
@@ -1295,6 +1372,8 @@ class LatterNativeBleTracker:
             "effective_rssi": effective_rssi,
             "distance_m": dist_m,
             "age_seconds": age_s,
+            "packet_count": packet_count,
+            "packet_rate_hz": packet_rate_hz,
             "is_fresh": is_fresh,
             "is_winner": bool(is_fresh and self.current_area_id and src == winner_src),
         }
@@ -1417,6 +1496,7 @@ class LatterNativeBleTracker:
         )
         self.last_packet_monotonic = max(self.last_packet_monotonic, obs_time)
         self.packets_seen += 1
+        self.last_seen_iso = dt_util.utcnow().isoformat(timespec="seconds")
 
         if self._esphome_device_id and not self._target_mac_ints and self.packets_seen <= _EARLY_MAC_DISCOVERY_PKTS:
             self._target_mac_ints = discover_target_device_macs(self.hass, self._esphome_device_id)
@@ -1488,7 +1568,7 @@ class LatterNativeBleTracker:
             area_packet_counts[a_id] = sum(item[2].packet_count for item in cand_list)
 
         for sig_area_id, sig in self._area_signatures.items():
-            sig_res = score_signature_vector(
+            sig_res = score_signature_area(
                 sig_area_id,
                 sig,
                 fresh_norm=fresh_norm,
@@ -1498,8 +1578,7 @@ class LatterNativeBleTracker:
             )
             if sig_res is None:
                 continue
-            sig_score, sig_best_src = sig_res
-            sig_scanners = sig.get("scanners", {})
+            sig_score, sig_best_src, sig_scanners = sig_res
             if (
                 sig_area_id in scores
                 and len(fresh_norm) < _MIN_CORROBORATED_SCANNERS
@@ -1581,6 +1660,7 @@ class LatterNativeBleTracker:
         if not self.closest_scanner and latest_source:
             self.closest_scanner = latest_source
         self._last_switch_monotonic = now
+        self.area_last_seen_iso = dt_util.utcnow().isoformat(timespec="seconds")
         self._on_area_detected(best_area, self.closest_scanner)
         if fabric is not None:
             fabric.emit_survey_delta(self)

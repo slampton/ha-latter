@@ -15,9 +15,14 @@ import { focusSafe, html, nothing, type TemplateResult } from "../lib/lit.js";
 import type { StudioStore } from "../state/store.js";
 import { fmtNumber } from "../utils/format.js";
 
+const METERS_TO_FEET = 3.28084;
+
 export function renderDevicePresenceView(store: StudioStore): TemplateResult {
   const data = store.state;
   const cfg = data?.config || {};
+  const sysCfg = data?.system_config;
+  const unitLength = String(store.hass?.config?.unit_system?.length || "").toLowerCase();
+  const isImperial = unitLength === "mi" || unitLength === "ft";
   const isBleOnly = cfg.kind === "ble_tag";
   const bleTracking = isBleOnly || Boolean(cfg.native_ble_tracking);
 
@@ -229,7 +234,171 @@ export function renderDevicePresenceView(store: StudioStore): TemplateResult {
                           )}
                       />
                     </div>`
-                  : nothing}`,
+                  : nothing}
+                ${(() => {
+                  const sysAtten = Number(sysCfg?.ble_attenuation ?? 2.2);
+                  const sysRadiusM = Number(sysCfg?.ble_max_radius_m ?? 12);
+                  const sysRadiusDisp = isImperial
+                    ? `${fmtNumber(Math.round(sysRadiusM * METERS_TO_FEET * 10) / 10, store.hass, 1)} ft`
+                    : `${fmtNumber(sysRadiusM, store.hass, 1)} m`;
+                  const sysAwayS = Number(sysCfg?.ble_away_timeout_s ?? 180);
+                  const devAttenVal =
+                    cfg.ble_device_attenuation !== null && cfg.ble_device_attenuation !== undefined
+                      ? String(cfg.ble_device_attenuation)
+                      : "";
+                  const devRadiusVal =
+                    cfg.ble_device_max_radius_m !== null &&
+                    cfg.ble_device_max_radius_m !== undefined
+                      ? String(
+                          isImperial
+                            ? Math.round(
+                                Number(cfg.ble_device_max_radius_m) * METERS_TO_FEET * 10,
+                              ) / 10
+                            : cfg.ble_device_max_radius_m,
+                        )
+                      : "";
+                  const devAwayVal =
+                    cfg.ble_device_away_timeout_s !== null &&
+                    cfg.ble_device_away_timeout_s !== undefined
+                      ? String(cfg.ble_device_away_timeout_s)
+                      : "";
+                  return html`<details class="sub-collapsible">
+                    <summary>${store.t("dev_presence.advanced_overrides")}</summary>
+                    <div class="stack">
+                      <div class="stacked-field">
+                        <label for="cfg-ble_device_attenuation">
+                          ${store.t("dev_presence.override_attenuation_label")}
+                        </label>
+                        <input
+                          type="number"
+                          id="cfg-ble_device_attenuation"
+                          min="1.5"
+                          max="4.5"
+                          step="0.1"
+                          aria-describedby="ble-dev-atten-help"
+                          placeholder=${store.t("dev_presence.system_default_placeholder", {
+                            val: fmtNumber(sysAtten, store.hass, 1),
+                          })}
+                          .value=${focusSafe(devAttenVal)}
+                          @change=${(ev: Event) => {
+                            const raw = (ev.currentTarget as HTMLInputElement).value.trim();
+                            if (raw === "") {
+                              store.entity.stageDeviceSetting(
+                                "ble_device_attenuation",
+                                null,
+                                "cfg-ble_device_attenuation",
+                              );
+                              return;
+                            }
+                            const num = Number(raw);
+                            if (Number.isFinite(num)) {
+                              store.entity.stageDeviceSetting(
+                                "ble_device_attenuation",
+                                Math.max(1.5, Math.min(4.5, Math.round(num * 100) / 100)),
+                                "cfg-ble_device_attenuation",
+                              );
+                            }
+                          }}
+                        />
+                        <span id="ble-dev-atten-help" class="help-text">
+                          ${store.t("dev_presence.override_attenuation_help", {
+                            val: fmtNumber(sysAtten, store.hass, 1),
+                          })}
+                        </span>
+                      </div>
+                      <div class="stacked-field">
+                        <label for="cfg-ble_device_max_radius_m">
+                          ${isImperial
+                            ? store.t("dev_presence.override_max_radius_ft_label")
+                            : store.t("dev_presence.override_max_radius_label")}
+                        </label>
+                        <input
+                          type="number"
+                          id="cfg-ble_device_max_radius_m"
+                          min=${isImperial ? "6.5" : "2"}
+                          max=${isImperial ? "164" : "50"}
+                          step=${isImperial ? "1" : "0.5"}
+                          aria-describedby="ble-dev-radius-help"
+                          placeholder=${store.t("dev_presence.system_default_placeholder", {
+                            val: sysRadiusDisp,
+                          })}
+                          .value=${focusSafe(devRadiusVal)}
+                          @change=${(ev: Event) => {
+                            const raw = (ev.currentTarget as HTMLInputElement).value.trim();
+                            if (raw === "") {
+                              store.entity.stageDeviceSetting(
+                                "ble_device_max_radius_m",
+                                null,
+                                "cfg-ble_device_max_radius_m",
+                              );
+                              return;
+                            }
+                            const num = Number(raw);
+                            if (Number.isFinite(num)) {
+                              const meters = isImperial
+                                ? Math.max(
+                                    2,
+                                    Math.min(50, Math.round((num / METERS_TO_FEET) * 10) / 10),
+                                  )
+                                : Math.max(2, Math.min(50, Math.round(num * 10) / 10));
+                              store.entity.stageDeviceSetting(
+                                "ble_device_max_radius_m",
+                                meters,
+                                "cfg-ble_device_max_radius_m",
+                              );
+                            }
+                          }}
+                        />
+                        <span id="ble-dev-radius-help" class="help-text">
+                          ${store.t("dev_presence.override_max_radius_help", {
+                            val: sysRadiusDisp,
+                          })}
+                        </span>
+                      </div>
+                      <div class="stacked-field">
+                        <label for="cfg-ble_device_away_timeout_s">
+                          ${store.t("dev_presence.override_away_timeout_label")}
+                        </label>
+                        <input
+                          type="number"
+                          id="cfg-ble_device_away_timeout_s"
+                          min="30"
+                          max="900"
+                          step="15"
+                          aria-describedby="ble-dev-away-help"
+                          placeholder=${store.t("dev_presence.system_default_placeholder", {
+                            val: `${fmtNumber(sysAwayS, store.hass, 0)} s`,
+                          })}
+                          .value=${focusSafe(devAwayVal)}
+                          @change=${(ev: Event) => {
+                            const raw = (ev.currentTarget as HTMLInputElement).value.trim();
+                            if (raw === "") {
+                              store.entity.stageDeviceSetting(
+                                "ble_device_away_timeout_s",
+                                null,
+                                "cfg-ble_device_away_timeout_s",
+                              );
+                              return;
+                            }
+                            const num = Number(raw);
+                            if (Number.isFinite(num)) {
+                              store.entity.stageDeviceSetting(
+                                "ble_device_away_timeout_s",
+                                Math.max(30, Math.min(900, Math.round(num))),
+                                "cfg-ble_device_away_timeout_s",
+                              );
+                            }
+                          }}
+                        />
+                        <span id="ble-dev-away-help" class="help-text">
+                          ${store.t("dev_presence.override_away_timeout_help", {
+                            val: fmtNumber(sysAwayS, store.hass, 0),
+                          })}
+                        </span>
+                      </div>
+                    </div>
+                  </details>`;
+                })()}`,
             })
           : nothing}
       </div>

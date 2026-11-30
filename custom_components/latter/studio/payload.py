@@ -38,6 +38,9 @@ from ..const import (
     CONF_BLE_AUTO_SWITCH,
     CONF_BLE_BEACON_UUID,
     CONF_BLE_CATEGORY,
+    CONF_BLE_DEVICE_ATTENUATION,
+    CONF_BLE_DEVICE_AWAY_TIMEOUT_S,
+    CONF_BLE_DEVICE_MAX_RADIUS_M,
     CONF_BLE_REF_POWER,
     CONF_BLE_TARGET_ADDRESS,
     CONF_BROADCAST_SPEAKER_ENTITIES,
@@ -2301,6 +2304,9 @@ def _build_device_config_data(
             if coordinator.ble_ref_power is not None
             else None
         ),
+        CONF_BLE_DEVICE_ATTENUATION: coordinator.ble_device_attenuation,
+        CONF_BLE_DEVICE_MAX_RADIUS_M: coordinator.ble_device_max_radius_m,
+        CONF_BLE_DEVICE_AWAY_TIMEOUT_S: coordinator.ble_device_away_timeout_s,
         CONF_ASSIGNED_PERSON: coordinator.assigned_person,
         CONF_BLE_AUTO_SWITCH: coordinator.ble_auto_switch_enabled,
         CONF_SYNC_DEVICE_AREA: coordinator.sync_device_area_enabled,

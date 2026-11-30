@@ -110,6 +110,13 @@
         "route",
         "wake"
       ]
+    },
+    "dump_ble_diagnostics": {
+      "description": "Return a live diagnostic snapshot of registered Bluetooth proxies, per-scanner filtered RSSI and metric distances, packet rates, Area match scores, and canonical Person resolution for troubleshooting or external tools.",
+      "fields": [
+        "target_device",
+        "include_untracked_scanners"
+      ]
     }
   },
   "catalog_ui": {

@@ -26,6 +26,10 @@ PATH_LOSS_EXPONENT: Final = DEFAULT_BLE_ATTENUATION
 CORROBORATION_BONUS_DB: Final = 1.5
 CORROBORATION_MIN_DBM: Final = -82.0
 SIGNATURE_PEAK_SCORE_DBM: Final = -45.0
+SIGNATURE_MATCH_BONUS_DB: Final = 6.5
+SIGNATURE_ERR_SLOPE: Final = 1.75
+SIGNATURE_MAX_COMBINED_ERR_DB: Final = 11.0
+MAX_SIGNATURE_SPOTS: Final = 6
 SIGNATURE_RING_WINDOW_SECONDS: Final = 12.0
 SIGNATURE_CAPTURE_WINDOW_SECONDS: Final = 15.0
 SIGNATURE_RING_MAX_SAMPLES: Final = 32
@@ -262,3 +266,59 @@ class AreaFollowDwell:
             return False
         self.cancel()
         return True
+
+
+def _normalize_spot_scanners(raw_sc: object) -> dict[str, dict[str, float | int]]:
+    """Normalize a single Area signature spot's `{scanner_source: {mean, std, n}}` map."""
+    if not isinstance(raw_sc, Mapping) or not raw_sc:
+        return {}
+    norm_sc: dict[str, dict[str, float | int]] = {}
+    for src, stats in raw_sc.items():
+        s_key = str(src or "").strip().upper()
+        if not s_key or not isinstance(stats, Mapping):
+            continue
+        try:
+            mean_v = float(stats.get("mean", -75.0))
+            std_v = max(2.5, float(stats.get("std", 3.5)))
+            n_v = max(1, int(stats.get("n", 1)))
+        except (TypeError, ValueError):
+            continue
+        if math.isfinite(mean_v) and math.isfinite(std_v):
+            norm_sc[s_key] = {"mean": round(mean_v, 1), "std": round(std_v, 1), "n": n_v}
+    return norm_sc
+
+
+def extract_signature_spots(sig: object) -> list[dict[str, object]]:
+    """Return up to `MAX_SIGNATURE_SPOTS` normalized multi-scanner spots from an Area signature."""
+    if not isinstance(sig, Mapping):
+        return []
+    raw_spots = sig.get("spots")
+    candidates: list[Mapping[str, object]]
+    if isinstance(raw_spots, list) and raw_spots:
+        candidates = [sp for sp in raw_spots if isinstance(sp, Mapping)]
+    else:
+        candidates = [sig]
+    spots: list[dict[str, object]] = []
+    for cand in candidates:
+        norm_sc = _normalize_spot_scanners(cand.get("scanners"))
+        if not norm_sc:
+            continue
+        raw_cnt = cand.get("sample_count")
+        try:
+            sample_count = (
+                int(raw_cnt)
+                if isinstance(raw_cnt, (int, float, str)) and not isinstance(raw_cnt, bool)
+                else 0
+            )
+        except (TypeError, ValueError):
+            sample_count = 0
+        if sample_count <= 0:
+            sample_count = sum(int(v["n"]) for v in norm_sc.values())
+        spots.append(
+            {
+                "scanners": norm_sc,
+                "captured_at": str(cand.get("captured_at") or sig.get("captured_at") or ""),
+                "sample_count": sample_count,
+            }
+        )
+    return spots[-MAX_SIGNATURE_SPOTS:]

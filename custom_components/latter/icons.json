@@ -116,6 +116,9 @@
     }
   },
   "services": {
+    "dump_ble_diagnostics": {
+      "service": "mdi:radar"
+    },
     "intercom_broadcast": {
       "service": "mdi:bullhorn-outline"
     },

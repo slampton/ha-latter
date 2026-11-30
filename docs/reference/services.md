@@ -2,7 +2,7 @@
 
 Latter separates its service surface cleanly into two layers ([`services/`](../../custom_components/latter/services/), [`services.yaml`](../../custom_components/latter/services.yaml)):
 
-1. **6 Public Home Assistant Actions (`hass.services` under `latter.*`):** `latter.notify`, `latter.intercom_broadcast`, `latter.set_active_area`, `latter.set_active_speaker`, `latter.reset_device`, and `latter.navigate`—registered for Home Assistant automations, scripts, and Developer Tools.
+1. **7 Public Home Assistant Actions (`hass.services` under `latter.*`):** `latter.notify`, `latter.intercom_broadcast`, `latter.set_active_area`, `latter.set_active_speaker`, `latter.reset_device`, `latter.navigate`, and `latter.dump_ble_diagnostics`—registered for Home Assistant automations, scripts, and Developer Tools.
 2. **20 Private Bound-Device Wire RPCs (`LatterRpcDispatcher`):** invoked strictly by bound ESPHome displays over their Zero-Privilege **System: RPC Outbox** (`LatterRpcReceiver` in `services/rpc_receiver.py` -> private `LatterRpcDispatcher` in `services/rpc_dispatcher.py`, authenticated by bound `esphome_device_id` so `allow_service_calls` is never required and internal wire RPCs never pollute `hass.services`).
 
 ---
@@ -56,6 +56,14 @@ Switches one or more Latter displays to any canonical Protocol v3 page or subpag
 | `route` | string | **required** | Canonical Latter route token (validated against `protocol_v3.json`; unknown routes raise `ServiceValidationError`) |
 | `wake` | bool | `true` | Sends `nav:<route>` when `true` or `nav_silent:<route>` when `false`; **Bedtime Mode** (`bedtime_active`) always forces `nav_silent:<route>` so bedroom displays stay dark |
 | `target_device` | string | — | Device slug, device ID, `all`, `occupied_areas`, or `person.<id>`. Multi-target calls skip sleeping/offline displays without aborting; explicit single-device calls raise an error if offline |
+
+### `latter.dump_ble_diagnostics`
+Response-only diagnostic action (`SupportsResponse.ONLY`) returning a structured JSON snapshot of registered Bluetooth proxies, per-scanner filtered RSSI, metric distances (`distance_m`), packet counts/rates (`packet_rate_hz`), `last_seen` / `area_last_seen` timestamps, active overrides, and canonical Person resolution.
+
+| Field | Type | Default | Notes |
+| :--- | :--- | :--- | :--- |
+| `target_device` | string | — | Optional Device slug or HA device ID; omit to dump all tracked Devices and scanners |
+| `include_untracked_scanners` | bool | `true` | Include registered HA Bluetooth proxies not yet assigned to an Area |
 
 ---
 

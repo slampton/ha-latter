@@ -7,6 +7,7 @@ from collections.abc import Callable, Coroutine, Mapping, Sequence
 from datetime import date, datetime, timedelta
 import json
 import logging
+import math
 import secrets
 import time
 from typing import Any
@@ -56,6 +57,9 @@ from ..const import (
     CONF_BLE_AWAY_TIMEOUT_S,
     CONF_BLE_BEACON_UUID,
     CONF_BLE_CATEGORY,
+    CONF_BLE_DEVICE_ATTENUATION,
+    CONF_BLE_DEVICE_AWAY_TIMEOUT_S,
+    CONF_BLE_DEVICE_MAX_RADIUS_M,
     CONF_BLE_MAX_RADIUS_M,
     CONF_BLE_MAX_VELOCITY_MPS,
     CONF_BLE_REF_POWER,
@@ -204,7 +208,7 @@ from ..media.playback import (
 from ..media.state_payload import build_active_media_payload
 from ..presence.ble_discovery import classify_ble_target_category
 from ..presence.ble_fabric import get_ble_fabric
-from ..presence.ble_math import TX_POWER_1M_DBM
+from ..presence.ble_math import TX_POWER_1M_DBM, extract_signature_spots
 from ..presence.ble_registry import (
     get_ble_proxy_area_ids,
     get_ble_signature_area_ids,
@@ -397,6 +401,9 @@ _PRESENCE_OPTION_KEYS: tuple[str, ...] = (
     CONF_BLE_TARGET_ADDRESS,
     CONF_BLE_CATEGORY,
     CONF_BLE_REF_POWER,
+    CONF_BLE_DEVICE_ATTENUATION,
+    CONF_BLE_DEVICE_MAX_RADIUS_M,
+    CONF_BLE_DEVICE_AWAY_TIMEOUT_S,
     CONF_AREA_FOLLOW_DWELL_S,
 )
 
@@ -1421,6 +1428,28 @@ class LatterCoordinator:
         return manifest_is_roaming(self.hardware_manifest)
 
     @property
+    def is_usb_docked(self) -> bool:
+        """Return True when a Latter Device is currently on USB power or charging."""
+        if self.is_ble_tag:
+            return False
+        for suffix in ("_usb_power_connected", "_battery_charging"):
+            eid = self.device_entity("binary_sensor", suffix)
+            if eid and (st := self.hass.states.get(eid)) is not None and st.state == "on":
+                return True
+        return False
+
+    @property
+    def person_carry_rank(self) -> int:
+        """Return deterministic carry-priority rank (0..5) for multi-device Person arbitration."""
+        if self.is_ble_tag:
+            return 4 if self.effective_ble_category == "phone" else 2
+        if not self.native_ble_tracking_enabled and not self.is_roaming_device:
+            return 0
+        if self.is_usb_docked:
+            return 1
+        return 5 if self.is_wearable else 3
+
+    @property
     def device_group(self) -> str:
         return resolve_effective_device_group(self.hass, self)
 
@@ -2274,10 +2303,7 @@ class LatterCoordinator:
         return {
             str(area_id): sig
             for area_id, sig in raw.items()
-            if area_id
-            and isinstance(sig, dict)
-            and isinstance(sig.get("scanners"), dict)
-            and sig["scanners"]
+            if area_id and isinstance(sig, dict) and extract_signature_spots(sig)
         }
 
     @property
@@ -2291,7 +2317,54 @@ class LatterCoordinator:
             return None
 
     @property
+    def ble_device_attenuation(self) -> float | None:
+        raw = self._live_subentry().data.get(CONF_BLE_DEVICE_ATTENUATION)
+        if raw is None or raw == "":
+            return None
+        try:
+            val = float(raw)
+        except (ValueError, TypeError):
+            return None
+        return (
+            round(max(_BLE_ATTEN_MIN, min(_BLE_ATTEN_MAX, val)), 2)
+            if math.isfinite(val)
+            else None
+        )
+
+    @property
+    def ble_device_max_radius_m(self) -> float | None:
+        raw = self._live_subentry().data.get(CONF_BLE_DEVICE_MAX_RADIUS_M)
+        if raw is None or raw == "":
+            return None
+        try:
+            val = float(raw)
+        except (ValueError, TypeError):
+            return None
+        return (
+            round(max(_BLE_RADIUS_MIN_M, min(_BLE_RADIUS_MAX_M, val)), 1)
+            if math.isfinite(val)
+            else None
+        )
+
+    @property
+    def ble_device_away_timeout_s(self) -> int | None:
+        raw = self._live_subentry().data.get(CONF_BLE_DEVICE_AWAY_TIMEOUT_S)
+        if raw is None or raw == "":
+            return None
+        try:
+            val = float(raw)
+        except (ValueError, TypeError):
+            return None
+        return (
+            max(_BLE_AWAY_MIN_S, min(_BLE_AWAY_MAX_S, round(val)))
+            if math.isfinite(val)
+            else None
+        )
+
+    @property
     def ble_attenuation(self) -> float:
+        if (override := self.ble_device_attenuation) is not None:
+            return override
         try:
             return round(
                 max(
@@ -2310,6 +2383,8 @@ class LatterCoordinator:
 
     @property
     def ble_max_radius_m(self) -> float:
+        if (override := self.ble_device_max_radius_m) is not None:
+            return override
         try:
             return round(
                 max(
@@ -2350,6 +2425,8 @@ class LatterCoordinator:
 
     @property
     def ble_away_timeout_s(self) -> int:
+        if (override := self.ble_device_away_timeout_s) is not None:
+            return override
         try:
             return max(
                 _BLE_AWAY_MIN_S,
@@ -2486,6 +2563,8 @@ class LatterCoordinator:
             "ref_power_dbm": eff_ref_dbm,
             "match_method": match_method,
             "assigned_person": self.assigned_person,
+            "last_seen": bt.last_seen_iso if bt is not None else "",
+            "area_last_seen": bt.area_last_seen_iso if bt is not None else "",
         }
 
     @callback
@@ -4395,6 +4474,8 @@ class LatterCoordinator:
                 max_velocity_mps=self.ble_max_velocity_mps,
                 away_timeout_s=float(self.ble_away_timeout_s),
             )
+        if changed_keys is None or CONF_BLE_AREA_SIGNATURES in changed_keys:
+            get_ble_fabric(self.hass).notify_ble_areas_changed()
         self._bind_all_listeners()
         if not self.is_ble_tag:
             if changed_keys is None or CONF_SYSTEM_BLE_UUID in changed_keys:

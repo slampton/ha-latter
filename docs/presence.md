@@ -79,26 +79,27 @@ Not all keychain finders work the same way over RF. Local BLE beacons broadcast 
 
 ## How the spatial engine decides
 
-All filtering, trilateration, hysteresis, and sensor-fusion parameters live in [`custom_components/latter/presence/`](../custom_components/latter/presence/), with environmental constants tunable live in **Studio → System → BLE & Area Presence → Advanced BLE Settings**.
+All filtering, multi-scanner spatial scoring, Area fingerprinting, hysteresis, and sensor-fusion parameters live in [`custom_components/latter/presence/`](../custom_components/latter/presence/), with System-wide defaults tunable live in **Studio → System → BLE & Area Presence → Advanced BLE Settings** and optional per-Device overrides under **Studio → Devices → `<Device>` → Presence → BLE Identity → Advanced BLE overrides**.
 
 1. **Collect.** Latter registers targeted passive Home Assistant Bluetooth callbacks (`BluetoothCallbackMatcher(manufacturer_id=0x004C, manufacturer_data_start=[0x02, 0x15], connectable=False)` for Apple iBeacons, conditional `BluetoothCallbackMatcher(service_data_uuid="0000feaa-0000-1000-8000-00805f9b34fb", connectable=False)` when an Eddystone-UID tracker is active, and per-address `async_register_advertisement_callback` / `BluetoothCallbackMatcher(address=...)` listeners for static-payload beacons) plus instant `state_changed` RPA handoff for `private_ble_device` trackers. Readings at or below `−100 dBm` are dropped, and a **3.0 dBm RSSI hysteresis deadband** suppresses minor fluctuations while the winning Area is unchanged.
 2. **Filter per scanner (never blended).** Every scanner (`source` MAC) maintains its own `ScannerObservationState`—two proxies in the same Area never contaminate each other's filter:
    - **3-sample rolling median** strips single-channel BLE 37/38/39 Rayleigh multipath spikes and deep fades before smoothing.
-   - **Adaptive 1D Kalman filter + velocity gate** (`Maximum Movement Speed`, default `3.5 m/s`, `0.5–15.0 m/s`) damps sudden human-body shadowing drops that imply receding faster than `max_velocity_mps × Δt`, while genuine approaches toward a scanner converge immediately.
+   - **Adaptive 1D Kalman filter + symmetric velocity gate** (`Maximum Movement Speed`, default `3.5 m/s`, `0.5–15.0 m/s`) damps both sudden human-body shadowing drops and multipath approach spikes that imply moving faster than `max_velocity_mps × Δt`.
    - After **2 s** without a packet, a scanner's score decays by **1.5 dB/s**; after **12 s**, it ages out of Area competition.
 3. **Normalize & score Areas.**
    - **Reference Power Normalization:** Latter auto-detects advertised 1 m reference power from Apple iBeacon byte 22, Eddystone-UID 0 m TX power (`− 41 dB`), or `tx_power` metadata (falling back to `−59 dBm`), or uses the per-Device **Reference Power (1 Meter)** override (`−90` to `−30 dBm` on **Devices → Presence → BLE Identity**). Each scanner's filtered RSSI is shifted by its **per-scanner offset** (`±25 dB`) and normalized to a `−59 dBm @ 1 m` equivalent (`norm_dbm`).
-   - **Path-loss distance & radius gate:** Distance is estimated via `d = 10^((−59 − norm_dbm) / (10 × attenuation))` meters (**Path-Loss Attenuation**, default `2.2`, `1.5–4.5`). Scanners beyond **Maximum Area Radius** (default `12.0 m`, `2.0–50.0 m`) are disqualified from claiming an Area via path-loss so outdoor leakage cannot pull a Device out of an indoor Area.
+   - **Path-loss distance & radius gate:** Distance is estimated via `d = 10^((−59 − norm_dbm) / (10 × attenuation))` meters (**Path-Loss Attenuation**, default `2.2`, `1.5–4.5`, overrideable per Device). Scanners beyond **Maximum Area Radius** (default `12.0 m`, `2.0–50.0 m`, overrideable per Device) are disqualified from claiming an Area via path-loss so outdoor leakage cannot pull a Device out of an indoor Area.
    - **Same-Area multi-scanner aggregation:** An Area with multiple scanners takes the **maximum** decayed score among its fresh scanners—never averaging a nearby scanner down with a far corner scanner—plus a **`+1.5 dB` corroboration bonus** when a second fresh scanner in that Area is also at `−82 dBm` or stronger.
-   - **Multi-Scanner Area Signatures (`match_method: signature`):** Any Area with a saved vector signature—including **proxy-less Areas**—is scored by joint multi-scanner Gaussian + pairwise-differential matching across visible scanners (penalizing missing strong signature scanners) on the same dBm-equivalent scale.
+   - **Multi-Spot Area Signatures (`match_method: signature`):** Any Area can store up to **6 standing spots** (covering corners and 180° body turns)—including **proxy-less Areas**—scored by joint multi-scanner Gaussian + pairwise-differential matching across visible scanners with a max-error gate (`11.0 dB`) and physics-anchored ceiling (`min(−45 dBm, strongest_spot_scanner + 6.5 dB)`) so partial calibration never biases against uncalibrated neighboring Areas.
    - **Cross-floor vertical attenuation:** When Floors are configured and a candidate Area sits on a different Floor from the current Area, the candidate receives **`−6.0 dB`**.
 4. **Decide & prevent Area-jumping.**
    - **Wake multi-proxy coalescing (`~0.35 s`):** When a sleeping Device wakes while holding a sticky Area that has a registered scanner, an early Packet #1 arriving over TCP from a distant Area waits `0.35 s` (or for Packet #2) before switching—eliminating 20–150 ms Wi-Fi/TCP proxy race jumps while still committing genuine moves cleanly.
    - **Fast override (`≥ 8.0 dB` lead with `≥ 2` challenger packets):** Bypasses the **4.0 s** hold only once the challenger Area has delivered at least two packets, blocking single-packet multipath spikes.
    - **Standard switch (`≥ 5.0 dB` lead after `4.0 s` hold):** Switches once a challenger leads by at least `5.0 dB` and `4.0 s` have elapsed since the last Area switch.
    - No Area wins while its effective score is below **`−88 dBm`**.
-5. **Away.**
-   - With no matched packets for **Away Timeout** (default **180 s**, configurable `30–900 s`), BLE tags and offline Devices are marked `Away` (and `current_floor` transitions to `Away`).
+5. **Multi-Device Person Arbitration & Away.**
+   - When multiple Devices are assigned to the same Home Assistant `person.*`, Latter arbitrates deterministically by carry priority (**Unplugged Wearable → Phone → Unplugged Handheld → BLE Tag → USB-Docked Handheld → Stationary Panel**) and recent Area transitions—preventing 1 Hz Area ping-pong when a handheld sits on a USB charger in another Area, and attributing each Person to at most one Area in `binary_sensor.latter_system_<area>_occupancy` / `sensor.latter_system_<area>_occupants`.
+   - With no matched packets for **Away Timeout** (default **180 s**, configurable `30–900 s` System-wide or per Device), BLE tags and offline Devices are marked `Away` (and `current_floor` transitions to `Away`).
    - Display Devices with a live Wi-Fi connection, intentional screen-off BLE sleep (`ble_active == false` in `device_telemetry`), or latched battery hibernation retain their last Area instead of flipping `Away`.
 
 ## Calibrating & capturing signatures
@@ -106,15 +107,19 @@ All filtering, trilateration, hysteresis, and sensor-fusion parameters live in [
 Walls, foil-backed insulation, and receiver antenna designs mean raw RSSI varies across proxy hardware and tricky boundaries.
 
 1. **Walk-Around BLE Calibration (`Studio → System → BLE & Area Presence → Walk-Around BLE Calibration`):**
-   - Choose your **Carried Device** (the picker lists strictly actively BLE-tracked Devices and BLE Tags, excluding stationary displays with BLE tracking off) and keep **Live Stream On** active (`ble_survey_delta` WebSocket stream; click **Live Stream On** to switch to **Stream Paused** whenever you want to freeze live proxy bars and packet counts for inspection). If the banner warns that no packets arrived in the last 12 seconds, wake or hold the Device so its Bluetooth beacon broadcasts.
-   - Stand in the target Area for 5–10 seconds while checking **Nearby Bluetooth Proxies** (each signal bar leads with its Home Assistant Area name, proxy chip, `Active Winner` badge, and effective RSSI / distance). You can also click **Calibrate** on any Area box in **Area Presence & Sensors** to smoothly scroll to **Walk-Around BLE Calibration** and highlight the calibration target box in primary blue (`--studio-primary`) with a ready-to-calibrate banner until you click **Calibrate Area** or **Dismiss**.
-   - Select the Area in **Standing In Area** and click **Calibrate Area**. Latter records the normalized multi-scanner fingerprint (`mean`, `std`, and sample count in 1 m-equivalent `norm_dbm` space) for tight boundary zones or **proxy-less Areas** surrounded by neighboring scanners, generalizing automatically across Devices with different TX powers. Click **Clear Signature** in that Area's box under **Area Presence & Sensors** at any time to return it to standard path-loss scoring.
+   - Choose your **Carried Device** (the picker lists strictly actively BLE-tracked Devices and BLE Tags, excluding stationary displays with BLE tracking off) and keep **Live Stream On** active (`ble_survey_delta` WebSocket stream; click **Pause stream** whenever you want to freeze live proxy bars, packet rates, and packet counts for inspection). If the banner warns that no packets arrived in the last 12 seconds, wake or hold the Device so its Bluetooth beacon broadcasts.
+   - Stand in the target Area for 5–10 seconds while checking **Nearby Bluetooth Proxies** (each signal bar leads with its Home Assistant Area name, proxy chip, `Active Winner` / `Low scan rate` badge, effective RSSI, estimated distance, and live packet rate in Hz). You can also click **Calibrate** on any Area box in **Area Presence & Sensors** to smoothly scroll to **Walk-Around BLE Calibration** and highlight the calibration target box until you click **Calibrate Area** / **Add spot** or **Dismiss**.
+   - Select the Area in **Standing In Area** and click **Calibrate Area** (or **Add spot** to append up to **6** standing positions/orientations in larger Areas). Latter records the normalized multi-scanner fingerprint (`mean`, `std`, and sample count in 1 m-equivalent `norm_dbm` space) for tight boundary zones or **proxy-less Areas** surrounded by neighboring scanners, generalizing automatically across Devices with different TX powers, and automatically registers that Area's occupancy/occupants entities immediately without reloading. Click **Clear Signature** in that Area's box under **Area Presence & Sensors** at any time to return it to standard path-loss scoring.
 2. **Inline Antenna Trim (`Walk-Around BLE Calibration → Nearby Bluetooth Proxies → Antenna Trim`):**
    - Expand **Antenna Trim** directly inside a Bluetooth proxy's signal row only when that proxy consistently reads louder or weaker than other proxies across every Area. Use **`-1 dB`**, **`+1 dB`**, or **`Reset`** (`±25 dB`) to normalize that receiver's gain across all tracked Devices (even while **Stream Paused** is active).
-3. **Per-Device Reference Power (`Studio → Devices → <Device> → Presence → BLE Identity`):**
+3. **Per-Device Calibration & Overrides (`Studio → Devices → <Device> → Presence → BLE Identity`):**
    - Leave **Reference Power (1 Meter)** blank to use the auto-detected advertised 1 m power shown in the placeholder, or enter a calibrated value (`−90` to `−30 dBm`) for cases, pockets, or custom tags.
-4. **Advanced BLE Settings (`Studio → System → BLE & Area Presence → Advanced BLE Settings`):**
-   - Expand the bottom **Advanced BLE Settings** card only if your Site needs custom System-wide **Away Timeout** (`30–900 s`), **Maximum Area Radius** (`2–50 m`), **Maximum Movement Speed** (`0.5–15 m/s`), or **Path-Loss Attenuation** (`1.5–4.5`).
+   - Expand **Advanced BLE overrides** to override System defaults for **Wall signal drop-off**, **Maximum Area radius**, or **Away timeout** on a single Device (for example, extending away timeout on a slow-advertising keychain tag).
+4. **Advanced BLE Settings & Diagnostics (`Studio → System → BLE & Area Presence → Advanced BLE Settings`):**
+   - Expand **Advanced BLE Settings** if your Site needs custom System-wide **Away Timeout** (`30–900 s`), **Maximum Area Radius** (`2–50 m`), **Maximum Movement Speed** (`0.5–15 m/s`), or **Wall signal drop-off** (`1.5–4.5`).
+   - Run the **`latter.dump_ble_diagnostics`** action in **Developer Tools → Actions** (or from templates/scripts) to inspect every registered Bluetooth proxy, live per-scanner raw/filtered RSSI, estimated metric distances, packet rates, `last_seen` / `area_last_seen` timestamps, and canonical Person resolution.
+5. **Recommended ESPHome `bluetooth_proxy` Scan Parameters:**
+   - Default ESPHome Wi-Fi proxies scan at `interval: 320ms, window: 30ms` (~9.4% duty cycle), which can trigger Studio's **Low scan rate** chip and slow down Area handoffs. On dedicated **Ethernet / PoE** proxies, set `interval: 1100ms` and `window: 1100ms` (~100% duty cycle); on **Wi-Fi** proxies, `interval: 320ms` and `window: 120ms`–`160ms` (~38–50% duty cycle) gives much smoother BLE updates while keeping 2.4 GHz Wi-Fi coexistence stable.
 
 ---
 
@@ -155,21 +160,21 @@ Sensors are discovered automatically by device class (`occupancy`, `presence`, `
 
 ## Coming from Bermuda
 
-[Bermuda](https://github.com/agittins/bermuda) is a mature, widely used Home Assistant BLE trilateration integration. Here is the direct technical comparison:
+[Bermuda](https://github.com/agittins/bermuda) is a mature, widely used Home Assistant BLE Area tracking integration. Here is the direct technical comparison:
 
 | Capability | Bermuda | Latter |
 | :--- | :--- | :--- |
 | Area sensor per tracked Device | ✓ | ✓ (`sensor.<slug>_current_area`) |
 | Floor sensor per tracked Device | ✓ | ✓ (`sensor.<slug>_current_floor`, auto-created when Floors exist) |
-| Area & Floor sensors per Person | Through `person` | ✓ (`sensor.latter_system_<person>_current_area`, `sensor.latter_system_<person>_current_floor`) |
-| Android HA Companion App (`ble_transmitter`) | Manual UUID entry or `iBeacon` integration | ✓ **1-click auto-discovery** by phone name (`UUID` + `Major:Minor` isolation + `0 ms` live attribute sync) |
+| Area & Floor sensors per Person | Through `person` | ✓ (`sensor.latter_system_<person>_current_area`, `sensor.latter_system_<person>_current_floor`, carry-priority arbitration across multiple Devices) |
+| Android HA Companion App (`ble_transmitter`) | Manual UUID entry or `iBeacon` integration | ✓ **1-click auto-discovery** by phone name (`UUID` + `Major:Minor` isolation + automatic `ultraLow` TX compensation) |
 | Phones & watches via Private BLE Device | ✓ | ✓ (**0 ms** event-driven IRK RPA rotation + live Apple/Samsung/Android device-type fingerprinting) |
 | Beacons, BTHome & connectable BLE | ✓ (iBeacon, Eddystone, BTHome, MACs) | ✓ (Apple iBeacon, Eddystone-UID `0xFEAA`, Shelly BLU / BTHome v2 `0xFCD2`, RuuviTag `0x0499`, Tile `0xFEED`, iTag `0xFFE0`, static MACs; rolling-EID cloud tags excluded) |
-| `device_tracker` for `person` Home/Away | ✓ | ✓ (`device_tracker.<slug>`) |
-| Filtering & anti-jump protection | Kalman / adaptive smoothing + velocity spike rejection | **3-sample median** (channel-hop null rejection) + **velocity-gated 1D Kalman** + **0.35 s wake multi-proxy coalescing** + **2-packet fast-override gate** |
-| Calibration & RF physics tuning | Per-scanner offsets, per-device ref power, global attenuation, max radius, max velocity | ✓ Per-scanner offsets (`±25 dB`), auto/manual per-Device 1 m reference power, configurable attenuation, max radius, max velocity, and away timeout |
-| Proxy-less Areas & boundary zones | Requires local scanner or manual radius tricks | ✓ **Multi-Scanner Area Signatures** resolve proxy-less Areas via multi-scanner vector matching |
-| Per-scanner distance entities (`N × M`) | ✓ (`sensor.<dev>_distance_to_<scanner>`) | **No.** Exposes one closest-distance sensor per Device/Person (`ble_distance`) and streams per-scanner distances live in Studio to keep the state machine lean |
+| `device_tracker` for `person` Home/Away | ✓ | ✓ (`device_tracker.<slug>`, with unrecorded `last_seen` / `area_last_seen`) |
+| Filtering & anti-jump protection | Kalman / adaptive smoothing + velocity spike rejection | **3-sample median** (channel-hop null rejection) + **symmetric velocity-gated 1D Kalman** + **0.35 s wake multi-proxy coalescing** + **2-packet fast-override gate** |
+| Calibration & RF physics tuning | Per-scanner offsets, per-device ref power / attenuation / max radius, global settings | ✓ Per-scanner offsets (`±25 dB`), auto/manual per-Device 1 m reference power, System defaults + per-Device overrides for attenuation, max radius, and away timeout |
+| Proxy-less Areas & boundary zones | Requires local scanner or manual radius tricks | ✓ **Multi-Spot Area Signatures** (up to 6 standing spots per Area) resolve proxy-less Areas and large spaces via multi-scanner vector matching |
+| Diagnostics & per-scanner distances | `bermuda.dump_devices` + optional `N × M` `distance_to_<scanner>` entities | ✓ **`latter.dump_ble_diagnostics`** action (full per-scanner filtered RSSI, metric distances, packet rates, scanner health) + live Studio WebSocket stream without `N × M` Recorder entity churn |
 | Same entity IDs for drop-in automations | — | **No.** Automations should point to Latter's `current_area`, `current_floor`, or `occupancy` entities |
 
 **What Latter adds natively on top of BLE positioning:** `6.0 dB` cross-floor vertical attenuation, per-Area occupancy fused with mmWave/PIR/door sensors, automatic Home Assistant Device Area sync for Assist (*Voice Follows Me*), media handoff, occupied-Area notification/intercom routing, and zero-reflash sleep-safe Studio calibration.

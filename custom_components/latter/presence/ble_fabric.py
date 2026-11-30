@@ -23,6 +23,7 @@ from ..areas.registry import (
     area_illuminance_sensor_choices,
     latter_bound_esphome_device_ids,
     resolve_area_ambient_light,
+    resolve_person_primary_coordinator,
 )
 from ..hub_registry import (
     _is_irrelevant_registry_update,
@@ -157,6 +158,32 @@ def _ibeacon_event_matches_tracker(
     )
 
 
+def _person_owns_area_attribution(
+    hass: HomeAssistant,
+    person_entity: str,
+    area_id: str,
+    all_coords: list[Any],
+    cache: dict[str, str],
+) -> bool:
+    """Return True when `person_entity`'s canonical carried Device resolves to `area_id`."""
+    p_low = person_entity.lower()
+    if p_low not in cache:
+        primary = resolve_person_primary_coordinator(
+            hass, person_entity, coordinators=all_coords
+        )
+        if primary is None:
+            cache[p_low] = ""
+        else:
+            p_bt = getattr(primary, "ble_tracker", None)
+            p_area = (
+                str(p_bt.current_area_id or "")
+                if (p_bt is not None and not primary.is_device_away())
+                else str(primary.get_current_area_and_distance()[1].get("area_id") or "")
+            )
+            cache[p_low] = p_area
+    return cache[p_low] == area_id
+
+
 def _collect_area_tracker_occupants(
     hass: HomeAssistant,
     trackers: list[LatterNativeBleTracker],
@@ -178,6 +205,8 @@ def _collect_area_tracker_occupants(
     closest_dev: str | None = None
     closest_dist_m: float | None = None
     closest_match_method = ""
+    all_coords = list(resolved_coords.values())
+    person_area_cache: dict[str, str] = {}
 
     for tracker in trackers:
         if tracker.is_away or tracker.current_area_id != area_id:
@@ -188,7 +217,13 @@ def _collect_area_tracker_occupants(
         p_ent = (
             str(getattr(coord, "assigned_person", "") or "").strip() if coord else ""
         )
-        if p_ent and p_ent.startswith("person."):
+        if (
+            p_ent
+            and p_ent.startswith("person.")
+            and _person_owns_area_attribution(
+                hass, p_ent, area_id, all_coords, person_area_cache
+            )
+        ):
             if p_ent not in persons:
                 persons.append(p_ent)
             p_st = hass.states.get(p_ent)
@@ -235,6 +270,7 @@ class LatterBleFabric:
         self._trackers_by_eddystone: dict[str, list[LatterNativeBleTracker]] = {}
         self._fallback_trackers: list[LatterNativeBleTracker] = []
         self._occupancy_listeners: list[Callable[[], None]] = []
+        self._area_discovery_listeners: list[Callable[[set[str]], None]] = []
         self._survey_listeners: list[tuple[Callable[[Any], None], str | None]] = []
         self._unsub_ble: Callable[[], None] | None = None
         self._unsub_eddystone: Callable[[], None] | None = None
@@ -279,10 +315,11 @@ class LatterBleFabric:
 
     @callback
     def _maybe_stop_registry_listeners(self) -> None:
-        """Stop registry invalidation listeners when neither trackers nor occupancy listeners remain."""
+        """Stop registry invalidation listeners when no trackers, occupancy, or Area listeners remain."""
         if (
             not self._trackers
             and not self._occupancy_listeners
+            and not self._area_discovery_listeners
             and self._unsub_registry_events is not None
         ):
             self._unsub_registry_events()
@@ -302,9 +339,39 @@ class LatterBleFabric:
             tracker.invalidate_scanner_cache()
         self.sync_tracker_addresses()
         invalidate_area_fusion_index(self.hass)
+        self.notify_ble_areas_changed()
         if self._occupancy_listeners:
             self.rebind_fusion_sensor_listener()
             self.notify_occupancy_listeners()
+
+    @callback
+    def register_area_discovery_listener(
+        self, listener: Callable[[set[str]], None]
+    ) -> Callable[[], None]:
+        """Register a platform callback notified whenever BLE-mapped Area IDs change."""
+        if listener not in self._area_discovery_listeners:
+            self._area_discovery_listeners.append(listener)
+        self._ensure_registry_listeners()
+
+        @callback
+        def _unsub() -> None:
+            if listener in self._area_discovery_listeners:
+                self._area_discovery_listeners.remove(listener)
+            self._maybe_stop_registry_listeners()
+
+        unsub: Callable[[], None] = _unsub
+        return unsub
+
+    @callback
+    def notify_ble_areas_changed(self) -> None:
+        """Notify entity platforms so newly BLE-mapped Areas get occupancy/occupants entities immediately."""
+        if not self._area_discovery_listeners:
+            return
+        active_areas = get_ble_proxy_area_ids(self.hass) | get_ble_signature_area_ids(
+            self.hass
+        )
+        for listener in list(self._area_discovery_listeners):
+            listener(active_areas)
 
     @callback
     def rebind_fusion_sensor_listener(self) -> None:
