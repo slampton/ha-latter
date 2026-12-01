@@ -209,6 +209,7 @@ export interface DevicePendingBucket {
   patch: Record<string, unknown>;
   previousValues: Record<string, unknown>;
   keySeqs: Record<string, number>;
+  domKeyMap: Record<string, string>;
   timer: ReturnType<typeof setTimeout> | null;
 }
 
@@ -216,6 +217,9 @@ export interface PendingEntityEntry {
   state: string;
   previousValue?: string;
   expires: number;
+  subentryId?: string;
+  seq?: number;
+  inFlightCount?: number;
 }
 
 export interface PendingDomRevert {
@@ -407,6 +411,8 @@ export interface EntityControllerContract {
   getPrefSpec(key: string): DevicePrefSpecItem | undefined;
   getEffectiveSystemPatch(): Record<string, unknown>;
   getEffectiveDevicePatch(subentryId: string): Record<string, unknown>;
+  getAllEffectiveDevicePatches(): Map<string, Record<string, unknown>>;
+  clearPendingEntityStates(subentryId?: string): void;
   stageDeviceSetting(
     key: string,
     value: unknown,
@@ -643,6 +649,9 @@ export interface StudioStoreContext {
   getKnownDeviceConfigRev(subentryId: string): number;
   recordKnownDeviceConfigRev(subentryId: string, rev: number): void;
   syncLiveClockTimer(): void;
+  registerTransientTimer(key: string, cancel: () => void): void;
+  cancelTransientTimer(key: string): void;
+  clearTransientTimers(): void;
   mergeDomRevert(controlIds: Record<string, string | boolean>): void;
   isHandoffTarget(targetId: string): boolean;
   clearHandoffTargets(): void;

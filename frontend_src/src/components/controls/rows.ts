@@ -236,7 +236,7 @@ export function renderRangeControl(opts: RangeControlOptions): TemplateResult {
       id=${opts.id || nothing}
       aria-label=${opts.ariaLabel}
       aria-describedby=${opts.ariaDescribedBy || nothing}
-      aria-valuetext=${initialText}
+      aria-valuetext=${live(initialText)}
       min=${String(opts.min)}
       max=${String(opts.max)}
       step=${String(step)}

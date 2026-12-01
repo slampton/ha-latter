@@ -230,8 +230,23 @@ export function runStaticGuardrails(frontendDir, metafile, bundleText, mdiBundle
   );
   const bannedInlineStyleRe =
     /\bstyle=["'](?!\s*--|\s*\$\{)|\bstyle=["']\s*\$\{\s*["'`](?!\s*--)|\bstyle=\$\{\s*["'`](?!\s*--)|\.style\.(?!setProperty\(["']--)|\bstyle\.cssText\b/;
+  const STATE_ASSIGN_ALLOWED_FILES = new Set([
+    "src/state/subscription.ts",
+    "src/state/settings-save-controller.ts",
+    "src/state/entity-actions-controller.ts",
+    "src/state/lists-ops.ts",
+    "src/state/photo-ops.ts",
+  ]);
 
   for (const item of sourceEntries) {
+    if (
+      !STATE_ASSIGN_ALLOWED_FILES.has(item.relFromFrontend) &&
+      /\bstore\.state\s*=(?!=)/.test(item.text)
+    ) {
+      errors.push(
+        `[STUDIO STATE OWNER] ${item.label} mutates store.state directly; route payload writes through ingestPayload or an approved state controller`,
+      );
+    }
     const mApi = item.text.match(bannedApiRe);
     if (mApi) errors.push(`[STUDIO INVARIANT] ${item.label} matched forbidden pattern: ${mApi[0]}`);
 
@@ -311,6 +326,21 @@ export function runStaticGuardrails(frontendDir, metafile, bundleText, mdiBundle
     sourceEntries.find((e) => e.relFromFrontend === "src/latter-studio.ts")?.text ?? "";
   const storeText =
     sourceEntries.find((e) => e.relFromFrontend === "src/state/store.ts")?.text ?? "";
+  const groupOverlayText =
+    sourceEntries.find((e) => e.relFromFrontend === "src/state/group-overlay.ts")?.text ?? "";
+  const rowsControlText =
+    sourceEntries.find((e) => e.relFromFrontend === "src/components/controls/rows.ts")?.text ?? "";
+
+  if (groupOverlayText.includes('entity_id.startsWith("media_player.")')) {
+    errors.push(
+      '[STUDIO OVERLAYS] src/state/group-overlay.ts must not scan esphome.sections for media_player.* volume_step_size (use top-level payload.speaker_volume)',
+    );
+  }
+  if (!rowsControlText.includes("aria-valuetext=${live(")) {
+    errors.push(
+      "[STUDIO CONTROLS] src/components/controls/rows.ts must bind range aria-valuetext with live(...) so Lit reconciles imperative updates",
+    );
+  }
 
   const tabDevPos = shellText.indexOf('id="tab-scope-device"');
   const tabSysPos = shellText.indexOf('id="tab-scope-system"');

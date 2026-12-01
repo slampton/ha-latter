@@ -27,7 +27,11 @@ import type {
 } from "../types.js";
 import { isValidHexColor } from "../utils/format.js";
 import { normalizePinnedPageTitles } from "../utils/tile-grid.js";
-import { isCatalogItemSupported, overlayPendingEntityStates } from "./group-overlay.js";
+import {
+  isCatalogItemSupported,
+  overlayPendingEntityStates,
+  patchEntityItemState,
+} from "./group-overlay.js";
 import {
   addRemoteGroupRowOp,
   addStringListRowOp,
@@ -103,11 +107,23 @@ import type {
 const ENTITY_OPTIMISTIC_TTL_MS = 8000;
 const ALLOWED_DEVICE_ACTION_SET = new Set<string>(ALLOWED_DEVICE_ACTIONS);
 
+interface QueuedEntityAction {
+  body: Record<string, unknown>;
+  optimisticState: string;
+  errorPrefix: string;
+  seq: number;
+  resolvers: Array<(ok: boolean) => void>;
+}
+
 export class EntityController implements EntityControllerContract {
   private readonly store: StudioStoreContext;
   private readonly saves: SettingsSaveController;
   private readonly cameraPreviewCache = new Map<string, { url: string; expiresAtMs: number }>();
   private readonly pendingDeviceActions = new Set<string>();
+  private entityActionSeq = 0;
+  private readonly entityLatestSeq = new Map<string, number>();
+  private readonly activeEntityKeys = new Map<string, number>();
+  private readonly queuedEntityActions = new Map<string, QueuedEntityAction>();
 
   readonly tokenLists: Readonly<Record<TokenListKey, TokenListOps>>;
 
@@ -135,6 +151,45 @@ export class EntityController implements EntityControllerContract {
 
   getEffectiveDevicePatch(subentryId: string): Record<string, unknown> {
     return this.saves.getEffectiveDevicePatch(subentryId);
+  }
+
+  getAllEffectiveDevicePatches(): Map<string, Record<string, unknown>> {
+    return this.saves.getAllEffectiveDevicePatches();
+  }
+
+  clearPendingEntityStates(subentryId?: string): void {
+    if (!subentryId) {
+      for (const queued of this.queuedEntityActions.values()) {
+        for (const res of queued.resolvers) res(false);
+      }
+      this.queuedEntityActions.clear();
+      this.activeEntityKeys.clear();
+      this.entityLatestSeq.clear();
+      this.store.pendingEntityStates.clear();
+      return;
+    }
+    const prefix = `${subentryId}:`;
+    for (const [eid, entry] of this.store.pendingEntityStates.entries()) {
+      if (entry.subentryId === subentryId) {
+        this.store.pendingEntityStates.delete(eid);
+      }
+    }
+    for (const [k, queued] of this.queuedEntityActions.entries()) {
+      if (k.startsWith(prefix)) {
+        for (const res of queued.resolvers) res(false);
+        this.queuedEntityActions.delete(k);
+      }
+    }
+    for (const k of Array.from(this.activeEntityKeys.keys())) {
+      if (k.startsWith(prefix)) {
+        this.activeEntityKeys.delete(k);
+      }
+    }
+    for (const k of Array.from(this.entityLatestSeq.keys())) {
+      if (k.startsWith(prefix)) {
+        this.entityLatestSeq.delete(k);
+      }
+    }
   }
 
   discardDeviceBucket(subentryId: string): void {
@@ -205,48 +260,52 @@ export class EntityController implements EntityControllerContract {
     return "";
   }
 
-  private applyOptimisticEntity(entityId: string, nextState: string): string {
-    const prev = this.currentEntityState(entityId);
+  private applyOptimisticEntity(
+    targetSubentryId: string,
+    entityId: string,
+    nextState: string,
+    seq: number,
+    inFlightCount: number,
+  ): string {
+    const existing = this.store.pendingEntityStates.get(entityId);
+    const confirmedPrev =
+      existing &&
+      (!existing.subentryId || existing.subentryId === targetSubentryId) &&
+      existing.previousValue !== undefined
+        ? existing.previousValue
+        : this.currentEntityState(entityId);
     this.store.pendingEntityStates.set(entityId, {
+      subentryId: targetSubentryId,
       state: nextState,
-      previousValue: prev,
+      previousValue: confirmedPrev,
+      seq,
+      inFlightCount,
       expires: Date.now() + ENTITY_OPTIMISTIC_TTL_MS,
     });
-    if (this.store.state?.esphome?.sections || this.store.state?.speaker_volume) {
+    if (
+      this.store.state &&
+      this.store.state.subentry_id === targetSubentryId &&
+      (this.store.state.esphome?.sections || this.store.state.speaker_volume)
+    ) {
       const nextPayload: StudioStatePayload = { ...this.store.state };
       overlayPendingEntityStates(nextPayload, this.store.pendingEntityStates);
       this.store.state = nextPayload;
       this.store.host.requestUpdate();
     }
-    return prev;
+    return confirmedPrev;
   }
 
-  private rollbackOptimisticEntity(entityId: string, prev: string): void {
+  private rollbackOptimisticEntity(
+    targetSubentryId: string,
+    entityId: string,
+    confirmedPrev: string,
+  ): void {
     this.store.pendingEntityStates.delete(entityId);
     const curState = this.store.state;
-    if (curState) {
-      const sections = curState.esphome?.sections;
-      const matchesSpeaker = curState.speaker_volume?.entity_id === entityId;
-      if (sections || matchesSpeaker) {
-        this.store.state = {
-          ...curState,
-          ...(matchesSpeaker && curState.speaker_volume
-            ? { speaker_volume: { ...curState.speaker_volume, state: prev } }
-            : {}),
-          ...(sections
-            ? {
-                esphome: {
-                  ...curState.esphome,
-                  sections: sections.map((sec) => ({
-                    ...sec,
-                    items: (sec.items || []).map((it) =>
-                      it.entity_id === entityId ? { ...it, state: prev } : it,
-                    ),
-                  })),
-                },
-              }
-            : {}),
-        };
+    if (curState && curState.subentry_id === targetSubentryId) {
+      const nextState = patchEntityItemState(curState, entityId, confirmedPrev);
+      if (nextState !== curState) {
+        this.store.state = nextState;
       }
     }
     this.store.host.requestUpdate();
@@ -260,21 +319,144 @@ export class EntityController implements EntityControllerContract {
   ): Promise<boolean> {
     const targetSubentryId = this.store.activeSubentryId;
     if (!targetSubentryId || !entityId) return false;
-    const prev =
-      optimisticState !== undefined ? this.applyOptimisticEntity(entityId, optimisticState) : "";
-    try {
-      const res = await this.store.ws.runDeviceCommand(targetSubentryId, "esphome_entity_action", {
-        entity_id: entityId,
-        ...body,
-      });
-      if (res && this.store.activeSubentryId === targetSubentryId) {
-        this.store.ingestPayload(res, false);
+
+    if (optimisticState === undefined) {
+      try {
+        const res = await this.store.ws.runDeviceCommand(
+          targetSubentryId,
+          "esphome_entity_action",
+          {
+            entity_id: entityId,
+            ...body,
+          },
+        );
+        if (res) {
+          this.store.ingestPayload(res, false);
+        }
+        return true;
+      } catch (err) {
+        this.store.showToast(formatWsError(err, errorPrefix), true);
+        return false;
       }
-      return true;
-    } catch (err) {
-      if (optimisticState !== undefined) this.rollbackOptimisticEntity(entityId, prev);
-      this.store.showToast(formatWsError(err, errorPrefix), true);
-      return false;
+    }
+
+    const actionKey = `${targetSubentryId}:${entityId}`;
+    const seq = ++this.entityActionSeq;
+    this.entityLatestSeq.set(actionKey, seq);
+    const alreadyActive = this.activeEntityKeys.has(actionKey);
+    const confirmedPrev = this.applyOptimisticEntity(
+      targetSubentryId,
+      entityId,
+      optimisticState,
+      seq,
+      alreadyActive ? 2 : 1,
+    );
+
+    if (alreadyActive) {
+      const prevQueued = this.queuedEntityActions.get(actionKey);
+      if (prevQueued) {
+        for (const resolvePrev of prevQueued.resolvers) resolvePrev(true);
+      }
+      return new Promise<boolean>((resolve) => {
+        this.queuedEntityActions.set(actionKey, {
+          body: { ...body },
+          optimisticState,
+          errorPrefix,
+          seq,
+          resolvers: [resolve],
+        });
+      });
+    }
+
+    this.activeEntityKeys.set(actionKey, seq);
+    return new Promise<boolean>((resolve) => {
+      const firstAction: QueuedEntityAction = {
+        body: { ...body },
+        optimisticState,
+        errorPrefix,
+        seq,
+        resolvers: [resolve],
+      };
+      void this.drainEntityActionQueue(
+        actionKey,
+        targetSubentryId,
+        entityId,
+        firstAction,
+        confirmedPrev,
+        seq,
+      );
+    });
+  }
+
+  private async drainEntityActionQueue(
+    actionKey: string,
+    targetSubentryId: string,
+    entityId: string,
+    initialAction: QueuedEntityAction,
+    confirmedPrev: string,
+    drainToken: number,
+  ): Promise<void> {
+    let current = initialAction;
+    try {
+      while (true) {
+        const liveBefore = this.store.pendingEntityStates.get(entityId);
+        if (liveBefore && liveBefore.subentryId === targetSubentryId) {
+          liveBefore.inFlightCount = this.queuedEntityActions.has(actionKey) ? 2 : 1;
+        }
+        try {
+          const res = await this.store.ws.runDeviceCommand(
+            targetSubentryId,
+            "esphome_entity_action",
+            {
+              entity_id: entityId,
+              ...current.body,
+            },
+          );
+          const nextQueued = this.queuedEntityActions.get(actionKey);
+          if (nextQueued) {
+            this.queuedEntityActions.delete(actionKey);
+            if (res) {
+              this.store.ingestPayload(res, false);
+            }
+            for (const r of current.resolvers) r(true);
+            current = nextQueued;
+            continue;
+          }
+          const liveAfter = this.store.pendingEntityStates.get(entityId);
+          if (liveAfter && liveAfter.seq === current.seq) {
+            liveAfter.inFlightCount = 0;
+            liveAfter.expires = Date.now() + ENTITY_OPTIMISTIC_TTL_MS;
+          }
+          if (res) {
+            this.store.ingestPayload(res, false);
+          }
+          for (const r of current.resolvers) r(true);
+          break;
+        } catch (err) {
+          const nextQueued = this.queuedEntityActions.get(actionKey);
+          if (nextQueued) {
+            this.queuedEntityActions.delete(actionKey);
+            for (const r of current.resolvers) r(false);
+            current = nextQueued;
+            continue;
+          }
+          if (this.entityLatestSeq.get(actionKey) === current.seq) {
+            const curPending = this.store.pendingEntityStates.get(entityId);
+            const revertTo =
+              curPending && curPending.previousValue !== undefined
+                ? curPending.previousValue
+                : confirmedPrev;
+            this.rollbackOptimisticEntity(targetSubentryId, entityId, revertTo);
+            this.store.showToast(formatWsError(err, current.errorPrefix), true);
+          }
+          for (const r of current.resolvers) r(false);
+          break;
+        }
+      }
+    } finally {
+      if (this.activeEntityKeys.get(actionKey) === drainToken) {
+        this.activeEntityKeys.delete(actionKey);
+      }
     }
   }
 
@@ -604,6 +786,7 @@ export class EntityController implements EntityControllerContract {
   }
 
   closeShortcutModal(): void {
+    this.store.cancelTransientTimer("shortcut_icon_search");
     const reopenPinned = this.store.returnToPinnedModal;
     this.store.returnToPinnedModal = false;
     this.store.shortcutModal = { ...this.store.shortcutModal, open: false };

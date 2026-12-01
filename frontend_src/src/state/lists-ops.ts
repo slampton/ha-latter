@@ -12,6 +12,22 @@ import {
   type StudioStoreContext,
 } from "./store-types.js";
 
+function patchSystemStringListUi(
+  store: StudioStoreContext,
+  key: StringListKey,
+  nextUiList: string[],
+): void {
+  if (!store.state?.system_config) return;
+  store.state = {
+    ...store.state,
+    system_config: {
+      ...store.state.system_config,
+      [key]: nextUiList,
+    },
+  };
+  store.host.requestUpdate();
+}
+
 export function updateStringListRowOp(
   store: StudioStoreContext,
   key: StringListKey,
@@ -48,25 +64,11 @@ export function updateStringListRowOp(
 
   if (persistedChanged) {
     store.entity.stageSystemSetting(key, nextPersisted);
-    if (store.state?.system_config && store.pendingBlankListSlots[key] > 0) {
-      store.state = {
-        ...store.state,
-        system_config: {
-          ...store.state.system_config,
-          [key]: nextUiList,
-        },
-      };
-      store.host.requestUpdate();
+    if (store.pendingBlankListSlots[key] > 0) {
+      patchSystemStringListUi(store, key, nextUiList);
     }
-  } else if (store.state?.system_config) {
-    store.state = {
-      ...store.state,
-      system_config: {
-        ...store.state.system_config,
-        [key]: nextUiList,
-      },
-    };
-    store.host.requestUpdate();
+  } else {
+    patchSystemStringListUi(store, key, nextUiList);
   }
 }
 
@@ -86,16 +88,7 @@ export function addStringListRowOp(
   if (!cleanDefault) {
     list.push("");
     store.pendingBlankListSlots[key] = list.filter((s) => !String(s || "").trim()).length;
-    if (store.state?.system_config) {
-      store.state = {
-        ...store.state,
-        system_config: {
-          ...store.state.system_config,
-          [key]: list,
-        },
-      };
-    }
-    store.host.requestUpdate();
+    patchSystemStringListUi(store, key, list);
     return;
   }
   const nextPersisted = cleanPersistedStringList([...list, cleanDefault], cap);
@@ -105,15 +98,8 @@ export function addStringListRowOp(
   );
   store.pendingBlankListSlots[key] = wantBlanks;
   store.entity.stageSystemSetting(key, nextPersisted);
-  if (store.state?.system_config && wantBlanks > 0) {
-    store.state = {
-      ...store.state,
-      system_config: {
-        ...store.state.system_config,
-        [key]: [...nextPersisted, ...Array<string>(wantBlanks).fill("")],
-      },
-    };
-    store.host.requestUpdate();
+  if (wantBlanks > 0) {
+    patchSystemStringListUi(store, key, [...nextPersisted, ...Array<string>(wantBlanks).fill("")]);
   }
 }
 
@@ -130,22 +116,13 @@ export function removeStringListRowOp(
   store.pendingBlankListSlots[key] = list.filter((s) => !String(s || "").trim()).length;
 
   if (wasBlank) {
-    if (store.state?.system_config) {
-      store.state = {
-        ...store.state,
-        system_config: {
-          ...store.state.system_config,
-          [key]: list,
-        },
-      };
-    }
-    store.host.requestUpdate();
+    patchSystemStringListUi(store, key, list);
     return;
   }
 
   const nextPersisted = cleanPersistedStringList(list, maxItems);
   store.entity.stageSystemSetting(key, nextPersisted);
-  if (store.state?.system_config && store.pendingBlankListSlots[key] > 0) {
+  if (store.pendingBlankListSlots[key] > 0) {
     const { uiList, clampedBlankCount } = mergePersistedWithBlankSlots(
       nextPersisted,
       store.pendingBlankListSlots[key],
@@ -153,14 +130,7 @@ export function removeStringListRowOp(
       list,
     );
     store.pendingBlankListSlots[key] = clampedBlankCount;
-    store.state = {
-      ...store.state,
-      system_config: {
-        ...store.state.system_config,
-        [key]: uiList,
-      },
-    };
-    store.host.requestUpdate();
+    patchSystemStringListUi(store, key, uiList);
   }
 }
 
@@ -194,25 +164,11 @@ export function reorderStringListRowsOp(
 
   if (persistedChanged) {
     store.entity.stageSystemSetting(key, nextPersisted);
-    if (store.state?.system_config && store.pendingBlankListSlots[key] > 0) {
-      store.state = {
-        ...store.state,
-        system_config: {
-          ...store.state.system_config,
-          [key]: list,
-        },
-      };
-      store.host.requestUpdate();
+    if (store.pendingBlankListSlots[key] > 0) {
+      patchSystemStringListUi(store, key, list);
     }
-  } else if (store.state?.system_config) {
-    store.state = {
-      ...store.state,
-      system_config: {
-        ...store.state.system_config,
-        [key]: list,
-      },
-    };
-    store.host.requestUpdate();
+  } else {
+    patchSystemStringListUi(store, key, list);
   }
 }
 

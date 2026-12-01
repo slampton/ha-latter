@@ -76,6 +76,7 @@ export function storeDeviceHasView(store: StudioStoreContext, viewId: DeviceView
 }
 
 function scrollIntoViewAsync(
+  store: StudioStoreContext,
   element: HTMLElement,
   options: ScrollIntoViewOptions,
 ): Promise<void> {
@@ -88,17 +89,22 @@ function scrollIntoViewAsync(
     return Promise.resolve();
   }
   return new Promise<void>((resolve) => {
+    let settled = false;
     let timeoutId: ReturnType<typeof setTimeout>;
     const finish = (): void => {
+      if (settled) return;
+      settled = true;
       clearTimeout(timeoutId);
       scroller.removeEventListener("scrollend", finish);
       scroller.removeEventListener("scroll", onScroll);
+      store.cancelTransientTimer("scroll_into_view");
       resolve();
     };
     const onScroll = (): void => {
       clearTimeout(timeoutId);
       timeoutId = setTimeout(finish, 100);
     };
+    store.registerTransientTimer("scroll_into_view", finish);
     scroller.addEventListener("scrollend", finish, { once: true });
     scroller.addEventListener("scroll", onScroll, { passive: true });
     timeoutId = setTimeout(finish, 100);
@@ -135,11 +141,17 @@ export function hostUpdatedDomOp(store: StudioStoreContext, rt: RoutingRuntime):
         typeof globalThis.matchMedia === "function" &&
           globalThis.matchMedia("(prefers-reduced-motion: reduce)").matches,
       );
-      void scrollIntoViewAsync(target, {
+      void scrollIntoViewAsync(store, target, {
         behavior: reducedMotion ? "auto" : "smooth",
         block: "start",
       }).then(() => {
-        if (myGen !== rt.scrollGen || !store.handoffTargetIds.has(cardId)) return;
+        if (
+          myGen !== rt.scrollGen ||
+          store.host.isConnected === false ||
+          !store.handoffTargetIds.has(cardId)
+        ) {
+          return;
+        }
         if (typeof target.focus === "function") {
           if (typeof target.hasAttribute === "function" && !target.hasAttribute("tabindex")) {
             target.setAttribute?.("tabindex", "-1");
@@ -223,6 +235,7 @@ export function onActiveDeviceChangedOp(
   if (cleanPrev && cleanPrev !== cleanNext) {
     if (options?.discardPrevPending) {
       store.entity.discardDeviceBucket(cleanPrev);
+      store.entity.clearPendingEntityStates(cleanPrev);
     } else {
       void store.entity.flushDeviceBucket(cleanPrev);
     }
@@ -242,6 +255,7 @@ export function onActiveDeviceChangedOp(
     store.cameraConfigModal = { ...store.cameraConfigModal, open: false };
     store.photoPickerModal = emptyPhotoPickerModalState();
     store.shortcutModal = { ...store.shortcutModal, open: false };
+    store.cancelTransientTimer("shortcut_icon_search");
     store.saveGroupModal = { ...store.saveGroupModal, open: false, busy: false };
     store.resetModal = { ...store.resetModal, open: false, busy: false };
     store.returnToPinnedModal = false;

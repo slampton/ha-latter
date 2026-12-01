@@ -7,6 +7,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { renderFirmwareOutdatedBanner } from "../../src/components/controls/device-banners.js";
 import { buildOrderedPillItems } from "../../src/components/dialogs/app-config.js";
+import { scheduleShortcutIconSearchDebounce } from "../../src/components/dialogs/shortcut-modal.js";
 import { DEVICE_PREF_SPECS_MAP, GAMES_ITEMS_CATALOG } from "../../src/constants.js";
 import { nothing, type ReactiveController, type ReactiveControllerHost } from "../../src/lib/lit.js";
 import {
@@ -1850,5 +1851,401 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
     const stepPayload = structuredClone(store.state!);
     overlayDevicePrefsOnSections(stepPayload, { volume_step_size: 2 });
     assert.equal(stepPayload.speaker_volume?.step, 2);
+  });
+
+  it("coalesces rapid in-flight entity drags, protects A->B->A drags, and isolates subentryId", async () => {
+    const speakerEid = "media_player.desk_assistant_music";
+    const { store, wsLog } = createHeadlessStore({
+      speaker_volume: {
+        entity_id: speakerEid,
+        domain: "number",
+        name: "Speaker volume",
+        state: "50",
+        min: 0,
+        max: 100,
+        step: 5,
+        unit: "%",
+      },
+    });
+    store.applyRoute({ prefix: "/latter", path: "devices/sub_desk/overview" });
+
+    type Deferred = {
+      resolve: (val: unknown) => void;
+      reject: (err: unknown) => void;
+      msg: Record<string, unknown>;
+    };
+    const pendingCalls: Deferred[] = [];
+    store.hass!.callWS = <T = unknown>(msg: Record<string, unknown>): Promise<T> => {
+      wsLog.push(structuredClone(msg));
+      return new Promise<T>((resolve, reject) => {
+        pendingCalls.push({ resolve: resolve as (v: unknown) => void, reject, msg });
+      });
+    };
+
+    // Rapid drags 50 -> 30 -> 60 -> 75 while Call 1 (30) is in-flight
+    const p1 = store.entity.espNumber(speakerEid, 30);
+    const p2 = store.entity.espNumber(speakerEid, 60);
+    const p3 = store.entity.espNumber(speakerEid, 75);
+
+    assert.equal(pendingCalls.length, 1, "Only the first drag should be dispatched immediately");
+    assert.deepEqual(pendingCalls[0]!.msg.payload, { entity_id: speakerEid, level: 30 });
+    assert.equal(store.state?.speaker_volume?.state, "75");
+
+    // Failing stale Call 1 must NOT roll back "75"; it must dispatch ONE coalesced Call 2 (75)
+    pendingCalls.shift()!.reject(new Error("stale drag 30 failed"));
+    await p1;
+    await p2;
+    assert.equal(store.state?.speaker_volume?.state, "75");
+    assert.equal(pendingCalls.length, 1, "Superseded 60 must coalesce into a single 75 call");
+    assert.deepEqual(pendingCalls[0]!.msg.payload, { entity_id: speakerEid, level: 75 });
+
+    // Failing latest Call 2 must roll back to true server-confirmed "50"
+    pendingCalls.shift()!.reject(new Error("latest drag 75 failed"));
+    await p3;
+    assert.equal(store.state?.speaker_volume?.state, "50");
+    assert.equal(store.pendingEntityStates.has(speakerEid), false);
+
+    // A -> B -> A drag (50 -> 70 -> 50): stale "50" push while Call 1 (70) is in-flight must NOT clear pending
+    const d1 = store.entity.espNumber(speakerEid, 70);
+    const d2 = store.entity.espNumber(speakerEid, 50);
+    assert.equal(pendingCalls.length, 1);
+
+    store.ingestPayload(
+      structuredClone({
+        ...store.state!,
+        speaker_volume: { ...store.state!.speaker_volume!, state: "50" },
+      }),
+      false,
+    );
+    assert.equal(
+      store.pendingEntityStates.has(speakerEid),
+      true,
+      "Pending entry must remain active while in-flight calls remain",
+    );
+
+    // Call 1 returns stale "70"; queued "50" must keep UI at "50"
+    pendingCalls.shift()!.resolve(
+      structuredClone({
+        ...store.state!,
+        speaker_volume: { ...store.state!.speaker_volume!, state: "70" },
+      }),
+    );
+    await d1;
+    assert.equal(store.state?.speaker_volume?.state, "50");
+    assert.equal(pendingCalls.length, 1);
+    assert.deepEqual(pendingCalls[0]!.msg.payload, { entity_id: speakerEid, level: 50 });
+
+    // Cross-device isolation: sub_pocket payload must not receive sub_desk's pending state
+    const pocketPayload = structuredClone({
+      ...store.state!,
+      subentry_id: "sub_pocket",
+      speaker_volume: { ...store.state!.speaker_volume!, state: "90" },
+    });
+    overlayPendingEntityStates(pocketPayload, store.pendingEntityStates);
+    assert.equal(pocketPayload.speaker_volume?.state, "90");
+
+    // Completing Call 2 with matching "50" clears pending cleanly
+    pendingCalls.shift()!.resolve(
+      structuredClone({
+        ...store.state!,
+        speaker_volume: { ...store.state!.speaker_volume!, state: "50" },
+      }),
+    );
+    await d2;
+    assert.equal(store.state?.speaker_volume?.state, "50");
+    assert.equal(store.pendingEntityStates.has(speakerEid), false);
+  });
+
+  it("rolls back all expanded device_group keys (protecting newer edits) and mirrors native_ble_tracking -> ble_auto_switch", async () => {
+    const { store } = createHeadlessStore({
+      config: {
+        device_slug: "desk_assistant",
+        device_group: "custom",
+        wake_word_mode: "Always On",
+        tap_to_wake: "Always On",
+        pickup_to_wake: "Enabled",
+        native_ble_tracking: false,
+        ble_auto_switch: false,
+      } as StudioStatePayload["config"],
+      device_prefs: [
+        {
+          key: "wake_word_mode",
+          label: "Wake word mode",
+          section: "voice",
+          group_tier: "behavior",
+          domain: "select",
+          value: "Always On",
+          options: ["Always On", "Docked Only", "Disabled"],
+        },
+        {
+          key: "tap_to_wake",
+          label: "Tap to wake",
+          section: "power",
+          group_tier: "behavior",
+          domain: "select",
+          value: "Always On",
+          options: ["Always On", "Docked Only", "Never"],
+        },
+        {
+          key: "pickup_to_wake",
+          label: "Pickup to wake",
+          section: "power",
+          group_tier: "behavior",
+          domain: "select",
+          value: "Enabled",
+          options: ["Enabled", "Disabled"],
+        },
+      ],
+    });
+    store.applyRoute({ prefix: "/latter", path: "devices/sub_desk/overview" });
+
+    let rejectGroupSave!: (err: unknown) => void;
+    let callIdx = 0;
+    store.hass!.callWS = <T = unknown>(msg: Record<string, unknown>): Promise<T> => {
+      callIdx += 1;
+      if (callIdx === 1) {
+        return new Promise<T>((_res, rej) => {
+          rejectGroupSave = rej;
+        });
+      }
+      if (
+        msg.command === "save_device_config" &&
+        ((msg.payload as { config?: Record<string, unknown> })?.config?.native_ble_tracking ===
+          true)
+      ) {
+        return Promise.reject(new Error("ble save failed"));
+      }
+      return Promise.resolve(
+        structuredClone({
+          ...store.state!,
+          device_config_rev: (store.state?.device_config_rev ?? 1) + 1,
+        }) as T,
+      );
+    };
+
+    // Switch device_group custom -> pocket_carry (expands wake_word_mode, tap_to_wake, pickup_to_wake)
+    store.entity.stageDeviceSetting("device_group", "pocket_carry", undefined, 0);
+    assert.equal(store.state?.config.device_group, "pocket_carry");
+    assert.equal(store.state?.config.wake_word_mode, "Docked Only");
+    assert.equal(store.state?.config.tap_to_wake, "Docked Only");
+    assert.equal(store.state?.config.pickup_to_wake, "Disabled");
+
+    const flushPromise = store.entity.flushDeviceBucket("sub_desk");
+    await Promise.resolve();
+    // While Call 1 is in-flight, user edits tap_to_wake to a newer value
+    store.entity.stageDeviceSetting("tap_to_wake", "Never", undefined, 0);
+    assert.equal(store.state?.config.tap_to_wake, "Never");
+
+    rejectGroupSave(new Error("group save failed"));
+    await flushPromise;
+
+    // Failed expanded keys roll back; newer tap_to_wake edit is preserved
+    assert.equal(store.state?.config.device_group, "custom");
+    assert.equal(store.state?.config.wake_word_mode, "Always On");
+    assert.equal(store.state?.config.pickup_to_wake, "Enabled");
+    assert.equal(store.state?.config.tap_to_wake, "Never");
+
+    // Flush the newer tap_to_wake edit so bucket is clean
+    await store.entity.flushDeviceBucket("sub_desk");
+
+    // native_ble_tracking false -> true optimistically enables ble_auto_switch, and rolls both back on failure
+    store.entity.stageDeviceSetting("native_ble_tracking", true, undefined, 0);
+    assert.equal(store.state?.config.native_ble_tracking, true);
+    assert.equal(store.state?.config.ble_auto_switch, true);
+    await store.entity.flushDeviceBucket("sub_desk");
+    assert.equal(store.state?.config.native_ble_tracking, false);
+    assert.equal(store.state?.config.ble_auto_switch, false);
+  });
+
+  it("preserves cross-device pending badges, frozen BLE rows, and system_config_rev across background saves and managed list pushes", async () => {
+    const { store } = createHeadlessStore();
+    store.applyRoute({ prefix: "/latter", path: "devices/sub_desk/overview" });
+
+    let resolveDeskSave!: (val: StudioStatePayload) => void;
+    store.hass!.callWS = <T = unknown>(msg: Record<string, unknown>): Promise<T> => {
+      if (msg.command === "save_device_config" && msg.subentry_id === "sub_desk") {
+        return new Promise<T>((resolve) => {
+          resolveDeskSave = resolve as (v: StudioStatePayload) => void;
+        });
+      }
+      return Promise.resolve(structuredClone(store.state!) as T);
+    };
+
+    // Stage a change on sub_desk, kick off flush, then switch to sub_pocket
+    store.entity.stageDeviceSetting("device_group", "pocket_carry", undefined, 0);
+    const deskFlush = store.entity.flushDeviceBucket("sub_desk");
+    await Promise.resolve();
+
+    store.activeSubentryId = "sub_pocket";
+    store.deviceSelected = true;
+    const pocketState = structuredClone(store.state!);
+    pocketState.subentry_id = "sub_pocket";
+    pocketState.title = "Pocket Assistant";
+    pocketState.config = {
+      ...pocketState.config,
+      device_slug: "pocket_assistant",
+      device_group: "pocket_carry",
+      device_remote_group: "area_auto",
+    };
+    store.ingestPayload(pocketState, false);
+
+    // Freeze BLE survey rows for sub_pocket and stage a pending remote group change on sub_pocket
+    store.bleLiveStreamActive = false;
+    store.bleSurveyFrozen.set("sub_pocket", {
+      rows: [
+        {
+          area_id: "kitchen",
+          area_name: "Kitchen",
+          scanner_name: "Kitchen Proxy",
+          raw_rssi: -58,
+          offset_db: 0,
+          effective_rssi: -58,
+          is_winner: true,
+        },
+      ],
+      packetsSeen: 42,
+      activeAreaName: "Kitchen",
+    });
+    store.entity.stageDeviceSetting("device_remote_group", "custom_remote", undefined, 5000);
+
+    // Background sub_desk save completes with newer system_config_rev and un-overlaid system_devices
+    const deskResponse = structuredClone(store.state!);
+    deskResponse.subentry_id = "sub_desk";
+    deskResponse.system_config_rev = 9;
+    deskResponse.system_devices = deskResponse.system_devices.map((d) =>
+      d.subentry_id === "sub_pocket"
+        ? { ...d, device_remote_group: "area_auto", ble_survey_rows: [], ble_packets_seen: 0 }
+        : d,
+    );
+    resolveDeskSave(deskResponse);
+    await deskFlush;
+
+    assert.equal(store.state?.subentry_id, "sub_pocket");
+    assert.equal(store.state?.system_config_rev, 9);
+    const pocketRow = store.state?.system_devices.find((d) => d.subentry_id === "sub_pocket");
+    assert.equal(pocketRow?.device_remote_group, "custom_remote");
+    assert.equal(pocketRow?.ble_packets_seen, 42);
+    assert.equal(pocketRow?.ble_survey_rows.length, 1);
+
+    // Managed devices landing list (subentry_id: "") must also keep pending device badges overlaid
+    store.activeSubentryId = "";
+    store.deviceSelected = false;
+    const landingPayload = structuredClone(deskResponse);
+    landingPayload.subentry_id = "";
+    store.ingestPayload(landingPayload, false);
+    const landingPocket = store.state?.system_devices.find((d) => d.subentry_id === "sub_pocket");
+    assert.equal(landingPocket?.device_remote_group, "custom_remote");
+
+    store.entity.discardDeviceBucket("sub_pocket");
+  });
+
+  it("populates pendingDomRevert with freshly reloaded server values on device and system save conflicts", async () => {
+    const { store } = createHeadlessStore({
+      config: {
+        device_slug: "desk_assistant",
+        day_brightness: 70,
+      } as StudioStatePayload["config"],
+      system_config: {
+        weather_entity: "weather.old",
+      } as unknown as StudioStatePayload["system_config"],
+    });
+    store.applyRoute({ prefix: "/latter", path: "devices/sub_desk/display" });
+
+    store.hass!.callWS = async <T = unknown>(msg: Record<string, unknown>): Promise<T> => {
+      if (msg.command === "save_device_config" || msg.command === "save_system_config") {
+        throw { code: "conflict", message: "stale revision" };
+      }
+      if (msg.type === "latter/system/get_state") {
+        return structuredClone({
+          ...store.state!,
+          device_config_rev: 20,
+          system_config_rev: 12,
+          config: { ...store.state!.config, day_brightness: 42 },
+          system_config: { ...store.state!.system_config, weather_entity: "weather.fresh" },
+        }) as T;
+      }
+      return structuredClone(store.state!) as T;
+    };
+
+    store.entity.stageDeviceSetting("day_brightness", 95, "cfg-day_brightness", 0);
+    await store.entity.flushDeviceBucket("sub_desk");
+    assert.equal(store.state?.config.day_brightness, 42);
+    assert.equal(store.pendingDomRevert?.controlIds["cfg-day_brightness"], "42");
+
+    const resetRevert = (): void => {
+      store.pendingDomRevert = null;
+    };
+    resetRevert();
+    store.entity.stageSystemSetting("weather_entity", "weather.local", "sys-weather_entity", 0);
+    await store.entity.flushSystemSettings();
+    assert.equal(store.state?.system_config.weather_entity, "weather.fresh");
+    assert.equal(store.pendingDomRevert?.controlIds["sys-weather_entity"], "weather.fresh");
+  });
+
+  it("cancels shortcut icon debounce timers and clears pendingEntityStates on modal close, disconnect, and invalid route redirect", async () => {
+    const { store, updateCount } = createHeadlessStore();
+    store.applyRoute({ prefix: "/latter", path: "devices/sub_desk/interface" });
+
+    // Closing shortcut modal cancels pending debounce timer
+    store.shortcutModal = { ...store.shortcutModal, open: true };
+    scheduleShortcutIconSearchDebounce(store, "lamp", 30);
+    store.entity.closeShortcutModal();
+    const afterClose = updateCount();
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    assert.equal(updateCount(), afterClose, "Debounce timer must not fire after closeShortcutModal");
+
+    // hostDisconnected cancels pending debounce timer and clears pendingEntityStates
+    store.shortcutModal = { ...store.shortcutModal, open: true };
+    store.pendingEntityStates.set("switch.desk_led", {
+      state: "on",
+      expires: Date.now() + 10_000,
+      subentryId: "sub_desk",
+    });
+    scheduleShortcutIconSearchDebounce(store, "bulb", 30);
+    store.hostDisconnected();
+    assert.equal(store.pendingEntityStates.size, 0);
+    const afterDisconnect = updateCount();
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    assert.equal(
+      updateCount(),
+      afterDisconnect,
+      "Debounce timer must not fire after hostDisconnected",
+    );
+
+    // redirectInvalidDeviceRoute clears pendingEntityStates owned by the removed device
+    store.applyRoute({ prefix: "/latter", path: "devices/sub_desk/overview" });
+    store.pendingEntityStates.set("switch.desk_led", {
+      state: "on",
+      expires: Date.now() + 10_000,
+      subentryId: "sub_desk",
+    });
+    store.pendingEntityStates.set("switch.pocket_led", {
+      state: "on",
+      expires: Date.now() + 10_000,
+      subentryId: "sub_pocket",
+    });
+    const prevHistory = (globalThis as { history?: unknown }).history;
+    const prevDispatch = (globalThis as { dispatchEvent?: unknown }).dispatchEvent;
+    (globalThis as { history?: unknown }).history = {
+      replaceState: () => {},
+      pushState: () => {},
+    };
+    (globalThis as { dispatchEvent?: unknown }).dispatchEvent = () => true;
+    try {
+      store.redirectInvalidDeviceRoute("sub_desk");
+    } finally {
+      if (prevHistory === undefined) {
+        delete (globalThis as { history?: unknown }).history;
+      } else {
+        (globalThis as { history?: unknown }).history = prevHistory;
+      }
+      if (prevDispatch === undefined) {
+        delete (globalThis as { dispatchEvent?: unknown }).dispatchEvent;
+      } else {
+        (globalThis as { dispatchEvent?: unknown }).dispatchEvent = prevDispatch;
+      }
+    }
+    assert.equal(store.pendingEntityStates.has("switch.desk_led"), false);
+    assert.equal(store.pendingEntityStates.has("switch.pocket_led"), true);
   });
 });

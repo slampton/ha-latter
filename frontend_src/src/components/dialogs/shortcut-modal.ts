@@ -132,12 +132,14 @@ const iconSearchDebounceByStore = new WeakMap<StudioStore, IconSearchDebounceEnt
 
 export function cancelShortcutIconSearchDebounce(store: StudioStore): void {
   const entry = iconSearchDebounceByStore.get(store);
-  if (!entry) return;
-  if (entry.timer !== null) {
-    clearTimeout(entry.timer);
-    entry.timer = null;
+  if (entry) {
+    if (entry.timer !== null) {
+      clearTimeout(entry.timer);
+      entry.timer = null;
+    }
+    entry.committedQuery = store.shortcutModal.iconSearch;
   }
-  entry.committedQuery = store.shortcutModal.iconSearch;
+  store.cancelTransientTimer("shortcut_icon_search");
 }
 
 export function scheduleShortcutIconSearchDebounce(
@@ -154,6 +156,7 @@ export function scheduleShortcutIconSearchDebounce(
     ...store.shortcutModal,
     iconSearch: rawQuery,
   };
+  store.cancelTransientTimer("shortcut_icon_search");
   if (entry.timer !== null) {
     clearTimeout(entry.timer);
     entry.timer = null;
@@ -161,10 +164,14 @@ export function scheduleShortcutIconSearchDebounce(
   entry.timer = setTimeout(() => {
     entry.timer = null;
     entry.committedQuery = store.shortcutModal.iconSearch;
+    store.cancelTransientTimer("shortcut_icon_search");
     if (store.shortcutModal.open && store.host.isConnected !== false) {
       store.host.requestUpdate();
     }
   }, delayMs);
+  store.registerTransientTimer("shortcut_icon_search", () => {
+    cancelShortcutIconSearchDebounce(store);
+  });
 }
 
 const ICON_STYLE_OPTIONS: ReadonlyArray<{

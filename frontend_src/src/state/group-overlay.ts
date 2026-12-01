@@ -80,14 +80,21 @@ function expandDevicePrefPatch(
       expanded.start_screen = "Time App";
     }
   }
+  if (
+    rawPatch.native_ble_tracking === true &&
+    !("ble_auto_switch" in rawPatch) &&
+    currentCfg.native_ble_tracking === false
+  ) {
+    expanded.ble_auto_switch = true;
+  }
   return expanded;
 }
 
-export function overlayDevicePrefsOnSections(
+export function computeExpandedDevicePatch(
   payload: StudioStatePayload,
   rawPatch: Record<string, unknown>,
-): void {
-  if (!rawPatch || Object.keys(rawPatch).length === 0) return;
+): Record<string, unknown> {
+  if (!rawPatch || Object.keys(rawPatch).length === 0) return {};
   const curCfg = (payload.config || {}) as Record<string, unknown>;
   const expanded = expandDevicePrefPatch(curCfg, rawPatch);
   const groups = payload.device_groups || [];
@@ -138,19 +145,85 @@ export function overlayDevicePrefsOnSections(
       }
     }
   }
+  return expanded;
+}
+
+export function overlayPendingDeviceSummariesOnSystemDevices(
+  payload: StudioStatePayload,
+  pendingPatchesBySubentry: ReadonlyMap<string, Record<string, unknown>>,
+): void {
+  if (!Array.isArray(payload.system_devices) || pendingPatchesBySubentry.size === 0) return;
+  const groups = payload.device_groups || [];
+  let changed = false;
+  const nextDevices = payload.system_devices.map((dev) => {
+    const rawPatch = pendingPatchesBySubentry.get(dev.subentry_id);
+    if (!rawPatch || Object.keys(rawPatch).length === 0) return dev;
+    let nextGrp: string | undefined;
+    if ("device_group" in rawPatch) {
+      nextGrp = String(rawPatch.device_group || "custom").trim() || "custom";
+    } else if (dev.subentry_id === payload.subentry_id) {
+      const exp = computeExpandedDevicePatch(payload, rawPatch);
+      if ("device_group" in exp) {
+        nextGrp = String(exp.device_group || "custom").trim() || "custom";
+      }
+    } else {
+      const curGrpId = String(dev.device_group || "custom").trim() || "custom";
+      if (curGrpId !== "custom") {
+        const grp = groups.find((g) => g.id === curGrpId);
+        if (grp?.device_config) {
+          for (const [ek, ev] of Object.entries(rawPatch)) {
+            if (GROUP_DRIFT_EXEMPT_KEYS.has(ek)) continue;
+            if (
+              grp.device_config[ek] !== undefined &&
+              !sameGroupControlVal(grp.device_config[ek], ev)
+            ) {
+              nextGrp = "custom";
+              break;
+            }
+          }
+        }
+      }
+    }
+    const hasRemote = "device_remote_group" in rawPatch;
+    if (nextGrp === undefined && !hasRemote) return dev;
+    changed = true;
+    const nextGrpName =
+      nextGrp !== undefined
+        ? nextGrp === "custom"
+          ? "Custom"
+          : groups.find((g) => g.id === nextGrp)?.name || nextGrp
+        : dev.device_group_name;
+    return {
+      ...dev,
+      ...(nextGrp !== undefined ? { device_group: nextGrp, device_group_name: nextGrpName } : {}),
+      ...(hasRemote
+        ? { device_remote_group: String(rawPatch.device_remote_group || "area_auto") }
+        : {}),
+    };
+  });
+  if (changed) {
+    payload.system_devices = nextDevices;
+  }
+}
+
+export function overlayDevicePrefsOnSections(
+  payload: StudioStatePayload,
+  rawPatch: Record<string, unknown>,
+): Record<string, unknown> {
+  if (!rawPatch || Object.keys(rawPatch).length === 0) return {};
+  const expanded = computeExpandedDevicePatch(payload, rawPatch);
 
   payload.config = {
     ...payload.config,
     ...expanded,
   };
-  if ("device_group" in expanded && Array.isArray(payload.system_devices) && payload.subentry_id) {
-    const nextGrp = String(expanded.device_group || "custom");
-    const nextGrpName =
-      nextGrp === "custom" ? "Custom" : groups.find((g) => g.id === nextGrp)?.name || nextGrp;
-    payload.system_devices = payload.system_devices.map((d) =>
-      d.subentry_id === payload.subentry_id
-        ? { ...d, device_group: nextGrp, device_group_name: nextGrpName }
-        : d,
+  if (
+    ("device_group" in expanded || "device_remote_group" in expanded) &&
+    payload.subentry_id
+  ) {
+    overlayPendingDeviceSummariesOnSystemDevices(
+      payload,
+      new Map([[payload.subentry_id, expanded]]),
     );
   }
   if (payload.device_prefs) {
@@ -165,7 +238,7 @@ export function overlayDevicePrefsOnSections(
     }
   }
   const sections = payload?.esphome?.sections;
-  if (!sections) return;
+  if (!sections) return expanded;
   payload.esphome = {
     ...payload.esphome,
     sections: sections.map((sec) => ({
@@ -176,28 +249,52 @@ export function overlayDevicePrefsOnSections(
           const nextState = item.domain === "switch" ? (val ? "on" : "off") : String(val ?? "");
           return { ...item, state: nextState };
         }
-        if (
-          "volume_step_size" in expanded &&
-          item.domain === "number" &&
-          item.entity_id.startsWith("media_player.")
-        ) {
-          const stepNum = Number(expanded.volume_step_size);
-          if (Number.isFinite(stepNum) && stepNum > 0) {
-            return { ...item, step: stepNum };
-          }
-        }
         return item;
       }),
     })),
+  };
+  return expanded;
+}
+
+export function patchEntityItemState(
+  payload: StudioStatePayload,
+  entityId: string,
+  nextState: string,
+): StudioStatePayload {
+  const sections = payload.esphome?.sections;
+  const matchesSpeaker = payload.speaker_volume?.entity_id === entityId;
+  if (!sections && !matchesSpeaker) return payload;
+  return {
+    ...payload,
+    ...(matchesSpeaker && payload.speaker_volume
+      ? { speaker_volume: { ...payload.speaker_volume, state: nextState } }
+      : {}),
+    ...(sections
+      ? {
+          esphome: {
+            ...payload.esphome,
+            sections: sections.map((sec) => ({
+              ...sec,
+              items: (sec.items || []).map((it) =>
+                it.entity_id === entityId ? { ...it, state: nextState } : it,
+              ),
+            })),
+          },
+        }
+      : {}),
   };
 }
 
 function applyPendingToEntityItem(
   item: EspHomeEntityItem,
   pendingMap: Map<string, PendingEntityEntry>,
+  payloadSubentryId: string,
 ): EspHomeEntityItem {
   const pending = pendingMap.get(item.entity_id);
   if (!pending) return item;
+  if (pending.subentryId && payloadSubentryId && pending.subentryId !== payloadSubentryId) {
+    return item;
+  }
   const curState = String(item.state ?? "");
   const sameNumeric =
     curState !== "" &&
@@ -205,7 +302,7 @@ function applyPendingToEntityItem(
     Number.isFinite(Number(curState)) &&
     Number.isFinite(Number(pending.state)) &&
     Number(curState) === Number(pending.state);
-  if (curState === pending.state || sameNumeric) {
+  if ((pending.inFlightCount ?? 0) === 0 && (curState === pending.state || sameNumeric)) {
     pendingMap.delete(item.entity_id);
     return item;
   }
@@ -218,13 +315,18 @@ export function overlayPendingEntityStates(
 ): void {
   const now = Date.now();
   for (const [eid, entry] of pendingMap.entries()) {
-    if (entry.expires <= now) {
+    if ((entry.inFlightCount ?? 0) === 0 && entry.expires <= now) {
       pendingMap.delete(eid);
     }
   }
   if (pendingMap.size === 0) return;
+  const payloadSubId = String(payload.subentry_id || "");
   if (payload.speaker_volume) {
-    payload.speaker_volume = applyPendingToEntityItem(payload.speaker_volume, pendingMap);
+    payload.speaker_volume = applyPendingToEntityItem(
+      payload.speaker_volume,
+      pendingMap,
+      payloadSubId,
+    );
   }
   const sections = payload?.esphome?.sections;
   if (!sections || pendingMap.size === 0) return;
@@ -232,7 +334,9 @@ export function overlayPendingEntityStates(
     ...payload.esphome,
     sections: sections.map((sec) => ({
       ...sec,
-      items: (sec.items || []).map((item) => applyPendingToEntityItem(item, pendingMap)),
+      items: (sec.items || []).map((item) =>
+        applyPendingToEntityItem(item, pendingMap, payloadSubId),
+      ),
     })),
   };
 }

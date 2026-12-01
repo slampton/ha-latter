@@ -34,9 +34,12 @@ import type {
 import { navigateHaPath } from "../utils/format.js";
 import { EntityController } from "./entity-actions-controller.js";
 import {
+  computeExpandedDevicePatch,
   isCatalogItemSupported,
   overlayDevicePrefsOnSections,
+  overlayPendingDeviceSummariesOnSystemDevices,
   overlayPendingEntityStates,
+  patchEntityItemState,
 } from "./group-overlay.js";
 import { GroupsController } from "./groups-controller.js";
 import { clearPhotoImageCache, revokeAllStagedPhotoUploads } from "./photo-ops.js";
@@ -91,6 +94,7 @@ import { ToolsController } from "./tools-controller.js";
 
 export {
   type BatchPillState,
+  computeExpandedDevicePatch,
   type ConfirmModalState,
   type DevicePendingBucket,
   deviceHasView,
@@ -104,7 +108,9 @@ export {
   type MediaImportModalState,
   type OpenConfirmOptions,
   overlayDevicePrefsOnSections,
+  overlayPendingDeviceSummariesOnSystemDevices,
   overlayPendingEntityStates,
+  patchEntityItemState,
   type PendingEntityEntry,
   type PhotoEditModalState,
   type PhotoPickerModalState,
@@ -151,6 +157,7 @@ export class StudioStore implements ReactiveController, StudioStoreContext {
   private politeSeq = 0;
   private assertiveSeq = 0;
   private toastTimer: ReturnType<typeof setTimeout> | null = null;
+  private readonly transientTimers = new Map<string, () => void>();
 
   // Local 1 Hz clock tick strictly for active Device Overview timer/stopwatch
   liveClockNowMs = Date.now();
@@ -451,6 +458,7 @@ export class StudioStore implements ReactiveController, StudioStoreContext {
       clearTimeout(this.toastTimer);
       this.toastTimer = null;
     }
+    this.clearTransientTimers();
     this.sub.clearReconnectTimer();
     if (this.liveClockTimer !== null) {
       clearInterval(this.liveClockTimer);
@@ -462,8 +470,34 @@ export class StudioStore implements ReactiveController, StudioStoreContext {
     }
     clearPhotoImageCache();
     this.sub.detachConnectionListener();
+    this.entity.clearPendingEntityStates();
     void this.entity.flushAllPendingSettings();
     this.teardownSubscription();
+  }
+
+  registerTransientTimer(key: string, cancel: () => void): void {
+    const existing = this.transientTimers.get(key);
+    if (existing && existing !== cancel) {
+      this.transientTimers.delete(key);
+      existing();
+    }
+    this.transientTimers.set(key, cancel);
+  }
+
+  cancelTransientTimer(key: string): void {
+    const cancel = this.transientTimers.get(key);
+    if (!cancel) return;
+    this.transientTimers.delete(key);
+    cancel();
+  }
+
+  clearTransientTimers(): void {
+    if (this.transientTimers.size === 0) return;
+    const disposers = [...this.transientTimers.values()];
+    this.transientTimers.clear();
+    for (const cancel of disposers) {
+      cancel();
+    }
   }
 
   hostUpdated(): void {

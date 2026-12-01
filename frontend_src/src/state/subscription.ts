@@ -18,6 +18,7 @@ import type {
 import {
   overlayDevicePrefsOnSections,
   overlayPendingBlankListSlots,
+  overlayPendingDeviceSummariesOnSystemDevices,
   overlayPendingEntityStates,
 } from "./group-overlay.js";
 import { deviceHasView } from "./routing.js";
@@ -332,39 +333,88 @@ export class SubscriptionController {
     });
   }
 
+  private buildMergedSystemFields(
+    incoming: StudioStatePayload,
+    prev: StudioStatePayload | null,
+    logsWereRequested: boolean,
+  ): Pick<
+    StudioStatePayload,
+    | "studio_rev"
+    | "system_info"
+    | "locale_strings"
+    | "has_security_pin"
+    | "system_devices"
+    | "discovered_latter_devices"
+    | "ignored_latter_devices"
+    | "discovered_ble_devices"
+    | "system_controls"
+    | "photo_collections"
+    | "system_wallpapers"
+    | "wallpapers"
+    | "ble_area_signatures"
+    | "catalog"
+    | "internal_logs"
+  > {
+    return {
+      studio_rev: incoming.studio_rev ?? prev?.studio_rev,
+      system_info: incoming.system_info ?? prev?.system_info,
+      locale_strings: incoming.locale_strings ?? prev?.locale_strings,
+      has_security_pin: incoming.has_security_pin ?? prev?.has_security_pin,
+      system_devices: this.mergeFrozenBleRows(incoming.system_devices),
+      discovered_latter_devices:
+        incoming.discovered_latter_devices ?? prev?.discovered_latter_devices ?? [],
+      ignored_latter_devices:
+        incoming.ignored_latter_devices ?? prev?.ignored_latter_devices ?? [],
+      discovered_ble_devices:
+        incoming.discovered_ble_devices !== undefined
+          ? this.stabilizeDiscoveredBle(incoming.discovered_ble_devices, incoming.system_devices)
+          : prev?.discovered_ble_devices ?? [],
+      system_controls: incoming.system_controls ?? prev?.system_controls ?? [],
+      photo_collections: incoming.photo_collections ?? prev?.photo_collections ?? [],
+      system_wallpapers: incoming.system_wallpapers ?? prev?.system_wallpapers ?? [],
+      wallpapers:
+        incoming.wallpapers ??
+        (prev && prev.subentry_id === incoming.subentry_id ? (prev.wallpapers ?? []) : []),
+      ble_area_signatures: incoming.ble_area_signatures ?? prev?.ble_area_signatures,
+      catalog: incoming.catalog ?? prev?.catalog,
+      internal_logs:
+        logsWereRequested ||
+        (Array.isArray(incoming.internal_logs) && incoming.internal_logs.length > 0)
+          ? incoming.internal_logs || []
+          : prev?.internal_logs || [],
+    };
+  }
+
+  private applyPendingOverlays(
+    payload: StudioStatePayload,
+    prevSysConfig?: SystemConfig,
+    includeDeviceOverlays = false,
+  ): void {
+    const effSysPatch = this.store.entity.getEffectiveSystemPatch();
+    if (Object.keys(effSysPatch).length > 0 && payload.system_config) {
+      payload.system_config = {
+        ...payload.system_config,
+        ...(effSysPatch as Partial<SystemConfig>),
+      };
+    }
+    overlayPendingBlankListSlots(this.store, payload, prevSysConfig);
+    overlayPendingDeviceSummariesOnSystemDevices(
+      payload,
+      this.store.entity.getAllEffectiveDevicePatches(),
+    );
+    if (includeDeviceOverlays && payload.subentry_id) {
+      const effDevPatch = this.store.entity.getEffectiveDevicePatch(payload.subentry_id);
+      if (Object.keys(effDevPatch).length > 0 && payload.config) {
+        overlayDevicePrefsOnSections(payload, effDevPatch);
+      }
+      overlayPendingEntityStates(payload, this.store.pendingEntityStates);
+    }
+  }
+
   ingestPayload(incoming: StudioStatePayload, logsWereRequested: boolean): void {
     const prev = this.store.state;
     const prevSysConfig = prev?.system_config;
-
-    const mergedLocaleStrings = incoming.locale_strings ?? prev?.locale_strings;
-    const mergedSystemControls = incoming.system_controls ?? prev?.system_controls ?? [];
-    const mergedDiscoveredLatter =
-      incoming.discovered_latter_devices ?? prev?.discovered_latter_devices ?? [];
-    const mergedIgnoredLatter =
-      incoming.ignored_latter_devices ?? prev?.ignored_latter_devices ?? [];
-    const mergedWallpapers =
-      incoming.wallpapers ??
-      (prev && prev.subentry_id === incoming.subentry_id ? (prev.wallpapers ?? []) : []);
-    const mergedSystemInfo = incoming.system_info ?? prev?.system_info;
-    const mergedStudioRev = incoming.studio_rev ?? prev?.studio_rev;
-    const mergedHasSecurityPin = incoming.has_security_pin ?? prev?.has_security_pin;
-    const mergedCatalog = incoming.catalog ?? prev?.catalog;
-    const mergedSystemWallpapers =
-      incoming.system_wallpapers ?? prev?.system_wallpapers ?? [];
-    const mergedPhotoCollections =
-      incoming.photo_collections ?? prev?.photo_collections ?? [];
-    const mergedBleSignatures =
-      incoming.ble_area_signatures ?? prev?.ble_area_signatures;
-    const mergedDiscoveredBle =
-      incoming.discovered_ble_devices !== undefined
-        ? this.stabilizeDiscoveredBle(incoming.discovered_ble_devices, incoming.system_devices)
-        : prev?.discovered_ble_devices ?? [];
-    const mergedLogs =
-      logsWereRequested ||
-      (Array.isArray(incoming.internal_logs) && incoming.internal_logs.length > 0)
-        ? incoming.internal_logs || []
-        : prev?.internal_logs || [];
-    const mergedSystemDevices = this.mergeFrozenBleRows(incoming.system_devices);
+    const systemFields = this.buildMergedSystemFields(incoming, prev, logsWereRequested);
 
     if (incoming.subentry_id && incoming.device_config_rev > 0) {
       this.store.recordKnownDeviceConfigRev(incoming.subentry_id, incoming.device_config_rev);
@@ -373,36 +423,15 @@ export class SubscriptionController {
     if (
       this.store.deviceSelected &&
       this.store.activeSubentryId &&
-      Array.isArray(mergedSystemDevices) &&
-      !mergedSystemDevices.some((d) => d.subentry_id === this.store.activeSubentryId)
+      Array.isArray(systemFields.system_devices) &&
+      !systemFields.system_devices.some((d) => d.subentry_id === this.store.activeSubentryId)
     ) {
       const sysOnly: StudioStatePayload = {
         ...incoming,
-        studio_rev: mergedStudioRev,
-        system_info: mergedSystemInfo,
-        locale_strings: mergedLocaleStrings,
-        has_security_pin: mergedHasSecurityPin,
-        system_devices: mergedSystemDevices,
-        discovered_latter_devices: mergedDiscoveredLatter,
-        ignored_latter_devices: mergedIgnoredLatter,
-        discovered_ble_devices: mergedDiscoveredBle,
-        system_controls: mergedSystemControls,
-        photo_collections: mergedPhotoCollections,
-        system_wallpapers: mergedSystemWallpapers,
-        wallpapers: mergedWallpapers,
-        ble_area_signatures: mergedBleSignatures,
-        catalog: mergedCatalog,
-        internal_logs: mergedLogs,
+        ...systemFields,
         device_prefs: incoming.device_prefs || [],
       };
-      const effSysPatch = this.store.entity.getEffectiveSystemPatch();
-      if (Object.keys(effSysPatch).length > 0 && sysOnly.system_config) {
-        sysOnly.system_config = {
-          ...sysOnly.system_config,
-          ...(effSysPatch as Partial<SystemConfig>),
-        };
-      }
-      overlayPendingBlankListSlots(this.store, sysOnly, prevSysConfig);
+      this.applyPendingOverlays(sysOnly, prevSysConfig, false);
       this.store.state = sysOnly;
       this.store.redirectInvalidDeviceRoute(this.store.activeSubentryId);
       return;
@@ -417,25 +446,12 @@ export class SubscriptionController {
       const sysMerged: StudioStatePayload = {
         ...(keepPrevDevice ? prev : incoming),
         version: incoming.version,
-        studio_rev: mergedStudioRev,
         system_config_rev: incoming.system_config_rev,
-        system_info: mergedSystemInfo,
-        locale_strings: mergedLocaleStrings,
-        internal_logs: mergedLogs,
-        system_devices: mergedSystemDevices,
         issues: incoming.issues,
         ble_proxy_count: incoming.ble_proxy_count,
-        ble_area_signatures: mergedBleSignatures,
-        discovered_latter_devices: mergedDiscoveredLatter,
-        ignored_latter_devices: mergedIgnoredLatter,
-        discovered_ble_devices: mergedDiscoveredBle,
-        system_controls: mergedSystemControls,
         device_groups: incoming.device_groups,
         system_config: incoming.system_config,
-        has_security_pin: mergedHasSecurityPin,
-        photo_collections: mergedPhotoCollections,
-        system_wallpapers: mergedSystemWallpapers,
-        catalog: mergedCatalog,
+        ...systemFields,
         subentry_id: keepPrevDevice ? prev.subentry_id : "",
         title: keepPrevDevice ? prev.title : "",
         device_config_rev: keepPrevDevice ? prev.device_config_rev : 0,
@@ -456,14 +472,7 @@ export class SubscriptionController {
           : { area_presence_grid: incoming.live?.area_presence_grid },
       };
 
-      const effSysPatch = this.store.entity.getEffectiveSystemPatch();
-      if (Object.keys(effSysPatch).length > 0 && sysMerged.system_config) {
-        sysMerged.system_config = {
-          ...sysMerged.system_config,
-          ...(effSysPatch as Partial<SystemConfig>),
-        };
-      }
-      overlayPendingBlankListSlots(this.store, sysMerged, prevSysConfig);
+      this.applyPendingOverlays(sysMerged, prevSysConfig, false);
 
       this.store.deviceLoading = !keepPrevDevice;
       this.store.state = sysMerged;
@@ -486,41 +495,11 @@ export class SubscriptionController {
     this.store.deviceLoading = false;
     const merged: StudioStatePayload = {
       ...incoming,
-      studio_rev: mergedStudioRev,
-      system_info: mergedSystemInfo,
-      locale_strings: mergedLocaleStrings,
-      has_security_pin: mergedHasSecurityPin,
-      system_devices: mergedSystemDevices,
-      discovered_latter_devices: mergedDiscoveredLatter,
-      ignored_latter_devices: mergedIgnoredLatter,
-      discovered_ble_devices: mergedDiscoveredBle,
-      system_controls: mergedSystemControls,
-      photo_collections: mergedPhotoCollections,
-      system_wallpapers: mergedSystemWallpapers,
-      wallpapers: mergedWallpapers,
-      ble_area_signatures: mergedBleSignatures,
-      catalog: mergedCatalog,
-      internal_logs: mergedLogs,
+      ...systemFields,
       device_prefs: incoming.device_prefs || [],
     };
 
-    const effSysPatch = this.store.entity.getEffectiveSystemPatch();
-    if (Object.keys(effSysPatch).length > 0 && merged.system_config) {
-      merged.system_config = {
-        ...merged.system_config,
-        ...(effSysPatch as Partial<SystemConfig>),
-      };
-    }
-    overlayPendingBlankListSlots(this.store, merged, prevSysConfig);
-
-    if (merged.subentry_id) {
-      const effDevPatch = this.store.entity.getEffectiveDevicePatch(merged.subentry_id);
-      if (Object.keys(effDevPatch).length > 0 && merged.config) {
-        overlayDevicePrefsOnSections(merged, effDevPatch);
-      }
-    }
-
-    overlayPendingEntityStates(merged, this.store.pendingEntityStates);
+    this.applyPendingOverlays(merged, prevSysConfig, true);
 
     if (
       this.store.currentScope === "device" &&

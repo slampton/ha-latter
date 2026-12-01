@@ -10,6 +10,7 @@ import { formatWsError, isConflictError } from "../api/ws-client.js";
 import type { DeviceConfig, StudioStatePayload, SystemConfig } from "../types.js";
 import {
   cleanPersistedStringList,
+  computeExpandedDevicePatch,
   isStringListKey,
   overlayDevicePrefsOnSections,
   overlayPendingBlankListSlots,
@@ -19,6 +20,12 @@ import type { StudioStoreContext } from "./store-types.js";
 
 export const SAVE_DEBOUNCE_MS = 220;
 
+function toControlRevertValue(v: unknown): string | boolean {
+  if (typeof v === "boolean") return v;
+  if (v !== undefined && v !== null) return String(v);
+  return "";
+}
+
 export class SettingsSaveController {
   private readonly store: StudioStoreContext;
 
@@ -27,9 +34,14 @@ export class SettingsSaveController {
   private readonly inFlightSystemPatch: Record<string, unknown> = {};
   private readonly systemKeySeqs = new Map<string, number>();
   private pendingSystemKeySeqs: Record<string, number> = {};
+  private pendingSystemDomMap: Record<string, string> = {};
 
   private readonly deviceSaveChains = new Map<string, Promise<void>>();
-  private readonly inFlightDevicePatches = new Map<string, Record<string, unknown>>();
+  private readonly inFlightDeviceBatches = new Map<
+    string,
+    Array<{ id: number; patch: Record<string, unknown> }>
+  >();
+  private deviceBatchCounter = 0;
   private readonly deviceKeySeqs = new Map<string, Map<string, number>>();
 
   constructor(store: StudioStoreContext) {
@@ -44,9 +56,30 @@ export class SettingsSaveController {
   }
 
   getEffectiveDevicePatch(subentryId: string): Record<string, unknown> {
-    const inFlight = this.inFlightDevicePatches.get(subentryId) || {};
-    const pending = this.store.pendingDeviceBuckets.get(subentryId)?.patch || {};
-    return { ...inFlight, ...pending };
+    const merged: Record<string, unknown> = {};
+    for (const batch of this.inFlightDeviceBatches.get(subentryId) || []) {
+      Object.assign(merged, batch.patch);
+    }
+    const pending = this.store.pendingDeviceBuckets.get(subentryId)?.patch;
+    if (pending) {
+      Object.assign(merged, pending);
+    }
+    return merged;
+  }
+
+  getAllEffectiveDevicePatches(): Map<string, Record<string, unknown>> {
+    const out = new Map<string, Record<string, unknown>>();
+    const allIds = new Set<string>([
+      ...this.inFlightDeviceBatches.keys(),
+      ...this.store.pendingDeviceBuckets.keys(),
+    ]);
+    for (const subId of allIds) {
+      const merged = this.getEffectiveDevicePatch(subId);
+      if (Object.keys(merged).length > 0) {
+        out.set(subId, merged);
+      }
+    }
+    return out;
   }
 
   discardDeviceBucket(subentryId: string): void {
@@ -56,7 +89,7 @@ export class SettingsSaveController {
       bucket.timer = null;
     }
     this.store.pendingDeviceBuckets.delete(subentryId);
-    this.inFlightDevicePatches.delete(subentryId);
+    this.inFlightDeviceBatches.delete(subentryId);
   }
 
   private getDeviceKeySeqMap(subentryId: string): Map<string, number> {
@@ -93,15 +126,22 @@ export class SettingsSaveController {
         patch: {},
         previousValues: {},
         keySeqs: {},
+        domKeyMap: {},
         timer: null,
       };
       this.store.pendingDeviceBuckets.set(targetSubentryId, bucket);
     }
 
-    const curCfg =
-      this.store.state && this.store.state.subentry_id === targetSubentryId
-        ? ((this.store.state.config || {}) as Record<string, unknown>)
-        : {};
+    const activeMatchesTarget = Boolean(
+      this.store.state && this.store.state.subentry_id === targetSubentryId,
+    );
+    const curCfg = activeMatchesTarget
+      ? ((this.store.state?.config || {}) as Record<string, unknown>)
+      : {};
+    const expandedPreview =
+      activeMatchesTarget && this.store.state
+        ? computeExpandedDevicePatch(this.store.state, { [key]: value })
+        : { [key]: value };
     const targetBucket = bucket;
     const snapshotKey = (k: string): void => {
       if (!(k in targetBucket.previousValues)) {
@@ -110,8 +150,8 @@ export class SettingsSaveController {
     };
     snapshotKey(key);
     snapshotKey("device_group");
-    if (key === "home_screen_enabled") {
-      snapshotKey("start_screen");
+    for (const ek of Object.keys(expandedPreview)) {
+      snapshotKey(ek);
     }
     if (controlDomId && !(`__dom:${controlDomId}` in targetBucket.previousValues)) {
       targetBucket.previousValues[`__dom:${controlDomId}`] = targetBucket.previousValues[key];
@@ -121,33 +161,33 @@ export class SettingsSaveController {
     const seqMap = this.getDeviceKeySeqMap(targetSubentryId);
     seqMap.set(key, seq);
     targetBucket.keySeqs[key] = seq;
+    for (const ek of Object.keys(expandedPreview)) {
+      seqMap.set(ek, seq);
+      targetBucket.keySeqs[ek] = seq;
+    }
     if (controlDomId) {
       seqMap.set(`__dom:${controlDomId}`, seq);
       targetBucket.keySeqs[`__dom:${controlDomId}`] = seq;
+      targetBucket.domKeyMap[controlDomId] = key;
     }
 
     targetBucket.patch[key] = value;
     if (this.store.state) {
-      const nextSystemDevices =
-        key === "device_remote_group" && Array.isArray(this.store.state.system_devices)
-          ? this.store.state.system_devices.map((d) =>
-              d.subentry_id === targetSubentryId
-                ? { ...d, device_remote_group: String(value || "area_auto") }
-                : d,
-            )
-          : this.store.state.system_devices;
-      if (this.store.state.subentry_id === targetSubentryId) {
+      if (activeMatchesTarget) {
         const nextPayload: StudioStatePayload = {
           ...this.store.state,
-          system_devices: nextSystemDevices,
           config: { ...this.store.state.config },
         };
         overlayDevicePrefsOnSections(nextPayload, { [key]: value });
         this.store.state = nextPayload;
-      } else if (nextSystemDevices !== this.store.state.system_devices) {
+      } else if (key === "device_remote_group" && Array.isArray(this.store.state.system_devices)) {
         this.store.state = {
           ...this.store.state,
-          system_devices: nextSystemDevices,
+          system_devices: this.store.state.system_devices.map((d) =>
+            d.subentry_id === targetSubentryId
+              ? { ...d, device_remote_group: String(value || "area_auto") }
+              : d,
+          ),
         };
       }
     }
@@ -171,27 +211,27 @@ export class SettingsSaveController {
     const patch = { ...bucket.patch };
     const previousValues = { ...bucket.previousValues };
     const batchKeySeqs = { ...bucket.keySeqs };
+    const domKeyMap = { ...bucket.domKeyMap };
     const targetTitle = bucket.targetTitle;
     this.store.pendingDeviceBuckets.delete(targetSubentryId);
 
     if (Object.keys(patch).length === 0) return prevChain;
 
-    const inFlight = this.inFlightDevicePatches.get(targetSubentryId) || {};
-    Object.assign(inFlight, patch);
-    this.inFlightDevicePatches.set(targetSubentryId, inFlight);
+    const batchId = ++this.deviceBatchCounter;
+    const batches = this.inFlightDeviceBatches.get(targetSubentryId) || [];
+    batches.push({ id: batchId, patch });
+    this.inFlightDeviceBatches.set(targetSubentryId, batches);
 
     const nextChain = prevChain.then(async () => {
       const seqMap = this.getDeviceKeySeqMap(targetSubentryId);
       const clearOwnedInFlight = (): void => {
-        const curInFlight = this.inFlightDevicePatches.get(targetSubentryId);
-        if (!curInFlight) return;
-        for (const k of Object.keys(patch)) {
-          if (seqMap.get(k) === batchKeySeqs[k]) {
-            delete curInFlight[k];
-          }
-        }
-        if (Object.keys(curInFlight).length === 0) {
-          this.inFlightDevicePatches.delete(targetSubentryId);
+        const curBatches = this.inFlightDeviceBatches.get(targetSubentryId);
+        if (!curBatches) return;
+        const remaining = curBatches.filter((b) => b.id !== batchId);
+        if (remaining.length === 0) {
+          this.inFlightDeviceBatches.delete(targetSubentryId);
+        } else {
+          this.inFlightDeviceBatches.set(targetSubentryId, remaining);
         }
       };
 
@@ -212,22 +252,29 @@ export class SettingsSaveController {
           if (res.subentry_id === targetSubentryId && res.device_config_rev > 0) {
             this.store.recordKnownDeviceConfigRev(targetSubentryId, res.device_config_rev);
           }
-          if (this.store.activeSubentryId === targetSubentryId) {
-            this.store.ingestPayload(res, false);
-          } else if (this.store.state && Array.isArray(res.system_devices)) {
-            this.store.state = {
-              ...this.store.state,
-              system_devices: res.system_devices,
-              issues: res.issues ?? this.store.state.issues,
-            };
-            this.store.host.requestUpdate();
-          }
+          this.store.ingestPayload(res, false);
         }
         this.store.announcePolite(this.store.t("shell.saved_status"));
       } catch (err) {
         clearOwnedInFlight();
         if (isConflictError(err)) {
           await this.store.refreshState();
+          if (
+            this.store.activeSubentryId === targetSubentryId &&
+            this.store.state?.subentry_id === targetSubentryId
+          ) {
+            const reloadedCfg = (this.store.state.config || {}) as Record<string, unknown>;
+            const conflictRevert: Record<string, string | boolean> = {};
+            for (const [domId, cfgKey] of Object.entries(domKeyMap)) {
+              const domSeqKey = `__dom:${domId}`;
+              if (seqMap.get(domSeqKey) !== batchKeySeqs[domSeqKey]) continue;
+              conflictRevert[domId] = toControlRevertValue(reloadedCfg[cfgKey]);
+            }
+            if (Object.keys(conflictRevert).length > 0) {
+              this.store.mergeDomRevert(conflictRevert);
+              this.store.host.requestUpdate();
+            }
+          }
           this.store.showToast(this.store.t("sync.conflict_reloaded"), true);
           return;
         }
@@ -236,10 +283,7 @@ export class SettingsSaveController {
         for (const [k, v] of Object.entries(previousValues)) {
           if (k.startsWith("__dom:")) {
             if (seqMap.get(k) !== batchKeySeqs[k]) continue;
-            const domId = k.slice(6);
-            if (typeof v === "boolean") controlRevert[domId] = v;
-            else if (v !== undefined && v !== null) controlRevert[domId] = String(v);
-            else controlRevert[domId] = "";
+            controlRevert[k.slice(6)] = toControlRevertValue(v);
           }
         }
 
@@ -357,6 +401,7 @@ export class SettingsSaveController {
     if (controlDomId) {
       this.systemKeySeqs.set(`__dom:${controlDomId}`, seq);
       this.pendingSystemKeySeqs[`__dom:${controlDomId}`] = seq;
+      this.pendingSystemDomMap[controlDomId] = keyStr;
     }
 
     this.store.pendingSystemPatch[keyStr] = value;
@@ -385,9 +430,11 @@ export class SettingsSaveController {
     const patch = { ...this.store.pendingSystemPatch };
     const previousValues = { ...this.store.pendingSystemPrevious };
     const batchKeySeqs = { ...this.pendingSystemKeySeqs };
+    const domKeyMap = { ...this.pendingSystemDomMap };
     this.store.pendingSystemPatch = {};
     this.store.pendingSystemPrevious = {};
     this.pendingSystemKeySeqs = {};
+    this.pendingSystemDomMap = {};
 
     if (Object.keys(patch).length === 0) return this.systemSaveChain;
 
@@ -423,6 +470,22 @@ export class SettingsSaveController {
         clearOwnedInFlight();
         if (isConflictError(err)) {
           await this.store.refreshState();
+          if (this.store.state?.system_config) {
+            const reloadedSys = this.store.state.system_config as unknown as Record<
+              string,
+              unknown
+            >;
+            const conflictRevert: Record<string, string | boolean> = {};
+            for (const [domId, sysKey] of Object.entries(domKeyMap)) {
+              const domSeqKey = `__dom:${domId}`;
+              if (this.systemKeySeqs.get(domSeqKey) !== batchKeySeqs[domSeqKey]) continue;
+              conflictRevert[domId] = toControlRevertValue(reloadedSys[sysKey]);
+            }
+            if (Object.keys(conflictRevert).length > 0) {
+              this.store.mergeDomRevert(conflictRevert);
+              this.store.host.requestUpdate();
+            }
+          }
           this.store.showToast(this.store.t("sync.conflict_reloaded"), true);
           return;
         }
