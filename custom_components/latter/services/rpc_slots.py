@@ -582,17 +582,27 @@ async def async_push_calendar_window(
     **opts: Unpack[CalendarWindowOptions],
 ) -> None:
     """Fetch a bounded date window of calendar events and push chunks to `latter_set_calendar_view`."""
+    start_raw = str(opts.get("start_date_raw", "") or "")
+    end_raw = str(opts.get("end_date_raw", "") or "")
+    days = int(opts.get("days", _DEFAULT_CALENDAR_WINDOW_DAYS) or _DEFAULT_CALENDAR_WINDOW_DAYS)
+    push_fn = getattr(coord, "async_push_calendar_window", None)
+    if callable(push_fn):
+        await push_fn(
+            req_id=req_id,
+            start_date_raw=start_raw,
+            end_date_raw=end_raw,
+            days=days,
+        )
+        return
+
     today = dt_util.now().date()
-    start_raw = opts.get("start_date_raw", "")
-    end_raw = opts.get("end_date_raw", "")
-    days = opts.get("days", _DEFAULT_CALENDAR_WINDOW_DAYS)
     start_d = dt_util.parse_date(start_raw) if start_raw else None
     end_d = dt_util.parse_date(end_raw) if end_raw else None
     if start_d is None:
         start_d = today - timedelta(days=_DEFAULT_PAST_CALENDAR_DAYS)
     if end_d is None or end_d < start_d:
         end_d = today + timedelta(
-            days=max(_MIN_FUTURE_CALENDAR_DAYS, int(days or _DEFAULT_CALENDAR_WINDOW_DAYS) + 7)
+            days=max(_MIN_FUTURE_CALENDAR_DAYS, days + 7)
         )
         if end_d < start_d:
             end_d = start_d + timedelta(days=_MIN_FUTURE_CALENDAR_DAYS)
@@ -600,14 +610,14 @@ async def async_push_calendar_window(
         end_d = start_d + timedelta(days=_MAX_CALENDAR_WINDOW_DAYS)
     coord.last_cal_window = (start_d, end_d)
 
-    window_events = await async_fetch_calendar_window(
-        hass, coord.calendar_entities, start_d, end_d
-    )
     esphome_action = esphome_service(
         hass, coord.esphome_device_id, "latter_set_calendar_view"
     )
     if esphome_action is None:
         return
+    window_events = await async_fetch_calendar_window(
+        hass, coord.calendar_entities, start_d, end_d
+    )
     chunks = pack_calendar_window_chunks(
         window_events,
         start_d.isoformat(),
@@ -715,6 +725,26 @@ def _resolve_writable_calendar(
     return next((c for c in valid_cals if _is_calendar_writable(hass, c)), "")
 
 
+def _resolve_post_create_window(
+    prev_win: tuple[date, date] | None,
+    dtstart_val: date | datetime,
+    dtend_val: date | datetime,
+) -> tuple[str, str]:
+    """Return `(start_iso, end_iso)` covering `prev_win` expanded/recentered to include the new event."""
+    if prev_win is None:
+        return "", ""
+    ev_start_d = dtstart_val.date() if isinstance(dtstart_val, datetime) else dtstart_val
+    ev_end_d = dtend_val.date() if isinstance(dtend_val, datetime) else dtend_val
+    if prev_win[0] <= ev_start_d and ev_end_d <= prev_win[1]:
+        return prev_win[0].isoformat(), prev_win[1].isoformat()
+    win_s = min(prev_win[0], ev_start_d - timedelta(days=7))
+    win_e = max(prev_win[1], ev_end_d + timedelta(days=14))
+    if (win_e - win_s).days > _MAX_CALENDAR_WINDOW_DAYS:
+        win_s = ev_start_d - timedelta(days=_DEFAULT_PAST_CALENDAR_DAYS)
+        win_e = ev_start_d + timedelta(days=_MIN_FUTURE_CALENDAR_DAYS)
+    return win_s.isoformat(), win_e.isoformat()
+
+
 async def async_execute_calendar_create_event(
     hass: HomeAssistant, coord: LatterCoordinator, data: dict[str, object]
 ) -> None:
@@ -754,6 +784,13 @@ async def async_execute_calendar_create_event(
             rfc_kwargs["description"] = description
         await create_fn(**rfc_kwargs)
     else:
+        if rrule:
+            _LOGGER.warning(
+                "Calendar '%s' does not expose async_create_event for recurrence rule '%s'; "
+                "creating single occurrence via calendar.create_event.",
+                cal_entity,
+                rrule,
+            )
         payload: dict[str, object] = {ATTR_ENTITY_ID: cal_entity, "summary": summary}
         if is_all_day:
             payload["start_date"] = dtstart_val.isoformat()
@@ -770,12 +807,14 @@ async def async_execute_calendar_create_event(
         )
 
     await coord.async_refresh_calendar_agenda()
-    prev_win = coord.last_cal_window
+    win_start_raw, win_end_raw = _resolve_post_create_window(
+        coord.last_cal_window, dtstart_val, dtend_val
+    )
     await async_push_calendar_window(
         hass,
         coord,
-        start_date_raw=prev_win[0].isoformat() if prev_win else "",
-        end_date_raw=prev_win[1].isoformat() if prev_win else "",
+        start_date_raw=win_start_raw,
+        end_date_raw=win_end_raw,
     )
 
 

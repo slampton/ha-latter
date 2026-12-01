@@ -243,6 +243,7 @@ class TestViewLayout(unittest.TestCase):
         self.assertIn("cfg-home_date_tap_action", ts_src)
         self.assertIn("cfg-calendar_lookahead_days", ts_src)
         self.assertIn("cfg-calendar_week_start", ts_src)
+        self.assertEqual(settings.MAX_CALENDARS, 8)
         self.assertNotIn("tools:calendar", ts_src)
         self.assertNotIn("Power Profile", ts_src)
         self.assertNotIn("fusion-area", ts_src)

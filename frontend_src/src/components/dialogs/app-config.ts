@@ -26,7 +26,7 @@ import {
 } from "../../state/store.js";
 import { createDialogBackdropHandlers } from "../controls/aria-helpers.js";
 import type { ConfigurableAppId, DeviceCapabilities } from "../../types.js";
-import { defaultLocaleTimeFormat, entityLabel } from "../../utils/format.js";
+import { defaultLocaleTimeFormat, entityLabel, hassFirstWeekday } from "../../utils/format.js";
 import {
   type PillListItem,
   renderPillList,
@@ -551,11 +551,17 @@ export function renderAppConfigModalBody(store: StudioStore): TemplateResult | t
 
     const weekStartOpts = resolvePrefOptions(store, "calendar_week_start", caps);
     const resolvedWeekOpts = weekStartOpts.length > 0 ? weekStartOpts : CALENDAR_WEEK_START_OPTIONS;
-    const weekStartVal = resolvePrefStringValue(
-      store,
-      "calendar_week_start",
-      resolvedWeekOpts,
-    );
+    const weekStartPref = store.entity.getPref("calendar_week_start");
+    const rawWeekStartVal = weekStartPref?.value ?? cfg.calendar_week_start;
+    const effectiveWeekStart =
+      rawWeekStartVal !== undefined &&
+      rawWeekStartVal !== null &&
+      String(rawWeekStartVal).trim() !== ""
+        ? String(rawWeekStartVal)
+        : hassFirstWeekday(store.hass);
+    const weekStartVal = resolvedWeekOpts.includes(effectiveWeekStart)
+      ? effectiveWeekStart
+      : resolvedWeekOpts[0] || "Sunday";
 
     body = html`<div class="settings-list">
       ${renderEditableSelectPref(

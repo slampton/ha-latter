@@ -557,9 +557,27 @@ async def async_fetch_calendar_window(
                 continue
             seen_summary_no_uid.add(sum_key)
         unique_events.append(ev)
-        if len(unique_events) >= max_events:
-            break
-    return unique_events
+
+    if len(unique_events) <= max_events:
+        return unique_events
+
+    anchor_iso = max(start_date, now_local.date()).isoformat()
+    future_or_ongoing = [ev for ev in unique_events if ev["end_ymd"] >= anchor_iso]
+    past = [ev for ev in unique_events if ev["end_ymd"] < anchor_iso]
+    selected = future_or_ongoing[:max_events]
+    if len(selected) < max_events:
+        rem = max_events - len(selected)
+        selected = past[-rem:] + selected
+    selected.sort(
+        key=lambda x: (
+            x["start_ymd"],
+            0 if x["all_day"] else 1,
+            x["start_min"],
+            x["summary"].lower(),
+            x["cal_idx"],
+        )
+    )
+    return selected
 
 
 def build_calendar_agenda_payload(coordinator: Any) -> tuple[int, dict[str, Any]]:

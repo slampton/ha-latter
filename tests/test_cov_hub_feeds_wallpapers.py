@@ -361,6 +361,64 @@ async def test_feeds_parsing_weather_calendar_and_coordinator_fallbacks(
     assert len(win_events) == 2
     assert [e["summary"] for e in win_events] == ["Standup", "Lunch"]
 
+    # Window prioritization (D-100): cap at 128, keep today/upcoming first, backfill most-recent past chronologically
+    today_d = dt_util.now().date()
+    many_events = [
+        {
+            "uid": f"past-{i}",
+            "summary": f"Past {i}",
+            "start": (today_d - timedelta(days=30 - (i // 3))).isoformat(),
+            "end": (today_d - timedelta(days=29 - (i // 3))).isoformat(),
+        }
+        for i in range(80)
+    ] + [
+        {
+            "uid": f"fut-{i}",
+            "summary": f"Future {i}",
+            "start": (today_d + timedelta(days=i // 3)).isoformat(),
+            "end": (today_d + timedelta(days=(i // 3) + 1)).isoformat(),
+        }
+        for i in range(80)
+    ]
+    mock_service(
+        hass,
+        "calendar",
+        "get_events",
+        lambda _call: {"calendar.site": {"events": many_events}},
+        supports_response=SupportsResponse.ONLY,
+    )
+    prio_events = await feeds_mod.async_fetch_calendar_window(
+        hass,
+        ["calendar.site"],
+        today_d - timedelta(days=35),
+        today_d + timedelta(days=62),
+    )
+    assert len(prio_events) == 128
+    future_uids = {e["uid"] for e in prio_events if e["uid"].startswith("fut-")}
+    past_uids = {e["uid"] for e in prio_events if e["uid"].startswith("past-")}
+    assert len(future_uids) == 80
+    assert len(past_uids) == 48
+    assert "past-79" in past_uids
+    assert "past-0" not in past_uids
+    assert [e["start_ymd"] for e in prio_events] == sorted(e["start_ymd"] for e in prio_events)
+
+    # Restore 3-event mock for downstream coordinator tests
+    mock_service(
+        hass,
+        "calendar",
+        "get_events",
+        lambda _call: {
+            "calendar.site": {
+                "events": [
+                    {"uid": "e1", "summary": "Standup", "start": (dt_util.now() + timedelta(hours=1)).isoformat(), "end": (dt_util.now() + timedelta(hours=2)).isoformat()},
+                    {"uid": "e2", "summary": "Lunch", "start": (dt_util.now() + timedelta(hours=3)).isoformat(), "end": (dt_util.now() + timedelta(hours=4)).isoformat()},
+                    {"uid": "e3", "summary": "Wrap", "start": (dt_util.now() + timedelta(hours=5)).isoformat(), "end": (dt_util.now() + timedelta(hours=6)).isoformat()},
+                ]
+            }
+        },
+        supports_response=SupportsResponse.ONLY,
+    )
+
     # apply_coordinator_weather_snapshot early return when weather_ent set and snap is None (line 630)
     prev_attrs = dict(coord.weather_attributes)
     feeds_mod.apply_coordinator_weather_snapshot(coord, "weather.home", None)

@@ -548,6 +548,41 @@ async def test_rpc_slots_calendar_window_and_crud_edge_cases(
         )
     assert exc_del_nosvc.value.translation_key == "not_supported"
 
+    # 6. Post-create window expansion when new event falls outside cached window + rrule warning fallback
+    cal_view_after: list[dict[str, Any]] = []
+    mock_service(
+        hass,
+        "esphome",
+        "pocket_assistant_latter_set_calendar_view",
+        lambda call: cal_view_after.append(dict(call.data)),
+    )
+    coord.last_cal_window = (date(2026, 11, 1), date(2026, 12, 1))
+    await async_execute_calendar_create_event(
+        hass,
+        coord,
+        {
+            "calendar_entity": "calendar.site_schedule",
+            "summary": "Spring Planning",
+            "rrule": "FREQ=MONTHLY",
+            "start_date": "2027-02-15",
+            "end_date": "2027-02-16",
+        },
+    )
+    assert coord.last_cal_window is not None
+    assert coord.last_cal_window[0] <= date(2027, 2, 15) <= coord.last_cal_window[1]
+    assert len(cal_view_after) >= 1
+
+    # 7. Periodic / config-change hub calendar refresh pushes updated windows to online displays
+    cal_view_after.clear()
+    await _sys_obj.async_refresh_calendar_agenda(coalesce=False)
+    assert len(cal_view_after) >= 1
+
+    # Changing CONF_CALENDAR_ENTITIES bypasses coalesce window and refreshes cached display windows
+    cal_view_after.clear()
+    get_global_config(hass)[CONF_CALENDAR_ENTITIES] = ["calendar.site_schedule"]
+    await _sys_obj.async_refresh_calendar_agenda(coalesce=True)
+    assert len(cal_view_after) >= 1
+
     assert await hass.config_entries.async_unload(entry.entry_id) is True
 
 

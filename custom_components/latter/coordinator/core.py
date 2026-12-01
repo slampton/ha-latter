@@ -168,6 +168,7 @@ from ..doorbell import bind_coordinator_doorbell_listener
 from ..feeds import (
     apply_coordinator_calendar_snapshot,
     apply_coordinator_weather_snapshot,
+    async_fetch_calendar_window,
     async_refresh_coordinator_calendar,
     async_refresh_coordinator_weather,
     build_calendar_agenda_payload,
@@ -222,6 +223,7 @@ from ..presence.ble_tracker import LatterNativeBleTracker
 from ..protocol_codec import (
     DomainPayloadPacker,
     V3Records,
+    pack_calendar_window_chunks,
     pack_device_prefs_fields,
     pack_weather_forecast_fields,
     parse_dirty_prefs_records,
@@ -4191,6 +4193,51 @@ class LatterCoordinator:
 
     async def async_refresh_calendar_agenda(self, days: int = 30) -> None:
         await async_refresh_coordinator_calendar(self, days=days)
+
+    async def async_push_calendar_window(
+        self,
+        *,
+        req_id: int = 0,
+        start_date_raw: str = "",
+        end_date_raw: str = "",
+        days: int = 30,
+    ) -> None:
+        """Fetch a bounded date window of calendar events and push chunks to `latter_set_calendar_view`."""
+        today = dt_util.now().date()
+        start_d = dt_util.parse_date(start_date_raw) if start_date_raw else None
+        end_d = dt_util.parse_date(end_date_raw) if end_date_raw else None
+        if start_d is None:
+            start_d = today - timedelta(days=35)
+        if end_d is None or end_d < start_d:
+            end_d = today + timedelta(days=max(62, int(days or 30) + 7))
+            if end_d < start_d:
+                end_d = start_d + timedelta(days=62)
+        if (end_d - start_d).days > 180:
+            end_d = start_d + timedelta(days=180)
+        self.last_cal_window = (start_d, end_d)
+
+        esphome_action = esphome_service(
+            self.hass, self.esphome_device_id, "latter_set_calendar_view"
+        )
+        if esphome_action is None:
+            return
+        window_events = await async_fetch_calendar_window(
+            self.hass, self.calendar_entities, start_d, end_d
+        )
+        chunks = pack_calendar_window_chunks(
+            window_events,
+            start_d.isoformat(),
+            end_d.isoformat(),
+            req_id=req_id,
+        )
+        for chunk in chunks:
+            try:
+                await self.hass.services.async_call(
+                    "esphome", esphome_action, chunk, blocking=True
+                )
+            except Exception as err:  # noqa: BLE001
+                _LOGGER.debug("esphome.%s failed: %s", esphome_action, err)
+                break
 
     def get_calendar_agenda_payload(self) -> tuple[int, dict[str, Any]]:
         return build_calendar_agenda_payload(self)

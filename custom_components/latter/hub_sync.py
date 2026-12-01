@@ -104,6 +104,7 @@ class _HubFeedRuntime:
         self.tracked_weather_entity: str | None = None
         self.weather_last_fetch_mono: float = 0.0
         self.calendar_last_fetch_mono: float = 0.0
+        self.calendar_last_entities: tuple[str, ...] = ()
         self.background_tasks: set[asyncio.Task[Any]] = set()
 
 
@@ -386,24 +387,30 @@ async def async_refresh_hub_calendar(
     rt = _get_feed_runtime(sys_obj)
     bind_hub_feed_listeners(sys_obj)
     now_m = time.monotonic()
+    cur_entities = tuple(_hub_calendar_entities(sys_obj))
+    entities_changed = cur_entities != rt.calendar_last_entities
     if (
         coalesce
+        and not entities_changed
         and days == _DEFAULT_CALENDAR_DAYS
         and (now_m - rt.calendar_last_fetch_mono) < _COALESCE_WINDOW_SECONDS
     ):
         return sys_obj.calendar_records, sys_obj.calendar_raw_rows
     prev_mono = rt.calendar_last_fetch_mono
+    prev_entities = rt.calendar_last_entities
     if days == _DEFAULT_CALENDAR_DAYS:
         rt.calendar_last_fetch_mono = now_m
+        rt.calendar_last_entities = cur_entities
     try:
         records, raw_rows = await async_fetch_raw_calendar_events(
             sys_obj.hass,
-            _hub_calendar_entities(sys_obj),
+            list(cur_entities),
             days=days,
         )
     except Exception:
         if days == _DEFAULT_CALENDAR_DAYS:
             rt.calendar_last_fetch_mono = prev_mono
+            rt.calendar_last_entities = prev_entities
         raise
     if days == _DEFAULT_CALENDAR_DAYS:
         sys_obj.calendar_records = records
@@ -412,6 +419,13 @@ async def async_refresh_hub_calendar(
         for coord in list(sys_obj.coordinators.values()):
             if not coord.is_ble_tag:
                 coord.apply_calendar_snapshot(records, raw_rows)
+                win = getattr(coord, "last_cal_window", None)
+                push_win = getattr(coord, "async_push_calendar_window", None)
+                if win is not None and callable(push_win):
+                    await push_win(
+                        start_date_raw=win[0].isoformat(),
+                        end_date_raw=win[1].isoformat(),
+                    )
     return records, raw_rows
 
 

@@ -225,7 +225,7 @@ MAX_DOORBELL_REPLY_PHRASE_LEN: Final = 64
 DEFAULT_STUDIO_DOORBELL_REPLY_PHRASES: Final[tuple[str, ...]] = (
     "Be right there.", "Leave it at the door.", "Not interested, thanks.",
 )
-MAX_CALENDARS: Final = 50
+MAX_CALENDARS: Final = 8
 MAX_CUSTOM_PALETTES: Final = 24
 MAX_REMOTE_GROUPS: Final = 20
 MAX_REMOTE_GROUP_NAME_LEN: Final = 64

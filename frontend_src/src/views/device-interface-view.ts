@@ -331,6 +331,9 @@ export function renderDeviceInterfaceView(store: StudioStore): TemplateResult {
         })
       : nothing;
 
+  const calDefaultTabPref = store.entity.getPref("calendar_default_tab");
+  const calDefaultTabRaw = String(calDefaultTabPref?.value ?? cfg.calendar_default_tab ?? "Overview");
+  const calDefaultTab = store.tPrefOption("calendar_default_tab", calDefaultTabRaw);
   const calLookaheadPref = store.entity.getPref("calendar_lookahead_days");
   const rawLookahead = Number(calLookaheadPref?.value ?? cfg.calendar_lookahead_days ?? 30);
   const calLookaheadDays =
@@ -466,6 +469,7 @@ export function renderDeviceInterfaceView(store: StudioStore): TemplateResult {
         return `${clockFaceVal} • ${shortTimeFormat}`;
       case "app:calendar":
         return store.t("dev_interface.calendar_meta", {
+          tab: calDefaultTab,
           days: fmtNumber(calLookaheadDays, store.hass, 0),
           weekday: calWeekStart,
         });
