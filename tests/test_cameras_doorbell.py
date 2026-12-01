@@ -14,6 +14,7 @@ from custom_components.latter.cameras.capabilities import (
     CAMERA_CAP_HAS_TALKBACK,
     CAMERA_CAP_IN_CAROUSEL,
     CAMERA_CAP_IS_DOORBELL,
+    CAMERA_CAP_PINNED,
     CAMERA_CAP_SHOW_REPLY,
     CAMERA_CAP_SHOW_UNLOCK,
     resolve_camera_capabilities,
@@ -29,6 +30,7 @@ from custom_components.latter.cameras.transcode import (
 from custom_components.latter.const import (
     CONF_CAMERA_CAROUSEL_ENTITIES,
     CONF_CAMERA_ENTITIES,
+    CONF_CAMERA_PINNED_ENTITY,
     CONF_CAMERA_VISIBLE_ENTITIES,
     STUDIO_REV,
 )
@@ -514,5 +516,160 @@ async def test_stage2_manifest_video_caps_studio_and_http_streaming(
                 global_cfg,
                 {},
             )
+    finally:
+        assert await hass.config_entries.async_unload(entry.entry_id) is True
+
+
+async def test_pinned_camera_config_group_backup_and_doorbell_scoping(
+    hass: Any, setup_latter_hub: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """D-091: Pinned camera bit 0x40, validation, groups/backup, cameras:pinned route, and visible doorbell scoping."""
+    from custom_components.latter.backup import DEVICE_CONFIG_EXPORT_KEYS
+    from custom_components.latter.doorbell import bind_coordinator_doorbell_listener
+    from custom_components.latter.groups.device_groups import (
+        GROUP_INTERFACE_NON_PREF_KEYS,
+        default_group_baseline_config,
+        resolve_behavior_key_value,
+    )
+    from custom_components.latter.protocol_specs import NAVIGATE_ROUTES
+
+    assert "cameras:pinned" in NAVIGATE_ROUTES
+    assert CONF_CAMERA_PINNED_ENTITY in GROUP_INTERFACE_NON_PREF_KEYS
+    assert CONF_CAMERA_PINNED_ENTITY in DEVICE_CONFIG_EXPORT_KEYS
+    assert default_group_baseline_config(include_interface=True)[CONF_CAMERA_PINNED_ENTITY] == ""
+    assert (
+        resolve_behavior_key_value(
+            {CONF_CAMERA_PINNED_ENTITY: "camera.nursery"}, CONF_CAMERA_PINNED_ENTITY
+        )
+        == "camera.nursery"
+    )
+    assert (
+        resolve_behavior_key_value(
+            {CONF_CAMERA_PINNED_ENTITY: "light.bad"}, CONF_CAMERA_PINNED_ENTITY
+        )
+        == ""
+    )
+
+    entry, _sys_obj, coord = await setup_latter_hub(hass)
+    try:
+        front_dev = register_device(
+            hass,
+            config_entry_id="cam_entry",
+            entry_domain="unifiprotect",
+            identifiers={("unifiprotect", "front_db")},
+            name="Front Doorbell",
+        )
+        back_dev = register_device(
+            hass,
+            config_entry_id="cam_entry",
+            entry_domain="unifiprotect",
+            identifiers={("unifiprotect", "back_db")},
+            name="Back Doorbell",
+        )
+        register_entity(
+            hass, "camera.front_door", platform="unifiprotect", device_id=front_dev.id, config_entry_id="cam_entry"
+        )
+        register_entity(
+            hass, "binary_sensor.front_door_ring", platform="unifiprotect", device_id=front_dev.id, config_entry_id="cam_entry"
+        )
+        register_entity(
+            hass, "camera.back_door", platform="unifiprotect", device_id=back_dev.id, config_entry_id="cam_entry"
+        )
+        register_entity(
+            hass, "binary_sensor.back_door_ring", platform="unifiprotect", device_id=back_dev.id, config_entry_id="cam_entry"
+        )
+        hass.states.async_set("camera.front_door", "streaming", {"friendly_name": "Front Raw", "supported_features": 2})
+        hass.states.async_set("camera.back_door", "streaming", {"friendly_name": "Back Raw", "supported_features": 2})
+        hass.states.async_set("binary_sensor.front_door_ring", "off")
+        hass.states.async_set("binary_sensor.back_door_ring", "off")
+        install_camera_mocks(
+            monkeypatch,
+            images={
+                "camera.front_door": make_jpeg_bytes(640, 360),
+                "camera.back_door": make_jpeg_bytes(640, 360),
+            },
+            streams={
+                "camera.front_door": "rtsp://10.0.0.1/front",
+                "camera.back_door": "rtsp://10.0.0.2/back",
+            },
+        )
+
+        # Save System cameras with custom label on front_door
+        await _cmd_save_system_config(
+            hass,
+            {
+                "config": {
+                    CONF_CAMERA_ENTITIES: ["camera.front_door", "camera.back_door"],
+                    "camera_configs": {
+                        "camera.front_door": {"label": "Front Porch"},
+                    },
+                },
+                "studio_rev": STUDIO_REV,
+            },
+            {},
+        )
+        global_cfg = get_global_config(hass)
+
+        # Reject non-camera entity in settings cleaner and unknown camera in device command validator
+        with pytest.raises(SettingsScopeError):
+            await _cmd_save_device_config(
+                hass, coord, {"config": {CONF_CAMERA_PINNED_ENTITY: "light.kitchen"}, "studio_rev": STUDIO_REV}, global_cfg, {}
+            )
+        with pytest.raises(StudioCommandError):
+            await _cmd_save_device_config(
+                hass, coord, {"config": {CONF_CAMERA_PINNED_ENTITY: "camera.unknown"}, "studio_rev": STUDIO_REV}, global_cfg, {}
+            )
+
+        # Configure only front_door visible, pinned to front_door, default view Pinned
+        await _cmd_save_device_config(
+            hass,
+            coord,
+            {
+                "config": {
+                    CONF_CAMERA_VISIBLE_ENTITIES: ["camera.front_door"],
+                    CONF_CAMERA_PINNED_ENTITY: "camera.front_door",
+                    "camera_default_view": "Pinned",
+                },
+                "studio_rev": STUDIO_REV,
+            },
+            global_cfg,
+            {},
+        )
+        payload = build_studio_state_payload(hass, coord, include_catalog=False)
+        assert payload["config"][CONF_CAMERA_PINNED_ENTITY] == "camera.front_door"
+        assert payload["config"]["camera_default_view"] == "Pinned"
+
+        # Verify bit 0x40 (CAMERA_CAP_PINNED) is emitted in cameras_summary
+        caps_pinned = resolve_camera_capabilities(
+            hass, "camera.front_door", pinned_entity="camera.front_door"
+        )
+        assert caps_pinned["pinned"] is True
+        assert (caps_pinned["caps"] & CAMERA_CAP_PINNED) == CAMERA_CAP_PINNED
+
+        coord.cached_area_payload = None
+        _, attrs = coord.get_area_context_payload()
+        cam_rows = attrs["cameras_summary"].split("\x1e")
+        assert len(cam_rows) == 1
+        fields = cam_rows[0].split("|")
+        assert fields[0] == "camera.front_door"
+        assert fields[1] == "Front Porch"
+        assert (int(fields[3]) & CAMERA_CAP_PINNED) == CAMERA_CAP_PINNED
+
+        # Doorbell listener is scoped to visible_camera_entities only (back_door is hidden)
+        bind_coordinator_doorbell_listener(coord)
+        assert "binary_sensor.front_door_ring" in coord.doorbell_ring_map
+        assert "binary_sensor.back_door_ring" not in coord.doorbell_ring_map
+
+        # Ringing hidden back_door does NOT trigger notification
+        prev_alert_id = coord.alert_id
+        hass.states.async_set("binary_sensor.back_door_ring", "on")
+        await hass.async_block_till_done()
+        assert coord.alert_id == prev_alert_id
+
+        # Ringing visible front_door uses custom camera label ("Visitor at Front Porch")
+        hass.states.async_set("binary_sensor.front_door_ring", "on")
+        await hass.async_block_till_done()
+        assert coord.alert_id == prev_alert_id + 1
+        assert coord.alert_message == "Visitor at Front Porch"
     finally:
         assert await hass.config_entries.async_unload(entry.entry_id) is True

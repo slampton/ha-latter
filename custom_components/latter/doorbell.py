@@ -415,6 +415,21 @@ def _is_valid_ring_transition(event: Event[EventStateChangedData]) -> str | None
     return str(entity_id)
 
 
+def _resolve_doorbell_camera_label(coordinator: Any, cam_ent: str) -> str:
+    cam_configs = getattr(coordinator, "camera_configs", None)
+    if isinstance(cam_configs, dict):
+        cfg = cam_configs.get(cam_ent)
+        if isinstance(cfg, dict):
+            custom = str(cfg.get("label") or "").strip()
+            if custom:
+                return custom
+    cam_st = coordinator.hass.states.get(cam_ent)
+    return (
+        str(cam_st.attributes.get("friendly_name") if cam_st else "")
+        or cam_ent.split(".", 1)[-1].replace("_", " ").title()
+    )
+
+
 @callback
 def bind_coordinator_doorbell_listener(coordinator: Any) -> None:
     """Auto-detect sibling doorbell ring / visitor entities on configured cameras and subscribe."""
@@ -422,7 +437,10 @@ def bind_coordinator_doorbell_listener(coordinator: Any) -> None:
     if coordinator.is_ble_tag or not coordinator.has_display:
         return
 
-    ring_map = resolve_doorbell_ring_entities(coordinator.hass, coordinator.camera_entities)
+    visible_cams = getattr(
+        coordinator, "visible_camera_entities", coordinator.camera_entities
+    )
+    ring_map = resolve_doorbell_ring_entities(coordinator.hass, visible_cams)
     coordinator.set_doorbell_ring_map(ring_map)
     if not ring_map:
         return
@@ -442,11 +460,7 @@ def bind_coordinator_doorbell_listener(coordinator: Any) -> None:
             return
         cooldowns[cam_ent] = now_mono + _RING_COOLDOWN_S
 
-        cam_st = coordinator.hass.states.get(cam_ent)
-        cam_friendly = (
-            str(cam_st.attributes.get("friendly_name") if cam_st else "")
-            or cam_ent.split(".", 1)[-1].replace("_", " ").title()
-        )
+        cam_friendly = _resolve_doorbell_camera_label(coordinator, cam_ent)
         title = "Doorbell Ringing"
         message = f"Visitor at {cam_friendly}"
         in_bedtime = bool(coordinator.get_device_pref("bedtime_active"))

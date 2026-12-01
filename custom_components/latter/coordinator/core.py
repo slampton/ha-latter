@@ -72,6 +72,7 @@ from ..const import (
     CONF_CAMERA_CAROUSEL_ENTITIES,
     CONF_CAMERA_CONFIGS,
     CONF_CAMERA_ENTITIES,
+    CONF_CAMERA_PINNED_ENTITY,
     CONF_CAMERA_VISIBLE_ENTITIES,
     CONF_CUSTOM_PALETTES,
     CONF_DEFAULT_AREA,
@@ -1673,6 +1674,17 @@ class LatterCoordinator:
     def carousel_camera_entities(self) -> list[str]:
         configured = self.configured_camera_carousel_entities
         return configured if configured else self.visible_camera_entities
+
+    @property
+    def configured_camera_pinned_entity(self) -> str:
+        raw = str(
+            self._live_subentry().data.get(CONF_CAMERA_PINNED_ENTITY) or ""
+        ).strip()
+        return raw if raw and raw in self.visible_camera_entities else ""
+
+    @property
+    def pinned_camera_entity(self) -> str:
+        return self.configured_camera_pinned_entity
 
     @property
     def system_broadcast_speakers(self) -> list[str]:

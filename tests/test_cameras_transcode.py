@@ -10,6 +10,7 @@ import pytest
 
 from custom_components.latter.cameras import transcode as cameras_mod
 from custom_components.latter.cameras.transcode import (
+    CAMERA_CAP_PINNED,
     MjpegStreamParser,
     align16,
     build_ffmpeg_video_cmd,
@@ -279,3 +280,22 @@ def test_grid_font_caching_aligned_tiles_and_media_cache_draft(
         out_art = transcode_to_baseline_jpeg(large_jpeg, 200, 120, rotate_deg=90)
     assert _jpeg_size(out_art) == (200, 120)
     assert draft_calls == [("RGB", (400, 400))]
+
+
+def test_pinned_cap_exact_contain_and_exact_size_primer() -> None:
+    """CAMERA_CAP_PINNED is 64, integer contain matches FFmpeg, and exact_size frames mismatched snapshots."""
+    assert CAMERA_CAP_PINNED == 64
+    assert compute_contain_size(1920, 1080, 768, 480) == (768, 432)
+    assert compute_contain_size(1920, 1080, 480, 288) == (480, 256)
+
+    # 4:3 snapshot transcoded with exact_size=(464, 256) matches 16:9 RTSP output without vertical jump
+    snap_4x3 = _make_real_or_stub_jpeg(640, 480)
+    framed_primer = transcode_camera_frame(
+        snap_4x3, 464, 464, fit="contain", exact_size=(464, 256)
+    )
+    assert _jpeg_size(framed_primer) == (464, 256)
+
+    # Large 1920x1080 JPEG preserves native pre-draft aspect ratio
+    large_16x9 = _make_real_or_stub_jpeg(1920, 1080)
+    out_hd = transcode_camera_frame(large_16x9, 768, 480, fit="contain")
+    assert _jpeg_size(out_hd) == (768, 432)

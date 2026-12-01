@@ -45,6 +45,7 @@ CAMERA_CAP_IS_DOORBELL: Final[int] = 4
 CAMERA_CAP_IN_CAROUSEL: Final[int] = 8
 CAMERA_CAP_SHOW_REPLY: Final[int] = 16
 CAMERA_CAP_SHOW_UNLOCK: Final[int] = 32
+CAMERA_CAP_PINNED: Final[int] = 64
 
 _FFMPEG_PROTOCOL_WHITELIST: Final[str] = (
     "file,crypto,data,http,https,tcp,tls,rtp,rtsp,udp"
@@ -148,9 +149,12 @@ def compute_contain_size(
     bound_h = align16(max_h)
     if src_w <= 0 or src_h <= 0:
         return bound_w, bound_h
-    scale = min(bound_w / float(src_w), bound_h / float(src_h))
-    scaled_w = max(MIN_ALIGNED_DIM, int(src_w * scale))
-    scaled_h = max(MIN_ALIGNED_DIM, int(src_h * scale))
+    if bound_w * src_h <= bound_h * src_w:
+        scaled_w = bound_w
+        scaled_h = max(MIN_ALIGNED_DIM, (bound_w * src_h + src_w // 2) // src_w)
+    else:
+        scaled_h = bound_h
+        scaled_w = max(MIN_ALIGNED_DIM, (bound_h * src_w + src_h // 2) // src_h)
     out_w = align16(scaled_w, minimum=MIN_ALIGNED_DIM, maximum=bound_w)
     out_h = align16(scaled_h, minimum=MIN_ALIGNED_DIM, maximum=bound_h)
     return out_w, out_h
@@ -229,6 +233,31 @@ def _apply_rotation(img: Image.Image, rot: int) -> Image.Image:
     return img
 
 
+def _frame_contain_image(
+    img_rgb: Image.Image,
+    eff_dims: tuple[int, int],
+    target_dims: tuple[int, int],
+    exact_size: tuple[int, int] | None,
+    resample: Image.Resampling,
+) -> Image.Image:
+    eff_w, eff_h = eff_dims
+    target_w, target_h = target_dims
+    out_w, out_h = compute_contain_size(eff_w, eff_h, target_w, target_h)
+    if exact_size is not None:
+        exact_w = align16(exact_size[0], minimum=MIN_ALIGNED_DIM, maximum=target_w)
+        exact_h = align16(exact_size[1], minimum=MIN_ALIGNED_DIM, maximum=target_h)
+        if (exact_w, exact_h) != (out_w, out_h):
+            return ImageOps.fit(
+                img_rgb,
+                (exact_w, exact_h),
+                method=resample,
+                centering=(0.5, 0.5),
+            )
+    if img_rgb.width == out_w and img_rgb.height == out_h:
+        return img_rgb
+    return img_rgb.resize((out_w, out_h), resample=resample)
+
+
 def transcode_camera_frame(
     raw_bytes: bytes,
     max_w: int,
@@ -239,6 +268,7 @@ def transcode_camera_frame(
     circular_mask: bool = False,
     fast_live: bool = True,
     quality: int | None = None,
+    exact_size: tuple[int, int] | None = None,
 ) -> bytes:
     """Decode `raw_bytes`, frame to 16px-aligned dimensions, and encode Baseline 4:2:0 JPEG."""
     target_w = align16(max_w)
@@ -248,6 +278,8 @@ def transcode_camera_frame(
 
     with Image.open(io.BytesIO(raw_bytes)) as img:
         validate_pil_image_dimensions(img)
+        orig_w, orig_h = img.size
+        eff_dims = (orig_h, orig_w) if rot_deg in (_ROT_90, _ROT_270) else (orig_w, orig_h)
         draft_fn = getattr(img, "draft", None)
         if callable(draft_fn):
             draft_fn("RGB", (target_w, target_h))
@@ -269,13 +301,8 @@ def transcode_camera_frame(
                 mask, black_bg = get_circular_mask_surfaces(target_w, target_h)
                 framed = Image.composite(framed, black_bg, mask)
         else:
-            out_w, out_h = compute_contain_size(
-                img_rgb.width, img_rgb.height, target_w, target_h
-            )
-            framed = (
-                img_rgb
-                if (img_rgb.width == out_w and img_rgb.height == out_h)
-                else img_rgb.resize((out_w, out_h), resample=resample)
+            framed = _frame_contain_image(
+                img_rgb, eff_dims, (target_w, target_h), exact_size, resample
             )
 
         out = io.BytesIO()

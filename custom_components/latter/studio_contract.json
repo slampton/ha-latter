@@ -1,6 +1,6 @@
 {
   "studio_contract": {
-    "studio_rev": 54,
+    "studio_rev": 55,
     "group_drift_exempt_keys": [
       "manual_brightness",
       "day_brightness",
@@ -149,6 +149,7 @@
       "cameras:grid": "Cameras",
       "cameras:single": "Cameras",
       "cameras:carousel": "Cameras",
+      "cameras:pinned": "Cameras",
       "area:picker": "Area Control",
       "area:scene": "Area Control",
       "area:light": "Area Control",

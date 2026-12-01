@@ -468,6 +468,9 @@ export function toggleVisibleCameraOp(
         pruned.length === 0 || sameAsVisible ? [] : pruned,
       );
     }
+    if (getPinnedCameraOp(store) === cleanId) {
+      setPinnedCameraOp(store, "");
+    }
   }
 }
 
@@ -564,4 +567,25 @@ export function reorderCarouselCamerasOp(
   const sameAsVisible =
     next.length === visible.length && next.every((id, i) => id === visible[i]);
   store.entity.stageDeviceSetting("camera_carousel_entities", sameAsVisible ? [] : next);
+}
+
+export function getPinnedCameraOp(store: StudioStoreContext): string {
+  const visible = getVisibleCamerasOp(store);
+  const raw = String(store.state?.config?.camera_pinned_entity || "").trim();
+  return raw && visible.includes(raw) ? raw : "";
+}
+
+export function setPinnedCameraOp(store: StudioStoreContext, entityId: string): void {
+  const cleanId = String(entityId || "").trim();
+  const visible = getVisibleCamerasOp(store);
+  const nextVal = cleanId && visible.includes(cleanId) ? cleanId : "";
+  store.entity.stageDeviceSetting("camera_pinned_entity", nextVal);
+  if (!nextVal) {
+    const liveView = store.entity.getPref("camera_default_view")?.value;
+    const cfgView = store.state?.config?.camera_default_view;
+    const curView = String(liveView ?? cfgView ?? "Grid").trim();
+    if (curView === "Pinned") {
+      store.entity.stageDeviceSetting("camera_default_view", "Grid");
+    }
+  }
 }

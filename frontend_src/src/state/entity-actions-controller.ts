@@ -34,6 +34,7 @@ import {
   addVolumeOverrideRowOp,
   getBroadcastSpeakersOp,
   getCarouselCamerasOp,
+  getPinnedCameraOp,
   getSystemBroadcastSpeakersOp,
   getSystemCameraEntitiesOp,
   getVisibleCamerasOp,
@@ -44,6 +45,7 @@ import {
   reorderCarouselCamerasOp,
   reorderStringListRowsOp,
   reorderVisibleCamerasOp,
+  setPinnedCameraOp,
   toggleBroadcastSpeakerOp,
   toggleCarouselCameraOp,
   toggleRemoteInGroupOp,
@@ -440,6 +442,12 @@ export class EntityController implements EntityControllerContract {
   }
   reorderCarouselCameras(fromIndex: number, toIndex: number): void {
     reorderCarouselCamerasOp(this.store, fromIndex, toIndex);
+  }
+  getPinnedCamera(): string {
+    return getPinnedCameraOp(this.store);
+  }
+  setPinnedCamera(entityId: string): void {
+    setPinnedCameraOp(this.store, entityId);
   }
 
   // ---------- Shortcuts & App Config Modal ----------

@@ -1,5 +1,5 @@
 /**
- * TypeScript domain & Home Assistant panel types for Latter Studio (`STUDIO_REV = 54`).
+ * TypeScript domain & Home Assistant panel types for Latter Studio (`STUDIO_REV = 55`).
  */
 
 import type {
@@ -385,6 +385,7 @@ export interface DeviceConfig {
   broadcast_speaker_entities?: string[];
   camera_visible_entities?: string[];
   camera_carousel_entities?: string[];
+  camera_pinned_entity?: string;
   camera_default_view?: string;
   camera_carousel_interval?: string;
   camera_framing?: string;

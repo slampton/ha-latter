@@ -28,6 +28,7 @@ from ..const import (
     CONF_BLE_TARGET_ADDRESS,
     CONF_BROADCAST_SPEAKER_ENTITIES,
     CONF_CAMERA_CAROUSEL_ENTITIES,
+    CONF_CAMERA_PINNED_ENTITY,
     CONF_CAMERA_VISIBLE_ENTITIES,
     CONF_DEVICE_CUSTOM_COLOR,
     CONF_DEVICE_GROUP,
@@ -177,6 +178,7 @@ GROUP_INTERFACE_NON_PREF_KEYS: Final[tuple[str, ...]] = (
     CONF_BROADCAST_SPEAKER_ENTITIES,
     CONF_CAMERA_VISIBLE_ENTITIES,
     CONF_CAMERA_CAROUSEL_ENTITIES,
+    CONF_CAMERA_PINNED_ENTITY,
     CONF_TOOLS_ITEMS,
     CONF_GAMES_ITEMS,
     CONF_ACTIVITY_CARD,
@@ -298,6 +300,7 @@ def default_group_baseline_config(
                 CONF_BROADCAST_SPEAKER_ENTITIES: [],
                 CONF_CAMERA_VISIBLE_ENTITIES: [],
                 CONF_CAMERA_CAROUSEL_ENTITIES: [],
+                CONF_CAMERA_PINNED_ENTITY: "",
                 CONF_TOOLS_ITEMS: DEFAULT_TOOLS_ITEMS,
                 CONF_GAMES_ITEMS: DEFAULT_GAMES_ITEMS,
                 CONF_ACTIVITY_CARD: DEFAULT_ACTIVITY_CARD,
@@ -393,6 +396,9 @@ def _resolve_interface_key_value(data: Mapping[str, Any], key: str) -> tuple[boo
         val = _dedup_prefixed_list(data.get(key), "media_player.", _MAX_BROADCAST_SPKS)
     elif key in (CONF_CAMERA_VISIBLE_ENTITIES, CONF_CAMERA_CAROUSEL_ENTITIES):
         val = _dedup_prefixed_list(data.get(key), "camera.", _MAX_CAM_LIST)
+    elif key == CONF_CAMERA_PINNED_ENTITY:
+        raw_pin = str(data.get(key) or "").strip()
+        val = raw_pin if raw_pin.startswith("camera.") else ""
     elif key == CONF_ACTIVITY_CARD:
         val = _coerce_bool_field(data.get(key, DEFAULT_ACTIVITY_CARD))
     elif key == CONF_DEVICE_REMOTE_GROUP:

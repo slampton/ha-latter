@@ -170,6 +170,7 @@ export const ROUTE_PREVIEW_ICONS: Readonly<Record<string, string>> = {
   "cameras:grid": "mdi:view-grid",
   "cameras:single": "mdi:video",
   "cameras:carousel": "mdi:view-carousel",
+  "cameras:pinned": "mdi:pin",
   "app:area": "mdi:sofa",
   "area:picker": "mdi:floor-plan",
   "area:scene": "mdi:shimmer",

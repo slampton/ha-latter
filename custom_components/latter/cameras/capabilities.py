@@ -15,6 +15,7 @@ from .transcode import (
     CAMERA_CAP_HAS_TALKBACK as CAMERA_CAP_HAS_TALKBACK,
     CAMERA_CAP_IN_CAROUSEL as CAMERA_CAP_IN_CAROUSEL,
     CAMERA_CAP_IS_DOORBELL as CAMERA_CAP_IS_DOORBELL,
+    CAMERA_CAP_PINNED as CAMERA_CAP_PINNED,
     CAMERA_CAP_SHOW_REPLY as CAMERA_CAP_SHOW_REPLY,
     CAMERA_CAP_SHOW_UNLOCK as CAMERA_CAP_SHOW_UNLOCK,
 )
@@ -74,6 +75,7 @@ def _compute_camera_caps_bitmask(
     in_carousel: bool,
     show_reply: bool,
     unlock_entity: str,
+    is_pinned: bool = False,
 ) -> int:
     caps = 0
     if show_listen:
@@ -88,6 +90,8 @@ def _compute_camera_caps_bitmask(
         caps |= CAMERA_CAP_SHOW_REPLY
     if unlock_entity:
         caps |= CAMERA_CAP_SHOW_UNLOCK
+    if is_pinned:
+        caps |= CAMERA_CAP_PINNED
     return caps
 
 
@@ -99,6 +103,7 @@ def resolve_camera_capabilities(
     carousel_entities: Collection[str] | None = None,
     volume_overrides: Mapping[str, str] | None = None,
     camera_config: Mapping[str, Any] | None = None,
+    pinned_entity: str = "",
 ) -> dict[str, Any]:
     """Compute Protocol v3 camera `caps` bitmask and Studio capability metadata synchronously."""
     cam_ent = (camera_entity_id or "").strip()
@@ -174,6 +179,7 @@ def resolve_camera_capabilities(
     raw_unlock = str(cfg.get("unlock_entity") or "").strip()
     unlock_entity = raw_unlock if raw_unlock.startswith(("lock.", "cover.")) else ""
 
+    is_pinned = bool(cam_ent and cam_ent == str(pinned_entity or "").strip())
     caps = _compute_camera_caps_bitmask(
         show_listen=show_listen,
         show_talk=show_talk,
@@ -181,6 +187,7 @@ def resolve_camera_capabilities(
         in_carousel=in_carousel,
         show_reply=show_reply,
         unlock_entity=unlock_entity,
+        is_pinned=is_pinned,
     )
     return {
         "entity_id": cam_ent,
@@ -197,6 +204,7 @@ def resolve_camera_capabilities(
         "unlock_entity": unlock_entity,
         "is_doorbell": is_doorbell,
         "in_carousel": in_carousel,
+        "pinned": is_pinned,
         "stream_kind": stream_kind,
         "door_speaker": door_speaker,
     }

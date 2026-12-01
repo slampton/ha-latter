@@ -417,6 +417,7 @@ def _build_cameras_summary(coordinator: Any) -> V3Records:
         coordinator, "visible_camera_entities", coordinator.camera_entities
     )
     carousel_cams = getattr(coordinator, "carousel_camera_entities", visible_cams)
+    pinned_cam = getattr(coordinator, "pinned_camera_entity", "")
     ring_map = coordinator.doorbell_ring_map
     vol_overrides = getattr(coordinator, "volume_overrides", None)
     cam_configs = getattr(coordinator, "camera_configs", None) or {}
@@ -429,6 +430,7 @@ def _build_cameras_summary(coordinator: Any) -> V3Records:
             carousel_entities=carousel_cams,
             volume_overrides=vol_overrides,
             camera_config=cam_configs.get(ent_id),
+            pinned_entity=pinned_cam,
         )
         rows.append(
             {

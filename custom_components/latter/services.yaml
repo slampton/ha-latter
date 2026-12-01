@@ -199,6 +199,7 @@ navigate:
             - "cameras:grid"
             - "cameras:single"
             - "cameras:carousel"
+            - "cameras:pinned"
             - "app:area"
             - "area:light"
             - "area:climate"

@@ -784,6 +784,11 @@ export const EN_STRINGS = {
     "Choose which System broadcast speakers this Device announces to. The calling Device's own speaker and displays in Bedtime mode are skipped automatically.",
   "dialogs.broadcast_speakers_empty_system":
     "No broadcast speakers configured in System shared entities yet.",
+  "dialogs.camera_pinned_label": "Pinned camera",
+  "dialogs.camera_pinned_desc":
+    "Pin one camera to the fourth Cameras tab for one-tap access and dedicated monitoring.",
+  "dialogs.camera_pinned_none": "None",
+  "dialogs.camera_default_pinned_option": "Pinned ({camera})",
   "dialogs.camera_default_view_desc": "Layout shown when opening the Cameras app.",
   "dialogs.camera_framing_desc": "Show the full frame uncropped or fill the display.",
   "dialogs.camera_carousel_interval_desc": "How often Carousel advances to the next camera.",
@@ -1713,6 +1718,7 @@ export const PREF_LABELS: Readonly<Record<string, string>> = {
   broadcast_speaker_entities: "Broadcast speakers",
   camera_visible_entities: "Visible cameras",
   camera_carousel_entities: "Carousel cameras",
+  camera_pinned_entity: "Pinned camera",
 };
 
 /**

@@ -271,14 +271,47 @@ export function renderAppConfigModalBody(store: StudioStore): TemplateResult | t
         })),
     ];
 
+    const pinnedCamera = store.entity.getPinnedCamera();
+    const pinnedLabel = pinnedCamera ? cameraPillLabel(pinnedCamera) : "";
+    const defaultViewOptions = resolvePrefOptions(store, "camera_default_view", caps);
+    const curDefaultView = resolvePrefStringValue(
+      store,
+      "camera_default_view",
+      defaultViewOptions,
+    );
+
     body = html`<div class="settings-list">
-      ${renderEditableSelectPref(
-        store,
-        "camera_default_view",
-        "cfg-camera_default_view",
-        caps,
-        store.t("dialogs.camera_default_view_desc"),
-      )}
+      ${sysCameras.length > 0
+        ? renderSelectRow({
+            id: "cfg-camera_pinned_entity",
+            label: store.t("dialogs.camera_pinned_label"),
+            description: store.t("dialogs.camera_pinned_desc"),
+            value: pinnedCamera,
+            rawOptions: [
+              { value: "", label: store.t("dialogs.camera_pinned_none") },
+              ...visibleCameras.map((id) => ({ value: id, label: cameraPillLabel(id) })),
+            ],
+            onChange: (val) => store.entity.setPinnedCamera(val),
+          })
+        : nothing}
+      ${defaultViewOptions.length > 0
+        ? renderSelectRow({
+            id: "cfg-camera_default_view",
+            label: store.tPrefLabel("camera_default_view"),
+            description: store.t("dialogs.camera_default_view_desc"),
+            value: curDefaultView === "Pinned" && !pinnedCamera ? "Grid" : curDefaultView,
+            rawOptions: defaultViewOptions.map((opt) => ({
+              value: opt,
+              disabled: opt === "Pinned" && !pinnedCamera,
+              label:
+                opt === "Pinned" && pinnedCamera
+                  ? store.t("dialogs.camera_default_pinned_option", { camera: pinnedLabel })
+                  : store.tPrefOption("camera_default_view", opt),
+            })),
+            onChange: (val) =>
+              store.entity.stageDeviceSetting("camera_default_view", val, "cfg-camera_default_view"),
+          })
+        : nothing}
       ${renderEditableSelectPref(
         store,
         "camera_framing",

@@ -60,6 +60,7 @@ _SNAPSHOT_TIMEOUT_S: Final[int] = 8
 _MIN_SLEEP_THRESHOLD_S: Final[float] = 0.005
 _TIER_RETRY_BACKOFF_S: Final[float] = 0.5
 _GRID_FIRST_FRAME_CAP_S: Final[float] = 1.5
+_MAX_CACHED_RTSP_DIMS: Final[int] = 128
 
 type _GridProducerKey = tuple[tuple[str, ...], int, int, int, str, tuple[str, ...]]
 type _GridDirtySig = tuple[tuple[int, ...], tuple[bool, ...]]
@@ -129,6 +130,7 @@ class LatterCameraStreamHub:
         self._grid_locks: dict[_GridProducerKey, asyncio.Lock] = {}
         self._ffmpeg_bin_checked: bool = False
         self._cached_ffmpeg_bin: str | None = None
+        self._rtsp_output_dims: dict[tuple[str, int, int, str, int], tuple[int, int]] = {}
 
     async def _async_resolve_ffmpeg_binary(self) -> str | None:
         try:
@@ -286,6 +288,30 @@ class LatterCameraStreamHub:
             await self._async_stop_ingest(ingest)
         self._subscribe_locks.clear()
 
+    def _record_rtsp_output_dims(
+        self, entity_id: str, frame_profile: tuple[int, int, str, int], frame: bytes
+    ) -> None:
+        _is_b420, fw, fh = inspect_jpeg_header(frame)
+        if fw < MIN_ALIGNED_DIM or fh < MIN_ALIGNED_DIM:
+            return
+        key = (entity_id, *frame_profile)
+        if key not in self._rtsp_output_dims and len(self._rtsp_output_dims) >= _MAX_CACHED_RTSP_DIMS:
+            self._rtsp_output_dims.pop(next(iter(self._rtsp_output_dims)), None)
+        self._rtsp_output_dims[key] = (fw, fh)
+
+    @staticmethod
+    def _ingest_frame_satisfies_subscriber(
+        ingest: _CameraIngest, sub: _CameraSubscriber
+    ) -> bool:
+        """Return True when `ingest`'s current frame meets `sub`'s requested dims/framing/rotation."""
+        if ingest.restart_event.is_set():
+            return False
+        if ingest.stream_w < sub.width or ingest.stream_h < sub.height:
+            return False
+        if sub.fit == "contain" and ingest.stream_fit == "fill":
+            return False
+        return ingest.stream_rot in (sub.rot, 0)
+
     async def _async_prime_snapshot(
         self, ingest: _CameraIngest, profile: tuple[int, int, str, int]
     ) -> None:
@@ -297,10 +323,11 @@ class LatterCameraStreamHub:
             if not callable(get_img):
                 return
             image_obj = await get_img(
-                self.hass, ingest.entity_id, width=width, height=height, timeout=SNAPSHOT_PRIMER_TIMEOUT_SECONDS
+                self.hass, ingest.entity_id, timeout=SNAPSHOT_PRIMER_TIMEOUT_SECONDS
             )
             if ingest.closed or ingest.latest_seq > 0 or not getattr(image_obj, "content", None):
                 return
+            cached_dims = self._rtsp_output_dims.get((ingest.entity_id, width, height, fit, rot))
             encoded = await self.hass.async_add_executor_job(
                 partial(
                     transcode_camera_frame,
@@ -311,6 +338,7 @@ class LatterCameraStreamHub:
                     rot=rot,
                     circular_mask=False,
                     fast_live=True,
+                    exact_size=cached_dims,
                 )
             )
             if not ingest.closed and ingest.latest_seq == 0:
@@ -401,6 +429,7 @@ class LatterCameraStreamHub:
         parser: MjpegStreamParser,
         frame_profile: tuple[int, int, str, int],
     ) -> bool:
+        recorded_dims = False
         while not ingest.closed:
             if ingest.restart_event.is_set():
                 return True
@@ -434,6 +463,9 @@ class LatterCameraStreamHub:
                 if ingest.prime_task is not None and not ingest.prime_task.done():
                     ingest.prime_task.cancel()
                     ingest.prime_task = None
+                if not recorded_dims:
+                    self._record_rtsp_output_dims(ingest.entity_id, frame_profile, frame)
+                    recorded_dims = True
                 ingest.publish(frame, frame_profile, is_baseline_420=True)
         return False
 
@@ -633,7 +665,7 @@ class LatterCameraStreamHub:
             from homeassistant.components import camera as ha_camera
 
             image_obj = await ha_camera.async_get_image(
-                self.hass, ingest.entity_id, width=target_w, height=target_h, timeout=_SNAPSHOT_TIMEOUT_S
+                self.hass, ingest.entity_id, timeout=_SNAPSHOT_TIMEOUT_S
             )
             encoded = await self.hass.async_add_executor_job(
                 partial(
@@ -658,6 +690,7 @@ class LatterCameraStreamHub:
 
     async def _async_run_snapshot_tier(self, ingest: _CameraIngest) -> None:
         while not ingest.closed:
+            ingest.restart_event.clear()
             t0 = time.monotonic()
             target_w, target_h, target_fps, target_fit, target_rot = ingest.desired_profile()
             if not await self._async_poll_single_snapshot(
@@ -666,8 +699,9 @@ class LatterCameraStreamHub:
                 await asyncio.sleep(1.0)
                 continue
             sleep_for = (1.0 / float(max(MIN_VIDEO_FPS, target_fps))) - (time.monotonic() - t0)
-            if sleep_for > _MIN_SLEEP_THRESHOLD_S:
-                await asyncio.sleep(sleep_for)
+            if sleep_for > _MIN_SLEEP_THRESHOLD_S and not ingest.restart_event.is_set():
+                with contextlib.suppress(TimeoutError):
+                    await asyncio.wait_for(ingest.restart_event.wait(), timeout=sleep_for)
 
     async def _async_format_for_subscriber(
         self, ingest: _CameraIngest, sub: _CameraSubscriber, frame: bytes
@@ -716,6 +750,11 @@ class LatterCameraStreamHub:
             ingest is not None
             and ingest.latest_frame is not None
             and (time.monotonic() - ingest.latest_frame_ts) <= max_age_s
+            and not ingest.restart_event.is_set()
+            and ingest.stream_w >= target_w
+            and ingest.stream_h >= target_h
+            and not (fit_mode == "contain" and ingest.stream_fit == "fill")
+            and ingest.stream_rot in (rot_deg, 0)
         ):
             sub = _CameraSubscriber(target_w, target_h, 1, fit_mode, rot_deg, use_mask)
             try:
@@ -727,7 +766,7 @@ class LatterCameraStreamHub:
             from homeassistant.components import camera as ha_camera
 
             image_obj = await ha_camera.async_get_image(
-                self.hass, entity_id, width=target_w, height=target_h, timeout=_SNAPSHOT_TIMEOUT_S
+                self.hass, entity_id, timeout=_SNAPSHOT_TIMEOUT_S
             )
         except Exception as err:
             raise CameraFetchError(str(err)) from err
@@ -756,7 +795,10 @@ class LatterCameraStreamHub:
         try:
             await asyncio.wait_for(ev.wait(), timeout=wait_timeout_s)
         except TimeoutError as err:
-            if ingest.latest_frame is not None:
+            if (
+                ingest.latest_frame is not None
+                and self._ingest_frame_satisfies_subscriber(ingest, sub)
+            ):
                 return await self._async_format_for_subscriber(ingest, sub, ingest.latest_frame)
             if ingest.latest_error is not None:
                 raise CameraFetchError(str(ingest.latest_error)) from err
@@ -786,7 +828,11 @@ class LatterCameraStreamHub:
         last_emit = 0.0
         try:
             while not ingest.closed:
-                if ingest.latest_seq > last_seq and ingest.latest_frame is not None:
+                if (
+                    ingest.latest_seq > last_seq
+                    and ingest.latest_frame is not None
+                    and self._ingest_frame_satisfies_subscriber(ingest, sub)
+                ):
                     now = time.monotonic()
                     if last_emit > 0.0 and (now - last_emit) < min_interval * 0.9:
                         await asyncio.sleep(min_interval - (now - last_emit))

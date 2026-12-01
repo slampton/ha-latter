@@ -48,6 +48,7 @@ import {
 import type { ShortcutItem } from "../types.js";
 import {
   defaultLocaleTimeFormat,
+  entityLabel,
   fmtNumber,
   hassFirstWeekday,
 } from "../utils/format.js";
@@ -349,9 +350,23 @@ export function renderDeviceInterfaceView(store: StudioStore): TemplateResult {
 
   const sysCameras = store.entity.getSystemCameraEntities();
   const visibleCameras = store.entity.getVisibleCameras();
+  const pinnedCamera = store.entity.getPinnedCamera();
+  const camConfigs = data?.system_config?.camera_configs || {};
+  const camCatalogMap = new Map(
+    (data?.catalog?.cameras || []).map((c) => [c.id, c]),
+  );
+  const pinnedCamLabel = pinnedCamera
+    ? String(camConfigs[pinnedCamera]?.label || "").trim() ||
+      (camCatalogMap.get(pinnedCamera)?.name
+        ? entityLabel(camCatalogMap.get(pinnedCamera)!.name)
+        : pinnedCamera)
+    : "";
   const camViewPref = store.entity.getPref("camera_default_view");
   const camViewRaw = String(camViewPref?.value ?? cfg.camera_default_view ?? "Grid");
-  const camViewVal = store.tPrefOption("camera_default_view", camViewRaw);
+  const camViewVal =
+    camViewRaw === "Pinned" && pinnedCamLabel
+      ? store.t("dialogs.camera_default_pinned_option", { camera: pinnedCamLabel })
+      : store.tPrefOption("camera_default_view", camViewRaw);
   const camFramingPref = store.entity.getPref("camera_framing");
   const camFramingRaw = String(camFramingPref?.value ?? cfg.camera_framing ?? "Uncropped");
   const camFramingVal = store.tPrefOption("camera_framing", camFramingRaw);

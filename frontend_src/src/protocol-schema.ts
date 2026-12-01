@@ -1,7 +1,7 @@
 // AUTO-GENERATED FROM protocol_v3.json + studio_contract.json BY tools/gen_studio_schema.py — DO NOT EDIT MANUALLY.
 
 export const PROTOCOL_CONTRACT_VERSION = 3;
-export const STUDIO_REV = 54;
+export const STUDIO_REV = 55;
 
 export const ALLOWED_DEVICE_ACTIONS: ReadonlyArray<string> = [
   "restart",
@@ -98,6 +98,7 @@ export const SHORTCUT_ROUTES_CATALOG: ReadonlyArray<CatalogItem> = [
   {token: "cameras:grid", label: "Cameras: Grid", group: "Cameras"},
   {token: "cameras:single", label: "Cameras: Live", group: "Cameras"},
   {token: "cameras:carousel", label: "Cameras: Carousel", group: "Cameras"},
+  {token: "cameras:pinned", label: "Cameras: Pinned", group: "Cameras"},
   {token: "area:picker", label: "Switch Area", group: "Area Control"},
   {token: "area:scene", label: "Area: Scenes", group: "Area Control"},
   {token: "area:light", label: "Area: Lights", group: "Area Control"},
@@ -347,7 +348,7 @@ export const DEVICE_PREF_SPECS_CATALOG: ReadonlyArray<DevicePrefSpecItem> = [
   {key: "bedtime_start_hour", label: "Bedtime starts", domain: "number", default: 22, section: "power", group_tier: "behavior", options: [], min: 0, max: 23, step: 1, unit: ":00", capability: "display" },
   {key: "bedtime_end_hour", label: "Bedtime ends", domain: "number", default: 7, section: "power", group_tier: "behavior", options: [], min: 0, max: 23, step: 1, unit: ":00", capability: "display" },
   {key: "bedtime_brightness", label: "Bedtime brightness", domain: "number", default: 15, section: "power", group_tier: "behavior", options: [], min: 1, max: 100, step: 1, unit: "%", capability: "display" },
-  {key: "camera_default_view", label: "Default view", domain: "select", default: "Grid", section: "interface", group_tier: "interface", options: ["Grid", "Single", "Carousel"], min: null, max: null, step: null, unit: "", capability: "display" },
+  {key: "camera_default_view", label: "Default view", domain: "select", default: "Grid", section: "interface", group_tier: "interface", options: ["Grid", "Single", "Carousel", "Pinned"], min: null, max: null, step: null, unit: "", capability: "display" },
   {key: "camera_carousel_interval", label: "Carousel interval", domain: "select", default: "15s", section: "interface", group_tier: "interface", options: ["10s", "15s", "30s", "60s"], min: null, max: null, step: null, unit: "", capability: "display" },
   {key: "camera_framing", label: "Video framing", domain: "select", default: "Uncropped", section: "interface", group_tier: "interface", options: ["Uncropped", "Fill"], min: null, max: null, step: null, unit: "", capability: "display" },
   {key: "camera_stream_mode", label: "Stream mode", domain: "select", default: "Auto", section: "interface", group_tier: "interface", options: ["Auto", "Low Bandwidth", "Snapshots"], min: null, max: null, step: null, unit: "", capability: "display" },

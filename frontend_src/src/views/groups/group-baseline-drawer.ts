@@ -8,6 +8,7 @@
 import {
   renderHourSelectRow,
   renderRangeRow,
+  renderSelectRow,
   renderSettingsRow,
   renderSwitchRow,
 } from "../../components/controls.js";
@@ -43,6 +44,7 @@ import type {
 } from "../../types.js";
 import {
   defaultLocaleTimeFormat,
+  entityLabel,
   fmtNumber,
   isValidHexColor,
 } from "../../utils/format.js";
@@ -849,6 +851,29 @@ function renderBaselineInterfaceSection(
   const worldClocksStr = typeof cfg.world_clocks === "string" ? cfg.world_clocks.trim() : "";
   const clockCount = worldClocksStr ? worldClocksStr.split(";").filter(Boolean).length : 0;
 
+  const sysCameras = store.state?.system_config?.camera_entities || [];
+  const camConfigs = store.state?.system_config?.camera_configs || {};
+  const camCatalogMap = new Map(
+    (store.state?.catalog?.cameras || []).map((c) => [c.id, c]),
+  );
+  const groupCamLabel = (entityId: string): string => {
+    const customLbl = String(camConfigs[entityId]?.label || "").trim();
+    if (customLbl) return customLbl;
+    const meta = camCatalogMap.get(entityId);
+    return meta?.name ? entityLabel(meta.name) : entityId;
+  };
+  const groupPinnedCamRaw = String(cfg.camera_pinned_entity || "").trim();
+  const groupPinnedCam = sysCameras.includes(groupPinnedCamRaw) ? groupPinnedCamRaw : "";
+  const groupPinnedLabel = groupPinnedCam ? groupCamLabel(groupPinnedCam) : "";
+  const camViewSpec = store.entity.getPrefSpec("camera_default_view");
+  const camViewOpts = camViewSpec?.options || ["Grid", "Single", "Carousel", "Pinned"];
+  const groupCamViewRaw =
+    typeof cfg.camera_default_view === "string" && camViewOpts.includes(cfg.camera_default_view)
+      ? cfg.camera_default_view
+      : String(camViewSpec?.default ?? "Grid");
+  const groupCamViewCur =
+    groupCamViewRaw === "Pinned" && !groupPinnedCam ? "Grid" : groupCamViewRaw;
+
   return html`<details class="sub-collapsible" open>
     <summary>${store.t("groups.section_interface")}</summary>
     <div class="card-content settings-list">
@@ -944,7 +969,47 @@ function renderBaselineInterfaceSection(
       ${h.renderSpecSelect("album_sort_order", cfg.album_sort_order)}
       ${h.renderSpecSelect("artist_album_sort_order", cfg.artist_album_sort_order)}
       ${h.renderSpecSelect("podcast_sort_order", cfg.podcast_sort_order)}
-      ${h.renderSpecSelect("camera_default_view", cfg.camera_default_view)}
+      ${sysCameras.length > 0
+        ? renderSelectRow({
+            label: store.tPrefLabel("camera_pinned_entity"),
+            ariaLabel: store.t("groups.for_group_aria", {
+              label: store.tPrefLabel("camera_pinned_entity"),
+              group: group.name,
+            }),
+            value: groupPinnedCam,
+            rawOptions: [
+              { value: "", label: store.t("dialogs.camera_pinned_none") },
+              ...sysCameras.map((id) => ({ value: id, label: groupCamLabel(id) })),
+            ],
+            onChange: (val) =>
+              void store.groups.updateGroupBaseline(
+                gid,
+                val
+                  ? { camera_pinned_entity: val }
+                  : cfg.camera_default_view === "Pinned"
+                    ? { camera_pinned_entity: "", camera_default_view: "Grid" }
+                    : { camera_pinned_entity: "" },
+              ),
+          })
+        : nothing}
+      ${renderSelectRow({
+        label: store.tPrefLabel("camera_default_view", camViewSpec?.label),
+        ariaLabel: store.t("groups.for_group_aria", {
+          label: store.tPrefLabel("camera_default_view", camViewSpec?.label),
+          group: group.name,
+        }),
+        value: groupCamViewCur,
+        rawOptions: camViewOpts.map((opt) => ({
+          value: opt,
+          disabled: opt === "Pinned" && !groupPinnedCam,
+          label:
+            opt === "Pinned" && groupPinnedCam
+              ? store.t("dialogs.camera_default_pinned_option", { camera: groupPinnedLabel })
+              : store.tPrefOption("camera_default_view", opt),
+        })),
+        onChange: (val) =>
+          void store.groups.updateGroupBaseline(gid, { camera_default_view: val }),
+      })}
       ${h.renderSpecSelect("camera_framing", cfg.camera_framing)}
       ${h.renderSpecSelect("camera_carousel_interval", cfg.camera_carousel_interval)}
       ${h.renderSpecSelect("camera_stream_mode", cfg.camera_stream_mode)}

@@ -615,3 +615,86 @@ async def test_grid_shared_producer_and_dirty_frame_skip(
         assert len(hub._grid_producers) == 0
     finally:
         await hub.async_shutdown()
+
+
+async def test_native_snapshot_no_size_hints_and_restart_holdback(
+    hass: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`async_get_image` omits width/height, warm Grid->Single holds stale frames, and primer uses cached RTSP dims."""
+    get_img_kwargs: list[dict[str, Any]] = []
+    snap_4x3 = make_jpeg_bytes(640, 480)
+
+    async def _spy_get_image(
+        _hass: Any, _entity_id: str, *_args: Any, **kwargs: Any
+    ) -> ha_camera.Image:
+        get_img_kwargs.append(dict(kwargs))
+        return ha_camera.Image("image/jpeg", snap_4x3)
+
+    install_camera_mocks(
+        monkeypatch,
+        streams={"camera.porch": "rtsp://10.0.0.20/porch"},
+    )
+    monkeypatch.setattr(ha_camera, "async_get_image", _spy_get_image)
+    monkeypatch.setattr(cameras_mod.shutil, "which", lambda _cmd: "/usr/bin/ffmpeg")
+
+    # 1) RTSP Tier 1: warm Grid (224x144) -> Single (464x464) holds back stale Grid frame until restarted FFmpeg emits
+    grid_frame = _make_baseline_420_jpeg(224, 128)
+    full_frame = _make_baseline_420_jpeg(464, 256)
+    spawn_idx = 0
+
+    async def _fake_exec(*cmd: str, **_kwargs: Any) -> _FakeSubprocess:
+        nonlocal spawn_idx
+        _ = cmd
+        spawn_idx += 1
+        if spawn_idx == 1:
+            return _FakeSubprocess([format_mjpeg_chunk(grid_frame)], stall_after=True)
+        return _FakeSubprocess([format_mjpeg_chunk(full_frame)], stall_after=True)
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", _fake_exec)
+
+    hub = LatterCameraStreamHub(hass, idle_timeout_s=0.1)
+    try:
+        gen_grid = hub.async_iter_stream_frames("camera.porch", 224, 144, fps=5, fit="contain")
+        gf = await asyncio.wait_for(anext(gen_grid), timeout=2.0)
+        assert _jpeg_size(gf) == (224, 128)
+
+        # Single attaches while Grid ingest is warm at 224x144 -> must NOT emit 224x128 stale frame
+        gen_single = hub.async_iter_stream_frames("camera.porch", 464, 464, fps=10, fit="contain")
+        sf = await asyncio.wait_for(anext(gen_single), timeout=2.0)
+        assert _jpeg_size(sf) == (464, 256)
+        assert hub._rtsp_output_dims.get(("camera.porch", 464, 464, "contain", 0)) == (464, 256)
+
+        await gen_grid.aclose()
+        await gen_single.aclose()
+        await asyncio.sleep(0.18)
+        assert len(hub._ingests) == 0
+
+        # 2) Cold restart with slow RTSP: primer runs with cached exact_size=(464, 256) despite 4:3 snapshot
+        async def _slow_exec(*_cmd: str, **_kwargs: Any) -> _FakeSubprocess:
+            return _FakeSubprocess([], stall_after=True)
+
+        monkeypatch.setattr(asyncio, "create_subprocess_exec", _slow_exec)
+        gen_cold = hub.async_iter_stream_frames("camera.porch", 464, 464, fps=10, fit="contain")
+        primer_frame = await asyncio.wait_for(anext(gen_cold), timeout=2.0)
+        assert _jpeg_size(primer_frame) == (464, 256)
+        await gen_cold.aclose()
+
+        # 3) Tier 3 Snapshot camera: Grid -> Single upgrade clears restart_event without stalling
+        monkeypatch.setattr(ha_camera, "async_get_mjpeg_stream", None, raising=False)
+        gen_t3_grid = hub.async_iter_stream_frames("camera.snap_only", 224, 144, fps=5, fit="contain")
+        t3_gf = await asyncio.wait_for(anext(gen_t3_grid), timeout=2.0)
+        assert _jpeg_size(t3_gf)[0] <= 224
+
+        gen_t3_single = hub.async_iter_stream_frames("camera.snap_only", 464, 464, fps=5, fit="contain")
+        t3_sf = await asyncio.wait_for(anext(gen_t3_single), timeout=2.0)
+        assert _jpeg_size(t3_sf) == (464, 336)
+        await gen_t3_grid.aclose()
+        await gen_t3_single.aclose()
+
+        # Verify async_get_image was never called with width or height kwargs
+        assert len(get_img_kwargs) >= 2
+        for kw in get_img_kwargs:
+            assert "width" not in kw
+            assert "height" not in kw
+    finally:
+        await hub.async_shutdown()

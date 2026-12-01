@@ -241,12 +241,14 @@ A standing decision stays in force until a new entry supersedes it. Changing one
 - **Alternatives:** System first (the previous layout); remember the last scope (rejected: reloads should be predictable).
 - **Status:** Accepted.
 
+
 ### D-002: HA-aligned look, no distinct Studio look
 - **Date:** 2026-11-07
 - **Decision:** Studio looks like Home Assistant's own settings pages: same fonts, spacing rhythm, and theme colors. The long-term goal is that Studio could live natively inside Home Assistant.
 - **Why:** Studio is an admin tool inside Home Assistant. A theme change in Home Assistant should change Studio too.
 - **Alternatives:** A distinct Studio style (bigger headers, more whitespace, accent-colored section headers).
 - **Status:** Accepted.
+
 
 ### D-003: The real-feature rule
 - **Date:** 2026-11-07
@@ -255,12 +257,14 @@ A standing decision stays in force until a new entry supersedes it. Changing one
 - **Alternatives:** Ship placeholders behind "coming soon" labels.
 - **Status:** Accepted.
 
+
 ### D-004: "People Tracked" means Devices with an assigned person
 - **Date:** 2026-11-07
 - **Decision:** The System overview counts Devices that have an assigned person, and the row opens the Device list filtered to them.
 - **Why:** The old count was every `person.*` entity in Home Assistant, which says nothing about tracking.
 - **Alternatives:** Remove the row.
 - **Status:** Accepted.
+
 
 ### D-005: Uploaded wallpapers are private and served by signed URL
 - **Date:** 2026-11-07
@@ -297,6 +301,7 @@ A standing decision stays in force until a new entry supersedes it. Changing one
 - **Alternatives:** One primary button per view (the header Save only; every card action secondary).
 - **Status:** Accepted.
 
+
 ### D-010: Every setting applies as it changes
 - **Date:** 2026-11-07
 - **Decision:** There is no Save button. A switch, select or slider applies when it changes (a slider when it's released); a text or number field commits on Enter or when it loses focus. Changes in quick succession are coalesced into one write of just the changed keys, per scope (System or Device), so a run of clicks doesn't flood Home Assistant or the device payload. A failed write shows the error toast and puts the control back to its saved value. Success toasts appear only when the result isn't visible on the page. System and Device settings are still written by separate commands and never write each other. Supersedes D-007; D-009's one-primary-per-card rule stands, minus its header Save.
@@ -332,12 +337,14 @@ A standing decision stays in force until a new entry supersedes it. Changing one
 - **Alternatives:** CSS multi-column (`columns: 2`), which balances automatically but moves cards between columns as content opens and closes; a masonry grid (not yet available in every browser).
 - **Status:** Accepted.
 
+
 ### D-015: Home Assistant's component metrics
 - **Date:** 2026-11-08
 - **Decision:** Studio's components copy the metrics and theme variables of Home Assistant's own components (frontend source, 2026.11): ha-card (24 px regular header, 20/16 padding, `--ha-card-*` border, radius and shadow), ha-settings-row (56 px rows without dividers), ha-input's filled field, ha-button (pill; accent, filled and plain), ha-switch (48 × 24 outlined track), the hass-subpage toolbar (56 px, 20 px regular title, `--app-header-*`), and Home Assistant's light or dark `color-scheme` for native popups. Studio still draws them with its own CSS (D-006); section 3 lists each value and the variable it reads. This carries out D-002.
 - **Why:** The maintainer found the light theme usable but not like Home Assistant, and native select popups were unreadable in dark mode. Matching the real components, rather than approximating them, makes a theme change in Home Assistant look right in Studio too.
 - **Alternatives:** Keep Studio's earlier compact metrics (16 px card titles, 36 px square-cornered controls, row dividers).
 - **Status:** Accepted.
+
 
 ### D-017: The Latter mark is the sidebar icon, not a toolbar logo
 - **Date:** 2026-11-08
@@ -346,6 +353,7 @@ A standing decision stays in force until a new entry supersedes it. Changing one
 - **Limits:** Home Assistant loads extra modules early but asynchronously and has no fallback for an unknown icon set: if the module fails to load in the browser, the sidebar shows no icon (the title still shows). HACS has used the same mechanism for its sidebar icon for years.
 - **Alternatives:** Keep the logo in the toolbar; use an MDI icon in the sidebar.
 - **Status:** Accepted.
+
 
 ### D-018: View names are unqualified within their scope
 - **Date:** 2026-11-08
@@ -360,6 +368,7 @@ A standing decision stays in force until a new entry supersedes it. Changing one
 - **Why:** The maintainer's choice: Latter has no users on earlier formats before its public release, and every migration path is code that must be kept correct.
 - **Alternatives:** Keep the one-time migrations until the public release.
 - **Status:** Accepted.
+
 
 ### D-020: Tools pages, a Device presence page, identity on the Overview
 - **Date:** 2026-11-08
@@ -437,6 +446,7 @@ A standing decision stays in force until a new entry supersedes it. Changing one
 - **Alternatives:** Keep two separate switch rows (`Show Speaker Shortcut` / `Show Library Shortcut`); use `Mains` on non-battery panels.
 - **Status:** Accepted.
 
+
 ### D-031: Three-Tier Entity & Sleep-Safe Subentry Preferences Architecture (`STUDIO_REV` 6)
 - **Date:** 2026-11-12
 - **Decision:** Establishes **Latter** as the single source of truth for Device configuration, Device Groups, and Home Assistant automations across three strict tiers (`STUDIO_REV` `5 → 6`, `LATTER_SDK_REV` `2026111203`): (1) **Tier 1 (ESPHome Device)** retains strictly hardware pipes (`assist_satellite` + native wake-word/pipeline selects, `media_player`, `update`), hardware lifecycle (`Restart Device`, diagnostic `Screen Backlight`), and hardware/link diagnostics, retiring `modules/settings_entities.yaml` (`~48` duplicate config entities). (2) **Tier 2 (Latter Device)** exposes a sleep-safe Home Assistant automation surface of up to 11 entities (`device_tracker`, `Current Area`, `BLE Distance`, event-driven `Timer Active`, locally ticked `Timer Remaining`, `Alarm Ringing`, subentry-backed `Power Profile`, `Wake Word Mode`, `Alert Volume`, `Find My Device`, and `Activate Screensaver`), plus the hidden diagnostic `Device Preferences` Protocol v3 sensor (`device_prefs`). (3) **Tier 3 (Studio + Protocol v3 `device_prefs` + `PersistedDevicePrefs` v2 NVS)** stores all 45 Device preferences in the Device subentry (`DEVICE_PREF_SPECS`), synthesizes capability-gated `pref_key` items and live `Speaker Volume` / `device_command` Quick Actions in `_augment_esphome_inspector`, stages edits via debounced `save_device_config` (always editable even while battery Devices hibernate) with client- and server-side `Power Profile` preset cascade, dispatches Quick Actions via the `device_action` WebSocket command (`esphome.<node>_latter_device_command`), syncs **System → Device Groups** baselines atomically on subentries without requiring Devices to be awake, and reconciles offline touchscreen edits on `device_hello` via monotonic per-key `prefs_key_seq` last-writer-wins merge.
@@ -450,6 +460,7 @@ A standing decision stays in force until a new entry supersedes it. Changing one
 - **Why:** Reassigning a stationary Device's Area in Home Assistant previously updated Studio's **Overview → Status** card (`esp_dev.area_id`) while leaving `active_area_id`, `default_area`, `area_context`, `area_browse`, and the child Latter Device stuck on the initial onboarding Area, and **Presence** labeled `default_area` as `Fallback Area` alongside `Auto-Switch Active Area` and battery-only `Handheld Only` beacon options even when BLE tracking was off on a plugged-in panel.
 - **Alternatives:** Read `esp_dev.area_id` only at initial onboarding (breaks whenever an administrator reassigns a Device's Area in Home Assistant); force `stationary == 1` Devices to Static forever without BLE Roaming support (prevents moving a portable tabletop Device between Areas via Bluetooth proxies).
 - **Status:** Accepted.
+
 
 ### D-033: Strict Visual Appearance vs. Navigation Split Between Device Display and Interface
 - **Date:** 2026-11-12
@@ -470,6 +481,7 @@ A standing decision stays in force until a new entry supersedes it. Changing one
 - **Alternatives:** Keep `default_page_size` exposed in Studio (options `4/6/8` were clamped to `3` and `2` desynced page counts); keep separate `Default Category` select and `Show All Category` switch (cannot hide unwanted categories or reorder the Area mode bar).
 - **Status:** Accepted.
 
+
 ### D-035: Single-App Mode (`Enable Home Screen`), Expanded `Start Screen`, `Return to Home Timeout`, `Weather` Dock App, Consolidated `Home Screen` Activity Card, and `Home Controls` Categories (`STUDIO_REV` 8)
 - **Date:** 2026-11-13
 - **Decision:** (`STUDIO_REV` `7 → 8`, `LATTER_SDK_REV` `2026111301`)
@@ -479,7 +491,8 @@ A standing decision stays in force until a new entry supersedes it. Changing one
   4. **Dock-Style `Home Controls` Card (`home_categories`)**: Places **Home Controls** directly below **Home Screen** in Column 1 of **Interface**, rendering a toggleable, reorderable **Home Categories** `#home-categories-pills` `.pill-list` (`home_categories` CSV, default `"alarm,thermostat,entry,vacuum"` for **Security Alarm**, **Thermostat**, **Entry & Garage**, and **Robot Vacuum**). Home Assistant computes `area_context.home_categories` (wire index `41`) filtered by categories with at least one configured or auto-discovered entity so the on-device Home Hub renders dynamic ordered bottom tabs matching **Area Controls**.
 - **Why:** Dedicated music-player or single-Area control panels need a clean single-app lock mode without a dead home bar; shared panels left on lighting or hub sub-pages should self-reset to Home unless media or a live activity is active; Weather needed a direct Dock entry point when not starting on Home; Activity Card is strictly a sub-feature of Home Screen; and Whole-Home Hub categories deserved the exact same toggle/reorder ergonomics as Area Controls.
 - **Alternatives:** Keep `Activity Card` as a separate card that must hide when `Enable Home Screen` is off; hardcode 4 fixed tabs in Whole-Home Hub regardless of configured entities.
-- **Status:** Accepted. Amended by D-040 (expands `home_categories` from 4 to 6 categories while keeping `"camera"` / `"Cameras"` in Dock Apps & Start Screen as direct shortcuts to `Home Hub → Cameras`).
+- **Status:** Accepted.
+ Amended by D-040 (expands `home_categories` from 4 to 6 categories while keeping `"camera"` / `"Cameras"` in Dock Apps & Start Screen as direct shortcuts to `Home Hub → Cameras`).
 
 ### D-036: Protocol v3 Native `DevicePrefItem` Typed Store, Elimination of Fuzzy Entity Regexes, and `STUDIO_REV` 9
 - **Date:** 2026-11-14
@@ -503,7 +516,8 @@ A standing decision stays in force until a new entry supersedes it. Changing one
   3. **Canonical `Clock Face` Options on `Device → Display`**: Replaces legacy parenthetical labels with `Minimal Digital`, `Modern Analog` (round displays), and `Hybrid Digital` (`clock_face` in `protocol_v3.json`), keeping **Display → Clock** strictly visual (`Clock Face` + `Time Format`) per D-033.
 - **Why:** Preserves D-033's strict split between **Display** (*visual watch-face styling*) and **Interface** (*app routing, World Clock slots, and scheduled Alarms*), gives users 1-minute alarm input and remote IANA zone management without typing raw tz strings, and keeps personal wake alarms Device-scoped rather than overwriting other Devices via Device Groups.
 - **Alternatives:** Put `World Clocks` and `Alarms` on **Display** (violates D-033 by mixing data/schedules into visual appearance); expose raw text inputs for IANA zones or alarm strings (error-prone).
-- **Status:** Accepted. Amended by D-038 (adds `Local Clock Label` and upgrades `World Clocks` to Studio-exclusive custom-labeled `'<label>|<iana>;...'` rows).
+- **Status:** Accepted.
+ Amended by D-038 (adds `Local Clock Label` and upgrades `World Clocks` to Studio-exclusive custom-labeled `'<label>|<iana>;...'` rows).
 
 ### D-038: Studio-Configured Custom City `World Clocks` (`'<label>|<iana>;...'`), `Local Clock Label`, and `STUDIO_REV` 11
 - **Date:** 2026-11-15
@@ -512,7 +526,8 @@ A standing decision stays in force until a new entry supersedes it. Changing one
   2. **Studio-Exclusive Custom-Labeled `World Clocks` (`#world-clocks-list`, `#cfg-world_clock_new_label`, `#cfg-world_clocks_add`, `world_clocks`)**: Upgrades `device_prefs.world_clocks` to canonical semicolon-delimited `'<label>|<iana>;...'` (up to `MAX_WORLD_CLOCKS = 4`, retiring on-device `+ Zone` / `[×]` controls). Each configured World Clock renders an editable **City Label** `<input type="text" maxlength="32">` paired with an IANA **Time Zone** `<select>` (featuring the 24 curated cities plus browser-enumerated `Intl.supportedValuesOf("timeZone")` non-UTC IANA zones), up/down reorder buttons, and a remove button; the add row accepts an optional custom city label (defaulting to the selected zone's city) and allows multiple distinct custom city labels to share the same IANA time zone (e.g. `"Hanoi|Asia/Bangkok;Bangkok|Asia/Bangkok"`). Server `build_time_zone_payloads()` resolves live DST, abbreviation, and UTC offset per entry and emits the user's custom label directly in `area_context.world_clocks_summary`.
 - **Why:** People tracking remote time zones want to name the city, office, or family member they care about rather than being locked to a single canonical IANA city name, and typing custom text labels belongs in Latter Studio rather than cramming an on-device keyboard onto compact displays.
 - **Alternatives:** On-device QWERTY keyboard for World Clock labels (cluttered on round handheld/watch displays); fixed IANA city names only (prevents naming suburbs, non-exemplar cities in the same zone, or people).
-- **Status:** Accepted. Amended by D-039 (replaces IANA reference-city dropdown options with standard `UTC-12:00` → `UTC+14:00` time zones, requires explicit manual City Labels, and hardens live text-input focus & keystroke isolation).
+- **Status:** Accepted.
+ Amended by D-039 (replaces IANA reference-city dropdown options with standard `UTC-12:00` → `UTC+14:00` time zones, requires explicit manual City Labels, and hardens live text-input focus & keystroke isolation).
 
 ### D-039: Standard `UTC-12:00` → `UTC+14:00` `World Clocks` Picker, Manual City Labels, Focus-Safe Text Input Staging, and `STUDIO_REV` 12
 - **Date:** 2026-11-15
@@ -527,6 +542,7 @@ A standing decision stays in force until a new entry supersedes it. Changing one
 - **Alternatives:** Keep IANA exemplar-city names in `<select>` (forces users to guess reference cities); commit text inputs only on `@change` without focus protection (causes live WS updates to wipe typed characters).
 - **Status:** Accepted.
 
+
 ### D-040: Six-Category Home Hub Pills, Doorbell Speaker Tester on System → Tools, Local Draft Slot Preservation, and `STUDIO_REV` 13
 - **Date:** 2026-11-15
 - **Decision:** (`STUDIO_REV` `12 → 13`, `LATTER_SDK_REV` `2026111501`)
@@ -537,6 +553,7 @@ A standing decision stays in force until a new entry supersedes it. Changing one
 - **Alternatives:** Keep `Cameras` and `Intercom` out of `Home Controls` pills; leave `Test Door Speaker Reply` embedded inside `Shared Entities`; persist empty `""` placeholder strings in Home Assistant config entry storage.
 - **Status:** Accepted.
 
+
 ### D-041: `Managed` vs. `Discovered` Device Lifecycle Split, Dynamic `Managed Devices` Category Header, One-Click ESPHome Latter Adoption, and `STUDIO_REV` 14
 - **Date:** 2026-11-16
 - **Decision:** (`STUDIO_REV` `13 → 14`)
@@ -546,7 +563,8 @@ A standing decision stays in force until a new entry supersedes it. Changing one
   2. **Pure Calibration Layout on `System → BLE & Area Presence`**: Removes the unbounded **Discovered Bluetooth Devices** card from **System → BLE & Area Presence** (`/latter/system/presence`), leaving Column 1 (**Live Area Presence & Sensor Fusion**) and Column 2 (**Per-Area BLE Signal Calibration**) strictly focused on System-wide Area presence tuning.
 - **Why:** Unbounded Bluetooth discovery lists do not belong in System calibration settings; partitioning **Devices** into **Managed** (onboarded) and **Discovered** (pending onboarding) unifies both ESPHome Latter hardware adoption and BLE Tag adoption in one lifecycle funnel without bouncing admins out of Studio, keeps `System → BLE & Area Presence` balanced, and ensures the `Discovered` badge signals actionable Latter hardware rather than ambient RF noise.
 - **Alternatives:** Leave **Discovered Bluetooth Devices** under `System → BLE & Area Presence`; show total ambient BLE count on the `Discovered` sidebar badge (causes permanent badge blindness in dense environments); combine Latter hardware and BLE advertisements into one table.
-- **Status:** Accepted. Amended by D-043 (expands `System → BLE & Area Presence` from 2 to 4 cards across 2 columns—adding `Spatial Engine Settings`, replacing per-Area offsets with `Per-Scanner BLE Calibration`, and adding `Multi-Scanner Area Signatures`). Amended by D-066 (adds Discovered **Ignore** / **Restore**, post-**Adopt** navigation to the new Device's Overview, 0-device **Managed devices** CTAs, and humanized **Model** labels).
+- **Status:** Accepted.
+ Amended by D-043 (expands `System → BLE & Area Presence` from 2 to 4 cards across 2 columns—adding `Spatial Engine Settings`, replacing per-Area offsets with `Per-Scanner BLE Calibration`, and adding `Multi-Scanner Area Signatures`). Amended by D-066 (adds Discovered **Ignore** / **Restore**, post-**Adopt** navigation to the new Device's Overview, 0-device **Managed devices** CTAs, and humanized **Model** labels).
 
 ### D-042: Retire Redundant `Device Assignments` Card from `System → Media & Remotes`
 - **Date:** 2026-11-16
@@ -554,6 +572,7 @@ A standing decision stays in force until a new entry supersedes it. Changing one
 - **Why:** **Device Assignments** merely repeated per-Device readouts with links to `/latter/devices/<id>/interface` without offering any System-level action, and an unbounded per-Device list inside **System → Media & Remotes** scales poorly as Managed Devices grow.
 - **Alternatives:** Keep **Device Assignments** as a read-only summary list or replace it with a paginated table on `System → Media & Remotes` (still duplicates **Managed Devices** and per-Device **Overview** / **Interface** pages).
 - **Status:** Accepted.
+
 
 ### D-043: Per-Scanner BLE Calibration, Multi-Scanner Area Signatures, Spatial Engine Settings, Per-Device 1 m Reference Power, and `STUDIO_REV` 15
 - **Date:** 2026-11-16
@@ -593,6 +612,7 @@ A standing decision stays in force until a new entry supersedes it. Changing one
 - **Why:** Enforces D-014's layout rule that only logs, tables, and galleries span full width: **Advanced BLE Settings** holds four standard number settings rows (`Away Timeout`, `Maximum Area Radius`, `Maximum Movement Speed`, `Path-Loss Attenuation`), which stretched awkwardly across 1,092 px on desktop; placing it as the second card in Column 2 gives it clean single-column proportions on desktop while keeping it as the final card at the bottom of the page below 760 px when `.columns` stacks Column 1 above Column 2.
 - **Alternatives:** Leave `#card-advanced-ble-settings` outside `.columns` spanning full width (violates D-014 and creates wide label-to-input gaps on desktop); place it at the bottom of Column 1 (separates System RF tuning from the **Walk-Around BLE Calibration** column and pushes it above **Walk-Around BLE Calibration** on mobile).
 - **Status:** Accepted.
+
 
 ### D-047: Universal Shortcut Engine (`dock_items` & `pinned_items`), `Pinned App` Card, In-Dialog MDI Icon Picker, and `STUDIO_REV` 20
 - **Date:** 2026-11-16
@@ -661,6 +681,7 @@ A standing decision stays in force until a new entry supersedes it. Changing one
 - **Alternatives:** Require installing Home Assistant's `iBeacon Tracker` integration for Android Companion App phones (creates duplicate rotating-MAC entities and loses phone model metadata); list rolling-EID AirTag / Google FMDN frames in **Discovered → Bluetooth Devices** (leads to dead trackers within 15 minutes when the EID rotates).
 - **Status:** Accepted.
 
+
 ### D-053: Two-Card `Device → Interface` (`Home Screen` & Protected Native `App Dock`), Contextual `#latter-app-config-modal` (`Tools` & `Games` Launchers), Overview `Timers & Alarms`, and `STUDIO_REV` 27
 - **Date:** 2026-11-16
 - **Decision:** (`STUDIO_REV` `26 → 27`, `LATTER_SDK_REV` `2026111606`) Streamlines **Device → Interface** (`/latter/devices/<id>/interface`), **Device → Overview** (`/latter/devices/<id>/overview`), and **System → Device Groups** (`/latter/system/groups`):
@@ -682,6 +703,7 @@ A standing decision stays in force until a new entry supersedes it. Changing one
 - **Why:** Retiring the cramped 5-slot `Tools` calendar subpage in favor of a dedicated 4-tab Calendar App (`Overview`, `Day`, `Week`, `Month`) gives admins per-Device control over Home Date tap landing, upcoming-events lookahead horizon, and Sunday/Monday week start while keeping Site calendar selection centralized under **System → Shared Entities**.
 - **Alternatives:** Configure lookahead and week start only at the System level (prevents personalizing a bedside or desk display's lookahead horizon independently of a hallway wall panel).
 - **Status:** Accepted.
+
 
 ### D-055: On-Demand `Create Group` Form & Collapsed-by-Default `Batch Controls` Category Drawers on `System → Device Groups` (`STUDIO_REV` 29)
 - **Date:** 2026-11-17
@@ -718,6 +740,7 @@ A standing decision stays in force until a new entry supersedes it. Changing one
 - **Alternatives:** Keep `--studio-warning` orange on handoffs (implies something is wrong); highlight whole-page destinations like **Media & Remotes** or **Device Groups** from **System Capabilities** (adds visual noise when the entire page already applies).
 - **Status:** Accepted.
 
+
 ### D-058: Two-Row `.area-presence-box` Header Hierarchy (Dedicated Title + Top-Right `Calibrate` Row Above `.area-box-badges`) and `STUDIO_REV` 32
 - **Date:** 2026-11-18
 - **Decision:** (`STUDIO_REV` `31 → 32`) Amends D-044 (1)'s `.area-presence-box` header layout on **System → BLE & Area Presence → Area Presence & Sensors** (`/latter/system/presence`):
@@ -726,6 +749,7 @@ A standing decision stays in force until a new entry supersedes it. Changing one
 - **Why:** Packing the Area title, up to 3 status chips, `Calibrate`, and `Clear Signature` onto a single flex row visually buried the Area name inside a horizontal chip strip and caused multi-proxy calibrated Areas (for example `Garage` with `Occupied`, `Basement`, `Signature (6 Proxies)`, `Calibrate`, and `Clear Signature`) to wrap their action buttons onto a second line inconsistently across Areas.
 - **Alternatives:** Keep chips inline next to `.area-box-title` with `flex-wrap: nowrap` on `.area-box-head` (forces horizontal clipping or squishes `.area-box-title` on calibrated multi-proxy Areas).
 - **Status:** Accepted.
+
 
 ### D-059: Multi-Entity `Home Hub & Weather` Domain Groups (`thermostat_entities`, `lock_entities`, `garage_entities`, `vacuum_entities`), Strict Garage `cover` Filtering, Collapsed-by-Default Device `Alarms` Drawer, and `STUDIO_REV` 33
 - **Date:** 2026-11-18
@@ -751,6 +775,7 @@ A standing decision stays in force until a new entry supersedes it. Changing one
 - **Alternatives:** Keep a mandatory initial ESPHome Device in `async_step_user` (blocks standalone BLE presence); keep a minimal hub `OptionsFlow` alongside Latter Studio (maintains two partial configuration surfaces).
 - **Status:** Accepted.
 
+
 ### D-061: Hybrid Typed Studio i18n Catalog, Home Assistant Sentence Case, Locale Formatting, and Logical RTL CSS (`STUDIO_REV` 34)
 - **Date:** 2026-11-18
 - **Decision:** (`STUDIO_REV` `34`) Supersedes D-011 and D-013:
@@ -761,6 +786,7 @@ A standing decision stays in force until a new entry supersedes it. Changing one
 - **Why:** Title Case on every form label and button diverged from Home Assistant's native settings pages (`D-002`), hardcoded English strings blocked localization, physical left/right CSS broke RTL layouts, and translucent chip tints fell below WCAG 2.2 AA contrast on light/dark themes.
 - **Alternatives:** Keep Title Case for Studio labels (diverges from Home Assistant); translate Studio strings only through Home Assistant's flat `panel_custom` `strings.json` (lacks compile-time `StudioTranslationKey` checking).
 - **Status:** Accepted.
+
 
 ### D-062: Vendored Official `lit-html`, Module-Scoped Node 24+ Bundler, Lazy MDI Icon Chunk, `<ha-icon>` Carve-Out, and WAI-ARIA Entity Combobox (`STUDIO_REV` 34)
 - **Date:** 2026-11-18
@@ -791,6 +817,7 @@ A standing decision stays in force until a new entry supersedes it. Changing one
 - **Alternatives:** Keep immediate auto-apply on **Batch controls** (high blast radius on misclicks); rely solely on `↑`/`↓` buttons for 20-item lists; allow last-tab-wins blind overwrites across concurrent browser tabs.
 - **Status:** Accepted.
 
+
 ### D-065: On-Demand 600 s Camera Preview Signing, Event-First Subscription Bootstrap, Reconnect Resync, Scoped 4 Hz BLE Deltas, and Isolated Timer Tick (`STUDIO_REV` 34)
 - **Date:** 2026-11-18
 - **Decision:** (`STUDIO_REV` `34`) Amends D-023, D-025, D-031, and D-045:
@@ -800,6 +827,7 @@ A standing decision stays in force until a new entry supersedes it. Changing one
 - **Why:** Embedding long-lived signed camera URLs in every catalog push expanded WebSocket payloads unnecessarily, firing both `get_state` and `subscribe` doubled initial state assembly, unscoped BLE survey deltas and 1 Hz coordinator timer notifications generated avoidable WebSocket churn, and Home Assistant restarts required manual browser reloads without a `"ready"` listener.
 - **Alternatives:** Keep `72 h` `preview_url` fields in `catalog.cameras`; broadcast `1 Hz` `StudioStatePayload` snapshots whenever any Device runs a countdown timer.
 - **Status:** Accepted.
+
 
 ### D-066: Capability-Gated Status Tiles, Offline/Hibernating Banner, Disambiguated Display Cards, Subentry `Reconfigure` Guidance, `Support & diagnostics` Card, and Discovered Ignore/Adopt UX (`STUDIO_REV` 34)
 - **Date:** 2026-11-18
@@ -865,6 +893,7 @@ A standing decision stays in force until a new entry supersedes it. Changing one
 - **Alternatives:** Keep cameras inside `Home hub` (blocks top-level dock access, Single-App Mode camera monitor kiosks, and per-Device visible/carousel selection); render `camera_doorbell_popup` unconditionally across all hardware tiers (violates D-003 real-feature capability gating).
 - **Status:** Accepted.
 
+
 ### D-072: Dedicated `System → Photos` Library & Collections, Multi-File Interactive Cropper, HA `/media` Folder Import, `Photo Frame` Screensaver, Universal `screensaver_mode`, and Independent `Sky & weather` Backdrop (`STUDIO_REV` 39)
 - **Date:** 2026-11-19
 - **Decision:** (`STUDIO_REV` `38 → 39`, `MIN_FIRMWARE_SDK_REV = 2026111905`, `BUILTIN_GROUP_PRESET_VERSION = 4`, firmware `D-067`) Amends D-022, D-034, D-050, D-051, D-065, and D-069 by promoting System wallpapers into a shared Photo Library with Collections, non-destructive cropping, Home Assistant `/media` folder import, independent Device Wallpaper vs. Photo Frame Screensaver pools, and independent Home vs. `Sky & weather` live weather skies:
@@ -886,6 +915,7 @@ A standing decision stays in force until a new entry supersedes it. Changing one
 - **Alternatives:** Inline 5-field forms inside every sortable camera row (crowds drag-and-drop list rows); keep implicit Area/first-lock Unlock resolution on cameras (ambiguous across multiple locks and intrusive on interior cameras).
 - **Status:** Accepted.
 
+
 ### D-074: System & Per-Device `Broadcast` Speakers (`broadcast_speakers` / `broadcast_speaker_entities`), Customizable `Quick broadcast phrases`, Caller/Bedtime Exclusion, and Retired `unlock_door` / `call_target` (`STUDIO_REV` 41)
 - **Date:** 2026-11-20
 - **Decision:** (`STUDIO_REV` `40 → 41`, `MIN_FIRMWARE_SDK_REV = 2026112004`, firmware `D-073`) Amends D-053, D-059, and D-068 by promoting Home Hub Intercom to a clean, configurable **Broadcast** experience across Studio and Home Assistant:
@@ -895,6 +925,7 @@ A standing decision stays in force until a new entry supersedes it. Changing one
 - **Why:** Unconfigured whole-HA speaker blasts played on unintended TVs, AVRs, sleeping bedrooms, and the calling Device itself; hardcoded C++ phrases couldn't be customized per Site; and `unlock_door` / `call_target` were obsolete stubs replaced by explicit per-camera `unlock_entity` (`D-073`) and upcoming `v3.2+` full-duplex audio.
 - **Alternatives:** Configure broadcast speakers solely per Device (forces duplicating the same speaker list on every display); fall back to all online MA speakers when `broadcast_speakers` is empty (surprises users with unintended Area announcements).
 - **Status:** Accepted.
+
 
 ### D-075: Area-Aware `Ambient Light` Brightness Mode, Per-Area Illuminance Calibration (`area_illuminance_config`), and 1-Click 7-Day Auto-Calibration (`STUDIO_REV` 43)
 - **Date:** 2026-11-20
@@ -906,6 +937,7 @@ A standing decision stays in force until a new entry supersedes it. Changing one
 - **Alternatives:** Hardcode a single global `0..300 lx` curve on the MCU (leaves diffused indoor sensors far too dim under artificial lighting); add separate ambient min/max sliders alongside Day/Night brightness (duplicates controls and diverges from fallback schedule limits).
 - **Status:** Accepted.
 
+
 ### D-076: Streamlined Two-Card `System → Overview` (`Status` + Column 2 `Area deployment`), Retired `System capabilities`, and `Sleeping` / `Away` / `Low battery` Operational Status
 - **Date:** 2026-11-20
 - **Decision:** Partially supersedes D-051 (items 2–3) and removes the static **System capabilities** (`#card-system-capabilities`) summary card from **System → Overview** (`/latter/system/overview`):
@@ -914,6 +946,7 @@ A standing decision stays in force until a new entry supersedes it. Changing one
 - **Why:** **System capabilities** duplicated the adjacent `System` sidebar navigation with static Day-1 configuration counts (`Custom colors`, `Photo library`, `Home hub & weather`) while pushing live **Area deployment** below the fold; meanwhile, treating hibernating battery Devices and away phones identically to unplugged displays masked real disconnects and hid low-battery handhelds.
 - **Alternatives:** Keep `System capabilities` alongside `Area deployment` (crowds Overview with static setup inventory); add a third card for live events or a duplicated per-Device roaming list under `Status` (creates idle empty-state noise or duplicates **Managed devices**).
 - **Status:** Accepted.
+
 
 ### D-077: Entity Surface Overhaul (`light.<slug>_screen`, `switch.<slug>_screensaver`, `switch.<slug>_do_not_disturb`, `button.<slug>_dismiss_alert`), `binary_sensor.<area>_occupancy`, `UnitOfLength.METERS`, Studio `live.telemetry`, and 5-Action Public `services.yaml` (`STUDIO_REV` 44)
 - **Date:** 2026-11-21
@@ -926,6 +959,7 @@ A standing decision stays in force until a new entry supersedes it. Changing one
 - **Alternatives:** Keep wire RPCs as hidden `hass.services` actions (still callable by any service caller without a bound `LatterRpcReceiver`); keep diagnostic heap/link sensors disabled-by-default in `sensor.py` (leaves dead entity classes and YAML bloat).
 - **Status:** Accepted.
 
+
 ### D-078: Standard esbuild + Stock lit Frontend Toolchain and Coarse Studio DAG Guardrails
 - **Date:** 2026-11-22
 - **Decision:** Amends D-062 by retiring the vendored/patched `lit-html` copy (`src/lib/vendor/`), custom Node TypeScript bundler (`build/{lexer,bundler,compactor}.mjs`), and 25-rule per-file layer classifier (`classifyStudioModuleLayer`) in favor of stock `esbuild` (`0.28.2`), stock `lit` (`3.3.3`), and coarse Studio directory DAG guardrails:
@@ -936,6 +970,7 @@ A standing decision stays in force until a new entry supersedes it. Changing one
 - **Alternatives:** Keep the custom Node bundler and vendored `lit-html.js` patches (high ongoing maintenance and fragile regex compaction); adopt a heavier meta-framework or Rollup/Vite config chain (unnecessary when a single `esbuild` script satisfies zero-runtime-dependency HA `panel_custom` delivery).
 - **Status:** Accepted.
 
+
 ### D-079: Public `latter.navigate` Action (`PUBLIC_SERVICES` 5 → 6), Canonical Protocol v3 Route Validation, Bedtime-Safe Silent Switching, and Private `showcase:*` Isolation
 - **Date:** 2026-11-22
 - **Decision:** (`MIN_FIRMWARE_SDK_REV = 2026112201`, firmware `D-077`) Amends D-077 (4) by adding **`latter.navigate`** as the 6th public Home Assistant action while keeping filming/demo `showcase:*` commands strictly private to `esphome.<node>_latter_device_command`:
@@ -945,6 +980,7 @@ A standing decision stays in force until a new entry supersedes it. Changing one
 - **Why:** Automations commonly want to switch displays to a specific page (e.g., `cameras:grid` on motion, `weather:forecast` at sunrise, or `home` on leaving an Area) without constructing raw ESPHome node command strings, while exposing temporary filming/demo overrides on Home Assistant's public action surface would clutter normal users' Developer Tools and automation pickers.
 - **Alternatives:** Expose raw `latter.device_command` publicly (leaks internal/demo commands and bypasses canonical route validation); maintain a separate hardcoded route list in `services/public_actions.py` (drifts from `protocol_v3.json` whenever apps/subpages evolve).
 - **Status:** Accepted.
+
 
 ### D-080: Solid Route Preview Parity, Upgraded MDI Icon Picker (Weight Filter & Lazy Synonym Search), and Per-Shortcut Badge Style & Semantic Accent (`STUDIO_REV` 45)
 - **Date:** 2026-11-23
@@ -960,6 +996,7 @@ A standing decision stays in force until a new entry supersedes it. Changing one
 - **Alternatives:** Bundle `MDI_SEARCH_SYNONYMS` inside eager `latter-studio.js` (wastes cold-load parse bytes on every Studio visit); apply shortcut badge colors via inline `style` attributes (violates `[STUDIO INLINE STYLES]` and `[STUDIO TOKENS]`).
 - **Status:** Accepted.
 
+
 ### D-081: Default-Speaker Music Auto-Open (`music_auto_open`), External Default-Speaker Persistence & Listener Tracking, and Proactive Lyrics Push (`STUDIO_REV` 46)
 - **Date:** 2026-11-23
 - **Decision:** (`STUDIO_REV` `45 → 46`, `MIN_FIRMWARE_SDK_REV = 2026112301`, firmware `D-080`) Adds per-Device **Auto-open on play** (`music_auto_open`: `"Now Playing"` default | `"Lyrics"` | `"Off"`, `section: "interface"`, `group_tier: "interface"`, `capability: "display"`) and closes external default-speaker tracking gaps in `ha-latter`:
@@ -973,6 +1010,7 @@ A standing decision stays in force until a new entry supersedes it. Changing one
 - **Alternatives:** Hardcode auto-open behavior in firmware without a per-Device preference (prevents disabling auto-open on hallway/kiosk displays or selecting Lyrics on desk assistants); rely solely on firmware RPC lyrics pulls after `active_media` arrives (adds an extra round-trip latency before lyrics or fallback resolve).
 - **Status:** Accepted.
 
+
 ### D-082: Hardware-Matched Games Overhaul (`no_imu` Capability Gate, `SystemDeviceEntry.has_imu`, Dynamic `Handhelds` / Custom Group IMU Derivation, and Supported-Game Counting & Guards) (`STUDIO_REV` 47)
 - **Date:** 2026-11-23
 - **Decision:** (`STUDIO_REV` `46 → 47`, `MIN_FIRMWARE_SDK_REV = 2026112302`) Amends D-053 (3) and D-067 (4) to replace legacy `2048` and `Memory Match` with three touch-native non-IMU arcade games (**Blocks**, **Snake**, **Drop Four**), pair IMU-only motion games (**Archery**, **Bricks**, **Chomp**) strictly with IMU displays, and keep **Marbles** universal across all displays:
@@ -982,6 +1020,7 @@ A standing decision stays in force until a new entry supersedes it. Changing one
 - **Why:** Showing IMU tilt games (`Archery`, `Bricks`, `Chomp`) on stationary non-IMU wall/desk panels or showing touch-only non-IMU arcade games (`Blocks`, `Snake`, `Drop Four`) on IMU carry/wrist displays violates D-003's real-feature rule and let `App Dock` display `"7 games enabled"` when only 4 were playable on the Device; meanwhile, hardcoding `has_imu: true` on **Handhelds** hid non-IMU games on non-IMU handhelds, and counting raw CSV length let users accidentally disable all playable games on a Device while unsupported tokens sat in the CSV.
 - **Alternatives:** Store separate `imu_games_items` and `touch_games_items` preferences (splits one logical launcher list into two overlapping settings and breaks cross-hardware backups); hide `games_items` in mixed-IMU groups (blocks configuring shared group baselines).
 - **Status:** Accepted.
+
 
 ### D-083: `studio_contract.json` Schema Split (`STUDIO_REV` 48), `MIN_FIRMWARE_CORE_REV` & Auto-Clearing `outdated_firmware` Repair/Banner, Adaptive `glass_style`, Retirement of `BUILTIN_GROUP_PRESET_VERSION` Startup Overwrite (`D-019`), `LatterConfigFlow.VERSION = 1`, and Capability Entity Reconciliation
 - **Date:** 2026-11-24
@@ -994,6 +1033,7 @@ A standing decision stays in force until a new entry supersedes it. Changing one
 - **Alternatives:** Keep Studio metadata inside `esphome-latter-core/protocol/latter_v3.json` (forces firmware repo commits for HA-only service/UI copy edits); hard-block outdated firmware on connect (prevents OTA recovery or diagnostics).
 - **Status:** Accepted.
 
+
 ### D-084: Post-Overhaul Hardening & Simplification — Deferred Reconnect Fallback, `1920`/`1280` Tablet Media Unlocks, `async_execute_studio_command()` Seam, `studio_contract.json` Catalog UI Split & Dead-Code Purge (`STUDIO_REV` 49)
 - **Date:** 2026-11-24
 - **Decision:** (`STUDIO_REV` `48 → 49`, `MIN_FIRMWARE_CORE_REV = 2026112401`, firmware `D-083`) Hardens reconnect preference convergence, unlocks native high-resolution tablet media and transport-agnostic Studio dispatch, completes the Studio UI catalog split, and removes dead D-077 / pre-overhaul remnants across `ha-latter` and Latter Studio:
@@ -1005,6 +1045,7 @@ A standing decision stays in force until a new entry supersedes it. Changing one
 - **Alternatives:** Hold `device_prefs` indefinitely waiting for `device_hello` (stalls silent reconnects when firmware did not reboot); keep dead D-077 blob-sensor fallbacks in `device-tools-view.ts` (violates zero-legacy and carries 16 dead translation keys).
 - **Status:** Accepted.
 
+
 ### D-085: Full Home Screen Customizability in Studio (`home_show_{date,time,weather,battery}`, `home_weather_tap_action`, `"None"` Tap Options, Grouped `#card-home-screen`, & `display_battery` Gating) (`STUDIO_REV` 50)
 - **Date:** 2026-11-24
 - **Decision:** (`STUDIO_REV` `49 → 50`, `MIN_FIRMWARE_CORE_REV = 2026112402`, firmware `D-084`) Completes Home screen customizability across `studio_contract.json`, **Device → Interface**, **Device Groups → Interface & shortcuts**, and **Batch controls**:
@@ -1015,6 +1056,7 @@ A standing decision stays in force until a new entry supersedes it. Changing one
 - **Alternatives:** Render all tap-action selects unconditionally even when their Home elements are hidden (clutters Interface with inert controls); split Home screen into multiple cards (fragments related settings across the two-column layout).
 - **Status:** Accepted.
 
+
 ### D-086: Pinned Visual Tile-Grid Page Editor (Adaptive `2×3` / `3×3` / `4×3` Grids, Multi-Span Tiles, Drag-to-Move/Swap & Resize, Keyboard Grid Navigation, and Per-Page Custom Titles) (`STUDIO_REV` 51)
 - **Date:** 2026-11-24
 - **Decision:** (`STUDIO_REV` `50 → 51`) Amends D-047 and D-053 to replace the flat 1D sortable list inside `#latter-app-config-modal("pinned")` with a true 2D Visual Tile-Grid Page Editor (`components/dialogs/pinned-grid-editor.ts`) while keeping **App Dock** (`dock_items`) on the 1D sortable list:
@@ -1024,6 +1066,7 @@ A standing decision stays in force until a new entry supersedes it. Changing one
 - **Why:** Fixed 6-item 1D lists could neither visualize multi-column 3×3 / 4×3 displays nor let admins compose asymmetric multi-span hero tiles (e.g., `2×1` scene banners, `2×2` hero controls) and named per-page dashboards across heterogeneous displays; positioning strictly with CSS Grid custom properties preserves `[STUDIO TOKENS]` / `[STUDIO INLINE STYLES]` guardrails and full keyboard/screen-reader accessibility with zero external drag libraries.
 - **Alternatives:** Add a third-party grid-layout npm library (violates zero-dependency stock `lit` policy and inflates bundle size); keep Pinned as a flat list with numeric column/row inputs (slow, error-prone, and gives no spatial preview of overlaps or multi-span proportions).
 - **Status:** Accepted.
+
 
 ### D-087: Raspberry Pi / HA Green Performance Hardening — Recorder `_unrecorded_attributes`, Zero-Tick `LatterTimerEndsSensor`, Targeted O(1) BLE Fabric, Shared 2×2 Camera Grids, 11-Section Studio Token Gating, & Frontend Memory/Render/Bundle Fixes (`STUDIO_REV` 52)
 - **Date:** 2026-11-24
@@ -1046,6 +1089,7 @@ A standing decision stays in force until a new entry supersedes it. Changing one
 - **Alternatives:** Leave 1 Hz timer ticks and volatile RF attributes recorded in SQLite (hundreds of thousands of wasted rows/day); weaken Zero-Privilege `System: RPC Outbox` security by requiring `allow_service_calls` (unnecessary given its deduplicated 15-min cadence and optional user `recorder: exclude` glob).
 - **Status:** Accepted.
 
+
 ### D-088: Baseline Widely Available Web Standards & Accessibility Hardening (`ES2023`, Top-Layer Modals/Popover, Semantic Heading Outline, Touch & High-Contrast CSS)
 - **Date:** 2026-11-25
 - **Decision:** Targets **Baseline Widely Available** evergreen browsers (`ES2023` in `tsconfig.json` and `build.mjs`, matching Home Assistant 2026.11+ hosts) while preserving Home Assistant desktop density and visual parity across Studio:
@@ -1056,6 +1100,7 @@ A standing decision stays in force until a new entry supersedes it. Changing one
 - **Why:** Aligns Studio with Home Assistant 2026.11's modern browser baseline and native HTML primitives (`<dialog closedby>`, `popover`, `<search>`, `<progress>`), closes screen-reader, keyboard, IME, touch, high-contrast, and forced-colors gaps surfaced by `/modern-web-guidance`, and prevents desktop visual regressions.
 - **Alternatives:** Retain custom ESC/backdrop dismiss handlers and dual checkbox+button tile DOM (brittle drag-out dismiss and duplicate tab stops); compress desktop typography or add extra on-screen crop nudge buttons (degrades HA visual parity and crowds modals).
 - **Status:** Accepted.
+
 
 ### D-089: Music Assistant Native-First Overhaul — `MaBackendAdapter`, Live Resolved MA Link in Studio (`B-7`), `Recently Played`, `Play Shuffled`, Native `start_item` & `B-1`–`B-6` Hardening (`STUDIO_REV` 53)
 - **Date:** 2026-11-29
@@ -1069,6 +1114,7 @@ A standing decision stays in force until a new entry supersedes it. Changing one
 - **Why:** Scattering private `entry.runtime_data.mass` calls across four modules created fragile upstream coupling, Studio's `Device → Audio` card hid/guessed the linked MA player instead of reporting the live resolved entity and match source, manual container expansion duplicated native `start_item`, and un-cached browse queries hit MA redundantly on every page step.
 - **Alternatives:** Retain scattered `mass.*` reach-ins and manual album-tail expansion (fragile against MA upgrades and misses native `start_item` queue context); bump Protocol v3 wire schema for `Recently Played` / `Play Shuffled` (unnecessary given existing string `mode` and `enqueue` RPC fields).
 - **Status:** Accepted.
+
 
 ### D-090: Device Settings Audit — 1:1 `System` Category Alignment, 10 New Preferences (`80` Total), `GROUP_DRIFT_EXEMPT_KEYS`, `doorbell_reply_phrases`, and 16 Sleep-Safe `EntityCategory.CONFIG` Entities (`STUDIO_REV` 54)
 - **Date:** 2026-11-30
@@ -1088,4 +1134,16 @@ A standing decision stays in force until a new entry supersedes it. Changing one
      - **8 Tier B (`entity_registry_enabled_default = False`)**: `select.<slug>_bedtime_display`, `select.<slug>_music_auto_open`, `select.<slug>_clock_face` (dynamically filters `"Modern Analog"` on non-round displays), `select.<slug>_tap_to_wake` (`touch`), `select.<slug>_pickup_to_wake` (`imu`), `switch.<slug>_ble_auto_switch` (roaming BLE), `switch.<slug>_voice_follows_me` (roaming BLE + mic), and `number.<slug>_bedtime_brightness` (`5–50%`, step `5`). All 16 write sleep-safely to the subentry with 0 Hz Recorder churn and are pruned automatically by `reconcile_capability_entities()` when hardware traits change. Amends D-050, D-068, D-071, D-083, and D-084.
 - **Why:** Matching Device category names 1:1 between Studio and on-device `SETTINGS` removes cognitive friction; exempting brightness and alert volume from Group drift lets Devices keep shared group policies while adapting to individual ambient lighting; adding `settings_access_policy` and `doorbell_reply_phrases` closes real deployment gaps; and exposing 16 sleep-safe `EntityCategory.CONFIG` entities (split cleanly into 8 common Tier A + 8 opt-in Tier B) enables Home Assistant automations without Recorder noise or entity bloat.
 - **Alternatives:** Keep Device `Tools` named differently from on-device `System` (breaks 1:1 mental model); detach Devices to `Custom` on every local brightness adjustment (constantly fragments Device Groups); enable all 16 new entities by default (adds unnecessary clutter for advanced tweaks like `pickup_to_wake` or `clock_face`).
+- **Status:** Accepted.
+
+
+### D-091: Cameras Full-Stack Overhaul — Pinned Camera (`camera_pinned_entity`), Zero-Resize Transcode/Stream Hub & Doorbell Scoping (`STUDIO_REV` 55)
+- **Date:** 2026-11-30
+- **Decision:** (`STUDIO_REV` `54 → 55`, `MIN_FIRMWARE_CORE_REV = 2026113002`, firmware `D-097`) Adds Studio-managed per-Device camera pinning, eliminates split-second vertical video resizing in the transcode/stream hub, and fixes doorbell ring scoping & custom labels across `ha-latter` and Latter Studio:
+  1. **Per-Device Pinned Camera (`CONF_CAMERA_PINNED_ENTITY`, `CAMERA_CAP_PINNED = 64`, `cameras:pinned`)**: Adds `camera_pinned_entity` across `const.py`, `cameras/{transcode,capabilities}.py` (encoded in `cameras_summary` `caps` bit `0x40`), `coordinator/core.py` (scoped to `visible_camera_entities`), `areas/telemetry.py`, `studio/{settings_cleaners,device_commands,payload}.py`, `groups/device_groups.py` (`include_interface` baseline), `backup.py`, `studio_contract.json`, and `services.yaml` (`cameras:pinned`). Adds `"Pinned"` to `camera_default_view` in `protocol_v3.json`.
+  2. **Studio Cameras Modal, Device Interface Summary & Group Baseline (`frontend_src/src/**`)**: Adds a **Pinned camera** selector (`#cfg-camera_pinned_entity`) directly above **Default view** in `#latter-app-config-modal("cameras")` and **Device groups → Interface & shortcuts**, disabling `"Pinned"` in **Default view** when no camera is pinned and displaying `"Pinned ({camera})"` (using custom camera labels) when pinned and in **App Dock → Cameras** summaries. Hiding the pinned camera or clearing it automatically resets `camera_default_view` from `"Pinned"` to `"Grid"`. Adds `disabled?: boolean` option support to `renderSelectRow` and `"cameras:pinned": "mdi:pin"` to `ROUTE_PREVIEW_ICONS`.
+  3. **Zero-Resize Video Pipeline (`cameras/{transcode,stream_hub}.py`)**: Updates `compute_contain_size()` to exact integer cross-multiplication matching FFmpeg `force_original_aspect_ratio=decrease:force_divisible_by=16`; captures native `(orig_w, orig_h)` in `transcode_camera_frame()` before `img.draft()`; omits `width`/`height` hints from all `ha_camera.async_get_image()` calls so integrations return native aspect ratios; caches observed RTSP output dimensions per `(entity_id, w, h, fit, rot)` in `LatterCameraStreamHub._rtsp_output_dims` (bounded to 128 entries) and passes `exact_size` into cold-start `_async_prime_snapshot()` for cameras whose snapshot and RTSP aspect ratios differ; holds back stale undersized/mismatched Grid frames during `_CameraIngest` restarts via `_ingest_frame_satisfies_subscriber()` (and wakes/clears `restart_event` cleanly in Tier 3 `_async_run_snapshot_tier()`); and gates warm `async_get_snapshot()` hits on matching dims/framing/rotation.
+  4. **Doorbell Ring Scoping & Custom Labels (`doorbell.py`)**: Scopes `bind_coordinator_doorbell_listener()` to `coordinator.visible_camera_entities` (preventing rings on cameras hidden from a Device and avoiding 403 live-popup fetches) and prefers custom `camera_configs[cam]["label"]` over HA `friendly_name` in `"Visitor at <Label>"` notifications. Amends D-066 and D-090.
+- **Why:** Reclaiming the 4th Cameras tab for a Studio-pinned camera supports dedicated 1-camera monitors (e.g. nursery/front door) cleanly across single Devices, Device Groups, and backups; holding back stale Grid frames on restart while aligning snapshot-primer dimensions with observed RTSP output eliminates the split-second vertical resize jump; and scoping doorbell rings to visible cameras with custom labels keeps per-Device camera filtering and naming consistent end to end.
+- **Alternatives:** Add an on-device pin toggle inside Cameras (reintroduces in-app configuration chrome retired by `D-096`); drop the cold-start snapshot primer completely (adds unnecessary first-frame latency on slow RTSP cameras when cached output dims eliminate the aspect mismatch cleanly).
 - **Status:** Accepted.
