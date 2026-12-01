@@ -597,6 +597,7 @@ async def test_pinned_camera_config_group_backup_and_doorbell_scoping(
         # Save System cameras with custom label on front_door
         await _cmd_save_system_config(
             hass,
+            None,
             {
                 "config": {
                     CONF_CAMERA_ENTITIES: ["camera.front_door", "camera.back_door"],
@@ -606,6 +607,7 @@ async def test_pinned_camera_config_group_backup_and_doorbell_scoping(
                 },
                 "studio_rev": STUDIO_REV,
             },
+            get_global_config(hass),
             {},
         )
         global_cfg = get_global_config(hass)
@@ -648,7 +650,8 @@ async def test_pinned_camera_config_group_backup_and_doorbell_scoping(
 
         coord.cached_area_payload = None
         _, attrs = coord.get_area_context_payload()
-        cam_rows = attrs["cameras_summary"].split("\x1e")
+        wire = attrs["payload"].split("\x1f")
+        cam_rows = wire[21].split("\x1e")
         assert len(cam_rows) == 1
         fields = cam_rows[0].split("|")
         assert fields[0] == "camera.front_door"

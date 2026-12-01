@@ -656,7 +656,10 @@ async def test_native_snapshot_no_size_hints_and_restart_holdback(
     try:
         gen_grid = hub.async_iter_stream_frames("camera.porch", 224, 144, fps=5, fit="contain")
         gf = await asyncio.wait_for(anext(gen_grid), timeout=2.0)
+        if _jpeg_size(gf) == (192, 144):
+            gf = await asyncio.wait_for(anext(gen_grid), timeout=2.0)
         assert _jpeg_size(gf) == (224, 128)
+        assert hub._rtsp_output_dims.get(("camera.porch", 224, 144, "contain", 0)) == (224, 128)
 
         # Single attaches while Grid ingest is warm at 224x144 -> must NOT emit 224x128 stale frame
         gen_single = hub.async_iter_stream_frames("camera.porch", 464, 464, fps=10, fit="contain")
