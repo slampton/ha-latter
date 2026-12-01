@@ -792,7 +792,7 @@ async def _async_apply_uploaded_wallpaper(
         coord.current_wallpaper = source_id
         coord.set_configured_wallpaper_source(source_id)
         coord.schedule_persist_runtime_state()
-        coord.update_device_config(merged)
+        coord.update_device_config(merged, mark_applied=True)
     coord.bind_wallpaper_cycle_timer()
     coord.async_notify_listeners()
     coord_slug = coord.device_slug

@@ -918,33 +918,39 @@ async def async_reset_device(
             )
 
     if latter_options:
-        current = coordinator.device_data
-        if coordinator.is_ble_tag:
-            defaults = ble_tag_option_defaults(
-                coordinator.device_slug, str(current.get(CONF_BLE_TARGET_ADDRESS) or "")
-            )
-            identity_keys = BLE_TAG_IDENTITY_KEYS
-        else:
-            defaults = device_option_defaults(
-                hass,
-                get_bound_esphome_device(hass, coordinator.esphome_device_id),
-                coordinator.hardware_manifest,
-            )
-            identity_keys = DEVICE_IDENTITY_KEYS
-        coordinator.update_device_config(
-            reset_subentry_data(current, defaults, identity_keys), defer_apply=True
+
+        def _build_reset_data(current: dict[str, Any]) -> dict[str, Any]:
+            if coordinator.is_ble_tag:
+                defaults = ble_tag_option_defaults(
+                    coordinator.device_slug,
+                    str(current.get(CONF_BLE_TARGET_ADDRESS) or ""),
+                )
+                identity_keys = BLE_TAG_IDENTITY_KEYS
+            else:
+                defaults = device_option_defaults(
+                    hass,
+                    get_bound_esphome_device(hass, coordinator.esphome_device_id),
+                    coordinator.hardware_manifest,
+                )
+                identity_keys = DEVICE_IDENTITY_KEYS
+            return reset_subentry_data(current, defaults, identity_keys)
+
+        await coordinator.async_mutate_device_config(
+            _build_reset_data, apply_options=True
         )
-        await coordinator.async_apply_options()
         coordinator.bind_wallpaper_cycle_timer()
         coordinator.bind_screensaver_cycle_timer()
         coordinator.async_notify_listeners()
         _LOGGER.info("Reset the Latter options of '%s' to defaults", coordinator.device_slug)
     elif device_settings and not coordinator.is_ble_tag:
-        stripped = {
-            k: v for k, v in coordinator.device_data.items() if k not in DEVICE_PREF_KEYS
-        }
-        if stripped != coordinator.device_data:
-            coordinator.update_device_config(stripped)
+
+        def _strip_device_prefs(current: dict[str, Any]) -> dict[str, Any] | None:
+            stripped = {
+                k: v for k, v in current.items() if k not in DEVICE_PREF_KEYS
+            }
+            return stripped if stripped != current else None
+
+        if await coordinator.async_mutate_device_config(_strip_device_prefs):
             coordinator.async_notify_listeners()
 
     if reset_action is not None:

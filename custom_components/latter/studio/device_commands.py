@@ -339,7 +339,7 @@ async def _cmd_save_device_config(
     )
 
 
-def _optional_level(body: dict[str, Any]) -> int | None:
+def _optional_level(body: dict[str, Any]) -> float | None:
     level = body.get("level")
     if level is None:
         return None
@@ -351,7 +351,7 @@ def _optional_level(body: dict[str, Any]) -> int | None:
         raise StudioCommandError("invalid_format", f"Invalid level: {err}") from None
     if not math.isfinite(fval):
         raise StudioCommandError("invalid_format", "level must be a finite number")
-    return round(fval)
+    return fval
 
 
 def _optional_option(body: dict[str, Any]) -> str | None:

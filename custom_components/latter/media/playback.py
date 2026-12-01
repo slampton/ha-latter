@@ -490,12 +490,14 @@ def _maybe_auto_switch_to_default_speaker(
         coordinator.active_speaker,
         default_spk,
     )
-    coordinator.last_speaker = coordinator.active_speaker
-    coordinator.active_speaker = default_spk
-    coordinator.cached_media_anchor = None
-    coordinator.cached_media_payload = None
+    coordinator.apply_active_speaker_change(
+        default_spk,
+        update_last_speaker=True,
+        clear_transfer_hold=True,
+        reset_lyrics=True,
+        persist=True,
+    )
     bind_coordinator_speaker_listener(coordinator)
-    coordinator.schedule_persist_runtime_state()
     _maybe_schedule_proactive_lyrics_push(coordinator, "", new_state)
     coordinator.async_notify_listeners()
     return True
@@ -574,9 +576,14 @@ def enforce_local_speaker_if_remote_idle(coordinator: Any, reason: str) -> None:
             and coordinator.is_local_speaker_entity(default_spk)
             and coordinator.active_speaker != coordinator.local_speaker
         ):
-            coordinator.active_speaker = coordinator.local_speaker
+            coordinator.apply_active_speaker_change(
+                coordinator.local_speaker,
+                update_last_speaker=False,
+                clear_transfer_hold=True,
+                reset_lyrics=False,
+                persist=True,
+            )
             bind_coordinator_speaker_listener(coordinator)
-            coordinator.schedule_persist_runtime_state()
         return
 
     remote_state = coordinator.hass.states.get(coordinator.active_speaker)
@@ -588,10 +595,14 @@ def enforce_local_speaker_if_remote_idle(coordinator: Any, reason: str) -> None:
             default_spk,
             reason,
         )
-        coordinator.last_speaker = coordinator.active_speaker
-        coordinator.active_speaker = default_spk
+        coordinator.apply_active_speaker_change(
+            default_spk,
+            update_last_speaker=True,
+            clear_transfer_hold=True,
+            reset_lyrics=True,
+            persist=True,
+        )
         bind_coordinator_speaker_listener(coordinator)
-        coordinator.schedule_persist_runtime_state()
 
 
 @callback
@@ -714,15 +725,21 @@ def set_coordinator_active_speaker(
             _start_active_speaker_queue_transfer(
                 coordinator, prev_speaker, speaker_entity_id
             )
+            coordinator.apply_active_speaker_change(
+                speaker_entity_id,
+                update_last_speaker=True,
+                clear_transfer_hold=False,
+                reset_lyrics=False,
+                persist=True,
+            )
         else:
-            coordinator.transfer_hold_until = 0.0
-            coordinator.transfer_hold_spinup_until = 0.0
-            coordinator.transfer_hold_title = ""
-            coordinator.transfer_hold_track_key = ""
-
-        coordinator.last_speaker = prev_speaker
-        coordinator.active_speaker = speaker_entity_id
-        coordinator.schedule_persist_runtime_state()
+            coordinator.apply_active_speaker_change(
+                speaker_entity_id,
+                update_last_speaker=True,
+                clear_transfer_hold=True,
+                reset_lyrics=True,
+                persist=True,
+            )
 
     bind_coordinator_speaker_listener(coordinator)
     coordinator.async_notify_listeners()

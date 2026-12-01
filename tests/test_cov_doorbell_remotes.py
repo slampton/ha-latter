@@ -25,7 +25,6 @@ from custom_components.latter.doorbell import (
     _async_boost_door_speaker_if_quiet,
     _async_stop_local_speaker,
     _is_valid_ring_transition,
-    _spawn_coordinator_task,
     async_execute_doorbell_intercom,
     bind_coordinator_doorbell_listener,
     resolve_doorbell_ring_entities,
@@ -271,23 +270,10 @@ async def test_doorbell_speaker_helpers_and_volume_boost(hass: Any) -> None:
 async def test_doorbell_intercom_talk_reply_restore_and_task_fallbacks(
     hass: Any, setup_latter_hub: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Cover `_spawn_coordinator_task` fallbacks, camera index/toggle, listen errors, and talk restore."""
+    """Cover doorbell camera index/toggle, listen errors, and talk restore."""
     entry, _sys_obj, coord = await setup_latter_hub(hass)
     try:
-        # 1) `_spawn_coordinator_task` entry fallback and hass fallback
-        async def _tag_coro(val: str) -> str:
-            return val
-
-        with monkeypatch.context() as mp:
-            mp.setattr(coord, "create_background_task", None)
-            t_entry = _spawn_coordinator_task(hass, coord, _tag_coro("from_entry"), "test_entry_bg")
-            assert await t_entry == "from_entry"
-
-            mp.setattr(coord, "entry", None)
-            t_hass = _spawn_coordinator_task(hass, coord, _tag_coro("from_hass"), "test_hass_bg")
-            assert await t_hass == "from_hass"
-
-        # 2) Seed UniFi doorbell camera + sibling door speaker + second camera
+        # Seed UniFi doorbell camera + sibling door speaker + second camera
         db_dev = register_device(
             hass,
             config_entry_id="entry_unifi_db",

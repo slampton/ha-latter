@@ -189,11 +189,11 @@ class LatterDeviceGroupSelect(SelectEntity):
         """Apply the chosen Device Group baseline (or switch to Custom)."""
         target = option.strip()
         if target == "Custom" or target.lower() == DEFAULT_DEVICE_GROUP:
-            self.coordinator.update_device_config(
-                {**self.coordinator.device_data, CONF_DEVICE_GROUP: DEFAULT_DEVICE_GROUP},
+            await self.coordinator.async_mutate_device_config(
+                lambda cur: {**cur, CONF_DEVICE_GROUP: DEFAULT_DEVICE_GROUP},
                 preserve_group=True,
+                apply_options=True,
             )
-            await self.coordinator.async_apply_options()
             self.coordinator.async_update_listeners()
             self.coordinator.async_notify_listeners()
             return

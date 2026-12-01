@@ -288,10 +288,11 @@ async def _async_apply_device_snapshot_to_coordinator(
 ) -> int:
     """Restore a single device snapshot onto a target `LatterCoordinator`."""
     incoming_cfg = dict(dev_snap.get("device_config") or {})
-    merged = _build_restored_device_config(coord, incoming_cfg, preserve_slug=preserve_slug)
-
-    async with coord.config_lock:
-        coord.update_device_config(merged)
+    await coord.async_mutate_device_config(
+        lambda _cur: _build_restored_device_config(
+            coord, incoming_cfg, preserve_slug=preserve_slug
+        )
+    )
     coord.sync_ble_tracker()
 
     if dev_snap.get("active_area_id"):

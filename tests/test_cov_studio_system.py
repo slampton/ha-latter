@@ -251,7 +251,7 @@ async def test_state_gates_panel_and_pure_studio_helpers(
         assert exc_none.value.code == "not_found"
 
     assert _optional_level({"level": None}) is None
-    assert _optional_level({"level": "42.6"}) == 43
+    assert _optional_level({"level": "42.6"}) == pytest.approx(42.6)
     for bad_lvl in (True, "bad", float("nan"), float("inf")):
         with pytest.raises(StudioCommandError) as exc_lvl:
             _optional_level({"level": bad_lvl})

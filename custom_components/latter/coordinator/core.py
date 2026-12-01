@@ -491,6 +491,7 @@ class LatterCoordinator:
         self._structural_snapshot = self._capture_structural_snapshot()
         self._applied_options_snapshot = self._capture_options_snapshot()
         self._suppress_update_listener_apply: bool = False
+        self._cleaned_up: bool = False
 
     def _init_caches_and_timers(self) -> None:
         self._cached_media_payload: tuple[float, tuple[str | None, dict[str, Any]]] | None = None
@@ -661,6 +662,8 @@ class LatterCoordinator:
     @callback
     def schedule_persist_runtime_state(self) -> None:
         """Schedule change-gated persistence of the Device runtime snapshot."""
+        if self._cleaned_up:
+            return
         self._runtime.schedule_save(self._build_persisted_snapshot)
 
     @callback
@@ -1105,6 +1108,68 @@ class LatterCoordinator:
         self._live_subentry()
         self.device_config_rev = max(1, self.device_config_rev + 1)
         self.schedule_persist_runtime_state()
+
+    async def async_mutate_device_config(
+        self,
+        mutator: Callable[[dict[str, Any]], dict[str, Any] | None],
+        *,
+        bump_prefs_seq: bool = True,
+        preserve_group: bool = False,
+        mark_applied: bool = False,
+        apply_options: bool = False,
+    ) -> bool:
+        """Atomically read, mutate, persist, and optionally apply subentry config under `config_lock`."""
+        async with self.config_lock:
+            updated = mutator(self.device_data)
+            if updated is None:
+                return False
+            self.update_device_config(
+                updated,
+                bump_prefs_seq=bump_prefs_seq,
+                preserve_group=preserve_group,
+                mark_applied=mark_applied,
+                defer_apply=apply_options,
+            )
+            if apply_options:
+                await self.async_apply_options()
+            return True
+
+    @callback
+    def apply_active_speaker_change(
+        self,
+        new_speaker: str,
+        *,
+        update_last_speaker: bool = True,
+        clear_transfer_hold: bool = True,
+        reset_lyrics: bool = True,
+        persist: bool = True,
+    ) -> bool:
+        """Canonical single-owner transition for `active_speaker` and dependent media caches."""
+        target = str(new_speaker or "").strip()
+        prev = self.active_speaker
+        changed = target != prev
+        if update_last_speaker and changed:
+            self.last_speaker = prev
+        self.active_speaker = target
+        if changed:
+            self._cached_media_payload = None
+            self._cached_media_anchor = None
+            if clear_transfer_hold:
+                self._transfer_hold_until = 0.0
+                self._transfer_hold_spinup_until = 0.0
+                self._transfer_hold_position = 0.0
+                self._transfer_hold_title = ""
+                self._transfer_hold_artist = ""
+                self._transfer_hold_album = ""
+                self._transfer_hold_duration = 0.0
+                self._transfer_hold_track_key = ""
+            if reset_lyrics:
+                self._lyrics_watch_active = False
+                self._lyrics_watch_expires_mono = 0.0
+                self._last_pushed_lyrics_key = ""
+            if persist:
+                self.schedule_persist_runtime_state()
+        return changed
 
     @staticmethod
     def _compute_changed_pref_keys(
@@ -2881,7 +2946,13 @@ class LatterCoordinator:
 
         runtime_changed = False
         if _is_stale_local(self.active_speaker):
-            self.active_speaker = local_spk
+            self.apply_active_speaker_change(
+                local_spk,
+                update_last_speaker=False,
+                clear_transfer_hold=False,
+                reset_lyrics=False,
+                persist=False,
+            )
             runtime_changed = True
         if _is_stale_local(self.last_speaker):
             self.last_speaker = local_spk
@@ -2946,7 +3017,13 @@ class LatterCoordinator:
 
         runtime_changed = False
         if self.active_speaker == old_entity_id:
-            self.active_speaker = new_entity_id
+            self.apply_active_speaker_change(
+                new_entity_id,
+                update_last_speaker=False,
+                clear_transfer_hold=False,
+                reset_lyrics=False,
+                persist=False,
+            )
             runtime_changed = True
         if self.last_speaker == old_entity_id:
             self.last_speaker = new_entity_id
@@ -3566,46 +3643,47 @@ class LatterCoordinator:
         force_bump: bool = False,
     ) -> dict[str, Any]:
         """Validate, persist, and push subentry device preferences (sleep-safe when offline)."""
-        cleaned = clean_device_settings(
-            dict(updates),
-            current=self.device_data,
-            is_round_display=self.is_round_display,
-            supports_hw_jpeg=self.supports_hw_jpeg,
-        )
-        if not cleaned and not force_bump:
-            return {}
-        prev_seq = self.prefs_seq
-        if cleaned:
-            needs_apply = CONF_NATIVE_BLE_TRACKING in cleaned
-            self.update_device_config(
-                {**self.device_data, **cleaned},
-                bump_prefs_seq=True,
-                mark_applied=not needs_apply,
-                defer_apply=needs_apply,
+        async with self.config_lock:
+            cleaned = clean_device_settings(
+                dict(updates),
+                current=self.device_data,
+                is_round_display=self.is_round_display,
+                supports_hw_jpeg=self.supports_hw_jpeg,
             )
-        if (force_bump and self.prefs_seq == prev_seq) or (
-            min_next_seq is not None and self.prefs_seq < min_next_seq
-        ):
-            target_seq = max(
-                self.prefs_seq + (1 if self.prefs_seq == prev_seq else 0),
-                min_next_seq or 1,
-            )
-            self.prefs_seq = max(1, target_seq)
-            for key in cleaned:
-                self.prefs_key_seq[key] = self.prefs_seq
+            if not cleaned and not force_bump:
+                return {}
+            prev_seq = self.prefs_seq
+            if cleaned:
+                needs_apply = CONF_NATIVE_BLE_TRACKING in cleaned
+                self.update_device_config(
+                    {**self.device_data, **cleaned},
+                    bump_prefs_seq=True,
+                    mark_applied=not needs_apply,
+                    defer_apply=needs_apply,
+                )
+            if (force_bump and self.prefs_seq == prev_seq) or (
+                min_next_seq is not None and self.prefs_seq < min_next_seq
+            ):
+                target_seq = max(
+                    self.prefs_seq + (1 if self.prefs_seq == prev_seq else 0),
+                    min_next_seq or 1,
+                )
+                self.prefs_seq = max(1, target_seq)
+                for key in cleaned:
+                    self.prefs_key_seq[key] = self.prefs_seq
+                self._cached_prefs_payload = None
+                self.schedule_persist_runtime_state()
             self._cached_prefs_payload = None
-            self.schedule_persist_runtime_state()
-        self._cached_prefs_payload = None
-        if "screensaver_mode" in cleaned or "screensaver_style" in cleaned:
-            self.bind_screensaver_cycle_timer()
-        if CONF_NATIVE_BLE_TRACKING in cleaned:
-            await self.async_apply_options()
-            self.async_update_listeners()
-        else:
-            self._applied_options_snapshot = self._capture_options_snapshot()
-            self.async_update_listeners()
-            self.async_notify_listeners()
-        return cleaned
+            if "screensaver_mode" in cleaned or "screensaver_style" in cleaned:
+                self.bind_screensaver_cycle_timer()
+            if CONF_NATIVE_BLE_TRACKING in cleaned:
+                await self.async_apply_options()
+                self.async_update_listeners()
+            else:
+                self._applied_options_snapshot = self._capture_options_snapshot()
+                self.async_update_listeners()
+                self.async_notify_listeners()
+            return cleaned
 
     async def async_handle_set_device_prefs(
         self, base_seq: int, changes_raw: str
@@ -4034,6 +4112,8 @@ class LatterCoordinator:
     @callback
     def schedule_debounced_notify(self) -> None:
         """Schedule a debounced entity/Studio listener update and dirty-domain push."""
+        if self._cleaned_up:
+            return
         self._notify_debouncer.async_schedule_call()
 
     @callback
@@ -4306,7 +4386,13 @@ class LatterCoordinator:
 
     def _apply_stored_media_and_visuals(self, stored: dict[str, Any]) -> None:
         if saved_spk := str(stored.get("active_speaker") or "").strip():
-            self.active_speaker = saved_spk
+            self.apply_active_speaker_change(
+                saved_spk,
+                update_last_speaker=False,
+                clear_transfer_hold=False,
+                reset_lyrics=False,
+                persist=False,
+            )
         if saved_last := str(stored.get("last_speaker") or "").strip():
             self.last_speaker = saved_last
         if (saved_area := str(stored.get("active_area_id") or "").strip()) and not self.active_area_id:
@@ -4385,10 +4471,19 @@ class LatterCoordinator:
             local_spk
             or esphome_service(self.hass, self.esphome_device_id, "latter_set_slots")
         ):
-            self.active_speaker = self.last_speaker = ""
+            self.apply_active_speaker_change(
+                "",
+                update_last_speaker=False,
+                persist=False,
+            )
+            self.last_speaker = ""
         else:
             if not self.active_speaker:
-                self.active_speaker = self._configured_default_speaker
+                self.apply_active_speaker_change(
+                    self._configured_default_speaker,
+                    update_last_speaker=False,
+                    persist=False,
+                )
             enforce_local_speaker_if_remote_idle(self, "ha_startup")
             if not self.last_speaker:
                 self.last_speaker = self.active_speaker
@@ -4502,6 +4597,7 @@ class LatterCoordinator:
                     self.update_device_config(
                         {**self.device_data, CONF_DEFAULT_AREA: new_def_area},
                         bump_prefs_seq=False,
+                        mark_applied=True,
                     )
             if self.esphome_device_id:
                 sync_esphome_device_area(
@@ -4534,6 +4630,8 @@ class LatterCoordinator:
 
     async def async_apply_options(self) -> None:
         """Apply updated subentry options in-place without reloading the config entry."""
+        if self._cleaned_up:
+            return
         try:
             prev_snap = self._applied_options_snapshot
             new_snap = self._capture_options_snapshot()
@@ -4574,13 +4672,20 @@ class LatterCoordinator:
                 and target_def_spk != self.active_speaker
                 and (def_spk_changed or not self.active_speaker)
             ):
-                self.last_speaker, self.active_speaker = self.active_speaker, target_def_spk
-                self.schedule_persist_runtime_state()
+                self.apply_active_speaker_change(
+                    target_def_spk,
+                    update_last_speaker=True,
+                    clear_transfer_hold=True,
+                    reset_lyrics=True,
+                    persist=True,
+                )
             self._bind_all_listeners()
             if self._rpc_receiver is not None:
                 self._rpc_receiver.rebind()
             await self.async_push_beacon_uuid()
             await self.async_sync_presence_beacon("options")
+            if self._cleaned_up:
+                return
             if presence_changed:
                 get_ble_fabric(self.hass).notify_occupancy_listeners()
             self.async_notify_listeners()
@@ -4709,6 +4814,7 @@ class LatterCoordinator:
     @callback
     def async_cleanup(self) -> None:
         """Cancel all debouncers, background tasks, BLE trackers, and state listeners."""
+        self._cleaned_up = True
         self._notify_debouncer.async_cancel()
         self.cancel_background_tasks()
         self._area_follow.cancel()

@@ -3,13 +3,21 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Mapping
+from collections.abc import Awaitable, Mapping
+import contextlib
 import logging
 import re
 from typing import NoReturn
 
-from homeassistant.core import HomeAssistant, State
+from homeassistant.core import (
+    Event,
+    EventStateChangedData,
+    HomeAssistant,
+    State,
+    callback,
+)
 from homeassistant.exceptions import ServiceValidationError
+from homeassistant.helpers.event import async_track_state_change_event
 
 from ..areas.actions import async_execute_area_action
 from ..areas.catalogs import (
@@ -18,6 +26,7 @@ from ..areas.catalogs import (
     get_areas_summary,
     get_home_wide_entities,
 )
+from ..areas.curation import get_home_alarm_summary
 from ..const import (
     ALL_RPC_METHODS,
     CONF_ALARM_ENTITY,
@@ -98,12 +107,39 @@ _QUEUE_PAGE_STRIDE = 50
 _MAX_CUSTOM_PALETTE_ENTRIES = 24
 _MAX_CALENDAR_FETCH_DAYS = 60
 _DEFAULT_CALENDAR_FETCH_DAYS = 30
+_AREA_ACTION_STATE_WAIT_S = 0.15
 _ALARM_VERBS = ("arm_home", "arm_away", "arm_night", "arm_vacation", "disarm")
 
 _ALARM_ARM_VERBS: frozenset[str] = frozenset(
     {"arm_home", "arm_away", "arm_night", "arm_vacation"}
 )
 _ALL_ALARM_VERBS: frozenset[str] = _ALARM_ARM_VERBS | {"disarm"}
+
+
+async def _async_wait_state_change_or_timeout(
+    hass: HomeAssistant,
+    entity_id: str,
+    action_coro: Awaitable[None],
+    timeout_s: float = _AREA_ACTION_STATE_WAIT_S,
+) -> None:
+    """Await `action_coro` and wake as soon as `entity_id` changes state (capped at `timeout_s`)."""
+    if not entity_id:
+        await action_coro
+        return
+    changed = asyncio.Event()
+
+    @callback
+    def _on_changed(_event: Event[EventStateChangedData]) -> None:
+        changed.set()
+
+    unsub = async_track_state_change_event(hass, [entity_id], _on_changed)
+    try:
+        await action_coro
+        if not changed.is_set():
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(changed.wait(), timeout=timeout_s)
+    finally:
+        unsub()
 
 
 def _get_system_pin_lockout(hass: HomeAssistant) -> PinLockoutTracker:
@@ -833,7 +869,12 @@ class LatterRpcDispatcher:
         if f_lvl is not None:
             level = (
                 f_lvl
-                if (action == "set_temperature" or entity_id.startswith("climate."))
+                if (
+                    action == "set_temperature"
+                    or entity_id.startswith(
+                        ("climate.", "water_heater.", "number.", "input_number.")
+                    )
+                )
                 else round(f_lvl)
             )
 
@@ -844,14 +885,23 @@ class LatterRpcDispatcher:
             level=level,
             provided_code=code,
         )
-        await async_execute_area_action(
+        track_eid = entity_id
+        if track_eid == "home_hub.alarm" or (not track_eid and action in _ALL_ALARM_VERBS):
+            mapped = get_home_alarm_summary(
+                self.hass, get_global_config(self.hass).get(CONF_ALARM_ENTITY)
+            )["entity_id"]
+            track_eid = str(mapped or track_eid)
+        await _async_wait_state_change_or_timeout(
             self.hass,
-            entity_id=entity_id,
-            action=action,
-            level=level,
-            code=code,
+            track_eid,
+            async_execute_area_action(
+                self.hass,
+                entity_id=entity_id,
+                action=action,
+                level=level,
+                code=code,
+            ),
         )
-        await asyncio.sleep(0.15)
         coord.replace_area_debounce_unsub(None)
         coord.async_notify_listeners()
         await async_push_active_area_entities(self.hass, coord)
@@ -940,9 +990,9 @@ class LatterRpcDispatcher:
             )
         name = str(data.get("name") or f"Custom ({raw_hex})").strip()
 
-        coord.update_device_config(
-            {
-                **coord.device_data,
+        await coord.async_mutate_device_config(
+            lambda cur: {
+                **cur,
                 CONF_DEVICE_CUSTOM_COLOR: raw_hex,
                 "color_profile": "Custom",
             }

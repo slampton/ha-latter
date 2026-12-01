@@ -573,8 +573,11 @@ async def _async_update_listener(hass: HomeAssistant, entry: LatterConfigEntry) 
             return
 
     for coord in list(sys_obj.coordinators.values()):
-        if coord.has_option_changes():
-            await coord.async_apply_options()
+        async with coord.config_lock:
+            if coord.subentry_id not in sys_obj.coordinators:
+                continue
+            if coord.has_option_changes():
+                await coord.async_apply_options()
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: LatterConfigEntry) -> bool:

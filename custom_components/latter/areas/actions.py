@@ -28,7 +28,39 @@ _MIN_KELVIN: Final = 2000
 _MAX_KELVIN: Final = 6500
 _MIN_CLIMATE_STEP_TEMP: Final = 5
 _DEFAULT_CLIMATE_BASE_TEMP: Final = 20
+_DEFAULT_WATER_HEATER_BASE_TEMP: Final = 50.0
+_MIN_WATER_HEATER_TEMP: Final = 30.0
+_MAX_WATER_HEATER_TEMP: Final = 80.0
+_DEFAULT_HUMIDIFIER_BASE: Final = 50
+_HUMIDIFIER_STEP: Final = 5
 _LEVEL_STEP: Final = 10
+
+_LEVEL_CAPABLE_DOMAINS: Final[frozenset[str]] = frozenset(
+    {
+        "light",
+        "cover",
+        "fan",
+        "media_player",
+        "humidifier",
+        "water_heater",
+        "climate",
+        "number",
+        "input_number",
+    }
+)
+
+_STEP_LEVEL_DOMAINS: Final[frozenset[str]] = frozenset(
+    {
+        "light",
+        "cover",
+        "fan",
+        "climate",
+        "humidifier",
+        "water_heater",
+        "number",
+        "input_number",
+    }
+)
 
 _ALARM_SERVICE_MAP: Final[dict[str, str]] = {
     "arm_home": "alarm_arm_home",
@@ -137,6 +169,26 @@ async def _execute_lock_action(
     )
 
 
+def _safe_finite_float(raw: Any, default: float) -> float:
+    if raw is None or isinstance(raw, bool):
+        return default
+    try:
+        val = float(raw)
+    except (TypeError, ValueError):
+        return default
+    return val if math.isfinite(val) else default
+
+
+def _optional_finite_float(raw: Any) -> float | None:
+    if raw is None or isinstance(raw, bool):
+        return None
+    try:
+        val = float(raw)
+    except (TypeError, ValueError):
+        return None
+    return val if math.isfinite(val) else None
+
+
 def _compute_climate_step_level(state_obj: State, action: str) -> int:
     c_attrs = state_obj.attributes
     raw_t = c_attrs.get("temperature")
@@ -165,13 +217,59 @@ def _compute_climate_step_level(state_obj: State, action: str) -> int:
     return max(_MIN_CLIMATE_STEP_TEMP, min(100, base_t + delta))
 
 
+def _compute_water_heater_step_level(state_obj: State, action: str) -> float:
+    attrs = state_obj.attributes
+    raw_t = attrs.get("temperature")
+    if raw_t is None:
+        raw_t = attrs.get("current_temperature")
+    base_t = _safe_finite_float(raw_t, _DEFAULT_WATER_HEATER_BASE_TEMP)
+    min_t = _safe_finite_float(attrs.get("min_temp"), _MIN_WATER_HEATER_TEMP)
+    max_t = _safe_finite_float(attrs.get("max_temp"), _MAX_WATER_HEATER_TEMP)
+    if max_t < min_t:
+        min_t, max_t = _MIN_WATER_HEATER_TEMP, _MAX_WATER_HEATER_TEMP
+    delta = 1.0 if action == "step_up" else -1.0
+    return round(max(min_t, min(max_t, base_t + delta)), 6)
+
+
+def _compute_humidifier_step_level(state_obj: State, action: str) -> int:
+    attrs = state_obj.attributes
+    raw_h = attrs.get("humidity")
+    if raw_h is None:
+        raw_h = attrs.get("current_humidity")
+    base_h = round(_safe_finite_float(raw_h, float(_DEFAULT_HUMIDIFIER_BASE)))
+    min_h = round(_safe_finite_float(attrs.get("min_humidity"), 0.0))
+    max_h = round(_safe_finite_float(attrs.get("max_humidity"), 100.0))
+    if max_h < min_h:
+        min_h, max_h = 0, 100
+    delta = _HUMIDIFIER_STEP if action == "step_up" else -_HUMIDIFIER_STEP
+    return max(min_h, min(max_h, base_h + delta))
+
+
+def _compute_number_step_level(state_obj: State, action: str) -> float:
+    attrs = state_obj.attributes
+    min_v = _optional_finite_float(attrs.get("min"))
+    max_v = _optional_finite_float(attrs.get("max"))
+    step = _safe_finite_float(attrs.get("step"), 1.0)
+    if step <= 0.0:
+        step = 1.0
+    fallback_cur = min_v if min_v is not None else 0.0
+    cur = _safe_finite_float(state_obj.state, fallback_cur)
+    nxt = cur + step if action == "step_up" else cur - step
+    if min_v is not None:
+        nxt = max(min_v, nxt)
+    if max_v is not None:
+        nxt = min(max_v, nxt)
+    return round(nxt, 6)
+
+
 async def _execute_media_step(
-    hass: HomeAssistant, state_obj: State, action: str
+    hass: HomeAssistant, state_obj: State, action: str, *, blocking: bool
 ) -> None:
     await async_execute_volume_action(
         hass,
         state_obj.entity_id,
         "up" if action == "step_up" else "down",
+        blocking=blocking,
     )
 
 
@@ -193,8 +291,8 @@ async def _try_light_special_action(
             except ValueError:
                 return False
             payload_c: dict[str, Any] = {ATTR_ENTITY_ID: entity_id, "rgb_color": rgb}
-            if level is not None and int(level) > 0:
-                payload_c["brightness_pct"] = max(1, min(100, int(level)))
+            if level is not None and round(level) > 0:
+                payload_c["brightness_pct"] = max(1, min(100, round(level)))
             await hass.services.async_call(
                 "light", "turn_on", payload_c, blocking=blocking
             )
@@ -219,7 +317,7 @@ async def _try_light_special_action(
             and float(raw_max) >= min_k
             else _MAX_KELVIN
         )
-        kelvin = max(min_k, min(max_k, int(level)))
+        kelvin = max(min_k, min(max_k, round(level)))
         await hass.services.async_call(
             "light",
             "turn_on",
@@ -401,7 +499,34 @@ async def _try_set_level_action(
 ) -> bool:
     domain = state_obj.domain
     entity_id = state_obj.entity_id
-    lvl = max(0, min(100, int(level)))
+    if domain == "media_player":
+        await async_execute_volume_action(
+            hass, entity_id, "set", volume_pct=float(level), blocking=blocking
+        )
+        return True
+    if domain == "humidifier":
+        attrs = state_obj.attributes
+        min_h = round(_safe_finite_float(attrs.get("min_humidity"), 0.0))
+        max_h = round(_safe_finite_float(attrs.get("max_humidity"), 100.0))
+        if max_h < min_h:
+            min_h, max_h = 0, 100
+        target_h = max(min_h, min(max_h, round(level)))
+        await hass.services.async_call(
+            "humidifier",
+            "set_humidity",
+            {ATTR_ENTITY_ID: entity_id, "humidity": target_h},
+            blocking=blocking,
+        )
+        return True
+    if domain == "water_heater":
+        await hass.services.async_call(
+            "water_heater",
+            "set_temperature",
+            {ATTR_ENTITY_ID: entity_id, "temperature": float(level)},
+            blocking=blocking,
+        )
+        return True
+    lvl = max(0, min(100, round(level)))
     if domain == "light":
         if lvl == 0:
             await hass.services.async_call(
@@ -435,11 +560,6 @@ async def _try_set_level_action(
                 {ATTR_ENTITY_ID: entity_id, "percentage": lvl},
                 blocking=blocking,
             )
-        return True
-    if domain == "media_player":
-        await async_execute_volume_action(
-            hass, entity_id, "set", volume_pct=float(lvl), blocking=blocking
-        )
         return True
     return False
 
@@ -475,7 +595,7 @@ async def _try_stateless_or_helper_domain(
             )
         return True
     if domain in ("select", "input_select"):
-        if option is not None:
+        if option is not None and option.strip():
             await hass.services.async_call(
                 domain,
                 "select_option",
@@ -589,6 +709,11 @@ async def _execute_generic_domain_action(
             svc = "close_cover" if state_obj.state == STATE_OPEN else "open_cover"
         elif domain == "media_player":
             svc = "media_play_pause"
+        elif domain == "water_heater":
+            if hass.services.has_service("water_heater", "toggle"):
+                svc = "toggle"
+            else:
+                svc = "turn_off" if state_obj.state != "off" else "turn_on"
         else:
             svc = "toggle"
         await hass.services.async_call(
@@ -604,11 +729,24 @@ async def _execute_generic_domain_action(
 def _normalize_effective_action(
     domain: str, norm_action: str, level: float | None
 ) -> str:
-    if norm_action:
-        return norm_action
-    if domain in ("alarm_control_panel", "lock"):
-        return ""
-    return "set_level" if level is not None else "toggle"
+    if not norm_action:
+        if domain in ("alarm_control_panel", "lock"):
+            return ""
+        return "set_level" if level is not None else "toggle"
+    if level is not None:
+        if norm_action == "set_value" and domain in _LEVEL_CAPABLE_DOMAINS:
+            return "set_level"
+        if norm_action == "set_volume" and domain == "media_player":
+            return "set_level"
+        if norm_action == "set_temperature" and domain == "water_heater":
+            return "set_level"
+        if norm_action in ("turn_on", "open", "open_cover") and domain in (
+            "light",
+            "fan",
+            "cover",
+        ):
+            return "set_level"
+    return norm_action
 
 
 _MEDIA_TRANSPORT_ACTIONS: Final[frozenset[str]] = frozenset(
@@ -663,8 +801,15 @@ async def _try_domain_specific_action(
 
 
 def _compute_step_level(state_obj: State, eff_action: str) -> float:
-    if state_obj.domain == "climate":
+    domain = state_obj.domain
+    if domain == "climate":
         return float(_compute_climate_step_level(state_obj, eff_action))
+    if domain == "water_heater":
+        return _compute_water_heater_step_level(state_obj, eff_action)
+    if domain == "humidifier":
+        return float(_compute_humidifier_step_level(state_obj, eff_action))
+    if domain in ("number", "input_number"):
+        return _compute_number_step_level(state_obj, eff_action)
     cur_level = max(0, get_entity_level(state_obj))
     delta = _LEVEL_STEP if eff_action == "step_up" else -_LEVEL_STEP
     return float(max(0, min(100, cur_level + delta)))
@@ -709,6 +854,21 @@ async def async_execute_area_action(
     domain = state_obj.domain
     eff_action = _normalize_effective_action(domain, norm_action, level)
 
+    if domain == "alarm_control_panel":
+        await _execute_alarm_action(hass, state_obj, eff_action, code)
+        return
+    if domain == "lock":
+        await _execute_lock_action(hass, state_obj, eff_action)
+        return
+
+    if eff_action in ("step_up", "step_down") and level is None:
+        if domain == "media_player":
+            await _execute_media_step(hass, state_obj, eff_action, blocking=blocking)
+            return
+        if domain in _STEP_LEVEL_DOMAINS:
+            level = _compute_step_level(state_obj, eff_action)
+            eff_action = "set_level"
+
     if await _try_stateless_or_helper_domain(
         hass,
         state_obj,
@@ -719,26 +879,6 @@ async def async_execute_area_action(
         raise_on_missing=raise_on_missing,
     ):
         return
-
-    if domain == "media_player" and level is not None and eff_action in ("set_level", "set_volume"):
-        await async_execute_volume_action(
-            hass, entity_id, "set", volume_pct=float(level), blocking=blocking
-        )
-        return
-
-    if domain == "alarm_control_panel":
-        await _execute_alarm_action(hass, state_obj, eff_action, code)
-        return
-    if domain == "lock":
-        await _execute_lock_action(hass, state_obj, eff_action)
-        return
-
-    if eff_action in ("step_up", "step_down") and level is None:
-        if domain == "media_player":
-            await _execute_media_step(hass, state_obj, eff_action)
-            return
-        level = _compute_step_level(state_obj, eff_action)
-        eff_action = "set_level"
 
     if await _try_utility_domain_action(hass, state_obj, eff_action, blocking=blocking):
         return
