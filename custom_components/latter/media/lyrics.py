@@ -759,6 +759,7 @@ async def async_fetch_and_push_music_lyrics(
     speaker: str | None = None,
     search: str = "",
     max_lines: int = MAX_LYRIC_LINES,
+    activate_watch: bool = True,
 ) -> tuple[str, bool, list[dict[str, Any]]]:
     """Fetch lyrics (cached in 64-entry LRU) and push them to `latter_set_music_lyrics`."""
     eff_spk = str(
@@ -773,7 +774,8 @@ async def async_fetch_and_push_music_lyrics(
         fallback_album=coordinator.last_media_album,
         max_lines=max_lines,
     )
-    coordinator.lyrics_watch_active = True
+    if activate_watch:
+        coordinator.lyrics_watch_active = True
     coordinator.last_pushed_lyrics_key = track_key
     await async_push_music_lyrics(
         hass,

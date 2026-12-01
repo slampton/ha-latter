@@ -572,6 +572,7 @@ class LatterCoordinator:
         self._local_needs_cold_resume: bool = True
         self._browsed_container: tuple[str, str, frozenset[str]] | None = None
         self._lyrics_watch_active: bool = False
+        self._lyrics_watch_expires_mono: float = 0.0
         self._last_pushed_lyrics_key: str = ""
         self._media_favorite_overrides: dict[str, tuple[bool, bool | None]] = {}
         self.last_valid_raw_pic: str = ""
@@ -873,13 +874,29 @@ class LatterCoordinator:
     def tracked_ma_counterpart(self, value: str | None) -> None:
         self._tracked_ma_counterpart = value
 
+    _LYRICS_WATCH_TTL_S: float = 1200.0
+
     @property
     def lyrics_watch_active(self) -> bool:
-        return self._lyrics_watch_active
+        if not self._lyrics_watch_active:
+            return False
+        if (
+            self._lyrics_watch_expires_mono > 0.0
+            and time.monotonic() >= self._lyrics_watch_expires_mono
+        ):
+            self._lyrics_watch_active = False
+            self._lyrics_watch_expires_mono = 0.0
+            return False
+        return True
 
     @lyrics_watch_active.setter
     def lyrics_watch_active(self, value: bool) -> None:
-        self._lyrics_watch_active = bool(value)
+        if value:
+            self._lyrics_watch_active = True
+            self._lyrics_watch_expires_mono = time.monotonic() + self._LYRICS_WATCH_TTL_S
+        else:
+            self._lyrics_watch_active = False
+            self._lyrics_watch_expires_mono = 0.0
 
     @property
     def last_pushed_lyrics_key(self) -> str:
@@ -3267,6 +3284,8 @@ class LatterCoordinator:
                 pass
 
         self.display_power_state = next_power
+        if next_power != 0:
+            self.lyrics_watch_active = False
         self.display_brightness_pct = next_bri
         self.async_update_listeners()
 
@@ -3656,6 +3675,7 @@ class LatterCoordinator:
         else:
             await self.async_send_device_command("screen_off")
             self.display_power_state = 2
+            self.lyrics_watch_active = False
         self.async_update_listeners()
 
     async def async_set_screensaver(self, active: bool) -> None:
@@ -3664,6 +3684,8 @@ class LatterCoordinator:
             "activate_screensaver" if active else "deactivate_screensaver"
         )
         self.display_power_state = 1 if active else 0
+        if active:
+            self.lyrics_watch_active = False
         self.async_update_listeners()
 
     async def async_dismiss_alert(self) -> None:

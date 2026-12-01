@@ -422,16 +422,23 @@ def _maybe_schedule_proactive_lyrics_push(
     )
     if not new_lyr_key or coordinator.is_rpc_outbox_unavailable():
         return
+    power_state = getattr(coordinator, "display_power_state", 0)
+    if coordinator.lyrics_watch_active and power_state != 0:
+        coordinator.lyrics_watch_active = False
+    is_playable_music = (
+        new_state is not None
+        and new_state.state == STATE_PLAYING
+        and coordinator.last_media_type not in _SPEECH_MEDIA_TYPES
+        and not bool(coordinator.get_device_pref("bedtime_active"))
+    )
+    watch_ok = coordinator.lyrics_watch_active and is_playable_music and power_state == 0
     is_lyrics_auto = (
         is_default_speaker_entity(coordinator, coordinator.active_speaker)
         and str(coordinator.get_device_pref(CONF_MUSIC_AUTO_OPEN) or "") == "Lyrics"
-        and new_state is not None
-        and new_state.state == STATE_PLAYING
-        and coordinator.last_media_type not in _SPEECH_MEDIA_TYPES
-        and getattr(coordinator, "display_power_state", 0) != 2
-        and not bool(coordinator.get_device_pref("bedtime_active"))
+        and is_playable_music
+        and power_state != 2
     )
-    if coordinator.lyrics_watch_active:
+    if watch_ok:
         if new_lyr_key in (prev_lyr_key, coordinator.last_pushed_lyrics_key):
             return
     elif is_lyrics_auto:
@@ -442,7 +449,11 @@ def _maybe_schedule_proactive_lyrics_push(
     coordinator.last_pushed_lyrics_key = new_lyr_key
     coordinator.create_background_task(
         async_fetch_and_push_music_lyrics(
-            coordinator.hass, coordinator, req_id=0, search=new_lyr_key
+            coordinator.hass,
+            coordinator,
+            req_id=0,
+            search=new_lyr_key,
+            activate_watch=False,
         ),
         f"latter_lyrics_autopush_{coordinator.device_slug}",
     )

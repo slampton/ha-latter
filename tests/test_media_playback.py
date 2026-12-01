@@ -513,8 +513,14 @@ async def test_default_speaker_auto_open_persistence_listener_and_lyrics_push(
     pushed_lyrics: list[str] = []
 
     async def _fake_push_lyrics(
-        _hass: Any, _coord: Any, *, req_id: int = 0, search: str = ""
+        _hass: Any,
+        _coord: Any,
+        *,
+        req_id: int = 0,
+        search: str = "",
+        activate_watch: bool = True,
     ) -> None:
+        assert activate_watch is False
         pushed_lyrics.append(f"{req_id}:{search}")
 
     monkeypatch.setattr(media_playback, "async_fetch_and_push_music_lyrics", _fake_push_lyrics)
@@ -690,5 +696,72 @@ async def test_default_speaker_auto_open_persistence_listener_and_lyrics_push(
     )
     await hass.async_block_till_done()
     assert coord.active_speaker == other_spk
+
+    # 6. Passive lyrics_watch_active gating: skips podcasts, Bedtime, non-awake display,
+    #    auto-clears on screensaver/screen-off, and auto-expires after 20 min without a fetch.
+    coord.active_speaker = desk_spk
+    bind_coordinator_speaker_listener(coord)
+    coord.display_power_state = 0
+    await coord.async_update_device_prefs({"bedtime_active": False, CONF_MUSIC_AUTO_OPEN: "Off"})
+    coord.lyrics_watch_active = True
+    assert coord.lyrics_watch_active is True
+
+    # Podcast skipped even while lyrics_watch_active is True
+    cnt_watch = len(pushed_lyrics)
+    hass.states.async_set(
+        desk_spk,
+        "playing",
+        {
+            "friendly_name": "Office Sonos",
+            "media_title": "Pod Ep 1",
+            "media_artist": "Host",
+            "media_content_type": "podcast",
+        },
+    )
+    await hass.async_block_till_done()
+    assert len(pushed_lyrics) == cnt_watch
+
+    # Bedtime skipped even while awake + lyrics_watch_active
+    await coord.async_update_device_prefs({"bedtime_active": True})
+    hass.states.async_set(
+        desk_spk,
+        "playing",
+        {
+            "friendly_name": "Office Sonos",
+            "media_title": "Lullaby",
+            "media_artist": "Band",
+            "media_content_type": "music",
+        },
+    )
+    await hass.async_block_till_done()
+    assert len(pushed_lyrics) == cnt_watch
+    await coord.async_update_device_prefs({"bedtime_active": False})
+
+    # Awake music track pushes while lyrics_watch_active is fresh (without extending watch TTL)
+    prev_exp = coord._lyrics_watch_expires_mono
+    hass.states.async_set(
+        desk_spk,
+        "playing",
+        {
+            "friendly_name": "Office Sonos",
+            "media_title": "Breathe",
+            "media_artist": "Pink Floyd",
+            "media_content_type": "music",
+        },
+    )
+    await hass.async_block_till_done()
+    assert pushed_lyrics[-1] == "0:Breathe|Pink Floyd"
+    assert coord._lyrics_watch_expires_mono == prev_exp
+
+    # Entering screensaver via display_state RPC clears lyrics_watch_active immediately
+    coord.apply_display_state(1, 50, True)
+    assert coord.display_power_state == 1
+    assert coord.lyrics_watch_active is False
+
+    # 20-minute TTL auto-expires lyrics_watch_active without a fresh device lyrics_fetch
+    coord.display_power_state = 0
+    coord.lyrics_watch_active = True
+    coord._lyrics_watch_expires_mono -= coord._LYRICS_WATCH_TTL_S + 1.0
+    assert coord.lyrics_watch_active is False
 
     assert await hass.config_entries.async_unload(entry.entry_id) is True
