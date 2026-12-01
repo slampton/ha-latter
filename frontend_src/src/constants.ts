@@ -36,6 +36,7 @@ import {
   WORLD_CLOCK_ZONES_CATALOG,
   type WorldClockZoneItem,
 } from "./protocol-schema.js";
+import type { StudioTranslationKey } from "./i18n/index.js";
 import type {
   ConfigurableAppId,
   DeviceViewId,
@@ -84,50 +85,43 @@ export const MAX_PINNED_GRID_PAGES = 32;
 export const PINNED_GRID_MAX_COLS = 4;
 export const PINNED_GRID_MAX_ROWS = 3;
 
-export const NATIVE_DOCK_APP_TOKENS: ReadonlyArray<string> = [
-  "app:pinned",
-  "app:music",
-  "app:home_hub",
-  "app:cameras",
-  "app:area",
-  "app:remote",
-  "app:weather",
-  "app:time",
-  "app:calendar",
-  "app:clock",
-  "app:tools",
-  "app:games",
+export interface NativeAppRegistryEntry {
+  readonly id: ConfigurableAppId;
+  readonly dockToken: `app:${string}`;
+  readonly startScreenLabel: string;
+  readonly modalTitleKey: StudioTranslationKey;
+}
+
+export const NATIVE_APP_REGISTRY: ReadonlyArray<NativeAppRegistryEntry> = [
+  { id: "pinned", dockToken: "app:pinned", startScreenLabel: "Pinned", modalTitleKey: "dialogs.app_pinned" },
+  { id: "music", dockToken: "app:music", startScreenLabel: "Media", modalTitleKey: "dialogs.app_music" },
+  { id: "home_hub", dockToken: "app:home_hub", startScreenLabel: "Home Hub", modalTitleKey: "dialogs.app_home_hub" },
+  { id: "cameras", dockToken: "app:cameras", startScreenLabel: "Cameras", modalTitleKey: "dialogs.app_cameras" },
+  { id: "area", dockToken: "app:area", startScreenLabel: "Area Controls", modalTitleKey: "dialogs.app_area" },
+  { id: "remote", dockToken: "app:remote", startScreenLabel: "Remote", modalTitleKey: "dialogs.app_remote" },
+  { id: "weather", dockToken: "app:weather", startScreenLabel: "Weather", modalTitleKey: "dialogs.app_weather" },
+  { id: "time", dockToken: "app:time", startScreenLabel: "Time App", modalTitleKey: "dialogs.app_time" },
+  { id: "calendar", dockToken: "app:calendar", startScreenLabel: "Calendar", modalTitleKey: "dialogs.app_calendar" },
+  { id: "clock", dockToken: "app:clock", startScreenLabel: "Clock Face", modalTitleKey: "dialogs.app_clock" },
+  { id: "tools", dockToken: "app:tools", startScreenLabel: "Tools", modalTitleKey: "dialogs.app_tools" },
+  { id: "games", dockToken: "app:games", startScreenLabel: "Games", modalTitleKey: "dialogs.app_games" },
 ];
 
-export const NATIVE_DOCK_CONFIG_APP_MAP: Readonly<Partial<Record<string, ConfigurableAppId>>> = {
-  "app:pinned": "pinned",
-  "app:music": "music",
-  "app:home_hub": "home_hub",
-  "app:cameras": "cameras",
-  "app:area": "area",
-  "app:remote": "remote",
-  "app:weather": "weather",
-  "app:time": "time",
-  "app:calendar": "calendar",
-  "app:clock": "clock",
-  "app:tools": "tools",
-  "app:games": "games",
-};
+export const NATIVE_DOCK_APP_TOKENS: ReadonlyArray<string> = NATIVE_APP_REGISTRY.map(
+  (entry) => entry.dockToken,
+);
 
-export const START_SCREEN_CONFIG_APP_MAP: Readonly<Partial<Record<string, ConfigurableAppId>>> = {
-  Pinned: "pinned",
-  Media: "music",
-  "Home Hub": "home_hub",
-  Cameras: "cameras",
-  "Area Controls": "area",
-  Remote: "remote",
-  Weather: "weather",
-  "Time App": "time",
-  Calendar: "calendar",
-  "Clock Face": "clock",
-  Tools: "tools",
-  Games: "games",
-};
+export const NATIVE_DOCK_CONFIG_APP_MAP: Readonly<Partial<Record<string, ConfigurableAppId>>> =
+  Object.fromEntries(NATIVE_APP_REGISTRY.map((entry) => [entry.dockToken, entry.id]));
+
+export const START_SCREEN_CONFIG_APP_MAP: Readonly<Partial<Record<string, ConfigurableAppId>>> =
+  Object.fromEntries(NATIVE_APP_REGISTRY.map((entry) => [entry.startScreenLabel, entry.id]));
+
+export const APP_MODAL_TITLE_KEYS: Readonly<Record<ConfigurableAppId, StudioTranslationKey>> =
+  Object.fromEntries(NATIVE_APP_REGISTRY.map((entry) => [entry.id, entry.modalTitleKey])) as Record<
+    ConfigurableAppId,
+    StudioTranslationKey
+  >;
 
 export const MAX_WALLPAPER_UPLOAD_BYTES = 15 * 1024 * 1024;
 export const PHOTO_LIBRARY_PAGE_SIZE = 36;

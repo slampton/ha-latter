@@ -8,6 +8,7 @@
  */
 
 import {
+  APP_MODAL_TITLE_KEYS,
   AREA_CATEGORIES_CATALOG,
   CALENDAR_WEEK_START_OPTIONS,
   type CatalogItem,
@@ -17,7 +18,6 @@ import {
 } from "../../constants.js";
 import {
   CALENDAR_LOOKAHEAD_OPTIONS,
-  type StudioTranslationKey,
 } from "../../i18n/index.js";
 import { html, nothing, type TemplateResult } from "../../lib/lit.js";
 import {
@@ -25,7 +25,7 @@ import {
   type StudioStore,
 } from "../../state/store.js";
 import { createDialogBackdropHandlers } from "../controls/aria-helpers.js";
-import type { ConfigurableAppId, DeviceCapabilities } from "../../types.js";
+import type { DeviceCapabilities } from "../../types.js";
 import { defaultLocaleTimeFormat, entityLabel, hassFirstWeekday } from "../../utils/format.js";
 import {
   type PillListItem,
@@ -36,21 +36,6 @@ import {
 } from "../controls.js";
 import { renderPinnedGridEditor } from "./pinned-grid-editor.js";
 import { renderTimeAppConfigBody } from "./world-clocks.js";
-
-const APP_MODAL_TITLE_KEYS: Readonly<Record<ConfigurableAppId, StudioTranslationKey>> = {
-  pinned: "dialogs.app_pinned",
-  home_hub: "dialogs.app_home_hub",
-  cameras: "dialogs.app_cameras",
-  area: "dialogs.app_area",
-  music: "dialogs.app_music",
-  remote: "dialogs.app_remote",
-  weather: "dialogs.app_weather",
-  time: "dialogs.app_time",
-  calendar: "dialogs.app_calendar",
-  clock: "dialogs.app_clock",
-  tools: "dialogs.app_tools",
-  games: "dialogs.app_games",
-};
 
 export function buildOrderedPillItems(
   catalog: ReadonlyArray<CatalogItem>,

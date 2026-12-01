@@ -7,10 +7,12 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
+  APP_MODAL_TITLE_KEYS,
   DEFAULT_GAMES_ITEMS,
   DEVICE_PREF_SPECS_MAP,
   GAMES_ITEMS_CATALOG,
   HOME_CATEGORIES_CATALOG,
+  NATIVE_APP_REGISTRY,
   NATIVE_DOCK_APP_TOKENS,
   NATIVE_DOCK_CONFIG_APP_MAP,
   SHORTCUT_ACCENTS_CATALOG,
@@ -206,6 +208,19 @@ describe("crop-math, alarms, world-clocks, MDI catalog & combobox ranking", () =
     assert.equal(ROUTE_PREVIEW_ICONS["games:2048"], undefined);
     assert.equal(ROUTE_PREVIEW_ICONS["games:memory"], undefined);
     assert.equal(SYSTEM_VIEW_SLUGS.photos, "photos");
+    assert.equal(NATIVE_APP_REGISTRY.length, 12);
+    assert.equal(new Set(NATIVE_APP_REGISTRY.map((e) => e.id)).size, 12);
+    assert.equal(new Set(NATIVE_APP_REGISTRY.map((e) => e.dockToken)).size, 12);
+    assert.equal(new Set(NATIVE_APP_REGISTRY.map((e) => e.startScreenLabel)).size, 12);
+    assert.deepEqual(
+      NATIVE_DOCK_APP_TOKENS,
+      NATIVE_APP_REGISTRY.map((e) => e.dockToken),
+    );
+    for (const entry of NATIVE_APP_REGISTRY) {
+      assert.equal(NATIVE_DOCK_CONFIG_APP_MAP[entry.dockToken], entry.id);
+      assert.equal(START_SCREEN_CONFIG_APP_MAP[entry.startScreenLabel], entry.id);
+      assert.equal(APP_MODAL_TITLE_KEYS[entry.id], entry.modalTitleKey);
+    }
     assert.ok(NATIVE_DOCK_APP_TOKENS.includes("app:cameras"));
     assert.ok(NATIVE_DOCK_APP_TOKENS.includes("app:calendar"));
     assert.equal(NATIVE_DOCK_CONFIG_APP_MAP["app:cameras"], "cameras");
