@@ -517,6 +517,30 @@ async def test_device_commands_and_ws_endpoint_errors(
     )
     assert res and res["success"] is True
 
+    # Omitting `action` when `level` is provided (Studio espNumber slider) must dispatch
+    # media_player.volume_set, NOT media_player.media_play_pause.
+    vol_set_calls: list[dict[str, Any]] = []
+    play_pause_calls: list[dict[str, Any]] = []
+    hass.services.async_register(
+        "media_player",
+        "volume_set",
+        lambda call: vol_set_calls.append(dict(call.data)),
+    )
+    hass.services.async_register(
+        "media_player",
+        "media_play_pause",
+        lambda call: play_pause_calls.append(dict(call.data)),
+    )
+    res = await _ws(
+        "latter/device/command",
+        command="esphome_entity_action",
+        subentry_id=coord.subentry_id,
+        payload={"entity_id": spk_eid, "level": 75},
+    )
+    assert res and res["success"] is True
+    assert vol_set_calls == [{"entity_id": spk_eid, "volume_level": 0.75}]
+    assert play_pause_calls == []
+
     for bad_level in ("not_a_num", "inf", True):
         await _ws(
             "latter/device/command",

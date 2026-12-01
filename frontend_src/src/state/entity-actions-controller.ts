@@ -194,6 +194,9 @@ export class EntityController implements EntityControllerContract {
   }
 
   private currentEntityState(entityId: string): string {
+    if (this.store.state?.speaker_volume?.entity_id === entityId) {
+      return this.store.state.speaker_volume.state;
+    }
     for (const sec of this.store.state?.esphome?.sections || []) {
       for (const it of sec.items || []) {
         if (it.entity_id === entityId) return it.state;
@@ -209,7 +212,7 @@ export class EntityController implements EntityControllerContract {
       previousValue: prev,
       expires: Date.now() + ENTITY_OPTIMISTIC_TTL_MS,
     });
-    if (this.store.state?.esphome?.sections) {
+    if (this.store.state?.esphome?.sections || this.store.state?.speaker_volume) {
       const nextPayload: StudioStatePayload = { ...this.store.state };
       overlayPendingEntityStates(nextPayload, this.store.pendingEntityStates);
       this.store.state = nextPayload;
@@ -220,19 +223,31 @@ export class EntityController implements EntityControllerContract {
 
   private rollbackOptimisticEntity(entityId: string, prev: string): void {
     this.store.pendingEntityStates.delete(entityId);
-    if (this.store.state?.esphome?.sections) {
-      this.store.state = {
-        ...this.store.state,
-        esphome: {
-          ...this.store.state.esphome,
-          sections: this.store.state.esphome.sections.map((sec) => ({
-            ...sec,
-            items: (sec.items || []).map((it) =>
-              it.entity_id === entityId ? { ...it, state: prev } : it,
-            ),
-          })),
-        },
-      };
+    const curState = this.store.state;
+    if (curState) {
+      const sections = curState.esphome?.sections;
+      const matchesSpeaker = curState.speaker_volume?.entity_id === entityId;
+      if (sections || matchesSpeaker) {
+        this.store.state = {
+          ...curState,
+          ...(matchesSpeaker && curState.speaker_volume
+            ? { speaker_volume: { ...curState.speaker_volume, state: prev } }
+            : {}),
+          ...(sections
+            ? {
+                esphome: {
+                  ...curState.esphome,
+                  sections: sections.map((sec) => ({
+                    ...sec,
+                    items: (sec.items || []).map((it) =>
+                      it.entity_id === entityId ? { ...it, state: prev } : it,
+                    ),
+                  })),
+                },
+              }
+            : {}),
+        };
+      }
     }
     this.store.host.requestUpdate();
   }

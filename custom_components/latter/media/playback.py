@@ -122,6 +122,8 @@ async def _async_execute_number_volume(
     state_obj: State | None,
     norm_action: str,
     resolved_lvl: float | None,
+    *,
+    blocking: bool = False,
 ) -> bool:
     target_domain = state_obj.domain if state_obj else vol_target.split(".", 1)[0]
     cur_val = (
@@ -157,7 +159,7 @@ async def _async_execute_number_volume(
         target_domain,
         "set_value",
         {ATTR_ENTITY_ID: vol_target, "value": round(new_val, 2)},
-        blocking=False,
+        blocking=blocking,
     )
     return True
 
@@ -185,6 +187,8 @@ async def _async_execute_media_player_volume(
     state_obj: State | None,
     norm_action: str,
     resolved_lvl: float | None,
+    *,
+    blocking: bool = False,
 ) -> bool:
     can_set, can_mute, can_step = _parse_volume_feature_flags(state_obj)
     cur_lvl = (
@@ -221,7 +225,7 @@ async def _async_execute_media_player_volume(
 
     if not svc_name:
         return False
-    await hass.services.async_call("media_player", svc_name, svc_data, blocking=False)
+    await hass.services.async_call("media_player", svc_name, svc_data, blocking=blocking)
     return True
 
 
@@ -232,6 +236,7 @@ async def async_execute_volume_action(
     volume_level: float | None = None,
     *,
     volume_pct: float | int | None = None,
+    blocking: bool = False,
 ) -> bool:
     """Execute a volume action (`'set'`, `'up'`, `'down'`, `'mute'`) on `media_player`, `number`, or `input_number`."""
     if not vol_target:
@@ -243,11 +248,11 @@ async def async_execute_volume_action(
 
     if target_domain in ("number", "input_number"):
         return await _async_execute_number_volume(
-            hass, vol_target, state_obj, norm_action, resolved_lvl
+            hass, vol_target, state_obj, norm_action, resolved_lvl, blocking=blocking
         )
     if target_domain == "media_player":
         return await _async_execute_media_player_volume(
-            hass, vol_target, state_obj, norm_action, resolved_lvl
+            hass, vol_target, state_obj, norm_action, resolved_lvl, blocking=blocking
         )
     return False
 

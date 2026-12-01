@@ -1771,4 +1771,84 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
     assert.ok(sysHtml.includes("cfg-settings_access_policy"));
     assert.ok(sysHtml.includes("dev-pin-missing-alert"));
   });
+
+  it("overlays, settles, rolls back, and updates step on top-level speaker_volume", async () => {
+    const speakerEid = "media_player.desk_assistant_music";
+    const { store, wsLog } = createHeadlessStore({
+      speaker_volume: {
+        entity_id: speakerEid,
+        domain: "number",
+        name: "Speaker volume",
+        state: "58",
+        min: 0,
+        max: 100,
+        step: 5,
+        unit: "%",
+      },
+    });
+    store.applyRoute({ prefix: "/latter", path: "devices/sub_desk/overview" });
+
+    // Return a stale response ("58") from the WS command to simulate ESPHome echoing slightly later
+    let failNext = false;
+    const origCallWS = store.hass!.callWS;
+    store.hass!.callWS = async <T = unknown>(msg: Record<string, unknown>): Promise<T> => {
+      wsLog.push(structuredClone(msg));
+      if (failNext) {
+        failNext = false;
+        throw new Error("volume failed");
+      }
+      if (msg.type === "latter/device/command" && msg.command === "esphome_entity_action") {
+        return structuredClone({
+          ...(store.state || {}),
+          speaker_volume: { ...store.state!.speaker_volume!, state: "58" },
+        }) as T;
+      }
+      return origCallWS(msg);
+    };
+
+    await store.entity.espNumber(speakerEid, 75);
+    const volCmd = wsLog.find(
+      (m) => m.type === "latter/device/command" && m.command === "esphome_entity_action",
+    );
+    assert.ok(volCmd);
+    assert.deepEqual(volCmd.payload, { entity_id: speakerEid, level: 75 });
+    assert.equal(
+      store.state?.speaker_volume?.state,
+      "75",
+      "Optimistic speaker_volume must hold across a stale command response",
+    );
+    assert.equal(store.pendingEntityStates.has(speakerEid), true);
+
+    // A stale subscription push must still keep the optimistic value
+    store.ingestPayload(
+      structuredClone({
+        ...store.state!,
+        speaker_volume: { ...store.state!.speaker_volume!, state: "58" },
+      }),
+      false,
+    );
+    assert.equal(store.state?.speaker_volume?.state, "75");
+
+    // Once matching state arrives, pending entry clears cleanly
+    store.ingestPayload(
+      structuredClone({
+        ...store.state!,
+        speaker_volume: { ...store.state!.speaker_volume!, state: "75" },
+      }),
+      false,
+    );
+    assert.equal(store.state?.speaker_volume?.state, "75");
+    assert.equal(store.pendingEntityStates.has(speakerEid), false);
+
+    // On WS rejection, speaker_volume rolls back to its previous state ("75")
+    failNext = true;
+    await store.entity.espNumber(speakerEid, 90);
+    assert.equal(store.state?.speaker_volume?.state, "75");
+    assert.equal(store.pendingEntityStates.has(speakerEid), false);
+
+    // Updating volume_step_size overlays payload.speaker_volume.step
+    const stepPayload = structuredClone(store.state!);
+    overlayDevicePrefsOnSections(stepPayload, { volume_step_size: 2 });
+    assert.equal(stepPayload.speaker_volume?.step, 2);
+  });
 });

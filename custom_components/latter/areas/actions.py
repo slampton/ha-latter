@@ -437,7 +437,9 @@ async def _try_set_level_action(
             )
         return True
     if domain == "media_player":
-        await async_execute_volume_action(hass, entity_id, "set", volume_pct=float(lvl))
+        await async_execute_volume_action(
+            hass, entity_id, "set", volume_pct=float(lvl), blocking=blocking
+        )
         return True
     return False
 
@@ -719,7 +721,9 @@ async def async_execute_area_action(
         return
 
     if domain == "media_player" and level is not None and eff_action in ("set_level", "set_volume"):
-        await async_execute_volume_action(hass, entity_id, "set", volume_pct=float(level))
+        await async_execute_volume_action(
+            hass, entity_id, "set", volume_pct=float(level), blocking=blocking
+        )
         return
 
     if domain == "alarm_control_panel":

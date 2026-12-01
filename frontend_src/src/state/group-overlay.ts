@@ -10,7 +10,7 @@ import {
   GROUP_DRIFT_EXEMPT_KEYS,
   GROUP_INTERFACE_NON_PREF_KEYS,
 } from "../constants.js";
-import type { StudioStatePayload, SystemConfig } from "../types.js";
+import type { EspHomeEntityItem, StudioStatePayload, SystemConfig } from "../types.js";
 import {
   cleanPersistedStringList,
   isCatalogItemSupported,
@@ -158,6 +158,12 @@ export function overlayDevicePrefsOnSections(
       p.key in expanded ? { ...p, value: expanded[p.key] } : p,
     );
   }
+  if ("volume_step_size" in expanded && payload.speaker_volume) {
+    const stepNum = Number(expanded.volume_step_size);
+    if (Number.isFinite(stepNum) && stepNum > 0) {
+      payload.speaker_volume = { ...payload.speaker_volume, step: stepNum };
+    }
+  }
   const sections = payload?.esphome?.sections;
   if (!sections) return;
   payload.esphome = {
@@ -186,6 +192,26 @@ export function overlayDevicePrefsOnSections(
   };
 }
 
+function applyPendingToEntityItem(
+  item: EspHomeEntityItem,
+  pendingMap: Map<string, PendingEntityEntry>,
+): EspHomeEntityItem {
+  const pending = pendingMap.get(item.entity_id);
+  if (!pending) return item;
+  const curState = String(item.state ?? "");
+  const sameNumeric =
+    curState !== "" &&
+    pending.state !== "" &&
+    Number.isFinite(Number(curState)) &&
+    Number.isFinite(Number(pending.state)) &&
+    Number(curState) === Number(pending.state);
+  if (curState === pending.state || sameNumeric) {
+    pendingMap.delete(item.entity_id);
+    return item;
+  }
+  return { ...item, state: pending.state };
+}
+
 export function overlayPendingEntityStates(
   payload: StudioStatePayload,
   pendingMap: Map<string, PendingEntityEntry>,
@@ -196,28 +222,17 @@ export function overlayPendingEntityStates(
       pendingMap.delete(eid);
     }
   }
+  if (pendingMap.size === 0) return;
+  if (payload.speaker_volume) {
+    payload.speaker_volume = applyPendingToEntityItem(payload.speaker_volume, pendingMap);
+  }
   const sections = payload?.esphome?.sections;
   if (!sections || pendingMap.size === 0) return;
   payload.esphome = {
     ...payload.esphome,
     sections: sections.map((sec) => ({
       ...sec,
-      items: (sec.items || []).map((item) => {
-        const pending = pendingMap.get(item.entity_id);
-        if (!pending) return item;
-        const curState = String(item.state ?? "");
-        const sameNumeric =
-          curState !== "" &&
-          pending.state !== "" &&
-          Number.isFinite(Number(curState)) &&
-          Number.isFinite(Number(pending.state)) &&
-          Number(curState) === Number(pending.state);
-        if (curState === pending.state || sameNumeric) {
-          pendingMap.delete(item.entity_id);
-          return item;
-        }
-        return { ...item, state: pending.state };
-      }),
+      items: (sec.items || []).map((item) => applyPendingToEntityItem(item, pendingMap)),
     })),
   };
 }

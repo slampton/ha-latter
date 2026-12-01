@@ -377,7 +377,7 @@ async def _cmd_esphome_entity_action(
         await async_execute_area_action(
             hass,
             entity_id=entity_id,
-            action=action or "toggle",
+            action=action,
             level=_optional_level(body),
             option=_optional_option(body),
             blocking=True,
