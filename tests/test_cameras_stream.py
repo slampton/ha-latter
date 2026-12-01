@@ -20,6 +20,7 @@ from custom_components.latter.cameras.transcode import (
     CameraIngest,
     CameraIngestLimitError,
     compose_grid_frame,
+    compute_grid_cell_size,
     format_mjpeg_chunk,
     inspect_jpeg_header,
 )
@@ -690,7 +691,7 @@ async def test_native_snapshot_no_size_hints_and_restart_holdback(
 
         gen_t3_single = hub.async_iter_stream_frames("camera.snap_only", 464, 464, fps=5, fit="contain")
         t3_sf = await asyncio.wait_for(anext(gen_t3_single), timeout=2.0)
-        assert _jpeg_size(t3_sf) == (464, 336)
+        assert _jpeg_size(t3_sf) == (464, 352)
         await gen_t3_grid.aclose()
         await gen_t3_single.aclose()
 
@@ -699,5 +700,188 @@ async def test_native_snapshot_no_size_hints_and_restart_holdback(
         for kw in get_img_kwargs:
             assert "width" not in kw
             assert "height" not in kw
+    finally:
+        await hub.async_shutdown()
+
+
+def _measure_grid_tile_bbox(
+    grid_jpeg: bytes, out_w: int, out_h: int, quad_idx: int
+) -> tuple[int, int] | None:
+    """Return `(tile_w, tile_h)` of the bright green tile inside quadrant `quad_idx`, or `None` if offline."""
+    cell_w, cell_h = compute_grid_cell_size(out_w, out_h)
+    margin_x = max(0, (out_w - (cell_w * 2 + 2)) // 2)
+    margin_y = max(0, (out_h - (cell_h * 2 + 2)) // 2)
+    qx = margin_x + (quad_idx % 2) * (cell_w + 2)
+    qy = margin_y + (quad_idx // 2) * (cell_h + 2)
+    with Image.open(io.BytesIO(grid_jpeg)) as im:
+        crop = im.convert("RGB").crop((qx, qy, qx + cell_w, qy + cell_h))
+        r_ch, g_ch, _b_ch = crop.split()
+        mask = Image.eval(
+            Image.composite(
+                g_ch,
+                Image.new("L", crop.size, 0),
+                r_ch.point(lambda p: 255 if p < 100 else 0),
+            ),
+            lambda p: 255 if p > 150 else 0,
+        )
+        bbox = mask.getbbox()
+    if bbox is None:
+        return None
+    return bbox[2] - bbox[0], bbox[3] - bbox[1]
+
+
+def _make_bright_baseline_jpeg(width: int, height: int) -> bytes:
+    return make_jpeg_bytes(width, height, (20, 240, 20))
+
+
+async def test_grid_primer_warm_single_and_restart_holdback(
+    hass: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Desk Grid primer->RTSP, warm Single->Grid, and rotated/fill Single->Grid holdback all avoid tile resizes."""
+    rtsp_gate = asyncio.Event()
+
+    class _GatedStdout:
+        def __init__(self, chunks: list[bytes], gate: asyncio.Event) -> None:
+            self._chunks = list(chunks)
+            self._gate = gate
+            self._closed = False
+            self._stall = asyncio.Event()
+
+        def close(self) -> None:
+            self._closed = True
+            self._gate.set()
+            self._stall.set()
+
+        async def read(self, _n: int = 32768) -> bytes:
+            await self._gate.wait()
+            if self._closed:
+                return b""
+            if self._chunks:
+                return self._chunks.pop(0)
+            await self._stall.wait()
+            return b""
+
+    class _GatedProc:
+        def __init__(self, chunks: list[bytes], gate: asyncio.Event) -> None:
+            self.stdout = _GatedStdout(chunks, gate)
+            self.returncode: int | None = None
+
+        def terminate(self) -> None:
+            self.returncode = 0
+            self.stdout.close()
+
+        def kill(self) -> None:
+            self.returncode = -9
+            self.stdout.close()
+
+        async def wait(self) -> int:
+            return self.returncode or 0
+
+    install_camera_mocks(
+        monkeypatch,
+        images={
+            "camera.driveway": _make_bright_baseline_jpeg(1280, 720),
+            "camera.front_door": _make_bright_baseline_jpeg(960, 720),
+            "camera.side_yard": _make_bright_baseline_jpeg(1280, 720),
+        },
+        streams={
+            "camera.driveway": "rtsp://10.0.0.1/driveway",
+            "camera.front_door": "rtsp://10.0.0.1/front_door",
+            "camera.side_yard": "rtsp://10.0.0.1/side_yard",
+        },
+    )
+    monkeypatch.setattr(cameras_mod.shutil, "which", lambda _cmd: "/usr/bin/ffmpeg")
+
+    rtsp_16x9_grid = _make_bright_baseline_jpeg(336, 192)
+    rtsp_4x3_grid = _make_bright_baseline_jpeg(336, 256)
+    rtsp_16x9_single = _make_bright_baseline_jpeg(720, 400)
+    rtsp_4x3_single = _make_bright_baseline_jpeg(720, 544)
+    rtsp_side_rot90 = _make_bright_baseline_jpeg(400, 720)
+    rtsp_side_grid = _make_bright_baseline_jpeg(336, 192)
+    side_spawns = 0
+
+    async def _fake_exec(*cmd: str, **_kwargs: Any) -> Any:
+        nonlocal side_spawns
+        url = cmd[cmd.index("-i") + 1]
+        if url.endswith("/driveway"):
+            if "scale=336:256:" in cmd[cmd.index("-vf") + 1]:
+                return _GatedProc([format_mjpeg_chunk(rtsp_16x9_grid)], rtsp_gate)
+            return _FakeSubprocess([format_mjpeg_chunk(rtsp_16x9_single)], stall_after=True)
+        if url.endswith("/front_door"):
+            if "scale=336:256:" in cmd[cmd.index("-vf") + 1]:
+                return _GatedProc([format_mjpeg_chunk(rtsp_4x3_grid)], rtsp_gate)
+            return _FakeSubprocess([format_mjpeg_chunk(rtsp_4x3_single)], stall_after=True)
+        side_spawns += 1
+        if side_spawns == 1:
+            return _FakeSubprocess([format_mjpeg_chunk(rtsp_side_rot90)], stall_after=True)
+        return _FakeSubprocess([format_mjpeg_chunk(rtsp_side_grid)], stall_after=True)
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", _fake_exec)
+
+    hub = LatterCameraStreamHub(hass, idle_timeout_s=5.0)
+    try:
+        # 1) Cold Desk Grid (688x528 -> 336x256 cells): primer frames match RTSP frames with 0px jump
+        gen_cold = hub.async_iter_grid_frames(
+            ["camera.driveway", "camera.front_door"], 688, 528, fps=15, fit="contain"
+        )
+        primer_grid = await asyncio.wait_for(anext(gen_cold), timeout=2.0)
+        # Advance until both primer tiles are composited into the grid frame
+        for _ in range(10):
+            if (
+                _measure_grid_tile_bbox(primer_grid, 688, 528, 0) is not None
+                and _measure_grid_tile_bbox(primer_grid, 688, 528, 1) is not None
+            ):
+                break
+            primer_grid = await asyncio.wait_for(anext(gen_cold), timeout=2.0)
+        assert hub._ingests["camera.driveway"].live_seq == 0
+        assert hub._ingests["camera.front_door"].live_seq == 0
+        assert _measure_grid_tile_bbox(primer_grid, 688, 528, 0) == (336, 192)
+        assert _measure_grid_tile_bbox(primer_grid, 688, 528, 1) == (336, 256)
+
+        rtsp_gate.set()
+        rtsp_grid = await asyncio.wait_for(anext(gen_cold), timeout=2.0)
+        for _ in range(10):
+            producer = next(iter(hub._grid_producers.values()))
+            if producer.last_dirty_sig is not None and producer.last_dirty_sig[0] == (2, 2):
+                break
+            rtsp_grid = await asyncio.wait_for(anext(gen_cold), timeout=2.0)
+        assert hub._ingests["camera.driveway"].live_seq >= 1
+        assert hub._ingests["camera.front_door"].live_seq >= 1
+        assert _measure_grid_tile_bbox(rtsp_grid, 688, 528, 0) == (336, 192)
+        assert _measure_grid_tile_bbox(rtsp_grid, 688, 528, 1) == (336, 256)
+        await gen_cold.aclose()
+
+        # 2) Warm Single/Carousel (720x400 / 720x544) -> Desk Grid keeps exact (336, 192) / (336, 256)
+        await hub.async_shutdown()
+        gen_s1 = hub.async_iter_stream_frames("camera.driveway", 720, 720, fps=12, fit="contain")
+        gen_s2 = hub.async_iter_stream_frames("camera.front_door", 720, 720, fps=12, fit="contain")
+        await asyncio.wait_for(anext(gen_s1), timeout=2.0)
+        await asyncio.wait_for(anext(gen_s2), timeout=2.0)
+        await gen_s1.aclose()
+        await gen_s2.aclose()
+
+        gen_warm_grid = hub.async_iter_grid_frames(
+            ["camera.driveway", "camera.front_door"], 688, 528, fps=15, fit="contain"
+        )
+        warm_grid = await asyncio.wait_for(anext(gen_warm_grid), timeout=2.0)
+        assert _measure_grid_tile_bbox(warm_grid, 688, 528, 0) == (336, 192)
+        assert _measure_grid_tile_bbox(warm_grid, 688, 528, 1) == (336, 256)
+        await gen_warm_grid.aclose()
+
+        # 3) Warm Single with rot=90 -> Grid (rot=0) holds back sideways frame until restart completes
+        gen_rot = hub.async_iter_stream_frames(
+            "camera.side_yard", 720, 720, fps=10, fit="contain", rot=90
+        )
+        rot_frame = await asyncio.wait_for(anext(gen_rot), timeout=2.0)
+        assert _jpeg_size(rot_frame) == (400, 720)
+        await gen_rot.aclose()
+
+        gen_rot_grid = hub.async_iter_grid_frames(
+            ["camera.side_yard"], 688, 528, fps=15, fit="contain"
+        )
+        first_rot_grid = await asyncio.wait_for(anext(gen_rot_grid), timeout=2.0)
+        assert _measure_grid_tile_bbox(first_rot_grid, 688, 528, 0) == (336, 192)
+        assert side_spawns == 2
+        await gen_rot_grid.aclose()
     finally:
         await hub.async_shutdown()

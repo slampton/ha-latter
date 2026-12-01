@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import io
+import shutil
+import subprocess
 from typing import Any
 
 from PIL import Image
@@ -76,9 +78,9 @@ def test_align16_and_contain_aspect_preservation() -> None:
     assert (w16, h16) == (464, 256)
     assert w16 % 16 == 0 and h16 % 16 == 0
 
-    # 9:16 vertical doorbell into 800x480 panel -> uncropped 256x480
+    # 9:16 vertical doorbell into 800x480 panel -> nearest-16 uncropped 272x480
     wv, hv = compute_contain_size(1080, 1920, 800, 480)
-    assert (wv, hv) == (256, 480)
+    assert (wv, hv) == (272, 480)
     assert wv % 16 == 0 and hv % 16 == 0
 
     # 4:3 camera into 800x480 -> uncropped 640x480
@@ -286,7 +288,7 @@ def test_pinned_cap_exact_contain_and_exact_size_primer() -> None:
     """CAMERA_CAP_PINNED is 64, integer contain matches FFmpeg, and exact_size frames mismatched snapshots."""
     assert CAMERA_CAP_PINNED == 64
     assert compute_contain_size(1920, 1080, 768, 480) == (768, 432)
-    assert compute_contain_size(1920, 1080, 480, 288) == (480, 256)
+    assert compute_contain_size(1920, 1080, 480, 288) == (480, 272)
 
     # 4:3 snapshot transcoded with exact_size=(464, 256) matches 16:9 RTSP output without vertical jump
     snap_4x3 = _make_real_or_stub_jpeg(640, 480)
@@ -299,3 +301,187 @@ def test_pinned_cap_exact_contain_and_exact_size_primer() -> None:
     large_16x9 = _make_real_or_stub_jpeg(1920, 1080)
     out_hd = transcode_camera_frame(large_16x9, 768, 480, fit="contain")
     assert _jpeg_size(out_hd) == (768, 432)
+
+
+def _measure_grid_quadrant_bbox(
+    grid_jpeg: bytes, out_w: int, out_h: int, quad_idx: int
+) -> tuple[int, int]:
+    """Return `(tile_w, tile_h)` of the bright green tile pasted inside quadrant `quad_idx`."""
+    cell_w, cell_h = compute_grid_cell_size(out_w, out_h)
+    margin_x = max(0, (out_w - (cell_w * 2 + 2)) // 2)
+    margin_y = max(0, (out_h - (cell_h * 2 + 2)) // 2)
+    qx = margin_x + (quad_idx % 2) * (cell_w + 2)
+    qy = margin_y + (quad_idx // 2) * (cell_h + 2)
+    with Image.open(io.BytesIO(grid_jpeg)) as im:
+        crop = im.convert("RGB").crop((qx, qy, qx + cell_w, qy + cell_h))
+        r_ch, g_ch, _b_ch = crop.split()
+        mask = Image.eval(
+            Image.composite(
+                g_ch,
+                Image.new("L", crop.size, 0),
+                r_ch.point(lambda p: 255 if p < 100 else 0),
+            ),
+            lambda p: 255 if p > 150 else 0,
+        )
+        bbox = mask.getbbox()
+    assert bbox is not None
+    return bbox[2] - bbox[0], bbox[3] - bbox[1]
+
+
+def _make_bright_jpeg(width: int, height: int) -> bytes:
+    buf = io.BytesIO()
+    Image.new("RGB", (width, height), (20, 240, 20)).save(
+        buf, format="JPEG", quality=92, subsampling=2
+    )
+    return buf.getvalue()
+
+
+def test_compute_contain_size_matches_ffmpeg_nearest16_geometries() -> None:
+    """`compute_contain_size()` matches FFmpeg `force_divisible_by=16` half-up rounding across all 5 boards."""
+    expected_cases = [
+        # Desk 720x720 Grid (336x256) & Single (720x720)
+        ((1280, 720, 336, 256), (336, 192)),
+        ((3840, 2160, 336, 256), (336, 192)),
+        ((960, 720, 336, 256), (336, 256)),
+        ((1600, 1200, 336, 256), (336, 256)),
+        ((1280, 720, 720, 720), (720, 400)),
+        ((960, 720, 720, 720), (720, 544)),
+        # Mobile 480x480 Grid (208x160) & Single (480x480)
+        ((1280, 720, 208, 160), (208, 112)),
+        ((960, 720, 208, 160), (208, 160)),
+        ((1280, 720, 480, 480), (480, 272)),
+        ((960, 720, 480, 480), (480, 368)),
+        # Pocket 466x466R Grid (144x144) & Single (384x224)
+        ((1280, 720, 144, 144), (144, 80)),
+        ((960, 720, 144, 144), (144, 112)),
+        ((1280, 720, 384, 224), (384, 224)),
+        ((960, 720, 384, 224), (304, 224)),
+        # Wrist 410x502 Grid (176x176) & Single (400x480)
+        ((1280, 720, 176, 176), (176, 96)),
+        ((960, 720, 176, 176), (176, 128)),
+        ((1280, 720, 400, 480), (400, 224)),
+        ((960, 720, 400, 480), (400, 304)),
+        # Remote 320x480 Grid (128x160) & Single (320x480)
+        ((1280, 720, 128, 160), (128, 80)),
+        ((960, 720, 128, 160), (128, 96)),
+        ((1280, 720, 320, 480), (320, 176)),
+        ((960, 720, 320, 480), (320, 240)),
+        # Exact midpoint half-up boundaries (167.9->160, 168.0->176, 183.9->176, 184.0->192)
+        ((3360, 1679, 336, 256), (336, 160)),
+        ((3360, 1680, 336, 256), (336, 176)),
+        ((3360, 1839, 336, 256), (336, 176)),
+        ((3360, 1840, 336, 256), (336, 192)),
+        # Ultrawide dependent dimension < 64px (>= 16px)
+        ((2560, 800, 128, 160), (128, 48)),
+        ((2560, 400, 128, 160), (128, 16)),
+        ((400, 2560, 128, 160), (32, 160)),
+    ]
+    for (sw, sh, mw, mh), expected in expected_cases:
+        assert compute_contain_size(sw, sh, mw, mh) == expected
+
+
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg binary not on PATH")
+def test_compute_contain_size_real_ffmpeg_parity() -> None:
+    """Verify 0px error against real FFmpeg `scale=W:H:force_original_aspect_ratio=decrease:force_divisible_by=16`."""
+    ffmpeg_bin = shutil.which("ffmpeg")
+    assert ffmpeg_bin is not None
+    probes = [
+        (1280, 720, 336, 256),
+        (960, 720, 336, 256),
+        (1280, 720, 720, 720),
+        (960, 720, 720, 720),
+        (1280, 720, 208, 160),
+        (960, 720, 208, 160),
+        (1280, 720, 480, 480),
+        (960, 720, 480, 480),
+        (1280, 720, 144, 144),
+        (960, 720, 144, 144),
+        (1280, 720, 384, 224),
+        (960, 720, 384, 224),
+        (1280, 720, 176, 176),
+        (960, 720, 176, 176),
+        (1280, 720, 400, 480),
+        (960, 720, 400, 480),
+        (1280, 720, 128, 160),
+        (960, 720, 128, 160),
+        (1280, 720, 320, 480),
+        (960, 720, 320, 480),
+        (2560, 800, 128, 160),
+    ]
+    for sw, sh, mw, mh in probes:
+        raw = subprocess.check_output(  # noqa: S603
+            [
+                ffmpeg_bin,
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                f"color=c=black:s={sw}x{sh}:d=0.1",
+                "-frames:v",
+                "1",
+                "-vf",
+                f"scale={mw}:{mh}:force_original_aspect_ratio=decrease:force_divisible_by=16",
+                "-pix_fmt",
+                "yuvj420p",
+                "-c:v",
+                "mjpeg",
+                "-f",
+                "image2pipe",
+                "pipe:1",
+            ]
+        )
+        assert _jpeg_size(raw) == compute_contain_size(sw, sh, mw, mh)
+
+
+def test_grid_tile_height_invariance_across_single_primer_and_rtsp() -> None:
+    """Warm Single/Carousel frames, cold Grid primers, and Grid RTSP frames land on identical tile rects."""
+    board_cases: list[
+        tuple[
+            tuple[int, int],
+            tuple[int, int],
+            tuple[int, int],
+            tuple[int, int],
+            tuple[int, int] | None,
+        ]
+    ] = [
+        # (grid_out, native_src, single_frame, grid_rtsp_frame, cached_exact_size_if_needed)
+        ((688, 528), (1280, 720), (720, 400), (336, 192), None),
+        ((688, 528), (960, 720), (720, 544), (336, 256), None),
+        ((448, 352), (1280, 720), (480, 272), (208, 112), None),
+        ((448, 352), (960, 720), (480, 368), (208, 160), None),
+        ((304, 304), (1280, 720), (384, 224), (144, 80), None),
+        ((304, 304), (960, 720), (304, 224), (144, 112), None),
+        ((384, 384), (1280, 720), (400, 224), (176, 96), None),
+        ((384, 384), (960, 720), (400, 304), (176, 128), None),
+        ((288, 352), (1280, 720), (320, 176), (128, 80), (128, 80)),
+        ((288, 352), (960, 720), (320, 240), (128, 96), None),
+    ]
+    for (out_w, out_h), (nw, nh), (sw, sh), (gw, gh), cached_exact in board_cases:
+        cell_w, cell_h = compute_grid_cell_size(out_w, out_h)
+        primer_src = _make_bright_jpeg(nw, nh)
+        primer_tile = transcode_camera_frame(primer_src, cell_w, cell_h, fit="contain")
+        single_tile = _make_bright_jpeg(sw, sh)
+        rtsp_tile = _make_bright_jpeg(gw, gh)
+
+        grid_primer = compose_grid_frame(
+            [primer_tile, None, None, None], ["Cam"], out_w, out_h, fit="contain"
+        )
+        grid_single = compose_grid_frame(
+            [single_tile, None, None, None],
+            ["Cam"],
+            out_w,
+            out_h,
+            fit="contain",
+            exact_sizes=[cached_exact] if cached_exact is not None else None,
+        )
+        grid_rtsp = compose_grid_frame(
+            [rtsp_tile, None, None, None], ["Cam"], out_w, out_h, fit="contain"
+        )
+
+        bbox_primer = _measure_grid_quadrant_bbox(grid_primer, out_w, out_h, 0)
+        bbox_single = _measure_grid_quadrant_bbox(grid_single, out_w, out_h, 0)
+        bbox_rtsp = _measure_grid_quadrant_bbox(grid_rtsp, out_w, out_h, 0)
+        assert bbox_primer == bbox_rtsp == (gw, gh)
+        assert bbox_single == bbox_rtsp == (gw, gh)

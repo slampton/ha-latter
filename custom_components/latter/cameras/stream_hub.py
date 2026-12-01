@@ -292,7 +292,7 @@ class LatterCameraStreamHub:
         self, entity_id: str, frame_profile: tuple[int, int, str, int], frame: bytes
     ) -> None:
         _is_b420, fw, fh = inspect_jpeg_header(frame)
-        if fw < MIN_ALIGNED_DIM or fh < MIN_ALIGNED_DIM:
+        if fw < _MACROBLOCK_ALIGN or fh < _MACROBLOCK_ALIGN:
             return
         key = (entity_id, *frame_profile)
         if key not in self._rtsp_output_dims and len(self._rtsp_output_dims) >= _MAX_CACHED_RTSP_DIMS:
@@ -714,6 +714,13 @@ class LatterCameraStreamHub:
         ):
             return frame
         eff_rot = (sub.rot - ingest.stream_rot) % _FULL_CIRCLE_DEG
+        cached_dims = (
+            self._rtsp_output_dims.get(
+                (ingest.entity_id, sub.width, sub.height, sub.fit, sub.rot)
+            )
+            if sub.fit == "contain"
+            else None
+        )
         out: bytes = await self.hass.async_add_executor_job(
             partial(
                 transcode_camera_frame,
@@ -724,6 +731,7 @@ class LatterCameraStreamHub:
                 rot=eff_rot,
                 circular_mask=sub.circular_mask,
                 fast_live=True,
+                exact_size=cached_dims,
             )
         )
         return out
@@ -928,6 +936,9 @@ class LatterCameraStreamHub:
                 pair is not None
                 and pair[0].latest_frame is not None
                 and (now_mono - pair[0].latest_frame_ts) <= producer.stale_after_s
+                and LatterCameraStreamHub._ingest_frame_satisfies_subscriber(
+                    pair[0], pair[1]
+                )
             )
             if is_fresh and pair is not None:
                 slot_frames.append(pair[0].latest_frame)
@@ -966,6 +977,15 @@ class LatterCameraStreamHub:
     async def _async_compose_grid_bounded(
         self, slot_frames: list[bytes | None], producer: _GridProducer
     ) -> bytes:
+        cell_w, cell_h = compute_grid_cell_size(producer.out_w, producer.out_h)
+        exact_sizes = (
+            [
+                self._rtsp_output_dims.get((cam, cell_w, cell_h, producer.fit_mode, 0))
+                for cam in producer.cams
+            ]
+            if producer.fit_mode == "contain"
+            else None
+        )
         async with self._grid_compose_semaphore:
             out: bytes = await self.hass.async_add_executor_job(
                 partial(
@@ -975,6 +995,7 @@ class LatterCameraStreamHub:
                     producer.out_w,
                     producer.out_h,
                     fit=producer.fit_mode,
+                    exact_sizes=exact_sizes,
                 )
             )
             return out
@@ -982,9 +1003,11 @@ class LatterCameraStreamHub:
     async def _async_run_grid_producer(self, producer: _GridProducer) -> None:
         interval = 1.0 / float(producer.fps)
         try:
-            active_ingests = [pair[0] for pair in producer.attached if pair is not None]
-            if active_ingests and not any(
-                ing.latest_frame is not None for ing in active_ingests
+            if producer.attached and not any(
+                pair is not None
+                and pair[0].latest_frame is not None
+                and self._ingest_frame_satisfies_subscriber(pair[0], pair[1])
+                for pair in producer.attached
             ):
                 await self._async_wait_grid_slot_events(
                     producer, min(_GRID_FIRST_FRAME_CAP_S, interval * 2.0)

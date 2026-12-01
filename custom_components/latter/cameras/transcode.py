@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Sequence
 import contextlib
 from dataclasses import dataclass, field
 from functools import lru_cache
@@ -143,20 +144,29 @@ def compute_contain_size(
     src_h: int,
     max_w: int,
     max_h: int,
+    *,
+    min_bound: int = MIN_ALIGNED_DIM,
 ) -> tuple[int, int]:
-    """Compute 16px-aligned output dimensions preserving native aspect ratio inside `(max_w, max_h)`."""
-    bound_w = align16(max_w)
-    bound_h = align16(max_h)
+    """Compute 16px-aligned output dimensions matching FFmpeg `force_original_aspect_ratio=decrease:force_divisible_by=16`."""
+    bound_w = align16(max_w, minimum=min_bound)
+    bound_h = align16(max_h, minimum=min_bound)
     if src_w <= 0 or src_h <= 0:
         return bound_w, bound_h
+    half_align = _MACROBLOCK_ALIGN // 2
     if bound_w * src_h <= bound_h * src_w:
-        scaled_w = bound_w
-        scaled_h = max(MIN_ALIGNED_DIM, (bound_w * src_h + src_w // 2) // src_w)
+        out_w = bound_w
+        rounded_h = (
+            (bound_w * src_h + half_align * src_w)
+            // (_MACROBLOCK_ALIGN * src_w)
+        ) * _MACROBLOCK_ALIGN
+        out_h = max(_MACROBLOCK_ALIGN, min(bound_h, rounded_h))
     else:
-        scaled_h = bound_h
-        scaled_w = max(MIN_ALIGNED_DIM, (bound_h * src_w + src_h // 2) // src_h)
-    out_w = align16(scaled_w, minimum=MIN_ALIGNED_DIM, maximum=bound_w)
-    out_h = align16(scaled_h, minimum=MIN_ALIGNED_DIM, maximum=bound_h)
+        out_h = bound_h
+        rounded_w = (
+            (bound_h * src_w + half_align * src_h)
+            // (_MACROBLOCK_ALIGN * src_h)
+        ) * _MACROBLOCK_ALIGN
+        out_w = max(_MACROBLOCK_ALIGN, min(bound_w, rounded_w))
     return out_w, out_h
 
 
@@ -244,8 +254,8 @@ def _frame_contain_image(
     target_w, target_h = target_dims
     out_w, out_h = compute_contain_size(eff_w, eff_h, target_w, target_h)
     if exact_size is not None:
-        exact_w = align16(exact_size[0], minimum=MIN_ALIGNED_DIM, maximum=target_w)
-        exact_h = align16(exact_size[1], minimum=MIN_ALIGNED_DIM, maximum=target_h)
+        exact_w = align16(exact_size[0], minimum=_MACROBLOCK_ALIGN, maximum=target_w)
+        exact_h = align16(exact_size[1], minimum=_MACROBLOCK_ALIGN, maximum=target_h)
         if (exact_w, exact_h) != (out_w, out_h):
             return ImageOps.fit(
                 img_rgb,
@@ -391,31 +401,28 @@ def _draw_offline_tile(
         _draw_centered_line(draw, cx, cy, "Offline", title_font)
 
 
-def _fit_grid_tile_image(
-    img_rgb: Image.Image, cell_w: int, cell_h: int, fit_mode: str
+def _fit_grid_tile_contain(
+    img_rgb: Image.Image,
+    orig_dims: tuple[int, int],
+    cell_dims: tuple[int, int],
+    exact_size: tuple[int, int] | None,
 ) -> tuple[Image.Image, int, int]:
-    """Fit a decoded tile into `(cell_w, cell_h)` without resizing when dimensions already align."""
+    """Fit a contain-mode tile into `(cell_w, cell_h)` consistently across primers, warm Single, and Grid RTSP."""
+    cell_w, cell_h = cell_dims
     src_w = max(1, img_rgb.width)
     src_h = max(1, img_rgb.height)
-    if fit_mode == "fill":
-        if src_w == cell_w and src_h == cell_h:
-            return img_rgb, 0, 0
-        if (
-            src_w >= cell_w
-            and src_h >= cell_h
-            and (src_w - cell_w) <= _MACROBLOCK_ALIGN
-            and (src_h - cell_h) <= _MACROBLOCK_ALIGN
-        ):
-            left = (src_w - cell_w) // 2
-            top = (src_h - cell_h) // 2
-            return img_rgb.crop((left, top, left + cell_w, top + cell_h)), 0, 0
+    if exact_size is not None:
+        tw = align16(exact_size[0], minimum=_MACROBLOCK_ALIGN, maximum=cell_w)
+        th = align16(exact_size[1], minimum=_MACROBLOCK_ALIGN, maximum=cell_h)
+        if src_w == tw and src_h == th:
+            return img_rgb, (cell_w - tw) // 2, (cell_h - th) // 2
         tile = ImageOps.fit(
             img_rgb,
-            (cell_w, cell_h),
+            (tw, th),
             method=Image.Resampling.BILINEAR,
             centering=(0.5, 0.5),
         )
-        return tile, 0, 0
+        return tile, (cell_w - tw) // 2, (cell_h - th) // 2
 
     if (
         src_w <= cell_w
@@ -427,25 +434,68 @@ def _fit_grid_tile_image(
     ):
         return img_rgb, (cell_w - src_w) // 2, (cell_h - src_h) // 2
 
-    scale = min(cell_w / float(src_w), cell_h / float(src_h))
-    tw = max(1, min(cell_w, round(src_w * scale)))
-    th = max(1, min(cell_h, round(src_h * scale)))
+    orig_w, orig_h = orig_dims
+    tw, th = compute_contain_size(
+        orig_w, orig_h, cell_w, cell_h, min_bound=_MACROBLOCK_ALIGN
+    )
     tile = (
         img_rgb
-        if (img_rgb.width == tw and img_rgb.height == th)
-        else img_rgb.resize((tw, th), resample=Image.Resampling.BILINEAR)
+        if (src_w == tw and src_h == th)
+        else ImageOps.fit(
+            img_rgb,
+            (tw, th),
+            method=Image.Resampling.BILINEAR,
+            centering=(0.5, 0.5),
+        )
     )
     return tile, (cell_w - tw) // 2, (cell_h - th) // 2
+
+
+def _fit_grid_tile_image(
+    img_rgb: Image.Image,
+    cell_w: int,
+    cell_h: int,
+    fit_mode: str,
+    *,
+    orig_dims: tuple[int, int] | None = None,
+    exact_size: tuple[int, int] | None = None,
+) -> tuple[Image.Image, int, int]:
+    """Fit a decoded tile into `(cell_w, cell_h)` without resizing when dimensions already align."""
+    if fit_mode != "fill":
+        return _fit_grid_tile_contain(
+            img_rgb, orig_dims or img_rgb.size, (cell_w, cell_h), exact_size
+        )
+
+    src_w = max(1, img_rgb.width)
+    src_h = max(1, img_rgb.height)
+    if src_w == cell_w and src_h == cell_h:
+        return img_rgb, 0, 0
+    if (
+        src_w >= cell_w
+        and src_h >= cell_h
+        and (src_w - cell_w) <= _MACROBLOCK_ALIGN
+        and (src_h - cell_h) <= _MACROBLOCK_ALIGN
+    ):
+        left = (src_w - cell_w) // 2
+        top = (src_h - cell_h) // 2
+        return img_rgb.crop((left, top, left + cell_w, top + cell_h)), 0, 0
+    tile = ImageOps.fit(
+        img_rgb,
+        (cell_w, cell_h),
+        method=Image.Resampling.BILINEAR,
+        centering=(0.5, 0.5),
+    )
+    return tile, 0, 0
 
 
 def _paste_grid_quadrant(
     canvas: Image.Image,
     draw: ImageDraw.ImageDraw,
-    slot: tuple[bytes | None, str, bool],
+    slot: tuple[bytes | None, str, bool, tuple[int, int] | None],
     rect: tuple[int, int, int, int],
     fit_mode: str,
 ) -> None:
-    raw, label, has_label_slot = slot
+    raw, label, has_label_slot, exact_size = slot
     qx, qy, cell_w, cell_h = rect
     if not raw:
         if has_label_slot:
@@ -454,11 +504,19 @@ def _paste_grid_quadrant(
     try:
         with Image.open(io.BytesIO(raw)) as img:
             validate_pil_image_dimensions(img)
+            orig_dims = img.size
             draft_fn = getattr(img, "draft", None)
             if callable(draft_fn):
                 draft_fn("RGB", (cell_w, cell_h))
             img_rgb = img.convert("RGB")
-            tile, dx, dy = _fit_grid_tile_image(img_rgb, cell_w, cell_h, fit_mode)
+            tile, dx, dy = _fit_grid_tile_image(
+                img_rgb,
+                cell_w,
+                cell_h,
+                fit_mode,
+                orig_dims=orig_dims,
+                exact_size=exact_size,
+            )
             canvas.paste(tile, (qx + dx, qy + dy))
     except Exception:  # noqa: BLE001
         _draw_offline_tile(draw, rect, label)
@@ -472,6 +530,7 @@ def compose_grid_frame(
     *,
     fit: str = "contain",
     quality: int = 72,
+    exact_sizes: Sequence[tuple[int, int] | None] | None = None,
 ) -> bytes:
     """Composite up to 4 camera frames into one 16px-aligned 2x2 Baseline 4:2:0 JPEG."""
     out_w = align16(width)
@@ -496,10 +555,15 @@ def compose_grid_frame(
         raw = frames[idx] if idx < len(frames) else None
         has_label_slot = idx < len(labels)
         label = labels[idx] if has_label_slot else ""
+        exact_size = (
+            exact_sizes[idx]
+            if (exact_sizes is not None and idx < len(exact_sizes))
+            else None
+        )
         _paste_grid_quadrant(
             canvas,
             draw,
-            (raw, label, has_label_slot),
+            (raw, label, has_label_slot, exact_size),
             (qx, qy, cell_w, cell_h),
             fit_mode,
         )
