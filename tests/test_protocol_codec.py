@@ -36,7 +36,7 @@ class TestProtocolV3Contract(unittest.TestCase):
         expected_counts = {
             "area_context": 41,
             "active_media": 21,
-            "remote_config": 7,
+            "remote_config": 8,
             "weather_forecast": 15,
             "calendar_agenda": 4,
             "device_prefs": 85,
@@ -92,7 +92,7 @@ class TestProtocolV3Contract(unittest.TestCase):
         # Reconnect / device_hello -> increments rev across all domains
         packer.force_republish_all_domains()
         rev_after_reset, _ = packer.pack(
-            "remote_config", "0", "2", "Apple TV\x1eremote.apple_tv", "", None, False, 0
+            "remote_config", "0", "2", "Apple TV\x1eremote.apple_tv", "", None, False, 0, 1
         )
         self.assertEqual(rev_after_reset, 3)
 
@@ -516,30 +516,30 @@ class TestRecordsFields(unittest.TestCase):
     def test_records_revs_are_content_hashed(self) -> None:
         packer = DomainPayloadPacker(epoch=9)
         slots = [{"index": 1, "label": "TV", "entity_id": "remote.tv", "area_id": "", "state": "on"}]
-        r1 = packer.pack("remote_config", 1, 1, self.p.remote_slot_records(slots), "", None, False, 0)
-        r2 = packer.pack("remote_config", 1, 1, self.p.remote_slot_records(list(slots)), "", None, False, 0)
+        r1 = packer.pack("remote_config", 1, 1, self.p.remote_slot_records(slots), "", None, False, 0, 0)
+        r2 = packer.pack("remote_config", 1, 1, self.p.remote_slot_records(list(slots)), "", None, False, 0, 0)
         self.assertEqual(r1, r2)
         slots[0]["state"] = "off"
-        r3 = packer.pack("remote_config", 1, 1, self.p.remote_slot_records(slots), "", None, False, 0)
+        r3 = packer.pack("remote_config", 1, 1, self.p.remote_slot_records(slots), "", None, False, 0, 0)
         self.assertEqual(r3[0], r1[0] + 1)
 
         rev_vol, packed_vol = packer.pack(
-            "remote_config", 1, 1, self.p.remote_slot_records(slots), "Marantz AVR", 42, True, 15
+            "remote_config", 1, 1, self.p.remote_slot_records(slots), "Marantz AVR", 42, True, 15, 1
         )
         tokens = packed_vol.split("\x1f")
-        self.assertEqual(len(tokens), 10)
+        self.assertEqual(len(tokens), 11)
         self.assertEqual(tokens[2], str(rev_vol))
-        self.assertEqual(tokens[6:], ["Marantz AVR", "42", "1", "15"])
+        self.assertEqual(tokens[6:], ["Marantz AVR", "42", "1", "15", "1"])
 
         _, packed_unknown = packer.pack(
-            "remote_config", 1, 1, self.p.remote_slot_records(slots), "", None, False, 2
+            "remote_config", 1, 1, self.p.remote_slot_records(slots), "", None, False, 2, 0
         )
-        self.assertEqual(packed_unknown.split("\x1f")[6:], ["", "", "0", "2"])
+        self.assertEqual(packed_unknown.split("\x1f")[6:], ["", "", "0", "2", "0"])
 
         _, packed_zero = packer.pack(
-            "remote_config", 1, 1, self.p.remote_slot_records(slots), "TV", 0, False, 13
+            "remote_config", 1, 1, self.p.remote_slot_records(slots), "TV", 0, False, 13, 1
         )
-        self.assertEqual(packed_zero.split("\x1f")[6:], ["TV", "0", "0", "13"])
+        self.assertEqual(packed_zero.split("\x1f")[6:], ["TV", "0", "0", "13", "1"])
 
 
 class TestAbsentValues(unittest.TestCase):

@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 import math
+import shlex
 import time
 from typing import TYPE_CHECKING, Any, Final
 
@@ -194,11 +195,13 @@ REM_VOL_SET: Final[int] = 1
 REM_VOL_STEP: Final[int] = 2
 REM_VOL_MUTE: Final[int] = 4
 REM_VOL_HAS_LEVEL: Final[int] = 8
+REM_CAP_TEXT_INPUT: Final[int] = 1
 
 DEFAULT_ANDROIDTV_HOLD_SECS: Final = 0.6
 MIN_APPLETV_HOLD_SECS: Final = 1.0
 _MAX_SLOTS: Final = 10
 _REMOTE_LABEL_MAX: Final = 32
+_MAX_REMOTE_TEXT_LEN: Final = 120
 _PAYLOAD_CACHE_TTL_S: Final = 0.15
 _MP_PLAY_PAUSE_MASK: Final = 1 | 4096 | 16384
 _UNAVAILABLE_STATES: Final[tuple[str, str]] = (STATE_UNAVAILABLE, STATE_UNKNOWN)
@@ -213,6 +216,7 @@ class _PlatformSpec:
     upper_unknown: bool = False
     transport: str = "remote"
     adb_fallback: bool = False
+    text_transport: str = ""
 
 
 _DEFAULT_REMOTE_SPEC: Final[_PlatformSpec] = _PlatformSpec(
@@ -239,18 +243,21 @@ _PLATFORM_SPECS: Final[dict[str, _PlatformSpec]] = {
             "volume_mute": "VOLUME_MUTE",
         },
         upper_unknown=True,
+        text_transport="androidtv_remote",
     ),
     "androidtv": _PlatformSpec(
         nav_map=ANDROIDTV_COMMAND_MAP,
         vol_map=_ANDROIDTV_VOL_MAP,
         upper_unknown=True,
         adb_fallback=True,
+        text_transport="adb",
     ),
     "firetv": _PlatformSpec(
         nav_map=ANDROIDTV_COMMAND_MAP,
         vol_map=_ANDROIDTV_VOL_MAP,
         upper_unknown=True,
         adb_fallback=True,
+        text_transport="adb",
     ),
     "braviatv": _PlatformSpec(
         nav_map=BRAVIA_COMMAND_MAP,
@@ -264,6 +271,7 @@ _PLATFORM_SPECS: Final[dict[str, _PlatformSpec]] = {
         nav_map=APPLETV_COMMAND_MAP,
         vol_map={"volume_up": "volume_up", "volume_down": "volume_down"},
         long_press_cmds={"home": ("home_hold", MIN_APPLETV_HOLD_SECS)},
+        text_transport="apple_tv",
     ),
     "webostv": _PlatformSpec(
         nav_map=WEBOSTV_BUTTON_MAP,
@@ -274,6 +282,7 @@ _PLATFORM_SPECS: Final[dict[str, _PlatformSpec]] = {
         },
         upper_unknown=True,
         transport="webostv",
+        text_transport="webostv",
     ),
     "denonavr": _PlatformSpec(
         nav_map=DENONAVR_COMMAND_MAP,
@@ -287,6 +296,7 @@ _PLATFORM_SPECS: Final[dict[str, _PlatformSpec]] = {
             "volume_down": "volume_down",
             "volume_mute": "volume_mute",
         },
+        text_transport="roku",
     ),
     "samsungtv": _PlatformSpec(
         nav_map=SAMSUNGTV_COMMAND_MAP,
@@ -300,6 +310,7 @@ _PLATFORM_SPECS: Final[dict[str, _PlatformSpec]] = {
         nav_map=KODI_COMMAND_MAP,
         vol_map={},
         transport="kodi",
+        text_transport="kodi",
     ),
 }
 
@@ -537,6 +548,59 @@ def _resolve_active_remote_volume_telemetry(
     return vol_target_name, None, False, 0
 
 
+_MP_TEXT_SERVICES: Final[dict[str, tuple[str, str]]] = {
+    "adb": ("androidtv", "adb_command"),
+    "webostv": ("webostv", "command"),
+    "kodi": ("kodi", "call_method"),
+}
+
+
+def _resolve_apple_tv_config_entry_id(hass: HomeAssistant, slot_info: Mapping[str, str]) -> str:
+    ent_reg = er.async_get(hass)
+    for cand_ent in (slot_info.get("remote_entity", ""), slot_info.get("media_player_entity", "")):
+        if cand_ent and (reg_entry := ent_reg.async_get(cand_ent)) and reg_entry.config_entry_id:
+            return str(reg_entry.config_entry_id)
+    return ""
+
+
+def _resolve_active_remote_caps(hass: HomeAssistant, slot_info: Mapping[str, str]) -> int:
+    platform = _resolve_slot_platform(hass, slot_info)
+    transport = _PLATFORM_SPECS.get(platform, _DEFAULT_REMOTE_SPEC).text_transport
+    if not transport:
+        return 0
+    remote_ent = str(slot_info.get("remote_entity") or "")
+    mp_ent = str(slot_info.get("media_player_entity") or "")
+    if transport in ("androidtv_remote", "roku"):
+        return REM_CAP_TEXT_INPUT if remote_ent.startswith("remote.") else 0
+    if transport == "apple_tv":
+        ok = hass.services.has_service("apple_tv", "set_keyboard_text") and bool(
+            _resolve_apple_tv_config_entry_id(hass, slot_info)
+        )
+        return REM_CAP_TEXT_INPUT if ok else 0
+    mp_svc = _MP_TEXT_SERVICES.get(transport)
+    if mp_svc is None or not mp_ent.startswith("media_player."):
+        return 0
+    return REM_CAP_TEXT_INPUT if hass.services.has_service(mp_svc[0], mp_svc[1]) else 0
+
+
+def _sanitize_remote_text(raw_text: str | None) -> str:
+    if not raw_text:
+        return ""
+    chars: list[str] = []
+    for ch in str(raw_text):
+        code = ord(ch)
+        if ch in "\r\n\t":
+            chars.append(" ")
+        elif code >= 32 and code != 127:
+            chars.append(ch)
+    cleaned = " ".join("".join(chars).split())
+    cleaned = cleaned.rstrip(".,!? \t").strip()
+    encoded = cleaned.encode("utf-8")
+    if len(encoded) > _MAX_REMOTE_TEXT_LEN:
+        cleaned = encoded[:_MAX_REMOTE_TEXT_LEN].decode("utf-8", errors="ignore").rstrip()
+    return cleaned
+
+
 def build_remote_config_payload(
     coordinator: Any,
 ) -> tuple[str | None, dict[str, Any]]:
@@ -571,11 +635,13 @@ def build_remote_config_payload(
     state_str = (slots[clamped_active - 1]["name"] or None) if populated_count else None
     hass = getattr(coordinator, "hass", None)
     if populated_count and hass is not None:
+        active_info = slots[clamped_active - 1]
         vol_target_name, vol_pct, vol_muted, vol_caps = _resolve_active_remote_volume_telemetry(
-            hass, coordinator, slots[clamped_active - 1]
+            hass, coordinator, active_info
         )
+        remote_caps = _resolve_active_remote_caps(hass, active_info)
     else:
-        vol_target_name, vol_pct, vol_muted, vol_caps = "", None, False, 0
+        vol_target_name, vol_pct, vol_muted, vol_caps, remote_caps = "", None, False, 0, 0
     rem_rev, rem_payload = coordinator.pack_domain_payload(
         "remote_config",
         active_slot,
@@ -585,6 +651,7 @@ def build_remote_config_payload(
         vol_pct,
         vol_muted,
         vol_caps,
+        remote_caps,
     )
     attrs: dict[str, Any] = {
         "active_slot": active_slot,
@@ -594,6 +661,7 @@ def build_remote_config_payload(
         "vol_pct": vol_pct,
         "vol_muted": vol_muted,
         "vol_caps": vol_caps,
+        "remote_caps": remote_caps,
         "rev": rem_rev,
         "payload": rem_payload,
     }
@@ -731,6 +799,69 @@ async def _async_dispatch_platform_nav_cmd(
         )
 
 
+def _build_remote_text_call(
+    hass: HomeAssistant,
+    slot_info: Mapping[str, str],
+    transport: str,
+    clean: str,
+) -> tuple[str, str, dict[str, Any]] | None:
+    remote_ent = str(slot_info.get("remote_entity") or "")
+    mp_ent = str(slot_info.get("media_player_entity") or "")
+    if transport in ("androidtv_remote", "roku"):
+        if not remote_ent.startswith("remote."):
+            return None
+        prefix = "text:" if transport == "androidtv_remote" else "Lit_"
+        return ("remote", "send_command", {ATTR_ENTITY_ID: remote_ent, "command": f"{prefix}{clean}"})
+    if transport == "apple_tv":
+        if not hass.services.has_service("apple_tv", "set_keyboard_text"):
+            return None
+        cfg_id = _resolve_apple_tv_config_entry_id(hass, slot_info)
+        return (
+            ("apple_tv", "set_keyboard_text", {"config_entry_id": cfg_id, "text": clean})
+            if cfg_id
+            else None
+        )
+    mp_svc = _MP_TEXT_SERVICES.get(transport)
+    if mp_svc is None or not mp_ent.startswith("media_player.") or not hass.services.has_service(*mp_svc):
+        return None
+    if transport == "adb":
+        escaped = shlex.quote(clean.replace(" ", "%s"))
+        return (mp_svc[0], mp_svc[1], {ATTR_ENTITY_ID: mp_ent, "command": f"input text {escaped}"})
+    if transport == "webostv":
+        return (
+            mp_svc[0],
+            mp_svc[1],
+            {
+                ATTR_ENTITY_ID: mp_ent,
+                "command": "com.webos.service.ime/insertText",
+                "payload": {"text": clean, "replace": False},
+            },
+        )
+    return (
+        mp_svc[0],
+        mp_svc[1],
+        {ATTR_ENTITY_ID: mp_ent, "method": "Input.SendText", "text": clean, "done": False},
+    )
+
+
+async def _async_dispatch_remote_text(
+    hass: HomeAssistant,
+    *,
+    slot_info: Mapping[str, str],
+    spec: _PlatformSpec,
+    text: str | None,
+) -> bool:
+    clean = _sanitize_remote_text(text)
+    if not clean or not spec.text_transport:
+        return False
+    svc_call = _build_remote_text_call(hass, slot_info, spec.text_transport, clean)
+    if svc_call is None:
+        return False
+    domain, service, payload = svc_call
+    await hass.services.async_call(domain, service, payload, blocking=False)
+    return True
+
+
 async def async_execute_remote_action(
     hass: HomeAssistant,
     coord: LatterCoordinator,
@@ -740,8 +871,9 @@ async def async_execute_remote_action(
     command: str | None = None,
     hold_secs: float | None = None,
     volume_level: float | None = None,
+    text: str | None = None,
 ) -> None:
-    """Execute a unified TV/AV remote slot switch, power, volume, navigation, or long-press command."""
+    """Execute a unified TV/AV remote slot switch, power, volume, text, navigation, or long-press command."""
     slots = coord.get_remote_slots()
     if not slots:
         return
@@ -770,6 +902,14 @@ async def async_execute_remote_action(
 
     platform = _resolve_slot_platform(hass, slot_info)
     spec = _PLATFORM_SPECS.get(platform, _DEFAULT_REMOTE_SPEC)
+    if norm_action == "send_text":
+        await _async_dispatch_remote_text(
+            hass,
+            slot_info=slot_info,
+            spec=spec,
+            text=text,
+        )
+        return
     effective_media_cmd = cmd_low if norm_action == "command" else norm_action
     if effective_media_cmd in (
         "volume_set",

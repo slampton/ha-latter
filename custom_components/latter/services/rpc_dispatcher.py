@@ -470,6 +470,7 @@ class LatterRpcDispatcher:
             command=str(data.get("command")) if data.get("command") is not None else None,
             hold_secs=hold_val,
             volume_level=vol_level,
+            text=str(data.get("text")) if data.get("text") is not None else None,
         )
 
     async def _rpc_intercom_broadcast(

@@ -19,6 +19,7 @@ from custom_components.latter.media.playback import (
 )
 from custom_components.latter.protocol_codec import DomainPayloadPacker
 from custom_components.latter.remotes import (
+    REM_CAP_TEXT_INPUT,
     REM_VOL_HAS_LEVEL,
     REM_VOL_MUTE,
     REM_VOL_SET,
@@ -1145,3 +1146,243 @@ async def test_partial_supported_features_with_sibling_remote_volume_parity() ->
     assert build_remote_config_payload(coord_override)[1]["vol_caps"] == (REM_VOL_SET | REM_VOL_HAS_LEVEL)
     await async_execute_remote_action(hass, coord_override, slot=1, action="volume_mute")
     assert hass._calls == []
+
+
+@pytest.mark.parametrize(
+    ("platform", "remote_ent", "mp_ent", "services", "cfg_entry_id", "expected_caps"),
+    [
+        ("androidtv_remote", "remote.shield", "media_player.shield", set(), "", REM_CAP_TEXT_INPUT),
+        ("androidtv_remote", "", "media_player.shield", set(), "", 0),
+        ("roku", "remote.roku", "media_player.roku", set(), "", REM_CAP_TEXT_INPUT),
+        ("androidtv", "", "media_player.atv", {("androidtv", "adb_command")}, "", REM_CAP_TEXT_INPUT),
+        ("firetv", "", "media_player.fire", set(), "", 0),
+        (
+            "apple_tv",
+            "remote.atv",
+            "media_player.atv",
+            {("apple_tv", "set_keyboard_text")},
+            "atv_cfg_1",
+            REM_CAP_TEXT_INPUT,
+        ),
+        ("apple_tv", "remote.atv", "media_player.atv", {("apple_tv", "set_keyboard_text")}, "", 0),
+        ("apple_tv", "remote.atv", "media_player.atv", set(), "atv_cfg_1", 0),
+        ("webostv", "", "media_player.lg_tv", {("webostv", "command")}, "", REM_CAP_TEXT_INPUT),
+        ("webostv", "", "media_player.lg_tv", set(), "", 0),
+        ("kodi", "", "media_player.kodi", {("kodi", "call_method")}, "", REM_CAP_TEXT_INPUT),
+        ("kodi", "", "media_player.kodi", set(), "", 0),
+        ("denonavr", "", "media_player.marantz", {("denonavr", "get_command")}, "", 0),
+        ("braviatv", "remote.bravia", "media_player.bravia", set(), "", 0),
+        ("samsungtv", "remote.samsung", "media_player.samsung", set(), "", 0),
+        ("", "remote.ir_generic", "", set(), "", 0),
+    ],
+)
+def test_remote_caps_text_input_matrix(
+    platform: str,
+    remote_ent: str,
+    mp_ent: str,
+    services: set[tuple[str, str]],
+    cfg_entry_id: str,
+    expected_caps: int,
+) -> None:
+    """Verify remote_caps advertises REM_CAP_TEXT_INPUT iff the active slot supports text injection."""
+    hass = _make_fake_hass(services=services)
+    reg_entries: dict[str, Any] = {}
+    if cfg_entry_id:
+        for ent in (remote_ent, mp_ent):
+            if ent:
+                reg_entries[ent] = SimpleNamespace(platform=platform, config_entry_id=cfg_entry_id)
+    fake_reg = SimpleNamespace(async_get=lambda eid: reg_entries.get(eid))
+    coord = _make_fake_coord(
+        hass,
+        [
+            {
+                "name": "Target",
+                "remote_entity": remote_ent,
+                "media_player_entity": mp_ent,
+                "area_id": "living_area",
+                "state": "on",
+                "platform": platform,
+            }
+        ],
+    )
+    with patch("custom_components.latter.remotes.er.async_get", return_value=fake_reg):
+        _, attrs = build_remote_config_payload(coord)
+    assert attrs["remote_caps"] == expected_caps
+    assert attrs["payload"].split("\x1f")[10] == str(expected_caps)
+
+
+@pytest.mark.parametrize(
+    ("platform", "remote_ent", "mp_ent", "services", "cfg_entry_id", "raw_text", "expected_call"),
+    [
+        (
+            "androidtv_remote",
+            "remote.shield",
+            "media_player.shield",
+            set(),
+            "",
+            "  latter test... ",
+            ("remote", "send_command", {"entity_id": "remote.shield", "command": "text:latter test"}),
+        ),
+        (
+            "roku",
+            "remote.roku",
+            "media_player.roku",
+            set(),
+            "",
+            "Severance?!",
+            ("remote", "send_command", {"entity_id": "remote.roku", "command": "Lit_Severance"}),
+        ),
+        (
+            "androidtv",
+            "",
+            "media_player.fire_tv",
+            {("androidtv", "adb_command")},
+            "",
+            "the office!",
+            (
+                "androidtv",
+                "adb_command",
+                {"entity_id": "media_player.fire_tv", "command": "input text the%soffice"},
+            ),
+        ),
+        (
+            "firetv",
+            "",
+            "media_player.fire_tv",
+            {("androidtv", "adb_command")},
+            "",
+            "don't; reboot",
+            (
+                "androidtv",
+                "adb_command",
+                {
+                    "entity_id": "media_player.fire_tv",
+                    "command": "input text 'don'\"'\"'t;%sreboot'",
+                },
+            ),
+        ),
+        (
+            "apple_tv",
+            "remote.atv",
+            "media_player.atv",
+            {("apple_tv", "set_keyboard_text")},
+            "atv_cfg_42",
+            "Ted Lasso.",
+            (
+                "apple_tv",
+                "set_keyboard_text",
+                {"config_entry_id": "atv_cfg_42", "text": "Ted Lasso"},
+            ),
+        ),
+        (
+            "webostv",
+            "",
+            "media_player.lg_tv",
+            {("webostv", "command")},
+            "",
+            "nature\ndocs,",
+            (
+                "webostv",
+                "command",
+                {
+                    "entity_id": "media_player.lg_tv",
+                    "command": "com.webos.service.ime/insertText",
+                    "payload": {"text": "nature docs", "replace": False},
+                },
+            ),
+        ),
+        (
+            "kodi",
+            "",
+            "media_player.kodi",
+            {("kodi", "call_method")},
+            "",
+            "Inception.",
+            (
+                "kodi",
+                "call_method",
+                {"entity_id": "media_player.kodi", "method": "Input.SendText", "text": "Inception", "done": False},
+            ),
+        ),
+        (
+            "denonavr",
+            "",
+            "media_player.marantz",
+            {("denonavr", "get_command")},
+            "",
+            "ignored",
+            None,
+        ),
+        (
+            "androidtv_remote",
+            "remote.shield",
+            "media_player.shield",
+            set(),
+            "",
+            "  ...!?  \x00\x1f ",
+            None,
+        ),
+    ],
+)
+async def test_remote_send_text_across_platforms_and_sanitization(
+    platform: str,
+    remote_ent: str,
+    mp_ent: str,
+    services: set[tuple[str, str]],
+    cfg_entry_id: str,
+    raw_text: str,
+    expected_call: tuple[str, str, dict[str, Any]] | None,
+) -> None:
+    """Verify send_text sanitizes STT text and dispatches type-only injection per platform."""
+    hass = _make_fake_hass(services=services)
+    reg_entries: dict[str, Any] = {}
+    if cfg_entry_id:
+        for ent in (remote_ent, mp_ent):
+            if ent:
+                reg_entries[ent] = SimpleNamespace(platform=platform, config_entry_id=cfg_entry_id)
+    fake_reg = SimpleNamespace(async_get=lambda eid: reg_entries.get(eid))
+    coord = _make_fake_coord(
+        hass,
+        [
+            {
+                "name": "Target",
+                "remote_entity": remote_ent,
+                "media_player_entity": mp_ent,
+                "area_id": "living_area",
+                "state": "on",
+                "platform": platform,
+            }
+        ],
+    )
+    with patch("custom_components.latter.remotes.er.async_get", return_value=fake_reg):
+        await async_execute_remote_action(hass, coord, slot=1, action="send_text", text=raw_text)
+    if expected_call is None:
+        assert hass._calls == []
+    else:
+        assert hass._calls == [expected_call]
+
+
+async def test_remote_send_text_utf8_byte_cap() -> None:
+    """Verify send_text truncates cleanly at 120 UTF-8 bytes without splitting multi-byte chars."""
+    hass = _make_fake_hass()
+    coord = _make_fake_coord(
+        hass,
+        [
+            {
+                "name": "Shield TV",
+                "remote_entity": "remote.shield",
+                "media_player_entity": "media_player.shield",
+                "area_id": "living_area",
+                "state": "on",
+                "platform": "androidtv_remote",
+            }
+        ],
+    )
+    # 41 x 3-byte euro signs = 123 bytes -> cleanly capped to 40 x 3 = 120 bytes
+    await async_execute_remote_action(hass, coord, slot=1, action="send_text", text="€" * 41)
+    assert len(hass._calls) == 1
+    sent_cmd = hass._calls[0][2]["command"]
+    assert sent_cmd.startswith("text:")
+    sent_text = sent_cmd.removeprefix("text:")
+    assert len(sent_text.encode("utf-8")) <= 120
+    assert sent_text == "€" * 40

@@ -70,11 +70,12 @@ async def test_rpc_remote_action_parses_and_clamps_volume_level(
             command="",
             hold_secs=0.0,
             volume_level=expected_level,
+            text=None,
         )
 
 
 async def test_rpc_remote_action_hold_secs_and_nav_dispatch() -> None:
-    """Verify hold_secs clamping (0.0..5.0) and menu/back/home/long_press pass-through."""
+    """Verify hold_secs clamping (0.0..5.0), nav pass-through, and send_text pass-through."""
     hass = SimpleNamespace(services=SimpleNamespace(async_call=AsyncMock()), data={})
     dispatcher = LatterRpcDispatcher(hass)
     coord = _make_coord()
@@ -93,6 +94,7 @@ async def test_rpc_remote_action_hold_secs_and_nav_dispatch() -> None:
             command="home",
             hold_secs=5.0,
             volume_level=None,
+            text=None,
         )
 
         await dispatcher.async_dispatch(
@@ -108,6 +110,23 @@ async def test_rpc_remote_action_hold_secs_and_nav_dispatch() -> None:
             command="menu",
             hold_secs=0.0,
             volume_level=None,
+            text=None,
+        )
+
+        await dispatcher.async_dispatch(
+            coord,
+            RPC_REMOTE_ACTION,
+            {"slot": 1, "action": "send_text", "text": "latter test"},
+        )
+        exec_mock.assert_awaited_with(
+            hass,
+            coord,
+            slot=1,
+            action="send_text",
+            command=None,
+            hold_secs=None,
+            volume_level=None,
+            text="latter test",
         )
 
 
