@@ -44,7 +44,6 @@ test.describe("WCAG 2.2 AA axe-core, Light/Dark Themes, Mobile 360x800 & RTL E2E
         customizeHub: (hub) => {
           hub.issues = [
             {
-              issue_id: "iss_1",
               kind: "outdated_firmware",
               severity: "warning",
               subentry_id: "sub_desk",

@@ -438,8 +438,28 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
       ],
     };
     const pendingMap = new Map([
-      ["number.desk_vol", { state: "50", expires: Date.now() + 5000 }],
-      ["switch.expired", { state: "on", expires: Date.now() - 10 }],
+      [
+        "sub_desk:number.desk_vol",
+        {
+          subentryId: "sub_desk",
+          state: "50",
+          previousValue: "40",
+          seq: 1,
+          inFlightCount: 0,
+          expires: Date.now() + 5000,
+        },
+      ],
+      [
+        "sub_desk:switch.expired",
+        {
+          subentryId: "sub_desk",
+          state: "on",
+          previousValue: "off",
+          seq: 2,
+          inFlightCount: 0,
+          expires: Date.now() - 10,
+        },
+      ],
     ]);
     overlayPendingEntityStates(snap, pendingMap);
     assert.equal(pendingMap.size, 0, "Matching numeric state and expired entry must clear");
@@ -477,7 +497,7 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
     assert.equal(store.currentViewId, "photos");
   });
 
-  it("constructs STUDIO_REV=55 WS payloads with snapshot-isolated saves and expected_config_rev", async () => {
+  it("constructs STUDIO_REV=56 WS payloads with snapshot-isolated saves and expected_config_rev", async () => {
     const { store, wsLog } = createHeadlessStore();
     store.applyRoute({ prefix: "/latter", path: "devices/sub_desk/overview" });
 
@@ -495,10 +515,10 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
         config: { do_not_disturb: true },
         expected_config_rev: 7,
       },
-      studio_rev: 55,
+      studio_rev: 56,
     });
 
-    // System setting save on System scope sends `subentry_id: null` + `expected_config_rev` + `studio_rev: 55`
+    // System setting save on System scope sends `subentry_id: null` + `expected_config_rev` + `studio_rev: 56`
     wsLog.length = 0;
     store.applyRoute({ prefix: "/latter", path: "system/presence" });
     store.entity.stageSystemSetting("ble_away_timeout_s", 240, undefined, 60_000);
@@ -512,7 +532,7 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
         config: { ble_away_timeout_s: 240 },
         expected_config_rev: 3,
       },
-      studio_rev: 55,
+      studio_rev: 56,
     });
 
     // `studio_rev_mismatch` sets `studioRevMismatch = true`
@@ -531,7 +551,6 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
     const areaPillsCtrl: SharedControlItem = {
       key: "interface:pills:area control categories",
       pref_key: "area_categories",
-      tier: "interface",
       section: "interface",
       section_title: "Interface",
       name: "Area Control Categories",
@@ -848,7 +867,6 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
     const gamesCtrl: SharedControlItem = {
       key: "interface:pills:games",
       pref_key: "games_items",
-      tier: "interface",
       section: "interface",
       section_title: "Interface",
       name: "Games",
@@ -1256,7 +1274,6 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
     const glassBatchCtrl: SharedControlItem = {
       key: "display:select:glass_style",
       pref_key: "glass_style",
-      tier: "display",
       section: "display",
       section_title: "Display",
       name: "Glass Style",
@@ -1818,7 +1835,7 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
       "75",
       "Optimistic speaker_volume must hold across a stale command response",
     );
-    assert.equal(store.pendingEntityStates.has(speakerEid), true);
+    assert.equal(store.pendingEntityStates.has(`sub_desk:${speakerEid}`), true);
 
     // A stale subscription push must still keep the optimistic value
     store.ingestPayload(
@@ -1839,13 +1856,13 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
       false,
     );
     assert.equal(store.state?.speaker_volume?.state, "75");
-    assert.equal(store.pendingEntityStates.has(speakerEid), false);
+    assert.equal(store.pendingEntityStates.has(`sub_desk:${speakerEid}`), false);
 
     // On WS rejection, speaker_volume rolls back to its previous state ("75")
     failNext = true;
     await store.entity.espNumber(speakerEid, 90);
     assert.equal(store.state?.speaker_volume?.state, "75");
-    assert.equal(store.pendingEntityStates.has(speakerEid), false);
+    assert.equal(store.pendingEntityStates.has(`sub_desk:${speakerEid}`), false);
 
     // Updating volume_step_size overlays payload.speaker_volume.step
     const stepPayload = structuredClone(store.state!);
@@ -1903,7 +1920,7 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
     pendingCalls.shift()!.reject(new Error("latest drag 75 failed"));
     await p3;
     assert.equal(store.state?.speaker_volume?.state, "50");
-    assert.equal(store.pendingEntityStates.has(speakerEid), false);
+    assert.equal(store.pendingEntityStates.has(`sub_desk:${speakerEid}`), false);
 
     // A -> B -> A drag (50 -> 70 -> 50): stale "50" push while Call 1 (70) is in-flight must NOT clear pending
     const d1 = store.entity.espNumber(speakerEid, 70);
@@ -1918,7 +1935,7 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
       false,
     );
     assert.equal(
-      store.pendingEntityStates.has(speakerEid),
+      store.pendingEntityStates.has(`sub_desk:${speakerEid}`),
       true,
       "Pending entry must remain active while in-flight calls remain",
     );
@@ -1953,7 +1970,7 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
     );
     await d2;
     assert.equal(store.state?.speaker_volume?.state, "50");
-    assert.equal(store.pendingEntityStates.has(speakerEid), false);
+    assert.equal(store.pendingEntityStates.has(`sub_desk:${speakerEid}`), false);
   });
 
   it("rolls back all expanded device_group keys (protecting newer edits) and mirrors native_ble_tracking -> ble_auto_switch", async () => {
@@ -2196,10 +2213,13 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
 
     // hostDisconnected cancels pending debounce timer and clears pendingEntityStates
     store.shortcutModal = { ...store.shortcutModal, open: true };
-    store.pendingEntityStates.set("switch.desk_led", {
-      state: "on",
-      expires: Date.now() + 10_000,
+    store.pendingEntityStates.set("sub_desk:switch.desk_led", {
       subentryId: "sub_desk",
+      state: "on",
+      previousValue: "off",
+      seq: 1,
+      inFlightCount: 0,
+      expires: Date.now() + 10_000,
     });
     scheduleShortcutIconSearchDebounce(store, "bulb", 30);
     store.hostDisconnected();
@@ -2214,15 +2234,21 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
 
     // redirectInvalidDeviceRoute clears pendingEntityStates owned by the removed device
     store.applyRoute({ prefix: "/latter", path: "devices/sub_desk/overview" });
-    store.pendingEntityStates.set("switch.desk_led", {
-      state: "on",
-      expires: Date.now() + 10_000,
+    store.pendingEntityStates.set("sub_desk:switch.desk_led", {
       subentryId: "sub_desk",
-    });
-    store.pendingEntityStates.set("switch.pocket_led", {
       state: "on",
+      previousValue: "off",
+      seq: 1,
+      inFlightCount: 0,
       expires: Date.now() + 10_000,
+    });
+    store.pendingEntityStates.set("sub_pocket:switch.pocket_led", {
       subentryId: "sub_pocket",
+      state: "on",
+      previousValue: "off",
+      seq: 2,
+      inFlightCount: 0,
+      expires: Date.now() + 10_000,
     });
     const prevHistory = (globalThis as { history?: unknown }).history;
     const prevDispatch = (globalThis as { dispatchEvent?: unknown }).dispatchEvent;
@@ -2245,7 +2271,65 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
         (globalThis as { dispatchEvent?: unknown }).dispatchEvent = prevDispatch;
       }
     }
-    assert.equal(store.pendingEntityStates.has("switch.desk_led"), false);
-    assert.equal(store.pendingEntityStates.has("switch.pocket_led"), true);
+    assert.equal(store.pendingEntityStates.has("sub_desk:switch.desk_led"), false);
+    assert.equal(store.pendingEntityStates.has("sub_pocket:switch.pocket_led"), true);
+  });
+
+  it("isolates pendingEntityStates for two devices sharing the same entity_id", () => {
+    const { store } = createHeadlessStore();
+    const sharedEid = "light.shared_room";
+    const pendingMap = new Map([
+      [
+        `sub_desk:${sharedEid}`,
+        {
+          subentryId: "sub_desk",
+          state: "on",
+          previousValue: "off",
+          seq: 1,
+          inFlightCount: 1,
+          expires: Date.now() + 10_000,
+        },
+      ],
+      [
+        `sub_pocket:${sharedEid}`,
+        {
+          subentryId: "sub_pocket",
+          state: "off",
+          previousValue: "on",
+          seq: 2,
+          inFlightCount: 1,
+          expires: Date.now() + 10_000,
+        },
+      ],
+    ]);
+
+    const deskSnap = structuredClone(store.state!);
+    deskSnap.subentry_id = "sub_desk";
+    deskSnap.esphome = {
+      sections: [
+        {
+          id: "lights",
+          title: "Lights",
+          items: [{ entity_id: sharedEid, domain: "light", name: "Shared", state: "off" }],
+        },
+      ],
+    };
+    overlayPendingEntityStates(deskSnap, pendingMap);
+    assert.equal(deskSnap.esphome?.sections?.[0]?.items[0]?.state, "on");
+
+    const pocketSnap = structuredClone(store.state!);
+    pocketSnap.subentry_id = "sub_pocket";
+    pocketSnap.esphome = {
+      sections: [
+        {
+          id: "lights",
+          title: "Lights",
+          items: [{ entity_id: sharedEid, domain: "light", name: "Shared", state: "on" }],
+        },
+      ],
+    };
+    overlayPendingEntityStates(pocketSnap, pendingMap);
+    assert.equal(pocketSnap.esphome?.sections?.[0]?.items[0]?.state, "off");
+    assert.equal(pendingMap.size, 2);
   });
 });

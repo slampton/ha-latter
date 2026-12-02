@@ -23,10 +23,11 @@ class TestLiveConditionalRows(unittest.TestCase):
             import { overlayPendingEntityStates } from "./src/state/group-overlay.js";
             const pending = new Map();
             const payload = (state) => ({
+              subentry_id: "sub_x",
               esphome: { sections: [{ id: "voice", title: "voice", items: [{ entity_id: "select.x_wake_word_mode", domain: "select", name: "Wake word mode", state }] }] },
             });
             const out = {};
-            pending.set("select.x_wake_word_mode", { state: "Always On", expires: Date.now() + 5000 });
+            pending.set("sub_x:select.x_wake_word_mode", { subentryId: "sub_x", state: "Always On", previousValue: "Disabled", seq: 1, inFlightCount: 0, expires: Date.now() + 5000 });
             let p = payload("Disabled");
             overlayPendingEntityStates(p, pending);
             out.staleAnswer = p.esphome.sections[0].items[0].state;
@@ -35,11 +36,11 @@ class TestLiveConditionalRows(unittest.TestCase):
             overlayPendingEntityStates(p, pending);
             out.confirmed = p.esphome.sections[0].items[0].state;
             out.clearedAfterConfirm = pending.size;
-            pending.set("number.x_volume", { state: "70", expires: Date.now() + 5000 });
-            p = { esphome: { sections: [{ id: "sound", title: "sound", items: [{ entity_id: "number.x_volume", domain: "number", name: "Volume", state: "70.0" }] }] } };
+            pending.set("sub_x:number.x_volume", { subentryId: "sub_x", state: "70", previousValue: "50", seq: 2, inFlightCount: 0, expires: Date.now() + 5000 });
+            p = { subentry_id: "sub_x", esphome: { sections: [{ id: "sound", title: "sound", items: [{ entity_id: "number.x_volume", domain: "number", name: "Volume", state: "70.0" }] }] } };
             overlayPendingEntityStates(p, pending);
             out.numericMatch = pending.size;
-            pending.set("select.x_wake_word_mode", { state: "Always On", expires: Date.now() - 1 });
+            pending.set("sub_x:select.x_wake_word_mode", { subentryId: "sub_x", state: "Always On", previousValue: "Disabled", seq: 3, inFlightCount: 0, expires: Date.now() - 1 });
             p = payload("Disabled");
             overlayPendingEntityStates(p, pending);
             out.expired = [p.esphome.sections[0].items[0].state, pending.size];

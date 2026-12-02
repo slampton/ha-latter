@@ -214,12 +214,12 @@ export interface DevicePendingBucket {
 }
 
 export interface PendingEntityEntry {
+  subentryId: string;
   state: string;
-  previousValue?: string;
+  previousValue: string;
+  seq: number;
+  inFlightCount: number;
   expires: number;
-  subentryId?: string;
-  seq?: number;
-  inFlightCount?: number;
 }
 
 export interface PendingDomRevert {

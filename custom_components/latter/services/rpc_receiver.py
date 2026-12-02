@@ -15,6 +15,11 @@ from homeassistant.core import Event, EventStateChangedData, HomeAssistant, call
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.event import async_call_later, async_track_state_change_event
 
+from ..const import (
+    OUTBOX_ENTITY_NAME,
+    OUTBOX_ENTITY_SUFFIX,
+    OUTBOX_UNIQUE_ID_MARKER,
+)
 from ..coordinator import LatterCoordinator, register_rpc_receiver_factory
 from ..identity import find_device_entity_by_suffix
 from .rpc_dispatcher import async_dispatch_bound_rpc
@@ -31,9 +36,9 @@ _HEADER_PARTS_COUNT: int = 3
 _MAX_BOOT_ID_HEX_LEN: int = 16
 _HEX_CHARS: frozenset[str] = frozenset("0123456789abcdefABCDEF")
 
-RPC_OUTBOX_SUFFIXES: tuple[str, ...] = ("_system_rpc_outbox",)
-RPC_OUTBOX_ORIGINAL_NAMES: tuple[str, ...] = ("System: RPC Outbox",)
-RPC_OUTBOX_UNIQUE_ID_SUFFIXES: tuple[str, ...] = ("/text_sensor/System: RPC Outbox",)
+RPC_OUTBOX_SUFFIXES: tuple[str, ...] = (OUTBOX_ENTITY_SUFFIX,)
+RPC_OUTBOX_ORIGINAL_NAMES: tuple[str, ...] = (OUTBOX_ENTITY_NAME,)
+RPC_OUTBOX_UNIQUE_ID_SUFFIXES: tuple[str, ...] = (OUTBOX_UNIQUE_ID_MARKER,)
 
 
 @dataclass(slots=True)

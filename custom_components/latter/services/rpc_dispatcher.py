@@ -26,7 +26,6 @@ from ..areas.catalogs import (
     get_areas_summary,
     get_home_wide_entities,
 )
-from ..areas.curation import get_home_alarm_summary
 from ..const import (
     ALL_RPC_METHODS,
     CONF_ALARM_ENTITY,
@@ -456,6 +455,7 @@ class LatterRpcDispatcher:
             manifest_raw=str(data.get("manifest") or "").strip(),
             prefs_seq=max(0, parse_int(data.get("prefs_seq"), 0)),
             dirty_prefs=str(data.get("dirty_prefs") or ""),
+            client_seq=max(0, parse_int(data.get("client_seq"), 0)),
         )
 
     async def _rpc_device_telemetry(
@@ -523,8 +523,13 @@ class LatterRpcDispatcher:
     ) -> None:
         base_seq = max(0, parse_int(data.get("base_seq"), 0))
         changes = str(data.get("changes") or "")
+        boot_id = str(data.get("boot_id") or "").strip()
+        client_seq = max(0, parse_int(data.get("client_seq"), 0))
         await coord.async_handle_set_device_prefs(
-            base_seq=base_seq, changes_raw=changes
+            base_seq=base_seq,
+            changes_raw=changes,
+            boot_id=boot_id,
+            client_seq=client_seq,
         )
 
     async def _rpc_timer_alarm_state(
@@ -833,6 +838,7 @@ class LatterRpcDispatcher:
             items=items,
             is_area_slots=(mode != "areas"),
             req_id=req_id,
+            area_id="" if mode == "areas" else (eff_area_id or ""),
         )
 
     async def _rpc_area_action(
@@ -885,15 +891,9 @@ class LatterRpcDispatcher:
             level=level,
             provided_code=code,
         )
-        track_eid = entity_id
-        if track_eid == "home_hub.alarm" or (not track_eid and action in _ALL_ALARM_VERBS):
-            mapped = get_home_alarm_summary(
-                self.hass, get_global_config(self.hass).get(CONF_ALARM_ENTITY)
-            )["entity_id"]
-            track_eid = str(mapped or track_eid)
         await _async_wait_state_change_or_timeout(
             self.hass,
-            track_eid,
+            entity_id,
             async_execute_area_action(
                 self.hass,
                 entity_id=entity_id,
@@ -920,10 +920,16 @@ class LatterRpcDispatcher:
         sys_obj = get_latter_system(self.hass)
         if sys_obj is not None:
             await async_refresh_hub_calendar(
-                sys_obj, days=_DEFAULT_CALENDAR_FETCH_DAYS, coalesce=True
+                sys_obj,
+                days=_DEFAULT_CALENDAR_FETCH_DAYS,
+                coalesce=True,
+                exclude_subentry_id=coord.subentry_id,
             )
         else:
-            await coord.async_refresh_calendar_agenda(days=_DEFAULT_CALENDAR_FETCH_DAYS)
+            await coord.async_refresh_calendar_agenda(
+                days=_DEFAULT_CALENDAR_FETCH_DAYS,
+                exclude_subentry_id=coord.subentry_id,
+            )
 
         await async_push_calendar_window(
             self.hass,
@@ -989,13 +995,17 @@ class LatterRpcDispatcher:
                 translation_placeholders={"hex_color": raw_hex},
             )
         name = str(data.get("name") or f"Custom ({raw_hex})").strip()
+        boot_id = str(data.get("boot_id") or "").strip()
+        client_seq = max(0, parse_int(data.get("client_seq"), 0))
 
-        await coord.async_mutate_device_config(
-            lambda cur: {
-                **cur,
+        await coord.async_update_device_prefs(
+            {
                 CONF_DEVICE_CUSTOM_COLOR: raw_hex,
                 "color_profile": "Custom",
-            }
+            },
+            force_bump=True,
+            boot_id=boot_id,
+            client_seq=client_seq,
         )
         async with get_system_config_lock(self.hass):
             global_cfg = get_global_config(self.hass)

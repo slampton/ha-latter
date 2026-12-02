@@ -188,7 +188,7 @@ export function renderSystemPresenceView(store: StudioStore): TemplateResult {
                 if (row?.winning_rssi !== null && row?.winning_rssi !== undefined) {
                   const distPart =
                     row.closest_distance_m !== null && row.closest_distance_m !== undefined
-                      ? ` (~${fmtDistance(row.closest_distance_m, store.hass, row.closest_distance_ft)})`
+                      ? ` (~${fmtDistance(row.closest_distance_m, store.hass)})`
                       : "";
                   parts.push(
                     store.t("presence_sys.ble_dbm", {
@@ -737,7 +737,7 @@ export function renderSystemPresenceView(store: StudioStore): TemplateResult {
                               : store.t("signal.no_reading");
                           const distPart =
                             row.distance_m !== null && row.distance_m !== undefined
-                              ? ` • ~${fmtDistance(row.distance_m, store.hass, row.distance_ft)}`
+                              ? ` • ~${fmtDistance(row.distance_m, store.hass)}`
                               : "";
                           const agePart =
                             row.age_seconds !== null && row.age_seconds !== undefined

@@ -38,7 +38,6 @@ function buildSystemControls(hub: MockHubState): SharedControlItem[] {
     {
       key: "power:switch:do_not_disturb",
       pref_key: "do_not_disturb",
-      tier: "behavior",
       section: "power",
       section_title: "Power",
       name: "Do not disturb",
@@ -49,7 +48,6 @@ function buildSystemControls(hub: MockHubState): SharedControlItem[] {
     {
       key: "voice:select:wake_word_mode",
       pref_key: "wake_word_mode",
-      tier: "behavior",
       section: "audio",
       section_title: "Audio",
       name: "Wake word mode",
@@ -60,7 +58,6 @@ function buildSystemControls(hub: MockHubState): SharedControlItem[] {
     {
       key: "display:select:auto_brightness_mode",
       pref_key: "auto_brightness_mode",
-      tier: "behavior",
       section: "display",
       section_title: "Display",
       name: "Auto brightness mode",
@@ -71,7 +68,6 @@ function buildSystemControls(hub: MockHubState): SharedControlItem[] {
     {
       key: "display:select:glass_style",
       pref_key: "glass_style",
-      tier: "display",
       section: "display",
       section_title: "Display",
       name: "Glass Style",
@@ -82,7 +78,6 @@ function buildSystemControls(hub: MockHubState): SharedControlItem[] {
     {
       key: "interface:pills:area_categories",
       pref_key: "area_categories",
-      tier: "interface",
       section: "interface",
       section_title: "Interface",
       name: "Area control categories",

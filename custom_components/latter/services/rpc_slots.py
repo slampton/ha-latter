@@ -31,13 +31,13 @@ from ..const import (
     target_kind,
 )
 from ..coordinator import LatterCoordinator, resolve_coordinator
-from ..feeds import async_fetch_calendar_window, discover_calendars
+from ..feeds import discover_calendars
 from ..hub_registry import get_domain_data, iter_coordinators, peek_global_config
 from ..identity import esphome_service
 from ..media.linking import resolve_ma_counterpart_entity
 from ..media.tts_queue import async_announce_on_targets
 from ..presence.ble_fabric import get_ble_fabric
-from ..protocol_codec import pack_calendar_window_chunks, utf8_safe_truncate
+from ..protocol_codec import utf8_safe_truncate
 from ..repairs_keys import slot_push_failing_issue_id
 
 _LOGGER = logging.getLogger(__name__)
@@ -66,6 +66,7 @@ class BrowseSlotOptions(TypedDict, total=False):
     items: list[dict[str, object]]
     is_area_slots: bool
     req_id: int
+    area_id: str
     total_items_override: int | None
     items_offset: int
 
@@ -297,9 +298,12 @@ async def async_push_browse_slots(
         )
         return
 
+    push_seq = coord.next_slots_push_seq()
     payload: dict[str, object] = {
         "is_area_slots": is_area_slots,
         "req_id": max(0, int(opts.get("req_id", 0))),
+        "push_seq": push_seq,
+        "area_id": str(opts.get("area_id") or ""),
         "mode": str(mode),
         "page": clamped_page,
         "total_pages": total_pages,
@@ -308,9 +312,15 @@ async def async_push_browse_slots(
     fail_counts = get_domain_data(hass).slot_push_failures
     fail_key = coord.subentry_id
     try:
-        await hass.services.async_call(
-            "esphome", esphome_action, payload, blocking=True
-        )
+        async with coord.slots_push_lock:
+            if (
+                push_seq != coord.slots_push_seq
+                or getattr(coord, "_cleaned_up", False)
+            ):
+                return
+            await hass.services.async_call(
+                "esphome", esphome_action, payload, blocking=True
+            )
         if fail_counts.pop(fail_key, 0) >= _SLOT_PUSH_REPAIR_THRESHOLD:
             ir.async_delete_issue(hass, DOMAIN, slot_push_failing_issue_id(fail_key))
     except Exception as err:  # noqa: BLE001
@@ -478,6 +488,7 @@ async def async_push_active_area_entities(
         page_size=coord.card_slot_capacity,
         items=items,
         is_area_slots=True,
+        area_id=coord.active_area_id or "",
     )
 
 
@@ -581,57 +592,17 @@ async def async_push_calendar_window(
     req_id: int = 0,
     **opts: Unpack[CalendarWindowOptions],
 ) -> None:
-    """Fetch a bounded date window of calendar events and push chunks to `latter_set_calendar_view`."""
+    """Delegate calendar window fetch & chunk push directly to `coord.async_push_calendar_window`."""
+    _ = hass
     start_raw = str(opts.get("start_date_raw", "") or "")
     end_raw = str(opts.get("end_date_raw", "") or "")
     days = int(opts.get("days", _DEFAULT_CALENDAR_WINDOW_DAYS) or _DEFAULT_CALENDAR_WINDOW_DAYS)
-    push_fn = getattr(coord, "async_push_calendar_window", None)
-    if callable(push_fn):
-        await push_fn(
-            req_id=req_id,
-            start_date_raw=start_raw,
-            end_date_raw=end_raw,
-            days=days,
-        )
-        return
-
-    today = dt_util.now().date()
-    start_d = dt_util.parse_date(start_raw) if start_raw else None
-    end_d = dt_util.parse_date(end_raw) if end_raw else None
-    if start_d is None:
-        start_d = today - timedelta(days=_DEFAULT_PAST_CALENDAR_DAYS)
-    if end_d is None or end_d < start_d:
-        end_d = today + timedelta(
-            days=max(_MIN_FUTURE_CALENDAR_DAYS, days + 7)
-        )
-        if end_d < start_d:
-            end_d = start_d + timedelta(days=_MIN_FUTURE_CALENDAR_DAYS)
-    if (end_d - start_d).days > _MAX_CALENDAR_WINDOW_DAYS:
-        end_d = start_d + timedelta(days=_MAX_CALENDAR_WINDOW_DAYS)
-    coord.last_cal_window = (start_d, end_d)
-
-    esphome_action = esphome_service(
-        hass, coord.esphome_device_id, "latter_set_calendar_view"
-    )
-    if esphome_action is None:
-        return
-    window_events = await async_fetch_calendar_window(
-        hass, coord.calendar_entities, start_d, end_d
-    )
-    chunks = pack_calendar_window_chunks(
-        window_events,
-        start_d.isoformat(),
-        end_d.isoformat(),
+    await coord.async_push_calendar_window(
         req_id=req_id,
+        start_date_raw=start_raw,
+        end_date_raw=end_raw,
+        days=days,
     )
-    for chunk in chunks:
-        try:
-            await hass.services.async_call(
-                "esphome", esphome_action, chunk, blocking=True
-            )
-        except Exception as err:  # noqa: BLE001
-            _LOGGER.debug("esphome.%s failed: %s", esphome_action, err)
-            break
 
 
 _RRULE_RE = re.compile(
@@ -806,7 +777,9 @@ async def async_execute_calendar_create_event(
             "calendar", "create_event", payload, blocking=True, context=Context()
         )
 
-    await coord.async_refresh_calendar_agenda()
+    await coord.async_refresh_calendar_agenda(
+        exclude_subentry_id=coord.subentry_id
+    )
     win_start_raw, win_end_raw = _resolve_post_create_window(
         coord.last_cal_window, dtstart_val, dtend_val
     )
@@ -864,7 +837,9 @@ async def async_execute_calendar_delete_event(
             translation_key="not_supported",
         )
 
-    await coord.async_refresh_calendar_agenda()
+    await coord.async_refresh_calendar_agenda(
+        exclude_subentry_id=coord.subentry_id
+    )
     prev_win = coord.last_cal_window
     await async_push_calendar_window(
         hass,

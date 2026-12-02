@@ -252,15 +252,12 @@ export function fmtPercent(
 export function fmtDistance(
   meters: number | null | undefined,
   hass?: HomeAssistant | null,
-  feet?: number | null,
 ): string {
+  if (meters === null || meters === undefined || !Number.isFinite(Number(meters))) return "—";
   const isImperial = hass?.config?.unit_system?.length === "mi";
   const { locale, useGrouping } = resolveNumberLocaleAndGrouping(hass);
   if (isImperial) {
-    const hasFeet = feet !== null && feet !== undefined && Number.isFinite(Number(feet));
-    const hasMeters = meters !== null && meters !== undefined && Number.isFinite(Number(meters));
-    if (!hasFeet && !hasMeters) return "—";
-    const ft = hasFeet ? Number(feet) : Number(meters) * 3.28084;
+    const ft = Number(meters) * 3.28084;
     try {
       return getNumberFormatter(locale, {
         style: "unit",
@@ -272,7 +269,6 @@ export function fmtDistance(
       return `${ft.toFixed(1)} ft`;
     }
   }
-  if (meters === null || meters === undefined || !Number.isFinite(Number(meters))) return "—";
   const m = Number(meters);
   try {
     return getNumberFormatter(locale, {

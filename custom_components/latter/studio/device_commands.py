@@ -503,7 +503,7 @@ def _apply_wallpaper_pool_locked(
         coordinator.set_configured_wallpaper_source("")
     if cycle_minutes is not None:
         merged[CONF_WALLPAPER_CYCLE_MINUTES] = max(0, int(cycle_minutes))
-    coordinator.update_device_config(merged)
+    coordinator.update_device_config(merged, mark_applied=True)
     coordinator.bind_wallpaper_cycle_timer()
 
 
@@ -539,7 +539,7 @@ def _apply_screensaver_pool_locked(
         merged[CONF_SCREENSAVER_CYCLE_MINUTES] = max(0, int(cycle_minutes))
     if shuffle is not None:
         merged[CONF_SCREENSAVER_SHUFFLE] = bool(shuffle)
-    coordinator.update_device_config(merged)
+    coordinator.update_device_config(merged, mark_applied=True)
     coordinator.bind_screensaver_cycle_timer()
 
 

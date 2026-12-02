@@ -1193,6 +1193,20 @@ class LatterNativeBleTracker:
         fabric = get_active_ble_fabric(self.hass)
         if self._prune_expired_matched_ble_addresses(now_mono) and fabric is not None:
             fabric.sync_tracker_addresses()
+        prune_cutoff = 2.0 * SURVEY_RETENTION_SECONDS
+        for stale_src in [
+            src
+            for src, st in self._scanner_states.items()
+            if (now_mono - st.last_obs_time) > prune_cutoff
+        ]:
+            self._scanner_states.pop(stale_src, None)
+            self._last_adv_ts_by_scanner.pop(stale_src, None)
+        for stale_unmapped in [
+            src
+            for src, (_rssi, ts) in self._unmapped_rssi.items()
+            if (now_mono - ts) > prune_cutoff
+        ]:
+            self._unmapped_rssi.pop(stale_unmapped, None)
         ref_mono = max(
             self.last_packet_monotonic if self.last_packet_monotonic > 0.0 else self._started_monotonic,
             self._ble_wake_monotonic,
@@ -1204,6 +1218,7 @@ class LatterNativeBleTracker:
         self._cancel_wake_coalesce_timer()
         self.is_away = True
         self.current_area_id = None
+        self.closest_scanner = ""
         self.match_method = ""
         self._awaiting_fresh_wake_lock = False
         self.winning_rssi = None
@@ -1330,7 +1345,6 @@ class LatterNativeBleTracker:
             obs_sample = (int(un_raw), float(un_raw), max(0.0, now - un_ts))
 
         raw_rssi: int | None = None
-        filtered_rssi: float | None = None
         effective_rssi: int | None = None
         dist_m: float | None = None
         age_s: int | None = None
@@ -1339,7 +1353,6 @@ class LatterNativeBleTracker:
         packet_rate_hz: float | None = None
         if obs_sample is not None and obs_sample[2] <= SURVEY_RETENTION_SECONDS:
             raw_rssi, x_val, elapsed = obs_sample
-            filtered_rssi = round(x_val, 1)
             norm_dbm = x_val + offset_db - ref_shift
             effective_rssi = round(norm_dbm)
             dist_m = rssi_to_distance_m(norm_dbm, attenuation=self._attenuation)
@@ -1367,7 +1380,6 @@ class LatterNativeBleTracker:
             "area_id": area_id,
             "area_name": area_obj.name if area_obj else "",
             "raw_rssi": raw_rssi,
-            "filtered_rssi": filtered_rssi,
             "offset_db": offset_db,
             "effective_rssi": effective_rssi,
             "distance_m": dist_m,
@@ -1438,12 +1450,6 @@ class LatterNativeBleTracker:
         ambiguous_bound_mac: bool = False,
     ) -> None:
         """Process incoming BLE advertisement callback from an ESPHome BLE proxy."""
-        if not self._matches_target_device(
-            service_info,
-            allow_ibeacon_fallback=allow_ibeacon_fallback,
-            ambiguous_bound_mac=ambiguous_bound_mac,
-        ):
-            return
         rssi_int = safe_rssi_int(getattr(service_info, "rssi", None))
         source = str(getattr(service_info, "source", "") or "")
         if rssi_int is None or not source or rssi_int <= _MIN_VALID_RSSI_DBM:
@@ -1452,6 +1458,12 @@ class LatterNativeBleTracker:
         now_mono = time.monotonic()
         obs_mono = float(adv_ts) if adv_ts is not None else now_mono
         if adv_ts is not None and (now_mono - obs_mono) > SURVEY_RETENTION_SECONDS:
+            return
+        if not self._matches_target_device(
+            service_info,
+            allow_ibeacon_fallback=allow_ibeacon_fallback,
+            ambiguous_bound_mac=ambiguous_bound_mac,
+        ):
             return
         self._ingest_proxy_observation(source, rssi_int, obs_mono, source)
 
@@ -1526,6 +1538,8 @@ class LatterNativeBleTracker:
             self._unmapped_rssi[norm_source] = (int(rssi), obs_time)
             if self._area_signatures and (eval_now - obs_time) <= STALE_PROXY_SECONDS:
                 self._evaluate_best_area(eval_now, norm_source)
+            elif (fabric := get_active_ble_fabric(self.hass)) is not None:
+                fabric.emit_survey_delta(self)
             return
 
         self._unmapped_rssi.pop(norm_source, None)

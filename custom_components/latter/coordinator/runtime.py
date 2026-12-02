@@ -43,8 +43,15 @@ class LatterDeviceRuntime:
             hass, STORAGE_VERSION, f"{STORAGE_KEY_PREFIX}.{entry_id}"
         )
         self._last_persisted_snapshot: dict[str, Any] | None = None
+        self._dirty: bool = False
+        self._closed: bool = False
         self.hello_manifest: dict[str, Any] = {}
         self.last_boot_id: str = ""
+
+    @property
+    def is_dirty(self) -> bool:
+        """Return True when a delayed runtime snapshot save is pending."""
+        return self._dirty
 
     async def async_load(self) -> dict[str, Any]:
         """Load persisted runtime state from disk."""
@@ -59,22 +66,50 @@ class LatterDeviceRuntime:
     @callback
     def schedule_save(self, snapshot_builder: Callable[[], dict[str, Any]]) -> None:
         """Persist runtime state to HA Store only when semantic values change."""
+        if self._closed:
+            return
         snap = snapshot_builder()
         if snap == self._last_persisted_snapshot:
             return
         self._last_persisted_snapshot = dict(snap)
+        self._dirty = True
         self.store.async_delay_save(
             snapshot_builder, delay=RUNTIME_SAVE_DELAY_SECONDS
         )
 
     async def async_flush(self, snapshot: dict[str, Any]) -> None:
-        """Immediately persist a runtime snapshot to disk (used by pre-backup hook)."""
+        """Immediately persist a runtime snapshot to disk and cancel any delayed save."""
+        if self._closed:
+            return
         self._last_persisted_snapshot = dict(snapshot)
+        self._dirty = False
         await self.store.async_save(snapshot)
+
+    async def async_flush_if_dirty(self, snapshot: dict[str, Any]) -> None:
+        """Flush immediately only when a delayed runtime save is pending."""
+        if self._dirty and not self._closed:
+            await self.async_flush(snapshot)
+
+    @callback
+    def close(self) -> None:
+        """Stop future saves and cancel any pending delayed/final-write store callbacks."""
+        self._closed = True
+        self._dirty = False
+        for attr in (
+            "_async_cleanup_delay_listener",
+            "_async_cleanup_final_write_listener",
+        ):
+            cancel_fn = getattr(self.store, attr, None)
+            if callable(cancel_fn):
+                cancel_fn()
+        make_ro = getattr(self.store, "make_read_only", None)
+        if callable(make_ro):
+            make_ro()
 
     def seed_snapshot(self, snapshot: dict[str, Any]) -> None:
         """Record the baseline snapshot after initial load."""
         self._last_persisted_snapshot = dict(snapshot)
+        self._dirty = False
 
     def apply_device_hello(
         self, boot_id: str, manifest_raw: str

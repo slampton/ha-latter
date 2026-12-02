@@ -725,24 +725,33 @@ async def async_push_music_lyrics(
 
     chunk_count = max(1, math.ceil(len(encoded_rows) / LYRICS_CHUNK_SIZE))
     safe_req_id = max(0, safe_int(req_id, 0))
+    push_seq = coordinator.next_lyrics_push_seq()
     try:
-        for chunk_idx in range(chunk_count):
-            chunk_slice = encoded_rows[
-                chunk_idx * LYRICS_CHUNK_SIZE : (chunk_idx + 1) * LYRICS_CHUNK_SIZE
-            ]
-            await hass.services.async_call(
-                "esphome",
-                esphome_action,
-                {
-                    "req_id": safe_req_id,
-                    "chunk_index": int(chunk_idx),
-                    "chunk_count": int(chunk_count),
-                    "track_key": clean_key,
-                    "synced": bool(synced and encoded_rows),
-                    "lines": "\x1e".join(chunk_slice),
-                },
-                blocking=True,
-            )
+        async with coordinator.lyrics_push_lock:
+            for chunk_idx in range(chunk_count):
+                if (
+                    push_seq != coordinator.lyrics_push_seq
+                    or getattr(coordinator, "_cleaned_up", False)
+                    or coordinator.is_rpc_outbox_unavailable()
+                ):
+                    return False
+                chunk_slice = encoded_rows[
+                    chunk_idx * LYRICS_CHUNK_SIZE : (chunk_idx + 1) * LYRICS_CHUNK_SIZE
+                ]
+                await hass.services.async_call(
+                    "esphome",
+                    esphome_action,
+                    {
+                        "req_id": safe_req_id,
+                        "push_seq": push_seq,
+                        "chunk_index": int(chunk_idx),
+                        "chunk_count": int(chunk_count),
+                        "track_key": clean_key,
+                        "synced": bool(synced and encoded_rows),
+                        "lines": "\x1e".join(chunk_slice),
+                    },
+                    blocking=True,
+                )
     except Exception as err:  # noqa: BLE001
         _LOGGER.debug(
             "esphome.%s failed for '%s': %s", esphome_action, coordinator.device_slug, err

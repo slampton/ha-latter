@@ -28,7 +28,9 @@ from ..areas.registry import (
 from ..hub_registry import (
     _is_irrelevant_registry_update,
     get_domain_data,
+    is_own_area_write_event,
     iter_coordinators,
+    mark_studio_ble_dirty,
 )
 from .area_fusion import (
     area_fusion_sensor_choices,
@@ -44,13 +46,11 @@ from .ble_registry import (
     IBEACON_PREFIX,
     SURVEY_RETENTION_SECONDS,
     clear_scanner_area_cache,
-    coerce_uint16,
     current_ble_scanners,
     extract_adv_ref_power_dbm,
     get_ble_proxy_area_ids,
     get_ble_signature_area_ids,
     mac_to_int,
-    normalize_uuid_hex,
     resolve_floor_info,
     set_scanner_area_cache_active,
 )
@@ -86,7 +86,6 @@ def build_survey_delta_payload(
     return {
         "type": "ble_survey_delta",
         "subentry_id": resolved_sub,
-        "device_slug": str(getattr(tracker, "raw_slug", "") or ""),
         "ble_survey_rows": tracker.get_scanner_calibration_telemetry(),
         "ble_packets_seen": int(getattr(tracker, "packets_seen", 0) or 0),
         "ble_closest_proxy": str(getattr(tracker, "closest_scanner", "") or ""),
@@ -126,38 +125,6 @@ def _extract_adv_keys(
     return adv_int, ibeacon_uuid, eddystone_uid, eddystone_ns
 
 
-def _ibeacon_event_matches_tracker(
-    tracker: LatterNativeBleTracker,
-    uuid_raw: str,
-    adv_int: int | None,
-    ev_major: int | None,
-    ev_minor: int | None,
-    *,
-    allow_ibeacon_fallback: bool = True,
-) -> bool:
-    if not (uuid_raw and uuid_raw == tracker._target_uuid_hex):
-        return False
-    expected_major, expected_minor = tracker._resolve_beacon_major_minor()
-    if tracker._explicit_major is not None or tracker._explicit_minor is not None:
-        if not allow_ibeacon_fallback:
-            return False
-        maj_ok = tracker._explicit_major is None or ev_major == expected_major
-        min_ok = tracker._explicit_minor is None or ev_minor == expected_minor
-        return maj_ok and min_ok
-
-    if tracker.owns_bound_mac_int(adv_int):
-        return True
-    if not allow_ibeacon_fallback:
-        return False
-    if expected_major is not None and expected_major >= 0 and ev_major != expected_major:
-        return False
-    return (
-        ev_minor == expected_minor
-        if (expected_minor is not None and expected_minor >= 0)
-        else not bool(tracker._esphome_device_id)
-    )
-
-
 def _person_owns_area_attribution(
     hass: HomeAssistant,
     person_entity: str,
@@ -171,16 +138,12 @@ def _person_owns_area_attribution(
         primary = resolve_person_primary_coordinator(
             hass, person_entity, coordinators=all_coords
         )
-        if primary is None:
+        if primary is None or primary.is_device_away():
             cache[p_low] = ""
         else:
-            p_bt = getattr(primary, "ble_tracker", None)
-            p_area = (
-                str(p_bt.current_area_id or "")
-                if (p_bt is not None and not primary.is_device_away())
-                else str(primary.get_current_area_and_distance()[1].get("area_id") or "")
+            cache[p_low] = str(
+                primary.get_current_area_and_distance()[1].get("area_id") or ""
             )
-            cache[p_low] = p_area
     return cache[p_low] == area_id
 
 
@@ -212,8 +175,10 @@ def _collect_area_tracker_occupants(
         if tracker.is_away or tracker.current_area_id != area_id:
             continue
         slug = tracker.raw_slug
-        occupants.append(slug)
         coord = resolved_coords.get(slug)
+        if coord is not None and coord.is_device_away():
+            continue
+        occupants.append(slug)
         p_ent = (
             str(getattr(coord, "assigned_person", "") or "").strip() if coord else ""
         )
@@ -329,9 +294,12 @@ class LatterBleFabric:
     @callback
     def _invalidate_caches(self, event: Any = None) -> None:
         """Invalidate scanner-to-Area caches, fusion index, and targeted fusion listeners."""
-        if event is not None and _is_irrelevant_registry_update(
-            str(getattr(event, "event_type", "") or ""),
-            getattr(event, "data", None),
+        if event is not None and (
+            is_own_area_write_event(self.hass, event)
+            or _is_irrelevant_registry_update(
+                str(getattr(event, "event_type", "") or ""),
+                getattr(event, "data", None),
+            )
         ):
             return
         clear_scanner_area_cache(self.hass)
@@ -365,6 +333,7 @@ class LatterBleFabric:
     @callback
     def notify_ble_areas_changed(self) -> None:
         """Notify entity platforms so newly BLE-mapped Areas get occupancy/occupants entities immediately."""
+        mark_studio_ble_dirty(self.hass)
         if not self._area_discovery_listeners:
             return
         active_areas = get_ble_proxy_area_ids(self.hass) | get_ble_signature_area_ids(
@@ -449,16 +418,20 @@ class LatterBleFabric:
     def _async_on_fusion_sensor_changed(
         self, event: Event[EventStateChangedData]
     ) -> None:
-        """Trigger occupancy re-evaluation when a tracked Area fusion sensor changes state."""
+        """Trigger occupancy re-evaluation when a tracked Area fusion sensor changes or is removed."""
         new_st = event.data.get("new_state")
         old_st = event.data.get("old_state")
-        if new_st is None or (old_st is not None and new_st.state == old_st.state):
+        if new_st is None:
+            if old_st is None:
+                return
+        elif old_st is not None and new_st.state == old_st.state:
             return
         self.notify_occupancy_listeners()
 
     @callback
     def notify_occupancy_listeners(self) -> None:
         """Notify all registered occupancy listeners with single-pass coordinator/Area batching."""
+        mark_studio_ble_dirty(self.hass)
         if not self._occupancy_listeners:
             return
         was_outer = self._batch_occ_cache is None
@@ -727,12 +700,6 @@ class LatterBleFabric:
         except Exception as err:  # noqa: BLE001
             _LOGGER.debug("Passive Bluetooth callback registration skipped: %s", err)
 
-        unsubs.append(
-            self.hass.bus.async_listen(
-                "esphome.ibeacon_seen", self._async_on_esphome_ibeacon_event
-            )
-        )
-
         @callback
         def _unsub_combined() -> None:
             for u in unsubs:
@@ -804,10 +771,14 @@ class LatterBleFabric:
         return out
 
     def _bound_mac_owner_ids(self, adv_int: int | None) -> set[int]:
-        """Return object IDs of registered trackers owning `adv_int` via static or dynamic MAC."""
+        """Return object IDs of registered trackers owning `adv_int` via static or dynamic MAC in O(1)."""
         if adv_int is None:
             return set()
-        return {id(t) for t in self._trackers if t.owns_bound_mac_int(adv_int)}
+        return {
+            id(t)
+            for t in self._trackers_by_mac.get(adv_int, ())
+            if t.owns_bound_mac_int(adv_int)
+        }
 
     @staticmethod
     def _allow_fallback_for_tracker(
@@ -819,36 +790,6 @@ class LatterBleFabric:
             or id(tracker) in owner_ids
             or bool(tracker.owns_bound_mac_int(adv_int))
         )
-
-    @callback
-    def _async_on_esphome_ibeacon_event(self, event: Any) -> None:
-        """Ingest custom `esphome.ibeacon_seen` bus events emitted by ESPHome BLE proxies."""
-        data = getattr(event, "data", {}) or {}
-        source = str(data.get("source") or data.get("scanner") or "").strip()
-        uuid_raw = normalize_uuid_hex(str(data.get("uuid") or ""))
-        rssi_int = safe_rssi_int(data.get("rssi"))
-        if not source or rssi_int is None or rssi_int <= _MIN_VALID_RSSI_DBM:
-            return
-        adv_addr = str(data.get("address") or data.get("mac") or "").strip().upper()
-        adv_int = mac_to_int(adv_addr) if adv_addr else None
-        candidates = self._candidate_trackers_for_keys(adv_int, uuid_raw)
-        if not candidates:
-            return
-        ev_major = coerce_uint16(data.get("major"))
-        ev_minor = coerce_uint16(data.get("minor"))
-        now_mono = time.monotonic()
-        owner_ids = self._bound_mac_owner_ids(adv_int)
-        for tracker in candidates:
-            allow_fallback = self._allow_fallback_for_tracker(tracker, adv_int, owner_ids)
-            if _ibeacon_event_matches_tracker(
-                tracker,
-                uuid_raw,
-                adv_int,
-                ev_major,
-                ev_minor,
-                allow_ibeacon_fallback=allow_fallback,
-            ):
-                tracker._ingest_proxy_observation(source, rssi_int, now_mono, source)
 
     @callback
     def _async_on_raw_ble_advertisement(self, service_info: object) -> None:
@@ -908,7 +849,9 @@ class LatterBleFabric:
     ) -> None:
         source, scanner_name, last_ts, now_mono = obs_ctx
         obs_mono = float(last_ts) if last_ts is not None else now_mono
-        is_stale = last_ts is not None and (now_mono - obs_mono) > SURVEY_RETENTION_SECONDS
+        is_stale = (
+            last_ts is not None and (now_mono - obs_mono) > SURVEY_RETENTION_SECONDS
+        )
         ble_dev, adv_data = pair
         mfg_data = getattr(adv_data, "manufacturer_data", {}) or {}
         svc_data = getattr(adv_data, "service_data", {}) or {}
@@ -916,6 +859,8 @@ class LatterBleFabric:
         if raw_rssi is None:
             raw_rssi = getattr(ble_dev, "rssi", None)
         rssi_int = safe_rssi_int(raw_rssi)
+        if rssi_int is None or rssi_int <= _MIN_VALID_RSSI_DBM:
+            return
         owner_ids = self._bound_mac_owner_ids(adv_int)
         ambiguous_mac = len(owner_ids) > 1
         det_rp = extract_adv_ref_power_dbm(adv_data, mfg_data, svc_data)
@@ -930,7 +875,7 @@ class LatterBleFabric:
             ):
                 continue
             tracker._record_matched_ble_address(addr_str, seed_scanners=False)
-            if is_stale or rssi_int is None or rssi_int <= _MIN_VALID_RSSI_DBM:
+            if is_stale:
                 continue
             if det_rp is not None:
                 tracker.detected_ref_power_dbm = det_rp
@@ -1075,21 +1020,14 @@ def get_all_areas_presence_summary(hass: HomeAssistant) -> list[dict[str, Any]]:
                 "area_name": area_entry.name,
                 "floor_id": getattr(area_entry, "floor_id", None) or "",
                 "floor_name": occ["floor_name"],
-                "has_ble_proxy": has_proxy,
                 "match_method": occ["match_method"],
                 "is_occupied": occ["is_occupied"],
-                "ble_occupied": occ["ble_occupied"],
-                "sensor_occupied": occ["sensor_occupied"],
                 "fusion_mode": occ["fusion_mode"],
                 "confidence_pct": occ["confidence_pct"],
-                "tracker_count": occ["tracker_count"],
-                "occupied_by": occ["occupied_by"],
                 "occupant_names": occ["occupant_names"],
-                "persons": occ["persons"],
                 "active_sensors": occ["active_sensors"],
                 "available_sensors": occ["available_sensors"],
                 "unavailable_sensors": occ["unavailable_sensors"],
-                "closest_device": occ["closest_device"] or "",
                 "winning_rssi": occ["winning_rssi"],
                 "closest_distance_m": occ["closest_distance_m"],
                 "fusion_threshold_pct": int(

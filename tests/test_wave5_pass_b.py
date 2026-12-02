@@ -1,0 +1,619 @@
+"""Regression tests for Wave 5 Pass B: Protocol v3 echo loops, coordinator/hub/BLE/Studio invariants."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import time
+from typing import Any
+from unittest.mock import AsyncMock, MagicMock, patch
+
+from homeassistant.core import Event, SupportsResponse
+from homeassistant.helpers import device_registry as dr
+
+from custom_components.latter.const import (
+    CONF_BLE_AUTO_SWITCH,
+    CONF_DEVICE_CUSTOM_COLOR,
+    CONF_NATIVE_BLE_TRACKING,
+    DEFAULT_BLE_BEACON_UUID,
+    MIN_FIRMWARE_CORE_REV,
+    STUDIO_REV,
+)
+from custom_components.latter.feeds import (
+    apply_coordinator_calendar_snapshot,
+    apply_coordinator_weather_snapshot,
+)
+from custom_components.latter.hub_registry import (
+    get_domain_data,
+    is_own_area_write_event,
+    mark_studio_ble_dirty,
+    peek_domain_data,
+    register_studio_subscriber,
+)
+from custom_components.latter.hub_sync import (
+    _get_feed_runtime,
+    seed_bedtime_schedule_trackers,
+)
+from custom_components.latter.media.lyrics import async_push_music_lyrics
+from custom_components.latter.media.state_payload import build_active_media_payload
+from custom_components.latter.presence.ble_fabric import (
+    build_survey_delta_payload,
+    get_all_areas_presence_summary,
+    get_ble_fabric,
+)
+from custom_components.latter.presence.ble_tracker import (
+    SURVEY_RETENTION_SECONDS,
+    LatterNativeBleTracker,
+)
+from custom_components.latter.protocol_codec import V3Records
+from custom_components.latter.services.rpc_dispatcher import async_dispatch_bound_rpc
+from custom_components.latter.services.rpc_slots import async_push_browse_slots
+from custom_components.latter.studio.payload import (
+    build_studio_state_payload,
+    compute_controls_signature,
+)
+from custom_components.latter.studio.system_commands import _cmd_clear_internal_logs
+from tests.helpers import (
+    ensure_area,
+    ensure_bluetooth_manager,
+    get_service_calls,
+    inject_ble_adv,
+    make_ibeacon_service_info,
+    mock_service,
+    register_entity,
+    seed_ble_proxies,
+)
+
+
+def _prefs_fields(coord: Any) -> tuple[int, list[str]]:
+    rev, payload = coord.get_device_prefs_payload()
+    return rev, str(payload["payload"]).split("\x1f")
+
+
+async def test_protocol_v3_device_prefs_cumulative_ack_and_save_custom_color(
+    hass: Any, setup_latter_hub: Any
+) -> None:
+    """Verify cumulative (acked_boot_id, acked_client_seq) across hello, set_device_prefs, and save_custom_color."""
+    _entry, _sys_obj, coord = await setup_latter_hub(hass)
+    assert STUDIO_REV == 56
+    assert MIN_FIRMWARE_CORE_REV == 2026120101
+
+    manifest_json = json.dumps(
+        {
+            "display": 1,
+            "w": 466,
+            "h": 466,
+            "shape": "circle",
+            "core_rev": MIN_FIRMWARE_CORE_REV,
+        }
+    )
+
+    # 1. device_hello carries (boot_id, client_seq) -> encoded into device_prefs fields 88..89
+    # Even when transport_just_synced is recent, ack_echo must bypass dedup skip and republish.
+    coord._transport_reconnect_sync_mono = time.monotonic()
+    await coord.async_handle_device_hello(
+        boot_id="12345",
+        manifest_raw=manifest_json,
+        prefs_seq=0,
+        dirty_prefs="",
+        client_seq=4,
+    )
+    await hass.async_block_till_done()
+    _, fields = _prefs_fields(coord)
+    assert len(fields) == 90
+    assert fields[88] == "12345"
+    assert fields[89] == "4"
+
+    # Out-of-order lower client_seq for same boot_id must NOT regress acked_client_seq
+    coord.record_pref_client_ack("12345", 2)
+    _, fields_oo = _prefs_fields(coord)
+    assert fields_oo[89] == "4"
+
+    # New boot_id resets acked_client_seq cleanly
+    coord.record_pref_client_ack("99999", 1)
+    _, nb_fields = _prefs_fields(coord)
+    assert nb_fields[88] == "99999"
+    assert nb_fields[89] == "1"
+
+    # 2. set_device_prefs with empty, rejected, or no-op changes still bumps device_prefs v3 rev & echoes ACK
+    _, fields_before = _prefs_fields(coord)
+    v3_rev_before = int(fields_before[2])
+    await async_dispatch_bound_rpc(
+        hass,
+        coord,
+        "set_device_prefs",
+        {"base_seq": coord.prefs_seq, "changes": "", "boot_id": "99999", "client_seq": 2},
+    )
+    _, fields_empty = _prefs_fields(coord)
+    v3_rev_empty = int(fields_empty[2])
+    assert v3_rev_empty > v3_rev_before
+    assert fields_empty[89] == "2"
+
+    await async_dispatch_bound_rpc(
+        hass,
+        coord,
+        "set_device_prefs",
+        {
+            "base_seq": coord.prefs_seq,
+            "changes": "unknown_bogus_key=123",
+            "boot_id": "99999",
+            "client_seq": 3,
+        },
+    )
+    _, fields_rej = _prefs_fields(coord)
+    v3_rev_rej = int(fields_rej[2])
+    assert v3_rev_rej > v3_rev_empty
+    assert fields_rej[89] == "3"
+
+    # 3. save_custom_color updates both color_profile="Custom" and custom hex atomically with ACK
+    rev_pre_color, fields_pre_color = _prefs_fields(coord)
+    await async_dispatch_bound_rpc(
+        hass,
+        coord,
+        "save_custom_color",
+        {"hex_color": "#11AAFF", "name": "Ocean", "boot_id": "99999", "client_seq": 4},
+    )
+    rev_color, c_fields = _prefs_fields(coord)
+    assert rev_color > rev_pre_color
+    assert int(c_fields[2]) > int(fields_pre_color[2])
+    assert coord.device_data.get(CONF_DEVICE_CUSTOM_COLOR) == "#11AAFF"
+    assert coord.device_data.get("color_profile") == "Custom"
+    assert c_fields[88] == "99999"
+    assert c_fields[89] == "4"
+
+
+async def test_protocol_v3_push_seq_slots_lyrics_and_single_calendar_push(
+    hass: Any, setup_latter_hub: Any
+) -> None:
+    """Verify monotonic push_seq & area_id on slots, superseding lyrics drops, and single calendar push."""
+    _entry, _sys_obj, coord = await setup_latter_hub(hass)
+    slug = coord.device_slug
+
+    # 1. Slots push carries monotonic push_seq and area_id
+    mock_service(hass, "esphome", f"{slug}_latter_set_slots")
+    await async_push_browse_slots(
+        hass=hass,
+        coord=coord,
+        mode="areas",
+        page=1,
+        page_size=4,
+        items=[],
+        is_area_slots=False,
+        req_id=10,
+        area_id="",
+    )
+    await async_push_browse_slots(
+        hass=hass,
+        coord=coord,
+        mode="area_light",
+        page=1,
+        page_size=4,
+        items=[],
+        is_area_slots=True,
+        req_id=11,
+        area_id="kitchen",
+    )
+    slot_calls = [
+        c
+        for c in get_service_calls(hass)
+        if c.domain == "esphome" and c.service == f"{slug}_latter_set_slots"
+    ]
+    assert len(slot_calls) == 2
+    assert slot_calls[0].data["push_seq"] == 1
+    assert slot_calls[0].data["area_id"] == ""
+    assert slot_calls[1].data["push_seq"] == 2
+    assert slot_calls[1].data["area_id"] == "kitchen"
+
+    # 2. Music lyrics push carries monotonic push_seq and drops superseded multi-chunk pushes
+    delivered_chunks: list[dict[str, Any]] = []
+    release_first = asyncio.Event()
+
+    async def _lyrics_handler(call: Any) -> None:
+        delivered_chunks.append(dict(call.data))
+        if call.data["push_seq"] == 1 and call.data["chunk_index"] == 0:
+            await release_first.wait()
+
+    hass.services.async_register("esphome", f"{slug}_latter_set_music_lyrics", _lyrics_handler)
+    many_lines = [{"t_ms": i * 1000, "text": f"Line {i}"} for i in range(40)]
+    task1 = asyncio.create_task(
+        async_push_music_lyrics(
+            hass, coord, req_id=1, track_key="track_a", synced=True, lines=many_lines
+        )
+    )
+    await asyncio.sleep(0)
+    task2 = asyncio.create_task(
+        async_push_music_lyrics(
+            hass,
+            coord,
+            req_id=2,
+            track_key="track_b",
+            synced=True,
+            lines=[{"t_ms": 0, "text": "Fresh"}],
+        )
+    )
+    await asyncio.sleep(0)
+    release_first.set()
+    ok1, ok2 = await asyncio.gather(task1, task2)
+    assert ok1 is False
+    assert ok2 is True
+    assert [c["push_seq"] for c in delivered_chunks] == [1, 2]
+
+    # 3. calendar_fetch pushes calendar window ONCE to requester (exclude_subentry_id avoids double push)
+    mock_service(hass, "esphome", f"{slug}_latter_set_calendar_view")
+    hass.states.async_set("calendar.main", "off", {"friendly_name": "Main"})
+
+    async def _fake_get_events(_call: Any) -> dict[str, Any]:
+        return {"calendar.main": {"events": []}}
+
+    hass.services.async_register(
+        "calendar",
+        "get_events",
+        _fake_get_events,
+        supports_response=SupportsResponse.ONLY,
+    )
+    await async_dispatch_bound_rpc(
+        hass,
+        coord,
+        "calendar_fetch",
+        {"req_id": 7, "start_date": "2026-12-01", "days": 7},
+    )
+    await hass.async_block_till_done()
+    cal_calls = [
+        c
+        for c in get_service_calls(hass)
+        if c.domain == "esphome" and c.service == f"{slug}_latter_set_calendar_view"
+    ]
+    assert len(cal_calls) == 1
+    assert cal_calls[0].data["push_seq"] == 1
+    assert cal_calls[0].data["req_id"] == 7
+
+
+async def test_runtime_dirty_flush_close_and_first_boot_capability_reload(
+    hass: Any, setup_latter_hub: Any
+) -> None:
+    """Verify runtime is_dirty/close/flush_if_dirty and flush-before-reload on new capabilities."""
+    entry, _sys_obj, coord = await setup_latter_hub(hass)
+
+    # Clean runtime flush_if_dirty is a no-op; dirty state flushes and clears dirty flag
+    coord._runtime._dirty = False
+    save_spy = AsyncMock()
+    with patch.object(coord._runtime.store, "async_save", save_spy):
+        await coord.async_flush_runtime_state_if_dirty()
+        save_spy.assert_not_awaited()
+        coord.prefs_seq += 1
+        coord.schedule_persist_runtime_state()
+        assert coord._runtime.is_dirty is True
+        await coord.async_flush_runtime_state_if_dirty()
+        save_spy.assert_awaited_once()
+        assert coord._runtime.is_dirty is False
+
+    # First-boot hello adding a previously False capability flushes runtime state BEFORE async_schedule_reload
+    call_order: list[str] = []
+
+    async def _flush_spy() -> None:
+        call_order.append("flush")
+
+    def _reload_spy(_entry_id: str) -> None:
+        call_order.append("reload")
+
+    with (
+        patch.object(
+            coord,
+            "_capability_fingerprint",
+            side_effect=[
+                (False, False, False, False, False, False, False, False),
+                (True, False, False, False, False, False, False, False),
+            ],
+        ),
+        patch.object(coord, "async_flush_runtime_state", side_effect=_flush_spy),
+        patch.object(hass.config_entries, "async_schedule_reload", side_effect=_reload_spy),
+    ):
+        await coord.async_handle_device_hello(
+            boot_id="44444",
+            manifest_raw=json.dumps({"display": 1, "core_rev": MIN_FIRMWARE_CORE_REV}),
+        )
+    assert call_order == ["flush", "reload"]
+
+    # Unload flushes dirty runtime and closes store read-only
+    coord._runtime._dirty = True
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    assert coord._runtime._closed is True
+
+
+async def test_area_reset_sticky_reconnect_optimistic_guard_media_zero_and_feeds(
+    hass: Any, setup_latter_hub: Any
+) -> None:
+    """Verify area page/filter/debounce reset, sticky area on reconnect, optimistic guards, media_position=0.0, and feeds."""
+    _entry, sys_obj, coord = await setup_latter_hub(hass)
+    ensure_area(hass, "Office", area_id="office")
+
+    # 1. async_set_active_area resets last_area_page/filter and cancels pending debounce on change
+    debounce_unsub = MagicMock()
+    coord.last_area_page = 3
+    coord.last_area_filter = "light"
+    coord.replace_area_debounce_unsub(debounce_unsub)
+    coord.async_set_active_area("office", handoff_media=False, sync_device_registry=False)
+    assert coord.active_area_id == "office"
+    assert coord.last_area_page == 1
+    assert coord.last_area_filter == ""
+    debounce_unsub.assert_called_once()
+
+    # 2. Sticky area with ble_auto_switch=False survives reconnect and post-delay reconnect
+    coord.update_device_config(
+        {**coord.device_data, CONF_NATIVE_BLE_TRACKING: True, CONF_BLE_AUTO_SWITCH: False},
+        bump_prefs_seq=False,
+        mark_applied=True,
+    )
+    fake_tracker = MagicMock()
+    fake_tracker.current_area_id = "kitchen"
+    orig_tracker = coord._ble_tracker
+    coord._ble_tracker = fake_tracker
+    try:
+        await coord._async_handle_reconnect()
+        await coord._async_finish_reconnect_post_delay()
+        assert coord.active_area_id == "office"
+    finally:
+        coord._ble_tracker = orig_tracker
+
+    # 3. Optimistic screen/screensaver state must NOT mutate when device command returns False
+    coord.display_power_state = 2
+    with patch.object(coord, "async_send_device_command", AsyncMock(return_value=False)):
+        await coord.async_set_screen_light(turn_on=False)
+        assert coord.display_power_state == 2
+        await coord.async_set_screensaver(True)
+        assert coord.display_power_state == 2
+
+    # 4. build_active_media_payload preserves media_position == 0.0 and clears expired transfer_hold_spinup_until
+    hass.states.async_set(
+        "media_player.office_speaker",
+        "playing",
+        {
+            "media_title": "Track Zero",
+            "media_position": 0.0,
+            "media_duration": 180,
+            "volume_level": 0.5,
+        },
+    )
+    coord.active_speaker = "media_player.office_speaker"
+    coord.transfer_hold_spinup_until = time.monotonic() - 5.0
+    _rev, media_payload = build_active_media_payload(coord)
+    assert coord.transfer_hold_spinup_until == 0.0
+    assert "\x1f0\x1f" in str(media_payload["payload"])
+
+    # 5. seed_bedtime_schedule_trackers seeds existing schedule trackers & feeds call targeted invalidate_domains
+    coord.update_device_config(
+        {**coord.device_data, "bedtime_schedule": True},
+        bump_prefs_seq=False,
+        mark_applied=True,
+    )
+    rt = _get_feed_runtime(sys_obj)
+    rt.bedtime_sched_trackers.clear()
+    seed_bedtime_schedule_trackers(sys_obj)
+    assert coord.subentry_id in rt.bedtime_sched_trackers
+
+    inv_spy = MagicMock()
+    with patch.object(coord, "invalidate_domains", inv_spy):
+        apply_coordinator_weather_snapshot(
+            coord,
+            "weather.home",
+            (
+                V3Records(),
+                {
+                    "condition": "sunny",
+                    "temperature": 22,
+                    "humidity": 50,
+                    "wind_speed": 8,
+                    "wind_bearing": 180,
+                    "high": 25,
+                    "low": 14,
+                    "temp_unit": "C",
+                },
+            ),
+        )
+        apply_coordinator_calendar_snapshot(coord, V3Records(), [])
+    assert inv_spy.call_args_list[0].args == ("weather_forecast",)
+    assert inv_spy.call_args_list[1].args == ("calendar_agenda",)
+
+
+async def test_ble_rpa_shortcircuit_away_unmapped_delta_fusion_none_and_pruned_keys(
+    hass: Any, make_esphome_device: Any, setup_latter_hub: Any
+) -> None:
+    """Verify BLE stale/weak short-circuit, Away cleanup, unmapped survey delta, fusion None, own-write suppression, and pruned keys."""
+    _entry, _sys_obj, coord = await setup_latter_hub(hass)
+    await ensure_bluetooth_manager(hass)
+    ensure_area(hass, "Kitchen", area_id="kitchen")
+    await seed_ble_proxies(
+        hass, [("kit_proxy", "aa:bb:cc:00:00:22", "Kitchen Proxy", "kitchen")]
+    )
+    fabric = get_ble_fabric(hass)
+
+    esp_dev, esp_mac = make_esphome_device(
+        hass, slug="rpa_unit", mac="aa:bb:cc:dd:ee:44", area_id="kitchen"
+    )
+    tracker = LatterNativeBleTracker(
+        hass,
+        beacon_uuid=DEFAULT_BLE_BEACON_UUID,
+        device_slug="rpa_unit",
+        on_area_detected=lambda _a, _s: None,
+        esphome_device_id=esp_dev.id,
+        manifest_beacon={"uuid": DEFAULT_BLE_BEACON_UUID, "major": 7, "minor": 8},
+    )
+    tracker.async_start()
+    try:
+        # Weak RSSI must short-circuit BEFORE _matches_target_device / _record_matched_ble_address
+        with patch.object(tracker, "_matches_target_device") as match_spy:
+            inject_ble_adv(
+                hass,
+                make_ibeacon_service_info(
+                    DEFAULT_BLE_BEACON_UUID,
+                    rssi=-105,
+                    source="AA:BB:CC:00:00:22",
+                    obs_time=time.monotonic(),
+                    address="77:66:55:44:33:22",
+                    major=7,
+                    minor=8,
+                ),
+            )
+            match_spy.assert_not_called()
+        assert "77:66:55:44:33:22" not in tracker._matched_ble_addresses
+
+        # Unmapped proxy emits survey delta without device_slug
+        deltas: list[Any] = []
+        unsub_delta = fabric.register_survey_listener(deltas.append)
+        try:
+            inject_ble_adv(
+                hass,
+                make_ibeacon_service_info(
+                    DEFAULT_BLE_BEACON_UUID,
+                    rssi=-55,
+                    source="FF:EE:DD:CC:BB:AA",
+                    obs_time=time.monotonic(),
+                    address=esp_mac,
+                    major=7,
+                    minor=8,
+                ),
+            )
+            assert len(deltas) >= 1
+            delta_payload = build_survey_delta_payload(
+                deltas[-1], subentry_id=coord.subentry_id
+            )
+            assert "device_slug" not in delta_payload
+        finally:
+            unsub_delta()
+
+        # Calibration row omits pruned filtered_rssi
+        cal = tracker.get_scanner_calibration_telemetry()
+        assert all("filtered_rssi" not in row for row in cal)
+
+        # Valid mapped packet -> then Away timeout clears closest_scanner & prunes stale scanner states
+        t0 = time.monotonic()
+        inject_ble_adv(
+            hass,
+            make_ibeacon_service_info(
+                DEFAULT_BLE_BEACON_UUID,
+                rssi=-50,
+                source="AA:BB:CC:00:00:22",
+                obs_time=t0,
+                address=esp_mac,
+                major=7,
+                minor=8,
+            ),
+        )
+        assert tracker.current_area_id == "kitchen"
+        assert tracker.closest_scanner != ""
+        t_away = t0 + (2.0 * SURVEY_RETENTION_SECONDS + 30.0)
+        tracker.check_away_timeout(t_away)
+        assert tracker.is_away is True
+        assert tracker.closest_scanner == ""
+        assert tracker._scanner_states == {}
+        assert tracker._unmapped_rssi == {}
+
+        # Presence summary omits the 7 pruned keys
+        summary = get_all_areas_presence_summary(hass)
+        assert summary
+        for row in summary:
+            for pruned_key in (
+                "has_ble_proxy",
+                "ble_occupied",
+                "sensor_occupied",
+                "tracker_count",
+                "occupied_by",
+                "persons",
+                "closest_device",
+            ):
+                assert pruned_key not in row
+    finally:
+        tracker.async_stop()
+
+    # Fusion sensor listener notifies when entity is removed (new_state is None, old_state is not None)
+    register_entity(
+        hass,
+        "binary_sensor.kitchen_pir_removed",
+        platform="mqtt",
+        config_entry_id="mqtt_pir2",
+        area_id="kitchen",
+        original_device_class="motion",
+    )
+    hass.states.async_set(
+        "binary_sensor.kitchen_pir_removed", "on", {"device_class": "motion"}
+    )
+    occ_hits: list[int] = []
+    unsub_occ = fabric.register_occupancy_listener(lambda: occ_hits.append(1))
+    try:
+        occ_hits.clear()
+        hass.states.async_remove("binary_sensor.kitchen_pir_removed")
+        await hass.async_block_till_done()
+        assert len(occ_hits) >= 1
+    finally:
+        unsub_occ()
+
+    # Own area write suppression via shared is_own_area_write_event (non-popping TTL)
+    dev_reg = dr.async_get(hass)
+    dev_reg.async_update_device(coord.esphome_device_id, area_id="kitchen")
+    get_domain_data(hass).own_area_writes[coord.esphome_device_id] = (
+        "kitchen",
+        time.monotonic(),
+    )
+    ev = Event(
+        dr.EVENT_DEVICE_REGISTRY_UPDATED,
+        {
+            "action": "update",
+            "device_id": coord.esphome_device_id,
+            "changes": {"area_id": "living_room"},
+        },
+    )
+    assert is_own_area_write_event(hass, ev) is True
+    assert is_own_area_write_event(hass, ev) is True
+
+
+async def test_studio_ble_dirty_rev_notifications_offline_status_and_controls_signature(
+    hass: Any, setup_latter_hub: Any
+) -> None:
+    """Verify Studio ble_dirty_rev, subscriber notifications, offline-before-update precedence, and controls_signature."""
+    _entry, sys_obj, coord = await setup_latter_hub(hass)
+
+    # 1. mark_studio_ble_dirty increments leaf-tier studio_ble_dirty_rev
+    dd = peek_domain_data(hass)
+    assert dd is not None
+    rev0 = dd.studio_ble_dirty_rev
+    mark_studio_ble_dirty(hass)
+    assert dd.studio_ble_dirty_rev == rev0 + 1
+
+    # 2. rotate_signing_key and clear_internal_logs notify Studio subscribers
+    studio_notifs: list[int] = []
+    unsub = register_studio_subscriber(hass, lambda: studio_notifs.append(1))
+    try:
+        await sys_obj.async_rotate_hmac_secret()
+        assert len(studio_notifs) == 1
+        await _cmd_clear_internal_logs(hass, None, {}, {}, {})
+        assert len(studio_notifs) == 2
+    finally:
+        unsub()
+
+    # 3. Offline device with has_update=True must report status_code == "offline", NOT "update"
+    slug = coord.device_slug
+    register_entity(
+        hass,
+        f"update.{slug}_firmware",
+        platform="esphome",
+        device_id=coord.esphome_device_id,
+    )
+    hass.states.async_set(f"update.{slug}_firmware", "on")
+    with patch.object(coord, "is_rpc_outbox_unavailable", return_value=True):
+        payload = build_studio_state_payload(hass, coord, include_catalog=False)
+    dev_row = next(
+        d for d in payload["system_devices"] if d["subentry_id"] == coord.subentry_id
+    )
+    assert dev_row["is_online"] is False
+    assert dev_row["status_code"] == "offline"
+    assert payload["live"]["active_wallpaper_id"] == coord.wallpaper_source
+
+    # 4. compute_controls_signature changes when wallpaper_source changes
+    sig_a = compute_controls_signature(hass, [coord])
+    coord.update_device_config(
+        {**coord.device_data, "wallpaper_source": "preset:aurora"},
+        bump_prefs_seq=False,
+        mark_applied=True,
+    )
+    sig_b = compute_controls_signature(hass, [coord])
+    assert sig_a != sig_b

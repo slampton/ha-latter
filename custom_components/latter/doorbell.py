@@ -294,14 +294,7 @@ async def _async_handle_doorbell_talk(
                 if coordinator.doorbell_talk_state != "talking":
                     return
                 if was_listening:
-                    cams = set(
-                        getattr(
-                            coordinator,
-                            "visible_camera_entities",
-                            coordinator.camera_entities,
-                        )
-                        or ()
-                    )
+                    cams = set(coordinator.visible_camera_entities or ())
                     if cam_ent in cams:
                         await _async_start_camera_audio_listen(
                             hass, coordinator, local_spk, cam_ent

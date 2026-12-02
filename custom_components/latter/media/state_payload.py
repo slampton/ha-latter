@@ -255,9 +255,12 @@ def _apply_transfer_and_idle_fallbacks(
     coordinator: Any, snap: SpeakerMediaSnapshot, now_m: float
 ) -> bool:
     if coordinator.transfer_hold_spinup_until > 0.0:
-        if snap.state in (STATE_PLAYING, STATE_PAUSED):
+        if (
+            snap.state in (STATE_PLAYING, STATE_PAUSED)
+            or now_m >= coordinator.transfer_hold_spinup_until
+        ):
             coordinator.transfer_hold_spinup_until = 0.0
-        elif now_m < coordinator.transfer_hold_spinup_until and snap.state in (
+        elif snap.state in (
             STATE_IDLE,
             STATE_OFF,
         ):
@@ -459,9 +462,10 @@ def build_active_media_payload(
     dur_r = round(snap.duration, 1) if snap.duration > 0 else None
     vol_r = round(volume, 2) if volume is not None else None
     vol_pct = round(max(0.0, min(1.0, volume)) * 100.0) if volume is not None else None
-    raw_pos = safe_float(
-        snap.attrs.get("media_position") or snap.m_attrs.get("media_position"), 0.0
-    )
+    raw_pos_val = snap.attrs.get("media_position")
+    if raw_pos_val is None:
+        raw_pos_val = snap.m_attrs.get("media_position")
+    raw_pos = safe_float(raw_pos_val, 0.0)
     is_default_flag = is_default_speaker_entity(coordinator, coordinator.active_speaker)
     media_anchor = (
         snap.state,

@@ -90,7 +90,7 @@ def test_studio_contract_split_and_pref_ui_merge() -> None:
     proto = json.loads((LATTER_DIR / "protocol_v3.json").read_text(encoding="utf-8"))
     contract = json.loads((LATTER_DIR / "studio_contract.json").read_text(encoding="utf-8"))
 
-    assert STUDIO_REV == 55
+    assert STUDIO_REV == 56
     assert WALLPAPER_MAX_DIM == 1280
     assert contract["studio_contract"]["studio_rev"] == STUDIO_REV
     assert "studio_contract" not in proto
@@ -450,12 +450,12 @@ async def test_glass_style_end_to_end_pref_select_wire_and_studio(
         supports_hw_jpeg=coord.supports_hw_jpeg,
         do_not_disturb=coord.do_not_disturb,
     )
-    assert len(packed_fields) == 85  # indices 3..87 inclusive
+    assert len(packed_fields) == 87  # indices 3..89 inclusive
     assert packed_fields[69] == "Dark"
     assert packed_fields[70:75] == (True, True, True, "Current Weather", True)
     _seq, prefs_payload = coord.get_device_prefs_payload()
     wire_parts = str(prefs_payload["payload"]).split("\x1f")
-    assert len(wire_parts) == 88  # 3 header fields + 85 pref fields
+    assert len(wire_parts) == 90  # 3 header fields + 87 pref fields
     assert wire_parts[72] == "Dark"
     assert wire_parts[73:78] == ["1", "1", "1", "Current Weather", "1"]
 

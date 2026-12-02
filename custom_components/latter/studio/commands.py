@@ -22,19 +22,21 @@ from homeassistant.components.websocket_api.decorators import (
     websocket_command,
 )
 from homeassistant.components.websocket_api.messages import event_message
-from homeassistant.const import EVENT_HOMEASSISTANT_STOP
+from homeassistant.const import EVENT_HOMEASSISTANT_STOP, EVENT_SERVICE_REGISTERED
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import (
     area_registry as ar,
     device_registry as dr,
     entity_registry as er,
+    issue_registry as ir,
 )
 from homeassistant.helpers.event import async_call_later, async_track_state_change_event
 import probatio as vol
 
 from ..backup import async_restore_backup_bundle, build_backup_bundle
 from ..const import (
+    DOMAIN,
     INTEGRATION_VERSION,
     STUDIO_REV,
 )
@@ -45,11 +47,13 @@ from ..hub_registry import (
     get_domain_data,
     get_latter_system,
     get_system_config_rev,
+    is_own_area_write_event,
     iter_coordinators,
+    peek_domain_data,
     peek_global_config,
     register_studio_subscriber,
 )
-from ..identity import device_entities
+from ..identity import LATTER_CONTRACT_ACTION_SUFFIXES, device_entities
 from ..presence.ble_fabric import (
     build_survey_delta_payload,
     get_all_areas_presence_summary,
@@ -192,7 +196,6 @@ class _SharedSystemMemo:
 
     generation: int = 0
     registry_rev: int = 0
-    ble_dirty_rev: int = 0
     last_registry_event: Any = None
     system_cache: dict[tuple[Any, ...], tuple[float, dict[str, Any]]] = field(
         default_factory=dict
@@ -218,7 +221,6 @@ class _SharedSystemMemo:
         if event is not self.last_registry_event:
             self.last_registry_event = event
             self.registry_rev += 1
-            self.ble_dirty_rev += 1
             self.invalidate()
 
 
@@ -433,6 +435,8 @@ def _capture_token_snapshot(
 ) -> tuple[SubscriptionTokenSnapshot, dict[str, bool], dict[str, Any]]:
     """Capture O(1) section invalidation tokens and reusable per-device lookups."""
     cur_sys = get_latter_system(hass)
+    domain_data = peek_domain_data(hass)
+    ble_dirty_rev = domain_data.studio_ble_dirty_rev if domain_data is not None else 0
     controls_sig, online_by_sub, lookups = compute_controls_signature(hass, all_coords)
     snap = SubscriptionTokenSnapshot(
         wallpaper_token=wallpaper_snapshot_token(),
@@ -441,12 +445,12 @@ def _capture_token_snapshot(
         system_config_rev=get_system_config_rev(hass),
         subentry_id=target.subentry_id if target is not None else "",
         device_config_rev=target.device_config_rev if target is not None else 0,
-        active_wallpaper_id=target.current_wallpaper if target is not None else "",
+        active_wallpaper_id=target.wallpaper_source if target is not None else "",
         display_shape=target.display_shape if target is not None else "",
         language=studio_language(hass),
         locales_loaded=studio_locales_loaded(),
         registry_rev=memo.registry_rev,
-        ble_dirty_rev=memo.ble_dirty_rev,
+        ble_dirty_rev=ble_dirty_rev,
         coordinator_ids=tuple(c.subentry_id for c in all_coords),
         controls_signature=controls_sig,
     )
@@ -683,11 +687,32 @@ def _attach_subscription_listeners(
                 hass, connection, msg_id, survey_sub_id, ble_fabric
             )
         )
+    @callback
+    def _on_repairs_updated(event: Any) -> None:
+        data = getattr(event, "data", None)
+        if isinstance(data, Mapping) and data.get("domain") not in (None, DOMAIN):
+            return
+        schedule_push()
+
+    @callback
+    def _on_service_registered(event: Any) -> None:
+        data = getattr(event, "data", None)
+        if not isinstance(data, Mapping) or data.get("domain") != "esphome":
+            return
+        svc = str(data.get("service") or "")
+        if any(svc.endswith(sfx) for sfx in LATTER_CONTRACT_ACTION_SUFFIXES):
+            registry_changed(event)
+
     unsubs.extend(
         (
             hass.bus.async_listen(er.EVENT_ENTITY_REGISTRY_UPDATED, registry_changed),
             hass.bus.async_listen(dr.EVENT_DEVICE_REGISTRY_UPDATED, registry_changed),
             hass.bus.async_listen(ar.EVENT_AREA_REGISTRY_UPDATED, registry_changed),
+            hass.bus.async_listen("floor_registry_updated", registry_changed),
+            hass.bus.async_listen(
+                ir.EVENT_REPAIRS_ISSUE_REGISTRY_UPDATED, _on_repairs_updated
+            ),
+            hass.bus.async_listen(EVENT_SERVICE_REGISTERED, _on_service_registered),
         )
     )
 
@@ -736,15 +761,21 @@ async def ws_handle_subscribe(
     )
     token_gate.record_initial(init_snap, initial_payload)
     section_gate.record_initial(initial_payload, keys=HASH_GATED_SECTIONS)
+    last_sys_rev: list[int] = [init_snap.system_config_rev]
 
     @callback
     def _push_now(_now: Any = None) -> None:
         debounce_cancel[0] = None
+        if _sync_subscribed_coordinators(hass, coord_unsubs, _schedule_push):
+            _rebind_subscribed_entity_states(hass, sub_id, state_unsub, _schedule_push)
         all_coords = list(iter_coordinators(hass))
         target = resolve_target_coordinator(hass, sub_id)
         snap, online_by_sub, lookups_by_sub = _capture_token_snapshot(
             hass, all_coords, target, memo=memo
         )
+        if snap.system_config_rev != last_sys_rev[0]:
+            last_sys_rev[0] = snap.system_config_rev
+            catalog_gate.mark_dirty()
         skip = token_gate.compute_skip_sections(snap)
         payload = _build_shared_subscribe_payload(
             hass,
@@ -780,7 +811,7 @@ async def ws_handle_subscribe(
 
     @callback
     def _registry_changed(event: Any) -> None:
-        if _is_irrelevant_registry_update(
+        if is_own_area_write_event(hass, event) or _is_irrelevant_registry_update(
             str(getattr(event, "event_type", "") or ""),
             getattr(event, "data", None),
         ):

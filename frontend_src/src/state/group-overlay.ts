@@ -290,11 +290,10 @@ function applyPendingToEntityItem(
   pendingMap: Map<string, PendingEntityEntry>,
   payloadSubentryId: string,
 ): EspHomeEntityItem {
-  const pending = pendingMap.get(item.entity_id);
+  if (!payloadSubentryId) return item;
+  const pendingKey = `${payloadSubentryId}:${item.entity_id}`;
+  const pending = pendingMap.get(pendingKey);
   if (!pending) return item;
-  if (pending.subentryId && payloadSubentryId && pending.subentryId !== payloadSubentryId) {
-    return item;
-  }
   const curState = String(item.state ?? "");
   const sameNumeric =
     curState !== "" &&
@@ -302,8 +301,8 @@ function applyPendingToEntityItem(
     Number.isFinite(Number(curState)) &&
     Number.isFinite(Number(pending.state)) &&
     Number(curState) === Number(pending.state);
-  if ((pending.inFlightCount ?? 0) === 0 && (curState === pending.state || sameNumeric)) {
-    pendingMap.delete(item.entity_id);
+  if (pending.inFlightCount === 0 && (curState === pending.state || sameNumeric)) {
+    pendingMap.delete(pendingKey);
     return item;
   }
   return { ...item, state: pending.state };
@@ -314,9 +313,9 @@ export function overlayPendingEntityStates(
   pendingMap: Map<string, PendingEntityEntry>,
 ): void {
   const now = Date.now();
-  for (const [eid, entry] of pendingMap.entries()) {
-    if ((entry.inFlightCount ?? 0) === 0 && entry.expires <= now) {
-      pendingMap.delete(eid);
+  for (const [pendingKey, entry] of pendingMap.entries()) {
+    if (entry.inFlightCount === 0 && entry.expires <= now) {
+      pendingMap.delete(pendingKey);
     }
   }
   if (pendingMap.size === 0) return;

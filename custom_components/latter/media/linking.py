@@ -669,7 +669,10 @@ def async_refresh_ma_link(hass: HomeAssistant, coordinator: Any) -> str:
 @callback
 def async_set_ma_player_link(hass: HomeAssistant, coordinator: Any, ma_entity_id: str) -> None:
     """Save the Device's Music Assistant player link to its subentry and re-resolve."""
-    coordinator.update_device_config({**coordinator.device_data, CONF_MA_PLAYER_ENTITY: ma_entity_id})
+    coordinator.update_device_config(
+        {**coordinator.device_data, CONF_MA_PLAYER_ENTITY: ma_entity_id},
+        mark_applied=True,
+    )
     async_refresh_ma_link(hass, coordinator)
 
 
@@ -709,7 +712,11 @@ def _heal_single_coordinator_ma_link(
     )
     if should_persist and resolved_ma:
         _LOGGER.info("Updated Music Assistant player link for '%s': %s", getattr(coord, "device_slug", local_spk), resolved_ma)
-        coord.update_device_config({**coord.device_data, CONF_MA_PLAYER_ENTITY: resolved_ma}, bump_prefs_seq=False)
+        coord.update_device_config(
+            {**coord.device_data, CONF_MA_PLAYER_ENTITY: resolved_ma},
+            bump_prefs_seq=False,
+            mark_applied=True,
+        )
 
     active_spk = str(getattr(coord, "active_speaker", "") or "")
     desired_tracked_ma = resolve_ma_counterpart_entity(hass, active_spk) if active_spk else None

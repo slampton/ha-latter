@@ -922,7 +922,7 @@ async def test_ble_fabric_ibeacon_events_matcher_fallbacks_and_away_tick(
     await hass.async_block_till_done()
     assert occ_calls == []
 
-    # Real ESPHome device + native BLE tracker for esphome.ibeacon_seen & periodic away check
+    # Real ESPHome device + native BLE tracker for native BT callbacks & periodic away check
     esp_dev, esp_mac = make_esphome_device(
         hass, slug="fabric_unit", mac="aa:bb:cc:dd:ee:01", area_id="kitchen"
     )
@@ -937,59 +937,76 @@ async def test_ble_fabric_ibeacon_events_matcher_fallbacks_and_away_tick(
     )
     tracker.async_start()
     try:
-        # Invalid esphome.ibeacon_seen (missing source / rssi <= -100)
-        hass.bus.async_fire("esphome.ibeacon_seen", {"source": "", "uuid": DEFAULT_BLE_BEACON_UUID, "rssi": -50})
-        hass.bus.async_fire(
-            "esphome.ibeacon_seen",
-            {"source": "AA:BB:CC:00:00:22", "uuid": DEFAULT_BLE_BEACON_UUID, "rssi": -105},
+        t_now = time.monotonic()
+        # Invalid/weak RSSI, non-matching UUID, and wrong major are ignored
+        inject_ble_adv(
+            hass,
+            make_ibeacon_service_info(
+                DEFAULT_BLE_BEACON_UUID,
+                rssi=-105,
+                source="AA:BB:CC:00:00:22",
+                obs_time=t_now,
+                address=esp_mac,
+                major=1,
+                minor=1,
+            ),
         )
-        # Non-matching UUID
-        hass.bus.async_fire(
-            "esphome.ibeacon_seen",
-            {"source": "AA:BB:CC:00:00:22", "uuid": "11111111-1111-1111-1111-111111111111", "rssi": -55},
+        inject_ble_adv(
+            hass,
+            make_ibeacon_service_info(
+                "11111111-1111-1111-1111-111111111111",
+                rssi=-55,
+                source="AA:BB:CC:00:00:22",
+                obs_time=t_now + 0.1,
+                address="99:88:77:66:55:44",
+                major=1,
+                minor=1,
+            ),
         )
-        # Matching UUID + unknown MAC + wrong major
-        hass.bus.async_fire(
-            "esphome.ibeacon_seen",
-            {
-                "source": "AA:BB:CC:00:00:22",
-                "uuid": DEFAULT_BLE_BEACON_UUID,
-                "address": "99:88:77:66:55:44",
-                "major": 99,
-                "minor": 1,
-                "rssi": -55,
-            },
+        inject_ble_adv(
+            hass,
+            make_ibeacon_service_info(
+                DEFAULT_BLE_BEACON_UUID,
+                rssi=-55,
+                source="AA:BB:CC:00:00:22",
+                obs_time=t_now + 0.2,
+                address="99:88:77:66:55:44",
+                major=99,
+                minor=1,
+            ),
         )
         await hass.async_block_till_done()
         assert tracker.packets_seen == 0
 
         # Matching UUID + MAC in _target_mac_ints
-        hass.bus.async_fire(
-            "esphome.ibeacon_seen",
-            {
-                "source": "AA:BB:CC:00:00:22",
-                "uuid": DEFAULT_BLE_BEACON_UUID,
-                "address": esp_mac,
-                "major": 77,
-                "minor": 88,
-                "rssi": -55,
-            },
+        inject_ble_adv(
+            hass,
+            make_ibeacon_service_info(
+                DEFAULT_BLE_BEACON_UUID,
+                rssi=-55,
+                source="AA:BB:CC:00:00:22",
+                obs_time=t_now + 0.3,
+                address=esp_mac,
+                major=77,
+                minor=88,
+            ),
         )
         await hass.async_block_till_done()
         assert tracker.packets_seen == 1
         assert tracker.current_area_id == "kitchen"
 
         # Matching UUID + unknown MAC + matching major=1 & minor=1
-        hass.bus.async_fire(
-            "esphome.ibeacon_seen",
-            {
-                "source": "AA:BB:CC:00:00:22",
-                "uuid": DEFAULT_BLE_BEACON_UUID,
-                "address": "99:88:77:66:55:44",
-                "major": 1,
-                "minor": 1,
-                "rssi": -52,
-            },
+        inject_ble_adv(
+            hass,
+            make_ibeacon_service_info(
+                DEFAULT_BLE_BEACON_UUID,
+                rssi=-52,
+                source="AA:BB:CC:00:00:22",
+                obs_time=t_now + 0.6,
+                address="99:88:77:66:55:44",
+                major=1,
+                minor=1,
+            ),
         )
         await hass.async_block_till_done()
         assert tracker.packets_seen == 2

@@ -289,8 +289,10 @@ async def test_stage2_manifest_video_caps_studio_and_http_streaming(
         # Verify Studio payload capabilities, config, and enriched catalog.cameras
         payload = build_studio_state_payload(hass, coord, include_catalog=True)
         assert payload["capabilities"]["hw_jpeg"] is True
-        assert payload["capabilities"]["video_max_fps"] == 15
-        assert payload["capabilities"]["video_grid_fps"] == 8
+        assert coord.video_max_fps == 15
+        assert coord.video_grid_fps == 8
+        assert "video_max_fps" not in payload["capabilities"]
+        assert "video_grid_fps" not in payload["capabilities"]
         assert payload["config"][CONF_CAMERA_VISIBLE_ENTITIES] == [
             "camera.front_door",
             "camera.backyard",

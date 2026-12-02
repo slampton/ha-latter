@@ -577,6 +577,7 @@ def pack_calendar_window_chunks(
     window_end: str,
     *,
     req_id: int = 0,
+    push_seq: int = 0,
     chunk_size: int = CALENDAR_WINDOW_CHUNK_SIZE,
 ) -> list[dict[str, Any]]:
     """Pack up to 64 structured calendar events into `latter_set_calendar_view` action chunk dicts."""
@@ -607,11 +608,13 @@ def pack_calendar_window_chunks(
 
     chunk_count = max(1, math.ceil(len(encoded_records) / eff_chunk_size))
     clean_req = max(0, int(req_id))
+    clean_push_seq = max(0, int(push_seq))
     clean_ws = _sanitize_window_field(window_start, 10)
     clean_we = _sanitize_window_field(window_end, 10)
     return [
         {
             "req_id": clean_req,
+            "push_seq": clean_push_seq,
             "chunk_index": idx,
             "chunk_count": chunk_count,
             "window_start": clean_ws,
@@ -708,6 +711,12 @@ class DomainPayloadPacker:
             self.rev = max(self.rev, self._domain_revs[dom])
         self._domain_hashes.clear()
 
+    def bump_domain_rev(self, domain: str) -> None:
+        """Force a revision bump for one domain so re-sent ACK/republish frames advance `rev`."""
+        self._domain_revs[domain] = max(1, self._domain_revs.get(domain, 1)) + 1
+        self.rev = max(self.rev, self._domain_revs[domain])
+        self._domain_hashes.pop(domain, None)
+
 
 def _safe_launcher_csv(raw: object, normalizer: Any, fallback: str) -> str:
     try:
@@ -763,8 +772,10 @@ def pack_device_prefs_fields(
     is_round_display: bool = True,
     supports_hw_jpeg: bool = True,
     do_not_disturb: bool | None = None,
+    acked_boot_id: int = 0,
+    acked_client_seq: int = 0,
 ) -> tuple[Any, ...]:
-    """Return the ordered body fields (`indices 3..77`) for Protocol v3 `device_prefs`."""
+    """Return the ordered body fields (`indices 3..89`) for Protocol v3 `device_prefs`."""
     home_enabled = bool(resolve_device_pref_value(cfg, "home_screen_enabled"))
     clean_hex = str(custom_color_hex or "").strip().upper()
     if clean_hex and not _HEX_RGB_RE.fullmatch(clean_hex):
@@ -773,6 +784,8 @@ def pack_device_prefs_fields(
         "prefs_seq": max(0, int(prefs_seq)),
         "ble_beacon_enabled": bool(native_ble_tracking),
         "theme_color_hex": clean_hex,
+        "acked_boot_id": str(max(0, int(acked_boot_id))),
+        "acked_client_seq": str(max(0, int(acked_client_seq))),
     }
     if do_not_disturb is not None:
         overrides["do_not_disturb"] = bool(do_not_disturb)

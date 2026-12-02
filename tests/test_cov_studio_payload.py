@@ -751,9 +751,12 @@ async def test_payload_device_system_catalog_online_and_edge_branches(
     assert wall_sys_row["battery_level"] is None
     assert wall_sys_row["status_code"] == "update"
 
-    issue_ids = [i["issue_id"] for i in wall_payload["issues"]]
-    assert f"device_crashed_{wall_coord.subentry_id}" in issue_ids
-    assert "unrelated_1" not in issue_ids
+    assert any(
+        i["kind"] == "device_crashed" and i["subentry_id"] == wall_coord.subentry_id
+        for i in wall_payload["issues"]
+    )
+    assert all("issue_id" not in i for i in wall_payload["issues"])
+    assert all(i["kind"] != "unrelated_1" for i in wall_payload["issues"])
 
     assert any(r["id"] == "remote.den_tv" for r in wall_payload["catalog"]["remotes"])
     assert any(c["id"] == "calendar.main" for c in wall_payload["catalog"]["calendars"])

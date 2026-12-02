@@ -104,7 +104,7 @@ export function renderOverviewStatusCard(
     winRow &&
     winRow.distance_m !== null &&
     winRow.distance_m !== undefined
-      ? ` (~${fmtDistance(winRow.distance_m, store.hass, winRow.distance_ft)})`
+      ? ` (~${fmtDistance(winRow.distance_m, store.hass)})`
       : "";
   const showProxyMeta = Boolean(
     (isBleOnly || (caps.has_ble_beacon && cfg.native_ble_tracking)) && live.ble_closest_proxy,
@@ -253,7 +253,7 @@ export function renderOverviewStatusCard(
             </strong>
             <span class="status-tile-meta">
               ${winRow && winRow.distance_m !== null && winRow.distance_m !== undefined
-                ? `~${fmtDistance(winRow.distance_m, store.hass, winRow.distance_ft)}`
+                ? `~${fmtDistance(winRow.distance_m, store.hass)}`
                 : store.t("dev_overview.ble_presence_meta")}
             </span>
           </button>`

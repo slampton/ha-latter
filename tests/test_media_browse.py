@@ -329,6 +329,7 @@ async def test_lyrics_fetch_local_ma_synced_preference_chunk_push_cache_and_unwr
     assert len(pushed_lyrics) == 1
     assert pushed_lyrics[0] == {
         "req_id": 7,
+        "push_seq": 1,
         "chunk_index": 0,
         "chunk_count": 1,
         "track_key": "Would?|Alice In Chains",

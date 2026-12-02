@@ -6,7 +6,6 @@ import asyncio
 from collections.abc import Awaitable, Callable, Iterable
 import logging
 import secrets
-import time
 from typing import Any
 import uuid
 
@@ -61,12 +60,13 @@ from .hub_registry import (
     get_domain_data,
     get_latter_system,
     get_system_config_lock,
+    is_own_area_write_event,
     iter_coordinators,
+    notify_studio_subscribers,
     peek_domain_data,
-    prune_own_area_writes,
     register_hub_hooks,
 )
-from .hub_sync import attach_hub_sync_methods
+from .hub_sync import attach_hub_sync_methods, seed_bedtime_schedule_trackers
 from .identity import (
     LATTER_CONTRACT_ACTION_SUFFIXES,
     device_unique_id,
@@ -100,7 +100,6 @@ type LatterConfigEntry = ConfigEntry[LatterRuntimeData]
 
 PING_ACTION = "latter_ping"
 _SECRET_HEX_LEN = 64
-_OWN_WRITE_SUPPRESS_S = 2.0
 
 register_crop_hash_resolver(get_photo_crop_hash)
 register_hub_hooks(rpc_dispatcher_factory=LatterRpcDispatcher)
@@ -296,20 +295,11 @@ def _register_domain_bus_listeners(
             return
         got_dev = dr.async_get(hass).async_get(dev_id)
         dev = got_dev if isinstance(got_dev, dr.DeviceEntry) else None
-        own_writes = domain_data.own_area_writes
-        prune_own_area_writes(own_writes)
-        if dev_id in own_writes:
-            expected_area, write_ts = own_writes[dev_id]
+        if is_own_area_write_event(hass, event):
             cur_area = str(dev.area_id or "").strip() if dev is not None else ""
-            if (
-                (time.monotonic() - float(write_ts)) < _OWN_WRITE_SUPPRESS_S
-                and dev is not None
-                and cur_area == str(expected_area or "").strip()
-            ):
-                own_writes.pop(dev_id, None)
-                for coord in iter_coordinators(hass):
-                    coord.async_record_own_area_write(dev_id, cur_area)
-                return
+            for coord in iter_coordinators(hass):
+                coord.async_record_own_area_write(dev_id, cur_area)
+            return
         if dev is None:
             return
         _async_check_esphome_device_for_discovery(hass, dev)
@@ -514,6 +504,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: LatterConfigEntry) -> bo
     await _async_init_entry_coordinators(
         hass, entry, sys_obj, domain_data.hmac_secret
     )
+    seed_bedtime_schedule_trackers(sys_obj)
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
@@ -522,6 +513,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: LatterConfigEntry) -> bo
         coordinator.async_sync_ha_device_name()
         coordinator.async_sync_ha_device_areas()
         coordinator.async_notify_listeners()
+    notify_studio_subscribers(hass)
 
     entry.async_create_background_task(
         hass, _async_ping_bound_devices(hass, sys_obj), name="latter_ping_bound_devices"
@@ -596,10 +588,22 @@ async def async_unload_entry(hass: HomeAssistant, entry: LatterConfigEntry) -> b
         sys_obj = runtime if isinstance(runtime, LatterSystemHub) else get_latter_system(hass)
         if sys_obj is not None:
             sys_obj.async_cleanup_feeds()
-            for sub_id, coord in list(sys_obj.coordinators.items()):
-                if coord.entry.entry_id == entry.entry_id:
-                    sys_obj.coordinators.pop(sub_id, None)
-                    coord.async_cleanup()
+            entry_coords = [
+                (sub_id, coord)
+                for sub_id, coord in list(sys_obj.coordinators.items())
+                if coord.entry.entry_id == entry.entry_id
+            ]
+            if entry_coords:
+                await asyncio.gather(
+                    *(
+                        coord.async_flush_runtime_state_if_dirty()
+                        for _sub_id, coord in entry_coords
+                    ),
+                    return_exceptions=True,
+                )
+            for sub_id, coord in entry_coords:
+                sys_obj.coordinators.pop(sub_id, None)
+                coord.async_cleanup()
         async_stop_area_state_index(hass)
         async_unregister_studio_panel(hass)
         other_loaded = any(

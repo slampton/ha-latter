@@ -169,9 +169,9 @@ export class EntityController implements EntityControllerContract {
       return;
     }
     const prefix = `${subentryId}:`;
-    for (const [eid, entry] of this.store.pendingEntityStates.entries()) {
-      if (entry.subentryId === subentryId) {
-        this.store.pendingEntityStates.delete(eid);
+    for (const key of Array.from(this.store.pendingEntityStates.keys())) {
+      if (key.startsWith(prefix)) {
+        this.store.pendingEntityStates.delete(key);
       }
     }
     for (const [k, queued] of this.queuedEntityActions.entries()) {
@@ -267,14 +267,10 @@ export class EntityController implements EntityControllerContract {
     seq: number,
     inFlightCount: number,
   ): string {
-    const existing = this.store.pendingEntityStates.get(entityId);
-    const confirmedPrev =
-      existing &&
-      (!existing.subentryId || existing.subentryId === targetSubentryId) &&
-      existing.previousValue !== undefined
-        ? existing.previousValue
-        : this.currentEntityState(entityId);
-    this.store.pendingEntityStates.set(entityId, {
+    const actionKey = `${targetSubentryId}:${entityId}`;
+    const existing = this.store.pendingEntityStates.get(actionKey);
+    const confirmedPrev = existing ? existing.previousValue : this.currentEntityState(entityId);
+    this.store.pendingEntityStates.set(actionKey, {
       subentryId: targetSubentryId,
       state: nextState,
       previousValue: confirmedPrev,
@@ -300,7 +296,7 @@ export class EntityController implements EntityControllerContract {
     entityId: string,
     confirmedPrev: string,
   ): void {
-    this.store.pendingEntityStates.delete(entityId);
+    this.store.pendingEntityStates.delete(`${targetSubentryId}:${entityId}`);
     const curState = this.store.state;
     if (curState && curState.subentry_id === targetSubentryId) {
       const nextState = patchEntityItemState(curState, entityId, confirmedPrev);
@@ -399,8 +395,8 @@ export class EntityController implements EntityControllerContract {
     let current = initialAction;
     try {
       while (true) {
-        const liveBefore = this.store.pendingEntityStates.get(entityId);
-        if (liveBefore && liveBefore.subentryId === targetSubentryId) {
+        const liveBefore = this.store.pendingEntityStates.get(actionKey);
+        if (liveBefore) {
           liveBefore.inFlightCount = this.queuedEntityActions.has(actionKey) ? 2 : 1;
         }
         try {
@@ -422,7 +418,7 @@ export class EntityController implements EntityControllerContract {
             current = nextQueued;
             continue;
           }
-          const liveAfter = this.store.pendingEntityStates.get(entityId);
+          const liveAfter = this.store.pendingEntityStates.get(actionKey);
           if (liveAfter && liveAfter.seq === current.seq) {
             liveAfter.inFlightCount = 0;
             liveAfter.expires = Date.now() + ENTITY_OPTIMISTIC_TTL_MS;
@@ -441,11 +437,8 @@ export class EntityController implements EntityControllerContract {
             continue;
           }
           if (this.entityLatestSeq.get(actionKey) === current.seq) {
-            const curPending = this.store.pendingEntityStates.get(entityId);
-            const revertTo =
-              curPending && curPending.previousValue !== undefined
-                ? curPending.previousValue
-                : confirmedPrev;
+            const curPending = this.store.pendingEntityStates.get(actionKey);
+            const revertTo = curPending ? curPending.previousValue : confirmedPrev;
             this.rollbackOptimisticEntity(targetSubentryId, entityId, revertTo);
             this.store.showToast(formatWsError(err, current.errorPrefix), true);
           }

@@ -37,8 +37,10 @@ from .http.signing import UrlSigner
 from .hub_registry import (
     LatterSystemHub,
     get_domain_data,
+    get_latter_system,
     get_system_config_rev,
     iter_coordinators,
+    notify_studio_subscribers,
     register_hub_hooks,
 )
 from .protocol_codec import V3Records
@@ -60,22 +62,6 @@ def _safe_hour(val: Any, default: int) -> int:
         return int(val) % _HOURS_PER_DAY
     except (TypeError, ValueError):
         return default
-
-
-def _hub_weather_entity(sys_obj: LatterSystemHub) -> str | None:
-    """Return the configured System-Wide weather entity_id."""
-    val = sys_obj.live_global_config().get(CONF_WEATHER_ENTITY)
-    return str(val).strip() if val and str(val).strip() else None
-
-
-def _hub_calendar_entities(sys_obj: LatterSystemHub) -> list[str]:
-    """Return the configured System-Wide calendar entity_ids."""
-    val = sys_obj.live_global_config().get(CONF_CALENDAR_ENTITIES, [])
-    return (
-        [str(x).strip() for x in val if str(x or "").strip()]
-        if isinstance(val, (list, tuple))
-        else []
-    )
 
 
 def _is_hour_in_bedtime_window(hour: int, start_h: int, end_h: int) -> bool:
@@ -102,6 +88,7 @@ class _HubFeedRuntime:
         self.unsub_core_config: Callable[[], None] | None = None
         self.bedtime_sched_trackers: dict[str, tuple[bool, int, int, bool]] = {}
         self.tracked_weather_entity: str | None = None
+        self.weather_last_entity: str | None = None
         self.weather_last_fetch_mono: float = 0.0
         self.calendar_last_fetch_mono: float = 0.0
         self.calendar_last_entities: tuple[str, ...] = ()
@@ -155,11 +142,30 @@ def _seed_bedtime_schedule_trackers(
 
 
 @callback
+def seed_bedtime_schedule_trackers(sys_obj: LatterSystemHub) -> None:
+    """Public hook to seed bedtime schedule trackers once coordinators are loaded."""
+    _seed_bedtime_schedule_trackers(sys_obj, _get_feed_runtime(sys_obj))
+
+
+@callback
 def _handle_core_config_updated(sys_obj: LatterSystemHub) -> None:
     if sys_obj.url_signer is not None:
         sys_obj.url_signer.invalidate_lan_base_url()
+        _spawn_hub_task(
+            sys_obj,
+            sys_obj.url_signer.async_prime_lan_base_url(),
+            "latter_system_lan_url",
+        )
     for coord in list(sys_obj.coordinators.values()):
+        if getattr(coord, "_cleaned_up", False):
+            continue
         coord.url_signer.invalidate_lan_base_url()
+        if not coord.is_ble_tag:
+            coord.create_background_task(
+                coord.url_signer.async_prime_lan_base_url(),
+                f"latter_lan_url_{coord.device_slug}",
+            )
+            coord.invalidate_domains("area_context", "active_media")
 
 
 @callback
@@ -170,9 +176,13 @@ def _handle_sky_state_change(sys_obj: LatterSystemHub) -> None:
         if merged == fields:
             return
         sys_obj.weather_snapshot = (recs, merged)
-        weather_ent = _hub_weather_entity(sys_obj)
+        weather_ent = sys_obj.weather_entity
         for coord in list(sys_obj.coordinators.values()):
-            if not coord.is_ble_tag:
+            if (
+                not coord.is_ble_tag
+                and coord.has_display
+                and not getattr(coord, "_cleaned_up", False)
+            ):
                 coord.apply_weather_snapshot(weather_ent, sys_obj.weather_snapshot)
         return
     _spawn_hub_task(
@@ -184,7 +194,7 @@ def _handle_sky_state_change(sys_obj: LatterSystemHub) -> None:
 
 @callback
 def _rebind_weather_listener(sys_obj: LatterSystemHub, rt: _HubFeedRuntime) -> None:
-    weather_ent = _hub_weather_entity(sys_obj)
+    weather_ent = sys_obj.weather_entity
     if weather_ent == rt.tracked_weather_entity and (
         not weather_ent or rt.unsub_weather_state is not None
     ):
@@ -262,7 +272,7 @@ def bind_hub_feed_listeners(sys_obj: LatterSystemHub) -> None:
             _periodic_bedtime,
             timedelta(seconds=_BEDTIME_CHECK_INTERVAL_SECONDS),
         )
-        _seed_bedtime_schedule_trackers(sys_obj, rt)
+    _seed_bedtime_schedule_trackers(sys_obj, rt)
 
 
 @callback
@@ -340,14 +350,17 @@ async def async_refresh_hub_weather(
     rt = _get_feed_runtime(sys_obj)
     bind_hub_feed_listeners(sys_obj)
     now_m = time.monotonic()
-    weather_ent = _hub_weather_entity(sys_obj)
+    weather_ent = sys_obj.weather_entity
+    entity_changed = weather_ent != rt.weather_last_entity
     if (
         coalesce
+        and not entity_changed
         and sys_obj.weather_loaded
         and (now_m - rt.weather_last_fetch_mono) < _COALESCE_WINDOW_SECONDS
     ):
         return
     rt.weather_last_fetch_mono = now_m
+    rt.weather_last_entity = weather_ent
     snap = await async_fetch_weather_snapshot(sys_obj.hass, weather_ent)
     if snap is None:
         sky_only = (
@@ -366,14 +379,22 @@ async def async_refresh_hub_weather(
         sys_obj.weather_snapshot = sky_only
         sys_obj.weather_loaded = True
         for coord in list(sys_obj.coordinators.values()):
-            if not coord.is_ble_tag:
+            if (
+                not coord.is_ble_tag
+                and coord.has_display
+                and not getattr(coord, "_cleaned_up", False)
+            ):
                 coord.apply_weather_snapshot(None, sky_only)
         return
 
     sys_obj.weather_snapshot = snap
     sys_obj.weather_loaded = True
     for coord in list(sys_obj.coordinators.values()):
-        if not coord.is_ble_tag:
+        if (
+            not coord.is_ble_tag
+            and coord.has_display
+            and not getattr(coord, "_cleaned_up", False)
+        ):
             coord.apply_weather_snapshot(weather_ent, snap)
 
 
@@ -382,12 +403,13 @@ async def async_refresh_hub_calendar(
     days: int = _DEFAULT_CALENDAR_DAYS,
     *,
     coalesce: bool = False,
+    exclude_subentry_id: str | None = None,
 ) -> tuple[V3Records, list[dict[str, Any]]]:
     """Fetch and deduplicate upcoming calendar events once for the Site and fan out to all display coordinators."""
     rt = _get_feed_runtime(sys_obj)
     bind_hub_feed_listeners(sys_obj)
     now_m = time.monotonic()
-    cur_entities = tuple(_hub_calendar_entities(sys_obj))
+    cur_entities = tuple(sys_obj.calendar_entities)
     entities_changed = cur_entities != rt.calendar_last_entities
     if (
         coalesce
@@ -417,15 +439,29 @@ async def async_refresh_hub_calendar(
         sys_obj.calendar_raw_rows = raw_rows
         sys_obj.calendar_loaded = True
         for coord in list(sys_obj.coordinators.values()):
-            if not coord.is_ble_tag:
-                coord.apply_calendar_snapshot(records, raw_rows)
-                win = getattr(coord, "last_cal_window", None)
-                push_win = getattr(coord, "async_push_calendar_window", None)
-                if win is not None and callable(push_win):
-                    await push_win(
-                        start_date_raw=win[0].isoformat(),
-                        end_date_raw=win[1].isoformat(),
-                    )
+            if (
+                coord.is_ble_tag
+                or not coord.has_display
+                or getattr(coord, "_cleaned_up", False)
+            ):
+                continue
+            coord.apply_calendar_snapshot(records, raw_rows)
+            if (
+                exclude_subentry_id is not None
+                and coord.subentry_id == exclude_subentry_id
+            ):
+                continue
+            win = getattr(coord, "last_cal_window", None)
+            push_win = getattr(coord, "async_push_calendar_window", None)
+            if (
+                win is not None
+                and callable(push_win)
+                and not coord.is_rpc_outbox_unavailable()
+            ):
+                await push_win(
+                    start_date_raw=win[0].isoformat(),
+                    end_date_raw=win[1].isoformat(),
+                )
     return records, raw_rows
 
 
@@ -439,9 +475,17 @@ def _register_default_hub_hooks() -> None:
         await async_refresh_hub_weather(sys_obj, coalesce=coalesce)
 
     async def _refresh_calendar(
-        sys_obj: LatterSystemHub, days: int, coalesce: bool
+        sys_obj: LatterSystemHub,
+        days: int,
+        coalesce: bool,
+        exclude_subentry_id: str | None = None,
     ) -> tuple[V3Records, list[dict[str, Any]]]:
-        return await async_refresh_hub_calendar(sys_obj, days=days, coalesce=coalesce)
+        return await async_refresh_hub_calendar(
+            sys_obj,
+            days=days,
+            coalesce=coalesce,
+            exclude_subentry_id=exclude_subentry_id,
+        )
 
     register_hub_hooks(
         url_signer_factory=UrlSigner,
@@ -489,13 +533,31 @@ async def async_broadcast_global_config(
     """Fan out System config updates concurrently across all loaded device coordinators."""
     if not changed_keys:
         return
-    coords = iter_coordinators(hass)
+    sys_obj = get_latter_system(hass)
+    if sys_obj is not None:
+        if CONF_WEATHER_ENTITY in changed_keys:
+            await sys_obj.async_refresh_weather_forecast(coalesce=False)
+        if CONF_CALENDAR_ENTITIES in changed_keys:
+            await sys_obj.async_refresh_calendar_agenda(coalesce=False)
+    coords = [
+        coord
+        for coord in iter_coordinators(hass)
+        if not getattr(coord, "_cleaned_up", False)
+    ]
     if len(coords) == 1:
-        await coords[0].async_on_global_config_updated(changed_keys)
+        await coords[0].async_on_global_config_updated(
+            changed_keys, skip_shared_feed_refresh=sys_obj is not None
+        )
     elif coords:
         await asyncio.gather(
-            *(coord.async_on_global_config_updated(changed_keys) for coord in coords)
+            *(
+                coord.async_on_global_config_updated(
+                    changed_keys, skip_shared_feed_refresh=sys_obj is not None
+                )
+                for coord in coords
+            )
         )
+    notify_studio_subscribers(hass)
 
 
 async def async_save_and_broadcast_global_config(

@@ -376,7 +376,12 @@ def inspect_companion_ble_transmitter(
 
 
 def classify_ble_target_category(
-    hass: HomeAssistant, target_address: str, configured_category: str = "auto"
+    hass: HomeAssistant,
+    target_address: str,
+    configured_category: str = "auto",
+    *,
+    ent_reg: er.EntityRegistry | None = None,
+    model_label: str | None = None,
 ) -> str:
     """Resolve a managed BLE subentry's effective category (`phone` vs `ble_tag`)."""
     cfg_norm = str(configured_category or "auto").strip().lower()
@@ -385,7 +390,8 @@ def classify_ble_target_category(
 
     addr = str(target_address or "").strip()
     if "." in addr:
-        ent_entry = er.async_get(hass).async_get(addr)
+        reg = ent_reg if ent_reg is not None else er.async_get(hass)
+        ent_entry = reg.async_get(addr)
         st = hass.states.get(addr)
         low = addr.lower()
         uid_low = str(ent_entry.unique_id or "").lower() if ent_entry is not None else ""
@@ -400,7 +406,12 @@ def classify_ble_target_category(
             or "private_ble" in low
             or (st is not None and st.attributes.get("current_address"))
         ):
-            return "ble_tag" if "airpods" in describe_ble_target_model(hass, addr).lower() else "phone"
+            resolved_model = (
+                model_label
+                if model_label is not None
+                else describe_ble_target_model(hass, addr)
+            )
+            return "ble_tag" if "airpods" in resolved_model.lower() else "phone"
     return "ble_tag"
 
 

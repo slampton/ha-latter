@@ -69,7 +69,7 @@ class SubscriptionTokenSnapshot:
     registry_rev: int
     ble_dirty_rev: int
     coordinator_ids: tuple[str, ...]
-    controls_signature: tuple[tuple[str, int, bool, bool, bool, str], ...]
+    controls_signature: tuple[tuple[Any, ...], ...]
 
 
 class SectionTokenGate:

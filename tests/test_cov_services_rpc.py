@@ -1001,7 +1001,7 @@ async def test_rpc_dispatcher_perimeter_media_browse_area_and_palette_edges(
         ) as refresh_spy,
     ):
         await dispatcher.async_dispatch(coord, RPC_CALENDAR_FETCH, {"req_id": 12, "days": 14})
-        refresh_spy.assert_awaited_once_with(days=30)
+        refresh_spy.assert_awaited_once_with(days=30, exclude_subentry_id=coord.subentry_id)
 
     # 10. save_custom_color updates an existing palette entry's name in place without duplicating
     await dispatcher.async_dispatch(

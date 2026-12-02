@@ -71,9 +71,10 @@ from ..hub_registry import (
     get_system_config_lock,
     get_system_config_rev,
     iter_coordinators,
+    mark_studio_ble_dirty,
     notify_studio_subscribers,
 )
-from ..hub_sync import async_save_and_broadcast_global_config
+from ..hub_sync import async_broadcast_global_config, async_save_global_config
 from ..identity import (
     bound_elsewhere,
     device_entities,
@@ -155,6 +156,7 @@ async def _cmd_save_system_config(
 ) -> None:
     updates = clean_system_settings(dict(body.get("config") or {}))
     expected_rev = body.get("expected_config_rev")
+    changed_keys: set[str] = set()
     async with get_system_config_lock(hass):
         if expected_rev is not None and int(expected_rev) != get_system_config_rev(
             hass
@@ -166,7 +168,9 @@ async def _cmd_save_system_config(
         live_cfg = get_global_config(hass)
         changed = {k: v for k, v in updates.items() if live_cfg.get(k) != v}
         if changed:
-            await async_save_and_broadcast_global_config(hass, changed)
+            _, changed_keys = await async_save_global_config(hass, changed)
+    if changed_keys:
+        await async_broadcast_global_config(hass, changed_keys)
     log_studio_event(hass, "INFO", "studio", "Saved System settings")
 
 
@@ -230,14 +234,17 @@ async def _cmd_create_device_group(
             seed_group_baseline_from_coordinator(new_group, source_coord)
 
         groups.append(new_group)
-        await async_save_and_broadcast_global_config(
+        _, changed_keys = await async_save_global_config(
             hass, {CONF_DEVICE_GROUPS: groups}
         )
+    if changed_keys:
+        await async_broadcast_global_config(hass, changed_keys)
     if assign_source and source_coord is not None:
         async with source_coord.config_lock:
             source_coord.update_device_config(
                 {**source_coord.device_data, CONF_DEVICE_GROUP: g_id},
                 preserve_group=True,
+                mark_applied=True,
             )
         source_coord.async_notify_listeners()
 
@@ -256,9 +263,11 @@ async def _cmd_delete_device_group(
         )
     async with get_system_config_lock(hass):
         groups = [g for g in get_device_groups(hass) if g.get("id") != g_id]
-        await async_save_and_broadcast_global_config(
+        _, changed_keys = await async_save_global_config(
             hass, {CONF_DEVICE_GROUPS: groups}
         )
+    if changed_keys:
+        await async_broadcast_global_config(hass, changed_keys)
     for c in iter_coordinators(hass):
         if (
             not c.is_ble_tag
@@ -266,7 +275,8 @@ async def _cmd_delete_device_group(
         ):
             async with c.config_lock:
                 c.update_device_config(
-                    {**c.device_data, CONF_DEVICE_GROUP: DEFAULT_DEVICE_GROUP}
+                    {**c.device_data, CONF_DEVICE_GROUP: DEFAULT_DEVICE_GROUP},
+                    mark_applied=True,
                 )
             c.async_notify_listeners()
 
@@ -402,9 +412,11 @@ async def _cmd_update_group_baseline(
                     "invalid_format",
                     "Provide baseline settings, scope toggles, or a source Device to update the group",
                 )
-        await async_save_and_broadcast_global_config(
+        _, changed_keys = await async_save_global_config(
             hass, {CONF_DEVICE_GROUPS: groups}
         )
+    if changed_keys:
+        await async_broadcast_global_config(hass, changed_keys)
 
     if member_targets:
         await async_apply_group_baseline_to_coordinators(grp, member_targets)
@@ -601,9 +613,11 @@ async def _cmd_set_security_pin(
         log_studio_event(hass, "INFO", target_coord.device_slug, log_msg)
     elif body.get("clear"):
         async with get_system_config_lock(hass):
-            await async_save_and_broadcast_global_config(
+            _, changed_keys = await async_save_global_config(
                 hass, {CONF_SECURITY_PIN_HASH: ""}
             )
+        if changed_keys:
+            await async_broadcast_global_config(hass, changed_keys)
         log_studio_event(hass, "INFO", "system", "Cleared System security PIN")
     else:
         raw_pin = str(body.get("pin") or "").strip()
@@ -612,9 +626,11 @@ async def _cmd_set_security_pin(
         except ValueError as err:
             raise StudioCommandError("invalid_format", str(err)) from err
         async with get_system_config_lock(hass):
-            await async_save_and_broadcast_global_config(
+            _, changed_keys = await async_save_global_config(
                 hass, {CONF_SECURITY_PIN_HASH: pin_hash}
             )
+        if changed_keys:
+            await async_broadcast_global_config(hass, changed_keys)
         log_studio_event(hass, "INFO", "system", "Updated System security PIN")
 
 
@@ -751,7 +767,7 @@ async def _prune_coordinator_deleted_photos(
         ss_changed = _prune_screensaver_deleted_ids(coord, merged, deleted_ids)
         if wp_changed or ss_changed:
             if merged != coord.device_data:
-                coord.update_device_config(merged)
+                coord.update_device_config(merged, mark_applied=True)
             coord.bind_wallpaper_cycle_timer()
             coord.bind_screensaver_cycle_timer()
             coord.async_notify_listeners()
@@ -796,7 +812,7 @@ async def _prune_coordinator_deleted_collection(
             coord.current_screensaver_photo = ""
             changed = True
         if changed:
-            coord.update_device_config(merged)
+            coord.update_device_config(merged, mark_applied=True)
             coord.bind_wallpaper_cycle_timer()
             coord.bind_screensaver_cycle_timer()
             coord.async_notify_listeners()
@@ -1147,7 +1163,12 @@ async def _cmd_set_ble_scanner_offset(
         else:
             clamped_new = max(-_SCANNER_OFFSET_ABS_MAX, min(_SCANNER_OFFSET_ABS_MAX, offset_val))
             offsets[scanner_source] = round(clamped_new, 1)
-        await async_save_and_broadcast_global_config(hass, {CONF_BLE_SCANNER_OFFSETS: offsets})
+        _, changed_keys = await async_save_global_config(
+            hass, {CONF_BLE_SCANNER_OFFSETS: offsets}
+        )
+    mark_studio_ble_dirty(hass)
+    if changed_keys:
+        await async_broadcast_global_config(hass, changed_keys)
 
 
 async def _cmd_set_area_fusion(
@@ -1171,7 +1192,11 @@ async def _cmd_set_area_fusion(
             {k: body[k] for k in ("mode", "threshold_pct", "sensors") if k in body},
             allowed_sensors,
         )
-        await async_save_and_broadcast_global_config(hass, {CONF_AREA_FUSION_CONFIG: fusion_cfg})
+        _, changed_keys = await async_save_global_config(
+            hass, {CONF_AREA_FUSION_CONFIG: fusion_cfg}
+        )
+    if changed_keys:
+        await async_broadcast_global_config(hass, changed_keys)
     fabric = get_ble_fabric(hass)
     fabric.rebind_fusion_sensor_listener()
     fabric.notify_occupancy_listeners()
@@ -1257,7 +1282,11 @@ async def _cmd_set_area_illuminance(
             {k: body[k] for k in ("entity_id", "dark_lux", "bright_lux") if k in body},
             allowed_sensors,
         )
-        await async_save_and_broadcast_global_config(hass, {CONF_AREA_ILLUMINANCE_CONFIG: lux_cfg})
+        _, changed_keys = await async_save_global_config(
+            hass, {CONF_AREA_ILLUMINANCE_CONFIG: lux_cfg}
+        )
+    if changed_keys:
+        await async_broadcast_global_config(hass, changed_keys)
     _refresh_coordinators_ambient_light(hass)
 
 
@@ -1371,7 +1400,11 @@ async def _cmd_calibrate_area_illuminance(
                 "invalid_format",
                 "Not enough recorded illuminance history yet (wait for hourly statistics)",
             )
-        await async_save_and_broadcast_global_config(hass, {CONF_AREA_ILLUMINANCE_CONFIG: lux_cfg})
+        _, changed_keys = await async_save_global_config(
+            hass, {CONF_AREA_ILLUMINANCE_CONFIG: lux_cfg}
+        )
+    if changed_keys:
+        await async_broadcast_global_config(hass, changed_keys)
 
     _refresh_coordinators_ambient_light(hass)
     extra["calibrated"] = calibrated
@@ -1446,7 +1479,12 @@ async def _cmd_capture_ble_area_signature(
                 if isinstance(sp.get("sample_count"), int)
             ),
         }
-        await async_save_and_broadcast_global_config(hass, {CONF_BLE_AREA_SIGNATURES: signatures})
+        _, changed_keys = await async_save_global_config(
+            hass, {CONF_BLE_AREA_SIGNATURES: signatures}
+        )
+    mark_studio_ble_dirty(hass)
+    if changed_keys:
+        await async_broadcast_global_config(hass, changed_keys)
     get_ble_fabric(hass).notify_ble_areas_changed()
     survey_coord.async_set_active_area(
         target_area_id, handoff_media=False, sync_device_registry=True
@@ -1468,7 +1506,12 @@ async def _cmd_clear_ble_area_signature(
         raw_sigs = live_cfg.get(CONF_BLE_AREA_SIGNATURES)
         signatures = dict(raw_sigs) if isinstance(raw_sigs, dict) else {}
         signatures.pop(target_area_id, None)
-        await async_save_and_broadcast_global_config(hass, {CONF_BLE_AREA_SIGNATURES: signatures})
+        _, changed_keys = await async_save_global_config(
+            hass, {CONF_BLE_AREA_SIGNATURES: signatures}
+        )
+    mark_studio_ble_dirty(hass)
+    if changed_keys:
+        await async_broadcast_global_config(hass, changed_keys)
 
 
 async def _cmd_check_system_updates(
@@ -1515,6 +1558,7 @@ async def _cmd_clear_internal_logs(
 ) -> None:
     get_domain_data(hass).internal_logs.clear()
     log_studio_event(hass, "INFO", "studio", "Cleared internal diagnostic log")
+    notify_studio_subscribers(hass)
 
 
 async def _cmd_ignore_discovered_device(
@@ -1530,6 +1574,7 @@ async def _cmd_ignore_discovered_device(
     dev = get_bound_esphome_device(hass, esp_dev_id)
     if dev is None:
         raise StudioCommandError("not_found", f"Unknown ESPHome device '{esp_dev_id}'")
+    changed_keys: set[str] = set()
     async with get_system_config_lock(hass):
         live_cfg = get_global_config(hass)
         raw_ignored = live_cfg.get(CONF_IGNORED_DISCOVERED_DEVICES) or []
@@ -1540,9 +1585,11 @@ async def _cmd_ignore_discovered_device(
         ]
         if esp_dev_id not in ignored:
             ignored = [*ignored, esp_dev_id][:MAX_IGNORED_DISCOVERED]
-            await async_save_and_broadcast_global_config(
+            _, changed_keys = await async_save_global_config(
                 hass, {CONF_IGNORED_DISCOVERED_DEVICES: ignored}
             )
+    if changed_keys:
+        await async_broadcast_global_config(hass, changed_keys)
     log_studio_event(hass, "INFO", "studio", f"Ignored discovered device '{device_title(dev)}'")
 
 
@@ -1556,6 +1603,7 @@ async def _cmd_unignore_discovered_device(
     esp_dev_id = str(body.get("esphome_device_id") or "").strip()
     if not esp_dev_id:
         raise StudioCommandError("invalid_format", "esphome_device_id is required")
+    changed_keys: set[str] = set()
     async with get_system_config_lock(hass):
         live_cfg = get_global_config(hass)
         raw_ignored = live_cfg.get(CONF_IGNORED_DISCOVERED_DEVICES) or []
@@ -1565,9 +1613,11 @@ async def _cmd_unignore_discovered_device(
             if str(x or "").strip() and str(x).strip() != esp_dev_id
         ]
         if ignored != raw_ignored:
-            await async_save_and_broadcast_global_config(
+            _, changed_keys = await async_save_global_config(
                 hass, {CONF_IGNORED_DISCOVERED_DEVICES: ignored}
             )
+    if changed_keys:
+        await async_broadcast_global_config(hass, changed_keys)
 
 
 async def _cmd_remove_device(
@@ -1653,6 +1703,7 @@ async def _cmd_add_latter_device(
             or "invalid_format"
         )
         raise StudioCommandError(reason, f"Could not add '{device_title(dev)}' ({reason})")
+    changed_keys: set[str] = set()
     async with get_system_config_lock(hass):
         live_cfg = get_global_config(hass)
         raw_ignored = live_cfg.get(CONF_IGNORED_DISCOVERED_DEVICES) or []
@@ -1662,9 +1713,11 @@ async def _cmd_add_latter_device(
                 for x in raw_ignored
                 if str(x or "").strip() and str(x).strip() != dev.id
             ]
-            await async_save_and_broadcast_global_config(
+            _, changed_keys = await async_save_global_config(
                 hass, {CONF_IGNORED_DISCOVERED_DEVICES: cleaned_ignored}
             )
+    if changed_keys:
+        await async_broadcast_global_config(hass, changed_keys)
     adopted_coord = next(
         (c for c in iter_coordinators(hass) if c.esphome_device_id == dev.id), None
     )
@@ -1761,6 +1814,7 @@ async def _cmd_add_ble_device(
     )
     if adopted_ble is not None:
         extra["adopted_subentry_id"] = adopted_ble.subentry_id
+    mark_studio_ble_dirty(hass)
 
 
 # ---------------------------------------------------------------------------

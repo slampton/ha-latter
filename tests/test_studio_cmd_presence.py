@@ -86,7 +86,7 @@ async def test_studio_logs_gating_and_ble_survey_delta_stream(
     ]
     assert len(delta_events) == 1
     assert delta_events[-1]["subentry_id"] == coord.subentry_id
-    assert delta_events[-1]["device_slug"] == coord.device_slug
+    assert "device_slug" not in delta_events[-1]
     assert "ble_survey_rows" in delta_events[-1]
     assert "ble_packets_seen" in delta_events[-1]
     assert "ble_closest_proxy" in delta_events[-1]
@@ -242,7 +242,7 @@ async def test_studio_commands_security_pin_secrecy_and_presence_calibration(
         }
         caps = state_after_pin["capabilities"]
         assert caps["screen_w"] == coord.screen_width
-        assert caps["screen_h"] == coord.screen_height
+        assert "screen_h" not in caps
         assert caps["grid_cols"] == coord.grid_cols
         assert caps["grid_rows"] == coord.grid_rows
 

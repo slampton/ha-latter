@@ -103,10 +103,10 @@ async def test_studio_commands_device_groups_and_backup_restore(
     ):
         assert op_key in sys_ctrl_by_pref
     assert sys_ctrl_by_pref["tools_items"]["section"] == "interface"
-    assert sys_ctrl_by_pref["tools_items"]["tier"] == "interface"
+    assert "tier" not in sys_ctrl_by_pref["tools_items"]
     assert sys_ctrl_by_pref["tools_items"]["domain"] == "pills"
     assert sys_ctrl_by_pref["games_items"]["section"] == "interface"
-    assert sys_ctrl_by_pref["games_items"]["tier"] == "interface"
+    assert "tier" not in sys_ctrl_by_pref["games_items"]
     assert sys_ctrl_by_pref["games_items"]["domain"] == "pills"
     assert any(
         t["device_slug"] == coord.device_slug and t["state"] == "on"

@@ -201,11 +201,9 @@ export interface BleSurveyRow {
   area_id: string;
   area_name: string;
   raw_rssi: number | null;
-  filtered_rssi?: number | null;
   offset_db: number;
   effective_rssi: number | null;
   distance_m?: number | null;
-  distance_ft?: number | null;
   age_seconds?: number | null;
   packet_count?: number;
   packet_rate_hz?: number | null;
@@ -263,7 +261,6 @@ export interface SystemDeviceEntry {
 }
 
 export interface IssueItem {
-  issue_id?: string;
   kind?: string;
   severity?: "error" | "warning" | "critical" | "info" | string;
   subentry_id?: string;
@@ -420,10 +417,7 @@ export interface DeviceCapabilities {
   has_ble_beacon?: boolean;
   is_roaming_device?: boolean;
   hw_jpeg?: boolean;
-  video_max_fps?: number;
-  video_grid_fps?: number;
   screen_w?: number;
-  screen_h?: number;
   grid_cols?: number;
   grid_rows?: number;
 }
@@ -553,7 +547,6 @@ export interface AreaPresenceRow {
   occupant_names?: string[];
   winning_rssi?: number | null;
   closest_distance_m?: number | null;
-  closest_distance_ft?: number | null;
   active_sensors?: string[];
   available_sensors?: string[];
   unavailable_sensors?: string[];
@@ -590,7 +583,6 @@ export interface SharedControlItem {
   key?: string;
   canonical_key?: string;
   pref_key?: string;
-  tier?: "behavior" | "display" | "interface" | string;
   section: string;
   section_title: string;
   name: string;

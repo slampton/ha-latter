@@ -459,12 +459,16 @@ def resolve_active_area_entry(coordinator: Any) -> ar.AreaEntry | None:
         if (coordinator.native_ble_tracking_enabled and ble_tracker is not None)
         else None
     )
-    eff_id = (
-        ble_area_id
-        or coordinator.active_area_id
-        or explicit_default
-        or esp_default
-    )
+    if coordinator.is_ble_tag:
+        eff_id = ble_area_id or coordinator.active_area_id or explicit_default
+    else:
+        ble_fallback = ble_area_id if coordinator.ble_auto_switch_enabled else None
+        eff_id = (
+            coordinator.active_area_id
+            or ble_fallback
+            or explicit_default
+            or esp_default
+        )
     return area_reg.async_get_area(eff_id) if eff_id else None
 
 

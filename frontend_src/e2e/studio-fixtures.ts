@@ -138,7 +138,7 @@ export function createDefaultMockHubState(): MockHubState {
         ble_packets_seen: 0,
         is_current: false,
       },
-      capabilities: { has_display: true, has_imu: false, is_round: false, has_battery: false, has_power: true, has_voice: true, has_audio: true, has_ble_beacon: true, is_roaming_device: false, hw_jpeg: true, video_max_fps: 15, video_grid_fps: 5, screen_w: 720, screen_h: 720, grid_cols: 3, grid_rows: 3 },
+      capabilities: { has_display: true, has_imu: false, is_round: false, has_battery: false, has_power: true, has_voice: true, has_audio: true, has_ble_beacon: true, is_roaming_device: false, hw_jpeg: true, screen_w: 720, grid_cols: 3, grid_rows: 3 },
       config: {
         device_slug: "desk_assistant",
         kind: "device",
@@ -267,13 +267,13 @@ export function createDefaultMockHubState(): MockHubState {
         has_ble: true,
         ble_tracked: true,
         ble_survey_rows: [
-          { scanner_source: "AA:11:22:33:44:01", scanner_name: "Kitchen Proxy", area_id: "kitchen", area_name: "Kitchen", raw_rssi: -58, filtered_rssi: -57, offset_db: 0, effective_rssi: -57, distance_m: 1.4, age_seconds: 2, is_fresh: true, is_winner: true },
-          { scanner_source: "AA:11:22:33:44:02", scanner_name: "Studio Proxy", area_id: "harbor_studio", area_name: "Harbor Studio", raw_rssi: -74, filtered_rssi: -73, offset_db: -1, effective_rssi: -74, distance_m: 4.8, age_seconds: 3, is_fresh: true, is_winner: false },
+          { scanner_source: "AA:11:22:33:44:01", scanner_name: "Kitchen Proxy", area_id: "kitchen", area_name: "Kitchen", raw_rssi: -58, offset_db: 0, effective_rssi: -57, distance_m: 1.4, age_seconds: 2, is_fresh: true, is_winner: true },
+          { scanner_source: "AA:11:22:33:44:02", scanner_name: "Studio Proxy", area_id: "harbor_studio", area_name: "Harbor Studio", raw_rssi: -74, offset_db: -1, effective_rssi: -74, distance_m: 4.8, age_seconds: 3, is_fresh: true, is_winner: false },
         ],
         ble_packets_seen: 28,
         is_current: false,
       },
-      capabilities: { has_display: true, has_imu: true, is_round: true, has_battery: true, has_power: true, has_voice: true, has_audio: true, has_ble_beacon: true, is_roaming_device: true, hw_jpeg: false, screen_w: 466, screen_h: 466, grid_cols: 2, grid_rows: 3 },
+      capabilities: { has_display: true, has_imu: true, is_round: true, has_battery: true, has_power: true, has_voice: true, has_audio: true, has_ble_beacon: true, is_roaming_device: true, hw_jpeg: false, screen_w: 466, grid_cols: 2, grid_rows: 3 },
       config: {
         device_slug: "pocket_assistant",
         kind: "device",
@@ -364,7 +364,6 @@ export function createDefaultMockHubState(): MockHubState {
         is_roaming_device: true,
         hw_jpeg: false,
         screen_w: 410,
-        screen_h: 502,
         grid_cols: 2,
         grid_rows: 3,
       },

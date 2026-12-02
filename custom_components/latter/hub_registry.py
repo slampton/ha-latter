@@ -127,9 +127,22 @@ def _is_irrelevant_registry_update(event_type: str, data: object) -> bool:
         return False
     keys = set(changes.keys())
     if event_type == er.EVENT_ENTITY_REGISTRY_UPDATED:
-        return not bool(keys & {"area_id", "device_id", "disabled_by", "entity_id"})
+        return not bool(
+            keys
+            & {
+                "area_id",
+                "device_id",
+                "disabled_by",
+                "entity_id",
+                "name",
+                "name_by_user",
+                "hidden_by",
+                "device_class",
+                "original_device_class",
+            }
+        )
     if event_type == dr.EVENT_DEVICE_REGISTRY_UPDATED:
-        return not bool(keys & {"area_id", "disabled_by"})
+        return not bool(keys & {"area_id", "disabled_by", "name", "name_by_user"})
     return False
 
 
@@ -478,7 +491,10 @@ class HubRuntimeHooks:
     evaluate_bedtime: Callable[[LatterSystemHub, datetime | None], Awaitable[None]] | None = None
     refresh_weather: Callable[[LatterSystemHub, bool], Awaitable[None]] | None = None
     refresh_calendar: (
-        Callable[[LatterSystemHub, int, bool], Awaitable[tuple[V3Records, list[dict[str, Any]]]]]
+        Callable[
+            [LatterSystemHub, int, bool, str | None],
+            Awaitable[tuple[V3Records, list[dict[str, Any]]]],
+        ]
         | None
     ) = None
 
@@ -495,7 +511,10 @@ def register_hub_hooks(
     evaluate_bedtime: Callable[[LatterSystemHub, datetime | None], Awaitable[None]] | None = None,
     refresh_weather: Callable[[LatterSystemHub, bool], Awaitable[None]] | None = None,
     refresh_calendar: (
-        Callable[[LatterSystemHub, int, bool], Awaitable[tuple[V3Records, list[dict[str, Any]]]]]
+        Callable[
+            [LatterSystemHub, int, bool, str | None],
+            Awaitable[tuple[V3Records, list[dict[str, Any]]]],
+        ]
         | None
     ) = None,
 ) -> None:
@@ -620,6 +639,7 @@ class LatterSystemHub:
         for coord in list(self.coordinators.values()):
             coord.update_hmac_secret(new_secret)
             coord.force_republish_all_domains()
+        notify_studio_subscribers(self.hass)
 
     @callback
     def bind_feed_listeners(self) -> None:
@@ -646,11 +666,17 @@ class LatterSystemHub:
             await _HUB_HOOKS.refresh_weather(self, coalesce)
 
     async def async_refresh_calendar_agenda(
-        self, days: int = 30, *, coalesce: bool = False
+        self,
+        days: int = 30,
+        *,
+        coalesce: bool = False,
+        exclude_subentry_id: str | None = None,
     ) -> tuple[V3Records, list[dict[str, Any]]]:
         """Fetch and deduplicate upcoming calendar events once for the Site and fan out."""
         if _HUB_HOOKS.refresh_calendar is not None:
-            return await _HUB_HOOKS.refresh_calendar(self, days, coalesce)
+            return await _HUB_HOOKS.refresh_calendar(
+                self, days, coalesce, exclude_subentry_id
+            )
         return self.calendar_records, self.calendar_raw_rows
 
 
@@ -684,6 +710,7 @@ class LatterDomainData:
     registered_panel_url: str | None = None
     internal_logs: list[dict[str, str]] = field(default_factory=list)
     studio_subscribers: list[Callable[[], None]] = field(default_factory=list)
+    studio_ble_dirty_rev: int = 0
     bound_esphome_ids_cache: set[str] | None = None
     bound_esphome_ids_cache_rev: int = -1
     device_groups_cache: tuple[int, int, Any, int, list[dict[str, Any]]] | None = None
@@ -846,6 +873,45 @@ def prune_own_area_writes(
     ]
     for dev_id in expired:
         own_writes.pop(dev_id, None)
+
+
+_OWN_AREA_WRITE_SUPPRESS_S = 2.0
+
+
+def is_own_area_write_event(hass: HomeAssistant, event: Event[Any]) -> bool:
+    """Return True when `event` is Latter's own area-only Device Registry update within TTL."""
+    data = event.data
+    if not isinstance(data, Mapping) or data.get("action") != "update":
+        return False
+    dev_id = str(data.get("device_id") or "").strip()
+    if not dev_id:
+        return False
+    changes = data.get("changes")
+    if isinstance(changes, Mapping) and changes and not (set(changes.keys()) <= {"area_id"}):
+        return False
+    domain_data = peek_domain_data(hass)
+    if domain_data is None:
+        return False
+    own_writes = domain_data.own_area_writes
+    prune_own_area_writes(own_writes)
+    entry = own_writes.get(dev_id)
+    if entry is None:
+        return False
+    expected_area, write_ts = entry
+    if (time.monotonic() - float(write_ts)) >= _OWN_AREA_WRITE_SUPPRESS_S:
+        return False
+    dev = dr.async_get(hass).async_get(dev_id)
+    if dev is None:
+        return False
+    return str(dev.area_id or "").strip() == str(expected_area or "").strip()
+
+
+@callback
+def mark_studio_ble_dirty(hass: HomeAssistant) -> None:
+    """Bump the BLE discovery/signature dirty revision read by Studio caches."""
+    domain_data = peek_domain_data(hass)
+    if domain_data is not None:
+        domain_data.studio_ble_dirty_rev += 1
 
 
 @callback

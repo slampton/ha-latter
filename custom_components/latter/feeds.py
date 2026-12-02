@@ -487,16 +487,22 @@ def apply_coordinator_calendar_snapshot(
     """Apply a Site-level calendar agenda snapshot."""
     coordinator.calendar_records = records
     coordinator.calendar_events = build_calendar_browse_items(raw_rows)
-    coordinator.async_notify_listeners()
+    coordinator.invalidate_domains("calendar_agenda")
 
 
 async def async_refresh_coordinator_calendar(
-    coordinator: Any, days: int = _DEFAULT_AGENDA_DAYS
+    coordinator: Any,
+    days: int = _DEFAULT_AGENDA_DAYS,
+    *,
+    exclude_subentry_id: str | None = None,
 ) -> None:
     """Fetch upcoming calendar events (via shared Site feed for 30-day agendas) and update state."""
     sys_obj = get_latter_system(coordinator.hass)
     if sys_obj is not None and days == _DEFAULT_AGENDA_DAYS:
-        records, raw_rows = await sys_obj.async_refresh_calendar_agenda(days=_DEFAULT_AGENDA_DAYS)
+        records, raw_rows = await sys_obj.async_refresh_calendar_agenda(
+            days=_DEFAULT_AGENDA_DAYS,
+            exclude_subentry_id=exclude_subentry_id,
+        )
         if coordinator.subentry_id not in sys_obj.coordinators:
             apply_coordinator_calendar_snapshot(coordinator, records, raw_rows)
         return
@@ -505,7 +511,7 @@ async def async_refresh_coordinator_calendar(
     )
     coordinator.calendar_records = records
     coordinator.calendar_events = events
-    coordinator.async_notify_listeners()
+    coordinator.invalidate_domains("calendar_agenda")
 
 
 async def async_fetch_calendar_window(
@@ -651,7 +657,7 @@ def apply_coordinator_weather_snapshot(
             "rev": w_rev,
             "payload": w_payload,
         }
-        coordinator.async_notify_listeners()
+        coordinator.invalidate_domains("weather_forecast")
         return
 
     if snap is None:
@@ -686,7 +692,7 @@ def apply_coordinator_weather_snapshot(
         "rev": w_rev,
         "payload": w_payload,
     }
-    coordinator.async_notify_listeners()
+    coordinator.invalidate_domains("weather_forecast")
 
 
 async def async_refresh_coordinator_weather(coordinator: Any) -> None:

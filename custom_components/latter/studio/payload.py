@@ -11,7 +11,7 @@ import logging
 from pathlib import Path
 import re
 import time
-from typing import Any, Final, NotRequired, TypedDict, Unpack
+from typing import Any, Final, TypedDict, Unpack
 from urllib.parse import quote
 from weakref import WeakKeyDictionary
 
@@ -81,6 +81,7 @@ from ..const import (
     DOMAIN,
     INTEGRATION_VERSION,
     MIN_FIRMWARE_CORE_REV,
+    OUTBOX_ENTITY_SUFFIX,
     STUDIO_REV,
     normalize_device_slug,
 )
@@ -112,6 +113,7 @@ from ..media.linking import (
     resolve_ma_counterpart_with_source,
 )
 from ..presence.ble_discovery import (
+    classify_ble_target_category,
     describe_ble_target_model,
     get_discovered_ble_candidates,
     inspect_companion_ble_transmitter,
@@ -285,228 +287,6 @@ class StudioCommandError(Exception):
         """Store the websocket error code alongside the message."""
         super().__init__(message)
         self.code = code
-
-
-class StudioLogEntry(TypedDict):
-    """Single Studio or Home Assistant `system_log` diagnostic entry."""
-
-    ts: str
-    level: str
-    source: str
-    message: str
-
-
-class StudioSystemInfo(TypedDict):
-    """System-level version and protocol lockstep metadata."""
-
-    ha_version: str
-    integration_version: str
-    min_firmware_core_rev: int
-    studio_rev: int
-
-
-class StudioIssueItem(TypedDict):
-    """Active Home Assistant repair issue attributed to a Latter Device or System."""
-
-    issue_id: str
-    kind: str
-    severity: str
-    subentry_id: str
-    device_title: str
-    detail: str
-
-
-class StudioDiscoveredDevice(TypedDict):
-    """Unbound Latter ESPHome device available for Studio adoption."""
-
-    esphome_device_id: str
-    node_name: str
-    title: str
-    model_label: str
-    area_name: str
-    default_group: str
-
-
-class StudioDevicePrefItem(TypedDict):
-    """Typed native `device_prefs` descriptor for a Latter Device."""
-
-    key: str
-    label: str
-    section: str
-    group_tier: str | None
-    domain: str
-    value: Any
-    options: list[str]
-    min: int | float | None
-    max: int | float | None
-    step: int | float | None
-    unit: str
-
-
-class StudioSpeakerVolumePayload(TypedDict):
-    """Local speaker volume control descriptor outside `esphome.sections`."""
-
-    entity_id: str
-    name: str
-    domain: str
-    state: str
-    min: int
-    max: int
-    step: int
-    unit: str
-
-
-class StudioQuickActionItem(TypedDict):
-    """Quick action button descriptor outside `esphome.sections`."""
-
-    key: str
-    device_command: str
-    label: str
-    domain: str
-    state: str
-    device_class: str
-
-
-class StudioSharedControlTarget(TypedDict):
-    """Per-Device state entry inside a System batch control."""
-
-    device_slug: str
-    device_group: str
-    is_online: bool
-    is_roaming: bool
-    pref_key: str
-    state: str
-
-
-class StudioSharedControlItem(TypedDict):
-    """Tab-aligned System batch control descriptor."""
-
-    key: str
-    pref_key: str
-    tier: str | None
-    section: str
-    section_title: str
-    name: str
-    domain: str
-    state: str
-    options: list[str]
-    option_labels: NotRequired[dict[str, str]]
-    min: int | float | None
-    max: int | float | None
-    step: int | float | None
-    unit: str
-    targets: list[StudioSharedControlTarget]
-
-
-class StudioEntityOption(TypedDict):
-    """Generic entity option entry in Studio's entity catalog."""
-
-    id: str
-    name: str
-    area_name: NotRequired[str]
-    stream_kind: NotRequired[str]
-    has_audio: NotRequired[bool]
-    has_talkback: NotRequired[bool]
-    is_doorbell: NotRequired[bool]
-
-
-class StudioShortcutEntityItem(TypedDict):
-    """Entity option for Dock and Pinned shortcut pickers."""
-
-    id: str
-    name: str
-    domain: str
-    device_class: str
-    icon: str
-    area_name: str
-
-
-class StudioEntityCatalog(TypedDict):
-    """Domain-grouped entity catalog for Studio pickers."""
-
-    areas: list[dict[str, str]]
-    ma_speakers: list[dict[str, Any]]
-    ma_players: list[dict[str, str]]
-    volume_targets: list[dict[str, str]]
-    remotes: list[dict[str, str]]
-    alarms: list[dict[str, Any]]
-    cameras: list[dict[str, Any]]
-    climates: list[dict[str, Any]]
-    locks: list[dict[str, Any]]
-    garages: list[dict[str, Any]]
-    vacuums: list[dict[str, Any]]
-    weathers: list[dict[str, Any]]
-    calendars: list[dict[str, str]]
-    persons: list[dict[str, str]]
-    shortcut_entities: list[StudioShortcutEntityItem]
-
-
-class StudioSystemDeviceItem(TypedDict):
-    """Per-Device summary row in `system_devices`."""
-
-    subentry_id: str
-    device_slug: str
-    title: str
-    model_label: str
-    area_id: str
-    has_assigned_area: bool
-    area_label: str
-    status_code: str
-    status_label: str
-    is_online: bool
-    kind: str
-    ble_category: str
-    has_display: bool
-    has_battery: bool
-    has_imu: bool
-    is_roaming: bool
-    hw_jpeg: bool
-    device_group: str
-    device_remote_group: str
-    device_group_name: str
-    assigned_person: str
-    active_area_name: str
-    is_latter_native: bool
-    battery_level: int | None
-    is_charging: bool
-    is_usb_connected: bool
-    wifi_rssi: int | None
-    ip_address: str
-    has_ble: bool
-    ble_tracked: bool
-    ble_survey_rows: list[dict[str, Any]]
-    ble_packets_seen: int
-    is_current: bool
-
-
-class StudioDeviceCapabilities(TypedDict):
-    """Capability traits exposed to Studio for the selected Device."""
-
-    has_display: bool
-    has_touch: bool
-    has_imu: bool
-    is_round: bool
-    has_battery: bool
-    has_power: bool
-    has_voice: bool
-    has_audio: bool
-    has_ble_beacon: bool
-    is_roaming_device: bool
-    hw_jpeg: bool
-    video_max_fps: int
-    video_grid_fps: int
-    screen_w: int
-    screen_h: int
-    grid_cols: int
-    grid_rows: int
-
-
-class StudioLinksPayload(TypedDict):
-    """Home Assistant registry link identifiers for the selected Device."""
-
-    entry_id: str
-    esphome_device_id: str
-    latter_device_id: str
 
 
 class _ControlExtraOpts(TypedDict, total=False):
@@ -705,10 +485,16 @@ def _has_active_esphome_entity(
         else er.async_entries_for_device(er.async_get(hass), esphome_device_id)
     )
     for e_reg in reg_entries:
-        if e_reg.platform != "esphome" or e_reg.domain in (
-            "select",
-            "update",
-            "button",
+        if (
+            e_reg.platform != "esphome"
+            or e_reg.hidden_by is not None
+            or e_reg.entity_id.endswith(OUTBOX_ENTITY_SUFFIX)
+            or e_reg.domain
+            in (
+                "select",
+                "update",
+                "button",
+            )
         ):
             continue
         st_e = hass.states.get(e_reg.entity_id)
@@ -760,24 +546,22 @@ def is_coordinator_online_for_studio(
         )
     if coord.is_rpc_outbox_unavailable():
         return False
+    entries: list[er.RegistryEntry] | None = None
     if lookup is not None:
         conn_probe = _probe_conn_sensor_online(hass, lookup)
         if conn_probe is not None:
             return conn_probe
-        if coord.is_online:
-            return True
-        c_dev_id = coord.esphome_device_id
-        return (
-            _has_active_esphome_entity(hass, c_dev_id, entries=lookup.all_entries)
-            if c_dev_id
-            else False
-        )
+        entries = lookup.all_entries
+    elif coord.device_entity("sensor", *_CONN_SENSOR_SUFFIXES):
+        return coord.is_online
     if coord.is_online:
         return True
-    if coord.device_entity("sensor", *_CONN_SENSOR_SUFFIXES):
-        return False
     c_dev_id = coord.esphome_device_id
-    return _has_active_esphome_entity(hass, c_dev_id) if c_dev_id else False
+    return (
+        _has_active_esphome_entity(hass, c_dev_id, entries=entries)
+        if c_dev_id
+        else False
+    )
 
 
 def compute_controls_signature(
@@ -786,7 +570,7 @@ def compute_controls_signature(
     *,
     lookups_by_sub: dict[str, _DeviceEntityLookup] | None = None,
 ) -> tuple[
-    tuple[tuple[str, int, bool, bool, bool, str], ...],
+    tuple[tuple[Any, ...], ...],
     dict[str, bool],
     dict[str, _DeviceEntityLookup],
 ]:
@@ -797,7 +581,7 @@ def compute_controls_signature(
         else build_device_entity_lookups(hass, coords)
     )
     online_by_sub: dict[str, bool] = {}
-    sig_rows: list[tuple[str, int, bool, bool, bool, str]] = []
+    sig_rows: list[tuple[Any, ...]] = []
     for coord in coords:
         is_online = is_coordinator_online_for_studio(
             hass, coord, lookup=lookups.get(coord.subentry_id)
@@ -811,7 +595,15 @@ def compute_controls_signature(
                     is_online,
                     coord.is_roaming_device,
                     coord.has_display,
-                    coord.current_wallpaper,
+                    coord.is_round_display,
+                    coord.has_touch,
+                    coord.has_mic,
+                    coord.has_speaker,
+                    coord.has_imu,
+                    coord.has_battery,
+                    coord.has_ble_beacon,
+                    coord.supports_hw_jpeg,
+                    coord.wallpaper_source,
                 )
             )
     return tuple(sig_rows), online_by_sub, lookups
@@ -968,7 +760,6 @@ def build_issues(
         )
         out.append(
             {
-                "issue_id": issue.issue_id,
                 "kind": kind,
                 "severity": str(severity or "warning"),
                 "subentry_id": sub_id,
@@ -991,12 +782,11 @@ def _make_shared_control(
     targets: list[dict[str, Any]],
     **opts: Unpack[_ControlExtraOpts],
 ) -> dict[str, Any]:
-    """Construct a canonical `StudioSharedControlItem` entry."""
-    pref_key, tier, section, domain = ident
+    """Construct a canonical shared control entry for `system_controls`."""
+    pref_key, _tier, section, domain = ident
     entry: dict[str, Any] = {
         "key": f"{section}:{domain}:{name.lower()}",
         "pref_key": pref_key,
-        "tier": tier,
         "section": section,
         "section_title": _SHARED_SECTION_TITLES.get(section, section.title()),
         "name": name,
@@ -1841,28 +1631,14 @@ def _resolve_ble_tag_model_and_category(
     """Resolve `(model_label, effective_ble_category)` for a BLE tag with a single cached lookup."""
     addr = coord.ble_target_address
     model_label = _cached_ble_target_model(hass, coord, addr)
-    cfg_norm = coord.configured_ble_category
-    if cfg_norm in ("phone", "ble_tag"):
-        return model_label, cfg_norm
-    if "." not in addr:
-        return model_label, "ble_tag"
-    ent_entry = ent_reg.async_get(addr)
-    st = hass.states.get(addr)
-    low = addr.lower()
-    uid_low = str(ent_entry.unique_id or "").lower() if ent_entry is not None else ""
-    if (
-        (ent_entry is not None and ent_entry.platform == "mobile_app")
-        or low.endswith(("_ble_transmitter", "_ble_emitter"))
-        or uid_low.endswith("_ble_emitter")
-    ):
-        return model_label, "phone"
-    if (
-        (ent_entry is not None and ent_entry.platform == "private_ble_device")
-        or "private_ble" in low
-        or (st is not None and st.attributes.get("current_address"))
-    ):
-        return model_label, ("ble_tag" if "airpods" in model_label.lower() else "phone")
-    return model_label, "ble_tag"
+    category = classify_ble_target_category(
+        hass,
+        addr,
+        coord.configured_ble_category,
+        ent_reg=ent_reg,
+        model_label=model_label,
+    )
+    return model_label, category
 
 
 def _resolve_system_device_area(
@@ -1914,15 +1690,15 @@ def _resolve_system_device_status(
         if is_online:
             return "online", "Online"
         return ("away", "Away") if coord.is_device_away() else ("scanning", "Scanning")
+    if not is_online:
+        return (
+            ("offline", "Sleeping")
+            if coord.is_ble_sleep_expected()
+            else ("offline", "Offline")
+        )
     if has_update:
         return "update", "Update available"
-    if is_online:
-        return "online", "Online"
-    return (
-        ("offline", "Sleeping")
-        if coord.is_ble_sleep_expected()
-        else ("offline", "Offline")
-    )
+    return "online", "Online"
 
 
 def _build_system_device_item(
@@ -2235,10 +2011,7 @@ def _build_device_capabilities(
         "has_ble_beacon": coordinator.has_ble_beacon,
         "is_roaming_device": coordinator.is_roaming_device,
         "hw_jpeg": coordinator.supports_hw_jpeg,
-        "video_max_fps": coordinator.video_max_fps,
-        "video_grid_fps": coordinator.video_grid_fps,
         "screen_w": coordinator.screen_width,
-        "screen_h": coordinator.screen_height,
         "grid_cols": coordinator.grid_cols,
         "grid_rows": coordinator.grid_rows,
     }
@@ -2748,21 +2521,6 @@ __all__ = [
     "MAX_INTERNAL_LOGS",
     "STUDIO_BULK_CONTROL_DOMAINS",
     "StudioCommandError",
-    "StudioDeviceCapabilities",
-    "StudioDevicePrefItem",
-    "StudioDiscoveredDevice",
-    "StudioEntityCatalog",
-    "StudioEntityOption",
-    "StudioIssueItem",
-    "StudioLinksPayload",
-    "StudioLogEntry",
-    "StudioQuickActionItem",
-    "StudioSharedControlItem",
-    "StudioSharedControlTarget",
-    "StudioShortcutEntityItem",
-    "StudioSpeakerVolumePayload",
-    "StudioSystemDeviceItem",
-    "StudioSystemInfo",
     "build_device_entity_lookups",
     "build_device_prefs_payload",
     "build_entity_catalog",

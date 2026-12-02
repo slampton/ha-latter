@@ -228,7 +228,7 @@ class TestViewLayout(unittest.TestCase):
         self.assertNotIn("TRACKER_KIND_TOKENS", ts_src)
         self.assertIn("ignoreDiscoveredDevice", discovered_view)
         self.assertIn("unignoreDiscoveredDevice", discovered_view)
-        self.assertEqual(latter_const.STUDIO_REV, 55)
+        self.assertEqual(latter_const.STUDIO_REV, 56)
         self.assertNotIn("hold_crown_power_off", ts_src)
         self.assertIn(f"const STUDIO_REV = {latter_const.STUDIO_REV};", ts_src)
         self.assertIn(".card.handoff-active", ts_src)
@@ -799,7 +799,6 @@ class TestSectionTokenGateAndMemo(unittest.TestCase):
         memo.record_registry_event(ev)
         memo.record_registry_event(ev)
         self.assertEqual(memo.registry_rev, 1)
-        self.assertEqual(memo.ble_dirty_rev, 1)
 
         studio_cmds._memo_put(memo.system_cache, ("k",), 100.0, {"ok": True})
         hit = studio_cmds._memo_get(memo.system_cache, ("k",), 100.02)

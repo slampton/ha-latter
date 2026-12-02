@@ -147,7 +147,6 @@ function createPinnedStoreHarness() {
       has_imu: false,
       is_round: false,
       screen_w: 720,
-      screen_h: 720,
       grid_cols: 3,
       grid_rows: 3,
     },

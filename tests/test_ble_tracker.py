@@ -275,17 +275,6 @@ async def test_companion_app_ble_transmitter_discovery_dedupe_and_major_minor_is
                 minor=2,
             ),
         )
-    hass.bus.async_fire(
-        "esphome.ibeacon_seen",
-        {
-            "source": "AA:BB:CC:00:00:11",
-            "uuid": phone_uuid,
-            "major": 100,
-            "minor": 2,
-            "rssi": -36,
-            "address": "6E:AA:BB:CC:DD:02",
-        },
-    )
     await hass.async_block_till_done()
     assert tracker.current_area_id == "kitchen"
 
@@ -755,6 +744,11 @@ async def test_derive_device_beacon_uuid_rotation_and_override_precedence(
         '"display":1,"touch":1,"audio":1,"mic":1,"spk":1,"imu":1,"battery":1,"stationary":0,"wearable":0,'
         f'"beacon":{{"uuid":"{sys_uuid_a}","major":1,"minor":1}},"core_rev":{MIN_FIRMWARE_CORE_REV}}}',
     )
+    await hass.async_block_till_done()
+    c1 = entry.runtime_data.coordinators["sub_p1"]
+    c2 = entry.runtime_data.coordinators["sub_p2"]
+    c3 = entry.runtime_data.coordinators["sub_p3"]
+    assert c1.ble_tracker is not None
     assert c1.ble_tracker._target_uuid_hex == c1.ble_beacon_uuid.replace("-", "").lower()
 
     # Whereas a tracker still on compile-time DEFAULT_BLE_BEACON_UUID adopts a non-default manifest UUID
@@ -984,49 +978,7 @@ async def test_identical_s3_trackers_foreign_mac_exclusion_all_fabric_paths(
         assert tracker_2.packets_seen == 1
         assert tracker_2.current_area_id == "kitchen"
 
-        # Path 2: _async_on_esphome_ibeacon_event (`esphome.ibeacon_seen` bus events)
-        hass.bus.async_fire(
-            "esphome.ibeacon_seen",
-            {
-                "source": "AA:BB:CC:00:00:33",
-                "uuid": shared_uuid,
-                "address": ble_mac_1,
-                "major": 1,
-                "minor": 1,
-                "rssi": -40,
-            },
-        )
-        # Also verify phone_tracker still matches its own rotating MAC via esphome.ibeacon_seen
-        hass.bus.async_fire(
-            "esphome.ibeacon_seen",
-            {
-                "source": "AA:BB:CC:00:00:33",
-                "uuid": phone_uuid,
-                "address": "7A:11:22:33:44:55",
-                "major": 100,
-                "minor": 1,
-                "rssi": -50,
-            },
-        )
-        # Foreign bound MAC advertising phone_tracker's UUID+100:1 MUST NOT leak into phone_tracker
-        hass.bus.async_fire(
-            "esphome.ibeacon_seen",
-            {
-                "source": "AA:BB:CC:00:00:11",
-                "uuid": phone_uuid,
-                "address": ble_mac_1,
-                "major": 100,
-                "minor": 1,
-                "rssi": -41,
-            },
-        )
-        await hass.async_block_till_done()
-        assert tracker_1.packets_seen == 5
-        assert tracker_2.packets_seen == 1
-        assert tracker_2.current_area_id == "kitchen"
-        assert phone_tracker.packets_seen == 2
-
-        # Path 3: seed_tracker_from_scanners_once (scanner cache polling/seeding)
+        # Path 2: seed_tracker_from_scanners_once (scanner cache polling/seeding)
         # Scanner caches hold BOTH ble_mac_1 (Living Room, -36 dBm) and ble_mac_2 (Kitchen, -49 dBm)
         tracker_2._scanner_states.clear()
         tracker_2._last_adv_ts_by_scanner.clear()
