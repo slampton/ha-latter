@@ -24,6 +24,7 @@ from ..repairs_keys import link_ma_player_issue_id
 from .ma_backend import (
     attr_or_key as _attr_or_key,
     get_ma_mass_client as get_ma_mass_client,
+    is_ma_dashboard_entity,
     lookup_mass_player as _lookup_mass_player_by_hass,
     resolve_ma_queue_id_sync as resolve_ma_queue_id_sync,
 )
@@ -444,13 +445,16 @@ def _update_ma_link_issue(hass: HomeAssistant, coordinator: Any, speaker_entity_
 
 
 def ma_player_entities(hass: HomeAssistant) -> list[RegistryEntry]:
-    """Return the enabled Music Assistant `media_player` registry entries."""
+    """Return the enabled Music Assistant speaker `media_player` registry entries."""
     ent_reg = er.async_get(hass)
     return [
         entry
         for ma_cfg in hass.config_entries.async_entries("music_assistant")
         for entry in er.async_entries_for_config_entry(ent_reg, ma_cfg.entry_id)
-        if entry.domain == "media_player" and entry.platform == "music_assistant" and not entry.disabled_by
+        if entry.domain == "media_player"
+        and entry.platform == "music_assistant"
+        and not entry.disabled_by
+        and not is_ma_dashboard_entity(hass, entry)
     ]
 
 

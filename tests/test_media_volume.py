@@ -65,18 +65,11 @@ def _seed_music_assistant(
     mass_client: SimpleNamespace | None = None
     if with_runtime_mass:
         q_list = list(queue_items or [])
-        fetch_calls: list[tuple[str, int, int]] = []
         play_index_calls: list[tuple[str, str]] = []
         move_item_calls: list[tuple[str, str, int]] = []
         delete_item_calls: list[tuple[str, Any]] = []
         fav_add_calls: list[Any] = []
         fav_remove_calls: list[tuple[str, Any]] = []
-
-        async def _fetch_player_queue_items(
-            qid: str, limit: int = 50, offset: int = 0
-        ) -> list[dict[str, Any]]:
-            fetch_calls.append((qid, limit, offset))
-            return q_list[offset : offset + limit]
 
         async def _play_index(qid: str, index_or_id: str) -> None:
             play_index_calls.append((qid, index_or_id))
@@ -115,12 +108,10 @@ def _seed_music_assistant(
             ),
         )
         player_queues = SimpleNamespace(
-            fetch_player_queue_items=_fetch_player_queue_items,
             play_index=_play_index,
             move_item=_move_item,
             delete_item=_delete_item,
             get=lambda qid: queue_state_obj if qid == queue_id else None,
-            fetch_calls=fetch_calls,
             play_index_calls=play_index_calls,
             move_item_calls=move_item_calls,
             delete_item_calls=delete_item_calls,

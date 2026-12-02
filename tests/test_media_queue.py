@@ -48,18 +48,11 @@ def _seed_music_assistant(
     mass_client: SimpleNamespace | None = None
     if with_runtime_mass:
         q_list = list(queue_items or [])
-        fetch_calls: list[tuple[str, int, int]] = []
         play_index_calls: list[tuple[str, str]] = []
         move_item_calls: list[tuple[str, str, int]] = []
         delete_item_calls: list[tuple[str, Any]] = []
         fav_add_calls: list[Any] = []
         fav_remove_calls: list[tuple[str, Any]] = []
-
-        async def _fetch_player_queue_items(
-            qid: str, limit: int = 50, offset: int = 0
-        ) -> list[dict[str, Any]]:
-            fetch_calls.append((qid, limit, offset))
-            return q_list[offset : offset + limit]
 
         async def _play_index(qid: str, index_or_id: str) -> None:
             play_index_calls.append((qid, index_or_id))
@@ -98,12 +91,10 @@ def _seed_music_assistant(
             ),
         )
         player_queues = SimpleNamespace(
-            fetch_player_queue_items=_fetch_player_queue_items,
             play_index=_play_index,
             move_item=_move_item,
             delete_item=_delete_item,
             get=lambda qid: queue_state_obj if qid == queue_id else None,
-            fetch_calls=fetch_calls,
             play_index_calls=play_index_calls,
             move_item_calls=move_item_calls,
             delete_item_calls=delete_item_calls,
@@ -196,20 +187,29 @@ async def test_active_queue_fetches_player_queue_items_when_get_queue_items_is_i
     _ma_entry, mass = _seed_music_assistant(hass, queue_items=fifteen_items)
     assert mass is not None
 
-    # Realistic MA 2.x get_queue payload where "items" is an integer count (15)!
+    # Realistic HA 2026.12 get_queue payload: "items" is int count, "queue_items" is the paged slice
+    get_queue_calls: list[dict[str, Any]] = []
+
+    def _mock_get_queue_15(call: Any) -> dict[str, Any]:
+        get_queue_calls.append(dict(call.data))
+        lim = int(call.data.get("limit") or 0)
+        off = int(call.data.get("offset") or 0)
+        body: dict[str, Any] = {
+            "queue_id": "ma_queue_pocket",
+            "items": 15,
+            "current_index": 2,
+            "current_item": fifteen_items[2],
+            "next_item": fifteen_items[3],
+        }
+        if lim > 0:
+            body["queue_items"] = fifteen_items[off : off + lim]
+        return {"media_player.ma_pocket": body}
+
     mock_service(
         hass,
         "music_assistant",
         "get_queue",
-        lambda _call: {
-            "media_player.ma_pocket": {
-                "queue_id": "ma_queue_pocket",
-                "items": 15,
-                "current_index": 2,
-                "current_item": fifteen_items[2],
-                "next_item": fifteen_items[3],
-            }
-        },
+        _mock_get_queue_15,
         supports_response=SupportsResponse.ONLY,
     )
 
@@ -221,7 +221,9 @@ async def test_active_queue_fetches_player_queue_items_when_get_queue_items_is_i
         local_speaker="media_player.pocket_assistant_music",
     )
     assert len(slots) == 15
-    assert mass.player_queues.fetch_calls == [("ma_queue_pocket", 50, 0)]
+    assert get_queue_calls == [
+        {"entity_id": "media_player.ma_pocket", "limit": 50, "offset": 0}
+    ]
     assert slots[0] == {
         "name": "Track 0 — Artist 0",
         "id": "library://track/100",
@@ -286,7 +288,7 @@ async def test_active_queue_graceful_fallback_and_offset_pagination(
     entry, sys_obj, coord = await setup_latter_hub(hass)
     assert coord is not None
 
-    ma_entry, _ = _seed_music_assistant(hass, with_runtime_mass=False)
+    _ma_entry, _ = _seed_music_assistant(hass, with_runtime_mass=False)
     cur_item = {
         "queue_item_id": "qid_cur",
         "media_item": {
@@ -332,7 +334,7 @@ async def test_active_queue_graceful_fallback_and_offset_pagination(
     assert [s["queue_item_id"] for s in fallback_slots] == ["qid_cur", "qid_next"]
     assert [s["is_current"] for s in fallback_slots] == [True, False]
 
-    # Attach live mass client with 75 items and verify page 12 (offset=50) pagination
+    # Native HA 2026.12 `get_queue(limit, offset)` with 75 items: verify page 12 (offset=50) pagination
     seventy_five = [
         {
             "queue_item_id": f"q75_{i}",
@@ -346,28 +348,25 @@ async def test_active_queue_graceful_fallback_and_offset_pagination(
     ]
     fetch_log: list[tuple[str, int, int]] = []
 
-    async def _fetch_75(
-        qid: str, limit: int = 50, offset: int = 0
-    ) -> list[dict[str, Any]]:
-        fetch_log.append((qid, limit, offset))
-        return seventy_five[offset : offset + limit]
-
-    ma_entry.runtime_data = SimpleNamespace(
-        mass=SimpleNamespace(
-            player_queues=SimpleNamespace(fetch_player_queue_items=_fetch_75)
-        )
-    )
-    mock_service(
-        hass,
-        "music_assistant",
-        "get_queue",
-        lambda _call: {
+    def _mock_get_queue_75(call: Any) -> dict[str, Any]:
+        ent = str(call.data.get("entity_id"))
+        lim = int(call.data.get("limit") or 0)
+        off = int(call.data.get("offset") or 0)
+        fetch_log.append((ent, lim, off))
+        return {
             "media_player.ma_pocket": {
                 "queue_id": "ma_queue_pocket",
                 "items": 75,
                 "current_item": seventy_five[0],
+                "queue_items": seventy_five[off : off + lim],
             }
-        },
+        }
+
+    mock_service(
+        hass,
+        "music_assistant",
+        "get_queue",
+        _mock_get_queue_75,
         supports_response=SupportsResponse.ONLY,
     )
     pushed_p12: list[dict[str, Any]] = []
@@ -387,7 +386,7 @@ async def test_active_queue_graceful_fallback_and_offset_pagination(
             "page_size": 5,
         },
     )
-    assert fetch_log == [("ma_queue_pocket", 50, 50)]
+    assert fetch_log == [("media_player.ma_pocket", 50, 50)]
     assert pushed_p12[0]["page"] == 12
     assert pushed_p12[0]["total_pages"] == 15
     p12_names = [

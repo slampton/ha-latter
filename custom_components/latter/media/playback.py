@@ -36,6 +36,7 @@ from .lyrics import async_fetch_and_push_music_lyrics, build_lyrics_track_key
 from .ma_backend import (
     async_set_favorite,
     normalize_repeat_mode as _ma_normalize_repeat_mode,
+    parse_media_uri_type,
     read_live_ma_queue_state_sync,
 )
 from .tts_queue import (
@@ -44,7 +45,6 @@ from .tts_queue import (
     async_play_media_with_ma_fallback as async_play_media_with_ma_fallback,
     async_resume_idle_speaker_queue,
     is_ephemeral_announcement_uri,
-    parse_media_uri_type,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -1057,7 +1057,7 @@ def _resolve_podcast_start_item(
     """Start podcast container playback at the latest episode unless configured Oldest on Top."""
     if radio_mode:
         return None
-    eff_type = (media_type or "").strip().lower() or parse_media_uri_type(media_id)
+    eff_type = (media_type or "").strip().lower() or parse_media_uri_type(media_id, play_media_safe=True)
     if eff_type != "podcast":
         return None
     get_pref = getattr(coordinator, "get_device_pref", None)
@@ -1068,7 +1068,6 @@ def _resolve_podcast_start_item(
 async def _async_execute_play_slot_command(
     coordinator: Any,
     target_spk: str,
-    cmd_target: str,
     media_id: str,
     opts: tuple[str | None, str | None, bool],
 ) -> None:
@@ -1076,16 +1075,9 @@ async def _async_execute_play_slot_command(
     coordinator.local_needs_cold_resume = False
     coordinator.resuming_guard_until = 0.0
     norm_enq = (enqueue or "").strip().lower()
+    shuffle_flag: bool | None = None
     if norm_enq == "shuffle":
-        try:
-            await coordinator.hass.services.async_call(
-                "media_player",
-                "shuffle_set",
-                {ATTR_ENTITY_ID: cmd_target, "shuffle": True},
-                blocking=True,
-            )
-        except Exception as err:  # noqa: BLE001
-            _LOGGER.debug("Pre-play shuffle_set(True) on %s skipped: %s", cmd_target, err)
+        shuffle_flag = True
         enqueue = "replace"
         norm_enq = "replace"
 
@@ -1116,6 +1108,7 @@ async def _async_execute_play_slot_command(
         enqueue=eff_enqueue,
         radio_mode=radio_mode,
         start_item=start_item,
+        shuffle=shuffle_flag,
     )
 
 
@@ -1156,7 +1149,7 @@ async def execute_coordinator_media_command(
 
     if cmd in ("play_media", "play_slot") and media_id:
         await _async_execute_play_slot_command(
-            coordinator, target_spk, cmd_target, media_id, (media_type, enqueue, radio_mode)
+            coordinator, target_spk, media_id, (media_type, enqueue, radio_mode)
         )
         return
 

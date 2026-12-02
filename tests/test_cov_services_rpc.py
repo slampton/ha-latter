@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import date, datetime, timedelta
 import json
 import logging
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import patch
 
@@ -893,28 +894,7 @@ async def test_rpc_dispatcher_perimeter_media_browse_area_and_palette_edges(
     if hasattr(ma_entry, "mock_state"):
         ma_entry.mock_state(hass, ConfigEntryState.LOADED)
 
-    class _FakeQueues:
-        def get(self, _qid: str) -> None:
-            return None
-
-        async def fetch_player_queue_items(
-            self, _qid: str, *, limit: int = 50, offset: int = 0
-        ) -> list[dict[str, Any]]:
-            _ = limit
-            if offset > 0:
-                return []
-            return [
-                {
-                    "queue_item_id": f"qi_{idx}",
-                    "media_item": {"name": f"Track {idx}", "uri": f"library://track/{idx}"},
-                }
-                for idx in (1, 2, 3)
-            ]
-
-    class _FakeMass:
-        player_queues = _FakeQueues()
-
-    ma_entry.runtime_data = _FakeMass()
+    ma_entry.runtime_data = SimpleNamespace(mass=SimpleNamespace(player_queues=SimpleNamespace(get=lambda _qid: None)))
     ma_q_ent = register_entity(
         hass,
         "media_player.pocket_ma_queue",
@@ -923,6 +903,29 @@ async def test_rpc_dispatcher_perimeter_media_browse_area_and_palette_edges(
         config_entry=ma_entry,
     )
     hass.states.async_set(ma_q_ent.entity_id, "playing", {"friendly_name": "Pocket MA"})
+    mock_service(
+        hass,
+        "music_assistant",
+        "get_queue",
+        lambda call: {
+            ma_q_ent.entity_id: {
+                "queue_id": "ma_q_uid",
+                "items": 3,
+                "queue_items": (
+                    []
+                    if int(call.data.get("offset") or 0) > 0
+                    else [
+                        {
+                            "queue_item_id": f"qi_{idx}",
+                            "media_item": {"name": f"Track {idx}", "uri": f"library://track/{idx}"},
+                        }
+                        for idx in (1, 2, 3)
+                    ]
+                ),
+            }
+        },
+        supports_response=SupportsResponse.ONLY,
+    )
     async_set_ma_player_link(hass, coord, ma_q_ent.entity_id)
     coord.active_speaker = coord.local_speaker
     clear_ma_counterpart_cache(hass)

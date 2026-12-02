@@ -9,7 +9,6 @@ from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import SupportsResponse
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 import pytest
-import voluptuous as vol
 
 from custom_components.latter.media import (
     browse as ma_browse,
@@ -18,6 +17,7 @@ from custom_components.latter.media import (
 )
 from custom_components.latter.media.linking import (
     clear_ma_counterpart_cache,
+    ma_player_entities,
     resolve_ma_counterpart_with_source,
 )
 from custom_components.latter.media.playback import execute_coordinator_media_command
@@ -111,18 +111,18 @@ async def test_ma_backend_favorite_queue_pagination_and_recently_played(hass: An
         async def _rem_fav(mtype: str, item_id: Any) -> None:
             rem_calls.append((mtype, item_id))
 
-        async def _send_cmd(cmd: str, **kwargs: Any) -> Any:
-            if cmd == "music/recently_played_items":
-                recent_calls.append(int(kwargs.get("limit", 0)))
-                return [
-                    {"name": "Dookie", "uri": "library://album/1", "media_type": "album"},
-                    {"name": "500 Random Tracks", "uri": "library://playlist/4", "media_type": "playlist"},
-                ]
-            return None
+        async def _recently_played(limit: int = 10) -> list[dict[str, Any]]:
+            recent_calls.append(limit)
+            return [
+                {"name": "Dookie", "uri": "library://album/1", "media_type": "album"},
+                {"name": "500 Random Tracks", "uri": "library://playlist/4", "media_type": "playlist"},
+            ]
 
         mass_client = SimpleNamespace(
-            music=SimpleNamespace(remove_item_from_favorites=_rem_fav),
-            send_command=_send_cmd,
+            music=SimpleNamespace(
+                remove_item_from_favorites=_rem_fav,
+                recently_played=_recently_played,
+            ),
         )
         ma_entry, ma_dev = _seed_ma_with_player(
             hass,
@@ -167,34 +167,28 @@ async def test_ma_backend_favorite_queue_pagination_and_recently_played(hass: An
         )
         assert rem_calls == [("track", "10")]
 
-        # 3. Native HA 2026.12 `get_queue(limit, offset)` schema probe adopts automatically
+        # 3. Native HA 2026.12 `get_queue(limit, offset)` returns `items` (int) + `queue_items` (list)
         native_q_calls: list[dict[str, Any]] = []
 
         async def _native_get_queue(call: Any) -> dict[str, Any]:
             native_q_calls.append(dict(call.data))
             return {
                 "media_player.ma_office": {
-                    "total_items": 42,
+                    "items": 42,
                     "current_index": 5,
                     "current_item": {"queue_item_id": "q5"},
-                    "items": [
+                    "queue_items": [
                         {"queue_item_id": "q5", "media_item": {"name": "Basket Case", "uri": "library://track/5"}},
                         {"queue_item_id": "q6", "media_item": {"name": "She", "uri": "library://track/6"}},
                     ],
                 }
             }
 
-        hass.services.async_register(
+        mock_service(
+            hass,
             "music_assistant",
             "get_queue",
             _native_get_queue,
-            schema=vol.Schema(
-                {
-                    vol.Required("entity_id"): str,
-                    vol.Optional("limit"): int,
-                    vol.Optional("offset"): int,
-                }
-            ),
             supports_response=SupportsResponse.ONLY,
         )
         page = await ma_backend.async_get_queue_items_page(
@@ -202,6 +196,7 @@ async def test_ma_backend_favorite_queue_pagination_and_recently_played(hass: An
         )
         assert page.source == "ha_service"
         assert page.total_items == 42
+        assert page.current_index == 5
         assert page.current_item_id == "q5"
         assert len(page.items) == 2
         assert native_q_calls == [{"entity_id": "media_player.ma_office", "limit": 50, "offset": 0}]
@@ -371,7 +366,7 @@ async def test_b1_b2_b4_b6_b7_shuffle_and_browse_cache(
         assert yr_albums_cached == yr_albums
         assert lib_calls == 1
 
-        # Play Shuffled (`enqueue="shuffle"`): calls shuffle_set(True) BEFORE play_media(enqueue="replace")
+        # Play Shuffled (`enqueue="shuffle"`): uses native HA 2026.12 `play_media(shuffle=True)` without `shuffle_set`
         call_order: list[tuple[str, dict[str, Any]]] = []
         mock_service(
             hass,
@@ -393,10 +388,14 @@ async def test_b1_b2_b4_b6_b7_shuffle_and_browse_cache(
             media_type="playlist",
             enqueue="shuffle",
         )
-        assert [name for name, _ in call_order] == ["shuffle_set", "play_media"]
-        assert call_order[0][1] == {"entity_id": "media_player.ma_office", "shuffle": True}
-        assert call_order[1][1]["media_id"] == "library://playlist/4"
-        assert call_order[1][1]["enqueue"] == "replace"
+        assert [name for name, _ in call_order] == ["play_media"]
+        assert call_order[0][1] == {
+            "entity_id": "media_player.ma_office",
+            "media_id": "library://playlist/4",
+            "media_type": "playlist",
+            "enqueue": "replace",
+            "shuffle": True,
+        }
 
         # B-2: Long-press single-track Play Next inside a browsed album does NOT expand container
         coord.browsed_container = (
@@ -468,3 +467,92 @@ async def test_b1_b2_b4_b6_b7_shuffle_and_browse_cache(
         clear_ma_counterpart_cache(hass)
         ma_lyrics.clear_lyrics_cache()
         assert await hass.config_entries.async_unload(entry.entry_id) is True
+
+
+@pytest.mark.asyncio
+async def test_ma_dashboard_tv_entities_excluded_and_non_ma_shuffle_fallback(
+    hass: Any,
+) -> None:
+    """Exclude MA Dashboard TV entities from linking/browsing and preserve generic speaker shuffle fallback."""
+    try:
+        ma_entry, _ = _seed_ma_with_player(
+            hass,
+            entry_id="entry_ma_dash",
+            ma_entity="media_player.ma_den",
+            queue_id="up_den",
+            mac="aa:bb:cc:dd:ee:88",
+        )
+        # Register a MusicAssistantDashboardPlayer (unique_id="dashboard:*" and device_class="tv")
+        register_entity(
+            hass,
+            "media_player.ma_kitchen_dashboard",
+            platform="music_assistant",
+            unique_id="dashboard:kitchen_tablet",
+            config_entry=ma_entry,
+            original_device_class="tv",
+        )
+        hass.states.async_set(
+            "media_player.ma_kitchen_dashboard",
+            "idle",
+            {"friendly_name": "Kitchen Dashboard", "device_class": "tv"},
+        )
+        # Also register a TV-class MA entity detected via state attribute alone
+        register_entity(
+            hass,
+            "media_player.ma_hall_display",
+            platform="music_assistant",
+            unique_id="up_hall_display",
+            config_entry=ma_entry,
+        )
+        hass.states.async_set(
+            "media_player.ma_hall_display",
+            "idle",
+            {"friendly_name": "Hall Display", "device_class": "tv"},
+        )
+
+        # 1. `ma_player_entities`, `_ma_browse_entity`, and `_browse_speakers` exclude dashboard displays
+        assert [e.entity_id for e in ma_player_entities(hass)] == ["media_player.ma_den"]
+        assert ma_browse._ma_browse_entity(hass, []) == "media_player.ma_den"
+        spk_rows = await ma_browse.async_browse_media_items(
+            hass, "speakers", "", "", ""
+        )
+        assert [r["id"] for r in spk_rows] == ["media_player.ma_den"]
+
+        # 2. Non-MA generic media_player still falls back to `media_player.shuffle_set` before `play_media`
+        hass.states.async_set(
+            "media_player.generic_sonos",
+            "idle",
+            {"friendly_name": "Generic Sonos"},
+        )
+        generic_calls: list[tuple[str, dict[str, Any]]] = []
+        mock_service(
+            hass,
+            "media_player",
+            "shuffle_set",
+            lambda call: generic_calls.append(("shuffle_set", dict(call.data))),
+        )
+        mock_service(
+            hass,
+            "media_player",
+            "play_media",
+            lambda call: generic_calls.append(("play_media", dict(call.data))),
+        )
+        from custom_components.latter.media.tts_queue import (
+            async_play_media_with_ma_fallback,
+        )
+
+        await async_play_media_with_ma_fallback(
+            hass,
+            "media_player.generic_sonos",
+            "library://playlist/9",
+            media_type="playlist",
+            enqueue="replace",
+            shuffle=True,
+        )
+        assert [name for name, _ in generic_calls] == ["shuffle_set", "play_media"]
+        assert generic_calls[0][1] == {
+            "entity_id": "media_player.generic_sonos",
+            "shuffle": True,
+        }
+    finally:
+        clear_ma_counterpart_cache(hass)

@@ -345,21 +345,6 @@ async def test_playback_volume_parsers_repeat_and_favorite_helpers(hass: Any) ->
     )
     assert rem_calls_fb == [("track", "fallback42")]
 
-    # Single-parameter remove_item_from_favorites(item_uri)
-    rem_calls_1arg: list[str] = []
-
-    async def _rem_1arg(uri: str) -> None:
-        rem_calls_1arg.append(uri)
-
-    ctrl_1arg = SimpleNamespace(remove_item_from_favorites=_rem_1arg)
-    assert (
-        await _async_apply_mass_favorite(
-            ctrl_1arg, "library://track/55", target_fav=False
-        )
-        is True
-    )
-    assert rem_calls_1arg == ["library://track/55"]
-
     # Exception in mass.music returns False gracefully
     async def _add_boom(_uri: str) -> None:
         raise RuntimeError("upstream unavailable")

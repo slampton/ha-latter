@@ -139,16 +139,17 @@ def _seed_esphome_speaker(
 
 def test_tts_queue_uri_and_entry_parsing_helpers() -> None:
     """Exercise `parse_media_uri_type`, `_extract_queue_entry_uri`, and `_extract_queue_entry_album_ref`."""
-    assert tts_queue.parse_media_uri_type("plain_without_scheme") == ""
-    assert tts_queue.parse_media_uri_type("") == ""
-    assert tts_queue.parse_media_uri_type("https://cdn.example/audio.mp3") == ""
-    assert tts_queue.parse_media_uri_type("http://cdn.example/audio.mp3") == ""
-    assert tts_queue.parse_media_uri_type("rtsp://cam.local/stream") == ""
-    assert tts_queue.parse_media_uri_type("media-source://tts/piper") == ""
-    assert tts_queue.parse_media_uri_type("library://tracks/101") == "track"
-    assert tts_queue.parse_media_uri_type("library://albums/67") == "album"
-    assert tts_queue.parse_media_uri_type("library://podcast_episode/42") == "track"
-    assert tts_queue.parse_media_uri_type("library://folder/9") == ""
+    assert ma_backend.parse_media_uri_type("plain_without_scheme", play_media_safe=True) == ""
+    assert ma_backend.parse_media_uri_type("", play_media_safe=True) == ""
+    assert ma_backend.parse_media_uri_type("https://cdn.example/audio.mp3", play_media_safe=True) == ""
+    assert ma_backend.parse_media_uri_type("http://cdn.example/audio.mp3", play_media_safe=True) == ""
+    assert ma_backend.parse_media_uri_type("rtsp://cam.local/stream", play_media_safe=True) == ""
+    assert ma_backend.parse_media_uri_type("media-source://tts/piper", play_media_safe=True) == ""
+    assert ma_backend.parse_media_uri_type("library://tracks/101", play_media_safe=True) == "track"
+    assert ma_backend.parse_media_uri_type("library://albums/67", play_media_safe=True) == "album"
+    assert ma_backend.parse_media_uri_type("library://podcast_episode/42", play_media_safe=True) == "track"
+    assert ma_backend.parse_media_uri_type("library://podcast_episode/42") == "podcast_episode"
+    assert ma_backend.parse_media_uri_type("library://folder/9", play_media_safe=True) == ""
 
     assert tts_queue._extract_queue_entry_uri("not_a_dict") == ""
     assert tts_queue._extract_queue_entry_uri(None) == ""
@@ -207,27 +208,35 @@ async def test_tts_queue_resume_queries_expansion_and_single_item(hass: Any) -> 
             12.0,
         )
 
-        # 2. List `items` with valid `current_index` -> direct_uris slice returned by async_find_queue_resume_items
-        mock_service(
-            hass,
-            "music_assistant",
-            "get_queue",
-            lambda _call: {
+        # 2. List `queue_items` with valid `current_index` -> direct_uris slice returned by async_find_queue_resume_items
+        resume_q_calls: list[dict[str, Any]] = []
+
+        def _mock_resume_q2(call: Any) -> dict[str, Any]:
+            resume_q_calls.append(dict(call.data))
+            return {
                 ma_ent: {
+                    "items": 3,
                     "current_index": 1,
                     "elapsed_time": 34.5,
-                    "items": [
+                    "queue_items": [
                         {"media_item": {"uri": "library://track/1"}},
                         {"media_item": {"uri": "library://track/2"}},
                         {"media_item": {"uri": "library://track/3"}},
                     ],
                 }
-            },
+            }
+
+        mock_service(
+            hass,
+            "music_assistant",
+            "get_queue",
+            _mock_resume_q2,
             supports_response=SupportsResponse.ONLY,
         )
         uris, pos, c_uri, s_item = await tts_queue.async_find_queue_resume_items(
             hass, spk, "", 0.0
         )
+        assert resume_q_calls == [{"entity_id": ma_ent, "limit": 50, "offset": 0}]
         assert uris == ["library://track/2", "library://track/3"]
         assert pos == 34.5
         assert c_uri is None and s_item is None
@@ -239,6 +248,7 @@ async def test_tts_queue_resume_queries_expansion_and_single_item(hass: Any) -> 
             "get_queue",
             lambda _call: {
                 ma_ent: {
+                    "items": 3,
                     "current_item": {"media_item": {"uri": "library://track/20"}},
                     "queue_items": [
                         {"media_item": {"uri": "library://track/10"}},
@@ -255,15 +265,16 @@ async def test_tts_queue_resume_queries_expansion_and_single_item(hass: Any) -> 
         assert cur_u == "library://track/20"
         assert direct_uris == ["library://track/20", "library://track/30"]
 
-        # 4. List `items` where neither `current_index` nor `cur_uri` matches -> start_idx = 0
+        # 4. List `queue_items` where neither `current_index` nor `cur_uri` matches -> start_idx = 0
         mock_service(
             hass,
             "music_assistant",
             "get_queue",
             lambda _call: {
                 ma_ent: {
+                    "items": 2,
                     "current_item": {"media_item": {"uri": "library://track/999"}},
-                    "items": [
+                    "queue_items": [
                         {"media_item": {"uri": "library://track/11"}},
                         {"media_item": {"uri": "library://track/12"}},
                     ],
@@ -737,12 +748,6 @@ async def test_tts_queue_mutation_commands_and_next_shift(hass: Any) -> None:
         # 2. Seed MA entry with mass client and failing `music_assistant.get_queue`
         deleted: list[tuple[str, Any]] = []
         moved: list[tuple[str, str, int]] = []
-        fetch_result: list[Any] = ["invalid_string_not_sequence_of_items"]
-        mem_queue_obj: list[Any] = [SimpleNamespace(current_index=1)]
-
-        async def _fetch_items(_qid: str, limit: int = 100, offset: int = 0) -> Any:
-            _ = (limit, offset)
-            return fetch_result[0]
 
         async def _delete_item(qid: str, item_id_or_index: Any) -> None:
             deleted.append((qid, item_id_or_index))
@@ -751,10 +756,9 @@ async def test_tts_queue_mutation_commands_and_next_shift(hass: Any) -> None:
             moved.append((qid, queue_item_id, pos_shift))
 
         pqs = SimpleNamespace(
-            fetch_player_queue_items=_fetch_items,
             delete_item=_delete_item,
             move_item=_move_item,
-            get=lambda _qid: mem_queue_obj[0],
+            get=lambda _qid: SimpleNamespace(current_index=1),
         )
         _seed_ma_player(
             hass,
@@ -790,43 +794,24 @@ async def test_tts_queue_mutation_commands_and_next_shift(hass: Any) -> None:
         ) == (True, False)
         assert moved == []
 
-        # 5. `_async_resolve_queue_next_shift`:
-        # 5a. `fetch_player_queue_items` returns str -> breaks, falls back to `q_data["queue_items"]`, missing target -> 0
-        q_items_data = {
-            "queue_items": [
-                {"queue_item_id": "q0"},
-                {"queue_item_id": "q1"},
-                {"queue_item_id": "q2"},
-                {"queue_item_id": "q3"},
-            ]
-        }
-        assert (
-            await ma_backend._async_resolve_queue_next_shift(
-                pqs, "ma_q_mut", q_items_data, "q_missing"
-            )
-            == 0
-        )
+        # 5. `queue_move` with `pos_shift="next"` calls `move_item(..., pos_shift=0)` directly
+        assert await tts_queue.async_handle_queue_mutation_command(
+            hass, "queue_move", ma_ent, "qid_next", "next"
+        ) == (True, True)
+        assert moved == [("ma_q_mut", "qid_next", 0)]
 
-        # 5b. `current_index` resolved from `pqs.get(queue_id)` (1); moving `q3` -> (1 + 1) - 3 = -1
-        assert (
-            await ma_backend._async_resolve_queue_next_shift(
-                pqs, "ma_q_mut", q_items_data, "q3"
-            )
-            == -1
+        # 6. Fallback `queue_id` lookup via `get_queue` when `active_queue` attr is absent
+        mock_service(
+            hass,
+            "music_assistant",
+            "get_queue",
+            lambda _call: {"media_player.unregistered_ma": {"queue_id": "ma_q_from_svc"}},
+            supports_response=SupportsResponse.ONLY,
         )
-
-        # 5c. `pqs.get` returns None -> scans `items_list` for `current_item.queue_item_id` ("q2" -> idx 2); moving `q0` -> 2
-        mem_queue_obj[0] = None
-        q_cur_scan = {
-            "current_item": {"queue_item_id": "q2"},
-            "items": q_items_data["queue_items"],
-        }
-        assert (
-            await ma_backend._async_resolve_queue_next_shift(
-                pqs, "ma_q_mut", q_cur_scan, "q0"
-            )
-            == 2
-        )
+        assert await ma_backend.async_queue_mutate(
+            hass, "media_player.unregistered_ma", "queue_move", "qid_fb", pos_shift=-1
+        ) is True
+        assert moved[-1] == ("ma_q_from_svc", "qid_fb", -1)
     finally:
         clear_ma_counterpart_cache(hass)
 
@@ -1498,7 +1483,7 @@ async def test_browse_favorites_library_sort_artist_albums_album_tracks_and_podc
 
 
 async def test_browse_active_queue_error_and_fallback_branches(hass: Any) -> None:
-    """Cover `_browse_active_queue`, `_fetch_ma_queue_metadata_and_items`, and `_fallback_queue_items_from_get_queue`."""
+    """Cover `_browse_active_queue` and native HA 2026.12 `get_queue` error and fallback branches."""
     try:
         # 1. No MA counterpart -> []
         assert (
@@ -1506,9 +1491,9 @@ async def test_browse_active_queue_error_and_fallback_branches(hass: Any) -> Non
             == []
         )
 
-        # 2. MA player registered, no get_queue service and no mass client -> []
+        # 2. MA player registered, no get_queue service -> []
         ma_ent = "media_player.ma_qerr"
-        ma_entry = _seed_ma_player(
+        _seed_ma_player(
             hass,
             ma_entity=ma_ent,
             queue_id="ma_q_err",
@@ -1517,34 +1502,7 @@ async def test_browse_active_queue_error_and_fallback_branches(hass: Any) -> Non
         )
         assert await ma_browse._browse_active_queue(hass, ma_ent, "") == []
 
-        # 3. `get_queue` raises, `pqs.get` provides `current_item`, `fetch_player_queue_items` returns items incl. invalid
-        async def _fetch_with_invalid(
-            _qid: str, limit: int = 50, offset: int = 0
-        ) -> list[dict[str, Any]]:
-            _ = (limit, offset)
-            return [
-                {
-                    "queue_item_id": "q1",
-                    "media_item": {"name": "Song One", "uri": "library://track/1"},
-                },
-                {
-                    "queue_item_id": "q2",
-                    "media_item": {"name": "Song Two", "uri": "library://track/2"},
-                },
-                {"queue_item_id": "q_empty", "media_item": {"name": "", "uri": ""}},
-            ]
-
-        ma_entry.runtime_data = SimpleNamespace(
-            mass=SimpleNamespace(
-                player_queues=SimpleNamespace(
-                    get=lambda _qid: SimpleNamespace(
-                        current_item={"queue_item_id": "q2"}
-                    ),
-                    fetch_player_queue_items=_fetch_with_invalid,
-                )
-            )
-        )
-
+        # 3. `get_queue` raises -> cleanly returns []
         def _raise_get_queue(_call: Any) -> dict[str, Any]:
             raise RuntimeError("get_queue down")
 
@@ -1555,30 +1513,39 @@ async def test_browse_active_queue_error_and_fallback_branches(hass: Any) -> Non
             _raise_get_queue,
             supports_response=SupportsResponse.ONLY,
         )
+        assert await ma_browse._browse_active_queue(hass, ma_ent, "") == []
 
+        # 4. `get_queue` returns `queue_items` incl. invalid empty item -> filters invalid, counts `items`
+        mock_service(
+            hass,
+            "music_assistant",
+            "get_queue",
+            lambda _call: {
+                ma_ent: {
+                    "queue_id": "ma_q_err",
+                    "items": 3,
+                    "current_item": {"queue_item_id": "q2"},
+                    "queue_items": [
+                        {
+                            "queue_item_id": "q1",
+                            "media_item": {"name": "Song One", "uri": "library://track/1"},
+                        },
+                        {
+                            "queue_item_id": "q2",
+                            "media_item": {"name": "Song Two", "uri": "library://track/2"},
+                        },
+                        {"queue_item_id": "q_empty", "media_item": {"name": "", "uri": ""}},
+                    ],
+                }
+            },
+            supports_response=SupportsResponse.ONLY,
+        )
         slots = await ma_browse._browse_active_queue(hass, ma_ent, "")
         assert [s["queue_item_id"] for s in slots] == ["q1", "q2"]
         assert [s["is_current"] for s in slots] == [False, True]
         assert get_domain_data(hass).ma_queue_counts[ma_ent] == 3
 
-        # 4. `pqs.get` raises and `fetch_player_queue_items` raises -> fallback to `q_data["queue_items"]`
-        def _raise_pqs_get(_qid: str) -> Any:
-            raise RuntimeError("pqs.get boom")
-
-        async def _raise_pqs_fetch(
-            _qid: str, limit: int = 50, offset: int = 0
-        ) -> list[dict[str, Any]]:
-            _ = (limit, offset)
-            raise RuntimeError("pqs.fetch boom")
-
-        ma_entry.runtime_data = SimpleNamespace(
-            mass=SimpleNamespace(
-                player_queues=SimpleNamespace(
-                    get=_raise_pqs_get,
-                    fetch_player_queue_items=_raise_pqs_fetch,
-                )
-            )
-        )
+        # 5. `get_queue` returns `queue_items` without `items` int count -> derives count & matches by title
         mock_service(
             hass,
             "music_assistant",
@@ -2052,31 +2019,36 @@ async def test_lyrics_schema_fallback_send_command_and_artist_disambiguation(
     """Cover `InvalidServerVersion` fallback, `send_command` item/track hydration, and artist matching."""
     ma_lyrics.clear_lyrics_cache()
     try:
-        # 1. `InvalidServerVersion` (e.g. `require_schema=101`) falls back to `send_command`
+        # 1. `InvalidServerVersion` on `metadata.get_track_lyrics` falls back to `send_command("metadata/get_track_lyrics")`
         async def _raise_schema(_track: Any) -> Any:
             raise RuntimeError("require_schema=101 unsupported on schema 65")
 
         send_calls: list[tuple[str, dict[str, Any]]] = []
+        music_calls: list[str] = []
+
+        async def _get_item_by_uri(uri: str) -> dict[str, Any]:
+            music_calls.append("get_item_by_uri")
+            return {
+                "item_id": "77",
+                "provider": "library",
+                "uri": uri,
+                "name": "Track Seventy Seven",
+                "provider_mappings": [
+                    {"provider_instance": "tidal--1", "item_id": "t77", "priority": 20}
+                ],
+            }
+
+        async def _get_track(item_id: str, provider_instance: str) -> dict[str, Any]:
+            music_calls.append("get_track")
+            return {
+                "item_id": item_id,
+                "provider": provider_instance,
+                "name": "Track Seventy Seven",
+                "metadata": {"lrc_lyrics": "[00:08.00]From music/tracks/get"},
+            }
 
         async def _send_cmd(command: str, **kwargs: Any) -> Any:
             send_calls.append((command, kwargs))
-            if command == "music/item_by_uri":
-                return {
-                    "item_id": "77",
-                    "provider": "library",
-                    "uri": kwargs["uri"],
-                    "name": "Track Seventy Seven",
-                    "provider_mappings": [
-                        {"provider_instance": "tidal--1", "item_id": "t77", "priority": 20}
-                    ],
-                }
-            if command == "music/tracks/get":
-                return {
-                    "item_id": kwargs["item_id"],
-                    "provider": kwargs["provider_instance_id_or_domain"],
-                    "name": "Track Seventy Seven",
-                    "metadata": {"lrc_lyrics": "[00:08.00]From music/tracks/get"},
-                }
             if command == "metadata/get_track_lyrics":
                 return [None, None]
             return None
@@ -2117,23 +2089,24 @@ async def test_lyrics_schema_fallback_send_command_and_artist_disambiguation(
             mass_client=SimpleNamespace(
                 player_queues=SimpleNamespace(get=lambda _qid: None),
                 metadata=SimpleNamespace(get_track_lyrics=_raise_schema),
-                music=SimpleNamespace(get_library_tracks=_get_lib_tracks),
+                music=SimpleNamespace(
+                    get_library_tracks=_get_lib_tracks,
+                    get_item_by_uri=_get_item_by_uri,
+                    get_track=_get_track,
+                ),
                 send_command=_send_cmd,
             ),
         )
 
-        # `send_command` fallback for `music/item_by_uri`, `metadata/get_track_lyrics`, and `music/tracks/get`
+        # Direct `mass.music` hydration + `send_command` fallback for `metadata/get_track_lyrics`
         assert (
             await ma_lyrics._fetch_local_ma_controller_lyrics(
                 hass, {"uri": "library://track/77", "name": "Track Seventy Seven"}
             )
             == "[00:08.00]From music/tracks/get"
         )
-        assert [c[0] for c in send_calls] == [
-            "music/item_by_uri",
-            "metadata/get_track_lyrics",
-            "music/tracks/get",
-        ]
+        assert music_calls == ["get_item_by_uri", "get_track"]
+        assert [c[0] for c in send_calls] == ["metadata/get_track_lyrics"]
 
         # Artist disambiguation in `mass.music.get_library_tracks`
         lyr, matched = await ma_lyrics._search_library_track_lyrics(
@@ -2176,11 +2149,14 @@ async def test_lyrics_schema_fallback_send_command_and_artist_disambiguation(
         assert ma_lyrics._pick_better_lyrics("plain", "other plain") == "plain"
         assert ma_lyrics._pick_better_lyrics("plain", "[00:03.00]lrc") == "[00:03.00]lrc"
 
-        # Exception branches on `send_command` hydration / track fetch / lyrics call via `ma_backend`
-        async def _always_fail(_command: str, **_kwargs: Any) -> Any:
+        # Exception branches on `mass.music` hydration / track fetch and `send_command` lyrics call
+        async def _always_fail(*_args: Any, **_kwargs: Any) -> Any:
             raise RuntimeError("ws error")
 
-        fail_mass = SimpleNamespace(send_command=_always_fail)
+        fail_mass = SimpleNamespace(
+            music=SimpleNamespace(get_item_by_uri=_always_fail, get_track=_always_fail),
+            send_command=_always_fail,
+        )
         ma_entry.runtime_data = SimpleNamespace(mass=fail_mass)
         assert await ma_backend.async_hydrate_item_by_uri(hass, "library://track/1") is None
         assert await ma_backend.async_fetch_provider_track(hass, "tidal", "1") is None

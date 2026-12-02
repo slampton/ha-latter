@@ -56,18 +56,11 @@ def _seed_music_assistant(
     mass_client: SimpleNamespace | None = None
     if with_runtime_mass:
         q_list = list(queue_items or [])
-        fetch_calls: list[tuple[str, int, int]] = []
         play_index_calls: list[tuple[str, str]] = []
         move_item_calls: list[tuple[str, str, int]] = []
         delete_item_calls: list[tuple[str, Any]] = []
         fav_add_calls: list[Any] = []
         fav_remove_calls: list[tuple[str, Any]] = []
-
-        async def _fetch_player_queue_items(
-            qid: str, limit: int = 50, offset: int = 0
-        ) -> list[dict[str, Any]]:
-            fetch_calls.append((qid, limit, offset))
-            return q_list[offset : offset + limit]
 
         async def _play_index(qid: str, index_or_id: str) -> None:
             play_index_calls.append((qid, index_or_id))
@@ -106,12 +99,10 @@ def _seed_music_assistant(
             ),
         )
         player_queues = SimpleNamespace(
-            fetch_player_queue_items=_fetch_player_queue_items,
             play_index=_play_index,
             move_item=_move_item,
             delete_item=_delete_item,
             get=lambda qid: queue_state_obj if qid == queue_id else None,
-            fetch_calls=fetch_calls,
             play_index_calls=play_index_calls,
             move_item_calls=move_item_calls,
             delete_item_calls=delete_item_calls,
@@ -276,7 +267,7 @@ async def test_enqueue_modes_radio_mode_and_queue_manipulation_commands(
             "pos_shift": "+1",
         },
     )
-    # Item qi_4 is at index 4; current_index is 1 -> Play Next target index is 2 -> shift = (1 + 1) - 4 = -2
+    # Item qi_4: Play Next delegates directly to MA's server-side pos_shift=0 (`move_next`)
     await sys_obj.rpc_dispatcher.async_dispatch(
         coord,
         RPC_MEDIA_COMMAND,
@@ -289,7 +280,7 @@ async def test_enqueue_modes_radio_mode_and_queue_manipulation_commands(
     assert mass.player_queues.move_item_calls == [
         ("ma_queue_pocket", "qi_3", -1),
         ("ma_queue_pocket", "qi_2", 1),
-        ("ma_queue_pocket", "qi_4", -2),
+        ("ma_queue_pocket", "qi_4", 0),
     ]
 
     # queue_delete removes item via mass.player_queues.delete_item(queue_id, item_id_or_index=...)

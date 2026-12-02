@@ -14,7 +14,6 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
-import inspect
 import logging
 from typing import Any, Final
 
@@ -25,6 +24,7 @@ from homeassistant.helpers import entity_registry as er
 
 _LOGGER = logging.getLogger(__name__)
 _LIBRARY_URI_PREFIX_LEN: Final = len("library://")
+_MAX_GET_QUEUE_LIMIT: Final[int] = 500
 _FAVORITE_BUTTON_TRANSLATION_KEYS: Final[frozenset[str]] = frozenset(
     {"favorite_now_playing"}
 )
@@ -36,6 +36,9 @@ _RECENTLY_PLAYED_FALLBACK_TYPES: Final[tuple[tuple[str, int], ...]] = (
 )
 _KNOWN_MEDIA_TYPES: Final[frozenset[str]] = frozenset(
     {"track", "album", "artist", "playlist", "radio", "podcast", "podcast_episode", "audiobook"}
+)
+_NON_MA_URI_SCHEMES: Final[frozenset[str]] = frozenset(
+    {"http", "https", "rtsp", "rtsps", "media-source"}
 )
 
 
@@ -151,14 +154,34 @@ def extract_item_dict(obj: Any) -> dict[str, Any]:
     return result
 
 
-def parse_media_uri_type(uri: str | None) -> str:
-    """Extract the Music Assistant media type token from a URI (`provider://type/id`)."""
+def parse_media_uri_type(uri: str | None, *, play_media_safe: bool = False) -> str:
+    """Extract canonical Music Assistant `media_type` from a `provider://type/id` URI."""
     raw = str(uri or "").strip()
     if "://" not in raw:
         return ""
-    rest = raw.split("://", 1)[1]
+    scheme, rest = raw.split("://", 1)
+    if scheme.lower() in _NON_MA_URI_SCHEMES:
+        return ""
     tok = rest.split("/", 1)[0].strip().lower()
+    if tok.endswith("s") and tok[:-1] in _KNOWN_MEDIA_TYPES:
+        tok = tok[:-1]
+    if play_media_safe and tok == "podcast_episode":
+        return "track"
     return tok if tok in _KNOWN_MEDIA_TYPES else ""
+
+
+def is_ma_dashboard_entity(hass: HomeAssistant, entry: er.RegistryEntry) -> bool:
+    """Return True when a Music Assistant `media_player` entry is a TV dashboard display, not a speaker."""
+    uid = str(entry.unique_id or "").strip().lower()
+    if uid.startswith("dashboard:"):
+        return True
+    dev_cls = str(entry.device_class or entry.original_device_class or "").strip().lower()
+    if dev_cls == "tv":
+        return True
+    st = hass.states.get(entry.entity_id)
+    return bool(
+        st is not None and str(st.attributes.get("device_class") or "").strip().lower() == "tv"
+    )
 
 
 def normalize_repeat_mode(val: Any) -> str | None:
@@ -397,19 +420,7 @@ async def _async_apply_mass_favorite(
                     mtype = str(item_d["media_type"])
             if not item_id and "://" in item_uri:
                 item_id = item_uri.rsplit("/", 1)[-1]
-            pos_params = [
-                p
-                for p in inspect.signature(rem_fn).parameters.values()
-                if p.kind
-                in (
-                    inspect.Parameter.POSITIONAL_ONLY,
-                    inspect.Parameter.POSITIONAL_OR_KEYWORD,
-                )
-            ]
-            if len(pos_params) == 1:
-                await rem_fn(item_uri)
-            else:
-                await rem_fn(mtype, item_id or item_uri)
+            await rem_fn(mtype, item_id or item_uri)
             return True
     except Exception as err:  # noqa: BLE001
         _LOGGER.debug("mass.music favorite toggle for '%s' failed: %s", item_uri, err)
@@ -448,20 +459,25 @@ async def async_set_favorite(
     )
 
 
-_QUEUE_PAGE_LIMIT: Final[int] = 100
-_QUEUE_MAX_SCAN: Final[int] = 500
-
-
-async def _async_fetch_native_get_queue_dict(
-    hass: HomeAssistant, ma_target: str
+async def async_fetch_native_get_queue_dict(
+    hass: HomeAssistant,
+    ma_target: str,
+    *,
+    limit: int = 0,
+    offset: int = 0,
 ) -> dict[str, Any]:
+    """Call native HA `music_assistant.get_queue` (header-only when `limit <= 0`, paginated when `limit > 0`)."""
     if not ma_target or not hass.services.has_service("music_assistant", "get_queue"):
         return {}
+    payload: dict[str, Any] = {ATTR_ENTITY_ID: ma_target}
+    if limit > 0:
+        payload["limit"] = min(_MAX_GET_QUEUE_LIMIT, int(limit))
+        payload["offset"] = max(0, int(offset))
     try:
         resp = await hass.services.async_call(
             "music_assistant",
             "get_queue",
-            {ATTR_ENTITY_ID: ma_target},
+            payload,
             blocking=True,
             return_response=True,
         )
@@ -469,62 +485,6 @@ async def _async_fetch_native_get_queue_dict(
         _LOGGER.debug("music_assistant.get_queue(%s) failed: %s", ma_target, err)
         return {}
     return _extract_queue_response_body(resp, ma_target)
-
-
-async def _async_resolve_queue_next_shift(
-    pqs: Any, queue_id: str, q_data: dict[str, Any], clean_qid: str
-) -> int:
-    cur_raw = q_data.get("current_item")
-    cur_qid = (
-        str(extract_item_dict(cur_raw).get("queue_item_id") or "").strip()
-        if cur_raw is not None
-        else ""
-    )
-    items_list: list[dict[str, Any]] = []
-    fetch_fn = getattr(pqs, "fetch_player_queue_items", None) or getattr(pqs, "items", None)
-    if callable(fetch_fn):
-        for page_offset in range(0, _QUEUE_MAX_SCAN, _QUEUE_PAGE_LIMIT):
-            fetched = await fetch_fn(queue_id, limit=_QUEUE_PAGE_LIMIT, offset=page_offset)
-            if not (isinstance(fetched, Sequence) and not isinstance(fetched, (str, bytes))):
-                break
-            batch = [extract_item_dict(x) for x in fetched]
-            items_list.extend(batch)
-            found_target = any(
-                str(it.get("queue_item_id") or "").strip() == clean_qid for it in items_list
-            )
-            found_cur = (
-                not cur_qid
-                or isinstance(q_data.get("current_index"), int)
-                or any(str(it.get("queue_item_id") or "").strip() == cur_qid for it in items_list)
-            )
-            if (found_target and found_cur) or len(batch) < _QUEUE_PAGE_LIMIT:
-                break
-    if not items_list:
-        for list_key in ("queue_items", "items"):
-            if isinstance(cand_l := q_data.get(list_key), list):
-                items_list = [extract_item_dict(x) for x in cand_l]
-                break
-    item_index = next(
-        (idx for idx, it in enumerate(items_list) if str(it.get("queue_item_id") or "").strip() == clean_qid),
-        -1,
-    )
-    if item_index < 0:
-        return 0
-
-    current_index: int | None = None
-    raw_cur_idx = q_data.get("current_index")
-    if isinstance(raw_cur_idx, int) and not isinstance(raw_cur_idx, bool):
-        current_index = raw_cur_idx
-    elif hasattr(pqs, "get") and (q_obj := pqs.get(queue_id)) is not None:
-        cand_idx = getattr(q_obj, "current_index", None)
-        if isinstance(cand_idx, int) and not isinstance(cand_idx, bool):
-            current_index = cand_idx
-    if current_index is None:
-        current_index = next(
-            (idx for idx, it in enumerate(items_list) if cur_qid and str(it.get("queue_item_id") or "").strip() == cur_qid),
-            0,
-        )
-    return (current_index - item_index) if item_index < current_index else ((current_index + 1) - item_index)
 
 
 async def async_queue_mutate(
@@ -539,10 +499,13 @@ async def async_queue_mutate(
     clean_qid = str(queue_item_id or "").strip()
     if not ma_target or not clean_qid:
         return False
-    q_data = await _async_fetch_native_get_queue_dict(hass, ma_target)
     mass = get_ma_mass_client(hass)
     pqs = getattr(mass, "player_queues", None) if mass is not None else None
-    queue_id = str(q_data.get("queue_id") or "").strip() or resolve_ma_queue_id_sync(hass, ma_target, mass) or ma_target
+    queue_id = (
+        resolve_ma_queue_id_sync(hass, ma_target, mass)
+        or str((await async_fetch_native_get_queue_dict(hass, ma_target)).get("queue_id") or "").strip()
+        or ma_target
+    )
     if pqs is None or not queue_id:
         return False
     try:
@@ -555,36 +518,18 @@ async def async_queue_mutate(
         if action in ("queue_move", "move_item") and hasattr(pqs, "move_item") and pos_shift is not None:
             raw_shift_str = str(pos_shift).strip().lower()
             if raw_shift_str == "next":
-                shift_int = await _async_resolve_queue_next_shift(pqs, queue_id, q_data, clean_qid)
-            else:
-                try:
-                    shift_int = int(raw_shift_str)
-                except ValueError:
-                    shift_int = 0
+                await pqs.move_item(queue_id, clean_qid, pos_shift=0)
+                return True
+            try:
+                shift_int = int(raw_shift_str)
+            except ValueError:
+                return False
             if shift_int != 0:
                 await pqs.move_item(queue_id, clean_qid, pos_shift=shift_int)
                 return True
     except Exception as err:  # noqa: BLE001
         _LOGGER.debug("MA queue %s(%s) failed: %s", action, clean_qid, err)
     return False
-
-
-def _ha_get_queue_supports_pagination(hass: HomeAssistant) -> bool:
-    """Detect whether HA's native `music_assistant.get_queue` accepts `limit`/`offset` (HA 2026.12+)."""
-    svc_map = getattr(hass.services, "async_services_for_domain", None)
-    if not callable(svc_map):
-        return False
-    try:
-        ma_svcs = svc_map("music_assistant")
-    except Exception:  # noqa: BLE001
-        return False
-    svc_obj = ma_svcs.get("get_queue") if isinstance(ma_svcs, Mapping) else None
-    schema = getattr(svc_obj, "schema", None)
-    schema_dict = getattr(schema, "schema", None)
-    if not isinstance(schema_dict, Mapping):
-        return False
-    keys = {str(getattr(k, "schema", k)) for k in schema_dict}
-    return "limit" in keys and "offset" in keys
 
 
 def _extract_queue_response_body(resp: Any, ma_target: str) -> dict[str, Any]:
@@ -599,11 +544,7 @@ def _extract_queue_response_body(resp: Any, ma_target: str) -> dict[str, Any]:
     return resp
 
 
-def _fallback_queue_items_from_dict(q_data: dict[str, Any]) -> list[dict[str, Any]]:
-    for list_key in ("queue_items", "items"):
-        cand_list = q_data.get(list_key)
-        if isinstance(cand_list, list) and cand_list:
-            return [extract_item_dict(x) for x in cand_list]
+def _fallback_cur_next_items(q_data: dict[str, Any]) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
     if (cur_raw := q_data.get("current_item")) is not None and (cur_d := extract_item_dict(cur_raw)):
         out.append(cur_d)
@@ -616,62 +557,6 @@ def _fallback_queue_items_from_dict(q_data: dict[str, Any]) -> list[dict[str, An
     return out
 
 
-async def _async_get_queue_page_native_ha(
-    hass: HomeAssistant, ma_target: str, *, limit: int, offset: int
-) -> MaQueuePage | None:
-    try:
-        resp = await hass.services.async_call(
-            "music_assistant",
-            "get_queue",
-            {ATTR_ENTITY_ID: ma_target, "limit": limit, "offset": offset},
-            blocking=True,
-            return_response=True,
-        )
-    except Exception as err:  # noqa: BLE001
-        _LOGGER.debug("Native get_queue(limit/offset) failed for %s: %s", ma_target, err)
-        return None
-    body = _extract_queue_response_body(resp, ma_target)
-    raw_items = body.get("items")
-    if not isinstance(raw_items, list):
-        return None
-    items = [extract_item_dict(it) for it in raw_items]
-    total = _parse_positive_int(body.get("total_items")) or (offset + len(items))
-    cur_idx = body.get("current_index")
-    cur_item = extract_item_dict(body.get("current_item") or {})
-    return MaQueuePage(
-        items=items,
-        total_items=total,
-        current_index=int(cur_idx) if isinstance(cur_idx, int) and not isinstance(cur_idx, bool) else None,
-        current_item_id=str(cur_item.get("queue_item_id") or "").strip(),
-        source="ha_service",
-    )
-
-
-def _merge_mass_queue_header(
-    pqs: Any,
-    queue_id: str,
-    cur_item_id: str,
-    total_count: int | None,
-    cur_idx: int | None,
-) -> tuple[str, int | None, int | None]:
-    if pqs is None or not (hasattr(pqs, "get") or isinstance(pqs, dict)):
-        return cur_item_id, total_count, cur_idx
-    try:
-        q_obj = pqs.get(queue_id)
-    except (AttributeError, KeyError, TypeError, ValueError, RuntimeError) as err:
-        _LOGGER.debug("Reading MA queue header for %s skipped: %s", queue_id, err)
-        return cur_item_id, total_count, cur_idx
-    if q_obj is None:
-        return cur_item_id, total_count, cur_idx
-    if not cur_item_id and (cur_obj := getattr(q_obj, "current_item", None)) is not None:
-        cur_item_id = str(extract_item_dict(cur_obj).get("queue_item_id") or "").strip()
-    if total_count is None and isinstance(q_cnt := getattr(q_obj, "items", None), int) and not isinstance(q_cnt, bool):
-        total_count = max(0, q_cnt)
-    if cur_idx is None and isinstance(q_ci := getattr(q_obj, "current_index", None), int) and not isinstance(q_ci, bool):
-        cur_idx = q_ci
-    return cur_item_id, total_count, cur_idx
-
-
 async def async_get_queue_items_page(
     hass: HomeAssistant,
     ma_target: str,
@@ -679,79 +564,47 @@ async def async_get_queue_items_page(
     limit: int,
     offset: int,
 ) -> MaQueuePage:
-    """Fetch a paginated slice of MA queue items: native HA service first, `mass` gap-fill second."""
+    """Fetch a paginated slice of MA queue items natively via `music_assistant.get_queue` (HA 2026.12+)."""
     if not ma_target:
         return MaQueuePage(items=[], total_items=0)
+    eff_limit = max(1, min(_MAX_GET_QUEUE_LIMIT, int(limit)))
+    eff_offset = max(0, int(offset))
+    body = await async_fetch_native_get_queue_dict(
+        hass, ma_target, limit=eff_limit, offset=eff_offset
+    )
+    if not body:
+        return MaQueuePage(items=[], total_items=0)
 
-    if (
-        hass.services.has_service("music_assistant", "get_queue")
-        and _ha_get_queue_supports_pagination(hass)
-        and (
-            native_page := await _async_get_queue_page_native_ha(
-                hass, ma_target, limit=limit, offset=offset
-            )
-        )
-        is not None
-    ):
-        return native_page
-
-    q_data = await _async_fetch_native_get_queue_dict(hass, ma_target)
-    mass = get_ma_mass_client(hass)
-    queue_id = str(q_data.get("queue_id") or "").strip() or resolve_ma_queue_id_sync(hass, ma_target, mass) or ma_target
+    cur_raw = body.get("current_item")
     cur_item_id = (
-        str(extract_item_dict(q_data.get("current_item") or {}).get("queue_item_id") or "").strip()
-        if q_data.get("current_item") is not None
+        str(extract_item_dict(cur_raw).get("queue_item_id") or "").strip()
+        if cur_raw is not None
         else ""
     )
-    raw_total = q_data.get("items")
-    total_count: int | None = (
-        max(0, int(raw_total))
+    raw_cur_idx = body.get("current_index")
+    cur_idx = (
+        int(raw_cur_idx)
+        if isinstance(raw_cur_idx, int) and not isinstance(raw_cur_idx, bool)
+        else None
+    )
+    raw_total = body.get("items")
+    total_count = (
+        max(0, raw_total)
         if isinstance(raw_total, int) and not isinstance(raw_total, bool)
         else None
     )
-    cur_idx: int | None = (
-        int(q_data["current_index"])
-        if isinstance(q_data.get("current_index"), int) and not isinstance(q_data.get("current_index"), bool)
-        else None
+    raw_q_items = body.get("queue_items")
+    if isinstance(raw_q_items, list):
+        items = [extract_item_dict(it) for it in raw_q_items]
+    else:
+        items = _fallback_cur_next_items(body) if eff_offset == 0 else []
+    return MaQueuePage(
+        items=items,
+        total_items=total_count if total_count is not None else (eff_offset + len(items)),
+        current_index=cur_idx,
+        current_item_id=cur_item_id,
+        source="ha_service",
     )
-
-    pqs = getattr(mass, "player_queues", None) if mass is not None else None
-    cur_item_id, total_count, cur_idx = _merge_mass_queue_header(
-        pqs, queue_id, cur_item_id, total_count, cur_idx
-    )
-
-    fetch_fn = (
-        getattr(pqs, "fetch_player_queue_items", None)
-        or getattr(pqs, "items", None)
-        if pqs is not None
-        else None
-    )
-    if callable(fetch_fn) and queue_id:
-        try:
-            raw_slice = await fetch_fn(queue_id, limit=limit, offset=offset)
-            if isinstance(raw_slice, Sequence) and not isinstance(raw_slice, (str, bytes)):
-                items = [extract_item_dict(it) for it in raw_slice]
-                return MaQueuePage(
-                    items=items,
-                    total_items=total_count if total_count is not None else (offset + len(items)),
-                    current_index=cur_idx,
-                    current_item_id=cur_item_id,
-                    source="mass_client",
-                )
-        except Exception as err:  # noqa: BLE001
-            _LOGGER.debug("mass.player_queues items(%s) failed: %s", queue_id, err)
-
-    if q_data:
-        fallback_items = _fallback_queue_items_from_dict(q_data)
-        return MaQueuePage(
-            items=fallback_items if offset == 0 else [],
-            total_items=total_count if total_count is not None else len(fallback_items),
-            current_index=cur_idx,
-            current_item_id=cur_item_id,
-            source="ha_service",
-        )
-
-    return MaQueuePage(items=[], total_items=0)
 
 
 def read_current_queue_media_item_sync(
@@ -783,17 +636,11 @@ async def async_hydrate_item_by_uri(
     if not uri or "://" not in uri:
         return None
     mass = get_ma_mass_client(hass)
-    if mass is None:
+    get_by_uri = getattr(getattr(mass, "music", None), "get_item_by_uri", None) if mass is not None else None
+    if not callable(get_by_uri):
         return None
-    get_by_uri = getattr(getattr(mass, "music", None), "get_item_by_uri", None)
-    send_cmd = getattr(mass, "send_command", None)
     try:
-        if callable(get_by_uri):
-            raw = await get_by_uri(uri)
-        elif callable(send_cmd):
-            raw = await send_cmd("music/item_by_uri", uri=uri)
-        else:
-            return None
+        raw = await get_by_uri(uri)
     except Exception as err:  # noqa: BLE001
         _LOGGER.debug("MA item hydration failed for %s: %s", uri, err)
         return None
@@ -808,21 +655,11 @@ async def async_fetch_provider_track(
     if not provider_instance or not item_id:
         return None
     mass = get_ma_mass_client(hass)
-    if mass is None:
+    get_track = getattr(getattr(mass, "music", None), "get_track", None) if mass is not None else None
+    if not callable(get_track):
         return None
-    get_track = getattr(getattr(mass, "music", None), "get_track", None)
-    send_cmd = getattr(mass, "send_command", None)
     try:
-        if callable(get_track):
-            raw = await get_track(item_id, provider_instance)
-        elif callable(send_cmd):
-            raw = await send_cmd(
-                "music/tracks/get",
-                item_id=item_id,
-                provider_instance_id_or_domain=provider_instance,
-            )
-        else:
-            return None
+        raw = await get_track(item_id, provider_instance)
     except Exception as err:  # noqa: BLE001
         _LOGGER.debug("MA provider track fetch failed (%s/%s): %s", provider_instance, item_id, err)
         return None
@@ -934,18 +771,13 @@ def _normalize_recent_item(raw: Any, fallback_type: str = "") -> dict[str, Any] 
 
 
 async def _async_query_mass_recently_played(mass: Any, limit: int) -> list[dict[str, Any]]:
-    if mass is None:
+    recent_fn = getattr(getattr(mass, "music", None), "recently_played", None) if mass is not None else None
+    if not callable(recent_fn):
         return []
-    music_ctrl = getattr(mass, "music", None)
-    recent_fn = getattr(music_ctrl, "recently_played", None) if music_ctrl is not None else None
-    raw_items: Any = None
     try:
-        if callable(recent_fn):
-            raw_items = await recent_fn(limit=limit)
-        elif callable(send_cmd := getattr(mass, "send_command", None)):
-            raw_items = await send_cmd("music/recently_played_items", limit=limit)
+        raw_items = await recent_fn(limit=limit)
     except Exception as err:  # noqa: BLE001
-        _LOGGER.debug("MA recently_played_items failed, falling back to get_library: %s", err)
+        _LOGGER.debug("MA recently_played failed, falling back to get_library: %s", err)
         return []
     if not isinstance(raw_items, list):
         return []

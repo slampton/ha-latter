@@ -11,13 +11,13 @@ import time
 from typing import Any, Final
 
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import ATTR_ENTITY_ID
 from homeassistant.core import HomeAssistant
 
 from ..identity import esphome_service
 from ..protocol_codec import escape_v3_subfield, unescape_v3_subfield, utf8_safe_truncate
 from .linking import resolve_ma_counterpart_entity, safe_int
 from .ma_backend import (
+    async_fetch_native_get_queue_dict,
     async_fetch_provider_track,
     async_get_library_items_rich,
     async_get_track_lyrics_raw,
@@ -347,22 +347,11 @@ async def _read_current_queue_media_item(
     if _is_full_ma_item(mem_dict):
         return mem_dict
 
-    if hass.services.has_service("music_assistant", "get_queue"):
-        try:
-            resp = await hass.services.async_call(
-                "music_assistant",
-                "get_queue",
-                {ATTR_ENTITY_ID: ma_target},
-                blocking=True,
-                return_response=True,
-            )
-            q_data = (resp.get(ma_target) or resp) if isinstance(resp, dict) else None
-            if isinstance(q_data, dict) and (cur_item := q_data.get("current_item")) is not None:
-                m_item = extract_item_dict(cur_item).get("media_item")
-                if m_item is not None:
-                    return await _hydrate_if_slim(hass, extract_item_dict(m_item))
-        except Exception as err:  # noqa: BLE001
-            _LOGGER.debug("music_assistant.get_queue metadata lookup failed: %s", err)
+    q_data = await async_fetch_native_get_queue_dict(hass, ma_target)
+    if q_data and (cur_item := q_data.get("current_item")) is not None:
+        m_item = extract_item_dict(cur_item).get("media_item")
+        if m_item is not None:
+            return await _hydrate_if_slim(hass, extract_item_dict(m_item))
 
     if mem_dict is not None:
         return await _hydrate_if_slim(hass, mem_dict)

@@ -28,26 +28,19 @@ from .linking import (
     resolve_ma_counterpart_entity,
     safe_float,
 )
-from .ma_backend import async_queue_mutate, read_live_ma_queue_state_sync
+from .ma_backend import (
+    async_fetch_native_get_queue_dict,
+    async_queue_mutate,
+    parse_media_uri_type,
+    read_live_ma_queue_state_sync,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
 VALID_MA_ENQUEUE_MODES: Final[frozenset[str]] = frozenset(
     {"play", "next", "add", "replace", "replace_next"}
 )
-
-_KNOWN_URI_MEDIA_TYPES: Final[frozenset[str]] = frozenset(
-    {
-        "artist",
-        "album",
-        "playlist",
-        "track",
-        "radio",
-        "podcast",
-        "audiobook",
-        "podcast_episode",
-    }
-)
+_RESUME_QUEUE_LIMIT: Final[int] = 50
 _MIN_SEEK_RESUME_POS_S: Final[float] = 5.0
 _SEEK_DRIFT_TOLERANCE_S: Final[float] = 4.0
 _HANDOFF_TIMEOUT_S: Final[float] = 4.5
@@ -67,22 +60,6 @@ def is_ephemeral_announcement_uri(uri: str) -> bool:
         or "/api/latter/" in low
         or "/local/sounds/" in low
     )
-
-
-def parse_media_uri_type(media_id: str) -> str:
-    """Extract canonical `media_type` from a `provider://type/id` URI without substring guessing."""
-    raw = str(media_id or "").strip()
-    if "://" not in raw:
-        return ""
-    scheme, rest = raw.split("://", 1)
-    if scheme.lower() in ("http", "https", "rtsp", "rtsps", "media-source"):
-        return ""
-    type_segment = rest.split("/", 1)[0].strip().lower()
-    if type_segment.endswith("s") and type_segment[:-1] in _KNOWN_URI_MEDIA_TYPES:
-        type_segment = type_segment[:-1]
-    if type_segment == "podcast_episode":
-        return "track"
-    return type_segment if type_segment in _KNOWN_URI_MEDIA_TYPES else ""
 
 
 def _extract_queue_entry_uri(entry: Any) -> str:
@@ -119,45 +96,36 @@ async def _async_query_ma_queue_for_resume(
         and (ma_st is None or ma_st.state not in (STATE_UNAVAILABLE, STATE_UNKNOWN))
     )
     pos = last_media_position
-    if not ma_entity or not ma_usable or not hass.services.has_service("music_assistant", "get_queue"):
+    if not ma_entity or not ma_usable:
         return [], "", "", "", pos
 
-    try:
-        resp = await hass.services.async_call(
-            "music_assistant",
-            "get_queue",
-            {ATTR_ENTITY_ID: ma_entity},
-            blocking=True,
-            return_response=True,
-        )
-        q_data = (resp.get(ma_entity) or resp) if isinstance(resp, dict) else None
-        if not isinstance(q_data, dict):
-            return [], "", "", "", pos
-        cur_item = q_data.get("current_item") or q_data.get("next_item") or {}
-        cur_uri = _extract_queue_entry_uri(cur_item)
-        next_uri = (
-            _extract_queue_entry_uri(q_data.get("next_item"))
-            if q_data.get("current_item") and isinstance(q_data.get("next_item"), dict)
-            else ""
-        )
-        album_ref = _extract_queue_entry_album_ref(cur_item)
-        pos = safe_float(q_data.get("elapsed_time"), safe_float(last_media_position, 0.0))
-        items_cand = q_data.get("items") or q_data.get("queue_items")
-        if isinstance(items_cand, list):
-            list_uris = [u for u in (_extract_queue_entry_uri(x) for x in items_cand) if u]
-            if len(list_uris) > 1:
-                cur_idx = q_data.get("current_index")
-                if isinstance(cur_idx, int) and 0 <= cur_idx < len(list_uris):
-                    start_idx = cur_idx
-                elif cur_uri and cur_uri in list_uris:
-                    start_idx = list_uris.index(cur_uri)
-                else:
-                    start_idx = 0
-                return list_uris[start_idx:], cur_uri, next_uri, album_ref, pos
-        return [], cur_uri, next_uri, album_ref, pos
-    except Exception as err:  # noqa: BLE001
-        _LOGGER.debug("music_assistant.get_queue resume lookup failed: %s", err)
+    q_data = await async_fetch_native_get_queue_dict(
+        hass, ma_entity, limit=_RESUME_QUEUE_LIMIT, offset=0
+    )
+    if not q_data:
         return [], "", "", "", pos
+    cur_item = q_data.get("current_item") or q_data.get("next_item") or {}
+    cur_uri = _extract_queue_entry_uri(cur_item)
+    next_uri = (
+        _extract_queue_entry_uri(q_data.get("next_item"))
+        if q_data.get("current_item") and isinstance(q_data.get("next_item"), dict)
+        else ""
+    )
+    album_ref = _extract_queue_entry_album_ref(cur_item)
+    pos = safe_float(q_data.get("elapsed_time"), safe_float(last_media_position, 0.0))
+    items_cand = q_data.get("queue_items")
+    if isinstance(items_cand, list):
+        list_uris = [u for u in (_extract_queue_entry_uri(x) for x in items_cand) if u]
+        if len(list_uris) > 1:
+            cur_idx = q_data.get("current_index")
+            if isinstance(cur_idx, int) and 0 <= cur_idx < len(list_uris):
+                start_idx = cur_idx
+            elif cur_uri and cur_uri in list_uris:
+                start_idx = list_uris.index(cur_uri)
+            else:
+                start_idx = 0
+            return list_uris[start_idx:], cur_uri, next_uri, album_ref, pos
+    return [], cur_uri, next_uri, album_ref, pos
 
 
 async def async_find_queue_resume_items(
@@ -196,7 +164,11 @@ async def async_find_queue_resume_items(
         return [], last_media_position, None, None
 
     # Use MA's native `start_item` when an album URI is available on the queue item.
-    if album_ref and "://" in album_ref and parse_media_uri_type(cur_uri) in ("", "track"):
+    if (
+        album_ref
+        and "://" in album_ref
+        and parse_media_uri_type(cur_uri, play_media_safe=True) in ("", "track")
+    ):
         return [cur_uri], pos, album_ref, cur_uri
 
     if next_uri and next_uri != cur_uri:
@@ -211,6 +183,7 @@ async def _async_try_ma_play_media(
     *,
     radio_mode: bool,
     start_item: str | None = None,
+    shuffle: bool | None = None,
 ) -> bool:
     media_id, eff_type, norm_enqueue = req
     if not ma_target or not hass.services.has_service("music_assistant", "play_media"):
@@ -226,6 +199,7 @@ async def _async_try_ma_play_media(
         **({"enqueue": norm_enqueue} if norm_enqueue else {}),
         **({"radio_mode": True} if radio_mode else {}),
         **({"start_item": clean_start_item} if clean_start_item else {}),
+        **({"shuffle": shuffle} if shuffle is not None else {}),
     }
     try:
         await hass.services.async_call("music_assistant", "play_media", payload, blocking=True)
@@ -249,6 +223,7 @@ async def async_play_media_with_ma_fallback(
     enqueue: str | None = None,
     radio_mode: bool = False,
     start_item: str | None = None,
+    shuffle: bool | None = None,
 ) -> None:
     """Play media natively via Music Assistant (with HA `media_player.play_media` fallback for non-Sendspin)."""
     if isinstance(media_id, list):
@@ -266,7 +241,7 @@ async def async_play_media_with_ma_fallback(
     if isinstance(media_id, list):
         eff_type = "track"
     elif not eff_type or eff_type == "music":
-        eff_type = parse_media_uri_type(first_uri) or eff_type
+        eff_type = parse_media_uri_type(first_uri, play_media_safe=True) or eff_type
 
     raw_enq = (enqueue or "").strip().lower()
     norm_enqueue = raw_enq if raw_enq in VALID_MA_ENQUEUE_MODES else ""
@@ -277,6 +252,7 @@ async def async_play_media_with_ma_fallback(
         (media_id, eff_type, norm_enqueue),
         radio_mode=radio_mode,
         start_item=start_item,
+        shuffle=shuffle,
     ):
         return
     if is_esphome_sendspin:
@@ -285,6 +261,17 @@ async def async_play_media_with_ma_fallback(
             translation_key="ma_counterpart_required",
             translation_placeholders={"speaker": target_spk},
         )
+
+    if shuffle is not None:
+        try:
+            await hass.services.async_call(
+                "media_player",
+                "shuffle_set",
+                {ATTR_ENTITY_ID: target_spk, "shuffle": shuffle},
+                blocking=True,
+            )
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.debug("Fallback shuffle_set(%s) on %s skipped: %s", shuffle, target_spk, err)
 
     ha_play_payload: dict[str, Any] = {
         ATTR_ENTITY_ID: target_spk,
@@ -542,7 +529,7 @@ async def async_resume_idle_speaker_queue(
         else (resume_uris[0] if len(resume_uris) == 1 else resume_uris)
     )
     eff_media_type = (
-        parse_media_uri_type(container_uri) or "album"
+        parse_media_uri_type(container_uri, play_media_safe=True) or "album"
         if container_uri
         else ("track" if len(resume_uris) > 1 else (last_media_type or "music"))
     )
