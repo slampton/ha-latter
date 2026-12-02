@@ -158,7 +158,7 @@ def test_media_cache_validation_mask_eviction_and_transcode_transforms() -> None
             media_cache.validate_pil_image_dimensions(Image.new("RGB", (0, 16)))
         media_cache.validate_pil_image_dimensions(Image.new("RGB", (16, 16)))
 
-        # Fill circular mask cache to _MAX_MASK_CACHE_ENTRIES (16), confirm hit, then trigger clear
+        # Fill circular mask cache to _MAX_MASK_CACHE_ENTRIES (16), touch (16, 16), then evict LRU
         first_surfaces = media_cache.get_circular_mask_surfaces(16, 16)
         for idx in range(1, 16):
             media_cache.get_circular_mask_surfaces(16 + idx, 16 + idx)
@@ -167,10 +167,12 @@ def test_media_cache_validation_mask_eviction_and_transcode_transforms() -> None
         assert cached_surfaces[1] is first_surfaces[1]
         assert len(media_cache._CIRCULAR_MASK_CACHE) == 16
 
-        # 17th unique size clears prior entries before inserting the new surface pair
+        # 17th unique size evicts only the least-recently-used entry (17, 17), keeping touched (16, 16)
         media_cache.get_circular_mask_surfaces(48, 48)
-        assert len(media_cache._CIRCULAR_MASK_CACHE) == 1
+        assert len(media_cache._CIRCULAR_MASK_CACHE) == 16
         assert (48, 48) in media_cache._CIRCULAR_MASK_CACHE
+        assert (16, 16) in media_cache._CIRCULAR_MASK_CACHE
+        assert (17, 17) not in media_cache._CIRCULAR_MASK_CACHE
 
         # Asymmetric 128x64 source: left half red (240, 20, 20), right half blue (20, 20, 240)
         from custom_components.latter.cameras.transcode import transcode_camera_frame

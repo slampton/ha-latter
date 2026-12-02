@@ -23,7 +23,7 @@ from homeassistant.helpers import (
 )
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
-from PIL import Image, ImageOps
+from PIL import Image
 import pytest
 
 import custom_components.latter as latter_init
@@ -557,7 +557,9 @@ async def test_wallpapers_store_models_and_pools_edge_cases(
 
         # encode_original_jpeg 0x0 image error (line 310)
         with monkeypatch.context() as mp:
-            mp.setattr(ImageOps, "exif_transpose", lambda _im: Image.new("RGB", (0, 0)))
+            mp.setattr(
+                wp_store, "exif_transpose_if_needed", lambda _im: Image.new("RGB", (0, 0))
+            )
             with pytest.raises(ValueError, match="Invalid image dimensions"):
                 wp_store.encode_original_jpeg(make_jpeg_bytes(40, 40))
 

@@ -42,6 +42,7 @@ from ..media_cache import (
     cache_for_dims,
     cache_get,
     cache_put,
+    exif_transpose_if_needed,
     flatten_image_to_rgb,
     get_circular_mask_surfaces,
     validate_pil_image_dimensions,
@@ -58,7 +59,7 @@ from ..wallpapers.models import (
 )
 from ..wallpapers.pools import list_photo_collections, list_wallpaper_catalog
 from ..wallpapers.store import get_photo_crop, save_uploaded_photo_bytes
-from .proxy_views import _parse_dimensions_and_shape
+from .proxy_views import _parse_dimensions_and_shape, build_cached_jpeg_response
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -231,7 +232,7 @@ def _transcode_photo_to_baseline_jpeg(
                     resample=Image.Resampling.LANCZOS,
                 )
             else:
-                fitted = rgb.copy()
+                fitted = rgb
         else:
             fitted = crop_and_fit_image(rgb, width, height, crop_x, crop_y, crop_zoom)
             if darken < 1.0:
@@ -264,7 +265,7 @@ def _transcode_media_preview_jpeg(file_path: Path, width: int, height: int) -> b
             if img.format == "JPEG":
                 draft_dim = max(int(width), int(height)) * 2
                 img.draft("RGB", (draft_dim, draft_dim))
-            rgb = flatten_image_to_rgb(ImageOps.exif_transpose(img))
+            rgb = flatten_image_to_rgb(exif_transpose_if_needed(img))
             fitted = ImageOps.fit(
                 rgb,
                 (width, height),
@@ -351,17 +352,6 @@ def _render_preset_to_baseline_jpeg(
         return out.getvalue()
 
 
-def _jpeg_response(jpeg_bytes: bytes, *, hit: bool) -> web.Response:
-    return web.Response(
-        body=jpeg_bytes,
-        content_type="image/jpeg",
-        headers={
-            "Cache-Control": "private, max-age=300",
-            "X-Latter-Cache": "HIT" if hit else "MISS",
-        },
-    )
-
-
 def _validate_media_preview_params(
     hass: HomeAssistant,
     request: web.Request,
@@ -432,7 +422,7 @@ async def _async_serve_media_preview(
     )
     cached_m = cache_get(_THUMB_LRU_CACHE, m_key)
     if cached_m is not None:
-        return _jpeg_response(cached_m, hit=True)
+        return build_cached_jpeg_response(request, cached_m, hit=True)
 
     try:
         jpeg_bytes = await _async_coalesced_transcode(
@@ -453,7 +443,7 @@ async def _async_serve_media_preview(
             status=HTTPStatus.UNPROCESSABLE_ENTITY, text="Media preview error"
         )
     cache_put(_THUMB_LRU_CACHE, m_key, jpeg_bytes, MAX_THUMB_CACHE_ENTRIES)
-    return _jpeg_response(jpeg_bytes, hit=False)
+    return build_cached_jpeg_response(request, jpeg_bytes, hit=False)
 
 
 def _resolve_wallpaper_target(
@@ -635,7 +625,7 @@ class LatterWallpaperProxyView(HomeAssistantView):
         cache_key = (cache_tag, spec.width, spec.height, spec.is_circle, darken_factor)
         cached_bytes = cache_get(cache_bucket, cache_key)
         if cached_bytes is not None:
-            return _jpeg_response(cached_bytes, hit=True)
+            return build_cached_jpeg_response(request, cached_bytes, hit=True)
 
         jpeg_bytes, render_err = await _async_render_wallpaper_source(
             self.hass, spec, cache_key, darken_factor, is_night=is_night
@@ -644,7 +634,7 @@ class LatterWallpaperProxyView(HomeAssistantView):
             return render_err or web.Response(status=HTTPStatus.UNPROCESSABLE_ENTITY)
 
         cache_put(cache_bucket, cache_key, jpeg_bytes, cache_limit)
-        return _jpeg_response(jpeg_bytes, hit=False)
+        return build_cached_jpeg_response(request, jpeg_bytes, hit=False)
 
 
 def _parse_multipart_float(raw: str, default: float) -> float:

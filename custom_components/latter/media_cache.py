@@ -19,6 +19,7 @@ MAX_MULTIPART_PARTS: Final = 16
 MAX_MULTIPART_TEXT_BYTES: Final = 1024
 
 _MAX_MASK_CACHE_ENTRIES: Final = 16
+_EXIF_ORIENTATION_TAG: Final = 0x0112
 
 type ImageCacheKey = tuple[str, int, int, bool, float]
 
@@ -27,7 +28,20 @@ TRANSCODE_SEMAPHORE: Final = threading.BoundedSemaphore(4)
 
 _ARTWORK_LRU_CACHE: OrderedDict[ImageCacheKey, bytes] = OrderedDict()
 _THUMB_LRU_CACHE: OrderedDict[ImageCacheKey, bytes] = OrderedDict()
-_CIRCULAR_MASK_CACHE: dict[tuple[int, int], tuple[Image.Image, Image.Image]] = {}
+_CIRCULAR_MASK_CACHE: OrderedDict[tuple[int, int], tuple[Image.Image, Image.Image]] = (
+    OrderedDict()
+)
+
+
+def exif_transpose_if_needed(img: Image.Image) -> Image.Image:
+    """Apply EXIF orientation transpose only when orientation tag is present and != 1."""
+    try:
+        orientation = img.getexif().get(_EXIF_ORIENTATION_TAG, 1)
+    except Exception:  # noqa: BLE001
+        orientation = 1
+    if orientation in (None, 1):
+        return img
+    return ImageOps.exif_transpose(img)
 
 
 def flatten_image_to_rgb(img: Image.Image) -> Image.Image:
@@ -40,9 +54,10 @@ def flatten_image_to_rgb(img: Image.Image) -> Image.Image:
         or (img.mode == "RGBa")
     )
     if has_alpha:
-        rgba = img.convert("RGBA")
-        bg = Image.new("RGBA", rgba.size, (0, 0, 0, 255))
-        return Image.alpha_composite(bg, rgba).convert("RGB")
+        rgba = img if img.mode == "RGBA" else img.convert("RGBA")
+        bg = Image.new("RGB", rgba.size, (0, 0, 0))
+        bg.paste(rgba, mask=rgba.getchannel("A"))
+        return bg
     return img.convert("RGB")
 
 
@@ -77,15 +92,17 @@ def get_circular_mask_surfaces(
     with _IMAGE_CACHE_LOCK:
         cached = _CIRCULAR_MASK_CACHE.get(key)
         if cached is not None:
+            _CIRCULAR_MASK_CACHE.move_to_end(key)
             return cached
     mask = Image.new("L", (width, height), 0)
     draw = ImageDraw.Draw(mask)
     draw.ellipse((0, 0, width - 1, height - 1), fill=255)
     black_bg = Image.new("RGB", (width, height), (0, 0, 0))
     with _IMAGE_CACHE_LOCK:
-        if len(_CIRCULAR_MASK_CACHE) >= _MAX_MASK_CACHE_ENTRIES:
-            _CIRCULAR_MASK_CACHE.clear()
         _CIRCULAR_MASK_CACHE[key] = (mask, black_bg)
+        _CIRCULAR_MASK_CACHE.move_to_end(key)
+        while len(_CIRCULAR_MASK_CACHE) > _MAX_MASK_CACHE_ENTRIES:
+            _CIRCULAR_MASK_CACHE.popitem(last=False)
     return mask, black_bg
 
 

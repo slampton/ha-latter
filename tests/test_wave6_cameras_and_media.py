@@ -76,8 +76,13 @@ from custom_components.latter.http.wallpaper_views import LatterWallpaperProxyVi
 from custom_components.latter.hub_registry import (
     get_domain_data,
     get_global_config,
+    is_media_position_only_tick,
 )
-from custom_components.latter.media_cache import clear_http_caches
+from custom_components.latter.media_cache import (
+    clear_http_caches,
+    exif_transpose_if_needed,
+    flatten_image_to_rgb,
+)
 from custom_components.latter.protocol_policy import is_sensitive_perimeter_action
 from custom_components.latter.services import rpc_dispatcher
 from custom_components.latter.services.rpc_dispatcher import async_dispatch_bound_rpc
@@ -107,14 +112,19 @@ from tests.helpers import (
 )
 
 
-def _make_get_request(url: str, *, remote: str = "127.0.0.1") -> Any:
+def _make_get_request(
+    url: str,
+    *,
+    remote: str = "127.0.0.1",
+    headers: dict[str, str] | None = None,
+) -> Any:
     parsed = urlsplit(url)
     query = {k: v[0] for k, v in parse_qs(parsed.query, keep_blank_values=True).items()}
     return SimpleNamespace(
         query=query,
         path=parsed.path,
         remote=remote,
-        headers={},
+        headers=dict(headers or {}),
         transport=None,
     )
 
@@ -846,3 +856,183 @@ def test_l1_alpha_flattening_in_camera_transcode() -> None:
         assert isinstance(left, tuple) and isinstance(right, tuple)
         assert sum(left) < 30
         assert right[1] > 180
+
+
+def test_zero_sacrifice_media_cache_and_registry_optimizations() -> None:
+    """Cover single-buffer alpha flatten, zero-copy EXIF skip, and zero-alloc media tick checks."""
+    # 1. flatten_image_to_rgb: RGB identity, RGBA, LA, and palette-transparency PNG
+    rgb_src = Image.new("RGB", (8, 8), (10, 20, 30))
+    assert flatten_image_to_rgb(rgb_src) is rgb_src
+
+    rgba = Image.new("RGBA", (3, 1), (0, 0, 0, 0))
+    rgba.putpixel((0, 0), (255, 0, 0, 0))
+    rgba.putpixel((1, 0), (200, 100, 0, 128))
+    rgba.putpixel((2, 0), (10, 220, 30, 255))
+    flat_rgba = flatten_image_to_rgb(rgba)
+    assert flat_rgba.mode == "RGB"
+    assert flat_rgba.getpixel((0, 0)) == (0, 0, 0)
+    mid_px = flat_rgba.getpixel((1, 0))
+    assert isinstance(mid_px, tuple)
+    assert 98 <= mid_px[0] <= 102 and 48 <= mid_px[1] <= 52 and mid_px[2] == 0
+    assert flat_rgba.getpixel((2, 0)) == (10, 220, 30)
+
+    la = Image.new("LA", (2, 1), (200, 0))
+    la.putpixel((1, 0), (200, 255))
+    flat_la = flatten_image_to_rgb(la)
+    assert flat_la.getpixel((0, 0)) == (0, 0, 0)
+    assert flat_la.getpixel((1, 0)) == (200, 200, 200)
+
+    pal = Image.new("P", (2, 1))
+    pal.putpalette([255, 0, 0, 0, 200, 0] + [0] * (768 - 6))
+    pal.putpixel((0, 0), 0)
+    pal.putpixel((1, 0), 1)
+    pal.info["transparency"] = 0
+    flat_pal = flatten_image_to_rgb(pal)
+    assert flat_pal.getpixel((0, 0)) == (0, 0, 0)
+    assert flat_pal.getpixel((1, 0)) == (0, 200, 0)
+
+    # 2. exif_transpose_if_needed: zero-copy when orientation absent/1 or getexif errors, rotates on 6
+    plain = Image.new("RGB", (12, 6), (255, 0, 0))
+    assert exif_transpose_if_needed(plain) is plain
+
+    exif_rot6 = plain.getexif()
+    exif_rot6[0x0112] = 6
+    buf = io.BytesIO()
+    plain.save(buf, format="JPEG", exif=exif_rot6.tobytes())
+    with Image.open(io.BytesIO(buf.getvalue())) as rot_src:
+        rotated = exif_transpose_if_needed(rot_src)
+        assert rotated.size == (6, 12)
+
+    class _BadExifImg:
+        def getexif(self) -> Any:
+            raise RuntimeError("corrupt exif")
+
+    bad_img = _BadExifImg()
+    assert exif_transpose_if_needed(bad_img) is bad_img  # type: ignore[arg-type]
+
+    # 3. is_media_position_only_tick: zero-alloc in-place attribute comparison
+    s1 = SimpleNamespace(
+        domain="media_player",
+        state="playing",
+        attributes={"media_title": "Track", "media_position": 10.0, "volume_level": 0.5},
+    )
+    s2_tick = SimpleNamespace(
+        domain="media_player",
+        state="playing",
+        attributes={
+            "media_title": "Track",
+            "media_position": 15.0,
+            "media_position_updated_at": "2026-12-01T00:00:05Z",
+            "volume_level": 0.5,
+        },
+    )
+    s3_vol = SimpleNamespace(
+        domain="media_player",
+        state="playing",
+        attributes={"media_title": "Track", "media_position": 15.0, "volume_level": 0.6},
+    )
+    s4_added = SimpleNamespace(
+        domain="media_player",
+        state="playing",
+        attributes={"media_title": "Track", "volume_level": 0.5, "media_artist": "New"},
+    )
+    s5_removed = SimpleNamespace(
+        domain="media_player",
+        state="playing",
+        attributes={"media_title": "Track"},
+    )
+    assert is_media_position_only_tick(s1, s2_tick) is True  # type: ignore[arg-type]
+    assert is_media_position_only_tick(s1, s3_vol) is False  # type: ignore[arg-type]
+    assert is_media_position_only_tick(s1, s4_added) is False  # type: ignore[arg-type]
+    assert is_media_position_only_tick(s1, s5_removed) is False  # type: ignore[arg-type]
+
+
+@pytest.mark.asyncio
+async def test_etag_and_if_none_match_on_artwork_and_wallpaper_views(
+    hass: Any, setup_latter_hub: Any
+) -> None:
+    """Artwork and wallpaper views emit strong ETag headers and return 304 Not Modified on If-None-Match."""
+    clear_http_caches()
+    entry, _sys_obj, coord = await setup_latter_hub(hass)
+    try:
+        # Wallpaper preset view
+        wp_view = LatterWallpaperProxyView(hass)
+        wp_src = "preset:forest_mountains"
+        wp_sig = coord.sign_payload_resource(f"wallpaper:{wp_src}|120|120|square|wallpaper")
+        wp_url = (
+            f"/api/latter/wallpaper/{coord.device_slug}"
+            f"?src={wp_src}&w=120&h=120&shape=square&mode=wallpaper&sig={wp_sig}"
+        )
+        r_wp_miss = await wp_view.get(_make_get_request(wp_url), coord.device_slug)
+        assert r_wp_miss.status == 200
+        assert r_wp_miss.headers.get("X-Latter-Cache") == "MISS"
+        wp_etag = r_wp_miss.headers.get("ETag")
+        assert wp_etag is not None and wp_etag.startswith('"') and wp_etag.endswith('"')
+        assert r_wp_miss.body
+
+        r_wp_304 = await wp_view.get(
+            _make_get_request(wp_url, headers={"If-None-Match": wp_etag}),
+            coord.device_slug,
+        )
+        assert r_wp_304.status == 304
+        assert r_wp_304.headers.get("ETag") == wp_etag
+        assert r_wp_304.headers.get("X-Latter-Cache") == "HIT"
+        assert not r_wp_304.body
+
+        r_wp_weak = await wp_view.get(
+            _make_get_request(wp_url, headers={"if-none-match": f"W/{wp_etag}"}),
+            coord.device_slug,
+        )
+        assert r_wp_weak.status == 304
+
+        r_wp_star = await wp_view.get(
+            _make_get_request(wp_url, headers={"If-None-Match": "*"}),
+            coord.device_slug,
+        )
+        assert r_wp_star.status == 304
+
+        r_wp_mismatch = await wp_view.get(
+            _make_get_request(wp_url, headers={"If-None-Match": '"0000000000000000"'}),
+            coord.device_slug,
+        )
+        assert r_wp_mismatch.status == 200
+        assert r_wp_mismatch.headers.get("X-Latter-Cache") == "HIT"
+        assert r_wp_mismatch.body == r_wp_miss.body
+
+        # Artwork proxy view via media_player entity
+        spk = "media_player.etag_speaker"
+        coord.active_speaker = spk
+        hass.states.async_set(
+            spk,
+            "playing",
+            {"media_title": "ETag Song", "entity_picture": "/api/media_player_proxy/etag"},
+        )
+        art_jpg = make_jpeg_bytes(96, 96, color=(40, 120, 200))
+
+        class _FakeEnt:
+            async def async_get_media_image(self) -> tuple[bytes, str]:
+                return art_jpg, "image/jpeg"
+
+        hass.data["media_player"] = SimpleNamespace(
+            get_entity=lambda eid: _FakeEnt() if eid == spk else None
+        )
+        art_view = LatterArtworkTranscoderView(hass)
+        art_sig = coord.sign_payload_resource("artwork|96|96|square")
+        art_url = f"/api/latter/artwork/{coord.device_slug}?w=96&h=96&shape=square&sig={art_sig}"
+
+        r_art_miss = await art_view.get(_make_get_request(art_url), coord.device_slug)
+        assert r_art_miss.status == 200
+        assert r_art_miss.headers.get("X-Latter-Cache") == "MISS"
+        art_etag = r_art_miss.headers.get("ETag")
+        assert art_etag is not None and art_etag.startswith('"')
+
+        r_art_304 = await art_view.get(
+            _make_get_request(art_url, headers={"If-None-Match": art_etag}),
+            coord.device_slug,
+        )
+        assert r_art_304.status == 304
+        assert r_art_304.headers.get("ETag") == art_etag
+        assert r_art_304.headers.get("X-Latter-Cache") == "HIT"
+    finally:
+        clear_http_caches()
+        assert await hass.config_entries.async_unload(entry.entry_id) is True

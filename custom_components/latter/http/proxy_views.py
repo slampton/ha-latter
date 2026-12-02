@@ -95,14 +95,41 @@ def _is_private_or_loopback_client(request: web.Request) -> bool:
     return bool(ip.is_private or ip.is_loopback or ip.is_link_local)
 
 
-def _jpeg_cache_response(jpeg_bytes: bytes, *, hit: bool) -> web.Response:
+def _if_none_match_matches(request: web.Request, etag: str) -> bool:
+    """Return True when request's `If-None-Match` header matches `etag` (strong, weak, or `*`)."""
+    headers = getattr(request, "headers", None)
+    if not headers:
+        return False
+    raw = headers.get("If-None-Match") or headers.get("if-none-match")
+    if not raw:
+        return False
+    for token in str(raw).split(","):
+        candidate = token.strip()
+        if candidate == "*":
+            return True
+        if candidate.startswith(("W/", "w/")):
+            candidate = candidate[2:].strip()
+        if candidate == etag:
+            return True
+    return False
+
+
+def build_cached_jpeg_response(
+    request: web.Request, jpeg_bytes: bytes, *, hit: bool
+) -> web.Response:
+    """Build a cached `image/jpeg` response with strong `ETag` and `304 Not Modified` support."""
+    etag = f'"{hashlib.blake2s(jpeg_bytes, digest_size=8).hexdigest()}"'
+    headers = {
+        "Cache-Control": "private, max-age=300",
+        "ETag": etag,
+        "X-Latter-Cache": "HIT" if hit else "MISS",
+    }
+    if _if_none_match_matches(request, etag):
+        return web.Response(status=HTTPStatus.NOT_MODIFIED, headers=headers)
     return web.Response(
         body=jpeg_bytes,
         content_type="image/jpeg",
-        headers={
-            "Cache-Control": "private, max-age=300",
-            "X-Latter-Cache": "HIT" if hit else "MISS",
-        },
+        headers=headers,
     )
 
 
@@ -137,6 +164,7 @@ def _resolve_artwork_candidates_and_path(
 
 async def _async_try_entity_media_image(
     hass: HomeAssistant,
+    request: web.Request,
     candidates: list[str],
     dims: tuple[int, int, bool],
 ) -> tuple[bytes | None, tuple[str, int, int, bool, float] | None, web.Response | None]:
@@ -172,7 +200,11 @@ async def _async_try_entity_media_image(
             ent_cache_key = (f"ent:{spk}:{tok}", width, height, circular, 1.0)
             cached_ent = cache_get(_ARTWORK_LRU_CACHE, ent_cache_key)
             if cached_ent is not None:
-                return None, None, _jpeg_cache_response(cached_ent, hit=True)
+                return (
+                    None,
+                    None,
+                    build_cached_jpeg_response(request, cached_ent, hit=True),
+                )
         try:
             img_data, _mime = await get_img()
         except Exception as err:  # noqa: BLE001
@@ -242,6 +274,7 @@ async def _async_download_local_artwork_bytes(
 
 async def _async_fetch_local_ha_artwork(
     hass: HomeAssistant,
+    request: web.Request,
     pic_path: str | None,
     dims: tuple[int, int, bool],
 ) -> tuple[bytes | None, tuple[str, int, int, bool, float] | None, web.Response | None]:
@@ -267,7 +300,7 @@ async def _async_fetch_local_ha_artwork(
     cache_key = (pic_url, width, height, circular, 1.0)
     cached_bytes = cache_get(_ARTWORK_LRU_CACHE, cache_key)
     if cached_bytes is not None:
-        return None, None, _jpeg_cache_response(cached_bytes, hit=True)
+        return None, None, build_cached_jpeg_response(request, cached_bytes, hit=True)
     raw_bytes, err_resp = await _async_download_local_artwork_bytes(hass, pic_url)
     if err_resp is not None or raw_bytes is None:
         return None, None, err_resp
@@ -292,13 +325,13 @@ async def _async_serve_speaker_artwork(
     candidates, pic_path = _resolve_artwork_candidates_and_path(hass, coordinator)
     dims = (width, height, circular)
     raw_bytes, cache_key, early_resp = await _async_try_entity_media_image(
-        hass, candidates, dims
+        hass, request, candidates, dims
     )
     if early_resp is not None:
         return early_resp
     if raw_bytes is None:
         raw_bytes, cache_key, early_resp = await _async_fetch_local_ha_artwork(
-            hass, pic_path, dims
+            hass, request, pic_path, dims
         )
         if early_resp is not None or raw_bytes is None:
             return early_resp or web.Response(
@@ -322,7 +355,7 @@ async def _async_serve_speaker_artwork(
 
     if cache_key is not None:
         cache_put(_ARTWORK_LRU_CACHE, cache_key, jpeg_bytes, MAX_ART_CACHE_ENTRIES)
-    return _jpeg_cache_response(jpeg_bytes, hit=False)
+    return build_cached_jpeg_response(request, jpeg_bytes, hit=False)
 
 
 class LatterArtworkTranscoderView(HomeAssistantView):

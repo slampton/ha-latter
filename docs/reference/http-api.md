@@ -30,7 +30,7 @@ Every image endpoint decodes and re-encodes on an executor thread (or shared `Ca
 
 | Source | Resampling | JPEG Quality | Notes |
 | :--- | :--- | :--- | :--- |
-| **Artwork & Wallpapers** | Lanczos | `85`, optimized | Artwork fetches strictly through Home Assistant's native `media_player.async_get_media_image` / local `entity_picture` (`<= 8 MB`, zero outbound WAN redirects); wallpapers dim to 78% brightness for text contrast |
+| **Artwork & Wallpapers** | Lanczos | `85`, optimized | Artwork fetches strictly through Home Assistant's native `media_player.async_get_media_image` / local `entity_picture` (`<= 8 MB`, zero outbound WAN redirects); wallpapers dim to 78% brightness for text contrast; cached responses emit strong `ETag` headers and return `304 Not Modified` on `If-None-Match` |
 | **Camera Snapshot & Live MJPEG** | Bilinear / `ffmpeg` | `72` (`> 300k` px) / `80` | Backed by `CameraStreamHub` shared single-ingest fan-out (`multipart/x-mixed-replace` MJPEG with `Content-Length` framing and `Cache-Control: private, no-store`) |
 
 ---

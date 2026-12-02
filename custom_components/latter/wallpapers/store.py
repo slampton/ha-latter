@@ -17,10 +17,11 @@ import threading
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Final
 
-from PIL import Image, ImageOps
+from PIL import Image
 
 from ..media_cache import (
     evict_wallpaper_lru_cache,
+    exif_transpose_if_needed,
     flatten_image_to_rgb,
     validate_pil_image_dimensions,
 )
@@ -325,7 +326,7 @@ def encode_original_jpeg(raw_bytes: bytes) -> tuple[bytes, int, int]:
         if img.format == "JPEG":
             draft_dim = MAX_ORIGINAL_LONG_EDGE * 2
             img.draft("RGB", (draft_dim, draft_dim))
-        rgb = flatten_image_to_rgb(ImageOps.exif_transpose(img))
+        rgb = flatten_image_to_rgb(exif_transpose_if_needed(img))
         w, h = rgb.size
         if w <= 0 or h <= 0:
             raise ValueError("Invalid image dimensions")

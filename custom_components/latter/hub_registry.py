@@ -84,6 +84,23 @@ INDEXED_DOMAINS: Final[frozenset[str]] = frozenset(
 _IGNORED_MEDIA_TICK_ATTRS: Final[frozenset[str]] = frozenset(
     {"media_position", "media_position_updated_at"}
 )
+_EMPTY_MAPPING: Final[Mapping[str, Any]] = {}
+_RELEVANT_ENTITY_REG_FIELDS: Final[frozenset[str]] = frozenset(
+    {
+        "area_id",
+        "device_id",
+        "disabled_by",
+        "entity_id",
+        "name",
+        "name_by_user",
+        "hidden_by",
+        "device_class",
+        "original_device_class",
+    }
+)
+_RELEVANT_DEVICE_REG_FIELDS: Final[frozenset[str]] = frozenset(
+    {"area_id", "disabled_by", "name", "name_by_user"}
+)
 
 
 def _iter_registry_entities(ent_reg: er.EntityRegistry) -> Iterable[er.RegistryEntry]:
@@ -98,12 +115,6 @@ def _iter_registry_entities(ent_reg: er.EntityRegistry) -> Iterable[er.RegistryE
     return items
 
 
-def _strip_media_tick_attrs(attrs: Mapping[str, Any] | object) -> dict[str, Any]:
-    """Return attributes without high-frequency playback position tick fields."""
-    raw = attrs if isinstance(attrs, Mapping) else {}
-    return {k: v for k, v in raw.items() if k not in _IGNORED_MEDIA_TICK_ATTRS}
-
-
 def is_media_position_only_tick(
     old_state: State | None, new_state: State | None
 ) -> bool:
@@ -114,8 +125,24 @@ def is_media_position_only_tick(
         return False
     if old_state.state != new_state.state:
         return False
-    return _strip_media_tick_attrs(old_state.attributes) == _strip_media_tick_attrs(
+    old_attrs = (
+        old_state.attributes
+        if isinstance(old_state.attributes, Mapping)
+        else _EMPTY_MAPPING
+    )
+    new_attrs = (
         new_state.attributes
+        if isinstance(new_state.attributes, Mapping)
+        else _EMPTY_MAPPING
+    )
+    for key, old_val in old_attrs.items():
+        if key in _IGNORED_MEDIA_TICK_ATTRS:
+            continue
+        if key not in new_attrs or new_attrs[key] != old_val:
+            return False
+    return all(
+        key in _IGNORED_MEDIA_TICK_ATTRS or key in old_attrs
+        for key in new_attrs
     )
 
 
@@ -125,24 +152,10 @@ def _is_irrelevant_registry_update(event_type: str, data: object) -> bool:
     changes = data.get("changes")
     if not isinstance(changes, Mapping):
         return False
-    keys = set(changes.keys())
     if event_type == er.EVENT_ENTITY_REGISTRY_UPDATED:
-        return not bool(
-            keys
-            & {
-                "area_id",
-                "device_id",
-                "disabled_by",
-                "entity_id",
-                "name",
-                "name_by_user",
-                "hidden_by",
-                "device_class",
-                "original_device_class",
-            }
-        )
+        return _RELEVANT_ENTITY_REG_FIELDS.isdisjoint(changes)
     if event_type == dr.EVENT_DEVICE_REGISTRY_UPDATED:
-        return not bool(keys & {"area_id", "disabled_by", "name", "name_by_user"})
+        return _RELEVANT_DEVICE_REG_FIELDS.isdisjoint(changes)
     return False
 
 
@@ -366,7 +379,11 @@ class AreaStateIndex:
         new_state: State | None = data.get("new_state")
 
         if new_state is not None:
-            self._domain_entities.setdefault(domain, set()).add(entity_id)
+            dom_set = self._domain_entities.get(domain)
+            if dom_set is None:
+                self._domain_entities[domain] = {entity_id}
+            else:
+                dom_set.add(entity_id)
         elif entity_id not in self._entity_area:
             ent_reg = er.async_get(self.hass)
             if ent_reg.async_get(entity_id) is None:
