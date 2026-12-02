@@ -6,10 +6,10 @@ import ast
 from typing import Final
 
 FORBIDDEN_NON_STDLIB_ROOTS: Final[frozenset[str]] = frozenset(
-    {"homeassistant", "aiohttp", "voluptuous", "PIL"}
+    {"homeassistant", "aiohttp", "voluptuous", "probatio", "PIL"}
 )
 
-# Boundary (a): Pure stdlib leaves importing zero Home Assistant / aiohttp / voluptuous / PIL.
+# Boundary (a): Pure stdlib leaves importing zero Home Assistant / aiohttp / voluptuous / probatio / PIL.
 STDLIB_LEAF_MODULES: Final[frozenset[str]] = frozenset(
     {
         "const.py",

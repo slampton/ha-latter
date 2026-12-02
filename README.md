@@ -7,7 +7,7 @@ Most ESPHome display projects hardcode entity IDs into YAML—a renamed light, a
 <!-- ha-marketplace:exclude-start -->
 [![Validate](https://github.com/slampton/ha-latter/actions/workflows/validate.yml/badge.svg)](https://github.com/slampton/ha-latter/actions/workflows/validate.yml)
 [![Release](https://img.shields.io/github/v/release/slampton/ha-latter)](https://github.com/slampton/ha-latter/releases)
-[![Home Assistant 2026.11+](https://img.shields.io/badge/Home%20Assistant-2026.11%2B-41BDF5)](https://www.home-assistant.io)
+[![Home Assistant 2026.12+](https://img.shields.io/badge/Home%20Assistant-2026.12%2B-41BDF5)](https://www.home-assistant.io)
 [![License](https://img.shields.io/badge/License-Apache%202.0-green.svg)](LICENSE)
 <!-- ha-marketplace:exclude-end -->
 
@@ -69,7 +69,7 @@ An admin-only sidebar control plane where every change pushes live without refla
 
 **2. Flash it in Chrome or Edge** over USB-C with the **[Latter Web Installer](https://slampton.github.io/esphome-latter-core/)**, configure Wi-Fi over the same USB cable, and adopt the discovered ESPHome device in Home Assistant (leave *"Allow the device to perform Home Assistant actions"* **off**). → [Flashing guide](https://github.com/slampton/esphome-latter-core/blob/main/docs/flashing.md)
 
-**3. Install Latter from the Home Assistant Marketplace:** in Home Assistant `2026.11+`, open **Settings → Marketplace → ⋮ → Custom repositories**, add `https://github.com/slampton/ha-latter` as **Integration**, and install **Latter**. (New Marketplace installs load immediately; restart Home Assistant after future updates.)
+**3. Install Latter from the Home Assistant Marketplace:** in Home Assistant `2026.12+`, open **Settings → Marketplace → ⋮ → Custom repositories**, add `https://github.com/slampton/ha-latter` as **Integration**, and install **Latter**. (New Marketplace installs load immediately; restart Home Assistant after future updates.)
 
 **4. Accept discovery & open Latter Studio:** click **Add** on **Discovered: Latter** under **Settings → Devices & Services** (or **Add Integration → Latter** with no display selected for standalone BLE presence), then click **Configure** or open **Latter** in the sidebar to map your shared entities, speakers, and colors & wallpapers live. → [Full walkthrough](docs/getting-started.md)
 
@@ -111,7 +111,7 @@ flowchart LR
 
 | Requirement | Version | Notes |
 | :--- | :--- | :--- |
-| **Home Assistant** | `2026.11` or newer | Built-in **Settings → Marketplace** |
+| **Home Assistant** | `2026.12` or newer | Built-in **Settings → Marketplace** |
 | **ESPHome** | `2026.11.1` or newer | Only needed when compiling firmware in ESPHome Device Builder |
 | **Music Assistant** | `2.10.12` or newer *(optional)* | Needed for library browsing, queue transfer, and default intercom speakers |
 | **Bluetooth proxies** | 1 per Area *(optional)* | ESPHome active proxies verified; assign each proxy to its Home Assistant Area |

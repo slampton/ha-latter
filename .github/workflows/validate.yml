@@ -97,7 +97,7 @@ jobs:
         run: npm --prefix frontend_src ci --no-audit --no-fund
       - name: Install native media and TurboJPEG system libraries
         run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends ffmpeg libturbojpeg0-dev
-      - name: Install Home Assistant 2026.11 and test dependencies
+      - name: Install Home Assistant 2026.12 and test dependencies
         run: uv pip install --system --group test
       - name: Verify Studio contract and protocol-schema.ts parity
         run: python tools/gen_studio_schema.py --check
@@ -113,7 +113,7 @@ jobs:
           key: mypy-${{ runner.os }}-py314-${{ hashFiles('pyproject.toml', 'custom_components/latter/**/*.py') }}
           restore-keys: |
             mypy-${{ runner.os }}-py314-
-      - name: Run strict mypy type checking against Home Assistant 2026.11
+      - name: Run strict mypy type checking against Home Assistant 2026.12
         run: mypy custom_components/latter
       - name: Save mypy incremental cache on dev pushes
         if: github.event_name == 'push' && github.ref == 'refs/heads/dev' && steps.mypy_cache.outputs.cache-hit != 'true'

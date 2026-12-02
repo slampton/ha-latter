@@ -307,7 +307,7 @@ async def test_repairs_audit_and_fix_flow(
     confirm = await async_create_fix_flow(hass, "ble_no_proxies", None)
     confirm.hass = hass
     confirm.handler = DOMAIN
-    confirm.issue_id = "ble_no_proxies"
+    confirm.context = {"issue_id": "ble_no_proxies"}
     assert (await confirm.async_step_init())["type"] == "form"
     assert (await confirm.async_step_confirm({}))["type"] == "create_entry"
     assert await hass.config_entries.async_unload(entry.entry_id) is True

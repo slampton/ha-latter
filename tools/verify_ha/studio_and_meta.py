@@ -328,9 +328,9 @@ def check_translations_and_quality(
         else:
             ha_floor = str(hacs_meta.get("homeassistant") or "")
             m_ver = re.fullmatch(r"(\d+)\.(\d+)\.(\d+)", ha_floor)
-            if not m_ver or tuple(int(p) for p in m_ver.groups()) < (2026, 11, 0):
+            if not m_ver or tuple(int(p) for p in m_ver.groups()) < (2026, 12, 0):
                 failures.append(
-                    f"[MARKETPLACE] hacs.json homeassistant floor ({ha_floor!r}) must be >= 2026.11.0"
+                    f"[MARKETPLACE] hacs.json homeassistant floor ({ha_floor!r}) must be >= 2026.12.0"
                 )
     return exception_keys, manifest
 

@@ -11,7 +11,7 @@ rules:
   config-flow: done
   config-flow-test-coverage:
     status: done
-    comment: 100% statement coverage of config_flow.py (hub onboarding, discovery, single-instance guards, Device and BLE Tag subentry add/reconfigure/hardware replacement) verified on real Home Assistant 2026.11 Core.
+    comment: 100% statement coverage of config_flow.py (hub onboarding, discovery, single-instance guards, Device and BLE Tag subentry add/reconfigure/hardware replacement) verified on real Home Assistant 2026.12 Core.
   dependency-transparency: done
   docs-actions: done
   docs-conditions:
@@ -49,7 +49,7 @@ rules:
     comment: Local push ESPHome middleware; authentication is managed by the ESPHome integration and signed local resource signatures.
   test-coverage:
     status: done
-    comment: Real Home Assistant 2026.11 Core pytest suite exceeds 99% statement coverage across custom_components/latter with a hard --cov-fail-under=95 CI gate in validate.yml and pyproject.toml.
+    comment: Real Home Assistant 2026.12 Core pytest suite exceeds 99% statement coverage across custom_components/latter with a hard --cov-fail-under=95 CI gate in validate.yml and pyproject.toml.
 
   # Gold
   devices: done
