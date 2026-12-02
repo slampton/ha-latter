@@ -809,6 +809,7 @@ async def test_wallpapers_media_import_edge_cases(
         assert wp_import.import_media_photos_sync(hass, media_dirs, "local", []) == {
             "imported": 0,
             "skipped": 0,
+            "tagged_duplicates": 0,
             "failed": [],
             "photos": [],
         }
@@ -854,14 +855,14 @@ async def test_wallpapers_media_import_edge_cases(
         # Unused staged file for an already-imported SHA is unlinked during dedup skip
         valid_sha = wp_store.get_photo_library_snapshot().photos[imported_pid].content_sha256
         staged_dup = wp_import._stage_encoded_original(orig_dir, valid_bytes)
-        imp_dup, skip_dup, _, _ = wp_import._commit_prepared_media_batch(
+        imp_dup, skip_dup, tagged_dup, _, _ = wp_import._commit_prepared_media_batch(
             wp_root,
             "local",
             col_a["id"],
             True,
             [("valid.jpg", "valid.jpg", media_dir / "valid.jpg", valid_sha, (staged_dup, 100, 80))],
         )
-        assert (imp_dup, skip_dup) == (0, 1)
+        assert (imp_dup, skip_dup, tagged_dup) == (0, 1, 0)
         assert not staged_dup.exists()
 
         # _stage_encoded_original cleans up .tmp file on os.replace failure
@@ -878,7 +879,7 @@ async def test_wallpapers_media_import_edge_cases(
         fresh_path = media_dir / "late_decode.jpg"
         fresh_path.write_bytes(fresh_bytes)
         corrupt_path = media_dir / "corrupt.jpg"
-        imp_cnt, skip_cnt, commit_fails, created = wp_import._commit_prepared_media_batch(
+        imp_cnt, skip_cnt, tagged_cnt, commit_fails, created = wp_import._commit_prepared_media_batch(
             wp_root,
             "local",
             col_a["id"],
@@ -888,8 +889,7 @@ async def test_wallpapers_media_import_edge_cases(
                 ("corrupt.jpg", "corrupt.jpg", corrupt_path, "sha_corrupt_1", None),
             ],
         )
-        assert imp_cnt == 1
-        assert skip_cnt == 0
+        assert (imp_cnt, skip_cnt, tagged_cnt) == (1, 0, 0)
         assert len(created) == 1
         assert len(commit_fails) == 1
         assert commit_fails[0]["path"] == "corrupt.jpg"
@@ -1576,15 +1576,15 @@ async def test_backup_sensor_and_binary_sensor_edge_cases(
     assert restored_cfg[CONF_WALLPAPER_FAVORITES] == ["preset:ocean_waves", "preset:mars_crater"]
     assert restored_cfg[CONF_SITE_ID] == "north_wing_1"
 
-    # _async_restore_system_global_config: SettingsScopeError -> ValueError (321-322)
+    # _preclean_system_global_config: SettingsScopeError -> ValueError
     with monkeypatch.context() as mp:
         def _raise_sys_scope(*_a: Any, **_kw: Any) -> Any:
             raise SettingsScopeError("invalid system scope")
 
-        mp.setattr(backup_mod, "clean_system_settings", _raise_sys_scope)
+        mp.setattr(backup_mod, "clean_system_backup_settings", _raise_sys_scope)
         with pytest.raises(ValueError, match="invalid system scope"):
-            await backup_mod._async_restore_system_global_config(
-                hass, {CONF_WEATHER_ENTITY: "weather.home"}
+            backup_mod._preclean_system_global_config(
+                {CONF_WEATHER_ENTITY: "weather.home"}
             )
 
     # async_restore_backup_bundle system global_config keys & ignored devices (329, 332)

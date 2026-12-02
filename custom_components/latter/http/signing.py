@@ -170,13 +170,14 @@ class UrlSigner:
             scheme = "http"
             port = active_port
 
+        host_fmt = f"[{host}]" if ":" in host and not host.startswith("[") else host
         if port and not (
             (scheme == "http" and int(port) == _HTTP_DEFAULT_PORT)
             or (scheme == "https" and int(port) == _HTTPS_DEFAULT_PORT)
         ):
-            resolved = f"{scheme}://{host}:{int(port)}"
+            resolved = f"{scheme}://{host_fmt}:{int(port)}"
         else:
-            resolved = f"{scheme}://{host}"
+            resolved = f"{scheme}://{host_fmt}"
         self._cached_lan_base_url = resolved
         self._cached_lan_base_url_mono = now_m
         return resolved
@@ -198,8 +199,9 @@ class UrlSigner:
         sig = self.sign_payload_resource(f"camera:{cam_ent}|{width}|{height}|{shape}")
         v_tag = cache_bust or sig[:8]
         return (
-            f"{base_url}/api/latter/camera/{device_slug}"
-            f"?entity_id={cam_ent}&w={width}&h={height}&shape={shape}&sig={sig}&v={v_tag}"
+            f"{base_url}/api/latter/camera/{quote(device_slug, safe='._-')}"
+            f"?entity_id={quote(cam_ent, safe='._-')}&w={width}&h={height}"
+            f"&shape={quote(shape, safe='._-')}&sig={sig}&v={quote(v_tag, safe='._-')}"
         )
 
     def build_camera_allowlist_snapshot_url(
@@ -224,8 +226,9 @@ class UrlSigner:
         )
         v_tag = cache_bust or sig[:8]
         return (
-            f"{base_url}/api/latter/camera/{device_slug}"
-            f"?entity_id={cam_ent}&w={width}&h={height}&shape={shape}&sig={sig}&v={v_tag}"
+            f"{base_url}/api/latter/camera/{quote(device_slug, safe='._-')}"
+            f"?entity_id={quote(cam_ent, safe='._-')}&w={width}&h={height}"
+            f"&shape={quote(shape, safe='._-')}&sig={sig}&v={quote(v_tag, safe='._-')}"
         )
 
     def build_camera_stream_url(
@@ -245,7 +248,7 @@ class UrlSigner:
         sig = self.sign_payload_resource(
             f"camera_stream:{allow_hash}|{int(max_w)}|{int(max_h)}|{int(max_fps)}"
         )
-        return f"{base_url}/api/latter/camera_stream/{device_slug}?sig={sig}"
+        return f"{base_url}/api/latter/camera_stream/{quote(device_slug, safe='._-')}?sig={sig}"
 
     def build_camera_audio_url(
         self,
@@ -265,9 +268,9 @@ class UrlSigner:
             f"camera_audio:{cam_ent}|{nr_norm}|{fmt_norm}"
         )
         return (
-            f"{base_url}/api/latter/camera_audio/{device_slug}"
-            f"?entity_id={cam_ent}&nr={nr_norm}&fmt={fmt_norm}"
-            f"&v={int(time.time())}&sig={sig}"
+            f"{base_url}/api/latter/camera_audio/{quote(device_slug, safe='._-')}"
+            f"?entity_id={quote(cam_ent, safe='._-')}&nr={quote(nr_norm, safe='._-')}"
+            f"&fmt={quote(fmt_norm, safe='._-')}&v={int(time.time())}&sig={sig}"
         )
 
     def build_wallpaper_url(

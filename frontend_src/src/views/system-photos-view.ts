@@ -429,7 +429,7 @@ export function renderSystemPhotosView(store: StudioStore): TemplateResult {
                   const isSelected = store.photosSelectedIds.has(photo.id);
                   const isDynamic = isPhotoDynamic(photo);
                   const isUploaded = isPhotoUploaded(photo);
-                  const thumbSrc = photo.thumb_url || photo.preview_url || "";
+                  const thumbSrc = photo.thumb_url || "";
                   const photoCols = (photo.collections || [])
                     .map((cid) => collectionNameMap.get(cid))
                     .filter((n): n is string => Boolean(n));

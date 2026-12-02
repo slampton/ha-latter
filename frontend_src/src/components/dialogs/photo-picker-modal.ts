@@ -26,6 +26,8 @@ import {
   handleRadioGroupArrowKey,
 } from "../controls/aria-helpers.js";
 
+const PICKER_PAGE_SIZE = 36;
+
 export function renderPhotoPickerDialog(store: StudioStore): TemplateResult {
   const modal = store.photoPickerModal;
   const close = (): void => {
@@ -70,6 +72,12 @@ export function renderPhotoPickerDialog(store: StudioStore): TemplateResult {
   const filteredPhotos = filterLibraryPhotos(allPhotos, modal.filterCollection, modal.search, {
     excludeDynamic: isScreensaver,
   });
+  const totalPickerPages = Math.max(1, Math.ceil(filteredPhotos.length / PICKER_PAGE_SIZE));
+  const curPickerPage = Math.max(1, Math.min(modal.page || 1, totalPickerPages));
+  const pagePhotos = filteredPhotos.slice(
+    (curPickerPage - 1) * PICKER_PAGE_SIZE,
+    curPickerPage * PICKER_PAGE_SIZE,
+  );
 
   const collectionPreviewPhotos = filterLibraryPhotos(
     allPhotos,
@@ -230,7 +238,7 @@ export function renderPhotoPickerDialog(store: StudioStore): TemplateResult {
                 ? html`<div class="photo-pool-thumbs">
                     ${collectionPreviewPhotos.slice(0, 5).map(
                       (p) => html`<img
-                        src=${p.thumb_url || p.preview_url || ""}
+                        src=${p.thumb_url || ""}
                         alt=${p.name || p.id}
                         loading="lazy"
                         decoding="async"
@@ -267,6 +275,7 @@ export function renderPhotoPickerDialog(store: StudioStore): TemplateResult {
                   store.photoPickerModal = {
                     ...store.photoPickerModal,
                     search: (ev.currentTarget as HTMLInputElement).value,
+                    page: 1,
                   };
                   store.host.requestUpdate();
                 }}
@@ -280,6 +289,7 @@ export function renderPhotoPickerDialog(store: StudioStore): TemplateResult {
                   store.photoPickerModal = {
                     ...store.photoPickerModal,
                     filterCollection: (ev.currentTarget as HTMLSelectElement).value,
+                    page: 1,
                   };
                   store.host.requestUpdate();
                 }}
@@ -328,9 +338,9 @@ export function renderPhotoPickerDialog(store: StudioStore): TemplateResult {
             ${filteredPhotos.length === 0
               ? html`<p class="empty-state">${store.t("photo_picker.empty")}</p>`
               : html`<div class="photo-picker-grid">
-                  ${filteredPhotos.map((photo) => {
+                  ${pagePhotos.map((photo) => {
                     const isSelected = selectedSet.has(photo.id);
-                    const thumbSrc = photo.thumb_url || photo.preview_url || "";
+                    const thumbSrc = photo.thumb_url || "";
                     return html`<button
                       type="button"
                       data-photo-id=${photo.id}
@@ -357,7 +367,58 @@ export function renderPhotoPickerDialog(store: StudioStore): TemplateResult {
                         : nothing}
                     </button>`;
                   })}
-                </div>`}
+                </div>
+                ${totalPickerPages > 1
+                  ? html`<div class="photo-pagination" role="navigation" aria-label="Pages">
+                      <span class="row-description">
+                        ${store.t("photos.page_status", {
+                          start: fmtNumber(
+                            (curPickerPage - 1) * PICKER_PAGE_SIZE + 1,
+                            store.hass,
+                            0,
+                          ),
+                          end: fmtNumber(
+                            Math.min(curPickerPage * PICKER_PAGE_SIZE, filteredPhotos.length),
+                            store.hass,
+                            0,
+                          ),
+                          total: fmtNumber(filteredPhotos.length, store.hass, 0),
+                        })}
+                      </span>
+                      <div class="photo-toolbar-end">
+                        <button
+                          type="button"
+                          id="btn-picker-page-prev"
+                          ?disabled=${curPickerPage <= 1 || modal.busy}
+                          @click=${() => {
+                            store.photoPickerModal = {
+                              ...store.photoPickerModal,
+                              page: Math.max(1, curPickerPage - 1),
+                            };
+                            store.host.requestUpdate();
+                          }}
+                          class="btn btn-secondary btn-compact"
+                        >
+                          ${store.t("photos.prev_page")}
+                        </button>
+                        <button
+                          type="button"
+                          id="btn-picker-page-next"
+                          ?disabled=${curPickerPage >= totalPickerPages || modal.busy}
+                          @click=${() => {
+                            store.photoPickerModal = {
+                              ...store.photoPickerModal,
+                              page: Math.min(totalPickerPages, curPickerPage + 1),
+                            };
+                            store.host.requestUpdate();
+                          }}
+                          class="btn btn-secondary btn-compact"
+                        >
+                          ${store.t("photos.next_page")}
+                        </button>
+                      </div>
+                    </div>`
+                  : nothing}`}
           </div>`}
 
       <div class="dialog-actions">

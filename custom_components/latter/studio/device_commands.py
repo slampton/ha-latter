@@ -567,11 +567,11 @@ async def _cmd_set_device_photo_pool(
         raise StudioCommandError(
             "invalid_format", "mode must be one of off, single, collection, custom"
         )
-    selection = _validate_photo_pool_selection(body, target=target, mode=mode)
     cycle_minutes = body.get("cycle_minutes")
     shuffle = body.get("shuffle")
 
     async with coordinator.config_lock:
+        selection = _validate_photo_pool_selection(body, target=target, mode=mode)
         merged = dict(coordinator.device_data)
         if target == "wallpaper":
             _apply_wallpaper_pool_locked(

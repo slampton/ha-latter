@@ -42,7 +42,11 @@ import {
   patchEntityItemState,
 } from "./group-overlay.js";
 import { GroupsController } from "./groups-controller.js";
-import { clearPhotoImageCache, revokeAllStagedPhotoUploads } from "./photo-ops.js";
+import {
+  abortActivePhotoUploadOp,
+  clearPhotoImageCache,
+  revokeAllStagedPhotoUploads,
+} from "./photo-ops.js";
 import {
   applyRouteOp,
   applySectionHandoffOp,
@@ -464,7 +468,8 @@ export class StudioStore implements ReactiveController, StudioStoreContext {
       clearInterval(this.liveClockTimer);
       this.liveClockTimer = null;
     }
-    if (this.photoUploadModal.files.length > 0) {
+    abortActivePhotoUploadOp();
+    if (this.photoUploadModal.files.length > 0 || this.photoUploadModal.open) {
       revokeAllStagedPhotoUploads(this.photoUploadModal.files);
       this.photoUploadModal = emptyPhotoUploadModalState();
     }

@@ -5,8 +5,10 @@ from __future__ import annotations
 from collections.abc import Mapping
 import math
 import re
-from typing import Final, TypedDict
+from typing import Any, Final, TypedDict
+import uuid
 
+from ..presence.ble_math import extract_signature_spots
 from ..protocol_specs import (
     ACTIVITY_SOURCE_KEYS as ACTIVITY_SOURCE_KEYS,
     ACTIVITY_SOURCES_CATALOG as ACTIVITY_SOURCES_CATALOG,
@@ -181,6 +183,14 @@ SYSTEM_SETTING_KEYS: Final[tuple[str, ...]] = (
     "remotes_list", "remote_groups", "volume_overrides", "calendar_entities",
     "custom_palettes", "doorbell_noise_reduction", "ble_attenuation",
     "ble_max_radius_m", "ble_max_velocity_mps", "ble_away_timeout_s", "ignored_discovered_devices",
+)
+BACKUP_EXTRA_SYSTEM_KEYS: Final[tuple[str, ...]] = (
+    "ble_scanner_offsets",
+    "ble_area_signatures",
+    "device_groups",
+    "area_fusion_config",
+    "area_illuminance_config",
+    "system_ble_uuid",
 )
 
 DEVICE_TEXT_KEYS: Final[tuple[str, ...]] = (
@@ -465,7 +475,9 @@ def _ignored_device_ids(val: object, *, strict: bool = False) -> list[str]:
         return []
     out: list[str] = []
     for item in val:
-        dev_id = _text(item)[:_MAX_ENTITY_ID_LEN]
+        if not isinstance(item, str):
+            continue
+        dev_id = item.strip()[:_MAX_ENTITY_ID_LEN]
         if dev_id and dev_id not in out:
             out.append(dev_id)
         if len(out) >= MAX_IGNORED_DISCOVERED:
@@ -729,8 +741,10 @@ def clean_system_settings(incoming: Mapping[str, object]) -> dict[str, SettingVa
         out["doorbell_reply_phrases"] = _doorbell_reply_phrases(
             incoming["doorbell_reply_phrases"], strict=True
         )
+    cleaned_cam_configs: dict[str, CameraConfigEntryDict] | None = None
     if "camera_configs" in incoming:
-        out["camera_configs"] = _camera_configs(incoming["camera_configs"], strict=True)
+        cleaned_cam_configs = _camera_configs(incoming["camera_configs"], strict=True)
+        out["camera_configs"] = cleaned_cam_configs
     if "remotes_list" in incoming:
         out["remotes_list"] = _entity_list(incoming["remotes_list"])
     if "remote_groups" in incoming:
@@ -742,6 +756,181 @@ def clean_system_settings(incoming: Mapping[str, object]) -> dict[str, SettingVa
     if "doorbell_noise_reduction" in incoming:
         out["doorbell_noise_reduction"] = _noise_reduction(incoming["doorbell_noise_reduction"])
     _clean_system_ble_and_misc(incoming, out)
+    cam_entities = out.get("camera_entities")
+    if isinstance(cam_entities, list) and cleaned_cam_configs is not None:
+        valid_cams = set(cam_entities)
+        out["camera_configs"] = {
+            cid: cfg for cid, cfg in cleaned_cam_configs.items() if cid in valid_cams
+        }
+    return out
+
+
+_MAX_SCANNER_OFFSETS: Final = 64
+_SCANNER_OFFSET_ABS_MAX: Final = 25.0
+_MAX_BACKUP_AREAS: Final = 128
+_MAX_BACKUP_DEVICE_GROUPS: Final = 32
+_GROUP_ID_RE: Final = re.compile(r"^[a-z0-9_-]{1,48}$")
+
+
+def _clean_ble_scanner_offsets(raw: object) -> dict[str, float]:
+    if not isinstance(raw, Mapping):
+        raise SettingsScopeError("ble_scanner_offsets must be a mapping")
+    out: dict[str, float] = {}
+    for raw_src, raw_off in list(raw.items())[:_MAX_SCANNER_OFFSETS]:
+        src = _text(raw_src).upper()[:_MAX_ENTITY_ID_LEN]
+        if not src:
+            continue
+        if isinstance(raw_off, bool) or not isinstance(raw_off, (int, float, str)):
+            raise SettingsScopeError(f"ble_scanner_offsets[{src}] must be a number")
+        try:
+            val = float(raw_off)
+        except (TypeError, ValueError):
+            raise SettingsScopeError(f"ble_scanner_offsets[{src}] must be a number") from None
+        if not math.isfinite(val):
+            raise SettingsScopeError(f"ble_scanner_offsets[{src}] must be finite")
+        clamped = round(max(-_SCANNER_OFFSET_ABS_MAX, min(_SCANNER_OFFSET_ABS_MAX, val)), 1)
+        if abs(clamped) >= 0.1:
+            out[src] = clamped
+    return out
+
+
+def _clean_ble_area_signatures(raw: object) -> dict[str, dict[str, Any]]:
+    if not isinstance(raw, Mapping):
+        raise SettingsScopeError("ble_area_signatures must be a mapping")
+    out: dict[str, dict[str, Any]] = {}
+    for raw_area, raw_sig in list(raw.items())[:_MAX_BACKUP_AREAS]:
+        area_id = _text(raw_area)[:_MAX_AREA_ID_LEN]
+        if not area_id or not isinstance(raw_sig, Mapping):
+            continue
+        spots = extract_signature_spots(raw_sig)
+        if not spots:
+            continue
+        sample_total = sum(
+            cnt
+            for sp in spots
+            if isinstance((cnt := sp.get("sample_count")), int) and not isinstance(cnt, bool)
+        )
+        out[area_id] = {
+            "spots": spots,
+            "captured_at": _text(raw_sig.get("captured_at") or spots[-1].get("captured_at"))[:64],
+            "sample_count": sample_total,
+        }
+    return out
+
+
+def _clean_backup_device_groups(raw: object) -> list[dict[str, Any]]:
+    if not isinstance(raw, list):
+        raise SettingsScopeError("device_groups must be a list")
+    out: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for item in raw[:_MAX_BACKUP_DEVICE_GROUPS]:
+        if not isinstance(item, Mapping):
+            raise SettingsScopeError("Each device_groups entry must be an object")
+        gid = _text(item.get("id")).lower()[:48]
+        gname = _text(item.get("name"))[:64]
+        if not gid or not _GROUP_ID_RE.match(gid) or not gname or gid in seen:
+            raise SettingsScopeError(f"Invalid device group entry '{gid or gname}'")
+        seen.add(gid)
+        raw_cfg = item.get("device_config")
+        cleaned_cfg: dict[str, Any] = {}
+        if isinstance(raw_cfg, Mapping):
+            allowed_sub = {
+                k: v for k, v in raw_cfg.items() if k in DEVICE_SETTING_KEYS and v is not None
+            }
+            if allowed_sub:
+                cleaned_cfg = dict(clean_device_settings(allowed_sub))
+        out.append(
+            {
+                "id": gid,
+                "name": gname,
+                "description": _text(item.get("description"))[:200],
+                "builtin": bool(item.get("builtin", False)),
+                "include_display": bool(item.get("include_display", False)),
+                "include_interface": bool(item.get("include_interface", False)),
+                "device_config": cleaned_cfg,
+            }
+        )
+    return out
+
+
+def _clean_backup_area_fusion_config(raw: object) -> dict[str, AreaFusionConfigDict]:
+    if not isinstance(raw, Mapping):
+        raise SettingsScopeError("area_fusion_config must be a mapping")
+    out: dict[str, AreaFusionConfigDict] = {}
+    for raw_area, raw_cfg in list(raw.items())[:_MAX_BACKUP_AREAS]:
+        area_id = _text(raw_area)[:_MAX_AREA_ID_LEN]
+        if not area_id or not isinstance(raw_cfg, Mapping):
+            continue
+        raw_sensors = raw_cfg.get("sensors")
+        sensor_list = (
+            [_text(s)[:_MAX_ENTITY_ID_LEN] for s in raw_sensors if _text(s)]
+            if isinstance(raw_sensors, list)
+            else []
+        )
+        out[area_id] = clean_area_fusion(
+            {},
+            {
+                k: raw_cfg[k]
+                for k in ("mode", "threshold_pct", "sensors")
+                if k in raw_cfg
+            },
+            set(sensor_list),
+        )
+    return out
+
+
+def _clean_backup_area_illuminance_config(
+    raw: object,
+) -> dict[str, AreaIlluminanceConfigDict]:
+    if not isinstance(raw, Mapping):
+        raise SettingsScopeError("area_illuminance_config must be a mapping")
+    out: dict[str, AreaIlluminanceConfigDict] = {}
+    for raw_area, raw_cfg in list(raw.items())[:_MAX_BACKUP_AREAS]:
+        area_id = _text(raw_area)[:_MAX_AREA_ID_LEN]
+        if not area_id or not isinstance(raw_cfg, Mapping):
+            continue
+        ent = _text(raw_cfg.get("entity_id"))[:_MAX_ENTITY_ID_LEN]
+        allowed = {ent} if ent and ent not in ("auto", "disabled") else set()
+        out[area_id] = clean_area_illuminance(
+            {},
+            {k: raw_cfg[k] for k in ("entity_id", "dark_lux", "bright_lux") if k in raw_cfg},
+            allowed,
+        )
+    return out
+
+
+def _clean_system_ble_uuid(raw: object) -> str:
+    raw_str = _text(raw)
+    if not raw_str:
+        return ""
+    try:
+        return str(uuid.UUID(raw_str)).upper()
+    except ValueError as err:
+        raise SettingsScopeError(f"Invalid system_ble_uuid: {err}") from None
+
+
+def clean_system_backup_settings(incoming: Mapping[str, object]) -> dict[str, Any]:
+    """Validate and normalize all System-level keys in a backup bundle (including BLE/groups/fusion)."""
+    allowed_all = (*SYSTEM_SETTING_KEYS, *BACKUP_EXTRA_SYSTEM_KEYS)
+    _check_scope(incoming, allowed_all, "System backup")
+    base_in = {k: v for k, v in incoming.items() if k in SYSTEM_SETTING_KEYS}
+    out: dict[str, Any] = dict(clean_system_settings(base_in)) if base_in else {}
+    if "ble_scanner_offsets" in incoming:
+        out["ble_scanner_offsets"] = _clean_ble_scanner_offsets(incoming["ble_scanner_offsets"])
+    if "ble_area_signatures" in incoming:
+        out["ble_area_signatures"] = _clean_ble_area_signatures(incoming["ble_area_signatures"])
+    if "device_groups" in incoming:
+        out["device_groups"] = _clean_backup_device_groups(incoming["device_groups"])
+    if "area_fusion_config" in incoming:
+        out["area_fusion_config"] = _clean_backup_area_fusion_config(incoming["area_fusion_config"])
+    if "area_illuminance_config" in incoming:
+        out["area_illuminance_config"] = _clean_backup_area_illuminance_config(
+            incoming["area_illuminance_config"]
+        )
+    if "system_ble_uuid" in incoming:
+        clean_uuid = _clean_system_ble_uuid(incoming["system_ble_uuid"])
+        if clean_uuid:
+            out["system_ble_uuid"] = clean_uuid
     return out
 
 

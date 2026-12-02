@@ -13,6 +13,8 @@ import { createDialogBackdropHandlers } from "../controls/aria-helpers.js";
 
 const ICON_FOLDER =
   "M10,4H4C2.89,4 2,4.89 2,6V18A2,2 0 0,0 4,20H20A2,2 0 0,0 22,18V8C22,6.89 21.1,6 20,6H12L10,4Z";
+const MAX_MEDIA_IMPORT_BATCH = 100;
+const MEDIA_PAGE_SIZE = 36;
 
 export function renderMediaImportDialog(store: StudioStore): TemplateResult {
   const modal = store.mediaImportModal;
@@ -43,14 +45,26 @@ export function renderMediaImportDialog(store: StudioStore): TemplateResult {
 
   const collections = store.state?.photo_collections || [];
   const selectableImages = modal.images.filter((img) => !img.too_large);
+  const cappedSelectable = selectableImages.slice(0, MAX_MEDIA_IMPORT_BATCH);
   const selectedSet = new Set(modal.selectedPaths);
   const allFolderSelected =
-    selectableImages.length > 0 && selectableImages.every((img) => selectedSet.has(img.relpath));
+    cappedSelectable.length > 0 && cappedSelectable.every((img) => selectedSet.has(img.relpath));
+
+  const totalImagePages = Math.max(1, Math.ceil(modal.images.length / MEDIA_PAGE_SIZE));
+  const curPage = Math.max(1, Math.min(modal.page || 1, totalImagePages));
+  const pageImages = modal.images.slice(
+    (curPage - 1) * MEDIA_PAGE_SIZE,
+    curPage * MEDIA_PAGE_SIZE,
+  );
 
   const crumbs = modal.subpath ? modal.subpath.split("/").filter(Boolean) : [];
   const currentFolderName = (crumbs.length > 0 ? crumbs[crumbs.length - 1] : undefined) ?? (modal.root || "Media");
 
   const toggleImagePath = (relpath: string): void => {
+    if (!selectedSet.has(relpath) && modal.selectedPaths.length >= MAX_MEDIA_IMPORT_BATCH) {
+      store.showToast(`At most ${MAX_MEDIA_IMPORT_BATCH} photos can be imported per batch`, true);
+      return;
+    }
     const next = selectedSet.has(relpath)
       ? modal.selectedPaths.filter((p) => p !== relpath)
       : [...modal.selectedPaths, relpath];
@@ -59,8 +73,18 @@ export function renderMediaImportDialog(store: StudioStore): TemplateResult {
   };
 
   const toggleSelectAllFolder = (): void => {
-    const next = allFolderSelected ? [] : selectableImages.map((img) => img.relpath);
+    if (allFolderSelected) {
+      store.mediaImportModal = { ...store.mediaImportModal, selectedPaths: [] };
+      store.host.requestUpdate();
+      return;
+    }
+    const next = cappedSelectable.map((img) => img.relpath);
     store.mediaImportModal = { ...store.mediaImportModal, selectedPaths: next };
+    if (selectableImages.length > MAX_MEDIA_IMPORT_BATCH) {
+      store.showToast(
+        `Selected the first ${MAX_MEDIA_IMPORT_BATCH} photos (batch limit)`,
+      );
+    }
     store.host.requestUpdate();
   };
 
@@ -197,7 +221,7 @@ export function renderMediaImportDialog(store: StudioStore): TemplateResult {
                     : nothing}
                   ${modal.images.length > 0
                     ? html`<div class="photo-grid">
-                        ${modal.images.map((img) => {
+                        ${pageImages.map((img) => {
                           const isSelected = selectedSet.has(img.relpath);
                           return html`<div class="photo-tile ${isSelected ? "selected" : ""}">
                             <button
@@ -237,7 +261,54 @@ export function renderMediaImportDialog(store: StudioStore): TemplateResult {
                             </div>
                           </div>`;
                         })}
-                      </div>`
+                      </div>
+                      ${totalImagePages > 1
+                        ? html`<div class="photo-pagination" role="navigation" aria-label="Pages">
+                            <span class="row-description">
+                              ${store.t("photos.page_status", {
+                                start: fmtNumber((curPage - 1) * MEDIA_PAGE_SIZE + 1, store.hass, 0),
+                                end: fmtNumber(
+                                  Math.min(curPage * MEDIA_PAGE_SIZE, modal.images.length),
+                                  store.hass,
+                                  0,
+                                ),
+                                total: fmtNumber(modal.images.length, store.hass, 0),
+                              })}
+                            </span>
+                            <div class="photo-toolbar-end">
+                              <button
+                                type="button"
+                                id="btn-media-page-prev"
+                                ?disabled=${curPage <= 1 || modal.importing}
+                                @click=${() => {
+                                  store.mediaImportModal = {
+                                    ...store.mediaImportModal,
+                                    page: Math.max(1, curPage - 1),
+                                  };
+                                  store.host.requestUpdate();
+                                }}
+                                class="btn btn-secondary btn-compact"
+                              >
+                                ${store.t("photos.prev_page")}
+                              </button>
+                              <button
+                                type="button"
+                                id="btn-media-page-next"
+                                ?disabled=${curPage >= totalImagePages || modal.importing}
+                                @click=${() => {
+                                  store.mediaImportModal = {
+                                    ...store.mediaImportModal,
+                                    page: Math.min(totalImagePages, curPage + 1),
+                                  };
+                                  store.host.requestUpdate();
+                                }}
+                                class="btn btn-secondary btn-compact"
+                              >
+                                ${store.t("photos.next_page")}
+                              </button>
+                            </div>
+                          </div>`
+                        : nothing}`
                     : nothing}`}
       </div>
 

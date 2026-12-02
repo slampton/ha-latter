@@ -170,7 +170,7 @@ export function renderDeviceDisplayView(store: StudioStore): TemplateResult {
     ssPreviewThumbs.push(liveData.active_screensaver_photo_thumb_url);
   }
   for (const p of ssPoolPhotos) {
-    const u = p.thumb_url || p.preview_url || "";
+    const u = p.thumb_url || "";
     if (u && !ssPreviewThumbs.includes(u) && ssPreviewThumbs.length < 3) {
       ssPreviewThumbs.push(u);
     }
@@ -307,11 +307,11 @@ export function renderDeviceDisplayView(store: StudioStore): TemplateResult {
   const wpPreviewThumbs: string[] = [];
   if (liveData.active_wallpaper_thumb_url) {
     wpPreviewThumbs.push(liveData.active_wallpaper_thumb_url);
-  } else if (wpActiveItem?.thumb_url || wpActiveItem?.preview_url) {
-    wpPreviewThumbs.push(wpActiveItem.thumb_url || wpActiveItem.preview_url || "");
+  } else if (wpActiveItem?.thumb_url) {
+    wpPreviewThumbs.push(wpActiveItem.thumb_url);
   }
   for (const p of wpPoolPhotos) {
-    const u = p.thumb_url || p.preview_url || "";
+    const u = p.thumb_url || "";
     if (u && !wpPreviewThumbs.includes(u) && wpPreviewThumbs.length < 3) {
       wpPreviewThumbs.push(u);
     }

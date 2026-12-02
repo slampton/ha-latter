@@ -64,6 +64,7 @@ from .device_commands import (
     DEVICE_COMMAND_HANDLERS,
     DEVICE_COMMAND_SCHEMAS,
     CommandHandler,
+    evaluate_bedtime_if_ready,
 )
 from .payload import (
     STUDIO_BULK_CONTROL_DOMAINS,
@@ -1012,6 +1013,7 @@ async def _async_restore_bundle(
     except ValueError as err:
         connection.send_error(msg["id"], "invalid_format", str(err))
         return
+    await evaluate_bedtime_if_ready(hass)
     _get_shared_memo(hass).invalidate()
     connection.send_result(
         msg["id"],

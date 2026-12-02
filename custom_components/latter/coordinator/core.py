@@ -166,7 +166,10 @@ from ..const import (
     normalize_device_slug,
     normalize_noise_reduction,
 )
-from ..doorbell import bind_coordinator_doorbell_listener
+from ..doorbell import (
+    async_reset_doorbell_session,
+    bind_coordinator_doorbell_listener,
+)
 from ..feeds import (
     apply_coordinator_calendar_snapshot,
     apply_coordinator_weather_snapshot,
@@ -3575,6 +3578,11 @@ class LatterCoordinator:
         """Handle bound ESPHome outbox transitioning to `unavailable`."""
         self._transport_reconnect_sync_mono = 0.0
         self.clear_last_pushed_v3()
+        if self.doorbell_talk_state != "idle":
+            self.create_background_task(
+                async_reset_doorbell_session(self.hass, self),
+                f"latter_doorbell_reset_{self.device_slug}",
+            )
         self.async_update_listeners()
 
     @callback
@@ -3700,6 +3708,8 @@ class LatterCoordinator:
             if is_new_boot:
                 self._local_needs_cold_resume = True
                 self.handle_timer_alarm_state(False, False, 0, False)
+            if is_new_boot or self.doorbell_talk_state != "idle":
+                await async_reset_doorbell_session(self.hass, self)
 
             dev_seq = max(0, int(prefs_seq or 0))
             incoming_prefs = parse_dirty_prefs_records(dirty_prefs)

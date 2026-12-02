@@ -699,6 +699,11 @@ class LatterDomainData:
 
     area_state_index: AreaStateIndex | None = None
     camera_hub: Any = None
+    camera_audio_manager: Any = None
+    ffmpeg_bin_checked: bool = False
+    cached_ffmpeg_bin: str | None = None
+    wallpaper_transcode_sem: asyncio.Semaphore | None = None
+    inflight_wallpaper_transcodes: dict[Any, Any] = field(default_factory=dict)
     ble_fabric: Any = None
     pin_lockout: PinLockoutTracker | None = None
     rpc_dispatcher: Any = None

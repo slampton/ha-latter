@@ -8,12 +8,21 @@ import contextlib
 from dataclasses import dataclass, field
 from functools import lru_cache
 import io
+import logging
+import shutil
 import time
 from typing import Any, Final
 
 from PIL import Image, ImageDraw, ImageFont, ImageOps
 
-from ..media_cache import get_circular_mask_surfaces, validate_pil_image_dimensions
+from ..hub_registry import get_domain_data
+from ..media_cache import (
+    flatten_image_to_rgb,
+    get_circular_mask_surfaces,
+    validate_pil_image_dimensions,
+)
+
+_LOGGER = logging.getLogger(__name__)
 
 MAX_CONCURRENT_VIDEO_INGESTS: Final[int] = 6
 VIDEO_INGEST_IDLE_SECONDS: Final[float] = 15.0
@@ -48,15 +57,19 @@ CAMERA_CAP_SHOW_REPLY: Final[int] = 16
 CAMERA_CAP_SHOW_UNLOCK: Final[int] = 32
 CAMERA_CAP_PINNED: Final[int] = 64
 
-_FFMPEG_PROTOCOL_WHITELIST: Final[str] = (
+FFMPEG_PROTOCOL_WHITELIST: Final[str] = (
     "file,crypto,data,http,https,tcp,tls,rtp,rtsp,udp"
 )
+_FFMPEG_PROTOCOL_WHITELIST: Final[str] = FFMPEG_PROTOCOL_WHITELIST
 _ALLOWED_STREAM_SCHEMES: Final[tuple[str, ...]] = (
     "rtsp://",
     "rtsps://",
     "http://",
     "https://",
 )
+VALID_ROTATIONS: Final[frozenset[str]] = frozenset({"0", "90", "180", "270"})
+_DEFAULT_PROC_TERM_TIMEOUT_S: Final[float] = 1.5
+_DEFAULT_PROC_KILL_WAIT_S: Final[float] = 1.0
 
 _MACROBLOCK_ALIGN: Final[int] = 16
 _ROT_90: Final[int] = 90
@@ -122,10 +135,59 @@ def normalize_fit_mode(fit: str | None) -> str:
     return "fill" if str(fit or "").strip().lower() == "fill" else "contain"
 
 
+def is_allowed_stream_url(stream_url: str | None) -> bool:
+    """Return True only when `stream_url` uses an explicit `rtsp(s)://` or `http(s)://` scheme."""
+    if not stream_url:
+        return False
+    clean = stream_url.strip()
+    if not clean or clean.startswith("-"):
+        return False
+    return clean.lower().startswith(_ALLOWED_STREAM_SCHEMES)
+
+
+async def async_resolve_ffmpeg_binary(hass: Any) -> str | None:
+    """Resolve the FFmpeg binary via HA ffmpeg manager or per-hass cached off-loop `shutil.which`."""
+    try:
+        from homeassistant.components.ffmpeg import get_ffmpeg_manager
+
+        if binary := get_ffmpeg_manager(hass).binary:
+            return str(binary)
+    except Exception as err:  # noqa: BLE001
+        _LOGGER.debug("FFmpeg manager lookup fell back to PATH: %s", err)
+    domain_data = get_domain_data(hass)
+    if not domain_data.ffmpeg_bin_checked:
+        domain_data.cached_ffmpeg_bin = await hass.async_add_executor_job(
+            shutil.which, "ffmpeg"
+        )
+        domain_data.ffmpeg_bin_checked = True
+    return domain_data.cached_ffmpeg_bin
+
+
+async def async_terminate_ffmpeg_process(
+    proc: asyncio.subprocess.Process | None,
+    timeout_s: float = _DEFAULT_PROC_TERM_TIMEOUT_S,
+    *,
+    kill_wait_s: float = _DEFAULT_PROC_KILL_WAIT_S,
+) -> None:
+    """Gracefully terminate an FFmpeg subprocess, escalating to `kill()` on timeout."""
+    if proc is None or proc.returncode is not None:
+        return
+    try:
+        proc.terminate()
+        await asyncio.wait_for(proc.wait(), timeout=timeout_s)
+    except TimeoutError:
+        with contextlib.suppress(ProcessLookupError, OSError):
+            proc.kill()
+        with contextlib.suppress(TimeoutError, ProcessLookupError, OSError):
+            await asyncio.wait_for(proc.wait(), timeout=kill_wait_s)
+    except (ProcessLookupError, OSError):
+        return
+
+
 def normalize_rotation(rot: int | str | None) -> int:
     """Normalize clockwise rotation angle to `0`, `90`, `180`, or `270`."""
     raw = str(rot if rot is not None else "0").strip()
-    if raw not in ("0", "90", "180", "270"):
+    if raw not in VALID_ROTATIONS:
         raise ValueError(f"Invalid rotation angle: {rot!r}")
     return int(raw)
 
@@ -293,7 +355,7 @@ def transcode_camera_frame(
         draft_fn = getattr(img, "draft", None)
         if callable(draft_fn):
             draft_fn("RGB", (target_w, target_h))
-        img_rgb = img.convert("RGB")
+        img_rgb = flatten_image_to_rgb(img)
         if rot_deg:
             img_rgb = _apply_rotation(img_rgb, rot_deg)
 
@@ -508,7 +570,7 @@ def _paste_grid_quadrant(
             draft_fn = getattr(img, "draft", None)
             if callable(draft_fn):
                 draft_fn("RGB", (cell_w, cell_h))
-            img_rgb = img.convert("RGB")
+            img_rgb = flatten_image_to_rgb(img)
             tile, dx, dy = _fit_grid_tile_image(
                 img_rgb,
                 cell_w,
@@ -627,11 +689,7 @@ def build_ffmpeg_video_cmd(
     rot_deg = normalize_rotation(rot)
 
     clean_url = (stream_url or "").strip()
-    if (
-        not clean_url
-        or clean_url.startswith("-")
-        or not clean_url.lower().startswith(_ALLOWED_STREAM_SCHEMES)
-    ):
+    if not is_allowed_stream_url(clean_url):
         raise ValueError(f"Unsupported camera stream URL scheme: {clean_url[:16]!r}")
 
     eff_threads = (

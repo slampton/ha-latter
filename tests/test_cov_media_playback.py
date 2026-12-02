@@ -172,41 +172,53 @@ def test_media_cache_validation_mask_eviction_and_transcode_transforms() -> None
         assert len(media_cache._CIRCULAR_MASK_CACHE) == 1
         assert (48, 48) in media_cache._CIRCULAR_MASK_CACHE
 
-        # Asymmetric 32x16 source: left half red (240, 20, 20), right half blue (20, 20, 240)
-        asym = Image.new("RGB", (32, 16), (20, 20, 240))
-        asym.paste(Image.new("RGB", (16, 16), (240, 20, 20)), (0, 0))
+        # Asymmetric 128x64 source: left half red (240, 20, 20), right half blue (20, 20, 240)
+        from custom_components.latter.cameras.transcode import transcode_camera_frame
+
+        asym = Image.new("RGB", (128, 64), (20, 20, 240))
+        asym.paste(Image.new("RGB", (64, 64), (240, 20, 20)), (0, 0))
         asym_png = _encode_png(asym)
 
-        # 90 deg CW: red moves to top half (y < 16), blue to bottom half (y >= 16)
-        jpg_90 = media_cache.transcode_to_baseline_jpeg(asym_png, 16, 32, rotate_deg=90)
+        # Camera frame rotation (90/180/270 deg CW) lives in cameras.transcode.transcode_camera_frame
+        jpg_90 = transcode_camera_frame(asym_png, 64, 128, fit="fill", rot=90)
         with Image.open(io.BytesIO(jpg_90)) as img_90:
-            assert img_90.size == (16, 32)
+            assert img_90.size == (64, 128)
             assert img_90.info.get("progressive", 0) == 0
-            top_px = img_90.getpixel((8, 4))
-            bot_px = img_90.getpixel((8, 28))
+            top_px = img_90.getpixel((32, 16))
+            bot_px = img_90.getpixel((32, 112))
             assert isinstance(top_px, tuple) and isinstance(bot_px, tuple)
             assert top_px[0] > top_px[2]
             assert bot_px[2] > bot_px[0]
 
-        # 180 deg: left becomes blue, right becomes red
-        jpg_180 = media_cache.transcode_to_baseline_jpeg(asym_png, 32, 16, rotate_deg=180)
+        jpg_180 = transcode_camera_frame(asym_png, 128, 64, fit="fill", rot=180)
         with Image.open(io.BytesIO(jpg_180)) as img_180:
-            assert img_180.size == (32, 16)
-            left_px = img_180.getpixel((4, 8))
-            right_px = img_180.getpixel((28, 8))
+            assert img_180.size == (128, 64)
+            left_px = img_180.getpixel((16, 32))
+            right_px = img_180.getpixel((112, 32))
             assert isinstance(left_px, tuple) and isinstance(right_px, tuple)
             assert left_px[2] > left_px[0]
             assert right_px[0] > right_px[2]
 
-        # 270 deg CW: red moves to bottom half, blue to top half
-        jpg_270 = media_cache.transcode_to_baseline_jpeg(asym_png, 16, 32, rotate_deg=270)
+        jpg_270 = transcode_camera_frame(asym_png, 64, 128, fit="fill", rot=270)
         with Image.open(io.BytesIO(jpg_270)) as img_270:
-            assert img_270.size == (16, 32)
-            top_px_270 = img_270.getpixel((8, 4))
-            bot_px_270 = img_270.getpixel((8, 28))
+            assert img_270.size == (64, 128)
+            top_px_270 = img_270.getpixel((32, 16))
+            bot_px_270 = img_270.getpixel((32, 112))
             assert isinstance(top_px_270, tuple) and isinstance(bot_px_270, tuple)
             assert top_px_270[2] > top_px_270[0]
             assert bot_px_270[0] > bot_px_270[2]
+
+        # Transparent RGBA PNG composites cleanly onto black in transcode_to_baseline_jpeg
+        rgba_src = Image.new("RGBA", (32, 32), (240, 20, 20, 0))
+        rgba_src.paste(Image.new("RGBA", (16, 32), (20, 220, 20, 255)), (16, 0))
+        jpg_rgba = media_cache.transcode_to_baseline_jpeg(_encode_png(rgba_src), 32, 32)
+        with Image.open(io.BytesIO(jpg_rgba)) as img_rgba:
+            assert img_rgba.size == (32, 32)
+            bg_px = img_rgba.getpixel((4, 16))
+            fg_px = img_rgba.getpixel((24, 16))
+            assert isinstance(bg_px, tuple) and isinstance(fg_px, tuple)
+            assert sum(bg_px) < 30
+            assert fg_px[1] > 180
 
         # Darkening + circular mask compositing on a bright uniform 48x48 source
         bright_png = _encode_png(Image.new("RGB", (48, 48), (220, 220, 220)))

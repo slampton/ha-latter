@@ -8,7 +8,6 @@ import contextlib
 from dataclasses import dataclass, field
 from functools import partial
 import logging
-import shutil
 import time
 from typing import Any, Final
 
@@ -37,6 +36,8 @@ from .transcode import (
     LoopbackMjpegTransport,
     MjpegStreamParser,
     align16,
+    async_resolve_ffmpeg_binary,
+    async_terminate_ffmpeg_process,
     build_ffmpeg_video_cmd,
     compose_grid_frame,
     compute_grid_cell_size,
@@ -52,6 +53,7 @@ _LOGGER = logging.getLogger(__name__)
 _MACROBLOCK_ALIGN: Final[int] = 16
 _FULL_CIRCLE_DEG: Final[int] = 360
 _MAX_GRID_SLOTS: Final[int] = 4
+_MAX_CONCURRENT_GRID_PRODUCERS: Final[int] = 4
 _MAX_CONCURRENT_GRID_COMPOSES: Final[int] = 2
 _SEMAPHORE_ACQUIRE_TIMEOUT_S: Final[float] = 0.25
 _PROC_TERM_TIMEOUT_S: Final[float] = 1.5
@@ -128,22 +130,10 @@ class LatterCameraStreamHub:
         self._subscribe_locks: dict[str, asyncio.Lock] = {}
         self._grid_producers: dict[_GridProducerKey, _GridProducer] = {}
         self._grid_locks: dict[_GridProducerKey, asyncio.Lock] = {}
-        self._ffmpeg_bin_checked: bool = False
-        self._cached_ffmpeg_bin: str | None = None
         self._rtsp_output_dims: dict[tuple[str, int, int, str, int], tuple[int, int]] = {}
 
     async def _async_resolve_ffmpeg_binary(self) -> str | None:
-        try:
-            from homeassistant.components.ffmpeg import get_ffmpeg_manager
-
-            if binary := get_ffmpeg_manager(self.hass).binary:
-                return str(binary)
-        except Exception as err:  # noqa: BLE001
-            _LOGGER.debug("FFmpeg manager lookup fell back to PATH: %s", err)
-        if not self._ffmpeg_bin_checked:
-            self._cached_ffmpeg_bin = await self.hass.async_add_executor_job(shutil.which, "ffmpeg")
-            self._ffmpeg_bin_checked = True
-        return self._cached_ffmpeg_bin
+        return await async_resolve_ffmpeg_binary(self.hass)
 
     async def _async_get_stream_source(self, entity_id: str) -> str | None:
         try:
@@ -156,27 +146,35 @@ class LatterCameraStreamHub:
             return None
 
     async def _async_terminate_proc(self, proc: asyncio.subprocess.Process | None) -> None:
-        if proc is None or proc.returncode is not None:
-            return
-        try:
-            proc.terminate()
-            await asyncio.wait_for(proc.wait(), timeout=_PROC_TERM_TIMEOUT_S)
-        except TimeoutError:
-            with contextlib.suppress(ProcessLookupError):
-                proc.kill()
-            with contextlib.suppress(TimeoutError, ProcessLookupError, OSError):
-                await asyncio.wait_for(proc.wait(), timeout=_PROC_KILL_WAIT_S)
-        except ProcessLookupError:
-            return
+        await async_terminate_ffmpeg_process(
+            proc, _PROC_TERM_TIMEOUT_S, kill_wait_s=_PROC_KILL_WAIT_S
+        )
 
-    async def _async_evict_oldest_idle_ingest_if_locked(self) -> None:
-        if not self._video_semaphore.locked():
-            return
-        idle_candidates = [
-            ing for ing in self._ingests.values() if not ing.closed and not ing.subscribers
-        ]
-        if idle_candidates:
-            await self._async_stop_ingest(min(idle_candidates, key=lambda ing: ing.idle_since))
+    async def _async_evict_oldest_idle_ingest_if_locked(
+        self, *, exclude_entity_id: str = ""
+    ) -> None:
+        attempted: set[int] = set()
+        while self._video_semaphore.locked():
+            idle_candidates = [
+                ing
+                for ing in list(self._ingests.values())
+                if not ing.closed
+                and not ing.subscribers
+                and ing.entity_id != exclude_entity_id
+                and id(ing) not in attempted
+            ]
+            if not idle_candidates:
+                return
+            victim = min(idle_candidates, key=lambda ing: ing.idle_since)
+            attempted.add(id(victim))
+            victim_lock = self._subscribe_locks.setdefault(
+                victim.entity_id, asyncio.Lock()
+            )
+            async with victim_lock:
+                if not victim.closed and not victim.subscribers:
+                    await self._async_stop_ingest(victim)
+            if not victim_lock.locked() and victim.entity_id not in self._ingests:
+                self._subscribe_locks.pop(victim.entity_id, None)
 
     async def _subscribe(
         self, entity_id: str, width: int, height: int, fps: int,
@@ -192,7 +190,9 @@ class LatterCameraStreamHub:
             )
             ingest = self._ingests.get(entity_id)
             if ingest is None or ingest.closed:
-                await self._async_evict_oldest_idle_ingest_if_locked()
+                await self._async_evict_oldest_idle_ingest_if_locked(
+                    exclude_entity_id=entity_id
+                )
                 try:
                     await asyncio.wait_for(self._video_semaphore.acquire(), timeout=_SEMAPHORE_ACQUIRE_TIMEOUT_S)
                 except TimeoutError as err:
@@ -225,24 +225,35 @@ class LatterCameraStreamHub:
             return ingest, sub
 
     def _unsubscribe(self, ingest: _CameraIngest, sub: _CameraSubscriber) -> None:
+        prev_profile = ingest.desired_profile() if ingest.subscribers else None
         ingest.subscribers.discard(sub)
-        if (
-            not ingest.subscribers
-            and not ingest.closed
-            and (ingest.idle_task is None or ingest.idle_task.done())
-        ):
-            ingest.idle_since = time.monotonic()
-            ingest.idle_task = self.hass.async_create_background_task(
-                self._async_idle_teardown(ingest), name=f"latter_camera_idle_{ingest.entity_id}"
-            )
+        if ingest.closed:
+            return
+        if not ingest.subscribers:
+            if ingest.idle_task is None or ingest.idle_task.done():
+                ingest.idle_since = time.monotonic()
+                ingest.idle_task = self.hass.async_create_background_task(
+                    self._async_idle_teardown(ingest), name=f"latter_camera_idle_{ingest.entity_id}"
+                )
+            return
+        new_profile = ingest.desired_profile()
+        if prev_profile is not None and new_profile != prev_profile:
+            prev_w, prev_h, prev_fps, _prev_fit, _prev_rot = prev_profile
+            new_w, new_h, new_fps, _new_fit, _new_rot = new_profile
+            if new_w < prev_w or new_h < prev_h or new_fps < prev_fps:
+                ingest.restart_event.set()
 
     async def _async_idle_teardown(self, ingest: _CameraIngest) -> None:
         try:
             await asyncio.sleep(self._idle_timeout_s)
         except asyncio.CancelledError:
             return
-        if not ingest.subscribers and not ingest.closed:
-            await self._async_stop_ingest(ingest)
+        cam_lock = self._subscribe_locks.setdefault(ingest.entity_id, asyncio.Lock())
+        async with cam_lock:
+            if not ingest.subscribers and not ingest.closed:
+                await self._async_stop_ingest(ingest)
+        if not cam_lock.locked() and ingest.entity_id not in self._ingests:
+            self._subscribe_locks.pop(ingest.entity_id, None)
 
     async def _async_stop_ingest(self, ingest: _CameraIngest) -> None:
         ingest.closed = True
@@ -414,6 +425,12 @@ class LatterCameraStreamHub:
             _LOGGER.debug("Camera ingest loop ended for %s: %s", ingest.entity_id, err)
             ingest.publish_error(err)
         finally:
+            ingest.closed = True
+            for aux_task in (ingest.idle_task, ingest.prime_task):
+                if aux_task is not None and not aux_task.done() and aux_task is not asyncio.current_task():
+                    aux_task.cancel()
+            ingest.idle_task = None
+            ingest.prime_task = None
             proc, ingest.proc = ingest.proc, None
             await self._async_terminate_proc(proc)
             if self._ingests.get(ingest.entity_id) is ingest:
@@ -421,6 +438,9 @@ class LatterCameraStreamHub:
             if ingest.sem_acquired:
                 ingest.sem_acquired = False
                 self._video_semaphore.release()
+            prev = ingest.next_frame_event
+            ingest.next_frame_event = asyncio.Event()
+            prev.set()
 
     async def _async_read_rtsp_stdout_loop(
         self,
@@ -578,15 +598,18 @@ class LatterCameraStreamHub:
     ) -> tuple[bool, bool]:
         """Execute one `FIRST_COMPLETED` queue/producer step; return `(keep_looping, got_frame)`."""
         get_task: asyncio.Task[bytes | None] = asyncio.create_task(queue.get())
+        restart_task: asyncio.Task[bool] = asyncio.create_task(ingest.restart_event.wait())
         got_frame = False
         queue_eof = False
         try:
             done, _pending = await asyncio.wait(
-                {get_task, producer},
+                {get_task, producer, restart_task},
                 timeout=FFMPEG_READ_TIMEOUT_SECONDS,
                 return_when=asyncio.FIRST_COMPLETED,
             )
             if not done:
+                return False, False
+            if restart_task in done and ingest.restart_event.is_set():
                 return False, False
             if get_task in done:
                 chunk = (
@@ -599,10 +622,11 @@ class LatterCameraStreamHub:
                 else:
                     got_frame = await self._async_feed_mjpeg_chunk(ingest, parser, chunk)
         finally:
-            if not get_task.done():
-                get_task.cancel()
-                with contextlib.suppress(asyncio.CancelledError):
-                    await get_task
+            for p in (get_task, restart_task):
+                if not p.done():
+                    p.cancel()
+                    with contextlib.suppress(asyncio.CancelledError):
+                        await p
 
         if producer in done or (queue_eof and producer.done()):
             if producer.cancelled():
@@ -911,11 +935,19 @@ class LatterCameraStreamHub:
     ) -> tuple[list[tuple[_CameraIngest, _CameraSubscriber] | None], CameraIngestLimitError | None]:
         attached: list[tuple[_CameraIngest, _CameraSubscriber] | None] = []
         limit_err: CameraIngestLimitError | None = None
-        for cam in cams:
-            pair, slot_limit_err = await self._async_try_subscribe_grid_slot(cam, quad_dims, fit_mode)
-            if slot_limit_err is not None:
-                limit_err = slot_limit_err
-            attached.append(pair)
+        try:
+            for cam in cams:
+                pair, slot_limit_err = await self._async_try_subscribe_grid_slot(
+                    cam, quad_dims, fit_mode
+                )
+                if slot_limit_err is not None:
+                    limit_err = slot_limit_err
+                attached.append(pair)
+        except BaseException:
+            for pair in attached:
+                if pair is not None:
+                    self._unsubscribe(pair[0], pair[1])
+            raise
         return attached, limit_err
 
     def _release_grid_attachments(self, producer: _GridProducer) -> None:
@@ -1037,9 +1069,20 @@ class LatterCameraStreamHub:
             _LOGGER.debug("Grid producer loop ended for %s: %s", producer.cams, err)
             producer.publish_error(err)
         finally:
+            producer.closed = True
             if self._grid_producers.get(producer.key) is producer:
                 self._grid_producers.pop(producer.key, None)
             self._release_grid_attachments(producer)
+            prev = producer.next_frame_event
+            producer.next_frame_event = asyncio.Event()
+            prev.set()
+            grid_lock = self._grid_locks.get(producer.key)
+            if (
+                grid_lock is not None
+                and not grid_lock.locked()
+                and producer.key not in self._grid_producers
+            ):
+                self._grid_locks.pop(producer.key, None)
 
     async def _subscribe_grid(
         self,
@@ -1054,38 +1097,48 @@ class LatterCameraStreamHub:
         key: _GridProducerKey = (cams, out_w, out_h, target_fps, fit_mode, labels)
         grid_lock = self._grid_locks.setdefault(key, asyncio.Lock())
         token = object()
-        async with grid_lock:
-            producer = self._grid_producers.get(key)
-            if producer is not None and not producer.closed:
+        try:
+            async with grid_lock:
+                producer = self._grid_producers.get(key)
+                if producer is not None and not producer.closed:
+                    producer.subscribers.add(token)
+                    return producer, token
+
+                if len(self._grid_producers) >= _MAX_CONCURRENT_GRID_PRODUCERS:
+                    raise CameraIngestLimitError(
+                        f"Maximum concurrent grid streams ({_MAX_CONCURRENT_GRID_PRODUCERS}) reached"
+                    )
+
+                quad_w, quad_h = compute_grid_cell_size(out_w, out_h)
+                attached, limit_err = await self._async_subscribe_grid_slots(
+                    list(cams), (quad_w, quad_h, target_fps), fit_mode
+                )
+                active_ingests = [pair[0] for pair in attached if pair is not None]
+                if not active_ingests and limit_err is not None:
+                    raise limit_err
+
+                producer = _GridProducer(
+                    key=key,
+                    cams=cams,
+                    labels=labels,
+                    out_w=out_w,
+                    out_h=out_h,
+                    fps=target_fps,
+                    fit_mode=fit_mode,
+                    stale_after_s=stale_after_s,
+                    attached=attached,
+                )
                 producer.subscribers.add(token)
+                self._grid_producers[key] = producer
+                producer.task = self.hass.async_create_background_task(
+                    self._async_run_grid_producer(producer),
+                    name=f"latter_camera_grid_{out_w}x{out_h}_{len(cams)}",
+                )
                 return producer, token
-
-            quad_w, quad_h = compute_grid_cell_size(out_w, out_h)
-            attached, limit_err = await self._async_subscribe_grid_slots(
-                list(cams), (quad_w, quad_h, target_fps), fit_mode
-            )
-            active_ingests = [pair[0] for pair in attached if pair is not None]
-            if not active_ingests and limit_err is not None:
-                raise limit_err
-
-            producer = _GridProducer(
-                key=key,
-                cams=cams,
-                labels=labels,
-                out_w=out_w,
-                out_h=out_h,
-                fps=target_fps,
-                fit_mode=fit_mode,
-                stale_after_s=stale_after_s,
-                attached=attached,
-            )
-            producer.subscribers.add(token)
-            self._grid_producers[key] = producer
-            producer.task = self.hass.async_create_background_task(
-                self._async_run_grid_producer(producer),
-                name=f"latter_camera_grid_{out_w}x{out_h}_{len(cams)}",
-            )
-            return producer, token
+        except BaseException:
+            if not grid_lock.locked() and key not in self._grid_producers:
+                self._grid_locks.pop(key, None)
+            raise
 
     async def _async_stop_grid_producer(self, producer: _GridProducer) -> None:
         producer.closed = True
@@ -1114,6 +1167,77 @@ class LatterCameraStreamHub:
             producer.subscribers.discard(token)
             if not producer.subscribers and not producer.closed:
                 await self._async_stop_grid_producer(producer)
+        if not grid_lock.locked() and producer.key not in self._grid_producers:
+            self._grid_locks.pop(producer.key, None)
+
+    async def async_get_grid_snapshot(
+        self,
+        entity_ids: list[str],
+        width: int,
+        height: int,
+        *,
+        fit: str = "contain",
+        label_overrides: Mapping[str, str] | None = None,
+    ) -> tuple[bytes, bool]:
+        """Fetch up to 4 camera snapshots concurrently and compose one 2x2 Baseline 4:2:0 JPEG."""
+        cams = [c.strip() for c in entity_ids if c and c.strip()][:_MAX_GRID_SLOTS]
+        if not cams:
+            raise CameraFetchError("No cameras configured for grid snapshot")
+        out_w, out_h = align16(width), align16(height)
+        fit_mode = normalize_fit_mode(fit)
+        labels = self._resolve_grid_labels(cams, label_overrides or {})
+        cell_w, cell_h = compute_grid_cell_size(out_w, out_h)
+
+        results = await asyncio.gather(
+            *(
+                self.async_get_snapshot(cid, cell_w, cell_h, fit=fit_mode)
+                for cid in cams
+            ),
+            return_exceptions=True,
+        )
+        slot_frames: list[bytes | None] = []
+        any_ok = False
+        any_warm = False
+        first_err: Exception | None = None
+        for res in results:
+            if isinstance(res, BaseException):
+                slot_frames.append(None)
+                if isinstance(res, Exception) and first_err is None:
+                    first_err = res
+            else:
+                jpeg_bytes, from_warm = res
+                slot_frames.append(jpeg_bytes)
+                any_ok = True
+                any_warm = any_warm or from_warm
+        if not any_ok:
+            raise CameraFetchError(
+                str(first_err) if first_err is not None else "All grid cameras unavailable"
+            )
+
+        exact_sizes = (
+            [
+                self._rtsp_output_dims.get((cam, cell_w, cell_h, fit_mode, 0))
+                for cam in cams
+            ]
+            if fit_mode == "contain"
+            else None
+        )
+        try:
+            async with self._grid_compose_semaphore:
+                out: bytes = await self.hass.async_add_executor_job(
+                    partial(
+                        compose_grid_frame,
+                        slot_frames,
+                        labels,
+                        out_w,
+                        out_h,
+                        fit=fit_mode,
+                        exact_sizes=exact_sizes,
+                    )
+                )
+        except Exception as err:
+            raise CameraTranscodeError(str(err)) from err
+        return out, any_warm
 
     @staticmethod
     async def _async_wait_next_grid_frame(

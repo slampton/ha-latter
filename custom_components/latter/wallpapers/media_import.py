@@ -106,6 +106,7 @@ def _classify_symlink_entry(
     if (
         stat.S_ISREG(st.st_mode)
         and os.path.splitext(entry.name)[1].lower() in IMAGE_SUFFIXES
+        and resolved.suffix.lower() in IMAGE_SUFFIXES
         and st.st_size > 0
     ):
         return False, st.st_size
@@ -301,29 +302,30 @@ def _tag_existing_duplicate_photo(
     return True
 
 
-def _finalize_staged_original(
+def _promote_staged_original(
     orig_dir: Path,
-    resolved: Path,
-    opt_staged: _StagedOriginal | None,
+    staged: _StagedOriginal,
     out_name: str,
     staged_to_clean: set[Path],
 ) -> tuple[int, int]:
-    """Promote a pre-staged original (or late-encode atomically) to `orig_dir / out_name`."""
-    dest_path = orig_dir / out_name
-    if opt_staged is not None:
-        staged_path, width, height = opt_staged
-        os.replace(staged_path, dest_path)
-        staged_to_clean.discard(staged_path)
-        return width, height
-
-    jpeg_bytes, width, height = encode_original_jpeg(resolved.read_bytes())
-    tmp_staged = _stage_encoded_original(orig_dir, jpeg_bytes)
-    try:
-        os.replace(tmp_staged, dest_path)
-    except Exception:
-        _cleanup_staged_paths((tmp_staged,))
-        raise
+    """Promote a pre-staged original atomically to `orig_dir / out_name` under `LIBRARY_LOCK`."""
+    staged_path, width, height = staged
+    os.replace(staged_path, orig_dir / out_name)
+    staged_to_clean.discard(staged_path)
     return width, height
+
+
+def _stage_late_item_outside_lock(
+    orig_dir: Path, item: _PreparedItem
+) -> tuple[_PreparedItem | None, dict[str, str] | None]:
+    """Encode and stage an item outside `LIBRARY_LOCK` when a raced duplicate vanished."""
+    relpath, norm_rel, resolved, content_sha256, _opt_staged = item
+    try:
+        jpeg_bytes, width, height = encode_original_jpeg(resolved.read_bytes())
+        staged_path = _stage_encoded_original(orig_dir, jpeg_bytes)
+    except Exception as err:  # noqa: BLE001
+        return None, {"path": relpath, "error": f"Invalid image: {err}"}
+    return (relpath, norm_rel, resolved, content_sha256, (staged_path, width, height)), None
 
 
 def _photo_record_response(rec: PhotoRecord) -> dict[str, Any]:
@@ -348,79 +350,107 @@ def _commit_prepared_media_batch(
     cid: str,
     deduplicate: bool,
     prepared_items: list[_PreparedItem],
-) -> tuple[int, int, list[dict[str, str]], list[dict[str, Any]]]:
+) -> tuple[int, int, int, list[dict[str, str]], list[dict[str, Any]]]:
     orig_dir = originals_dir(wp_root)
     imported = 0
     skipped = 0
+    tagged_duplicates = 0
     commit_failures: list[dict[str, str]] = []
     created_photos: list[dict[str, Any]] = []
+    pending_items = list(prepared_items)
     staged_to_clean: set[Path] = {
-        opt_staged[0] for *_rest, opt_staged in prepared_items if opt_staged is not None
+        opt_staged[0] for *_rest, opt_staged in pending_items if opt_staged is not None
     }
 
     try:
-        with LIBRARY_LOCK:
-            snap = ensure_loaded_locked(wp_root)
-            if cid and cid not in {c.id for c in snap.collections}:
-                raise ValueError(f"Unknown collection '{cid}'")
-            new_photos = dict(snap.photos)
-            new_order = list(snap.photo_order)
-            sha_to_pid = {
-                rec.content_sha256: pid
-                for pid, rec in new_photos.items()
-                if rec.content_sha256
-            }
-            mutated = False
+        for _pass in range(2):
+            unstaged_retry: list[_PreparedItem] = []
+            with LIBRARY_LOCK:
+                snap = ensure_loaded_locked(wp_root)
+                if cid and cid not in {c.id for c in snap.collections}:
+                    raise ValueError(f"Unknown collection '{cid}'")
+                new_photos = dict(snap.photos)
+                new_order = list(snap.photo_order)
+                sha_to_pid = {
+                    rec.content_sha256: pid
+                    for pid, rec in new_photos.items()
+                    if rec.content_sha256
+                }
+                mutated = False
 
-            for relpath, norm_rel, resolved, content_sha256, opt_staged in prepared_items:
-                existing_pid = sha_to_pid.get(content_sha256) if deduplicate else None
-                if existing_pid is not None and existing_pid in new_photos:
-                    skipped += 1
-                    mutated = _tag_existing_duplicate_photo(new_photos, existing_pid, cid) or mutated
-                    continue
+                for item in pending_items:
+                    relpath, norm_rel, resolved, content_sha256, opt_staged = item
+                    existing_pid = sha_to_pid.get(content_sha256) if deduplicate else None
+                    if existing_pid is not None and existing_pid in new_photos:
+                        skipped += 1
+                        if _tag_existing_duplicate_photo(new_photos, existing_pid, cid):
+                            tagged_duplicates += 1
+                            mutated = True
+                        continue
 
-                photo_id, out_name = mint_unique_photo_id(resolved.stem, new_photos)
-                try:
-                    width, height = _finalize_staged_original(
-                        orig_dir, resolved, opt_staged, out_name, staged_to_clean
+                    if opt_staged is None:
+                        unstaged_retry.append(item)
+                        continue
+
+                    photo_id, out_name = mint_unique_photo_id(resolved.stem, new_photos)
+                    try:
+                        width, height = _promote_staged_original(
+                            orig_dir, opt_staged, out_name, staged_to_clean
+                        )
+                    except Exception as err:  # noqa: BLE001
+                        commit_failures.append(
+                            {"path": relpath, "error": f"Invalid image: {err}"}
+                        )
+                        continue
+
+                    rec = PhotoRecord(
+                        id=photo_id,
+                        filename=out_name,
+                        name=humanize_filename_stem(resolved.name),
+                        width=width,
+                        height=height,
+                        crop=PhotoCrop(),
+                        collections=(cid,) if cid else (),
+                        content_sha256=content_sha256,
+                        source_kind="media_import",
+                        media_source_path=f"{root_key}/{norm_rel}",
+                        added_at=datetime.now(UTC).isoformat(timespec="seconds"),
                     )
-                except Exception as err:  # noqa: BLE001
-                    commit_failures.append({"path": relpath, "error": f"Invalid image: {err}"})
-                    continue
+                    new_photos[photo_id] = rec
+                    new_order.append(photo_id)
+                    sha_to_pid[content_sha256] = photo_id
+                    imported += 1
+                    mutated = True
+                    created_photos.append(_photo_record_response(rec))
 
-                rec = PhotoRecord(
-                    id=photo_id,
-                    filename=out_name,
-                    name=humanize_filename_stem(resolved.name),
-                    width=width,
-                    height=height,
-                    crop=PhotoCrop(),
-                    collections=(cid,) if cid else (),
-                    content_sha256=content_sha256,
-                    source_kind="media_import",
-                    media_source_path=f"{root_key}/{norm_rel}",
-                    added_at=datetime.now(UTC).isoformat(timespec="seconds"),
+                if mutated:
+                    commit_snapshot_locked(
+                        wp_root,
+                        PhotoLibrarySnapshot(
+                            snap.collections,
+                            MappingProxyType(new_photos),
+                            tuple(new_order),
+                            snap.preset_collections,
+                        ),
+                    )
+            if not unstaged_retry:
+                break
+            pending_items = []
+            for retry_item in unstaged_retry:
+                staged_item, stage_err = _stage_late_item_outside_lock(
+                    orig_dir, retry_item
                 )
-                new_photos[photo_id] = rec
-                new_order.append(photo_id)
-                sha_to_pid[content_sha256] = photo_id
-                imported += 1
-                mutated = True
-                created_photos.append(_photo_record_response(rec))
-
-            if mutated:
-                commit_snapshot_locked(
-                    wp_root,
-                    PhotoLibrarySnapshot(
-                        snap.collections,
-                        MappingProxyType(new_photos),
-                        tuple(new_order),
-                        snap.preset_collections,
-                    ),
-                )
+                if stage_err is not None:
+                    commit_failures.append(stage_err)
+                elif staged_item is not None:
+                    pending_items.append(staged_item)
+                    if staged_item[4] is not None:
+                        staged_to_clean.add(staged_item[4][0])
+            if not pending_items:
+                break
     finally:
         _cleanup_staged_paths(staged_to_clean)
-    return imported, skipped, commit_failures, created_photos
+    return imported, skipped, tagged_duplicates, commit_failures, created_photos
 
 
 def import_media_photos_sync(
@@ -437,7 +467,7 @@ def import_media_photos_sync(
         raise ValueError(f"Unknown media folder root '{root_key}'")
     path_list = [str(p or "").strip() for p in (paths or ()) if str(p or "").strip()]
     if not path_list:
-        return {"imported": 0, "skipped": 0, "failed": [], "photos": []}
+        return {"imported": 0, "skipped": 0, "tagged_duplicates": 0, "failed": [], "photos": []}
     if len(path_list) > MAX_MEDIA_IMPORT_BATCH:
         raise ValueError(f"Cannot import more than {MAX_MEDIA_IMPORT_BATCH} photos in one batch")
 
@@ -473,15 +503,18 @@ def import_media_photos_sync(
         raise
 
     if not prepared_items:
-        return {"imported": 0, "skipped": 0, "failed": failed, "photos": []}
+        return {"imported": 0, "skipped": 0, "tagged_duplicates": 0, "failed": failed, "photos": []}
 
-    imported, skipped, commit_failures, created_photos = _commit_prepared_media_batch(
-        wp_root, root_key, cid, deduplicate, prepared_items
+    imported, skipped, tagged_duplicates, commit_failures, created_photos = (
+        _commit_prepared_media_batch(
+            wp_root, root_key, cid, deduplicate, prepared_items
+        )
     )
     failed.extend(commit_failures)
     return {
         "imported": imported,
         "skipped": skipped,
+        "tagged_duplicates": tagged_duplicates,
         "failed": failed,
         "photos": created_photos,
     }

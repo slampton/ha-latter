@@ -279,7 +279,7 @@ def test_grid_font_caching_aligned_tiles_and_media_cache_draft(
 
     with monkeypatch.context() as mp:
         mp.setattr(JpegImagePlugin.JpegImageFile, "draft", _spy_draft)
-        out_art = transcode_to_baseline_jpeg(large_jpeg, 200, 120, rotate_deg=90)
+        out_art = transcode_to_baseline_jpeg(large_jpeg, 200, 120)
     assert _jpeg_size(out_art) == (200, 120)
     assert draft_calls == [("RGB", (400, 400))]
 

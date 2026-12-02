@@ -469,11 +469,10 @@ export interface PhotoItem {
   name: string;
   filename?: string;
   thumb_url?: string;
-  preview_url?: string;
   orig_url?: string;
   active?: boolean;
   deletable?: boolean;
-  kind?: "preset" | "dynamic_preset" | "uploaded" | "upload" | string;
+  kind?: "preset" | "dynamic_preset" | "uploaded" | string;
   scope?: "device" | "system" | string;
   width?: number;
   height?: number;

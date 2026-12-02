@@ -285,6 +285,7 @@ export interface MediaImportModalState {
   useNewFolderCollection: boolean;
   newCollectionName: string;
   deduplicate: boolean;
+  page: number;
 }
 
 export interface PhotoPickerModalState {
@@ -296,6 +297,7 @@ export interface PhotoPickerModalState {
   search: string;
   filterCollection: string;
   busy: boolean;
+  page: number;
 }
 
 export interface ConfirmModalState {
@@ -373,6 +375,7 @@ export function emptyMediaImportModalState(): MediaImportModalState {
     useNewFolderCollection: false,
     newCollectionName: "",
     deduplicate: true,
+    page: 1,
   };
 }
 
@@ -386,6 +389,7 @@ export function emptyPhotoPickerModalState(): PhotoPickerModalState {
     search: "",
     filterCollection: VIRTUAL_COLLECTION_ALL,
     busy: false,
+    page: 1,
   };
 }
 

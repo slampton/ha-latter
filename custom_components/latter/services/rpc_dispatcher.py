@@ -113,6 +113,18 @@ _ALARM_ARM_VERBS: frozenset[str] = frozenset(
     {"arm_home", "arm_away", "arm_night", "arm_vacation"}
 )
 _ALL_ALARM_VERBS: frozenset[str] = _ALARM_ARM_VERBS | {"disarm"}
+_DOORBELL_INTERCOM_ACTIONS: frozenset[str] = frozenset(
+    {
+        "listen_start",
+        "listen_stop",
+        "listen_toggle",
+        "talk_message",
+        "quick_reply",
+        "talk",
+        "set_noise_reduction",
+        "select_camera",
+    }
+)
 
 
 async def _async_wait_state_change_or_timeout(
@@ -374,12 +386,18 @@ async def async_enforce_perimeter_security_policy(
         return
 
     dclass = str(st.attributes.get("device_class") or "") if st is not None else ""
+    configured_unlocks = {
+        str(cfg.get("unlock_entity") or "").strip()
+        for cfg in (coord.camera_configs or {}).values()
+        if isinstance(cfg, dict) and str(cfg.get("unlock_entity") or "").strip()
+    } | set(coord.garage_entities or ())
     if not is_sensitive_perimeter_action(
         dom,
         act,
         device_class=dclass,
         entity_id=resolved_ent,
         level=int(level) if level is not None else None,
+        is_configured_unlock_entity=(resolved_ent in configured_unlocks),
     ):
         return
 
@@ -953,7 +971,13 @@ class LatterRpcDispatcher:
     async def _rpc_doorbell_intercom(
         self, coord: LatterCoordinator, data: dict[str, object]
     ) -> dict[str, object]:
-        action = str(data.get("action") or "listen_toggle").strip()
+        action = str(data.get("action") or "listen_toggle").strip().lower()
+        if action not in _DOORBELL_INTERCOM_ACTIONS:
+            raise ServiceValidationError(
+                f"Unsupported doorbell intercom action '{action}'.",
+                translation_domain=DOMAIN,
+                translation_key="not_supported",
+            )
         cam_ent = str(data.get("camera_entity") or "").strip() or None
         msg = str(data.get("message") or "").strip()
         nr_level = str(data.get("noise_reduction") or "").strip() or None
@@ -963,6 +987,7 @@ class LatterRpcDispatcher:
             if raw_idx is not None and str(raw_idx).strip() != ""
             else None
         )
+        resume_listen = parse_bool(data.get("resume_listen"), default=False)
         info = await async_execute_doorbell_intercom(
             hass=self.hass,
             coordinator=coord,
@@ -971,6 +996,7 @@ class LatterRpcDispatcher:
             message=msg,
             noise_reduction=nr_level,
             camera_index=cam_idx,
+            resume_listen=resume_listen,
         )
         return {
             "status": "ok",

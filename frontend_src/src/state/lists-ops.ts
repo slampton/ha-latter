@@ -28,6 +28,27 @@ function patchSystemStringListUi(
   store.host.requestUpdate();
 }
 
+function pruneOrphanedCameraConfigs(
+  store: StudioStoreContext,
+  nextCameras: readonly string[],
+): void {
+  const existing = store.state?.system_config?.camera_configs;
+  if (!existing || typeof existing !== "object") return;
+  const keep = new Set(nextCameras);
+  let pruned = false;
+  const nextConfigs: Record<string, (typeof existing)[string]> = {};
+  for (const [camId, cfg] of Object.entries(existing)) {
+    if (keep.has(camId)) {
+      nextConfigs[camId] = cfg;
+    } else {
+      pruned = true;
+    }
+  }
+  if (pruned) {
+    store.entity.stageSystemSetting("camera_configs", nextConfigs);
+  }
+}
+
 export function updateStringListRowOp(
   store: StudioStoreContext,
   key: StringListKey,
@@ -64,6 +85,9 @@ export function updateStringListRowOp(
 
   if (persistedChanged) {
     store.entity.stageSystemSetting(key, nextPersisted);
+    if (key === "camera_entities") {
+      pruneOrphanedCameraConfigs(store, nextPersisted);
+    }
     if (store.pendingBlankListSlots[key] > 0) {
       patchSystemStringListUi(store, key, nextUiList);
     }
@@ -122,6 +146,9 @@ export function removeStringListRowOp(
 
   const nextPersisted = cleanPersistedStringList(list, maxItems);
   store.entity.stageSystemSetting(key, nextPersisted);
+  if (key === "camera_entities") {
+    pruneOrphanedCameraConfigs(store, nextPersisted);
+  }
   if (store.pendingBlankListSlots[key] > 0) {
     const { uiList, clampedBlankCount } = mergePersistedWithBlankSlots(
       nextPersisted,

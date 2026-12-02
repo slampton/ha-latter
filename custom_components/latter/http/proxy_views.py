@@ -155,13 +155,19 @@ async def _async_try_entity_media_image(
         st_spk = hass.states.get(spk)
         tok = ""
         if st_spk is not None:
+            attrs = st_spk.attributes
             tok = str(
-                st_spk.attributes.get("entity_picture_local")
-                or st_spk.attributes.get("entity_picture")
-                or st_spk.attributes.get("media_image_url")
-                or st_spk.attributes.get("media_title")
+                attrs.get("entity_picture_local")
+                or attrs.get("entity_picture")
+                or attrs.get("media_image_url")
                 or ""
             )
+            if not tok:
+                title = str(attrs.get("media_title") or "").strip()
+                artist = str(attrs.get("media_artist") or "").strip()
+                album = str(attrs.get("media_album_name") or "").strip()
+                if title or artist or album:
+                    tok = f"{title}|{artist}|{album}"
         if tok:
             ent_cache_key = (f"ent:{spk}:{tok}", width, height, circular, 1.0)
             cached_ent = cache_get(_ARTWORK_LRU_CACHE, ent_cache_key)
@@ -332,6 +338,11 @@ class LatterArtworkTranscoderView(HomeAssistantView):
 
     async def get(self, request: web.Request, target_device: str) -> web.Response:
         """Handle GET /api/latter/artwork/{target_device}?w=...&h=...&v=..."""
+        if not _is_private_or_loopback_client(request):
+            return web.Response(
+                status=HTTPStatus.FORBIDDEN,
+                text="Artwork proxy requires local LAN client",
+            )
         coordinator = resolve_coordinator(self.hass, target_device)
         if coordinator is None:
             return web.Response(

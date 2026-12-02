@@ -3,13 +3,11 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncIterator
-import contextlib
+from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass
 from http import HTTPStatus
 import io
 import logging
-import shutil
 from typing import Final
 import wave
 
@@ -17,16 +15,25 @@ from aiohttp import web
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.http import HomeAssistantView
 
+from ..cameras.audio_streams import (
+    AUDIO_SEM_ACQUIRE_TIMEOUT_S,
+    async_shutdown_doorbell_streams as async_shutdown_doorbell_streams,
+    get_camera_audio_manager,
+)
 from ..cameras.stream_hub import (
     async_shutdown_camera_stream_hub,
     get_camera_stream_hub,
 )
 from ..cameras.transcode import (
+    FFMPEG_PROTOCOL_WHITELIST,
     MJPEG_CONTENT_TYPE,
+    VALID_ROTATIONS,
     CameraFetchError,
     CameraIngestLimitError,
     CameraTranscodeError,
     align16,
+    async_resolve_ffmpeg_binary,
+    is_allowed_stream_url,
     normalize_fit_mode,
     normalize_fps,
 )
@@ -51,24 +58,14 @@ from .signing import camera_allowlist_hash
 _LOGGER = logging.getLogger(__name__)
 
 SILENCE_FALLBACK_MS: int = 250
-_FFMPEG_STREAM_SEMAPHORE = asyncio.Semaphore(2)
-_ACTIVE_DEVICE_STREAMS: dict[str, asyncio.subprocess.Process] = {}
-_FFMPEG_PROTOCOL_WHITELIST = "file,crypto,data,http,https,tcp,tls,rtp,rtsp,udp"
-_ALLOWED_STREAM_SCHEMES: tuple[str, ...] = ("rtsp://", "rtsps://", "http://", "https://")
-_VALID_ROTATIONS: frozenset[str] = frozenset({"0", "90", "180", "270"})
 _VALID_SAMPLE_RATES: frozenset[int] = frozenset({16000, 22050, 24000, 44100, 48000})
 _DEFAULT_SAMPLE_RATE = 48000
 _STEREO_CHANNELS = 2
 _MAX_GRID_CAMERAS = 4
 _AUDIO_READ_CHUNK = 4096
 _AUDIO_READ_TIMEOUT_S: Final[float] = 15.0
-_AUDIO_PREV_PROC_TERM_TIMEOUT_S: Final[float] = 1.5
-_AUDIO_SEM_ACQUIRE_TIMEOUT_S: Final[float] = 0.25
-_PROC_KILL_WAIT_S: Final[float] = 1.0
 _SYSTEM_PREVIEW_W = 320
 _SYSTEM_PREVIEW_H = 180
-_CACHED_FFMPEG_BIN: str | None = None
-_FFMPEG_BIN_CHECKED: bool = False
 
 
 @dataclass(slots=True)
@@ -93,14 +90,12 @@ class _AudioStreamConfig:
     out_ch: int
 
 
-def _is_allowed_stream_url(stream_url: str | None) -> bool:
-    """Return True only when `stream_url` uses an explicit `rtsp(s)://` or `http(s)://` scheme."""
-    if not stream_url:
-        return False
-    clean = stream_url.strip()
-    if not clean or clean.startswith("-"):
-        return False
-    return clean.lower().startswith(_ALLOWED_STREAM_SCHEMES)
+def _allowed_camera_entities_for_device(coord: LatterCoordinator) -> set[str]:
+    """Return canonical camera allow-list for `coord`: visible cameras plus active alert camera."""
+    allowed = set(coord.visible_camera_entities)
+    if coord.alert_camera_entity:
+        allowed.add(coord.alert_camera_entity)
+    return allowed
 
 
 async def async_shutdown_camera_feeds(hass: HomeAssistant | None = None) -> None:
@@ -108,33 +103,6 @@ async def async_shutdown_camera_feeds(hass: HomeAssistant | None = None) -> None
     if hass is not None:
         await async_shutdown_camera_stream_hub(hass)
     clear_http_caches()
-
-
-async def _terminate_ffmpeg_process(
-    proc: asyncio.subprocess.Process, timeout_s: float
-) -> None:
-    """Gracefully terminate an FFmpeg subprocess, escalating to `kill()` on timeout."""
-    if proc.returncode is not None:
-        return
-    try:
-        proc.terminate()
-        await asyncio.wait_for(proc.wait(), timeout=timeout_s)
-    except TimeoutError:
-        with contextlib.suppress(ProcessLookupError, OSError):
-            proc.kill()
-        with contextlib.suppress(TimeoutError, ProcessLookupError, OSError):
-            await asyncio.wait_for(proc.wait(), timeout=_PROC_KILL_WAIT_S)
-    except (ProcessLookupError, OSError):
-        return
-
-
-async def async_shutdown_doorbell_streams(hass: HomeAssistant | None = None) -> None:
-    """Terminate all active FFmpeg camera audio subprocesses on integration unload."""
-    _ = hass
-    active = list(_ACTIVE_DEVICE_STREAMS.items())
-    _ACTIVE_DEVICE_STREAMS.clear()
-    for _sub_id, proc in active:
-        await _terminate_ffmpeg_process(proc, 1.5)
 
 
 def _build_silence_wav(
@@ -188,7 +156,7 @@ def _resolve_device_snapshot_target(
         default_circle=(coordinator.display_shape == "circle"),
     )
     visible_cams = coordinator.visible_camera_entities
-    visible_set = set(visible_cams)
+    allowed_cams = _allowed_camera_entities_for_device(coordinator)
     allow_hash = camera_allowlist_hash(visible_cams)
     sig = request.query.get("sig")
     allow_sig_ok = bool(visible_cams) and coordinator.verify_resource(
@@ -201,16 +169,11 @@ def _resolve_device_snapshot_target(
         return None, web.Response(
             status=HTTPStatus.FORBIDDEN, text="Invalid signature"
         )
-    if allow_sig_ok and cam_entity not in visible_set:
+    if allow_sig_ok and cam_entity not in allowed_cams:
         return None, web.Response(
             status=HTTPStatus.FORBIDDEN, text="Camera entity not in allow-list"
         )
-    allowed_single = visible_set | (
-        {coordinator.alert_camera_entity}
-        if coordinator.alert_camera_entity
-        else set()
-    )
-    if not allow_sig_ok and cam_entity not in allowed_single:
+    if not allow_sig_ok and cam_entity not in allowed_cams:
         return None, web.Response(
             status=HTTPStatus.NOT_FOUND, text="Camera entity not in allow-list"
         )
@@ -273,12 +236,20 @@ class LatterCameraSnapshotView(HomeAssistantView):
 
     async def get(self, request: web.Request, target_device: str) -> web.Response:
         """Handle GET /api/latter/camera/{target_device}?entity_id=camera.front_door&w=466&h=466&shape=circle&fit=contain"""
+        if (
+            normalize_device_slug(target_device) != "system"
+            and not _is_private_or_loopback_client(request)
+        ):
+            return web.Response(
+                status=HTTPStatus.FORBIDDEN,
+                text="Camera snapshots require local LAN client",
+            )
         target, err_resp = _resolve_snapshot_target(self.hass, request, target_device)
         if err_resp is not None or target is None:
             return err_resp or web.Response(status=HTTPStatus.NOT_FOUND)
 
         rot_str = (request.query.get("rot") or "0").strip()
-        if rot_str not in _VALID_ROTATIONS:
+        if rot_str not in VALID_ROTATIONS:
             return web.Response(
                 status=HTTPStatus.BAD_REQUEST, text="Invalid rotation angle"
             )
@@ -427,6 +398,7 @@ class LatterCameraStreamView(HomeAssistantView):
             return err_resp or web.Response(status=HTTPStatus.NOT_FOUND)
 
         allowed = coord.visible_camera_entities
+        allowed_set = _allowed_camera_entities_for_device(coord)
         cam_entity = (
             request.query.get("entity_id")
             or coord.active_carousel_camera
@@ -436,13 +408,13 @@ class LatterCameraStreamView(HomeAssistantView):
             return web.Response(
                 status=HTTPStatus.NOT_FOUND, text="No camera entity configured"
             )
-        if cam_entity not in set(allowed):
+        if cam_entity not in allowed_set:
             return web.Response(
                 status=HTTPStatus.FORBIDDEN, text="Camera entity not in allow-list"
             )
 
         rot_str = (request.query.get("rot") or "0").strip()
-        if rot_str not in _VALID_ROTATIONS:
+        if rot_str not in VALID_ROTATIONS:
             return web.Response(
                 status=HTTPStatus.BAD_REQUEST, text="Invalid rotation angle"
             )
@@ -455,7 +427,6 @@ class LatterCameraStreamView(HomeAssistantView):
             max_fps, normalize_fps(request.query.get("fps"), default=max_fps)
         )
         fit_mode = normalize_fit_mode(request.query.get("fit"))
-        is_circle = (request.query.get("shape") or "").strip().lower() == "circle"
 
         stream_iter = get_camera_stream_hub(self.hass).async_iter_mjpeg_chunks(
             cam_entity,
@@ -464,7 +435,7 @@ class LatterCameraStreamView(HomeAssistantView):
             fps=req_fps,
             fit=fit_mode,
             rot=int(rot_str),
-            circular_mask=(is_circle and fit_mode == "fill"),
+            circular_mask=False,
         )
         return await _async_stream_mjpeg_iterator(
             request, stream_iter, "Camera stream unavailable", cam_entity
@@ -537,6 +508,41 @@ class LatterCameraGridView(HomeAssistantView):
             for cid, cfg in cam_configs.items()
             if isinstance(cfg, dict) and str(cfg.get("label") or "").strip()
         }
+        single_frame = (
+            str(request.query.get("single_frame") or "").strip().lower()
+            in ("1", "true", "yes")
+        )
+        if single_frame:
+            try:
+                jpeg_bytes, any_warm = await get_camera_stream_hub(
+                    self.hass
+                ).async_get_grid_snapshot(
+                    requested,
+                    req_w,
+                    req_h,
+                    fit=fit_mode,
+                    label_overrides=label_overrides or None,
+                )
+            except CameraFetchError as err:
+                _LOGGER.debug("Camera grid snapshot failed: %s", err)
+                return web.Response(
+                    status=HTTPStatus.BAD_GATEWAY,
+                    text="Camera grid snapshot unavailable",
+                )
+            except CameraTranscodeError as err:
+                _LOGGER.debug("Camera grid snapshot transcode failed: %s", err)
+                return web.Response(
+                    status=HTTPStatus.UNPROCESSABLE_ENTITY,
+                    text="Camera grid image processing error",
+                )
+            return web.Response(
+                body=jpeg_bytes,
+                content_type="image/jpeg",
+                headers={
+                    "Cache-Control": "private, no-store, max-age=0",
+                    "X-Latter-Cam-Cache": "HIT" if any_warm else "MISS",
+                },
+            )
         stream_iter = get_camera_stream_hub(self.hass).async_iter_grid_mjpeg_chunks(
             requested,
             req_w,
@@ -586,7 +592,7 @@ def _validate_camera_audio_request(
             status=HTTPStatus.FORBIDDEN, text="Invalid or missing signature"
         )
 
-    if cam_ent not in set(coord.visible_camera_entities):
+    if cam_ent not in _allowed_camera_entities_for_device(coord):
         return None, web.Response(
             status=HTTPStatus.FORBIDDEN, text="Camera entity not authorized"
         )
@@ -615,22 +621,6 @@ def _validate_camera_audio_request(
     )
 
 
-async def _async_resolve_ffmpeg_binary(hass: HomeAssistant) -> str | None:
-    """Resolve FFmpeg binary via HA ffmpeg manager or cached off-loop `shutil.which`."""
-    global _CACHED_FFMPEG_BIN, _FFMPEG_BIN_CHECKED
-    try:
-        from homeassistant.components.ffmpeg import get_ffmpeg_manager
-
-        if binary := get_ffmpeg_manager(hass).binary:
-            return str(binary)
-    except Exception as err:  # noqa: BLE001
-        _LOGGER.debug("FFmpeg manager lookup fell back to PATH: %s", err)
-    if not _FFMPEG_BIN_CHECKED:
-        _CACHED_FFMPEG_BIN = await hass.async_add_executor_job(shutil.which, "ffmpeg")
-        _FFMPEG_BIN_CHECKED = True
-    return _CACHED_FFMPEG_BIN
-
-
 async def _async_resolve_stream_and_ffmpeg(
     hass: HomeAssistant, cam_ent: str
 ) -> tuple[str | None, str | None]:
@@ -643,7 +633,7 @@ async def _async_resolve_stream_and_ffmpeg(
     except Exception as err:  # noqa: BLE001
         _LOGGER.debug("camera.async_get_stream_source(%s) failed: %s", cam_ent, err)
 
-    ffmpeg_bin = await _async_resolve_ffmpeg_binary(hass)
+    ffmpeg_bin = await async_resolve_ffmpeg_binary(hass)
     return stream_url, ffmpeg_bin
 
 
@@ -660,7 +650,7 @@ def _build_camera_audio_ffmpeg_cmd(
         "-loglevel",
         "error",
         "-protocol_whitelist",
-        _FFMPEG_PROTOCOL_WHITELIST,
+        FFMPEG_PROTOCOL_WHITELIST,
     ]
     if clean_stream_url.lower().startswith(("rtsp://", "rtsps://")):
         cmd.extend(["-rtsp_transport", "tcp"])
@@ -691,18 +681,17 @@ def _build_camera_audio_ffmpeg_cmd(
     return cmd
 
 
-async def _async_stop_active_device_audio(subentry_id: str) -> None:
-    """Stop and reap any existing camera audio subprocess tracked for `subentry_id`."""
-    prev_proc = _ACTIVE_DEVICE_STREAMS.pop(subentry_id, None)
-    if prev_proc is not None:
-        await _terminate_ffmpeg_process(prev_proc, _AUDIO_PREV_PROC_TERM_TIMEOUT_S)
-
-
 async def _async_pipe_ffmpeg_audio(
-    request: web.Request, cfg: _AudioStreamConfig, cmd: list[str]
+    hass: HomeAssistant,
+    request: web.Request,
+    cfg: _AudioStreamConfig,
+    cmd: list[str],
+    *,
+    on_ended: Callable[[], None] | None = None,
 ) -> web.StreamResponse:
-    """Run FFmpeg audio transcode under `_FFMPEG_STREAM_SEMAPHORE` and pipe stdout to `request`."""
-    await _async_stop_active_device_audio(cfg.coord.subentry_id)
+    """Run FFmpeg audio transcode under per-hass `CameraAudioStreamManager` and pipe stdout."""
+    mgr = get_camera_audio_manager(hass)
+    await mgr.async_stop_device(cfg.coord.subentry_id)
 
     content_type = "audio/flac" if cfg.fmt == "flac" else "audio/wav"
     resp = web.StreamResponse(
@@ -715,13 +704,17 @@ async def _async_pipe_ffmpeg_audio(
     await resp.prepare(request)
 
     proc: asyncio.subprocess.Process | None = None
+    registered = False
     try:
         proc = await asyncio.create_subprocess_exec(
             *cmd,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.DEVNULL,
         )
-        _ACTIVE_DEVICE_STREAMS[cfg.coord.subentry_id] = proc
+        await mgr.async_register_process(
+            cfg.coord.subentry_id, proc, on_ended=on_ended
+        )
+        registered = True
         if proc.stdout is not None:
             while True:
                 async with asyncio.timeout(_AUDIO_READ_TIMEOUT_S):
@@ -736,10 +729,11 @@ async def _async_pipe_ffmpeg_audio(
     except Exception as err:  # noqa: BLE001
         _LOGGER.debug("Camera audio stream ended for %s: %s", cfg.cam_ent, err)
     finally:
-        if _ACTIVE_DEVICE_STREAMS.get(cfg.coord.subentry_id) is proc:
-            _ACTIVE_DEVICE_STREAMS.pop(cfg.coord.subentry_id, None)
-        if proc is not None:
-            await _terminate_ffmpeg_process(proc, 3.0)
+        await mgr.async_finish_process(cfg.coord.subentry_id, proc, timeout_s=3.0)
+        if not registered and on_ended is not None and not mgr.has_active_stream(
+            cfg.coord.subentry_id
+        ):
+            on_ended()
     return resp
 
 
@@ -764,10 +758,19 @@ class LatterCameraAudioStreamView(HomeAssistantView):
         if err_resp is not None or cfg is None:
             return err_resp or web.Response(status=HTTPStatus.NOT_FOUND)
 
+        mgr = get_camera_audio_manager(self.hass)
+
+        def _on_audio_ended() -> None:
+            if cfg.coord.doorbell_talk_state == "listening":
+                cfg.coord.doorbell_talk_state = "idle"
+                cfg.coord.async_notify_listeners()
+
         stream_url, ffmpeg_bin = await _async_resolve_stream_and_ffmpeg(
             self.hass, cfg.cam_ent
         )
-        if not stream_url or not _is_allowed_stream_url(stream_url) or not ffmpeg_bin:
+        if not stream_url or not is_allowed_stream_url(stream_url) or not ffmpeg_bin:
+            if not mgr.has_active_stream(cfg.coord.subentry_id):
+                _on_audio_ended()
             return web.Response(
                 body=_build_silence_wav(sample_rate=cfg.out_rate),
                 content_type="audio/wav",
@@ -775,14 +778,11 @@ class LatterCameraAudioStreamView(HomeAssistantView):
 
         # Reap this client's previous audio stream BEFORE acquiring the semaphore
         # so rapid camera switching cannot self-deadlock on its own occupied slot.
-        await _async_stop_active_device_audio(cfg.coord.subentry_id)
+        await mgr.async_stop_device(cfg.coord.subentry_id)
 
-        try:
-            await asyncio.wait_for(
-                _FFMPEG_STREAM_SEMAPHORE.acquire(),
-                timeout=_AUDIO_SEM_ACQUIRE_TIMEOUT_S,
-            )
-        except TimeoutError:
+        if not await mgr.async_acquire_slot(timeout_s=AUDIO_SEM_ACQUIRE_TIMEOUT_S):
+            if not mgr.has_active_stream(cfg.coord.subentry_id):
+                _on_audio_ended()
             return web.Response(
                 status=HTTPStatus.TOO_MANY_REQUESTS,
                 text="Maximum concurrent camera audio streams reached",
@@ -790,6 +790,8 @@ class LatterCameraAudioStreamView(HomeAssistantView):
 
         try:
             cmd = _build_camera_audio_ffmpeg_cmd(ffmpeg_bin, stream_url.strip(), cfg)
-            return await _async_pipe_ffmpeg_audio(request, cfg, cmd)
+            return await _async_pipe_ffmpeg_audio(
+                self.hass, request, cfg, cmd, on_ended=_on_audio_ended
+            )
         finally:
-            _FFMPEG_STREAM_SEMAPHORE.release()
+            mgr.release_slot()

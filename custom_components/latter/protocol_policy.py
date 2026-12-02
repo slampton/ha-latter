@@ -596,6 +596,7 @@ def is_sensitive_perimeter_action(
     device_class: str = "",
     entity_id: str = "",
     level: int | None = None,
+    is_configured_unlock_entity: bool = False,
 ) -> bool:
     """Return True only for perimeter-opening actions; closing/arming actions are always allowed."""
     dom = str(domain or "").strip().lower()
@@ -607,12 +608,23 @@ def is_sensitive_perimeter_action(
     if dom == "cover":
         dclass = str(device_class or "").strip().lower()
         ent_low = str(entity_id or "").strip().lower()
-        is_perimeter_cover = dclass in _GARAGE_COVER_CLASSES or any(
-            tok in ent_low for tok in ("garage", "gate")
+        is_perimeter_cover = (
+            is_configured_unlock_entity
+            or dclass in _GARAGE_COVER_CLASSES
+            or any(tok in ent_low for tok in ("garage", "gate"))
         )
         if not is_perimeter_cover or act not in _OPENING_COVER_ACTIONS:
             return False
         return not (act == "set_level" and level is not None and int(level) <= 0)
+    if is_configured_unlock_entity and dom in (
+        "switch",
+        "button",
+        "input_boolean",
+        "script",
+    ):
+        return act in ("turn_on", "toggle", "press") or (
+            dom == "script" and act != "turn_off"
+        )
     return False
 
 

@@ -139,8 +139,8 @@ class TestWallpaperUploadBearerAuth(unittest.TestCase):
                   method: this.method,
                   url: this.url,
                   auth: this.headers.Authorization || "",
-                  scope: form.get("scope"),
-                  subentryId: form.get("subentry_id"),
+                  name: form.get("name"),
+                  collectionId: form.get("collection_id"),
                 });
                 if (this.upload && this.upload.onprogress) {
                   this.upload.onprogress({ lengthComputable: true, loaded: 50, total: 100 });
@@ -170,42 +170,41 @@ class TestWallpaperUploadBearerAuth(unittest.TestCase):
             });
             const file = new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], "crater.png", { type: "image/png" });
             const progress = [];
-            nextResponses = [{ status: 200, body: { ok: true, photo_id: "upload:_system/crater_1a2b3c.jpg" } }];
+            nextResponses = [{ status: 200, body: { ok: true, photo_id: "photo:crater_1a2b3c" } }];
             const sysRes = await client.uploadWallpaperMultipart({
-              scope: "system",
               file,
+              name: "Crater",
               onProgress: (p) => progress.push(p),
             });
             auth.expired = true;
-            nextResponses = [{ status: 200, body: { ok: true, photo_id: "upload:desk/crater_1a2b3c.jpg" } }];
-            const devRes = await client.uploadWallpaperMultipart({
-              scope: "device",
-              subentryId: "sub_desk",
+            nextResponses = [{ status: 200, body: { ok: true, photo_id: "photo:crater_2b3c4d" } }];
+            const colRes = await client.uploadWallpaperMultipart({
               file,
+              collectionId: "col_trips",
             });
             nextResponses = [
               { status: 401, body: null },
-              { status: 200, body: { ok: true, photo_id: "upload:_system/retry_ok.jpg" } },
+              { status: 200, body: { ok: true, photo_id: "photo:retry_ok" } },
             ];
-            const skewRes = await client.uploadWallpaperMultipart({ scope: "system", file });
+            const skewRes = await client.uploadWallpaperMultipart({ file });
             nextResponses = [{ status: 401, body: null }, { status: 401, body: null }];
             let persistentErr = "";
             try {
-              await client.uploadWallpaperMultipart({ scope: "system", file });
+              await client.uploadWallpaperMultipart({ file });
             } catch (err) {
               persistentErr = err.message;
             }
             process.stdout.write(JSON.stringify({
-              wsCalls, refreshCalls, progress, sysRes, devRes, skewRes, persistentErr, xhrLog,
+              wsCalls, refreshCalls, progress, sysRes, colRes, skewRes, persistentErr, xhrLog,
             }));
             """
         )
         self.assertEqual(got["wsCalls"], [])
         self.assertEqual(got["refreshCalls"], 3)
         self.assertEqual(got["progress"], [50, 100])
-        self.assertEqual(got["sysRes"]["photo_id"], "upload:_system/crater_1a2b3c.jpg")
-        self.assertEqual(got["devRes"]["photo_id"], "upload:desk/crater_1a2b3c.jpg")
-        self.assertEqual(got["skewRes"]["photo_id"], "upload:_system/retry_ok.jpg")
+        self.assertEqual(got["sysRes"]["photo_id"], "photo:crater_1a2b3c")
+        self.assertEqual(got["colRes"]["photo_id"], "photo:crater_2b3c4d")
+        self.assertEqual(got["skewRes"]["photo_id"], "photo:retry_ok")
         self.assertEqual(got["persistentErr"], "Wallpaper upload failed (HTTP 401)")
         self.assertEqual(len(got["xhrLog"]), 6)
 

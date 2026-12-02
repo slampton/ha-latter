@@ -29,6 +29,7 @@ from homeassistant.helpers.event import async_call_later
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.typing import ConfigType
 
+from .cameras.audio_streams import async_shutdown_doorbell_streams
 from .const import (
     CONF_ESPHOME_DEVICE_ID,
     CONF_SYSTEM_BLE_UUID,
@@ -41,13 +42,13 @@ from .const import (
     STORAGE_VERSION,
 )
 from .coordinator import LatterCoordinator, register_rpc_receiver_factory
+from .doorbell import bind_coordinator_doorbell_listener
 from .http.camera_views import (
     LatterCameraAudioStreamView,
     LatterCameraGridView,
     LatterCameraSnapshotView,
     LatterCameraStreamView,
     async_shutdown_camera_feeds,
-    async_shutdown_doorbell_streams,
 )
 from .http.proxy_views import LatterArtworkTranscoderView
 from .http.signing import register_crop_hash_resolver
@@ -309,16 +310,23 @@ def _register_domain_bus_listeners(
 
     @callback
     def _on_entity_registry_updated(event: Event[Any]) -> None:
-        if event.data.get("action") != "update":
-            return
-        old_entity_id = str(event.data.get("old_entity_id") or "").strip()
+        action = event.data.get("action")
         new_entity_id = str(event.data.get("entity_id") or "").strip()
-        if not old_entity_id or not new_entity_id or old_entity_id == new_entity_id:
-            return
-        ent_entry = er.async_get(hass).async_get(new_entity_id)
-        ent_dev_id = ent_entry.device_id if ent_entry is not None else None
-        for coord in iter_coordinators(hass):
-            coord.async_on_ha_entity_renamed(old_entity_id, new_entity_id, ent_dev_id)
+        if action == "update":
+            old_entity_id = str(event.data.get("old_entity_id") or "").strip()
+            if old_entity_id and new_entity_id and old_entity_id != new_entity_id:
+                ent_entry = er.async_get(hass).async_get(new_entity_id)
+                ent_dev_id = ent_entry.device_id if ent_entry is not None else None
+                for coord in iter_coordinators(hass):
+                    coord.async_on_ha_entity_renamed(
+                        old_entity_id, new_entity_id, ent_dev_id
+                    )
+        if action in ("create", "update", "remove") and new_entity_id.startswith(
+            ("binary_sensor.", "event.", "camera.")
+        ):
+            for coord in iter_coordinators(hass):
+                if not coord.is_ble_tag and coord.has_display:
+                    bind_coordinator_doorbell_listener(coord)
 
     @callback
     def _on_service_registered(event: Event[Any]) -> None:
@@ -383,8 +391,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 
     if domain_data.unsub_stop_cleanup is None:
 
-        @callback
-        def _on_ha_stop(_ev: Event[Any]) -> None:
+        async def _on_ha_stop(_ev: Event[Any]) -> None:
             domain_data.unsub_stop_cleanup = None
             started_unsub = domain_data.unsub_started_scan
             domain_data.unsub_started_scan = None
@@ -396,6 +403,8 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
             if unsubs is not None:
                 for unsub in unsubs:
                     unsub()
+            await async_shutdown_camera_feeds(hass)
+            await async_shutdown_doorbell_streams(hass)
             clear_ma_counterpart_cache(hass)
             async_stop_area_state_index(hass)
 
@@ -407,6 +416,9 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     def _on_ha_started(_ev: Event[Any]) -> None:
         domain_data.unsub_started_scan = None
         _async_scan_all_esphome_devices_for_discovery(hass)
+        for coord in iter_coordinators(hass):
+            if not coord.is_ble_tag and coord.has_display:
+                bind_coordinator_doorbell_listener(coord)
 
     if hass.is_running:
         _async_scan_all_esphome_devices_for_discovery(hass)

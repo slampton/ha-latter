@@ -19,7 +19,11 @@ from typing import TYPE_CHECKING, Any, Final
 
 from PIL import Image, ImageOps
 
-from ..media_cache import evict_wallpaper_lru_cache, validate_pil_image_dimensions
+from ..media_cache import (
+    evict_wallpaper_lru_cache,
+    flatten_image_to_rgb,
+    validate_pil_image_dimensions,
+)
 from .models import (
     COLLECTION_ID_RE,
     INDEX_FILENAME,
@@ -144,8 +148,8 @@ def _parse_indexed_photo_entry(
         )
     )
     try:
-        w = max(1, int(meta.get("width") or 0))
-        h = max(1, int(meta.get("height") or 0))
+        w = int(meta.get("width") or 0)
+        h = int(meta.get("height") or 0)
     except (TypeError, ValueError):
         w, h = 0, 0
     changed = False
@@ -260,10 +264,25 @@ def _build_snapshot_from_raw(
     return snap, (changed or pcol_changed)
 
 
+def _sweep_stale_temp_files(root: Path) -> None:
+    """Remove stale `.tmp` and `.staged_*.jpg` files left by crashed writes on cold load."""
+    for folder in (root, originals_dir(root)):
+        if not folder.is_dir():
+            continue
+        for entry in folder.iterdir():
+            name = entry.name
+            if not name.startswith(".") or not entry.is_file():
+                continue
+            if name.endswith(".tmp") or (name.startswith(".staged_") and name.endswith(".jpg")):
+                with contextlib.suppress(OSError):
+                    entry.unlink(missing_ok=True)
+
+
 def _load_photo_library_sync(root: Path) -> PhotoLibrarySnapshot:
     global _PHOTO_LIBRARY_SNAPSHOT, _LOADED_WALLPAPER_ROOT
     with LIBRARY_LOCK:
         resolved_root = root.resolve()
+        _sweep_stale_temp_files(root)
         idx_file = _index_path(root)
         raw_index: dict[str, Any] = {}
         if idx_file.is_file():
@@ -306,7 +325,7 @@ def encode_original_jpeg(raw_bytes: bytes) -> tuple[bytes, int, int]:
         if img.format == "JPEG":
             draft_dim = MAX_ORIGINAL_LONG_EDGE * 2
             img.draft("RGB", (draft_dim, draft_dim))
-        rgb = ImageOps.exif_transpose(img).convert("RGB")
+        rgb = flatten_image_to_rgb(ImageOps.exif_transpose(img))
         w, h = rgb.size
         if w <= 0 or h <= 0:
             raise ValueError("Invalid image dimensions")
@@ -740,7 +759,15 @@ def save_uploaded_photo_bytes(
         if cid and cid not in {c.id for c in snap.collections}:
             raise ValueError(f"Unknown collection '{cid}'")
         photo_id, out_name = mint_unique_photo_id(filename or "photo", snap.photos)
-        (orig_dir / out_name).write_bytes(jpeg_bytes)
+        dest_path = orig_dir / out_name
+        tmp_path = orig_dir / f".orig_{secrets.token_hex(8)}.tmp"
+        try:
+            tmp_path.write_bytes(jpeg_bytes)
+            os.replace(tmp_path, dest_path)
+        except Exception:
+            with contextlib.suppress(OSError):
+                tmp_path.unlink(missing_ok=True)
+            raise
         rec = PhotoRecord(
             id=photo_id,
             filename=out_name,
@@ -754,15 +781,20 @@ def save_uploaded_photo_bytes(
             media_source_path=str(media_source_path or "").strip(),
             added_at=datetime.now(UTC).isoformat(timespec="seconds"),
         )
-        commit_snapshot_locked(
-            root,
-            PhotoLibrarySnapshot(
-                snap.collections,
-                MappingProxyType({**snap.photos, photo_id: rec}),
-                (*snap.photo_order, photo_id),
-                snap.preset_collections,
-            ),
-        )
+        try:
+            commit_snapshot_locked(
+                root,
+                PhotoLibrarySnapshot(
+                    snap.collections,
+                    MappingProxyType({**snap.photos, photo_id: rec}),
+                    (*snap.photo_order, photo_id),
+                    snap.preset_collections,
+                ),
+            )
+        except Exception:
+            with contextlib.suppress(OSError):
+                dest_path.unlink(missing_ok=True)
+            raise
 
     evict_wallpaper_lru_cache(photo_id)
     return {
@@ -845,7 +877,6 @@ def _restore_photo_records(
                 media_source_path=rec.media_source_path,
                 added_at=rec.added_at,
             )
-        return new_photos
 
     for pid, rec in list(new_photos.items()):
         filtered_tags = tuple(c for c in rec.collections if c in valid_col_ids)

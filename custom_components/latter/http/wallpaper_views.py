@@ -20,14 +20,13 @@ from PIL import Image, ImageEnhance, ImageOps
 from ..const import (
     API_WALLPAPER_PROXY_PATH,
     API_WALLPAPER_UPLOAD_PATH,
-    CONF_WALLPAPER_MODE,
-    CONF_WALLPAPER_SOURCE,
     DAY_NIGHT_SKY_PRESET_ID,
     DEFAULT_ART_SIZE,
     normalize_device_slug,
 )
-from ..coordinator import LatterCoordinator, resolve_coordinator
+from ..coordinator import resolve_coordinator
 from ..hub_registry import (
+    get_domain_data,
     get_latter_system,
     iter_coordinators,
     notify_studio_subscribers,
@@ -43,12 +42,13 @@ from ..media_cache import (
     cache_for_dims,
     cache_get,
     cache_put,
+    flatten_image_to_rgb,
     get_circular_mask_surfaces,
     validate_pil_image_dimensions,
 )
-from ..studio.state_gates import find_by_subentry_id
 from ..wallpapers.media_import import resolve_media_path
 from ..wallpapers.models import (
+    IMAGE_SUFFIXES,
     MAX_WALLPAPER_UPLOAD_BYTES,
     crop_and_fit_image,
     get_wallpaper_root,
@@ -71,52 +71,62 @@ _ORIG_MAX_EDGE = 1600
 _WALLPAPER_DARKEN_FACTOR = 0.78
 _MAX_CONCURRENT_HTTP_TRANSCODES: Final[int] = 2
 
-_WALLPAPER_TRANSCODE_SEMAPHORE: Final[asyncio.Semaphore] = asyncio.Semaphore(
-    _MAX_CONCURRENT_HTTP_TRANSCODES
-)
-_INFLIGHT_TRANSCODES: dict[ImageCacheKey, asyncio.Future[bytes]] = {}
+
+@dataclass(slots=True)
+class _InflightTranscode:
+    """Ref-counted shared background transcode task avoiding cancellation contagion."""
+
+    task: asyncio.Task[bytes]
+    waiters: int = 0
 
 
-def _consume_unretrieved_exception(fut: asyncio.Future[bytes]) -> None:
-    if not fut.cancelled():
-        fut.exception()
+def _consume_unretrieved_exception(task: asyncio.Task[bytes]) -> None:
+    if not task.cancelled():
+        task.exception()
 
 
-def _fail_inflight_future(fut: asyncio.Future[bytes], err: BaseException) -> None:
-    if fut.done():
-        return
-    if isinstance(err, asyncio.CancelledError):
-        fut.cancel()
-    else:
-        fut.set_exception(err)
+def _get_wallpaper_transcode_state(
+    hass: HomeAssistant,
+) -> tuple[asyncio.Semaphore, dict[ImageCacheKey, _InflightTranscode]]:
+    domain_data = get_domain_data(hass)
+    sem = domain_data.wallpaper_transcode_sem
+    if sem is None:
+        sem = asyncio.Semaphore(_MAX_CONCURRENT_HTTP_TRANSCODES)
+        domain_data.wallpaper_transcode_sem = sem
+    return sem, domain_data.inflight_wallpaper_transcodes
 
 
 async def _async_coalesced_transcode(
+    hass: HomeAssistant,
     cache_key: ImageCacheKey,
     produce: Callable[[], Awaitable[bytes]],
 ) -> bytes:
-    """Coalesce duplicate concurrent transcodes and cap executor concurrency with a semaphore."""
+    """Coalesce duplicate concurrent transcodes on per-hass state with ref-counted cancellation."""
     loop = asyncio.get_running_loop()
-    existing = _INFLIGHT_TRANSCODES.get(cache_key)
-    if existing is not None and not existing.done() and existing.get_loop() is loop:
-        return await asyncio.shield(existing)
+    sem, inflight = _get_wallpaper_transcode_state(hass)
+    entry = inflight.get(cache_key)
+    if entry is None or entry.task.done() or entry.task.get_loop() is not loop:
 
-    fut: asyncio.Future[bytes] = loop.create_future()
-    fut.add_done_callback(_consume_unretrieved_exception)
-    _INFLIGHT_TRANSCODES[cache_key] = fut
+        async def _run_guarded() -> bytes:
+            try:
+                async with sem:
+                    return await produce()
+            finally:
+                if inflight.get(cache_key) is new_entry:
+                    inflight.pop(cache_key, None)
+
+        new_entry = _InflightTranscode(task=loop.create_task(_run_guarded()), waiters=0)
+        new_entry.task.add_done_callback(_consume_unretrieved_exception)
+        inflight[cache_key] = new_entry
+        entry = new_entry
+
+    entry.waiters += 1
     try:
-        async with _WALLPAPER_TRANSCODE_SEMAPHORE:
-            result = await produce()
-    except BaseException as err:
-        _fail_inflight_future(fut, err)
-        raise
-    else:
-        if not fut.done():
-            fut.set_result(result)
-        return result
+        return await asyncio.shield(entry.task)
     finally:
-        if _INFLIGHT_TRANSCODES.get(cache_key) is fut:
-            _INFLIGHT_TRANSCODES.pop(cache_key, None)
+        entry.waiters = max(0, entry.waiters - 1)
+        if entry.waiters == 0 and not entry.task.done():
+            entry.task.cancel()
 
 
 class _PhotoTranscodeOpts(TypedDict, total=False):
@@ -152,12 +162,8 @@ class _WallpaperTargetSpec:
 
 @dataclass(slots=True)
 class _ParsedUploadForm:
-    """Parsed fields from a multipart photo upload request."""
+    """Parsed fields from a System Photo Library multipart photo upload request."""
 
-    upload_scope: str = ""
-    explicit_device_slug: str = ""
-    target_slug: str = "system"
-    subentry_id: str = ""
     filename: str = "photo.jpg"
     raw_bytes: bytes | None = None
     crop_x: float = 0.5
@@ -214,7 +220,7 @@ def _transcode_photo_to_baseline_jpeg(
         _apply_photo_jpeg_draft(
             img, width, height, crop_zoom, original_aspect=original_aspect
         )
-        rgb = img.convert("RGB")
+        rgb = flatten_image_to_rgb(img)
         if original_aspect:
             max_edge = max(_ORIG_MIN_EDGE, min(_ORIG_MAX_EDGE, max(int(width), int(height))))
             w, h = rgb.size
@@ -258,7 +264,7 @@ def _transcode_media_preview_jpeg(file_path: Path, width: int, height: int) -> b
             if img.format == "JPEG":
                 draft_dim = max(int(width), int(height)) * 2
                 img.draft("RGB", (draft_dim, draft_dim))
-            rgb = ImageOps.exif_transpose(img).convert("RGB")
+            rgb = flatten_image_to_rgb(ImageOps.exif_transpose(img))
             fitted = ImageOps.fit(
                 rgb,
                 (width, height),
@@ -277,18 +283,20 @@ def _transcode_media_preview_jpeg(file_path: Path, width: int, height: int) -> b
             return out.getvalue()
 
 
-def _resolve_and_transcode_media_preview_sync(
+def _resolve_media_preview_file_sync(
     media_dirs: Mapping[str, str] | None,
     media_root: str,
     media_path: str,
-    width: int,
-    height: int,
-) -> bytes:
-    """Resolve and validate a `/media` file off the event loop and transcode its thumbnail."""
+) -> tuple[Path, int]:
+    """Resolve and validate a `/media` image file off the event loop, returning `(path, mtime_ns)`."""
     resolved = resolve_media_path(media_dirs, media_root, media_path)
-    if resolved is None or not resolved.is_file():
+    if (
+        resolved is None
+        or not resolved.is_file()
+        or resolved.suffix.lower() not in IMAGE_SUFFIXES
+    ):
         raise FileNotFoundError("Media file not found")
-    return _transcode_media_preview_jpeg(resolved, width, height)
+    return resolved, resolved.stat().st_mtime_ns
 
 
 def _read_and_transcode_photo_sync(
@@ -402,20 +410,37 @@ async def _async_serve_media_preview(
         return err_resp or web.Response(status=HTTPStatus.FORBIDDEN)
     width, height = dims
 
-    m_key: ImageCacheKey = (f"media:{media_root}/{media_path}", width, height, False, 1.0)
+    media_dirs = getattr(hass.config, "media_dirs", None)
+    try:
+        resolved_path, mtime_ns = await hass.async_add_executor_job(
+            _resolve_media_preview_file_sync,
+            media_dirs,
+            media_root,
+            media_path,
+        )
+    except FileNotFoundError:
+        return web.Response(status=HTTPStatus.NOT_FOUND, text="Media file not found")
+    except OSError:
+        return web.Response(status=HTTPStatus.NOT_FOUND, text="Media file not found")
+
+    m_key: ImageCacheKey = (
+        f"media:{media_root}/{media_path}:{mtime_ns}",
+        width,
+        height,
+        False,
+        1.0,
+    )
     cached_m = cache_get(_THUMB_LRU_CACHE, m_key)
     if cached_m is not None:
         return _jpeg_response(cached_m, hit=True)
 
-    media_dirs = getattr(hass.config, "media_dirs", None)
     try:
         jpeg_bytes = await _async_coalesced_transcode(
+            hass,
             m_key,
             lambda: hass.async_add_executor_job(
-                _resolve_and_transcode_media_preview_sync,
-                media_dirs,
-                media_root,
-                media_path,
+                _transcode_media_preview_jpeg,
+                resolved_path,
                 width,
                 height,
             ),
@@ -501,6 +526,7 @@ async def _async_render_wallpaper_source(
     if spec.wp_source.startswith("preset:"):
         try:
             jpeg_bytes = await _async_coalesced_transcode(
+                hass,
                 cache_key,
                 lambda: hass.async_add_executor_job(
                     lambda: _render_preset_to_baseline_jpeg(
@@ -527,6 +553,7 @@ async def _async_render_wallpaper_source(
         crop = get_photo_crop(spec.wp_source)
         try:
             jpeg_bytes = await _async_coalesced_transcode(
+                hass,
                 cache_key,
                 lambda: hass.async_add_executor_job(
                     lambda: _read_and_transcode_photo_sync(
@@ -598,6 +625,9 @@ class LatterWallpaperProxyView(HomeAssistantView):
         cache_tag = f"wp:{spec.wp_source}"
         if mode_raw == "original":
             cache_tag = f"wp:{spec.wp_source}:orig"
+        elif parse_photo_source(spec.wp_source) is not None:
+            crop_hash = get_photo_crop(spec.wp_source).crop_hash()
+            cache_tag = f"wp:{spec.wp_source}:{crop_hash}"
         elif spec.wp_source == DAY_NIGHT_SKY_PRESET_ID and mode_raw == "screensaver":
             cache_tag = f"wp:{spec.wp_source}:{'night' if is_night else 'day'}"
 
@@ -641,9 +671,6 @@ async def _async_read_bounded_part_text(
 
 
 _MULTIPART_TEXT_FIELD_LIMITS: dict[str, int] = {
-    "scope": MAX_MULTIPART_TEXT_BYTES,
-    "device_slug": MAX_MULTIPART_TEXT_BYTES,
-    "subentry_id": MAX_MULTIPART_TEXT_BYTES,
     "crop_x": 64,
     "crop_y": 64,
     "crop_zoom": 64,
@@ -656,14 +683,7 @@ def _apply_multipart_text_value(
     form: _ParsedUploadForm, field_name: str, val: str
 ) -> None:
     """Assign a bounded text multipart field onto `_ParsedUploadForm`."""
-    if field_name == "scope":
-        form.upload_scope = val.lower()
-    elif field_name == "device_slug" and val:
-        form.explicit_device_slug = val
-        form.target_slug = normalize_device_slug(val)
-    elif field_name == "subentry_id" and val:
-        form.subentry_id = val
-    elif field_name == "crop_x":
+    if field_name == "crop_x":
         form.crop_x = _parse_multipart_float(val, 0.5)
     elif field_name == "crop_y":
         form.crop_y = _parse_multipart_float(val, 0.5)
@@ -678,7 +698,7 @@ def _apply_multipart_text_value(
 async def _async_apply_multipart_field(
     form: _ParsedUploadForm, part: BodyPartReader
 ) -> web.Response | None:
-    """Ingest a single multipart field into `form`, returning an error `web.Response` if oversize."""
+    """Ingest a single multipart field into `form`, rejecting unknown fields or duplicate `file` parts."""
     field_name = str(getattr(part, "name", "") or "")
     max_text_len = _MULTIPART_TEXT_FIELD_LIMITS.get(field_name)
     if max_text_len is not None:
@@ -686,6 +706,12 @@ async def _async_apply_multipart_field(
         _apply_multipart_text_value(form, field_name, val)
         return None
     if field_name == "file":
+        if form.raw_bytes is not None:
+            await part.release()
+            return web.json_response(
+                {"error": "Duplicate multipart 'file' field"},
+                status=HTTPStatus.BAD_REQUEST,
+            )
         form.filename = str(getattr(part, "filename", None) or form.filename)
         chunks = bytearray()
         while True:
@@ -699,21 +725,19 @@ async def _async_apply_multipart_field(
                     status=HTTPStatus.REQUEST_ENTITY_TOO_LARGE,
                 )
         form.raw_bytes = bytes(chunks)
-    else:
-        await part.release()
-    return None
+        return None
+    await part.release()
+    return web.json_response(
+        {"error": f"Unknown multipart field '{field_name}'"},
+        status=HTTPStatus.BAD_REQUEST,
+    )
 
 
 async def _async_parse_upload_multipart(
     request: web.Request,
 ) -> tuple[_ParsedUploadForm | None, web.Response | None]:
-    """Parse bounded multipart fields from `request`."""
-    explicit_slug = str(request.query.get("device_slug") or "").strip()
-    form = _ParsedUploadForm(
-        explicit_device_slug=explicit_slug,
-        target_slug=normalize_device_slug(explicit_slug or "system"),
-        subentry_id=str(request.query.get("subentry_id") or "").strip(),
-    )
+    """Parse strictly validated System Photo Library multipart fields from `request`."""
+    form = _ParsedUploadForm()
     try:
         reader = await request.multipart()
     except Exception:  # noqa: BLE001
@@ -735,7 +759,10 @@ async def _async_parse_upload_multipart(
             )
         if isinstance(part, MultipartReader):
             await part.release()
-            continue
+            return None, web.json_response(
+                {"error": "Nested multipart sections are not supported"},
+                status=HTTPStatus.BAD_REQUEST,
+            )
         try:
             err_resp = await _async_apply_multipart_field(form, part)
         except ValueError as err:
@@ -753,62 +780,16 @@ async def _async_parse_upload_multipart(
     return form, None
 
 
-def _resolve_upload_coordinator(
-    hass: HomeAssistant, form: _ParsedUploadForm
-) -> tuple[LatterCoordinator | None, web.Response | None]:
-    """Resolve optional target `LatterCoordinator` for a photo upload."""
-    if form.upload_scope == "system":
-        form.target_slug = "system"
-        return None, None
-    if form.subentry_id:
-        coord = find_by_subentry_id(iter_coordinators(hass), form.subentry_id)
-        if coord is None:
-            return None, web.json_response(
-                {"error": f"Unknown subentry_id: {form.subentry_id}"},
-                status=HTTPStatus.NOT_FOUND,
-            )
-        return coord, None
-    if form.explicit_device_slug and form.target_slug != "system":
-        coord = resolve_coordinator(hass, form.target_slug)
-        if coord is None:
-            return None, web.json_response(
-                {"error": f"Unknown device_slug: {form.target_slug}"},
-                status=HTTPStatus.NOT_FOUND,
-            )
-        return coord, None
-    return None, None
-
-
-async def _async_apply_uploaded_wallpaper(
-    hass: HomeAssistant, coord: LatterCoordinator, source_id: str
-) -> list[dict[str, object]]:
-    """Assign `source_id` as `coord`'s active wallpaper and return its refreshed wallpaper catalog."""
-    async with coord.config_lock:
-        merged = {
-            **coord.device_data,
-            CONF_WALLPAPER_MODE: "single",
-            CONF_WALLPAPER_SOURCE: source_id,
-        }
-        coord.current_wallpaper = source_id
-        coord.set_configured_wallpaper_source(source_id)
-        coord.schedule_persist_runtime_state()
-        coord.update_device_config(merged, mark_applied=True)
-    coord.bind_wallpaper_cycle_timer()
-    coord.async_notify_listeners()
-    coord_slug = coord.device_slug
-    coord_wp_src = coord.wallpaper_source
-    coord_signer = coord.sign_payload_resource
-    coord_shape = coord.display_shape
-    catalog: list[dict[str, object]] = await hass.async_add_executor_job(
-        lambda: list_wallpaper_catalog(
-            hass,
-            coord_slug,
-            coord_wp_src,
-            sign_resource=coord_signer,
-            display_shape=coord_shape,
-        )
-    )
-    return catalog
+def _rebind_collection_pool_coordinators_on_upload(hass: HomeAssistant) -> None:
+    """Refresh collection-backed wallpaper/screensaver pools after adding a photo to a collection."""
+    for coord in iter_coordinators(hass):
+        if not coord.is_ble_tag and (
+            coord.wallpaper_mode == "collection"
+            or coord.screensaver_photo_mode == "collection"
+        ):
+            coord.bind_wallpaper_cycle_timer()
+            coord.bind_screensaver_cycle_timer()
+            coord.async_notify_listeners()
 
 
 class LatterWallpaperUploadView(HomeAssistantView):
@@ -823,7 +804,7 @@ class LatterWallpaperUploadView(HomeAssistantView):
         self.hass = hass
 
     async def post(self, request: web.Request) -> web.Response:
-        """Handle admin multipart/form-data upload (`file` <= 15 MB, optional crop/name/collection/device)."""
+        """Handle admin multipart/form-data upload into the System Photo Library (`file` <= 15 MB)."""
         user = request.get("hass_user")
         if user is None or not getattr(user, "is_admin", False):
             return web.json_response(
@@ -846,10 +827,6 @@ class LatterWallpaperUploadView(HomeAssistantView):
                 {"error": "Multipart 'file' field is missing or empty"},
                 status=HTTPStatus.BAD_REQUEST,
             )
-
-        coord, coord_err = _resolve_upload_coordinator(self.hass, form)
-        if coord_err is not None:
-            return coord_err
 
         raw_bytes = form.raw_bytes
         try:
@@ -880,26 +857,18 @@ class LatterWallpaperUploadView(HomeAssistantView):
             if sys_obj is not None and sys_obj.url_signer is not None
             else None
         )
-        system_wallpapers = await self.hass.async_add_executor_job(
-            lambda: list_wallpaper_catalog(
-                self.hass,
-                "system",
-                "",
-                sign_resource=sys_signer,
-                display_shape="square",
-            )
+        system_wallpapers = list_wallpaper_catalog(
+            self.hass,
+            "system",
+            "",
+            sign_resource=sys_signer,
+            display_shape="square",
         )
-        photo_collections = await self.hass.async_add_executor_job(
-            list_photo_collections
-        )
+        photo_collections = list_photo_collections()
 
-        if coord is not None:
-            wallpapers = await _async_apply_uploaded_wallpaper(
-                self.hass, coord, source_id
-            )
-        else:
-            wallpapers = system_wallpapers
-            notify_studio_subscribers(self.hass)
+        if form.collection_id:
+            _rebind_collection_pool_coordinators_on_upload(self.hass)
+        notify_studio_subscribers(self.hass)
 
         photo_entry = next(
             (w for w in system_wallpapers if w.get("id") == source_id), saved_photo
@@ -911,7 +880,7 @@ class LatterWallpaperUploadView(HomeAssistantView):
                 "filename": out_filename,
                 "photo": photo_entry,
                 "photo_collections": photo_collections,
-                "wallpapers": wallpapers,
+                "wallpapers": system_wallpapers,
                 "system_wallpapers": system_wallpapers,
             }
         )

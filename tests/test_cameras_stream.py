@@ -12,7 +12,10 @@ from homeassistant.exceptions import HomeAssistantError
 from PIL import Image
 import pytest
 
-from custom_components.latter.cameras import stream_hub as cameras_mod
+from custom_components.latter.cameras import (
+    stream_hub as cameras_mod,
+    transcode as transcode_mod,
+)
 from custom_components.latter.cameras.stream_hub import LatterCameraStreamHub
 from custom_components.latter.cameras.transcode import (
     MAX_CONCURRENT_VIDEO_INGESTS,
@@ -113,7 +116,7 @@ async def test_rtsp_tier_1_ingest_fanout_and_zero_copy(
         images={"camera.front_door": HomeAssistantError("primer disabled")},
         streams={"camera.front_door": "rtsp://10.0.0.10/front"},
     )
-    monkeypatch.setattr(cameras_mod.shutil, "which", lambda _cmd: "/usr/bin/ffmpeg")
+    monkeypatch.setattr(transcode_mod.shutil, "which", lambda _cmd: "/usr/bin/ffmpeg")
 
     frame_a = _make_baseline_420_jpeg(464, 256)
     frame_b = _make_baseline_420_jpeg(464, 256)
@@ -382,7 +385,7 @@ async def test_cold_rtsp_snapshot_primer_and_lru_idle_eviction(
             "camera.cam_two": "rtsp://10.0.0.99/two",
         },
     )
-    monkeypatch.setattr(cameras_mod.shutil, "which", lambda _cmd: "/usr/bin/ffmpeg")
+    monkeypatch.setattr(transcode_mod.shutil, "which", lambda _cmd: "/usr/bin/ffmpeg")
 
     release_rtsp = asyncio.Event()
 
@@ -468,7 +471,7 @@ async def test_offline_stream_fast_fail_grid_429_and_rtsp_fallback(
         monkeypatch, images={"camera.dead": RuntimeError("camera down")}
     )
     monkeypatch.setattr(ha_camera, "async_get_mjpeg_stream", None, raising=False)
-    monkeypatch.setattr(cameras_mod.shutil, "which", lambda _cmd: "/usr/bin/ffmpeg")
+    monkeypatch.setattr(transcode_mod.shutil, "which", lambda _cmd: "/usr/bin/ffmpeg")
 
     hub = LatterCameraStreamHub(hass, max_concurrent_ingests=1, idle_timeout_s=0.1)
     try:
@@ -636,7 +639,7 @@ async def test_native_snapshot_no_size_hints_and_restart_holdback(
         streams={"camera.porch": "rtsp://10.0.0.20/porch"},
     )
     monkeypatch.setattr(ha_camera, "async_get_image", _spy_get_image)
-    monkeypatch.setattr(cameras_mod.shutil, "which", lambda _cmd: "/usr/bin/ffmpeg")
+    monkeypatch.setattr(transcode_mod.shutil, "which", lambda _cmd: "/usr/bin/ffmpeg")
 
     # 1) RTSP Tier 1: warm Grid (224x144) -> Single (464x464) holds back stale Grid frame until restarted FFmpeg emits
     grid_frame = _make_baseline_420_jpeg(224, 128)
@@ -790,7 +793,7 @@ async def test_grid_primer_warm_single_and_restart_holdback(
             "camera.side_yard": "rtsp://10.0.0.1/side_yard",
         },
     )
-    monkeypatch.setattr(cameras_mod.shutil, "which", lambda _cmd: "/usr/bin/ffmpeg")
+    monkeypatch.setattr(transcode_mod.shutil, "which", lambda _cmd: "/usr/bin/ffmpeg")
 
     rtsp_16x9_grid = _make_bright_baseline_jpeg(336, 192)
     rtsp_4x3_grid = _make_bright_baseline_jpeg(336, 256)

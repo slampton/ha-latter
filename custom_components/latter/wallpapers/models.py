@@ -16,7 +16,10 @@ from ..const import (
     DAY_NIGHT_SKY_NATIVE_URL as DAY_NIGHT_SKY_NATIVE_URL,
     DAY_NIGHT_SKY_PRESET_ID as DAY_NIGHT_SKY_PRESET_ID,
 )
-from ..media_cache import validate_pil_image_dimensions
+from ..media_cache import (
+    flatten_image_to_rgb as flatten_image_to_rgb,
+    validate_pil_image_dimensions,
+)
 
 if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
@@ -307,7 +310,7 @@ def crop_and_fit_image(
     crop_zoom: float = 1.0,
 ) -> Image.Image:
     """Focal-point cover crop & Lanczos resize guaranteeing zero black bars on any aspect ratio."""
-    rgb = img if img.mode == "RGB" else img.convert("RGB")
+    rgb = flatten_image_to_rgb(img)
     src_w, src_h = rgb.size
     target_w = max(_MIN_CROP_DIM, min(_MAX_RENDER_DIM, int(dst_w)))
     target_h = max(_MIN_CROP_DIM, min(_MAX_RENDER_DIM, int(dst_h)))
@@ -418,7 +421,7 @@ def render_builtin_preset_image(
     img_path = BUILTIN_WALLPAPERS_DIR / fname
     with Image.open(img_path) as img:
         validate_pil_image_dimensions(img)
-        rgb = img.convert("RGB")
+        rgb = flatten_image_to_rgb(img)
         if rgb.size == (w, h):
             return rgb.copy()
         return ImageOps.fit(rgb, (w, h), method=Image.Resampling.LANCZOS, centering=(0.5, 0.5))

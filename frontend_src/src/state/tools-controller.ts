@@ -660,9 +660,15 @@ export class ToolsController implements ToolsControllerContract {
     }
   }
 
-  async exportBackup(explicitSubentryId?: string): Promise<void> {
+  async exportBackup(explicitSubentryId?: string, forceScope?: StudioScope): Promise<void> {
     try {
       const dateStr = new Date().toISOString().slice(0, 10);
+      if (forceScope === "system") {
+        const { bundle } = await this.store.ws.exportBackup("system");
+        triggerJsonDownload(`latter-system-backup-${dateStr}.json`, bundle);
+        this.store.showToast("Downloaded the System backup");
+        return;
+      }
       if (explicitSubentryId) {
         const { bundle } = await this.store.ws.exportBackup("device", explicitSubentryId);
         const slug = String(
@@ -760,7 +766,7 @@ export class ToolsController implements ToolsControllerContract {
         danger: true,
         blastRadiusCount: blastCount,
         onDownloadBackupFirst: () => {
-          void this.exportBackup(scope === "device" ? targetId : undefined);
+          void this.exportBackup(scope === "device" ? targetId : undefined, scope);
         },
         onConfirm: async () => {
           await this.restoreFromUploadedFile();

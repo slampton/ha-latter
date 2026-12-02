@@ -377,12 +377,11 @@ export class StudioWsClient {
   }
 
   async uploadWallpaperMultipart(options: {
-    scope: StudioScope;
-    subentryId?: string;
     file: File;
     name?: string;
     crop?: PhotoCrop;
     collectionId?: string;
+    signal?: AbortSignal;
     onProgress?: (percent: number) => void;
   }): Promise<UploadWallpaperResult> {
     if (!options.file) {
@@ -391,17 +390,13 @@ export class StudioWsClient {
     if (options.file.size > MAX_WALLPAPER_UPLOAD_BYTES) {
       throw new Error("Photo must be 15 MB or smaller");
     }
-    if (options.scope === "device" && !options.subentryId) {
-      throw new Error("Choose a Device before uploading a Device wallpaper");
+    if (options.signal?.aborted) {
+      throw new Error("Wallpaper upload was canceled");
     }
 
     const UPLOAD_PATH = "/api/latter/wallpaper/upload";
     const form = new FormData();
     form.append("file", options.file, options.file.name || "photo.jpg");
-    form.append("scope", options.scope);
-    if (options.subentryId) {
-      form.append("subentry_id", options.subentryId);
-    }
     if (options.name && options.name.trim()) {
       form.append("name", options.name.trim());
     }
@@ -416,7 +411,19 @@ export class StudioWsClient {
 
     const sendOnce = (bearerToken: string) =>
       new Promise<{ status: number; body: Record<string, unknown> | null }>((resolve, reject) => {
+        if (options.signal?.aborted) {
+          reject(new Error("Wallpaper upload was canceled"));
+          return;
+        }
         const xhr = new XMLHttpRequest();
+        const onAbortSignal = () => {
+          xhr.abort();
+        };
+        const cleanupAbort = () => {
+          options.signal?.removeEventListener("abort", onAbortSignal);
+        };
+        options.signal?.addEventListener("abort", onAbortSignal, { once: true });
+
         xhr.open("POST", UPLOAD_PATH, true);
         xhr.setRequestHeader("Authorization", `Bearer ${bearerToken}`);
         xhr.responseType = "json";
@@ -429,6 +436,7 @@ export class StudioWsClient {
           };
         }
         xhr.onload = () => {
+          cleanupAbort();
           const body =
             xhr.response && typeof xhr.response === "object"
               ? (xhr.response as Record<string, unknown>)
@@ -436,12 +444,15 @@ export class StudioWsClient {
           resolve({ status: xhr.status, body });
         };
         xhr.onerror = () => {
+          cleanupAbort();
           reject(new Error("Network error while uploading wallpaper"));
         };
         xhr.ontimeout = () => {
+          cleanupAbort();
           reject(new Error("Wallpaper upload timed out"));
         };
         xhr.onabort = () => {
+          cleanupAbort();
           reject(new Error("Wallpaper upload was canceled"));
         };
         xhr.send(form);

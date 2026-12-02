@@ -456,7 +456,7 @@ function paintStudioCropCanvasesNow(
       "latter-edit-crop-canvas",
     ) as HTMLCanvasElement | null;
     if (editCanvas && photo) {
-      const srcUrl = photo.orig_url || photo.thumb_url || photo.preview_url || "";
+      const srcUrl = photo.orig_url || photo.thumb_url || "";
       const preview = getOrLoadPhotoPreview(srcUrl, () => {
         if (store.photoEditModal.open && store.host.isConnected) {
           scheduleCropCanvasPaint(renderRoot, store, true);
@@ -875,6 +875,7 @@ export function renderPhotoUploadDialog(store: StudioStore): TemplateResult {
               @pointermove=${ptr.onPointerMove}
               @pointerup=${ptr.onPointerUp}
               @pointercancel=${ptr.onPointerUp}
+              @lostpointercapture=${ptr.onPointerUp}
               @keydown=${(ev: KeyboardEvent) =>
                 handleCropCanvasKeyDown(
                   ev,
@@ -1144,7 +1145,7 @@ export function renderPhotoUploadDialog(store: StudioStore): TemplateResult {
       <div class="dialog-actions">
         <button
           type="button"
-          ?disabled=${modal.uploading}
+          ?disabled=${uploadBusy}
           @click=${close}
           class="btn btn-secondary"
         >
@@ -1153,7 +1154,7 @@ export function renderPhotoUploadDialog(store: StudioStore): TemplateResult {
         <button
           type="button"
           id="btn-upload-submit-all"
-          ?disabled=${modal.uploading || modal.files.length === 0}
+          ?disabled=${uploadBusy || modal.files.length === 0}
           @click=${() => void store.entity.uploadAllStagedPhotos()}
           class="btn btn-primary"
         >
@@ -1223,7 +1224,7 @@ export function renderPhotoEditDialog(store: StudioStore): TemplateResult {
   const ptr = attachCropPointerHandlers(
     () => store.photoEditModal.crop,
     () => {
-      const srcUrl = photo?.orig_url || photo?.thumb_url || photo?.preview_url || "";
+      const srcUrl = photo?.orig_url || photo?.thumb_url || "";
       const cached = srcUrl ? loadedImageCache.get(srcUrl) : null;
       return {
         width: cached?.naturalWidth || photo?.width || canvasSize.width,
@@ -1286,12 +1287,13 @@ export function renderPhotoEditDialog(store: StudioStore): TemplateResult {
                 @pointermove=${ptr.onPointerMove}
                 @pointerup=${ptr.onPointerUp}
                 @pointercancel=${ptr.onPointerUp}
+                @lostpointercapture=${ptr.onPointerUp}
                 @keydown=${(ev: KeyboardEvent) =>
                   handleCropCanvasKeyDown(
                     ev,
                     () => store.photoEditModal.crop,
                     () => {
-                      const srcUrl = photo?.orig_url || photo?.thumb_url || photo?.preview_url || "";
+                      const srcUrl = photo?.orig_url || photo?.thumb_url || "";
                       const cached = srcUrl ? loadedImageCache.get(srcUrl) : null;
                       return {
                         width: cached?.naturalWidth || photo?.width || canvasSize.width,

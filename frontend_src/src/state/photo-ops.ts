@@ -45,7 +45,6 @@ export {
 export function isPhotoUploaded(photo: PhotoItem): boolean {
   return (
     photo.kind === "uploaded" ||
-    photo.kind === "upload" ||
     photo.source_kind === "upload" ||
     photo.source_kind === "media_import" ||
     Boolean(photo.deletable)
@@ -200,6 +199,15 @@ export function revokeAllStagedPhotoUploads(files: readonly StagedUploadPhoto[])
 }
 
 let stagedUploadSeq = 0;
+let activeUploadAbortController: AbortController | null = null;
+let mediaBrowseSeq = 0;
+
+export function abortActivePhotoUploadOp(): void {
+  if (activeUploadAbortController) {
+    activeUploadAbortController.abort();
+    activeUploadAbortController = null;
+  }
+}
 
 export function openPhotoUploadModalOp(
   store: StudioStoreContext,
@@ -219,7 +227,7 @@ export function openPhotoUploadModalOp(
 }
 
 export function closePhotoUploadModalOp(store: StudioStoreContext): void {
-  if (store.photoUploadModal.uploading) return;
+  if (store.photoUploadModal.uploading || store.photoUploadModal.creatingCollection) return;
   revokeStagedUrls(store.photoUploadModal.files);
   store.photoUploadModal = emptyPhotoUploadModalState();
   store.host.requestUpdate();
@@ -304,27 +312,29 @@ export async function uploadAllStagedPhotosOp(store: StudioStoreContext): Promis
   store.host.requestUpdate();
 
   const uploadedIds: string[] = [];
-  const total = modal.files.length;
   const colId = modal.collectionId || "";
   const onComplete = modal.onComplete;
+  const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+  activeUploadAbortController = controller;
 
   try {
-    for (let i = 0; i < total; i += 1) {
-      const item = modal.files[i];
-      if (!item) continue;
+    let completedCount = 0;
+    while (store.photoUploadModal.files.length > 0) {
+      const item = store.photoUploadModal.files[0];
+      if (!item) break;
       store.photoUploadModal = {
         ...store.photoUploadModal,
-        currentIndex: i + 1,
+        currentIndex: completedCount + 1,
         currentPercent: 0,
       };
       store.host.requestUpdate();
 
       const res = await store.ws.uploadWallpaperMultipart({
-        scope: "system",
         file: item.file,
         name: item.name.trim() || derivePhotoBaseName(item.file.name),
         crop: normalizePhotoCrop(item.crop),
         collectionId: colId || undefined,
+        signal: controller?.signal,
         onProgress: (pct) => {
           store.photoUploadModal = {
             ...store.photoUploadModal,
@@ -333,20 +343,25 @@ export async function uploadAllStagedPhotosOp(store: StudioStoreContext): Promis
           store.host.requestUpdate();
         },
       });
+      completedCount += 1;
       const createdId = res.photo_id || res.photo?.id || "";
       if (createdId) uploadedIds.push(createdId);
-      if (store.state) {
-        if (res.system_wallpapers) {
-          store.state = {
-            ...store.state,
-            system_wallpapers: res.system_wallpapers,
-            photo_collections: res.photo_collections ?? store.state.photo_collections,
-          };
-        }
+      revokeStagedUrls([item]);
+      const remaining = store.photoUploadModal.files.slice(1);
+      store.photoUploadModal = {
+        ...store.photoUploadModal,
+        files: remaining,
+        activeIndex: Math.min(store.photoUploadModal.activeIndex, Math.max(0, remaining.length - 1)),
+      };
+      if (store.state && res.system_wallpapers) {
+        store.state = {
+          ...store.state,
+          system_wallpapers: res.system_wallpapers,
+          photo_collections: res.photo_collections ?? store.state.photo_collections,
+        };
       }
     }
 
-    revokeStagedUrls(store.photoUploadModal.files);
     store.photoUploadModal = emptyPhotoUploadModalState();
     await store.refreshState();
     store.showToast(
@@ -358,12 +373,19 @@ export async function uploadAllStagedPhotosOp(store: StudioStoreContext): Promis
       onComplete(uploadedIds);
     }
   } catch (err) {
+    if (controller?.signal.aborted && !store.host.isConnected) {
+      return;
+    }
     store.photoUploadModal = {
       ...store.photoUploadModal,
       uploading: false,
     };
     store.host.requestUpdate();
     store.showToast(formatWsError(err, "Photo upload failed"), true);
+  } finally {
+    if (activeUploadAbortController === controller) {
+      activeUploadAbortController = null;
+    }
   }
 }
 
@@ -387,7 +409,7 @@ export function closePhotoEditModalOp(store: StudioStoreContext): void {
   const photo = (store.state?.system_wallpapers || []).find(
     (p) => p.id === store.photoEditModal.photoId,
   );
-  const srcUrl = photo?.orig_url || photo?.thumb_url || photo?.preview_url || "";
+  const srcUrl = photo?.orig_url || photo?.thumb_url || "";
   if (srcUrl) {
     evictPhotoImageCache(srcUrl);
   }
@@ -420,7 +442,7 @@ export async function savePhotoEditModalOp(store: StudioStoreContext): Promise<v
       payload,
       store.activeSubentryId || null,
     );
-    const srcUrl = photo?.orig_url || photo?.thumb_url || photo?.preview_url || "";
+    const srcUrl = photo?.orig_url || photo?.thumb_url || "";
     if (srcUrl) {
       evictPhotoImageCache(srcUrl);
     }
@@ -533,6 +555,9 @@ export function requestDeletePhotoCollectionOp(
           store.photosFilterCollection = VIRTUAL_COLLECTION_ALL;
           store.photosPage = 1;
         }
+        if (store.photosBulkTargetCollectionId === cleanId) {
+          store.photosBulkTargetCollectionId = "";
+        }
         if (res) store.ingestPayload(res, false);
         store.showToast(store.t("photos.deleted_collection_toast"));
       } catch (err) {
@@ -542,10 +567,20 @@ export function requestDeletePhotoCollectionOp(
   });
 }
 
+function evictPhotoUrlsById(store: StudioStoreContext, photoIds: readonly string[]): void {
+  const idSet = new Set(photoIds);
+  for (const photo of store.state?.system_wallpapers || []) {
+    if (!idSet.has(photo.id)) continue;
+    if (photo.orig_url) evictPhotoImageCache(photo.orig_url);
+    if (photo.thumb_url) evictPhotoImageCache(photo.thumb_url);
+  }
+}
+
 export async function deletePhotoOp(store: StudioStoreContext, photoId: string): Promise<void> {
   const cleanId = String(photoId || "").trim();
   if (!cleanId) return;
   try {
+    evictPhotoUrlsById(store, [cleanId]);
     const res = await store.ws.runSystemCommand(
       "delete_photo",
       { photo_id: cleanId },
@@ -589,6 +624,9 @@ export async function bulkUpdatePhotosOp(
   if (options.removeCollection) payload.remove_collection = options.removeCollection;
   if (options.deletePhotos) payload.delete = true;
   try {
+    if (options.deletePhotos) {
+      evictPhotoUrlsById(store, ids);
+    }
     const res = await store.ws.runSystemCommand(
       "bulk_update_photos",
       payload,
@@ -640,15 +678,18 @@ export async function browseMediaFolderOp(
   root?: string,
   subpath?: string,
 ): Promise<void> {
+  const reqSeq = ++mediaBrowseSeq;
   store.mediaImportModal = {
     ...store.mediaImportModal,
     loading: true,
     error: "",
     selectedPaths: [],
+    page: 1,
   };
   store.host.requestUpdate();
   try {
     const res = await store.ws.browseMediaFolder(root, subpath);
+    if (reqSeq !== mediaBrowseSeq || !store.mediaImportModal.open) return;
     const folderLeaf = (res.subpath || "").split("/").filter(Boolean).pop() || res.root || "";
     store.mediaImportModal = {
       ...store.mediaImportModal,
@@ -661,11 +702,13 @@ export async function browseMediaFolderOp(
       folders: res.folders || [],
       images: res.images || [],
       selectedPaths: [],
+      page: 1,
       newCollectionName: store.mediaImportModal.useNewFolderCollection
         ? folderLeaf
         : store.mediaImportModal.newCollectionName,
     };
   } catch (err) {
+    if (reqSeq !== mediaBrowseSeq || !store.mediaImportModal.open) return;
     store.mediaImportModal = {
       ...store.mediaImportModal,
       loading: false,
@@ -690,6 +733,7 @@ export function openMediaImportModalOp(store: StudioStoreContext): void {
 
 export function closeMediaImportModalOp(store: StudioStoreContext): void {
   if (store.mediaImportModal.importing) return;
+  mediaBrowseSeq += 1;
   store.mediaImportModal = emptyMediaImportModalState();
   store.host.requestUpdate();
 }
@@ -835,6 +879,7 @@ export function openPhotoPickerModalOp(store: StudioStoreContext, target: PhotoP
     search: "",
     filterCollection: VIRTUAL_COLLECTION_ALL,
     busy: false,
+    page: 1,
   };
   store.host.requestUpdate();
 }

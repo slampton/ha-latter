@@ -284,7 +284,7 @@ async def test_wallpaper_upload_rbac_limits_and_proxy_views(
     # Missing file rejected (400)
     r_400_empty = await upload_view.post(
         _MultipartRequest(
-            is_admin=True, parts=[_MultipartPart("scope", text_val="system")]
+            is_admin=True, parts=[_MultipartPart("name", text_val="Empty")]
         )
     )
     assert r_400_empty.status == 400
@@ -325,9 +325,9 @@ async def test_wallpaper_upload_rbac_limits_and_proxy_views(
     )
     assert r_422.status == 422
 
-    # Unknown subentry_id on device-scoped upload returns 404
+    # Legacy device-scoped fields (`scope`, `subentry_id`) rejected with 400 (Zero-Legacy)
     jpeg_raw = _make_jpeg_bytes(120, 120)
-    r_404_unknown = await upload_view.post(
+    r_400_legacy = await upload_view.post(
         _MultipartRequest(
             is_admin=True,
             parts=[
@@ -337,15 +337,14 @@ async def test_wallpaper_upload_rbac_limits_and_proxy_views(
             ],
         )
     )
-    assert r_404_unknown.status == 404
+    assert r_400_legacy.status == 400
 
-    # Valid device-scoped upload with crop, name, and collection metadata (200)
+    # Valid System Photo Library upload with crop, name, and collection metadata (200)
     col_rec = create_collection(hass, "Uploads")
-    r_200_dev = await upload_view.post(
+    r_200_lib = await upload_view.post(
         _MultipartRequest(
             is_admin=True,
             parts=[
-                _MultipartPart("subentry_id", text_val=coord.subentry_id),
                 _MultipartPart("crop_x", text_val="0.3"),
                 _MultipartPart("crop_y", text_val="0.7"),
                 _MultipartPart("crop_zoom", text_val="1.5"),
@@ -355,15 +354,14 @@ async def test_wallpaper_upload_rbac_limits_and_proxy_views(
             ],
         )
     )
-    assert r_200_dev.status == 200
-    body_dev = json.loads(r_200_dev.body.decode("utf-8"))
+    assert r_200_lib.status == 200
+    body_dev = json.loads(r_200_lib.body.decode("utf-8"))
     assert body_dev["ok"] is True
     uploaded_src = body_dev["photo_id"]
     assert uploaded_src.startswith("photo:")
     assert body_dev["photo"]["name"] == "Golden Sunset"
     assert body_dev["photo"]["crop"] == {"x": 0.3, "y": 0.7, "zoom": 1.5}
     assert body_dev["photo"]["collections"] == [col_rec["id"]]
-    assert coord.wallpaper_source == uploaded_src
 
     # Proxy serves the uploaded wallpaper & hits LRU cache on second request
     dev_sig = coord.sign_payload_resource(
@@ -428,7 +426,7 @@ async def test_wallpaper_upload_rbac_limits_and_proxy_views(
     with Image.open(io.BytesIO(r_media_ok.body)) as im_thumb:
         assert im_thumb.size == (160, 160)
 
-    # System-scoped upload notifies Studio subscribers cleanly
+    # System Photo Library upload notifies Studio subscribers cleanly
     studio_pushes: list[int] = []
     unsub_studio = register_studio_subscriber(hass, lambda: studio_pushes.append(1))
     try:
@@ -436,7 +434,6 @@ async def test_wallpaper_upload_rbac_limits_and_proxy_views(
             _MultipartRequest(
                 is_admin=True,
                 parts=[
-                    _MultipartPart("scope", text_val="system"),
                     _MultipartPart("file", file_bytes=jpeg_raw, filename="sys_notify.jpg"),
                 ],
             )
@@ -461,6 +458,13 @@ async def test_wallpaper_upload_rbac_limits_and_proxy_views(
     assert r_media_trav.status == 404
 
     # 720x720 square display manifest serves native 720x720 album art and 720x720 wallpapers
+    coord.update_device_config(
+        {
+            **coord.device_data,
+            "wallpaper_mode": "single",
+            "wallpaper_source": uploaded_src,
+        }
+    )
     coord._runtime.hello_manifest = {
         "v": 2,
         "contract": 3,

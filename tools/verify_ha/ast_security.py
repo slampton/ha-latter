@@ -493,6 +493,56 @@ def _check_no_dead_private_aliases(
                         )
 
 
+def _check_backup_system_key_parity(
+    parsed_trees: dict[str, ast.Module],
+    failures: list[str],
+) -> None:
+    """Verify `SYSTEM_SETTING_KEYS | BACKUP_EXTRA_SYSTEM_KEYS == GLOBAL_CONFIG_KEYS` (PIN hash excluded)."""
+    const_tree = parsed_trees.get("custom_components/latter/const.py")
+    cleaners_tree = parsed_trees.get("custom_components/latter/studio/settings_cleaners.py")
+    if const_tree is None or cleaners_tree is None:
+        return
+
+    const_map: dict[str, str] = {}
+    for node in const_tree.body:
+        if isinstance(node, (ast.Assign, ast.AnnAssign)) and isinstance(
+            node.value, ast.Constant
+        ) and isinstance(node.value.value, str):
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            for t in targets:
+                if isinstance(t, ast.Name):
+                    const_map[t.id] = node.value.value
+
+    global_keys: set[str] = set()
+    for node in const_tree.body:
+        if not isinstance(node, (ast.Assign, ast.AnnAssign)) or node.value is None:
+            continue
+        targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+        if any(isinstance(t, ast.Name) and t.id == "GLOBAL_CONFIG_KEYS" for t in targets):
+            for elt in ast.walk(node.value):
+                if isinstance(elt, ast.Name) and elt.id in const_map:
+                    global_keys.add(const_map[elt.id])
+                elif isinstance(elt, ast.Constant) and isinstance(elt.value, str):
+                    global_keys.add(elt.value)
+
+    sys_entity_keys = _extract_string_tuple_assign(cleaners_tree, "SYSTEM_ENTITY_KEYS")
+    sys_setting_keys = _extract_string_tuple_assign(cleaners_tree, "SYSTEM_SETTING_KEYS") | sys_entity_keys
+    backup_extra_keys = _extract_string_tuple_assign(cleaners_tree, "BACKUP_EXTRA_SYSTEM_KEYS")
+    covered = sys_setting_keys | backup_extra_keys
+
+    if "security_pin_hash" in covered or "security_pin_hash" in global_keys:
+        failures.append(
+            "[BACKUP PARITY] security_pin_hash must never appear in GLOBAL_CONFIG_KEYS or backup cleaners"
+        )
+    missing = global_keys - covered
+    extra = covered - global_keys
+    if missing or extra:
+        failures.append(
+            "[BACKUP PARITY] SYSTEM_SETTING_KEYS | BACKUP_EXTRA_SYSTEM_KEYS != GLOBAL_CONFIG_KEYS "
+            f"(missing={sorted(missing)}, extra={sorted(extra)})"
+        )
+
+
 def check_ast_and_runtime_invariants(
     root: Path,
     parsed_trees: dict[str, ast.Module],
@@ -532,5 +582,6 @@ def check_ast_and_runtime_invariants(
     _check_hass_data_and_entity_naming(parsed_trees, failures)
     _check_area_sync_and_verbs(latter_dir, parsed_trees, failures)
     _check_diagnostics_redaction(parsed_trees, failures)
+    _check_backup_system_key_parity(parsed_trees, failures)
     _check_services_and_rpc_split(latter_dir, parsed_trees, failures)
     _check_http_and_runtime_sources(root, latter_dir, all_latter_py, failures)

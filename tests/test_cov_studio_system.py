@@ -1150,9 +1150,29 @@ async def test_system_commands_groups_batch_pin_doorbell_and_announcements(
     assert conn.errors[-1][1] == "invalid_format"
     conn.errors.clear()
 
-    intercom_mock = AsyncMock()
+    # No linked door speaker -> not_supported
+    await _sys(
+        "test_doorbell_speaker",
+        {
+            "subentry_id": coord.subentry_id,
+            "camera_entity": "camera.front_door",
+            "message": "Please leave it by the gate",
+        },
+    )
+    assert conn.errors[-1][1] == "not_supported"
+    conn.errors.clear()
+
+    speak_mock = AsyncMock()
     with monkeypatch.context() as mp:
-        mp.setattr(system_commands, "async_execute_doorbell_intercom", intercom_mock)
+        mp.setattr(
+            system_commands,
+            "resolve_doorbell_targets",
+            lambda _h, _c, _ov: {
+                "door_speaker": "media_player.front_door_speaker",
+                "tts_lead_in": True,
+            },
+        )
+        mp.setattr(system_commands, "async_speak_to_doorbell_speaker", speak_mock)
         res_db = await _sys(
             "test_doorbell_speaker",
             {
@@ -1162,12 +1182,11 @@ async def test_system_commands_groups_batch_pin_doorbell_and_announcements(
             },
         )
     assert res_db and res_db["success"] is True
-    intercom_mock.assert_awaited_once_with(
+    speak_mock.assert_awaited_once_with(
         hass,
-        coord,
-        action="talk_message",
-        camera_entity="camera.front_door",
-        message="Please leave it by the gate",
+        "media_player.front_door_speaker",
+        "Please leave it by the gate",
+        tts_lead_in=True,
     )
 
     calls = get_service_calls(hass)

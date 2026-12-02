@@ -19,10 +19,6 @@ MAX_MULTIPART_PARTS: Final = 16
 MAX_MULTIPART_TEXT_BYTES: Final = 1024
 
 _MAX_MASK_CACHE_ENTRIES: Final = 16
-_LARGE_FRAME_PIXELS: Final = 300_000
-_ROT_90: Final = 90
-_ROT_180: Final = 180
-_ROT_270: Final = 270
 
 type ImageCacheKey = tuple[str, int, int, bool, float]
 
@@ -32,6 +28,22 @@ TRANSCODE_SEMAPHORE: Final = threading.BoundedSemaphore(4)
 _ARTWORK_LRU_CACHE: OrderedDict[ImageCacheKey, bytes] = OrderedDict()
 _THUMB_LRU_CACHE: OrderedDict[ImageCacheKey, bytes] = OrderedDict()
 _CIRCULAR_MASK_CACHE: dict[tuple[int, int], tuple[Image.Image, Image.Image]] = {}
+
+
+def flatten_image_to_rgb(img: Image.Image) -> Image.Image:
+    """Convert any PIL image (including RGBA/LA/PA/palette transparency) to RGB over black."""
+    if img.mode == "RGB":
+        return img
+    has_alpha = (
+        img.mode in ("RGBA", "LA", "PA")
+        or (img.mode == "P" and "transparency" in img.info)
+        or (img.mode == "RGBa")
+    )
+    if has_alpha:
+        rgba = img.convert("RGBA")
+        bg = Image.new("RGBA", rgba.size, (0, 0, 0, 255))
+        return Image.alpha_composite(bg, rgba).convert("RGB")
+    return img.convert("RGB")
 
 
 def validate_pil_image_dimensions(img: Image.Image) -> None:
@@ -83,8 +95,6 @@ def transcode_to_baseline_jpeg(
     height: int,
     circular_mask: bool = False,
     darken: float = 1.0,
-    rotate_deg: int = 0,
-    fast_live: bool = False,
 ) -> bytes:
     """Decode any image format, resize to `(width, height)`, and encode non-progressive Baseline JPEG."""
     with TRANSCODE_SEMAPHORE, Image.open(io.BytesIO(raw_bytes)) as img:
@@ -92,21 +102,11 @@ def transcode_to_baseline_jpeg(
         if img.format == "JPEG":
             draft_dim = max(int(width), int(height)) * 2
             img.draft("RGB", (draft_dim, draft_dim))
-        img_rgb = img.convert("RGB")
-        if rotate_deg == _ROT_90:
-            img_rgb = img_rgb.transpose(Image.Transpose.ROTATE_270)
-        elif rotate_deg == _ROT_180:
-            img_rgb = img_rgb.transpose(Image.Transpose.ROTATE_180)
-        elif rotate_deg == _ROT_270:
-            img_rgb = img_rgb.transpose(Image.Transpose.ROTATE_90)
+        img_rgb = flatten_image_to_rgb(img)
         fitted = ImageOps.fit(
             img_rgb,
             (width, height),
-            method=(
-                Image.Resampling.BILINEAR
-                if fast_live
-                else Image.Resampling.LANCZOS
-            ),
+            method=Image.Resampling.LANCZOS,
             centering=(0.5, 0.5),
         )
         if darken < 1.0:
@@ -116,12 +116,11 @@ def transcode_to_baseline_jpeg(
             fitted = Image.composite(fitted, black_bg, mask)
 
         out = io.BytesIO()
-        live_quality = 72 if (width * height > _LARGE_FRAME_PIXELS) else 80
         fitted.save(
             out,
             format="JPEG",
-            quality=live_quality if fast_live else 85,
-            optimize=not fast_live,
+            quality=85,
+            optimize=True,
             progressive=False,
             subsampling=2,
         )

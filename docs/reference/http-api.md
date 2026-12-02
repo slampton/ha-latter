@@ -13,10 +13,10 @@ Latter stores a 256-bit HMAC secret in `.storage/latter.site` (rotatable anytime
 | Endpoint / Resource | Auth / Expiry Mode | Lifetime | Signed Canonical Resource / Check |
 | :--- | :--- | :--- | :--- |
 | **Artwork** | Day-bucketed HMAC | 48 h (2–3 days to UTC midnight) | `artwork\|<w>\|<h>\|<shape>` |
-| **Wallpaper / Photo frame** (device & Studio preview) | Day-bucketed HMAC | 48 h (2–3 days to UTC midnight) | `wallpaper:<src>\|<w>\|<h>\|<shape>\|<crop_hash>` |
-| **Camera snapshot** (device & Studio preview) | Day-bucketed / `600 s` Studio HMAC | 48 h device / 10 min Studio | `camera:<entity_id>\|<w>\|<h>\|<shape>` |
-| **Camera live MJPEG stream** (single) | Day-bucketed HMAC | 48 h | `camera_stream:<entity_id>\|<w>\|<h>\|<fit>` |
-| **Camera live MJPEG grid** (2×2) | Day-bucketed HMAC | 48 h | `camera_grid:<allowlist_hash>\|<w>\|<h>` |
+| **Wallpaper / Photo frame** (device & Studio preview) | Day-bucketed HMAC | 48 h (2–3 days to UTC midnight) | `wallpaper:<src>\|<w>\|<h>\|<shape>\|<mode>` |
+| **Camera snapshot** (device & Studio preview) | Day-bucketed / `600 s` Studio HMAC | 48 h device / 10 min Studio | `camera:<entity_id>\|<w>\|<h>\|<shape>` or `camera_allow:<allowlist_hash>\|<w>\|<h>\|<shape>` |
+| **Camera live MJPEG stream** (single) | Day-bucketed HMAC | 48 h | `camera_stream:<allowlist_hash>\|<max_w>\|<max_h>\|<max_fps>` |
+| **Camera live MJPEG grid** (2×2 & `single_frame=1`) | Day-bucketed HMAC | 48 h | `camera_stream:<allowlist_hash>\|<max_w>\|<max_h>\|<max_fps>` |
 | **Doorbell camera audio** | Exact-expiry HMAC | 10 minutes | `camera_audio:<entity_id>\|<nr>\|<fmt>` |
 | **Studio photo upload** | HA Admin `Bearer` | Current admin session | `requires_auth = True` + `hass_user.is_admin` |
 
@@ -54,15 +54,15 @@ Serves a baseline-JPEG snapshot from a configured camera (or a `600 s` signed St
 
 ### 5. `GET /api/latter/camera_stream/{target_device}`
 Streams live baseline-JPEG frames (`multipart/x-mixed-replace`) for a single configured camera via `CameraStreamHub`.
-- **Query params:** `sig` (**required**), `entity_id`, `w`, `h`, `fit` (`contain` \| `cover`), `fps`, optional `rot`.
+- **Query params:** `sig` (**required**), `entity_id`, `w`, `h`, `fit` (`contain` \| `fill`), `fps`, optional `rot` (`0` \| `90` \| `180` \| `270`).
 
 ### 6. `GET /api/latter/camera_grid/{target_device}`
-Streams a server-composited `2×2` baseline-JPEG quad view (`multipart/x-mixed-replace`) across up to 4 configured cameras for the on-device **Cameras → Grid** tab.
-- **Query params:** `sig` (**required**, binding the Device's camera allowlist hash, `w`, and `h`), `cams` (comma-separated `camera.*` entities, validated against the allowlist), `w`, `h`, `fps`.
+Streams a server-composited `2×2` baseline-JPEG quad view (`multipart/x-mixed-replace`) across up to 4 configured cameras for the on-device **Cameras → Grid** tab, or returns a single composited `image/jpeg` when `single_frame=1` is passed (used in `Snapshots` mode).
+- **Query params:** `sig` (**required**, binding the Device's `camera_stream:` allowlist hash and video caps), `cameras` (comma-separated `camera.*` entities, validated against the allowlist), `w`, `h`, `fps`, `fit` (`contain` \| `fill`), optional `single_frame` (`1` \| `true`).
 
 ### 7. `GET /api/latter/camera_audio/{target_device}` *(experimental)*
-Streams a camera's RTSP/HTTP audio through `ffmpeg` (`-protocol_whitelist`, `-t 120`, `-rw_timeout 5000000`) at the device manifest's sample rate (`48 kHz` mono FLAC/WAV on current boards), minted on demand by `doorbell.py` and dispatched to `media_player.play_media` (at most 2 concurrent streams system-wide; `429` when full).
+Streams a camera's RTSP/HTTP audio through `ffmpeg` (`-protocol_whitelist`, `-t 120`, `-rw_timeout 5000000`) at the device manifest's sample rate (`48 kHz` mono FLAC/WAV on current boards), managed per-`hass` by `CameraAudioStreamManager` (`cameras/audio_streams.py`, at most 2 concurrent streams system-wide; `429` when full; reaped cleanly on `listen_stop`, disconnect, unload, and `EVENT_HOMEASSISTANT_STOP`).
 - **Query params:** `sig` (**required**, binding `entity_id`, `nr`, `fmt`), `entity_id`, `nr` (`strong` \| `light` \| `off`), `fmt` (`flac` \| `wav`).
 
 ### Studio Static Mount
-Latter Studio serves its content-hashed admin `panel_custom` bundle (`latter-studio.js` + lazy `latter-studio-mdi.js` + precompressed `.gz`/`.br` siblings) from a versioned static mount (`/latter_ui_<ver>`). Aside from `POST /api/latter/wallpaper/upload`, Studio communicates exclusively over admin-gated WebSocket commands (`latter/system/*` and `latter/device/*`, version-locked via `STUDIO_REV = 54`). Integration brand icons live in `custom_components/latter/brand/` and are served natively by Home Assistant.
+Latter Studio serves its content-hashed admin `panel_custom` bundle (`latter-studio.js` + lazy `latter-studio-mdi.js` + precompressed `.gz`/`.br` siblings) from a versioned static mount (`/latter_ui_<ver>`). Aside from `POST /api/latter/wallpaper/upload`, Studio communicates exclusively over admin-gated WebSocket commands (`latter/system/*` and `latter/device/*`, version-locked via `STUDIO_REV = 57`). Integration brand icons live in `custom_components/latter/brand/` and are served natively by Home Assistant.

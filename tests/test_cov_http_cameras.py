@@ -24,6 +24,10 @@ from custom_components.latter.cameras import (
     stream_hub as hub_mod,
     transcode as transcode_mod,
 )
+from custom_components.latter.cameras.audio_streams import (
+    async_shutdown_doorbell_streams,
+    get_camera_audio_manager,
+)
 from custom_components.latter.cameras.capabilities import (
     _resolve_platform_and_stream_kind,
     resolve_camera_capabilities,
@@ -43,11 +47,14 @@ from custom_components.latter.cameras.transcode import (
     _apply_rotation,
     _draw_centered_line,
     _load_tile_font,
+    async_resolve_ffmpeg_binary,
+    async_terminate_ffmpeg_process,
     build_ffmpeg_video_cmd,
     compose_grid_frame,
     compute_contain_size,
     format_mjpeg_chunk,
     inspect_jpeg_header,
+    is_allowed_stream_url,
     transcode_camera_frame,
 )
 from custom_components.latter.const import (
@@ -73,10 +80,7 @@ from custom_components.latter.http.camera_views import (
     _AudioStreamConfig,
     _build_camera_audio_ffmpeg_cmd,
     _clamp_video_query_dim,
-    _is_allowed_stream_url,
     _parse_grid_requested_cameras,
-    _terminate_ffmpeg_process,
-    async_shutdown_doorbell_streams,
 )
 from custom_components.latter.http.proxy_views import (
     LatterArtworkTranscoderView,
@@ -1014,8 +1018,8 @@ async def test_wallpaper_views_proxy_and_upload_edge_branches(
         )
         assert r_413_txt.status == 413
 
-        # c) Unknown `device_slug` -> 404
-        r_404_slug = await upload_view.post(
+        # c) Legacy `device_slug` field rejected with HTTP 400 (System Photo Library only)
+        r_400_slug = await upload_view.post(
             _MultipartRequestStub(
                 parts=[
                     _MultipartPart("device_slug", text_val="ghost_panel"),
@@ -1023,22 +1027,54 @@ async def test_wallpaper_views_proxy_and_upload_edge_branches(
                 ]
             )
         )
-        assert r_404_slug.status == 404
+        assert r_400_slug.status == 400
 
-        # d) System-scoped upload with unknown field + nested MultipartReader skipped -> 200 + Studio notify
+        # d) Nested MultipartReader & unknown multipart fields rejected with HTTP 400
+        nested_stub = _NestedMultipartStub()
+        r_400_nested = await upload_view.post(
+            _MultipartRequestStub(
+                parts=[
+                    nested_stub,
+                    _MultipartPart("file", file_bytes=wide_jpeg, filename="nested.jpg"),
+                ]
+            )
+        )
+        assert r_400_nested.status == 400
+        assert nested_stub.released is True
+
+        ignored_part = _MultipartPart("ignored_meta", text_val="noop")
+        r_400_unknown = await upload_view.post(
+            _MultipartRequestStub(
+                parts=[
+                    ignored_part,
+                    _MultipartPart("file", file_bytes=wide_jpeg, filename="unk.jpg"),
+                ]
+            )
+        )
+        assert r_400_unknown.status == 400
+        assert ignored_part.released is True
+
+        # e) Duplicate `file` part rejected with HTTP 400
+        r_400_dup_file = await upload_view.post(
+            _MultipartRequestStub(
+                parts=[
+                    _MultipartPart("file", file_bytes=wide_jpeg, filename="a.jpg"),
+                    _MultipartPart("file", file_bytes=wide_jpeg, filename="b.jpg"),
+                ]
+            )
+        )
+        assert r_400_dup_file.status == 400
+
+        # f) Valid System Photo Library upload -> 200 + Studio notify
         studio_notifies: list[int] = []
         unsub_studio = register_studio_subscriber(
             hass, lambda: studio_notifies.append(1)
         )
-        nested_stub = _NestedMultipartStub()
-        ignored_part = _MultipartPart("ignored_meta", text_val="noop")
         try:
             r_200_sys = await upload_view.post(
                 _MultipartRequestStub(
                     parts=[
-                        _MultipartPart("scope", text_val="system"),
-                        nested_stub,
-                        ignored_part,
+                        _MultipartPart("name", text_val="System Shot"),
                         _MultipartPart("file", file_bytes=wide_jpeg, filename="sys.jpg"),
                     ]
                 )
@@ -1047,25 +1083,9 @@ async def test_wallpaper_views_proxy_and_upload_edge_branches(
             unsub_studio()
         assert r_200_sys.status == 200
         assert len(studio_notifies) == 1
-        assert nested_stub.released is True
-        assert ignored_part.released is True
         body_sys = json.loads(r_200_sys.body.decode("utf-8"))
         created_photo_ids.append(body_sys["photo_id"])
         assert body_sys["wallpapers"] == body_sys["system_wallpapers"]
-
-        # e) Valid explicit `device_slug` resolves coordinator and binds wallpaper -> 200
-        r_200_slug = await upload_view.post(
-            _MultipartRequestStub(
-                parts=[
-                    _MultipartPart("device_slug", text_val=coord.device_slug),
-                    _MultipartPart("file", file_bytes=wide_jpeg, filename="dev.jpg"),
-                ]
-            )
-        )
-        assert r_200_slug.status == 200
-        body_slug = json.loads(r_200_slug.body.decode("utf-8"))
-        created_photo_ids.append(body_slug["photo_id"])
-        assert coord.wallpaper_source == body_slug["photo_id"]
     finally:
         for pid in created_photo_ids:
             delete_photo(hass, pid)
@@ -1080,13 +1100,13 @@ async def test_camera_views_snapshot_stream_grid_and_audio(
 ) -> None:
     """Exercise camera view URL validation, subprocess cleanup, system snapshots, video/grid errors, and audio piping."""
     # 1) Pure helpers & uninitialized checks
-    assert _is_allowed_stream_url(None) is False
-    assert _is_allowed_stream_url("") is False
-    assert _is_allowed_stream_url("   ") is False
-    assert _is_allowed_stream_url("-i rtsp://10.0.0.1/s") is False
-    assert _is_allowed_stream_url("file:///etc/passwd") is False
-    assert _is_allowed_stream_url("rtsp://10.0.0.1/s") is True
-    assert _is_allowed_stream_url("https://10.0.0.1/s") is True
+    assert is_allowed_stream_url(None) is False
+    assert is_allowed_stream_url("") is False
+    assert is_allowed_stream_url("   ") is False
+    assert is_allowed_stream_url("-i rtsp://10.0.0.1/s") is False
+    assert is_allowed_stream_url("file:///etc/passwd") is False
+    assert is_allowed_stream_url("rtsp://10.0.0.1/s") is True
+    assert is_allowed_stream_url("https://10.0.0.1/s") is True
 
     assert _clamp_video_query_dim("invalid", 480) == 480
     assert _parse_grid_requested_cameras("", ["camera.a", "camera.b"]) == [
@@ -1094,38 +1114,37 @@ async def test_camera_views_snapshot_stream_grid_and_audio(
         "camera.b",
     ]
 
-    # _terminate_ffmpeg_process: exited, normal, timeout->kill, ProcessLookupError
+    # async_terminate_ffmpeg_process: exited, normal, timeout->kill, ProcessLookupError
     p_done = _FakeSubproc(returncode=0)
-    await _terminate_ffmpeg_process(p_done, 0.05)  # type: ignore[arg-type]
+    await async_terminate_ffmpeg_process(p_done, 0.05)  # type: ignore[arg-type]
     assert p_done.terminated is False
 
     p_ok = _FakeSubproc()
-    await _terminate_ffmpeg_process(p_ok, 0.2)  # type: ignore[arg-type]
+    await async_terminate_ffmpeg_process(p_ok, 0.2)  # type: ignore[arg-type]
     assert p_ok.terminated is True and p_ok.killed is False
 
     p_hang = _FakeSubproc(hang_terminate=True)
-    await _terminate_ffmpeg_process(p_hang, 0.01)  # type: ignore[arg-type]
+    await async_terminate_ffmpeg_process(p_hang, 0.01)  # type: ignore[arg-type]
     assert p_hang.terminated is True and p_hang.killed is True
 
     p_gone = _FakeSubproc(raise_lookup=True)
-    await _terminate_ffmpeg_process(p_gone, 0.05)  # type: ignore[arg-type]
+    await async_terminate_ffmpeg_process(p_gone, 0.05)  # type: ignore[arg-type]
 
-    # _terminate_ffmpeg_process guards ProcessLookupError raised during kill() after timeout
+    # async_terminate_ffmpeg_process guards ProcessLookupError raised during kill() after timeout
     class _KillGoneSubproc(_FakeSubproc):
         def kill(self) -> None:
             raise ProcessLookupError("exited before kill")
 
     p_kill_gone = _KillGoneSubproc(hang_terminate=True)
-    with monkeypatch.context() as mp:
-        mp.setattr(camera_views, "_PROC_KILL_WAIT_S", 0.02)
-        await _terminate_ffmpeg_process(p_kill_gone, 0.01)  # type: ignore[arg-type]
+    await async_terminate_ffmpeg_process(p_kill_gone, 0.01, kill_wait_s=0.02)  # type: ignore[arg-type]
 
-    # async_shutdown_doorbell_streams terminates tracked procs
+    # async_shutdown_doorbell_streams terminates tracked procs on per-hass CameraAudioStreamManager
+    audio_mgr_init = get_camera_audio_manager(hass)
     p_tracked = _FakeSubproc()
-    camera_views._ACTIVE_DEVICE_STREAMS["sub_shutdown_test"] = p_tracked  # type: ignore[assignment]
+    await audio_mgr_init.async_register_process("sub_shutdown_test", p_tracked)  # type: ignore[arg-type]
     await async_shutdown_doorbell_streams(hass)
     assert p_tracked.terminated is True
-    assert "sub_shutdown_test" not in camera_views._ACTIVE_DEVICE_STREAMS
+    assert audio_mgr_init.has_active_stream("sub_shutdown_test") is False
 
     # Uninitialized snapshot checks
     snap_view = LatterCameraSnapshotView(hass)
@@ -1414,6 +1433,7 @@ async def test_camera_views_snapshot_stream_grid_and_audio(
             f"?entity_id=camera.porch&nr=aggressive&fmt=flac&sig={audio_sig}"
         )
 
+        audio_mgr = get_camera_audio_manager(hass)
         with monkeypatch.context() as mp:
             mp.setattr(
                 ha_ffmpeg,
@@ -1421,20 +1441,20 @@ async def test_camera_views_snapshot_stream_grid_and_audio(
                 lambda _h: SimpleNamespace(binary="/usr/bin/ffmpeg"),
             )
             # Exhaust semaphore -> 429
-            await camera_views._FFMPEG_STREAM_SEMAPHORE.acquire()
-            await camera_views._FFMPEG_STREAM_SEMAPHORE.acquire()
+            await audio_mgr.semaphore.acquire()
+            await audio_mgr.semaphore.acquire()
             try:
                 r_audio_429 = await audio_view.get(
                     _make_get_request(audio_url), coord.device_slug
                 )
                 assert r_audio_429.status == 429
             finally:
-                camera_views._FFMPEG_STREAM_SEMAPHORE.release()
-                camera_views._FFMPEG_STREAM_SEMAPHORE.release()
+                audio_mgr.semaphore.release()
+                audio_mgr.semaphore.release()
 
             # Happy path with pre-existing process replaced and audio chunks piped
             prev_proc = _FakeSubproc()
-            camera_views._ACTIVE_DEVICE_STREAMS[coord.subentry_id] = prev_proc  # type: ignore[assignment]
+            await audio_mgr.async_register_process(coord.subentry_id, prev_proc)  # type: ignore[arg-type]
             new_proc = _FakeSubproc([b"fLaC", b"audio_payload"])
             audio_written: list[bytes] = []
 
@@ -1458,7 +1478,7 @@ async def test_camera_views_snapshot_stream_grid_and_audio(
             assert prev_proc.terminated is True
             assert new_proc.terminated is True
             assert b"".join(audio_written) == b"fLaCaudio_payload"
-            assert coord.subentry_id not in camera_views._ACTIVE_DEVICE_STREAMS
+            assert audio_mgr.has_active_stream(coord.subentry_id) is False
 
             # ConnectionResetError and RuntimeError during _async_pipe_ffmpeg_audio
             for err_cls in (ConnectionResetError, RuntimeError):
@@ -1477,7 +1497,7 @@ async def test_camera_views_snapshot_stream_grid_and_audio(
                 mp.setattr(asyncio, "create_subprocess_exec", _spawn_err)
                 mp.setattr(web.StreamResponse, "write", _err_write)
                 r_aborted = await _async_pipe_ffmpeg_audio(
-                    _make_get_request(audio_url), cfg_rtsp, cmd_rtsp
+                    hass, _make_get_request(audio_url), cfg_rtsp, cmd_rtsp
                 )
                 assert r_aborted.status == 200
                 assert err_proc.terminated is True
@@ -1493,11 +1513,11 @@ async def test_camera_views_snapshot_stream_grid_and_audio(
             mp.setattr(web.StreamResponse, "write", _rec_write)
             mp.setattr(camera_views, "_AUDIO_READ_TIMEOUT_S", 0.02)
             r_timeout = await _async_pipe_ffmpeg_audio(
-                _make_get_request(audio_url), cfg_rtsp, cmd_rtsp
+                hass, _make_get_request(audio_url), cfg_rtsp, cmd_rtsp
             )
             assert r_timeout.status == 200
             assert wedged_proc.terminated is True
-            assert coord.subentry_id not in camera_views._ACTIVE_DEVICE_STREAMS
+            assert audio_mgr.has_active_stream(coord.subentry_id) is False
             stall_ev.set()
 
             # Camera-switch self-deadlock regression: Device A switches while both audio slots are full
@@ -1522,14 +1542,14 @@ async def test_camera_views_snapshot_stream_grid_and_audio(
 
             mp.setattr(asyncio, "create_subprocess_exec", _spawn_switch)
             # Occupy 1 slot for another device; Device A occupies the 2nd slot
-            await camera_views._FFMPEG_STREAM_SEMAPHORE.acquire()
+            await audio_mgr.semaphore.acquire()
             try:
                 t_first = asyncio.create_task(
                     audio_view.get(_make_get_request(audio_url), coord.device_slug)
                 )
                 await asyncio.wait_for(stream1_started.wait(), timeout=1.0)
                 await asyncio.sleep(0.01)
-                assert camera_views._FFMPEG_STREAM_SEMAPHORE.locked() is True
+                assert audio_mgr.semaphore.locked() is True
                 # Device A switches cameras -> reaps proc_first BEFORE acquiring semaphore -> 200 (not 429!)
                 r_switched = await audio_view.get(
                     _make_get_request(audio_url), coord.device_slug
@@ -1539,9 +1559,9 @@ async def test_camera_views_snapshot_stream_grid_and_audio(
                 assert proc_second.terminated is True
                 await asyncio.wait_for(t_first, timeout=1.0)
             finally:
-                camera_views._FFMPEG_STREAM_SEMAPHORE.release()
+                audio_mgr.semaphore.release()
 
-            # Cached off-loop shutil.which lookup when ffmpeg manager raises
+            # Cached off-loop shutil.which lookup when ffmpeg manager raises (stored on LatterDomainData)
             which_calls = 0
 
             def _raise_mgr(_h: Any) -> Any:
@@ -1553,11 +1573,12 @@ async def test_camera_views_snapshot_stream_grid_and_audio(
                 return "/usr/local/bin/ffmpeg"
 
             mp.setattr(ha_ffmpeg, "get_ffmpeg_manager", _raise_mgr)
-            mp.setattr(camera_views.shutil, "which", _spy_which)
-            mp.setattr(camera_views, "_FFMPEG_BIN_CHECKED", False)
-            mp.setattr(camera_views, "_CACHED_FFMPEG_BIN", None)
-            assert await camera_views._async_resolve_ffmpeg_binary(hass) == "/usr/local/bin/ffmpeg"
-            assert await camera_views._async_resolve_ffmpeg_binary(hass) == "/usr/local/bin/ffmpeg"
+            mp.setattr(transcode_mod.shutil, "which", _spy_which)
+            domain_data = get_domain_data(hass)
+            domain_data.ffmpeg_bin_checked = False
+            domain_data.cached_ffmpeg_bin = None
+            assert await async_resolve_ffmpeg_binary(hass) == "/usr/local/bin/ffmpeg"
+            assert await async_resolve_ffmpeg_binary(hass) == "/usr/local/bin/ffmpeg"
             assert which_calls == 1
 
         # Silence WAV fallback when stream URL is disallowed
@@ -1569,7 +1590,7 @@ async def test_camera_views_snapshot_stream_grid_and_audio(
         assert r_silence.content_type == "audio/wav"
         assert r_silence.body.startswith(b"RIFF")
     finally:
-        camera_views._ACTIVE_DEVICE_STREAMS.clear()
+        await async_shutdown_doorbell_streams(hass)
         assert await hass.config_entries.async_unload(entry.entry_id) is True
 
 
@@ -1655,14 +1676,14 @@ async def test_stream_hub_rtsp_and_lifecycle_branches(
 
     hub = LatterCameraStreamHub(hass, max_concurrent_ingests=2, idle_timeout_s=5.0)
     try:
-        # 1) _async_resolve_ffmpeg_binary via get_ffmpeg_manager
+        # 1) async_resolve_ffmpeg_binary via get_ffmpeg_manager
         with monkeypatch.context() as mp:
             mp.setattr(
                 ha_ffmpeg,
                 "get_ffmpeg_manager",
                 lambda _h: SimpleNamespace(binary="/opt/bin/ffmpeg"),
             )
-            assert await hub._async_resolve_ffmpeg_binary() == "/opt/bin/ffmpeg"
+            assert await async_resolve_ffmpeg_binary(hass) == "/opt/bin/ffmpeg"
 
         # 2) _async_get_stream_source error, whitespace-empty, and valid URL paths
         async def _flaky_source(_h: Any, eid: str) -> str | None:
@@ -1678,16 +1699,13 @@ async def test_stream_hub_rtsp_and_lifecycle_branches(
             assert await hub._async_get_stream_source("camera.blank_src") is None
             assert await hub._async_get_stream_source("camera.ok_src") == "rtsp://10.0.0.5/live"
 
-        # 3) _async_terminate_proc timeout->kill & ProcessLookupError
-        with monkeypatch.context() as mp:
-            mp.setattr(hub_mod, "_PROC_TERM_TIMEOUT_S", 0.01)
-            mp.setattr(hub_mod, "_PROC_KILL_WAIT_S", 0.05)
-            p_hang = _FakeSubproc(hang_terminate=True)
-            await hub._async_terminate_proc(p_hang)  # type: ignore[arg-type]
-            assert p_hang.terminated is True and p_hang.killed is True
+        # 3) async_terminate_ffmpeg_process timeout->kill & ProcessLookupError
+        p_hang = _FakeSubproc(hang_terminate=True)
+        await async_terminate_ffmpeg_process(p_hang, 0.01, kill_wait_s=0.05)  # type: ignore[arg-type]
+        assert p_hang.terminated is True and p_hang.killed is True
 
-            p_gone = _FakeSubproc(raise_lookup=True)
-            await hub._async_terminate_proc(p_gone)  # type: ignore[arg-type]
+        p_gone = _FakeSubproc(raise_lookup=True)
+        await async_terminate_ffmpeg_process(p_gone, 0.01, kill_wait_s=0.05)  # type: ignore[arg-type]
 
         # 4) Re-subscribe cancels pending idle_task and upgrades profile -> sets restart_event
         install_camera_mocks(
@@ -1847,7 +1865,9 @@ async def test_stream_hub_rtsp_and_lifecycle_branches(
                 hub, "_async_get_stream_source", lambda _e: asyncio.sleep(0, result="rtsp://10.0.0.1/s")
             )
             mp.setattr(
-                hub, "_async_resolve_ffmpeg_binary", lambda: asyncio.sleep(0, result="/usr/bin/ffmpeg")
+                hub_mod,
+                "async_resolve_ffmpeg_binary",
+                lambda _h: asyncio.sleep(0, result="/usr/bin/ffmpeg"),
             )
 
             ing_s1 = CameraIngest(entity_id="camera.step1")

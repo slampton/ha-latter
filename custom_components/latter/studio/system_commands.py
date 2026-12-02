@@ -52,7 +52,10 @@ from ..const import (
     normalize_device_slug,
 )
 from ..coordinator import LatterCoordinator
-from ..doorbell import async_execute_doorbell_intercom
+from ..doorbell import (
+    async_speak_to_doorbell_speaker,
+    resolve_doorbell_targets,
+)
 from ..groups.device_groups import (
     DEFAULT_DEVICE_GROUPS,
     GROUP_ALL_DEVICE_KEYS,
@@ -91,7 +94,9 @@ from ..protocol_policy import hash_security_pin
 from ..wallpapers.media_import import (
     import_media_photos_sync,
     list_media_folder_sync,
+    resolve_media_path,
 )
+from ..wallpapers.models import MAX_MEDIA_IMPORT_BATCH
 from ..wallpapers.store import (
     bulk_update_photos,
     create_collection,
@@ -166,6 +171,15 @@ async def _cmd_save_system_config(
                 "Settings changed in another session; refreshed latest state.",
             )
         live_cfg = get_global_config(hass)
+        if "camera_entities" in updates and "camera_configs" not in updates:
+            raw_cfgs = live_cfg.get("camera_configs")
+            if isinstance(raw_cfgs, Mapping):
+                valid_cams = set(updates["camera_entities"]) if isinstance(updates["camera_entities"], list) else set()
+                pruned_cfgs = {
+                    cid: cfg for cid, cfg in raw_cfgs.items() if cid in valid_cams
+                }
+                if pruned_cfgs != dict(raw_cfgs):
+                    updates["camera_configs"] = pruned_cfgs
         changed = {k: v for k, v in updates.items() if live_cfg.get(k) != v}
         if changed:
             _, changed_keys = await async_save_global_config(hass, changed)
@@ -671,12 +685,20 @@ async def _cmd_test_doorbell_speaker(
     msg = str(body.get("message") or "").strip()
     if not msg:
         raise StudioCommandError("invalid_format", "message is required")
-    await async_execute_doorbell_intercom(
+    target_info = resolve_doorbell_targets(
+        hass, cam_ent, speaker_coord.volume_overrides
+    )
+    door_spk = str(target_info.get("door_speaker") or "").strip()
+    if not door_spk:
+        raise StudioCommandError(
+            "not_supported",
+            f"No door speaker is linked to '{cam_ent}'",
+        )
+    await async_speak_to_doorbell_speaker(
         hass,
-        speaker_coord,
-        action="talk_message",
-        camera_entity=cam_ent,
-        message=msg,
+        door_spk,
+        msg,
+        tts_lead_in=bool(target_info.get("tts_lead_in")),
     )
 
 
@@ -704,6 +726,117 @@ async def _cmd_send_announcement(
     )
 
 
+def _prune_group_baseline_deleted_photos(
+    dev_cfg: dict[str, Any], deleted_ids: set[str]
+) -> bool:
+    """Prune deleted photo IDs from one Device Group baseline dict, returning True when mutated."""
+    changed = False
+    raw_favs = dev_cfg.get(CONF_WALLPAPER_FAVORITES)
+    if isinstance(raw_favs, list):
+        kept_favs = [f for f in raw_favs if f not in deleted_ids]
+        if kept_favs != raw_favs:
+            dev_cfg[CONF_WALLPAPER_FAVORITES] = kept_favs
+            changed = True
+        if dev_cfg.get(CONF_WALLPAPER_MODE) == "custom" and not kept_favs:
+            dev_cfg[CONF_WALLPAPER_MODE] = "off"
+            dev_cfg[CONF_WALLPAPER_SOURCE] = ""
+            dev_cfg[CONF_WALLPAPER_CYCLE_MINUTES] = 0
+            changed = True
+    if (
+        dev_cfg.get(CONF_WALLPAPER_MODE) == "single"
+        and dev_cfg.get(CONF_WALLPAPER_SOURCE) in deleted_ids
+    ):
+        dev_cfg[CONF_WALLPAPER_MODE] = "off"
+        dev_cfg[CONF_WALLPAPER_SOURCE] = ""
+        dev_cfg[CONF_WALLPAPER_CYCLE_MINUTES] = 0
+        changed = True
+    raw_ss = dev_cfg.get(CONF_SCREENSAVER_PHOTO_IDS)
+    if isinstance(raw_ss, list):
+        kept_ss = [f for f in raw_ss if f not in deleted_ids]
+        if kept_ss != raw_ss:
+            dev_cfg[CONF_SCREENSAVER_PHOTO_IDS] = kept_ss
+            changed = True
+        if dev_cfg.get(CONF_SCREENSAVER_PHOTO_MODE) == "custom" and not kept_ss:
+            dev_cfg[CONF_SCREENSAVER_PHOTO_MODE] = "off"
+            dev_cfg[CONF_SCREENSAVER_PHOTO_SOURCE] = ""
+            changed = True
+    if (
+        dev_cfg.get(CONF_SCREENSAVER_PHOTO_MODE) == "single"
+        and dev_cfg.get(CONF_SCREENSAVER_PHOTO_SOURCE) in deleted_ids
+    ):
+        dev_cfg[CONF_SCREENSAVER_PHOTO_MODE] = "off"
+        dev_cfg[CONF_SCREENSAVER_PHOTO_SOURCE] = ""
+        changed = True
+    return changed
+
+
+async def _prune_deleted_photos_from_device_groups(
+    hass: HomeAssistant, deleted_ids: set[str]
+) -> None:
+    """Prune deleted photo IDs from saved Device Group baselines under `system_config_lock`."""
+    if not deleted_ids:
+        return
+    changed_keys: set[str] = set()
+    async with get_system_config_lock(hass):
+        groups = [dict(g) for g in get_device_groups(hass)]
+        any_changed = False
+        for grp in groups:
+            raw_cfg = grp.get("device_config")
+            if not isinstance(raw_cfg, Mapping):
+                continue
+            dev_cfg = dict(raw_cfg)
+            if _prune_group_baseline_deleted_photos(dev_cfg, deleted_ids):
+                grp["device_config"] = dev_cfg
+                any_changed = True
+        if any_changed:
+            _, changed_keys = await async_save_global_config(
+                hass, {CONF_DEVICE_GROUPS: groups}
+            )
+    if changed_keys:
+        await async_broadcast_global_config(hass, changed_keys)
+
+
+async def _prune_deleted_collection_from_device_groups(
+    hass: HomeAssistant, collection_id: str
+) -> None:
+    """Prune a deleted collection from saved Device Group baselines under `system_config_lock`."""
+    changed_keys: set[str] = set()
+    async with get_system_config_lock(hass):
+        groups = [dict(g) for g in get_device_groups(hass)]
+        any_changed = False
+        for grp in groups:
+            raw_cfg = grp.get("device_config")
+            if not isinstance(raw_cfg, Mapping):
+                continue
+            dev_cfg = dict(raw_cfg)
+            mutated = False
+            if (
+                dev_cfg.get(CONF_WALLPAPER_MODE) == "collection"
+                and dev_cfg.get(CONF_WALLPAPER_COLLECTION) == collection_id
+            ):
+                dev_cfg[CONF_WALLPAPER_MODE] = "off"
+                dev_cfg[CONF_WALLPAPER_COLLECTION] = ""
+                dev_cfg[CONF_WALLPAPER_SOURCE] = ""
+                dev_cfg[CONF_WALLPAPER_CYCLE_MINUTES] = 0
+                mutated = True
+            if (
+                dev_cfg.get(CONF_SCREENSAVER_PHOTO_MODE) == "collection"
+                and dev_cfg.get(CONF_SCREENSAVER_PHOTO_COLLECTION) == collection_id
+            ):
+                dev_cfg[CONF_SCREENSAVER_PHOTO_MODE] = "off"
+                dev_cfg[CONF_SCREENSAVER_PHOTO_COLLECTION] = ""
+                mutated = True
+            if mutated:
+                grp["device_config"] = dev_cfg
+                any_changed = True
+        if any_changed:
+            _, changed_keys = await async_save_global_config(
+                hass, {CONF_DEVICE_GROUPS: groups}
+            )
+    if changed_keys:
+        await async_broadcast_global_config(hass, changed_keys)
+
+
 def _prune_wallpaper_deleted_ids(
     coord: LatterCoordinator, merged: dict[str, Any], deleted_ids: set[str]
 ) -> bool:
@@ -716,6 +849,7 @@ def _prune_wallpaper_deleted_ids(
     if coord.wallpaper_mode == "single" and coord.configured_wallpaper_source in deleted_ids:
         merged[CONF_WALLPAPER_MODE] = "off"
         merged[CONF_WALLPAPER_SOURCE] = ""
+        merged[CONF_WALLPAPER_CYCLE_MINUTES] = 0
         coord.current_wallpaper = ""
         coord.set_configured_wallpaper_source("")
         return True
@@ -800,6 +934,7 @@ async def _prune_coordinator_deleted_collection(
             merged[CONF_WALLPAPER_MODE] = "off"
             merged[CONF_WALLPAPER_COLLECTION] = ""
             merged[CONF_WALLPAPER_SOURCE] = ""
+            merged[CONF_WALLPAPER_CYCLE_MINUTES] = 0
             coord.current_wallpaper = ""
             coord.set_configured_wallpaper_source("")
             changed = True
@@ -896,6 +1031,7 @@ async def _cmd_delete_photo_collection(
     deleted = await hass.async_add_executor_job(delete_collection, hass, col_id)
     if not deleted:
         raise StudioCommandError("not_found", f"Unknown collection '{col_id}'")
+    await _prune_deleted_collection_from_device_groups(hass, col_id)
     await _prune_deleted_collection_from_coordinators(hass, col_id)
     extra["deleted_collection_id"] = col_id
     notify_studio_subscribers(hass)
@@ -981,7 +1117,9 @@ async def _cmd_bulk_update_photos(
     except ValueError as err:
         raise StudioCommandError("invalid_format", str(err)) from err
     if res["deleted_ids"]:
-        await _prune_deleted_photos_from_coordinators(hass, set(res["deleted_ids"]))
+        deleted_set = set(res["deleted_ids"])
+        await _prune_deleted_photos_from_device_groups(hass, deleted_set)
+        await _prune_deleted_photos_from_coordinators(hass, deleted_set)
     elif res["updated"] > 0:
         _rebind_collection_pool_coordinators(hass)
     extra["bulk_result"] = res
@@ -1003,6 +1141,7 @@ async def _cmd_delete_photo(
         raise StudioCommandError(
             "not_found", "That photo isn't a deletable custom photo"
         )
+    await _prune_deleted_photos_from_device_groups(hass, {photo_id})
     await _prune_deleted_photos_from_coordinators(hass, {photo_id})
     extra["deleted_photo_id"] = photo_id
     notify_studio_subscribers(hass)
@@ -1049,14 +1188,38 @@ async def _cmd_import_media_photos(
     paths = body.get("paths")
     if not root:
         raise StudioCommandError("invalid_format", "root is required")
+    media_dirs = getattr(hass.config, "media_dirs", None)
+    if not isinstance(media_dirs, Mapping) or root not in media_dirs:
+        raise StudioCommandError(
+            "invalid_format", f"Unknown media folder root '{root}'"
+        )
     if not isinstance(paths, list) or not paths:
         raise StudioCommandError(
             "invalid_format", "Select at least one photo to import"
+        )
+    clean_paths = [str(p or "").strip() for p in paths if str(p or "").strip()]
+    if not clean_paths:
+        raise StudioCommandError(
+            "invalid_format", "Select at least one photo to import"
+        )
+    if len(clean_paths) > MAX_MEDIA_IMPORT_BATCH:
+        raise StudioCommandError(
+            "invalid_format",
+            f"Cannot import more than {MAX_MEDIA_IMPORT_BATCH} photos in one batch",
         )
     collection_id = str(body.get("collection_id") or "").strip()
     new_col_name = str(body.get("new_collection_name") or "").strip()
     deduplicate = bool(body.get("deduplicate", True))
     if not collection_id and new_col_name:
+        has_valid_file = await hass.async_add_executor_job(
+            lambda: any(
+                (resolved := resolve_media_path(media_dirs, root, p)) is not None
+                and resolved.is_file()
+                for p in clean_paths
+            )
+        )
+        if not has_valid_file:
+            raise StudioCommandError("invalid_format", "No valid media files selected")
         try:
             created = await hass.async_add_executor_job(
                 create_collection, hass, new_col_name
@@ -1065,14 +1228,13 @@ async def _cmd_import_media_photos(
         except ValueError as err:
             raise StudioCommandError("invalid_format", str(err)) from err
 
-    media_dirs = getattr(hass.config, "media_dirs", None)
     try:
         result = await hass.async_add_executor_job(
             lambda: import_media_photos_sync(
                 hass,
                 media_dirs,
                 root,
-                paths,
+                clean_paths,
                 collection_id=collection_id or None,
                 deduplicate=deduplicate,
             )
@@ -1085,7 +1247,7 @@ async def _cmd_import_media_photos(
         "failed": result["failed"],
         "collection_id": collection_id,
     }
-    if result["imported"] > 0:
+    if result["imported"] > 0 or result.get("tagged_duplicates", 0) > 0:
         _rebind_collection_pool_coordinators(hass)
     notify_studio_subscribers(hass)
 

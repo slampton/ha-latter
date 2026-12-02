@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Mapping
+import contextlib
 import logging
 import math
 import time
@@ -16,6 +17,7 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.event import async_track_state_change_event
 from homeassistant.util import dt as dt_util
 
+from .cameras.audio_streams import async_stop_device_audio
 from .const import DOMAIN, DOORBELL_NOISE_REDUCTION_LEVELS, normalize_noise_reduction
 from .hub_registry import get_area_state_index
 from .identity import esphome_service
@@ -60,6 +62,11 @@ _ALERT_TITLE_MAX_BYTES: Final = 48
 _ALERT_MSG_MAX_BYTES: Final = 160
 _ALERT_DURATION_S: Final = 20
 _DEFAULT_QUICK_REPLY: Final = "Please leave the package at the door, thank you."
+_DOOR_SPK_START_WAIT_S: Final = 1.5
+_DOOR_SPK_ACTIVE_STATES: Final[frozenset[str]] = frozenset({"playing", "buffering"})
+_DOOR_SPK_DONE_STATES: Final[frozenset[str]] = frozenset(
+    {"idle", "off", "paused", "standby", STATE_UNAVAILABLE, STATE_UNKNOWN}
+)
 
 
 def resolve_doorbell_targets(
@@ -185,7 +192,7 @@ def _cancel_pending_reply(coordinator: Any) -> None:
 def _select_intercom_camera(
     coordinator: Any, camera_entity: str | None, camera_index: int | None
 ) -> str:
-    cams = list(getattr(coordinator, "visible_camera_entities", coordinator.camera_entities) or ())
+    cams = list(coordinator.visible_camera_entities or ())
     explicit_cam = (camera_entity or "").strip()
     if explicit_cam and explicit_cam not in set(cams):
         raise ServiceValidationError(
@@ -243,7 +250,87 @@ async def _async_boost_door_speaker_if_quiet(hass: HomeAssistant, door_spk: str)
             _LOGGER.debug("Doorbell speaker volume boost on %s skipped: %s", door_spk, err)
 
 
-async def _async_handle_doorbell_talk(
+async def async_speak_to_doorbell_speaker(
+    hass: HomeAssistant,
+    door_spk: str,
+    message: str,
+    *,
+    tts_lead_in: bool = False,
+) -> None:
+    """Statelessly boost a quiet door speaker and play a TTS announcement on it."""
+    clean_spk = str(door_spk or "").strip()
+    spoken_text = (message or "").strip() or _DEFAULT_QUICK_REPLY
+    if not clean_spk:
+        return
+    await _async_boost_door_speaker_if_quiet(hass, clean_spk)
+    tts_text = f"... {spoken_text}" if tts_lead_in else spoken_text
+    tts_states = get_area_state_index(hass).states_for_domain("tts")
+    tts_ent = tts_states[0].entity_id if tts_states else ""
+    try:
+        await async_announce_on_targets(
+            hass,
+            speakers=[clean_spk],
+            message=tts_text,
+            tts_entity=tts_ent,
+            blocking=True,
+        )
+    except Exception as err:  # noqa: BLE001
+        _LOGGER.debug("Doorbell TTS announce to %s failed: %s", clean_spk, err)
+
+
+async def _async_wait_door_speaker_done(
+    hass: HomeAssistant, door_spk: str, max_wait_s: float
+) -> None:
+    """Wait for `door_spk` to finish playing TTS (bounded by `max_wait_s`)."""
+    if not door_spk:
+        await asyncio.sleep(min(2.2, max_wait_s))
+        return
+    started = asyncio.Event()
+    finished = asyncio.Event()
+    cur_st = hass.states.get(door_spk)
+    if cur_st is not None and cur_st.state in _DOOR_SPK_ACTIVE_STATES:
+        started.set()
+
+    @callback
+    def _on_spk_change(event: Event[EventStateChangedData]) -> None:
+        new_st = event.data.get("new_state")
+        st_val = new_st.state if new_st is not None else STATE_UNAVAILABLE
+        if st_val in _DOOR_SPK_ACTIVE_STATES:
+            started.set()
+        elif started.is_set() and st_val in _DOOR_SPK_DONE_STATES:
+            finished.set()
+
+    unsub = async_track_state_change_event(hass, [door_spk], _on_spk_change)
+    try:
+        deadline = time.monotonic() + max_wait_s
+        if not started.is_set():
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(
+                    started.wait(), timeout=min(_DOOR_SPK_START_WAIT_S, max_wait_s)
+                )
+        remaining = deadline - time.monotonic()
+        if started.is_set():
+            if not finished.is_set() and remaining > 0.0:
+                with contextlib.suppress(TimeoutError):
+                    await asyncio.wait_for(finished.wait(), timeout=remaining)
+        elif remaining > 0.0:
+            await asyncio.sleep(min(1.2, remaining))
+    finally:
+        unsub()
+
+
+async def async_reset_doorbell_session(hass: HomeAssistant, coordinator: Any) -> None:
+    """Reset doorbell intercom talk/listen state and reap any active FFmpeg audio stream."""
+    async with coordinator.doorbell_talk_lock:
+        _cancel_pending_reply(coordinator)
+        prev_state = coordinator.doorbell_talk_state
+        coordinator.doorbell_talk_state = "idle"
+        await async_stop_device_audio(hass, coordinator.subentry_id)
+        if prev_state != "idle":
+            coordinator.async_notify_listeners()
+
+
+async def _async_handle_doorbell_talk_locked(
     hass: HomeAssistant,
     coordinator: Any,
     *,
@@ -251,65 +338,60 @@ async def _async_handle_doorbell_talk(
     local_spk: str,
     target_info: dict[str, Any],
     message: str,
+    resume_listen: bool = False,
 ) -> dict[str, Any]:
-    async with coordinator.doorbell_talk_lock:
-        spoken_text = (message or "").strip() or _DEFAULT_QUICK_REPLY
-        prev_task = coordinator.doorbell_reply_task
-        inherit_resume = False
-        if prev_task is not None and not prev_task.done():
-            prev_task.cancel()
-            inherit_resume = coordinator.doorbell_reply_resume_listen
-        was_listening = coordinator.doorbell_talk_state == "listening" or (
-            coordinator.doorbell_talk_state == "talking" and inherit_resume
+    spoken_text = (message or "").strip() or _DEFAULT_QUICK_REPLY
+    prev_task = coordinator.doorbell_reply_task
+    inherit_resume = False
+    if prev_task is not None and not prev_task.done():
+        prev_task.cancel()
+        inherit_resume = coordinator.doorbell_reply_resume_listen
+    was_listening = (
+        bool(resume_listen)
+        or coordinator.doorbell_talk_state == "listening"
+        or (coordinator.doorbell_talk_state == "talking" and inherit_resume)
+    )
+    coordinator.doorbell_reply_resume_listen = was_listening
+    coordinator.doorbell_talk_state = "talking"
+    coordinator.async_notify_listeners()
+
+    await async_stop_device_audio(hass, coordinator.subentry_id)
+    if local_spk and was_listening:
+        await _async_stop_local_speaker(hass, local_spk)
+
+    door_spk = target_info["door_speaker"]
+    if door_spk:
+        await async_speak_to_doorbell_speaker(
+            hass,
+            door_spk,
+            spoken_text,
+            tts_lead_in=bool(target_info["tts_lead_in"]),
         )
-        coordinator.doorbell_reply_resume_listen = was_listening
-        coordinator.doorbell_talk_state = "talking"
-        coordinator.async_notify_listeners()
 
-        if local_spk and was_listening:
-            await _async_stop_local_speaker(hass, local_spk)
+    max_wait_s = max(2.2, min(12.0, len(spoken_text) * 0.1 + 2.0))
 
-        door_spk = target_info["door_speaker"]
-        if door_spk:
-            await _async_boost_door_speaker_if_quiet(hass, door_spk)
-            tts_text = f"... {spoken_text}" if target_info["tts_lead_in"] else spoken_text
-            tts_states = get_area_state_index(hass).states_for_domain("tts")
-            tts_ent = tts_states[0].entity_id if tts_states else ""
-            try:
-                await async_announce_on_targets(
-                    hass,
-                    speakers=[door_spk],
-                    message=tts_text,
-                    tts_entity=tts_ent,
-                    blocking=True,
-                )
-            except Exception as err:  # noqa: BLE001
-                _LOGGER.debug("Doorbell TTS announce to %s failed: %s", door_spk, err)
-
-        est_duration = max(2.2, min(8.0, len(spoken_text) * 0.085 + 1.2))
-
-        async def _post_reply_restore() -> None:
-            await asyncio.sleep(est_duration)
-            async with coordinator.doorbell_talk_lock:
-                if coordinator.doorbell_talk_state != "talking":
+    async def _post_reply_restore() -> None:
+        await _async_wait_door_speaker_done(hass, door_spk, max_wait_s)
+        async with coordinator.doorbell_talk_lock:
+            if coordinator.doorbell_talk_state != "talking":
+                return
+            if was_listening and local_spk:
+                cams = set(coordinator.visible_camera_entities or ())
+                if cam_ent in cams:
+                    await _async_start_camera_audio_listen(
+                        hass, coordinator, local_spk, cam_ent
+                    )
                     return
-                if was_listening:
-                    cams = set(coordinator.visible_camera_entities or ())
-                    if cam_ent in cams:
-                        await _async_start_camera_audio_listen(
-                            hass, coordinator, local_spk, cam_ent
-                        )
-                        return
-                coordinator.doorbell_talk_state = "idle"
-                coordinator.doorbell_reply_resume_listen = False
-                coordinator.doorbell_reply_task = None
-                coordinator.async_notify_listeners()
+            coordinator.doorbell_talk_state = "idle"
+            coordinator.doorbell_reply_resume_listen = False
+            coordinator.doorbell_reply_task = None
+            coordinator.async_notify_listeners()
 
-        coordinator.doorbell_reply_task = coordinator.create_background_task(
-            _post_reply_restore(),
-            f"latter_doorbell_reply_{coordinator.device_slug}",
-        )
-        return target_info
+    coordinator.doorbell_reply_task = coordinator.create_background_task(
+        _post_reply_restore(),
+        f"latter_doorbell_reply_{coordinator.device_slug}",
+    )
+    return target_info
 
 
 async def _async_start_camera_audio_listen(
@@ -346,32 +428,37 @@ async def async_execute_doorbell_intercom(
     message: str = "",
     noise_reduction: str | None = None,
     camera_index: int | None = None,
+    resume_listen: bool = False,
 ) -> dict[str, Any]:
     """Execute a doorbell listen, push-to-talk reply, noise-reduction, or camera carousel action."""
     act = (action or "listen_toggle").strip().lower()
-    if noise_reduction and (nr_val := noise_reduction.strip().lower()) in DOORBELL_NOISE_REDUCTION_LEVELS:
-        coordinator.doorbell_noise_reduction = nr_val
-
-    cam_ent = _select_intercom_camera(coordinator, camera_entity, camera_index)
-    target_info = resolve_doorbell_targets(hass, cam_ent, coordinator.volume_overrides)
-    local_spk = coordinator.local_speaker
-
-    if act == "select_camera":
-        coordinator.async_notify_listeners()
-        return target_info
-
-    if act in ("talk_message", "quick_reply", "talk"):
-        await _async_handle_doorbell_talk(
-            hass,
-            coordinator,
-            cam_ent=cam_ent,
-            local_spk=local_spk,
-            target_info=target_info,
-            message=message,
-        )
-        return target_info
-
     async with coordinator.doorbell_talk_lock:
+        if (
+            noise_reduction
+            and (nr_val := noise_reduction.strip().lower())
+            in DOORBELL_NOISE_REDUCTION_LEVELS
+        ):
+            coordinator.doorbell_noise_reduction = nr_val
+
+        cam_ent = _select_intercom_camera(coordinator, camera_entity, camera_index)
+        target_info = resolve_doorbell_targets(hass, cam_ent, coordinator.volume_overrides)
+        local_spk = coordinator.local_speaker
+
+        if act == "select_camera":
+            coordinator.async_notify_listeners()
+            return target_info
+
+        if act in ("talk_message", "quick_reply", "talk"):
+            return await _async_handle_doorbell_talk_locked(
+                hass,
+                coordinator,
+                cam_ent=cam_ent,
+                local_spk=local_spk,
+                target_info=target_info,
+                message=message,
+                resume_listen=resume_listen,
+            )
+
         if act == "set_noise_reduction":
             if not (
                 coordinator.doorbell_talk_state == "listening"
@@ -392,6 +479,7 @@ async def async_execute_doorbell_intercom(
             _cancel_pending_reply(coordinator)
             coordinator.doorbell_talk_state = "idle"
             coordinator.async_notify_listeners()
+            await async_stop_device_audio(hass, coordinator.subentry_id)
             await _async_stop_local_speaker(hass, local_spk)
         elif act == "listen_start":
             await _async_start_camera_audio_listen(hass, coordinator, local_spk, cam_ent)
@@ -418,7 +506,7 @@ def _is_valid_ring_transition(event: Event[EventStateChangedData]) -> str | None
 
 
 def _resolve_doorbell_camera_label(coordinator: Any, cam_ent: str) -> str:
-    cam_configs = getattr(coordinator, "camera_configs", None)
+    cam_configs = coordinator.camera_configs
     if isinstance(cam_configs, dict):
         cfg = cam_configs.get(cam_ent)
         if isinstance(cfg, dict):
@@ -439,9 +527,7 @@ def bind_coordinator_doorbell_listener(coordinator: Any) -> None:
     if coordinator.is_ble_tag or not coordinator.has_display:
         return
 
-    visible_cams = getattr(
-        coordinator, "visible_camera_entities", coordinator.camera_entities
-    )
+    visible_cams = coordinator.visible_camera_entities
     ring_map = resolve_doorbell_ring_entities(coordinator.hass, visible_cams)
     coordinator.set_doorbell_ring_map(ring_map)
     if not ring_map:
@@ -465,9 +551,8 @@ def bind_coordinator_doorbell_listener(coordinator: Any) -> None:
         cam_friendly = _resolve_doorbell_camera_label(coordinator, cam_ent)
         title = "Doorbell Ringing"
         message = f"Visitor at {cam_friendly}"
-        in_bedtime = bool(coordinator.get_device_pref("bedtime_active"))
-        in_dnd = bool(getattr(coordinator, "do_not_disturb", False))
-        chime_flag = not (in_bedtime or in_dnd)
+        # D-068: Critical doorbell rings break through Bedtime; explicit DND (D-076) still silences chime.
+        chime_flag = not bool(coordinator.do_not_disturb)
 
         coordinator.async_dispatch_notification(
             title=title,
