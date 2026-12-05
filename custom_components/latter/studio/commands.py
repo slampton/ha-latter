@@ -96,7 +96,7 @@ from .system_commands import SYSTEM_COMMAND_HANDLERS, SYSTEM_COMMAND_SCHEMAS
 _LOGGER = logging.getLogger(__name__)
 _SURVEY_COALESCE_INTERVAL_S: Final = 0.25
 _PUSH_DEBOUNCE_S: Final = 0.4
-_SHARED_SNAPSHOT_TTL_S: Final = 0.05
+_SHARED_SNAPSHOT_TTL_S: Final = 0.25
 _MAX_MEMO_ENTRIES: Final = 16
 _SECONDS_PER_DAY: Final = 86400
 
@@ -493,20 +493,17 @@ def _build_shared_subscribe_payload(
     )
     sys_section = _memo_get(memo.system_cache, sys_key, now)
     if sys_section is None:
-        sys_section = _memo_put(
-            memo.system_cache,
-            sys_key,
-            now,
-            build_system_section(
-                hass,
-                target.subentry_id if target is not None else "",
-                all_coords=all_coords,
-                include_logs=include_logs,
-                skip_sections=skip_sections,
-                online_by_sub=online_by_sub,
-                lookups_by_sub=lookups_by_sub,
-            ),
+        built_sys = build_system_section(
+            hass,
+            target.subentry_id if target is not None else "",
+            all_coords=all_coords,
+            include_logs=include_logs,
+            skip_sections=skip_sections,
+            online_by_sub=online_by_sub,
+            lookups_by_sub=lookups_by_sub,
         )
+        now = time.monotonic()
+        sys_section = _memo_put(memo.system_cache, sys_key, now, built_sys)
 
     pres_key = (
         memo.generation,
@@ -517,11 +514,10 @@ def _build_shared_subscribe_payload(
     )
     presence_grid = _memo_get(memo.presence_cache, pres_key, now)
     if presence_grid is None:
+        built_presence = get_all_areas_presence_summary(hass)
+        now = time.monotonic()
         presence_grid = _memo_put(
-            memo.presence_cache,
-            pres_key,
-            now,
-            get_all_areas_presence_summary(hass),
+            memo.presence_cache, pres_key, now, built_presence
         )
 
     catalog_override: dict[str, Any] | None = None
@@ -537,11 +533,10 @@ def _build_shared_subscribe_payload(
         )
         catalog_override = _memo_get(memo.catalog_cache, cat_key, now)
         if catalog_override is None:
+            built_catalog = build_entity_catalog(hass, target)
+            now = time.monotonic()
             catalog_override = _memo_put(
-                memo.catalog_cache,
-                cat_key,
-                now,
-                build_entity_catalog(hass, target),
+                memo.catalog_cache, cat_key, now, built_catalog
             )
 
     return build_studio_state_payload(

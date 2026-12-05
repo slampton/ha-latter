@@ -794,6 +794,8 @@ class TestSectionTokenGateAndMemo(unittest.TestCase):
         self.assertIn("discovered_ble_devices", del_skip)
 
         # SharedSystemMemo deduplicates identical event objects across concurrent tabs and respects TTL
+        self.assertGreater(studio_cmds._SHARED_SNAPSHOT_TTL_S, 0.05)
+        self.assertLess(studio_cmds._SHARED_SNAPSHOT_TTL_S, studio_cmds._PUSH_DEBOUNCE_S)
         memo = studio_cmds._SharedSystemMemo()
         ev = object()
         memo.record_registry_event(ev)
@@ -801,12 +803,99 @@ class TestSectionTokenGateAndMemo(unittest.TestCase):
         self.assertEqual(memo.registry_rev, 1)
 
         studio_cmds._memo_put(memo.system_cache, ("k",), 100.0, {"ok": True})
-        hit = studio_cmds._memo_get(memo.system_cache, ("k",), 100.02)
+        hit = studio_cmds._memo_get(
+            memo.system_cache, ("k",), 100.0 + studio_cmds._SHARED_SNAPSHOT_TTL_S * 0.5
+        )
         self.assertEqual(hit, {"ok": True})
-        self.assertIsNone(studio_cmds._memo_get(memo.system_cache, ("k",), 100.10))
+        self.assertIsNone(
+            studio_cmds._memo_get(
+                memo.system_cache, ("k",), 100.0 + studio_cmds._SHARED_SNAPSHOT_TTL_S + 0.05
+            )
+        )
         memo.invalidate_if_populated()
         self.assertEqual(memo.system_cache, {})
         self.assertGreaterEqual(memo.generation, 2)
+
+    def test_shared_subscribe_payload_stamps_memo_post_build(self) -> None:
+        from typing import Any
+        from unittest.mock import patch
+
+        from custom_components.latter.studio import commands as studio_cmds
+
+        memo = studio_cmds._SharedSystemMemo()
+        snap = self._make_snap()
+        clock = [100.0]
+        counts = {"sys": 0, "pres": 0, "cat": 0}
+
+        def _slow_build_sys(*_args: Any, **_kwargs: Any) -> dict[str, Any]:
+            counts["sys"] += 1
+            clock[0] += studio_cmds._SHARED_SNAPSHOT_TTL_S + 0.1
+            return {"system_devices": []}
+
+        def _build_pres(*_args: Any, **_kwargs: Any) -> list[dict[str, Any]]:
+            counts["pres"] += 1
+            return []
+
+        def _build_cat(*_args: Any, **_kwargs: Any) -> dict[str, Any]:
+            counts["cat"] += 1
+            return {"areas": []}
+
+        def _build_payload(*_args: Any, **kwargs: Any) -> dict[str, Any]:
+            return {
+                "sys": kwargs.get("system_section_override"),
+                "pres": kwargs.get("presence_grid_override"),
+                "cat": kwargs.get("catalog_override"),
+            }
+
+        fake_hass: Any = object()
+        with (
+            patch.object(studio_cmds.time, "monotonic", side_effect=lambda: clock[0]),
+            patch.object(studio_cmds, "build_system_section", side_effect=_slow_build_sys),
+            patch.object(studio_cmds, "get_all_areas_presence_summary", side_effect=_build_pres),
+            patch.object(studio_cmds, "build_entity_catalog", side_effect=_build_cat),
+            patch.object(studio_cmds, "build_studio_state_payload", side_effect=_build_payload),
+        ):
+            studio_cmds._build_shared_subscribe_payload(
+                fake_hass,
+                None,
+                all_coords=[],
+                snap=snap,
+                memo=memo,
+                include_catalog=True,
+                include_logs=False,
+                skip_sections=(),
+                online_by_sub={},
+                lookups_by_sub={},
+            )
+            clock[0] += 0.05
+            studio_cmds._build_shared_subscribe_payload(
+                fake_hass,
+                None,
+                all_coords=[],
+                snap=snap,
+                memo=memo,
+                include_catalog=True,
+                include_logs=False,
+                skip_sections=(),
+                online_by_sub={},
+                lookups_by_sub={},
+            )
+            self.assertEqual(counts, {"sys": 1, "pres": 1, "cat": 1})
+
+            clock[0] += studio_cmds._SHARED_SNAPSHOT_TTL_S + 0.05
+            studio_cmds._build_shared_subscribe_payload(
+                fake_hass,
+                None,
+                all_coords=[],
+                snap=snap,
+                memo=memo,
+                include_catalog=True,
+                include_logs=False,
+                skip_sections=(),
+                online_by_sub={},
+                lookups_by_sub={},
+            )
+            self.assertEqual(counts["sys"], 2)
 
 
 if __name__ == "__main__":
