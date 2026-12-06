@@ -5,38 +5,29 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Callable, Coroutine, Mapping, Sequence
 from datetime import date, datetime, timedelta
-import json
 import logging
-import math
-import secrets
 import time
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry, ConfigSubentry
 from homeassistant.const import (
     ATTR_ENTITY_ID,
-    STATE_PLAYING,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
 )
 from homeassistant.core import HomeAssistant, State, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import (
-    area_registry as ar,
     device_registry as dr,
     entity_registry as er,
     issue_registry as ir,
 )
 from homeassistant.helpers.debounce import Debouncer
 from homeassistant.helpers.device_registry import DeviceInfo
-from homeassistant.helpers.event import (
-    async_call_later,
-    async_track_time_interval,
-)
+from homeassistant.helpers.event import async_call_later
 from homeassistant.util import dt as dt_util
 
-from ..areas.catalogs import find_area_media_entities
-from ..areas.registry import match_area_by_name_or_id, resolve_active_area_entry
+from ..areas.registry import resolve_active_area_entry
 from ..areas.sync import sync_esphome_device_area
 from ..areas.telemetry import (
     bind_coordinator_area_listeners,
@@ -89,7 +80,6 @@ from ..const import (
     CONF_GARAGE_ENTITIES,
     CONF_HOME_CATEGORIES,
     CONF_LOCK_ENTITIES,
-    CONF_MA_PLAYER_ENTITY,
     CONF_NATIVE_BLE_TRACKING,
     CONF_PINNED_ITEMS,
     CONF_PINNED_PAGE_TITLES,
@@ -116,8 +106,6 @@ from ..const import (
     CONF_WALLPAPER_MODE,
     CONF_WALLPAPER_SOURCE,
     CONF_WEATHER_ENTITY,
-    DAY_NIGHT_SKY_NATIVE_URL,
-    DAY_NIGHT_SKY_PRESET_ID,
     DEFAULT_ACTIVITY_CARD,
     DEFAULT_ACTIVITY_SOURCES,
     DEFAULT_AREA_CATEGORIES,
@@ -173,7 +161,6 @@ from ..doorbell import (
 from ..feeds import (
     apply_coordinator_calendar_snapshot,
     apply_coordinator_weather_snapshot,
-    async_fetch_calendar_window,
     async_refresh_coordinator_calendar,
     async_refresh_coordinator_weather,
     build_calendar_agenda_payload,
@@ -217,38 +204,22 @@ from ..media.playback import (
 from ..media.state_payload import build_active_media_payload
 from ..presence.ble_discovery import classify_ble_target_category
 from ..presence.ble_fabric import get_ble_fabric
-from ..presence.ble_math import TX_POWER_1M_DBM, extract_signature_spots
 from ..presence.ble_registry import (
     get_ble_proxy_area_ids,
     get_ble_signature_area_ids,
     normalize_uuid_hex,
-    resolve_floor_info,
 )
 from ..presence.ble_tracker import LatterNativeBleTracker
-from ..protocol_codec import (
-    DomainPayloadPacker,
-    V3Records,
-    pack_calendar_window_chunks,
-    pack_device_prefs_fields,
-    pack_weather_forecast_fields,
-    parse_dirty_prefs_records,
-)
+from ..protocol_codec import DomainPayloadPacker, V3Records
 from ..protocol_policy import (
     PinLockoutTracker,
     effective_security_pin_policy,
     mint_pin_session_key,
     normalize_security_pin_policy,
-    pinned_page_title_records,
-    resolve_shortcut_entity_icon,
-    resolve_shortcut_live_state,
-    shortcut_records,
 )
 from ..protocol_specs import (
-    DEVICE_PREF_KEYS,
-    MAX_DOCK_ITEMS,
     MAX_GRID_COLS,
     MAX_GRID_ROWS,
-    MAX_PINNED_ITEMS,
     normalize_activity_sources,
     normalize_area_categories,
     normalize_dock_items,
@@ -258,7 +229,6 @@ from ..protocol_specs import (
     normalize_pinned_page_titles,
     normalize_tools_items,
     resolve_device_pref_value,
-    sanitize_shortcut_label,
     tile_grid_dims_for_screen,
 )
 from ..remotes import (
@@ -268,18 +238,87 @@ from ..remotes import (
 )
 from ..repairs import async_audit_coordinator_health
 from ..repairs_keys import (
-    ISSUE_OUTDATED_FIRMWARE,
-    ISSUE_ROLLED_BACK,
-    device_health_issue_id,
-    evaluate_device_health,
     outdated_firmware_issue_id,
-    parse_device_health,
     parse_firmware_core_rev,
 )
-from ..studio.settings_cleaners import clean_device_settings
-from ..wallpapers.pools import resolve_photo_pool
 from .area_follow import LatterAreaFollowController
-from .runtime import LatterDeviceRuntime, get_rpc_receiver_factory
+from .ble_presence import (
+    BLE_ATTEN_MAX,
+    BLE_ATTEN_MIN,
+    BLE_AWAY_MAX_S,
+    BLE_AWAY_MIN_S,
+    BLE_RADIUS_MAX_M,
+    BLE_RADIUS_MIN_M,
+    BLE_REF_MAX_DBM,
+    BLE_REF_MIN_DBM,
+    BLE_VEL_MAX_MPS,
+    BLE_VEL_MIN_MPS,
+    DWELL_MAX_S,
+    DWELL_MIN_S,
+    apply_ble_and_area_option_changes as apply_coordinator_ble_and_area_options,
+    clear_active_area as clear_coordinator_active_area,
+    get_current_area_and_distance as get_coordinator_area_and_distance,
+    normalize_ble_area_signatures,
+    normalize_ble_scanner_offsets,
+    on_native_ble_area_detected as on_coordinator_ble_area_detected,
+    parse_bounded_float,
+    parse_bounded_int,
+    parse_opt_bounded_float,
+    parse_opt_bounded_int,
+    set_active_area as set_coordinator_active_area,
+    sync_ble_tracker as sync_coordinator_ble_tracker,
+)
+from .device_sync import (
+    capability_fingerprint,
+    finalize_ha_device_name_sync,
+    find_latter_device_entry,
+    heal_renamed_local_speaker,
+    on_ha_device_area_updated,
+    on_ha_entity_renamed,
+    reconcile_capability_entities as reconcile_coordinator_capability_entities,
+    resolve_live_esphome_device_name,
+    sync_ha_device_areas,
+)
+from .hello_prefs import (
+    apply_device_health_update,
+    apply_device_telemetry_update,
+    apply_display_state_update,
+    async_handle_device_hello as async_handle_coordinator_device_hello,
+    async_handle_set_device_prefs as async_handle_coordinator_set_device_prefs,
+    async_update_device_prefs as async_update_coordinator_device_prefs,
+    compute_changed_pref_keys,
+    merge_hello_device_prefs,
+    sync_outdated_firmware_issue,
+)
+from .runtime import (
+    LatterDeviceRuntime,
+    apply_stored_runtime,
+    build_persisted_snapshot,
+    get_rpc_receiver_factory,
+)
+from .v3_transport import (
+    async_push_beacon_uuid as async_push_coordinator_beacon_uuid,
+    async_push_calendar_window as async_push_coordinator_calendar_window,
+    async_push_dirty_v3_domains as async_push_coordinator_dirty_v3_domains,
+    async_push_shortcuts_frames as async_push_coordinator_shortcuts_frames,
+    build_device_prefs_payload,
+    build_shortcuts_payload,
+    repack_cached_weather_domain,
+    resolve_shortcut_wire_items,
+)
+from .visuals import (
+    bind_screensaver_cycle_timer as bind_coordinator_screensaver_timer,
+    bind_wallpaper_cycle_timer as bind_coordinator_wallpaper_timer,
+    build_screensaver_photo_url as build_coordinator_screensaver_photo_url,
+    build_wallpaper_url as build_coordinator_wallpaper_url,
+    ensure_active_screensaver_photo as ensure_coordinator_screensaver_photo,
+    ensure_active_wallpaper_for_rotation as ensure_coordinator_wallpaper,
+    reconcile_visuals_on_options_change,
+    resolve_active_screensaver_photo_source,
+    resolve_active_wallpaper_source,
+    resolve_screensaver_photo_pool as resolve_coordinator_screensaver_pool,
+    resolve_wallpaper_rotation_pool as resolve_coordinator_wallpaper_pool,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -290,22 +329,8 @@ _HEX_COLOR_LEN = 7
 _MIN_MEDIA_DIM = 64
 _MAX_MEDIA_DIM = 1920
 _MAX_SLOT_CAPACITY = 20
-_MIN_ROTATION_POOL_LEN = 2
-_BLE_REF_MIN_DBM = -90
-_BLE_REF_MAX_DBM = -30
-_BLE_OFFSET_MAX_DB = 25.0
-_BLE_ATTEN_MIN = 1.5
-_BLE_ATTEN_MAX = 4.5
-_BLE_RADIUS_MIN_M = 2.0
-_BLE_RADIUS_MAX_M = 50.0
-_BLE_VEL_MIN_MPS = 0.5
-_BLE_VEL_MAX_MPS = 15.0
-_BLE_AWAY_MIN_S = 30
-_BLE_AWAY_MAX_S = 900
-_DWELL_MIN_S = 3
-_DWELL_MAX_S = 60
 _MIN_ALERT_DURATION_S = 2
-_RECONNECT_SYNC_DEDUP_S = 5.0
+_MAX_ALERT_DURATION_S = 60
 _DISPLAY_SHAPE_MAP: dict[str, str] = {
     "circle": "circle",
     "square": "square",
@@ -313,38 +338,6 @@ _DISPLAY_SHAPE_MAP: dict[str, str] = {
     "rectangle": "square",
     "none": "none",
 }
-_CAPABILITY_GATED_ENTITIES: tuple[tuple[str, str, str], ...] = (
-    ("sensor", "timer_ends", "display"),
-    ("binary_sensor", "timer_active", "display"),
-    ("binary_sensor", "alarm_ringing", "display"),
-    ("light", "screen", "display"),
-    ("button", "dismiss_alert", "display"),
-    ("select", "glass_style", "display"),
-    ("select", "screensaver_mode", "display"),
-    ("select", "screensaver_style", "display"),
-    ("select", "auto_brightness_mode", "display"),
-    ("select", "color_profile", "display"),
-    ("select", "start_screen", "display"),
-    ("select", "bedtime_display", "display"),
-    ("select", "music_auto_open", "display"),
-    ("select", "clock_face", "display"),
-    ("select", "tap_to_wake", "touch"),
-    ("select", "pickup_to_wake", "display_imu"),
-    ("switch", "bedtime_mode", "display"),
-    ("switch", "screensaver", "display"),
-    ("switch", "home_screen", "display"),
-    ("switch", "wake_screen_on_assist", "display_mic"),
-    ("switch", "ble_auto_switch", "portable_ble"),
-    ("switch", "voice_follows_me", "portable_mic"),
-    ("switch", "media_handoff", "speaker"),
-    ("number", "bedtime_brightness", "display"),
-    ("select", "wake_word_mode", "mic"),
-    ("button", "find_my_device", "speaker"),
-    ("number", "alert_volume", "speaker"),
-    ("switch", "do_not_disturb", "display_or_speaker"),
-)
-_MAX_ALERT_DURATION_S = 60
-_MAX_REMOTE_SLOTS = 10
 
 
 def _normalize_hmac_secret(raw: bytes | str) -> bytes:
@@ -355,28 +348,6 @@ def _normalize_hmac_secret(raw: bytes | str) -> bytes:
         return bytes.fromhex(clean)
     except ValueError:
         return clean.encode("utf-8")
-
-
-def _parse_bool_flag(val: Any) -> bool:
-    if isinstance(val, bool):
-        return val
-    return str(val).strip().lower() in ("1", "true", "yes", "on")
-
-
-def _parse_opt_bool(val: Any) -> bool | None:
-    if val is None or str(val).strip() == "":
-        return None
-    return _parse_bool_flag(val)
-
-
-def _parse_kb(val: Any) -> int | None:
-    if val is None or isinstance(val, bool) or str(val).strip() == "":
-        return None
-    try:
-        iv = round(float(val))
-        return iv if iv >= 0 else None
-    except (TypeError, ValueError):
-        return None
 
 
 class _TaskReentrantLock:
@@ -1179,38 +1150,9 @@ class LatterCoordinator:
 
     @staticmethod
     def _compute_changed_pref_keys(
-        prev: Any, merged_data: dict[str, Any]
+        prev: Mapping[str, Any], merged_data: Mapping[str, Any]
     ) -> list[str]:
-        changed: list[str] = [
-            key
-            for key in DEVICE_PREF_KEYS
-            if resolve_device_pref_value(merged_data, key)
-            != resolve_device_pref_value(prev, key)
-        ]
-        if bool(
-            merged_data.get(CONF_NATIVE_BLE_TRACKING, DEFAULT_NATIVE_BLE_TRACKING)
-        ) != bool(prev.get(CONF_NATIVE_BLE_TRACKING, DEFAULT_NATIVE_BLE_TRACKING)):
-            changed.append(CONF_NATIVE_BLE_TRACKING)
-        if (
-            str(merged_data.get(CONF_DEVICE_CUSTOM_COLOR) or "").strip().upper()
-            != str(prev.get(CONF_DEVICE_CUSTOM_COLOR) or "").strip().upper()
-        ):
-            changed.append(CONF_DEVICE_CUSTOM_COLOR)
-        for csv_key, csv_default, csv_norm in (
-            (CONF_TOOLS_ITEMS, DEFAULT_TOOLS_ITEMS, normalize_tools_items),
-            (CONF_GAMES_ITEMS, DEFAULT_GAMES_ITEMS, normalize_games_items),
-        ):
-            try:
-                new_csv = csv_norm(merged_data.get(csv_key, csv_default))
-            except ValueError:
-                new_csv = csv_default
-            try:
-                old_csv = csv_norm(prev.get(csv_key, csv_default))
-            except ValueError:
-                old_csv = csv_default
-            if new_csv != old_csv:
-                changed.append(csv_key)
-        return changed
+        return compute_changed_pref_keys(prev, merged_data)
 
     def get_opt(self, key: str, default: Any = None) -> Any:
         """Read a System-scoped (`GLOBAL_CONFIG_KEYS`) or Device-scoped option value."""
@@ -2119,17 +2061,7 @@ class LatterCoordinator:
 
     @property
     def wallpaper_source(self) -> str:
-        if self.wallpaper_mode == "off":
-            return ""
-        pool = self.resolve_wallpaper_rotation_pool()
-        if not pool:
-            return ""
-        if self.current_wallpaper in pool:
-            return self.current_wallpaper
-        cfg_src = self.configured_wallpaper_source
-        if cfg_src in pool:
-            return cfg_src
-        return pool[0]
+        return resolve_active_wallpaper_source(self)
 
     @property
     def wallpaper_favorites(self) -> list[str]:
@@ -2206,181 +2138,45 @@ class LatterCoordinator:
 
     @property
     def screensaver_photo_source(self) -> str:
-        pool = self.resolve_screensaver_photo_pool()
-        if not pool:
-            return ""
-        if self.current_screensaver_photo in pool:
-            return self.current_screensaver_photo
-        cfg_src = self.configured_screensaver_photo_source
-        if cfg_src in pool:
-            return cfg_src
-        return pool[0]
+        return resolve_active_screensaver_photo_source(self)
 
     def build_wallpaper_url(self) -> str:
-        src = self.wallpaper_source
-        if not src:
-            return ""
-        if src == DAY_NIGHT_SKY_PRESET_ID:
-            return DAY_NIGHT_SKY_NATIVE_URL
-        width, height = self.wallpaper_dimensions
-        return self._url_signer.build_wallpaper_url(
-            self.device_slug, src, width, height, self.display_shape, mode="wallpaper"
-        )
+        return build_coordinator_wallpaper_url(self)
 
     def build_screensaver_photo_url(self) -> str:
-        if not self.screensaver_photo_frame_active:
-            return ""
-        src = self.screensaver_photo_source
-        if not src:
-            return ""
-        width, height = self.wallpaper_dimensions
-        return self._url_signer.build_wallpaper_url(
-            self.device_slug, src, width, height, self.display_shape, mode="screensaver"
-        )
+        return build_coordinator_screensaver_photo_url(self)
 
     def resolve_wallpaper_rotation_pool(self) -> list[str]:
         """Return valid photo IDs in the Device's active Wallpaper pool."""
-        return resolve_photo_pool(
-            self.wallpaper_mode,
-            self.configured_wallpaper_source,
-            self.wallpaper_collection,
-            self.wallpaper_favorites,
-            include_dynamic=True,
-        )
+        return resolve_coordinator_wallpaper_pool(self)
 
     def resolve_screensaver_photo_pool(self) -> list[str]:
         """Return valid photo IDs in the Device's Photo Frame Screensaver pool (dynamic presets excluded)."""
-        return resolve_photo_pool(
-            self.screensaver_photo_mode,
-            self.configured_screensaver_photo_source,
-            self.screensaver_photo_collection,
-            self.screensaver_photo_ids,
-            include_dynamic=False,
-        )
+        return resolve_coordinator_screensaver_pool(self)
 
     @callback
     def ensure_active_wallpaper_for_rotation(self) -> bool:
         """Seed an active wallpaper from the configured wallpaper pool."""
-        if self.is_ble_tag:
-            return False
-        pool = self.resolve_wallpaper_rotation_pool()
-        if not pool:
-            if self.current_wallpaper:
-                self.current_wallpaper = ""
-                self.schedule_persist_runtime_state()
-            return False
-        if self.current_wallpaper in pool:
-            return False
-        cfg_src = self.configured_wallpaper_source
-        self.current_wallpaper = cfg_src if cfg_src in pool else pool[0]
-        self.schedule_persist_runtime_state()
-        return True
+        return ensure_coordinator_wallpaper(self)
 
     @callback
     def ensure_active_screensaver_photo(self) -> bool:
         """Seed or prune the active Photo Frame screensaver photo from the configured pool."""
-        if self.is_ble_tag:
-            return False
-        pool = self.resolve_screensaver_photo_pool()
-        if not pool or not self.screensaver_photo_frame_active:
-            if self.current_screensaver_photo and self.current_screensaver_photo not in pool:
-                self.current_screensaver_photo = ""
-                self.schedule_persist_runtime_state()
-            return False
-        if self.current_screensaver_photo in pool:
-            return False
-        cfg_src = self.configured_screensaver_photo_source
-        if cfg_src in pool:
-            picked = cfg_src
-        elif self.screensaver_shuffle and len(pool) >= _MIN_ROTATION_POOL_LEN:
-            picked = secrets.choice(pool)
-        else:
-            picked = pool[0]
-        self.current_screensaver_photo = picked
-        self.schedule_persist_runtime_state()
-        return True
+        return ensure_coordinator_screensaver_photo(self)
 
     @callback
     def bind_wallpaper_cycle_timer(self) -> None:
         """Bind or refresh the periodic Wallpaper rotation interval timer."""
-        if self._unsub_wallpaper_timer is not None:
-            self._unsub_wallpaper_timer()
-            self._unsub_wallpaper_timer = None
-
-        self.ensure_active_wallpaper_for_rotation()
-        mins = self.wallpaper_cycle_minutes
-        if mins <= 0:
-            return
-
-        pool = self.resolve_wallpaper_rotation_pool()
-        if self.wallpaper_source and len(pool) >= _MIN_ROTATION_POOL_LEN:
-
-            @callback
-            def _on_wallpaper_tick(_now: datetime) -> None:
-                tick_pool = self.resolve_wallpaper_rotation_pool()
-                if len(tick_pool) < _MIN_ROTATION_POOL_LEN:
-                    return
-                cur = self.wallpaper_source
-                try:
-                    idx = (tick_pool.index(cur) + 1) % len(tick_pool)
-                except ValueError:
-                    idx = 0
-                self.current_wallpaper = tick_pool[idx]
-                self.schedule_persist_runtime_state()
-                self.async_notify_listeners()
-
-            self._unsub_wallpaper_timer = async_track_time_interval(
-                self.hass, _on_wallpaper_tick, timedelta(minutes=mins)
-            )
+        self._unsub_wallpaper_timer = bind_coordinator_wallpaper_timer(
+            self, self._unsub_wallpaper_timer
+        )
 
     @callback
     def bind_screensaver_cycle_timer(self) -> None:
         """Bind or refresh the periodic Photo Frame Screensaver rotation interval timer."""
-        if self._unsub_screensaver_timer is not None:
-            self._unsub_screensaver_timer()
-            self._unsub_screensaver_timer = None
-
-        if not self.screensaver_photo_frame_active:
-            if self.current_screensaver_photo and (
-                self.current_screensaver_photo not in self.resolve_screensaver_photo_pool()
-            ):
-                self.current_screensaver_photo = ""
-                self.schedule_persist_runtime_state()
-            return
-
-        self.ensure_active_screensaver_photo()
-        mins = self.screensaver_cycle_minutes
-        if mins <= 0:
-            return
-
-        pool = self.resolve_screensaver_photo_pool()
-        if self.screensaver_photo_source and len(pool) >= _MIN_ROTATION_POOL_LEN:
-
-            @callback
-            def _on_screensaver_tick(_now: datetime) -> None:
-                if not self.screensaver_photo_frame_active:
-                    return
-                tick_pool = self.resolve_screensaver_photo_pool()
-                if len(tick_pool) < _MIN_ROTATION_POOL_LEN:
-                    return
-                cur = self.screensaver_photo_source
-                if self.screensaver_shuffle:
-                    candidates = [p for p in tick_pool if p != cur]
-                    self.current_screensaver_photo = secrets.choice(
-                        candidates or tick_pool
-                    )
-                else:
-                    try:
-                        idx = (tick_pool.index(cur) + 1) % len(tick_pool)
-                    except ValueError:
-                        idx = 0
-                    self.current_screensaver_photo = tick_pool[idx]
-                self.schedule_persist_runtime_state()
-                self.async_notify_listeners()
-
-            self._unsub_screensaver_timer = async_track_time_interval(
-                self.hass, _on_screensaver_tick, timedelta(minutes=mins)
-            )
+        self._unsub_screensaver_timer = bind_coordinator_screensaver_timer(
+            self, self._unsub_screensaver_timer
+        )
 
     # -----------------------------------------------------------------------
     # BLE Spatial Options, Active Area State & Voice Follows Me Handoff
@@ -2412,171 +2208,90 @@ class LatterCoordinator:
 
     @property
     def ble_scanner_offsets(self) -> dict[str, float]:
-        raw = self.get_opt(CONF_BLE_SCANNER_OFFSETS, {})
-        if not isinstance(raw, dict):
-            return {}
-        out: dict[str, float] = {}
-        for key, val_raw in raw.items():
-            src_k = str(key or "").strip().upper()
-            if not src_k:
-                continue
-            try:
-                val = round(
-                    max(-_BLE_OFFSET_MAX_DB, min(_BLE_OFFSET_MAX_DB, float(val_raw))),
-                    1,
-                )
-                if val != 0.0:
-                    out[src_k] = val
-            except (ValueError, TypeError):
-                pass
-        return out
+        return normalize_ble_scanner_offsets(self.get_opt(CONF_BLE_SCANNER_OFFSETS, {}))
 
     @property
     def ble_area_signatures(self) -> dict[str, dict[str, Any]]:
-        raw = self.get_opt(CONF_BLE_AREA_SIGNATURES, {})
-        if not isinstance(raw, dict):
-            return {}
-        return {
-            str(area_id): sig
-            for area_id, sig in raw.items()
-            if area_id and isinstance(sig, dict) and extract_signature_spots(sig)
-        }
+        return normalize_ble_area_signatures(self.get_opt(CONF_BLE_AREA_SIGNATURES, {}))
 
     @property
     def ble_ref_power(self) -> int | None:
-        raw = self._live_subentry().data.get(CONF_BLE_REF_POWER)
-        if raw is None or raw == "":
-            return None
-        try:
-            return max(_BLE_REF_MIN_DBM, min(_BLE_REF_MAX_DBM, round(float(raw))))
-        except (ValueError, TypeError):
-            return None
+        return parse_opt_bounded_int(
+            self._live_subentry().data.get(CONF_BLE_REF_POWER),
+            BLE_REF_MIN_DBM,
+            BLE_REF_MAX_DBM,
+        )
 
     @property
     def ble_device_attenuation(self) -> float | None:
-        raw = self._live_subentry().data.get(CONF_BLE_DEVICE_ATTENUATION)
-        if raw is None or raw == "":
-            return None
-        try:
-            val = float(raw)
-        except (ValueError, TypeError):
-            return None
-        return (
-            round(max(_BLE_ATTEN_MIN, min(_BLE_ATTEN_MAX, val)), 2)
-            if math.isfinite(val)
-            else None
+        return parse_opt_bounded_float(
+            self._live_subentry().data.get(CONF_BLE_DEVICE_ATTENUATION),
+            BLE_ATTEN_MIN,
+            BLE_ATTEN_MAX,
+            2,
         )
 
     @property
     def ble_device_max_radius_m(self) -> float | None:
-        raw = self._live_subentry().data.get(CONF_BLE_DEVICE_MAX_RADIUS_M)
-        if raw is None or raw == "":
-            return None
-        try:
-            val = float(raw)
-        except (ValueError, TypeError):
-            return None
-        return (
-            round(max(_BLE_RADIUS_MIN_M, min(_BLE_RADIUS_MAX_M, val)), 1)
-            if math.isfinite(val)
-            else None
+        return parse_opt_bounded_float(
+            self._live_subentry().data.get(CONF_BLE_DEVICE_MAX_RADIUS_M),
+            BLE_RADIUS_MIN_M,
+            BLE_RADIUS_MAX_M,
+            1,
         )
 
     @property
     def ble_device_away_timeout_s(self) -> int | None:
-        raw = self._live_subentry().data.get(CONF_BLE_DEVICE_AWAY_TIMEOUT_S)
-        if raw is None or raw == "":
-            return None
-        try:
-            val = float(raw)
-        except (ValueError, TypeError):
-            return None
-        return (
-            max(_BLE_AWAY_MIN_S, min(_BLE_AWAY_MAX_S, round(val)))
-            if math.isfinite(val)
-            else None
+        return parse_opt_bounded_int(
+            self._live_subentry().data.get(CONF_BLE_DEVICE_AWAY_TIMEOUT_S),
+            BLE_AWAY_MIN_S,
+            BLE_AWAY_MAX_S,
         )
 
     @property
     def ble_attenuation(self) -> float:
         if (override := self.ble_device_attenuation) is not None:
             return override
-        try:
-            return round(
-                max(
-                    _BLE_ATTEN_MIN,
-                    min(
-                        _BLE_ATTEN_MAX,
-                        float(
-                            self.get_opt(CONF_BLE_ATTENUATION, DEFAULT_BLE_ATTENUATION)
-                        ),
-                    ),
-                ),
-                2,
-            )
-        except (ValueError, TypeError):
-            return DEFAULT_BLE_ATTENUATION
+        return parse_bounded_float(
+            self.get_opt(CONF_BLE_ATTENUATION, DEFAULT_BLE_ATTENUATION),
+            DEFAULT_BLE_ATTENUATION,
+            BLE_ATTEN_MIN,
+            BLE_ATTEN_MAX,
+            2,
+        )
 
     @property
     def ble_max_radius_m(self) -> float:
         if (override := self.ble_device_max_radius_m) is not None:
             return override
-        try:
-            return round(
-                max(
-                    _BLE_RADIUS_MIN_M,
-                    min(
-                        _BLE_RADIUS_MAX_M,
-                        float(
-                            self.get_opt(
-                                CONF_BLE_MAX_RADIUS_M, DEFAULT_BLE_MAX_RADIUS_M
-                            )
-                        ),
-                    ),
-                ),
-                1,
-            )
-        except (ValueError, TypeError):
-            return DEFAULT_BLE_MAX_RADIUS_M
+        return parse_bounded_float(
+            self.get_opt(CONF_BLE_MAX_RADIUS_M, DEFAULT_BLE_MAX_RADIUS_M),
+            DEFAULT_BLE_MAX_RADIUS_M,
+            BLE_RADIUS_MIN_M,
+            BLE_RADIUS_MAX_M,
+            1,
+        )
 
     @property
     def ble_max_velocity_mps(self) -> float:
-        try:
-            return round(
-                max(
-                    _BLE_VEL_MIN_MPS,
-                    min(
-                        _BLE_VEL_MAX_MPS,
-                        float(
-                            self.get_opt(
-                                CONF_BLE_MAX_VELOCITY_MPS, DEFAULT_BLE_MAX_VELOCITY_MPS
-                            )
-                        ),
-                    ),
-                ),
-                1,
-            )
-        except (ValueError, TypeError):
-            return DEFAULT_BLE_MAX_VELOCITY_MPS
+        return parse_bounded_float(
+            self.get_opt(CONF_BLE_MAX_VELOCITY_MPS, DEFAULT_BLE_MAX_VELOCITY_MPS),
+            DEFAULT_BLE_MAX_VELOCITY_MPS,
+            BLE_VEL_MIN_MPS,
+            BLE_VEL_MAX_MPS,
+            1,
+        )
 
     @property
     def ble_away_timeout_s(self) -> int:
         if (override := self.ble_device_away_timeout_s) is not None:
             return override
-        try:
-            return max(
-                _BLE_AWAY_MIN_S,
-                min(
-                    _BLE_AWAY_MAX_S,
-                    int(
-                        self.get_opt(
-                            CONF_BLE_AWAY_TIMEOUT_S, DEFAULT_BLE_AWAY_TIMEOUT_S
-                        )
-                    ),
-                ),
-            )
-        except (ValueError, TypeError):
-            return DEFAULT_BLE_AWAY_TIMEOUT_S
+        return parse_bounded_int(
+            self.get_opt(CONF_BLE_AWAY_TIMEOUT_S, DEFAULT_BLE_AWAY_TIMEOUT_S),
+            DEFAULT_BLE_AWAY_TIMEOUT_S,
+            BLE_AWAY_MIN_S,
+            BLE_AWAY_MAX_S,
+        )
 
     @property
     def assigned_person(self) -> str:
@@ -2594,20 +2309,12 @@ class LatterCoordinator:
 
     @property
     def area_follow_dwell_s(self) -> int:
-        try:
-            return max(
-                _DWELL_MIN_S,
-                min(
-                    _DWELL_MAX_S,
-                    int(
-                        self.get_opt(
-                            CONF_AREA_FOLLOW_DWELL_S, DEFAULT_AREA_FOLLOW_DWELL_S
-                        )
-                    ),
-                ),
-            )
-        except (ValueError, TypeError):
-            return DEFAULT_AREA_FOLLOW_DWELL_S
+        return parse_bounded_int(
+            self.get_opt(CONF_AREA_FOLLOW_DWELL_S, DEFAULT_AREA_FOLLOW_DWELL_S),
+            DEFAULT_AREA_FOLLOW_DWELL_S,
+            DWELL_MIN_S,
+            DWELL_MAX_S,
+        )
 
     @property
     def area_handoff_enabled(self) -> bool:
@@ -2622,145 +2329,21 @@ class LatterCoordinator:
         area_entry = resolve_active_area_entry(self)
         return area_entry.name if area_entry else "Unassigned"
 
-    def _resolve_effective_area_state(
-        self, *, away: bool
-    ) -> tuple[str, str, ar.AreaEntry | None]:
-        explicit_default = str(self.get_opt(CONF_DEFAULT_AREA) or "").strip()
-        esp_default = ""
-        if not self.is_ble_tag and self.esphome_device_id:
-            esp_dev = get_bound_esphome_device(self.hass, self.esphome_device_id)
-            esp_default = str(esp_dev.area_id or "").strip() if esp_dev else ""
-        if away:
-            return "", "Away", None
-        ble_candidate = (
-            self._ble_tracker.current_area_id
-            if (self.native_ble_tracking_enabled and self._ble_tracker is not None)
-            else None
-        )
-        if self.is_ble_tag:
-            eff_area_id = ble_candidate or self.active_area_id or explicit_default
-        else:
-            ble_fallback = ble_candidate if self.ble_auto_switch_enabled else None
-            eff_area_id = (
-                self.active_area_id or ble_fallback or explicit_default or esp_default
-            )
-        area_reg = ar.async_get(self.hass)
-        area_entry = area_reg.async_get_area(eff_area_id) if eff_area_id else None
-        area_state = area_entry.name if area_entry is not None else "Unassigned"
-        return eff_area_id or "", area_state, area_entry
-
     def get_current_area_and_distance(self) -> tuple[str, dict[str, Any]]:
         """Return `(area_state_name, metric_presence_attributes)` for entities & Studio."""
-        away = self.is_device_away()
-        eff_area_id, area_state, area_entry = self._resolve_effective_area_state(
-            away=away
-        )
-        floor_raw = (
-            getattr(area_entry, "floor_id", None)
-            if (area_entry is not None and not away)
-            else None
-        )
-        floor_id, resolved_floor_name = resolve_floor_info(self.hass, floor_raw)
-        if away:
-            floor_id = ""
-            floor_name = "Away"
-        elif floor_id:
-            floor_name = resolved_floor_name
-        else:
-            floor_name = "Unassigned"
-
-        bt = self._ble_tracker
-        valid_bt = bt is not None and not away and bool(eff_area_id)
-        eff_ref_dbm: int | float = (
-            round(bt.effective_ref_power_dbm, 1)
-            if bt is not None
-            else (
-                self.ble_ref_power
-                if self.ble_ref_power is not None
-                else int(TX_POWER_1M_DBM)
-            )
-        )
-        if isinstance(eff_ref_dbm, float) and eff_ref_dbm.is_integer():
-            eff_ref_dbm = int(eff_ref_dbm)
-
-        if away or not eff_area_id:
-            match_method = ""
-        elif bt is not None and self.native_ble_tracking_enabled and bt.current_area_id:
-            match_method = bt.match_method or "distance"
-        else:
-            match_method = "static"
-
-        return area_state, {
-            "area_id": eff_area_id,
-            "area_name": area_state,
-            "floor_id": floor_id,
-            "floor_name": floor_name,
-            "is_home": not away,
-            "closest_proxy": bt.closest_scanner if (valid_bt and bt) else "",
-            "distance_m": bt.winning_distance_m if (valid_bt and bt) else None,
-            "rssi": bt.winning_rssi if (valid_bt and bt) else None,
-            "raw_rssi": bt.winning_raw_rssi if (valid_bt and bt) else None,
-            "ref_power_dbm": eff_ref_dbm,
-            "match_method": match_method,
-            "assigned_person": self.assigned_person,
-            "last_seen": bt.last_seen_iso if bt is not None else "",
-            "area_last_seen": bt.area_last_seen_iso if bt is not None else "",
-        }
+        return get_coordinator_area_and_distance(self)
 
     @callback
     def _async_on_native_ble_area_detected(
         self, area_id: str, scanner_source: str
     ) -> None:
-        if area_id == "away":
-            self._area_follow.cancel()
-            self.async_notify_listeners()
-            return
-        if not self.ble_auto_switch_enabled:
-            self.async_notify_listeners()
-            return
-        if area_id and area_id != self.active_area_id:
-            _LOGGER.debug(
-                "Native BLE Proxy ('%s') detected '%s' in area '%s' (was '%s')",
-                scanner_source,
-                self.device_slug,
-                area_id,
-                self.active_area_id,
-            )
-            self.async_set_active_area(
-                area_id,
-                sync_device_registry=True,
-                ble_driven=True,
-            )
-        else:
-            self.async_notify_listeners()
+        on_coordinator_ble_area_detected(
+            self, area_id, scanner_source, area_follow=self._area_follow
+        )
 
     @callback
     def _clear_active_area(self) -> None:
-        self._area_follow.cancel()
-        prev_area = self.active_area_id
-        self.active_area_id = None
-        if prev_area is not None:
-            self.hass.bus.async_fire(
-                EVENT_LATTER,
-                {
-                    "type": "area_changed",
-                    "device_slug": self.device_slug,
-                    "previous_area_id": prev_area,
-                    "area_id": "",
-                    "assigned_person": self.assigned_person,
-                },
-            )
-            if not self.is_ble_tag:
-                bind_coordinator_area_listeners(self)
-            self.schedule_persist_runtime_state()
-            self.async_notify_listeners()
-            if not self.is_ble_tag and self.on_area_changed_push_slots is not None:
-                self.create_background_task(
-                    self.on_area_changed_push_slots(self),
-                    f"latter_area_change_slots_{self.device_slug}",
-                )
-        else:
-            self.async_notify_listeners()
+        clear_coordinator_active_area(self, area_follow=self._area_follow)
 
     @callback
     def async_set_active_area(
@@ -2770,97 +2353,21 @@ class LatterCoordinator:
         sync_device_registry: bool = False,
         ble_driven: bool = False,
     ) -> None:
-        matched_id = match_area_by_name_or_id(self.hass, area_id_or_name)
-        if not matched_id:
-            return
-        prev_area = self.active_area_id
-        self.active_area_id = matched_id
-        if prev_area != matched_id:
-            self.last_area_page = 1
-            self.last_area_filter = ""
-            self.replace_area_debounce_unsub(None)
-            self.hass.bus.async_fire(
-                EVENT_LATTER,
-                {
-                    "type": "area_changed",
-                    "device_slug": self.device_slug,
-                    "previous_area_id": prev_area or "",
-                    "area_id": matched_id,
-                    "assigned_person": self.assigned_person,
-                },
-            )
-
-        if self.is_ble_tag:
-            self.schedule_persist_runtime_state()
-            self.async_notify_listeners()
-            return
-
-        if sync_device_registry:
-            self._area_follow.schedule_or_commit(
-                esphome_device_id=self.esphome_device_id,
-                target_area_id=matched_id,
-                ble_driven=ble_driven,
-                dwell_s=self.area_follow_dwell_s,
-                is_allowed_cb=lambda: (
-                    self.active_area_id == matched_id
-                    and not self.is_device_away()
-                    and self.sync_device_area_enabled
-                    and bool(self.esphome_device_id)
-                ),
-            )
-        else:
-            self._area_follow.cancel()
-
-        media_map = find_area_media_entities(
-            self.hass, matched_id, self.local_speaker
+        set_coordinator_active_area(
+            self,
+            area_id_or_name,
+            area_follow=self._area_follow,
+            handoff_media=handoff_media,
+            sync_device_registry=sync_device_registry,
+            ble_driven=ble_driven,
         )
-        self.active_remote_slot = 1
-        for slot_idx, slot_info in enumerate(self.get_remote_slots(), start=1):
-            if slot_info["area_id"] == matched_id:
-                self.active_remote_slot = slot_idx
-                break
-        bind_coordinator_area_listeners(self)
-        self.schedule_persist_runtime_state()
-
-        do_handoff = (
-            self.area_handoff_enabled
-            if handoff_media is None
-            else bool(handoff_media)
-        )
-        if do_handoff and media_map["speaker"]:
-            prev_state = self.hass.states.get(self.active_speaker)
-            auto_transfer = bool(
-                sync_device_registry
-                and prev_state
-                and prev_state.state == STATE_PLAYING
-                and self.active_speaker != self.local_speaker
-            )
-            self.async_set_active_speaker(
-                media_map["speaker"], transfer_queue=auto_transfer
-            )
-        else:
-            self.async_notify_listeners()
-
-        if self.on_area_changed_push_slots is not None:
-            self.create_background_task(
-                self.on_area_changed_push_slots(self),
-                f"latter_area_change_slots_{self.device_slug}",
-            )
 
     # -----------------------------------------------------------------------
     # Home Assistant Device Registry & Entity Registry Synchronization
     # -----------------------------------------------------------------------
 
     def _find_latter_device_entry(self) -> dr.DeviceEntry | None:
-        dev_reg = dr.async_get(self.hass)
-        idents = self.device_identifiers
-        esp_id = self.esphome_device_id
-        for dev in dr.async_entries_for_config_entry(dev_reg, self.entry.entry_id):
-            if (DOMAIN, "system") in dev.identifiers:
-                continue
-            if (dev.identifiers & idents) or (esp_id and dev.via_device_id == esp_id):
-                return dev
-        return None
+        return find_latter_device_entry(self)
 
     @callback
     def async_record_own_area_write(self, device_id: str, area_id: str) -> None:
@@ -2873,108 +2380,45 @@ class LatterCoordinator:
                 self._last_latter_area = area_id
 
     @callback
+    def _refresh_configured_default_speaker(self) -> None:
+        self._configured_default_speaker = self._resolved_configured_default_speaker()
+
+    @callback
+    def _set_last_device_areas(self, esp_area: str, latter_area: str) -> None:
+        self._last_esp_area = esp_area
+        self._last_latter_area = latter_area
+
+    @callback
+    def _set_configured_default_area(self, area_id: str) -> None:
+        self._configured_default_area = area_id
+
+    @callback
     def async_sync_ha_device_name(self) -> bool:
         """Mirror the bound ESPHome Device's live name onto the Latter subentry and child Latter Device."""
-        if self.is_ble_tag or not self.esphome_device_id:
-            return False
-        esp_dev = get_bound_esphome_device(self.hass, self.esphome_device_id)
-        if esp_dev is None:
-            return False
-        live_name = str(esp_dev.name_by_user or esp_dev.name or "").strip()
+        live_name = resolve_live_esphome_device_name(self)
         if not live_name:
             return False
         self.async_heal_renamed_local_speaker()
-        changed = False
+        title_changed = False
         live_sub = self._live_subentry()
         if live_sub.title != live_name:
             self.hass.config_entries.async_update_subentry(
                 self.entry, live_sub, title=live_name
             )
             self._live_subentry()
-            changed = True
-        latter_dev = self._find_latter_device_entry()
-        if latter_dev is not None and latter_dev.name != live_name:
-            dr.async_get(self.hass).async_update_device(latter_dev.id, name=live_name)
-            changed = True
-        if changed:
-            self._cached_media_payload = None
-            for coord in iter_coordinators(self.hass):
-                coord.cached_area_payload = None
-                coord.async_notify_listeners()
-        return changed
+            title_changed = True
+        return finalize_ha_device_name_sync(
+            self, live_name, title_changed=title_changed
+        )
 
     @callback
     def async_heal_renamed_local_speaker(self) -> bool:
         """Heal stale built-in speaker refs when the bound ESPHome node was renamed before/offline."""
-        if self.is_ble_tag:
-            return False
-        local_spk = self.local_speaker
-        if not local_spk:
-            return False
-        prior_slugs = {
-            slug
-            for slug in (
-                self.device_slug,
-                normalize_device_slug(str(self._live_subentry().title or "")),
-            )
-            if slug
-        }
-        old_local_candidates = {
-            f"media_player.{slug}{sfx}"
-            for slug in prior_slugs
-            for sfx in ("", "_music", "_media_player")
-        }
-        old_local_candidates.discard(local_spk)
-        if not old_local_candidates:
-            return False
-
-        ent_reg = er.async_get(self.hass)
-
-        def _is_stale_local(entity_id: str) -> bool:
-            return (
-                bool(entity_id)
-                and entity_id in old_local_candidates
-                and self.hass.states.get(entity_id) is None
-                and ent_reg.async_get(entity_id) is None
-            )
-
-        healed = False
-        raw_def_spk = str(self.get_opt(CONF_DEFAULT_SPEAKER) or "").strip()
-        if _is_stale_local(raw_def_spk):
-            _LOGGER.info(
-                "Healed renamed built-in default_speaker for '%s': %s -> %s",
-                self.device_slug,
-                raw_def_spk,
-                local_spk,
-            )
-            self.update_device_config(
-                {**self.device_data, CONF_DEFAULT_SPEAKER: local_spk},
-                bump_prefs_seq=False,
-                mark_applied=True,
-            )
-            self._configured_default_speaker = (
-                self._resolved_configured_default_speaker()
-            )
-            healed = True
-
-        runtime_changed = False
-        if _is_stale_local(self.active_speaker):
-            self.apply_active_speaker_change(
-                local_spk,
-                update_last_speaker=False,
-                clear_transfer_hold=False,
-                reset_lyrics=False,
-                persist=False,
-            )
-            runtime_changed = True
-        if _is_stale_local(self.last_speaker):
-            self.last_speaker = local_spk
-            runtime_changed = True
-        if runtime_changed:
-            self._cached_media_payload = None
-            self.schedule_persist_runtime_state()
-            healed = True
-        return healed
+        return heal_renamed_local_speaker(
+            self,
+            live_subentry=self._live_subentry,
+            refresh_default_speaker=self._refresh_configured_default_speaker,
+        )
 
     @callback
     def async_on_ha_entity_renamed(
@@ -2984,147 +2428,36 @@ class LatterCoordinator:
         entity_device_id: str | None = None,
     ) -> bool:
         """Migrate Device speaker/MA references and rebind listeners when an HA entity is renamed."""
-        if (
-            self.is_ble_tag
-            or not old_entity_id
-            or not new_entity_id
-            or old_entity_id == new_entity_id
-        ):
-            return False
-        changed = self._migrate_renamed_speaker_refs(old_entity_id, new_entity_id)
-        is_own_device = bool(
-            entity_device_id
-            and self.esphome_device_id
-            and entity_device_id == self.esphome_device_id
+        return on_ha_entity_renamed(
+            self,
+            old_entity_id,
+            new_entity_id,
+            entity_device_id,
+            refresh_default_speaker=self._refresh_configured_default_speaker,
         )
-        if changed or is_own_device:
-            self.invalidate_bound_entity_cache()
-            self._cached_media_payload = None
-            bind_coordinator_speaker_listener(self)
-            try:
-                async_audit_coordinator_health(self.hass, self)
-            except Exception as err:  # noqa: BLE001
-                _LOGGER.debug("Repairs audit after rename skipped: %s", err)
-            self.async_notify_listeners()
-        return changed or is_own_device
-
-    def _migrate_renamed_speaker_refs(
-        self, old_entity_id: str, new_entity_id: str
-    ) -> bool:
-        changed = False
-        cfg_updates: dict[str, Any] = {}
-        if str(self.get_opt(CONF_DEFAULT_SPEAKER) or "").strip() == old_entity_id:
-            cfg_updates[CONF_DEFAULT_SPEAKER] = new_entity_id
-        if str(self.get_opt(CONF_MA_PLAYER_ENTITY) or "").strip() == old_entity_id:
-            cfg_updates[CONF_MA_PLAYER_ENTITY] = new_entity_id
-        if cfg_updates:
-            self.update_device_config(
-                {**self.device_data, **cfg_updates},
-                bump_prefs_seq=False,
-                mark_applied=True,
-            )
-            if CONF_DEFAULT_SPEAKER in cfg_updates:
-                self._configured_default_speaker = (
-                    self._resolved_configured_default_speaker()
-                )
-            changed = True
-
-        runtime_changed = False
-        if self.active_speaker == old_entity_id:
-            self.apply_active_speaker_change(
-                new_entity_id,
-                update_last_speaker=False,
-                clear_transfer_hold=False,
-                reset_lyrics=False,
-                persist=False,
-            )
-            runtime_changed = True
-        if self.last_speaker == old_entity_id:
-            self.last_speaker = new_entity_id
-            runtime_changed = True
-        if runtime_changed:
-            self.schedule_persist_runtime_state()
-            changed = True
-        return changed
 
     @callback
     def async_sync_ha_device_areas(self) -> None:
         """Mirror the authoritative Area across the bound ESPHome Device and child Latter Device."""
-        if self.is_ble_tag:
-            return
-        esp_id = self.esphome_device_id
-        esp_dev = get_bound_esphome_device(self.hass, esp_id)
-        esp_area = str(esp_dev.area_id or "").strip() if esp_dev else ""
-        latter_dev = self._find_latter_device_entry()
-        latter_area = str(latter_dev.area_id or "").strip() if latter_dev else ""
-        if esp_id:
-            if not self.native_ble_tracking_enabled:
-                target = (
-                    str(self.get_opt(CONF_DEFAULT_AREA) or "").strip() or esp_area
-                )
-                if target:
-                    sync_esphome_device_area(
-                        self.hass, esp_id, target, require_ble_proxy_area=False
-                    )
-                    esp_area = latter_area = target
-            elif esp_area and latter_dev is not None and latter_area != esp_area:
-                sync_esphome_device_area(
-                    self.hass, esp_id, esp_area, require_ble_proxy_area=False
-                )
-                latter_area = esp_area
-        self._last_esp_area = esp_area
-        self._last_latter_area = latter_area
+        synced = sync_ha_device_areas(self)
+        if synced is not None:
+            self._last_esp_area, self._last_latter_area = synced
 
     @callback
     def async_on_ha_device_area_updated(
         self, updated_device_id: str, new_area_id: str
     ) -> None:
         """React live when an administrator reassigns the ESPHome or Latter Device Area in Home Assistant."""
-        if self.is_ble_tag:
-            return
-        clean_area = str(new_area_id or "").strip()
-        expected_prev = (
-            self._last_esp_area
-            if updated_device_id == self.esphome_device_id
-            else self._last_latter_area
+        on_ha_device_area_updated(
+            self,
+            updated_device_id,
+            new_area_id,
+            last_esp_area=self._last_esp_area,
+            last_latter_area=self._last_latter_area,
+            set_last_areas=self._set_last_device_areas,
+            set_configured_default_area=self._set_configured_default_area,
+            clear_active_area=self._clear_active_area,
         )
-        if clean_area == expected_prev:
-            return
-        self._last_esp_area = clean_area
-        self._last_latter_area = clean_area
-        if self.esphome_device_id:
-            sync_esphome_device_area(
-                self.hass,
-                self.esphome_device_id,
-                clean_area,
-                require_ble_proxy_area=False,
-                allow_clear=True,
-            )
-        if not self.native_ble_tracking_enabled:
-            cur_conf = str(self.get_opt(CONF_DEFAULT_AREA) or "").strip()
-            if clean_area != cur_conf:
-                self.update_device_config(
-                    {**self.device_data, CONF_DEFAULT_AREA: clean_area},
-                    bump_prefs_seq=False,
-                    mark_applied=True,
-                )
-            self._configured_default_area = clean_area
-            if clean_area:
-                self.async_set_active_area(clean_area, sync_device_registry=False)
-            else:
-                self._clear_active_area()
-            return
-        has_ble_lock = bool(
-            self._ble_tracker and self._ble_tracker.current_area_id
-        )
-        explicit_default = str(self.get_opt(CONF_DEFAULT_AREA) or "").strip()
-        if not has_ble_lock and not explicit_default:
-            if clean_area:
-                self.async_set_active_area(clean_area, sync_device_registry=False)
-            else:
-                self._clear_active_area()
-        else:
-            self.async_notify_listeners()
 
     # -----------------------------------------------------------------------
     # Connection Predicates, `device_hello`, Prefs Convergence & Commands
@@ -3229,48 +2562,7 @@ class LatterCoordinator:
     def _apply_device_health(
         self, manifest: dict[str, Any], boot_id: str
     ) -> None:
-        if (
-            boot_id
-            and self.last_device_health is not None
-            and self.last_device_health.get("boot_id") == boot_id
-        ):
-            return
-        health = parse_device_health(manifest)
-        reported_at = dt_util.now().isoformat(timespec="seconds")
-        self.last_device_health = {
-            "boot_id": boot_id,
-            "core_rev": health.core_rev,
-            "reset": health.reset,
-            "crash": health.crash,
-            "rollback": health.rollback,
-            "reported_at": reported_at,
-        }
-        self.schedule_persist_runtime_state()
-        actions = evaluate_device_health(health)
-        for kind in actions.delete_issues:
-            ir.async_delete_issue(
-                self.hass,
-                DOMAIN,
-                device_health_issue_id(kind, self.subentry_id),
-            )
-        for kind, extra in actions.raise_issues.items():
-            ir.async_create_issue(
-                self.hass,
-                DOMAIN,
-                device_health_issue_id(kind, self.subentry_id),
-                is_fixable=True,
-                severity=(
-                    ir.IssueSeverity.ERROR
-                    if kind == ISSUE_ROLLED_BACK
-                    else ir.IssueSeverity.WARNING
-                ),
-                translation_key=kind,
-                translation_placeholders={
-                    "device": self.device_title,
-                    "time": reported_at,
-                    **extra,
-                },
-            )
+        apply_device_health_update(self, manifest, boot_id)
 
     async def _async_finish_reconnect_post_delay(self) -> None:
         enforce_local_speaker_if_remote_idle(self, "device_reconnect_post_delay")
@@ -3334,26 +2626,28 @@ class LatterCoordinator:
             f"set_pin_key:{key_id}:{key_bytes.hex()}"
         )
 
-    def _resolve_next_display_power(
-        self, power_state: Any, screensaver_active: Any
-    ) -> int:
-        next_power = self.display_power_state
-        if power_state is not None and not isinstance(power_state, bool):
-            try:
-                parsed_p = int(float(power_state))
-                if parsed_p in (0, 1, 2):
-                    next_power = parsed_p
-            except (TypeError, ValueError):
-                pass
-        elif screensaver_active is not None:
-            next_power = 1 if _parse_bool_flag(screensaver_active) else 0
-        if (
-            screensaver_active is not None
-            and next_power == 0
-            and _parse_bool_flag(screensaver_active)
-        ):
-            next_power = 1
-        return next_power
+    @callback
+    def _set_entered_hibernate(self, value: bool) -> None:
+        self._entered_hibernate = bool(value)
+
+    @callback
+    def _mark_options_applied(self) -> None:
+        self._applied_options_snapshot = self._capture_options_snapshot()
+
+    @callback
+    def _invalidate_prefs_cache(self) -> None:
+        self._cached_prefs_payload = None
+
+    @callback
+    def _on_prefs_ack_echo(self) -> None:
+        self._packer.bump_domain_rev("device_prefs")
+        self._last_pushed_v3.pop("device_prefs", None)
+
+    @callback
+    def _take_transport_reconnect_sync_mono(self) -> float:
+        prev = self._transport_reconnect_sync_mono
+        self._transport_reconnect_sync_mono = 0.0
+        return prev
 
     @callback
     def apply_display_state(
@@ -3363,215 +2657,45 @@ class LatterCoordinator:
         screensaver_active: Any = None,
     ) -> None:
         """Apply live `display_state` RPC telemetry (`0`=awake, `1`=screensaver, `2`=off)."""
-        next_power = self._resolve_next_display_power(power_state, screensaver_active)
-        next_bri = self.display_brightness_pct
-        if brightness_pct is not None and not isinstance(brightness_pct, bool):
-            try:
-                parsed_b = round(float(brightness_pct))
-                if parsed_b > 0:
-                    next_bri = max(1, min(100, parsed_b))
-            except (TypeError, ValueError):
-                pass
-
-        self.display_power_state = next_power
-        if next_power != 0:
-            self.lyrics_watch_active = False
-        self.display_brightness_pct = next_bri
-        self.async_update_listeners()
+        apply_display_state_update(
+            self, power_state, brightness_pct, screensaver_active
+        )
 
     @callback
     def apply_device_telemetry(self, payload: Mapping[str, Any]) -> None:
         """Apply live `device_telemetry` RPC diagnostics and update hibernate/BLE state."""
-        raw_link = payload.get("link_json", payload.get("link"))
-        link_dict: dict[str, Any] = {}
-        if isinstance(raw_link, Mapping):
-            link_dict = dict(raw_link)
-        elif isinstance(raw_link, str) and raw_link.strip().startswith("{"):
-            try:
-                parsed_link = json.loads(raw_link)
-                if isinstance(parsed_link, dict):
-                    link_dict = parsed_link
-            except (TypeError, ValueError):
-                link_dict = {}
-
-        link_state = str(
-            link_dict.get("state")
-            or link_dict.get("status")
-            or payload.get("link_state")
-            or ""
-        ).strip().lower()
-        if link_state == "hibernating":
-            if not self._entered_hibernate:
-                self._entered_hibernate = True
-                self.schedule_persist_runtime_state()
-        elif link_dict and self._entered_hibernate:
-            self._entered_hibernate = False
-            self.schedule_persist_runtime_state()
-
-        prev_ble = self.device_telemetry.get("ble_active")
-        ble_active = _parse_opt_bool(payload.get("ble_active"))
-        if prev_ble is not True and ble_active is True and self._ble_tracker is not None:
-            self._ble_tracker.note_ble_radio_active(time.monotonic())
-
-        self.device_telemetry = {
-            "link": link_dict,
-            "int_ram_free_kb": _parse_kb(payload.get("int_ram_free_kb")),
-            "int_ram_min_kb": _parse_kb(payload.get("int_ram_min_kb")),
-            "int_ram_largest_kb": _parse_kb(payload.get("int_ram_largest_kb")),
-            "psram_min_kb": _parse_kb(payload.get("psram_min_kb")),
-            "ble_active": ble_active,
-            "profiler_on": bool(_parse_opt_bool(payload.get("profiler_on"))),
-            "updated_at": dt_util.now().isoformat(timespec="seconds"),
-        }
-        self.async_update_listeners()
+        apply_device_telemetry_update(
+            self,
+            payload,
+            entered_hibernate=self._entered_hibernate,
+            set_entered_hibernate=self._set_entered_hibernate,
+        )
 
     def _merge_hello_device_prefs(
         self, dev_seq: int, incoming_prefs: dict[str, Any]
     ) -> bool:
-        ble_tracking_changed = False
-        if self.prefs_seq == 0:
-            raw_sub = self._live_subentry().data
-            seeded = {k: v for k, v in incoming_prefs.items() if k not in raw_sub}
-            if seeded:
-                cleaned = clean_device_settings(
-                    seeded,
-                    current=self.device_data,
-                    is_round_display=self.is_round_display,
-                    supports_hw_jpeg=self.supports_hw_jpeg,
-                )
-                if cleaned:
-                    self.update_device_config(
-                        {**self.device_data, **cleaned},
-                        bump_prefs_seq=False,
-                        mark_applied=True,
-                    )
-                    ble_tracking_changed = CONF_NATIVE_BLE_TRACKING in cleaned
-                    if not ble_tracking_changed:
-                        self._applied_options_snapshot = self._capture_options_snapshot()
-            self.prefs_seq = max(
-                1, dev_seq + (1 if incoming_prefs and dev_seq > 0 else 0)
-            )
-            cur_sub = self._live_subentry().data
-            for key in (
-                *DEVICE_PREF_KEYS,
-                CONF_NATIVE_BLE_TRACKING,
-                CONF_DEVICE_CUSTOM_COLOR,
-                CONF_TOOLS_ITEMS,
-                CONF_GAMES_ITEMS,
-            ):
-                if key in cur_sub:
-                    self.prefs_key_seq.setdefault(key, self.prefs_seq)
-            return ble_tracking_changed
-
-        if dev_seq <= 0:
-            return False
-        if not incoming_prefs:
-            self.prefs_seq = max(self.prefs_seq, dev_seq)
-            return False
-
-        accepted = {
-            k: v
-            for k, v in incoming_prefs.items()
-            if self.prefs_key_seq.get(k, 0) <= dev_seq
-        }
-        new_seq = max(self.prefs_seq, dev_seq) + 1
-        if accepted:
-            cleaned = clean_device_settings(
-                accepted,
-                current=self.device_data,
-                is_round_display=self.is_round_display,
-                supports_hw_jpeg=self.supports_hw_jpeg,
-            )
-            if cleaned:
-                self.update_device_config(
-                    {**self.device_data, **cleaned},
-                    bump_prefs_seq=False,
-                    mark_applied=True,
-                )
-                for key in cleaned:
-                    self.prefs_key_seq[key] = new_seq
-                ble_tracking_changed = CONF_NATIVE_BLE_TRACKING in cleaned
-                if not ble_tracking_changed:
-                    self._applied_options_snapshot = self._capture_options_snapshot()
-        self.prefs_seq = new_seq
-        return ble_tracking_changed
+        return merge_hello_device_prefs(
+            self,
+            dev_seq,
+            incoming_prefs,
+            live_subentry_data=lambda: self._live_subentry().data,
+            mark_options_applied=self._mark_options_applied,
+        )
 
     @callback
     def _sync_outdated_firmware_issue(self) -> None:
         """Create or auto-clear the non-blocking outdated firmware HA Repair for this Device."""
-        if self.is_ble_tag:
-            return
-        issue_id = outdated_firmware_issue_id(self.subentry_id)
-        rev = parse_firmware_core_rev(self.hardware_manifest)
-        if rev is not None and 0 < rev < MIN_FIRMWARE_CORE_REV:
-            ir.async_create_issue(
-                self.hass,
-                DOMAIN,
-                issue_id,
-                is_fixable=False,
-                severity=ir.IssueSeverity.WARNING,
-                translation_key=ISSUE_OUTDATED_FIRMWARE,
-                translation_placeholders={
-                    "device": self.device_title,
-                    "core_rev": str(rev),
-                    "min_core_rev": str(MIN_FIRMWARE_CORE_REV),
-                },
-            )
-        else:
-            ir.async_delete_issue(self.hass, DOMAIN, issue_id)
+        sync_outdated_firmware_issue(self)
 
     def _capability_fingerprint(
         self,
     ) -> tuple[bool, bool, bool, bool, bool, bool, bool, bool]:
-        return (
-            self.has_display,
-            self.has_touch,
-            self.has_mic,
-            self.has_speaker,
-            self.has_imu,
-            self.has_battery,
-            self.has_ble_beacon,
-            self.is_roaming_device,
-        )
-
-    def _supports_entity_capability(self, cap: str) -> bool:
-        if cap == "display":
-            return self.has_display
-        if cap == "touch":
-            return self.has_display and self.has_touch
-        if cap == "display_imu":
-            return self.has_display and self.has_imu
-        if cap == "display_mic":
-            return self.has_display and self.has_mic
-        if cap == "mic":
-            return self.has_mic
-        if cap == "speaker":
-            return self.has_speaker
-        if cap == "display_or_speaker":
-            return self.has_display or self.has_speaker
-        if cap == "portable_ble":
-            return self.has_ble_beacon and self.is_roaming_device
-        if cap == "portable_mic":
-            return self.has_mic and self.is_roaming_device
-        return True
+        return capability_fingerprint(self)
 
     @callback
     def reconcile_capability_entities(self) -> list[str]:
         """Prune stale capability-gated Latter entities once `device_hello` reports real capabilities."""
-        if self.is_ble_tag or not self.hardware_manifest:
-            return []
-        ent_reg = er.async_get(self.hass)
-        pruned: list[str] = []
-        for domain, suffix, cap in _CAPABILITY_GATED_ENTITIES:
-            if self._supports_entity_capability(cap):
-                continue
-            eid = ent_reg.async_get_entity_id(
-                domain, DOMAIN, f"{self.subentry_id}_{suffix}"
-            )
-            if eid is not None:
-                ent_reg.async_remove(eid)
-                pruned.append(eid)
-        return pruned
+        return reconcile_coordinator_capability_entities(self)
 
     @callback
     def on_transport_disconnected(self) -> None:
@@ -3664,29 +2788,6 @@ class LatterCoordinator:
             self._cached_prefs_payload = None
         return changed or parsed_seq > 0
 
-    async def _async_apply_hello_manifest(
-        self,
-        boot_id: str,
-        parsed: dict[str, Any],
-        prev_caps: tuple[bool, bool, bool, bool, bool, bool, bool, bool],
-    ) -> None:
-        if self._ble_tracker is not None:
-            manifest_beacon = parsed.get("beacon")
-            self._ble_tracker.update_manifest_beacon(
-                manifest_beacon if isinstance(manifest_beacon, dict) else None
-            )
-        self._apply_device_health(parsed, str(boot_id or "").strip())
-        self._sync_outdated_firmware_issue()
-        self.reconcile_capability_entities()
-        if any(
-            now_has and not prev_has
-            for prev_has, now_has in zip(
-                prev_caps, self._capability_fingerprint(), strict=True
-            )
-        ):
-            await self.async_flush_runtime_state()
-            self.hass.config_entries.async_schedule_reload(self.entry.entry_id)
-
     async def async_handle_device_hello(
         self,
         boot_id: str,
@@ -3696,46 +2797,23 @@ class LatterCoordinator:
         client_seq: int = 0,
     ) -> None:
         """Process firmware `device_hello`, reset boot-scoped timers on reboot, and converge prefs."""
-        async with self.config_lock:
-            self._entered_hibernate = False
-            prev_caps = self._capability_fingerprint()
-            is_new_boot, parsed = self._runtime.apply_device_hello(
-                boot_id, manifest_raw
-            )
-            ack_echo = self.record_pref_client_ack(boot_id, client_seq)
-            if parsed is not None:
-                await self._async_apply_hello_manifest(boot_id, parsed, prev_caps)
-            if is_new_boot:
-                self._local_needs_cold_resume = True
-                self.handle_timer_alarm_state(False, False, 0, False)
-            if is_new_boot or self.doorbell_talk_state != "idle":
-                await async_reset_doorbell_session(self.hass, self)
-
-            dev_seq = max(0, int(prefs_seq or 0))
-            incoming_prefs = parse_dirty_prefs_records(dirty_prefs)
-            if self._merge_hello_device_prefs(dev_seq, incoming_prefs):
-                self.sync_ble_tracker()
-                self._applied_options_snapshot = self._capture_options_snapshot()
-                get_ble_fabric(self.hass).notify_occupancy_listeners()
-
-            self._cached_prefs_payload = None
-            self.schedule_persist_runtime_state()
-            transport_just_synced = (
-                not is_new_boot
-                and not incoming_prefs
-                and not ack_echo
-                and self._transport_reconnect_sync_mono > 0.0
-                and (time.monotonic() - self._transport_reconnect_sync_mono)
-                < _RECONNECT_SYNC_DEDUP_S
-            )
-            self._transport_reconnect_sync_mono = 0.0
-            await self._async_handle_reconnect()
-            if not transport_just_synced:
-                self._notify_debouncer.async_cancel()
-                self._last_pushed_v3.clear()
-                await self.async_provision_pin_session_key()
-                self.force_republish_all_domains()
-            await self.async_push_beacon_uuid()
+        await async_handle_coordinator_device_hello(
+            self,
+            runtime=self._runtime,
+            boot_id=boot_id,
+            manifest_raw=manifest_raw,
+            prefs_seq=prefs_seq,
+            dirty_prefs=dirty_prefs,
+            client_seq=client_seq,
+            get_capability_fingerprint=self._capability_fingerprint,
+            set_entered_hibernate=self._set_entered_hibernate,
+            merge_prefs=self._merge_hello_device_prefs,
+            mark_options_applied=self._mark_options_applied,
+            invalidate_prefs_cache=self._invalidate_prefs_cache,
+            take_transport_reconnect_mono=self._take_transport_reconnect_sync_mono,
+            handle_reconnect=self._async_handle_reconnect,
+            cancel_notify_debouncer=self._notify_debouncer.async_cancel,
+        )
 
     async def async_update_device_prefs(
         self,
@@ -3747,51 +2825,17 @@ class LatterCoordinator:
         client_seq: int = 0,
     ) -> dict[str, Any]:
         """Validate, persist, and push subentry device preferences (sleep-safe when offline)."""
-        async with self.config_lock:
-            ack_echo = self.record_pref_client_ack(boot_id, client_seq)
-            cleaned = clean_device_settings(
-                dict(updates),
-                current=self.device_data,
-                is_round_display=self.is_round_display,
-                supports_hw_jpeg=self.supports_hw_jpeg,
-            )
-            if not cleaned and not force_bump and not ack_echo:
-                return {}
-            prev_seq = self.prefs_seq
-            if cleaned:
-                needs_apply = CONF_NATIVE_BLE_TRACKING in cleaned
-                self.update_device_config(
-                    {**self.device_data, **cleaned},
-                    bump_prefs_seq=True,
-                    mark_applied=not needs_apply,
-                    defer_apply=needs_apply,
-                )
-            if (force_bump and self.prefs_seq == prev_seq) or (
-                min_next_seq is not None and self.prefs_seq < min_next_seq
-            ):
-                target_seq = max(
-                    self.prefs_seq + (1 if self.prefs_seq == prev_seq else 0),
-                    min_next_seq or 1,
-                )
-                self.prefs_seq = max(1, target_seq)
-                for key in cleaned:
-                    self.prefs_key_seq[key] = self.prefs_seq
-                self._cached_prefs_payload = None
-                self.schedule_persist_runtime_state()
-            self._cached_prefs_payload = None
-            if ack_echo:
-                self._packer.bump_domain_rev("device_prefs")
-                self._last_pushed_v3.pop("device_prefs", None)
-            if "screensaver_mode" in cleaned or "screensaver_style" in cleaned:
-                self.bind_screensaver_cycle_timer()
-            if CONF_NATIVE_BLE_TRACKING in cleaned:
-                await self.async_apply_options()
-                self.async_update_listeners()
-            else:
-                self._applied_options_snapshot = self._capture_options_snapshot()
-                self.async_update_listeners()
-                self.async_notify_listeners()
-            return cleaned
+        return await async_update_coordinator_device_prefs(
+            self,
+            updates,
+            min_next_seq=min_next_seq,
+            force_bump=force_bump,
+            boot_id=boot_id,
+            client_seq=client_seq,
+            invalidate_prefs_cache=self._invalidate_prefs_cache,
+            on_ack_echo=self._on_prefs_ack_echo,
+            mark_options_applied=self._mark_options_applied,
+        )
 
     async def async_handle_set_device_prefs(
         self,
@@ -3802,17 +2846,10 @@ class LatterCoordinator:
         client_seq: int = 0,
     ) -> None:
         """Apply live touchscreen preference edits and echo canonical `device_prefs` back to clear `dirty_mask`."""
-        incoming = parse_dirty_prefs_records(changes_raw)
-        if not incoming and not (str(boot_id or "").strip() and int(client_seq or 0) > 0):
-            return
-        await self.async_update_device_prefs(
-            incoming,
-            min_next_seq=(
-                max(self.prefs_seq, max(0, int(base_seq or 0))) + 1
-                if incoming
-                else None
-            ),
-            force_bump=bool(incoming),
+        await async_handle_coordinator_set_device_prefs(
+            self,
+            base_seq,
+            changes_raw,
             boot_id=boot_id,
             client_seq=client_seq,
         )
@@ -4071,131 +3108,28 @@ class LatterCoordinator:
 
     async def async_push_beacon_uuid(self) -> None:
         """Push the configured System/Device BLE Beacon UUID to ESPHome."""
-        if (
-            self.is_ble_tag
-            or self.is_rpc_outbox_unavailable()
-            or not (
-                svc := esphome_service(
-                    self.hass, self.esphome_device_id, "latter_set_beacon_uuid"
-                )
-            )
-        ):
-            return
-        try:
-            await self.hass.services.async_call(
-                "esphome", svc, {"uuid": self.ble_beacon_uuid}, blocking=True
-            )
-        except Exception as err:  # noqa: BLE001
-            _LOGGER.debug("esphome.%s failed: %s", svc, err)
-
-    def _collect_priority_domain_pairs(self) -> tuple[tuple[str, str], ...]:
-        prefs_pair = (
-            "device_prefs",
-            str(self.get_device_prefs_payload()[1].get("payload") or ""),
-        )
-        if not self.has_display:
-            return (prefs_pair,)
-        return (
-            prefs_pair,
-            ("remote_config", str(self.get_remote_config_payload()[1].get("payload") or "")),
-            ("area_context", str(self.get_area_context_payload()[1].get("payload") or "")),
-        )
-
-    def _collect_feed_domain_pairs(self) -> tuple[tuple[str, str], ...]:
-        if not self.has_display:
-            return ()
-        return (
-            ("weather_forecast", str(self.weather_attributes.get("payload") or "")),
-            ("calendar_agenda", str(self.get_calendar_agenda_payload()[1].get("payload") or "")),
-            ("active_media", str(self.get_active_media_payload()[1].get("payload") or "")),
-        )
-
-    async def _async_push_domain_pairs(
-        self, svc: str, pairs: tuple[tuple[str, str], ...]
-    ) -> bool:
-        for dom, payload in pairs:
-            if self.is_rpc_outbox_unavailable():
-                self._last_pushed_v3.clear()
-                return False
-            if not payload or self._last_pushed_v3.get(dom) == payload:
-                continue
-            try:
-                await self.hass.services.async_call(
-                    "esphome", svc, {"domain": dom, "payload": payload}, blocking=True
-                )
-                self._last_pushed_v3[dom] = payload
-            except Exception as err:  # noqa: BLE001
-                self._last_pushed_v3.pop(dom, None)
-                _LOGGER.debug("esphome.%s (%s) failed: %s", svc, dom, err)
-                if self.is_rpc_outbox_unavailable():
-                    self._last_pushed_v3.clear()
-                    return False
-        return True
+        await async_push_coordinator_beacon_uuid(self)
 
     async def _async_push_shortcuts_frames(
         self, svc: str, shortcuts_frames: tuple[str, ...]
     ) -> bool:
-        shortcuts_sig = "\n".join(shortcuts_frames)
-        if not shortcuts_frames or self._last_pushed_v3.get("shortcuts") == shortcuts_sig:
-            return True
-        try:
-            for frame in shortcuts_frames:
-                if self.is_rpc_outbox_unavailable():
-                    self._last_pushed_v3.clear()
-                    return False
-                await self.hass.services.async_call(
-                    "esphome",
-                    svc,
-                    {"domain": "shortcuts", "payload": frame},
-                    blocking=True,
-                )
-            self._last_pushed_v3["shortcuts"] = shortcuts_sig
-        except Exception as err:  # noqa: BLE001
-            self._last_pushed_v3.pop("shortcuts", None)
-            _LOGGER.debug("esphome.%s (shortcuts) failed: %s", svc, err)
-            if self.is_rpc_outbox_unavailable():
-                self._last_pushed_v3.clear()
-                return False
-        return True
+        return await async_push_coordinator_shortcuts_frames(
+            self, svc, shortcuts_frames, self._last_pushed_v3
+        )
 
     async def async_push_dirty_v3_domains(
         self, *, force_domains: set[str] | None = None
     ) -> None:
         """Push dirty Protocol v3 domain frames serialized per Device, aborting on disconnect."""
-        if self._cleaned_up or self.is_ble_tag or not (
-            svc := esphome_service(
-                self.hass, self.esphome_device_id, "latter_push_v3"
-            )
-        ):
-            return
-        if self.is_rpc_outbox_unavailable():
-            self._last_pushed_v3.clear()
-            return
-        if self._rpc_receiver is not None and self._rpc_receiver.is_reconnect_deferred:
-            return
-
-        async with self._v3_push_lock:
-            if self._cleaned_up or self.is_rpc_outbox_unavailable():
-                self._last_pushed_v3.clear()
-                return
-            if force_domains:
-                for dom in force_domains:
-                    self._packer.bump_domain_rev(dom)
-                    self._last_pushed_v3.pop(dom, None)
-                    if dom == "device_prefs":
-                        self._cached_prefs_payload = None
-            if not await self._async_push_domain_pairs(
-                svc, self._collect_priority_domain_pairs()
-            ):
-                return
-
-            if self.has_display:
-                _, shortcuts_frames = self.get_shortcuts_payload()
-                if not await self._async_push_shortcuts_frames(svc, shortcuts_frames):
-                    return
-                await self._async_push_domain_pairs(
-                    svc, self._collect_feed_domain_pairs()
-                )
+        await async_push_coordinator_dirty_v3_domains(
+            self,
+            lock=self._v3_push_lock,
+            packer=self._packer,
+            last_pushed=self._last_pushed_v3,
+            is_cleaned_up=lambda: self._cleaned_up,
+            invalidate_prefs_cache=self._invalidate_prefs_cache,
+            force_domains=force_domains,
+        )
 
     @callback
     def force_republish_all_domains(self) -> None:
@@ -4209,28 +3143,7 @@ class LatterCoordinator:
         self._cached_remote_payload = None
         self._cached_prefs_payload = None
         self._cached_shortcuts_payload = None
-        if self.weather_attributes and "condition" in self.weather_attributes:
-            wa = self.weather_attributes
-            wa["rev"], wa["payload"] = self.pack_domain_payload(
-                "weather_forecast",
-                *pack_weather_forecast_fields(
-                    wa.get("condition"),
-                    wa.get("temperature"),
-                    wa.get("humidity"),
-                    wa.get("wind_speed"),
-                    wa.get("wind_bearing"),
-                    wa.get("high"),
-                    wa.get("low"),
-                    self.forecast_records,
-                    wa.get("sun_state"),
-                    wa.get("sun_elevation"),
-                    wa.get("sun_azimuth"),
-                    wa.get("sun_next_rising"),
-                    wa.get("sun_next_setting"),
-                    wa.get("moon_phase"),
-                    wa.get("temp_unit", ""),
-                ),
-            )
+        repack_cached_weather_domain(self)
         self.async_update_listeners()
         if not self.is_ble_tag:
             self.create_background_task(
@@ -4283,112 +3196,23 @@ class LatterCoordinator:
     def _resolve_shortcut_wire_items(
         self, items: list[dict[str, Any]], *, max_len: int
     ) -> list[dict[str, Any]]:
-        grid_keys = ("page", "col", "row", "col_span", "row_span")
-        resolved: list[dict[str, Any]] = []
-        for item in items[:max_len]:
-            grid_extras = {k: item[k] for k in grid_keys if k in item}
-            if item.get("kind") == "route":
-                resolved.append(
-                    {
-                        "kind": "route",
-                        "target": item["target"],
-                        "action": "",
-                        "label": item.get("label") or "",
-                        "icon": item.get("icon") or "",
-                        "confirm": False,
-                        "state": -1,
-                        "badge_style": str(item.get("badge_style") or ""),
-                        "accent": str(item.get("accent") or ""),
-                        **grid_extras,
-                    }
-                )
-                continue
-            target = str(item.get("target") or "").strip().lower()
-            domain = target.split(".", 1)[0] if "." in target else ""
-            st = self.hass.states.get(target)
-            raw_state = st.state if st is not None else None
-            live_state = resolve_shortcut_live_state(
-                domain, raw_state, action=str(item.get("action") or "")
-            )
-            eff_label = str(item.get("label") or "") or sanitize_shortcut_label(
-                (st.attributes.get("friendly_name") if st is not None else None)
-                or target
-            )
-            eff_icon = str(item.get("icon") or "") or resolve_shortcut_entity_icon(
-                domain,
-                device_class=(
-                    str(st.attributes.get("device_class") or "")
-                    if st is not None
-                    else ""
-                ),
-                entity_icon=(
-                    str(st.attributes.get("icon") or "") if st is not None else ""
-                ),
-                state=str(raw_state or ""),
-            )
-            resolved.append(
-                {
-                    "kind": "entity",
-                    "target": target,
-                    "action": item.get("action") or "",
-                    "label": eff_label,
-                    "icon": eff_icon,
-                    "confirm": bool(item.get("confirm", False)),
-                    "state": live_state,
-                    "badge_style": str(item.get("badge_style") or ""),
-                    "accent": str(item.get("accent") or ""),
-                    **grid_extras,
-                }
-            )
-        return resolved
+        return resolve_shortcut_wire_items(self.hass, items, max_len=max_len)
 
     def get_shortcuts_payload(self) -> tuple[int, tuple[str, ...]]:
         if self._cached_shortcuts_payload is not None:
             return self._cached_shortcuts_payload
-        dock_wire = self._resolve_shortcut_wire_items(
-            self.dock_items, max_len=MAX_DOCK_ITEMS
-        )
-        pinned_wire = self._resolve_shortcut_wire_items(
-            self.pinned_items, max_len=MAX_PINNED_ITEMS
-        )
-        dock_recs = shortcut_records(dock_wire, max_records=MAX_DOCK_ITEMS)
-        pinned_recs = shortcut_records(pinned_wire, max_records=MAX_PINNED_ITEMS)
-        title_recs = pinned_page_title_records(self.pinned_page_titles)
-        cur_rev, frames = self._packer.pack_shortcuts(
-            dock_recs, pinned_recs, pinned_page_titles=title_recs
-        )
-        res = (cur_rev, frames)
+        res = build_shortcuts_payload(self, self._packer)
         self._cached_shortcuts_payload = res
         return res
 
     def get_device_prefs_payload(self) -> tuple[int, dict[str, Any]]:
         if self._cached_prefs_payload is not None:
             return self._cached_prefs_payload
-        sub_data = self._live_subentry().data
-        eff_seq = max(1, self.prefs_seq)
-        fields = pack_device_prefs_fields(
-            eff_seq,
-            sub_data,
-            native_ble_tracking=self.native_ble_tracking_enabled,
-            custom_color_hex=self.device_custom_color,
-            is_round_display=self.is_round_display,
-            supports_hw_jpeg=self.supports_hw_jpeg,
-            do_not_disturb=self.do_not_disturb,
+        res = build_device_prefs_payload(
+            self,
+            raw_subentry_data=self._live_subentry().data,
             acked_boot_id=self._acked_boot_id,
             acked_client_seq=self._acked_client_seq,
-        )
-        cur_rev, packed = self.pack_domain_payload("device_prefs", *fields)
-        res = (
-            eff_seq,
-            {
-                "prefs_seq": eff_seq,
-                "device_group": self.device_group,
-                "wake_word_mode": self.get_device_pref("wake_word_mode"),
-                "alert_volume": self.get_device_pref("alert_volume"),
-                "ble_beacon_enabled": self.native_ble_tracking_enabled,
-                "rev": cur_rev,
-                "payload": packed,
-            },
         )
         self._cached_prefs_payload = res
         return res
@@ -4441,59 +3265,15 @@ class LatterCoordinator:
         days: int = 30,
     ) -> None:
         """Fetch a bounded date window of calendar events and push chunks to `latter_set_calendar_view`."""
-        if (
-            self._cleaned_up
-            or self.is_ble_tag
-            or not self.has_display
-            or self.is_rpc_outbox_unavailable()
-        ):
-            return
-        today = dt_util.now().date()
-        start_d = dt_util.parse_date(start_date_raw) if start_date_raw else None
-        end_d = dt_util.parse_date(end_date_raw) if end_date_raw else None
-        if start_d is None:
-            start_d = today - timedelta(days=35)
-        if end_d is None or end_d < start_d:
-            end_d = today + timedelta(days=max(62, int(days or 30) + 7))
-            if end_d < start_d:
-                end_d = start_d + timedelta(days=62)
-        if (end_d - start_d).days > 180:
-            end_d = start_d + timedelta(days=180)
-        self.last_cal_window = (start_d, end_d)
-
-        esphome_action = esphome_service(
-            self.hass, self.esphome_device_id, "latter_set_calendar_view"
-        )
-        if esphome_action is None:
-            return
-        push_seq = self.next_cal_view_push_seq()
-        window_events = await async_fetch_calendar_window(
-            self.hass, self.calendar_entities, start_d, end_d
-        )
-        if push_seq != self._cal_view_push_seq or self._cleaned_up:
-            return
-        chunks = pack_calendar_window_chunks(
-            window_events,
-            start_d.isoformat(),
-            end_d.isoformat(),
+        await async_push_coordinator_calendar_window(
+            self,
+            lock=self._cal_view_push_lock,
+            is_cleaned_up=lambda: self._cleaned_up,
             req_id=req_id,
-            push_seq=push_seq,
+            start_date_raw=start_date_raw,
+            end_date_raw=end_date_raw,
+            days=days,
         )
-        async with self._cal_view_push_lock:
-            for chunk in chunks:
-                if (
-                    push_seq != self._cal_view_push_seq
-                    or self._cleaned_up
-                    or self.is_rpc_outbox_unavailable()
-                ):
-                    break
-                try:
-                    await self.hass.services.async_call(
-                        "esphome", esphome_action, chunk, blocking=True
-                    )
-                except Exception as err:  # noqa: BLE001
-                    _LOGGER.debug("esphome.%s failed: %s", esphome_action, err)
-                    break
 
     def get_calendar_agenda_payload(self) -> tuple[int, dict[str, Any]]:
         return build_calendar_agenda_payload(self)
@@ -4535,95 +3315,29 @@ class LatterCoordinator:
         return self._capture_options_snapshot() != self._applied_options_snapshot
 
     def _build_persisted_snapshot(self) -> dict[str, Any]:
-        return {
-            "alert_id": self.alert_id,
-            "active_speaker": self.active_speaker,
-            "last_speaker": self.last_speaker,
-            "active_area_id": self.active_area_id or "",
-            "active_remote_slot": self.active_remote_slot,
-            "current_wallpaper": self.current_wallpaper,
-            "current_screensaver_photo": self.current_screensaver_photo,
-            "last_media_uri": self.last_media_uri,
-            "last_media_type": self.last_media_type,
-            "last_media_title": self.last_media_title,
-            "last_media_artist": self.last_media_artist,
-            "last_media_album": self.last_media_album,
-            "last_media_duration": round(self.last_media_duration, 1),
-            "last_media_position": round(self._persisted_media_position, 1),
-            "last_device_health": self.last_device_health,
-            "hello_manifest": self._runtime.hello_manifest,
-            "last_boot_id": self._runtime.last_boot_id,
-            "entered_hibernate": self._entered_hibernate,
-            "matched_ble_addresses": list(self._matched_ble_addresses[:8]),
-            "prefs_seq": self.prefs_seq,
-            "prefs_key_seq": dict(self.prefs_key_seq),
-            "device_config_rev": self.device_config_rev,
-        }
+        return build_persisted_snapshot(
+            self,
+            runtime=self._runtime,
+            persisted_media_position=self._persisted_media_position,
+            entered_hibernate=self._entered_hibernate,
+            matched_ble_addresses=self._matched_ble_addresses,
+        )
 
-    def _apply_stored_media_and_visuals(self, stored: dict[str, Any]) -> None:
-        if saved_spk := str(stored.get("active_speaker") or "").strip():
-            self.apply_active_speaker_change(
-                saved_spk,
-                update_last_speaker=False,
-                clear_transfer_hold=False,
-                reset_lyrics=False,
-                persist=False,
-            )
-        if saved_last := str(stored.get("last_speaker") or "").strip():
-            self.last_speaker = saved_last
-        if (saved_area := str(stored.get("active_area_id") or "").strip()) and not self.active_area_id:
-            self.active_area_id = saved_area
-        saved_slot = stored.get("active_remote_slot")
-        if isinstance(saved_slot, int) and 1 <= saved_slot <= _MAX_REMOTE_SLOTS:
-            self.active_remote_slot = saved_slot
-        if saved_wp := str(stored.get("current_wallpaper") or "").strip():
-            self.current_wallpaper = saved_wp
-        if saved_ss := str(stored.get("current_screensaver_photo") or "").strip():
-            self.current_screensaver_photo = saved_ss
-        self.last_media_uri = str(stored.get("last_media_uri") or "")
-        self.last_media_type = str(stored.get("last_media_type") or "music")
-        self.last_media_title = str(stored.get("last_media_title") or "")
-        self.last_media_artist = str(stored.get("last_media_artist") or "")
-        self.last_media_album = str(stored.get("last_media_album") or "")
-        self.last_media_duration = float(stored.get("last_media_duration") or 0.0)
-        self.last_media_position = float(stored.get("last_media_position") or 0.0)
-        self._persisted_media_position = self.last_media_position
+    def _set_persisted_media_position(self, value: float) -> None:
+        self._persisted_media_position = value
+
+    def _set_matched_ble_addresses(self, addrs: list[str]) -> None:
+        self._matched_ble_addresses = addrs
 
     def _apply_stored_runtime(self, stored: dict[str, Any]) -> None:
-        if not stored:
-            return
-        self.alert_id = max(0, int(stored.get("alert_id") or 0))
-        self._apply_stored_media_and_visuals(stored)
-        saved_health = stored.get("last_device_health")
-        self.last_device_health = (
-            saved_health if isinstance(saved_health, dict) else None
+        apply_stored_runtime(
+            self,
+            stored,
+            runtime=self._runtime,
+            set_persisted_media_position=self._set_persisted_media_position,
+            set_entered_hibernate=self._set_entered_hibernate,
+            set_matched_ble_addresses=self._set_matched_ble_addresses,
         )
-        saved_manifest = stored.get("hello_manifest")
-        if isinstance(saved_manifest, dict) and (
-            ("w" in saved_manifest and "h" in saved_manifest)
-            or "core_rev" in saved_manifest
-            or "display" in saved_manifest
-        ):
-            self._runtime.hello_manifest = dict(saved_manifest)
-        if saved_boot_id := str(stored.get("last_boot_id") or "").strip():
-            self._runtime.last_boot_id = saved_boot_id
-        self._entered_hibernate = bool(stored.get("entered_hibernate"))
-        raw_matched = stored.get("matched_ble_addresses")
-        if isinstance(raw_matched, list):
-            self._matched_ble_addresses = [
-                norm
-                for item in raw_matched[:8]
-                if (norm := str(item or "").strip().upper())
-            ]
-        self.prefs_seq = max(0, int(stored.get("prefs_seq") or 0))
-        self.device_config_rev = max(1, int(stored.get("device_config_rev") or 1))
-        raw_key_seq = stored.get("prefs_key_seq")
-        if isinstance(raw_key_seq, dict):
-            self.prefs_key_seq = {
-                str(k): max(0, int(v))
-                for k, v in raw_key_seq.items()
-                if isinstance(v, (int, float))
-            }
 
     async def async_flush_runtime_state(self) -> None:
         """Flush persisted runtime state immediately (backup / reload / unload)."""
@@ -4750,53 +3464,16 @@ class LatterCoordinator:
             _LOGGER.debug("Repairs audit skipped: %s", err)
 
     def _apply_ble_and_area_option_changes(self) -> None:
-        new_ble = self.native_ble_tracking_enabled
-        new_def_area = str(self.get_opt(CONF_DEFAULT_AREA) or "").strip()
-        ble_changed = new_ble != self._configured_ble_tracking
-        area_changed = new_def_area != self._configured_default_area
-        if self.is_ble_tag or not (ble_changed or area_changed):
-            return
-        esp_dev = get_bound_esphome_device(self.hass, self.esphome_device_id)
-        esp_area = str(esp_dev.area_id or "").strip() if esp_dev else ""
-        if not new_ble:
-            self._area_follow.cancel()
-            if ble_changed and not area_changed and not new_def_area:
-                pinned = str(self.active_area_id or esp_area or "").strip()
-                if pinned:
-                    new_def_area = pinned
-                    self.update_device_config(
-                        {**self.device_data, CONF_DEFAULT_AREA: new_def_area},
-                        bump_prefs_seq=False,
-                        mark_applied=True,
-                    )
-            if self.esphome_device_id:
-                sync_esphome_device_area(
-                    self.hass,
-                    self.esphome_device_id,
-                    new_def_area,
-                    require_ble_proxy_area=False,
-                    allow_clear=True,
-                )
-            self._last_esp_area = new_def_area
-            self._last_latter_area = new_def_area
-            if new_def_area:
-                self.async_set_active_area(new_def_area, sync_device_registry=False)
-            else:
-                self._clear_active_area()
-        else:
-            has_ble_lock = bool(
-                self._ble_tracker and self._ble_tracker.current_area_id
+        self._configured_ble_tracking, self._configured_default_area = (
+            apply_coordinator_ble_and_area_options(
+                self,
+                configured_ble_tracking=self._configured_ble_tracking,
+                configured_default_area=self._configured_default_area,
+                area_follow=self._area_follow,
+                set_last_areas=self._set_last_device_areas,
+                clear_active_area_cb=self._clear_active_area,
             )
-            if area_changed and not has_ble_lock:
-                fallback_target = new_def_area or esp_area
-                if fallback_target:
-                    self.async_set_active_area(
-                        fallback_target, sync_device_registry=False
-                    )
-                else:
-                    self._clear_active_area()
-        self._configured_ble_tracking = new_ble
-        self._configured_default_area = new_def_area
+        )
 
     async def async_apply_options(self) -> None:
         """Apply updated subentry options in-place without reloading the config entry."""
@@ -4809,22 +3486,9 @@ class LatterCoordinator:
             self._suppress_update_listener_apply = False
             presence_changed = _presence_options_changed(prev_snap, new_snap)
             self.invalidate_bound_entity_cache()
-            new_conf_wp = str(self.get_opt(CONF_WALLPAPER_SOURCE, "") or "").strip()
-            wp_pool = self.resolve_wallpaper_rotation_pool()
-            if new_conf_wp != self._configured_wallpaper_source or (
-                self.current_wallpaper and self.current_wallpaper not in wp_pool
-            ):
-                self._configured_wallpaper_source = new_conf_wp
-                self.current_wallpaper = (
-                    new_conf_wp
-                    if new_conf_wp in wp_pool
-                    else (wp_pool[0] if wp_pool else "")
-                )
-                self.schedule_persist_runtime_state()
-            ss_pool = self.resolve_screensaver_photo_pool()
-            if self.current_screensaver_photo and self.current_screensaver_photo not in ss_pool:
-                self.current_screensaver_photo = ss_pool[0] if ss_pool else ""
-                self.schedule_persist_runtime_state()
+            self._configured_wallpaper_source = reconcile_visuals_on_options_change(
+                self, self._configured_wallpaper_source
+            )
             self.doorbell_noise_reduction = normalize_noise_reduction(
                 self.get_opt(
                     CONF_DOORBELL_NOISE_REDUCTION, DEFAULT_DOORBELL_NOISE_REDUCTION
@@ -4932,59 +3596,13 @@ class LatterCoordinator:
     @callback
     def sync_ble_tracker(self) -> None:
         """Start, stop, or reconfigure the native BLE spatial tracker from current options."""
-        if not self.native_ble_tracking_enabled:
-            if self._ble_tracker is not None:
-                self._ble_tracker.async_stop()
-                self._ble_tracker = None
-            return
-
-        if self._ble_tracker is not None:
-            if (
-                getattr(self._ble_tracker, "beacon_uuid", self.ble_beacon_uuid)
-                != self.ble_beacon_uuid
-                or getattr(
-                    self._ble_tracker, "target_address", self.ble_target_address
-                )
-                != self.ble_target_address
-            ):
-                self._ble_tracker.async_stop()
-                self._ble_tracker = None
-            else:
-                self._ble_tracker.configure_spatial_engine(
-                    scanner_offsets=self.ble_scanner_offsets,
-                    area_signatures=self.ble_area_signatures,
-                    ref_power_dbm=self.ble_ref_power,
-                    attenuation=self.ble_attenuation,
-                    max_radius_m=self.ble_max_radius_m,
-                    max_velocity_mps=self.ble_max_velocity_mps,
-                    away_timeout_s=float(self.ble_away_timeout_s),
-                )
-        if self._ble_tracker is None:
-            hw_manifest = self.hardware_manifest
-            manifest_beacon = hw_manifest.get("beacon")
-            self._ble_tracker = LatterNativeBleTracker(
-                hass=self.hass,
-                beacon_uuid=self.ble_beacon_uuid,
-                device_slug=self.device_slug,
-                on_area_detected=self._async_on_native_ble_area_detected,
-                scanner_offsets=self.ble_scanner_offsets,
-                area_signatures=self.ble_area_signatures,
-                ref_power_dbm=self.ble_ref_power,
-                attenuation=self.ble_attenuation,
-                max_radius_m=self.ble_max_radius_m,
-                max_velocity_mps=self.ble_max_velocity_mps,
-                away_timeout_s=float(self.ble_away_timeout_s),
-                target_address=self.ble_target_address,
-                esphome_device_id=self.esphome_device_id,
-                manifest_beacon=(
-                    manifest_beacon if isinstance(manifest_beacon, dict) else None
-                ),
-                should_hold_during_ble_sleep=self.is_ble_sleep_expected,
-                initial_matched_addresses=self._matched_ble_addresses,
-                on_address_matched=self._on_ble_address_matched,
-                subentry_id=self.subentry_id,
-            )
-            self._ble_tracker.async_start()
+        self._ble_tracker = sync_coordinator_ble_tracker(
+            self,
+            self._ble_tracker,
+            initial_matched_addresses=self._matched_ble_addresses,
+            on_area_detected=self._async_on_native_ble_area_detected,
+            on_address_matched=self._on_ble_address_matched,
+        )
 
     @callback
     def async_cleanup(self) -> None:

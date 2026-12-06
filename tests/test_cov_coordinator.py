@@ -1,4 +1,4 @@
-"""Comprehensive real-HA coverage tests for `coordinator.core`, `coordinator.area_follow`, and `coordinator.runtime`."""
+"""Comprehensive real-HA coverage tests for `coordinator` package collaborators and `LatterCoordinator`."""
 
 from __future__ import annotations
 
@@ -79,9 +79,11 @@ from custom_components.latter.coordinator.area_follow import LatterAreaFollowCon
 from custom_components.latter.coordinator.core import (
     LatterCoordinator,
     _normalize_hmac_secret,
-    _parse_bool_flag,
-    _parse_kb,
     match_coordinator_target,
+)
+from custom_components.latter.coordinator.hello_prefs import (
+    parse_bool_flag,
+    parse_kb,
 )
 from custom_components.latter.coordinator.runtime import LatterDeviceRuntime
 from custom_components.latter.groups.device_groups import get_device_groups
@@ -238,13 +240,13 @@ async def test_core_pure_helpers_and_option_fallbacks(
     assert _normalize_hmac_secret(b"\x01\x02") == b"\x01\x02"
     assert _normalize_hmac_secret("deadbeef") == b"\xde\xad\xbe\xef"
     assert _normalize_hmac_secret("not-valid-hex!") == b"not-valid-hex!"
-    assert _parse_bool_flag(True) is True
-    assert _parse_bool_flag("yes") is True
-    assert _parse_bool_flag("on") is True
-    assert _parse_bool_flag("0") is False
-    assert _parse_kb("128.4") == 128
-    assert _parse_kb(-10) is None
-    assert _parse_kb("not_a_number") is None
+    assert parse_bool_flag(True) is True
+    assert parse_bool_flag("yes") is True
+    assert parse_bool_flag("on") is True
+    assert parse_bool_flag("0") is False
+    assert parse_kb("128.4") == 128
+    assert parse_kb(-10) is None
+    assert parse_kb("not_a_number") is None
 
     # `_compute_changed_pref_keys` invalid CSV fallbacks for tools_items & games_items
     changed_invalid = LatterCoordinator._compute_changed_pref_keys(
@@ -507,7 +509,7 @@ async def test_wallpaper_and_screensaver_pools_timers_and_apply_options(
         },
     )
     with patch(
-        "custom_components.latter.coordinator.core.async_track_time_interval",
+        "custom_components.latter.coordinator.visuals.async_track_time_interval",
         side_effect=_capture_wp_interval,
     ):
         coord.bind_wallpaper_cycle_timer()
@@ -544,7 +546,7 @@ async def test_wallpaper_and_screensaver_pools_timers_and_apply_options(
         },
     )
     with patch(
-        "custom_components.latter.coordinator.core.async_track_time_interval",
+        "custom_components.latter.coordinator.visuals.async_track_time_interval",
         side_effect=_capture_ss_interval,
     ):
         coord.bind_screensaver_cycle_timer()
@@ -659,12 +661,12 @@ async def test_area_ble_registry_sync_rename_and_reconnect_flows(
 
     # 3) `async_sync_ha_device_name` missing device & blank name early returns
     with patch(
-        "custom_components.latter.coordinator.core.get_bound_esphome_device",
+        "custom_components.latter.coordinator.device_sync.get_bound_esphome_device",
         return_value=None,
     ):
         assert coord.async_sync_ha_device_name() is False
     with patch(
-        "custom_components.latter.coordinator.core.get_bound_esphome_device",
+        "custom_components.latter.coordinator.device_sync.get_bound_esphome_device",
         return_value=SimpleNamespace(name_by_user=None, name="   "),
     ):
         assert coord.async_sync_ha_device_name() is False
@@ -677,7 +679,7 @@ async def test_area_ble_registry_sync_rename_and_reconnect_flows(
         hass, entry, coord, {CONF_MA_PLAYER_ENTITY: "media_player.ma_old"}
     )
     with patch(
-        "custom_components.latter.coordinator.core.async_audit_coordinator_health",
+        "custom_components.latter.coordinator.device_sync.async_audit_coordinator_health",
         side_effect=RuntimeError("audit boom"),
     ):
         migrated = coord.async_on_ha_entity_renamed(

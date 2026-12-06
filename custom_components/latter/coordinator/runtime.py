@@ -5,16 +5,20 @@ from __future__ import annotations
 from collections.abc import Callable
 import json
 import logging
-from typing import Any, Final
+from typing import TYPE_CHECKING, Any, Final
 
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.storage import Store
 
 from ..const import STORAGE_KEY_PREFIX, STORAGE_VERSION
 
+if TYPE_CHECKING:
+    from .core import LatterCoordinator
+
 _LOGGER = logging.getLogger(__name__)
 
 RUNTIME_SAVE_DELAY_SECONDS: Final[float] = 45.0
+_MAX_REMOTE_SLOTS: Final[int] = 10
 
 _RPC_RECEIVER_FACTORY: Callable[[HomeAssistant, Any], Any] | None = None
 
@@ -134,3 +138,125 @@ class LatterDeviceRuntime:
         if clean_boot_id:
             self.last_boot_id = clean_boot_id
         return is_new_boot, parsed_manifest
+
+
+def build_persisted_snapshot(
+    coord: LatterCoordinator,
+    *,
+    runtime: LatterDeviceRuntime,
+    persisted_media_position: float,
+    entered_hibernate: bool,
+    matched_ble_addresses: list[str],
+) -> dict[str, Any]:
+    """Serialize `coord`'s semantic runtime state for `.storage/latter.runtime.<subentry_id>`."""
+    return {
+        "alert_id": coord.alert_id,
+        "active_speaker": coord.active_speaker,
+        "last_speaker": coord.last_speaker,
+        "active_area_id": coord.active_area_id or "",
+        "active_remote_slot": coord.active_remote_slot,
+        "current_wallpaper": coord.current_wallpaper,
+        "current_screensaver_photo": coord.current_screensaver_photo,
+        "last_media_uri": coord.last_media_uri,
+        "last_media_type": coord.last_media_type,
+        "last_media_title": coord.last_media_title,
+        "last_media_artist": coord.last_media_artist,
+        "last_media_album": coord.last_media_album,
+        "last_media_duration": round(coord.last_media_duration, 1),
+        "last_media_position": round(persisted_media_position, 1),
+        "last_device_health": coord.last_device_health,
+        "hello_manifest": runtime.hello_manifest,
+        "last_boot_id": runtime.last_boot_id,
+        "entered_hibernate": entered_hibernate,
+        "matched_ble_addresses": list(matched_ble_addresses[:8]),
+        "prefs_seq": coord.prefs_seq,
+        "prefs_key_seq": dict(coord.prefs_key_seq),
+        "device_config_rev": coord.device_config_rev,
+    }
+
+
+def _apply_stored_media_and_visuals(
+    coord: LatterCoordinator,
+    stored: dict[str, Any],
+    *,
+    set_persisted_media_position: Callable[[float], None],
+) -> None:
+    if saved_spk := str(stored.get("active_speaker") or "").strip():
+        coord.apply_active_speaker_change(
+            saved_spk,
+            update_last_speaker=False,
+            clear_transfer_hold=False,
+            reset_lyrics=False,
+            persist=False,
+        )
+    if saved_last := str(stored.get("last_speaker") or "").strip():
+        coord.last_speaker = saved_last
+    if (saved_area := str(stored.get("active_area_id") or "").strip()) and not coord.active_area_id:
+        coord.active_area_id = saved_area
+    saved_slot = stored.get("active_remote_slot")
+    if isinstance(saved_slot, int) and 1 <= saved_slot <= _MAX_REMOTE_SLOTS:
+        coord.active_remote_slot = saved_slot
+    if saved_wp := str(stored.get("current_wallpaper") or "").strip():
+        coord.current_wallpaper = saved_wp
+    if saved_ss := str(stored.get("current_screensaver_photo") or "").strip():
+        coord.current_screensaver_photo = saved_ss
+    coord.last_media_uri = str(stored.get("last_media_uri") or "")
+    coord.last_media_type = str(stored.get("last_media_type") or "music")
+    coord.last_media_title = str(stored.get("last_media_title") or "")
+    coord.last_media_artist = str(stored.get("last_media_artist") or "")
+    coord.last_media_album = str(stored.get("last_media_album") or "")
+    coord.last_media_duration = float(stored.get("last_media_duration") or 0.0)
+    coord.last_media_position = float(stored.get("last_media_position") or 0.0)
+    set_persisted_media_position(coord.last_media_position)
+
+
+def apply_stored_runtime(
+    coord: LatterCoordinator,
+    stored: dict[str, Any],
+    *,
+    runtime: LatterDeviceRuntime,
+    set_persisted_media_position: Callable[[float], None],
+    set_entered_hibernate: Callable[[bool], None],
+    set_matched_ble_addresses: Callable[[list[str]], None],
+) -> None:
+    """Restore persisted runtime state into `coord` and `runtime` on startup."""
+    if not stored:
+        return
+    coord.alert_id = max(0, int(stored.get("alert_id") or 0))
+    _apply_stored_media_and_visuals(
+        coord,
+        stored,
+        set_persisted_media_position=set_persisted_media_position,
+    )
+    saved_health = stored.get("last_device_health")
+    coord.last_device_health = (
+        saved_health if isinstance(saved_health, dict) else None
+    )
+    saved_manifest = stored.get("hello_manifest")
+    if isinstance(saved_manifest, dict) and (
+        ("w" in saved_manifest and "h" in saved_manifest)
+        or "core_rev" in saved_manifest
+        or "display" in saved_manifest
+    ):
+        runtime.hello_manifest = dict(saved_manifest)
+    if saved_boot_id := str(stored.get("last_boot_id") or "").strip():
+        runtime.last_boot_id = saved_boot_id
+    set_entered_hibernate(bool(stored.get("entered_hibernate")))
+    raw_matched = stored.get("matched_ble_addresses")
+    if isinstance(raw_matched, list):
+        set_matched_ble_addresses(
+            [
+                norm
+                for item in raw_matched[:8]
+                if (norm := str(item or "").strip().upper())
+            ]
+        )
+    coord.prefs_seq = max(0, int(stored.get("prefs_seq") or 0))
+    coord.device_config_rev = max(1, int(stored.get("device_config_rev") or 1))
+    raw_key_seq = stored.get("prefs_key_seq")
+    if isinstance(raw_key_seq, dict):
+        coord.prefs_key_seq = {
+            str(k): max(0, int(v))
+            for k, v in raw_key_seq.items()
+            if isinstance(v, (int, float))
+        }
