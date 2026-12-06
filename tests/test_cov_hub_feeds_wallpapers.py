@@ -1212,8 +1212,8 @@ async def test_hub_registry_and_identity_edge_cases(
     hub_registry.async_stop_area_state_index(hass)
 
     # Pure helpers in hub_registry (lines 90, 94-95, 130, 464-469)
-    assert hub_registry._iter_registry_entities(cast(Any, SimpleNamespace(entities=None))) == ()
-    assert list(hub_registry._iter_registry_entities(cast(Any, SimpleNamespace(entities=["e1"])))) == ["e1"]
+    assert hub_registry.iter_registry_entities(cast(Any, SimpleNamespace(entities=None))) == ()
+    assert list(hub_registry.iter_registry_entities(cast(Any, SimpleNamespace(entities=["e1"])))) == ["e1"]
     assert (
         hub_registry._is_irrelevant_registry_update(
             "unrelated_registry_event", {"action": "update", "changes": {"name": "X"}}

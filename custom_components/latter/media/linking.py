@@ -11,14 +11,14 @@ import re
 import time
 from typing import TYPE_CHECKING, Any, Final
 
-from homeassistant.const import EVENT_STATE_CHANGED, STATE_PLAYING, STATE_UNAVAILABLE, STATE_UNKNOWN
-from homeassistant.core import Event, HomeAssistant, State, callback
+from homeassistant.const import STATE_PLAYING, STATE_UNAVAILABLE, STATE_UNKNOWN
+from homeassistant.core import Event, EventStateChangedData, HomeAssistant, State, callback
 from homeassistant.helpers import device_registry as dr, entity_registry as er, issue_registry as ir
-from homeassistant.helpers.event import async_call_later
+from homeassistant.helpers.event import async_call_later, async_track_state_change_event
 from homeassistant.util import dt as dt_util
 
 from ..const import CONF_ESPHOME_DEVICE_ID, CONF_MA_PLAYER_ENTITY, DOMAIN, SUBENTRY_DEVICE
-from ..hub_registry import get_domain_data, iter_coordinators, peek_domain_data
+from ..hub_registry import get_domain_data, iter_coordinators, iter_registry_entities, peek_domain_data
 from ..identity import device_entities, find_device_entity_by_suffix, get_bound_esphome_device
 from ..repairs_keys import link_ma_player_issue_id
 from .ma_backend import (
@@ -331,6 +331,11 @@ def clear_ma_counterpart_cache(hass: HomeAssistant) -> None:
     if unsubs is not None:
         for unsub in unsubs:
             unsub()
+    state_unsub = domain_data.ma_state_unsub
+    domain_data.ma_state_unsub = None
+    domain_data.ma_tracked_state_entities = frozenset()
+    if state_unsub is not None:
+        state_unsub()
 
 
 def _is_entity_live(hass: HomeAssistant, entity_id: str | None) -> bool:
@@ -374,6 +379,42 @@ def _in_ma_reconnect_grace(hass: HomeAssistant, *entity_ids: str) -> bool:
     return any(bool(eid and now_mono < reconnect_until.get(eid, 0.0)) for eid in entity_ids)
 
 
+def _collect_tracked_ma_linking_entities(hass: HomeAssistant) -> frozenset[str]:
+    """Return enabled ESPHome and Music Assistant `media_player` entity IDs to monitor."""
+    ent_reg = er.async_get(hass)
+    return frozenset(
+        entry.entity_id
+        for entry in iter_registry_entities(ent_reg)
+        if entry.domain == "media_player"
+        and entry.platform in ("music_assistant", "esphome")
+        and not entry.disabled_by
+    )
+
+
+@callback
+def _rebind_ma_state_listener(
+    hass: HomeAssistant,
+    on_state_changed: Callable[[Event[EventStateChangedData]], None],
+) -> None:
+    """Subscribe ONLY to ESPHome and Music Assistant `media_player` entities (never global `state_changed`)."""
+    domain_data = get_domain_data(hass)
+    tracked = _collect_tracked_ma_linking_entities(hass)
+    if tracked == domain_data.ma_tracked_state_entities and (
+        domain_data.ma_state_unsub is not None or not tracked
+    ):
+        return
+    if domain_data.ma_state_unsub is not None:
+        domain_data.ma_state_unsub()
+        domain_data.ma_state_unsub = None
+    domain_data.ma_tracked_state_entities = tracked
+    if tracked:
+        domain_data.ma_state_unsub = async_track_state_change_event(
+            hass,
+            sorted(tracked),
+            on_state_changed,
+        )
+
+
 @callback
 def _ensure_ma_cache_listeners(hass: HomeAssistant) -> None:
     domain_data = get_domain_data(hass)
@@ -381,13 +422,8 @@ def _ensure_ma_cache_listeners(hass: HomeAssistant) -> None:
         return
 
     @callback
-    def _on_registry_updated(_event: Event[Any]) -> None:
-        domain_data.ma_counterpart_cache.clear()
-
-    @callback
-    def _on_ma_state_changed(event: Event[Any]) -> None:
-        if not (entity_id := str(event.data.get("entity_id") or "")).startswith("media_player."):
-            return
+    def _on_ma_state_changed(event: Event[EventStateChangedData]) -> None:
+        entity_id = str(event.data.get("entity_id") or "")
         old_st, new_st = event.data.get("old_state"), event.data.get("new_state")
         old_live = old_st is not None and old_st.state not in (STATE_UNAVAILABLE, STATE_UNKNOWN)
         new_live = new_st is not None and new_st.state not in (STATE_UNAVAILABLE, STATE_UNKNOWN)
@@ -408,11 +444,24 @@ def _ensure_ma_cache_listeners(hass: HomeAssistant) -> None:
         domain_data.ma_counterpart_cache.clear()
         async_heal_coordinator_ma_links(hass)
 
+    @callback
+    def _on_entity_registry_updated(event: Event[Any]) -> None:
+        domain_data.ma_counterpart_cache.clear()
+        data = event.data if isinstance(event.data, Mapping) else {}
+        ent_id = str(data.get("entity_id") or "")
+        old_id = str(data.get("old_entity_id") or "")
+        if ent_id.startswith("media_player.") or old_id.startswith("media_player."):
+            _rebind_ma_state_listener(hass, _on_ma_state_changed)
+
+    @callback
+    def _on_device_registry_updated(_event: Event[Any]) -> None:
+        domain_data.ma_counterpart_cache.clear()
+
     domain_data.ma_cache_unsubs = (
-        hass.bus.async_listen(er.EVENT_ENTITY_REGISTRY_UPDATED, _on_registry_updated),
-        hass.bus.async_listen(dr.EVENT_DEVICE_REGISTRY_UPDATED, _on_registry_updated),
-        hass.bus.async_listen(EVENT_STATE_CHANGED, _on_ma_state_changed),
+        hass.bus.async_listen(er.EVENT_ENTITY_REGISTRY_UPDATED, _on_entity_registry_updated),
+        hass.bus.async_listen(dr.EVENT_DEVICE_REGISTRY_UPDATED, _on_device_registry_updated),
     )
+    _rebind_ma_state_listener(hass, _on_ma_state_changed)
 
 
 def resolve_esphome_local_speaker(hass: HomeAssistant, esphome_device_id: str | None) -> str:

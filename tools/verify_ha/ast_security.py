@@ -58,6 +58,25 @@ def call_attr_chain(node: ast.AST) -> str:
     return ".".join(reversed(parts))
 
 
+def _check_global_state_listener(
+    rel: str,
+    node: ast.Call,
+    failures: list[str],
+) -> None:
+    if not node.args:
+        return
+    ev_arg = node.args[0]
+    is_global_state_changed = (
+        call_attr_chain(ev_arg).rsplit(".", 1)[-1] == "EVENT_STATE_CHANGED"
+        or (isinstance(ev_arg, ast.Constant) and ev_arg.value == "state_changed")
+    )
+    if is_global_state_changed and rel != "custom_components/latter/hub_registry.py":
+        failures.append(
+            f"[TARGETED LISTENERS] {rel}:{node.lineno} subscribes to global "
+            "EVENT_STATE_CHANGED outside hub_registry.py (AreaStateIndex)"
+        )
+
+
 def _check_call_node(
     rel: str,
     node: ast.Call,
@@ -66,6 +85,9 @@ def _check_call_node(
 ) -> None:
     chain = call_attr_chain(node.func)
     func_tail = chain.rsplit(".", 1)[-1]
+
+    if func_tail == "async_listen":
+        _check_global_state_listener(rel, node, failures)
 
     if func_tail in {"ServiceValidationError", "HomeAssistantError"}:
         tk_kw = next((kw for kw in node.keywords if kw.arg == "translation_key"), None)

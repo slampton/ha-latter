@@ -1179,6 +1179,61 @@ async def test_linking_hub_peers_pending_sendspin_cache_and_healing(
             assert coord.tracked_ma_counterpart == "media_player.ma_pocket"
             assert mock_notify.call_count >= 1
         await flush_debouncers(hass)
+
+        # 7. Track 3.1: Targeted MA state listener ignores unrelated entities, rebinds dynamically on
+        #    EVENT_ENTITY_REGISTRY_UPDATED, and tears down cleanly on clear_ma_counterpart_cache.
+        clear_ma_counterpart_cache(hass)
+        assert domain_data.ma_state_unsub is None
+        assert domain_data.ma_tracked_state_entities == frozenset()
+        resolve_ma_counterpart_entity(hass, "media_player.pocket_assistant_music")
+        assert "media_player.pocket_assistant_music" in domain_data.ma_tracked_state_entities
+        assert "media_player.ma_pocket" in domain_data.ma_tracked_state_entities
+
+        register_entity(
+            hass,
+            "media_player.unrelated_sonos",
+            platform="sonos",
+            config_entry_id="sonos_entry_1",
+        )
+        await hass.async_block_till_done()
+        assert "media_player.unrelated_sonos" not in domain_data.ma_tracked_state_entities
+
+        with patch.object(
+            linking_mod,
+            "async_heal_coordinator_ma_links",
+            wraps=linking_mod.async_heal_coordinator_ma_links,
+        ) as heal_spy:
+            hass.states.async_set("sensor.unrelated_temp", "72")
+            hass.states.async_set("light.unrelated_lamp", "on")
+            hass.states.async_set("media_player.unrelated_sonos", STATE_UNAVAILABLE)
+            hass.states.async_set("media_player.unrelated_sonos", STATE_PLAYING)
+            await hass.async_block_till_done()
+            assert heal_spy.call_count == 0
+
+            # Dynamically register a brand-new MA entity -> listener auto-rebinds and heals on transition.
+            _seed_ma_player(
+                hass,
+                entry_id="entry_ma_heal",
+                ma_entity="media_player.ma_dynamic",
+                queue_id="ma_queue_dynamic",
+                mac="aa:bb:cc:dd:ee:99",
+                state=STATE_PLAYING,
+            )
+            await hass.async_block_till_done()
+            assert "media_player.ma_dynamic" in domain_data.ma_tracked_state_entities
+
+            hass.states.async_set("media_player.ma_dynamic", STATE_UNAVAILABLE)
+            await hass.async_block_till_done()
+            assert "media_player.ma_dynamic" in domain_data.ma_reconnect_until
+            assert heal_spy.call_count >= 1
+
+            hass.states.async_set("media_player.ma_dynamic", STATE_PLAYING)
+            await hass.async_block_till_done()
+            assert "media_player.ma_dynamic" not in domain_data.ma_reconnect_until
+
+        clear_ma_counterpart_cache(hass)
+        assert domain_data.ma_state_unsub is None
+        assert domain_data.ma_tracked_state_entities == frozenset()
     finally:
         clear_ma_counterpart_cache(hass)
         assert await hass.config_entries.async_unload(entry.entry_id) is True

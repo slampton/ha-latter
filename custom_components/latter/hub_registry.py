@@ -103,7 +103,7 @@ _RELEVANT_DEVICE_REG_FIELDS: Final[frozenset[str]] = frozenset(
 )
 
 
-def _iter_registry_entities(ent_reg: er.EntityRegistry) -> Iterable[er.RegistryEntry]:
+def iter_registry_entities(ent_reg: er.EntityRegistry) -> Iterable[er.RegistryEntry]:
     """Iterate `EntityRegistry` entries across Home Assistant versions and test doubles."""
     entities = getattr(ent_reg, "entities", None)
     if entities is None:
@@ -251,7 +251,7 @@ class AreaStateIndex:
         area_domain_entities: dict[tuple[str, str], set[str]] = {}
         domain_entities: dict[str, set[str]] = {}
 
-        for entry in _iter_registry_entities(ent_reg):
+        for entry in iter_registry_entities(ent_reg):
             eid = entry.entity_id
             domain = entry.domain or eid.split(".", 1)[0]
             if domain in INDEXED_DOMAINS:
@@ -749,6 +749,8 @@ class LatterDomainData:
     ma_reconnect_until: dict[str, float] = field(default_factory=dict)
     ma_reconnect_timer: Callable[[], None] | None = None
     ma_cache_unsubs: tuple[Callable[[], None], ...] | None = None
+    ma_state_unsub: Callable[[], None] | None = None
+    ma_tracked_state_entities: frozenset[str] = field(default_factory=frozenset)
     ma_counterpart_cache: dict[str, tuple[str | None, str, bool, float]] = field(
         default_factory=dict
     )
