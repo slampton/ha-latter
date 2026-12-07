@@ -73,6 +73,7 @@ interface OverviewAreaEntry {
   remoteCount: number;
   sensorCount: number;
   activeSensorCount: number;
+  hasLuxSensor: boolean;
   isDeployed: boolean;
 }
 
@@ -311,6 +312,11 @@ export function renderSystemOverviewView(store: StudioStore): TemplateResult {
     }
   }
 
+  const bleSystemActive =
+    bleTrackedCount > 0 ||
+    bleProxyCount > 0 ||
+    signatures.some((s) => s.has_ble_proxy || s.has_signature);
+
   const areaEntries: OverviewAreaEntry[] = allAreaIds.map((areaId) => {
     const row = rowByArea.get(areaId);
     const sig = sigByArea.get(areaId);
@@ -320,12 +326,24 @@ export function renderSystemOverviewView(store: StudioStore): TemplateResult {
     const roamingHereTitles = roamingHereByArea.get(areaId) || [];
     const areaRemoteCount = remoteCountByArea.get(areaId) || 0;
 
-    const hasBleProxy = sig
-      ? Boolean(sig.has_ble_proxy)
-      : Boolean(row?.winning_rssi !== null && row?.winning_rssi !== undefined);
+    const hasBleProxy =
+      row?.has_ble_proxy !== undefined
+        ? Boolean(row.has_ble_proxy)
+        : sig
+          ? Boolean(sig.has_ble_proxy)
+          : Boolean(row?.winning_rssi !== null && row?.winning_rssi !== undefined);
     const hasSignature = Boolean(sig?.has_signature);
     const activeSensorCount = (row?.active_sensors || []).length;
-    const sensorCount = Math.max((row?.fusion_sensors || []).length, activeSensorCount);
+    const sensorCount =
+      (row?.fusion_sensors?.length || 0) > 0
+        ? row!.fusion_sensors!.length
+        : Math.max((row?.available_sensors || []).length, activeSensorCount);
+    const hasLuxSensor = Boolean(
+      (row?.illuminance_sensor_choices?.length || 0) > 0 ||
+        (row?.illuminance_entity &&
+          row.illuminance_entity !== "auto" &&
+          row.illuminance_entity !== "disabled"),
+    );
     const isOccupied = Boolean(row?.is_occupied);
     const occupants = row?.occupant_names || [];
 
@@ -336,7 +354,8 @@ export function renderSystemOverviewView(store: StudioStore): TemplateResult {
       hasSignature ||
       hasBleProxy ||
       areaRemoteCount > 0 ||
-      sensorCount > 0;
+      sensorCount > 0 ||
+      hasLuxSensor;
 
     return {
       areaId,
@@ -352,6 +371,7 @@ export function renderSystemOverviewView(store: StudioStore): TemplateResult {
       remoteCount: areaRemoteCount,
       sensorCount,
       activeSensorCount,
+      hasLuxSensor,
       isDeployed,
     };
   });
@@ -696,7 +716,9 @@ export function renderSystemOverviewView(store: StudioStore): TemplateResult {
                     detailParts.push(
                       area.isOccupied
                         ? store.t("sys_overview.occupied")
-                        : store.t("sys_overview.no_devices_stationed"),
+                        : area.hasLuxSensor
+                          ? store.t("presence_sys.ambient_light_only_meta")
+                          : store.t("sys_overview.no_devices_stationed"),
                     );
                   }
                   const needsCoverageHint =
@@ -720,6 +742,11 @@ export function renderSystemOverviewView(store: StudioStore): TemplateResult {
                               ${store.t("sys_overview.occupied")}
                             </span>`
                           : nothing}
+                        ${area.hasLuxSensor
+                          ? html`<span class="chip">
+                              ${store.t("sys_overview.lux_sensor_chip")}
+                            </span>`
+                          : nothing}
                         ${area.hasSignature
                           ? html`<span class="chip chip-primary">
                               ${store.t("sys_overview.signature_count", {
@@ -728,9 +755,11 @@ export function renderSystemOverviewView(store: StudioStore): TemplateResult {
                             </span>`
                           : area.hasBleProxy
                             ? html`<span class="chip">${store.t("sys_overview.ble_proxy")}</span>`
-                            : html`<span class="chip ${needsCoverageHint ? "chip-warning" : ""}">
-                                ${store.t("sys_overview.no_ble_proxy")}
-                              </span>`}
+                            : bleSystemActive
+                              ? html`<span class="chip ${needsCoverageHint ? "chip-warning" : ""}">
+                                  ${store.t("sys_overview.no_ble_proxy")}
+                                </span>`
+                              : nothing}
                         <span class="overview-box-chevron" aria-hidden="true">›</span>
                       </span>
                     </span>

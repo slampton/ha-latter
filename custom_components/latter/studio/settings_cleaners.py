@@ -131,6 +131,8 @@ class AreaIlluminanceConfigDict(TypedDict, total=False):
     entity_id: str
     dark_lux: float
     bright_lux: float
+    calibrated_entity_id: str
+    sensor_bounds: dict[str, dict[str, float]]
 
 
 class SystemSettingsViewDict(TypedDict):
@@ -263,9 +265,11 @@ NOISE_REDUCTION_LEVELS: Final[tuple[str, ...]] = ("strong", "light", "off")
 DEFAULT_NOISE_REDUCTION: Final = "strong"
 SECURITY_PIN_POLICIES: Final[tuple[str, ...]] = ("auto", "allow", "require_pin", "block")
 BLE_CATEGORIES: Final[tuple[str, ...]] = ("auto", "phone", "ble_tag")
-FUSION_MODES: Final[tuple[str, ...]] = ("weighted", "any_or", "ble_only", "ble_and_sensor")
+FUSION_MODES: Final[tuple[str, ...]] = ("weighted", "any_or", "ble_only", "ble_and_sensor", "sensor_only")
 FUSION_THRESHOLD_MIN: Final = 20
 FUSION_THRESHOLD_MAX: Final = 95
+DEFAULT_ILLUMINANCE_DARK_LUX: Final = 0.5
+DEFAULT_ILLUMINANCE_BRIGHT_LUX: Final = 40.0
 ILLUMINANCE_DARK_LUX_MIN: Final = 0.0
 ILLUMINANCE_DARK_LUX_MAX: Final = 500.0
 ILLUMINANCE_BRIGHT_LUX_MIN: Final = 1.0
@@ -631,28 +635,80 @@ def _parse_updated_lux(
     return round(val, ndigits)
 
 
-def clean_area_illuminance(
-    current: Mapping[str, object], update: Mapping[str, object], allowed_sensors: set[str]
-) -> AreaIlluminanceConfigDict:
-    """Return one Area's ambient light calibration after a Studio change (`area_illuminance_config[<area_id>]`)."""
+def _seed_sensor_bounds(raw: object) -> dict[str, dict[str, float]]:
+    if not isinstance(raw, Mapping):
+        return {}
+    bounds: dict[str, dict[str, float]] = {}
+    for raw_eid, raw_pair in raw.items():
+        eid = _text(raw_eid)[:_MAX_ENTITY_ID_LEN]
+        if not eid.startswith("sensor.") or not isinstance(raw_pair, Mapping):
+            continue
+        d_val = _seed_existing_lux(
+            raw_pair.get("dark_lux"), ILLUMINANCE_DARK_LUX_MIN, ILLUMINANCE_DARK_LUX_MAX
+        )
+        b_val = _seed_existing_lux(
+            raw_pair.get("bright_lux"), ILLUMINANCE_BRIGHT_LUX_MIN, ILLUMINANCE_BRIGHT_LUX_MAX
+        )
+        if d_val is None or b_val is None:
+            continue
+        bounds[eid] = {
+            "dark_lux": round(d_val, 2),
+            "bright_lux": round(max(d_val + 1.0, b_val), 1),
+        }
+    return bounds
+
+
+def _seed_area_illuminance_current(
+    current: Mapping[str, object],
+) -> tuple[AreaIlluminanceConfigDict, str, dict[str, dict[str, float]]]:
     out: AreaIlluminanceConfigDict = {}
+    prev_ent = ""
     if isinstance(current.get("entity_id"), str):
-        out["entity_id"] = str(current["entity_id"])
+        prev_ent = _text(current["entity_id"])
+        out["entity_id"] = prev_ent
     if (cur_d := _seed_existing_lux(current.get("dark_lux"), ILLUMINANCE_DARK_LUX_MIN, ILLUMINANCE_DARK_LUX_MAX)) is not None:
         out["dark_lux"] = cur_d
     if (cur_b := _seed_existing_lux(current.get("bright_lux"), ILLUMINANCE_BRIGHT_LUX_MIN, ILLUMINANCE_BRIGHT_LUX_MAX)) is not None:
         out["bright_lux"] = cur_b
+    if isinstance(current.get("calibrated_entity_id"), str):
+        cal_eid = _text(current["calibrated_entity_id"])[:_MAX_ENTITY_ID_LEN]
+        if cal_eid.startswith("sensor."):
+            out["calibrated_entity_id"] = cal_eid
+    sensor_bounds = _seed_sensor_bounds(current.get("sensor_bounds"))
+    if sensor_bounds:
+        out["sensor_bounds"] = sensor_bounds
+    return out, prev_ent, sensor_bounds
+
+
+def clean_area_illuminance(
+    current: Mapping[str, object], update: Mapping[str, object], allowed_sensors: set[str]
+) -> AreaIlluminanceConfigDict:
+    """Return one Area's ambient light calibration after a Studio change (`area_illuminance_config[<area_id>]`)."""
+    out, prev_ent, sensor_bounds = _seed_area_illuminance_current(current)
+    has_manual_bounds = "dark_lux" in update or "bright_lux" in update
 
     if "entity_id" in update:
         ent = _text(update["entity_id"])
         if ent in ("", "auto"):
             out["entity_id"] = "auto"
-        elif ent == "disabled":
-            out["entity_id"] = "disabled"
-        elif ent in allowed_sensors:
+        elif ent in ("average", "disabled") or ent in allowed_sensors:
             out["entity_id"] = ent
         else:
-            raise SettingsScopeError(f"Not an illuminance sensor of this Area: {ent}")
+            raise SettingsScopeError(f"Not an illuminance sensor: {ent}")
+        new_ent = out["entity_id"]
+        if (
+            not has_manual_bounds
+            and new_ent.startswith("sensor.")
+            and new_ent != prev_ent
+        ):
+            if new_ent in sensor_bounds:
+                out["dark_lux"] = sensor_bounds[new_ent]["dark_lux"]
+                out["bright_lux"] = sensor_bounds[new_ent]["bright_lux"]
+                out["calibrated_entity_id"] = new_ent
+            else:
+                out["dark_lux"] = DEFAULT_ILLUMINANCE_DARK_LUX
+                out["bright_lux"] = DEFAULT_ILLUMINANCE_BRIGHT_LUX
+                out["calibrated_entity_id"] = ""
 
     if "dark_lux" in update:
         out["dark_lux"] = _parse_updated_lux(
@@ -671,12 +727,32 @@ def clean_area_illuminance(
             ndigits=1,
         )
 
-    dark_eff = float(out.get("dark_lux", 0.5))
-    bright_eff = float(out.get("bright_lux", 40.0))
-    if ("dark_lux" in update or "bright_lux" in update) and bright_eff <= dark_eff:
+    dark_eff = float(out.get("dark_lux", DEFAULT_ILLUMINANCE_DARK_LUX))
+    bright_eff = float(out.get("bright_lux", DEFAULT_ILLUMINANCE_BRIGHT_LUX))
+    if has_manual_bounds and bright_eff <= dark_eff:
         raise SettingsScopeError("Bright lux must be greater than dark lux")
     if bright_eff < dark_eff + 1.0:
-        out["bright_lux"] = round(min(ILLUMINANCE_BRIGHT_LUX_MAX, dark_eff + 1.0), 1)
+        bright_eff = round(min(ILLUMINANCE_BRIGHT_LUX_MAX, dark_eff + 1.0), 1)
+        out["bright_lux"] = bright_eff
+
+    eff_ent = str(out.get("entity_id") or "")
+    if has_manual_bounds:
+        target_bound_eid = (
+            eff_ent
+            if eff_ent.startswith("sensor.")
+            else (
+                str(out.get("calibrated_entity_id") or "")
+                if eff_ent in ("", "auto")
+                else ""
+            )
+        )
+        if target_bound_eid.startswith("sensor."):
+            sensor_bounds[target_bound_eid] = {
+                "dark_lux": round(dark_eff, 2),
+                "bright_lux": round(bright_eff, 1),
+            }
+            out["sensor_bounds"] = sensor_bounds
+            out["calibrated_entity_id"] = target_bound_eid
     return out
 
 
@@ -914,9 +990,16 @@ def _clean_backup_area_illuminance_config(
         if not area_id or not isinstance(raw_cfg, Mapping):
             continue
         ent = _text(raw_cfg.get("entity_id"))[:_MAX_ENTITY_ID_LEN]
-        allowed = {ent} if ent and ent not in ("auto", "disabled") else set()
+        allowed = (
+            {ent} if ent and ent not in ("auto", "average", "disabled") else set()
+        )
+        seed: dict[str, object] = {}
+        if "calibrated_entity_id" in raw_cfg:
+            seed["calibrated_entity_id"] = raw_cfg["calibrated_entity_id"]
+        if "sensor_bounds" in raw_cfg:
+            seed["sensor_bounds"] = raw_cfg["sensor_bounds"]
         out[area_id] = clean_area_illuminance(
-            {},
+            seed,
             {k: raw_cfg[k] for k in ("entity_id", "dark_lux", "bright_lux") if k in raw_cfg},
             allowed,
         )

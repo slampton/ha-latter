@@ -20,7 +20,7 @@ FUSION_DEVICE_CLASSES: Final[frozenset[str]] = frozenset(
 
 _UNAVAIL_STATES: Final[frozenset[str]] = frozenset({"unavailable", "unknown"})
 _VALID_FUSION_MODES: Final[frozenset[str]] = frozenset(
-    {"weighted", "any_or", "ble_only", "ble_and_sensor"}
+    {"weighted", "any_or", "ble_only", "ble_and_sensor", "sensor_only"}
 )
 _MIN_THRESHOLD_PCT: Final = 20
 _MAX_THRESHOLD_PCT: Final = 95
@@ -98,6 +98,41 @@ def _resolve_sensor_device_class(
         or (entry.original_device_class if entry else "")
         or ""
     ).lower()
+
+
+def get_sensor_presence_area_ids(hass: HomeAssistant) -> set[str]:
+    """Return HA `area_id`s with >= 1 eligible presence `binary_sensor` or explicit fusion sensors."""
+    area_reg = ar.async_get(hass)
+    ent_reg = er.async_get(hass)
+    area_ids: set[str] = set()
+
+    global_cfg = peek_global_config(hass)
+    fusion_map = global_cfg.get(CONF_AREA_FUSION_CONFIG, {})
+    if isinstance(fusion_map, dict):
+        for aid, cfg in fusion_map.items():
+            if not isinstance(cfg, dict) or not isinstance(cfg.get("sensors"), list):
+                continue
+            if (
+                any(
+                    str(raw_s or "").strip().startswith("binary_sensor.")
+                    for raw_s in cfg["sensors"]
+                )
+                and area_reg.async_get_area(str(aid)) is not None
+            ):
+                area_ids.add(str(aid))
+
+    for area in area_reg.async_list_areas():
+        if area.id in area_ids:
+            continue
+        for eid in _area_candidate_binary_sensors(hass, area.id):
+            entry = ent_reg.async_get(eid)
+            st = hass.states.get(eid)
+            if _is_latter_own_area_sensor(entry, st):
+                continue
+            if _resolve_sensor_device_class(entry, st) in FUSION_DEVICE_CLASSES:
+                area_ids.add(area.id)
+                break
+    return area_ids
 
 
 def get_tracked_fusion_entity_ids(hass: HomeAssistant) -> set[str]:
@@ -217,9 +252,45 @@ def discover_area_fusion_sensors(
 
 def area_fusion_sensor_choices(
     hass: HomeAssistant, area_id: str
-) -> list[dict[str, str]]:
-    """Return the occupancy, motion, and door sensors an Area has."""
-    return discover_area_fusion_sensors(hass, area_id)[4]
+) -> list[dict[str, Any]]:
+    """Return occupancy, motion, door, and opt-in untyped `binary_sensor`s assigned to `area_id`."""
+    choices: list[dict[str, Any]] = list(discover_area_fusion_sensors(hass, area_id)[4])
+    seen = {str(item["entity_id"]) for item in choices}
+    ent_reg = er.async_get(hass)
+    for eid in _area_candidate_binary_sensors(hass, area_id):
+        if eid in seen:
+            continue
+        entry = ent_reg.async_get(eid)
+        st = hass.states.get(eid)
+        if _is_latter_own_area_sensor(entry, st):
+            continue
+        if entry is not None and (
+            entry.disabled_by
+            or entry.hidden_by
+            or entry.entity_category is not None
+            or entry.domain != "binary_sensor"
+        ):
+            continue
+        if _resolve_sensor_device_class(entry, st) != "":
+            continue
+        state_str = str(st.state if st else "unknown").lower()
+        friendly = (
+            str(st.attributes.get("friendly_name") if st else "")
+            or (entry.name if entry else "")
+            or (entry.original_name if entry else "")
+            or eid
+        ).strip()
+        seen.add(eid)
+        choices.append(
+            {
+                "entity_id": eid,
+                "name": friendly,
+                "device_class": "",
+                "state": state_str,
+                "opt_in_only": True,
+            }
+        )
+    return choices
 
 
 def area_fusion_settings(hass: HomeAssistant, area_id: str) -> dict[str, Any]:
@@ -341,6 +412,17 @@ def evaluate_area_sensor_fusion(
         is_occupied = ble_present
         confidence_pct = (
             max(confidence_pct, _BLE_ONLY_MIN_CONFIDENCE) if ble_present else 0
+        )
+    elif fusion_mode == "sensor_only":
+        is_occupied = sensor_present
+        confidence_pct = (
+            _compute_fusion_confidence_pct(
+                ble_present=False,
+                best_rssi=None,
+                buckets=(occ_on, occ_off, motion_on, door_closed),
+            )
+            if sensor_present
+            else 0
         )
     elif fusion_mode == "any_or":
         is_occupied = ble_present or sensor_present

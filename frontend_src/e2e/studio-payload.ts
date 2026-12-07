@@ -1,5 +1,5 @@
 /**
- * `STUDIO_REV = 58` `StudioStatePayload` Builder for Playwright E2E.
+ * `STUDIO_REV = 59` `StudioStatePayload` Builder for Playwright E2E.
  *
  * Separated from `studio-fixtures.ts` to keep fixture definitions and payload assembly modular.
  */
@@ -141,7 +141,7 @@ export function buildPayloadFromHub(
       : [],
     system_devices: systemDevices,
     issues: structuredClone(hub.issues),
-    ble_proxy_count: 2,
+    ble_proxy_count: hub.bleProxyCount,
     ble_area_signatures: structuredClone(hub.bleSignatures),
     discovered_latter_devices: structuredClone(hub.discoveredLatter),
     ignored_latter_devices: structuredClone(hub.ignoredLatter),
@@ -247,6 +247,7 @@ export function buildPayloadFromHub(
           area_name: "Entryway",
         },
       ],
+      illuminance_sensors: structuredClone(hub.illuminanceSensors),
     },
     capabilities: structuredClone(rec.capabilities),
     config: structuredClone(rec.config),

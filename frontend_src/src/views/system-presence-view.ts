@@ -7,7 +7,11 @@ import { guard } from "lit/directives/guard.js";
 import { renderCard, renderRangeRow, renderSettingsRow } from "../components/controls.js";
 import { focusSafe, html, live, nothing, repeat, type TemplateResult } from "../lib/lit.js";
 import type { StudioStore } from "../state/store.js";
-import type { AreaPresenceRow, BleAreaSignatureSummary } from "../types.js";
+import type {
+  AreaIlluminanceSensorChoice,
+  AreaPresenceRow,
+  BleAreaSignatureSummary,
+} from "../types.js";
 import {
   compareLocaleText,
   fmtAgo,
@@ -101,19 +105,27 @@ export function renderSystemPresenceView(store: StudioStore): TemplateResult {
       { val: "any_or", label: store.t("presence_sys.mode_any_or") },
       { val: "ble_only", label: store.t("presence_sys.mode_ble_only") },
       { val: "ble_and_sensor", label: store.t("presence_sys.mode_both") },
+      { val: "sensor_only", label: store.t("presence_sys.mode_sensor_only") },
     ];
+    const bleSystemActive =
+      bleDevs.length > 0 ||
+      Number(data?.ble_proxy_count ?? 0) > 0 ||
+      signatures.some((s) => s.has_ble_proxy || s.has_signature);
+    const systemLuxSensors = data?.catalog?.illuminance_sensors || [];
     const rowByArea = new Map<string, AreaPresenceRow>();
     for (const row of presenceRows) {
       if (row.area_id) rowByArea.set(row.area_id, row);
     }
-    const unifiedAreas: Array<{
+    interface AreaPresenceEntry {
       areaId: string;
       areaName: string;
       row?: AreaPresenceRow;
       sig?: BleAreaSignatureSummary;
-    }> = [];
+    }
+    const activeAreas: AreaPresenceEntry[] = [];
+    const otherAreas: AreaPresenceEntry[] = [];
     for (const row of presenceRows) {
-      unifiedAreas.push({
+      activeAreas.push({
         areaId: row.area_id,
         areaName: row.area_name,
         row,
@@ -122,21 +134,524 @@ export function renderSystemPresenceView(store: StudioStore): TemplateResult {
     }
     for (const sig of signatures) {
       if (!rowByArea.has(sig.area_id)) {
-        unifiedAreas.push({
+        const entry: AreaPresenceEntry = {
           areaId: sig.area_id,
           areaName: sig.area_name,
           row: undefined,
           sig,
-        });
+        };
+        if (sig.has_ble_proxy || sig.has_signature) {
+          activeAreas.push(entry);
+        } else {
+          otherAreas.push(entry);
+        }
       }
     }
-    unifiedAreas.sort((a, b) => compareLocaleText(a.areaName, b.areaName, store.hass));
-    const hasAnyLuxSensor = unifiedAreas.some(
-      ({ row }) => (row?.illuminance_sensor_choices?.length || 0) > 0,
-    );
+    activeAreas.sort((a, b) => compareLocaleText(a.areaName, b.areaName, store.hass));
+    otherAreas.sort((a, b) => compareLocaleText(a.areaName, b.areaName, store.hass));
+    const hasAnyLuxSensor = activeAreas.some(({ row }) => {
+      const luxEnt = String(row?.illuminance_entity || "auto");
+      if (luxEnt === "disabled") return false;
+      return (row?.illuminance_sensor_choices?.length || 0) > 0 || luxEnt !== "auto";
+    });
     const surveyAreaIds = hasAnyUnsignedPresenceRow
       ? new Set(surveyRows.map((sr) => sr.area_id).filter(Boolean))
       : null;
+
+    const renderAreaBox = ({ areaId, areaName, row, sig }: AreaPresenceEntry): TemplateResult => {
+      const isOcc = Boolean(row?.is_occupied);
+      const hasConf =
+        row?.confidence_pct !== null &&
+        row?.confidence_pct !== undefined &&
+        Number.isFinite(Number(row.confidence_pct));
+      const confStr = hasConf
+        ? fmtPercent(Number(row?.confidence_pct), store.hass)
+        : store.t("common.unknown");
+      const floorLabel = String(
+        row?.floor_name || row?.floor_id || sig?.floor_id || "",
+      ).trim();
+      const hasBleProxy =
+        row?.has_ble_proxy !== undefined
+          ? Boolean(row.has_ble_proxy)
+          : sig
+            ? Boolean(sig.has_ble_proxy)
+            : Boolean(
+                (row?.winning_rssi !== null && row?.winning_rssi !== undefined) ||
+                  surveyAreaIds?.has(areaId),
+              );
+      const hasPresenceCapability =
+        hasBleProxy ||
+        Boolean(sig?.has_signature) ||
+        (row?.available_sensors?.length || 0) > 0 ||
+        (row?.fusion_sensors?.length || 0) > 0 ||
+        Boolean(row?.is_occupied);
+      const hasAreaLux =
+        (row?.illuminance_sensor_choices?.length || 0) > 0 ||
+        Boolean(
+          row?.illuminance_entity &&
+            row.illuminance_entity !== "auto" &&
+            row.illuminance_entity !== "disabled",
+        );
+
+      const occList = row?.occupant_names || [];
+      const occNames = occList.length
+        ? occList.join(", ")
+        : isOcc
+          ? store.t("presence_sys.occupied_sensor")
+          : store.t("presence_sys.empty");
+      const parts: string[] = [];
+      if (!hasPresenceCapability && hasAreaLux) {
+        parts.push(store.t("presence_sys.ambient_light_only_meta"));
+        if (row?.illuminance_resolved_name) {
+          parts.push(row.illuminance_resolved_name);
+        }
+      } else {
+        parts.push(occNames);
+        if (row?.winning_rssi !== null && row?.winning_rssi !== undefined) {
+          const distPart =
+            row.closest_distance_m !== null && row.closest_distance_m !== undefined
+              ? ` (~${fmtDistance(row.closest_distance_m, store.hass)})`
+              : "";
+          parts.push(
+            store.t("presence_sys.ble_dbm", {
+              rssi: fmtNumber(row.winning_rssi, store.hass, 0),
+              distance: distPart,
+            }),
+          );
+        }
+        if (row?.match_method === "signature") {
+          parts.push(store.t("presence_sys.signature_match"));
+        }
+        if (row?.active_sensors && row.active_sensors.length) {
+          parts.push(
+            row.active_sensors.length === 1
+              ? store.t("presence_sys.active_sensors_one")
+              : store.t("presence_sys.active_sensors_many", {
+                  count: row.active_sensors.length,
+                }),
+          );
+        } else if (row?.available_sensors && row.available_sensors.length) {
+          parts.push(
+            row.available_sensors.length === 1
+              ? store.t("presence_sys.clear_sensors_one")
+              : store.t("presence_sys.clear_sensors_many", {
+                  count: row.available_sensors.length,
+                }),
+          );
+        }
+        if (row?.unavailable_sensors && row.unavailable_sensors.length) {
+          parts.push(
+            row.unavailable_sensors.length === 1
+              ? store.t("presence_sys.unavailable_sensors_one")
+              : store.t("presence_sys.unavailable_sensors_many", {
+                  count: row.unavailable_sensors.length,
+                }),
+          );
+        }
+        if (sig?.has_signature && sig.captured_at) {
+          parts.push(
+            store.t("presence_sys.calibrated_meta", {
+              when: fmtDateTime(sig.captured_at, store.hass),
+              samples: fmtNumber(sig.sample_count, store.hass, 0),
+            }),
+          );
+        } else if (bleDevs.length > 0 && !hasBleProxy && !sig?.has_signature) {
+          parts.push(store.t("presence_sys.calibrate_hint"));
+        }
+      }
+
+      const curMode = row?.fusion_mode || "weighted";
+      const luxDisplay = String(row?.illuminance_lux_display || "");
+      const luxUnit = String(row?.illuminance_unit || "lx");
+      const luxAmbPct =
+        row?.illuminance_ambient_pct !== null &&
+        row?.illuminance_ambient_pct !== undefined
+          ? Number(row.illuminance_ambient_pct)
+          : null;
+      const areaBoxId = `area-box-${areaId}`;
+      const isAreaHandoff = store.isHandoffTarget(areaBoxId);
+      const isFusionOpen = store.openFusionAreas.has(areaId);
+      const showPresenceMode = hasPresenceCapability || bleSystemActive;
+      const showBleModeWarning =
+        !hasBleProxy &&
+        !sig?.has_signature &&
+        (curMode === "ble_only" || curMode === "ble_and_sensor");
+
+      return html`<div id=${areaBoxId} class="area-presence-box${isAreaHandoff ? " handoff-active" : ""}">
+        <div class="area-box-head">
+          <h3 id=${`area-box-title-${areaId}`} class="area-box-title">${areaName}</h3>
+          <div class="area-box-actions">
+            ${sig?.has_signature
+              ? html`<button
+                  type="button"
+                  aria-label=${store.t("presence_sys.clear_signature_aria", {
+                    area: areaName,
+                  })}
+                  @click=${() =>
+                    store.groups.requestClearBleAreaSignature(areaId, areaName)}
+                  class="btn btn-text btn-compact"
+                >
+                  ${store.t("presence_sys.clear_signature")}
+                </button>`
+              : nothing}
+            ${bleDevs.length > 0
+              ? html`<button
+                  type="button"
+                  aria-describedby=${`area-box-title-${areaId}`}
+                  @click=${() => store.groups.selectBleCalibrateArea(areaId, true)}
+                  class="btn btn-secondary btn-compact"
+                >
+                  ${store.t("presence_sys.calibrate")}
+                </button>`
+              : nothing}
+          </div>
+        </div>
+
+        <div class="area-box-badges">
+          ${showPresenceMode
+            ? isOcc
+              ? html`<span class="chip chip-success">${store.t("presence_sys.occupied_chip", { confidence: confStr })}</span>`
+              : html`<span class="chip">${store.t("presence_sys.clear_chip")}</span>`
+            : nothing}
+          ${floorLabel ? html`<span class="chip">${floorLabel}</span>` : nothing}
+          ${sig?.has_signature
+            ? html`<span class="chip chip-primary">${(sig.spot_count ?? 1) > 1
+                ? store.t("presence_sys.signature_spots_proxies", {
+                    spots: fmtNumber(sig.spot_count ?? 1, store.hass, 0),
+                    proxies: fmtNumber(sig.scanner_count, store.hass, 0),
+                  })
+                : sig.scanner_count === 1
+                  ? store.t("presence_sys.signature_proxies_one")
+                  : store.t("presence_sys.signature_proxies_many", {
+                      count: fmtNumber(sig.scanner_count, store.hass, 0),
+                    })}</span>`
+            : hasBleProxy
+              ? html`<span class="chip">${store.t("sys_overview.ble_proxy")}</span>`
+              : bleSystemActive
+                ? html`<span class="chip chip-warning">${store.t("sys_overview.no_ble_proxy")}</span>`
+                : nothing}
+          ${luxDisplay && luxAmbPct !== null && Number.isFinite(luxAmbPct)
+            ? html`<span class="chip"
+                >${store.t("presence_sys.lux_chip", {
+                  lux: luxDisplay,
+                  unit: luxUnit,
+                  level: fmtNumber(luxAmbPct, store.hass, 0),
+                })}</span
+              >`
+            : nothing}
+        </div>
+
+        <div class="area-box-meta">${parts.join(" • ")}</div>
+
+        ${showPresenceMode
+          ? renderSettingsRow({
+              label: store.t("presence_sys.presence_mode"),
+              descId: showBleModeWarning ? `area-${areaId}-mode-desc` : undefined,
+              description: showBleModeWarning
+                ? store.t("presence_sys.sensor_only_mode_warning")
+                : undefined,
+              control: html`<select
+                aria-label=${store.t("presence_sys.presence_mode_aria", { area: areaName })}
+                .value=${live(curMode)}
+                @change=${(ev: Event) =>
+                  void store.groups.setAreaFusion(areaId, {
+                    mode: (ev.currentTarget as HTMLSelectElement).value,
+                  })}
+              >
+                ${fusionModeOptions.map(
+                  (m) =>
+                    html`<option value=${m.val} .selected=${live(m.val === curMode)}>
+                      ${m.label}
+                    </option>`,
+                )}
+              </select>`,
+            })
+          : nothing}
+
+        <details
+          ?open=${isFusionOpen}
+          @toggle=${(ev: Event) => {
+            const isOpen = (ev.currentTarget as HTMLDetailsElement).open;
+            const wasOpen = store.openFusionAreas.has(areaId);
+            if (wasOpen !== isOpen) {
+              if (isOpen) store.openFusionAreas.add(areaId);
+              else store.openFusionAreas.delete(areaId);
+              store.host.requestUpdate();
+            }
+          }}
+          class="sub-collapsible"
+        >
+          <summary>${store.t("presence_sys.sensor_threshold_drawer")}</summary>
+          ${isFusionOpen
+            ? (() => {
+                const threshold = Number(row?.fusion_threshold_pct ?? 50);
+                const chosen = row?.fusion_sensors || [];
+                const choices = normalizeAreaFusionChoices(row);
+                const luxChoices = row?.illuminance_sensor_choices || [];
+                const luxChoiceIds = new Set(luxChoices.map((s) => s.entity_id));
+                const otherLuxChoices = systemLuxSensors.filter(
+                  (s) => s.entity_id && !luxChoiceIds.has(s.entity_id),
+                );
+                const allDisplayedLux = [...luxChoices, ...otherLuxChoices];
+                const nameCounts = new Map<string, number>();
+                for (const s of allDisplayedLux) {
+                  const n = String(s.name || "").trim();
+                  if (n) nameCounts.set(n, (nameCounts.get(n) || 0) + 1);
+                }
+                const formatLuxOptionLabel = (
+                  s: AreaIlluminanceSensorChoice,
+                  includeAreaPrefix: boolean,
+                ): string => {
+                  const baseName = String(s.name || s.entity_id);
+                  const prefix = includeAreaPrefix && s.area_name ? `${s.area_name} — ` : "";
+                  const dupSuffix =
+                    (nameCounts.get(baseName.trim()) || 0) > 1 ? ` (${s.entity_id})` : "";
+                  const readingSuffix =
+                    s.available === false
+                      ? ` (${store.t("presence_sys.ambient_sensor_unavailable")})`
+                      : s.lux_display
+                        ? ` (${s.lux_display} ${s.unit || "lx"})`
+                        : "";
+                  return `${prefix}${baseName}${dupSuffix}${readingSuffix}`;
+                };
+                const luxEntity = String(row?.illuminance_entity || "auto");
+                const luxResolvedName = String(
+                  row?.illuminance_resolved_name || row?.illuminance_resolved_entity || "",
+                );
+                const luxDark = Number(row?.illuminance_dark_lux ?? 0.5);
+                const luxBright = Number(row?.illuminance_bright_lux ?? 40);
+                const thresholdId = `fusion-threshold-${areaId}`;
+                const showLuxControls =
+                  luxChoices.length > 0 || luxEntity !== "auto" || systemLuxSensors.length > 0;
+                const showPresenceControls = showPresenceMode || !showLuxControls;
+                const isMissingCustomLux =
+                  luxEntity !== "auto" &&
+                  luxEntity !== "average" &&
+                  luxEntity !== "disabled" &&
+                  !allDisplayedLux.some((s) => s.entity_id === luxEntity);
+
+                return html`<div class="card-content settings-list">
+                  ${showPresenceControls
+                    ? html`${renderRangeRow({
+                          id: thresholdId,
+                          label: store.t("presence_sys.occupied_at"),
+                          ariaLabel: store.t("presence_sys.occupied_at"),
+                          description:
+                            curMode === "weighted"
+                              ? store.t("presence_sys.occupied_at_weighted_desc")
+                              : store.t("presence_sys.occupied_at_other_desc"),
+                          value: threshold,
+                          min: 20,
+                          max: 95,
+                          step: 5,
+                          unit: "%",
+                          disabled: curMode !== "weighted",
+                          hass: store.hass,
+                          onCommit: (nextVal) =>
+                            void store.groups.setAreaFusion(areaId, {
+                              threshold_pct: nextVal,
+                            }),
+                        })}
+                        ${renderSettingsRow({
+                          descId: `area-${areaId}-sensors-desc`,
+                          label: store.t("presence_sys.sensors_that_count"),
+                          description: chosen.length
+                            ? store.t("presence_sys.sensors_selected_desc", {
+                                selected: chosen.length,
+                                total: choices.length,
+                              })
+                            : store.t("presence_sys.sensors_all_desc"),
+                          stacked: true,
+                          control: choices.length
+                            ? html`<div
+                                role="group"
+                                aria-label=${store.t("presence_sys.sensors_group_aria", {
+                                  area: areaName,
+                                })}
+                                class="pill-list"
+                              >
+                                ${choices.map((s) => {
+                                  const on = chosen.includes(s.entity_id);
+                                  const nextSensors = on
+                                    ? chosen.filter((x) => x !== s.entity_id)
+                                    : chosen.concat([s.entity_id]);
+                                  return html`<span class="pill ${on ? "enabled" : ""}">
+                                    <button
+                                      type="button"
+                                      aria-pressed=${String(on)}
+                                      title=${s.entity_id}
+                                      @click=${() =>
+                                        void store.groups.setAreaFusion(areaId, {
+                                          sensors: nextSensors,
+                                        })}
+                                      class="pill-toggle"
+                                    >
+                                      ${on ? "✓ " : ""}${s.name}
+                                    </button>
+                                  </span>`;
+                                })}
+                              </div>`
+                            : html`<p class="empty-state">
+                                ${store.t("presence_sys.no_area_sensors")}
+                              </p>`,
+                        })}`
+                    : nothing}
+                  ${showLuxControls
+                    ? html`${renderSettingsRow({
+                          label: store.t("presence_sys.ambient_sensor"),
+                          control: html`<select
+                            aria-label=${store.t("presence_sys.ambient_sensor_aria", {
+                              area: areaName,
+                            })}
+                            .value=${live(luxEntity)}
+                            @change=${(ev: Event) =>
+                              void store.groups.setAreaIlluminance(areaId, {
+                                entity_id: (ev.currentTarget as HTMLSelectElement).value,
+                              })}
+                          >
+                            <option value="auto" .selected=${live(luxEntity === "auto")}>
+                              ${luxResolvedName && luxEntity === "auto"
+                                ? store.t("presence_sys.ambient_sensor_auto", {
+                                    sensor: luxResolvedName,
+                                  })
+                                : store.t("presence_sys.ambient_sensor_auto_none")}
+                            </option>
+                            ${luxChoices.length >= 2 || luxEntity === "average"
+                              ? html`<option
+                                  value="average"
+                                  .selected=${live(luxEntity === "average")}
+                                >
+                                  ${store.t("presence_sys.ambient_sensor_average", {
+                                    count: luxChoices.length,
+                                  })}
+                                </option>`
+                              : nothing}
+                            ${luxChoices.length > 0
+                              ? html`<optgroup label=${store.t("presence_sys.ambient_group_area")}>
+                                  ${luxChoices.map(
+                                    (s) =>
+                                      html`<option
+                                        value=${s.entity_id}
+                                        .selected=${live(luxEntity === s.entity_id)}
+                                      >
+                                        ${formatLuxOptionLabel(s, false)}
+                                      </option>`,
+                                  )}
+                                </optgroup>`
+                              : nothing}
+                            ${otherLuxChoices.length > 0
+                              ? html`<optgroup label=${store.t("presence_sys.ambient_group_other")}>
+                                  ${otherLuxChoices.map(
+                                    (s) =>
+                                      html`<option
+                                        value=${s.entity_id}
+                                        .selected=${live(luxEntity === s.entity_id)}
+                                      >
+                                        ${formatLuxOptionLabel(s, true)}
+                                      </option>`,
+                                  )}
+                                </optgroup>`
+                              : nothing}
+                            ${isMissingCustomLux
+                              ? html`<option value=${luxEntity} .selected=${live(true)}>
+                                  ${store.t("common.missing_suffix", { id: luxEntity })}
+                                </option>`
+                              : nothing}
+                            <option value="disabled" .selected=${live(luxEntity === "disabled")}>
+                              ${store.t("presence_sys.ambient_sensor_disabled")}
+                            </option>
+                          </select>`,
+                        })}
+                        ${luxEntity !== "disabled"
+                          ? renderSettingsRow({
+                              descId: `area-${areaId}-lux-cal-desc`,
+                              label: store.t("presence_sys.calibrate_lux_btn"),
+                              description: store.t("presence_sys.ambient_calibration_desc"),
+                              stacked: true,
+                              control: html`<div class="lux-bounds-row">
+                                <label class="lux-bound-field">
+                                  <span>${store.t("presence_sys.ambient_dark_lux")}</span>
+                                  <input
+                                    type="number"
+                                    class="lux-number-input"
+                                    min="0"
+                                    max="500"
+                                    step="0.1"
+                                    aria-label=${`${store.t("presence_sys.ambient_dark_lux")} (${areaName})`}
+                                    .value=${focusSafe(String(luxDark))}
+                                    @change=${(ev: Event) => {
+                                      const el = ev.currentTarget as HTMLInputElement;
+                                      const v = Number(el.value);
+                                      if (!Number.isFinite(v) || v < 0) {
+                                        el.value = String(luxDark);
+                                        return;
+                                      }
+                                      if (v >= luxBright) {
+                                        el.value = String(luxDark);
+                                        store.showToast(
+                                          store.t("presence_sys.lux_bounds_error"),
+                                          true,
+                                        );
+                                        return;
+                                      }
+                                      void store.groups.setAreaIlluminance(areaId, {
+                                        dark_lux: v,
+                                      });
+                                    }}
+                                  />
+                                </label>
+                                <label class="lux-bound-field">
+                                  <span>${store.t("presence_sys.ambient_bright_lux")}</span>
+                                  <input
+                                    type="number"
+                                    class="lux-number-input"
+                                    min="0.5"
+                                    max="100000"
+                                    step="0.1"
+                                    aria-label=${`${store.t("presence_sys.ambient_bright_lux")} (${areaName})`}
+                                    .value=${focusSafe(String(luxBright))}
+                                    @change=${(ev: Event) => {
+                                      const el = ev.currentTarget as HTMLInputElement;
+                                      const v = Number(el.value);
+                                      if (!Number.isFinite(v) || v <= 0) {
+                                        el.value = String(luxBright);
+                                        return;
+                                      }
+                                      if (v <= luxDark) {
+                                        el.value = String(luxBright);
+                                        store.showToast(
+                                          store.t("presence_sys.lux_bounds_error"),
+                                          true,
+                                        );
+                                        return;
+                                      }
+                                      void store.groups.setAreaIlluminance(areaId, {
+                                        bright_lux: v,
+                                      });
+                                    }}
+                                  />
+                                </label>
+                                <button
+                                  type="button"
+                                  ?disabled=${store.groups.isCalibratingIlluminance(areaId)}
+                                  class="btn btn-secondary btn-compact"
+                                  @click=${() =>
+                                    void store.groups.calibrateAreaIlluminance(areaId)}
+                                >
+                                  ${store.groups.isCalibratingIlluminance(areaId)
+                                    ? store.t("presence_sys.calibrating_lux")
+                                    : store.t("presence_sys.calibrate_lux_btn")}
+                                </button>
+                              </div>`,
+                            })
+                          : nothing}`
+                    : nothing}
+                </div>`;
+              })()
+            : nothing}
+        </details>
+      </div>`;
+    };
 
     return renderCard({
       id: "card-area-presence",
@@ -155,399 +670,23 @@ export function renderSystemPresenceView(store: StudioStore): TemplateResult {
           </button>`
         : nothing,
       body: html`<div id="area-presence-grid-box" class="stack">
-        ${unifiedAreas.length
-          ? repeat(
-              unifiedAreas,
-              (item) => item.areaId,
-              ({ areaId, areaName, row, sig }) => {
-                const isOcc = Boolean(row?.is_occupied);
-                const hasConf =
-                  row?.confidence_pct !== null &&
-                  row?.confidence_pct !== undefined &&
-                  Number.isFinite(Number(row.confidence_pct));
-                const confStr = hasConf
-                  ? fmtPercent(Number(row?.confidence_pct), store.hass)
-                  : store.t("common.unknown");
-                const floorLabel = String(
-                  row?.floor_name || row?.floor_id || sig?.floor_id || "",
-                ).trim();
-                const hasBleProxy = sig
-                  ? Boolean(sig.has_ble_proxy)
-                  : Boolean(
-                      (row?.winning_rssi !== null && row?.winning_rssi !== undefined) ||
-                        surveyAreaIds?.has(areaId),
-                    );
-
-                const occList = row?.occupant_names || [];
-                const occNames = occList.length
-                  ? occList.join(", ")
-                  : isOcc
-                    ? store.t("presence_sys.occupied_sensor")
-                    : store.t("presence_sys.empty");
-                const parts: string[] = [occNames];
-                if (row?.winning_rssi !== null && row?.winning_rssi !== undefined) {
-                  const distPart =
-                    row.closest_distance_m !== null && row.closest_distance_m !== undefined
-                      ? ` (~${fmtDistance(row.closest_distance_m, store.hass)})`
-                      : "";
-                  parts.push(
-                    store.t("presence_sys.ble_dbm", {
-                      rssi: fmtNumber(row.winning_rssi, store.hass, 0),
-                      distance: distPart,
-                    }),
-                  );
-                }
-                if (row?.match_method === "signature") {
-                  parts.push(store.t("presence_sys.signature_match"));
-                }
-                if (row?.active_sensors && row.active_sensors.length) {
-                  parts.push(
-                    row.active_sensors.length === 1
-                      ? store.t("presence_sys.active_sensors_one")
-                      : store.t("presence_sys.active_sensors_many", {
-                          count: row.active_sensors.length,
-                        }),
-                  );
-                } else if (row?.available_sensors && row.available_sensors.length) {
-                  parts.push(
-                    row.available_sensors.length === 1
-                      ? store.t("presence_sys.clear_sensors_one")
-                      : store.t("presence_sys.clear_sensors_many", {
-                          count: row.available_sensors.length,
-                        }),
-                  );
-                }
-                if (row?.unavailable_sensors && row.unavailable_sensors.length) {
-                  parts.push(
-                    row.unavailable_sensors.length === 1
-                      ? store.t("presence_sys.unavailable_sensors_one")
-                      : store.t("presence_sys.unavailable_sensors_many", {
-                          count: row.unavailable_sensors.length,
-                        }),
-                  );
-                }
-                if (sig?.has_signature && sig.captured_at) {
-                  parts.push(
-                    store.t("presence_sys.calibrated_meta", {
-                      when: fmtDateTime(sig.captured_at, store.hass),
-                      samples: fmtNumber(sig.sample_count, store.hass, 0),
-                    }),
-                  );
-                } else if (!hasBleProxy && !sig?.has_signature) {
-                  parts.push(store.t("presence_sys.calibrate_hint"));
-                }
-
-                const curMode = row?.fusion_mode || "weighted";
-                const luxDisplay = String(row?.illuminance_lux_display || "");
-                const luxAmbPct =
-                  row?.illuminance_ambient_pct !== null &&
-                  row?.illuminance_ambient_pct !== undefined
-                    ? Number(row.illuminance_ambient_pct)
-                    : null;
-                const areaBoxId = `area-box-${areaId}`;
-                const isAreaHandoff = store.isHandoffTarget(areaBoxId);
-                const isFusionOpen = store.openFusionAreas.has(areaId);
-
-                return html`<div id=${areaBoxId} class="area-presence-box${isAreaHandoff ? " handoff-active" : ""}">
-                  <div class="area-box-head">
-                    <h3 id=${`area-box-title-${areaId}`} class="area-box-title">${areaName}</h3>
-                    <div class="area-box-actions">
-                      ${sig?.has_signature
-                        ? html`<button
-                            type="button"
-                            aria-label=${store.t("presence_sys.clear_signature_aria", {
-                              area: areaName,
-                            })}
-                            @click=${() =>
-                              store.groups.requestClearBleAreaSignature(areaId, areaName)}
-                            class="btn btn-text btn-compact"
-                          >
-                            ${store.t("presence_sys.clear_signature")}
-                          </button>`
-                        : nothing}
-                      ${bleDevs.length > 0
-                        ? html`<button
-                            type="button"
-                            aria-describedby=${`area-box-title-${areaId}`}
-                            @click=${() => store.groups.selectBleCalibrateArea(areaId, true)}
-                            class="btn btn-secondary btn-compact"
-                          >
-                            ${store.t("presence_sys.calibrate")}
-                          </button>`
-                        : nothing}
-                    </div>
-                  </div>
-
-                  <div class="area-box-badges">
-                    ${isOcc
-                      ? html`<span class="chip chip-success">${store.t("presence_sys.occupied_chip", { confidence: confStr })}</span>`
-                      : html`<span class="chip">${store.t("presence_sys.clear_chip")}</span>`}
-                    ${floorLabel ? html`<span class="chip">${floorLabel}</span>` : nothing}
-                    ${sig?.has_signature
-                      ? html`<span class="chip chip-primary">${(sig.spot_count ?? 1) > 1
-                          ? store.t("presence_sys.signature_spots_proxies", {
-                              spots: fmtNumber(sig.spot_count ?? 1, store.hass, 0),
-                              proxies: fmtNumber(sig.scanner_count, store.hass, 0),
-                            })
-                          : sig.scanner_count === 1
-                            ? store.t("presence_sys.signature_proxies_one")
-                            : store.t("presence_sys.signature_proxies_many", {
-                                count: fmtNumber(sig.scanner_count, store.hass, 0),
-                              })}</span>`
-                      : hasBleProxy
-                        ? html`<span class="chip">${store.t("sys_overview.ble_proxy")}</span>`
-                        : html`<span class="chip chip-warning">${store.t("sys_overview.no_ble_proxy")}</span>`}
-                    ${luxDisplay && luxAmbPct !== null && Number.isFinite(luxAmbPct)
-                      ? html`<span class="chip"
-                          >${store.t("presence_sys.lux_chip", {
-                            lux: luxDisplay,
-                            level: fmtNumber(luxAmbPct, store.hass, 0),
-                          })}</span
-                        >`
-                      : nothing}
-                  </div>
-
-                  <div class="area-box-meta">${parts.join(" • ")}</div>
-
-                  ${renderSettingsRow({
-                    label: store.t("presence_sys.presence_mode"),
-                    control: html`<select
-                      aria-label=${store.t("presence_sys.presence_mode_aria", { area: areaName })}
-                      .value=${live(curMode)}
-                      @change=${(ev: Event) =>
-                        void store.groups.setAreaFusion(areaId, {
-                          mode: (ev.currentTarget as HTMLSelectElement).value,
-                        })}
-                    >
-                      ${fusionModeOptions.map(
-                        (m) =>
-                          html`<option value=${m.val} .selected=${live(m.val === curMode)}>
-                            ${m.label}
-                          </option>`,
-                      )}
-                    </select>`,
-                  })}
-
-                  <details
-                    ?open=${isFusionOpen}
-                    @toggle=${(ev: Event) => {
-                      const isOpen = (ev.currentTarget as HTMLDetailsElement).open;
-                      const wasOpen = store.openFusionAreas.has(areaId);
-                      if (wasOpen !== isOpen) {
-                        if (isOpen) store.openFusionAreas.add(areaId);
-                        else store.openFusionAreas.delete(areaId);
-                        store.host.requestUpdate();
-                      }
-                    }}
-                    class="sub-collapsible"
-                  >
-                    <summary>${store.t("presence_sys.sensor_threshold_drawer")}</summary>
-                    ${isFusionOpen
-                      ? (() => {
-                          const threshold = Number(row?.fusion_threshold_pct ?? 50);
-                          const chosen = row?.fusion_sensors || [];
-                          const choices = normalizeAreaFusionChoices(row);
-                          const luxChoices = row?.illuminance_sensor_choices || [];
-                          const luxEntity = String(row?.illuminance_entity || "auto");
-                          const luxResolvedName = String(
-                            row?.illuminance_resolved_name || row?.illuminance_resolved_entity || "",
-                          );
-                          const luxDark = Number(row?.illuminance_dark_lux ?? 0.5);
-                          const luxBright = Number(row?.illuminance_bright_lux ?? 40);
-                          const thresholdId = `fusion-threshold-${areaId}`;
-
-                          return html`<div class="card-content settings-list">
-                            ${renderRangeRow({
-                              id: thresholdId,
-                              label: store.t("presence_sys.occupied_at"),
-                              ariaLabel: store.t("presence_sys.occupied_at"),
-                              description:
-                                curMode === "weighted"
-                                  ? store.t("presence_sys.occupied_at_weighted_desc")
-                                  : store.t("presence_sys.occupied_at_other_desc"),
-                              value: threshold,
-                              min: 20,
-                              max: 95,
-                              step: 5,
-                              unit: "%",
-                              disabled: curMode !== "weighted",
-                              hass: store.hass,
-                              onCommit: (nextVal) =>
-                                void store.groups.setAreaFusion(areaId, {
-                                  threshold_pct: nextVal,
-                                }),
-                            })}
-                            ${renderSettingsRow({
-                              descId: `area-${areaId}-sensors-desc`,
-                              label: store.t("presence_sys.sensors_that_count"),
-                              description: chosen.length
-                                ? store.t("presence_sys.sensors_selected_desc", {
-                                    selected: chosen.length,
-                                    total: choices.length,
-                                  })
-                                : store.t("presence_sys.sensors_all_desc"),
-                              stacked: true,
-                              control: choices.length
-                                ? html`<div
-                                    role="group"
-                                    aria-label=${store.t("presence_sys.sensors_group_aria", {
-                                      area: areaName,
-                                    })}
-                                    class="pill-list"
-                                  >
-                                    ${choices.map((s) => {
-                                      const on = chosen.includes(s.entity_id);
-                                      const nextSensors = on
-                                        ? chosen.filter((x) => x !== s.entity_id)
-                                        : chosen.concat([s.entity_id]);
-                                      return html`<span class="pill ${on ? "enabled" : ""}">
-                                        <button
-                                          type="button"
-                                          aria-pressed=${String(on)}
-                                          title=${s.entity_id}
-                                          @click=${() =>
-                                            void store.groups.setAreaFusion(areaId, {
-                                              sensors: nextSensors,
-                                            })}
-                                          class="pill-toggle"
-                                        >
-                                          ${on ? "✓ " : ""}${s.name}
-                                        </button>
-                                      </span>`;
-                                    })}
-                                  </div>`
-                                : html`<p class="empty-state">
-                                    ${store.t("presence_sys.no_area_sensors")}
-                                  </p>`,
-                            })}
-                            ${luxChoices.length > 0 || luxEntity !== "auto"
-                              ? html`${renderSettingsRow({
-                                    label: store.t("presence_sys.ambient_sensor"),
-                                    control: html`<select
-                                      aria-label=${store.t("presence_sys.ambient_sensor_aria", {
-                                        area: areaName,
-                                      })}
-                                      .value=${live(luxEntity)}
-                                      @change=${(ev: Event) =>
-                                        void store.groups.setAreaIlluminance(areaId, {
-                                          entity_id: (ev.currentTarget as HTMLSelectElement).value,
-                                        })}
-                                    >
-                                      <option value="auto" .selected=${live(luxEntity === "auto")}>
-                                        ${luxResolvedName && luxEntity === "auto"
-                                          ? store.t("presence_sys.ambient_sensor_auto", {
-                                              sensor: luxResolvedName,
-                                            })
-                                          : store.t("presence_sys.ambient_sensor_auto_none")}
-                                      </option>
-                                      ${luxChoices.map(
-                                        (s) =>
-                                          html`<option
-                                            value=${s.entity_id}
-                                            .selected=${live(luxEntity === s.entity_id)}
-                                          >
-                                            ${s.name}${s.lux_display ? ` (${s.lux_display} lx)` : ""}
-                                          </option>`,
-                                      )}
-                                      <option value="disabled" .selected=${live(luxEntity === "disabled")}>
-                                        ${store.t("presence_sys.ambient_sensor_disabled")}
-                                      </option>
-                                    </select>`,
-                                  })}
-                                  ${luxEntity !== "disabled"
-                                    ? renderSettingsRow({
-                                        descId: `area-${areaId}-lux-cal-desc`,
-                                        label: store.t("presence_sys.calibrate_lux_btn"),
-                                        description: store.t("presence_sys.ambient_calibration_desc"),
-                                        stacked: true,
-                                        control: html`<div class="lux-bounds-row">
-                                          <label class="lux-bound-field">
-                                            <span>${store.t("presence_sys.ambient_dark_lux")}</span>
-                                            <input
-                                              type="number"
-                                              class="lux-number-input"
-                                              min="0"
-                                              max="500"
-                                              step="0.1"
-                                              aria-label=${`${store.t("presence_sys.ambient_dark_lux")} (${areaName})`}
-                                              .value=${focusSafe(String(luxDark))}
-                                              @change=${(ev: Event) => {
-                                                const el = ev.currentTarget as HTMLInputElement;
-                                                const v = Number(el.value);
-                                                if (!Number.isFinite(v) || v < 0) {
-                                                  el.value = String(luxDark);
-                                                  return;
-                                                }
-                                                if (v >= luxBright) {
-                                                  el.value = String(luxDark);
-                                                  store.showToast(
-                                                    store.t("presence_sys.lux_bounds_error"),
-                                                    true,
-                                                  );
-                                                  return;
-                                                }
-                                                void store.groups.setAreaIlluminance(areaId, {
-                                                  dark_lux: v,
-                                                });
-                                              }}
-                                            />
-                                          </label>
-                                          <label class="lux-bound-field">
-                                            <span>${store.t("presence_sys.ambient_bright_lux")}</span>
-                                            <input
-                                              type="number"
-                                              class="lux-number-input"
-                                              min="0.5"
-                                              max="100000"
-                                              step="0.1"
-                                              aria-label=${`${store.t("presence_sys.ambient_bright_lux")} (${areaName})`}
-                                              .value=${focusSafe(String(luxBright))}
-                                              @change=${(ev: Event) => {
-                                                const el = ev.currentTarget as HTMLInputElement;
-                                                const v = Number(el.value);
-                                                if (!Number.isFinite(v) || v <= 0) {
-                                                  el.value = String(luxBright);
-                                                  return;
-                                                }
-                                                if (v <= luxDark) {
-                                                  el.value = String(luxBright);
-                                                  store.showToast(
-                                                    store.t("presence_sys.lux_bounds_error"),
-                                                    true,
-                                                  );
-                                                  return;
-                                                }
-                                                void store.groups.setAreaIlluminance(areaId, {
-                                                  bright_lux: v,
-                                                });
-                                              }}
-                                            />
-                                          </label>
-                                          <button
-                                            type="button"
-                                            ?disabled=${store.groups.isCalibratingIlluminance(areaId)}
-                                            class="btn btn-secondary btn-compact"
-                                            @click=${() =>
-                                              void store.groups.calibrateAreaIlluminance(areaId)}
-                                          >
-                                            ${store.groups.isCalibratingIlluminance(areaId)
-                                              ? store.t("presence_sys.calibrating_lux")
-                                              : store.t("presence_sys.calibrate_lux_btn")}
-                                          </button>
-                                        </div>`,
-                                      })
-                                    : nothing}`
-                              : nothing}
-                          </div>`;
-                        })()
-                      : nothing}
-                  </details>
-                </div>`;
-              },
-            )
-          : html`<p class="empty-state">
-              ${store.t("presence_sys.empty_areas")}
-            </p>`}
+        ${activeAreas.length
+          ? repeat(activeAreas, (item) => item.areaId, renderAreaBox)
+          : otherAreas.length === 0
+            ? html`<p class="empty-state">
+                ${store.t("presence_sys.empty_areas")}
+              </p>`
+            : nothing}
+        ${otherAreas.length > 0
+          ? html`<details id="other-areas-presence-drawer" class="sub-collapsible">
+              <summary>
+                ${store.t("presence_sys.other_areas_drawer", { count: otherAreas.length })}
+              </summary>
+              <div class="card-content stack">
+                ${repeat(otherAreas, (item) => item.areaId, renderAreaBox)}
+              </div>
+            </details>`
+          : nothing}
       </div>`,
     });
   };
@@ -560,6 +699,8 @@ export function renderSystemPresenceView(store: StudioStore): TemplateResult {
             presenceRows,
             signatures,
             bleDevs.length > 0,
+            data?.ble_proxy_count,
+            data?.catalog?.illuminance_sensors,
             calibratingKey,
             openFusionKey,
             areaHandoffKey,

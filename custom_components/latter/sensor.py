@@ -29,6 +29,7 @@ from .hub_registry import (
     get_system_device_info,
     iter_coordinators,
 )
+from .presence.area_fusion import get_sensor_presence_area_ids
 from .presence.ble_fabric import get_ble_fabric
 from .presence.ble_registry import (
     get_ble_proxy_area_ids,
@@ -129,7 +130,11 @@ def _create_initial_area_occupant_sensors(
     hass: HomeAssistant, tracking: _EntrySensorTracking
 ) -> list[SensorEntity]:
     area_reg = ar.async_get(hass)
-    ble_areas = get_ble_proxy_area_ids(hass) | get_ble_signature_area_ids(hass)
+    ble_areas = (
+        get_ble_proxy_area_ids(hass)
+        | get_ble_signature_area_ids(hass)
+        | get_sensor_presence_area_ids(hass)
+    )
     candidate_areas = ble_areas or {a.id for a in area_reg.async_list_areas()}
     system_entities: list[SensorEntity] = []
     for area_id in sorted(candidate_areas):

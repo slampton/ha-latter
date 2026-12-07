@@ -5,6 +5,7 @@ from __future__ import annotations
 import time
 from typing import Any
 
+from homeassistant.const import EntityCategory
 from homeassistant.helpers import (
     area_registry as ar,
     device_registry as dr,
@@ -27,11 +28,17 @@ from custom_components.latter.const import (
     DOMAIN,
     STORAGE_KEY_PREFIX,
     STORAGE_VERSION,
+    STUDIO_REV,
     SUBENTRY_BLE_TAG,
     SUBENTRY_DEVICE,
 )
 from custom_components.latter.groups.device_groups import coordinator_supports_pref
 from custom_components.latter.hub_registry import get_global_config
+from custom_components.latter.presence.area_fusion import (
+    area_fusion_sensor_choices,
+    discover_area_fusion_sensors,
+    get_sensor_presence_area_ids,
+)
 from custom_components.latter.presence.ble_fabric import (
     get_all_areas_presence_summary,
     get_ble_fabric,
@@ -121,11 +128,12 @@ async def test_sensor_fusion_modes_and_voice_follows_me_invariant(
     assert occ_w["fusion_mode"] == "weighted"
     assert occ_w["sensor_occupied"] is True
 
-    # Test any_or, ble_only, ble_and_sensor modes
+    # Test any_or, ble_only, ble_and_sensor, sensor_only modes
     for mode, expected_occ in (
         ("any_or", True),
         ("ble_only", False),
         ("ble_and_sensor", False),
+        ("sensor_only", True),
     ):
         get_global_config(hass)[CONF_AREA_FUSION_CONFIG]["kitchen"]["mode"] = mode
         res = fabric.get_area_occupancy("kitchen")
@@ -660,5 +668,130 @@ async def test_first_class_floor_entities_gated_on_configured_floors(
     assert hass.states.get(pocket_floor_eid).state == "Away"
     assert hass.states.get(watch_floor_eid).state == "Away"
     assert hass.states.get(person_floor_eid).state == "Away"
+
+    assert await hass.config_entries.async_unload(entry.entry_id) is True
+
+
+async def test_sensor_only_area_ha_entities_sensor_only_mode_and_opt_in_binary_sensors(
+    hass: Any, setup_latter_hub: Any
+) -> None:
+    """Verify D-094 HA entity parity for sensor-only Areas, sensor_only mode, and opt-in untyped binary_sensors."""
+    from tests.helpers.ble_and_ws import call_ws, make_ws_connection
+
+    await seed_ble_proxies(hass)
+    ensure_area(hass, "Pantry", area_id="pantry")
+    ent_reg = er.async_get(hass)
+
+    # Pantry has NO BLE proxy and NO BLE signature — only a physical motion sensor + an untyped opt-in binary_sensor
+    register_entity(
+        hass,
+        "binary_sensor.pantry_pir",
+        platform="zigbee",
+        area_id="pantry",
+        original_device_class="motion",
+    )
+    hass.states.async_set(
+        "binary_sensor.pantry_pir",
+        "off",
+        {"device_class": "motion", "friendly_name": "Pantry PIR"},
+    )
+    register_entity(
+        hass,
+        "binary_sensor.pantry_pressure_mat",
+        platform="esphome",
+        area_id="pantry",
+    )
+    hass.states.async_set(
+        "binary_sensor.pantry_pressure_mat",
+        "on",
+        {"friendly_name": "Pantry Pressure Mat"},
+    )
+    # Diagnostic untyped binary_sensor and connectivity sensor must NOT appear in opt-in choices
+    diag_reg = register_entity(
+        hass, "binary_sensor.pantry_diag", platform="esphome", area_id="pantry"
+    )
+    ent_reg.async_update_entity(
+        diag_reg.entity_id, entity_category=EntityCategory.DIAGNOSTIC
+    )
+    hass.states.async_set("binary_sensor.pantry_diag", "on", {})
+    register_entity(
+        hass,
+        "binary_sensor.pantry_online",
+        platform="esphome",
+        area_id="pantry",
+        original_device_class="connectivity",
+    )
+    hass.states.async_set(
+        "binary_sensor.pantry_online", "on", {"device_class": "connectivity"}
+    )
+
+    entry, _sys_obj, _coord = await setup_latter_hub(hass)
+    assert "pantry" in get_sensor_presence_area_ids(hass)
+
+    # 1) HA entities exist immediately for sensor-only Pantry (no BLE proxy required)
+    assert hass.states.get("binary_sensor.latter_system_pantry_occupancy") is not None
+    assert hass.states.get("sensor.latter_system_pantry_occupants") is not None
+    assert hass.states.get("binary_sensor.latter_system_pantry_occupancy").state == "off"
+
+    # 2) Untyped binary_sensor is NOT auto-counted, but appears in fusion choices with opt_in_only=True
+    occ_on, _off, mot_on, _door, auto_avail = discover_area_fusion_sensors(
+        hass, "pantry"
+    )
+    assert occ_on == [] and mot_on == []
+    assert [c["entity_id"] for c in auto_avail] == ["binary_sensor.pantry_pir"]
+
+    choices = area_fusion_sensor_choices(hass, "pantry")
+    by_id = {c["entity_id"]: c for c in choices}
+    assert "binary_sensor.pantry_pir" in by_id
+    assert "binary_sensor.pantry_pressure_mat" in by_id
+    assert by_id["binary_sensor.pantry_pressure_mat"]["opt_in_only"] is True
+    assert "binary_sensor.pantry_diag" not in by_id
+    assert "binary_sensor.pantry_online" not in by_id
+
+    rows = get_all_areas_presence_summary(hass)
+    pantry_row = next(r for r in rows if r["area_id"] == "pantry")
+    assert pantry_row["has_ble_proxy"] is False
+    assert any(
+        c["entity_id"] == "binary_sensor.pantry_pressure_mat"
+        and c.get("opt_in_only") is True
+        for c in pantry_row["fusion_sensor_choices"]
+    )
+
+    # 3) Explicitly opt into the untyped pressure mat in sensor_only mode via Studio WS command
+    conn = make_ws_connection(hass)
+    res = await call_ws(
+        hass,
+        conn,
+        40,
+        "latter/system/command",
+        command="set_area_fusion",
+        payload={
+            "area_id": "pantry",
+            "mode": "sensor_only",
+            "sensors": ["binary_sensor.pantry_pressure_mat"],
+        },
+        studio_rev=STUDIO_REV,
+    )
+    assert res["success"] is True
+    await hass.async_block_till_done()
+
+    fabric = get_ble_fabric(hass)
+    occ = fabric.get_area_occupancy("pantry")
+    assert occ["fusion_mode"] == "sensor_only"
+    assert occ["is_occupied"] is True
+    assert occ["confidence_pct"] > 0
+    assert hass.states.get("binary_sensor.latter_system_pantry_occupancy").state == "on"
+
+    # Turning off the opt-in sensor clears occupancy in sensor_only mode
+    hass.states.async_set(
+        "binary_sensor.pantry_pressure_mat",
+        "off",
+        {"friendly_name": "Pantry Pressure Mat"},
+    )
+    await hass.async_block_till_done()
+    occ_off = fabric.get_area_occupancy("pantry")
+    assert occ_off["is_occupied"] is False
+    assert occ_off["confidence_pct"] == 0
+    assert hass.states.get("binary_sensor.latter_system_pantry_occupancy").state == "off"
 
     assert await hass.config_entries.async_unload(entry.entry_id) is True

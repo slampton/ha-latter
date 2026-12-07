@@ -25,17 +25,20 @@ from ..areas.registry import (
     resolve_area_ambient_light,
     resolve_person_primary_coordinator,
 )
+from ..const import CONF_AREA_ILLUMINANCE_CONFIG
 from ..hub_registry import (
     _is_irrelevant_registry_update,
     get_domain_data,
     is_own_area_write_event,
     iter_coordinators,
     mark_studio_ble_dirty,
+    peek_global_config,
 )
 from .area_fusion import (
     area_fusion_sensor_choices,
     area_fusion_settings,
     evaluate_area_sensor_fusion,
+    get_sensor_presence_area_ids,
     get_tracked_fusion_entity_ids,
     invalidate_area_fusion_index,
 )
@@ -336,8 +339,10 @@ class LatterBleFabric:
         mark_studio_ble_dirty(self.hass)
         if not self._area_discovery_listeners:
             return
-        active_areas = get_ble_proxy_area_ids(self.hass) | get_ble_signature_area_ids(
-            self.hass
+        active_areas = (
+            get_ble_proxy_area_ids(self.hass)
+            | get_ble_signature_area_ids(self.hass)
+            | get_sensor_presence_area_ids(self.hass)
         )
         for listener in list(self._area_discovery_listeners):
             listener(active_areas)
@@ -980,6 +985,12 @@ def get_all_areas_presence_summary(hass: HomeAssistant) -> list[dict[str, Any]]:
         if coord.device_slug
     }
     latter_dev_ids = latter_bound_esphome_device_ids(hass)
+    raw_lux_cfg = peek_global_config(hass).get(CONF_AREA_ILLUMINANCE_CONFIG)
+    explicit_lux_areas = (
+        {str(aid) for aid in raw_lux_cfg}
+        if isinstance(raw_lux_cfg, Mapping)
+        else set()
+    )
 
     rows: list[dict[str, Any]] = []
     for area_entry in sorted(area_reg.async_list_areas(), key=lambda a: a.name.lower()):
@@ -987,6 +998,7 @@ def get_all_areas_presence_summary(hass: HomeAssistant) -> list[dict[str, Any]]:
         has_proxy = area_entry.id in proxy_areas
         has_sig = area_entry.id in sig_areas
         has_sensors = len(occ["available_sensors"]) > 0
+        has_lux_cfg = area_entry.id in explicit_lux_areas
         lux_choices = area_illuminance_sensor_choices(
             hass, area_entry.id, latter_dev_ids=latter_dev_ids
         )
@@ -995,6 +1007,7 @@ def get_all_areas_presence_summary(hass: HomeAssistant) -> list[dict[str, Any]]:
             and not has_sig
             and not has_sensors
             and not lux_choices
+            and not has_lux_cfg
             and not occ["is_occupied"]
         ):
             continue
@@ -1003,11 +1016,7 @@ def get_all_areas_presence_summary(hass: HomeAssistant) -> list[dict[str, Any]]:
         fusion_sensors = [
             str(s) for s in (raw_fusion_sensors or []) if isinstance(s, str)
         ]
-        fusion_choices = (
-            area_fusion_sensor_choices(hass, area_entry.id)
-            if fusion_sensors
-            else occ["available_sensors"]
-        )
+        fusion_choices = area_fusion_sensor_choices(hass, area_entry.id)
         ambient = resolve_area_ambient_light(
             hass,
             area_entry.id,
@@ -1020,6 +1029,7 @@ def get_all_areas_presence_summary(hass: HomeAssistant) -> list[dict[str, Any]]:
                 "area_name": area_entry.name,
                 "floor_id": getattr(area_entry, "floor_id", None) or "",
                 "floor_name": occ["floor_name"],
+                "has_ble_proxy": has_proxy,
                 "match_method": occ["match_method"],
                 "is_occupied": occ["is_occupied"],
                 "fusion_mode": occ["fusion_mode"],
@@ -1040,9 +1050,11 @@ def get_all_areas_presence_summary(hass: HomeAssistant) -> list[dict[str, Any]]:
                 "illuminance_resolved_name": ambient["resolved_name"],
                 "illuminance_lux": ambient["lux"],
                 "illuminance_lux_display": ambient["lux_display"],
+                "illuminance_unit": ambient["unit"],
                 "illuminance_ambient_pct": ambient["ambient_pct"],
                 "illuminance_dark_lux": ambient["dark_lux"],
                 "illuminance_bright_lux": ambient["bright_lux"],
+                "illuminance_calibrated_entity_id": ambient["calibrated_entity_id"],
                 "illuminance_sensor_choices": lux_choices,
             }
         )

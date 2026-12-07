@@ -538,6 +538,10 @@ class TestSaveScopes(unittest.TestCase):
         self.assertEqual(
             settings.clean_area_fusion({}, {"mode": "BLE_ONLY"}, allowed), {"mode": "ble_only"}
         )
+        self.assertEqual(
+            settings.clean_area_fusion({}, {"mode": "sensor_only"}, allowed),
+            {"mode": "sensor_only"},
+        )
         self.assertEqual(settings.clean_area_fusion(cur, {"sensors": []}, allowed)["sensors"], [])
         for bad in (
             {"sensors": ["binary_sensor.front_door"]},

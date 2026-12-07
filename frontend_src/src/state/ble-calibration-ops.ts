@@ -262,31 +262,61 @@ export async function calibrateAreaIlluminanceOp(
       store.activeSubentryId || null,
     );
     if (res) store.ingestPayload(res, false);
-    const rawCal = (
-      res as unknown as {
-        calibrated?: Array<{
-          area_name?: string;
-          dark_lux?: number;
-          bright_lux?: number;
-        }>;
-      } | null
-    )?.calibrated;
-    const list = Array.isArray(rawCal) ? rawCal : [];
+    const rawResp = res as unknown as {
+      calibrated?: Array<{
+        area_name?: string;
+        dark_lux?: number;
+        bright_lux?: number;
+        unit?: string;
+      }>;
+      skipped?: string[];
+    } | null;
+    const list = Array.isArray(rawResp?.calibrated) ? rawResp.calibrated : [];
+    const skipped = Array.isArray(rawResp?.skipped)
+      ? rawResp.skipped.map((s) => String(s || "").trim()).filter(Boolean)
+      : [];
     const singleItem = list[0];
     if (list.length === 1 && singleItem) {
-      store.showToast(
-        store.t("presence_sys.calibrate_lux_one_done", {
-          area: String(singleItem.area_name || ""),
-          dark: String(singleItem.dark_lux ?? 0),
-          bright: String(singleItem.bright_lux ?? 40),
-        }),
-        false,
-      );
+      const unit = String(singleItem.unit || "lx");
+      if (skipped.length > 0) {
+        store.showToast(
+          store.t("presence_sys.calibrate_lux_one_done_skipped", {
+            area: String(singleItem.area_name || ""),
+            dark: String(singleItem.dark_lux ?? 0),
+            bright: String(singleItem.bright_lux ?? 40),
+            unit,
+            skipped: skipped.length,
+            areas: skipped.join(", "),
+          }),
+          false,
+        );
+      } else {
+        store.showToast(
+          store.t("presence_sys.calibrate_lux_one_done", {
+            area: String(singleItem.area_name || ""),
+            dark: String(singleItem.dark_lux ?? 0),
+            bright: String(singleItem.bright_lux ?? 40),
+            unit,
+          }),
+          false,
+        );
+      }
     } else if (list.length > 1) {
-      store.showToast(
-        store.t("presence_sys.calibrate_lux_done", { count: list.length }),
-        false,
-      );
+      if (skipped.length > 0) {
+        store.showToast(
+          store.t("presence_sys.calibrate_lux_done_skipped", {
+            count: list.length,
+            skipped: skipped.length,
+            areas: skipped.join(", "),
+          }),
+          false,
+        );
+      } else {
+        store.showToast(
+          store.t("presence_sys.calibrate_lux_done", { count: list.length }),
+          false,
+        );
+      }
     }
   } catch (err) {
     store.showToast(formatWsError(err, "Could not calibrate Area ambient light"), true);

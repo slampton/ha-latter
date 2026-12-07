@@ -112,7 +112,7 @@ describe("i18n catalogs, UTF-8 byte bounds, locale formatters & telemetry parser
       "Affecte 4 appareils",
     );
     assert.equal(
-      t("presence_sys.lux_chip", { lux: "18.5", level: 64 }),
+      t("presence_sys.lux_chip", { lux: "18.5", unit: "lx", level: 64 }),
       "18.5 lx (64%)",
     );
 

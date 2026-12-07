@@ -26,7 +26,10 @@ from homeassistant.helpers import (
 )
 from homeassistant.util import dt as dt_util
 
-from ..areas.registry import resolve_area_ambient_light
+from ..areas.registry import (
+    all_illuminance_sensor_choices,
+    resolve_area_ambient_light,
+)
 from ..cameras.capabilities import resolve_camera_capabilities
 from ..const import (
     CONF_ACTIVITY_CARD,
@@ -1501,6 +1504,7 @@ def build_base_entity_catalog(hass: HomeAssistant) -> dict[str, Any]:
         "weathers": buckets["weathers"],
         "calendars": buckets["calendars"],
         "persons": buckets["persons"],
+        "illuminance_sensors": all_illuminance_sensor_choices(hass),
         "shortcut_entities": _build_shortcut_entities_catalog(idx, area_name_by_id),
     }
 
@@ -2248,13 +2252,15 @@ def _build_device_live_payload(
         else {
             "lux_display": "",
             "ambient_pct": None,
+            "unit": "lx",
         }
     )
-    active_area_name = (
-        coordinator.get_current_area_and_distance()[0]
-        if coordinator.is_ble_tag
-        else coordinator.active_area_name
-    )
+    if coordinator.is_ble_tag:
+        active_area_name, ble_area_attrs = coordinator.get_current_area_and_distance()
+        active_area_id = str(ble_area_attrs.get("area_id") or "")
+    else:
+        active_area_name = coordinator.active_area_name
+        active_area_id = str(coordinator.active_area_id or "")
     local_spk_id = coordinator.local_speaker
     local_ma_id = coordinator.local_ma_speaker
     has_ma = bool(hass.config_entries.async_entries("music_assistant"))
@@ -2275,8 +2281,10 @@ def _build_device_live_payload(
         "active_wallpaper_id": active_wp_id,
         "active_wallpaper_thumb_url": active_wp_thumb,
         "active_screensaver_photo_thumb_url": active_ss_thumb,
+        "active_area_id": active_area_id,
         "active_area_name": active_area_name,
         "active_area_lux_display": active_ambient["lux_display"],
+        "active_area_illuminance_unit": active_ambient["unit"],
         "active_area_ambient_pct": active_ambient["ambient_pct"],
         "ma_link_matched": bool(resolved_ma_id or not local_spk_id or not has_ma),
         "resolved_ma_player": resolved_ma_id,

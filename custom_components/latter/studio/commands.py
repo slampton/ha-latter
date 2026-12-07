@@ -10,6 +10,7 @@ from __future__ import annotations
 from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, field
 import logging
+import math
 import time
 from typing import Any, Final
 from weakref import WeakKeyDictionary
@@ -22,7 +23,12 @@ from homeassistant.components.websocket_api.decorators import (
     websocket_command,
 )
 from homeassistant.components.websocket_api.messages import event_message
-from homeassistant.const import EVENT_HOMEASSISTANT_STOP, EVENT_SERVICE_REGISTERED
+from homeassistant.const import (
+    EVENT_HOMEASSISTANT_STOP,
+    EVENT_SERVICE_REGISTERED,
+    STATE_UNAVAILABLE,
+    STATE_UNKNOWN,
+)
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import (
@@ -34,6 +40,7 @@ from homeassistant.helpers import (
 from homeassistant.helpers.event import async_call_later, async_track_state_change_event
 import probatio as vol
 
+from ..areas.registry import format_ambient_lux, get_tracked_illuminance_entity_ids
 from ..backup import async_restore_backup_bundle, build_backup_bundle
 from ..const import (
     DOMAIN,
@@ -629,6 +636,42 @@ def _rebind_subscribed_entity_states(
         )
 
 
+def _illuminance_state_display_key(state_obj: Any) -> str | None:
+    """Return formatted lux display string for `state_obj`, or `None` when unavailable/invalid."""
+    if state_obj is None or state_obj.state in (STATE_UNAVAILABLE, STATE_UNKNOWN, ""):
+        return None
+    try:
+        val = float(state_obj.state)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(val) or val < 0.0:
+        return None
+    return format_ambient_lux(val)
+
+
+def _rebind_subscribed_illuminance_states(
+    hass: HomeAssistant,
+    lux_unsub: list[Any],
+    schedule_push: Callable[[], None],
+) -> None:
+    """Rebind lightweight targeted illuminance listeners across tracked Area lux sensors."""
+    if callable(lux_unsub[0]):
+        lux_unsub[0]()
+        lux_unsub[0] = None
+    entity_ids = sorted(get_tracked_illuminance_entity_ids(hass))
+    if not entity_ids:
+        return
+
+    @callback
+    def _lux_changed(event: Any) -> None:
+        if _illuminance_state_display_key(
+            event.data.get("old_state")
+        ) != _illuminance_state_display_key(event.data.get("new_state")):
+            schedule_push()
+
+    lux_unsub[0] = async_track_state_change_event(hass, entity_ids, _lux_changed)
+
+
 def _cleanup_subscription_handles(
     debounce_cancel: list[Any],
     state_unsub: list[Any],
@@ -755,6 +798,7 @@ async def ws_handle_subscribe(
     unsubs: list[Any] = []
     debounce_cancel: list[Any] = [None]
     state_unsub: list[Any] = [None]
+    lux_unsub: list[Any] = [None]
     coord_unsubs: dict[int, Any] = {}
     memo = _get_shared_memo(hass)
     catalog_gate = CatalogGate()
@@ -779,6 +823,7 @@ async def ws_handle_subscribe(
     last_vol_ov_sig: list[tuple[tuple[str, str], ...]] = [
         init_snap.volume_overrides_sig
     ]
+    last_sys_cfg_rev: list[int] = [init_snap.system_config_rev]
 
     @callback
     def _push_now(_now: Any = None) -> None:
@@ -790,6 +835,9 @@ async def ws_handle_subscribe(
         snap, online_by_sub, lookups_by_sub = _capture_token_snapshot(
             hass, all_coords, target, memo=memo
         )
+        if snap.system_config_rev != last_sys_cfg_rev[0]:
+            last_sys_cfg_rev[0] = snap.system_config_rev
+            _rebind_subscribed_illuminance_states(hass, lux_unsub, _schedule_push)
         if snap.volume_overrides_sig != last_vol_ov_sig[0]:
             last_vol_ov_sig[0] = snap.volume_overrides_sig
             catalog_gate.mark_dirty()
@@ -827,6 +875,18 @@ async def ws_handle_subscribe(
         _rebind_subscribed_entity_states(hass, sub_id, state_unsub, _schedule_push)
 
     @callback
+    def _track_illuminance_states() -> None:
+        _rebind_subscribed_illuminance_states(hass, lux_unsub, _schedule_push)
+
+    @callback
+    def _cleanup_lux() -> None:
+        if callable(lux_unsub[0]):
+            lux_unsub[0]()
+            lux_unsub[0] = None
+
+    unsubs.append(_cleanup_lux)
+
+    @callback
     def _registry_changed(event: Any) -> None:
         if is_own_area_write_event(hass, event) or _is_irrelevant_registry_update(
             str(getattr(event, "event_type", "") or ""),
@@ -837,10 +897,12 @@ async def ws_handle_subscribe(
         catalog_gate.mark_dirty()
         _track_coordinators()
         _track_device_states()
+        _track_illuminance_states()
         _schedule_push()
 
     _track_coordinators()
     _track_device_states()
+    _track_illuminance_states()
     _attach_subscription_listeners(
         hass, connection, msg["id"], survey_sub_id, _schedule_push, _registry_changed, unsubs
     )

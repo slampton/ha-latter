@@ -79,7 +79,7 @@ test.describe("System Overview, Presence, Shared Entities & Photos E2E", () => {
       studioBox.locator(".settings-row", { hasText: "Occupied at" }).locator(".kv-value"),
     ).toHaveText("65%");
 
-    // Change occupancy fusion mode on Harbor Studio -> sends `set_area_fusion`
+    // Change occupancy fusion mode on Harbor Studio -> sends `set_area_fusion` (including `sensor_only`)
     const modeSelect = studioBox.locator('select[aria-label*="Harbor Studio"]').first();
     await modeSelect.selectOption("ble_and_sensor");
     expect(
@@ -88,6 +88,40 @@ test.describe("System Overview, Presence, Shared Entities & Photos E2E", () => {
           m.command === "set_area_fusion" &&
           (m.payload as Record<string, unknown>)?.area_id === "harbor_studio" &&
           (m.payload as Record<string, unknown>)?.mode === "ble_and_sensor",
+      ),
+    ).toBe(true);
+    await modeSelect.selectOption("sensor_only");
+    expect(
+      ctrl.wsCalls.some(
+        (m) =>
+          m.command === "set_area_fusion" &&
+          (m.payload as Record<string, unknown>)?.area_id === "harbor_studio" &&
+          (m.payload as Record<string, unknown>)?.mode === "sensor_only",
+      ),
+    ).toBe(true);
+
+    // D-094: Ambient light sensor picker offers `average` and cross-Area `Other Areas & System` optgroup
+    const luxSelect = studioBox.locator('select[aria-label="Ambient light sensor for Harbor Studio"]');
+    await expect(luxSelect.locator('option[value="average"]')).toHaveText("Average all in Area (2 sensors)");
+    await expect(luxSelect.locator('optgroup[label="In this Area"]')).toHaveCount(1);
+    await expect(luxSelect.locator('optgroup[label="Other Areas & System"]')).toHaveCount(1);
+    await luxSelect.selectOption("sensor.patio_outdoor_lux");
+    expect(
+      ctrl.wsCalls.some(
+        (m) =>
+          m.command === "set_area_illuminance" &&
+          (m.payload as Record<string, unknown>)?.area_id === "harbor_studio" &&
+          (m.payload as Record<string, unknown>)?.entity_id === "sensor.patio_outdoor_lux",
+      ),
+    ).toBe(true);
+    await expect(studioBox).toContainText("480 lx (64%)");
+    await luxSelect.selectOption("average");
+    expect(
+      ctrl.wsCalls.some(
+        (m) =>
+          m.command === "set_area_illuminance" &&
+          (m.payload as Record<string, unknown>)?.area_id === "harbor_studio" &&
+          (m.payload as Record<string, unknown>)?.entity_id === "average",
       ),
     ).toBe(true);
 
@@ -130,6 +164,146 @@ test.describe("System Overview, Presence, Shared Entities & Photos E2E", () => {
     await studioBox.getByRole("button", { name: "Calibrate", exact: true }).click();
     await expect(page.locator("#ble-calibrate-target-box")).toHaveClass(/handoff-active/);
     await expect(page.locator("#ble-calibrate-area-select")).toHaveValue("harbor_studio");
+    expect(pageErrors).toEqual([]);
+  });
+
+  test("supports D-094 Display -> Configure ambient light handoff, clear sensor/lux-only Overview Areas, and BLE-less adaptive presence", async ({
+    page,
+  }) => {
+    const pageErrors: string[] = [];
+    page.on("pageerror", (err) => pageErrors.push(err.message));
+
+    // 1. Device -> Display -> Brightness "Configure ambient light" jumps directly to #area-box-harbor_studio with drawer open
+    await mountStudio(page, { path: "/latter/devices/sub_desk/display" });
+    await expect(page.locator("#card-brightness")).toContainText("Harbor Studio · 18.5 lx (64% ambient)");
+    const cfgLuxBtn = page.locator("#btn-configure-ambient-light");
+    await expect(cfgLuxBtn).toBeVisible();
+    await expect(cfgLuxBtn).toHaveText("Configure ambient light");
+    await cfgLuxBtn.click();
+
+    const studioBox = page.locator("#area-box-harbor_studio");
+    await expect(studioBox).toBeVisible();
+    await expect(studioBox).toHaveClass(/handoff-active/);
+    await expect(studioBox.locator("details.sub-collapsible")).toHaveAttribute("open", "");
+
+    // 2. BLE-less System with clear default-mode sensor-only Area + lux-only Area + uninstrumented Area
+    await mountStudio(page, {
+      path: "/latter/system/overview",
+      customizeHub: (hub) => {
+        hub.bleProxyCount = 0;
+        hub.deviceOrder = ["sub_desk"];
+        hub.devices["sub_desk"]!.entry.ble_tracked = false;
+        hub.devices["sub_desk"]!.entry.has_ble = false;
+        hub.bleSignatures = [
+          {
+            area_id: "hallway",
+            area_name: "Hallway",
+            has_ble_proxy: false,
+            has_signature: false,
+            scanner_count: 0,
+            sample_count: 0,
+            captured_at: "",
+          },
+          {
+            area_id: "conservatory",
+            area_name: "Conservatory",
+            has_ble_proxy: false,
+            has_signature: false,
+            scanner_count: 0,
+            sample_count: 0,
+            captured_at: "",
+          },
+          {
+            area_id: "storage",
+            area_name: "Storage",
+            has_ble_proxy: false,
+            has_signature: false,
+            scanner_count: 0,
+            sample_count: 0,
+            captured_at: "",
+          },
+        ];
+        hub.areaPresence = [
+          {
+            area_id: "hallway",
+            area_name: "Hallway",
+            has_ble_proxy: false,
+            is_occupied: false,
+            confidence_pct: 0,
+            available_sensors: ["binary_sensor.hallway_pir"],
+            fusion_mode: "sensor_only",
+            fusion_sensors: [],
+            fusion_sensor_choices: [
+              { entity_id: "binary_sensor.hallway_pir", name: "Hallway PIR", state: "off" },
+            ],
+          },
+          {
+            area_id: "conservatory",
+            area_name: "Conservatory",
+            has_ble_proxy: false,
+            is_occupied: false,
+            illuminance_entity: "auto",
+            illuminance_resolved_entity: "sensor.conservatory_lux",
+            illuminance_resolved_name: "Conservatory Lux",
+            illuminance_lux: 240,
+            illuminance_lux_display: "240",
+            illuminance_unit: "lx",
+            illuminance_ambient_pct: 82,
+            illuminance_dark_lux: 1,
+            illuminance_bright_lux: 400,
+            illuminance_sensor_choices: [
+              {
+                entity_id: "sensor.conservatory_lux",
+                name: "Conservatory Lux",
+                lux: 240,
+                lux_display: "240",
+                unit: "lx",
+                available: true,
+                area_id: "conservatory",
+                area_name: "Conservatory",
+              },
+            ],
+          },
+        ];
+        hub.illuminanceSensors = [
+          {
+            entity_id: "sensor.conservatory_lux",
+            name: "Conservatory Lux",
+            lux: 240,
+            lux_display: "240",
+            unit: "lx",
+            available: true,
+            area_id: "conservatory",
+            area_name: "Conservatory",
+          },
+        ];
+      },
+    });
+
+    // Overview Area deployment keeps clear sensor-only Hallway and lux-only Conservatory visible with zero "No BLE proxy" nags
+    const deployCard = page.locator("#card-area-deployment");
+    await expect(deployCard).toContainText("Hallway");
+    await expect(deployCard).toContainText("1 sensor");
+    await expect(deployCard).toContainText("Conservatory");
+    await expect(deployCard).toContainText("Ambient light");
+    await expect(deployCard).not.toContainText("No BLE proxy");
+
+    // Navigate to System -> BLE & Area presence
+    await deployCard.getByRole("button", { name: /Conservatory/ }).click();
+    const conservatoryBox = page.locator("#area-box-conservatory");
+    await expect(conservatoryBox).toBeVisible();
+    await expect(conservatoryBox).toContainText("Ambient light sensor only");
+    await expect(conservatoryBox).toContainText("240 lx (82%)");
+    await expect(conservatoryBox).not.toContainText("No BLE proxy");
+    await expect(conservatoryBox).not.toContainText("Presence mode");
+
+    // Uninstrumented Storage Area is tucked inside the collapsed #other-areas-presence-drawer
+    const otherDrawer = page.locator("#other-areas-presence-drawer");
+    await expect(otherDrawer).toBeVisible();
+    await expect(otherDrawer).not.toHaveAttribute("open", "");
+    await expect(otherDrawer).toContainText("Other Areas without sensors or proxies (1)");
+    await otherDrawer.locator("summary").first().click();
+    await expect(otherDrawer.locator("#area-box-storage")).toBeVisible();
     expect(pageErrors).toEqual([]);
   });
 

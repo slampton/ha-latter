@@ -75,7 +75,7 @@ async def test_protocol_v3_device_prefs_cumulative_ack_and_save_custom_color(
 ) -> None:
     """Verify cumulative (acked_boot_id, acked_client_seq) across hello, set_device_prefs, and save_custom_color."""
     _entry, _sys_obj, coord = await setup_latter_hub(hass)
-    assert STUDIO_REV == 58
+    assert STUDIO_REV == 59
     assert MIN_FIRMWARE_CORE_REV == 2026120102
 
     manifest_json = json.dumps(
@@ -508,12 +508,12 @@ async def test_ble_rpa_shortcircuit_away_unmapped_delta_fusion_none_and_pruned_k
         assert tracker._scanner_states == {}
         assert tracker._unmapped_rssi == {}
 
-        # Presence summary omits the 7 pruned keys
+        # Presence summary omits the 6 pruned keys (D-094 exposes has_ble_proxy for BLE-less Area UX)
         summary = get_all_areas_presence_summary(hass)
         assert summary
         for row in summary:
+            assert "has_ble_proxy" in row
             for pruned_key in (
-                "has_ble_proxy",
                 "ble_occupied",
                 "sensor_occupied",
                 "tracker_count",

@@ -5,10 +5,11 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping
 import math
 import re
+from statistics import median
 import time
 from typing import Any, Final
 
-from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN
+from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN, EntityCategory
 from homeassistant.core import HomeAssistant, State
 from homeassistant.helpers import (
     area_registry as ar,
@@ -48,6 +49,7 @@ _MAX_CLAMPED_LUX: Final = 100000.0
 _DECIMAL_LUX_CEILING: Final = 10.0
 _MAX_DARK_LUX: Final = 500.0
 _MAX_BRIGHT_LUX: Final = 100000.0
+_ILLUMINANCE_UNITS: Final[frozenset[str]] = frozenset({"lx", "lux", "fc"})
 
 _CAMEL_SPLIT_RE: Final = re.compile(r"([a-z0-9])([A-Z])")
 _AREA_ARCHETYPE_PATTERNS: Final[tuple[tuple[re.Pattern[str], str], ...]] = tuple(
@@ -244,6 +246,25 @@ def _coerce_finite_lux(raw: object) -> float | None:
     return parsed if math.isfinite(parsed) else None
 
 
+def _sanitize_sensor_bounds(raw: object) -> dict[str, dict[str, float]]:
+    """Sanitize a per-entity `{dark_lux, bright_lux}` calibration map."""
+    if not isinstance(raw, Mapping):
+        return {}
+    bounds: dict[str, dict[str, float]] = {}
+    for raw_eid, raw_pair in raw.items():
+        eid = str(raw_eid or "").strip()
+        if not eid.startswith("sensor.") or not isinstance(raw_pair, Mapping):
+            continue
+        cand_dark = _coerce_finite_lux(raw_pair.get("dark_lux"))
+        cand_bright = _coerce_finite_lux(raw_pair.get("bright_lux"))
+        if cand_dark is None or cand_bright is None:
+            continue
+        lo = max(0.0, min(_MAX_DARK_LUX, cand_dark))
+        hi = max(lo + 1.0, min(_MAX_BRIGHT_LUX, cand_bright))
+        bounds[eid] = {"dark_lux": round(lo, 2), "bright_lux": round(hi, 1)}
+    return bounds
+
+
 def area_illuminance_settings(
     hass: HomeAssistant, area_id: str | None
 ) -> dict[str, Any]:
@@ -251,6 +272,8 @@ def area_illuminance_settings(
     entity_id = "auto"
     dark_lux = float(DEFAULT_AREA_DARK_LUX)
     bright_lux = float(DEFAULT_AREA_BRIGHT_LUX)
+    calibrated_entity_id = ""
+    sensor_bounds: dict[str, dict[str, float]] = {}
     if area_id:
         global_cfg = peek_global_config(hass)
         raw_map = (
@@ -269,11 +292,17 @@ def area_illuminance_settings(
             cand_bright = _coerce_finite_lux(entry.get("bright_lux"))
             if cand_bright is not None:
                 bright_lux = max(dark_lux + 1.0, min(_MAX_BRIGHT_LUX, cand_bright))
+            raw_cal = str(entry.get("calibrated_entity_id") or "").strip()
+            if raw_cal.startswith("sensor."):
+                calibrated_entity_id = raw_cal
+            sensor_bounds = _sanitize_sensor_bounds(entry.get("sensor_bounds"))
     bright_lux = max(bright_lux, dark_lux + 1.0)
     return {
         "entity_id": entity_id,
         "dark_lux": round(dark_lux, 2),
         "bright_lux": round(bright_lux, 1),
+        "calibrated_entity_id": calibrated_entity_id,
+        "sensor_bounds": sensor_bounds,
     }
 
 
@@ -287,13 +316,50 @@ def _parse_illuminance_state(state_obj: State | None) -> float | None:
     return val
 
 
-def _build_lux_choice_item(state_obj: State) -> dict[str, Any]:
+def _is_illuminance_sensor(
+    state_obj: State, entry: er.RegistryEntry | None
+) -> bool:
+    """Return True when `state_obj` is an eligible illuminance sensor (including diagnostic & onboard sensors)."""
+    if state_obj.domain != "sensor":
+        return False
+    if entry is not None and (
+        entry.platform == DOMAIN
+        or bool(entry.disabled_by)
+        or bool(entry.hidden_by)
+        or entry.entity_category == EntityCategory.CONFIG
+    ):
+        return False
+    attrs = state_obj.attributes
+    dev_class = str(
+        attrs.get("device_class")
+        or (entry.device_class if entry is not None else "")
+        or (entry.original_device_class if entry is not None else "")
+        or ""
+    ).strip().lower()
+    if dev_class == "illuminance":
+        return True
+    unit = str(attrs.get("unit_of_measurement") or "").strip().lower()
+    return unit in _ILLUMINANCE_UNITS
+
+
+def _build_lux_choice_item(
+    state_obj: State, *, area_id: str = "", area_name: str = ""
+) -> dict[str, Any]:
     lux_val = _parse_illuminance_state(state_obj)
+    attrs = state_obj.attributes
+    unit = str(attrs.get("unit_of_measurement") or "lx").strip() or "lx"
+    has_statistics = (
+        str(attrs.get("state_class") or "").strip().lower() == "measurement"
+    )
     return {
         "entity_id": state_obj.entity_id,
-        "name": str(state_obj.attributes.get("friendly_name") or state_obj.entity_id),
+        "name": str(attrs.get("friendly_name") or state_obj.entity_id),
         "lux": lux_val,
         "lux_display": format_ambient_lux(lux_val) if lux_val is not None else "",
+        "unit": unit,
+        "has_statistics": has_statistics,
+        "area_id": area_id,
+        "area_name": area_name,
         "available": lux_val is not None,
     }
 
@@ -304,47 +370,230 @@ def area_illuminance_sensor_choices(
     *,
     latter_dev_ids: set[str] | frozenset[str] | None = None,
 ) -> list[dict[str, Any]]:
-    """Return illuminance (`lx`) sensor choices assigned to `area_id`."""
+    """Return illuminance (`lx`/`fc`) sensor choices assigned to `area_id` (plus any explicit cross-Area sensor)."""
+    _ = latter_dev_ids
     if not area_id:
         return []
     idx = get_area_state_index(hass)
     ent_reg = er.async_get(hass)
-    resolved_latter_ids = (
-        latter_dev_ids
-        if latter_dev_ids is not None
-        else latter_bound_esphome_device_ids(hass)
-    )
+    area_reg = ar.async_get(hass)
+    area_entry = area_reg.async_get_area(area_id)
+    area_name = area_entry.name if area_entry is not None else ""
     choices: list[dict[str, Any]] = []
     seen_eids: set[str] = set()
     for state_obj in sorted(
         idx.entities_in_area(area_id, ("sensor",)), key=lambda s: s.entity_id
     ):
         entry = ent_reg.async_get(state_obj.entity_id)
-        if entry is not None and (
-            entry.platform == DOMAIN
-            or entry.disabled_by
-            or entry.hidden_by
-            or entry.entity_category is not None
-            or (entry.device_id and entry.device_id in resolved_latter_ids)
-        ):
-            continue
-        attrs = state_obj.attributes
-        dev_class = str(attrs.get("device_class") or "").lower()
-        unit = str(attrs.get("unit_of_measurement") or "").strip().lower()
-        if dev_class != "illuminance" and unit not in ("lx", "lux"):
+        if not _is_illuminance_sensor(state_obj, entry):
             continue
         seen_eids.add(state_obj.entity_id)
-        choices.append(_build_lux_choice_item(state_obj))
+        choices.append(
+            _build_lux_choice_item(state_obj, area_id=area_id, area_name=area_name)
+        )
 
     cfg_ent = str(area_illuminance_settings(hass, area_id)["entity_id"])
     if (
-        cfg_ent != "auto"
+        cfg_ent not in ("auto", "average", "disabled")
         and cfg_ent.startswith("sensor.")
         and cfg_ent not in seen_eids
         and (cfg_st := hass.states.get(cfg_ent)) is not None
     ):
-        choices.append(_build_lux_choice_item(cfg_st))
+        cfg_aid = idx.resolve_entity_area_id(cfg_ent) or ""
+        cfg_area = area_reg.async_get_area(cfg_aid) if cfg_aid else None
+        choices.append(
+            _build_lux_choice_item(
+                cfg_st,
+                area_id=cfg_aid,
+                area_name=cfg_area.name if cfg_area is not None else "",
+            )
+        )
     return choices
+
+
+def all_illuminance_sensor_choices(hass: HomeAssistant) -> list[dict[str, Any]]:
+    """Return every eligible illuminance sensor across the entire Home Assistant System."""
+    idx = get_area_state_index(hass)
+    ent_reg = er.async_get(hass)
+    area_reg = ar.async_get(hass)
+    choices: list[dict[str, Any]] = []
+    for state_obj in sorted(idx.states_for_domain("sensor"), key=lambda s: s.entity_id):
+        if not _is_illuminance_sensor(state_obj, ent_reg.async_get(state_obj.entity_id)):
+            continue
+        aid = idx.resolve_entity_area_id(state_obj.entity_id) or ""
+        area_entry = area_reg.async_get_area(aid) if aid else None
+        choices.append(
+            _build_lux_choice_item(
+                state_obj,
+                area_id=aid,
+                area_name=area_entry.name if area_entry is not None else "",
+            )
+        )
+    return choices
+
+
+def get_tracked_illuminance_entity_ids(hass: HomeAssistant) -> set[str]:
+    """Return illuminance sensor entity IDs referenced by explicit Area configs or auto/average Areas."""
+    tracked: set[str] = set()
+    global_cfg = peek_global_config(hass)
+    raw_map = (
+        global_cfg.get(CONF_AREA_ILLUMINANCE_CONFIG)
+        if isinstance(global_cfg, Mapping)
+        else None
+    )
+    skip_auto_areas: set[str] = set()
+    if isinstance(raw_map, Mapping):
+        for aid, entry in raw_map.items():
+            if not isinstance(entry, Mapping):
+                continue
+            ent = str(entry.get("entity_id") or "").strip()
+            if ent.startswith("sensor."):
+                tracked.add(ent)
+                skip_auto_areas.add(str(aid))
+            elif ent == "disabled":
+                skip_auto_areas.add(str(aid))
+
+    idx = get_area_state_index(hass)
+    ent_reg = er.async_get(hass)
+    for area in ar.async_get(hass).async_list_areas():
+        if area.id in skip_auto_areas:
+            continue
+        for state_obj in idx.entities_in_area(area.id, ("sensor",)):
+            if _is_illuminance_sensor(state_obj, ent_reg.async_get(state_obj.entity_id)):
+                tracked.add(state_obj.entity_id)
+    return tracked
+
+
+def _pick_primary_lux_choice(
+    avail: list[dict[str, Any]], calibrated_entity_id: str
+) -> dict[str, Any]:
+    """Select preferred available sensor: calibrated -> has_statistics -> alphabetical entity_id."""
+    return min(
+        avail,
+        key=lambda item: (
+            str(item["entity_id"]) != calibrated_entity_id
+            if calibrated_entity_id
+            else False,
+            not bool(item.get("has_statistics")),
+            str(item["entity_id"]),
+        ),
+    )
+
+
+def _bounds_for_lux_sensor(
+    eid: str,
+    cfg: Mapping[str, Any],
+    *,
+    allow_uncalibrated_top_level: bool,
+) -> tuple[float, float]:
+    """Return scale-safe `(dark_lux, bright_lux)` for `eid` without applying another sensor's scale."""
+    sensor_bounds = cfg.get("sensor_bounds")
+    if isinstance(sensor_bounds, Mapping) and eid in sensor_bounds:
+        pair = sensor_bounds[eid]
+        return (float(pair["dark_lux"]), float(pair["bright_lux"]))
+    cal_eid = str(cfg.get("calibrated_entity_id") or "")
+    if (cal_eid and eid == cal_eid) or (allow_uncalibrated_top_level and not cal_eid):
+        return (float(cfg["dark_lux"]), float(cfg["bright_lux"]))
+    return (float(DEFAULT_AREA_DARK_LUX), float(DEFAULT_AREA_BRIGHT_LUX))
+
+
+def _resolve_average_ambient_light(
+    out: dict[str, Any],
+    cfg: Mapping[str, Any],
+    choices: list[dict[str, Any]],
+) -> dict[str, Any]:
+    avail = [
+        c for c in choices if c.get("available") and c.get("lux") is not None
+    ]
+    if not avail:
+        return out
+    primary = _pick_primary_lux_choice(avail, str(cfg["calibrated_entity_id"] or ""))
+    pcts: list[int] = []
+    lux_vals: list[float] = []
+    for item in avail:
+        eid = str(item["entity_id"])
+        lux_v = float(item["lux"])
+        lo, hi = _bounds_for_lux_sensor(eid, cfg, allow_uncalibrated_top_level=False)
+        pcts.append(normalize_ambient_lux(lux_v, lo, hi))
+        lux_vals.append(lux_v)
+    ambient_pct = round(sum(pcts) / len(pcts))
+    med_lux = float(median(lux_vals))
+    lux_disp = format_ambient_lux(med_lux)
+    out.update(
+        {
+            "resolved_entity": str(primary["entity_id"]),
+            "resolved_name": f"Average ({len(avail)} sensors)",
+            "lux": med_lux,
+            "lux_display": lux_disp,
+            "unit": str(primary.get("unit") or "lx"),
+            "ambient_pct": ambient_pct,
+            "mode_average_active": True,
+            "wire": f"{ambient_pct}|{lux_disp}",
+        }
+    )
+    return out
+
+
+def _resolve_auto_ambient_light(
+    hass: HomeAssistant,
+    out: dict[str, Any],
+    cfg: Mapping[str, Any],
+    choices: list[dict[str, Any]],
+) -> dict[str, Any]:
+    avail = [c for c in choices if c.get("available")]
+    if not avail:
+        if choices:
+            out["resolved_entity"] = str(choices[0]["entity_id"])
+            out["resolved_name"] = str(choices[0]["name"])
+            out["unit"] = str(choices[0].get("unit") or "lx")
+        return out
+    primary = _pick_primary_lux_choice(avail, str(cfg["calibrated_entity_id"] or ""))
+    chosen_eid = str(primary["entity_id"])
+    out["resolved_entity"] = chosen_eid
+    out["resolved_name"] = str(primary["name"])
+    out["unit"] = str(primary.get("unit") or "lx")
+    lux_val = _parse_illuminance_state(hass.states.get(chosen_eid))
+    if lux_val is None:
+        return out
+    lo, hi = _bounds_for_lux_sensor(chosen_eid, cfg, allow_uncalibrated_top_level=True)
+    ambient_pct = normalize_ambient_lux(lux_val, lo, hi)
+    lux_disp = format_ambient_lux(lux_val)
+    out["lux"] = lux_val
+    out["lux_display"] = lux_disp
+    out["ambient_pct"] = ambient_pct
+    out["wire"] = f"{ambient_pct}|{lux_disp}"
+    return out
+
+
+def _resolve_explicit_ambient_light(
+    hass: HomeAssistant,
+    out: dict[str, Any],
+    cfg: Mapping[str, Any],
+    configured_ent: str,
+) -> dict[str, Any]:
+    st = hass.states.get(configured_ent)
+    if st is None:
+        return out
+    out["resolved_entity"] = configured_ent
+    out["resolved_name"] = str(st.attributes.get("friendly_name") or configured_ent)
+    out["unit"] = str(st.attributes.get("unit_of_measurement") or "lx").strip() or "lx"
+    lux_val = _parse_illuminance_state(st)
+    if lux_val is None:
+        return out
+    sensor_bounds = cfg.get("sensor_bounds")
+    if isinstance(sensor_bounds, Mapping) and configured_ent in sensor_bounds:
+        lo = float(sensor_bounds[configured_ent]["dark_lux"])
+        hi = float(sensor_bounds[configured_ent]["bright_lux"])
+    else:
+        lo = float(cfg["dark_lux"])
+        hi = float(cfg["bright_lux"])
+    ambient_pct = normalize_ambient_lux(lux_val, lo, hi)
+    lux_disp = format_ambient_lux(lux_val)
+    out["lux"] = lux_val
+    out["lux_display"] = lux_disp
+    out["ambient_pct"] = ambient_pct
+    out["wire"] = f"{ambient_pct}|{lux_disp}"
+    return out
 
 
 def resolve_area_ambient_light(
@@ -356,8 +605,6 @@ def resolve_area_ambient_light(
 ) -> dict[str, Any]:
     """Resolve active Area illuminance reading and calibrated Protocol v3 `area_ambient_light` payload."""
     cfg = area_illuminance_settings(hass, area_id)
-    dark_lux = float(cfg["dark_lux"])
-    bright_lux = float(cfg["bright_lux"])
     configured_ent = str(cfg["entity_id"] or "auto")
     out: dict[str, Any] = {
         "configured_entity": configured_ent,
@@ -365,27 +612,18 @@ def resolve_area_ambient_light(
         "resolved_name": "",
         "lux": None,
         "lux_display": "",
+        "unit": "lx",
         "ambient_pct": None,
-        "dark_lux": dark_lux,
-        "bright_lux": bright_lux,
+        "dark_lux": float(cfg["dark_lux"]),
+        "bright_lux": float(cfg["bright_lux"]),
+        "calibrated_entity_id": str(cfg["calibrated_entity_id"]),
+        "mode_average_active": False,
         "wire": "",
     }
     if not area_id or configured_ent == "disabled":
         return out
 
-    chosen_state: State | None = None
-    chosen_eid = ""
-    if configured_ent != "auto":
-        st = hass.states.get(configured_ent)
-        if st is not None:
-            chosen_eid = configured_ent
-            out["resolved_entity"] = configured_ent
-            out["resolved_name"] = str(
-                st.attributes.get("friendly_name") or configured_ent
-            )
-            if _parse_illuminance_state(st) is not None:
-                chosen_state = st
-    else:
+    if configured_ent in ("auto", "average"):
         choices = (
             lux_choices
             if lux_choices is not None
@@ -393,28 +631,11 @@ def resolve_area_ambient_light(
                 hass, area_id, latter_dev_ids=latter_dev_ids
             )
         )
-        for item in choices:
-            if item["available"]:
-                chosen_eid = str(item["entity_id"])
-                chosen_state = hass.states.get(chosen_eid)
-                out["resolved_entity"] = chosen_eid
-                out["resolved_name"] = str(item["name"])
-                break
-        if not chosen_eid and choices:
-            out["resolved_entity"] = str(choices[0]["entity_id"])
-            out["resolved_name"] = str(choices[0]["name"])
+        if configured_ent == "average":
+            return _resolve_average_ambient_light(out, cfg, choices)
+        return _resolve_auto_ambient_light(hass, out, cfg, choices)
 
-    lux_val = _parse_illuminance_state(chosen_state)
-    if lux_val is None:
-        return out
-
-    ambient_pct = normalize_ambient_lux(lux_val, dark_lux, bright_lux)
-    lux_disp = format_ambient_lux(lux_val)
-    out["lux"] = lux_val
-    out["lux_display"] = lux_disp
-    out["ambient_pct"] = ambient_pct
-    out["wire"] = f"{ambient_pct}|{lux_disp}"
-    return out
+    return _resolve_explicit_ambient_light(hass, out, cfg, configured_ent)
 
 
 def apply_ambient_light_deadband(

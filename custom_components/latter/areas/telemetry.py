@@ -85,14 +85,17 @@ _AREA_DEBOUNCE_S: Final = 0.25
 _RELEVANT_AREA_SENSOR_CLASSES: Final[frozenset[str]] = frozenset(
     {"temperature", "humidity", "illuminance", "battery"}
 )
-_RELEVANT_AREA_SENSOR_UNITS: Final[frozenset[str]] = frozenset({"lx", "lux"})
+_RELEVANT_AREA_SENSOR_UNITS: Final[frozenset[str]] = frozenset({"lx", "lux", "fc"})
 
 
 def _is_relevant_area_sensor(
     hass: HomeAssistant, entity_id: str, configured_lux_ent: str
 ) -> bool:
     """Return True when `entity_id` is an Area climate/illuminance/battery or explicit lux sensor."""
-    if configured_lux_ent != "auto" and entity_id == configured_lux_ent:
+    if (
+        configured_lux_ent not in ("auto", "average", "disabled")
+        and entity_id == configured_lux_ent
+    ):
         return True
     st = hass.states.get(entity_id)
     if st is None:
@@ -710,7 +713,7 @@ def _build_active_area_listener(
                     coordinator.hass, tracked_ids, _on_area_entity_event
                 )
             )
-        if lux_ent == "auto":
+        if lux_ent in ("auto", "average"):
             fallback_lux = [
                 str(c["entity_id"])
                 for c in area_illuminance_sensor_choices(
@@ -725,7 +728,7 @@ def _build_active_area_listener(
                     )
                 )
 
-    if lux_ent != "auto" and lux_ent.startswith("sensor."):
+    if lux_ent not in ("auto", "average", "disabled") and lux_ent.startswith("sensor."):
         unsubs_area.append(
             async_track_state_change_event(
                 coordinator.hass, [lux_ent], _on_lux_or_sensor_event

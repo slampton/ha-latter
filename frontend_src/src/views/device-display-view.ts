@@ -191,8 +191,10 @@ export function renderDeviceDisplayView(store: StudioStore): TemplateResult {
   const autoBrtOff = autoBrtState === "Disabled" || autoBrtState === "off";
   const autoBrtTimeSchedule = autoBrtState === "Time Schedule";
   const autoBrtAmbient = autoBrtState === "Ambient Light";
+  const activeAreaId = String(liveData.active_area_id || "").trim();
   const activeAreaName = String(liveData.active_area_name || "").trim();
   const activeAreaLux = String(liveData.active_area_lux_display || "").trim();
+  const activeAreaLuxUnit = String(liveData.active_area_illuminance_unit || "lx").trim() || "lx";
   const activeAreaAmbPct =
     liveData.active_area_ambient_pct !== null && liveData.active_area_ambient_pct !== undefined
       ? Number(liveData.active_area_ambient_pct)
@@ -203,6 +205,7 @@ export function renderDeviceDisplayView(store: StudioStore): TemplateResult {
       ambientBrightnessSubtitle = store.t("dev_display.ambient_live_status", {
         area: activeAreaName || store.t("common.unknown"),
         lux: activeAreaLux,
+        unit: activeAreaLuxUnit,
         level: fmtNumber(activeAreaAmbPct, store.hass, 0),
       });
     } else if (activeAreaName && activeAreaName !== "Unassigned") {
@@ -531,6 +534,24 @@ export function renderDeviceDisplayView(store: StudioStore): TemplateResult {
               subtitle: bedtimeActive
                 ? store.t("dev_display.bedtime_brightness_override_note")
                 : ambientBrightnessSubtitle,
+              headerActions: autoBrtAmbient
+                ? html`<button
+                    type="button"
+                    id="btn-configure-ambient-light"
+                    class="btn btn-secondary btn-compact"
+                    @click=${() => {
+                      if (activeAreaId) {
+                        store.openFusionAreas.add(activeAreaId);
+                      }
+                      store.openSystemSection(
+                        "area_tracking",
+                        activeAreaId ? `area-box-${activeAreaId}` : "card-area-presence",
+                      );
+                    }}
+                  >
+                    ${store.t("dev_display.configure_ambient_light")}
+                  </button>`
+                : nothing,
               contentClass: "settings-list",
               body: visibleBrightnessPrefs.map((p) => {
                 const labelOverride =

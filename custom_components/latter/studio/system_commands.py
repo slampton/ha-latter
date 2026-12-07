@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Mapping, Sequence
-from datetime import timedelta
+from datetime import datetime, timedelta
 import logging
 import math
 import re
@@ -20,7 +20,12 @@ from homeassistant.helpers import (
 from homeassistant.util import dt as dt_util
 import probatio as vol
 
-from ..areas.registry import area_illuminance_sensor_choices, resolve_area_ambient_light
+from ..areas.registry import (
+    all_illuminance_sensor_choices,
+    area_illuminance_sensor_choices,
+    resolve_area_ambient_light,
+)
+from ..areas.telemetry import bind_coordinator_area_listeners
 from ..const import (
     CONF_AREA_FUSION_CONFIG,
     CONF_AREA_ILLUMINANCE_CONFIG,
@@ -143,6 +148,7 @@ _BRIGHT_LUX_MAX: Final = 100000.0
 _BRIGHT_LUX_MIN_DELTA: Final = 5.0
 _LUX_DECIMAL_CUTOFF: Final = 10.0
 _MIN_POS_MEAN_SAMPLES: Final = 4
+_SPARSE_POS_MEAN_CUTOFF: Final = 12
 _RECORDER_CALIBRATION_DAYS: Final = 7
 _UPDATE_ENTITY_TIMEOUT_S: Final = 30
 _IBEACON_PREFIX: Final = "ibeacon:"
@@ -1432,6 +1438,7 @@ async def _cmd_set_area_fusion(
         await async_broadcast_global_config(hass, changed_keys)
         fabric = get_ble_fabric(hass)
         fabric.rebind_fusion_sensor_listener()
+        fabric.notify_ble_areas_changed()
         fabric.notify_occupancy_listeners()
 
 
@@ -1459,24 +1466,36 @@ def _append_non_negative_float(dest: list[float], raw: Any) -> None:
 def compute_illuminance_calibration_from_stats(
     rows: list[Mapping[str, Any]],
 ) -> tuple[float, float] | None:
-    """Derive `(dark_lux, bright_lux)` from hourly HA recorder statistics rows."""
+    """Derive `(dark_lux, bright_lux)` from hourly HA recorder statistics or history buckets."""
     mins: list[float] = []
     means: list[float] = []
+    maxes: list[float] = []
     for row in rows:
         _append_non_negative_float(mins, row.get("min"))
         _append_non_negative_float(means, row.get("mean"))
+        _append_non_negative_float(maxes, row.get("max"))
     if not means:
         return None
     mins_sorted = sorted(mins or means)
     means_sorted = sorted(means)
+    maxes_sorted = sorted(maxes)
     dark_raw = max(0.0, min(_DARK_LUX_MAX, _percentile(mins_sorted, 0.10)))
     dark_lux = round(dark_raw, 1) if dark_raw < _LUX_DECIMAL_CUTOFF else float(round(dark_raw))
 
     pos_means = [v for v in means_sorted if v > dark_lux + 0.1]
-    if len(pos_means) >= _MIN_POS_MEAN_SAMPLES:
+    pos_maxes = [v for v in maxes_sorted if v > dark_lux + 0.1]
+    if len(pos_means) >= _SPARSE_POS_MEAN_CUTOFF:
         bright_raw = _percentile(pos_means, 0.90)
     elif pos_means:
-        bright_raw = max(pos_means)
+        p90_mean = _percentile(pos_means, 0.90)
+        if pos_maxes:
+            bright_raw = max(p90_mean, _percentile(pos_maxes, 0.75))
+        else:
+            bright_raw = (
+                p90_mean if len(pos_means) >= _MIN_POS_MEAN_SAMPLES else max(pos_means)
+            )
+    elif pos_maxes:
+        bright_raw = _percentile(pos_maxes, 0.75)
     else:
         bright_raw = _percentile(means_sorted, 0.90)
     bright_raw = max(dark_lux + _BRIGHT_LUX_MIN_DELTA, min(_BRIGHT_LUX_MAX, bright_raw))
@@ -1486,11 +1505,15 @@ def compute_illuminance_calibration_from_stats(
     return (dark_lux, bright_lux)
 
 
-def _refresh_coordinators_ambient_light(hass: HomeAssistant) -> None:
-    """Clear ambient-light deadband caches and notify all Device coordinators immediately."""
+def _refresh_coordinators_ambient_light(
+    hass: HomeAssistant, *, rebind_listeners: bool = False
+) -> None:
+    """Clear ambient-light deadband caches, optionally rebind Area listeners, and notify coordinators."""
     for coord in iter_coordinators(hass):
         coord.last_ambient_light = ("", None, "")
         coord.cached_area_payload = None
+        if rebind_listeners and not coord.is_ble_tag:
+            bind_coordinator_area_listeners(coord)
         coord.async_notify_listeners()
 
 
@@ -1504,28 +1527,38 @@ async def _cmd_set_area_illuminance(
     area_id = str(body.get("area_id") or "").strip()
     if not area_id or ar.async_get(hass).async_get_area(area_id) is None:
         raise StudioCommandError("not_found", f"Unknown Area '{area_id}'")
-    allowed_sensors = {str(s["entity_id"]) for s in area_illuminance_sensor_choices(hass, area_id)}
+    allowed_sensors = {
+        str(s["entity_id"]) for s in all_illuminance_sensor_choices(hass)
+    }
+    entity_changed = False
     async with get_system_config_lock(hass):
         live_cfg = get_global_config(hass)
         raw_lux = live_cfg.get(CONF_AREA_ILLUMINANCE_CONFIG) or {}
         lux_cfg = dict(raw_lux) if isinstance(raw_lux, dict) else {}
         current_area = lux_cfg.get(area_id)
-        lux_cfg[area_id] = clean_area_illuminance(
+        prev_ent = (
+            str(current_area.get("entity_id") or "auto")
+            if isinstance(current_area, dict)
+            else "auto"
+        )
+        cleaned = clean_area_illuminance(
             current_area if isinstance(current_area, dict) else {},
             {k: body[k] for k in ("entity_id", "dark_lux", "bright_lux") if k in body},
             allowed_sensors,
         )
+        entity_changed = str(cleaned.get("entity_id") or "auto") != prev_ent
+        lux_cfg[area_id] = cleaned
         _, changed_keys = await async_save_global_config(
             hass, {CONF_AREA_ILLUMINANCE_CONFIG: lux_cfg}
         )
     if changed_keys:
         await async_broadcast_global_config(hass, changed_keys)
-        _refresh_coordinators_ambient_light(hass)
+        _refresh_coordinators_ambient_light(hass, rebind_listeners=entity_changed)
 
 
 def _collect_illuminance_targets(
     hass: HomeAssistant, target_area_id: str
-) -> tuple[list[tuple[str, str, str]], list[str]]:
+) -> tuple[list[tuple[str, str, str, list[str]]], list[str]]:
     area_reg = ar.async_get(hass)
     if target_area_id:
         area_entry = area_reg.async_get_area(target_area_id)
@@ -1535,21 +1568,39 @@ def _collect_illuminance_targets(
     else:
         target_areas = list(area_reg.async_list_areas())
 
-    area_targets: list[tuple[str, str, str]] = []
+    area_targets: list[tuple[str, str, str, list[str]]] = []
     skipped: list[str] = []
     for area_entry in target_areas:
         ambient = resolve_area_ambient_light(hass, area_entry.id)
-        if ambient["configured_entity"] == "disabled":
+        configured_ent = str(ambient["configured_entity"] or "auto")
+        if configured_ent == "disabled":
             skipped.append(area_entry.name)
             continue
-        eid = str(ambient["resolved_entity"] or "")
-        if not eid:
+        primary_eid = str(ambient["resolved_entity"] or "")
+        if configured_ent in ("auto", "average"):
+            sensor_eids = [
+                str(c["entity_id"])
+                for c in area_illuminance_sensor_choices(hass, area_entry.id)
+                if c.get("entity_id")
+            ]
+            if primary_eid and primary_eid not in sensor_eids:
+                sensor_eids.insert(0, primary_eid)
+            if not primary_eid and sensor_eids:
+                primary_eid = sensor_eids[0]
+        else:
+            eff = primary_eid or (
+                configured_ent if configured_ent.startswith("sensor.") else ""
+            )
+            sensor_eids = [eff] if eff else []
+            primary_eid = eff
+
+        if not sensor_eids:
             if target_area_id:
                 raise StudioCommandError(
                     "invalid_format", f"No illuminance sensor found in {area_entry.name}"
                 )
             continue
-        area_targets.append((area_entry.id, area_entry.name, eid))
+        area_targets.append((area_entry.id, area_entry.name, primary_eid, sensor_eids))
 
     if not area_targets:
         raise StudioCommandError("invalid_format", "No illuminance sensors found to calibrate")
@@ -1574,7 +1625,7 @@ async def _async_fetch_illuminance_stats(
             set(statistic_ids),
             "hour",
             None,
-            {"min", "mean"},
+            {"min", "mean", "max"},
         )
     except Exception as err:
         _LOGGER.debug("Recorder statistics unavailable for illuminance calibration: %s", err)
@@ -1582,6 +1633,132 @@ async def _async_fetch_illuminance_stats(
             "command_failed",
             "Recorder hourly statistics are unavailable for ambient light calibration",
         ) from err
+
+
+def _extract_history_state_sample(item: Any) -> tuple[datetime, float] | None:
+    if isinstance(item, Mapping):
+        raw_val = item.get("state")
+        raw_ts = item.get("last_updated") or item.get("last_changed")
+    else:
+        raw_val = getattr(item, "state", None)
+        raw_ts = getattr(item, "last_updated", None) or getattr(
+            item, "last_changed", None
+        )
+    if raw_val is None or isinstance(raw_val, bool):
+        return None
+    try:
+        val = float(raw_val)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(val) or val < 0.0:
+        return None
+    ts = dt_util.parse_datetime(raw_ts) if isinstance(raw_ts, str) else raw_ts
+    if not isinstance(ts, datetime):
+        return None
+    return dt_util.as_utc(ts).replace(minute=0, second=0, microsecond=0), val
+
+
+def _bucket_history_states_by_hour(
+    states: Sequence[Any],
+) -> list[dict[str, float]]:
+    buckets: dict[datetime, list[float]] = {}
+    for item in states:
+        sample = _extract_history_state_sample(item)
+        if sample is not None:
+            buckets.setdefault(sample[0], []).append(sample[1])
+    return [
+        {
+            "min": min(vals),
+            "mean": sum(vals) / len(vals),
+            "max": max(vals),
+        }
+        for _hour, vals in sorted(buckets.items())
+        if vals
+    ]
+
+
+async def _async_fetch_illuminance_history_buckets(
+    hass: HomeAssistant, entity_ids: list[str]
+) -> dict[str, list[dict[str, float]]]:
+    """Fallback to 7-day raw recorder history bucketed by UTC hour when statistics are empty."""
+    if not entity_ids:
+        return {}
+    try:
+        from homeassistant.components.recorder.history import get_significant_states
+        from homeassistant.helpers.recorder import get_instance
+
+        end_dt = dt_util.utcnow()
+        start_dt = end_dt - timedelta(days=_RECORDER_CALIBRATION_DAYS)
+        rec = get_instance(hass)
+        raw_history = await rec.async_add_executor_job(
+            get_significant_states,
+            hass,
+            start_dt,
+            end_dt,
+            list(entity_ids),
+            None,
+            True,
+            False,
+            False,
+            True,
+        )
+    except Exception as err:  # noqa: BLE001
+        _LOGGER.debug("Recorder history fallback unavailable for illuminance calibration: %s", err)
+        return {}
+    if not isinstance(raw_history, Mapping):
+        return {}
+    out: dict[str, list[dict[str, float]]] = {}
+    for eid in entity_ids:
+        rows = _bucket_history_states_by_hour(raw_history.get(eid) or ())
+        if rows:
+            out[eid] = rows
+    return out
+
+
+def _apply_area_calibration_bounds(
+    hass: HomeAssistant,
+    lux_cfg: dict[str, Any],
+    target: tuple[str, str, str, list[str]],
+    stats_by_eid: Mapping[str, Sequence[Mapping[str, Any]]],
+) -> dict[str, Any] | None:
+    aid, aname, primary_eid, sensor_eids = target
+    per_sensor: dict[str, tuple[float, float, int]] = {}
+    for eid in sensor_eids:
+        rows = list(stats_by_eid.get(eid) or [])
+        cal = compute_illuminance_calibration_from_stats(rows)
+        if cal is not None:
+            per_sensor[eid] = (cal[0], cal[1], len(rows))
+    if not per_sensor:
+        return None
+    eff_primary = primary_eid if primary_eid in per_sensor else next(iter(per_sensor))
+    dark_lux, bright_lux, sample_count = per_sensor[eff_primary]
+    cur = dict(lux_cfg.get(aid) or {}) if isinstance(lux_cfg.get(aid), dict) else {}
+    raw_bounds = cur.get("sensor_bounds")
+    bounds: dict[str, dict[str, float]] = (
+        dict(raw_bounds) if isinstance(raw_bounds, Mapping) else {}
+    )
+    for eid, (d_lux, b_lux, _cnt) in per_sensor.items():
+        bounds[eid] = {"dark_lux": d_lux, "bright_lux": b_lux}
+    cur["dark_lux"] = dark_lux
+    cur["bright_lux"] = bright_lux
+    cur["calibrated_entity_id"] = eff_primary
+    cur["sensor_bounds"] = bounds
+    lux_cfg[aid] = cur
+    st = hass.states.get(eff_primary)
+    unit = (
+        str(st.attributes.get("unit_of_measurement") or "lx").strip() or "lx"
+        if st is not None
+        else "lx"
+    )
+    return {
+        "area_id": aid,
+        "area_name": aname,
+        "entity_id": eff_primary,
+        "dark_lux": dark_lux,
+        "bright_lux": bright_lux,
+        "unit": unit,
+        "samples": sample_count,
+    }
 
 
 async def _cmd_calibrate_area_illuminance(
@@ -1598,11 +1775,18 @@ async def _cmd_calibrate_area_illuminance(
         )
     target_area_id = str(body.get("area_id") or "").strip()
     area_targets, skipped = _collect_illuminance_targets(hass, target_area_id)
+    all_eids = sorted({eid for _, _, _, eids in area_targets for eid in eids})
     try:
         async with asyncio.timeout(_UPDATE_ENTITY_TIMEOUT_S):
-            stats_by_eid = await _async_fetch_illuminance_stats(
-                hass, sorted({eid for _, _, eid in area_targets})
+            stats_by_eid: dict[str, Sequence[Mapping[str, Any]]] = dict(
+                await _async_fetch_illuminance_stats(hass, all_eids)
             )
+            missing_eids = [eid for eid in all_eids if not stats_by_eid.get(eid)]
+            if missing_eids:
+                hist_buckets = await _async_fetch_illuminance_history_buckets(
+                    hass, missing_eids
+                )
+                stats_by_eid.update(hist_buckets)
     except TimeoutError:
         raise StudioCommandError(
             "command_failed", "Illuminance calibration timed out"
@@ -1613,27 +1797,12 @@ async def _cmd_calibrate_area_illuminance(
         live_cfg = get_global_config(hass)
         raw_lux = live_cfg.get(CONF_AREA_ILLUMINANCE_CONFIG) or {}
         lux_cfg = dict(raw_lux) if isinstance(raw_lux, dict) else {}
-        for aid, aname, eid in area_targets:
-            rows = list(stats_by_eid.get(eid) or [])
-            cal = compute_illuminance_calibration_from_stats(rows)
-            if cal is None:
-                skipped.append(aname)
-                continue
-            dark_lux, bright_lux = cal
-            cur = dict(lux_cfg.get(aid) or {}) if isinstance(lux_cfg.get(aid), dict) else {}
-            cur["dark_lux"] = dark_lux
-            cur["bright_lux"] = bright_lux
-            lux_cfg[aid] = cur
-            calibrated.append(
-                {
-                    "area_id": aid,
-                    "area_name": aname,
-                    "entity_id": eid,
-                    "dark_lux": dark_lux,
-                    "bright_lux": bright_lux,
-                    "samples": len(rows),
-                }
-            )
+        for target in area_targets:
+            result = _apply_area_calibration_bounds(hass, lux_cfg, target, stats_by_eid)
+            if result is None:
+                skipped.append(target[1])
+            else:
+                calibrated.append(result)
         if not calibrated:
             raise StudioCommandError(
                 "invalid_format",

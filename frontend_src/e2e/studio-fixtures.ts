@@ -1,5 +1,5 @@
 /**
- * Rich, Zero-PII `STUDIO_REV = 58` Multi-Device Hub Fixture Builder for Playwright E2E.
+ * Rich, Zero-PII `STUDIO_REV = 59` Multi-Device Hub Fixture Builder for Playwright E2E.
  *
  * Derives `device_prefs` directly from `DEVICE_PREF_SPECS_CATALOG` + `isCatalogItemSupported`
  * so E2E fixtures stay 100% aligned with `protocol/latter_v3.json` across P4 & S3 archetypes.
@@ -12,6 +12,7 @@ import {
 } from "../src/protocol-schema.js";
 import { isCatalogItemSupported } from "../src/state/store-types.js";
 import type {
+  AreaIlluminanceSensorChoice,
   AreaPresenceRow,
   BleAreaSignatureSummary,
   DeviceCapabilities,
@@ -48,8 +49,10 @@ export interface MockHubState {
   devices: Record<string, MockDeviceRecord>;
   deviceOrder: string[];
   deviceGroups: DeviceGroup[];
+  bleProxyCount: number;
   areaPresence: AreaPresenceRow[];
   bleSignatures: BleAreaSignatureSummary[];
+  illuminanceSensors: AreaIlluminanceSensorChoice[];
   discoveredLatter: DiscoveredLatterDevice[];
   ignoredLatter: DiscoveredLatterDevice[];
   photos: PhotoItem[];
@@ -202,8 +205,10 @@ export function createDefaultMockHubState(): MockHubState {
         has_device_security_pin: true,
       },
       live: {
+        active_area_id: "harbor_studio",
         active_area_name: "Harbor Studio",
         active_area_lux_display: "18.5",
+        active_area_illuminance_unit: "lx",
         active_area_ambient_pct: 64,
         ma_link_matched: true,
         device_sw_version: "3.0.0",
@@ -533,10 +538,12 @@ export function createDefaultMockHubState(): MockHubState {
         },
       },
     ],
+    bleProxyCount: 2,
     areaPresence: [
       {
         area_id: "harbor_studio",
         area_name: "Harbor Studio",
+        has_ble_proxy: true,
         floor_id: "main_floor",
         floor_name: "Main Floor",
         is_occupied: true,
@@ -558,6 +565,7 @@ export function createDefaultMockHubState(): MockHubState {
         illuminance_resolved_name: "Harbor Studio Illuminance",
         illuminance_lux: 18.5,
         illuminance_lux_display: "18.5",
+        illuminance_unit: "lx",
         illuminance_ambient_pct: 64,
         illuminance_dark_lux: 0.8,
         illuminance_bright_lux: 45,
@@ -567,20 +575,27 @@ export function createDefaultMockHubState(): MockHubState {
             name: "Harbor Studio Illuminance",
             lux: 18.5,
             lux_display: "18.5",
+            unit: "lx",
             available: true,
+            area_id: "harbor_studio",
+            area_name: "Harbor Studio",
           },
           {
             entity_id: "sensor.harbor_desk_lux",
             name: "Desk Lux Sensor",
             lux: 42.0,
             lux_display: "42",
+            unit: "lx",
             available: true,
+            area_id: "harbor_studio",
+            area_name: "Harbor Studio",
           },
         ],
       },
       {
         area_id: "kitchen",
         area_name: "Kitchen",
+        has_ble_proxy: true,
         floor_id: "main_floor",
         floor_name: "Main Floor",
         is_occupied: true,
@@ -600,6 +615,7 @@ export function createDefaultMockHubState(): MockHubState {
         illuminance_resolved_name: "Kitchen Illuminance",
         illuminance_lux: 110,
         illuminance_lux_display: "110",
+        illuminance_unit: "lx",
         illuminance_ambient_pct: 91,
         illuminance_dark_lux: 1.0,
         illuminance_bright_lux: 140,
@@ -609,9 +625,54 @@ export function createDefaultMockHubState(): MockHubState {
             name: "Kitchen Illuminance",
             lux: 110,
             lux_display: "110",
+            unit: "lx",
             available: true,
+            area_id: "kitchen",
+            area_name: "Kitchen",
           },
         ],
+      },
+    ],
+    illuminanceSensors: [
+      {
+        entity_id: "sensor.harbor_studio_illuminance",
+        name: "Harbor Studio Illuminance",
+        lux: 18.5,
+        lux_display: "18.5",
+        unit: "lx",
+        available: true,
+        area_id: "harbor_studio",
+        area_name: "Harbor Studio",
+      },
+      {
+        entity_id: "sensor.harbor_desk_lux",
+        name: "Desk Lux Sensor",
+        lux: 42.0,
+        lux_display: "42",
+        unit: "lx",
+        available: true,
+        area_id: "harbor_studio",
+        area_name: "Harbor Studio",
+      },
+      {
+        entity_id: "sensor.kitchen_illuminance",
+        name: "Kitchen Illuminance",
+        lux: 110,
+        lux_display: "110",
+        unit: "lx",
+        available: true,
+        area_id: "kitchen",
+        area_name: "Kitchen",
+      },
+      {
+        entity_id: "sensor.patio_outdoor_lux",
+        name: "Patio Outdoor Lux",
+        lux: 480,
+        lux_display: "480",
+        unit: "lx",
+        available: true,
+        area_id: "patio",
+        area_name: "Patio",
       },
     ],
     bleSignatures: [

@@ -1,5 +1,5 @@
 /**
- * TypeScript domain & Home Assistant panel types for Latter Studio (`STUDIO_REV = 58`).
+ * TypeScript domain & Home Assistant panel types for Latter Studio (`STUDIO_REV = 59`).
  */
 
 import type {
@@ -193,6 +193,7 @@ interface EntityCatalog {
   calendars?: CatalogChoice[];
   persons?: CatalogChoice[];
   shortcut_entities?: ShortcutEntityOption[];
+  illuminance_sensors?: AreaIlluminanceSensorChoice[];
 }
 
 export interface BleSurveyRow {
@@ -529,6 +530,7 @@ interface AreaFusionSensorChoice {
   name: string;
   state?: string;
   device_class?: string;
+  opt_in_only?: boolean;
 }
 
 export interface AreaIlluminanceSensorChoice {
@@ -537,11 +539,16 @@ export interface AreaIlluminanceSensorChoice {
   lux?: number | null;
   lux_display?: string;
   available?: boolean;
+  unit?: string;
+  has_statistics?: boolean;
+  area_id?: string;
+  area_name?: string;
 }
 
 export interface AreaPresenceRow {
   area_id: string;
   area_name: string;
+  has_ble_proxy?: boolean;
   is_occupied?: boolean;
   confidence_pct?: number;
   occupant_names?: string[];
@@ -562,9 +569,11 @@ export interface AreaPresenceRow {
   illuminance_resolved_name?: string;
   illuminance_lux?: number | null;
   illuminance_lux_display?: string;
+  illuminance_unit?: string;
   illuminance_ambient_pct?: number | null;
   illuminance_dark_lux?: number;
   illuminance_bright_lux?: number;
+  illuminance_calibrated_entity_id?: string;
   illuminance_sensor_choices?: AreaIlluminanceSensorChoice[];
 }
 
@@ -646,8 +655,10 @@ export interface DeviceRuntimeTelemetry {
 }
 
 export interface LiveDeviceTelemetry {
+  active_area_id?: string;
   active_area_name?: string;
   active_area_lux_display?: string;
+  active_area_illuminance_unit?: string;
   active_area_ambient_pct?: number | null;
   ma_link_matched?: boolean;
   resolved_ma_player?: string;

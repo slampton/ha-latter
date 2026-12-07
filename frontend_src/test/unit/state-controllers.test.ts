@@ -54,7 +54,9 @@ import {
   renderGroupBaselineDrawer,
 } from "../../src/views/groups/group-baseline-drawer.js";
 import { renderSystemOverviewView } from "../../src/views/system-overview-view.js";
+import { renderSystemPresenceView } from "../../src/views/system-presence-view.js";
 import { renderSystemRemotesView } from "../../src/views/system-remotes-view.js";
+import { calibrateAreaIlluminanceOp } from "../../src/state/ble-calibration-ops.js";
 
 function flattenTemplate(node: unknown): string {
   if (node === null || node === undefined || node === nothing) return "";
@@ -76,6 +78,70 @@ function flattenTemplate(node: unknown): string {
     }
   }
   return "";
+}
+
+function flattenWithDirectives(node: unknown): string {
+  if (node === null || node === undefined || node === nothing) return "";
+  if (typeof node === "string" || typeof node === "number" || typeof node === "boolean") {
+    return String(node);
+  }
+  if (Array.isArray(node)) return node.map(flattenWithDirectives).join("");
+  if (typeof node === "object") {
+    const tpl = node as {
+      strings?: readonly string[];
+      values?: readonly unknown[];
+      _$litDirective$?: unknown;
+    };
+    if (Array.isArray(tpl.strings)) {
+      let out = "";
+      for (let i = 0; i < tpl.strings.length; i += 1) {
+        out += tpl.strings[i] ?? "";
+        if (Array.isArray(tpl.values) && i < tpl.values.length) {
+          out += flattenWithDirectives(tpl.values[i]);
+        }
+      }
+      return out;
+    }
+    if (tpl._$litDirective$ && Array.isArray(tpl.values)) {
+      if (tpl.values.length === 2 && typeof tpl.values[1] === "function") {
+        return flattenWithDirectives((tpl.values[1] as () => unknown)());
+      }
+      if (
+        tpl.values.length === 3 &&
+        Array.isArray(tpl.values[0]) &&
+        typeof tpl.values[2] === "function"
+      ) {
+        const items = tpl.values[0] as unknown[];
+        const templateFn = tpl.values[2] as (item: unknown, idx: number) => unknown;
+        return items.map((item, idx) => flattenWithDirectives(templateFn(item, idx))).join("");
+      }
+    }
+  }
+  return "";
+}
+
+function findClickHandlerForId(node: unknown, idAttr: string): (() => void) | null {
+  if (!node || typeof node !== "object") return null;
+  if (Array.isArray(node)) {
+    for (const item of node) {
+      const found = findClickHandlerForId(item, idAttr);
+      if (found) return found;
+    }
+    return null;
+  }
+  const tpl = node as { strings?: readonly string[]; values?: readonly unknown[] };
+  if (Array.isArray(tpl.strings) && Array.isArray(tpl.values)) {
+    for (let i = 0; i < tpl.strings.length; i += 1) {
+      if (tpl.strings[i]?.includes(`id="${idAttr}"`) && typeof tpl.values[i] === "function") {
+        return tpl.values[i] as () => void;
+      }
+    }
+    for (const v of tpl.values) {
+      const found = findClickHandlerForId(v, idAttr);
+      if (found) return found;
+    }
+  }
+  return null;
 }
 
 interface HeadlessStoreHarness {
@@ -497,7 +563,7 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
     assert.equal(store.currentViewId, "photos");
   });
 
-  it("constructs STUDIO_REV=58 WS payloads with snapshot-isolated saves and expected_config_rev", async () => {
+  it("constructs STUDIO_REV=59 WS payloads with snapshot-isolated saves and expected_config_rev", async () => {
     const { store, wsLog } = createHeadlessStore();
     store.applyRoute({ prefix: "/latter", path: "devices/sub_desk/overview" });
 
@@ -515,10 +581,10 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
         config: { do_not_disturb: true },
         expected_config_rev: 7,
       },
-      studio_rev: 58,
+      studio_rev: 59,
     });
 
-    // System setting save on System scope sends `subentry_id: null` + `expected_config_rev` + `studio_rev: 58`
+    // System setting save on System scope sends `subentry_id: null` + `expected_config_rev` + `studio_rev: 59`
     wsLog.length = 0;
     store.applyRoute({ prefix: "/latter", path: "system/presence" });
     store.entity.stageSystemSetting("ble_away_timeout_s", 240, undefined, 60_000);
@@ -532,7 +598,7 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
         config: { ble_away_timeout_s: 240 },
         expected_config_rev: 3,
       },
-      studio_rev: 58,
+      studio_rev: 59,
     });
 
     // `studio_rev_mismatch` sets `studioRevMismatch = true`
@@ -2446,5 +2512,258 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
       95,
       "Stale response after discardDeviceBucket must not overwrite local state",
     );
+  });
+
+  it("renders D-094 lux-only Areas without BLE warnings, collapses uninstrumented Areas, formats skipped calibration toasts, and wires Configure ambient light handoff", async () => {
+    // 1. BLE-less System with lux-only Area, clear sensor-only Area, and uninstrumented Area
+    const { store } = createHeadlessStore({
+      ble_proxy_count: 0,
+      system_devices: [
+        {
+          subentry_id: "sub_desk",
+          device_slug: "desk_assistant",
+          title: "Desk Assistant",
+          model_label: "Desk Assistant 4.0\"",
+          area_id: "conservatory",
+          has_assigned_area: true,
+          area_label: "Conservatory",
+          status_code: "online",
+          status_label: "Online",
+          is_online: true,
+          kind: "device",
+          has_display: true,
+          has_battery: false,
+          is_roaming: false,
+          device_group: "wall_panels",
+          device_remote_group: "area_auto",
+          device_group_name: "Wall & Desk Panels",
+          assigned_person: "",
+          active_area_name: "Conservatory",
+          is_latter_native: true,
+          battery_level: null,
+          is_charging: false,
+          is_usb_connected: true,
+          wifi_rssi: -48,
+          ip_address: "192.168.10.24",
+          has_ble: false,
+          ble_tracked: false,
+          ble_survey_rows: [],
+          ble_packets_seen: 0,
+          is_current: true,
+        },
+      ],
+      ble_area_signatures: [
+        {
+          area_id: "conservatory",
+          area_name: "Conservatory",
+          has_ble_proxy: false,
+          has_signature: false,
+          scanner_count: 0,
+          sample_count: 0,
+          captured_at: "",
+        },
+        {
+          area_id: "hallway",
+          area_name: "Hallway",
+          has_ble_proxy: false,
+          has_signature: false,
+          scanner_count: 0,
+          sample_count: 0,
+          captured_at: "",
+        },
+        {
+          area_id: "storage",
+          area_name: "Storage",
+          has_ble_proxy: false,
+          has_signature: false,
+          scanner_count: 0,
+          sample_count: 0,
+          captured_at: "",
+        },
+      ],
+      catalog: {
+        illuminance_sensors: [
+          {
+            entity_id: "sensor.conservatory_lux",
+            name: "Shared Lux",
+            lux: 120,
+            lux_display: "120",
+            unit: "lx",
+            available: true,
+            area_id: "conservatory",
+            area_name: "Conservatory",
+          },
+          {
+            entity_id: "sensor.patio_lux",
+            name: "Shared Lux",
+            lux: 480,
+            lux_display: "480",
+            unit: "lx",
+            available: false,
+            area_id: "patio",
+            area_name: "Patio",
+          },
+        ],
+      },
+      device_prefs: [
+        {
+          key: "auto_brightness_mode",
+          label: "Auto brightness mode",
+          section: "display",
+          group_tier: "behavior",
+          domain: "select",
+          value: "Ambient Light",
+          options: ["Disabled", "Sun Synchronized", "Time Schedule", "Ambient Light"],
+        },
+        {
+          key: "day_brightness",
+          label: "Day brightness",
+          section: "display",
+          group_tier: "behavior",
+          domain: "number",
+          value: 90,
+          min: 10,
+          max: 100,
+          step: 5,
+          unit: "%",
+        },
+      ],
+      live: {
+        active_area_id: "conservatory",
+        active_area_name: "Conservatory",
+        active_area_lux_display: "120",
+        active_area_illuminance_unit: "fc",
+        active_area_ambient_pct: 75,
+        area_presence_grid: [
+          {
+            area_id: "conservatory",
+            area_name: "Conservatory",
+            has_ble_proxy: false,
+            is_occupied: false,
+            illuminance_entity: "auto",
+            illuminance_resolved_entity: "sensor.conservatory_lux",
+            illuminance_resolved_name: "Shared Lux",
+            illuminance_lux: 120,
+            illuminance_lux_display: "120",
+            illuminance_unit: "fc",
+            illuminance_ambient_pct: 75,
+            illuminance_dark_lux: 1,
+            illuminance_bright_lux: 200,
+            illuminance_sensor_choices: [
+              {
+                entity_id: "sensor.conservatory_lux",
+                name: "Shared Lux",
+                lux: 120,
+                lux_display: "120",
+                unit: "fc",
+                available: true,
+                area_id: "conservatory",
+                area_name: "Conservatory",
+              },
+            ],
+          },
+          {
+            area_id: "hallway",
+            area_name: "Hallway",
+            has_ble_proxy: false,
+            is_occupied: false,
+            confidence_pct: 0,
+            available_sensors: ["binary_sensor.hallway_pir"],
+            fusion_mode: "ble_only",
+            fusion_sensors: [],
+            fusion_sensor_choices: [
+              { entity_id: "binary_sensor.hallway_pir", name: "Hallway PIR", state: "off" },
+            ],
+          },
+        ],
+      },
+    });
+
+    // System -> BLE & Area presence: lux-only Conservatory has zero BLE warnings, Storage is in collapsed drawer,
+    // and Hallway in ble_only mode without BLE proxy shows sensor_only_mode_warning
+    store.openFusionAreas.add("conservatory");
+    const presenceHtml = flattenWithDirectives(renderSystemPresenceView(store));
+    assert.ok(presenceHtml.includes("Ambient light sensor only"));
+    assert.ok(presenceHtml.includes("120 fc (75%)"));
+    assert.equal(presenceHtml.includes("No BLE proxy"), false);
+    assert.ok(presenceHtml.includes('id="other-areas-presence-drawer"'));
+    assert.ok(presenceHtml.includes("Other Areas without sensors or proxies (1)"));
+    assert.ok(presenceHtml.includes("This Area has no BLE proxy or signature"));
+    assert.ok(presenceHtml.includes("Shared Lux (sensor.conservatory_lux) (120 fc)"));
+    assert.ok(presenceHtml.includes("Patio — Shared Lux (sensor.patio_lux) (unavailable)"));
+
+    // System -> Overview: clear default-mode sensor-only Hallway and lux-only Conservatory both stay deployed
+    const overviewHtml = flattenTemplate(renderSystemOverviewView(store));
+    assert.ok(overviewHtml.includes("Hallway"));
+    assert.ok(overviewHtml.includes("1 sensor"));
+    assert.ok(overviewHtml.includes("Conservatory"));
+    assert.ok(overviewHtml.includes("Ambient light"));
+    assert.equal(overviewHtml.includes("No BLE proxy"), false);
+
+    // 2. calibrateAreaIlluminanceOp skipped toast formatting (single with custom unit & multi-Area)
+    const calState = {
+      calibratingAllIlluminance: false,
+      calibratingIlluminanceAreas: new Set<string>(),
+    };
+    store.hass!.callWS = async <T = unknown>(): Promise<T> =>
+      ({
+        ...structuredClone(store.state!),
+        calibrated: [{ area_name: "Conservatory", dark_lux: 1.5, bright_lux: 180, unit: "fc" }],
+        skipped: ["Hallway"],
+      }) as unknown as T;
+    await calibrateAreaIlluminanceOp(store, calState, "conservatory");
+    assert.equal(
+      store.toastMessage,
+      "Calibrated Conservatory: 1.5–180 fc (1 skipped: Hallway).",
+    );
+
+    store.hass!.callWS = async <T = unknown>(): Promise<T> =>
+      ({
+        ...structuredClone(store.state!),
+        calibrated: [
+          { area_name: "Conservatory", dark_lux: 1.5, bright_lux: 180, unit: "fc" },
+          { area_name: "Kitchen", dark_lux: 2, bright_lux: 120, unit: "lx" },
+        ],
+        skipped: ["Hallway", "Storage"],
+      }) as unknown as T;
+    await calibrateAreaIlluminanceOp(store, calState);
+    assert.equal(
+      store.toastMessage,
+      "Calibrated ambient light for 2 Areas (2 skipped: Hallway, Storage).",
+    );
+
+    // 3. Device -> Display -> Brightness "Configure ambient light" handoff opens area_tracking + drawer
+    store.openFusionAreas.clear();
+    const displayTpl = renderDeviceDisplayView(store);
+    const displayHtml = flattenTemplate(displayTpl);
+    assert.ok(displayHtml.includes("Conservatory · 120 fc (75% ambient)"));
+    assert.ok(displayHtml.includes('id="btn-configure-ambient-light"'));
+    const clickFn = findClickHandlerForId(displayTpl, "btn-configure-ambient-light");
+    assert.ok(clickFn, "Configure ambient light button must expose click handler");
+    const prevHistory = (globalThis as { history?: unknown }).history;
+    const prevDispatch = (globalThis as { dispatchEvent?: unknown }).dispatchEvent;
+    (globalThis as { history?: unknown }).history = {
+      replaceState: () => {},
+      pushState: () => {},
+    };
+    (globalThis as { dispatchEvent?: unknown }).dispatchEvent = () => true;
+    try {
+      clickFn();
+    } finally {
+      if (prevHistory === undefined) {
+        delete (globalThis as { history?: unknown }).history;
+      } else {
+        (globalThis as { history?: unknown }).history = prevHistory;
+      }
+      if (prevDispatch === undefined) {
+        delete (globalThis as { dispatchEvent?: unknown }).dispatchEvent;
+      } else {
+        (globalThis as { dispatchEvent?: unknown }).dispatchEvent = prevDispatch;
+      }
+    }
+    assert.equal(store.currentScope, "system");
+    assert.equal(store.currentViewId, "area_tracking");
+    assert.equal(store.openFusionAreas.has("conservatory"), true);
+    assert.equal(store.isHandoffTarget("area-box-conservatory"), true);
   });
 });

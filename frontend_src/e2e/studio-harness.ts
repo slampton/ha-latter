@@ -199,17 +199,76 @@ function handleMockWsCall(hub: MockHubState, msg: Record<string, unknown>): unkn
     } else if (cmd === "set_area_illuminance") {
       const areaRow = hub.areaPresence.find((r) => r.area_id === payload.area_id);
       if (areaRow) {
-        if (payload.entity_id !== undefined) areaRow.illuminance_entity = String(payload.entity_id);
+        if (payload.entity_id !== undefined) {
+          const nextEnt = String(payload.entity_id);
+          areaRow.illuminance_entity = nextEnt;
+          if (nextEnt === "disabled") {
+            areaRow.illuminance_resolved_entity = "";
+            areaRow.illuminance_resolved_name = "";
+            areaRow.illuminance_lux = null;
+            areaRow.illuminance_lux_display = "";
+            areaRow.illuminance_ambient_pct = null;
+          } else if (nextEnt === "average") {
+            const localChoices = (areaRow.illuminance_sensor_choices || []).filter(
+              (s) => s.available !== false && typeof s.lux === "number",
+            );
+            const avgLux =
+              localChoices.length > 0
+                ? localChoices.reduce((sum, s) => sum + Number(s.lux || 0), 0) /
+                  localChoices.length
+                : null;
+            areaRow.illuminance_resolved_entity = "average";
+            areaRow.illuminance_resolved_name = `Average (${localChoices.length})`;
+            areaRow.illuminance_lux = avgLux;
+            areaRow.illuminance_lux_display =
+              avgLux !== null ? String(Math.round(avgLux * 10) / 10) : "";
+            areaRow.illuminance_unit = localChoices[0]?.unit || areaRow.illuminance_unit || "lx";
+          } else if (nextEnt === "auto") {
+            const firstLocal = areaRow.illuminance_sensor_choices?.[0];
+            areaRow.illuminance_resolved_entity = firstLocal?.entity_id || "";
+            areaRow.illuminance_resolved_name = firstLocal?.name || "";
+            areaRow.illuminance_lux = firstLocal?.lux ?? null;
+            areaRow.illuminance_lux_display = firstLocal?.lux_display || "";
+            areaRow.illuminance_unit = firstLocal?.unit || "lx";
+          } else {
+            const matched =
+              areaRow.illuminance_sensor_choices?.find((s) => s.entity_id === nextEnt) ||
+              hub.illuminanceSensors.find((s) => s.entity_id === nextEnt);
+            areaRow.illuminance_resolved_entity = nextEnt;
+            areaRow.illuminance_resolved_name = matched?.name || nextEnt;
+            areaRow.illuminance_lux = matched?.lux ?? null;
+            areaRow.illuminance_lux_display = matched?.lux_display || "";
+            areaRow.illuminance_unit = matched?.unit || "lx";
+          }
+        }
         if (payload.dark_lux !== undefined) areaRow.illuminance_dark_lux = Number(payload.dark_lux);
         if (payload.bright_lux !== undefined) areaRow.illuminance_bright_lux = Number(payload.bright_lux);
       }
     } else if (cmd === "calibrate_area_illuminance") {
+      const calibrated: Array<{
+        area_id: string;
+        area_name: string;
+        dark_lux: number;
+        bright_lux: number;
+        unit: string;
+      }> = [];
       for (const row of hub.areaPresence) {
         if (!payload.area_id || row.area_id === payload.area_id) {
           row.illuminance_dark_lux = 0.6;
           row.illuminance_bright_lux = 52.4;
+          calibrated.push({
+            area_id: row.area_id,
+            area_name: row.area_name,
+            dark_lux: 0.6,
+            bright_lux: 52.4,
+            unit: row.illuminance_unit || "lx",
+          });
         }
       }
+      const res = buildPayloadFromHub(hub, selectedSub) as unknown as Record<string, unknown>;
+      res.calibrated = calibrated;
+      res.skipped = [];
+      return res;
     } else if (cmd === "set_area_fusion") {
       const areaRow = hub.areaPresence.find((r) => r.area_id === payload.area_id);
       if (areaRow) {
