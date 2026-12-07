@@ -51,8 +51,9 @@ class TestEntityLabels(unittest.TestCase):
         controls_ts = read_ts_tree("components/controls.ts", "components/controls")
         shared_ts = (FRONTEND_SRC / "views" / "system-shared-view.ts").read_text(encoding="utf-8")
         self.assertIn("export function entityLabel(", format_ts)
+        self.assertIn("export function formatCatalogEntityLabel(", format_ts)
         self.assertIn("entityLabel(", controls_ts)
-        self.assertIn("entityLabel(", shared_ts)
+        self.assertIn("formatCatalogEntityLabel(", shared_ts)
         self.assertNotIn("window.entityLabel", STUDIO_JS)
 
 
