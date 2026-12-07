@@ -33,6 +33,7 @@ from custom_components.latter.presence.ble_discovery import (
 )
 from custom_components.latter.presence.ble_fabric import get_ble_fabric
 from custom_components.latter.presence.ble_math import (
+    SILENCE_GRACE_SECONDS,
     AreaDecision,
     resolve_companion_tx_ref_power_dbm,
     safe_rssi_int,
@@ -1569,7 +1570,7 @@ async def test_ble_tracker_scoring_calibration_and_commit_edge_cases(
             tracker._scanner_states,
             "AA:BB:CC:00:00:22",
             -86,
-            t_weak - 6.0,
+            t_weak - (SILENCE_GRACE_SECONDS + 4.0),
             "Kitchen Proxy",
             offset_db=0.0,
             ref_shift=0.0,

@@ -5,6 +5,7 @@ from __future__ import annotations
 import time
 from typing import Any
 
+from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.setup import async_setup_component
 
 from custom_components.latter.areas.registry import resolve_person_area_and_distance
@@ -467,14 +468,9 @@ async def test_device_tracker_no_force_update_and_area_index_ignores_non_control
     # 2) AreaStateIndex ignores device_tracker.* changes in active Area (preventing 5 Hz feedback loops),
     #    while still scheduling pushes for AREA_CONTROL_DOMAINS (e.g. light.*).
     coord.async_set_active_area("garage", sync_device_registry=False)
-    register_entity(
-        hass,
-        "device_tracker.pocket_assistant",
-        platform=DOMAIN,
-        config_entry_id=entry.entry_id,
-        area_id="garage",
-        original_name="Pocket Assistant",
-    )
+    ent_entry = er.async_get(hass).async_get("device_tracker.pocket_assistant")
+    assert ent_entry is not None and ent_entry.device_id is not None
+    dr.async_get(hass).async_update_device(ent_entry.device_id, area_id="garage")
     register_entity(
         hass,
         "light.garage_overhead",
@@ -484,14 +480,19 @@ async def test_device_tracker_no_force_update_and_area_index_ignores_non_control
     )
     idx = get_area_state_index(hass)
     idx.rebuild()
+    await hass.async_block_till_done()
+    assert idx.resolve_entity_area_id("device_tracker.pocket_assistant") == "garage"
+    assert idx.resolve_entity_area_id("light.garage_overhead") == "garage"
 
     notify_calls: list[int] = []
     with patch.object(coord, "schedule_debounced_notify", side_effect=lambda: notify_calls.append(1)):
         hass.states.async_set("device_tracker.pocket_assistant", "home")
         hass.states.async_set("device_tracker.pocket_assistant", "not_home")
+        await hass.async_block_till_done()
         assert notify_calls == []
 
         hass.states.async_set("light.garage_overhead", "on")
+        await hass.async_block_till_done()
         assert len(notify_calls) >= 1
 
     assert await hass.config_entries.async_unload(entry.entry_id) is True
