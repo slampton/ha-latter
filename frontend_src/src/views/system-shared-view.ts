@@ -23,7 +23,7 @@ import {
 import { focusSafe, html, live, nothing, type TemplateResult } from "../lib/lit.js";
 import type { StringListKey, StudioStore } from "../state/store.js";
 import type { CatalogChoice, SystemConfig } from "../types.js";
-import { entityLabel, fmtNumber, isValidHexColor } from "../utils/format.js";
+import { fmtNumber, formatCatalogEntityLabel, isValidHexColor } from "../utils/format.js";
 
 const ICON_THERMOSTAT =
   "M15,13V5A3,3 0 0,0 9,5V13A5,5 0 1,0 15,13M12,4A1,1 0 0,1 13,5V8H11V5A1,1 0 0,1 12,4Z";
@@ -438,7 +438,7 @@ export function renderSystemSharedView(store: StudioStore): TemplateResult {
                   const lockMeta =
                     findCatalogChoice(cat.locks, eff.unlockEntity) ||
                     findCatalogChoice(cat.garages, eff.unlockEntity);
-                  const targetName = lockMeta?.name ? entityLabel(lockMeta.name) : eff.unlockEntity;
+                  const targetName = formatCatalogEntityLabel(lockMeta?.name, eff.unlockEntity);
                   chips.push(
                     html`<span class="chip">
                       ${store.t("shared.cam_cap_unlock", { entity: targetName })}
@@ -453,8 +453,7 @@ export function renderSystemSharedView(store: StudioStore): TemplateResult {
                 const eff = camId ? resolveEffectiveCameraConfig(store, camId) : null;
                 const camChoice = camId ? findCatalogChoice(cat.cameras, camId) : undefined;
                 const camName =
-                  eff?.label ||
-                  (camChoice?.name ? entityLabel(camChoice.name) : camId);
+                  eff?.label || formatCatalogEntityLabel(camChoice?.name, camId);
                 return html`<button
                     type="button"
                     ?disabled=${!camId}

@@ -25,6 +25,7 @@ import {
 } from "../../src/components/controls/aria-helpers.js";
 import type { HomeAssistant } from "../../src/types.js";
 import {
+  catalogFriendlyName,
   compareLocaleText,
   defaultLocaleTimeFormat,
   entityLabel,
@@ -33,6 +34,7 @@ import {
   fmtDistance,
   fmtNumber,
   fmtPercent,
+  formatCatalogEntityLabel,
   formatClockHhMm,
   formatHourSlot,
   hassFirstWeekday,
@@ -242,6 +244,41 @@ describe("i18n catalogs, UTF-8 byte bounds, locale formatters & telemetry parser
     assert.equal(entityLabel("wi-fi reconnect delay (ms)"), "Wi-Fi reconnect delay (ms)");
     assert.equal(entityLabel("esphome pin code"), "ESPHome PIN code");
     assert.equal(entityLabel(""), "—");
+
+    assert.equal(
+      catalogFriendlyName(
+        "Kitchen Camera Medium resolution channel (camera.kitchen_camera_medium_resolution_channel)",
+        "camera.kitchen_camera_medium_resolution_channel",
+      ),
+      "Kitchen Camera Medium resolution channel",
+    );
+    assert.equal(
+      catalogFriendlyName("Porch (East) (camera.porch_east) (unavailable)", "camera.porch_east"),
+      "Porch (East)",
+    );
+    assert.equal(
+      catalogFriendlyName("camera.foo (camera.foo)", "camera.foo"),
+      "camera.foo",
+    );
+    assert.equal(
+      catalogFriendlyName("Courtyard Wide Channel", "camera.courtyard"),
+      "Courtyard Wide Channel",
+    );
+    assert.equal(
+      catalogFriendlyName("Alex (sensor.latter_system_alex_current_area)", "person.alex"),
+      "Alex",
+    );
+    assert.equal(
+      formatCatalogEntityLabel(
+        "Kitchen Camera Medium resolution channel (camera.kitchen_camera_medium_resolution_channel)",
+        "camera.kitchen_camera_medium_resolution_channel",
+      ),
+      "Kitchen Camera Medium resolution channel",
+    );
+    assert.equal(
+      formatCatalogEntityLabel("camera.foo (camera.foo)", "camera.foo"),
+      "camera.foo",
+    );
 
     assert.equal(rssiToPercent(-35), 100);
     assert.equal(rssiToPercent(-65), 50);

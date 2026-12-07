@@ -28,8 +28,8 @@ import { createDialogBackdropHandlers, isDialogSuspended } from "../controls/ari
 import type { DeviceCapabilities } from "../../types.js";
 import {
   defaultLocaleTimeFormat,
-  entityLabel,
   fmtNumber,
+  formatCatalogEntityLabel,
   hassFirstWeekday,
 } from "../../utils/format.js";
 import {
@@ -150,12 +150,8 @@ export function renderAppConfigModalBody(store: StudioStore): TemplateResult | t
     const sysSpeakers = store.entity.getSystemBroadcastSpeakers();
     const activeSpeakers = store.entity.getBroadcastSpeakers();
     const spkCatalogMap = new Map((data?.catalog?.ma_speakers || []).map((s) => [s.id, s]));
-    const speakerPillLabel = (entityId: string): string => {
-      const meta = spkCatalogMap.get(entityId);
-      if (!meta?.name) return entityId;
-      const stripped = meta.name.replace(/\s*\([^)]*\)\s*(?:\(unavailable\))?$/, "").trim();
-      return stripped ? entityLabel(stripped) : entityId;
-    };
+    const speakerPillLabel = (entityId: string): string =>
+      formatCatalogEntityLabel(spkCatalogMap.get(entityId)?.name, entityId);
     const activeSpkSet = new Set(activeSpeakers);
     const speakerPillItems: PillListItem[] = [
       ...activeSpeakers.map((id) => ({
@@ -224,9 +220,7 @@ export function renderAppConfigModalBody(store: StudioStore): TemplateResult | t
     const camConfigs = data?.system_config?.camera_configs || {};
     const cameraPillLabel = (entityId: string): string => {
       const customLbl = String(camConfigs[entityId]?.label || "").trim();
-      if (customLbl) return customLbl;
-      const meta = camCatalogMap.get(entityId);
-      return meta?.name ? entityLabel(meta.name) : entityId;
+      return customLbl || formatCatalogEntityLabel(camCatalogMap.get(entityId)?.name, entityId);
     };
 
     const visibleSet = new Set(visibleCameras);

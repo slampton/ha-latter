@@ -490,6 +490,41 @@ export function entityLabel(rawName: string | null | undefined): string {
     .join(" ");
 }
 
+/**
+ * Extracts the Home Assistant friendly name from a backend catalog label
+ * (`"Friendly Name (domain.entity_id)"` or `"Friendly Name (domain.entity_id) (unavailable)"`),
+ * preserving legitimate parenthesized text inside the friendly name (e.g. `"Porch (East)"`).
+ */
+export function catalogFriendlyName(
+  rawName: string | null | undefined,
+  entityId?: string | null,
+): string {
+  const cleanId = String(entityId || "").trim();
+  const cleaned = String(rawName || "").trim();
+  if (!cleaned) return cleanId;
+  let stripped = cleaned.replace(/\s*\(unavailable\)\s*$/i, "").trim();
+  if (cleanId && stripped.toLowerCase().endsWith(`(${cleanId.toLowerCase()})`)) {
+    stripped = stripped.slice(0, stripped.length - (cleanId.length + 2)).trim();
+  } else {
+    stripped = stripped.replace(/\s*\([a-z0-9_]+\.[a-z0-9_]+\)\s*$/i, "").trim();
+  }
+  return stripped || cleanId || cleaned;
+}
+
+/**
+ * Formats a backend catalog item's friendly name cleanly without repeating `(entity_id)`,
+ * returning `entityId` verbatim when no friendly name is set.
+ */
+export function formatCatalogEntityLabel(
+  rawName: string | null | undefined,
+  entityId: string,
+): string {
+  const cleanId = String(entityId || "").trim();
+  const friendly = catalogFriendlyName(rawName, cleanId);
+  if (!friendly) return cleanId;
+  return friendly.toLowerCase() === cleanId.toLowerCase() ? cleanId : entityLabel(friendly);
+}
+
 export function issueMessage(issue: IssueItem, hass?: HomeAssistant | null): string {
   const kind = String(issue.kind || "");
   return localizeRepairIssue(

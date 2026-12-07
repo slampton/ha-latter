@@ -342,6 +342,13 @@ test.describe("System Overview, Presence, Shared Entities & Photos E2E", () => {
     await camerasList.getByRole("button", { name: "Configure" }).nth(1).click();
     const camModal = page.locator("#latter-camera-config-modal");
     await expect(camModal).toBeVisible();
+    await expect(camModal.locator(".dialog-text")).toHaveText(
+      "Courtyard Wide Channel (camera.courtyard)",
+    );
+    await expect(page.locator("#cam-cfg-label")).toHaveAttribute(
+      "placeholder",
+      "Courtyard Wide Channel",
+    );
     await expect(page.locator("#cam-cfg-label")).toHaveValue("Courtyard");
 
     await page.locator("#cam-cfg-label").fill("Courtyard Gate");

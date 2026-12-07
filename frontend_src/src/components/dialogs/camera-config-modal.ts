@@ -8,7 +8,7 @@
 import { focusSafe, html, live, nothing, type TemplateResult } from "../../lib/lit.js";
 import type { StudioStore } from "../../state/store.js";
 import type { CameraConfig, CatalogChoice } from "../../types.js";
-import { entityLabel } from "../../utils/format.js";
+import { entityLabel, formatCatalogEntityLabel } from "../../utils/format.js";
 import { renderSettingsRow, renderSwitchRow } from "../controls.js";
 import { createDialogBackdropHandlers, isDialogSuspended } from "../controls/aria-helpers.js";
 
@@ -122,7 +122,7 @@ export function renderCameraConfigDialog(store: StudioStore): TemplateResult {
 
   const cat = store.state?.catalog || {};
   const meta = (cat.cameras || []).find((c) => c.id === m.cameraId);
-  const haName = meta?.name ? entityLabel(meta.name) : m.cameraId;
+  const haName = formatCatalogEntityLabel(meta?.name, m.cameraId);
   const locks = cat.locks || [];
   const garages = cat.garages || [];
   const hasUnlockChoice =
@@ -146,7 +146,9 @@ export function renderCameraConfigDialog(store: StudioStore): TemplateResult {
           ${store.t("shared.cam_cfg_title")}
         </h1>
       </div>
-      <p class="dialog-text">${haName} (${m.cameraId})</p>
+      <p class="dialog-text">
+        ${haName !== m.cameraId ? `${haName} (${m.cameraId})` : m.cameraId}
+      </p>
       ${store.modalError
         ? html`<div role="alert" class="alert alert-danger">
             <div class="alert-body"><span>${store.modalError}</span></div>

@@ -172,20 +172,38 @@ export function buildPayloadFromHub(
         { id: "person.sam", name: "Sam" },
       ],
       ma_speakers: [
-        { id: "media_player.kitchen_speaker", name: "Kitchen Speaker", area_name: "Kitchen" },
-        { id: "media_player.studio_monitors", name: "Studio Monitors", area_name: "Harbor Studio" },
-        { id: "media_player.patio_horn", name: "Patio Speaker", area_name: "Patio" },
+        {
+          id: "media_player.kitchen_speaker",
+          name: "Kitchen Speaker (media_player.kitchen_speaker)",
+          area_name: "Kitchen",
+        },
+        {
+          id: "media_player.studio_monitors",
+          name: "Studio Monitors (media_player.studio_monitors)",
+          area_name: "Harbor Studio",
+        },
+        {
+          id: "media_player.patio_horn",
+          name: "Patio Speaker (media_player.patio_horn)",
+          area_name: "Patio",
+        },
       ],
       ma_players: [
         { id: "media_player.desk_assistant_ma", name: "Desk Assistant MA", area_name: "Harbor Studio" },
       ],
-      remotes: [{ id: "remote.studio_display", name: "Studio Display", area_name: "Harbor Studio" }],
+      remotes: [
+        {
+          id: "remote.studio_display",
+          name: "Studio Display (remote.studio_display)",
+          area_name: "Harbor Studio",
+        },
+      ],
       volume_targets: [{ id: "media_player.studio_avr", name: "Studio AVR", area_name: "Harbor Studio" }],
       alarms: [{ id: "alarm_control_panel.perimeter", name: "Perimeter Alarm" }],
       cameras: [
         {
           id: "camera.front_entry",
-          name: "Front Entry",
+          name: "Front Entry (camera.front_entry)",
           area_name: "Entryway",
           stream_kind: "rtsp",
           has_audio: true,
@@ -194,7 +212,7 @@ export function buildPayloadFromHub(
         },
         {
           id: "camera.courtyard",
-          name: "Courtyard Wide Channel",
+          name: "Courtyard Wide Channel (camera.courtyard)",
           area_name: "Entryway",
           stream_kind: "mjpeg",
           has_audio: true,
@@ -202,14 +220,26 @@ export function buildPayloadFromHub(
         },
         {
           id: "camera.workshop",
-          name: "Workshop Bench",
+          name: "Workshop Bench (camera.workshop)",
           area_name: "Harbor Studio",
           stream_kind: "snapshot",
         },
       ],
       climates: [{ id: "climate.main_zone", name: "Main Zone", area_name: "Harbor Studio" }],
-      locks: [{ id: "lock.front_entry", name: "Front Entry Lock", area_name: "Entryway" }],
-      garages: [{ id: "cover.main_garage", name: "Main Garage", area_name: "Entryway" }],
+      locks: [
+        {
+          id: "lock.front_entry",
+          name: "Front Entry Lock (lock.front_entry)",
+          area_name: "Entryway",
+        },
+      ],
+      garages: [
+        {
+          id: "cover.main_garage",
+          name: "Main Garage (cover.main_garage)",
+          area_name: "Entryway",
+        },
+      ],
       vacuums: [{ id: "vacuum.studio_bot", name: "Studio Bot", area_name: "Harbor Studio" }],
       weathers: [{ id: "weather.harbor", name: "Harbor Weather" }],
       calendars: [{ id: "calendar.team_schedule", name: "Team Schedule" }],

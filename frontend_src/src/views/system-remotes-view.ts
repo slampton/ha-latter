@@ -13,6 +13,7 @@ import {
 import { focusSafe, html, live, type TemplateResult } from "../lib/lit.js";
 import { getVolumeOverrideSourceChoices } from "../state/lists-ops.js";
 import type { StudioStore } from "../state/store.js";
+import { formatCatalogEntityLabel } from "../utils/format.js";
 
 export function renderSystemRemotesView(store: StudioStore): TemplateResult {
   const data = store.state;
@@ -29,7 +30,7 @@ export function renderSystemRemotesView(store: StudioStore): TemplateResult {
 
   const friendlyRemoteLabel = (entId: string): string => {
     const found = (cat.remotes || []).find((r) => r.id === entId);
-    return found ? (found.name.split(" (")[0] || entId) : entId;
+    return formatCatalogEntityLabel(found?.name, entId);
   };
 
   return html`<section id="view-remotes">

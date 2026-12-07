@@ -45,8 +45,8 @@ import type {
 } from "../../types.js";
 import {
   defaultLocaleTimeFormat,
-  entityLabel,
   fmtNumber,
+  formatCatalogEntityLabel,
   isValidHexColor,
 } from "../../utils/format.js";
 
@@ -901,9 +901,7 @@ function renderBaselineInterfaceSection(
   );
   const groupCamLabel = (entityId: string): string => {
     const customLbl = String(camConfigs[entityId]?.label || "").trim();
-    if (customLbl) return customLbl;
-    const meta = camCatalogMap.get(entityId);
-    return meta?.name ? entityLabel(meta.name) : entityId;
+    return customLbl || formatCatalogEntityLabel(camCatalogMap.get(entityId)?.name, entityId);
   };
   const groupPinnedCamRaw = String(cfg.camera_pinned_entity || "").trim();
   const groupPinnedCam = sysCameras.includes(groupPinnedCamRaw) ? groupPinnedCamRaw : "";

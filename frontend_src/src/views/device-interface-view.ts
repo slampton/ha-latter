@@ -49,8 +49,8 @@ import {
 import type { ShortcutItem } from "../types.js";
 import {
   defaultLocaleTimeFormat,
-  entityLabel,
   fmtNumber,
+  formatCatalogEntityLabel,
   hassFirstWeekday,
 } from "../utils/format.js";
 import { resolveDeviceGridDims, resolveTileGridLayout } from "../utils/tile-grid.js";
@@ -328,9 +328,7 @@ export function renderDeviceInterfaceView(store: StudioStore): TemplateResult {
   );
   const pinnedCamLabel = pinnedCamera
     ? String(camConfigs[pinnedCamera]?.label || "").trim() ||
-      (camCatalogMap.get(pinnedCamera)?.name
-        ? entityLabel(camCatalogMap.get(pinnedCamera)!.name)
-        : pinnedCamera)
+      formatCatalogEntityLabel(camCatalogMap.get(pinnedCamera)?.name, pinnedCamera)
     : "";
   const camViewPref = store.entity.getPref("camera_default_view");
   const camViewRaw = String(camViewPref?.value ?? cfg.camera_default_view ?? "Grid");
