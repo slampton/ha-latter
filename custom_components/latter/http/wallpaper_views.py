@@ -819,19 +819,21 @@ class LatterWallpaperUploadView(HomeAssistantView):
             )
 
         raw_bytes = form.raw_bytes
+        sem, _ = _get_wallpaper_transcode_state(self.hass)
         try:
-            saved_photo = await self.hass.async_add_executor_job(
-                lambda: save_uploaded_photo_bytes(
-                    self.hass,
-                    form.filename,
-                    raw_bytes,
-                    crop_x=form.crop_x,
-                    crop_y=form.crop_y,
-                    crop_zoom=form.crop_zoom,
-                    name=form.photo_name,
-                    collection_id=form.collection_id,
+            async with sem:
+                saved_photo = await self.hass.async_add_executor_job(
+                    lambda: save_uploaded_photo_bytes(
+                        self.hass,
+                        form.filename,
+                        raw_bytes,
+                        crop_x=form.crop_x,
+                        crop_y=form.crop_y,
+                        crop_zoom=form.crop_zoom,
+                        name=form.photo_name,
+                        collection_id=form.collection_id,
+                    )
                 )
-            )
         except Exception as err:  # noqa: BLE001
             _LOGGER.debug("Photo multipart upload failed: %s", err)
             return web.json_response(
@@ -856,8 +858,7 @@ class LatterWallpaperUploadView(HomeAssistantView):
         )
         photo_collections = list_photo_collections()
 
-        if form.collection_id:
-            _rebind_collection_pool_coordinators_on_upload(self.hass)
+        _rebind_collection_pool_coordinators_on_upload(self.hass)
         notify_studio_subscribers(self.hass)
 
         photo_entry = next(
@@ -870,7 +871,6 @@ class LatterWallpaperUploadView(HomeAssistantView):
                 "filename": out_filename,
                 "photo": photo_entry,
                 "photo_collections": photo_collections,
-                "wallpapers": system_wallpapers,
                 "system_wallpapers": system_wallpapers,
             }
         )

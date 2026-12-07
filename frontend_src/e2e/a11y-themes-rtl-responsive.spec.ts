@@ -68,7 +68,7 @@ test.describe("WCAG 2.2 AA axe-core, Light/Dark Themes, Mobile 360x800 & RTL E2E
         await page.waitForTimeout(30);
 
         if (route.openDrawers) {
-          for (let i = 0; i < 3; i += 1) {
+          for (let i = 0; i < 50; i += 1) {
             const nextClosed = page
               .locator("latter-studio main details:not([open]) > summary")
               .and(page.locator(":visible"))
@@ -99,8 +99,81 @@ test.describe("WCAG 2.2 AA axe-core, Light/Dark Themes, Mobile 360x800 & RTL E2E
       await expect(page.locator("#latter-confirm-modal")).toBeVisible();
       await expectZeroAxeViolations(page, `${themeLabel} :: Confirm modal`);
       await page.locator("#latter-confirm-modal").getByRole("button", { name: "Cancel" }).click();
+
+      // Audit active `.toast.error` + Dismiss button WCAG 2.2 AA contrast in both light & dark themes
+      await page.evaluate(() => {
+        const el = document.querySelector("latter-studio") as unknown as {
+          store: { showToast: (msg: string, tone?: "info" | "error") => void };
+        };
+        el.store.showToast("Failed to save setting — contrast audit", "error");
+      });
+      await expect(page.locator("#studio-toast.error")).toBeVisible();
+      await expectZeroAxeViolations(page, `${themeLabel} :: Error toast`);
+      await page.locator("#studio-toast.error button").click();
     });
   }
+
+  test("preserves visible focus-visible outlines on text and select controls under forced-colors: active", async ({
+    page,
+  }) => {
+    await page.emulateMedia({ forcedColors: "active" });
+    await mountStudio(page, {
+      path: "/latter/devices/sub_desk/system",
+    });
+
+    // Click and Tab through form controls to trigger :focus-visible in Chromium forced-colors mode
+    const pinPolicy = page.locator("#cfg-security_pin_policy");
+    await expect(pinPolicy).toBeVisible();
+    await pinPolicy.focus();
+    await page.keyboard.press("Tab");
+    const focusedStyle = await page.evaluate(() => {
+      const sr = document.querySelector("latter-studio")!.shadowRoot!;
+      const active = sr.activeElement as HTMLElement | null;
+      if (!active) return null;
+      const cs = getComputedStyle(active);
+      return {
+        tag: active.tagName,
+        id: active.id,
+        outlineStyle: cs.outlineStyle,
+        outlineWidth: parseFloat(cs.outlineWidth || "0"),
+      };
+    });
+    expect(focusedStyle).not.toBeNull();
+    expect(focusedStyle!.outlineStyle).not.toBe("none");
+    expect(focusedStyle!.outlineWidth).toBeGreaterThanOrEqual(2);
+
+    // Also verify text/password input focus-visible ring explicitly on System -> Tools
+    await page.evaluate(() => {
+      window.history.pushState(null, "", "/latter/system/tools");
+      window.dispatchEvent(new Event("location-changed"));
+    });
+    const sysPin = page.locator("#sys-security-pin-input");
+    await expect(sysPin).toBeVisible();
+    await page.locator("#card-perimeter-security").locator("select, button, input").first().focus();
+    // Tab until #sys-security-pin-input is keyboard-focused
+    for (let i = 0; i < 12; i += 1) {
+      const isTarget = await page.evaluate(() => {
+        const sr = document.querySelector("latter-studio")!.shadowRoot!;
+        return sr.activeElement?.id === "sys-security-pin-input";
+      });
+      if (isTarget) break;
+      await page.keyboard.press("Tab");
+    }
+    const inputStyle = await page.evaluate(() => {
+      const sr = document.querySelector("latter-studio")!.shadowRoot!;
+      const active = sr.activeElement as HTMLElement | null;
+      if (!active) return null;
+      const cs = getComputedStyle(active);
+      return {
+        id: active.id,
+        outlineStyle: cs.outlineStyle,
+        outlineWidth: parseFloat(cs.outlineWidth || "0"),
+      };
+    });
+    expect(inputStyle?.id).toBe("sys-security-pin-input");
+    expect(inputStyle?.outlineStyle).not.toBe("none");
+    expect(inputStyle?.outlineWidth).toBeGreaterThanOrEqual(2);
+  });
 
   test("adapts cleanly to Mobile 360x800 viewport with drawer menu toggle and zero horizontal overflow", async ({
     page,

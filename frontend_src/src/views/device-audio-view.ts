@@ -131,25 +131,27 @@ export function renderDeviceAudioView(store: StudioStore): TemplateResult {
                         "cfg-sync_device_area",
                       ),
                   })}
-                  ${renderRangeRow({
-                    rowId: "row-area-follow-dwell",
-                    id: "cfg-area_follow_dwell_s",
-                    label: store.t("dev_audio.vfm_delay_label"),
-                    ariaLabel: store.t("dev_audio.vfm_delay_label"),
-                    description: store.t("dev_audio.vfm_delay_desc"),
-                    value: dwellSeconds,
-                    min: 3,
-                    max: 60,
-                    step: 1,
-                    unit: "s",
-                    hass: store.hass,
-                    onCommit: (val) =>
-                      store.entity.stageDeviceSetting(
-                        "area_follow_dwell_s",
-                        val || 10,
-                        "cfg-area_follow_dwell_s",
-                      ),
-                  })}`
+                  ${cfg.sync_device_area
+                    ? renderRangeRow({
+                        rowId: "row-area-follow-dwell",
+                        id: "cfg-area_follow_dwell_s",
+                        label: store.t("dev_audio.vfm_delay_label"),
+                        ariaLabel: store.t("dev_audio.vfm_delay_label"),
+                        description: store.t("dev_audio.vfm_delay_desc"),
+                        value: dwellSeconds,
+                        min: 3,
+                        max: 60,
+                        step: 1,
+                        unit: "s",
+                        hass: store.hass,
+                        onCommit: (val) =>
+                          store.entity.stageDeviceSetting(
+                            "area_follow_dwell_s",
+                            val || 10,
+                            "cfg-area_follow_dwell_s",
+                          ),
+                      })
+                    : nothing}`
               : nothing}
             ${sensitivityPrefs.length
               ? html`<details class="sub-collapsible">

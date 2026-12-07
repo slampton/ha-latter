@@ -32,7 +32,9 @@ export class SubscriptionController {
   private subGen = 0;
   private stateReqSeq = 0;
   private lastAppliedReqSeq = 0;
+  private applyingRefreshState = false;
   private wsUnsub: (() => void) | null = null;
+  private inFlightSubKey: string | null = null;
   private subscribedKey = "";
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private reconnectAttempt = 0;
@@ -81,6 +83,7 @@ export class SubscriptionController {
 
   teardownSubscription(): void {
     this.subGen += 1;
+    this.inFlightSubKey = null;
     if (typeof this.wsUnsub === "function") {
       try {
         this.wsUnsub();
@@ -107,12 +110,18 @@ export class SubscriptionController {
   async ensureSubscription(forceResubscribe = false): Promise<void> {
     if (this.store.studioRevMismatch || !this.store.ws.hass?.connection) return;
     const nextKey = this.store.desiredSubscriptionKey();
-    if (!forceResubscribe && this.wsUnsub && this.subscribedKey === nextKey) {
+    if (
+      !forceResubscribe &&
+      (this.wsUnsub || this.inFlightSubKey === nextKey) &&
+      this.subscribedKey === nextKey
+    ) {
       return;
     }
     this.clearReconnectTimer();
     this.store.teardownSubscription();
     const myGen = ++this.subGen;
+    this.inFlightSubKey = nextKey;
+    this.subscribedKey = nextKey;
     const targetSubId = this.store.deviceSelected ? this.store.activeSubentryId || null : null;
     const surveyId =
       this.store.currentScope === "system" &&
@@ -142,10 +151,14 @@ export class SubscriptionController {
         }
         return;
       }
+      this.inFlightSubKey = null;
       this.wsUnsub = unsub;
       this.subscribedKey = nextKey;
       this.reconnectAttempt = 0;
     } catch (err) {
+      if (myGen !== this.subGen) return;
+      this.inFlightSubKey = null;
+      this.subscribedKey = "";
       if (isStudioRevMismatchError(err) || this.store.studioRevMismatch) {
         this.store.handleStudioRevMismatch();
         return;
@@ -189,8 +202,18 @@ export class SubscriptionController {
       this.lastAppliedReqSeq = reqSeq;
       this.store.loadError = "";
       this.store.loading = false;
-      this.store.ingestPayload(payload, includeLogs);
-      if (!this.wsUnsub && this.store.host.isConnected && !this.store.studioRevMismatch) {
+      this.applyingRefreshState = true;
+      try {
+        this.store.ingestPayload(payload, includeLogs);
+      } finally {
+        this.applyingRefreshState = false;
+      }
+      if (
+        !this.wsUnsub &&
+        !this.inFlightSubKey &&
+        this.store.host.isConnected &&
+        !this.store.studioRevMismatch
+      ) {
         void this.store.ensureSubscription(false);
       }
     } catch (err) {
@@ -214,6 +237,7 @@ export class SubscriptionController {
       return;
     }
 
+    this.lastAppliedReqSeq = ++this.stateReqSeq;
     const payload = raw as StudioStatePayload;
     this.store.loading = false;
     this.store.loadError = "";
@@ -312,7 +336,14 @@ export class SubscriptionController {
   private mergeFrozenBleRows(
     devices: StudioStatePayload["system_devices"],
   ): StudioStatePayload["system_devices"] {
-    if (this.store.bleLiveStreamActive || !Array.isArray(devices)) return devices;
+    if (
+      this.store.currentScope !== "system" ||
+      this.store.currentViewId !== "area_tracking" ||
+      this.store.bleLiveStreamActive ||
+      !Array.isArray(devices)
+    ) {
+      return devices;
+    }
     return devices.map((dev) => {
       if (!dev.subentry_id) return dev;
       const frozen = this.store.bleSurveyFrozen.get(dev.subentry_id);
@@ -381,7 +412,9 @@ export class SubscriptionController {
         logsWereRequested ||
         (Array.isArray(incoming.internal_logs) && incoming.internal_logs.length > 0)
           ? incoming.internal_logs || []
-          : prev?.internal_logs || [],
+          : this.store.shouldIncludeLogs()
+            ? prev?.internal_logs || []
+            : [],
     };
   }
 
@@ -411,7 +444,100 @@ export class SubscriptionController {
     }
   }
 
+  private pruneSessionCollections(
+    incoming: StudioStatePayload,
+    systemFields: ReturnType<SubscriptionController["buildMergedSystemFields"]>,
+  ): void {
+    if (Array.isArray(systemFields.system_devices)) {
+      const validDevIds = new Set<string>();
+      const validScanners = new Set<string>();
+      let hasSurveyRows = false;
+      for (const d of systemFields.system_devices) {
+        if (d.subentry_id) validDevIds.add(d.subentry_id);
+        if (Array.isArray(d.ble_survey_rows)) {
+          hasSurveyRows = true;
+          for (const row of d.ble_survey_rows) {
+            const src = String(row.scanner_source || "").trim();
+            if (src) validScanners.add(src);
+          }
+        }
+      }
+      this.store.pruneKnownDeviceConfigRevs(validDevIds);
+      for (const id of Array.from(this.store.bleSurveyFrozen.keys())) {
+        if (!validDevIds.has(id)) this.store.bleSurveyFrozen.delete(id);
+      }
+      if (hasSurveyRows && this.store.openProxyTrims.size > 0) {
+        for (const src of Array.from(this.store.openProxyTrims)) {
+          if (!validScanners.has(src)) this.store.openProxyTrims.delete(src);
+        }
+      }
+    }
+    if (Array.isArray(incoming.system_wallpapers) && this.store.photosSelectedIds.size > 0) {
+      const validPhotoIds = new Set(incoming.system_wallpapers.map((p) => p.id));
+      for (const id of Array.from(this.store.photosSelectedIds)) {
+        if (!validPhotoIds.has(id)) this.store.photosSelectedIds.delete(id);
+      }
+    }
+    if (
+      incoming.discovered_ble_devices !== undefined &&
+      this.store.discoveredBlePersonDrafts.size > 0
+    ) {
+      const validBleKeys = new Set<string>();
+      const allBle = [
+        ...(systemFields.discovered_ble_devices || []),
+        ...(this.store.discoveredBleFrozenSnapshot || []),
+      ];
+      for (const c of allBle) {
+        const addr = String(c.target_address || "").trim().toLowerCase();
+        const title = String(c.title || "").trim().toLowerCase();
+        if (addr) validBleKeys.add(addr);
+        if (title) validBleKeys.add(title);
+      }
+      for (const key of Array.from(this.store.discoveredBlePersonDrafts.keys())) {
+        if (!validBleKeys.has(key)) this.store.discoveredBlePersonDrafts.delete(key);
+      }
+    }
+    if (Array.isArray(incoming.discovered_latter_devices)) {
+      if (
+        this.store.discoveredLatterGroupDrafts.size > 0 ||
+        this.store.discoveredLatterPersonDrafts.size > 0
+      ) {
+        const validLatterIds = new Set(
+          incoming.discovered_latter_devices.map((d) => d.esphome_device_id).filter(Boolean),
+        );
+        for (const id of Array.from(this.store.discoveredLatterGroupDrafts.keys())) {
+          if (!validLatterIds.has(id)) this.store.discoveredLatterGroupDrafts.delete(id);
+        }
+        for (const id of Array.from(this.store.discoveredLatterPersonDrafts.keys())) {
+          if (!validLatterIds.has(id)) this.store.discoveredLatterPersonDrafts.delete(id);
+        }
+      }
+    }
+    if (Array.isArray(incoming.device_groups)) {
+      if (this.store.openGroupIds.size > 0 || this.store.groupCopySourceDrafts.size > 0) {
+        const validGroupIds = new Set(incoming.device_groups.map((g) => g.id).filter(Boolean));
+        for (const id of Array.from(this.store.openGroupIds)) {
+          if (!validGroupIds.has(id)) this.store.openGroupIds.delete(id);
+        }
+        for (const id of Array.from(this.store.groupCopySourceDrafts.keys())) {
+          if (!validGroupIds.has(id)) this.store.groupCopySourceDrafts.delete(id);
+        }
+      }
+    }
+    if (Array.isArray(incoming.live?.area_presence_grid) && this.store.openFusionAreas.size > 0) {
+      const validAreaIds = new Set(
+        incoming.live.area_presence_grid.map((a) => a.area_id).filter(Boolean),
+      );
+      for (const id of Array.from(this.store.openFusionAreas)) {
+        if (!validAreaIds.has(id)) this.store.openFusionAreas.delete(id);
+      }
+    }
+  }
+
   ingestPayload(incoming: StudioStatePayload, logsWereRequested: boolean): void {
+    if (!this.applyingRefreshState) {
+      this.lastAppliedReqSeq = ++this.stateReqSeq;
+    }
     const prev = this.store.state;
     const prevSysConfig = prev?.system_config;
     const systemFields = this.buildMergedSystemFields(incoming, prev, logsWereRequested);
@@ -419,6 +545,7 @@ export class SubscriptionController {
     if (incoming.subentry_id && incoming.device_config_rev > 0) {
       this.store.recordKnownDeviceConfigRev(incoming.subentry_id, incoming.device_config_rev);
     }
+    this.pruneSessionCollections(incoming, systemFields);
 
     if (
       this.store.deviceSelected &&
@@ -535,7 +662,7 @@ export class SubscriptionController {
         .filter(Boolean),
     );
     for (const [addrKey, entry] of this.store.discoveredBleSeenCache.entries()) {
-      const candSlug = String((entry.candidate as unknown as { slug?: string }).slug || "")
+      const candSlug = String(entry.candidate.slug || "")
         .trim()
         .toLowerCase();
       if (
@@ -570,6 +697,7 @@ export class SubscriptionController {
     } else {
       this.store.discoveredBleFrozenSnapshot = null;
     }
+    this.store.syncDiscoveredBlePollTimer();
     this.store.host.requestUpdate();
   }
 

@@ -10,10 +10,15 @@ import { formatWsError, isConflictError } from "../api/ws-client.js";
 import {
   type CatalogItem,
   GAMES_ITEMS_CATALOG,
+  GROUP_BEHAVIOR_NON_PREF_KEYS,
+  GROUP_DISPLAY_NON_PREF_KEYS,
+  GROUP_DRIFT_EXEMPT_KEYS,
+  GROUP_INTERFACE_NON_PREF_KEYS,
   TOOLS_ITEMS_CATALOG,
 } from "../constants.js";
 import type {
   DeviceCapabilities,
+  DeviceGroup,
   SharedControlItem,
   SharedControlTarget,
   SystemDeviceEntry,
@@ -29,6 +34,10 @@ const PILL_CATALOG_BY_PREF: Readonly<Record<string, ReadonlyArray<CatalogItem>>>
   games_items: GAMES_ITEMS_CATALOG,
   tools_items: TOOLS_ITEMS_CATALOG,
 };
+
+const BEHAVIOR_NON_PREF_KEY_SET = new Set<string>(GROUP_BEHAVIOR_NON_PREF_KEYS);
+const DISPLAY_NON_PREF_KEY_SET = new Set<string>(GROUP_DISPLAY_NON_PREF_KEYS);
+const INTERFACE_NON_PREF_KEY_SET = new Set<string>(GROUP_INTERFACE_NON_PREF_KEYS);
 
 function parseCsvTokens(raw: string | undefined | null): string[] {
   return String(raw || "")
@@ -339,18 +348,67 @@ export class BatchController {
     this.store.host.requestUpdate();
   }
 
+  private keyGroupTier(key: string): "behavior" | "display" | "interface" | null {
+    if (GROUP_DRIFT_EXEMPT_KEYS.has(key)) return null;
+    const spec = this.store.entity.getPrefSpec(key);
+    if (spec) {
+      if (
+        spec.group_tier === "behavior" ||
+        spec.group_tier === "display" ||
+        spec.group_tier === "interface"
+      ) {
+        return spec.group_tier;
+      }
+      return null;
+    }
+    if (BEHAVIOR_NON_PREF_KEY_SET.has(key)) return "behavior";
+    if (DISPLAY_NON_PREF_KEY_SET.has(key)) return "display";
+    if (INTERFACE_NON_PREF_KEY_SET.has(key)) return "interface";
+    return null;
+  }
+
   previewBatchDetachmentCount(): number {
     if (!this.hasBatchDraft) return 0;
-    const hasDetachingKey =
-      this.batchPillDrafts.size > 0 ||
-      Array.from(this.store.batchDraft.keys()).some((key) => {
-        const spec = this.store.entity.getPrefSpec(key);
-        return !spec || spec.group_tier !== null;
+    const stagedKeys = new Set<string>();
+    for (const k of this.store.batchDraft.keys()) {
+      stagedKeys.add(k);
+    }
+    for (const [pk, deltas] of this.batchPillDrafts.entries()) {
+      if (Object.keys(deltas).length > 0) {
+        stagedKeys.add(pk);
+      }
+    }
+    const stagedWithTiers: Array<{
+      key: string;
+      tier: "behavior" | "display" | "interface";
+    }> = [];
+    for (const key of stagedKeys) {
+      const tier = this.keyGroupTier(key);
+      if (tier) {
+        stagedWithTiers.push({ key, tier });
+      }
+    }
+    if (stagedWithTiers.length === 0) return 0;
+
+    const groupsById = new Map<string, DeviceGroup>(
+      (this.store.state?.device_groups || []).map((g) => [g.id, g]),
+    );
+    let count = 0;
+    for (const dev of this.matchingBatchDevices()) {
+      const grpId = dev.device_group || "custom";
+      if (!grpId || grpId === "custom") continue;
+      const grp = groupsById.get(grpId);
+      const detaches = stagedWithTiers.some(({ key, tier }) => {
+        if ((key === "sync_device_area" || key === "area_follow_dwell_s") && !dev.is_roaming) {
+          return false;
+        }
+        if (tier === "behavior") return true;
+        if (tier === "display") return Boolean(grp?.include_display);
+        return Boolean(grp?.include_interface);
       });
-    if (!hasDetachingKey) return 0;
-    return this.matchingBatchDevices().filter(
-      (d) => Boolean(d.device_group && d.device_group !== "custom"),
-    ).length;
+      if (detaches) count += 1;
+    }
+    return count;
   }
 
   requestApplyBatchDraft(): void {
@@ -442,7 +500,9 @@ export class BatchController {
     this.store.host.requestUpdate();
 
     let anyApplied = false;
+    const remainingPerDevice = new Set<string>(perDevicePatches.keys());
     try {
+      await this.store.entity.flushAllPendingSettings();
       let lastRes = null;
       if (Object.keys(uniformPatch).length > 0) {
         lastRes = await this.store.ws.runSystemCommand(
@@ -462,7 +522,6 @@ export class BatchController {
         }
       }
 
-      const remainingPerDevice = new Set<string>(perDevicePatches.keys());
       for (const [subentryId, devPatch] of perDevicePatches.entries()) {
         const expectedRev = this.store.getKnownDeviceConfigRev(subentryId);
         const reqPayload: Record<string, unknown> = { config: devPatch };
@@ -485,9 +544,7 @@ export class BatchController {
       }
 
       this.store.batchDraft.clear();
-      if (remainingPerDevice.size === 0) {
-        this.batchPillDrafts.clear();
-      }
+      this.batchPillDrafts.clear();
 
       if (lastRes) {
         this.store.ingestPayload(lastRes, false);
@@ -522,6 +579,25 @@ export class BatchController {
     } catch (err) {
       if (anyApplied || isConflictError(err)) {
         await this.store.refreshState();
+      }
+      if (perDevicePatches.size > 0 && remainingPerDevice.size < perDevicePatches.size) {
+        if (remainingPerDevice.size === 0) {
+          this.batchPillDrafts.clear();
+        } else {
+          for (const pk of Array.from(this.batchPillDrafts.keys())) {
+            let neededByRemaining = false;
+            for (const subId of remainingPerDevice) {
+              const devPatch = perDevicePatches.get(subId);
+              if (devPatch && pk in devPatch) {
+                neededByRemaining = true;
+                break;
+              }
+            }
+            if (!neededByRemaining) {
+              this.batchPillDrafts.delete(pk);
+            }
+          }
+        }
       }
       if (isConflictError(err)) {
         this.store.showToast(this.store.t("sync.conflict_reloaded"), true);

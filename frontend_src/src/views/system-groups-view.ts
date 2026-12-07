@@ -20,9 +20,21 @@ export function renderSystemGroupsView(store: StudioStore): TemplateResult {
   const latterDevices = allDevices.filter((d) => d.kind !== "ble_tag");
   const groups = data?.device_groups || [];
   const systemControls = data?.system_controls || [];
-  const customMembers = latterDevices.filter(
-    (d) => !d.device_group || d.device_group === "custom",
-  );
+  const membersByGroup = new Map<string, typeof latterDevices>();
+  const customMembers: typeof latterDevices = [];
+  for (const d of latterDevices) {
+    const gid = d.device_group;
+    if (!gid || gid === "custom") {
+      customMembers.push(d);
+    } else {
+      let bucket = membersByGroup.get(gid);
+      if (!bucket) {
+        bucket = [];
+        membersByGroup.set(gid, bucket);
+      }
+      bucket.push(d);
+    }
+  }
 
   return html`<section id="view-system_sync">
     <div class="columns">
@@ -150,7 +162,7 @@ export function renderSystemGroupsView(store: StudioStore): TemplateResult {
                     groups,
                     (g) => g.id,
                     (g) => {
-                      const members = latterDevices.filter((d) => d.device_group === g.id);
+                      const members = membersByGroup.get(g.id) || [];
                       const isDefault =
                         DEFAULT_DEVICE_GROUP_IDS.has(g.id) || Boolean(g.builtin);
                       const metaParts = [
@@ -194,6 +206,7 @@ export function renderSystemGroupsView(store: StudioStore): TemplateResult {
                             ${members.length
                               ? html`<button
                                   type="button"
+                                  aria-label=${store.t("groups.view_devices_aria", { name: g.name })}
                                   @click=${() => store.openDevicesWithCategory(`group:${g.id}`)}
                                   class="btn btn-text btn-compact"
                                 >
@@ -204,6 +217,7 @@ export function renderSystemGroupsView(store: StudioStore): TemplateResult {
                               ? html`<button
                                   type="button"
                                   id="btn-reset-group-${g.id}"
+                                  aria-label=${store.t("groups.reset_preset_aria", { name: g.name })}
                                   @click=${() =>
                                     store.groups.requestResetDeviceGroup(
                                       g.id,
@@ -234,7 +248,10 @@ export function renderSystemGroupsView(store: StudioStore): TemplateResult {
                   )
                 : html`<p class="empty-state">${store.t("groups.empty_groups")}</p>`}
 
-              <div id="group-box-custom" class="area-presence-box">
+              <div
+                id="group-box-custom"
+                class="area-presence-box${store.isHandoffTarget("group-box-custom") ? " handoff-active" : ""}"
+              >
                 <div class="area-box-head">
                   <div class="area-box-heading">
                     <h3 class="area-box-title">${store.t("groups.custom_summary_title")}</h3>
@@ -251,6 +268,9 @@ export function renderSystemGroupsView(store: StudioStore): TemplateResult {
                       ? html`<button
                           type="button"
                           id="btn-view-custom-devices"
+                          aria-label=${store.t("groups.view_devices_aria", {
+                            name: store.t("common.custom"),
+                          })}
                           @click=${() => store.openDevicesWithCategory("group:custom")}
                           class="btn btn-text btn-compact"
                         >

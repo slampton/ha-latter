@@ -20,6 +20,7 @@ import { fmtNumber } from "../../utils/format.js";
 import {
   createDialogBackdropHandlers,
   handleRadioGroupArrowKey,
+  isDialogSuspended,
   isImeSafeEnter,
 } from "../controls/aria-helpers.js";
 
@@ -187,6 +188,9 @@ export function getOrLoadPhotoPreview(
   if (!url || typeof Image === "undefined") return null;
   const existing = loadedImageCache.get(url);
   if (existing) {
+    // Refresh insertion order for true LRU eviction.
+    loadedImageCache.delete(url);
+    loadedImageCache.set(url, existing);
     if (existing.source && existing.previewWidth > 0 && existing.previewHeight > 0) {
       return existing;
     }
@@ -231,8 +235,7 @@ export function getOrLoadPhotoPreview(
     const natW = img.naturalWidth;
     const natH = img.naturalHeight;
     if (natW <= 0 || natH <= 0) {
-      releaseHtmlImage(img);
-      entry.loadingImg = null;
+      evictLoadedPhotoImage(url);
       return;
     }
     const dims = computeBoundedPreviewDims(natW, natH, MAX_PREVIEW_EDGE_PX);
@@ -584,7 +587,7 @@ function handleCropCanvasKeyDown(
   updateLive: (nextCrop: PhotoCrop, sourceEl: Element) => void,
   commit: (sourceEl: Element) => void,
   announceReset: () => void,
-  announcePan: () => void,
+  announcePan: (nextCrop: PhotoCrop) => void,
   disabled: boolean,
 ): void {
   if (disabled) return;
@@ -619,7 +622,7 @@ function handleCropCanvasKeyDown(
   );
   updateLive(next, canvas);
   commit(canvas);
-  announcePan();
+  announcePan(next);
 }
 
 function renderAspectSwitcher(
@@ -671,6 +674,10 @@ export function renderPhotoUploadDialog(store: StudioStore): TemplateResult {
       store.entity.closePhotoUploadModal();
     }
   };
+  const onClose = (ev: Event): void => {
+    if (isDialogSuspended(ev)) return;
+    close();
+  };
   const backdrop = createDialogBackdropHandlers(close, () =>
     Boolean(store.photoUploadModal.uploading || store.photoUploadModal.creatingCollection),
   );
@@ -684,7 +691,7 @@ export function renderPhotoUploadDialog(store: StudioStore): TemplateResult {
         if (uploadBusy) ev.preventDefault();
         else close();
       }}
-      @close=${close}
+      @close=${onClose}
       @pointerdown=${backdrop.onPointerDown}
       @click=${backdrop.onClick}
       class="studio-dialog photo-dialog"
@@ -808,7 +815,7 @@ export function renderPhotoUploadDialog(store: StudioStore): TemplateResult {
       if (uploadBusy) ev.preventDefault();
       else close();
     }}
-    @close=${close}
+    @close=${onClose}
     @pointerdown=${backdrop.onPointerDown}
     @click=${backdrop.onClick}
     class="studio-dialog photo-dialog"
@@ -830,9 +837,16 @@ export function renderPhotoUploadDialog(store: StudioStore): TemplateResult {
           : nothing}
       </div>
 
+      ${store.modalError
+        ? html`<div role="alert" class="alert alert-danger">
+            <div class="alert-body"><span>${store.modalError}</span></div>
+          </div>`
+        : nothing}
+
       <input
         type="file"
         id="input-photo-upload-files"
+        tabindex="-1"
         accept="image/*"
         multiple
         aria-label=${store.t("photo_upload.choose_files")}
@@ -852,7 +866,7 @@ export function renderPhotoUploadDialog(store: StudioStore): TemplateResult {
           >
             <strong>${store.t("photo_upload.dropzone_title")}</strong>
             <span class="row-description">${store.t("photo_upload.dropzone_hint")}</span>
-            <span class="btn btn-primary btn-compact">${store.t("photo_upload.choose_files")}</span>
+            <span class="btn btn-secondary btn-compact">${store.t("photo_upload.choose_files")}</span>
           </button>`
         : html`<div
             class="crop-stage-wrap"
@@ -867,8 +881,10 @@ export function renderPhotoUploadDialog(store: StudioStore): TemplateResult {
 
             <canvas
               id="latter-upload-crop-canvas"
+              role="application"
               tabindex="0"
               aria-label=${store.t("photo_edit.crop_canvas_aria")}
+              aria-describedby="upload-crop-hint"
               width=${String(canvasSize.width)}
               height=${String(canvasSize.height)}
               @pointerdown=${ptr.onPointerDown}
@@ -900,13 +916,19 @@ export function renderPhotoUploadDialog(store: StudioStore): TemplateResult {
                   updateActiveCropLive,
                   commitActiveCrop,
                   () => store.announcePolite(store.t("photo_edit.crop_centered")),
-                  () => store.announcePolite(store.t("photo_edit.crop_panned")),
+                  (crop) =>
+                    store.announcePolite(
+                      store.t("photo_edit.crop_panned", {
+                        x: Math.round(crop.x * 100),
+                        y: Math.round(crop.y * 100),
+                      }),
+                    ),
                   modal.uploading,
                 )}
               class="crop-canvas ${modal.previewAspect === "round" ? "round" : ""}"
             ></canvas>
 
-            <p class="row-description">${store.t("photo_edit.crop_hint")}</p>
+            <p id="upload-crop-hint" class="row-description">${store.t("photo_edit.crop_hint")}</p>
 
             <div class="crop-controls-row">
               <div class="crop-zoom-control">
@@ -917,7 +939,7 @@ export function renderPhotoUploadDialog(store: StudioStore): TemplateResult {
                   min="1"
                   max="3"
                   step="0.05"
-                  aria-valuetext=${`${(active?.crop.zoom ?? 1).toFixed(2)}×`}
+                  aria-valuetext=${live(`${fmtNumber(active?.crop.zoom ?? 1, store.hass, 2)}×`)}
                   ?disabled=${modal.uploading}
                   .value=${live(String(active?.crop.zoom ?? 1))}
                   @input=${(ev: Event) => {
@@ -930,6 +952,10 @@ export function renderPhotoUploadDialog(store: StudioStore): TemplateResult {
                       ...(curActive?.crop || DEFAULT_PHOTO_CROP),
                       zoom: z,
                     });
+                    inputEl.setAttribute(
+                      "aria-valuetext",
+                      `${fmtNumber(nextCrop.zoom, store.hass, 2)}×`,
+                    );
                     const readout = inputEl.parentElement?.querySelector(".kv-value");
                     if (readout) {
                       readout.textContent = `${nextCrop.zoom.toFixed(2)}×`;
@@ -982,6 +1008,7 @@ export function renderPhotoUploadDialog(store: StudioStore): TemplateResult {
                       aria-label=${store.t("photo_upload.select_staged_aria", {
                         name: item.name,
                       })}
+                      aria-current=${idx === modal.activeIndex ? "true" : nothing}
                       ?disabled=${modal.uploading}
                       @click=${() => {
                         store.photoUploadModal = {
@@ -994,6 +1021,7 @@ export function renderPhotoUploadDialog(store: StudioStore): TemplateResult {
                     >
                       <canvas
                         id=${`latter-upload-thumb-${item.id}`}
+                        aria-hidden="true"
                         width="56"
                         height="56"
                         class="crop-filmstrip-thumb"
@@ -1128,7 +1156,7 @@ export function renderPhotoUploadDialog(store: StudioStore): TemplateResult {
                   <span>
                     ${store.t("photo_upload.uploading_progress", {
                       current: fmtNumber(modal.currentIndex, store.hass, 0),
-                      total: fmtNumber(modal.files.length, store.hass, 0),
+                      total: fmtNumber(modal.totalCount || modal.files.length, store.hass, 0),
                       percent: fmtNumber(modal.currentPercent, store.hass, 0),
                     })}
                   </span>
@@ -1172,6 +1200,10 @@ export function renderPhotoEditDialog(store: StudioStore): TemplateResult {
       store.entity.closePhotoEditModal();
     }
   };
+  const onClose = (ev: Event): void => {
+    if (isDialogSuspended(ev)) return;
+    close();
+  };
   const backdrop = createDialogBackdropHandlers(close, () => store.photoEditModal.busy);
 
   const onCancel = (ev: Event): void => {
@@ -1188,7 +1220,7 @@ export function renderPhotoEditDialog(store: StudioStore): TemplateResult {
       aria-labelledby="latter-photo-edit-title"
       closedby=${modal.busy ? "none" : "any"}
       @cancel=${onCancel}
-      @close=${close}
+      @close=${onClose}
       @pointerdown=${backdrop.onPointerDown}
       @click=${backdrop.onClick}
       class="studio-dialog photo-dialog"
@@ -1250,7 +1282,7 @@ export function renderPhotoEditDialog(store: StudioStore): TemplateResult {
     aria-labelledby="latter-photo-edit-title"
     closedby=${modal.busy ? "none" : "any"}
     @cancel=${onCancel}
-    @close=${close}
+    @close=${onClose}
     @pointerdown=${backdrop.onPointerDown}
     @click=${backdrop.onClick}
     class="studio-dialog photo-dialog"
@@ -1270,6 +1302,12 @@ export function renderPhotoEditDialog(store: StudioStore): TemplateResult {
           : nothing}
       </div>
 
+      ${store.modalError
+        ? html`<div role="alert" class="alert alert-danger">
+            <div class="alert-body"><span>${store.modalError}</span></div>
+          </div>`
+        : nothing}
+
       ${uploaded
         ? html`<div class="crop-stage-wrap">
               ${renderAspectSwitcher(store, modal.previewAspect, (nextAspect) => {
@@ -1279,8 +1317,10 @@ export function renderPhotoEditDialog(store: StudioStore): TemplateResult {
 
               <canvas
                 id="latter-edit-crop-canvas"
+                role="application"
                 tabindex="0"
                 aria-label=${store.t("photo_edit.crop_canvas_aria")}
+                aria-describedby="edit-crop-hint"
                 width=${String(canvasSize.width)}
                 height=${String(canvasSize.height)}
                 @pointerdown=${ptr.onPointerDown}
@@ -1303,13 +1343,19 @@ export function renderPhotoEditDialog(store: StudioStore): TemplateResult {
                     updateEditCropLive,
                     commitEditCrop,
                     () => store.announcePolite(store.t("photo_edit.crop_centered")),
-                    () => store.announcePolite(store.t("photo_edit.crop_panned")),
+                    (crop) =>
+                      store.announcePolite(
+                        store.t("photo_edit.crop_panned", {
+                          x: Math.round(crop.x * 100),
+                          y: Math.round(crop.y * 100),
+                        }),
+                      ),
                     modal.busy || !uploaded,
                   )}
                 class="crop-canvas ${modal.previewAspect === "round" ? "round" : ""}"
               ></canvas>
 
-              <p class="row-description">${store.t("photo_edit.crop_hint")}</p>
+              <p id="edit-crop-hint" class="row-description">${store.t("photo_edit.crop_hint")}</p>
 
               <div class="crop-controls-row">
                 <div class="crop-zoom-control">
@@ -1320,13 +1366,17 @@ export function renderPhotoEditDialog(store: StudioStore): TemplateResult {
                     min="1"
                     max="3"
                     step="0.05"
-                    aria-valuetext=${`${modal.crop.zoom.toFixed(2)}×`}
+                    aria-valuetext=${live(`${fmtNumber(modal.crop.zoom, store.hass, 2)}×`)}
                     ?disabled=${modal.busy}
                     .value=${live(String(modal.crop.zoom))}
                     @input=${(ev: Event) => {
                       const inputEl = ev.currentTarget as HTMLInputElement;
                       const z = Number(inputEl.value) || 1;
                       const nextCrop = normalizePhotoCrop({ ...store.photoEditModal.crop, zoom: z });
+                      inputEl.setAttribute(
+                        "aria-valuetext",
+                        `${fmtNumber(nextCrop.zoom, store.hass, 2)}×`,
+                      );
                       const readout = inputEl.parentElement?.querySelector(".kv-value");
                       if (readout) {
                         readout.textContent = `${nextCrop.zoom.toFixed(2)}×`;

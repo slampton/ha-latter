@@ -8,7 +8,9 @@
  *   `.loading-state` skeleton during `store.deviceLoading`, and shared `renderConfirmDialog`.
  */
 
-import { renderConfirmDialog, syncDialogElement } from "./components/controls.js";
+import { renderConfirmDialog } from "./components/controls.js";
+import { clearComboboxState } from "./components/controls/combobox.js";
+import { cancelActiveSortableDrag } from "./components/controls/sortable-lists.js";
 import { renderStudioDialogs, syncStudioDialogs } from "./components/dialogs.js";
 import { DEVICE_VIEW_SLUGS, SYSTEM_VIEW_SLUGS } from "./constants.js";
 import type { StudioTranslationKey } from "./i18n/index.js";
@@ -63,19 +65,42 @@ export class LatterStudio extends LitElement {
   private _panel: Record<string, unknown> | null = null;
   private _routeInitialized = false;
   private _lastRouteHeadingKey = "";
+  private _lastLocaleSig = "";
+  private _lastModalOpenSig = "";
 
   constructor() {
     super();
     this.store = new StudioStore(this);
+    this.store.registerUiControlHooks({
+      cancelSortableDrag: cancelActiveSortableDrag,
+      clearCombobox: clearComboboxState,
+    });
     this.addController(this.store);
   }
 
+  private _upgradeProperty(prop: "hass" | "narrow" | "route" | "panel"): void {
+    if (Object.prototype.hasOwnProperty.call(this, prop)) {
+      const value = this[prop];
+      delete (this as unknown as Record<string, unknown>)[prop];
+      (this as unknown as Record<string, unknown>)[prop] = value;
+    }
+  }
+
   override connectedCallback(): void {
+    this._upgradeProperty("hass");
+    this._upgradeProperty("narrow");
+    this._upgradeProperty("route");
+    this._upgradeProperty("panel");
     if (!this._routeInitialized) {
       this._routeInitialized = true;
-      this._applyRoute();
+      this._applyRoute({ subscribe: false });
     }
     super.connectedCallback();
+  }
+
+  override disconnectedCallback(): void {
+    this._lastModalOpenSig = "";
+    super.disconnectedCallback();
   }
 
   private _syncShowMenu(h: HomeAssistant | null): void {
@@ -93,7 +118,14 @@ export class LatterStudio extends LitElement {
       this.toggleAttribute("dark", dark);
     }
     this._syncShowMenu(h);
+    const loc = h?.locale;
+    const localeSig = `${loc?.language ?? h?.language ?? ""}|${loc?.time_format ?? ""}|${loc?.number_format ?? ""}|${loc?.date_format ?? ""}|${h?.config?.unit_system?.length ?? ""}`;
+    const localeChanged = Boolean(this._lastLocaleSig && this._lastLocaleSig !== localeSig);
+    this._lastLocaleSig = localeSig;
     this.store.setHass(h);
+    if (localeChanged) {
+      this.requestUpdate();
+    }
   }
 
   get hass(): HomeAssistant | null {
@@ -132,8 +164,28 @@ export class LatterStudio extends LitElement {
     return this._route;
   }
 
-  private _applyRoute(): void {
-    this.store.applyRoute(this._route);
+  private _applyRoute(options?: { subscribe?: boolean }): void {
+    this.store.applyRoute(this._route, options);
+  }
+
+  private _computeModalOpenSig(): string {
+    const s = this.store;
+    return [
+      s.confirmModal.open,
+      s.resetModal.open,
+      s.addBleModal.open,
+      s.colorWheelModal.open,
+      s.saveGroupModal.open,
+      s.appConfigModal.open,
+      s.cameraConfigModal.open,
+      s.shortcutModal.open,
+      s.photoUploadModal.open,
+      s.photoEditModal.open,
+      s.mediaImportModal.open,
+      s.photoPickerModal.open,
+    ]
+      .map((open) => (open ? "1" : "0"))
+      .join("");
   }
 
   private _onNavLinkClick(ev: MouseEvent, navigate: () => void): void {
@@ -192,11 +244,17 @@ export class LatterStudio extends LitElement {
 
   protected override updated(_changedProperties: PropertyValues): void {
     const root = this.renderRoot as ShadowRoot;
-    syncStudioDialogs(root, this.store);
-    const confirmDlg = root.getElementById(
-      "latter-confirm-modal",
-    ) as HTMLDialogElement | null;
-    syncDialogElement(confirmDlg, this.store.confirmModal.open);
+    const modalSig = this._computeModalOpenSig();
+    const modalSigChanged = modalSig !== this._lastModalOpenSig;
+    this._lastModalOpenSig = modalSig;
+    if (
+      modalSigChanged ||
+      this.store.colorWheelModal.open ||
+      this.store.photoUploadModal.open ||
+      this.store.photoEditModal.open
+    ) {
+      syncStudioDialogs(root, this.store, { syncOpenStates: modalSigChanged });
+    }
 
     const toastEl = root.getElementById("studio-toast") as HTMLElement | null;
     if (toastEl && typeof toastEl.showPopover === "function") {
@@ -219,16 +277,27 @@ export class LatterStudio extends LitElement {
 
     const routeKey = `${this.store.currentScope}|${this.store.currentViewId}|${this.store.activeSubentryId}`;
     if (this._lastRouteHeadingKey && this._lastRouteHeadingKey !== routeKey) {
-      this.store.announcePolite(titleText);
+      this.store.recordPoliteAnnouncementSilent(titleText);
       const activeEl = root.activeElement as HTMLElement | null;
-      if (activeEl && activeEl.classList?.contains("nav-btn")) {
-        const headingEl = root.getElementById(
-          "unified-page-title",
-        ) as HTMLElement | null;
+      const docActive = document.activeElement;
+      const shouldFocusHeading =
+        Boolean(
+          activeEl &&
+            (activeEl.classList?.contains("nav-btn") ||
+              activeEl.classList?.contains("scope-tab")),
+        ) ||
+        (!activeEl && (!docActive || docActive === document.body || docActive === this));
+      if (shouldFocusHeading && !this.store.hasOpenModal) {
+        const headingEl = root.getElementById("unified-page-title") as HTMLElement | null;
         headingEl?.focus?.({ preventScroll: true });
       }
     }
     this._lastRouteHeadingKey = routeKey;
+
+    const politeEl = root.getElementById("studio-live-polite");
+    if (politeEl && politeEl.textContent !== this.store.politeAnnouncement) {
+      politeEl.textContent = this.store.politeAnnouncement;
+    }
   }
 
   private _renderDeviceNav(): TemplateResult {
@@ -289,18 +358,8 @@ export class LatterStudio extends LitElement {
           id="tab-scope-device"
           href="/latter/devices"
           aria-current=${isDeviceScope ? "true" : nothing}
-          @click=${(ev: MouseEvent) => {
-            if (
-              ev.button === 0 &&
-              !ev.metaKey &&
-              !ev.ctrlKey &&
-              !ev.shiftKey &&
-              !ev.altKey
-            ) {
-              ev.preventDefault();
-              this.store.openDevicesLanding();
-            }
-          }}
+          @click=${(ev: MouseEvent) =>
+            this._onNavLinkClick(ev, () => this.store.openDevicesLanding())}
           class="scope-tab ${isDeviceScope ? "active" : ""}"
         >
           ${this.store.t("nav.devices")}
@@ -309,18 +368,8 @@ export class LatterStudio extends LitElement {
           id="tab-scope-system"
           href="/latter/system/overview"
           aria-current=${!isDeviceScope ? "true" : nothing}
-          @click=${(ev: MouseEvent) => {
-            if (
-              ev.button === 0 &&
-              !ev.metaKey &&
-              !ev.ctrlKey &&
-              !ev.shiftKey &&
-              !ev.altKey
-            ) {
-              ev.preventDefault();
-              this.store.setScope("system");
-            }
-          }}
+          @click=${(ev: MouseEvent) =>
+            this._onNavLinkClick(ev, () => this.store.setScope("system"))}
           class="scope-tab ${!isDeviceScope ? "active" : ""}"
         >
           ${this.store.t("nav.system")}
@@ -432,9 +481,7 @@ export class LatterStudio extends LitElement {
         aria-live="polite"
         aria-atomic="true"
         class="sr-only"
-      >
-        ${this.store.politeAnnouncement}
-      </div>
+      ></div>
       <div
         id="studio-live-assertive"
         role="alert"
@@ -554,12 +601,12 @@ export class LatterStudio extends LitElement {
         overlay: this.store.localeOverlay,
       })}
 
-      ${this.store.toastMessage
+      ${this.store.toastMessage && !this.store.hasOpenModal
         ? html`<div
             id="studio-toast"
             popover="manual"
-            role="status"
-            aria-live="polite"
+            @focusin=${() => this.store.pauseToastTimer()}
+            @focusout=${() => this.store.resumeToastTimer()}
             class="toast ${this.store.toastIsError ? "error" : ""}"
           >
             <span>${this.store.toastMessage}</span>

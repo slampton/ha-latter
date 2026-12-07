@@ -1576,7 +1576,18 @@ async def test_system_commands_presence_illuminance_updates_and_onboarding(
         assert res_dis and res_dis["success"] is True
 
         await _sys("calibrate_area_illuminance", {})
-        assert conn.errors[-1][1] == "failed"
+        assert conn.errors[-1][1] == "command_failed"
+        conn.errors.clear()
+
+        # Timeout on recorder stats query returns command_failed
+        with monkeypatch.context() as mp:
+            mp.setattr(
+                system_commands,
+                "_async_fetch_illuminance_stats",
+                AsyncMock(side_effect=TimeoutError()),
+            )
+            await _sys("calibrate_area_illuminance", {})
+        assert conn.errors[-1][1] == "command_failed"
         conn.errors.clear()
 
         # Empty stats -> skipped (1333-1334) and not calibrated (1351)

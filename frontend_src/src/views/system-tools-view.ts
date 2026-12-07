@@ -31,8 +31,24 @@ export function renderSystemToolsView(store: StudioStore): TemplateResult {
     : !latterDevices.length
       ? store.t("tools_sys.doorbell_desc_no_dev")
       : store.t("tools_sys.doorbell_desc_ready", { camera: primaryCamera });
-  const hasSystemPin = Boolean(data?.has_security_pin);
+  const hasSystemPin = store.hasSystemSecurityPin;
   const isBroadcast = store.announceMode === "broadcast";
+  const displayDevices = latterDevices.filter((d) => d.has_display !== false);
+  const effectiveAnnounceTarget =
+    isBroadcast && store.announceTarget !== "all" && store.announceTarget !== "occupied_areas"
+      ? "all"
+      : store.announceTarget;
+  const setAnnounceMode = (next: "notify" | "broadcast"): void => {
+    store.announceMode = next;
+    if (
+      next === "broadcast" &&
+      store.announceTarget !== "all" &&
+      store.announceTarget !== "occupied_areas"
+    ) {
+      store.announceTarget = "all";
+    }
+    store.host.requestUpdate();
+  };
 
   const sysInfo = data?.system_info;
   const haVer = sysInfo?.ha_version || store.hass?.config?.version || store.t("common.unknown");
@@ -59,10 +75,7 @@ export function renderSystemToolsView(store: StudioStore): TemplateResult {
                   ev,
                   ["notify", "broadcast"] as const,
                   store.announceMode,
-                  (next) => {
-                    store.announceMode = next;
-                    store.host.requestUpdate();
-                  },
+                  setAnnounceMode,
                   (next) => `[data-mode="${next}"]`,
                 )}
               class="segmented"
@@ -72,10 +85,7 @@ export function renderSystemToolsView(store: StudioStore): TemplateResult {
                 data-mode="notify"
                 tabindex=${!isBroadcast ? "0" : "-1"}
                 aria-checked=${String(!isBroadcast)}
-                @click=${() => {
-                  store.announceMode = "notify";
-                  store.host.requestUpdate();
-                }}
+                @click=${() => setAnnounceMode("notify")}
                 role="radio"
               >
                 ${store.t("tools_sys.screen_notification")}
@@ -85,10 +95,7 @@ export function renderSystemToolsView(store: StudioStore): TemplateResult {
                 data-mode="broadcast"
                 tabindex=${isBroadcast ? "0" : "-1"}
                 aria-checked=${String(isBroadcast)}
-                @click=${() => {
-                  store.announceMode = "broadcast";
-                  store.host.requestUpdate();
-                }}
+                @click=${() => setAnnounceMode("broadcast")}
                 role="radio"
               >
                 ${store.t("tools_sys.voice_broadcast")}
@@ -99,30 +106,34 @@ export function renderSystemToolsView(store: StudioStore): TemplateResult {
               <label for="ann-target">${store.t("tools_sys.target_label")}</label>
               <select
                 id="ann-target"
-                .value=${live(store.announceTarget)}
+                .value=${live(effectiveAnnounceTarget)}
                 @change=${(ev: Event) => {
                   store.announceTarget = (ev.currentTarget as HTMLSelectElement).value || "all";
                   store.host.requestUpdate();
                 }}
               >
-                <option value="all" .selected=${live(store.announceTarget === "all")}>
-                  ${store.t("tools_sys.all_displays")}
+                <option value="all" .selected=${live(effectiveAnnounceTarget === "all")}>
+                  ${isBroadcast
+                    ? store.t("tools_sys.all_broadcast_speakers")
+                    : store.t("tools_sys.all_displays")}
                 </option>
                 <option
                   value="occupied_areas"
-                  .selected=${live(store.announceTarget === "occupied_areas")}
+                  .selected=${live(effectiveAnnounceTarget === "occupied_areas")}
                 >
                   ${store.t("tools_sys.occupied_areas_only")}
                 </option>
-                ${latterDevices.map(
-                  (d) =>
-                    html`<option
-                      value=${d.device_slug}
-                      .selected=${live(store.announceTarget === d.device_slug)}
-                    >
-                      ${store.t("tools_sys.device_prefix", { title: d.title })}
-                    </option>`,
-                )}
+                ${!isBroadcast
+                  ? displayDevices.map(
+                      (d) =>
+                        html`<option
+                          value=${d.device_slug}
+                          .selected=${live(effectiveAnnounceTarget === d.device_slug)}
+                        >
+                          ${store.t("tools_sys.device_prefix", { title: d.title })}
+                        </option>`,
+                    )
+                  : nothing}
               </select>
             </div>
 
@@ -282,81 +293,85 @@ export function renderSystemToolsView(store: StudioStore): TemplateResult {
         <details
           id="card-system-logs"
           ?open=${store.logsOpen}
-          @toggle=${(ev: Event) =>
-            store.tools.onToggleLogsDetails((ev.currentTarget as HTMLDetailsElement).open)}
+          @toggle=${(ev: Event) => {
+            store.tools.onToggleLogsDetails((ev.currentTarget as HTMLDetailsElement).open);
+            store.host.requestUpdate();
+          }}
           class="card"
         >
           <summary class="card-header">
-            <div class="card-heading">
+            <span class="card-heading">
               <span class="card-title">${store.t("card.system_device_logs")}</span>
-            </div>
+            </span>
           </summary>
-          <div class="card-content stack">
-            <div class="input-action-row">
-              <select
-                aria-label=${store.t("tools_sys.logs_filter_aria")}
-                .value=${live(store.logFilter)}
-                @change=${(ev: Event) => {
-                  store.logFilter = (ev.currentTarget as HTMLSelectElement).value || "all";
-                  store.host.requestUpdate();
-                }}
-              >
-                <option value="all" .selected=${live(store.logFilter === "all")}>
-                  ${store.t("tools_sys.logs_all")}
-                </option>
-                <option value="latter" .selected=${live(store.logFilter === "latter")}>
-                  ${store.t("tools_sys.logs_studio")}
-                </option>
-                <option value="errors" .selected=${live(store.logFilter === "errors")}>
-                  ${store.t("tools_sys.logs_errors")}
-                </option>
-                ${allDevices.map(
-                  (d) =>
-                    html`<option
-                      value=${`device:${d.device_slug}`}
-                      .selected=${live(store.logFilter === `device:${d.device_slug}`)}
-                    >
-                      ${store.t("tools_sys.device_prefix", { title: d.title })}
-                    </option>`,
-                )}
-              </select>
-              <button
-                type="button"
-                @click=${() => void store.refreshState({ includeLogs: true })}
-                class="btn btn-secondary btn-compact"
-              >
-                ${store.t("tools_sys.refresh_logs")}
-              </button>
-              <button
-                type="button"
-                @click=${() => void store.tools.copyLogsToClipboard()}
-                class="btn btn-secondary btn-compact"
-              >
-                ${store.t("tools_sys.copy_logs")}
-              </button>
-              <button
-                type="button"
-                id="btn-clear-internal-logs"
-                @click=${() => void store.tools.clearInternalLogs()}
-                class="btn btn-text btn-compact"
-              >
-                ${store.t("tools_sys.clear_logs")}
-              </button>
-              <button
-                type="button"
-                @click=${() => store.openHaPage("/config/logs")}
-                class="btn btn-text btn-compact"
-              >
-                ${store.t("action.open_ha_logs")}
-              </button>
-            </div>
-            <pre
-              tabindex="0"
-              role="region"
-              aria-label=${store.t("tools_sys.logs_output_aria")}
-              class="log-output"
-            >${store.tools.formatVisibleLogs()}</pre>
-          </div>
+          ${store.logsOpen
+            ? html`<div class="card-content stack">
+                <div class="input-action-row">
+                  <select
+                    aria-label=${store.t("tools_sys.logs_filter_aria")}
+                    .value=${live(store.logFilter)}
+                    @change=${(ev: Event) => {
+                      store.logFilter = (ev.currentTarget as HTMLSelectElement).value || "all";
+                      store.host.requestUpdate();
+                    }}
+                  >
+                    <option value="all" .selected=${live(store.logFilter === "all")}>
+                      ${store.t("tools_sys.logs_all")}
+                    </option>
+                    <option value="latter" .selected=${live(store.logFilter === "latter")}>
+                      ${store.t("tools_sys.logs_studio")}
+                    </option>
+                    <option value="errors" .selected=${live(store.logFilter === "errors")}>
+                      ${store.t("tools_sys.logs_errors")}
+                    </option>
+                    ${allDevices.map(
+                      (d) =>
+                        html`<option
+                          value=${`device:${d.device_slug}`}
+                          .selected=${live(store.logFilter === `device:${d.device_slug}`)}
+                        >
+                          ${store.t("tools_sys.device_prefix", { title: d.title })}
+                        </option>`,
+                    )}
+                  </select>
+                  <button
+                    type="button"
+                    @click=${() => void store.refreshState({ includeLogs: true })}
+                    class="btn btn-secondary btn-compact"
+                  >
+                    ${store.t("tools_sys.refresh_logs")}
+                  </button>
+                  <button
+                    type="button"
+                    @click=${() => void store.tools.copyLogsToClipboard()}
+                    class="btn btn-secondary btn-compact"
+                  >
+                    ${store.t("tools_sys.copy_logs")}
+                  </button>
+                  <button
+                    type="button"
+                    id="btn-clear-internal-logs"
+                    @click=${() => void store.tools.clearInternalLogs()}
+                    class="btn btn-text btn-compact"
+                  >
+                    ${store.t("tools_sys.clear_logs")}
+                  </button>
+                  <button
+                    type="button"
+                    @click=${() => store.openHaPage("/config/logs")}
+                    class="btn btn-text btn-compact"
+                  >
+                    ${store.t("action.open_ha_logs")}
+                  </button>
+                </div>
+                <pre
+                  tabindex="0"
+                  role="region"
+                  aria-label=${store.t("tools_sys.logs_output_aria")}
+                  class="log-output"
+                >${store.tools.formatVisibleLogs()}</pre>
+              </div>`
+            : nothing}
         </details>
       </div>
 
@@ -458,8 +473,10 @@ export function renderSystemToolsView(store: StudioStore): TemplateResult {
           id: "card-perimeter-security",
           handoffActive: store.isHandoffTarget("card-perimeter-security"),
           title: store.t("card.perimeter_security_signing"),
+          subtitle: store.t("tools_sys.security_signing_subtitle"),
           contentClass: "settings-list",
           body: html`${renderSettingsRow({
+              forId: "sys-security-pin-input",
               label: store.t("tools_sys.system_pin_label"),
               description: store.t("tools_sys.system_pin_desc"),
               stacked: true,
@@ -478,7 +495,6 @@ export function renderSystemToolsView(store: StudioStore): TemplateResult {
                   inputmode="numeric"
                   pattern="[0-9]*"
                   autocomplete="new-password"
-                  aria-label=${store.t("tools_sys.system_pin_aria")}
                   placeholder=${hasSystemPin
                     ? store.t("tools_sys.pin_replace_placeholder")
                     : store.t("tools_sys.pin_digits_placeholder")}
@@ -541,6 +557,7 @@ export function renderSystemToolsView(store: StudioStore): TemplateResult {
 
         ${renderCard({
           id: "card-support-diagnostics",
+          handoffActive: store.isHandoffTarget("card-support-diagnostics"),
           title: store.t("card.support_diagnostics"),
           subtitle: store.t("card.support_subtitle"),
           contentClass: "stack",
@@ -585,7 +602,7 @@ export function renderSystemToolsView(store: StudioStore): TemplateResult {
                 <span>${store.t("support.managed_devices")}</span>
                 <strong>${store.t("support.managed_devices_value", {
                   total: allDevices.length,
-                  displays: latterDevices.length,
+                  displays: displayDevices.length,
                   trackers: bleTagCount,
                 })}</strong>
               </div>

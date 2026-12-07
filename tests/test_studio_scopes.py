@@ -656,6 +656,68 @@ class TestEntityActionRestrictions(unittest.TestCase):
                 {"option": "Analog", "action": "unlock"}, scope.DEVICE_ENTITY_VERBS
             )
 
+    def test_device_identity_and_system_remote_volume_cleaners(self) -> None:
+        """Validate ble_beacon_uuid, entity domain prefixes, remotes_list, and strict volume_overrides."""
+        ok_dev = settings.clean_device_settings(
+            {
+                "ble_beacon_uuid": "e2c56db5-dffb-48d2-b060-d0f5a71096e1",
+                "default_speaker": "media_player.kitchen",
+                "ma_player_entity": "media_player.kitchen_ma",
+                "assigned_person": "person.alex",
+            }
+        )
+        self.assertEqual(ok_dev["ble_beacon_uuid"], "E2C56DB5-DFFB-48D2-B060-D0F5A71096E1")
+        self.assertEqual(ok_dev["default_speaker"], "media_player.kitchen")
+        self.assertEqual(ok_dev["ma_player_entity"], "media_player.kitchen_ma")
+        self.assertEqual(ok_dev["assigned_person"], "person.alex")
+
+        for bad_dev in (
+            {"ble_beacon_uuid": "not-a-uuid"},
+            {"default_speaker": "light.kitchen"},
+            {"ma_player_entity": "sensor.speaker"},
+            {"assigned_person": "device_tracker.phone"},
+        ):
+            with self.assertRaises(settings.SettingsScopeError):
+                settings.clean_device_settings(bad_dev)
+
+        ok_sys = settings.clean_system_settings(
+            {"remotes_list": ["remote.living_tv", "media_player.apple_tv"]}
+        )
+        self.assertEqual(ok_sys["remotes_list"], ["remote.living_tv", "media_player.apple_tv"])
+        for bad_sys in (
+            {"remotes_list": "remote.living_tv"},
+            {"remotes_list": ["light.lamp"]},
+            {"volume_overrides": "bad"},
+        ):
+            with self.assertRaises(settings.SettingsScopeError):
+                settings.clean_system_settings(bad_sys)
+
+    def test_section_token_gate_ble_discovery_bucket(self) -> None:
+        """SectionTokenGate invalidates discovered_ble_devices on 10s ble_discovery_bucket change."""
+        gate = scope.SectionTokenGate()
+        base_kw = dict(
+            wallpaper_token=1,
+            hmac_secret=b"k",
+            utc_day=100,
+            system_config_rev=1,
+            subentry_id="sub_1",
+            device_config_rev=1,
+            active_wallpaper_id="",
+            display_shape="circle",
+            language="en",
+            locales_loaded=True,
+            registry_rev=1,
+            ble_dirty_rev=1,
+            coordinator_ids=("sub_1",),
+            controls_signature=(),
+        )
+        snap1 = scope.SubscriptionTokenSnapshot(**base_kw, ble_discovery_bucket=10)
+        gate.record_initial(snap1, {"discovered_ble_devices": []})
+        self.assertIn("discovered_ble_devices", gate.compute_skip_sections(snap1))
+
+        snap2 = scope.SubscriptionTokenSnapshot(**base_kw, ble_discovery_bucket=11)
+        self.assertNotIn("discovered_ble_devices", gate.compute_skip_sections(snap2))
+
 
 if __name__ == "__main__":
     unittest.main()

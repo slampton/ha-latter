@@ -37,6 +37,7 @@ export class ToolsController implements ToolsControllerContract {
   // ---------- Shared Confirmation Dialog (`D-064`) ----------
 
   openConfirm(opts: OpenConfirmOptions): void {
+    this.store.modalError = "";
     this.store.confirmModal = {
       open: true,
       kind: opts.kind || "confirm",
@@ -56,6 +57,7 @@ export class ToolsController implements ToolsControllerContract {
 
   closeConfirm(): void {
     if (this.store.confirmModal.busy) return;
+    this.store.modalError = "";
     this.store.confirmModal = emptyConfirmModalState();
     this.store.host.requestUpdate();
   }
@@ -142,10 +144,14 @@ export class ToolsController implements ToolsControllerContract {
       fromScope === "system"
         ? (this.store.state?.system_devices || []).filter((d) => d.kind !== "ble_tag").length
         : 1;
+    const bodyKey =
+      fromScope === "device" && this.store.hasSystemSecurityPin
+        ? "confirm.clear_device_pin.body"
+        : "confirm.clear_pin.body";
     this.openConfirm({
       kind: "clear_pin",
       title: this.store.t("confirm.clear_pin.title"),
-      consequence: this.store.t("confirm.clear_pin.body"),
+      consequence: this.store.t(bodyKey),
       confirmLabel: this.store.t("confirm.clear_pin.confirm"),
       danger: true,
       blastRadiusCount: displayCount > 0 ? displayCount : null,
@@ -255,7 +261,7 @@ export class ToolsController implements ToolsControllerContract {
       : "—";
     const studioRev = String(info?.studio_rev ?? STUDIO_REV);
     const devs = this.store.state?.system_devices || [];
-    const displayCount = devs.filter((d) => d.kind !== "ble_tag").length;
+    const displayCount = devs.filter((d) => d.kind !== "ble_tag" && d.has_display !== false).length;
     const bleTagCount = devs.filter((d) => d.kind === "ble_tag").length;
     return [
       `Home Assistant: ${haVer}`,
@@ -280,6 +286,7 @@ export class ToolsController implements ToolsControllerContract {
   // ---------- Color Wheel Modal (per-store `painted` flag) ----------
 
   openColorWheelModal(targetScope: StudioScope): void {
+    this.store.modalError = "";
     const initial =
       targetScope === "device" && isValidHexColor(this.store.state?.config?.device_custom_color)
         ? String(this.store.state?.config?.device_custom_color).toUpperCase()
@@ -296,6 +303,7 @@ export class ToolsController implements ToolsControllerContract {
   }
 
   closeColorWheelModal(): void {
+    this.store.modalError = "";
     this.store.colorWheelModal = {
       ...this.store.colorWheelModal,
       open: false,
@@ -383,6 +391,7 @@ export class ToolsController implements ToolsControllerContract {
 
   openResetDeviceModal(): void {
     if (!this.store.activeSubentryId) return;
+    this.store.modalError = "";
     const isBleTag = this.store.state?.config?.kind === "ble_tag";
     this.store.resetModal = {
       open: true,
@@ -394,6 +403,7 @@ export class ToolsController implements ToolsControllerContract {
   }
 
   closeResetDeviceModal(): void {
+    this.store.modalError = "";
     this.store.resetModal = { ...this.store.resetModal, open: false, busy: false };
     this.store.host.requestUpdate();
   }
@@ -426,6 +436,7 @@ export class ToolsController implements ToolsControllerContract {
   // ---------- Discovered Devices: Adopt, Ignore, & Add BLE Tag ----------
 
   openAddBleModal(prefill?: { name?: string; address?: string }): void {
+    this.store.modalError = "";
     this.store.addBleModal = {
       open: true,
       candidateAddr: prefill?.address || "",
@@ -439,6 +450,7 @@ export class ToolsController implements ToolsControllerContract {
   }
 
   closeAddBleModal(): void {
+    this.store.modalError = "";
     this.store.addBleModal = { ...this.store.addBleModal, open: false, busy: false };
     this.store.host.requestUpdate();
   }

@@ -24,6 +24,7 @@ import { fmtNumber } from "../../utils/format.js";
 import {
   createDialogBackdropHandlers,
   handleRadioGroupArrowKey,
+  isDialogSuspended,
 } from "../controls/aria-helpers.js";
 
 const PICKER_PAGE_SIZE = 36;
@@ -34,6 +35,10 @@ export function renderPhotoPickerDialog(store: StudioStore): TemplateResult {
     if (store.photoPickerModal.open && !store.photoPickerModal.busy) {
       store.entity.closePhotoPickerModal();
     }
+  };
+  const onClose = (ev: Event): void => {
+    if (isDialogSuspended(ev)) return;
+    close();
   };
   const backdrop = createDialogBackdropHandlers(close, () => store.photoPickerModal.busy);
 
@@ -51,7 +56,7 @@ export function renderPhotoPickerDialog(store: StudioStore): TemplateResult {
       aria-labelledby="latter-photo-picker-title"
       closedby=${modal.busy ? "none" : "any"}
       @cancel=${onCancel}
-      @close=${close}
+      @close=${onClose}
       @pointerdown=${backdrop.onPointerDown}
       @click=${backdrop.onClick}
       class="studio-dialog photo-dialog"
@@ -69,9 +74,12 @@ export function renderPhotoPickerDialog(store: StudioStore): TemplateResult {
       : store.state?.system_wallpapers) || [];
   const collections = store.state?.photo_collections || [];
 
-  const filteredPhotos = filterLibraryPhotos(allPhotos, modal.filterCollection, modal.search, {
-    excludeDynamic: isScreensaver,
-  });
+  const isCollectionMode = modal.mode === "collection";
+  const filteredPhotos = isCollectionMode
+    ? []
+    : filterLibraryPhotos(allPhotos, modal.filterCollection, modal.search, {
+        excludeDynamic: isScreensaver,
+      });
   const totalPickerPages = Math.max(1, Math.ceil(filteredPhotos.length / PICKER_PAGE_SIZE));
   const curPickerPage = Math.max(1, Math.min(modal.page || 1, totalPickerPages));
   const pagePhotos = filteredPhotos.slice(
@@ -79,12 +87,11 @@ export function renderPhotoPickerDialog(store: StudioStore): TemplateResult {
     curPickerPage * PICKER_PAGE_SIZE,
   );
 
-  const collectionPreviewPhotos = filterLibraryPhotos(
-    allPhotos,
-    modal.collectionId || VIRTUAL_COLLECTION_ALL,
-    "",
-    { excludeDynamic: isScreensaver },
-  );
+  const collectionPreviewPhotos = isCollectionMode
+    ? filterLibraryPhotos(allPhotos, modal.collectionId || VIRTUAL_COLLECTION_ALL, "", {
+        excludeDynamic: isScreensaver,
+      })
+    : [];
 
   const validSelectedIds = filterEligiblePhotoIds(modal.selectedIds, allPhotos, isScreensaver);
   const selectedSet = new Set(validSelectedIds);
@@ -139,7 +146,7 @@ export function renderPhotoPickerDialog(store: StudioStore): TemplateResult {
     aria-labelledby="latter-photo-picker-title"
     closedby=${modal.busy ? "none" : "any"}
     @cancel=${onCancel}
-    @close=${close}
+    @close=${onClose}
     @pointerdown=${backdrop.onPointerDown}
     @click=${backdrop.onClick}
     class="studio-dialog photo-dialog"
@@ -351,14 +358,14 @@ export function renderPhotoPickerDialog(store: StudioStore): TemplateResult {
                       ${thumbSrc
                         ? html`<img
                             src=${thumbSrc}
-                            alt=${photo.name || photo.id}
+                            alt=""
                             loading="lazy"
                             decoding="async"
                             width="56"
                             height="56"
                             class="photo-picker-thumb ${shapeClass}"
                           />`
-                        : html`<div class="photo-picker-thumb ${shapeClass}" aria-hidden="true"></div>`}
+                        : html`<span class="photo-picker-thumb ${shapeClass}" aria-hidden="true"></span>`}
                       <span class="photo-picker-name">${photo.name || photo.id}</span>
                       ${isPhotoDynamic(photo)
                         ? html`<span class="chip chip-primary">
@@ -369,7 +376,10 @@ export function renderPhotoPickerDialog(store: StudioStore): TemplateResult {
                   })}
                 </div>
                 ${totalPickerPages > 1
-                  ? html`<div class="photo-pagination" role="navigation" aria-label="Pages">
+                  ? html`<nav
+                      aria-label=${store.t("common.pagination_nav_aria")}
+                      class="photo-pagination"
+                    >
                       <span class="row-description">
                         ${store.t("photos.page_status", {
                           start: fmtNumber(
@@ -417,7 +427,7 @@ export function renderPhotoPickerDialog(store: StudioStore): TemplateResult {
                           ${store.t("photos.next_page")}
                         </button>
                       </div>
-                    </div>`
+                    </nav>`
                   : nothing}`}
           </div>`}
 

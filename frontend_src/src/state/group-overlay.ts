@@ -209,9 +209,12 @@ export function overlayPendingDeviceSummariesOnSystemDevices(
 export function overlayDevicePrefsOnSections(
   payload: StudioStatePayload,
   rawPatch: Record<string, unknown>,
+  skipGroupExpansion = false,
 ): Record<string, unknown> {
   if (!rawPatch || Object.keys(rawPatch).length === 0) return {};
-  const expanded = computeExpandedDevicePatch(payload, rawPatch);
+  const expanded = skipGroupExpansion
+    ? { ...rawPatch }
+    : computeExpandedDevicePatch(payload, rawPatch);
 
   payload.config = {
     ...payload.config,
@@ -227,9 +230,17 @@ export function overlayDevicePrefsOnSections(
     );
   }
   if (payload.device_prefs) {
-    payload.device_prefs = payload.device_prefs.map((p) =>
-      p.key in expanded ? { ...p, value: expanded[p.key] } : p,
-    );
+    let prefsChanged = false;
+    const nextPrefs = payload.device_prefs.map((p) => {
+      if (p.key in expanded) {
+        prefsChanged = true;
+        return { ...p, value: expanded[p.key] };
+      }
+      return p;
+    });
+    if (prefsChanged) {
+      payload.device_prefs = nextPrefs;
+    }
   }
   if ("volume_step_size" in expanded && payload.speaker_volume) {
     const stepNum = Number(expanded.volume_step_size);
@@ -239,20 +250,31 @@ export function overlayDevicePrefsOnSections(
   }
   const sections = payload?.esphome?.sections;
   if (!sections) return expanded;
-  payload.esphome = {
-    ...payload.esphome,
-    sections: sections.map((sec) => ({
-      ...sec,
-      items: (sec.items || []).map((item) => {
-        if (item.pref_key && item.pref_key in expanded) {
-          const val = expanded[item.pref_key];
-          const nextState = item.domain === "switch" ? (val ? "on" : "off") : String(val ?? "");
+  let anySectionChanged = false;
+  const nextSections = sections.map((sec) => {
+    const items = sec.items || [];
+    let secChanged = false;
+    const nextItems = items.map((item) => {
+      if (item.pref_key && item.pref_key in expanded) {
+        const val = expanded[item.pref_key];
+        const nextState = item.domain === "switch" ? (val ? "on" : "off") : String(val ?? "");
+        if (item.state !== nextState) {
+          secChanged = true;
           return { ...item, state: nextState };
         }
-        return item;
-      }),
-    })),
-  };
+      }
+      return item;
+    });
+    if (!secChanged) return sec;
+    anySectionChanged = true;
+    return { ...sec, items: nextItems };
+  });
+  if (anySectionChanged) {
+    payload.esphome = {
+      ...payload.esphome,
+      sections: nextSections,
+    };
+  }
   return expanded;
 }
 

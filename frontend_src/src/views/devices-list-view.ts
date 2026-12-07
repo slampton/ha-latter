@@ -260,7 +260,7 @@ export function renderDevicesListView(store: StudioStore): TemplateResult {
                       <td>${d.area_label || store.t("common.unknown")}</td>
                       <td>${grpCell}</td>
                       <td><span class="status-dot ${dotCls}" aria-hidden="true"></span>${st}</td>
-                      <td class="col-open" aria-hidden="true">›</td>
+                      <td class="col-open"><span aria-hidden="true" class="col-open-chevron">›</span></td>
                     </tr>`;
                   },
                 )}

@@ -32,36 +32,60 @@ import { renderShortcutDialog } from "./dialogs/shortcut-modal.js";
 
 export { renderAppConfigModalBody };
 
-export function syncStudioDialogs(renderRoot: ShadowRoot, store: StudioStore): void {
-  const pairs: Array<[string, boolean]> = [
-    ["latter-reset-modal", store.resetModal.open],
-    ["latter-add-dev-modal", store.addBleModal.open],
-    ["latter-cw-modal", store.colorWheelModal.open],
-    ["latter-save-group-modal", store.saveGroupModal.open],
-    ["latter-app-config-modal", store.appConfigModal.open],
-    ["latter-camera-config-modal", store.cameraConfigModal.open],
-    ["latter-shortcut-modal", store.shortcutModal.open],
-    ["latter-photo-upload-modal", store.photoUploadModal.open],
-    ["latter-photo-edit-modal", store.photoEditModal.open],
-    ["latter-media-import-modal", store.mediaImportModal.open],
-    ["latter-photo-picker-modal", store.photoPickerModal.open],
-  ];
+export function syncStudioDialogs(
+  renderRoot: ShadowRoot,
+  store: StudioStore,
+  options?: { syncOpenStates?: boolean },
+): void {
+  if (options?.syncOpenStates !== false) {
+    const confirmOpen = Boolean(store.confirmModal.open);
+    const pairs: Array<[string, boolean]> = [
+      ["latter-confirm-modal", confirmOpen],
+      ["latter-reset-modal", store.resetModal.open],
+      ["latter-add-dev-modal", store.addBleModal.open],
+      ["latter-cw-modal", store.colorWheelModal.open],
+      ["latter-save-group-modal", store.saveGroupModal.open],
+      ["latter-app-config-modal", store.appConfigModal.open],
+      ["latter-camera-config-modal", store.cameraConfigModal.open],
+      ["latter-shortcut-modal", store.shortcutModal.open],
+      ["latter-photo-upload-modal", store.photoUploadModal.open],
+      ["latter-photo-edit-modal", store.photoEditModal.open],
+      ["latter-media-import-modal", store.mediaImportModal.open],
+      ["latter-photo-picker-modal", store.photoPickerModal.open],
+    ];
 
-  // Pass 1: close any open dialog that should now be closed BEFORE opening another modal.
-  for (const [id, wantOpen] of pairs) {
-    if (wantOpen) continue;
-    const dlg = renderRoot.getElementById(id) as HTMLDialogElement | null;
-    if (dlg && dlg.open && typeof dlg.close === "function") {
-      dlg.close();
+    // Pass 1: close any open dialog that should now be closed BEFORE opening another modal.
+    for (const [id, wantOpen] of pairs) {
+      const effectiveOpen = confirmOpen ? id === "latter-confirm-modal" : wantOpen;
+      if (effectiveOpen) continue;
+      const dlg = renderRoot.getElementById(id) as HTMLDialogElement | null;
+      if (dlg && dlg.open && typeof dlg.close === "function") {
+        if (wantOpen && confirmOpen) {
+          dlg.dataset.suspendedByConfirm = "1";
+        }
+        try {
+          dlg.close();
+        } catch {
+          dlg.removeAttribute("open");
+        }
+      }
     }
-  }
 
-  // Pass 2: open the active dialog natively via `showModal()` (never > 1 open simultaneously).
-  for (const [id, wantOpen] of pairs) {
-    if (!wantOpen) continue;
-    const dlg = renderRoot.getElementById(id) as HTMLDialogElement | null;
-    if (dlg && !dlg.open && typeof dlg.showModal === "function") {
-      dlg.showModal();
+    // Pass 2: open the active dialog natively via `showModal()` (never > 1 open simultaneously).
+    for (const [id, wantOpen] of pairs) {
+      const effectiveOpen = confirmOpen ? id === "latter-confirm-modal" : wantOpen;
+      if (!effectiveOpen) continue;
+      const dlg = renderRoot.getElementById(id) as HTMLDialogElement | null;
+      if (dlg && !dlg.open && typeof dlg.showModal === "function") {
+        if (dlg.dataset?.suspendedByConfirm) {
+          delete dlg.dataset.suspendedByConfirm;
+        }
+        try {
+          dlg.showModal();
+        } catch {
+          dlg.setAttribute("open", "");
+        }
+      }
     }
   }
 

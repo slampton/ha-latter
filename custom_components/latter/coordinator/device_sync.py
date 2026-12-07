@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 import logging
 from typing import TYPE_CHECKING, Any, Final
 
@@ -106,6 +106,40 @@ def finalize_ha_device_name_sync(
     return changed
 
 
+def _persist_device_config_fields(
+    coord: LatterCoordinator,
+    updates: Mapping[str, Any],
+    *,
+    task_name: str,
+    bump_prefs_seq: bool = False,
+    mark_applied: bool = True,
+    on_applied: Callable[[], None] | None = None,
+) -> None:
+    """Persist subentry fields immediately when unlocked, or serialize behind `config_lock`."""
+    lock = getattr(coord, "config_lock", None)
+    if lock is not None and lock.locked():
+        patch = dict(updates)
+
+        async def _deferred() -> None:
+            await coord.async_mutate_device_config(
+                lambda cur: {**cur, **patch},
+                bump_prefs_seq=bump_prefs_seq,
+                mark_applied=mark_applied,
+            )
+            if on_applied is not None:
+                on_applied()
+
+        coord.create_background_task(_deferred(), task_name)
+        return
+    coord.update_device_config(
+        {**coord.device_data, **updates},
+        bump_prefs_seq=bump_prefs_seq,
+        mark_applied=mark_applied,
+    )
+    if on_applied is not None:
+        on_applied()
+
+
 def heal_renamed_local_speaker(
     coord: LatterCoordinator,
     *,
@@ -154,12 +188,14 @@ def heal_renamed_local_speaker(
             raw_def_spk,
             local_spk,
         )
-        coord.update_device_config(
-            {**coord.device_data, CONF_DEFAULT_SPEAKER: local_spk},
+        _persist_device_config_fields(
+            coord,
+            {CONF_DEFAULT_SPEAKER: local_spk},
+            task_name=f"latter_heal_speaker_{coord.subentry_id}",
             bump_prefs_seq=False,
             mark_applied=True,
+            on_applied=refresh_default_speaker,
         )
-        refresh_default_speaker()
         healed = True
 
     runtime_changed = False
@@ -197,13 +233,18 @@ def migrate_renamed_speaker_refs(
     if str(coord.get_opt(CONF_MA_PLAYER_ENTITY) or "").strip() == old_entity_id:
         cfg_updates[CONF_MA_PLAYER_ENTITY] = new_entity_id
     if cfg_updates:
-        coord.update_device_config(
-            {**coord.device_data, **cfg_updates},
+        _persist_device_config_fields(
+            coord,
+            cfg_updates,
+            task_name=f"latter_migrate_speaker_{coord.subentry_id}",
             bump_prefs_seq=False,
             mark_applied=True,
+            on_applied=(
+                refresh_default_speaker
+                if CONF_DEFAULT_SPEAKER in cfg_updates
+                else None
+            ),
         )
-        if CONF_DEFAULT_SPEAKER in cfg_updates:
-            refresh_default_speaker()
         changed = True
 
     runtime_changed = False
@@ -325,8 +366,10 @@ def on_ha_device_area_updated(
     if not coord.native_ble_tracking_enabled:
         cur_conf = str(coord.get_opt(CONF_DEFAULT_AREA) or "").strip()
         if clean_area != cur_conf:
-            coord.update_device_config(
-                {**coord.device_data, CONF_DEFAULT_AREA: clean_area},
+            _persist_device_config_fields(
+                coord,
+                {CONF_DEFAULT_AREA: clean_area},
+                task_name=f"latter_sync_area_{coord.subentry_id}",
                 bump_prefs_seq=False,
                 mark_applied=True,
             )

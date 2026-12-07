@@ -10,7 +10,7 @@ import type { StudioStore } from "../../state/store.js";
 import type { CameraConfig, CatalogChoice } from "../../types.js";
 import { entityLabel } from "../../utils/format.js";
 import { renderSettingsRow, renderSwitchRow } from "../controls.js";
-import { createDialogBackdropHandlers } from "../controls/aria-helpers.js";
+import { createDialogBackdropHandlers, isDialogSuspended } from "../controls/aria-helpers.js";
 
 export function resolveEffectiveCameraConfig(
   store: StudioStore,
@@ -99,6 +99,10 @@ export function renderCameraConfigDialog(store: StudioStore): TemplateResult {
       closeCameraConfigModal(store);
     }
   };
+  const onClose = (ev: Event): void => {
+    if (isDialogSuspended(ev)) return;
+    close();
+  };
   const backdrop = createDialogBackdropHandlers(close);
 
   if (!m.open || !m.cameraId) {
@@ -107,7 +111,7 @@ export function renderCameraConfigDialog(store: StudioStore): TemplateResult {
       aria-labelledby="latter-cam-cfg-title"
       closedby="any"
       @cancel=${close}
-      @close=${close}
+      @close=${onClose}
       @pointerdown=${backdrop.onPointerDown}
       @click=${backdrop.onClick}
       class="studio-dialog"
@@ -131,7 +135,7 @@ export function renderCameraConfigDialog(store: StudioStore): TemplateResult {
     aria-labelledby="latter-cam-cfg-title"
     closedby="any"
     @cancel=${close}
-    @close=${close}
+    @close=${onClose}
     @pointerdown=${backdrop.onPointerDown}
     @click=${backdrop.onClick}
     class="studio-dialog"
@@ -143,6 +147,11 @@ export function renderCameraConfigDialog(store: StudioStore): TemplateResult {
         </h1>
       </div>
       <p class="dialog-text">${haName} (${m.cameraId})</p>
+      ${store.modalError
+        ? html`<div role="alert" class="alert alert-danger">
+            <div class="alert-body"><span>${store.modalError}</span></div>
+          </div>`
+        : nothing}
 
       <div class="settings-list">
         ${renderSettingsRow({

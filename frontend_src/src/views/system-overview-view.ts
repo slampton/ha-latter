@@ -256,6 +256,37 @@ export function renderSystemOverviewView(store: StudioStore): TemplateResult {
     if (row.area_id) rowByArea.set(row.area_id, row);
   }
   const remoteGroups = sysCfg?.remote_groups || [];
+  const catAreaById = new Map<string, string>();
+  const stationedByArea = new Map<string, string[]>();
+  const roamingHereByArea = new Map<string, string[]>();
+  const remoteCountByArea = new Map<string, number>();
+
+  for (const d of allDevices) {
+    if (!d.area_id) continue;
+    if (d.has_assigned_area) {
+      let list = stationedByArea.get(d.area_id);
+      if (!list) {
+        list = [];
+        stationedByArea.set(d.area_id, list);
+      }
+      list.push(d.title);
+    } else if (d.is_online || isDeviceSleeping(d)) {
+      let list = roamingHereByArea.get(d.area_id);
+      if (!list) {
+        list = [];
+        roamingHereByArea.set(d.area_id, list);
+      }
+      list.push(d.title);
+    }
+  }
+  for (const rg of remoteGroups) {
+    if (!rg.area_id) continue;
+    const count = (rg.remotes || []).filter(Boolean).length;
+    if (count > 0) {
+      remoteCountByArea.set(rg.area_id, (remoteCountByArea.get(rg.area_id) || 0) + count);
+    }
+  }
+
   const allAreaIds: string[] = [];
   const seenAreaIds = new Set<string>();
   for (const row of presenceRows) {
@@ -271,28 +302,23 @@ export function renderSystemOverviewView(store: StudioStore): TemplateResult {
     }
   }
   for (const catArea of data?.catalog?.areas || []) {
-    if (catArea.id && !seenAreaIds.has(catArea.id)) {
-      seenAreaIds.add(catArea.id);
-      allAreaIds.push(catArea.id);
+    if (catArea.id) {
+      catAreaById.set(catArea.id, catArea.name);
+      if (!seenAreaIds.has(catArea.id)) {
+        seenAreaIds.add(catArea.id);
+        allAreaIds.push(catArea.id);
+      }
     }
   }
 
   const areaEntries: OverviewAreaEntry[] = allAreaIds.map((areaId) => {
     const row = rowByArea.get(areaId);
     const sig = sigByArea.get(areaId);
-    const catArea = (data?.catalog?.areas || []).find((a) => a.id === areaId);
-    const areaName = row?.area_name || sig?.area_name || catArea?.name || areaId;
+    const areaName = row?.area_name || sig?.area_name || catAreaById.get(areaId) || areaId;
 
-    const stationedTitles = allDevices
-      .filter((d) => d.has_assigned_area && d.area_id === areaId)
-      .map((d) => d.title);
-    const roamingHereTitles = allDevices
-      .filter((d) => !d.has_assigned_area && (d.is_online || isDeviceSleeping(d)) && d.area_id === areaId)
-      .map((d) => d.title);
-
-    const areaRemoteCount = remoteGroups
-      .filter((rg) => rg.area_id === areaId)
-      .reduce((acc, rg) => acc + (rg.remotes || []).filter(Boolean).length, 0);
+    const stationedTitles = stationedByArea.get(areaId) || [];
+    const roamingHereTitles = roamingHereByArea.get(areaId) || [];
+    const areaRemoteCount = remoteCountByArea.get(areaId) || 0;
 
     const hasBleProxy = sig
       ? Boolean(sig.has_ble_proxy)
@@ -439,10 +465,10 @@ export function renderSystemOverviewView(store: StudioStore): TemplateResult {
               @click=${() => store.openDevicesWithCategory("all")}
               class="status-tile"
             >
-              <div class="status-tile-head">
+              <span class="status-tile-head">
                 ${renderSvgIcon(SYS_ICON_DEVICES)}
                 <span>${store.t("sys_overview.tile_devices")}</span>
-              </div>
+              </span>
               <strong class="status-tile-value">
                 ${totalCount > 0
                   ? store.t("sys_overview.online_ratio", {
@@ -453,12 +479,12 @@ export function renderSystemOverviewView(store: StudioStore): TemplateResult {
               </strong>
               <span class="status-tile-meta">${devMetaParts.join(" • ")}</span>
               ${totalCount > 0
-                ? html`<div class="signal-track" aria-hidden="true">
-                    <div
+                ? html`<span class="signal-track" aria-hidden="true">
+                    <span
                       class="signal-fill${unexpectedOfflineCount > 0 && onlineCount === 0 ? " low" : ""}"
                       style=${onlineSigStyle}
-                    ></div>
-                  </div>`
+                    ></span>
+                  </span>`
                 : nothing}
             </button>
 
@@ -468,10 +494,10 @@ export function renderSystemOverviewView(store: StudioStore): TemplateResult {
               @click=${() => store.openSystemSection("area_tracking")}
               class="status-tile"
             >
-              <div class="status-tile-head">
+              <span class="status-tile-head">
                 ${renderSvgIcon(SYS_ICON_AREAS)}
                 <span>${store.t("sys_overview.tile_areas")}</span>
-              </div>
+              </span>
               <strong class="status-tile-value">
                 ${totalAreas > 0
                   ? store.t("sys_overview.occupied_count", {
@@ -512,10 +538,10 @@ export function renderSystemOverviewView(store: StudioStore): TemplateResult {
                 )}
               class="status-tile"
             >
-              <div class="status-tile-head">
+              <span class="status-tile-head">
                 ${renderSvgIcon(SYS_ICON_ROAMING)}
                 <span>${store.t("sys_overview.tile_people_roaming")}</span>
-              </div>
+              </span>
               <strong class="status-tile-value">
                 ${assignedPeopleCount === 1
                   ? store.t("sys_overview.people_assigned_one")
@@ -539,10 +565,10 @@ export function renderSystemOverviewView(store: StudioStore): TemplateResult {
                   : store.openSystemSection("system_tools", "card-support-diagnostics")}
               class="status-tile"
             >
-              <div class="status-tile-head">
+              <span class="status-tile-head">
                 ${renderSvgIcon(SYS_ICON_RELEASE)}
                 <span>${store.t("sys_overview.tile_release")}</span>
-              </div>
+              </span>
               <strong class="status-tile-value">${verText}</strong>
               <span class="status-tile-meta">
                 ${updatesCount > 0
@@ -594,7 +620,7 @@ export function renderSystemOverviewView(store: StudioStore): TemplateResult {
                   @click=${() => store.openDevicesWithCategory("roaming")}
                   class="overview-box"
                 >
-                  <div class="overview-box-head">
+                  <span class="overview-box-head">
                     <span class="overview-box-title">
                       ${renderSvgIcon(SYS_ICON_ROAMING)}
                       <span>${store.t("sys_overview.roaming_devices")}</span>
@@ -608,7 +634,7 @@ export function renderSystemOverviewView(store: StudioStore): TemplateResult {
                       </span>
                       <span class="overview-box-chevron" aria-hidden="true">›</span>
                     </span>
-                  </div>
+                  </span>
                   <span class="overview-box-meta">
                     ${roamingDevices
                       .slice(0, 4)
@@ -683,7 +709,7 @@ export function renderSystemOverviewView(store: StudioStore): TemplateResult {
                     @click=${() => store.openSystemSection("area_tracking", `area-box-${area.areaId}`)}
                     class="overview-box"
                   >
-                    <div class="overview-box-head">
+                    <span class="overview-box-head">
                       <span class="overview-box-title">
                         <span>${area.areaName}</span>
                         ${area.floorLabel ? html`<span class="chip">${area.floorLabel}</span>` : nothing}
@@ -707,7 +733,7 @@ export function renderSystemOverviewView(store: StudioStore): TemplateResult {
                               </span>`}
                         <span class="overview-box-chevron" aria-hidden="true">›</span>
                       </span>
-                    </div>
+                    </span>
                     <span class="overview-box-meta">${detailParts.join(" • ")}</span>
                   </button>`;
                 })

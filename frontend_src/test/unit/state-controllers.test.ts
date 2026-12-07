@@ -497,7 +497,7 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
     assert.equal(store.currentViewId, "photos");
   });
 
-  it("constructs STUDIO_REV=57 WS payloads with snapshot-isolated saves and expected_config_rev", async () => {
+  it("constructs STUDIO_REV=58 WS payloads with snapshot-isolated saves and expected_config_rev", async () => {
     const { store, wsLog } = createHeadlessStore();
     store.applyRoute({ prefix: "/latter", path: "devices/sub_desk/overview" });
 
@@ -515,10 +515,10 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
         config: { do_not_disturb: true },
         expected_config_rev: 7,
       },
-      studio_rev: 57,
+      studio_rev: 58,
     });
 
-    // System setting save on System scope sends `subentry_id: null` + `expected_config_rev` + `studio_rev: 57`
+    // System setting save on System scope sends `subentry_id: null` + `expected_config_rev` + `studio_rev: 58`
     wsLog.length = 0;
     store.applyRoute({ prefix: "/latter", path: "system/presence" });
     store.entity.stageSystemSetting("ble_away_timeout_s", 240, undefined, 60_000);
@@ -532,7 +532,7 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
         config: { ble_away_timeout_s: 240 },
         expected_config_rev: 3,
       },
-      studio_rev: 57,
+      studio_rev: 58,
     });
 
     // `studio_rev_mismatch` sets `studioRevMismatch = true`
@@ -1372,14 +1372,25 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
     overlayDevicePrefsOnSections(payloadWithDisplayGrp, { device_group: "custom_display" });
     assert.equal(payloadWithDisplayGrp.config.glass_style, "Clear");
 
-    // 3. BatchController detects Mixed `glass_style` values, stages `"Dark"`, and previews detachment
+    // 3. BatchController detects Mixed `glass_style` values, stages `"Dark"`, and respects group tier flags
     const effBefore = store.groups.getEffectiveBatchValue(glassBatchCtrl);
     assert.equal(effBefore.mixed, true);
     store.groups.stageBatchSetting("glass_style", "Dark");
     const effAfter = store.groups.getEffectiveBatchValue(glassBatchCtrl);
     assert.equal(effAfter.staged, true);
     assert.equal(effAfter.value, "Dark");
-    assert.equal(store.groups.previewBatchDetachmentCount(), 2);
+    // Builtin groups (`wall_panels`, `pocket_carry`) have `include_display: false`, so Display-tier `glass_style` detaches 0
+    assert.equal(store.groups.previewBatchDetachmentCount(), 0);
+    // Assigning `sub_desk` to `custom_display` (`include_display: true`) makes `glass_style` detach exactly 1 device
+    store.state!.device_groups = [...store.state!.device_groups, displayGroup];
+    store.state!.system_devices = store.state!.system_devices.map((d) =>
+      d.subentry_id === "sub_desk" ? { ...d, device_group: "custom_display" } : d,
+    );
+    assert.equal(store.groups.previewBatchDetachmentCount(), 1);
+    // `GROUP_DRIFT_EXEMPT_KEYS` (`do_not_disturb`) never cause detachment even for display-group members
+    store.batchDraft.clear();
+    store.groups.stageBatchSetting("do_not_disturb", true);
+    assert.equal(store.groups.previewBatchDetachmentCount(), 0);
   });
 
   it("renders grouped Home screen element toggles, conditional tap actions, and display_battery gating (D-085)", () => {
@@ -1908,17 +1919,24 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
     assert.deepEqual(pendingCalls[0]!.msg.payload, { entity_id: speakerEid, level: 30 });
     assert.equal(store.state?.speaker_volume?.state, "75");
 
-    // Failing stale Call 1 must NOT roll back "75"; it must dispatch ONE coalesced Call 2 (75)
+    // Failing stale Call 1 must NOT roll back "75"; it must dispatch ONE coalesced Call 2 (75),
+    // and superseded Call 2 promise (`p2`) stays chained to Call 3 (`p3`) rather than resolving early.
+    let p2Settled = false;
+    void p2.then(() => {
+      p2Settled = true;
+    });
     pendingCalls.shift()!.reject(new Error("stale drag 30 failed"));
     await p1;
-    await p2;
+    await Promise.resolve();
+    assert.equal(p2Settled, false, "Coalesced p2 must wait for latest coalesced Call 2 to settle");
     assert.equal(store.state?.speaker_volume?.state, "75");
     assert.equal(pendingCalls.length, 1, "Superseded 60 must coalesce into a single 75 call");
     assert.deepEqual(pendingCalls[0]!.msg.payload, { entity_id: speakerEid, level: 75 });
 
-    // Failing latest Call 2 must roll back to true server-confirmed "50"
+    // Failing latest Call 2 must roll back to true server-confirmed "50" and settle both p2 & p3
     pendingCalls.shift()!.reject(new Error("latest drag 75 failed"));
-    await p3;
+    await Promise.all([p2, p3]);
+    assert.equal(p2Settled, true);
     assert.equal(store.state?.speaker_volume?.state, "50");
     assert.equal(store.pendingEntityStates.has(`sub_desk:${speakerEid}`), false);
 
@@ -2141,10 +2159,21 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
     assert.equal(store.state?.system_config_rev, 9);
     const pocketRow = store.state?.system_devices.find((d) => d.subentry_id === "sub_pocket");
     assert.equal(pocketRow?.device_remote_group, "custom_remote");
-    assert.equal(pocketRow?.ble_packets_seen, 42);
-    assert.equal(pocketRow?.ble_survey_rows.length, 1);
+    // Outside `system / area_tracking`, frozen BLE rows must NOT leak into device views
+    assert.equal(pocketRow?.ble_packets_seen, 0);
+    assert.equal(pocketRow?.ble_survey_rows.length, 0);
+
+    // Inside `system / area_tracking`, frozen BLE rows ARE preserved across ingestPayload
+    store.currentScope = "system";
+    store.currentViewId = "area_tracking";
+    store.ingestPayload(structuredClone(deskResponse), false);
+    const areaTrackingPocket = store.state?.system_devices.find((d) => d.subentry_id === "sub_pocket");
+    assert.equal(areaTrackingPocket?.ble_packets_seen, 42);
+    assert.equal(areaTrackingPocket?.ble_survey_rows.length, 1);
 
     // Managed devices landing list (subentry_id: "") must also keep pending device badges overlaid
+    store.currentScope = "device";
+    store.currentViewId = "select_device_prompt";
     store.activeSubentryId = "";
     store.deviceSelected = false;
     const landingPayload = structuredClone(deskResponse);
@@ -2331,5 +2360,91 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
     overlayPendingEntityStates(pocketSnap, pendingMap);
     assert.equal(pocketSnap.esphome?.sections?.[0]?.items[0]?.state, "off");
     assert.equal(pendingMap.size, 2);
+  });
+
+  it("deduplicates concurrent cold-mount ensureSubscription calls via inFlightSubKey", async () => {
+    const { store } = createHeadlessStore();
+    store.applyRoute({ prefix: "/latter", path: "devices/sub_desk/overview" }, { subscribe: false });
+
+    let subscribeCalls = 0;
+    let resolveSub!: (unsub: () => void) => void;
+    store.ws.setHass({
+      ...store.hass!,
+      connection: {
+        subscribeMessage: () => {
+          subscribeCalls += 1;
+          return new Promise<() => void>((resolve) => {
+            resolveSub = resolve;
+          });
+        },
+      },
+    } as unknown as HomeAssistant);
+
+    const p1 = store.ensureSubscription(false);
+    const p2 = store.ensureSubscription(false);
+    assert.equal(subscribeCalls, 1, "Concurrent identical subscribe requests must deduplicate");
+
+    resolveSub(() => {});
+    await Promise.all([p1, p2]);
+    assert.equal(subscribeCalls, 1);
+  });
+
+  it("aborts queued device/system saves on conflict and cancels in-flight chains on discardDeviceBucket", async () => {
+    // 1. Device conflict on Batch 1 aborts queued Batch 2 without issuing a second save WS call
+    const { store } = createHeadlessStore();
+    store.applyRoute({ prefix: "/latter", path: "devices/sub_desk/display" }, { subscribe: false });
+
+    const saveCalls: Array<Record<string, unknown>> = [];
+    let rejectBatch1!: (err: unknown) => void;
+    store.hass!.callWS = <T = unknown>(msg: Record<string, unknown>): Promise<T> => {
+      if (msg.command === "save_device_config") {
+        saveCalls.push(structuredClone(msg));
+        return new Promise<T>((_resolve, reject) => {
+          rejectBatch1 = reject;
+        });
+      }
+      return Promise.resolve(structuredClone(store.state!) as T);
+    };
+
+    store.entity.stageDeviceSetting("day_brightness", 85, undefined, 60_000);
+    const flush1 = store.entity.flushDeviceBucket("sub_desk");
+    await Promise.resolve();
+    // Queue Batch 2 while Batch 1 is in-flight
+    store.entity.stageDeviceSetting("night_brightness", 25, undefined, 60_000);
+    const flush2 = store.entity.flushDeviceBucket("sub_desk");
+
+    rejectBatch1({ code: "conflict", message: "stale rev" });
+    await Promise.all([flush1, flush2]);
+    assert.equal(saveCalls.length, 1, "Conflict on Batch 1 must abort queued Batch 2");
+
+    // 2. discardDeviceBucket cancels in-flight save follow-ups via deviceSaveGen
+    let resolveDesk!: (val: StudioStatePayload) => void;
+    let deskSaveCalls = 0;
+    store.hass!.callWS = <T = unknown>(msg: Record<string, unknown>): Promise<T> => {
+      if (msg.command === "save_device_config") {
+        deskSaveCalls += 1;
+        return new Promise<T>((resolve) => {
+          resolveDesk = resolve as (v: StudioStatePayload) => void;
+        });
+      }
+      return Promise.resolve(structuredClone(store.state!) as T);
+    };
+
+    store.entity.stageDeviceSetting("day_brightness", 95, undefined, 60_000);
+    const inFlightFlush = store.entity.flushDeviceBucket("sub_desk");
+    await Promise.resolve();
+    store.entity.stageDeviceSetting("night_brightness", 15, undefined, 60_000);
+    store.entity.discardDeviceBucket("sub_desk");
+
+    const staleResp = structuredClone(store.state!);
+    staleResp.config.day_brightness = 42;
+    resolveDesk(staleResp);
+    await inFlightFlush;
+    assert.equal(deskSaveCalls, 1, "Discarded bucket must not flush queued Batch 2");
+    assert.equal(
+      store.state?.config.day_brightness,
+      95,
+      "Stale response after discardDeviceBucket must not overwrite local state",
+    );
   });
 });

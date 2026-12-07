@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import re
 import secrets
 from typing import Any, Final
@@ -311,10 +312,7 @@ async def _async_apply_device_snapshot_to_coordinator(
     if isinstance(raw_slot, int) and not isinstance(raw_slot, bool):
         coord.active_remote_slot = max(1, min(_MAX_REMOTE_SLOTS, int(raw_slot)))
 
-    coord.bind_wallpaper_cycle_timer()
-    coord.bind_screensaver_cycle_timer()
     coord.schedule_persist_runtime_state()
-    coord.async_notify_listeners()
 
 
 def _preclean_system_global_config(global_cfg_in: dict[str, Any]) -> dict[str, Any]:
@@ -414,15 +412,36 @@ async def async_restore_backup_bundle(
                 bundle.get("photo_metadata"),
                 bundle.get("preset_collections"),
             )
-        restored_slugs: set[str] = set()
-        for coord, snap in planned_devices:
+        restored_slugs = {coord.device_slug for coord, _snap in planned_devices}
+        if len(planned_devices) > 1:
+            await asyncio.gather(
+                *(
+                    _async_apply_device_snapshot_to_coordinator(
+                        hass, coord, snap, preserve_slug=True
+                    )
+                    for coord, snap in planned_devices
+                )
+            )
+        elif planned_devices:
+            coord, snap = planned_devices[0]
             await _async_apply_device_snapshot_to_coordinator(
                 hass, coord, snap, preserve_slug=True
             )
-            restored_slugs.add(coord.device_slug)
-        for idx, coord in enumerate(coordinators):
-            await coord.async_on_global_config_updated(
-                skip_shared_feed_refresh=(idx > 0)
+        sys_obj = get_latter_system(hass)
+        if sys_obj is not None:
+            await sys_obj.async_refresh_weather_forecast(coalesce=False)
+            await sys_obj.async_refresh_calendar_agenda(coalesce=False)
+        ordered_coords = sorted(
+            coordinators, key=lambda c: bool(getattr(c, "is_ble_tag", False))
+        )
+        if ordered_coords:
+            await asyncio.gather(
+                *(
+                    coord.async_on_global_config_updated(
+                        skip_shared_feed_refresh=(sys_obj is not None or idx > 0)
+                    )
+                    for idx, coord in enumerate(ordered_coords)
+                )
             )
         notify_studio_subscribers(hass)
         return {"scope": "system", "restored_devices": len(restored_slugs)}

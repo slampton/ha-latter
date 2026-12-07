@@ -14,12 +14,70 @@ import type {
   SystemViewId,
 } from "../types.js";
 import { navigateHaPath } from "../utils/format.js";
-import { emptyPhotoPickerModalState, type StudioStoreContext } from "./store-types.js";
+import {
+  emptyPhotoPickerModalState,
+  STRING_LIST_KEYS,
+  type StudioStoreContext,
+} from "./store-types.js";
+
+const DISCOVERED_BLE_POLL_MS = 10_000;
+const activeDiscoveredPolls = new WeakSet<StudioStoreContext>();
 
 export interface RoutingRuntime {
   routeApplying: boolean;
   scrollGen: number;
   handoffArming: boolean;
+}
+
+function clearTransientRouteState(
+  store: StudioStoreContext,
+  leavingAreaTracking: boolean,
+): void {
+  store.selectedBackupFile = null;
+  store.activeCameraPreviewEntity = "";
+  store.cameraPreviewUrl = "";
+  for (const key of STRING_LIST_KEYS) {
+    store.pendingBlankListSlots[key] = 0;
+  }
+  store.systemPinDraft = "";
+  store.modalError = "";
+  store.clearComboboxState();
+  if (leavingAreaTracking) {
+    store.bleSurveyFrozen.clear();
+    store.bleLiveStreamActive = true;
+  }
+}
+
+export function syncDiscoveredBlePollTimerOp(store: StudioStoreContext): void {
+  const shouldPoll =
+    store.currentScope === "device" &&
+    store.currentViewId === "discovered_devices" &&
+    !store.discoveredBlePaused &&
+    Boolean(store.host.isConnected) &&
+    !store.studioRevMismatch;
+  if (!shouldPoll) {
+    store.cancelTransientTimer("discovered_ble_poll");
+    return;
+  }
+  if (activeDiscoveredPolls.has(store)) return;
+  activeDiscoveredPolls.add(store);
+  const timerId = setInterval(() => {
+    if (
+      store.currentScope === "device" &&
+      store.currentViewId === "discovered_devices" &&
+      !store.discoveredBlePaused &&
+      store.host.isConnected &&
+      !store.studioRevMismatch
+    ) {
+      void store.refreshState();
+    } else {
+      store.cancelTransientTimer("discovered_ble_poll");
+    }
+  }, DISCOVERED_BLE_POLL_MS);
+  store.registerTransientTimer("discovered_ble_poll", () => {
+    activeDiscoveredPolls.delete(store);
+    clearInterval(timerId);
+  });
 }
 
 function slugToView<T extends string>(map: Readonly<Record<T, string>>, slug: string): T | null {
@@ -84,8 +142,20 @@ function scrollIntoViewAsync(
   if (result instanceof Promise) {
     return result as Promise<void>;
   }
-  const scroller = globalThis.window;
-  if (!scroller || typeof scroller.addEventListener !== "function") {
+  const targets: EventTarget[] = [];
+  if (globalThis.window && typeof globalThis.window.addEventListener === "function") {
+    targets.push(globalThis.window);
+  }
+  const root =
+    (store.host as unknown as { renderRoot?: ShadowRoot }).renderRoot ||
+    store.host.shadowRoot;
+  const mainArea =
+    (typeof element.closest === "function" ? element.closest(".main-area") : null) ||
+    (typeof root?.querySelector === "function" ? root.querySelector(".main-area") : null);
+  if (mainArea && typeof mainArea.addEventListener === "function") {
+    targets.push(mainArea);
+  }
+  if (targets.length === 0) {
     return Promise.resolve();
   }
   return new Promise<void>((resolve) => {
@@ -95,8 +165,10 @@ function scrollIntoViewAsync(
       if (settled) return;
       settled = true;
       clearTimeout(timeoutId);
-      scroller.removeEventListener("scrollend", finish);
-      scroller.removeEventListener("scroll", onScroll);
+      for (const t of targets) {
+        t.removeEventListener("scrollend", finish);
+        t.removeEventListener("scroll", onScroll);
+      }
       store.cancelTransientTimer("scroll_into_view");
       resolve();
     };
@@ -105,8 +177,10 @@ function scrollIntoViewAsync(
       timeoutId = setTimeout(finish, 100);
     };
     store.registerTransientTimer("scroll_into_view", finish);
-    scroller.addEventListener("scrollend", finish, { once: true });
-    scroller.addEventListener("scroll", onScroll, { passive: true });
+    for (const t of targets) {
+      t.addEventListener("scrollend", finish, { once: true });
+      t.addEventListener("scroll", onScroll, { passive: true });
+    }
     timeoutId = setTimeout(finish, 100);
   });
 }
@@ -259,6 +333,7 @@ export function onActiveDeviceChangedOp(
     store.saveGroupModal = { ...store.saveGroupModal, open: false, busy: false };
     store.resetModal = { ...store.resetModal, open: false, busy: false };
     store.returnToPinnedModal = false;
+    clearTransientRouteState(store, false);
     store.clearHandoffTargets();
   }
 
@@ -272,6 +347,7 @@ export function applyRouteOp(
   store: StudioStoreContext,
   rt: RoutingRuntime,
   route: HassRoute | null | undefined,
+  options?: { subscribe?: boolean },
 ): void {
   let rawPath = String(route?.path ?? "");
   if (!rawPath && !route && typeof globalThis.location?.pathname === "string") {
@@ -364,13 +440,25 @@ export function applyRouteOp(
       store.currentScope = "device";
       store.currentViewId = "select_device_prompt";
     }
+    if (prevScope !== store.currentScope || prevViewId !== store.currentViewId) {
+      clearTransientRouteState(
+        store,
+        prevViewId === "area_tracking" && store.currentViewId !== "area_tracking",
+      );
+    }
     store.syncLiveClockTimer();
+    store.syncDiscoveredBlePollTimer();
     store.host.requestUpdate();
   } finally {
     rt.routeApplying = false;
   }
 
-  if (store.host.isConnected && store.ws.hass && !store.studioRevMismatch) {
+  if (
+    options?.subscribe !== false &&
+    store.host.isConnected &&
+    store.ws.hass &&
+    !store.studioRevMismatch
+  ) {
     void store.ensureSubscription(false);
   }
 }
@@ -379,10 +467,13 @@ export function redirectInvalidDeviceRouteOp(
   store: StudioStoreContext,
   invalidId?: string,
 ): void {
+  const prevViewId = store.currentViewId;
   const dropId = invalidId ?? store.activeSubentryId;
   store.onActiveDeviceChanged(dropId, "", { discardPrevPending: true });
+  clearTransientRouteState(store, prevViewId === "area_tracking");
   store.currentScope = "device";
   store.currentViewId = "select_device_prompt";
+  store.syncDiscoveredBlePollTimer();
   navigateHaPath("/latter/devices", true);
   if (dropId) {
     store.showToast(store.t("sync.device_not_found"), false);
@@ -425,6 +516,8 @@ export function syncUrlOp(
 }
 
 export function openDevicesLandingOp(store: StudioStoreContext): void {
+  const prevScope = store.currentScope;
+  const prevViewId = store.currentViewId;
   if (store.currentScope === "system") {
     void store.entity.flushSystemSettings();
   }
@@ -432,13 +525,19 @@ export function openDevicesLandingOp(store: StudioStoreContext): void {
   store.clearHandoffTargets();
   store.currentScope = "device";
   store.currentViewId = "select_device_prompt";
+  if (prevScope !== store.currentScope || prevViewId !== store.currentViewId) {
+    clearTransientRouteState(store, prevViewId === "area_tracking");
+  }
   store.syncLiveClockTimer();
+  store.syncDiscoveredBlePollTimer();
   store.syncUrl();
   store.host.requestUpdate();
   void store.ensureSubscription(false);
 }
 
 export function openDiscoveredDevicesOp(store: StudioStoreContext, cardId = ""): void {
+  const prevScope = store.currentScope;
+  const prevViewId = store.currentViewId;
   if (store.currentScope === "system") {
     void store.entity.flushSystemSettings();
   }
@@ -446,7 +545,11 @@ export function openDiscoveredDevicesOp(store: StudioStoreContext, cardId = ""):
   store.clearHandoffTargets();
   store.currentScope = "device";
   store.currentViewId = "discovered_devices";
+  if (prevScope !== store.currentScope || prevViewId !== store.currentViewId) {
+    clearTransientRouteState(store, prevViewId === "area_tracking");
+  }
   store.syncLiveClockTimer();
+  store.syncDiscoveredBlePollTimer();
   store.syncUrl();
   store.host.requestUpdate();
   store.applySectionHandoff(cardId);
@@ -458,6 +561,8 @@ export function setScopeOp(
   scope: StudioScope,
   explicitViewId?: StudioViewId,
 ): void {
+  const prevScope = store.currentScope;
+  const prevViewId = store.currentViewId;
   if (scope === "device" && store.currentScope !== "device") {
     void store.entity.flushSystemSettings();
   } else if (scope === "system") {
@@ -473,10 +578,17 @@ export function setScopeOp(
     store.currentViewId =
       store.deviceSelected && store.activeSubentryId ? "dashboard" : "select_device_prompt";
   }
+  if (prevScope !== store.currentScope || prevViewId !== store.currentViewId) {
+    clearTransientRouteState(
+      store,
+      prevViewId === "area_tracking" && store.currentViewId !== "area_tracking",
+    );
+  }
   if (store.currentViewId === "area_tracking") {
     store.ensureDefaultSurveyDevice();
   }
   store.syncLiveClockTimer();
+  store.syncDiscoveredBlePollTimer();
   store.syncUrl();
   store.host.requestUpdate();
   void store.ensureSubscription(false);
@@ -491,6 +603,8 @@ export function switchViewOp(store: StudioStoreContext, viewId: StudioViewId): v
     store.openDiscoveredDevices();
     return;
   }
+  const prevScope = store.currentScope;
+  const prevViewId = store.currentViewId;
   store.clearHandoffTargets();
   const isSys = Object.prototype.hasOwnProperty.call(SYSTEM_VIEW_SLUGS, viewId);
   if (isSys) {
@@ -500,10 +614,17 @@ export function switchViewOp(store: StudioStoreContext, viewId: StudioViewId): v
   }
   store.currentScope = isSys ? "system" : "device";
   store.currentViewId = viewId;
+  if (prevScope !== store.currentScope || prevViewId !== store.currentViewId) {
+    clearTransientRouteState(
+      store,
+      prevViewId === "area_tracking" && store.currentViewId !== "area_tracking",
+    );
+  }
   if (viewId === "area_tracking") {
     store.ensureDefaultSurveyDevice();
   }
   store.syncLiveClockTimer();
+  store.syncDiscoveredBlePollTimer();
   store.syncUrl();
   store.host.requestUpdate();
   void store.ensureSubscription(false);
@@ -516,6 +637,8 @@ export async function switchSystemDeviceOp(
 ): Promise<void> {
   const cleanNext = String(nextSubentryId || "").trim();
   if (!cleanNext) return;
+  const prevScope = store.currentScope;
+  const prevViewId = store.currentViewId;
   if (store.currentScope === "system") {
     void store.entity.flushSystemSettings();
   }
@@ -526,7 +649,11 @@ export async function switchSystemDeviceOp(
       ? "dashboard"
       : targetView;
   store.currentViewId = store.deviceHasView(desired) ? desired : "dashboard";
+  if (prevScope !== store.currentScope || prevViewId !== store.currentViewId) {
+    clearTransientRouteState(store, prevViewId === "area_tracking");
+  }
   store.syncLiveClockTimer();
+  store.syncDiscoveredBlePollTimer();
   store.syncUrl();
   store.host.requestUpdate();
   await store.ensureSubscription(false);

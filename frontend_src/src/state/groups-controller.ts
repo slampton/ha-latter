@@ -150,6 +150,7 @@ export class GroupsController implements GroupsControllerContract, IlluminanceCa
 
   openSaveGroupModal(): void {
     if (!this.store.activeSubentryId) return;
+    this.store.modalError = "";
     const devTitle = this.store.state?.title || "";
     this.store.saveGroupModal = {
       open: true,
@@ -164,6 +165,7 @@ export class GroupsController implements GroupsControllerContract, IlluminanceCa
   }
 
   closeSaveGroupModal(): void {
+    this.store.modalError = "";
     this.store.saveGroupModal = { ...this.store.saveGroupModal, open: false, busy: false };
     this.store.host.requestUpdate();
   }
@@ -198,6 +200,7 @@ export class GroupsController implements GroupsControllerContract, IlluminanceCa
         payload,
         this.store.activeSubentryId || null,
       );
+      this.store.modalError = "";
       this.store.saveGroupModal = {
         open: false,
         subentryId: "",

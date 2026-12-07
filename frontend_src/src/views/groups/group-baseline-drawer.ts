@@ -32,6 +32,7 @@ import {
 import {
   CALENDAR_LOOKAHEAD_OPTIONS,
   SECURITY_PIN_POLICY_OPTIONS,
+  type StudioTranslationKey,
   WALLPAPER_ROTATION_OPTIONS,
 } from "../../i18n/index.js";
 import { html, live, nothing, type TemplateResult } from "../../lib/lit.js";
@@ -52,7 +53,11 @@ import {
 interface BaselineSectionHelpers {
   readonly caps: DeviceCapabilities;
   readonly hasLatterDevices: boolean;
-  renderSpecSelect(key: string, currentVal: unknown): TemplateResult | typeof nothing;
+  renderSpecSelect(
+    key: string,
+    currentVal: unknown,
+    excludeOptions?: readonly string[],
+  ): TemplateResult | typeof nothing;
   renderSpecSwitch(
     key: string,
     currentVal: unknown,
@@ -171,14 +176,20 @@ function renderSpecSelect(
   key: string,
   currentVal: unknown,
   caps: DeviceCapabilities,
+  excludeOptions?: readonly string[],
 ): TemplateResult | typeof nothing {
   const spec = store.entity.getPrefSpec(key);
   if (!spec || !isCatalogItemSupported(spec, caps)) {
     return nothing;
   }
-  const options = spec.options || [];
+  const rawOptions = spec.options || [];
+  const options =
+    excludeOptions && excludeOptions.length > 0
+      ? rawOptions.filter((opt) => !excludeOptions.includes(opt))
+      : rawOptions;
   if (options.length === 0) return nothing;
-  const fallbackVal = String(spec.default ?? options[0]);
+  const specDef = String(spec.default ?? options[0]);
+  const fallbackVal = options.includes(specDef) ? specDef : String(options[0]);
   const cur =
     typeof currentVal === "string" && options.includes(currentVal) ? currentVal : fallbackVal;
   const label = store.tPrefLabel(key, spec.label);
@@ -431,10 +442,17 @@ function encodePoolSelectValue(modeVal: unknown, sourceVal: unknown, colVal: unk
   const mode = String(modeVal || "");
   const src = String(sourceVal || "");
   const col = String(colVal || "");
+  if (mode === "custom") return "custom";
   if (mode === "collection" && col) return `collection:${col}`;
   if (mode === "single" && src) return `single:${src}`;
   if (!mode && src) return `single:${src}`;
   return "off";
+}
+
+function localizedRotationLabel(store: StudioStore, minutes: number, fallback: string): string {
+  const key = `dev_display.rot_${minutes}` as StudioTranslationKey;
+  const translated = store.t(key);
+  return translated === key ? fallback : translated;
 }
 
 function renderBaselineBehaviorSection(
@@ -636,7 +654,7 @@ function renderBaselineDisplaySection(
     cfg.screensaver_photo_collection,
   );
   const rotationOptions: Array<{ value: string; label: string }> = WALLPAPER_ROTATION_OPTIONS.map(
-    (o) => ({ value: String(o.value), label: o.label }),
+    (o) => ({ value: String(o.value), label: localizedRotationLabel(store, o.value, o.label) }),
   );
 
   return html`<details class="sub-collapsible" open>
@@ -652,6 +670,7 @@ function renderBaselineDisplaySection(
           .value=${live(wpPoolCurrent)}
           @change=${(ev: Event) => {
             const raw = (ev.currentTarget as HTMLSelectElement).value;
+            if (raw === "custom") return;
             if (raw.startsWith("collection:")) {
               void store.groups.updateGroupBaseline(gid, {
                 wallpaper_mode: "collection",
@@ -673,6 +692,11 @@ function renderBaselineDisplaySection(
             }
           }}
         >
+          ${wpPoolCurrent === "custom"
+            ? html`<option value="custom" .selected=${live(true)} disabled>
+                ${store.t("groups.pool_custom")}
+              </option>`
+            : nothing}
           ${wpPoolOptions.map(
             (opt) => html`<option value=${opt.value} .selected=${live(opt.value === wpPoolCurrent)}>
               ${opt.label}
@@ -739,6 +763,7 @@ function renderBaselineDisplaySection(
                 .value=${live(ssPoolCurrent)}
                 @change=${(ev: Event) => {
                   const raw = (ev.currentTarget as HTMLSelectElement).value;
+                  if (raw === "custom") return;
                   if (raw.startsWith("collection:")) {
                     void store.groups.updateGroupBaseline(gid, {
                       screensaver_photo_mode: "collection",
@@ -760,6 +785,11 @@ function renderBaselineDisplaySection(
                   }
                 }}
               >
+                ${ssPoolCurrent === "custom"
+                  ? html`<option value="custom" .selected=${live(true)} disabled>
+                      ${store.t("groups.pool_custom")}
+                    </option>`
+                  : nothing}
                 ${ssPoolOptions.map(
                   (opt) => html`<option
                     value=${opt.value}
@@ -832,7 +862,10 @@ function renderBaselineInterfaceSection(
   const gid = group.id;
   const cfg = group.device_config || {};
   const lookaheadOptions: Array<{ value: string; label: string }> = CALENDAR_LOOKAHEAD_OPTIONS.map(
-    (o) => ({ value: String(o.value), label: o.label }),
+    (o) => ({
+      value: String(o.value),
+      label: store.t("dev_display.cal_days", { days: fmtNumber(o.value, store.hass, 0) }),
+    }),
   );
   const remoteGroups = store.state?.system_config?.remote_groups || [];
   const remoteScopeOptions: Array<{ value: string; label: string }> = [
@@ -850,6 +883,16 @@ function renderBaselineInterfaceSection(
   const pinnedCount = Array.isArray(cfg.pinned_items) ? cfg.pinned_items.length : 0;
   const worldClocksStr = typeof cfg.world_clocks === "string" ? cfg.world_clocks.trim() : "";
   const clockCount = worldClocksStr ? worldClocksStr.split(";").filter(Boolean).length : 0;
+  const speakerSubsetCount = Array.isArray(cfg.broadcast_speaker_entities)
+    ? cfg.broadcast_speaker_entities.length
+    : 0;
+  const camVisibleCount = Array.isArray(cfg.camera_visible_entities)
+    ? cfg.camera_visible_entities.length
+    : 0;
+  const homeScreenEnabled = cfg.home_screen_enabled !== false;
+  const weatherBgOn = cfg.weather_background !== false;
+  const activityCardOn = cfg.activity_card !== false;
+  const clockFaceExclude = h.caps.is_round === false ? ["Modern Analog"] : undefined;
 
   const sysCameras = store.state?.system_config?.camera_entities || [];
   const camConfigs = store.state?.system_config?.camera_configs || {};
@@ -878,46 +921,60 @@ function renderBaselineInterfaceSection(
     <summary>${store.t("groups.section_interface")}</summary>
     <div class="card-content settings-list">
       ${h.renderSpecSwitch("home_screen_enabled", cfg.home_screen_enabled)}
-      ${h.renderSpecSelect("start_screen", cfg.start_screen)}
-      ${h.renderSpecSelect("return_to_home_timeout", cfg.return_to_home_timeout)}
-      ${h.renderSpecSelect("time_format", cfg.time_format)}
-      ${h.renderSpecSwitch("home_show_time", cfg.home_show_time)}
-      ${cfg.home_show_time !== false
-        ? h.renderSpecSelect("home_clock_tap_action", cfg.home_clock_tap_action)
-        : nothing}
-      ${h.renderSpecSelect("clock_face", cfg.clock_face)}
-      ${h.renderSpecSwitch("show_clock_seconds", cfg.show_clock_seconds)}
-      ${h.renderSpecSwitch("home_show_date", cfg.home_show_date)}
-      ${cfg.home_show_date !== false
-        ? h.renderSpecSelect("home_date_tap_action", cfg.home_date_tap_action)
-        : nothing}
-      ${h.renderSpecSwitch("home_show_weather", cfg.home_show_weather)}
-      ${cfg.home_show_weather !== false
-        ? h.renderSpecSelect("home_weather_tap_action", cfg.home_weather_tap_action)
-        : nothing}
-      ${h.renderSpecSwitch("home_show_battery", cfg.home_show_battery)}
-      ${h.renderSpecSwitch("wake_greeting", cfg.wake_greeting)}
-      ${h.renderSpecSwitch("weather_background", cfg.weather_background)}
-      ${h.renderSpecSwitch("weather_app_background", cfg.weather_app_background)}
-      ${h.renderSpecSwitch("home_sun", cfg.home_sun)}
-      ${h.renderSpecSwitch("home_moon", cfg.home_moon)}
-      ${renderSwitchRow({
-        label: store.tPrefLabel("activity_card"),
-        ariaLabel: store.t("groups.for_group_aria", {
-          label: store.tPrefLabel("activity_card"),
-          group: group.name,
-        }),
-        checked: cfg.activity_card !== false,
-        onChange: (checked) =>
-          void store.groups.updateGroupBaseline(gid, { activity_card: checked }),
-      })}
-      ${h.renderPills(
-        "activity_sources",
-        cfg.activity_sources,
-        ACTIVITY_SOURCES_CATALOG,
-        DEFAULT_ACTIVITY_SOURCES,
-        0,
+      ${h.renderSpecSelect(
+        "start_screen",
+        cfg.start_screen,
+        homeScreenEnabled ? undefined : ["Home"],
       )}
+      ${homeScreenEnabled ? h.renderSpecSelect("return_to_home_timeout", cfg.return_to_home_timeout) : nothing}
+      ${h.renderSpecSelect("time_format", cfg.time_format)}
+      ${homeScreenEnabled
+        ? html`${h.renderSpecSwitch("home_show_time", cfg.home_show_time)}
+            ${cfg.home_show_time !== false
+              ? h.renderSpecSelect("home_clock_tap_action", cfg.home_clock_tap_action)
+              : nothing}`
+        : nothing}
+      ${h.renderSpecSelect("clock_face", cfg.clock_face, clockFaceExclude)}
+      ${h.renderSpecSwitch("show_clock_seconds", cfg.show_clock_seconds)}
+      ${homeScreenEnabled
+        ? html`${h.renderSpecSwitch("home_show_date", cfg.home_show_date)}
+            ${cfg.home_show_date !== false
+              ? h.renderSpecSelect("home_date_tap_action", cfg.home_date_tap_action)
+              : nothing}
+            ${h.renderSpecSwitch("home_show_weather", cfg.home_show_weather)}
+            ${cfg.home_show_weather !== false
+              ? h.renderSpecSelect("home_weather_tap_action", cfg.home_weather_tap_action)
+              : nothing}
+            ${h.renderSpecSwitch("home_show_battery", cfg.home_show_battery)}
+            ${h.renderSpecSwitch("wake_greeting", cfg.wake_greeting)}
+            ${h.renderSpecSwitch("weather_background", cfg.weather_background)}`
+        : nothing}
+      ${h.renderSpecSwitch("weather_app_background", cfg.weather_app_background)}
+      ${homeScreenEnabled && weatherBgOn
+        ? html`${h.renderSpecSwitch("home_sun", cfg.home_sun)}
+            ${h.renderSpecSwitch("home_moon", cfg.home_moon)}`
+        : nothing}
+      ${homeScreenEnabled
+        ? html`${renderSwitchRow({
+              label: store.tPrefLabel("activity_card"),
+              ariaLabel: store.t("groups.for_group_aria", {
+                label: store.tPrefLabel("activity_card"),
+                group: group.name,
+              }),
+              checked: activityCardOn,
+              onChange: (checked) =>
+                void store.groups.updateGroupBaseline(gid, { activity_card: checked }),
+            })}
+            ${activityCardOn
+              ? h.renderPills(
+                  "activity_sources",
+                  cfg.activity_sources,
+                  ACTIVITY_SOURCES_CATALOG,
+                  DEFAULT_ACTIVITY_SOURCES,
+                  0,
+                )
+              : nothing}`
+        : nothing}
       ${h.renderPills(
         "home_categories",
         cfg.home_categories,
@@ -1017,6 +1074,7 @@ function renderBaselineInterfaceSection(
       ${h.renderSpecSelect("camera_doorbell_popup", cfg.camera_doorbell_popup)}
       ${h.hasLatterDevices
         ? html`${renderSettingsRow({
+              descId: `grp-${gid}-dock-desc`,
               label: store.t("card.app_dock"),
               description:
                 dockCount === 1
@@ -1033,6 +1091,7 @@ function renderBaselineInterfaceSection(
               </button>`,
             })}
             ${renderSettingsRow({
+              descId: `grp-${gid}-pinned-desc`,
               label: store.t("dialogs.pinned_label"),
               description:
                 pinnedCount === 1
@@ -1053,6 +1112,7 @@ function renderBaselineInterfaceSection(
               </button>`,
             })}
             ${renderSettingsRow({
+              descId: `grp-${gid}-clocks-desc`,
               label: store.t("dialogs.world_clocks_label"),
               description:
                 clockCount === 1
@@ -1068,6 +1128,56 @@ function renderBaselineInterfaceSection(
               >
                 ${store.t("groups.copy_clocks")}
               </button>`,
+            })}
+            ${renderSettingsRow({
+              descId: `grp-${gid}-speakers-desc`,
+              label: store.t("dialogs.broadcast_speakers_label"),
+              description:
+                speakerSubsetCount === 0
+                  ? store.t("groups.speakers_baseline_desc_all")
+                  : speakerSubsetCount === 1
+                    ? store.t("groups.speakers_baseline_desc_one")
+                    : store.t("groups.speakers_baseline_desc_many", {
+                        count: fmtNumber(speakerSubsetCount, store.hass, 0),
+                      }),
+              control: html`<button
+                type="button"
+                @click=${() =>
+                  h.requestCopyKeys(
+                    ["broadcast_speaker_entities"],
+                    store.t("dialogs.broadcast_speakers_label"),
+                  )}
+                class="btn btn-secondary btn-compact"
+              >
+                ${store.t("groups.copy_speakers")}
+              </button>`,
+            })}
+            ${renderSettingsRow({
+              descId: `grp-${gid}-cameras-desc`,
+              label: store.t("dialogs.app_cameras"),
+              description:
+                camVisibleCount === 0
+                  ? store.t("groups.cameras_baseline_desc_all")
+                  : camVisibleCount === 1
+                    ? store.t("groups.cameras_baseline_desc_one")
+                    : store.t("groups.cameras_baseline_desc_many", {
+                        count: fmtNumber(camVisibleCount, store.hass, 0),
+                      }),
+              control: html`<button
+                type="button"
+                @click=${() =>
+                  h.requestCopyKeys(
+                    [
+                      "camera_visible_entities",
+                      "camera_carousel_entities",
+                      "camera_pinned_entity",
+                    ],
+                    store.t("dialogs.app_cameras"),
+                  )}
+                class="btn btn-secondary btn-compact"
+              >
+                ${store.t("groups.copy_cameras")}
+              </button>`,
             })}`
         : nothing}
     </div>
@@ -1081,138 +1191,178 @@ export function renderGroupBaselineDrawer(
   latterDevices: readonly SystemDeviceEntry[],
 ): TemplateResult {
   const gid = group.id;
-  const caps = deriveGroupCapabilities(group, members);
-  const includeDisplay = Boolean(group.include_display);
-  const includeInterface = Boolean(group.include_interface);
-  const copySrc =
-    store.groupCopySourceDrafts.get(gid) ||
-    store.activeSubentryId ||
-    latterDevices[0]?.subentry_id ||
-    "";
-
-  const helpers: BaselineSectionHelpers = {
-    caps,
-    hasLatterDevices: latterDevices.length > 0,
-    renderSpecSelect: (key: string, currentVal: unknown) =>
-      renderSpecSelect(store, group, key, currentVal, caps),
-    renderSpecSwitch: (key: string, currentVal: unknown, extraGate = true) =>
-      renderSpecSwitch(store, group, key, currentVal, caps, extraGate),
-    renderSpecRange: (
-      key: string,
-      currentVal: unknown,
-      fallbackBounds?: { min: number; max: number; step: number; unit: string; defaultVal: number },
-    ) => renderSpecRange(store, group, key, currentVal, caps, fallbackBounds),
-    renderSpecHourSelect: (key: string, currentVal: unknown) =>
-      renderSpecHourSelect(store, group, key, currentVal, caps),
-    renderLabeledSelect: (
-      key: string,
-      currentVal: unknown,
-      options: ReadonlyArray<{ value: string; label: string }>,
-      defaultVal: string,
-      asNumber = false,
-    ) =>
-      renderBaselineLabeledSelect(store, group, key, currentVal, options, defaultVal, asNumber),
-    renderPills: (
-      key: string,
-      currentVal: unknown,
-      catalog: ReadonlyArray<CatalogItem>,
-      defaultCsv: string,
-      minRequired: number,
-    ) => renderBaselinePills(store, group, key, currentVal, catalog, defaultCsv, minRequired, caps),
-    requestCopyKeys: (copyKeys: string[], listLabel: string) =>
-      requestCopyDeviceIntoGroup(
-        store,
-        group,
-        members.length,
-        copySrc,
-        latterDevices,
-        copyKeys,
-        listLabel,
-      ),
-  };
+  const isOpen = store.openGroupIds.has(gid);
 
   return html`<details
-    ?open=${store.openGroupIds.has(gid)}
+    ?open=${isOpen}
     @toggle=${(ev: Event) => {
       if (ev.target !== ev.currentTarget) return;
-      const isOpen = (ev.currentTarget as HTMLDetailsElement).open;
-      if (isOpen) store.openGroupIds.add(gid);
-      else store.openGroupIds.delete(gid);
+      const nextOpen = (ev.currentTarget as HTMLDetailsElement).open;
+      const wasOpen = store.openGroupIds.has(gid);
+      if (wasOpen !== nextOpen) {
+        if (nextOpen) store.openGroupIds.add(gid);
+        else store.openGroupIds.delete(gid);
+        store.host.requestUpdate();
+      }
     }}
     class="sub-collapsible"
   >
     <summary>${store.t("groups.baseline_settings")}</summary>
-    <div class="card-content stack">
-      <div class="settings-list">
-        ${renderSwitchRow({
-          label: store.t("groups.include_display"),
-          description: store.t("groups.include_display_desc"),
-          ariaLabel: store.t("groups.for_group_aria", {
-            label: store.t("groups.include_display"),
-            group: group.name,
-          }),
-          checked: includeDisplay,
-          onChange: (checked) =>
-            void store.groups.updateGroupScope(gid, { include_display: checked }),
-        })}
-        ${renderSwitchRow({
-          label: store.t("groups.include_interface"),
-          description: store.t("groups.include_interface_desc"),
-          ariaLabel: store.t("groups.for_group_aria", {
-            label: store.t("groups.include_interface"),
-            group: group.name,
-          }),
-          checked: includeInterface,
-          onChange: (checked) =>
-            void store.groups.updateGroupScope(gid, { include_interface: checked }),
-        })}
-      </div>
+    ${isOpen
+      ? (() => {
+          const caps = deriveGroupCapabilities(group, members);
+          const includeDisplay = Boolean(group.include_display);
+          const includeInterface = Boolean(group.include_interface);
+          const copySrc =
+            store.groupCopySourceDrafts.get(gid) ||
+            store.activeSubentryId ||
+            latterDevices[0]?.subentry_id ||
+            "";
 
-      ${renderBaselineBehaviorSection(store, group, helpers)}
-      ${renderBaselineDisplaySection(store, group, helpers)}
-      ${renderBaselineInterfaceSection(store, group, helpers)}
+          const helpers: BaselineSectionHelpers = {
+            caps,
+            hasLatterDevices: latterDevices.length > 0,
+            renderSpecSelect: (
+              key: string,
+              currentVal: unknown,
+              excludeOptions?: readonly string[],
+            ) => renderSpecSelect(store, group, key, currentVal, caps, excludeOptions),
+            renderSpecSwitch: (key: string, currentVal: unknown, extraGate = true) =>
+              renderSpecSwitch(store, group, key, currentVal, caps, extraGate),
+            renderSpecRange: (
+              key: string,
+              currentVal: unknown,
+              fallbackBounds?: {
+                min: number;
+                max: number;
+                step: number;
+                unit: string;
+                defaultVal: number;
+              },
+            ) => renderSpecRange(store, group, key, currentVal, caps, fallbackBounds),
+            renderSpecHourSelect: (key: string, currentVal: unknown) =>
+              renderSpecHourSelect(store, group, key, currentVal, caps),
+            renderLabeledSelect: (
+              key: string,
+              currentVal: unknown,
+              options: ReadonlyArray<{ value: string; label: string }>,
+              defaultVal: string,
+              asNumber = false,
+            ) =>
+              renderBaselineLabeledSelect(
+                store,
+                group,
+                key,
+                currentVal,
+                options,
+                defaultVal,
+                asNumber,
+              ),
+            renderPills: (
+              key: string,
+              currentVal: unknown,
+              catalog: ReadonlyArray<CatalogItem>,
+              defaultCsv: string,
+              minRequired: number,
+            ) =>
+              renderBaselinePills(
+                store,
+                group,
+                key,
+                currentVal,
+                catalog,
+                defaultCsv,
+                minRequired,
+                caps,
+              ),
+            requestCopyKeys: (copyKeys: string[], listLabel: string) =>
+              requestCopyDeviceIntoGroup(
+                store,
+                group,
+                members.length,
+                copySrc,
+                latterDevices,
+                copyKeys,
+                listLabel,
+              ),
+          };
 
-      ${latterDevices.length
-        ? html`<div class="settings-list">
-            <h3 class="subsection-title">${store.t("groups.copy_from_device")}</h3>
-            ${renderSettingsRow({
-              label: store.t("groups.source_device"),
-              description: store.t("groups.source_device_desc"),
-              control: html`<select
-                  aria-label=${store.t("groups.copy_into_aria", { name: group.name })}
-                  .value=${live(copySrc)}
-                  @change=${(ev: Event) => {
-                    store.groupCopySourceDrafts.set(
-                      gid,
-                      (ev.currentTarget as HTMLSelectElement).value,
-                    );
-                    store.host.requestUpdate();
-                  }}
-                >
-                  ${latterDevices.map(
-                    (d) =>
-                      html`<option value=${d.subentry_id} .selected=${live(d.subentry_id === copySrc)}>
-                        ${d.title}
-                      </option>`,
-                  )}
-                </select>
-                <button
-                  type="button"
-                  @click=${() =>
-                    requestCopyDeviceIntoGroup(
-                      store,
-                      group,
-                      members.length,
-                      copySrc,
-                      latterDevices,
-                    )}
-                  class="btn btn-secondary btn-compact"
-                >
-                  ${store.t("groups.copy_settings")}
-                </button>`,
-            })}
-          </div>`
-        : nothing}
-    </div>
+          return html`<div class="card-content stack">
+            <div class="settings-list">
+              ${renderSwitchRow({
+                descId: `grp-${gid}-include-display-desc`,
+                label: store.t("groups.include_display"),
+                description: store.t("groups.include_display_desc"),
+                ariaLabel: store.t("groups.for_group_aria", {
+                  label: store.t("groups.include_display"),
+                  group: group.name,
+                }),
+                checked: includeDisplay,
+                onChange: (checked) =>
+                  void store.groups.updateGroupScope(gid, { include_display: checked }),
+              })}
+              ${renderSwitchRow({
+                descId: `grp-${gid}-include-interface-desc`,
+                label: store.t("groups.include_interface"),
+                description: store.t("groups.include_interface_desc"),
+                ariaLabel: store.t("groups.for_group_aria", {
+                  label: store.t("groups.include_interface"),
+                  group: group.name,
+                }),
+                checked: includeInterface,
+                onChange: (checked) =>
+                  void store.groups.updateGroupScope(gid, { include_interface: checked }),
+              })}
+            </div>
+
+            ${renderBaselineBehaviorSection(store, group, helpers)}
+            ${renderBaselineDisplaySection(store, group, helpers)}
+            ${renderBaselineInterfaceSection(store, group, helpers)}
+
+            ${latterDevices.length
+              ? html`<div class="settings-list">
+                  <h3 class="subsection-title">${store.t("groups.copy_from_device")}</h3>
+                  ${renderSettingsRow({
+                    descId: `grp-${gid}-copy-source-desc`,
+                    label: store.t("groups.source_device"),
+                    description: store.t("groups.source_device_desc"),
+                    control: html`<select
+                        aria-label=${store.t("groups.copy_into_aria", { name: group.name })}
+                        .value=${live(copySrc)}
+                        @change=${(ev: Event) => {
+                          store.groupCopySourceDrafts.set(
+                            gid,
+                            (ev.currentTarget as HTMLSelectElement).value,
+                          );
+                          store.host.requestUpdate();
+                        }}
+                      >
+                        ${latterDevices.map(
+                          (d) =>
+                            html`<option value=${d.subentry_id} .selected=${live(d.subentry_id === copySrc)}>
+                              ${d.title}
+                            </option>`,
+                        )}
+                      </select>
+                      <button
+                        type="button"
+                        @click=${() =>
+                          requestCopyDeviceIntoGroup(
+                            store,
+                            group,
+                            members.length,
+                            copySrc,
+                            latterDevices,
+                          )}
+                        class="btn btn-secondary btn-compact"
+                      >
+                        ${store.t("groups.copy_settings")}
+                      </button>`,
+                  })}
+                </div>`
+              : nothing}
+          </div>`;
+        })()
+      : nothing}
   </details>`;
 }

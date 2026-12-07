@@ -7,8 +7,13 @@
 
 import { focusSafe, html, live, nothing, type TemplateResult } from "../../lib/lit.js";
 import type { StudioStore } from "../../state/store.js";
-import { hsvToHex, hsvToRgbJS, isValidHexColor } from "../../utils/format.js";
-import { createDialogBackdropHandlers } from "../controls/aria-helpers.js";
+import {
+  defaultThemeHex,
+  hsvToHex,
+  hsvToRgbJS,
+  isValidHexColor,
+} from "../../utils/format.js";
+import { createDialogBackdropHandlers, isDialogSuspended } from "../controls/aria-helpers.js";
 
 function paintHsvColorWheel(canvas: HTMLCanvasElement): void {
   const ctx = canvas.getContext("2d");
@@ -115,6 +120,10 @@ export function renderColorWheelDialog(store: StudioStore): TemplateResult {
       store.tools.closeColorWheelModal();
     }
   };
+  const onClose = (ev: Event): void => {
+    if (isDialogSuspended(ev)) return;
+    close();
+  };
   const backdrop = createDialogBackdropHandlers(close, () => store.colorWheelModal.busy);
 
   const onCancel = (ev: Event): void => {
@@ -131,7 +140,7 @@ export function renderColorWheelDialog(store: StudioStore): TemplateResult {
       aria-labelledby="latter-cw-title"
       closedby=${modal.busy ? "none" : "any"}
       @cancel=${onCancel}
-      @close=${close}
+      @close=${onClose}
       @pointerdown=${backdrop.onPointerDown}
       @click=${backdrop.onClick}
       class="studio-dialog"
@@ -203,14 +212,14 @@ export function renderColorWheelDialog(store: StudioStore): TemplateResult {
     };
   };
 
-  const cwValidHex = isValidHexColor(modal.hex) ? modal.hex : "#3898FF";
+  const cwValidHex = isValidHexColor(modal.hex) ? modal.hex : defaultThemeHex(store.host);
 
   return html`<dialog
     id="latter-cw-modal"
     aria-labelledby="latter-cw-title"
     closedby=${modal.busy ? "none" : "any"}
     @cancel=${onCancel}
-    @close=${close}
+    @close=${onClose}
     @pointerdown=${backdrop.onPointerDown}
     @click=${backdrop.onClick}
     class="studio-dialog"
@@ -226,6 +235,7 @@ export function renderColorWheelDialog(store: StudioStore): TemplateResult {
           @pointermove=${onCwPointerMove}
           @pointerup=${onCwPointerUp}
           @pointercancel=${onCwPointerUp}
+          @lostpointercapture=${onCwPointerUp}
         ></canvas>
       </div>
       <div class="color-hex-row">

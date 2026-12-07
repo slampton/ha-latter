@@ -54,6 +54,37 @@ export function syncDialogElement(
 export function renderConfirmDialog(opts: ConfirmDialogOptions): TemplateResult {
   const titleId = `${opts.id}-title`;
   const descId = `${opts.id}-desc`;
+  const isBusy = Boolean(opts.busy);
+  const backdrop = createDialogBackdropHandlers(opts.onCancel, () => isBusy);
+
+  const onCancel = (ev: Event): void => {
+    ev.preventDefault();
+    if (!isBusy) {
+      opts.onCancel();
+    }
+  };
+  const onClose = (): void => {
+    if (opts.open && !isBusy) {
+      opts.onCancel();
+    }
+  };
+
+  if (!opts.open) {
+    return html`<dialog
+      id=${opts.id}
+      aria-labelledby=${titleId}
+      aria-describedby=${descId}
+      closedby=${isBusy ? "none" : "any"}
+      @cancel=${onCancel}
+      @close=${onClose}
+      @pointerdown=${backdrop.onPointerDown}
+      @click=${backdrop.onClick}
+      class="studio-dialog confirm-dialog"
+    >
+      ${nothing}
+    </dialog>`;
+  }
+
   const isDanger = opts.danger !== false;
   const count = opts.blastRadiusCount;
   const blastText =
@@ -64,25 +95,13 @@ export function renderConfirmDialog(opts: ConfirmDialogOptions): TemplateResult 
         : t("confirm.blast_radius_many", { count }, opts.overlay)
       : "");
 
-  const isBusy = Boolean(opts.busy);
-  const backdrop = createDialogBackdropHandlers(opts.onCancel, () => isBusy);
-
   return html`<dialog
     id=${opts.id}
     aria-labelledby=${titleId}
     aria-describedby=${descId}
     closedby=${isBusy ? "none" : "any"}
-    @cancel=${(ev: Event) => {
-      ev.preventDefault();
-      if (!isBusy) {
-        opts.onCancel();
-      }
-    }}
-    @close=${() => {
-      if (opts.open && !isBusy) {
-        opts.onCancel();
-      }
-    }}
+    @cancel=${onCancel}
+    @close=${onClose}
     @pointerdown=${backdrop.onPointerDown}
     @click=${backdrop.onClick}
     class="studio-dialog confirm-dialog"

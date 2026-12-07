@@ -23,6 +23,7 @@ import {
   isPhotoUploaded,
 } from "../state/photo-ops.js";
 import type { StudioStore } from "../state/store.js";
+import type { PhotoItem } from "../types.js";
 import { fmtNumber } from "../utils/format.js";
 
 const ICON_EDIT =
@@ -36,11 +37,21 @@ export function renderSystemPhotosView(store: StudioStore): TemplateResult {
   const collections = data?.photo_collections || [];
   const collectionNameMap = new Map(collections.map((c) => [c.id, c.name]));
 
-  const defaultsCount = allPhotos.filter((p) => !isPhotoUploaded(p)).length;
-  const uploadedCount = allPhotos.filter((p) => isPhotoUploaded(p)).length;
-  const uncategorizedCount = allPhotos.filter(
-    (p) => isPhotoUploaded(p) && (p.collections || []).length === 0,
-  ).length;
+  const photoById = new Map<string, PhotoItem>();
+  let defaultsCount = 0;
+  let uploadedCount = 0;
+  let uncategorizedCount = 0;
+  for (const p of allPhotos) {
+    photoById.set(p.id, p);
+    if (isPhotoUploaded(p)) {
+      uploadedCount += 1;
+      if ((p.collections || []).length === 0) {
+        uncategorizedCount += 1;
+      }
+    } else {
+      defaultsCount += 1;
+    }
+  }
 
   const activeFilter =
     store.photosFilterCollection === VIRTUAL_COLLECTION_ALL ||
@@ -59,10 +70,13 @@ export function renderSystemPhotosView(store: StudioStore): TemplateResult {
   const pageItems = filtered.slice(startIdx, startIdx + PHOTO_LIBRARY_PAGE_SIZE);
 
   const selectedCount = store.photosSelectedIds.size;
-  const deletableSelectedCount = Array.from(store.photosSelectedIds).filter((id) => {
-    const item = allPhotos.find((p) => p.id === id);
-    return item ? isPhotoUploaded(item) : false;
-  }).length;
+  let deletableSelectedCount = 0;
+  for (const id of store.photosSelectedIds) {
+    const item = photoById.get(id);
+    if (item && isPhotoUploaded(item)) {
+      deletableSelectedCount += 1;
+    }
+  }
 
   const setFilter = (nextFilter: string): void => {
     store.photosFilterCollection = nextFilter;
@@ -108,7 +122,7 @@ export function renderSystemPhotosView(store: StudioStore): TemplateResult {
           type="button"
           id="btn-photos-upload"
           @click=${() => store.entity.openPhotoUploadModal()}
-          class="btn btn-primary btn-compact"
+          class="btn ${store.photosNewCollectionOpen ? "btn-secondary" : "btn-primary"} btn-compact"
         >
           ${store.t("photos.upload_btn")}
         </button>
@@ -500,7 +514,10 @@ export function renderSystemPhotosView(store: StudioStore): TemplateResult {
         </div>
 
         ${totalFiltered > PHOTO_LIBRARY_PAGE_SIZE
-          ? html`<div class="photo-pagination">
+          ? html`<nav
+              aria-label=${store.t("common.pagination_nav_aria")}
+              class="photo-pagination"
+            >
               <span class="row-description">
                 ${store.t("photos.page_status", {
                   start: fmtNumber(startIdx + 1, store.hass, 0),
@@ -534,7 +551,7 @@ export function renderSystemPhotosView(store: StudioStore): TemplateResult {
                   ${store.t("photos.next_page")}
                 </button>
               </div>
-            </div>`
+            </nav>`
           : nothing}`,
     })}
   </section>`;

@@ -51,13 +51,17 @@ export function resolveDescriptionId(opts: {
   forId?: string;
   id?: string;
   label?: string;
+  scopeKey?: string;
   hasDescription: boolean;
 }): string {
   if (!opts.hasDescription) return "";
   if (opts.descId) return opts.descId;
   if (opts.forId) return `${opts.forId}-desc`;
   if (opts.id) return `${opts.id}-desc`;
-  return `row-desc-${slugifyToken(opts.label || "setting")}`;
+  const tokenInput = opts.scopeKey
+    ? `${opts.scopeKey}:${opts.label || "setting"}`
+    : opts.label || "setting";
+  return `row-desc-${slugifyToken(tokenInput)}`;
 }
 
 class AutoDescribeDirective extends Directive {
@@ -99,9 +103,10 @@ class AutoDescribeDirective extends Directive {
     }
 
     const apply = (): boolean => {
-      const target = container.querySelector(
-        "input:not([type='hidden']), select, textarea, [role='combobox']",
-      );
+      const target =
+        container.querySelector(
+          "input:not([type='hidden']), select, textarea, [role='combobox']",
+        ) ?? container.querySelector("[role='group'], button:not([tabindex='-1'])");
       if (!target) return false;
       const existingAttr = target.getAttribute("aria-describedby");
       if (!existingAttr) {
@@ -249,6 +254,15 @@ function isPointOutsideDialog(dlg: HTMLDialogElement, x: number, y: number): boo
   return x < rect.left || x > rect.right || y < rect.top || y > rect.bottom;
 }
 
+export function isDialogSuspended(ev: Event): boolean {
+  const el = ev.currentTarget as HTMLElement | null;
+  if (el?.dataset.suspendedByConfirm === "1") {
+    delete el.dataset.suspendedByConfirm;
+    return true;
+  }
+  return false;
+}
+
 export function createDialogBackdropHandlers(
   onClose: () => void,
   isBusy?: () => boolean,
@@ -272,7 +286,7 @@ export function createDialogBackdropHandlers(
       const mev = ev as MouseEvent;
       const startedOutside = dialogPointerDownOutside.has(dlg)
         ? dialogPointerDownOutside.get(dlg) === true
-        : true;
+        : false;
       dialogPointerDownOutside.delete(dlg);
       if (
         startedOutside &&

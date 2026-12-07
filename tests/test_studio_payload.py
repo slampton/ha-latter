@@ -474,6 +474,28 @@ async def test_studio_payload_skip_sections_and_single_pass_optimizations(
     assert row1["model_label"] == "Apple AirTag"
     assert row2["model_label"] == "Apple AirTag"
 
+    # 4) Screenless mains-powered audio/voice device has_power=True; security_pin_policy shared control omits inverted option_labels
+    coord._runtime.hello_manifest = {
+        "display": 0,
+        "battery": 0,
+        "speaker": 1,
+        "mic": 1,
+        "stationary": 1,
+    }
+    screenless_payload = payload_mod.build_studio_state_payload(
+        hass, coord, include_catalog=False
+    )
+    assert screenless_payload["capabilities"]["has_display"] is False
+    assert screenless_payload["capabilities"]["has_battery"] is False
+    assert screenless_payload["capabilities"]["has_power"] is True
+    pin_ctrl = next(
+        c
+        for c in screenless_payload["system_controls"]
+        if c.get("pref_key") == "security_pin_policy"
+    )
+    assert pin_ctrl["name"] == "Perimeter security policy"
+    assert "option_labels" not in pin_ctrl
+
     assert await hass.config_entries.async_unload(entry.entry_id) is True
 
 

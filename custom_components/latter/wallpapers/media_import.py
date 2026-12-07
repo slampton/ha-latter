@@ -15,11 +15,15 @@ from typing import TYPE_CHECKING, Any
 
 from .models import (
     IMAGE_SUFFIXES,
+    MAX_COLLECTION_NAME_LEN,
+    MAX_COLLECTIONS,
     MAX_MEDIA_IMPORT_BATCH,
     MAX_WALLPAPER_UPLOAD_BYTES,
+    PhotoCollectionRecord,
     PhotoCrop,
     PhotoLibrarySnapshot,
     PhotoRecord,
+    clean_display_name,
     get_wallpaper_root,
     humanize_filename_stem,
 )
@@ -344,95 +348,163 @@ def _photo_record_response(rec: PhotoRecord) -> dict[str, Any]:
     }
 
 
+def _validate_new_collection_name(snap: PhotoLibrarySnapshot, raw_name: str) -> str:
+    clean_name = clean_display_name(raw_name, "", MAX_COLLECTION_NAME_LEN)
+    if not clean_name:
+        raise ValueError("Collection name is required")
+    if len(snap.collections) >= MAX_COLLECTIONS:
+        raise ValueError(f"At most {MAX_COLLECTIONS} collections are supported")
+    if any(c.name.lower() == clean_name.lower() for c in snap.collections):
+        raise ValueError(f"A collection named '{clean_name}' already exists")
+    return clean_name
+
+
+def _mint_pending_collection(snap: PhotoLibrarySnapshot, raw_name: str) -> PhotoCollectionRecord:
+    clean_name = _validate_new_collection_name(snap, raw_name)
+    existing_ids = {c.id for c in snap.collections}
+    col_id = f"col_{secrets.token_hex(4)}"
+    while col_id in existing_ids:
+        col_id = f"col_{secrets.token_hex(4)}"
+    return PhotoCollectionRecord(id=col_id, name=clean_name)
+
+
+def _commit_media_pass_locked(
+    wp_root: Path,
+    orig_dir: Path,
+    root_key: str,
+    cid: str,
+    pending_col_name: str,
+    deduplicate: bool,
+    pending_items: list[_PreparedItem],
+    staged_to_clean: set[Path],
+    totals: list[int],
+    commit_failures: list[dict[str, str]],
+    created_photos: list[dict[str, Any]],
+) -> tuple[list[_PreparedItem], str]:
+    """Commit one pass of prepared media items under `LIBRARY_LOCK`; return `(retry, created_cid)`."""
+    snap = ensure_loaded_locked(wp_root)
+    if cid and cid not in {c.id for c in snap.collections}:
+        raise ValueError(f"Unknown collection '{cid}'")
+    pending_col = (
+        _mint_pending_collection(snap, pending_col_name)
+        if (not cid and pending_col_name)
+        else None
+    )
+    eff_cid = cid or (pending_col.id if pending_col is not None else "")
+    new_photos = dict(snap.photos)
+    new_order = list(snap.photo_order)
+    sha_to_pid = {
+        rec.content_sha256: pid
+        for pid, rec in new_photos.items()
+        if rec.content_sha256
+    }
+    unstaged_retry: list[_PreparedItem] = []
+    mutated = False
+
+    for item in pending_items:
+        relpath, norm_rel, resolved, content_sha256, opt_staged = item
+        existing_pid = sha_to_pid.get(content_sha256) if deduplicate else None
+        if existing_pid is not None and existing_pid in new_photos:
+            totals[1] += 1
+            if _tag_existing_duplicate_photo(new_photos, existing_pid, eff_cid):
+                totals[2] += 1
+                mutated = True
+            continue
+        if opt_staged is None:
+            unstaged_retry.append(item)
+            continue
+
+        photo_id, out_name = mint_unique_photo_id(resolved.stem, new_photos)
+        try:
+            width, height = _promote_staged_original(
+                orig_dir, opt_staged, out_name, staged_to_clean
+            )
+        except Exception as err:  # noqa: BLE001
+            commit_failures.append({"path": relpath, "error": f"Invalid image: {err}"})
+            continue
+
+        rec = PhotoRecord(
+            id=photo_id,
+            filename=out_name,
+            name=humanize_filename_stem(resolved.name),
+            width=width,
+            height=height,
+            crop=PhotoCrop(),
+            collections=(eff_cid,) if eff_cid else (),
+            content_sha256=content_sha256,
+            source_kind="media_import",
+            media_source_path=f"{root_key}/{norm_rel}",
+            added_at=datetime.now(UTC).isoformat(timespec="seconds"),
+        )
+        new_photos[photo_id] = rec
+        new_order.append(photo_id)
+        sha_to_pid[content_sha256] = photo_id
+        totals[0] += 1
+        mutated = True
+        created_photos.append(_photo_record_response(rec))
+
+    created_cid = ""
+    if mutated:
+        next_collections = (
+            (*snap.collections, pending_col)
+            if pending_col is not None
+            else snap.collections
+        )
+        commit_snapshot_locked(
+            wp_root,
+            PhotoLibrarySnapshot(
+                next_collections,
+                MappingProxyType(new_photos),
+                tuple(new_order),
+                snap.preset_collections,
+            ),
+        )
+        if pending_col is not None:
+            created_cid = pending_col.id
+    return unstaged_retry, created_cid
+
+
 def _commit_prepared_media_batch(
     wp_root: Path,
     root_key: str,
     cid: str,
     deduplicate: bool,
     prepared_items: list[_PreparedItem],
+    *,
+    new_collection_name: str = "",
+    created_collection_id_out: list[str] | None = None,
 ) -> tuple[int, int, int, list[dict[str, str]], list[dict[str, Any]]]:
     orig_dir = originals_dir(wp_root)
-    imported = 0
-    skipped = 0
-    tagged_duplicates = 0
+    totals = [0, 0, 0]
     commit_failures: list[dict[str, str]] = []
     created_photos: list[dict[str, Any]] = []
     pending_items = list(prepared_items)
     staged_to_clean: set[Path] = {
         opt_staged[0] for *_rest, opt_staged in pending_items if opt_staged is not None
     }
+    pending_col_name = new_collection_name if not cid else ""
 
     try:
         for _pass in range(2):
-            unstaged_retry: list[_PreparedItem] = []
             with LIBRARY_LOCK:
-                snap = ensure_loaded_locked(wp_root)
-                if cid and cid not in {c.id for c in snap.collections}:
-                    raise ValueError(f"Unknown collection '{cid}'")
-                new_photos = dict(snap.photos)
-                new_order = list(snap.photo_order)
-                sha_to_pid = {
-                    rec.content_sha256: pid
-                    for pid, rec in new_photos.items()
-                    if rec.content_sha256
-                }
-                mutated = False
-
-                for item in pending_items:
-                    relpath, norm_rel, resolved, content_sha256, opt_staged = item
-                    existing_pid = sha_to_pid.get(content_sha256) if deduplicate else None
-                    if existing_pid is not None and existing_pid in new_photos:
-                        skipped += 1
-                        if _tag_existing_duplicate_photo(new_photos, existing_pid, cid):
-                            tagged_duplicates += 1
-                            mutated = True
-                        continue
-
-                    if opt_staged is None:
-                        unstaged_retry.append(item)
-                        continue
-
-                    photo_id, out_name = mint_unique_photo_id(resolved.stem, new_photos)
-                    try:
-                        width, height = _promote_staged_original(
-                            orig_dir, opt_staged, out_name, staged_to_clean
-                        )
-                    except Exception as err:  # noqa: BLE001
-                        commit_failures.append(
-                            {"path": relpath, "error": f"Invalid image: {err}"}
-                        )
-                        continue
-
-                    rec = PhotoRecord(
-                        id=photo_id,
-                        filename=out_name,
-                        name=humanize_filename_stem(resolved.name),
-                        width=width,
-                        height=height,
-                        crop=PhotoCrop(),
-                        collections=(cid,) if cid else (),
-                        content_sha256=content_sha256,
-                        source_kind="media_import",
-                        media_source_path=f"{root_key}/{norm_rel}",
-                        added_at=datetime.now(UTC).isoformat(timespec="seconds"),
-                    )
-                    new_photos[photo_id] = rec
-                    new_order.append(photo_id)
-                    sha_to_pid[content_sha256] = photo_id
-                    imported += 1
-                    mutated = True
-                    created_photos.append(_photo_record_response(rec))
-
-                if mutated:
-                    commit_snapshot_locked(
-                        wp_root,
-                        PhotoLibrarySnapshot(
-                            snap.collections,
-                            MappingProxyType(new_photos),
-                            tuple(new_order),
-                            snap.preset_collections,
-                        ),
-                    )
+                unstaged_retry, created_cid = _commit_media_pass_locked(
+                    wp_root,
+                    orig_dir,
+                    root_key,
+                    cid,
+                    pending_col_name,
+                    deduplicate,
+                    pending_items,
+                    staged_to_clean,
+                    totals,
+                    commit_failures,
+                    created_photos,
+                )
+            if created_cid:
+                cid = created_cid
+                pending_col_name = ""
+                if created_collection_id_out is not None:
+                    created_collection_id_out.append(cid)
             if not unstaged_retry:
                 break
             pending_items = []
@@ -450,7 +522,7 @@ def _commit_prepared_media_batch(
                 break
     finally:
         _cleanup_staged_paths(staged_to_clean)
-    return imported, skipped, tagged_duplicates, commit_failures, created_photos
+    return totals[0], totals[1], totals[2], commit_failures, created_photos
 
 
 def import_media_photos_sync(
@@ -460,6 +532,8 @@ def import_media_photos_sync(
     paths: Sequence[str],
     collection_id: str | None = None,
     deduplicate: bool = True,
+    *,
+    new_collection_name: str | None = None,
 ) -> dict[str, Any]:
     """Batch-import images from HA `/media` into the Photo Library with lock-free staged disk writes."""
     root_key = str(root or "").strip()
@@ -475,11 +549,14 @@ def import_media_photos_sync(
     orig_dir = originals_dir(wp_root)
     orig_dir.mkdir(parents=True, exist_ok=True)
     cid = str(collection_id or "").strip()
+    new_col_raw = str(new_collection_name or "").strip()
 
     with LIBRARY_LOCK:
         initial_snap = ensure_loaded_locked(wp_root)
         if cid and cid not in {c.id for c in initial_snap.collections}:
             raise ValueError(f"Unknown collection '{cid}'")
+        if not cid and new_col_raw:
+            _validate_new_collection_name(initial_snap, new_col_raw)
         initial_shas = {
             rec.content_sha256 for rec in initial_snap.photos.values() if rec.content_sha256
         }
@@ -503,18 +580,37 @@ def import_media_photos_sync(
         raise
 
     if not prepared_items:
-        return {"imported": 0, "skipped": 0, "tagged_duplicates": 0, "failed": failed, "photos": []}
+        empty_res: dict[str, Any] = {
+            "imported": 0,
+            "skipped": 0,
+            "tagged_duplicates": 0,
+            "failed": failed,
+            "photos": [],
+        }
+        if new_col_raw:
+            empty_res["collection_id"] = cid
+        return empty_res
 
+    created_col_ids: list[str] = []
     imported, skipped, tagged_duplicates, commit_failures, created_photos = (
         _commit_prepared_media_batch(
-            wp_root, root_key, cid, deduplicate, prepared_items
+            wp_root,
+            root_key,
+            cid,
+            deduplicate,
+            prepared_items,
+            new_collection_name=new_col_raw if not cid else "",
+            created_collection_id_out=created_col_ids,
         )
     )
     failed.extend(commit_failures)
-    return {
+    out: dict[str, Any] = {
         "imported": imported,
         "skipped": skipped,
         "tagged_duplicates": tagged_duplicates,
         "failed": failed,
         "photos": created_photos,
     }
+    if new_col_raw or created_col_ids:
+        out["collection_id"] = created_col_ids[0] if created_col_ids else cid
+    return out

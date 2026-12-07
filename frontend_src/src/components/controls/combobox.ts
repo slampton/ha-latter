@@ -41,6 +41,14 @@ interface ComboboxUiState {
 
 const COMBOBOX_STATE = new Map<string, ComboboxUiState>();
 
+export function clearComboboxState(id?: string): void {
+  if (id !== undefined) {
+    COMBOBOX_STATE.delete(id);
+  } else {
+    COMBOBOX_STATE.clear();
+  }
+}
+
 function getComboboxState(id: string): ComboboxUiState {
   let st = COMBOBOX_STATE.get(id);
   if (!st) {
@@ -230,6 +238,7 @@ export function renderEntityCombobox(opts: EntityComboboxOptions): TemplateResul
       ev.preventDefault();
       if (!ui.open) {
         openMenu(inp);
+        scrollActiveIntoView(inp, ui.activeIndex);
         return;
       }
       if (matchedItems.length > 0) {
@@ -246,8 +255,10 @@ export function renderEntityCombobox(opts: EntityComboboxOptions): TemplateResul
         ui.open = true;
         ui.query = "";
         const visibleCount = Math.min(allOptions.length, Math.max(1, maxResults));
-        ui.activeIndex = Math.max(0, visibleCount - 1);
+        const nextIdx = Math.max(0, visibleCount - 1);
+        ui.activeIndex = nextIdx;
         notifyUi(inp);
+        scrollActiveIntoView(inp, nextIdx);
         return;
       }
       if (matchedItems.length > 0) {
@@ -291,6 +302,9 @@ export function renderEntityCombobox(opts: EntityComboboxOptions): TemplateResul
         ui.open = false;
         ui.query = "";
         inp.value = closedDisplayValue;
+        if (closedDisplayValue && typeof inp.select === "function") {
+          inp.select();
+        }
         notifyUi(inp);
       }
     }
@@ -346,10 +360,7 @@ export function renderEntityCombobox(opts: EntityComboboxOptions): TemplateResul
         ? html`<button
             type="button"
             aria-label=${t("combobox.clear", undefined, opts.overlay)}
-            @pointerdown=${(ev: PointerEvent) => {
-              ev.preventDefault();
-              commitSelection("", ev.currentTarget as Element);
-            }}
+            @mousedown=${(ev: MouseEvent) => ev.preventDefault()}
             @click=${(ev: Event) => commitSelection("", ev.currentTarget as Element)}
             class="combobox-clear"
           >
@@ -386,10 +397,7 @@ export function renderEntityCombobox(opts: EntityComboboxOptions): TemplateResul
                           notifyUi(ev.currentTarget as Element);
                         }
                       }}
-                      @pointerdown=${(ev: PointerEvent) => {
-                        ev.preventDefault();
-                        commitSelection(item.id, ev.currentTarget as Element);
-                      }}
+                      @mousedown=${(ev: MouseEvent) => ev.preventDefault()}
                       @click=${(ev: Event) => commitSelection(item.id, ev.currentTarget as Element)}
                       class="combobox-option${isAct ? " active" : ""}"
                     >

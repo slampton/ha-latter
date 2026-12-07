@@ -93,8 +93,10 @@ export const TOKEN_STYLES = css`
     --studio-chip-danger-text: var(--ha-color-on-danger-normal, #9e1c13);
 
     --studio-danger-tonal-bg: var(--ha-color-fill-danger-normal-resting, #fbe4e2);
+    --studio-danger-tonal-bg-hover: var(--ha-color-fill-danger-normal-hover, #f5cbc7);
     --studio-danger-tonal-text: var(--ha-color-on-danger-normal, #9e1c13);
     --studio-danger-loud-bg: var(--ha-color-fill-danger-loud-resting, #c62828);
+    --studio-danger-loud-bg-hover: var(--ha-color-fill-danger-loud-hover, #ad1f1f);
     --studio-danger-loud-text: var(--ha-color-on-danger-loud, #ffffff);
 
     /* Per-shortcut badge style & semantic accent tokens (WCAG 2.2 AA >= 4.5:1) */
@@ -147,6 +149,8 @@ export const TOKEN_STYLES = css`
     --studio-switch-thumb-shadow: var(--ha-switch-thumb-box-shadow, var(--ha-box-shadow-s, 0 1px 2px rgba(0, 0, 0, 0.3)));
     --studio-toast-bg: var(--primary-text-color, #212121);
     --studio-toast-text: var(--card-background-color, #ffffff);
+    --studio-toast-btn-hover: rgba(255, 255, 255, 0.16);
+    --studio-toast-error-btn-hover: rgba(255, 255, 255, 0.14);
     --studio-scrollbar-thumb: var(--scrollbar-thumb-color, rgb(140, 140, 140));
     --studio-success: var(--success-color, #2e7d32);
     --studio-warning: var(--warning-color, #ef6c00);
@@ -227,6 +231,7 @@ export const TOKEN_STYLES = css`
     --studio-text-secondary: var(--secondary-text-color, #a8a8a8);
     --studio-text-disabled: var(--disabled-text-color, #6f6f6f);
     --studio-primary: var(--primary-color, #38bdf8);
+    --studio-primary-tint: rgba(var(--rgb-primary-color, 56, 189, 248), 0.12);
     --studio-hover: rgba(var(--rgb-primary-text-color, 225, 225, 225), 0.06);
 
     --studio-btn-accent-bg: var(--ha-color-fill-primary-loud-resting, #006a8e);
@@ -248,8 +253,10 @@ export const TOKEN_STYLES = css`
     --studio-chip-danger-text: var(--ha-color-on-danger-normal, #ff9b93);
 
     --studio-danger-tonal-bg: var(--ha-color-fill-danger-normal-resting, #3d1614);
+    --studio-danger-tonal-bg-hover: var(--ha-color-fill-danger-normal-hover, #4f1d1a);
     --studio-danger-tonal-text: var(--ha-color-on-danger-normal, #ff9b93);
     --studio-danger-loud-bg: var(--ha-color-fill-danger-loud-resting, #c62828);
+    --studio-danger-loud-bg-hover: var(--ha-color-fill-danger-loud-hover, #d32f2f);
     --studio-danger-loud-text: var(--ha-color-on-danger-loud, #ffffff);
 
     --studio-badge-glass-bg: #2c3138;
@@ -298,6 +305,7 @@ export const TOKEN_STYLES = css`
     --studio-switch-on-thumb: var(--ha-switch-checked-thumb-background-color, var(--ha-color-on-primary-normal, #7bd6f5));
     --studio-toast-bg: var(--primary-text-color, #e1e1e1);
     --studio-toast-text: var(--card-background-color, #1c1c1c);
+    --studio-toast-btn-hover: rgba(0, 0, 0, 0.12);
     --studio-scrollbar-thumb: var(--scrollbar-thumb-color, rgb(110, 110, 110));
     --studio-success: var(--success-color, #43a047);
     --studio-warning: var(--warning-color, #ffa600);
@@ -371,22 +379,38 @@ export const TOKEN_STYLES = css`
   @media (prefers-contrast: more) {
     :host {
       --studio-scrollbar-thumb: CanvasText;
+      --studio-divider: rgba(0, 0, 0, 0.36);
+      --studio-card-border: rgba(0, 0, 0, 0.36);
+      --studio-field-line: rgba(0, 0, 0, 0.72);
+    }
+    :host([dark]) {
+      --studio-divider: rgba(255, 255, 255, 0.36);
+      --studio-card-border: rgba(255, 255, 255, 0.36);
+      --studio-field-line: rgba(255, 255, 255, 0.72);
     }
   }
 
   @media (pointer: coarse) {
     :host {
       --studio-input-font-size: max(1rem, 1em);
+      --studio-control-height: 44px;
       --studio-control-height-compact: 44px;
       --studio-grid-tile-action-size: 44px;
       --studio-grid-resize-size: 44px;
       --studio-span-cell-size: 44px;
     }
   }
+`;
 
+export const FORCED_COLORS_STYLES = css`
   @media (forced-colors: active) {
     select:focus-visible,
     input:focus-visible,
+    input[type="text"]:focus-visible,
+    input[type="search"]:focus-visible,
+    input[type="number"]:focus-visible,
+    input[type="time"]:focus-visible,
+    input[type="password"]:focus-visible,
     textarea:focus-visible,
     button:focus-visible,
     a:focus-visible,
@@ -407,6 +431,7 @@ export const TOKEN_STYLES = css`
     .crop-filmstrip-item.active,
     .accent-pill-btn[aria-checked="true"],
     .mdi-picker-btn.selected,
+    .combobox-option.active,
     .combobox-option[aria-selected="true"],
     .span-matrix-cell.selected {
       outline: 2px solid Highlight;
@@ -470,4 +495,5 @@ export const STUDIO_STYLES = css`
   ${CONTROL_STYLES}
   ${DATA_STYLES}
   ${DIALOG_STYLES}
+  ${FORCED_COLORS_STYLES}
 `;

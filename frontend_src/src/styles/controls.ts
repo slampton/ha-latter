@@ -93,6 +93,7 @@ export const CONTROL_STYLES = css`
     opacity: 1;
   }
   input[readonly] { color: var(--studio-text-secondary); }
+  input:user-invalid { border-block-end-color: var(--studio-danger-loud-bg); }
   input[type="file"] { color: var(--studio-text-secondary); font: inherit; }
   input[type="range"] { inline-size: 140px; accent-color: var(--studio-primary); }
 
@@ -290,8 +291,9 @@ export const CONTROL_STYLES = css`
   }
   .btn-text:hover:not(:disabled) { background: var(--studio-btn-plain-hover); }
   .btn-danger { background: var(--studio-danger-tonal-bg); color: var(--studio-danger-tonal-text); }
-  .btn-danger:hover:not(:disabled) { filter: brightness(0.95); }
+  .btn-danger:hover:not(:disabled) { background: var(--studio-danger-tonal-bg-hover); }
   .btn-danger-filled { background: var(--studio-danger-loud-bg); color: var(--studio-danger-loud-text); }
+  .btn-danger-filled:hover:not(:disabled) { background: var(--studio-danger-loud-bg-hover); }
   .btn-icon {
     display: inline-flex;
     align-items: center;

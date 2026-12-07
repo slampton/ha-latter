@@ -30,12 +30,16 @@ export class SettingsSaveController {
   private readonly store: StudioStoreContext;
 
   private editSeqCounter = 0;
+  private systemSaveGen = 0;
   private systemSaveChain: Promise<void> = Promise.resolve();
   private readonly inFlightSystemPatch: Record<string, unknown> = {};
   private readonly systemKeySeqs = new Map<string, number>();
   private pendingSystemKeySeqs: Record<string, number> = {};
   private pendingSystemDomMap: Record<string, string> = {};
+  private pendingSystemExpectedRev = 0;
+  private systemOwnRevRange: { baseRev: number; latestRev: number } | null = null;
 
+  private readonly deviceSaveGen = new Map<string, number>();
   private readonly deviceSaveChains = new Map<string, Promise<void>>();
   private readonly inFlightDeviceBatches = new Map<
     string,
@@ -43,9 +47,17 @@ export class SettingsSaveController {
   >();
   private deviceBatchCounter = 0;
   private readonly deviceKeySeqs = new Map<string, Map<string, number>>();
+  private readonly deviceOwnRevRanges = new Map<
+    string,
+    { baseRev: number; latestRev: number }
+  >();
 
   constructor(store: StudioStoreContext) {
     this.store = store;
+  }
+
+  private isHostDisconnected(): boolean {
+    return this.store.host.isConnected === false;
   }
 
   getEffectiveSystemPatch(): Record<string, unknown> {
@@ -83,6 +95,7 @@ export class SettingsSaveController {
   }
 
   discardDeviceBucket(subentryId: string): void {
+    this.deviceSaveGen.set(subentryId, (this.deviceSaveGen.get(subentryId) ?? 0) + 1);
     const bucket = this.store.pendingDeviceBuckets.get(subentryId);
     if (bucket?.timer) {
       clearTimeout(bucket.timer);
@@ -90,6 +103,38 @@ export class SettingsSaveController {
     }
     this.store.pendingDeviceBuckets.delete(subentryId);
     this.inFlightDeviceBatches.delete(subentryId);
+    this.deviceKeySeqs.delete(subentryId);
+    this.deviceSaveChains.delete(subentryId);
+    this.deviceOwnRevRanges.delete(subentryId);
+  }
+
+  private abortDevicePendingOnConflict(subentryId: string): void {
+    this.deviceSaveGen.set(subentryId, (this.deviceSaveGen.get(subentryId) ?? 0) + 1);
+    const bucket = this.store.pendingDeviceBuckets.get(subentryId);
+    if (bucket?.timer) {
+      clearTimeout(bucket.timer);
+      bucket.timer = null;
+    }
+    this.store.pendingDeviceBuckets.delete(subentryId);
+    this.inFlightDeviceBatches.delete(subentryId);
+    this.deviceOwnRevRanges.delete(subentryId);
+  }
+
+  private abortSystemPendingOnConflict(): void {
+    this.systemSaveGen += 1;
+    if (this.store.systemSaveTimer) {
+      clearTimeout(this.store.systemSaveTimer);
+      this.store.systemSaveTimer = null;
+    }
+    this.store.pendingSystemPatch = {};
+    this.store.pendingSystemPrevious = {};
+    this.pendingSystemKeySeqs = {};
+    this.pendingSystemDomMap = {};
+    this.pendingSystemExpectedRev = 0;
+    this.systemOwnRevRange = null;
+    for (const k of Object.keys(this.inFlightSystemPatch)) {
+      delete this.inFlightSystemPatch[k];
+    }
   }
 
   private getDeviceKeySeqMap(subentryId: string): Map<string, number> {
@@ -127,6 +172,7 @@ export class SettingsSaveController {
         previousValues: {},
         keySeqs: {},
         domKeyMap: {},
+        expectedRev: this.store.getKnownDeviceConfigRev(targetSubentryId),
         timer: null,
       };
       this.store.pendingDeviceBuckets.set(targetSubentryId, bucket);
@@ -145,7 +191,8 @@ export class SettingsSaveController {
     const targetBucket = bucket;
     const snapshotKey = (k: string): void => {
       if (!(k in targetBucket.previousValues)) {
-        targetBucket.previousValues[k] = curCfg[k];
+        targetBucket.previousValues[k] =
+          curCfg[k] !== undefined ? structuredClone(curCfg[k]) : undefined;
       }
     };
     snapshotKey(key);
@@ -213,6 +260,7 @@ export class SettingsSaveController {
     const batchKeySeqs = { ...bucket.keySeqs };
     const domKeyMap = { ...bucket.domKeyMap };
     const targetTitle = bucket.targetTitle;
+    const stagedExpectedRev = bucket.expectedRev ?? 0;
     this.store.pendingDeviceBuckets.delete(targetSubentryId);
 
     if (Object.keys(patch).length === 0) return prevChain;
@@ -222,8 +270,9 @@ export class SettingsSaveController {
     batches.push({ id: batchId, patch });
     this.inFlightDeviceBatches.set(targetSubentryId, batches);
 
+    const myGen = this.deviceSaveGen.get(targetSubentryId) ?? 0;
+
     const nextChain = prevChain.then(async () => {
-      const seqMap = this.getDeviceKeySeqMap(targetSubentryId);
       const clearOwnedInFlight = (): void => {
         const curBatches = this.inFlightDeviceBatches.get(targetSubentryId);
         if (!curBatches) return;
@@ -235,7 +284,19 @@ export class SettingsSaveController {
         }
       };
 
-      const expectedRev = this.store.getKnownDeviceConfigRev(targetSubentryId);
+      if (myGen !== (this.deviceSaveGen.get(targetSubentryId) ?? 0)) {
+        clearOwnedInFlight();
+        return;
+      }
+
+      const seqMap = this.getDeviceKeySeqMap(targetSubentryId);
+      const ownRange = this.deviceOwnRevRanges.get(targetSubentryId);
+      let expectedRev = stagedExpectedRev;
+      if (ownRange && expectedRev >= ownRange.baseRev && expectedRev < ownRange.latestRev) {
+        expectedRev = ownRange.latestRev;
+      } else if (expectedRev <= 0) {
+        expectedRev = this.store.getKnownDeviceConfigRev(targetSubentryId);
+      }
       const reqPayload: Record<string, unknown> = { config: patch };
       if (expectedRev > 0) {
         reqPayload.expected_config_rev = expectedRev;
@@ -248,17 +309,41 @@ export class SettingsSaveController {
           reqPayload,
         );
         clearOwnedInFlight();
-        if (res) {
-          if (res.subentry_id === targetSubentryId && res.device_config_rev > 0) {
-            this.store.recordKnownDeviceConfigRev(targetSubentryId, res.device_config_rev);
+        if (myGen !== (this.deviceSaveGen.get(targetSubentryId) ?? 0)) return;
+        if (res && res.subentry_id === targetSubentryId && res.device_config_rev > 0) {
+          this.store.recordKnownDeviceConfigRev(targetSubentryId, res.device_config_rev);
+          const curRange = this.deviceOwnRevRanges.get(targetSubentryId);
+          if (curRange && expectedRev === curRange.latestRev) {
+            this.deviceOwnRevRanges.set(targetSubentryId, {
+              baseRev: curRange.baseRev,
+              latestRev: res.device_config_rev,
+            });
+          } else if (expectedRev > 0) {
+            this.deviceOwnRevRanges.set(targetSubentryId, {
+              baseRev: expectedRev,
+              latestRev: res.device_config_rev,
+            });
           }
+        }
+        if (
+          !this.inFlightDeviceBatches.has(targetSubentryId) &&
+          !this.store.pendingDeviceBuckets.has(targetSubentryId)
+        ) {
+          this.deviceOwnRevRanges.delete(targetSubentryId);
+        }
+        if (this.isHostDisconnected()) return;
+        if (res) {
           this.store.ingestPayload(res, false);
         }
         this.store.announcePolite(this.store.t("shell.saved_status"));
       } catch (err) {
         clearOwnedInFlight();
+        if (myGen !== (this.deviceSaveGen.get(targetSubentryId) ?? 0)) return;
         if (isConflictError(err)) {
+          this.abortDevicePendingOnConflict(targetSubentryId);
+          if (this.isHostDisconnected()) return;
           await this.store.refreshState();
+          if (this.isHostDisconnected()) return;
           if (
             this.store.activeSubentryId === targetSubentryId &&
             this.store.state?.subentry_id === targetSubentryId
@@ -278,6 +363,13 @@ export class SettingsSaveController {
           this.store.showToast(this.store.t("sync.conflict_reloaded"), true);
           return;
         }
+        if (
+          !this.inFlightDeviceBatches.has(targetSubentryId) &&
+          !this.store.pendingDeviceBuckets.has(targetSubentryId)
+        ) {
+          this.deviceOwnRevRanges.delete(targetSubentryId);
+        }
+        if (this.isHostDisconnected()) return;
 
         const controlRevert: Record<string, string | boolean> = {};
         for (const [k, v] of Object.entries(previousValues)) {
@@ -326,7 +418,7 @@ export class SettingsSaveController {
               config: restoredConfig as DeviceConfig,
             };
             if (Object.keys(restoredPrefs).length > 0) {
-              overlayDevicePrefsOnSections(nextPayload, restoredPrefs);
+              overlayDevicePrefsOnSections(nextPayload, restoredPrefs, true);
             }
             const newerPatch = this.getEffectiveDevicePatch(targetSubentryId);
             if (Object.keys(newerPatch).length > 0) {
@@ -370,6 +462,9 @@ export class SettingsSaveController {
     debounceMs = SAVE_DEBOUNCE_MS,
   ): void {
     const keyStr = String(key);
+    if (Object.keys(this.store.pendingSystemPatch).length === 0) {
+      this.pendingSystemExpectedRev = this.store.state?.system_config_rev ?? 0;
+    }
     if (!(keyStr in this.store.pendingSystemPrevious)) {
       const prev = (this.store.state?.system_config as unknown as Record<string, unknown>)?.[
         keyStr
@@ -431,14 +526,17 @@ export class SettingsSaveController {
     const previousValues = { ...this.store.pendingSystemPrevious };
     const batchKeySeqs = { ...this.pendingSystemKeySeqs };
     const domKeyMap = { ...this.pendingSystemDomMap };
+    const stagedExpectedRev = this.pendingSystemExpectedRev;
     this.store.pendingSystemPatch = {};
     this.store.pendingSystemPrevious = {};
     this.pendingSystemKeySeqs = {};
     this.pendingSystemDomMap = {};
+    this.pendingSystemExpectedRev = 0;
 
     if (Object.keys(patch).length === 0) return this.systemSaveChain;
 
     Object.assign(this.inFlightSystemPatch, patch);
+    const mySysGen = this.systemSaveGen;
 
     this.systemSaveChain = this.systemSaveChain.then(async () => {
       const clearOwnedInFlight = (): void => {
@@ -449,7 +547,21 @@ export class SettingsSaveController {
         }
       };
 
-      const expectedRev = this.store.state?.system_config_rev ?? 0;
+      if (mySysGen !== this.systemSaveGen) {
+        clearOwnedInFlight();
+        return;
+      }
+
+      let expectedRev = stagedExpectedRev;
+      if (
+        this.systemOwnRevRange &&
+        expectedRev >= this.systemOwnRevRange.baseRev &&
+        expectedRev < this.systemOwnRevRange.latestRev
+      ) {
+        expectedRev = this.systemOwnRevRange.latestRev;
+      } else if (expectedRev <= 0) {
+        expectedRev = this.store.state?.system_config_rev ?? 0;
+      }
       const reqPayload: Record<string, unknown> = { config: patch };
       if (expectedRev > 0) {
         reqPayload.expected_config_rev = expectedRev;
@@ -462,14 +574,39 @@ export class SettingsSaveController {
           this.store.activeSubentryId || null,
         );
         clearOwnedInFlight();
+        if (mySysGen !== this.systemSaveGen) return;
+        if (res && res.system_config_rev > 0) {
+          if (this.systemOwnRevRange && expectedRev === this.systemOwnRevRange.latestRev) {
+            this.systemOwnRevRange = {
+              baseRev: this.systemOwnRevRange.baseRev,
+              latestRev: res.system_config_rev,
+            };
+          } else if (expectedRev > 0) {
+            this.systemOwnRevRange = {
+              baseRev: expectedRev,
+              latestRev: res.system_config_rev,
+            };
+          }
+        }
+        if (
+          Object.keys(this.inFlightSystemPatch).length === 0 &&
+          Object.keys(this.store.pendingSystemPatch).length === 0
+        ) {
+          this.systemOwnRevRange = null;
+        }
+        if (this.isHostDisconnected()) return;
         if (res) {
           this.store.ingestPayload(res, false);
         }
         this.store.announcePolite(this.store.t("shell.saved_status"));
       } catch (err) {
         clearOwnedInFlight();
+        if (mySysGen !== this.systemSaveGen) return;
         if (isConflictError(err)) {
+          this.abortSystemPendingOnConflict();
+          if (this.isHostDisconnected()) return;
           await this.store.refreshState();
+          if (this.isHostDisconnected()) return;
           if (this.store.state?.system_config) {
             const reloadedSys = this.store.state.system_config as unknown as Record<
               string,
@@ -489,6 +626,13 @@ export class SettingsSaveController {
           this.store.showToast(this.store.t("sync.conflict_reloaded"), true);
           return;
         }
+        if (
+          Object.keys(this.inFlightSystemPatch).length === 0 &&
+          Object.keys(this.store.pendingSystemPatch).length === 0
+        ) {
+          this.systemOwnRevRange = null;
+        }
+        if (this.isHostDisconnected()) return;
 
         const controlRevert: Record<string, string | boolean> = {};
         if (this.store.state?.system_config) {

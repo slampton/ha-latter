@@ -78,6 +78,7 @@ export const LAYOUT_STYLES = css`
     height: calc(100vh - var(--studio-header-height));
     height: calc(100dvh - var(--studio-header-height));
     overflow-y: auto;
+    scrollbar-gutter: stable;
   }
   .scope-tabs {
     display: grid;

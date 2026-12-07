@@ -146,6 +146,7 @@ export function renderDevicesDiscoveredView(store: StudioStore): TemplateResult 
                   const curPerson = latterDraftPersons.get(d.esphome_device_id) || "";
 
                   return renderSettingsRow({
+                    descId: `disc-latter-desc-${d.esphome_device_id}`,
                     label: title,
                     description: meta.join(" • "),
                     control: html`<select
@@ -195,6 +196,7 @@ export function renderDevicesDiscoveredView(store: StudioStore): TemplateResult 
                       </select>
                       <button
                         type="button"
+                        aria-label=${store.t("discovered.adopt_aria", { title })}
                         @click=${() =>
                           void store.tools.adoptLatterDevice(
                             d.esphome_device_id,
@@ -202,7 +204,7 @@ export function renderDevicesDiscoveredView(store: StudioStore): TemplateResult 
                             latterDraftGroups.get(d.esphome_device_id) || "auto",
                             latterDraftPersons.get(d.esphome_device_id) || "",
                           )}
-                        class="btn btn-primary btn-compact"
+                        class="btn btn-secondary btn-compact"
                       >
                         ${store.t("action.adopt")}
                       </button>
@@ -285,6 +287,7 @@ export function renderDevicesDiscoveredView(store: StudioStore): TemplateResult 
                           meta.push(store.t("discovered.meta_area", { area: d.area_name }));
                         }
                         return renderSettingsRow({
+                          descId: `disc-ignored-desc-${d.esphome_device_id}`,
                           label: title,
                           description: meta.join(" • "),
                           control: html`<button
@@ -396,7 +399,7 @@ export function renderDevicesDiscoveredView(store: StudioStore): TemplateResult 
           ? html`${repeat(
                 visibleBle,
                 (c) => discoveredBleCandidateKey(store, c),
-                (c) => {
+                (c, idx) => {
                   const title = candidateTitle(store, c);
                   const addr = c.target_address || "";
                   const addrKey = (addr || title).toLowerCase();
@@ -413,6 +416,7 @@ export function renderDevicesDiscoveredView(store: StudioStore): TemplateResult 
                   }
 
                   return renderSettingsRow({
+                    descId: `disc-ble-desc-${idx}-${addrKey.replace(/[^a-z0-9]+/g, "-").slice(0, 24)}`,
                     label: title,
                     description: meta.join(" • "),
                     control: html`<select
@@ -438,6 +442,7 @@ export function renderDevicesDiscoveredView(store: StudioStore): TemplateResult 
                       </select>
                       <button
                         type="button"
+                        aria-label=${store.t("discovered.adopt_aria", { title })}
                         @click=${() =>
                           void store.tools.quickAdoptBleCandidate(
                             title,
@@ -474,7 +479,7 @@ export function renderDevicesDiscoveredView(store: StudioStore): TemplateResult 
                           class="btn btn-secondary btn-compact"
                         >
                           ${store.t("discovered.show_more", {
-                            count: fmtNumber(remainingBleCount, store.hass, 0),
+                            more: fmtNumber(remainingBleCount, store.hass, 0),
                           })}
                         </button>`
                       : nothing}

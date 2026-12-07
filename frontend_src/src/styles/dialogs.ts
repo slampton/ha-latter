@@ -18,6 +18,7 @@ export const DIALOG_STYLES = css`
     box-shadow: var(--studio-overlay-shadow);
     overflow-y: auto;
     overscroll-behavior: contain;
+    scrollbar-gutter: stable;
   }
   dialog.studio-dialog::backdrop {
     background: var(--studio-scrim);
@@ -31,6 +32,7 @@ export const DIALOG_STYLES = css`
     display: flex;
     flex-direction: column;
     gap: var(--studio-space-3);
+    container-type: inline-size;
   }
   .dialog-header-row {
     display: flex;

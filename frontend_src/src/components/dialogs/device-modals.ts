@@ -9,7 +9,7 @@
 import { focusSafe, html, live, nothing, type TemplateResult } from "../../lib/lit.js";
 import type { StudioStore } from "../../state/store.js";
 import { renderSelectOptions, renderSwitchRow } from "../controls.js";
-import { createDialogBackdropHandlers } from "../controls/aria-helpers.js";
+import { createDialogBackdropHandlers, isDialogSuspended } from "../controls/aria-helpers.js";
 
 function guardDialogCancel(ev: Event, closeFn: () => void, busy = false): void {
   if (busy) {
@@ -26,7 +26,12 @@ export function renderResetDeviceDialog(store: StudioStore): TemplateResult {
       store.tools.closeResetDeviceModal();
     }
   };
+  const onClose = (ev: Event): void => {
+    if (isDialogSuspended(ev)) return;
+    close();
+  };
   const backdrop = createDialogBackdropHandlers(close, () => store.resetModal.busy);
+  const isBleOnly = store.state?.config?.kind === "ble_tag";
 
   if (!rs.open) {
     return html`<dialog
@@ -34,7 +39,7 @@ export function renderResetDeviceDialog(store: StudioStore): TemplateResult {
       aria-labelledby="latter-reset-title"
       closedby=${rs.busy ? "none" : "any"}
       @cancel=${(ev: Event) => guardDialogCancel(ev, close, rs.busy)}
-      @close=${close}
+      @close=${onClose}
       @pointerdown=${backdrop.onPointerDown}
       @click=${backdrop.onClick}
       class="studio-dialog confirm-dialog"
@@ -49,7 +54,7 @@ export function renderResetDeviceDialog(store: StudioStore): TemplateResult {
     aria-describedby="latter-reset-desc"
     closedby=${rs.busy ? "none" : "any"}
     @cancel=${(ev: Event) => guardDialogCancel(ev, close, rs.busy)}
-    @close=${close}
+    @close=${onClose}
     @pointerdown=${backdrop.onPointerDown}
     @click=${backdrop.onClick}
     class="studio-dialog confirm-dialog"
@@ -63,18 +68,25 @@ export function renderResetDeviceDialog(store: StudioStore): TemplateResult {
           ${store.t("confirm.blast_radius_one")}
         </span>
       </div>
+      ${store.modalError
+        ? html`<div role="alert" class="alert alert-danger">
+            <div class="alert-body"><span>${store.modalError}</span></div>
+          </div>`
+        : nothing}
       <div class="settings-list">
-        ${renderSwitchRow({
-          id: "latter-reset-device-settings",
-          label: store.t("confirm.reset_device.device_settings"),
-          description: store.t("confirm.reset_device.device_settings_desc"),
-          disabled: rs.busy,
-          checked: rs.deviceSettings,
-          onChange: (checked) => {
-            store.resetModal = { ...store.resetModal, deviceSettings: checked };
-            store.host.requestUpdate();
-          },
-        })}
+        ${!isBleOnly
+          ? renderSwitchRow({
+              id: "latter-reset-device-settings",
+              label: store.t("confirm.reset_device.device_settings"),
+              description: store.t("confirm.reset_device.device_settings_desc"),
+              disabled: rs.busy,
+              checked: rs.deviceSettings,
+              onChange: (checked) => {
+                store.resetModal = { ...store.resetModal, deviceSettings: checked };
+                store.host.requestUpdate();
+              },
+            })
+          : nothing}
         ${renderSwitchRow({
           id: "latter-reset-latter-options",
           label: store.t("confirm.reset_device.latter_options"),
@@ -112,7 +124,7 @@ export function renderResetDeviceDialog(store: StudioStore): TemplateResult {
           <button
             type="button"
             id="latter-reset-confirm-btn"
-            ?disabled=${rs.busy || (!rs.deviceSettings && !rs.latterOptions)}
+            ?disabled=${rs.busy || (isBleOnly ? !rs.latterOptions : !rs.deviceSettings && !rs.latterOptions)}
             @click=${() => void store.tools.confirmResetDevice()}
             class="btn btn-danger-filled"
           >
@@ -131,6 +143,10 @@ export function renderAddBleDialog(store: StudioStore): TemplateResult {
       store.tools.closeAddBleModal();
     }
   };
+  const onClose = (ev: Event): void => {
+    if (isDialogSuspended(ev)) return;
+    close();
+  };
   const backdrop = createDialogBackdropHandlers(close, () => store.addBleModal.busy);
 
   if (!modal.open) {
@@ -139,7 +155,7 @@ export function renderAddBleDialog(store: StudioStore): TemplateResult {
       aria-labelledby="latter-add-dev-title"
       closedby=${modal.busy ? "none" : "any"}
       @cancel=${(ev: Event) => guardDialogCancel(ev, close, modal.busy)}
-      @close=${close}
+      @close=${onClose}
       @pointerdown=${backdrop.onPointerDown}
       @click=${backdrop.onClick}
       class="studio-dialog"
@@ -156,7 +172,7 @@ export function renderAddBleDialog(store: StudioStore): TemplateResult {
     aria-labelledby="latter-add-dev-title"
     closedby=${modal.busy ? "none" : "any"}
     @cancel=${(ev: Event) => guardDialogCancel(ev, close, modal.busy)}
-    @close=${close}
+    @close=${onClose}
     @pointerdown=${backdrop.onPointerDown}
     @click=${backdrop.onClick}
     class="studio-dialog"
@@ -164,6 +180,11 @@ export function renderAddBleDialog(store: StudioStore): TemplateResult {
     <div class="dialog-body">
       <h1 id="latter-add-dev-title" class="dialog-title">${store.t("dialogs.ble_title")}</h1>
       <p class="dialog-text">${store.t("dialogs.ble_body")}</p>
+      ${store.modalError
+        ? html`<div role="alert" class="alert alert-danger">
+            <div class="alert-body"><span>${store.modalError}</span></div>
+          </div>`
+        : nothing}
       <div class="stacked-field">
         <label for="ble-candidate-picker">${store.t("dialogs.ble_discovered_label")}</label>
         <select
@@ -260,6 +281,10 @@ export function renderSaveGroupDialog(store: StudioStore): TemplateResult {
       store.groups.closeSaveGroupModal();
     }
   };
+  const onClose = (ev: Event): void => {
+    if (isDialogSuspended(ev)) return;
+    close();
+  };
   const backdrop = createDialogBackdropHandlers(close, () => Boolean(store.saveGroupModal.busy));
 
   if (!modal.open) {
@@ -268,7 +293,7 @@ export function renderSaveGroupDialog(store: StudioStore): TemplateResult {
       aria-labelledby="latter-save-group-title"
       closedby=${modal.busy ? "none" : "any"}
       @cancel=${(ev: Event) => guardDialogCancel(ev, close, Boolean(modal.busy))}
-      @close=${close}
+      @close=${onClose}
       @pointerdown=${backdrop.onPointerDown}
       @click=${backdrop.onClick}
       class="studio-dialog"
@@ -282,7 +307,7 @@ export function renderSaveGroupDialog(store: StudioStore): TemplateResult {
     aria-labelledby="latter-save-group-title"
     closedby=${modal.busy ? "none" : "any"}
     @cancel=${(ev: Event) => guardDialogCancel(ev, close, Boolean(modal.busy))}
-    @close=${close}
+    @close=${onClose}
     @pointerdown=${backdrop.onPointerDown}
     @click=${backdrop.onClick}
     class="studio-dialog"
@@ -292,6 +317,11 @@ export function renderSaveGroupDialog(store: StudioStore): TemplateResult {
         ${store.t("dialogs.save_group_title")}
       </h1>
       <p class="dialog-text">${store.t("dialogs.save_group_body")}</p>
+      ${store.modalError
+        ? html`<div role="alert" class="alert alert-danger">
+            <div class="alert-body"><span>${store.modalError}</span></div>
+          </div>`
+        : nothing}
       <div class="stacked-field">
         <label for="save-group-name">${store.t("groups.group_name")}</label>
         <input

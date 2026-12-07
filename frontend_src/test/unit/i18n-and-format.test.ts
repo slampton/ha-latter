@@ -386,4 +386,35 @@ describe("i18n catalogs, UTF-8 byte bounds, locale formatters & telemetry parser
     } as unknown as MouseEvent);
     assert.equal(closedCount, 1);
   });
+
+  it("handles locale-safe ft/YMD/ago formatting and optional hass clock formatting", () => {
+    // 1. `length: "ft"` with English `space_comma` must keep English unit ("ft"), never French ("pi")
+    const enSpaceCommaFt = {
+      locale: { language: "en-US", number_format: "space_comma" },
+      config: { unit_system: { length: "ft" }, time_zone: "UTC" },
+    } as unknown as HomeAssistant;
+    const dist = fmtDistance(3.0, enSpaceCommaFt);
+    assert.match(dist, /9,8\s*ft/i);
+    assert.equal(/\bpi\b/i.test(dist), false);
+
+    // 2. `date_format: "YMD"` with English `am_pm` emits ISO `YYYY-MM-DD` + English AM/PM (not Swedish fm/em)
+    const enYmdAmPm = {
+      locale: { language: "en-US", date_format: "YMD", time_format: "am_pm", time_zone: "server" },
+      config: { unit_system: { length: "km" }, time_zone: "UTC" },
+    } as unknown as HomeAssistant;
+    const dtStr = fmtDateTime("2026-11-20T15:04:05Z", enYmdAmPm);
+    assert.ok(dtStr.startsWith("2026-11-20 "), `Expected ISO YMD prefix, got: ${dtStr}`);
+    assert.match(dtStr, /PM/i);
+    assert.equal(/\b(?:fm|em)\b/i.test(dtStr), false);
+
+    // 3. `fmtAgo` promotes boundary values cleanly (3599s -> 1 hour ago, 86399s -> yesterday / 1 day ago)
+    const enHass = { locale: { language: "en-US" } } as unknown as HomeAssistant;
+    assert.match(fmtAgo(3599, enHass), /1\s+hour\s+ago/i);
+    assert.match(fmtAgo(86399, enHass), /yesterday|1\s+day\s+ago/i);
+
+    // 4. `formatClockHhMm` / `formatHourSlot` accept optional `hass`
+    assert.match(formatClockHhMm("19:45", false, enHass), /7:45\s*PM/i);
+    assert.match(formatHourSlot(22, false, enHass), /10:00\s*PM/i);
+    assert.equal(formatClockHhMm("07:05", true, enHass), "07:05");
+  });
 });

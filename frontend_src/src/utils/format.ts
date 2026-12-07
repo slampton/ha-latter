@@ -32,7 +32,19 @@ const MAX_FORMATTER_CACHE = 64;
 const NUMBER_FMT_CACHE = new Map<string, Intl.NumberFormat>();
 const REL_TIME_FMT_CACHE = new Map<string, Intl.RelativeTimeFormat>();
 const DATE_TIME_FMT_CACHE = new Map<string, Intl.DateTimeFormat>();
+const CLOCK_FMT_CACHE = new Map<string, Intl.DateTimeFormat>();
 const COLLATOR_CACHE = new Map<string, Intl.Collator>();
+const DEFAULT_TIME_FMT_CACHE = new Map<string, "24-Hour" | "12-Hour (AM/PM)">();
+const FIRST_WEEKDAY_CACHE = new Map<string, "Sunday" | "Monday">();
+const UTF8_ENCODER = typeof TextEncoder !== "undefined" ? new TextEncoder() : null;
+const NUMERIC_PART_TYPES = new Set([
+  "minusSign",
+  "plusSign",
+  "integer",
+  "group",
+  "decimal",
+  "fraction",
+]);
 
 function setBoundedCache<V>(cache: Map<string, V>, key: string, val: V): V {
   if (cache.size >= MAX_FORMATTER_CACHE) {
@@ -143,19 +155,44 @@ export function defaultLocaleTimeFormat(
   const tf = getLocaleObj(hass)?.time_format;
   if (tf === "24") return "24-Hour";
   if (tf === "am_pm") return "12-Hour (AM/PM)";
+  const lang = getLocaleObj(hass)?.language || hass?.language || "";
+  const cacheKey = lang || "sys";
+  const cached = DEFAULT_TIME_FMT_CACHE.get(cacheKey);
+  if (cached) return cached;
+  let result: "24-Hour" | "12-Hour (AM/PM)" = "12-Hour (AM/PM)";
   try {
-    const lang = getLocaleObj(hass)?.language || hass?.language || undefined;
-    const hour12 = new Intl.DateTimeFormat(lang, { hour: "numeric" }).resolvedOptions().hour12;
-    if (hour12 === false) return "24-Hour";
+    const hour12 = new Intl.DateTimeFormat(lang || undefined, { hour: "numeric" }).resolvedOptions().hour12;
+    if (hour12 === false) {
+      result = "24-Hour";
+    }
   } catch {
     // Fall back to 12-hour wire token when Intl options are unavailable.
   }
-  return "12-Hour (AM/PM)";
+  return setBoundedCache(DEFAULT_TIME_FMT_CACHE, cacheKey, result);
+}
+
+function formatLocalized12hTime(hh: number, mm: number, hass: HomeAssistant): string {
+  const locale = hassLanguage(hass);
+  let fmt = CLOCK_FMT_CACHE.get(locale);
+  if (!fmt) {
+    fmt = setBoundedCache(
+      CLOCK_FMT_CACHE,
+      locale,
+      new Intl.DateTimeFormat(locale, {
+        hour: "numeric",
+        minute: "2-digit",
+        hour12: true,
+        timeZone: "UTC",
+      }),
+    );
+  }
+  return fmt.format(new Date(Date.UTC(2026, 0, 1, hh, mm, 0)));
 }
 
 export function formatClockHhMm(
   hhmm: string | null | undefined,
   is24h: boolean,
+  hass?: HomeAssistant | null,
 ): string {
   const raw = String(hhmm ?? "").trim();
   const m = /^(\d{1,2}):(\d{2})$/.exec(raw);
@@ -169,6 +206,13 @@ export function formatClockHhMm(
   if (is24h) {
     return `${String(hh).padStart(2, "0")}:${mmStr}`;
   }
+  if (hass) {
+    try {
+      return formatLocalized12hTime(hh, mm, hass);
+    } catch {
+      // Fall back to ASCII 12-hour label below.
+    }
+  }
   const h12 = hh % 12 === 0 ? 12 : hh % 12;
   return `${h12}:${mmStr} ${hh >= 12 ? "PM" : "AM"}`;
 }
@@ -176,12 +220,20 @@ export function formatClockHhMm(
 export function formatHourSlot(
   hour: number | string | null | undefined,
   is24h: boolean,
+  hass?: HomeAssistant | null,
 ): string {
   const n = Number(hour);
   if (!Number.isFinite(n)) return "—";
   const hh = ((Math.round(n) % 24) + 24) % 24;
   if (is24h) {
     return `${String(hh).padStart(2, "0")}:00`;
+  }
+  if (hass) {
+    try {
+      return formatLocalized12hTime(hh, 0, hass);
+    } catch {
+      // Fall back to ASCII 12-hour label below.
+    }
   }
   const h12 = hh % 12 === 0 ? 12 : hh % 12;
   return `${h12}:00 ${hh >= 12 ? "PM" : "AM"}`;
@@ -190,8 +242,9 @@ export function formatHourSlot(
 function getDateTimeFormatter(
   locale: string | undefined,
   opts: Intl.DateTimeFormatOptions,
+  kind = "dt",
 ): Intl.DateTimeFormat {
-  const key = `${locale || "sys"}|${opts.timeZone || "local"}|${String(opts.hour12 ?? "auto")}`;
+  const key = `${kind}|${locale || "sys"}|${opts.timeZone || "local"}|${String(opts.hour12 ?? "auto")}`;
   const cached = DATE_TIME_FMT_CACHE.get(key);
   if (cached) return cached;
   return setBoundedCache(DATE_TIME_FMT_CACHE, key, new Intl.DateTimeFormat(locale, opts));
@@ -201,17 +254,23 @@ export function hassFirstWeekday(hass?: HomeAssistant | null): "Sunday" | "Monda
   const fw = String(getLocaleObj(hass)?.first_weekday || "language").toLowerCase();
   if (fw === "monday") return "Monday";
   if (fw === "sunday") return "Sunday";
+  const lang = hassLanguage(hass);
+  const cached = FIRST_WEEKDAY_CACHE.get(lang);
+  if (cached) return cached;
+  let result: "Sunday" | "Monday" = "Sunday";
   try {
-    const loc = new Intl.Locale(hassLanguage(hass)) as Intl.Locale & {
+    const loc = new Intl.Locale(lang) as Intl.Locale & {
       getWeekInfo?: () => { firstDay?: number };
       weekInfo?: { firstDay?: number };
     };
     const firstDay = loc.getWeekInfo?.()?.firstDay ?? loc.weekInfo?.firstDay;
-    if (firstDay === 1) return "Monday";
+    if (firstDay === 1) {
+      result = "Monday";
+    }
   } catch {
     // Default to Sunday when Intl.Locale weekInfo is unavailable.
   }
-  return "Sunday";
+  return setBoundedCache(FIRST_WEEKDAY_CACHE, lang, result);
 }
 
 export function fmtNumber(
@@ -254,31 +313,46 @@ export function fmtDistance(
   hass?: HomeAssistant | null,
 ): string {
   if (meters === null || meters === undefined || !Number.isFinite(Number(meters))) return "—";
-  const isImperial = hass?.config?.unit_system?.length === "mi";
+  const unitLen = hass?.config?.unit_system?.length;
+  const isImperial = unitLen === "mi" || unitLen === "ft";
+  const value = isImperial ? Number(meters) * 3.28084 : Number(meters);
+  const unit = isImperial ? "foot" : "meter";
+  const fallbackUnit = isImperial ? "ft" : "m";
+  const nf = getLocaleObj(hass)?.number_format;
   const { locale, useGrouping } = resolveNumberLocaleAndGrouping(hass);
-  if (isImperial) {
-    const ft = Number(meters) * 3.28084;
-    try {
-      return getNumberFormatter(locale, {
-        style: "unit",
-        unit: "foot",
+  try {
+    if (nf === "comma_decimal" || nf === "decimal_comma" || nf === "space_comma") {
+      const numStr = getNumberFormatter(locale, {
         maximumFractionDigits: 1,
         useGrouping,
-      }).format(ft);
-    } catch {
-      return `${ft.toFixed(1)} ft`;
+      }).format(value);
+      const unitParts = getNumberFormatter(hassLanguage(hass), {
+        style: "unit",
+        unit,
+        maximumFractionDigits: 1,
+      }).formatToParts(value);
+      let out = "";
+      let emittedNum = false;
+      for (const part of unitParts) {
+        if (NUMERIC_PART_TYPES.has(part.type)) {
+          if (!emittedNum) {
+            out += numStr;
+            emittedNum = true;
+          }
+        } else {
+          out += part.value;
+        }
+      }
+      return emittedNum ? out : `${numStr} ${fallbackUnit}`;
     }
-  }
-  const m = Number(meters);
-  try {
     return getNumberFormatter(locale, {
       style: "unit",
-      unit: "meter",
+      unit,
       maximumFractionDigits: 1,
       useGrouping,
-    }).format(m);
+    }).format(value);
   } catch {
-    return `${m.toFixed(1)} m`;
+    return `${value.toFixed(1)} ${fallbackUnit}`;
   }
 }
 
@@ -293,8 +367,10 @@ export function fmtAgo(
   try {
     const rtf = getRelativeTimeFormatter(hassLanguage(hass));
     if (secs < 60) return rtf.format(-secs, "second");
-    if (secs < 3600) return rtf.format(-Math.round(secs / 60), "minute");
-    if (secs < 86400) return rtf.format(-Math.round(secs / 3600), "hour");
+    const mins = Math.round(secs / 60);
+    if (mins < 60) return rtf.format(-mins, "minute");
+    const hrs = Math.round(secs / 3600);
+    if (hrs < 24) return rtf.format(-hrs, "hour");
     return rtf.format(-Math.round(secs / 86400), "day");
   } catch {
     return `${secs}s ago`;
@@ -310,6 +386,40 @@ export function fmtDateTime(
   if (Number.isNaN(date.getTime())) return String(ts);
   const localeObj = getLocaleObj(hass);
   const useServerTz = localeObj?.time_zone === "server" && Boolean(hass?.config?.time_zone);
+  const timeZone = useServerTz && hass?.config?.time_zone ? hass.config.time_zone : undefined;
+  const hour12 = resolveHour12(hass);
+
+  if (localeObj?.date_format === "YMD") {
+    try {
+      const dateOpts: Intl.DateTimeFormatOptions = {
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+        ...(timeZone ? { timeZone } : {}),
+      };
+      const parts = getDateTimeFormatter("sv-SE", dateOpts, "ymd").formatToParts(date);
+      let y = "";
+      let m = "";
+      let d = "";
+      for (const p of parts) {
+        if (p.type === "year") y = p.value;
+        else if (p.type === "month") m = p.value;
+        else if (p.type === "day") d = p.value;
+      }
+      const timeOpts: Intl.DateTimeFormatOptions = {
+        hour: "2-digit",
+        minute: "2-digit",
+        second: "2-digit",
+        ...(hour12 !== undefined ? { hour12 } : {}),
+        ...(timeZone ? { timeZone } : {}),
+      };
+      const timeStr = getDateTimeFormatter(hassLanguage(hass), timeOpts, "time").format(date);
+      return `${y}-${m}-${d} ${timeStr}`;
+    } catch {
+      return date.toISOString();
+    }
+  }
+
   const opts: Intl.DateTimeFormatOptions = {
     year: "numeric",
     month: "2-digit",
@@ -318,15 +428,14 @@ export function fmtDateTime(
     minute: "2-digit",
     second: "2-digit",
   };
-  const hour12 = resolveHour12(hass);
   if (hour12 !== undefined) {
     opts.hour12 = hour12;
   }
-  if (useServerTz && hass?.config?.time_zone) {
-    opts.timeZone = hass.config.time_zone;
+  if (timeZone) {
+    opts.timeZone = timeZone;
   }
   try {
-    return getDateTimeFormatter(resolveDateTimeLocale(hass), opts).format(date);
+    return getDateTimeFormatter(resolveDateTimeLocale(hass), opts, "dt").format(date);
   } catch {
     return date.toISOString();
   }
@@ -521,16 +630,15 @@ export function navigateHaPath(path: string, replace = false): void {
 export function truncateUtf8Bytes(raw: string, maxBytes: number): string {
   const str = String(raw ?? "");
   if (maxBytes <= 0 || !str) return "";
-  if (typeof TextEncoder === "undefined") {
+  if (!UTF8_ENCODER) {
     return str.slice(0, maxBytes);
   }
-  const enc = new TextEncoder();
-  if (enc.encode(str).length <= maxBytes) {
+  if (UTF8_ENCODER.encode(str).length <= maxBytes) {
     return str;
   }
   let out = "";
   for (const cp of str) {
-    if (enc.encode(out + cp).length > maxBytes) break;
+    if (UTF8_ENCODER.encode(out + cp).length > maxBytes) break;
     out += cp;
   }
   return out;

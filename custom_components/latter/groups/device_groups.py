@@ -749,11 +749,8 @@ async def _async_apply_group_to_single_coord_locked(
         _apply_wallpaper_override_and_timers(coord, merged, wp_override=wp_override)
         coord.update_device_config(merged, preserve_group=True, defer_apply=True)
         await coord.async_apply_options()
-        coord.bind_wallpaper_cycle_timer()
-        coord.bind_screensaver_cycle_timer()
         applied_count = len(cleaned)
-    coord.async_update_listeners()
-    coord.async_notify_listeners()
+        coord.async_update_listeners()
     return applied_count
 
 
@@ -938,9 +935,6 @@ async def async_reset_device(
         await coordinator.async_mutate_device_config(
             _build_reset_data, apply_options=True
         )
-        coordinator.bind_wallpaper_cycle_timer()
-        coordinator.bind_screensaver_cycle_timer()
-        coordinator.async_notify_listeners()
         _LOGGER.info("Reset the Latter options of '%s' to defaults", coordinator.device_slug)
     elif device_settings and not coordinator.is_ble_tag:
 

@@ -13,6 +13,8 @@ interface ActiveDragSession {
   fromIndex: number;
   overIndex: number;
   insertAfter: boolean;
+  listEl?: HTMLElement | null;
+  handleEl?: HTMLElement | null;
   onKeyCancel?: (ev: KeyboardEvent) => void;
 }
 
@@ -23,6 +25,26 @@ function detachDragKeyCancel(session: ActiveDragSession | null): void {
   if (session?.onKeyCancel && typeof globalThis.removeEventListener === "function") {
     globalThis.removeEventListener("keydown", session.onKeyCancel, true);
   }
+}
+
+export function cancelActiveSortableDrag(): void {
+  if (!activeDrag) return;
+  const session = activeDrag;
+  activeDrag = null;
+  detachDragKeyCancel(session);
+  if (session.handleEl) {
+    try {
+      if (
+        typeof session.handleEl.hasPointerCapture === "function" &&
+        session.handleEl.hasPointerCapture(session.pointerId)
+      ) {
+        session.handleEl.releasePointerCapture(session.pointerId);
+      }
+    } catch {
+      // Ignore release errors.
+    }
+  }
+  clearDragDomClasses(session.listEl ?? null);
 }
 
 function announceReorder(
@@ -104,7 +126,7 @@ function attachDragHandleHandlers(opts: {
     if (!rowEl || !listEl) return;
     ev.preventDefault();
     if (activeDrag) {
-      detachDragKeyCancel(activeDrag);
+      cancelActiveSortableDrag();
     }
     try {
       handle.setPointerCapture(ev.pointerId);
@@ -128,6 +150,8 @@ function attachDragHandleHandlers(opts: {
       fromIndex: opts.idx,
       overIndex: opts.idx,
       insertAfter: false,
+      listEl,
+      handleEl: handle,
       onKeyCancel,
     };
     clearDragDomClasses(listEl);
@@ -252,11 +276,11 @@ function triggerKeyboardMoveWithFocusRestore(opts: {
   requestAnimationFrame(() => {
     if (!root || typeof root.querySelector !== "function") return;
     const listEl = root.querySelector(`[data-sortable-list="${CSS.escape(opts.listId)}"]`);
-    if (!listEl) return;
+    if (!listEl || !listEl.isConnected) return;
     const itemEl = listEl.querySelector(
       `[data-sortable-key="${CSS.escape(opts.itemKey)}"]`,
     ) as HTMLElement | null;
-    if (!itemEl) return;
+    if (!itemEl || !itemEl.isConnected) return;
     const sameBtn = itemEl.querySelector(
       `button[data-move-dir="${opts.preferredDir}"]:not(:disabled)`,
     ) as HTMLButtonElement | null;

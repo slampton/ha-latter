@@ -59,6 +59,7 @@ export interface SettingsRowOptions {
   forId?: string;
   description?: string | TemplateResult | typeof nothing;
   descId?: string;
+  scopeKey?: string;
   stacked?: boolean;
   control: unknown;
 }
@@ -70,6 +71,7 @@ export function renderSettingsRow(opts: SettingsRowOptions): TemplateResult {
     forId: opts.forId,
     id: opts.id,
     label: opts.label,
+    scopeKey: opts.scopeKey,
     hasDescription,
   });
   const labelEl =
@@ -97,6 +99,7 @@ export interface SelectRowOptions {
   ariaLabel?: string;
   description?: string | TemplateResult | typeof nothing;
   descId?: string;
+  scopeKey?: string;
   disabled?: boolean;
   value: string | null | undefined;
   choices?: readonly CatalogChoice[];
@@ -112,6 +115,7 @@ export function renderSelectRow(opts: SelectRowOptions): TemplateResult {
     forId: opts.id,
     id: opts.rowId,
     label: opts.label,
+    scopeKey: opts.scopeKey,
     hasDescription: Boolean(opts.description && opts.description !== nothing),
   });
   return renderSettingsRow({
@@ -120,6 +124,7 @@ export function renderSelectRow(opts: SelectRowOptions): TemplateResult {
     forId: opts.id,
     description: opts.description,
     descId: resolvedDescId || undefined,
+    scopeKey: opts.scopeKey,
     control: html`<select
       id=${opts.id || nothing}
       aria-label=${opts.id ? nothing : opts.ariaLabel || opts.label}
@@ -147,6 +152,7 @@ export interface SwitchRowOptions {
   ariaLabel?: string;
   description?: string | TemplateResult | typeof nothing;
   descId?: string;
+  scopeKey?: string;
   disabled?: boolean;
   checked: boolean;
   onChange: (checked: boolean) => void;
@@ -158,6 +164,7 @@ export function renderSwitchRow(opts: SwitchRowOptions): TemplateResult {
     forId: opts.id,
     id: opts.rowId,
     label: opts.label,
+    scopeKey: opts.scopeKey,
     hasDescription: Boolean(opts.description && opts.description !== nothing),
   });
   return renderSettingsRow({
@@ -166,6 +173,7 @@ export function renderSwitchRow(opts: SwitchRowOptions): TemplateResult {
     forId: opts.id,
     description: opts.description,
     descId: resolvedDescId || undefined,
+    scopeKey: opts.scopeKey,
     control: html`<input
       type="checkbox"
       id=${opts.id || nothing}
@@ -182,7 +190,7 @@ export function renderSwitchRow(opts: SwitchRowOptions): TemplateResult {
 
 export interface RangeControlOptions {
   id?: string;
-  ariaLabel: string;
+  ariaLabel?: string;
   ariaDescribedBy?: string;
   value: number;
   min: number;
@@ -206,7 +214,7 @@ export function renderRangeControl(opts: RangeControlOptions): TemplateResult {
     !isHourSlot && opts.unit ? (opts.unit === "%" ? "%" : ` ${opts.unit}`) : "";
   const formatVal = (v: number): string =>
     isHourSlot
-      ? formatHourSlot(v, resolvedIs24h)
+      ? formatHourSlot(v, resolvedIs24h, opts.hass)
       : `${fmtNumber(v, opts.hass, maxFrac)}${unitSuffix}`;
   const initialText = formatVal(opts.value);
 
@@ -234,7 +242,7 @@ export function renderRangeControl(opts: RangeControlOptions): TemplateResult {
     <input
       type="range"
       id=${opts.id || nothing}
-      aria-label=${opts.ariaLabel}
+      aria-label=${opts.ariaLabel || nothing}
       aria-describedby=${opts.ariaDescribedBy || nothing}
       aria-valuetext=${live(initialText)}
       min=${String(opts.min)}
@@ -253,6 +261,7 @@ export interface RangeRowOptions extends Omit<RangeControlOptions, "ariaLabel"> 
   ariaLabel?: string;
   description?: string | TemplateResult | typeof nothing;
   descId?: string;
+  scopeKey?: string;
 }
 
 export function renderRangeRow(opts: RangeRowOptions): TemplateResult {
@@ -261,6 +270,7 @@ export function renderRangeRow(opts: RangeRowOptions): TemplateResult {
     forId: opts.id,
     id: opts.rowId,
     label: opts.label,
+    scopeKey: opts.scopeKey,
     hasDescription: Boolean(opts.description && opts.description !== nothing),
   });
   return renderSettingsRow({
@@ -269,9 +279,10 @@ export function renderRangeRow(opts: RangeRowOptions): TemplateResult {
     forId: opts.id,
     description: opts.description,
     descId: resolvedDescId || undefined,
+    scopeKey: opts.scopeKey,
     control: renderRangeControl({
       ...opts,
-      ariaLabel: opts.ariaLabel || opts.label,
+      ariaLabel: opts.id ? undefined : opts.ariaLabel || opts.label,
       ariaDescribedBy: resolvedDescId || opts.ariaDescribedBy,
     }),
   });
@@ -279,7 +290,7 @@ export function renderRangeRow(opts: RangeRowOptions): TemplateResult {
 
 export interface HourSelectControlOptions {
   id?: string;
-  ariaLabel: string;
+  ariaLabel?: string;
   ariaDescribedBy?: string;
   value: number;
   is24h?: boolean;
@@ -287,6 +298,7 @@ export interface HourSelectControlOptions {
   hass?: HomeAssistant | null;
   mixed?: boolean;
   mixedLabel?: string;
+  overlay?: Readonly<Record<string, string>> | null;
   onCommit: (hour: number) => void;
 }
 
@@ -296,7 +308,7 @@ export function renderHourSelectControl(opts: HourSelectControlOptions): Templat
   const selectValue = opts.mixed ? "__mixed__" : String(normalizedHour);
   return html`<select
     id=${opts.id || nothing}
-    aria-label=${opts.ariaLabel}
+    aria-label=${opts.ariaLabel || nothing}
     aria-describedby=${opts.ariaDescribedBy || nothing}
     ?disabled=${Boolean(opts.disabled)}
     .value=${live(selectValue)}
@@ -311,13 +323,13 @@ export function renderHourSelectControl(opts: HourSelectControlOptions): Templat
   >
     ${opts.mixed
       ? html`<option value="__mixed__" .selected=${live(true)} disabled>
-          ${opts.mixedLabel || t("batch.mixed_badge")}
+          ${opts.mixedLabel || t("batch.mixed_badge", undefined, opts.overlay)}
         </option>`
       : nothing}
     ${Array.from({ length: 24 }, (_, h) => {
       const valStr = String(h);
       return html`<option value=${valStr} .selected=${live(!opts.mixed && h === normalizedHour)}>
-        ${formatHourSlot(h, resolvedIs24h)}
+        ${formatHourSlot(h, resolvedIs24h, opts.hass)}
       </option>`;
     })}
   </select>`;
@@ -329,6 +341,7 @@ export interface HourSelectRowOptions extends Omit<HourSelectControlOptions, "ar
   ariaLabel?: string;
   description?: string | TemplateResult | typeof nothing;
   descId?: string;
+  scopeKey?: string;
 }
 
 export function renderHourSelectRow(opts: HourSelectRowOptions): TemplateResult {
@@ -337,6 +350,7 @@ export function renderHourSelectRow(opts: HourSelectRowOptions): TemplateResult 
     forId: opts.id,
     id: opts.rowId,
     label: opts.label,
+    scopeKey: opts.scopeKey,
     hasDescription: Boolean(opts.description && opts.description !== nothing),
   });
   return renderSettingsRow({
@@ -345,9 +359,10 @@ export function renderHourSelectRow(opts: HourSelectRowOptions): TemplateResult 
     forId: opts.id,
     description: opts.description,
     descId: resolvedDescId || undefined,
+    scopeKey: opts.scopeKey,
     control: renderHourSelectControl({
       ...opts,
-      ariaLabel: opts.ariaLabel || opts.label,
+      ariaLabel: opts.id ? undefined : opts.ariaLabel || opts.label,
       ariaDescribedBy: resolvedDescId || opts.ariaDescribedBy,
     }),
   });

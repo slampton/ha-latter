@@ -668,14 +668,17 @@ async function buildEnLocaleJson(frontendDir) {
     throw new Error("Missing src/i18n/en.ts");
   }
   const mod = await import(pathToFileURL(enI18nFile).href);
-  if (typeof mod.buildStudioEnLocaleCatalog !== "function") {
-    throw new Error("src/i18n/en.ts does not export buildStudioEnLocaleCatalog()");
+  if (typeof mod.buildStudioEnLocaleCatalog !== "function" || !mod.EN_STRINGS) {
+    throw new Error("src/i18n/en.ts must export EN_STRINGS and buildStudioEnLocaleCatalog()");
   }
   const catalog = mod.buildStudioEnLocaleCatalog();
   if (!catalog || typeof catalog !== "object") {
     throw new Error("buildStudioEnLocaleCatalog() did not return a valid catalog object");
   }
-  return JSON.stringify(catalog, null, 2) + "\n";
+  return {
+    enLocaleJson: JSON.stringify(catalog, null, 2) + "\n",
+    enStrings: mod.EN_STRINGS,
+  };
 }
 
 async function buildBundles(frontendDir) {
@@ -791,7 +794,7 @@ async function buildBundles(frontendDir) {
   // 3. Verify generated ESM syntax under V8 and emit `studio/locales/en.json`
   verifyEsmSyntax(bundle, "latter-studio.js");
   verifyEsmSyntax(mdiBundle, "latter-studio-mdi.js");
-  const enLocaleJson = await buildEnLocaleJson(frontendDir);
+  const { enLocaleJson, enStrings } = await buildEnLocaleJson(frontendDir);
 
   return {
     bundle,
@@ -800,6 +803,7 @@ async function buildBundles(frontendDir) {
     mdiBuf,
     mdiDigest,
     enLocaleJson,
+    enStrings,
     metafile,
     srcModuleCount,
   };
@@ -821,12 +825,13 @@ if (isMainCli) {
       mdiBuf,
       mdiDigest,
       enLocaleJson,
+      enStrings,
       metafile,
       srcModuleCount,
     } = await buildBundles(FRONTEND_DIR);
 
     if (modeTypecheckOnly && !modeCheck) {
-      runStaticGuardrails(FRONTEND_DIR, metafile, bundle, mdiBundle);
+      runStaticGuardrails(FRONTEND_DIR, metafile, bundle, mdiBundle, enStrings);
       process.stdout.write(
         `tsc --noEmit, zero-cycle DAG & guardrails verified (${srcModuleCount} src modules, ${bundleBuf.length} B core + ${mdiBuf.length} B lazy MDI [v=${mdiDigest}]).\n`,
       );
@@ -847,7 +852,7 @@ if (isMainCli) {
       );
       verifyCompressedAssets(OUT_FILE, bundleBuf, "latter-studio.js");
       verifyCompressedAssets(OUT_MDI_FILE, mdiBuf, "latter-studio-mdi.js");
-      runStaticGuardrails(FRONTEND_DIR, metafile, bundle, mdiBundle);
+      runStaticGuardrails(FRONTEND_DIR, metafile, bundle, mdiBundle, enStrings);
       process.stdout.write(
         `Studio check PASSED (${srcModuleCount} src modules, ${bundleBuf.length} B core + ${mdiBuf.length} B lazy MDI [v=${mdiDigest}], .gz/.br + locales/en.json in sync, 0 DAG/UI guardrail issues).\n`,
       );
@@ -861,7 +866,7 @@ if (isMainCli) {
     fs.writeFileSync(OUT_EN_JSON_FILE, Buffer.from(enLocaleJson, "utf8"));
     writeCompressedAssets(OUT_FILE, bundleBuf);
     writeCompressedAssets(OUT_MDI_FILE, mdiBuf);
-    runStaticGuardrails(FRONTEND_DIR, metafile, bundle, mdiBundle);
+    runStaticGuardrails(FRONTEND_DIR, metafile, bundle, mdiBundle, enStrings);
     process.stdout.write(
       `Built Latter Studio (${srcModuleCount} src modules: ${bundleBuf.length} B core + ${mdiBuf.length} B lazy MDI [v=${mdiDigest}], .gz/.br + studio/locales/en.json synced).\n`,
     );

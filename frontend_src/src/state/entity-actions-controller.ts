@@ -120,6 +120,10 @@ export class EntityController implements EntityControllerContract {
   private readonly saves: SettingsSaveController;
   private readonly cameraPreviewCache = new Map<string, { url: string; expiresAtMs: number }>();
   private readonly pendingDeviceActions = new Set<string>();
+  private readonly devicePrefsIndex = new WeakMap<
+    readonly DevicePrefItem[],
+    Map<string, DevicePrefItem>
+  >();
   private entityActionSeq = 0;
   private readonly entityLatestSeq = new Map<string, number>();
   private readonly activeEntityKeys = new Map<string, number>();
@@ -229,7 +233,17 @@ export class EntityController implements EntityControllerContract {
   // ---------- Device Preferences & ESPHome Entity Actions ----------
 
   getPref(key: string): DevicePrefItem | undefined {
-    return (this.store.state?.device_prefs || []).find((p) => p.key === key);
+    const prefs = this.store.state?.device_prefs;
+    if (!prefs || prefs.length === 0) return undefined;
+    let index = this.devicePrefsIndex.get(prefs);
+    if (!index) {
+      index = new Map<string, DevicePrefItem>();
+      for (const p of prefs) {
+        index.set(p.key, p);
+      }
+      this.devicePrefsIndex.set(prefs, index);
+    }
+    return index.get(key);
   }
 
   getPrefs(keys?: readonly string[]): DevicePrefItem[] {
@@ -316,7 +330,12 @@ export class EntityController implements EntityControllerContract {
     const targetSubentryId = this.store.activeSubentryId;
     if (!targetSubentryId || !entityId) return false;
 
+    const actionKey = `${targetSubentryId}:${entityId}`;
     if (optimisticState === undefined) {
+      if (this.activeEntityKeys.has(actionKey)) return false;
+      const seq = ++this.entityActionSeq;
+      this.entityLatestSeq.set(actionKey, seq);
+      this.activeEntityKeys.set(actionKey, seq);
       try {
         const res = await this.store.ws.runDeviceCommand(
           targetSubentryId,
@@ -326,17 +345,26 @@ export class EntityController implements EntityControllerContract {
             ...body,
           },
         );
-        if (res) {
+        if (
+          res &&
+          this.store.host.isConnected !== false &&
+          this.entityLatestSeq.get(actionKey) === seq
+        ) {
           this.store.ingestPayload(res, false);
         }
         return true;
       } catch (err) {
-        this.store.showToast(formatWsError(err, errorPrefix), true);
+        if (this.store.host.isConnected !== false) {
+          this.store.showToast(formatWsError(err, errorPrefix), true);
+        }
         return false;
+      } finally {
+        if (this.activeEntityKeys.get(actionKey) === seq) {
+          this.activeEntityKeys.delete(actionKey);
+        }
       }
     }
 
-    const actionKey = `${targetSubentryId}:${entityId}`;
     const seq = ++this.entityActionSeq;
     this.entityLatestSeq.set(actionKey, seq);
     const alreadyActive = this.activeEntityKeys.has(actionKey);
@@ -350,16 +378,14 @@ export class EntityController implements EntityControllerContract {
 
     if (alreadyActive) {
       const prevQueued = this.queuedEntityActions.get(actionKey);
-      if (prevQueued) {
-        for (const resolvePrev of prevQueued.resolvers) resolvePrev(true);
-      }
+      const carriedResolvers = prevQueued ? prevQueued.resolvers : [];
       return new Promise<boolean>((resolve) => {
         this.queuedEntityActions.set(actionKey, {
           body: { ...body },
           optimisticState,
           errorPrefix,
           seq,
-          resolvers: [resolve],
+          resolvers: [...carriedResolvers, resolve],
         });
       });
     }
@@ -393,6 +419,7 @@ export class EntityController implements EntityControllerContract {
     drainToken: number,
   ): Promise<void> {
     let current = initialAction;
+    let lastConfirmedValue = confirmedPrev;
     try {
       while (true) {
         const liveBefore = this.store.pendingEntityStates.get(actionKey);
@@ -408,27 +435,43 @@ export class EntityController implements EntityControllerContract {
               ...current.body,
             },
           );
+          if (this.activeEntityKeys.get(actionKey) !== drainToken) {
+            for (const r of current.resolvers) r(false);
+            break;
+          }
+          lastConfirmedValue = current.optimisticState;
+          const curPendingAfter = this.store.pendingEntityStates.get(actionKey);
+          if (curPendingAfter) {
+            curPendingAfter.previousValue = lastConfirmedValue;
+          }
           const nextQueued = this.queuedEntityActions.get(actionKey);
           if (nextQueued) {
             this.queuedEntityActions.delete(actionKey);
-            if (res) {
+            if (res && this.store.host.isConnected !== false) {
               this.store.ingestPayload(res, false);
             }
             for (const r of current.resolvers) r(true);
             current = nextQueued;
             continue;
           }
-          const liveAfter = this.store.pendingEntityStates.get(actionKey);
-          if (liveAfter && liveAfter.seq === current.seq) {
-            liveAfter.inFlightCount = 0;
-            liveAfter.expires = Date.now() + ENTITY_OPTIMISTIC_TTL_MS;
+          if (curPendingAfter && curPendingAfter.seq === current.seq) {
+            curPendingAfter.inFlightCount = 0;
+            curPendingAfter.expires = Date.now() + ENTITY_OPTIMISTIC_TTL_MS;
           }
-          if (res) {
+          if (
+            res &&
+            this.store.host.isConnected !== false &&
+            this.entityLatestSeq.get(actionKey) === current.seq
+          ) {
             this.store.ingestPayload(res, false);
           }
           for (const r of current.resolvers) r(true);
           break;
         } catch (err) {
+          if (this.activeEntityKeys.get(actionKey) !== drainToken) {
+            for (const r of current.resolvers) r(false);
+            break;
+          }
           const nextQueued = this.queuedEntityActions.get(actionKey);
           if (nextQueued) {
             this.queuedEntityActions.delete(actionKey);
@@ -438,9 +481,13 @@ export class EntityController implements EntityControllerContract {
           }
           if (this.entityLatestSeq.get(actionKey) === current.seq) {
             const curPending = this.store.pendingEntityStates.get(actionKey);
-            const revertTo = curPending ? curPending.previousValue : confirmedPrev;
-            this.rollbackOptimisticEntity(targetSubentryId, entityId, revertTo);
-            this.store.showToast(formatWsError(err, current.errorPrefix), true);
+            const revertTo = curPending ? curPending.previousValue : lastConfirmedValue;
+            if (this.store.host.isConnected !== false) {
+              this.rollbackOptimisticEntity(targetSubentryId, entityId, revertTo);
+              this.store.showToast(formatWsError(err, current.errorPrefix), true);
+            } else {
+              this.store.pendingEntityStates.delete(actionKey);
+            }
           }
           for (const r of current.resolvers) r(false);
           break;
@@ -752,6 +799,7 @@ export class EntityController implements EntityControllerContract {
   }
 
   openAppConfigModal(app: ConfigurableAppId): void {
+    this.store.modalError = "";
     this.store.returnToPinnedModal = false;
     if (this.store.shortcutModal.open) {
       this.store.shortcutModal = { ...this.store.shortcutModal, open: false };
@@ -765,6 +813,7 @@ export class EntityController implements EntityControllerContract {
   }
 
   closeAppConfigModal(): void {
+    this.store.modalError = "";
     this.store.appConfigModal = { open: false, app: null };
     this.store.pinnedExtraPages = 0;
     this.store.host.requestUpdate();
@@ -779,6 +828,7 @@ export class EntityController implements EntityControllerContract {
   }
 
   closeShortcutModal(): void {
+    this.store.modalError = "";
     this.store.cancelTransientTimer("shortcut_icon_search");
     const reopenPinned = this.store.returnToPinnedModal;
     this.store.returnToPinnedModal = false;

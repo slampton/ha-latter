@@ -1085,7 +1085,9 @@ async def test_wallpaper_views_proxy_and_upload_edge_branches(
         assert len(studio_notifies) == 1
         body_sys = json.loads(r_200_sys.body.decode("utf-8"))
         created_photo_ids.append(body_sys["photo_id"])
-        assert body_sys["wallpapers"] == body_sys["system_wallpapers"]
+        assert "wallpapers" not in body_sys
+        assert isinstance(body_sys["system_wallpapers"], list)
+        assert any(p.get("id") == body_sys["photo_id"] for p in body_sys["system_wallpapers"])
     finally:
         for pid in created_photo_ids:
             delete_photo(hass, pid)

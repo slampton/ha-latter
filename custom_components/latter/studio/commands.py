@@ -69,7 +69,7 @@ from .device_commands import (
 from .payload import (
     STUDIO_BULK_CONTROL_DOMAINS,
     StudioCommandError,
-    build_entity_catalog,
+    build_base_entity_catalog,
     build_studio_state_payload,
     build_system_section,
     compute_controls_signature,
@@ -77,6 +77,7 @@ from .payload import (
     resolve_target_coordinator,
     studio_language,
     studio_locales_loaded,
+    tailor_catalog_for_coordinator,
 )
 from .settings_cleaners import SettingsScopeError
 from .state_gates import (
@@ -99,6 +100,7 @@ _PUSH_DEBOUNCE_S: Final = 0.4
 _SHARED_SNAPSHOT_TTL_S: Final = 0.25
 _MAX_MEMO_ENTRIES: Final = 16
 _SECONDS_PER_DAY: Final = 86400
+_BLE_DISCOVERY_BUCKET_S: Final = 10
 
 _EXCLUDED_STATUS_WATCH_SUFFIXES: Final[tuple[str, ...]] = (
     "_system_rpc_outbox",
@@ -427,6 +429,24 @@ def _memo_put[T](
     return value
 
 
+def _volume_overrides_signature(
+    hass: HomeAssistant,
+) -> tuple[tuple[str, str], ...]:
+    """Return an O(1)-comparable signature of System `volume_overrides` for catalog gating."""
+    raw = peek_global_config(hass).get("volume_overrides")
+    if not isinstance(raw, list):
+        return ()
+    return tuple(
+        sorted(
+            (str(ov.get("speaker") or "").strip(), str(ov.get("target") or "").strip())
+            for ov in raw
+            if isinstance(ov, Mapping)
+            and str(ov.get("speaker") or "").strip()
+            and str(ov.get("target") or "").strip()
+        )
+    )
+
+
 def _capture_token_snapshot(
     hass: HomeAssistant,
     all_coords: list[LatterCoordinator],
@@ -454,6 +474,8 @@ def _capture_token_snapshot(
         ble_dirty_rev=ble_dirty_rev,
         coordinator_ids=tuple(c.subentry_id for c in all_coords),
         controls_signature=controls_sig,
+        ble_discovery_bucket=int(time.monotonic() // _BLE_DISCOVERY_BUCKET_S),
+        volume_overrides_sig=_volume_overrides_signature(hass),
     )
     return snap, online_by_sub, lookups
 
@@ -522,22 +544,19 @@ def _build_shared_subscribe_payload(
 
     catalog_override: dict[str, Any] | None = None
     if include_catalog:
-        local_spk = target.local_speaker if target is not None else ""
-        local_ma = target.local_ma_speaker if target is not None else ""
-        cat_key = (
+        base_cat_key = (
             memo.generation,
             snap.registry_rev,
-            snap.system_config_rev,
-            local_spk,
-            local_ma,
+            snap.volume_overrides_sig,
         )
-        catalog_override = _memo_get(memo.catalog_cache, cat_key, now)
-        if catalog_override is None:
-            built_catalog = build_entity_catalog(hass, target)
+        base_catalog = _memo_get(memo.catalog_cache, base_cat_key, now)
+        if base_catalog is None:
+            built_base = build_base_entity_catalog(hass)
             now = time.monotonic()
-            catalog_override = _memo_put(
-                memo.catalog_cache, cat_key, now, built_catalog
+            base_catalog = _memo_put(
+                memo.catalog_cache, base_cat_key, now, built_base
             )
+        catalog_override = tailor_catalog_for_coordinator(hass, base_catalog, target)
 
     return build_studio_state_payload(
         hass,
@@ -757,7 +776,9 @@ async def ws_handle_subscribe(
     )
     token_gate.record_initial(init_snap, initial_payload)
     section_gate.record_initial(initial_payload, keys=HASH_GATED_SECTIONS)
-    last_sys_rev: list[int] = [init_snap.system_config_rev]
+    last_vol_ov_sig: list[tuple[tuple[str, str], ...]] = [
+        init_snap.volume_overrides_sig
+    ]
 
     @callback
     def _push_now(_now: Any = None) -> None:
@@ -769,8 +790,8 @@ async def ws_handle_subscribe(
         snap, online_by_sub, lookups_by_sub = _capture_token_snapshot(
             hass, all_coords, target, memo=memo
         )
-        if snap.system_config_rev != last_sys_rev[0]:
-            last_sys_rev[0] = snap.system_config_rev
+        if snap.volume_overrides_sig != last_vol_ov_sig[0]:
+            last_vol_ov_sig[0] = snap.volume_overrides_sig
             catalog_gate.mark_dirty()
         skip = token_gate.compute_skip_sections(snap)
         payload = _build_shared_subscribe_payload(

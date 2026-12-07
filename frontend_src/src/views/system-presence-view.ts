@@ -250,11 +250,14 @@ export function renderSystemPresenceView(store: StudioStore): TemplateResult {
 
                 return html`<div id=${areaBoxId} class="area-presence-box${isAreaHandoff ? " handoff-active" : ""}">
                   <div class="area-box-head">
-                    <h3 class="area-box-title">${areaName}</h3>
+                    <h3 id=${`area-box-title-${areaId}`} class="area-box-title">${areaName}</h3>
                     <div class="area-box-actions">
                       ${sig?.has_signature
                         ? html`<button
                             type="button"
+                            aria-label=${store.t("presence_sys.clear_signature_aria", {
+                              area: areaName,
+                            })}
                             @click=${() =>
                               store.groups.requestClearBleAreaSignature(areaId, areaName)}
                             class="btn btn-text btn-compact"
@@ -265,6 +268,7 @@ export function renderSystemPresenceView(store: StudioStore): TemplateResult {
                       ${bleDevs.length > 0
                         ? html`<button
                             type="button"
+                            aria-describedby=${`area-box-title-${areaId}`}
                             @click=${() => store.groups.selectBleCalibrateArea(areaId, true)}
                             class="btn btn-secondary btn-compact"
                           >
@@ -374,6 +378,7 @@ export function renderSystemPresenceView(store: StudioStore): TemplateResult {
                                 }),
                             })}
                             ${renderSettingsRow({
+                              descId: `area-${areaId}-sensors-desc`,
                               label: store.t("presence_sys.sensors_that_count"),
                               description: chosen.length
                                 ? store.t("presence_sys.sensors_selected_desc", {
@@ -451,6 +456,7 @@ export function renderSystemPresenceView(store: StudioStore): TemplateResult {
                                   })}
                                   ${luxEntity !== "disabled"
                                     ? renderSettingsRow({
+                                        descId: `area-${areaId}-lux-cal-desc`,
                                         label: store.t("presence_sys.calibrate_lux_btn"),
                                         description: store.t("presence_sys.ambient_calibration_desc"),
                                         stacked: true,
@@ -816,6 +822,9 @@ export function renderSystemPresenceView(store: StudioStore): TemplateResult {
                                         <div class="input-action-row">
                                           <button
                                             type="button"
+                                            aria-label=${store.t("presence_sys.minus_one_db_aria", {
+                                              proxy: scannerBadge,
+                                            })}
                                             @click=${() =>
                                               void store.groups.setBleScannerOffset(
                                                 scannerSrc,
@@ -827,6 +836,9 @@ export function renderSystemPresenceView(store: StudioStore): TemplateResult {
                                           </button>
                                           <button
                                             type="button"
+                                            aria-label=${store.t("presence_sys.plus_one_db_aria", {
+                                              proxy: scannerBadge,
+                                            })}
                                             @click=${() =>
                                               void store.groups.setBleScannerOffset(
                                                 scannerSrc,
@@ -838,6 +850,9 @@ export function renderSystemPresenceView(store: StudioStore): TemplateResult {
                                           </button>
                                           <button
                                             type="button"
+                                            aria-label=${store.t("presence_sys.reset_trim_aria", {
+                                              proxy: scannerBadge,
+                                            })}
                                             @click=${() =>
                                               void store.groups.setBleScannerOffset(scannerSrc, 0)}
                                             class="btn btn-text btn-compact"
@@ -890,12 +905,12 @@ export function renderSystemPresenceView(store: StudioStore): TemplateResult {
               class="card"
             >
               <summary class="card-header">
-                <div class="card-heading">
+                <span class="card-heading">
                   <span class="card-title">${store.t("card.advanced_ble")}</span>
-                  <p class="card-subtitle">
+                  <span class="card-subtitle">
                     ${store.t("presence_sys.advanced_subtitle")}
-                  </p>
-                </div>
+                  </span>
+                </span>
               </summary>
               ${store.advancedBleOpen
                 ? html`<div class="card-content settings-list">

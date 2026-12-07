@@ -31,6 +31,7 @@ from ..const import (
     CONF_BLE_TARGET_ADDRESS,
     CONF_DEVICE_GROUP,
     CONF_DEVICE_GROUPS,
+    CONF_DEVICE_SLUG,
     CONF_ESPHOME_DEVICE_ID,
     CONF_IGNORED_DISCOVERED_DEVICES,
     CONF_SCREENSAVER_PHOTO_COLLECTION,
@@ -145,6 +146,17 @@ _MIN_POS_MEAN_SAMPLES: Final = 4
 _RECORDER_CALIBRATION_DAYS: Final = 7
 _UPDATE_ENTITY_TIMEOUT_S: Final = 30
 _IBEACON_PREFIX: Final = "ibeacon:"
+_MAX_CONCURRENT_IMPORT_TRANSCODES: Final = 2
+
+
+def _get_wallpaper_transcode_sem(hass: HomeAssistant) -> asyncio.Semaphore:
+    """Return the shared per-hass wallpaper/import transcode semaphore (`Semaphore(2)`)."""
+    domain_data = get_domain_data(hass)
+    sem = domain_data.wallpaper_transcode_sem
+    if sem is None:
+        sem = asyncio.Semaphore(_MAX_CONCURRENT_IMPORT_TRANSCODES)
+        domain_data.wallpaper_transcode_sem = sem
+    return sem
 
 
 # ---------------------------------------------------------------------------
@@ -185,7 +197,7 @@ async def _cmd_save_system_config(
             _, changed_keys = await async_save_global_config(hass, changed)
     if changed_keys:
         await async_broadcast_global_config(hass, changed_keys)
-    log_studio_event(hass, "INFO", "studio", "Saved System settings")
+        log_studio_event(hass, "INFO", "studio", "Saved System settings")
 
 
 async def _cmd_create_device_group(
@@ -398,12 +410,13 @@ async def _cmd_update_group_baseline(
     hass: HomeAssistant,
     _coordinator: LatterCoordinator | None,
     body: dict[str, Any],
-    global_cfg: dict[str, Any],
+    _global_cfg: dict[str, Any],
     _extra: dict[str, Any],
 ) -> None:
     g_id = str(body.get("group_id") or "").strip()
     is_reset = body.get("reset_to_default") is True
     async with get_system_config_lock(hass):
+        live_global_cfg = get_global_config(hass)
         groups = get_device_groups(hass)
         grp = next((g for g in groups if g.get("id") == g_id), None)
         if grp is None:
@@ -419,7 +432,9 @@ async def _cmd_update_group_baseline(
         else:
             did_update = _apply_group_scope_and_seed(hass, grp, body, all_coords)
             raw_updates = dict(body.get("config") or {})
-            if raw_updates and _apply_group_config_updates(grp, raw_updates, global_cfg):
+            if raw_updates and _apply_group_config_updates(
+                grp, raw_updates, live_global_cfg
+            ):
                 did_update = True
             if not did_update:
                 raise StudioCommandError(
@@ -513,13 +528,13 @@ def _select_batch_target_coordinators(
 
 async def _async_apply_batch_to_coordinator(
     coord: LatterCoordinator, filtered: dict[str, Any]
-) -> None:
+) -> bool:
     """Apply supported `filtered` batch settings to a single `coord` under `config_lock`."""
     dev_filtered = {
         k: v for k, v in filtered.items() if coordinator_supports_group_key(coord, k)
     }
     if not dev_filtered:
-        return
+        return False
     async with coord.config_lock:
         dev_cleaned = clean_device_settings(
             dev_filtered,
@@ -551,9 +566,8 @@ async def _async_apply_batch_to_coordinator(
                 coord.set_configured_wallpaper_source(wp_val)
             coord.update_device_config(merged, defer_apply=True)
             await coord.async_apply_options()
-            coord.bind_wallpaper_cycle_timer()
-            coord.bind_screensaver_cycle_timer()
-            coord.async_notify_listeners()
+            return True
+    return False
 
 
 async def _cmd_apply_batch_device_setting(
@@ -568,11 +582,17 @@ async def _cmd_apply_batch_device_setting(
     all_coords = [c for c in all_coords_full if not c.is_ble_tag]
     filtered = _extract_batch_updates_payload(body, all_coords_full, global_cfg)
     targets = _select_batch_target_coordinators(hass, all_coords, raw_target)
-    if targets:
-        await asyncio.gather(
-            *(_async_apply_batch_to_coordinator(c, filtered) for c in targets)
+    saved_flags = (
+        list(
+            await asyncio.gather(
+                *(_async_apply_batch_to_coordinator(c, filtered) for c in targets)
+            )
         )
-    await evaluate_bedtime_if_ready(hass)
+        if targets
+        else []
+    )
+    if any(saved_flags):
+        await evaluate_bedtime_if_ready(hass)
 
 
 async def _cmd_rotate_signing_key(
@@ -589,6 +609,105 @@ async def _cmd_rotate_signing_key(
     log_studio_event(hass, "INFO", "system", "Rotated HTTP resource signing key")
 
 
+def _reset_pin_lockout(
+    hass: HomeAssistant, coord: LatterCoordinator | None = None
+) -> None:
+    """Clear PIN brute-force lockout state after an admin PIN update or clear."""
+    sys_obj = get_latter_system(hass)
+    domain_data = get_domain_data(hass)
+    if coord is not None:
+        coord.pin_lockout.reset(coord.subentry_id)
+        if sys_obj is not None:
+            sys_obj.pin_lockout.reset("system")
+        if domain_data.pin_lockout is not None:
+            domain_data.pin_lockout.reset("system")
+        return
+    if sys_obj is not None:
+        sys_obj.pin_lockout.reset()
+    if domain_data.pin_lockout is not None:
+        domain_data.pin_lockout.reset()
+    for c in iter_coordinators(hass):
+        c.pin_lockout.reset()
+
+
+async def _cmd_set_device_security_pin(
+    hass: HomeAssistant, target_sub_id: str, body: dict[str, Any]
+) -> None:
+    target_coord = find_by_subentry_id(iter_coordinators(hass), target_sub_id)
+    if target_coord is None:
+        raise StudioCommandError(
+            "not_found", f"No Latter Device with subentry_id '{target_sub_id}'"
+        )
+    if target_coord.is_ble_tag:
+        raise StudioCommandError(
+            "not_supported", "BLE tags do not support a security PIN"
+        )
+    is_clear = bool(body.get("clear"))
+    if is_clear:
+        pin_hash = ""
+        log_msg = f"Cleared security PIN for '{target_coord.device_slug}'"
+    else:
+        raw_pin = str(body.get("pin") or "").strip()
+        try:
+            pin_hash = await hass.async_add_executor_job(hash_security_pin, raw_pin)
+        except ValueError as err:
+            raise StudioCommandError("invalid_format", str(err)) from err
+        log_msg = f"Updated security PIN for '{target_coord.device_slug}'"
+
+    async with target_coord.config_lock:
+        cur_data = target_coord.device_data
+        if (
+            is_clear
+            and not target_coord.device_security_pin_hash
+            and CONF_SECURITY_PIN not in cur_data
+        ):
+            _reset_pin_lockout(hass, target_coord)
+            return
+        merged_pin_cfg: dict[str, Any] = {
+            **cur_data,
+            CONF_SECURITY_PIN_HASH: pin_hash,
+        }
+        merged_pin_cfg.pop(CONF_SECURITY_PIN, None)
+        target_coord.update_device_config(merged_pin_cfg, defer_apply=True)
+        await target_coord.async_apply_options()
+    _reset_pin_lockout(hass, target_coord)
+    log_studio_event(hass, "INFO", target_coord.device_slug, log_msg)
+
+
+async def _cmd_set_system_security_pin(
+    hass: HomeAssistant, body: dict[str, Any]
+) -> None:
+    if body.get("clear"):
+        changed_keys: set[str] = set()
+        async with get_system_config_lock(hass):
+            live_cfg = get_global_config(hass)
+            if not str(live_cfg.get(CONF_SECURITY_PIN_HASH) or "").strip():
+                _reset_pin_lockout(hass)
+                return
+            _, changed_keys = await async_save_global_config(
+                hass, {CONF_SECURITY_PIN_HASH: ""}
+            )
+        _reset_pin_lockout(hass)
+        if changed_keys:
+            await async_broadcast_global_config(hass, changed_keys)
+            log_studio_event(hass, "INFO", "system", "Cleared System security PIN")
+        return
+
+    raw_pin = str(body.get("pin") or "").strip()
+    try:
+        pin_hash = await hass.async_add_executor_job(hash_security_pin, raw_pin)
+    except ValueError as err:
+        raise StudioCommandError("invalid_format", str(err)) from err
+    async with get_system_config_lock(hass):
+        _, changed_keys = await async_save_global_config(
+            hass, {CONF_SECURITY_PIN_HASH: pin_hash}
+        )
+    _reset_pin_lockout(hass)
+    if changed_keys:
+        await async_broadcast_global_config(hass, changed_keys)
+        log_studio_event(hass, "INFO", "system", "Updated System security PIN")
+
+
 async def _cmd_set_security_pin(
     hass: HomeAssistant,
     _coordinator: LatterCoordinator | None,
@@ -598,54 +717,9 @@ async def _cmd_set_security_pin(
 ) -> None:
     target_sub_id = str(body.get("subentry_id") or "").strip()
     if target_sub_id:
-        target_coord = find_by_subentry_id(iter_coordinators(hass), target_sub_id)
-        if target_coord is None:
-            raise StudioCommandError(
-                "not_found", f"No Latter Device with subentry_id '{target_sub_id}'"
-            )
-        if body.get("clear"):
-            pin_hash = ""
-            log_msg = f"Cleared security PIN for '{target_coord.device_slug}'"
-        else:
-            raw_pin = str(body.get("pin") or "").strip()
-            try:
-                pin_hash = await hass.async_add_executor_job(
-                    hash_security_pin, raw_pin
-                )
-            except ValueError as err:
-                raise StudioCommandError("invalid_format", str(err)) from err
-            log_msg = f"Updated security PIN for '{target_coord.device_slug}'"
-        async with target_coord.config_lock:
-            merged_pin_cfg: dict[str, Any] = {
-                **target_coord.device_data,
-                CONF_SECURITY_PIN_HASH: pin_hash,
-            }
-            merged_pin_cfg.pop(CONF_SECURITY_PIN, None)
-            target_coord.update_device_config(merged_pin_cfg, defer_apply=True)
-            await target_coord.async_apply_options()
-            target_coord.async_notify_listeners()
-        log_studio_event(hass, "INFO", target_coord.device_slug, log_msg)
-    elif body.get("clear"):
-        async with get_system_config_lock(hass):
-            _, changed_keys = await async_save_global_config(
-                hass, {CONF_SECURITY_PIN_HASH: ""}
-            )
-        if changed_keys:
-            await async_broadcast_global_config(hass, changed_keys)
-        log_studio_event(hass, "INFO", "system", "Cleared System security PIN")
-    else:
-        raw_pin = str(body.get("pin") or "").strip()
-        try:
-            pin_hash = await hass.async_add_executor_job(hash_security_pin, raw_pin)
-        except ValueError as err:
-            raise StudioCommandError("invalid_format", str(err)) from err
-        async with get_system_config_lock(hass):
-            _, changed_keys = await async_save_global_config(
-                hass, {CONF_SECURITY_PIN_HASH: pin_hash}
-            )
-        if changed_keys:
-            await async_broadcast_global_config(hass, changed_keys)
-        log_studio_event(hass, "INFO", "system", "Updated System security PIN")
+        await _cmd_set_device_security_pin(hass, target_sub_id, body)
+        return
+    await _cmd_set_system_security_pin(hass, body)
 
 
 # ---------------------------------------------------------------------------
@@ -1220,32 +1294,29 @@ async def _cmd_import_media_photos(
         )
         if not has_valid_file:
             raise StudioCommandError("invalid_format", "No valid media files selected")
-        try:
-            created = await hass.async_add_executor_job(
-                create_collection, hass, new_col_name
-            )
-            collection_id = str(created["id"])
-        except ValueError as err:
-            raise StudioCommandError("invalid_format", str(err)) from err
 
+    sem = _get_wallpaper_transcode_sem(hass)
     try:
-        result = await hass.async_add_executor_job(
-            lambda: import_media_photos_sync(
-                hass,
-                media_dirs,
-                root,
-                clean_paths,
-                collection_id=collection_id or None,
-                deduplicate=deduplicate,
+        async with sem:
+            result = await hass.async_add_executor_job(
+                lambda: import_media_photos_sync(
+                    hass,
+                    media_dirs,
+                    root,
+                    clean_paths,
+                    collection_id=collection_id or None,
+                    deduplicate=deduplicate,
+                    new_collection_name=new_col_name if not collection_id else None,
+                )
             )
-        )
     except ValueError as err:
         raise StudioCommandError("invalid_format", str(err)) from err
+    effective_col_id = str(result.get("collection_id") or collection_id)
     extra["import_result"] = {
         "imported": result["imported"],
         "skipped": result["skipped"],
         "failed": result["failed"],
-        "collection_id": collection_id,
+        "collection_id": effective_col_id,
     }
     if result["imported"] > 0 or result.get("tagged_duplicates", 0) > 0:
         _rebind_collection_pool_coordinators(hass)
@@ -1328,8 +1399,8 @@ async def _cmd_set_ble_scanner_offset(
         _, changed_keys = await async_save_global_config(
             hass, {CONF_BLE_SCANNER_OFFSETS: offsets}
         )
-    mark_studio_ble_dirty(hass)
     if changed_keys:
+        mark_studio_ble_dirty(hass)
         await async_broadcast_global_config(hass, changed_keys)
 
 
@@ -1359,9 +1430,9 @@ async def _cmd_set_area_fusion(
         )
     if changed_keys:
         await async_broadcast_global_config(hass, changed_keys)
-    fabric = get_ble_fabric(hass)
-    fabric.rebind_fusion_sensor_listener()
-    fabric.notify_occupancy_listeners()
+        fabric = get_ble_fabric(hass)
+        fabric.rebind_fusion_sensor_listener()
+        fabric.notify_occupancy_listeners()
 
 
 def _percentile(sorted_vals: list[float], q: float) -> float:
@@ -1449,7 +1520,7 @@ async def _cmd_set_area_illuminance(
         )
     if changed_keys:
         await async_broadcast_global_config(hass, changed_keys)
-    _refresh_coordinators_ambient_light(hass)
+        _refresh_coordinators_ambient_light(hass)
 
 
 def _collect_illuminance_targets(
@@ -1508,7 +1579,7 @@ async def _async_fetch_illuminance_stats(
     except Exception as err:
         _LOGGER.debug("Recorder statistics unavailable for illuminance calibration: %s", err)
         raise StudioCommandError(
-            "failed",
+            "command_failed",
             "Recorder hourly statistics are unavailable for ambient light calibration",
         ) from err
 
@@ -1527,9 +1598,15 @@ async def _cmd_calibrate_area_illuminance(
         )
     target_area_id = str(body.get("area_id") or "").strip()
     area_targets, skipped = _collect_illuminance_targets(hass, target_area_id)
-    stats_by_eid = await _async_fetch_illuminance_stats(
-        hass, sorted({eid for _, _, eid in area_targets})
-    )
+    try:
+        async with asyncio.timeout(_UPDATE_ENTITY_TIMEOUT_S):
+            stats_by_eid = await _async_fetch_illuminance_stats(
+                hass, sorted({eid for _, _, eid in area_targets})
+            )
+    except TimeoutError:
+        raise StudioCommandError(
+            "command_failed", "Illuminance calibration timed out"
+        ) from None
 
     calibrated: list[dict[str, Any]] = []
     async with get_system_config_lock(hass):
@@ -1567,8 +1644,8 @@ async def _cmd_calibrate_area_illuminance(
         )
     if changed_keys:
         await async_broadcast_global_config(hass, changed_keys)
+        _refresh_coordinators_ambient_light(hass)
 
-    _refresh_coordinators_ambient_light(hass)
     extra["calibrated"] = calibrated
     extra["skipped"] = skipped
     log_studio_event(
@@ -1644,8 +1721,8 @@ async def _cmd_capture_ble_area_signature(
         _, changed_keys = await async_save_global_config(
             hass, {CONF_BLE_AREA_SIGNATURES: signatures}
         )
-    mark_studio_ble_dirty(hass)
     if changed_keys:
+        mark_studio_ble_dirty(hass)
         await async_broadcast_global_config(hass, changed_keys)
     get_ble_fabric(hass).notify_ble_areas_changed()
     survey_coord.async_set_active_area(
@@ -1671,8 +1748,8 @@ async def _cmd_clear_ble_area_signature(
         _, changed_keys = await async_save_global_config(
             hass, {CONF_BLE_AREA_SIGNATURES: signatures}
         )
-    mark_studio_ble_dirty(hass)
     if changed_keys:
+        mark_studio_ble_dirty(hass)
         await async_broadcast_global_config(hass, changed_keys)
 
 
@@ -1752,7 +1829,7 @@ async def _cmd_ignore_discovered_device(
             )
     if changed_keys:
         await async_broadcast_global_config(hass, changed_keys)
-    log_studio_event(hass, "INFO", "studio", f"Ignored discovered device '{device_title(dev)}'")
+        log_studio_event(hass, "INFO", "studio", f"Ignored discovered device '{device_title(dev)}'")
 
 
 async def _cmd_unignore_discovered_device(
@@ -1947,6 +2024,11 @@ async def _cmd_add_ble_device(
     raw_name = str(body.get("name") or "").strip()
     target_addr = str(body.get("target_address") or "").strip()
     assigned_person = str(body.get("assigned_person") or "").strip()
+    if assigned_person and not assigned_person.startswith("person."):
+        raise StudioCommandError(
+            "invalid_format",
+            f"Expected a person.* entity for assigned_person, got '{assigned_person}'",
+        )
     raw_cat = str(body.get(CONF_BLE_CATEGORY) or DEFAULT_BLE_CATEGORY).strip().lower()
     if raw_cat not in ("auto", "phone", "ble_tag"):
         raise StudioCommandError("invalid_format", f"Unknown BLE category '{raw_cat}'")
@@ -1974,8 +2056,21 @@ async def _cmd_add_ble_device(
     adopted_ble = next(
         (c for c in iter_coordinators(hass) if c.device_slug == target_slug), None
     )
-    if adopted_ble is not None:
-        extra["adopted_subentry_id"] = adopted_ble.subentry_id
+    matched_sub = (
+        adopted_ble.subentry_id
+        if adopted_ble is not None
+        else next(
+            (
+                sub.subentry_id
+                for sub in system_entries[0].subentries.values()
+                if sub.subentry_type == SUBENTRY_BLE_TAG
+                and str(sub.data.get(CONF_DEVICE_SLUG) or "") == target_slug
+            ),
+            "",
+        )
+    )
+    if matched_sub:
+        extra["adopted_subentry_id"] = matched_sub
     mark_studio_ble_dirty(hass)
 
 

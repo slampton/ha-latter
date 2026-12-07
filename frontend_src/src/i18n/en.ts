@@ -108,6 +108,7 @@ export const EN_STRINGS = {
   "common.missing_suffix": "{id} (missing)",
   "common.reordered_status": "Moved {item} to position {position} of {total}",
   "common.keep_one_enabled": "Keep at least one {noun} enabled",
+  "common.pagination_nav_aria": "Pages",
 
   // Status & signal labels
   "status.online": "Online",
@@ -129,6 +130,8 @@ export const EN_STRINGS = {
   "status.ble_tag": "BLE tag",
   "status.needs_attention": "Needs attention",
   "status.pin_configured": "PIN configured",
+  "status.device_pin_configured": "Device PIN override",
+  "status.using_system_pin": "Using System PIN",
   "status.pin_not_set": "Not set",
 
   "signal.no_reading": "No reading",
@@ -174,8 +177,8 @@ export const EN_STRINGS = {
   "issue.generic": "Repair: {label}.",
 
   // System card titles
-  "card.perimeter_security": "Perimeter security",
-  "card.perimeter_security_signing": "Perimeter security & signing",
+  "card.perimeter_security": "Security",
+  "card.perimeter_security_signing": "Security & signing",
   "card.notifications_announcements": "Notifications & announcements",
   "card.doorbell_intercom_audio": "Doorbell & intercom audio",
   "card.backup_restore": "Backup & restore",
@@ -336,6 +339,8 @@ export const EN_STRINGS = {
   "shared.doorbell_reply_phrases": "Doorbell quick replies",
   "shared.doorbell_reply_placeholder": "Enter a quick doorbell reply…",
   "shared.doorbell_reply_aria": "Doorbell quick reply",
+  "shared.remove_doorbell_phrase": "Remove quick reply phrase",
+  "shared.preview_camera_aria": "Preview {camera}",
   "shared.filter_strong": "Strong",
   "shared.filter_light": "Light",
   "shared.filter_off": "Off",
@@ -365,7 +370,7 @@ export const EN_STRINGS = {
   "shared.cam_cfg_talk": "Show Talk button",
   "shared.cam_cfg_talk_desc": "Allow push-to-talk voice replies through this camera's speaker.",
   "shared.cam_cfg_talk_no_speaker_desc": "No paired speaker was auto-detected for this camera, but you can still enable Talk manually.",
-  "shared.cam_cfg_reply": "Show Quick Reply button",
+  "shared.cam_cfg_reply": "Show quick reply button",
   "shared.cam_cfg_reply_desc": "Show quick spoken reply presets on the camera view and doorbell popup.",
   "shared.cam_cfg_unlock": "Unlock / Open button",
   "shared.cam_cfg_unlock_desc": "Optionally link a specific door lock or garage door to show an Unlock/Open button on this camera.",
@@ -430,7 +435,9 @@ export const EN_STRINGS = {
   "groups.scope_display_chip": "Display",
   "groups.scope_interface_chip": "Interface",
   "groups.view_devices": "View Devices",
+  "groups.view_devices_aria": "View Devices in {name}",
   "groups.reset_preset": "Reset preset",
+  "groups.reset_preset_aria": "Reset preset for {name}",
   "groups.reset_preset_toast": "Reset \"{name}\" to preset defaults",
   "groups.delete_group_aria": "Delete group {name}",
   "groups.devices_list_meta": "Devices: {names}",
@@ -466,6 +473,20 @@ export const EN_STRINGS = {
   "groups.clocks_baseline_desc_many":
     "Baseline holds {count} zones (captures from source Device below).",
   "groups.copy_clocks": "Copy clocks",
+  "groups.speakers_baseline_desc_one":
+    "Baseline targets 1 broadcast speaker (captures from source Device below).",
+  "groups.speakers_baseline_desc_many":
+    "Baseline targets {count} broadcast speakers (captures from source Device below).",
+  "groups.speakers_baseline_desc_all":
+    "Baseline targets all System broadcast speakers (captures from source Device below).",
+  "groups.copy_speakers": "Copy speakers",
+  "groups.cameras_baseline_desc_one":
+    "Baseline holds 1 visible camera (captures from source Device below).",
+  "groups.cameras_baseline_desc_many":
+    "Baseline holds {count} visible cameras (captures from source Device below).",
+  "groups.cameras_baseline_desc_all":
+    "Baseline follows all System cameras (captures from source Device below).",
+  "groups.copy_cameras": "Copy cameras",
   "groups.copy_from_device": "Copy from Device",
   "groups.source_device": "Source Device",
   "groups.source_device_desc":
@@ -507,6 +528,7 @@ export const EN_STRINGS = {
   "batch.mixed_pill_suffix": "{label} (mixed)",
   "batch.mixed_hint":
     "Target Devices currently have different values — choose a value to stage across all targets.",
+  "batch.screensaver_brightness_match_hint": "0% matches active brightness",
   "batch.row_meta_one": "{section} • 1 Device",
   "batch.row_meta_many": "{section} • {count} Devices",
   "batch.detachment_note_one":
@@ -525,7 +547,6 @@ export const EN_STRINGS = {
   "batch.target_summary": "Target ({count}): {names}",
   "batch.copy_lists_title": "Copy multi-item lists",
   "batch.template_device": "Template Device",
-  "batch.template_device_aria": "Template Device for batch list copy",
   "batch.template_device_desc":
     "Copies App Dock, pinned shortcuts, or world clocks to {target}.",
   "batch.push_dock": "Push App Dock",
@@ -557,6 +578,7 @@ export const EN_STRINGS = {
   "presence_sys.calibrate_hint":
     "calibrate with a carried Device to detect BLE presence here",
   "presence_sys.clear_signature": "Clear signature",
+  "presence_sys.clear_signature_aria": "Clear signature for {area}",
   "presence_sys.calibrate": "Calibrate",
   "presence_sys.occupied_chip": "Occupied • {confidence}",
   "presence_sys.clear_chip": "Clear",
@@ -618,8 +640,6 @@ export const EN_STRINGS = {
   "presence_sys.standing_in_area": "Standing in Area",
   "presence_sys.cal_desc_no_areas":
     "Create at least one Home Assistant Area before saving a Bluetooth signature.",
-  "presence_sys.cal_desc_replace":
-    "Updates the saved {count}-proxy Bluetooth signature for {area} using live signal readings.",
   "presence_sys.cal_desc_add_spot":
     "Adds another standing spot ({spots} of {max} saved, {count} proxies) for {area} to cover Area corners and body orientation.",
   "presence_sys.cal_desc_proxyless":
@@ -644,7 +664,10 @@ export const EN_STRINGS = {
   "presence_sys.antenna_trim_help":
     "Raw {raw} • Offset {offset} — adjust only if this proxy consistently reads stronger or weaker across every Area.",
   "presence_sys.minus_one_db": "-1 dB",
+  "presence_sys.minus_one_db_aria": "-1 dB antenna trim for {proxy}",
   "presence_sys.plus_one_db": "+1 dB",
+  "presence_sys.plus_one_db_aria": "+1 dB antenna trim for {proxy}",
+  "presence_sys.reset_trim_aria": "Reset antenna trim for {proxy}",
   "presence_sys.empty_survey": "No Bluetooth proxy readings yet for this Device.",
   "presence_sys.advanced_subtitle":
     "System-wide away timeout, maximum detection distance, movement smoothing, and wall signal drop-off.",
@@ -675,6 +698,7 @@ export const EN_STRINGS = {
   "tools_sys.voice_broadcast": "Voice broadcast",
   "tools_sys.target_label": "Target",
   "tools_sys.all_displays": "All Latter displays",
+  "tools_sys.all_broadcast_speakers": "All broadcast speakers",
   "tools_sys.occupied_areas_only": "Occupied Areas only",
   "tools_sys.device_prefix": "Device: {title}",
   "tools_sys.notification_title": "Notification title",
@@ -717,10 +741,11 @@ export const EN_STRINGS = {
   "tools_sys.restore_from_backup": "Restore from backup",
   "tools_sys.target_device_restore": "Target Device (for single-Device backups)",
   "tools_sys.auto_system_backup": "— Automatic (System backup) —",
+  "tools_sys.security_signing_subtitle":
+    "System default security PIN and signed resource URL key.",
   "tools_sys.system_pin_label": "System security PIN",
   "tools_sys.system_pin_desc":
-    "Default 4-to-12-digit PIN required before unlocking doors, opening garage covers, or disarming alarms when a Device requires a PIN.",
-  "tools_sys.system_pin_aria": "System security PIN (4 to 12 digits)",
+    "Default 4-to-12-digit PIN used when a Device requires a PIN for perimeter actions or on-device settings access.",
   "tools_sys.pin_replace_placeholder": "Enter new PIN to replace…",
   "tools_sys.pin_digits_placeholder": "4 to 12 digits",
   "tools_sys.save_pin": "Save PIN",
@@ -1113,6 +1138,7 @@ export const EN_STRINGS = {
   "groups.pool_all": "All photos",
   "groups.pool_defaults": "Built-in defaults",
   "groups.pool_uploads": "My uploaded photos",
+  "groups.pool_custom": "Custom selection",
   "groups.pool_collection_prefix": "Collection: {name}",
   "groups.pool_photo_prefix": "Photo: {name}",
   "groups.screensaver_pool_label": "Photo frame source",
@@ -1127,7 +1153,9 @@ export const EN_STRINGS = {
   "confirm.clear_ble_signature.confirm": "Clear signature",
   "confirm.clear_pin.title": "Clear security PIN?",
   "confirm.clear_pin.body":
-    "Removes the configured security PIN. Perimeter actions governed by Require PIN stay blocked until a new PIN is set.",
+    "Removes the configured security PIN. Perimeter actions and on-device settings access governed by Require PIN stay blocked until a new PIN is set.",
+  "confirm.clear_device_pin.body":
+    "Removes this Device's custom PIN override. This Device will fall back to the System security PIN.",
   "confirm.clear_pin.confirm": "Clear PIN",
   "confirm.apply_batch.title": "Apply staged changes to {count} Devices?",
   "confirm.apply_batch.body":
@@ -1192,7 +1220,7 @@ export const EN_STRINGS = {
   "devices.empty_zero_title": "No managed Devices yet",
   "devices.empty_zero_body":
     "Adopt discovered Latter displays, add Bluetooth tags for Area presence, or configure System Area sensor fusion.",
-  "devices.open_discovered": "Open Discovered",
+  "devices.open_discovered": "Open discovered",
   "devices.open_area_presence": "Configure Area presence",
 
   "discovered.latter_devices": "Latter Devices",
@@ -1211,6 +1239,7 @@ export const EN_STRINGS = {
   "discovered.group_select_aria": "Device group for {title}",
   "discovered.auto_group_option": "Auto ({group})",
   "discovered.person_select_aria": "Assigned person for {title}",
+  "discovered.adopt_aria": "Adopt {title}",
   "discovered.ignore_aria": "Ignore {title}",
   "discovered.restore_aria": "Restore {title}",
   "discovered.search_ble_aria": "Search discovered Bluetooth devices",
@@ -1359,7 +1388,6 @@ export const EN_STRINGS = {
   "dev_display.open_interface": "Open Interface",
   "dev_display.turn_off_wallpaper": "Turn off wallpaper",
   "dev_display.rotation_interval_label": "Rotation interval",
-  "dev_display.rotation_interval_aria": "Wallpaper rotation interval",
   "dev_display.rot_0": "Do not rotate",
   "dev_display.rot_5": "Every 5 minutes",
   "dev_display.rot_15": "Every 15 minutes",
@@ -1367,6 +1395,7 @@ export const EN_STRINGS = {
   "dev_display.rot_60": "Every hour",
   "dev_display.rot_360": "Every 6 hours",
   "dev_display.rot_1440": "Once a day",
+  "dev_display.cal_days": "{days} days",
 
   // Device -> Interface (D-053 / D-064 / D-069 / D-085)
   "dev_interface.enable_home_desc":
@@ -1561,17 +1590,17 @@ export const EN_STRINGS = {
   "dev_tools.backup_row_desc":
     "Downloads this Device's Latter configuration and settings as JSON.",
   "dev_tools.perimeter_subtitle":
-    "Governs unlocking doors, disarming alarms, and opening garage or gate covers from this Device.",
+    "Governs perimeter opening actions, on-device settings access, and this Device's security PIN.",
   "dev_tools.pin_policy_desc_prefix":
     "Auto requires a PIN on stationary wall panels when configured and allows roaming personal Devices. Effective policy:",
   "dev_tools.security_pin_label": "Security PIN",
   "dev_tools.security_pin_desc":
-    "Write-only 4 to 12 digit numeric PIN verified by Home Assistant when the on-device keypad prompts. Never shown again after saving.",
-  "dev_tools.pin_input_aria": "New security PIN (4 to 12 digits)",
+    "Optional 4-to-12-digit Device PIN override verified by Home Assistant for perimeter actions and on-device settings access. Never shown again after saving.",
   "dev_tools.pin_placeholder_replace": "Enter new PIN to replace…",
   "dev_tools.pin_placeholder_new": "4 to 12 digits",
   "dev_tools.save_pin": "Save PIN",
   "dev_tools.clear_pin": "Clear PIN",
+  "dev_tools.manage_system_pin": "Manage System PIN",
   "dev_tools.reconfigure_in_ha": "Reconfigure in Home Assistant",
   "dev_tools.reset_defaults_label": "Reset to defaults",
   "dev_tools.reset_defaults_desc":
@@ -1669,7 +1698,7 @@ export const PREF_LABELS: Readonly<Record<string, string>> = {
   volume_step_size: "Local volume step",
   game_sound_effects: "Game sound effects",
   ble_beacon_mode: "BLE beacon mode",
-  settings_access_policy: "On-device Settings access",
+  settings_access_policy: "On-device settings access",
   weather_sim_condition: "Weather simulation",
   home_clock_tap_action: "Home time tap",
   home_date_tap_action: "Home date tap",

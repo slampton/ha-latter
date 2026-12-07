@@ -755,6 +755,109 @@ def _check_tests_and_frontend_build(root: Path, failures: list[str]) -> None:
             )
 
 
+def _extract_py_str_constants(path: Path) -> dict[str, str]:
+    tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+    out: dict[str, str] = {}
+    for node in tree.body:
+        target_name: str | None = None
+        val_node: ast.expr | None = None
+        if isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+            target_name = node.target.id
+            val_node = node.value
+        elif (
+            isinstance(node, ast.Assign)
+            and len(node.targets) == 1
+            and isinstance(node.targets[0], ast.Name)
+        ):
+            target_name = node.targets[0].id
+            val_node = node.value
+        if (
+            target_name
+            and isinstance(val_node, ast.Constant)
+            and isinstance(val_node.value, str)
+        ):
+            out[target_name] = val_node.value
+    return out
+
+
+def _extract_py_group_non_pref_keys(
+    device_groups_py: Path,
+    const_map: dict[str, str],
+) -> dict[str, list[str]]:
+    tree = ast.parse(device_groups_py.read_text(encoding="utf-8"), filename=str(device_groups_py))
+    wanted = {
+        "GROUP_BEHAVIOR_DEVICE_KEYS",
+        "GROUP_DISPLAY_DEVICE_KEYS",
+        "GROUP_INTERFACE_NON_PREF_KEYS",
+    }
+    found: dict[str, list[str]] = {}
+    for node in tree.body:
+        target_name: str | None = None
+        val_node: ast.expr | None = None
+        if isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+            target_name = node.target.id
+            val_node = node.value
+        elif (
+            isinstance(node, ast.Assign)
+            and len(node.targets) == 1
+            and isinstance(node.targets[0], ast.Name)
+        ):
+            target_name = node.targets[0].id
+            val_node = node.value
+        if target_name not in wanted or not isinstance(val_node, (ast.Tuple, ast.List)):
+            continue
+        keys: list[str] = []
+        for elt in val_node.elts:
+            if isinstance(elt, ast.Name) and elt.id in const_map:
+                keys.append(const_map[elt.id])
+            elif isinstance(elt, ast.Constant) and isinstance(elt.value, str):
+                keys.append(elt.value)
+        found[target_name] = keys
+    return found
+
+
+def _extract_ts_string_array(ts_text: str, export_name: str) -> list[str] | None:
+    m = re.search(
+        rf"export\s+const\s+{re.escape(export_name)}\b[^=]*=\s*\[([\s\S]*?)\]\s*;",
+        ts_text,
+    )
+    if not m:
+        return None
+    return re.findall(r"""["']([^"']+)["']""", m.group(1))
+
+
+def _check_group_non_pref_keys_parity(root: Path, failures: list[str]) -> None:
+    const_py = root / "custom_components" / "latter" / "const.py"
+    groups_py = root / "custom_components" / "latter" / "groups" / "device_groups.py"
+    constants_ts = root / "frontend_src" / "src" / "constants.ts"
+    if not (const_py.is_file() and groups_py.is_file() and constants_ts.is_file()):
+        failures.append("[STUDIO GROUP KEYS] Missing const.py, device_groups.py, or constants.ts")
+        return
+
+    const_map = _extract_py_str_constants(const_py)
+    py_groups = _extract_py_group_non_pref_keys(groups_py, const_map)
+    ts_text = constants_ts.read_text(encoding="utf-8")
+
+    pairs = (
+        ("GROUP_BEHAVIOR_DEVICE_KEYS", "GROUP_BEHAVIOR_NON_PREF_KEYS"),
+        ("GROUP_DISPLAY_DEVICE_KEYS", "GROUP_DISPLAY_NON_PREF_KEYS"),
+        ("GROUP_INTERFACE_NON_PREF_KEYS", "GROUP_INTERFACE_NON_PREF_KEYS"),
+    )
+    for py_name, ts_name in pairs:
+        py_keys = py_groups.get(py_name)
+        ts_keys = _extract_ts_string_array(ts_text, ts_name)
+        if py_keys is None or ts_keys is None:
+            failures.append(
+                f"[STUDIO GROUP KEYS] Missing {py_name} or {ts_name} for parity check"
+            )
+            continue
+        if py_keys != ts_keys:
+            failures.append(
+                f"[STUDIO GROUP KEYS] Parity mismatch between device_groups.py:{py_name} "
+                f"({py_keys}) and constants.ts:{ts_name} ({ts_keys})"
+            )
+
+
 def _check_studio_schema_generator(root: Path, failures: list[str]) -> None:
     gen_script = root / "tools" / "gen_studio_schema.py"
     if not gen_script.is_file():
@@ -778,6 +881,7 @@ def check_repo_meta_and_studio(
     """Run lockstep, workflow gate, Studio, test-clock, and frontend build checks."""
     _check_version_and_core_rev_lockstep(root, manifest, failures)
     _check_studio_schema_generator(root, failures)
+    _check_group_non_pref_keys_parity(root, failures)
     val_yml_path = root / ".github" / "workflows" / "validate.yml"
     val_yml = val_yml_path.read_text(encoding="utf-8") if val_yml_path.is_file() else ""
     if "\n  promote:" not in val_yml or "refs/heads/main" not in val_yml:

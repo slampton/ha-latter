@@ -16,6 +16,7 @@ import {
 } from "../../constants.js";
 import { focusSafe, html, nothing, repeat, type TemplateResult } from "../../lib/lit.js";
 import { ROUTE_PREVIEW_ICONS, shortcutActionLabel } from "../../mdi-catalog.js";
+import { computePinnedTotalPages } from "../../state/shortcuts-ops.js";
 import { shortcutBadgeClass, type StudioStore } from "../../state/store.js";
 import type { ShortcutItem } from "../../types.js";
 import { fmtNumber } from "../../utils/format.js";
@@ -55,6 +56,7 @@ interface PinnedGridDragSession {
   rafId: number | null;
   pendingDx: number;
   pendingDy: number;
+  onEscapeKey?: ((ev: KeyboardEvent) => void) | null;
 }
 
 const DRAG_THRESHOLD_PX = 6;
@@ -78,6 +80,10 @@ function clearDragSession(store: StudioStore): PinnedGridDragSession | null {
   const session = activeDragSessions.get(store) ?? null;
   if (!session) return null;
   activeDragSessions.delete(store);
+  if (session.onEscapeKey && typeof globalThis.removeEventListener === "function") {
+    globalThis.removeEventListener("keydown", session.onEscapeKey, true);
+  }
+  session.onEscapeKey = null;
   if (session.rafId !== null && typeof cancelAnimationFrame === "function") {
     cancelAnimationFrame(session.rafId);
   }
@@ -88,6 +94,35 @@ function clearDragSession(store: StudioStore): PinnedGridDragSession | null {
   }
   session.dragEl = null;
   return session;
+}
+
+function startDragSession(store: StudioStore, session: PinnedGridDragSession): void {
+  clearDragSession(store);
+  if (typeof globalThis.addEventListener === "function") {
+    const onEscape = (ev: KeyboardEvent): void => {
+      if (ev.key !== "Escape") return;
+      if (!activeDragSessions.has(store)) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      const activeSession = clearDragSession(store);
+      if (activeSession?.dragEl) {
+        try {
+          if (
+            typeof activeSession.dragEl.hasPointerCapture === "function" &&
+            activeSession.dragEl.hasPointerCapture(activeSession.pointerId)
+          ) {
+            activeSession.dragEl.releasePointerCapture(activeSession.pointerId);
+          }
+        } catch {
+          // Ignore release errors.
+        }
+      }
+      store.host.requestUpdate();
+    };
+    session.onEscapeKey = onEscape;
+    globalThis.addEventListener("keydown", onEscape, true);
+  }
+  activeDragSessions.set(store, session);
 }
 
 function clampInt(val: number, lo: number, hi: number): number {
@@ -193,14 +228,12 @@ export function renderPinnedGridEditor(store: StudioStore): TemplateResult {
 
   const titleKeys = Object.keys(pageTitles);
   const maxTitlePage = titleKeys.reduce((m, k) => Math.max(m, Number(k) || 0), 0);
-  const basePages = Math.max(
-    1,
-    resolved.pageCount,
-    titleKeys.length > 0 ? maxTitlePage + 1 : 1,
-  );
   const totalPages = Math.min(
     MAX_PINNED_GRID_PAGES,
-    basePages + Math.max(0, store.pinnedExtraPages),
+    Math.max(
+      computePinnedTotalPages(pinnedItems, cols, rows, store.pinnedExtraPages),
+      titleKeys.length > 0 ? maxTitlePage + 1 : 1,
+    ),
   );
   const activePage = clampInt(store.pinnedActivePage, 0, totalPages - 1);
   if (activePage !== store.pinnedActivePage) {
@@ -296,12 +329,23 @@ export function renderPinnedGridEditor(store: StudioStore): TemplateResult {
       return;
     }
     ev.preventDefault();
-    let nextP = pIdx;
-    if (ev.key === "Home") nextP = 0;
-    else if (ev.key === "End") nextP = totalPages - 1;
-    else if (ev.key === "ArrowLeft") nextP = (pIdx - 1 + totalPages) % totalPages;
-    else nextP = (pIdx + 1) % totalPages;
     const tablist = (ev.currentTarget as HTMLElement).parentElement;
+    const isRtl =
+      Boolean(tablist) &&
+      typeof getComputedStyle === "function" &&
+      getComputedStyle(tablist!).direction === "rtl";
+    let nextP = pIdx;
+    if (ev.key === "Home") {
+      nextP = 0;
+    } else if (ev.key === "End") {
+      nextP = totalPages - 1;
+    } else {
+      const movePrev =
+        (!isRtl && ev.key === "ArrowLeft") || (isRtl && ev.key === "ArrowRight");
+      nextP = movePrev
+        ? (pIdx - 1 + totalPages) % totalPages
+        : (pIdx + 1) % totalPages;
+    }
     const targetTab = tablist?.querySelector(`#pinned-page-tab-${nextP}`) as HTMLElement | null;
     selectPage(nextP, targetTab);
   };
@@ -324,8 +368,7 @@ export function renderPinnedGridEditor(store: StudioStore): TemplateResult {
       // Headless environments may omit pointer capture.
     }
 
-    clearDragSession(store);
-    activeDragSessions.set(store, {
+    startDragSession(store, {
       mode: "move",
       pointerId: ev.pointerId,
       itemIndex: tile.index,
@@ -481,8 +524,7 @@ export function renderPinnedGridEditor(store: StudioStore): TemplateResult {
     } catch {
       // Headless environments may omit pointer capture.
     }
-    clearDragSession(store);
-    activeDragSessions.set(store, {
+    startDragSession(store, {
       mode: "resize",
       pointerId: ev.pointerId,
       itemIndex: tile.index,
@@ -501,7 +543,7 @@ export function renderPinnedGridEditor(store: StudioStore): TemplateResult {
       targetRowSpan: tile.rowSpan,
       valid: true,
       active: true,
-      dragEl: null,
+      dragEl: handleEl,
       rafId: null,
       pendingDx: 0,
       pendingDy: 0,

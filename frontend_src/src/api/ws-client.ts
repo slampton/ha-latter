@@ -103,7 +103,6 @@ export interface UploadWallpaperResult {
   filename?: string;
   photo?: PhotoItem;
   photo_collections?: PhotoCollection[];
-  wallpapers?: PhotoItem[];
   system_wallpapers?: PhotoItem[];
 }
 
@@ -187,21 +186,33 @@ export class StudioWsClient {
     if (!hass.connection) {
       throw new Error("Home Assistant WebSocket connection is unavailable");
     }
+    const msg: Record<string, unknown> = {
+      type: "latter/system/subscribe",
+      subentry_id: options.subentryId || null,
+      include_logs: Boolean(options.includeLogs),
+      studio_rev: STUDIO_REV,
+    };
+    if (options.surveySubentryId) {
+      msg.survey_subentry_id = options.surveySubentryId;
+    }
+    const subPromise = hass.connection.subscribeMessage(onEvent, msg);
+    let timedOut = false;
+    subPromise.then(
+      (unsub) => {
+        if (timedOut) {
+          try {
+            unsub();
+          } catch {
+            // Ignore late unsubscribe errors after timeout.
+          }
+        }
+      },
+      () => {},
+    );
     try {
-      const msg: Record<string, unknown> = {
-        type: "latter/system/subscribe",
-        subentry_id: options.subentryId || null,
-        include_logs: Boolean(options.includeLogs),
-        studio_rev: STUDIO_REV,
-      };
-      if (options.surveySubentryId) {
-        msg.survey_subentry_id = options.surveySubentryId;
-      }
-      return await withWsTimeout(
-        hass.connection.subscribeMessage(onEvent, msg),
-        WS_STANDARD_TIMEOUT_MS,
-      );
+      return await withWsTimeout(subPromise, WS_STANDARD_TIMEOUT_MS);
     } catch (err) {
+      timedOut = true;
       if (isStudioRevMismatchError(err)) {
         this.onRevMismatch();
       }
@@ -459,12 +470,18 @@ export class StudioWsClient {
       });
 
     let token = await this.getAccessToken(false);
+    if (options.signal?.aborted) {
+      throw new Error("Wallpaper upload was canceled");
+    }
     let response = await sendOnce(token);
     if (
       response.status === 401 &&
       typeof this.hassRef?.auth?.refreshAccessToken === "function"
     ) {
       token = await this.getAccessToken(true);
+      if (options.signal?.aborted) {
+        throw new Error("Wallpaper upload was canceled");
+      }
       response = await sendOnce(token);
     }
 
@@ -482,7 +499,6 @@ export class StudioWsClient {
         photo_collections: Array.isArray(body?.photo_collections)
           ? (body.photo_collections as PhotoCollection[])
           : undefined,
-        wallpapers: Array.isArray(body?.wallpapers) ? (body.wallpapers as PhotoItem[]) : undefined,
         system_wallpapers: Array.isArray(body?.system_wallpapers)
           ? (body.system_wallpapers as PhotoItem[])
           : undefined,

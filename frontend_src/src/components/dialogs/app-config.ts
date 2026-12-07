@@ -24,9 +24,14 @@ import {
   isCatalogItemSupported,
   type StudioStore,
 } from "../../state/store.js";
-import { createDialogBackdropHandlers } from "../controls/aria-helpers.js";
+import { createDialogBackdropHandlers, isDialogSuspended } from "../controls/aria-helpers.js";
 import type { DeviceCapabilities } from "../../types.js";
-import { defaultLocaleTimeFormat, entityLabel, hassFirstWeekday } from "../../utils/format.js";
+import {
+  defaultLocaleTimeFormat,
+  entityLabel,
+  fmtNumber,
+  hassFirstWeekday,
+} from "../../utils/format.js";
 import {
   type PillListItem,
   renderPillList,
@@ -563,7 +568,9 @@ export function renderAppConfigModalBody(store: StudioStore): TemplateResult | t
         value: String(lookaheadDays),
         rawOptions: CALENDAR_LOOKAHEAD_OPTIONS.map((o) => ({
           value: String(o.value),
-          label: o.label,
+          label: store.t("dev_display.cal_days", {
+            days: fmtNumber(o.value, store.hass, 0),
+          }),
         })),
         onChange: (val) =>
           store.entity.stageDeviceSetting(
@@ -635,6 +642,11 @@ export function renderAppConfigModalBody(store: StudioStore): TemplateResult | t
 
   return html`<div class="dialog-body">
     <h1 id="latter-app-config-title" class="dialog-title">${title}</h1>
+    ${store.modalError
+      ? html`<div role="alert" class="alert alert-danger">
+          <div class="alert-body"><span>${store.modalError}</span></div>
+        </div>`
+      : nothing}
     ${body}
     <div class="dialog-actions">
       ${extraAction}
@@ -656,6 +668,10 @@ export function renderAppConfigDialog(store: StudioStore): TemplateResult {
       store.entity.closeAppConfigModal();
     }
   };
+  const onClose = (ev: Event): void => {
+    if (isDialogSuspended(ev)) return;
+    close();
+  };
   const backdrop = createDialogBackdropHandlers(close);
   const isPinnedGrid = store.appConfigModal.open && store.appConfigModal.app === "pinned";
 
@@ -664,7 +680,7 @@ export function renderAppConfigDialog(store: StudioStore): TemplateResult {
     aria-labelledby="latter-app-config-title"
     closedby="any"
     @cancel=${close}
-    @close=${close}
+    @close=${onClose}
     @pointerdown=${backdrop.onPointerDown}
     @click=${backdrop.onClick}
     class="studio-dialog ${isPinnedGrid ? "grid-editor-dialog" : "shortcut-dialog"}"

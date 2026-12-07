@@ -890,10 +890,10 @@ def _append_behavior_shared_controls(
 ) -> None:
     """Append presence, audio handoff, dwell, and perimeter security controls."""
     for conf_key, label, sec_id, roaming_only in (
-        (CONF_NATIVE_BLE_TRACKING, "Track the Area with BLE Proxies", "presence", False),
-        (CONF_BLE_AUTO_SWITCH, "Auto-Switch Active Area", "presence", False),
+        (CONF_NATIVE_BLE_TRACKING, "Track the Area with BLE proxies", "presence", False),
+        (CONF_BLE_AUTO_SWITCH, "Auto-switch active Area", "presence", False),
         (CONF_SYNC_DEVICE_AREA, "Voice Follows Me", "audio", True),
-        (CONF_AREA_HANDOFF, "Media Follows Device to New Area", "audio", False),
+        (CONF_AREA_HANDOFF, "Media follows Device to new Area", "audio", False),
     ):
         def _switch_val(
             coord: LatterCoordinator, ck: str = conf_key
@@ -930,7 +930,7 @@ def _append_behavior_shared_controls(
         controls.append(
             _make_shared_control(
                 (CONF_AREA_FOLLOW_DWELL_S, "behavior", "audio", "number"),
-                "Area Follow Dwell",
+                "Area follow dwell",
                 dwell_targets,
                 state="10",
                 min_val=3,
@@ -949,16 +949,10 @@ def _append_behavior_shared_controls(
         controls.append(
             _make_shared_control(
                 (CONF_SECURITY_PIN_POLICY, "behavior", "system", "select"),
-                "Perimeter Security Policy",
+                "Perimeter security policy",
                 pin_targets,
                 state="auto",
                 options=["auto", "allow", "require_pin", "block"],
-                option_labels={
-                    "auto": "Auto (Roaming Requires PIN)",
-                    "allow": "Allow Without PIN",
-                    "require_pin": "Always Require PIN",
-                    "block": "Block Sensitive Actions",
-                },
             )
         )
 
@@ -1013,7 +1007,7 @@ def _append_display_shared_controls(
         controls.append(
             _make_shared_control(
                 (CONF_DEVICE_CUSTOM_COLOR, "display", "display", "color"),
-                "Custom Accent Color",
+                "Custom accent color",
                 color_targets,
                 state="#3898FF",
             )
@@ -1044,7 +1038,7 @@ def _append_display_shared_controls(
         controls.append(
             _make_shared_control(
                 (CONF_WALLPAPER_CYCLE_MINUTES, "display", "display", "select"),
-                "Wallpaper Rotation",
+                "Wallpaper rotation",
                 wp_rot_targets,
                 state="0",
                 options=["0", "5", "15", "30", "60", "360", "1440"],
@@ -1150,7 +1144,7 @@ def _append_interface_shared_controls(
         controls.append(
             _make_shared_control(
                 (CONF_ACTIVITY_CARD, "interface", "interface", "switch"),
-                "Home Activity Card",
+                "Home activity card",
                 act_card_targets,
                 state="on",
             )
@@ -1159,21 +1153,21 @@ def _append_interface_shared_controls(
     for conf_key, label, min_count, catalog, getter in (
         (
             CONF_ACTIVITY_SOURCES,
-            "Activity Card Sources",
+            "Activity card sources",
             0,
             ACTIVITY_SOURCES_CATALOG,
             lambda c: c.activity_sources_csv,
         ),
         (
             CONF_HOME_CATEGORIES,
-            "Home Hub Categories",
+            "Home Hub categories",
             1,
             HOME_CATEGORIES_CATALOG,
             lambda c: c.home_categories_csv,
         ),
         (
             CONF_AREA_CATEGORIES,
-            "Area Control Categories",
+            "Area control categories",
             1,
             AREA_CATEGORIES_CATALOG,
             lambda c: c.area_categories_csv,
@@ -1211,7 +1205,7 @@ def _append_interface_shared_controls(
         controls.append(
             _make_shared_control(
                 (CONF_DEVICE_REMOTE_GROUP, "interface", "interface", "select"),
-                "Remote Control Scope",
+                "Remote control scope",
                 rem_targets,
                 state="area_auto",
                 options=rem_opts,
@@ -1372,50 +1366,31 @@ def _build_shortcut_entities_catalog(
     return shortcut_entities
 
 
-def _append_media_player_catalog_entry(
-    hass: HomeAssistant,
-    state_obj: Any,
-    item: dict[str, str],
-    ctx: tuple[str, str, Any, ar.AreaRegistry, list[dict[str, Any]]],
-) -> None:
-    """Append MA or local built-in speaker options for a `media_player` state."""
-    local_spk_id, local_ma_id, idx, area_reg, ma_speakers = ctx
-    ent_id = state_obj.entity_id
-    if (
-        local_spk_id
-        and local_ma_id
-        and ent_id == local_ma_id
-        and local_ma_id != local_spk_id
-    ):
-        return
-    if ent_id == local_spk_id:
-        friendly = str(state_obj.attributes.get("friendly_name") or ent_id)
-        suffix_state = " (unavailable)" if state_obj.state == STATE_UNAVAILABLE else ""
-        clean_lbl = (
-            friendly[:-_MUSIC_SUFFIX_LEN].strip()
-            if friendly.lower().endswith(" music") and len(friendly) > _MUSIC_SUFFIX_LEN
-            else friendly
-        )
-        ma_speakers.append(
-            _enrich_hub_catalog_item(
-                {
-                    "id": ent_id,
-                    "name": f"{clean_lbl} — built-in speaker ({ent_id}){suffix_state}",
-                },
-                state_obj,
-                idx,
-                area_reg,
-            )
-        )
-    elif is_music_assistant_player(hass, state_obj):
-        ma_speakers.append(_enrich_hub_catalog_item(item, state_obj, idx, area_reg))
-
-
-def build_entity_catalog(
-    hass: HomeAssistant,
-    coordinator: LatterCoordinator | None,
+def _build_local_speaker_catalog_item(
+    state_obj: Any, idx: Any, area_reg: ar.AreaRegistry
 ) -> dict[str, Any]:
-    """Build the entity pickers for Studio using `AreaStateIndex` (zero full-state scans)."""
+    """Build the enriched built-in speaker picker item for a coordinator's local `media_player`."""
+    ent_id = state_obj.entity_id
+    friendly = str(state_obj.attributes.get("friendly_name") or ent_id)
+    suffix_state = " (unavailable)" if state_obj.state == STATE_UNAVAILABLE else ""
+    clean_lbl = (
+        friendly[:-_MUSIC_SUFFIX_LEN].strip()
+        if friendly.lower().endswith(" music") and len(friendly) > _MUSIC_SUFFIX_LEN
+        else friendly
+    )
+    return _enrich_hub_catalog_item(
+        {
+            "id": ent_id,
+            "name": f"{clean_lbl} — built-in speaker ({ent_id}){suffix_state}",
+        },
+        state_obj,
+        idx,
+        area_reg,
+    )
+
+
+def build_base_entity_catalog(hass: HomeAssistant) -> dict[str, Any]:
+    """Build the device-independent Studio entity catalog using `AreaStateIndex`."""
     area_reg = ar.async_get(hass)
     ent_reg = er.async_get(hass)
     areas_list = [
@@ -1445,8 +1420,6 @@ def build_entity_catalog(
         "weather": "weathers",
     }
 
-    local_spk_id = coordinator.local_speaker if coordinator is not None else ""
-    local_ma_id = coordinator.local_ma_speaker if coordinator is not None else ""
     idx = get_area_state_index(hass)
     catalog_states = [
         st_obj for dom in _CATALOG_DOMAINS for st_obj in idx.states_for_domain(dom)
@@ -1456,7 +1429,6 @@ def build_entity_catalog(
         resolve_doorbell_ring_entities(hass, all_cam_ids) if all_cam_ids else {}
     )
     vol_overrides_map = _extract_volume_overrides_map(hass)
-    mp_ctx = (local_spk_id, local_ma_id, idx, area_reg, buckets["ma_speakers"])
 
     for state_obj in sorted(catalog_states, key=lambda s: s.entity_id):
         ent_id = state_obj.entity_id
@@ -1468,7 +1440,10 @@ def build_entity_catalog(
         if domain == "media_player":
             buckets["remotes"].append(item)
             buckets["volume_targets"].append(item)
-            _append_media_player_catalog_entry(hass, state_obj, item, mp_ctx)
+            if is_music_assistant_player(hass, state_obj):
+                buckets["ma_speakers"].append(
+                    _enrich_hub_catalog_item(item, state_obj, idx, area_reg)
+                )
         elif domain == "remote":
             buckets["remotes"].append(item)
         elif domain in ("number", "input_number"):
@@ -1528,6 +1503,45 @@ def build_entity_catalog(
         "persons": buckets["persons"],
         "shortcut_entities": _build_shortcut_entities_catalog(idx, area_name_by_id),
     }
+
+
+def tailor_catalog_for_coordinator(
+    hass: HomeAssistant,
+    base_catalog: Mapping[str, Any],
+    coordinator: LatterCoordinator | None,
+) -> dict[str, Any]:
+    """Customize `ma_speakers` in `base_catalog` for `coordinator`'s built-in speaker/MA pair."""
+    local_spk_id = coordinator.local_speaker if coordinator is not None else ""
+    if not local_spk_id:
+        return dict(base_catalog)
+    local_ma_id = coordinator.local_ma_speaker if coordinator is not None else ""
+    excluded = {local_spk_id}
+    if local_ma_id and local_ma_id != local_spk_id:
+        excluded.add(local_ma_id)
+    tailored = [
+        entry
+        for entry in base_catalog.get("ma_speakers", ())
+        if entry.get("id") not in excluded
+    ]
+    local_state = hass.states.get(local_spk_id)
+    if local_state is not None and local_state.domain == "media_player":
+        tailored.append(
+            _build_local_speaker_catalog_item(
+                local_state, get_area_state_index(hass), ar.async_get(hass)
+            )
+        )
+        tailored.sort(key=lambda item: str(item.get("id") or ""))
+    return {**base_catalog, "ma_speakers": tailored}
+
+
+def build_entity_catalog(
+    hass: HomeAssistant,
+    coordinator: LatterCoordinator | None,
+) -> dict[str, Any]:
+    """Build the entity pickers for Studio using `AreaStateIndex` (zero full-state scans)."""
+    return tailor_catalog_for_coordinator(
+        hass, build_base_entity_catalog(hass), coordinator
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -1996,6 +2010,8 @@ def _build_device_capabilities(
         and (
             coordinator.has_display
             or coordinator.has_battery
+            or coordinator.has_speaker
+            or coordinator.has_mic
             or ("battery" in sec_ids)
         ),
         "has_voice": not coordinator.is_ble_tag
@@ -2117,6 +2133,7 @@ def _build_device_config_data(
         CONF_SCREENSAVER_SHUFFLE: coordinator.screensaver_shuffle,
         CONF_SECURITY_PIN_POLICY: coordinator.configured_security_pin_policy,
         "has_security_pin": coordinator.has_security_pin,
+        "has_device_security_pin": bool(coordinator.device_security_pin_hash),
         **{
             spec.key: resolve_device_pref_value(dev_pref_data, spec.key)
             for spec in DEVICE_PREF_SPECS
@@ -2229,8 +2246,6 @@ def _build_device_live_payload(
         resolve_area_ambient_light(hass, coordinator.active_area_id or None)
         if not coordinator.is_ble_tag
         else {
-            "resolved_entity": "",
-            "resolved_name": "",
             "lux_display": "",
             "ambient_pct": None,
         }
@@ -2521,6 +2536,7 @@ __all__ = [
     "MAX_INTERNAL_LOGS",
     "STUDIO_BULK_CONTROL_DOMAINS",
     "StudioCommandError",
+    "build_base_entity_catalog",
     "build_device_entity_lookups",
     "build_device_prefs_payload",
     "build_entity_catalog",
@@ -2539,4 +2555,5 @@ __all__ = [
     "resolve_target_coordinator",
     "studio_language",
     "studio_locales_loaded",
+    "tailor_catalog_for_coordinator",
 ]

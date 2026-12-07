@@ -402,13 +402,37 @@ def _camera_configs(val: object, *, strict: bool = False) -> dict[str, CameraCon
     return out
 
 
-def _volume_overrides(val: object) -> list[VolumeOverrideDict]:
+def _remotes_list(val: object, *, strict: bool = False) -> list[str]:
     if not isinstance(val, (list, tuple)):
+        if strict:
+            raise SettingsScopeError("remotes_list must be a list of entity IDs")
+        return []
+    out: list[str] = []
+    for item in val:
+        ent = _text(item)[:_MAX_ENTITY_ID_LEN]
+        if not ent:
+            continue
+        if not ent.startswith(("media_player.", "remote.")):
+            if strict:
+                raise SettingsScopeError(
+                    f"Expected a media_player.* or remote.* entity for remotes_list, got {ent}"
+                )
+            continue
+        if ent not in out:
+            out.append(ent)
+    return out[:MAX_LIST_ITEMS]
+
+
+def _volume_overrides(val: object, *, strict: bool = False) -> list[VolumeOverrideDict]:
+    if not isinstance(val, (list, tuple)):
+        if strict:
+            raise SettingsScopeError("volume_overrides must be a list")
         return []
     out: list[VolumeOverrideDict] = []
     for item in val:
         if isinstance(item, Mapping):
-            spk, tgt = _text(item.get("speaker")), _text(item.get("target"))
+            spk = _text(item.get("speaker"))[:_MAX_ENTITY_ID_LEN]
+            tgt = _text(item.get("target"))[:_MAX_ENTITY_ID_LEN]
             if spk and tgt:
                 out.append({"speaker": spk, "target": tgt})
     return out[:MAX_LIST_ITEMS]
@@ -746,11 +770,11 @@ def clean_system_settings(incoming: Mapping[str, object]) -> dict[str, SettingVa
         cleaned_cam_configs = _camera_configs(incoming["camera_configs"], strict=True)
         out["camera_configs"] = cleaned_cam_configs
     if "remotes_list" in incoming:
-        out["remotes_list"] = _entity_list(incoming["remotes_list"])
+        out["remotes_list"] = _remotes_list(incoming["remotes_list"], strict=True)
     if "remote_groups" in incoming:
         out["remote_groups"] = _remote_groups(incoming["remote_groups"], strict=True)
     if "volume_overrides" in incoming:
-        out["volume_overrides"] = _volume_overrides(incoming["volume_overrides"])
+        out["volume_overrides"] = _volume_overrides(incoming["volume_overrides"], strict=True)
     if "custom_palettes" in incoming:
         out["custom_palettes"] = _custom_palettes(incoming["custom_palettes"])
     if "doorbell_noise_reduction" in incoming:
@@ -1133,7 +1157,29 @@ def _clean_single_pref_spec(spec: DevicePrefSpec, raw_v: object) -> bool | int |
     return num_v
 
 
+def _validate_device_identity_fields(out: dict[str, SettingValue]) -> None:
+    if "ble_beacon_uuid" in out:
+        raw_uuid = str(out["ble_beacon_uuid"] or "").strip()
+        if raw_uuid:
+            try:
+                out["ble_beacon_uuid"] = str(uuid.UUID(raw_uuid)).upper()
+            except ValueError as err:
+                raise SettingsScopeError(f"Invalid ble_beacon_uuid: {err}") from None
+    for key, prefix in (
+        ("default_speaker", "media_player."),
+        ("ma_player_entity", "media_player."),
+        ("assigned_person", "person."),
+    ):
+        if key not in out:
+            continue
+        ent = str(out[key] or "").strip()[:_MAX_ENTITY_ID_LEN]
+        if ent and not ent.startswith(prefix):
+            raise SettingsScopeError(f"Expected a {prefix}* entity for {key}, got {ent}")
+        out[key] = ent
+
+
 def _validate_device_enum_strings(incoming: Mapping[str, object], out: dict[str, SettingValue]) -> None:
+    _validate_device_identity_fields(out)
     if "device_custom_color" in incoming:
         color = _text(incoming["device_custom_color"]).upper()
         if not _HEX_COLOR.match(color):
@@ -1249,7 +1295,7 @@ def system_settings_view(global_cfg: Mapping[str, object]) -> SystemSettingsView
         ),
         "camera_entities": _safe_domain_entity_list(global_cfg.get("camera_entities"), "camera.", MAX_LIST_ITEMS),
         "camera_configs": _camera_configs(global_cfg.get("camera_configs")),
-        "remotes_list": _entity_list(global_cfg.get("remotes_list")),
+        "remotes_list": _remotes_list(global_cfg.get("remotes_list")),
         "remote_groups": _remote_groups(global_cfg.get("remote_groups")),
         "volume_overrides": _volume_overrides(global_cfg.get("volume_overrides")),
         "calendar_entities": _safe_domain_entity_list(global_cfg.get("calendar_entities"), "calendar.", MAX_CALENDARS),

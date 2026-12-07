@@ -394,3 +394,33 @@ async def test_dnd_allow_critical_and_doorbell_reply_phrases_wire_and_backup(
         blocking=True,
     )
     assert coord.async_dispatch_notification.call_count == 1
+
+
+async def test_system_backup_restore_ble_tag_first_refreshes_shared_feeds_once(
+    hass: Any, setup_latter_hub: Any
+) -> None:
+    """System restore with a BLE tag first still refreshes weather/calendar feeds once via sys_obj."""
+    entry, sys_obj, coord = await setup_latter_hub(
+        hass, with_device=True, with_ble_tag=True
+    )
+    tag_coord = sys_obj.coordinators["sub_tag"]
+    bundle = build_backup_bundle(hass, "system", [tag_coord, coord])
+
+    sys_obj.async_refresh_weather_forecast = AsyncMock()
+    sys_obj.async_refresh_calendar_agenda = AsyncMock()
+    tag_coord.async_on_global_config_updated = AsyncMock()
+    coord.async_on_global_config_updated = AsyncMock()
+
+    res = await async_restore_backup_bundle(hass, bundle, [tag_coord, coord])
+    assert res["scope"] == "system"
+    assert sys_obj.async_refresh_weather_forecast.await_count == 1
+    assert sys_obj.async_refresh_calendar_agenda.await_count == 1
+    assert coord.async_on_global_config_updated.await_count == 1
+    assert tag_coord.async_on_global_config_updated.await_count == 1
+    assert (
+        coord.async_on_global_config_updated.call_args.kwargs[
+            "skip_shared_feed_refresh"
+        ]
+        is True
+    )
+    assert await hass.config_entries.async_unload(entry.entry_id) is True

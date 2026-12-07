@@ -20,6 +20,7 @@ from typing import TYPE_CHECKING, Any, Final
 from PIL import Image
 
 from ..media_cache import (
+    TRANSCODE_SEMAPHORE,
     evict_wallpaper_lru_cache,
     exif_transpose_if_needed,
     flatten_image_to_rgb,
@@ -88,8 +89,13 @@ def _write_index_atomic(root: Path, snapshot: PhotoLibrarySnapshot) -> None:
     }
     raw = json.dumps(payload, indent=2, sort_keys=False)
     tmp_path = root / f".{INDEX_FILENAME}.{secrets.token_hex(4)}.tmp"
-    tmp_path.write_text(raw, encoding="utf-8")
-    os.replace(tmp_path, _index_path(root))
+    try:
+        tmp_path.write_text(raw, encoding="utf-8")
+        os.replace(tmp_path, _index_path(root))
+    except Exception:
+        with contextlib.suppress(OSError):
+            tmp_path.unlink(missing_ok=True)
+        raise
 
 
 def _parse_raw_collections(raw_cols: object) -> tuple[list[PhotoCollectionRecord], set[str], bool]:
@@ -321,7 +327,7 @@ def commit_snapshot_locked(root: Path, new_snap: PhotoLibrarySnapshot) -> None:
 
 def encode_original_jpeg(raw_bytes: bytes) -> tuple[bytes, int, int]:
     """Decode, EXIF-transpose, downscale to `<= 1600 px` long edge, and encode Baseline JPEG outside lock."""
-    with Image.open(io.BytesIO(raw_bytes)) as img:
+    with TRANSCODE_SEMAPHORE, Image.open(io.BytesIO(raw_bytes)) as img:
         validate_pil_image_dimensions(img)
         if img.format == "JPEG":
             draft_dim = MAX_ORIGINAL_LONG_EDGE * 2
@@ -436,11 +442,14 @@ def rename_collection(hass: HomeAssistant, collection_id: str, name: str) -> dic
     root = get_wallpaper_root(hass)
     with LIBRARY_LOCK:
         snap = ensure_loaded_locked(root)
-        if not any(c.id == cid for c in snap.collections):
+        existing_col = next((c for c in snap.collections if c.id == cid), None)
+        if existing_col is None:
             raise ValueError(f"Unknown collection '{cid}'")
         low_name = clean_name.lower()
         if any(c.id != cid and c.name.lower() == low_name for c in snap.collections):
             raise ValueError(f"A collection named '{clean_name}' already exists")
+        if existing_col.name == clean_name:
+            return {"id": cid, "name": clean_name, "count": collection_counts(snap).get(cid, 0)}
         new_cols = tuple(
             PhotoCollectionRecord(id=c.id, name=clean_name) if c.id == cid else c
             for c in snap.collections
@@ -542,17 +551,19 @@ def update_photo_metadata(
             if name is not None or crop is not None:
                 raise ValueError("Built-in presets cannot be renamed or cropped")
             new_pcols = dict(snap.preset_collections)
-            if cleaned_cols is not None:
-                if cleaned_cols:
-                    new_pcols[pid] = cleaned_cols
+            old_cols = snap.preset_collections.get(pid, ())
+            target_cols = cleaned_cols if cleaned_cols is not None else old_cols
+            if target_cols != old_cols:
+                if target_cols:
+                    new_pcols[pid] = target_cols
                 else:
                     new_pcols.pop(pid, None)
-            commit_snapshot_locked(
-                root,
-                PhotoLibrarySnapshot(
-                    snap.collections, snap.photos, snap.photo_order, MappingProxyType(new_pcols)
-                ),
-            )
+                commit_snapshot_locked(
+                    root,
+                    PhotoLibrarySnapshot(
+                        snap.collections, snap.photos, snap.photo_order, MappingProxyType(new_pcols)
+                    ),
+                )
             preset = PRESET_BY_ID[pid]
             return {
                 "id": pid,
@@ -589,13 +600,14 @@ def update_photo_metadata(
             media_source_path=rec.media_source_path,
             added_at=rec.added_at,
         )
-        new_photos = {**snap.photos, pid: updated_rec}
-        commit_snapshot_locked(
-            root,
-            PhotoLibrarySnapshot(
-                snap.collections, MappingProxyType(new_photos), snap.photo_order, snap.preset_collections
-            ),
-        )
+        if updated_rec != rec:
+            new_photos = {**snap.photos, pid: updated_rec}
+            commit_snapshot_locked(
+                root,
+                PhotoLibrarySnapshot(
+                    snap.collections, MappingProxyType(new_photos), snap.photo_order, snap.preset_collections
+                ),
+            )
 
     if crop_changed:
         evict_wallpaper_lru_cache(pid)
@@ -700,6 +712,9 @@ def bulk_update_photos(
             )
 
         if updated_count > 0:
+            for p_unlink in paths_to_unlink:
+                with contextlib.suppress(OSError):
+                    p_unlink.unlink(missing_ok=True)
             commit_snapshot_locked(
                 root,
                 PhotoLibrarySnapshot(
@@ -709,9 +724,6 @@ def bulk_update_photos(
                     MappingProxyType(new_pcols),
                 ),
             )
-            for p_unlink in paths_to_unlink:
-                with contextlib.suppress(OSError):
-                    p_unlink.unlink(missing_ok=True)
 
     for pid in deleted_ids:
         evict_wallpaper_lru_cache(pid)

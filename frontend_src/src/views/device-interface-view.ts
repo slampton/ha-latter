@@ -36,6 +36,7 @@ import {
   START_SCREEN_OPTIONS,
   TOOLS_ITEMS_CATALOG,
 } from "../constants.js";
+import { parseWorldClocksSpec } from "../domain/world-clocks.js";
 import type { StudioTranslationKey } from "../i18n/index.js";
 import { html, live, nothing, repeat, type TemplateResult } from "../lib/lit.js";
 import { ROUTE_PREVIEW_ICONS, shortcutActionLabel } from "../mdi-catalog.js";
@@ -53,39 +54,6 @@ import {
   hassFirstWeekday,
 } from "../utils/format.js";
 import { resolveDeviceGridDims, resolveTileGridLayout } from "../utils/tile-grid.js";
-
-const IFACE_UTC_ZONES = new Set([
-  "UTC",
-  "Etc/UTC",
-  "GMT",
-  "Etc/GMT",
-  "Etc/GMT+0",
-  "Etc/GMT-0",
-  "Etc/GMT0",
-]);
-const IFACE_IANA_PATTERN = /^[A-Za-z0-9_+-]+(?:\/[A-Za-z0-9_+-]+)+$/;
-
-function countConfiguredWorldClocks(raw: unknown): number {
-  let count = 0;
-  const seen = new Set<string>();
-  for (const part of String(raw ?? "").split(";")) {
-    const rec = part.trim();
-    if (!rec) continue;
-    const pipeIdx = rec.indexOf("|");
-    if (pipeIdx < 0) continue;
-    const rawLbl = rec.slice(0, pipeIdx).trim();
-    const iana = rec.slice(pipeIdx + 1).trim();
-    if (!iana || IFACE_UTC_ZONES.has(iana) || !IFACE_IANA_PATTERN.test(iana)) {
-      continue;
-    }
-    const key = `${rawLbl.toLowerCase()}|${iana}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    count += 1;
-    if (count >= 4) break;
-  }
-  return count;
-}
 
 function isNativeDockRouteItem(item: ShortcutItem): boolean {
   return isProtectedNativeDockItem(item);
@@ -237,9 +205,9 @@ export function renderDeviceInterfaceView(store: StudioStore): TemplateResult {
     ? Boolean(showUtcClockPref.value)
     : Boolean(cfg.show_utc_clock);
   const worldClocksPref = store.entity.getPref("world_clocks");
-  const worldClockCount = countConfiguredWorldClocks(
+  const worldClockCount = parseWorldClocksSpec(
     worldClocksPref?.value ?? cfg.world_clocks ?? "",
-  );
+  ).length;
 
   const clockFacePref = store.entity.getPref("clock_face");
   const clockFaceSpec = store.entity.getPrefSpec("clock_face");
@@ -563,6 +531,7 @@ export function renderDeviceInterfaceView(store: StudioStore): TemplateResult {
       <div class="column">
         ${renderCard({
           id: "card-home-screen",
+          handoffActive: store.isHandoffTarget("card-home-screen"),
           heading: html`<h2 class="card-title">${store.t("card.home_screen")}</h2>`,
           contentClass: "settings-list",
           body: html`${renderSwitchRow({

@@ -11,7 +11,7 @@ import {
   renderRangeControl,
   renderSettingsRow,
 } from "../../components/controls.js";
-import type { StudioTranslationKey } from "../../i18n/index.js";
+import { CALENDAR_LOOKAHEAD_OPTIONS, type StudioTranslationKey } from "../../i18n/index.js";
 import { html, live, nothing, type TemplateResult } from "../../lib/lit.js";
 import type { StudioStore } from "../../state/store.js";
 import type {
@@ -41,6 +41,7 @@ const BATCH_CATEGORY_META: ReadonlyArray<{
 function renderBatchControlRow(
   store: StudioStore,
   fc: SharedControlItem,
+  hasRoundTarget: boolean,
 ): TemplateResult | typeof nothing {
   const targets = store.groups.filteredControlTargets(fc);
   if (!targets.length) return nothing;
@@ -59,7 +60,13 @@ function renderBatchControlRow(
           section: secTitle,
           count: fmtNumber(targets.length, store.hass, 0),
         });
-  const desc = mixed ? `${baseDesc} • ${store.t("batch.mixed_hint")}` : baseDesc;
+  const extraHint =
+    prefKey === "screensaver_brightness"
+      ? ` • ${store.t("batch.screensaver_brightness_match_hint")}`
+      : "";
+  const desc = mixed
+    ? `${baseDesc}${extraHint} • ${store.t("batch.mixed_hint")}`
+    : `${baseDesc}${extraHint}`;
   const optLabels = fc.option_labels || {};
 
   const statusBadge = staged
@@ -70,6 +77,12 @@ function renderBatchControlRow(
 
   let control: TemplateResult;
   if (fc.domain === "select" && fc.options && fc.options.length) {
+    const filteredOptions = fc.options.filter((opt) => {
+      if (prefKey === "clock_face" && !hasRoundTarget && opt === "Modern Analog") return false;
+      if (prefKey === "camera_default_view" && opt === "Pinned") return false;
+      return true;
+    });
+    if (!filteredOptions.length) return nothing;
     const selectValue = mixed && !staged ? "__mixed__" : curState;
     control = html`${statusBadge}
       <select
@@ -87,7 +100,7 @@ function renderBatchControlRow(
               ${store.t("batch.mixed_badge")}
             </option>`
           : nothing}
-        ${fc.options.map((opt) => {
+        ${filteredOptions.map((opt) => {
           const optText =
             optLabels[opt] || (prefKey ? store.tPrefOption(prefKey, opt) : opt);
           return html`<option
@@ -116,11 +129,50 @@ function renderBatchControlRow(
         }}
         class="switch"
       />`;
+  } else if (fc.domain === "number" && prefKey === "calendar_lookahead_days") {
+    const rawNum = Number(curState);
+    const snapped = Number.isFinite(rawNum)
+      ? rawNum <= 10
+        ? "7"
+        : rawNum <= 21
+          ? "14"
+          : rawNum <= 45
+            ? "30"
+            : "60"
+      : "30";
+    const selectValue = mixed && !staged ? "__mixed__" : snapped;
+    control = html`${statusBadge}
+      <select
+        aria-label=${label}
+        .value=${live(selectValue)}
+        @change=${(ev: Event) => {
+          const raw = (ev.currentTarget as HTMLSelectElement).value;
+          if (raw !== "__mixed__" && prefKey) {
+            store.groups.stageBatchSetting(prefKey, Number(raw) || 30);
+          }
+        }}
+      >
+        ${mixed && !staged
+          ? html`<option value="__mixed__" .selected=${live(true)} disabled>
+              ${store.t("batch.mixed_badge")}
+            </option>`
+          : nothing}
+        ${CALENDAR_LOOKAHEAD_OPTIONS.map((opt) => {
+          const valStr = String(opt.value);
+          return html`<option
+            value=${valStr}
+            .selected=${live(!(mixed && !staged) && valStr === snapped)}
+          >
+            ${store.t("dev_display.cal_days", { days: fmtNumber(opt.value, store.hass, 0) })}
+          </option>`;
+        })}
+      </select>`;
   } else if (fc.domain === "number") {
     const min = fc.min ?? 0;
     const max = fc.max ?? 100;
     const step = fc.step ?? 1;
     const numVal = Number.isFinite(Number(curState)) ? Number(curState) : min;
+    const showMatchActiveChip = prefKey === "screensaver_brightness" && !mixed && numVal === 0;
     control =
       fc.unit === ":00"
         ? html`${statusBadge}
@@ -136,6 +188,9 @@ function renderBatchControlRow(
               },
             })}`
         : html`${statusBadge}
+            ${showMatchActiveChip
+              ? html`<span class="chip">${store.t("dev_display.screensaver_match_active_label")}</span>`
+              : nothing}
             ${renderRangeControl({
               ariaLabel: label,
               value: numVal,
@@ -271,6 +326,12 @@ export function renderBatchControlsCard(
                 activeFilter.replace(/^group:/, "");
 
   const matchingDevs = store.groups.matchingBatchDevices();
+  const hasRoundTarget = matchingDevs.some((d) => {
+    const explicitRound = (d as SystemDeviceEntry & { is_round?: boolean }).is_round;
+    return typeof explicitRound === "boolean"
+      ? explicitRound
+      : d.device_group === "pocket_carry";
+  });
   const batchCopySrc =
     store.batchCopySourceSubentryId ||
     store.activeSubentryId ||
@@ -292,11 +353,11 @@ export function renderBatchControlsCard(
     return html`<div class="settings-list">
       <h3 class="subsection-title">${store.t("batch.copy_lists_title")}</h3>
       ${renderSettingsRow({
+        forId: "batch-copy-source",
         label: store.t("batch.template_device"),
         description: store.t("batch.template_device_desc", { target: selectedTargetName }),
         control: html`<select
           id="batch-copy-source"
-          aria-label=${store.t("batch.template_device_aria")}
           .value=${live(batchCopySrc)}
           @change=${(ev: Event) => {
             store.batchCopySourceSubentryId = (ev.currentTarget as HTMLSelectElement).value;
@@ -455,34 +516,52 @@ export function renderBatchControlsCard(
           <div id="system-controls-list" class="stack">
             ${activeCat === "all"
               ? BATCH_CATEGORY_META.map((cat) => {
-                  const rows = systemControls
-                    .filter((fc) => fc.section === cat.id)
-                    .map((fc) => renderBatchControlRow(store, fc))
-                    .filter((row) => row !== nothing);
-                  const copyBlock =
-                    cat.id === "interface" ? renderBatchCopyListsSection() : nothing;
-                  if (!rows.length && copyBlock === nothing) return nothing;
+                  const catControls = systemControls.filter((fc) => fc.section === cat.id);
+                  const hasAnyRow = catControls.some(
+                    (fc) => store.groups.filteredControlTargets(fc).length > 0,
+                  );
+                  const hasCopyBlock =
+                    cat.id === "interface" &&
+                    latterDevices.length > 0 &&
+                    matchingDevs.some((d) => d.has_display !== false);
+                  if (!hasAnyRow && !hasCopyBlock) return nothing;
+                  const isOpen = store.openBatchCategories.has(cat.id);
                   return html`<details
-                    ?open=${store.openBatchCategories.has(cat.id)}
+                    ?open=${isOpen}
                     @toggle=${(ev: Event) => {
                       if (ev.target !== ev.currentTarget) return;
-                      const isOpen = (ev.currentTarget as HTMLDetailsElement).open;
-                      if (isOpen) store.openBatchCategories.add(cat.id);
-                      else store.openBatchCategories.delete(cat.id);
+                      const nextOpen = (ev.currentTarget as HTMLDetailsElement).open;
+                      const wasOpen = store.openBatchCategories.has(cat.id);
+                      if (wasOpen !== nextOpen) {
+                        if (nextOpen) store.openBatchCategories.add(cat.id);
+                        else store.openBatchCategories.delete(cat.id);
+                        store.host.requestUpdate();
+                      }
                     }}
                     class="sub-collapsible"
                   >
                     <summary>${store.t(cat.labelKey)}</summary>
-                    <div class="card-content stack">
-                      ${rows.length ? html`<div class="settings-list">${rows}</div>` : nothing}
-                      ${copyBlock}
-                    </div>
+                    ${isOpen
+                      ? (() => {
+                          const rows = catControls
+                            .map((fc) => renderBatchControlRow(store, fc, hasRoundTarget))
+                            .filter((row) => row !== nothing);
+                          const copyBlock =
+                            cat.id === "interface" ? renderBatchCopyListsSection() : nothing;
+                          return html`<div class="card-content stack">
+                            ${rows.length
+                              ? html`<div class="settings-list">${rows}</div>`
+                              : nothing}
+                            ${copyBlock}
+                          </div>`;
+                        })()
+                      : nothing}
                   </details>`;
                 })
               : (() => {
                   const rows = systemControls
                     .filter((fc) => fc.section === activeCat)
-                    .map((fc) => renderBatchControlRow(store, fc))
+                    .map((fc) => renderBatchControlRow(store, fc, hasRoundTarget))
                     .filter((row) => row !== nothing);
                   const copyBlock =
                     activeCat === "interface" ? renderBatchCopyListsSection() : nothing;

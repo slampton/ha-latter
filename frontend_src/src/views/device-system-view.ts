@@ -385,6 +385,8 @@ export function renderDeviceSystemView(store: StudioStore): TemplateResult {
       "Open",
   );
   const showSettingsAccessPolicy = data?.capabilities?.has_display !== false;
+  const hasDevicePin = store.hasDeviceSecurityPin;
+  const hasSystemPin = store.hasSystemSecurityPin;
   const hasPin = store.hasConfiguredSecurityPin;
   const pinRequiredWithoutPin =
     !hasPin &&
@@ -640,14 +642,20 @@ export function renderDeviceSystemView(store: StudioStore): TemplateResult {
                       </div>`
                     : nothing}
                   ${renderSettingsRow({
+                    forId: "dev-security-pin-input",
                     label: store.t("dev_tools.security_pin_label"),
                     description: store.t("dev_tools.security_pin_desc"),
                     stacked: true,
                     control: html`<div class="input-action-row">
-                      <span class="chip ${hasPin ? "chip-success" : ""}">
-                        ${hasPin
-                          ? store.t("status.pin_configured")
-                          : store.t("status.pin_not_set")}
+                      <span
+                        id="dev-security-pin-status"
+                        class="chip ${hasDevicePin ? "chip-success" : ""}"
+                      >
+                        ${hasDevicePin
+                          ? store.t("status.device_pin_configured")
+                          : hasSystemPin
+                            ? store.t("status.using_system_pin")
+                            : store.t("status.pin_not_set")}
                       </span>
                       <input
                         type=${store.showDevicePin ? "text" : "password"}
@@ -655,8 +663,7 @@ export function renderDeviceSystemView(store: StudioStore): TemplateResult {
                         inputmode="numeric"
                         pattern="[0-9]*"
                         autocomplete="new-password"
-                        aria-label=${store.t("dev_tools.pin_input_aria")}
-                        placeholder=${hasPin
+                        placeholder=${hasDevicePin
                           ? store.t("dev_tools.pin_placeholder_replace")
                           : store.t("dev_tools.pin_placeholder_new")}
                         .value=${focusSafe(store.devicePinDraft)}
@@ -690,7 +697,7 @@ export function renderDeviceSystemView(store: StudioStore): TemplateResult {
                       >
                         ${store.t("dev_tools.save_pin")}
                       </button>
-                      ${hasPin
+                      ${hasDevicePin
                         ? html`<button
                             type="button"
                             ?disabled=${store.pinBusy}
@@ -699,7 +706,17 @@ export function renderDeviceSystemView(store: StudioStore): TemplateResult {
                           >
                             ${store.t("dev_tools.clear_pin")}
                           </button>`
-                        : nothing}
+                        : hasSystemPin
+                          ? html`<button
+                              type="button"
+                              id="btn-manage-system-pin"
+                              @click=${() =>
+                                store.openSystemSection("system_tools", "card-perimeter-security")}
+                              class="btn btn-secondary btn-compact"
+                            >
+                              ${store.t("dev_tools.manage_system_pin")}
+                            </button>`
+                          : nothing}
                     </div>`,
                   })}`,
               })}

@@ -61,6 +61,7 @@ from .hub_registry import (
     iter_coordinators,
     peek_domain_data,
 )
+from .hub_sync import async_save_global_config
 from .identity import (
     ble_unique_id,
     bound_elsewhere,
@@ -266,23 +267,33 @@ def _apply_onboarding_profile_and_defaults(
             user_input.get(CONF_ASSIGNED_PERSON) or ""
         ).strip()
 
-    _seed_global_defaults(hass)
     return merged
 
 
-def _seed_global_defaults(hass: HomeAssistant) -> None:
-    """Seed the System weather and alarm entities if none are configured yet."""
+def _seed_global_defaults(hass: HomeAssistant) -> dict[str, Any]:
+    """Return unconfigured System weather and alarm defaults without mutating global config."""
     domain_data = peek_domain_data(hass)
-    if domain_data is not None:
-        global_cfg = domain_data.global_config
-        if CONF_WEATHER_ENTITY not in global_cfg:
-            def_w = _discover_default_weather(hass)
-            if def_w:
-                global_cfg[CONF_WEATHER_ENTITY] = def_w
-        if CONF_ALARM_ENTITY not in global_cfg:
-            def_a = _discover_default_alarm(hass)
-            if def_a:
-                global_cfg[CONF_ALARM_ENTITY] = def_a
+    if domain_data is None:
+        return {}
+    global_cfg = domain_data.global_config
+    seeded: dict[str, Any] = {}
+    if CONF_WEATHER_ENTITY not in global_cfg:
+        def_w = _discover_default_weather(hass)
+        if def_w:
+            seeded[CONF_WEATHER_ENTITY] = def_w
+    if CONF_ALARM_ENTITY not in global_cfg:
+        def_a = _discover_default_alarm(hass)
+        if def_a:
+            seeded[CONF_ALARM_ENTITY] = def_a
+    return seeded
+
+
+async def _async_persist_seeded_global_defaults(hass: HomeAssistant) -> None:
+    """Persist any unconfigured System weather/alarm defaults under `system_config_lock`."""
+    async with get_system_config_lock(hass):
+        seeded = _seed_global_defaults(hass)
+        if seeded:
+            await async_save_global_config(hass, seeded)
 
 
 def _build_schema(
@@ -476,11 +487,7 @@ class LatterConfigFlow(ConfigFlow, domain=DOMAIN):
         if user_input is not None:
             raw_dev_id = str(user_input.get(CONF_ESPHOME_DEVICE_ID) or "").strip()
             if not raw_dev_id:
-                async with get_system_config_lock(self.hass):
-                    _seed_global_defaults(self.hass)
-                    domain_data = peek_domain_data(self.hass)
-                    if domain_data is not None and domain_data.global_store is not None:
-                        await domain_data.global_store.async_save(domain_data.global_config)
+                await _async_persist_seeded_global_defaults(self.hass)
                 _abort_competing_flows(self.hass, "", keep_flow_id=self.flow_id)
                 await self.async_set_unique_id(DOMAIN)
                 self._abort_if_unique_id_configured()
@@ -499,10 +506,10 @@ class LatterConfigFlow(ConfigFlow, domain=DOMAIN):
                     ),
                     errors={CONF_ESPHOME_DEVICE_ID: "not_latter_device"},
                 )
-            async with get_system_config_lock(self.hass):
-                merged_data = _apply_onboarding_profile_and_defaults(
-                    self.hass, dev, user_input
-                )
+            merged_data = _apply_onboarding_profile_and_defaults(
+                self.hass, dev, user_input
+            )
+            await _async_persist_seeded_global_defaults(self.hass)
             target_uid = device_unique_id(dev)
             _abort_competing_flows(self.hass, target_uid, keep_flow_id=self.flow_id)
             await self.async_set_unique_id(DOMAIN)
@@ -551,6 +558,7 @@ class LatterDeviceSubentryFlow(ConfigSubentryFlow):
             merged_data = _apply_onboarding_profile_and_defaults(
                 self.hass, dev, user_input, rebind_hardware=True
             )
+            await _async_persist_seeded_global_defaults(self.hass)
             _abort_competing_flows(self.hass, target_uid)
             return self.async_create_entry(
                 title=device_title(dev),
@@ -601,6 +609,7 @@ class LatterDeviceSubentryFlow(ConfigSubentryFlow):
                 existing=current,
                 rebind_hardware=is_replacing_hw,
             )
+            await _async_persist_seeded_global_defaults(self.hass)
             if is_replacing_hw:
                 _migrate_replaced_hardware_registry(
                     self.hass,

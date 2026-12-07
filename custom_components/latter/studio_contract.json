@@ -1,6 +1,6 @@
 {
   "studio_contract": {
-    "studio_rev": 57,
+    "studio_rev": 58,
     "group_drift_exempt_keys": [
       "manual_brightness",
       "day_brightness",
@@ -1274,7 +1274,7 @@
       "unit": ""
     },
     "dnd_allow_critical": {
-      "label": "Allow critical alerts in DND",
+      "label": "Allow critical alerts in Do not disturb",
       "section": "power",
       "group_tier": "behavior",
       "unit": ""
@@ -1304,13 +1304,13 @@
       "unit": ""
     },
     "camera_hud_timeout": {
-      "label": "Camera HUD auto-hide",
+      "label": "Overlay auto-hide",
       "section": "interface",
       "group_tier": "interface",
       "unit": ""
     },
     "show_clock_seconds": {
-      "label": "Show seconds on clock face",
+      "label": "Show seconds",
       "section": "interface",
       "group_tier": "interface",
       "unit": ""

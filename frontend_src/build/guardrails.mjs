@@ -202,7 +202,255 @@ export function runStudioDagGuardrails(metafile, errors) {
   }
 }
 
-export function runStaticGuardrails(frontendDir, metafile, bundleText, mdiBundleText) {
+const DYNAMIC_I18N_PREFIXES = [
+  "issue.",
+  "dev_display.rot_",
+  "dev_interface.activity_src_",
+];
+
+function skipWsAndComments(src, idx) {
+  const n = src.length;
+  let i = idx;
+  while (i < n) {
+    const ch = src[i];
+    if (ch === " " || ch === "\t" || ch === "\n" || ch === "\r") {
+      i += 1;
+      continue;
+    }
+    if (ch === "/" && src[i + 1] === "/") {
+      const nl = src.indexOf("\n", i + 2);
+      i = nl < 0 ? n : nl + 1;
+      continue;
+    }
+    if (ch === "/" && src[i + 1] === "*") {
+      const end = src.indexOf("*/", i + 2);
+      i = end < 0 ? n : end + 2;
+      continue;
+    }
+    break;
+  }
+  return i;
+}
+
+function readJsStringLiteral(src, idx) {
+  const quote = src[idx];
+  if (quote !== '"' && quote !== "'") return null;
+  const n = src.length;
+  let i = idx + 1;
+  let val = "";
+  while (i < n) {
+    const ch = src[i];
+    if (ch === "\\" && i + 1 < n) {
+      val += src[i + 1];
+      i += 2;
+      continue;
+    }
+    if (ch === quote) {
+      return { value: val, nextIdx: i + 1 };
+    }
+    val += ch;
+    i += 1;
+  }
+  return null;
+}
+
+function scanObjectLiteralKeys(src, openBraceIdx) {
+  const n = src.length;
+  let i = openBraceIdx + 1;
+  const keys = new Set();
+  let expectKey = true;
+  let braceDepth = 0;
+  let parenDepth = 0;
+  let bracketDepth = 0;
+
+  while (i < n) {
+    i = skipWsAndComments(src, i);
+    if (i >= n) break;
+    const ch = src[i];
+
+    if (braceDepth === 0 && parenDepth === 0 && bracketDepth === 0) {
+      if (ch === "}") {
+        return { keys, hasSpread: false, nextIdx: i + 1 };
+      }
+      if (ch === ",") {
+        expectKey = true;
+        i += 1;
+        continue;
+      }
+      if (expectKey) {
+        if (src.startsWith("...", i)) {
+          return { keys, hasSpread: true, nextIdx: i + 3 };
+        }
+        if (ch === '"' || ch === "'") {
+          const lit = readJsStringLiteral(src, i);
+          if (lit) {
+            keys.add(lit.value);
+            i = lit.nextIdx;
+            expectKey = false;
+            continue;
+          }
+        }
+        if (/[A-Za-z_$]/.test(ch)) {
+          let j = i + 1;
+          while (j < n && /[A-Za-z0-9_$]/.test(src[j])) j += 1;
+          const ident = src.slice(i, j);
+          const after = skipWsAndComments(src, j);
+          if (src[after] === ":" || src[after] === "," || src[after] === "}") {
+            keys.add(ident);
+            i = j;
+            expectKey = false;
+            continue;
+          }
+        }
+      }
+    }
+
+    if (ch === '"' || ch === "'") {
+      const lit = readJsStringLiteral(src, i);
+      i = lit ? lit.nextIdx : i + 1;
+      continue;
+    }
+    if (ch === "`") {
+      i += 1;
+      while (i < n) {
+        if (src[i] === "\\") {
+          i += 2;
+          continue;
+        }
+        if (src[i] === "`") {
+          i += 1;
+          break;
+        }
+        i += 1;
+      }
+      continue;
+    }
+    if (ch === "{") braceDepth += 1;
+    else if (ch === "}") braceDepth = Math.max(0, braceDepth - 1);
+    else if (ch === "(") parenDepth += 1;
+    else if (ch === ")") parenDepth = Math.max(0, parenDepth - 1);
+    else if (ch === "[") bracketDepth += 1;
+    else if (ch === "]") bracketDepth = Math.max(0, bracketDepth - 1);
+    i += 1;
+  }
+  return { keys, hasSpread: false, nextIdx: i };
+}
+
+function runI18nGuardrails(sourceEntries, enStrings, errors) {
+  if (!enStrings || typeof enStrings !== "object") {
+    return;
+  }
+
+  const nonCatalogEntries = sourceEntries.filter(
+    (e) => e.relFromFrontend !== "src/i18n/en.ts",
+  );
+  const combinedSource = nonCatalogEntries.map((e) => e.text).join("\n");
+
+  // (a) Unused EN_STRINGS key hygiene check (respecting dynamic prefixes)
+  for (const key of Object.keys(enStrings)) {
+    if (DYNAMIC_I18N_PREFIXES.some((prefix) => key.startsWith(prefix))) {
+      continue;
+    }
+    if (!combinedSource.includes(`"${key}"`) && !combinedSource.includes(`'${key}'`)) {
+      errors.push(
+        `[STUDIO I18N UNUSED] EN_STRINGS key "${key}" in src/i18n/en.ts is not referenced in src/`,
+      );
+    }
+  }
+
+  // (b) Static t("key", { ... }) placeholder parity check
+  const placeholdersByKey = new Map();
+  for (const [key, tmpl] of Object.entries(enStrings)) {
+    if (typeof tmpl !== "string") continue;
+    const names = [...new Set([...tmpl.matchAll(/\{([a-zA-Z0-9_]+)\}/g)].map((m) => m[1]))];
+    if (names.length > 0) {
+      placeholdersByKey.set(key, names);
+    }
+  }
+
+  const callRe = /(?:^|[^A-Za-z0-9_$])(?:(?:store|this|ctx|opts)\.)?t\s*\(/g;
+  for (const item of nonCatalogEntries) {
+    callRe.lastIndex = 0;
+    let m;
+    while ((m = callRe.exec(item.text)) !== null) {
+      const argStart = skipWsAndComments(item.text, m.index + m[0].length);
+      const keyLit = readJsStringLiteral(item.text, argStart);
+      if (!keyLit) continue;
+      const required = placeholdersByKey.get(keyLit.value);
+      if (!required) continue;
+
+      const afterKey = skipWsAndComments(item.text, keyLit.nextIdx);
+      const nextCh = item.text[afterKey];
+      if (nextCh === ")") {
+        errors.push(
+          `[STUDIO I18N PLACEHOLDERS] ${item.label} calls t("${keyLit.value}") without required placeholder(s): ${required.join(", ")}`,
+        );
+        continue;
+      }
+      if (nextCh !== ",") continue;
+
+      const paramStart = skipWsAndComments(item.text, afterKey + 1);
+      if (
+        item.text.startsWith("undefined", paramStart) ||
+        item.text.startsWith("null", paramStart)
+      ) {
+        errors.push(
+          `[STUDIO I18N PLACEHOLDERS] ${item.label} calls t("${keyLit.value}", ${item.text.startsWith("undefined", paramStart) ? "undefined" : "null"}) without required placeholder(s): ${required.join(", ")}`,
+        );
+        continue;
+      }
+      if (item.text[paramStart] !== "{") {
+        continue;
+      }
+      const scanned = scanObjectLiteralKeys(item.text, paramStart);
+      if (scanned.hasSpread) continue;
+      const missing = required.filter((name) => !scanned.keys.has(name));
+      if (missing.length > 0) {
+        errors.push(
+          `[STUDIO I18N PLACEHOLDERS] ${item.label} calls t("${keyLit.value}", {...}) missing placeholder(s): ${missing.join(", ")}`,
+        );
+      }
+    }
+  }
+}
+
+function runForcedColorsOrderGuardrail(sourceEntries, errors) {
+  const tokensEntry = sourceEntries.find((e) => e.relFromFrontend === "src/styles/tokens.ts");
+  if (!tokensEntry) {
+    errors.push("[STUDIO FORCED-COLORS] Missing src/styles/tokens.ts");
+    return;
+  }
+  const stylesMatch = tokensEntry.text.match(
+    /export\s+const\s+STUDIO_STYLES\s*=\s*css`([\s\S]*?)`/,
+  );
+  if (!stylesMatch) {
+    errors.push("[STUDIO FORCED-COLORS] Could not locate STUDIO_STYLES in src/styles/tokens.ts");
+    return;
+  }
+  const body = stylesMatch[1];
+  const dialogPos = body.indexOf("${DIALOG_STYLES}");
+  const forcedPos = body.indexOf("${FORCED_COLORS_STYLES}");
+  if (dialogPos < 0 || forcedPos < 0 || forcedPos <= dialogPos) {
+    errors.push(
+      "[STUDIO FORCED-COLORS] src/styles/tokens.ts must place ${FORCED_COLORS_STYLES} after ${DIALOG_STYLES} in STUDIO_STYLES",
+    );
+    return;
+  }
+  const trailing = body.slice(forcedPos + "${FORCED_COLORS_STYLES}".length);
+  if (/\$\{[A-Z0-9_]+_STYLES\}/.test(trailing)) {
+    errors.push(
+      "[STUDIO FORCED-COLORS] ${FORCED_COLORS_STYLES} must be the final stylesheet interpolation in STUDIO_STYLES",
+    );
+  }
+}
+
+export function runStaticGuardrails(
+  frontendDir,
+  metafile,
+  bundleText,
+  mdiBundleText,
+  enStrings = null,
+) {
   const errors = [];
   const srcDir = path.join(frontendDir, "src");
 
@@ -393,6 +641,10 @@ export function runStaticGuardrails(frontendDir, metafile, bundleText, mdiBundle
       );
     }
   }
+
+  // Forced-colors cascade order & i18n placeholder/unused key hygiene checks
+  runForcedColorsOrderGuardrail(sourceEntries, errors);
+  runI18nGuardrails(sourceEntries, enStrings, errors);
 
   if (errors.length > 0) {
     for (const e of errors) {

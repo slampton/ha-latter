@@ -1,6 +1,6 @@
 /**
  * Photo Library, Collections, Non-Destructive Crop, HA Media Import, & Device Photo Pool
- * operations (`D-072`, `STUDIO_REV = 52`).
+ * operations (`D-072`, `STUDIO_REV = 58`).
  */
 
 import { formatWsError } from "../api/ws-client.js";
@@ -147,10 +147,15 @@ export function resolvePoolPhotos(
   }
   if (mode === "custom") {
     const byId = new Map(pool.map((p) => [p.id, p]));
+    const seen = new Set<string>();
     const out: PhotoItem[] = [];
     for (const id of customIds) {
+      if (seen.has(id)) continue;
       const item = byId.get(id);
-      if (item && !out.includes(item)) out.push(item);
+      if (item) {
+        seen.add(id);
+        out.push(item);
+      }
     }
     return out;
   }
@@ -213,6 +218,7 @@ export function openPhotoUploadModalOp(
   store: StudioStoreContext,
   options?: { defaultCollectionId?: string; onComplete?: (uploadedIds: string[]) => void },
 ): void {
+  store.modalError = "";
   revokeStagedUrls(store.photoUploadModal.files);
   const defaultCol =
     options?.defaultCollectionId ??
@@ -228,6 +234,7 @@ export function openPhotoUploadModalOp(
 
 export function closePhotoUploadModalOp(store: StudioStoreContext): void {
   if (store.photoUploadModal.uploading || store.photoUploadModal.creatingCollection) return;
+  store.modalError = "";
   revokeStagedUrls(store.photoUploadModal.files);
   store.photoUploadModal = emptyPhotoUploadModalState();
   store.host.requestUpdate();
@@ -307,6 +314,7 @@ export async function uploadAllStagedPhotosOp(store: StudioStoreContext): Promis
     ...modal,
     uploading: true,
     currentIndex: 0,
+    totalCount: modal.files.length,
     currentPercent: 0,
   };
   store.host.requestUpdate();
@@ -362,6 +370,7 @@ export async function uploadAllStagedPhotosOp(store: StudioStoreContext): Promis
       }
     }
 
+    store.modalError = "";
     store.photoUploadModal = emptyPhotoUploadModalState();
     await store.refreshState();
     store.showToast(
@@ -392,6 +401,7 @@ export async function uploadAllStagedPhotosOp(store: StudioStoreContext): Promis
 // ---------- Photo Editor & Crop Modal ----------
 
 export function openPhotoEditModalOp(store: StudioStoreContext, photo: PhotoItem): void {
+  store.modalError = "";
   store.photoEditModal = {
     open: true,
     photoId: photo.id,
@@ -406,6 +416,7 @@ export function openPhotoEditModalOp(store: StudioStoreContext, photo: PhotoItem
 
 export function closePhotoEditModalOp(store: StudioStoreContext): void {
   if (store.photoEditModal.busy) return;
+  store.modalError = "";
   const photo = (store.state?.system_wallpapers || []).find(
     (p) => p.id === store.photoEditModal.photoId,
   );
@@ -650,8 +661,11 @@ export async function bulkUpdatePhotosOp(
 }
 
 export function requestBulkDeletePhotosOp(store: StudioStoreContext): void {
+  const photosById = new Map<string, PhotoItem>(
+    (store.state?.system_wallpapers || []).map((p) => [p.id, p]),
+  );
   const deletableSelected = Array.from(store.photosSelectedIds).filter((id) => {
-    const item = (store.state?.system_wallpapers || []).find((p) => p.id === id);
+    const item = photosById.get(id);
     return item ? isPhotoUploaded(item) : false;
   });
   if (deletableSelected.length === 0) return;
@@ -719,6 +733,7 @@ export async function browseMediaFolderOp(
 }
 
 export function openMediaImportModalOp(store: StudioStoreContext): void {
+  store.modalError = "";
   const defaultCol = store.photosFilterCollection.startsWith("col_")
     ? store.photosFilterCollection
     : "";
@@ -733,6 +748,7 @@ export function openMediaImportModalOp(store: StudioStoreContext): void {
 
 export function closeMediaImportModalOp(store: StudioStoreContext): void {
   if (store.mediaImportModal.importing) return;
+  store.modalError = "";
   mediaBrowseSeq += 1;
   store.mediaImportModal = emptyMediaImportModalState();
   store.host.requestUpdate();
@@ -833,6 +849,7 @@ export async function setDevicePhotoPoolOp(
 }
 
 export function openPhotoPickerModalOp(store: StudioStoreContext, target: PhotoPoolTarget): void {
+  store.modalError = "";
   const cfg = store.state?.config || {};
   const isScreensaver = target === "screensaver";
   const allPhotos =
@@ -886,6 +903,7 @@ export function openPhotoPickerModalOp(store: StudioStoreContext, target: PhotoP
 
 export function closePhotoPickerModalOp(store: StudioStoreContext): void {
   if (store.photoPickerModal.busy) return;
+  store.modalError = "";
   store.photoPickerModal = emptyPhotoPickerModalState();
   store.host.requestUpdate();
 }

@@ -16,6 +16,7 @@ import {
   emptyPhotoUploadModalState,
   openPhotoPickerModalOp,
   requestDeletePhotoCollectionOp,
+  uploadAllStagedPhotosOp,
 } from "../../src/state/photo-ops.js";
 import { StudioStore } from "../../src/state/store.js";
 import type {
@@ -120,8 +121,8 @@ function createWave6Store(): { store: StudioStore; wsCalls: Array<Record<string,
 }
 
 describe("Wave 6 Studio Media, Pagination, & Upload Contract", () => {
-  it("keeps STUDIO_REV at 57 and initializes modal pagination/crop defaults cleanly", () => {
-    assert.equal(STUDIO_REV, 57);
+  it("keeps STUDIO_REV at 58 and initializes modal pagination/crop defaults cleanly", () => {
+    assert.equal(STUDIO_REV, 58);
     const picker = emptyPhotoPickerModalState();
     assert.equal(picker.page, 1);
     assert.equal(picker.open, false);
@@ -129,6 +130,7 @@ describe("Wave 6 Studio Media, Pagination, & Upload Contract", () => {
     const upload = emptyPhotoUploadModalState();
     assert.equal(upload.open, false);
     assert.deepEqual(upload.files, []);
+    assert.equal(upload.totalCount, 0);
 
     const mediaImport = emptyMediaImportModalState();
     assert.equal(mediaImport.open, false);
@@ -228,5 +230,38 @@ describe("Wave 6 Studio Media, Pagination, & Upload Contract", () => {
     assert.equal(rect.sw, 900);
     assert.equal(rect.sx, 350);
     assert.equal(rect.sy, 0);
+  });
+
+  it("preserves initial batch totalCount in PhotoUploadModalState across multi-file upload", async () => {
+    const { store } = createWave6Store();
+    const observedTotals: number[] = [];
+    store.ws.uploadWallpaperMultipart = async (opts) => {
+      observedTotals.push(store.photoUploadModal.totalCount);
+      return {
+        ok: true,
+        photo_id: `photo:${opts.name}`,
+        system_wallpapers: store.state!.system_wallpapers,
+      };
+    };
+
+    const mkFile = (name: string) => ({
+      id: `f_${name}`,
+      file: new Blob(["img"], { type: "image/jpeg" }) as unknown as File,
+      objectUrl: "",
+      name,
+      width: 800,
+      height: 600,
+      crop: { ...DEFAULT_PHOTO_CROP },
+    });
+    store.photoUploadModal = {
+      ...emptyPhotoUploadModalState(),
+      open: true,
+      files: [mkFile("One"), mkFile("Two")],
+    };
+
+    await uploadAllStagedPhotosOp(store);
+    assert.deepEqual(observedTotals, [2, 2]);
+    assert.equal(store.photoUploadModal.open, false);
+    assert.equal(store.photoUploadModal.totalCount, 0);
   });
 });

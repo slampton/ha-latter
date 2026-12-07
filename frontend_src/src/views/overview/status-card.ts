@@ -186,10 +186,10 @@ export function renderOverviewStatusCard(
   }
 
   const powerTileBody = hasBattery
-    ? html`<div class="status-tile-head">
+    ? html`<span class="status-tile-head">
           ${renderSvgIcon(DEV_ICON_BATTERY)}
           <span>${store.t("dev_overview.tile_battery")}</span>
-        </div>
+        </span>
         <strong class="status-tile-value">
           ${hasBatteryReading
             ? fmtPercent(curDevEntry?.battery_level, store.hass)
@@ -197,17 +197,17 @@ export function renderOverviewStatusCard(
         </strong>
         <span class="status-tile-meta">${batMeta}</span>
         ${hasBatteryReading
-          ? html`<div class="signal-track" aria-hidden="true">
-              <div
+          ? html`<span class="signal-track" aria-hidden="true">
+              <span
                 class="signal-fill${batPct <= 20 && !curDevEntry?.is_charging ? " low" : ""}"
                 style=${batSignalStyle}
-              ></div>
-            </div>`
+              ></span>
+            </span>`
           : nothing}`
-    : html`<div class="status-tile-head">
+    : html`<span class="status-tile-head">
           ${renderSvgIcon(DEV_ICON_PLUG)}
           <span>${store.t("dev_overview.tile_power")}</span>
-        </div>
+        </span>
         <strong class="status-tile-value">${store.t("status.plugged_in")}</strong>
         <span class="status-tile-meta">
           ${caps.has_power ? store.t("status.sleep_wake_active") : store.t("status.always_on")}
@@ -226,14 +226,14 @@ export function renderOverviewStatusCard(
         @click=${() => store.switchView("presence")}
         class="status-tile"
       >
-        <div class="status-tile-head">
+        <span class="status-tile-head">
           ${renderSvgIcon(DEV_ICON_AREA)}
           <span id="st-area-label">
             ${hasAssignedArea
               ? store.t("dev_overview.tile_area")
               : store.t("dev_overview.tile_current_area")}
           </span>
-        </div>
+        </span>
         <strong class="status-tile-value">${areaText}</strong>
         <span class="status-tile-meta">${areaMeta}</span>
       </button>
@@ -244,10 +244,10 @@ export function renderOverviewStatusCard(
             @click=${() => store.switchView("presence")}
             class="status-tile"
           >
-            <div class="status-tile-head">
+            <span class="status-tile-head">
               ${renderSvgIcon(DEV_ICON_RADAR)}
               <span>${store.t("dev_overview.tile_closest_proxy")}</span>
-            </div>
+            </span>
             <strong class="status-tile-value">
               ${live.ble_closest_proxy || store.t("common.unknown")}
             </strong>
@@ -275,23 +275,23 @@ export function renderOverviewStatusCard(
             : store.openDeviceSection("system", "card-device-diagnostics")}
         class="status-tile"
       >
-        <div class="status-tile-head">
+        <span class="status-tile-head">
           ${renderSvgIcon(isBleOnly ? DEV_ICON_BLUETOOTH : DEV_ICON_WIFI)}
           <span id="st-wifi-label">
             ${isBleOnly
               ? store.t("dev_overview.tile_ble_signal")
               : store.t("dev_overview.tile_wifi_signal")}
           </span>
-        </div>
+        </span>
         <strong class="status-tile-value">${rssiText}</strong>
         <span class="status-tile-meta">${rssiQualityLabel(store, rssiVal)}</span>
         ${hasRssi
-          ? html`<div class="signal-track" aria-hidden="true">
-              <div
+          ? html`<span class="signal-track" aria-hidden="true">
+              <span
                 class="signal-fill${rssiVal !== null && rssiVal < -80 ? " low" : ""}"
                 style=${wifiSignalStyle}
-              ></div>
-            </div>`
+              ></span>
+            </span>`
           : nothing}
       </button>
 
@@ -301,10 +301,10 @@ export function renderOverviewStatusCard(
             @click=${() => store.openDeviceSection("presence", "card-ble-identity")}
             class="status-tile"
           >
-            <div class="status-tile-head">
+            <span class="status-tile-head">
               ${renderSvgIcon(DEV_ICON_TAG)}
               <span>${store.t("dev_overview.tile_ble_target")}</span>
-            </div>
+            </span>
             <strong class="status-tile-value">
               <code>${cfg.ble_target_address || store.t("common.unknown")}</code>
             </strong>
@@ -317,10 +317,10 @@ export function renderOverviewStatusCard(
             @click=${() => store.openDeviceSection("system", "card-device-diagnostics")}
             class="status-tile"
           >
-            <div class="status-tile-head">
+            <span class="status-tile-head">
               ${renderSvgIcon(DEV_ICON_CHIP)}
               <span>${store.t("dev_overview.tile_firmware")}</span>
-            </div>
+            </span>
             <strong class="status-tile-value">${fwValue}</strong>
             <span class="status-tile-meta">${fwMeta}</span>
           </button>`}

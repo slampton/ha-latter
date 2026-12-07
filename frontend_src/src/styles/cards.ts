@@ -13,7 +13,7 @@ export const CARD_STYLES = css`
     border-radius: var(--studio-radius-card);
     box-shadow: var(--studio-card-shadow);
     color: var(--studio-text);
-    scroll-margin-top: calc(var(--studio-header-height) + var(--studio-space-4));
+    scroll-margin-block-start: calc(var(--studio-header-height) + var(--studio-space-4));
     transition: border-color 0.2s ease, background-color 0.2s ease, box-shadow 0.2s ease;
   }
   .card.danger { border-color: var(--studio-error); }
@@ -115,7 +115,11 @@ export const CARD_STYLES = css`
   }
   .summary-chevron {
     color: var(--studio-text-secondary);
-    transition: transform 0.15s ease;
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .summary-chevron {
+      transition: transform 0.15s ease;
+    }
   }
   details.sub-collapsible.summary-row[open] > summary .summary-chevron {
     transform: rotate(180deg);
@@ -184,7 +188,7 @@ export const CARD_STYLES = css`
     border: 1px solid var(--studio-divider);
     border-radius: var(--studio-radius-control);
     background: var(--studio-input-bg);
-    scroll-margin-top: calc(var(--studio-header-height) + var(--studio-space-4));
+    scroll-margin-block-start: calc(var(--studio-header-height) + var(--studio-space-4));
     transition: border-color 0.2s ease, background-color 0.2s ease, box-shadow 0.2s ease;
   }
   .area-presence-box.handoff-active {

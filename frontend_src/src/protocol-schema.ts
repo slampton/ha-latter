@@ -1,7 +1,7 @@
 // AUTO-GENERATED FROM protocol_v3.json + studio_contract.json BY tools/gen_studio_schema.py — DO NOT EDIT MANUALLY.
 
 export const PROTOCOL_CONTRACT_VERSION = 3;
-export const STUDIO_REV = 57;
+export const STUDIO_REV = 58;
 
 export const ALLOWED_DEVICE_ACTIONS: ReadonlyArray<string> = [
   "restart",
@@ -214,66 +214,60 @@ export const SHORTCUT_ACCENTS_CATALOG: ReadonlyArray<CatalogItem> = [
 
 export interface WorldClockZoneItem {
   iana: string;
-  city: string;
   label: string;
-  std_off: number;
-  dst_off: number;
-  std_abbr: string;
-  dst_abbr: string;
-  rule: string;
 }
 
 export const WORLD_CLOCK_ZONES_CATALOG: ReadonlyArray<WorldClockZoneItem> = [
-  {iana: "Etc/GMT+12", city: "UTC-12", label: "UTC-12:00 — International Date Line West", std_off: -720, dst_off: -720, std_abbr: "UTC-12", dst_abbr: "UTC-12", rule: "none" },
-  {iana: "Pacific/Pago_Pago", city: "Pago Pago", label: "UTC-11:00 — Samoa Standard Time (SST)", std_off: -660, dst_off: -660, std_abbr: "SST", dst_abbr: "SST", rule: "none" },
-  {iana: "Pacific/Honolulu", city: "Honolulu", label: "UTC-10:00 — Hawaii-Aleutian Standard Time (HST)", std_off: -600, dst_off: -600, std_abbr: "HST", dst_abbr: "HST", rule: "none" },
-  {iana: "Pacific/Marquesas", city: "Marquesas", label: "UTC-09:30 — Marquesas Time (MART)", std_off: -570, dst_off: -570, std_abbr: "MART", dst_abbr: "MART", rule: "none" },
-  {iana: "America/Anchorage", city: "Anchorage", label: "UTC-09:00 — Alaska Time (AKST/AKDT)", std_off: -540, dst_off: -480, std_abbr: "AKST", dst_abbr: "AKDT", rule: "us" },
-  {iana: "America/Los_Angeles", city: "Los Angeles", label: "UTC-08:00 — Pacific Time (PST/PDT)", std_off: -480, dst_off: -420, std_abbr: "PST", dst_abbr: "PDT", rule: "us" },
-  {iana: "Etc/GMT+8", city: "UTC-8", label: "UTC-08:00 — Coordinated Universal Time-08 (No DST)", std_off: -480, dst_off: -480, std_abbr: "UTC-8", dst_abbr: "UTC-8", rule: "none" },
-  {iana: "America/Denver", city: "Denver", label: "UTC-07:00 — Mountain Time (MST/MDT)", std_off: -420, dst_off: -360, std_abbr: "MST", dst_abbr: "MDT", rule: "us" },
-  {iana: "America/Phoenix", city: "Phoenix", label: "UTC-07:00 — Mountain Standard Time (MST, No DST)", std_off: -420, dst_off: -420, std_abbr: "MST", dst_abbr: "MST", rule: "none" },
-  {iana: "America/Chicago", city: "Chicago", label: "UTC-06:00 — Central Time (CST/CDT)", std_off: -360, dst_off: -300, std_abbr: "CST", dst_abbr: "CDT", rule: "us" },
-  {iana: "America/Regina", city: "Regina", label: "UTC-06:00 — Central Standard Time (CST, No DST)", std_off: -360, dst_off: -360, std_abbr: "CST", dst_abbr: "CST", rule: "none" },
-  {iana: "America/New_York", city: "New York", label: "UTC-05:00 — Eastern Time (EST/EDT)", std_off: -300, dst_off: -240, std_abbr: "EST", dst_abbr: "EDT", rule: "us" },
-  {iana: "America/Lima", city: "Lima", label: "UTC-05:00 — Eastern Standard Time (EST, No DST)", std_off: -300, dst_off: -300, std_abbr: "EST", dst_abbr: "EST", rule: "none" },
-  {iana: "America/Halifax", city: "Halifax", label: "UTC-04:00 — Atlantic Time (AST/ADT)", std_off: -240, dst_off: -180, std_abbr: "AST", dst_abbr: "ADT", rule: "us" },
-  {iana: "America/Puerto_Rico", city: "Puerto Rico", label: "UTC-04:00 — Atlantic Standard Time (AST, No DST)", std_off: -240, dst_off: -240, std_abbr: "AST", dst_abbr: "AST", rule: "none" },
-  {iana: "America/St_Johns", city: "St. John's", label: "UTC-03:30 — Newfoundland Time (NST/NDT)", std_off: -210, dst_off: -150, std_abbr: "NST", dst_abbr: "NDT", rule: "us" },
-  {iana: "America/Sao_Paulo", city: "Sao Paulo", label: "UTC-03:00 — South America Eastern Time (BRT/ART)", std_off: -180, dst_off: -180, std_abbr: "BRT", dst_abbr: "BRT", rule: "none" },
-  {iana: "Etc/GMT+2", city: "UTC-2", label: "UTC-02:00 — Coordinated Universal Time-02", std_off: -120, dst_off: -120, std_abbr: "UTC-2", dst_abbr: "UTC-2", rule: "none" },
-  {iana: "Atlantic/Azores", city: "Azores", label: "UTC-01:00 — Azores Time (AZOT/AZOST)", std_off: -60, dst_off: 0, std_abbr: "AZOT", dst_abbr: "AZOST", rule: "eu" },
-  {iana: "Atlantic/Cape_Verde", city: "Cape Verde", label: "UTC-01:00 — Cape Verde Time (CVT, No DST)", std_off: -60, dst_off: -60, std_abbr: "CVT", dst_abbr: "CVT", rule: "none" },
-  {iana: "Atlantic/Reykjavik", city: "Reykjavik", label: "UTC+00:00 — Greenwich Mean Time (GMT, No DST)", std_off: 0, dst_off: 0, std_abbr: "GMT", dst_abbr: "GMT", rule: "none" },
-  {iana: "Europe/London", city: "London", label: "UTC+00:00 — Western European Time (GMT/BST)", std_off: 0, dst_off: 60, std_abbr: "GMT", dst_abbr: "BST", rule: "eu" },
-  {iana: "Europe/Berlin", city: "Berlin", label: "UTC+01:00 — Central European Time (CET/CEST)", std_off: 60, dst_off: 120, std_abbr: "CET", dst_abbr: "CEST", rule: "eu" },
-  {iana: "Africa/Lagos", city: "Lagos", label: "UTC+01:00 — West Africa Time (WAT, No DST)", std_off: 60, dst_off: 60, std_abbr: "WAT", dst_abbr: "WAT", rule: "none" },
-  {iana: "Europe/Athens", city: "Athens", label: "UTC+02:00 — Eastern European Time (EET/EEST)", std_off: 120, dst_off: 180, std_abbr: "EET", dst_abbr: "EEST", rule: "eu" },
-  {iana: "Africa/Johannesburg", city: "Johannesburg", label: "UTC+02:00 — Central / South Africa Time (CAT/SAST)", std_off: 120, dst_off: 120, std_abbr: "SAST", dst_abbr: "SAST", rule: "none" },
-  {iana: "Asia/Riyadh", city: "Riyadh", label: "UTC+03:00 — Arabia / East Africa Time (AST/EAT)", std_off: 180, dst_off: 180, std_abbr: "AST", dst_abbr: "AST", rule: "none" },
-  {iana: "Asia/Tehran", city: "Tehran", label: "UTC+03:30 — Iran Standard Time (IRST)", std_off: 210, dst_off: 210, std_abbr: "IRST", dst_abbr: "IRST", rule: "none" },
-  {iana: "Asia/Dubai", city: "Dubai", label: "UTC+04:00 — Gulf Standard Time (GST)", std_off: 240, dst_off: 240, std_abbr: "GST", dst_abbr: "GST", rule: "none" },
-  {iana: "Asia/Kabul", city: "Kabul", label: "UTC+04:30 — Afghanistan Time (AFT)", std_off: 270, dst_off: 270, std_abbr: "AFT", dst_abbr: "AFT", rule: "none" },
-  {iana: "Asia/Karachi", city: "Karachi", label: "UTC+05:00 — Pakistan / West Asia Time (PKT)", std_off: 300, dst_off: 300, std_abbr: "PKT", dst_abbr: "PKT", rule: "none" },
-  {iana: "Asia/Kolkata", city: "Kolkata", label: "UTC+05:30 — India / Sri Lanka Standard Time (IST)", std_off: 330, dst_off: 330, std_abbr: "IST", dst_abbr: "IST", rule: "none" },
-  {iana: "Asia/Kathmandu", city: "Kathmandu", label: "UTC+05:45 — Nepal Time (NPT)", std_off: 345, dst_off: 345, std_abbr: "NPT", dst_abbr: "NPT", rule: "none" },
-  {iana: "Asia/Dhaka", city: "Dhaka", label: "UTC+06:00 — Bangladesh / Central Asia Time (BST)", std_off: 360, dst_off: 360, std_abbr: "BST", dst_abbr: "BST", rule: "none" },
-  {iana: "Asia/Yangon", city: "Yangon", label: "UTC+06:30 — Myanmar Time (MMT)", std_off: 390, dst_off: 390, std_abbr: "MMT", dst_abbr: "MMT", rule: "none" },
-  {iana: "Asia/Bangkok", city: "Bangkok", label: "UTC+07:00 — Indochina Time (ICT)", std_off: 420, dst_off: 420, std_abbr: "ICT", dst_abbr: "ICT", rule: "none" },
-  {iana: "Asia/Singapore", city: "Singapore", label: "UTC+08:00 — China / Singapore / AWST (CST/SGT/AWST)", std_off: 480, dst_off: 480, std_abbr: "SGT", dst_abbr: "SGT", rule: "none" },
-  {iana: "Australia/Eucla", city: "Eucla", label: "UTC+08:45 — Australian Central Western Time (ACWST)", std_off: 525, dst_off: 525, std_abbr: "ACWST", dst_abbr: "ACWST", rule: "none" },
-  {iana: "Asia/Tokyo", city: "Tokyo", label: "UTC+09:00 — Japan / Korea Standard Time (JST/KST)", std_off: 540, dst_off: 540, std_abbr: "JST", dst_abbr: "JST", rule: "none" },
-  {iana: "Australia/Adelaide", city: "Adelaide", label: "UTC+09:30 — Australian Central Time (ACST/ACDT)", std_off: 570, dst_off: 630, std_abbr: "ACST", dst_abbr: "ACDT", rule: "au" },
-  {iana: "Australia/Darwin", city: "Darwin", label: "UTC+09:30 — Australian Central Standard Time (ACST, No DST)", std_off: 570, dst_off: 570, std_abbr: "ACST", dst_abbr: "ACST", rule: "none" },
-  {iana: "Australia/Sydney", city: "Sydney", label: "UTC+10:00 — Australian Eastern Time (AEST/AEDT)", std_off: 600, dst_off: 660, std_abbr: "AEST", dst_abbr: "AEDT", rule: "au" },
-  {iana: "Australia/Brisbane", city: "Brisbane", label: "UTC+10:00 — Australian Eastern Standard Time (AEST, No DST)", std_off: 600, dst_off: 600, std_abbr: "AEST", dst_abbr: "AEST", rule: "none" },
-  {iana: "Australia/Lord_Howe", city: "Lord Howe", label: "UTC+10:30 — Lord Howe Time (LHST/LHDT)", std_off: 630, dst_off: 660, std_abbr: "LHST", dst_abbr: "LHDT", rule: "au30" },
-  {iana: "Pacific/Guadalcanal", city: "Guadalcanal", label: "UTC+11:00 — Solomon Islands / New Caledonia Time (SBT)", std_off: 660, dst_off: 660, std_abbr: "SBT", dst_abbr: "SBT", rule: "none" },
-  {iana: "Pacific/Auckland", city: "Auckland", label: "UTC+12:00 — New Zealand Time (NZST/NZDT)", std_off: 720, dst_off: 780, std_abbr: "NZST", dst_abbr: "NZDT", rule: "nz" },
-  {iana: "Etc/GMT-12", city: "UTC+12", label: "UTC+12:00 — Coordinated Universal Time+12 (No DST)", std_off: 720, dst_off: 720, std_abbr: "UTC+12", dst_abbr: "UTC+12", rule: "none" },
-  {iana: "Pacific/Chatham", city: "Chatham", label: "UTC+12:45 — Chatham Islands Time (CHAST/CHADT)", std_off: 765, dst_off: 825, std_abbr: "CHAST", dst_abbr: "CHADT", rule: "nz" },
-  {iana: "Pacific/Tongatapu", city: "Tongatapu", label: "UTC+13:00 — Tonga / Phoenix Islands Time (TOT)", std_off: 780, dst_off: 780, std_abbr: "TOT", dst_abbr: "TOT", rule: "none" },
-  {iana: "Pacific/Kiritimati", city: "Kiritimati", label: "UTC+14:00 — Line Islands Time (LINT)", std_off: 840, dst_off: 840, std_abbr: "LINT", dst_abbr: "LINT", rule: "none" },
+  {iana: "Etc/GMT+12", label: "UTC-12:00 — International Date Line West"},
+  {iana: "Pacific/Pago_Pago", label: "UTC-11:00 — Samoa Standard Time (SST)"},
+  {iana: "Pacific/Honolulu", label: "UTC-10:00 — Hawaii-Aleutian Standard Time (HST)"},
+  {iana: "Pacific/Marquesas", label: "UTC-09:30 — Marquesas Time (MART)"},
+  {iana: "America/Anchorage", label: "UTC-09:00 — Alaska Time (AKST/AKDT)"},
+  {iana: "America/Los_Angeles", label: "UTC-08:00 — Pacific Time (PST/PDT)"},
+  {iana: "Etc/GMT+8", label: "UTC-08:00 — Coordinated Universal Time-08 (No DST)"},
+  {iana: "America/Denver", label: "UTC-07:00 — Mountain Time (MST/MDT)"},
+  {iana: "America/Phoenix", label: "UTC-07:00 — Mountain Standard Time (MST, No DST)"},
+  {iana: "America/Chicago", label: "UTC-06:00 — Central Time (CST/CDT)"},
+  {iana: "America/Regina", label: "UTC-06:00 — Central Standard Time (CST, No DST)"},
+  {iana: "America/New_York", label: "UTC-05:00 — Eastern Time (EST/EDT)"},
+  {iana: "America/Lima", label: "UTC-05:00 — Eastern Standard Time (EST, No DST)"},
+  {iana: "America/Halifax", label: "UTC-04:00 — Atlantic Time (AST/ADT)"},
+  {iana: "America/Puerto_Rico", label: "UTC-04:00 — Atlantic Standard Time (AST, No DST)"},
+  {iana: "America/St_Johns", label: "UTC-03:30 — Newfoundland Time (NST/NDT)"},
+  {iana: "America/Sao_Paulo", label: "UTC-03:00 — South America Eastern Time (BRT/ART)"},
+  {iana: "Etc/GMT+2", label: "UTC-02:00 — Coordinated Universal Time-02"},
+  {iana: "Atlantic/Azores", label: "UTC-01:00 — Azores Time (AZOT/AZOST)"},
+  {iana: "Atlantic/Cape_Verde", label: "UTC-01:00 — Cape Verde Time (CVT, No DST)"},
+  {iana: "Atlantic/Reykjavik", label: "UTC+00:00 — Greenwich Mean Time (GMT, No DST)"},
+  {iana: "Europe/London", label: "UTC+00:00 — Western European Time (GMT/BST)"},
+  {iana: "Europe/Berlin", label: "UTC+01:00 — Central European Time (CET/CEST)"},
+  {iana: "Africa/Lagos", label: "UTC+01:00 — West Africa Time (WAT, No DST)"},
+  {iana: "Europe/Athens", label: "UTC+02:00 — Eastern European Time (EET/EEST)"},
+  {iana: "Africa/Johannesburg", label: "UTC+02:00 — Central / South Africa Time (CAT/SAST)"},
+  {iana: "Asia/Riyadh", label: "UTC+03:00 — Arabia / East Africa Time (AST/EAT)"},
+  {iana: "Asia/Tehran", label: "UTC+03:30 — Iran Standard Time (IRST)"},
+  {iana: "Asia/Dubai", label: "UTC+04:00 — Gulf Standard Time (GST)"},
+  {iana: "Asia/Kabul", label: "UTC+04:30 — Afghanistan Time (AFT)"},
+  {iana: "Asia/Karachi", label: "UTC+05:00 — Pakistan / West Asia Time (PKT)"},
+  {iana: "Asia/Kolkata", label: "UTC+05:30 — India / Sri Lanka Standard Time (IST)"},
+  {iana: "Asia/Kathmandu", label: "UTC+05:45 — Nepal Time (NPT)"},
+  {iana: "Asia/Dhaka", label: "UTC+06:00 — Bangladesh / Central Asia Time (BST)"},
+  {iana: "Asia/Yangon", label: "UTC+06:30 — Myanmar Time (MMT)"},
+  {iana: "Asia/Bangkok", label: "UTC+07:00 — Indochina Time (ICT)"},
+  {iana: "Asia/Singapore", label: "UTC+08:00 — China / Singapore / AWST (CST/SGT/AWST)"},
+  {iana: "Australia/Eucla", label: "UTC+08:45 — Australian Central Western Time (ACWST)"},
+  {iana: "Asia/Tokyo", label: "UTC+09:00 — Japan / Korea Standard Time (JST/KST)"},
+  {iana: "Australia/Adelaide", label: "UTC+09:30 — Australian Central Time (ACST/ACDT)"},
+  {iana: "Australia/Darwin", label: "UTC+09:30 — Australian Central Standard Time (ACST, No DST)"},
+  {iana: "Australia/Sydney", label: "UTC+10:00 — Australian Eastern Time (AEST/AEDT)"},
+  {iana: "Australia/Brisbane", label: "UTC+10:00 — Australian Eastern Standard Time (AEST, No DST)"},
+  {iana: "Australia/Lord_Howe", label: "UTC+10:30 — Lord Howe Time (LHST/LHDT)"},
+  {iana: "Pacific/Guadalcanal", label: "UTC+11:00 — Solomon Islands / New Caledonia Time (SBT)"},
+  {iana: "Pacific/Auckland", label: "UTC+12:00 — New Zealand Time (NZST/NZDT)"},
+  {iana: "Etc/GMT-12", label: "UTC+12:00 — Coordinated Universal Time+12 (No DST)"},
+  {iana: "Pacific/Chatham", label: "UTC+12:45 — Chatham Islands Time (CHAST/CHADT)"},
+  {iana: "Pacific/Tongatapu", label: "UTC+13:00 — Tonga / Phoenix Islands Time (TOT)"},
+  {iana: "Pacific/Kiritimati", label: "UTC+14:00 — Line Islands Time (LINT)"},
 ];
 
 export interface DevicePrefSpecItem {
@@ -365,13 +359,13 @@ export const DEVICE_PREF_SPECS_CATALOG: ReadonlyArray<DevicePrefSpecItem> = [
   {key: "settings_access_policy", label: "On-device settings access", domain: "select", default: "Open", section: "system", group_tier: "behavior", options: ["Open", "Require PIN", "Studio Only"], min: null, max: null, step: null, unit: "", capability: "display" },
   {key: "bedtime_mute_wake_word", label: "Mute wake word in bedtime", domain: "switch", default: false, section: "power", group_tier: "behavior", options: [], min: null, max: null, step: null, unit: "", capability: "mic" },
   {key: "notify_wake_policy", label: "Wake screen on notifications", domain: "select", default: "Always", section: "power", group_tier: "behavior", options: ["Always", "Warning & Critical", "Critical Only", "Never"], min: null, max: null, step: null, unit: "", capability: "display" },
-  {key: "dnd_allow_critical", label: "Allow critical alerts in DND", domain: "switch", default: true, section: "power", group_tier: "behavior", options: [], min: null, max: null, step: null, unit: "", capability: "display_or_audio" },
+  {key: "dnd_allow_critical", label: "Allow critical alerts in Do not disturb", domain: "switch", default: true, section: "power", group_tier: "behavior", options: [], min: null, max: null, step: null, unit: "", capability: "display_or_audio" },
   {key: "screensaver_brightness", label: "Screensaver brightness", domain: "number", default: 0, section: "display", group_tier: "display", options: [], min: 0, max: 100, step: 5, unit: "%", capability: "display" },
   {key: "wallpaper_scrim", label: "Wallpaper scrim", domain: "select", default: "Medium", section: "display", group_tier: "display", options: ["Light", "Medium", "Dark"], min: null, max: null, step: null, unit: "", capability: "display" },
   {key: "calendar_default_tab", label: "Default calendar view", domain: "select", default: "Overview", section: "interface", group_tier: "interface", options: ["Overview", "Day", "Week", "Month"], min: null, max: null, step: null, unit: "", capability: "display" },
   {key: "music_default_tab", label: "Default music view", domain: "select", default: "Now Playing", section: "interface", group_tier: "interface", options: ["Now Playing", "Library", "Queue"], min: null, max: null, step: null, unit: "", capability: "display" },
-  {key: "camera_hud_timeout", label: "Camera HUD auto-hide", domain: "select", default: "6s", section: "interface", group_tier: "interface", options: ["3s", "6s", "10s", "Always On"], min: null, max: null, step: null, unit: "", capability: "display" },
-  {key: "show_clock_seconds", label: "Show seconds on clock face", domain: "switch", default: true, section: "interface", group_tier: "interface", options: [], min: null, max: null, step: null, unit: "", capability: "display" },
+  {key: "camera_hud_timeout", label: "Overlay auto-hide", domain: "select", default: "6s", section: "interface", group_tier: "interface", options: ["3s", "6s", "10s", "Always On"], min: null, max: null, step: null, unit: "", capability: "display" },
+  {key: "show_clock_seconds", label: "Show seconds", domain: "switch", default: true, section: "interface", group_tier: "interface", options: [], min: null, max: null, step: null, unit: "", capability: "display" },
 ];
 
 export const DEVICE_PREF_SPECS_MAP: Readonly<Record<string, DevicePrefSpecItem>> = Object.fromEntries(DEVICE_PREF_SPECS_CATALOG.map((s) => [s.key, s]));

@@ -44,6 +44,7 @@ import {
 import {
   createDialogBackdropHandlers,
   handleRadioGroupArrowKey,
+  isDialogSuspended,
 } from "../controls/aria-helpers.js";
 import {
   type ComboboxOptionItem,
@@ -247,6 +248,10 @@ export function renderShortcutDialog(store: StudioStore): TemplateResult {
       store.entity.closeShortcutModal();
     }
   };
+  const onClose = (ev: Event): void => {
+    if (isDialogSuspended(ev)) return;
+    close();
+  };
   const backdrop = createDialogBackdropHandlers(close);
 
   if (!scModal.open) {
@@ -257,7 +262,7 @@ export function renderShortcutDialog(store: StudioStore): TemplateResult {
       aria-labelledby="latter-shortcut-title"
       closedby="any"
       @cancel=${close}
-      @close=${close}
+      @close=${onClose}
       @pointerdown=${backdrop.onPointerDown}
       @click=${backdrop.onClick}
       class="studio-dialog shortcut-dialog"
@@ -422,13 +427,18 @@ export function renderShortcutDialog(store: StudioStore): TemplateResult {
     aria-labelledby="latter-shortcut-title"
     closedby="any"
     @cancel=${close}
-    @close=${close}
+    @close=${onClose}
     @pointerdown=${backdrop.onPointerDown}
     @click=${backdrop.onClick}
     class="studio-dialog shortcut-dialog"
   >
     <div class="dialog-body">
       <h1 id="latter-shortcut-title" class="dialog-title">${scTitle}</h1>
+      ${store.modalError
+        ? html`<div role="alert" class="alert alert-danger">
+            <div class="alert-body"><span>${store.modalError}</span></div>
+          </div>`
+        : nothing}
 
       <div role="tablist" aria-label=${store.t("dialogs.sc_type_aria")} class="scope-tabs">
         <button

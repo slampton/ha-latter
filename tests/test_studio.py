@@ -228,7 +228,7 @@ class TestViewLayout(unittest.TestCase):
         self.assertNotIn("TRACKER_KIND_TOKENS", ts_src)
         self.assertIn("ignoreDiscoveredDevice", discovered_view)
         self.assertIn("unignoreDiscoveredDevice", discovered_view)
-        self.assertEqual(latter_const.STUDIO_REV, 57)
+        self.assertEqual(latter_const.STUDIO_REV, 58)
         self.assertNotIn("hold_crown_power_off", ts_src)
         self.assertIn(f"const STUDIO_REV = {latter_const.STUDIO_REV};", ts_src)
         self.assertIn(".card.handoff-active", ts_src)
@@ -852,7 +852,12 @@ class TestSectionTokenGateAndMemo(unittest.TestCase):
             patch.object(studio_cmds.time, "monotonic", side_effect=lambda: clock[0]),
             patch.object(studio_cmds, "build_system_section", side_effect=_slow_build_sys),
             patch.object(studio_cmds, "get_all_areas_presence_summary", side_effect=_build_pres),
-            patch.object(studio_cmds, "build_entity_catalog", side_effect=_build_cat),
+            patch.object(studio_cmds, "build_base_entity_catalog", side_effect=_build_cat),
+            patch.object(
+                studio_cmds,
+                "tailor_catalog_for_coordinator",
+                side_effect=lambda _hass, _coord, base: base,
+            ),
             patch.object(studio_cmds, "build_studio_state_payload", side_effect=_build_payload),
         ):
             studio_cmds._build_shared_subscribe_payload(

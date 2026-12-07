@@ -238,23 +238,14 @@ def _append_world_clocks_ts(lines: list[str], world_clock_zones: list[dict[str, 
         [
             "export interface WorldClockZoneItem {",
             "  iana: string;",
-            "  city: string;",
             "  label: string;",
-            "  std_off: number;",
-            "  dst_off: number;",
-            "  std_abbr: string;",
-            "  dst_abbr: string;",
-            "  rule: string;",
             "}",
             "",
             "export const WORLD_CLOCK_ZONES_CATALOG: ReadonlyArray<WorldClockZoneItem> = [",
         ]
     )
     lines.extend(
-        f"  {{iana: {_ts_json(z['iana'])}, city: {_ts_json(z['city'])}, label: {_ts_json(z['label'])}, "
-        f"std_off: {int(z['std_off'])}, dst_off: {int(z['dst_off'])}, "
-        f"std_abbr: {_ts_json(z['std_abbr'])}, dst_abbr: {_ts_json(z['dst_abbr'])}, "
-        f"rule: {_ts_json(z['rule'])} }},"
+        f"  {{iana: {_ts_json(z['iana'])}, label: {_ts_json(z['label'])}}},"
         for z in world_clock_zones
     )
     lines.extend(["];", ""])

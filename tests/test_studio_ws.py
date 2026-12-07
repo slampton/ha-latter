@@ -561,6 +561,19 @@ async def test_studio_ws_get_state_and_subscribe_catalog_diet(
     assert diet_events
     assert "catalog" not in diet_events[-1]["event"]
 
+    # Unrelated system_config_rev bump (non-volume_overrides) must NOT dirty CatalogGate
+    from custom_components.latter.hub_sync import async_save_global_config
+
+    conn.sent.clear()
+    await async_save_global_config(hass, {"ble_away_timeout_s": 240})
+    coord.async_update_listeners()
+    await flush_debouncers(hass)
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=1.5))
+    await hass.async_block_till_done()
+    sys_events = [m for m in conn.sent if m.get("id") == 2 and m.get("type") == "event"]
+    assert sys_events
+    assert "catalog" not in sys_events[-1]["event"]
+
     # Area registry mutation marks CatalogGate dirty so next push carries catalog again
     conn.sent.clear()
     ensure_area(hass, "Sunroom", area_id="sunroom")

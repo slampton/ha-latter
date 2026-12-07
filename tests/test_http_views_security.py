@@ -357,11 +357,37 @@ async def test_wallpaper_upload_rbac_limits_and_proxy_views(
     assert r_200_lib.status == 200
     body_dev = json.loads(r_200_lib.body.decode("utf-8"))
     assert body_dev["ok"] is True
+    assert "wallpapers" not in body_dev
+    assert isinstance(body_dev["system_wallpapers"], list)
     uploaded_src = body_dev["photo_id"]
     assert uploaded_src.startswith("photo:")
     assert body_dev["photo"]["name"] == "Golden Sunset"
     assert body_dev["photo"]["crop"] == {"x": 0.3, "y": 0.7, "zoom": 1.5}
     assert body_dev["photo"]["collections"] == [col_rec["id"]]
+
+    # Upload without collection_id still rebinds coordinators using virtual collections (__all__, __uploads__, __uncategorized__)
+    from unittest.mock import patch
+
+    coord.update_device_config(
+        {
+            **coord.device_data,
+            "wallpaper_mode": "collection",
+            "wallpaper_collection": "__all__",
+        },
+        mark_applied=True,
+    )
+    with patch.object(coord, "bind_wallpaper_cycle_timer") as rebind_spy:
+        r_200_uncat = await upload_view.post(
+            _MultipartRequest(
+                is_admin=True,
+                parts=[
+                    _MultipartPart("name", text_val="Virtual Pool Photo"),
+                    _MultipartPart("file", file_bytes=jpeg_raw, filename="virtual.jpg"),
+                ],
+            )
+        )
+    assert r_200_uncat.status == 200
+    assert rebind_spy.call_count == 1
 
     # Proxy serves the uploaded wallpaper & hits LRU cache on second request
     dev_sig = coord.sign_payload_resource(

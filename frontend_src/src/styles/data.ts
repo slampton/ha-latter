@@ -107,6 +107,10 @@ export const DATA_STYLES = css`
     text-decoration: underline;
   }
   td.col-open { color: var(--studio-text-secondary); text-align: end; }
+  :host(:dir(rtl)) td.col-open {
+    transform: scaleX(-1);
+    text-align: start;
+  }
 
   /* WCAG 2.2 AA >= 4.5:1 semantic chips */
   .chip {
@@ -288,6 +292,10 @@ export const DATA_STYLES = css`
     color: var(--studio-text-secondary);
     font-weight: var(--studio-weight-regular);
   }
+  :host(:dir(rtl)) .overview-box-chevron {
+    display: inline-block;
+    transform: scaleX(-1);
+  }
   .overview-box-meta {
     color: var(--studio-text-secondary);
     font-size:var(--studio-font-secondary);
@@ -339,6 +347,9 @@ export const DATA_STYLES = css`
     color: var(--studio-primary);
   }
   .pill-move:disabled { opacity: 0.4; cursor: not-allowed; }
+  :host(:dir(rtl)) .pill-move {
+    transform: scaleX(-1);
+  }
   .pill-toggle {
     display: inline-flex;
     align-items: center;
@@ -372,7 +383,7 @@ export const DATA_STYLES = css`
 
   /* BLE rows & upload progress */
   #card-ble-calibration {
-    scroll-margin-top: calc(var(--studio-header-height) + var(--studio-space-4));
+    scroll-margin-block-start: calc(var(--studio-header-height) + var(--studio-space-4));
   }
   .calibrate-target-box {
     display: flex;
@@ -462,7 +473,11 @@ export const DATA_STYLES = css`
     inline-size: var(--signal-pct, 0%);
     block-size: 100%;
     background: var(--studio-primary);
-    transition: inline-size 0.25s ease, width 0.25s ease;
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .signal-fill {
+      transition: inline-size 0.25s ease, width 0.25s ease;
+    }
   }
   .signal-fill.low { background: var(--studio-error); }
 
@@ -762,6 +777,7 @@ export const DATA_STYLES = css`
     margin: 0;
     padding: var(--studio-space-3);
     overflow: auto;
+    scrollbar-gutter: stable;
     border: 1px solid var(--studio-divider);
     border-radius: var(--studio-radius-control);
     background: var(--studio-input-bg);
@@ -847,6 +863,9 @@ export const DATA_STYLES = css`
     box-shadow: var(--studio-overlay-shadow);
   }
   .toast.error { background: var(--studio-danger-loud-bg); color: var(--studio-danger-loud-text); }
+  .toast .btn-text { color: inherit; }
+  .toast .btn-text:hover:not(:disabled) { background: var(--studio-toast-btn-hover); }
+  .toast.error .btn-text:hover:not(:disabled) { background: var(--studio-toast-error-btn-hover); }
   .offscreen,
   .sr-only {
     position: absolute;

@@ -1,5 +1,5 @@
 /**
- * Rich, Zero-PII `STUDIO_REV = 52` Multi-Device Hub Fixture Builder for Playwright E2E.
+ * Rich, Zero-PII `STUDIO_REV = 58` Multi-Device Hub Fixture Builder for Playwright E2E.
  *
  * Derives `device_prefs` directly from `DEVICE_PREF_SPECS_CATALOG` + `isCatalogItemSupported`
  * so E2E fixtures stay 100% aligned with `protocol/latter_v3.json` across P4 & S3 archetypes.
@@ -199,6 +199,7 @@ export function createDefaultMockHubState(): MockHubState {
         broadcast_speaker_entities: [],
         security_pin_policy: "auto",
         has_security_pin: true,
+        has_device_security_pin: true,
       },
       live: {
         active_area_name: "Harbor Studio",

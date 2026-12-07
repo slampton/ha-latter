@@ -430,6 +430,110 @@ class TestPhotoLibraryAndCrop(unittest.TestCase):
         with Image.open(io.BytesIO(encoded)) as decoded:
             self.assertEqual(decoded.size, (800, 1600))
 
+    def test_bulk_delete_unlinks_before_commit_and_noop_preserves_token(self) -> None:
+        """bulk_update_photos unlinks before committing index; no-op rename/metadata preserve snapshot token."""
+        from unittest.mock import patch
+
+        from custom_components.latter.wallpapers import store as wp_store
+
+        with tempfile.TemporaryDirectory() as tmp:
+            ctx = _make_storage_ctx(tmp)
+            wp._load_photo_library_sync(wp.get_wallpaper_root(ctx))
+            raw = _make_jpeg(200, 150, (30, 60, 90))
+            col = wp.create_collection(ctx, "Trips")
+            saved = wp.save_uploaded_photo_bytes(
+                ctx, "lake.jpg", raw, name="Lake", collection_id=col["id"]
+            )
+            pid = saved["id"]
+
+            # No-op rename & no-op metadata update must NOT bust wallpaper_snapshot_token
+            tok_before = wp.wallpaper_snapshot_token()
+            wp.rename_collection(ctx, col["id"], "Trips")
+            self.assertEqual(wp.wallpaper_snapshot_token(), tok_before)
+            wp.update_photo_metadata(
+                ctx, pid, name="Lake", crop={"x": 0.5, "y": 0.5, "zoom": 1.0}, collections=[col["id"]]
+            )
+            self.assertEqual(wp.wallpaper_snapshot_token(), tok_before)
+            wp.update_photo_metadata(ctx, "preset:ocean_waves", collections=[])
+            self.assertEqual(wp.wallpaper_snapshot_token(), tok_before)
+
+            # _write_index_atomic removes temp file on os.replace failure
+            wp_root = wp.get_wallpaper_root(ctx)
+            with (
+                patch.object(wp_store.os, "replace", side_effect=OSError("disk full")),
+                self.assertRaises(OSError),
+            ):
+                wp_store._write_index_atomic(wp_root, wp.get_photo_library_snapshot())
+            self.assertEqual([p for p in wp_root.iterdir() if p.name.endswith(".tmp")], [])
+
+            # bulk_update_photos(delete=True) unlinks file BEFORE commit_snapshot_locked
+            photo_path = wp.resolve_photo_path(wp_root, pid)
+            self.assertIsNotNone(photo_path)
+            assert photo_path is not None
+            self.assertTrue(photo_path.is_file())
+            file_existed_at_commit: list[bool] = []
+            orig_commit = wp_store.commit_snapshot_locked
+
+            def _spy_commit(root_arg: Path, snap_arg: object) -> None:
+                file_existed_at_commit.append(photo_path.exists())
+                orig_commit(root_arg, snap_arg)  # type: ignore[arg-type]
+
+            with patch.object(wp_store, "commit_snapshot_locked", side_effect=_spy_commit):
+                res_del = wp.bulk_update_photos(ctx, [pid], delete=True)
+            self.assertEqual(res_del["deleted_ids"], [pid])
+            self.assertEqual(file_existed_at_commit, [False])
+
+    def test_deferred_new_collection_import_creates_zero_orphans_on_decode_failure(self) -> None:
+        """Deferred new_collection_name skips creation when all files fail decode, and commits once on success."""
+        from unittest.mock import patch
+
+        from custom_components.latter.wallpapers import media_import as wp_import
+
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = Path(tmp) / "config"
+            media_root = Path(tmp) / "media"
+            media_root.mkdir(parents=True, exist_ok=True)
+            (media_root / "corrupt.jpg").write_bytes(b"not-a-valid-jpeg")
+            (media_root / "good.jpg").write_bytes(_make_jpeg(160, 120, (80, 90, 100)))
+            ctx = _make_storage_ctx(str(cfg))
+            wp._load_photo_library_sync(wp.get_wallpaper_root(ctx))
+            media_dirs = {"local": str(media_root)}
+
+            res_bad = wp.import_media_photos_sync(
+                ctx,
+                media_dirs,
+                "local",
+                ["corrupt.jpg"],
+                new_collection_name="Never Created",
+            )
+            self.assertEqual(res_bad["imported"], 0)
+            self.assertEqual(len(res_bad["failed"]), 1)
+            self.assertEqual(res_bad.get("collection_id"), "")
+            self.assertEqual(wp.get_photo_library_snapshot().collections, ())
+
+            commit_calls = 0
+            orig_commit = wp_import.commit_snapshot_locked
+
+            def _count_commit(root_arg: Path, snap_arg: object) -> None:
+                nonlocal commit_calls
+                commit_calls += 1
+                orig_commit(root_arg, snap_arg)  # type: ignore[arg-type]
+
+            with patch.object(wp_import, "commit_snapshot_locked", side_effect=_count_commit):
+                res_ok = wp.import_media_photos_sync(
+                    ctx,
+                    media_dirs,
+                    "local",
+                    ["good.jpg"],
+                    new_collection_name="Single Commit Album",
+                )
+            self.assertEqual(res_ok["imported"], 1)
+            self.assertEqual(commit_calls, 1)
+            cid = str(res_ok.get("collection_id") or "")
+            self.assertTrue(cid.startswith("col_"))
+            self.assertEqual([c.name for c in wp.get_photo_library_snapshot().collections], ["Single Commit Album"])
+            self.assertEqual(res_ok["photos"][0]["collections"], [cid])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -301,6 +301,7 @@ async def _cmd_save_device_config(
         explicit_other_updates = {
             k: v for k, v in updates.items() if k != CONF_DEVICE_GROUP
         }
+        did_save = False
         if group_changed and target_grp is not None and not coordinator.is_ble_tag:
             combined, wp_override = _merge_group_baseline_for_device(
                 coordinator, current, target_grp, new_grp_id, explicit_other_updates
@@ -316,6 +317,7 @@ async def _cmd_save_device_config(
                     defer_apply=True,
                 )
                 await coordinator.async_apply_options()
+                did_save = True
         elif merged_device != current or group_changed:
             coordinator.update_device_config(
                 merged_device,
@@ -325,11 +327,11 @@ async def _cmd_save_device_config(
                 defer_apply=True,
             )
             await coordinator.async_apply_options()
-        if ma_link_changed:
+            did_save = True
+        if did_save and ma_link_changed:
             async_refresh_ma_link(hass, coordinator)
-        coordinator.bind_wallpaper_cycle_timer()
-        coordinator.bind_screensaver_cycle_timer()
-        coordinator.async_notify_listeners()
+    if not did_save:
+        return
     await evaluate_bedtime_if_ready(hass)
     log_studio_event(
         hass,
@@ -473,38 +475,55 @@ def _apply_wallpaper_pool_locked(
     mode: str,
     selection: tuple[str, str, list[str]],
     cycle_minutes: Any,
-) -> None:
-    """Mutate `merged` and coordinator runtime state for `target == 'wallpaper'`."""
+) -> bool:
+    """Mutate `merged` and coordinator runtime state for `target == 'wallpaper'`; return `did_change`."""
+    prev_data = dict(merged)
+    prev_mode = coordinator.wallpaper_mode
+    prev_col = coordinator.wallpaper_collection
+    prev_favs = coordinator.wallpaper_favorites
+    prev_current = coordinator.current_wallpaper
+
     source_id, collection_id, cleaned_ids = selection
     merged[CONF_WALLPAPER_MODE] = mode
+    next_current = prev_current
+    reset_source = False
     if mode == "off":
         merged[CONF_WALLPAPER_SOURCE] = ""
         merged[CONF_WALLPAPER_COLLECTION] = ""
         merged[CONF_WALLPAPER_CYCLE_MINUTES] = 0
-        coordinator.current_wallpaper = ""
-        coordinator.set_configured_wallpaper_source("")
+        next_current = ""
+        reset_source = True
     elif mode == "single":
         merged[CONF_WALLPAPER_SOURCE] = source_id
         merged[CONF_WALLPAPER_COLLECTION] = ""
-        coordinator.current_wallpaper = source_id
-        coordinator.set_configured_wallpaper_source(source_id)
+        next_current = source_id
+        reset_source = True
         if cycle_minutes is None:
             merged[CONF_WALLPAPER_CYCLE_MINUTES] = 0
     elif mode == "collection":
         merged[CONF_WALLPAPER_COLLECTION] = collection_id
         merged[CONF_WALLPAPER_SOURCE] = ""
-        coordinator.current_wallpaper = ""
-        coordinator.set_configured_wallpaper_source("")
+        if prev_mode != "collection" or prev_col != collection_id:
+            next_current = ""
+            reset_source = True
     elif mode == "custom":
         merged[CONF_WALLPAPER_FAVORITES] = list(cleaned_ids)
         merged[CONF_WALLPAPER_COLLECTION] = ""
         merged[CONF_WALLPAPER_SOURCE] = ""
-        coordinator.current_wallpaper = ""
-        coordinator.set_configured_wallpaper_source("")
+        if prev_mode != "custom" or prev_favs != list(cleaned_ids):
+            next_current = ""
+            reset_source = True
     if cycle_minutes is not None:
         merged[CONF_WALLPAPER_CYCLE_MINUTES] = max(0, int(cycle_minutes))
+
+    if merged == prev_data and next_current == prev_current:
+        return False
+    if reset_source:
+        coordinator.current_wallpaper = next_current
+        coordinator.set_configured_wallpaper_source(next_current)
     coordinator.update_device_config(merged, mark_applied=True)
     coordinator.bind_wallpaper_cycle_timer()
+    return True
 
 
 def _apply_screensaver_pool_locked(
@@ -513,34 +532,48 @@ def _apply_screensaver_pool_locked(
     mode: str,
     selection: tuple[str, str, list[str]],
     timing: tuple[Any, Any],
-) -> None:
-    """Mutate `merged` and coordinator runtime state for `target == 'screensaver'`."""
+) -> bool:
+    """Mutate `merged` and coordinator runtime state for `target == 'screensaver'`; return `did_change`."""
+    prev_data = dict(merged)
+    prev_mode = coordinator.screensaver_photo_mode
+    prev_col = coordinator.screensaver_photo_collection
+    prev_ids = coordinator.screensaver_photo_ids
+    prev_current = coordinator.current_screensaver_photo
+
     source_id, collection_id, cleaned_ids = selection
     cycle_minutes, shuffle = timing
     merged[CONF_SCREENSAVER_PHOTO_MODE] = mode
+    next_current = prev_current
     if mode == "off":
         merged[CONF_SCREENSAVER_PHOTO_SOURCE] = ""
         merged[CONF_SCREENSAVER_PHOTO_COLLECTION] = ""
-        coordinator.current_screensaver_photo = ""
+        next_current = ""
     elif mode == "single":
         merged[CONF_SCREENSAVER_PHOTO_SOURCE] = source_id
         merged[CONF_SCREENSAVER_PHOTO_COLLECTION] = ""
-        coordinator.current_screensaver_photo = source_id
+        next_current = source_id
     elif mode == "collection":
         merged[CONF_SCREENSAVER_PHOTO_COLLECTION] = collection_id
         merged[CONF_SCREENSAVER_PHOTO_SOURCE] = ""
-        coordinator.current_screensaver_photo = ""
+        if prev_mode != "collection" or prev_col != collection_id:
+            next_current = ""
     elif mode == "custom":
         merged[CONF_SCREENSAVER_PHOTO_IDS] = list(cleaned_ids)
         merged[CONF_SCREENSAVER_PHOTO_COLLECTION] = ""
         merged[CONF_SCREENSAVER_PHOTO_SOURCE] = ""
-        coordinator.current_screensaver_photo = ""
+        if prev_mode != "custom" or prev_ids != list(cleaned_ids):
+            next_current = ""
     if cycle_minutes is not None:
         merged[CONF_SCREENSAVER_CYCLE_MINUTES] = max(0, int(cycle_minutes))
     if shuffle is not None:
         merged[CONF_SCREENSAVER_SHUFFLE] = bool(shuffle)
+
+    if merged == prev_data and next_current == prev_current:
+        return False
+    coordinator.current_screensaver_photo = next_current
     coordinator.update_device_config(merged, mark_applied=True)
     coordinator.bind_screensaver_cycle_timer()
+    return True
 
 
 async def _cmd_set_device_photo_pool(
@@ -574,15 +607,16 @@ async def _cmd_set_device_photo_pool(
         selection = _validate_photo_pool_selection(body, target=target, mode=mode)
         merged = dict(coordinator.device_data)
         if target == "wallpaper":
-            _apply_wallpaper_pool_locked(
+            did_change = _apply_wallpaper_pool_locked(
                 coordinator, merged, mode, selection, cycle_minutes
             )
         else:
-            _apply_screensaver_pool_locked(
+            did_change = _apply_screensaver_pool_locked(
                 coordinator, merged, mode, selection, (cycle_minutes, shuffle)
             )
-        coordinator.schedule_persist_runtime_state()
-        coordinator.async_notify_listeners()
+        if did_change:
+            coordinator.schedule_persist_runtime_state()
+            coordinator.async_notify_listeners()
 
 
 def _str_cap(max_len: int) -> Any:

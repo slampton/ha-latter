@@ -358,11 +358,30 @@ function applyNormalizedPinnedLayout(
   }
 }
 
+const SHORTCUT_ROUTE_MAP = new Map(SHORTCUT_ROUTES_CATALOG.map((r) => [r.token, r]));
+
+export function computePinnedTotalPages(
+  pinnedItems: readonly ShortcutItem[],
+  cols: number,
+  rows: number,
+  extraPages: number,
+  pageTitles?: Readonly<Record<string, string>>,
+): number {
+  const resolved = resolveTileGridLayout(pinnedItems, cols, rows);
+  const titleKeys = pageTitles ? Object.keys(pageTitles) : [];
+  const maxTitlePage = titleKeys.reduce((m, k) => Math.max(m, Number(k) || 0), 0);
+  const basePages = Math.max(
+    1,
+    resolved.pageCount,
+    titleKeys.length > 0 ? maxTitlePage + 1 : 1,
+  );
+  return Math.min(MAX_PINNED_GRID_PAGES, basePages + Math.max(0, extraPages));
+}
+
 export function normalizeShortcutArray(raw: unknown, isDock: boolean): ShortcutItem[] {
   if (!Array.isArray(raw)) {
     return isDock ? defaultDockShortcutItems() : [];
   }
-  const knownRoutes = new Map(SHORTCUT_ROUTES_CATALOG.map((r) => [r.token, r]));
   const maxItems = isDock ? MAX_DOCK_ITEMS : MAX_PINNED_ITEMS;
   const out: ShortcutItem[] = [];
   const seen = new Set<string>();
@@ -372,7 +391,7 @@ export function normalizeShortcutArray(raw: unknown, isDock: boolean): ShortcutI
     const kind = String(rec.kind || "").trim().toLowerCase();
     if (kind === "route") {
       const target = String(rec.target || "").trim().toLowerCase();
-      const spec = knownRoutes.get(target);
+      const spec = SHORTCUT_ROUTE_MAP.get(target);
       if (!spec || (!isDock && spec.dockOnly)) continue;
       const dedupKey = `route|${target}|`;
       if (seen.has(dedupKey)) continue;
@@ -454,17 +473,12 @@ export function deletePinnedPageOp(store: StudioStoreContext, pageIdx: number): 
   const dims = resolveDeviceGridDims(store.state?.capabilities);
   const pinnedItems = store.entity.getPinnedItems();
   const pageTitles = store.entity.getPinnedPageTitles();
-  const prevResolved = resolveTileGridLayout(pinnedItems, dims.cols, dims.rows);
-  const titleKeys = Object.keys(pageTitles);
-  const prevMaxTitlePage = titleKeys.reduce((m, k) => Math.max(m, Number(k) || 0), 0);
-  const prevBasePages = Math.max(
-    1,
-    prevResolved.pageCount,
-    titleKeys.length > 0 ? prevMaxTitlePage + 1 : 1,
-  );
-  const prevTotalPages = Math.min(
-    MAX_PINNED_GRID_PAGES,
-    prevBasePages + Math.max(0, store.pinnedExtraPages),
+  const prevTotalPages = computePinnedTotalPages(
+    pinnedItems,
+    dims.cols,
+    dims.rows,
+    store.pinnedExtraPages,
+    pageTitles,
   );
   if (prevTotalPages <= 1) return;
 
@@ -475,14 +489,7 @@ export function deletePinnedPageOp(store: StudioStoreContext, pageIdx: number): 
     dims.cols,
     dims.rows,
   );
-  const nextResolved = resolveTileGridLayout(nextItems, dims.cols, dims.rows);
-  const nextTitleKeys = Object.keys(nextTitles);
-  const nextMaxTitlePage = nextTitleKeys.reduce((m, k) => Math.max(m, Number(k) || 0), 0);
-  const nextBasePages = Math.max(
-    1,
-    nextResolved.pageCount,
-    nextTitleKeys.length > 0 ? nextMaxTitlePage + 1 : 1,
-  );
+  const nextBasePages = computePinnedTotalPages(nextItems, dims.cols, dims.rows, 0, nextTitles);
   const targetTotalPages = Math.max(1, prevTotalPages - 1);
   store.pinnedExtraPages = Math.max(0, targetTotalPages - nextBasePages);
   store.pinnedActivePage = Math.max(
@@ -498,6 +505,7 @@ export function openShortcutModalOp(
   editIndex: number | null = null,
   targetCell: { page: number; col: number; row: number } | null = null,
 ): void {
+  store.modalError = "";
   const isDock = listKey === "dock_items";
   if (
     listKey === "pinned_items" &&
@@ -679,7 +687,7 @@ export function saveShortcutModalOp(store: StudioStoreContext): void {
   let built: ShortcutItem;
   if (modal.kind === "route") {
     const routeTok = modal.routeTarget.trim().toLowerCase();
-    const spec = SHORTCUT_ROUTES_CATALOG.find((r) => r.token === routeTok);
+    const spec = SHORTCUT_ROUTE_MAP.get(routeTok);
     if (
       !spec ||
       (!isDock && spec.dockOnly) ||
@@ -822,6 +830,7 @@ export function saveShortcutModalOp(store: StudioStoreContext): void {
   }
 
   const reopenPinned = Boolean(store.returnToPinnedModal);
+  store.modalError = "";
   store.returnToPinnedModal = false;
   store.shortcutModal = { ...store.shortcutModal, open: false };
   if (reopenPinned) {

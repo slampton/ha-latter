@@ -63,9 +63,11 @@ import {
   storeDeviceHasView,
   switchSystemDeviceOp,
   switchViewOp,
+  syncDiscoveredBlePollTimerOp,
   syncUrlOp,
 } from "./routing.js";
 import {
+  computePinnedTotalPages,
   isProtectedNativeDockItem,
   normalizeShortcutAccent,
   normalizeShortcutBadgeStyle,
@@ -99,6 +101,7 @@ import { ToolsController } from "./tools-controller.js";
 export {
   type BatchPillState,
   computeExpandedDevicePatch,
+  computePinnedTotalPages,
   type ConfirmModalState,
   type DevicePendingBucket,
   deviceHasView,
@@ -156,12 +159,17 @@ export class StudioStore implements ReactiveController, StudioStoreContext {
   // Live regions & toast feedback
   toastMessage = "";
   toastIsError = false;
+  modalError = "";
   politeAnnouncement = "";
   assertiveAnnouncement = "";
   private politeSeq = 0;
   private assertiveSeq = 0;
   private toastTimer: ReturnType<typeof setTimeout> | null = null;
+  private toastPaused = false;
+  private toastPendingAutoDismiss = false;
   private readonly transientTimers = new Map<string, () => void>();
+  private onCancelSortableDrag: (() => void) | null = null;
+  private onClearCombobox: ((id?: string) => void) | null = null;
 
   // Local 1 Hz clock tick strictly for active Device Overview timer/stopwatch
   liveClockNowMs = Date.now();
@@ -398,6 +406,35 @@ export class StudioStore implements ReactiveController, StudioStoreContext {
     }
   }
 
+  pruneKnownDeviceConfigRevs(validIds: ReadonlySet<string>): void {
+    if (this.deviceConfigRevs.size === 0) return;
+    for (const id of Array.from(this.deviceConfigRevs.keys())) {
+      if (!validIds.has(id)) {
+        this.deviceConfigRevs.delete(id);
+      }
+    }
+  }
+
+  registerUiControlHooks(hooks: {
+    cancelSortableDrag: () => void;
+    clearCombobox: (id?: string) => void;
+  }): void {
+    this.onCancelSortableDrag = hooks.cancelSortableDrag;
+    this.onClearCombobox = hooks.clearCombobox;
+  }
+
+  cancelActiveSortableDrag(): void {
+    this.onCancelSortableDrag?.();
+  }
+
+  clearComboboxState(id?: string): void {
+    this.onClearCombobox?.(id);
+  }
+
+  syncDiscoveredBlePollTimer(): void {
+    syncDiscoveredBlePollTimerOp(this);
+  }
+
   activeTimerRemainingSec(): number {
     const live = this.state?.live;
     if (!live) return 0;
@@ -452,6 +489,7 @@ export class StudioStore implements ReactiveController, StudioStoreContext {
   hostConnected(): void {
     this.sub.syncConnectionListener();
     this.syncLiveClockTimer();
+    this.syncDiscoveredBlePollTimer();
     if (this.ws.hass && !this.studioRevMismatch) {
       void this.ensureSubscription(false);
     }
@@ -462,12 +500,19 @@ export class StudioStore implements ReactiveController, StudioStoreContext {
       clearTimeout(this.toastTimer);
       this.toastTimer = null;
     }
+    this.toastPaused = false;
+    this.toastPendingAutoDismiss = false;
+    this.modalError = "";
     this.clearTransientTimers();
     this.sub.clearReconnectTimer();
     if (this.liveClockTimer !== null) {
       clearInterval(this.liveClockTimer);
       this.liveClockTimer = null;
     }
+    this.cancelActiveSortableDrag();
+    this.clearComboboxState();
+    this.entity.clearCameraPreviewCache();
+    this.bleSurveyFrozen.clear();
     abortActivePhotoUploadOp();
     if (this.photoUploadModal.files.length > 0 || this.photoUploadModal.open) {
       revokeAllStagedPhotoUploads(this.photoUploadModal.files);
@@ -537,6 +582,7 @@ export class StudioStore implements ReactiveController, StudioStoreContext {
     this.studioRevMismatch = true;
     this.loading = false;
     this.deviceLoading = false;
+    this.cancelTransientTimer("discovered_ble_poll");
     this.sub.clearReconnectTimer();
     this.teardownSubscription();
     this.host.requestUpdate();
@@ -560,11 +606,18 @@ export class StudioStore implements ReactiveController, StudioStoreContext {
     globalThis.location.reload();
   }
 
-  announcePolite(message: string): void {
+  recordPoliteAnnouncementSilent(message: string): string {
     const clean = String(message || "").trim();
-    if (!clean) return;
+    if (!clean) return "";
     this.politeSeq += 1;
-    this.politeAnnouncement = this.politeSeq % 2 === 0 ? `${clean}\u200B` : clean;
+    const formatted = this.politeSeq % 2 === 0 ? `${clean}\u200B` : clean;
+    this.politeAnnouncement = formatted;
+    return formatted;
+  }
+
+  announcePolite(message: string): void {
+    const formatted = this.recordPoliteAnnouncementSilent(message);
+    if (!formatted) return;
     this.host.requestUpdate();
   }
 
@@ -577,7 +630,19 @@ export class StudioStore implements ReactiveController, StudioStoreContext {
   }
 
   showToast(message: string, isError = false): void {
+    if (this.host.isConnected === false) return;
     const clean = String(message || "");
+    if (this.hasOpenModal) {
+      if (isError) {
+        this.announceAssertive(clean);
+      } else {
+        this.announcePolite(clean);
+      }
+      this.modalError = clean;
+      this.host.requestUpdate();
+      return;
+    }
+    this.modalError = "";
     this.toastMessage = clean;
     this.toastIsError = isError;
     if (this.toastTimer) {
@@ -585,15 +650,47 @@ export class StudioStore implements ReactiveController, StudioStoreContext {
       this.toastTimer = null;
     }
     if (isError) {
+      this.toastPendingAutoDismiss = false;
       this.announceAssertive(clean);
     } else {
       this.announcePolite(clean);
+      this.toastPendingAutoDismiss = true;
+      if (!this.toastPaused) {
+        this.toastTimer = setTimeout(() => {
+          this.toastTimer = null;
+          this.toastPendingAutoDismiss = false;
+          this.toastMessage = "";
+          this.host.requestUpdate();
+        }, INFO_TOAST_DURATION_MS);
+      }
+    }
+    this.host.requestUpdate();
+  }
+
+  pauseToastTimer(): void {
+    this.toastPaused = true;
+    if (this.toastTimer) {
+      clearTimeout(this.toastTimer);
+      this.toastTimer = null;
+    }
+  }
+
+  resumeToastTimer(): void {
+    this.toastPaused = false;
+    if (
+      this.toastPendingAutoDismiss &&
+      this.toastMessage &&
+      !this.toastIsError &&
+      !this.toastTimer &&
+      this.host.isConnected !== false
+    ) {
       this.toastTimer = setTimeout(() => {
+        this.toastTimer = null;
+        this.toastPendingAutoDismiss = false;
         this.toastMessage = "";
         this.host.requestUpdate();
       }, INFO_TOAST_DURATION_MS);
     }
-    this.host.requestUpdate();
   }
 
   dismissToast(): void {
@@ -601,6 +698,8 @@ export class StudioStore implements ReactiveController, StudioStoreContext {
       clearTimeout(this.toastTimer);
       this.toastTimer = null;
     }
+    this.toastPaused = false;
+    this.toastPendingAutoDismiss = false;
     this.toastMessage = "";
     this.toastIsError = false;
     this.host.requestUpdate();
@@ -637,9 +736,36 @@ export class StudioStore implements ReactiveController, StudioStoreContext {
     return "";
   }
 
+  get hasDeviceSecurityPin(): boolean {
+    return Boolean(this.state?.config?.has_device_security_pin);
+  }
+
+  get hasSystemSecurityPin(): boolean {
+    return Boolean(this.state?.has_security_pin);
+  }
+
   get hasConfiguredSecurityPin(): boolean {
     return Boolean(
-      this.state?.config?.has_security_pin ?? this.state?.has_security_pin,
+      this.hasDeviceSecurityPin ||
+        this.state?.config?.has_security_pin ||
+        this.hasSystemSecurityPin,
+    );
+  }
+
+  get hasOpenModal(): boolean {
+    return Boolean(
+      this.confirmModal.open ||
+        this.resetModal.open ||
+        this.addBleModal.open ||
+        this.colorWheelModal.open ||
+        this.saveGroupModal.open ||
+        this.appConfigModal.open ||
+        this.cameraConfigModal.open ||
+        this.shortcutModal.open ||
+        this.photoUploadModal.open ||
+        this.photoEditModal.open ||
+        this.mediaImportModal.open ||
+        this.photoPickerModal.open,
     );
   }
 
@@ -655,8 +781,11 @@ export class StudioStore implements ReactiveController, StudioStoreContext {
     onActiveDeviceChangedOp(this, prevId, nextId, options);
   }
 
-  applyRoute(route: HassRoute | null | undefined): void {
-    applyRouteOp(this, this.routingRt, route);
+  applyRoute(
+    route: HassRoute | null | undefined,
+    options?: { subscribe?: boolean },
+  ): void {
+    applyRouteOp(this, this.routingRt, route, options);
   }
 
   redirectInvalidDeviceRoute(invalidId?: string): void {
@@ -708,7 +837,11 @@ export class StudioStore implements ReactiveController, StudioStoreContext {
 
   openManageGroups(groupId = ""): void {
     const cleanId = String(groupId || "").trim();
-    if (cleanId && cleanId !== "custom") {
+    if (cleanId === "custom") {
+      this.openSystemSection("system_sync", "group-box-custom");
+      return;
+    }
+    if (cleanId) {
       this.openGroupIds.add(cleanId);
       this.openSystemSection("system_sync", `group-box-${cleanId}`);
       return;

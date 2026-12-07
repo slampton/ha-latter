@@ -210,6 +210,7 @@ export interface DevicePendingBucket {
   previousValues: Record<string, unknown>;
   keySeqs: Record<string, number>;
   domKeyMap: Record<string, string>;
+  expectedRev?: number;
   timer: ReturnType<typeof setTimeout> | null;
 }
 
@@ -254,6 +255,7 @@ export interface PhotoUploadModalState {
   previewAspect: CropPreviewAspect;
   uploading: boolean;
   currentIndex: number;
+  totalCount: number;
   currentPercent: number;
   draggingFiles: boolean;
   onComplete: ((uploadedIds: string[]) => void) | null;
@@ -340,6 +342,7 @@ export function emptyPhotoUploadModalState(): PhotoUploadModalState {
     previewAspect: "square",
     uploading: false,
     currentIndex: 0,
+    totalCount: 0,
     currentPercent: 0,
     draggingFiles: false,
     onComplete: null,
@@ -475,8 +478,13 @@ export interface StudioStoreContext {
 
   toastMessage: string;
   toastIsError: boolean;
+  modalError: string;
   politeAnnouncement: string;
   assertiveAnnouncement: string;
+  readonly hasDeviceSecurityPin: boolean;
+  readonly hasSystemSecurityPin: boolean;
+  readonly hasConfiguredSecurityPin: boolean;
+  readonly hasOpenModal: boolean;
   liveClockNowMs: number;
   selectedBackupFile: File | null;
 
@@ -652,7 +660,11 @@ export interface StudioStoreContext {
   runConfirmedAction(): Promise<void>;
   getKnownDeviceConfigRev(subentryId: string): number;
   recordKnownDeviceConfigRev(subentryId: string, rev: number): void;
+  pruneKnownDeviceConfigRevs(validIds: ReadonlySet<string>): void;
   syncLiveClockTimer(): void;
+  syncDiscoveredBlePollTimer(): void;
+  clearComboboxState(id?: string): void;
+  cancelActiveSortableDrag(): void;
   registerTransientTimer(key: string, cancel: () => void): void;
   cancelTransientTimer(key: string): void;
   clearTransientTimers(): void;
@@ -662,9 +674,12 @@ export interface StudioStoreContext {
   applySectionHandoff(scrollId?: string, highlightIds?: readonly string[]): void;
   handleStudioRevMismatch(): void;
   announcePolite(message: string): void;
+  recordPoliteAnnouncementSilent(message: string): string;
   announceAssertive(message: string): void;
   showToast(message: string, isError?: boolean): void;
   dismissToast(): void;
+  pauseToastTimer(): void;
+  resumeToastTimer(): void;
   shouldIncludeLogs(): boolean;
   deviceHasView(viewId: DeviceViewId): boolean;
   onActiveDeviceChanged(

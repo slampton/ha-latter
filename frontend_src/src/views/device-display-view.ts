@@ -683,7 +683,6 @@ export function renderDeviceDisplayView(store: StudioStore): TemplateResult {
                     forId: "cfg-wallpaper_cycle_minutes",
                     control: html`<select
                       id="cfg-wallpaper_cycle_minutes"
-                      aria-label=${store.t("dev_display.rotation_interval_aria")}
                       .value=${live(String(wpCycle))}
                       @change=${(ev: Event) =>
                         void store.entity.setWallpaperRotation(

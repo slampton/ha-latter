@@ -278,9 +278,15 @@ function handleMockWsCall(hub: MockHubState, msg: Record<string, unknown>): unkn
       const pinVal = String(payload.pin || "").trim();
       const targetSub = String(payload.subentry_id || "");
       if (targetSub && hub.devices[targetSub]) {
-        hub.devices[targetSub]!.config.has_security_pin = Boolean(pinVal);
+        hub.devices[targetSub]!.config.has_device_security_pin = Boolean(pinVal);
+        hub.devices[targetSub]!.config.has_security_pin = Boolean(pinVal || hub.hasSecurityPin);
       } else {
         hub.hasSecurityPin = Boolean(pinVal);
+        for (const dev of Object.values(hub.devices)) {
+          dev.config.has_security_pin = Boolean(
+            dev.config.has_device_security_pin || hub.hasSecurityPin,
+          );
+        }
       }
     }
     return buildPayloadFromHub(hub, selectedSub);

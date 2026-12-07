@@ -1,5 +1,5 @@
 /**
- * TypeScript domain & Home Assistant panel types for Latter Studio (`STUDIO_REV = 55`).
+ * TypeScript domain & Home Assistant panel types for Latter Studio (`STUDIO_REV = 58`).
  */
 
 import type {
@@ -282,6 +282,7 @@ export interface DiscoveredBleCandidate {
   title: string;
   label?: string;
   kind?: string;
+  slug?: string;
   is_tracker: boolean;
   rssi: number | null;
   area_name?: string;
@@ -400,8 +401,8 @@ export interface DeviceConfig {
   screensaver_cycle_minutes?: number;
   screensaver_shuffle?: boolean;
   security_pin_policy?: SecurityPinPolicy | string;
-  security_pin?: string;
   has_security_pin?: boolean;
+  has_device_security_pin?: boolean;
   [key: string]: unknown;
 }
 

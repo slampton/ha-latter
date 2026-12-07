@@ -2402,10 +2402,17 @@ class LatterCoordinator:
         title_changed = False
         live_sub = self._live_subentry()
         if live_sub.title != live_name:
+            self._applied_options_snapshot = {
+                "title": live_name,
+                "data": dict(
+                    self._applied_options_snapshot.get("data", live_sub.data)
+                ),
+            }
             self.hass.config_entries.async_update_subentry(
                 self.entry, live_sub, title=live_name
             )
             self._live_subentry()
+            self.device_config_rev = max(1, self.device_config_rev + 1)
             title_changed = True
         return finalize_ha_device_name_sync(
             self, live_name, title_changed=title_changed

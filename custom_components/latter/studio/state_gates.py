@@ -70,6 +70,8 @@ class SubscriptionTokenSnapshot:
     ble_dirty_rev: int
     coordinator_ids: tuple[str, ...]
     controls_signature: tuple[tuple[Any, ...], ...]
+    ble_discovery_bucket: int = 0
+    volume_overrides_sig: tuple[tuple[str, str], ...] = ()
 
 
 class SectionTokenGate:
@@ -98,7 +100,11 @@ class SectionTokenGate:
             ),
             "discovered_latter_devices": reg_sys_tok,
             "ignored_latter_devices": reg_sys_tok,
-            "discovered_ble_devices": (snap.ble_dirty_rev, snap.coordinator_ids),
+            "discovered_ble_devices": (
+                snap.ble_dirty_rev,
+                snap.coordinator_ids,
+                snap.ble_discovery_bucket,
+            ),
             "ble_area_signatures": (
                 snap.system_config_rev,
                 snap.ble_dirty_rev,

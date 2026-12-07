@@ -677,3 +677,117 @@ async def test_sendspin_uses_config_entry_id_and_caches_ma_misses(
     assert resolve_calls == 1
 
     assert await hass.config_entries.async_unload(entry.entry_id) is True
+
+
+async def test_set_security_pin_inheritance_noop_clear_lockout_reset_and_ble_reject(
+    hass: Any, setup_latter_hub: Any
+) -> None:
+    """Verify has_device_security_pin vs System fallback, no-op clear, lockout reset, and BLE tag rejection."""
+    from custom_components.latter.const import STUDIO_REV
+    from custom_components.latter.hub_registry import get_system_config_rev
+    from custom_components.latter.studio.payload import build_studio_state_payload
+    from tests.helpers import call_ws, make_ws_connection
+
+    entry, sys_obj, coord = await setup_latter_hub(
+        hass, with_device=True, with_ble_tag=True
+    )
+    tag_coord = sys_obj.coordinators["sub_tag"]
+    conn = make_ws_connection(hass)
+
+    # 1) BLE tag rejected with not_supported
+    await call_ws(
+        hass,
+        conn,
+        1,
+        "latter/system/command",
+        command="set_security_pin",
+        payload={"subentry_id": tag_coord.subentry_id, "pin": "1234"},
+        studio_rev=STUDIO_REV,
+    )
+    assert conn.errors[-1][1] == "not_supported"
+    conn.errors.clear()
+
+    # 2) No-op clear when already unset does not bump config rev or write ""
+    sys_rev_0 = get_system_config_rev(hass)
+    dev_rev_0 = coord.device_config_rev
+    await call_ws(
+        hass,
+        conn,
+        2,
+        "latter/system/command",
+        command="set_security_pin",
+        payload={"clear": True},
+        studio_rev=STUDIO_REV,
+    )
+    assert not conn.errors
+    assert get_system_config_rev(hass) == sys_rev_0
+    assert CONF_SECURITY_PIN_HASH not in get_global_config(hass)
+
+    await call_ws(
+        hass,
+        conn,
+        3,
+        "latter/system/command",
+        command="set_security_pin",
+        payload={"subentry_id": coord.subentry_id, "clear": True},
+        studio_rev=STUDIO_REV,
+    )
+    assert not conn.errors
+    assert coord.device_config_rev == dev_rev_0
+
+    # 3) System PIN set -> device inherits has_security_pin=True while has_device_security_pin=False
+    await call_ws(
+        hass,
+        conn,
+        4,
+        "latter/system/command",
+        command="set_security_pin",
+        payload={"pin": "2468"},
+        studio_rev=STUDIO_REV,
+    )
+    assert not conn.errors
+    payload_inherited = build_studio_state_payload(hass, coord, include_catalog=False)
+    assert payload_inherited["config"]["has_security_pin"] is True
+    assert payload_inherited["config"]["has_device_security_pin"] is False
+
+    # 4) Lock out device & system trackers, then update Device PIN -> lockout cleared & has_device_security_pin=True
+    for _ in range(6):
+        coord.pin_lockout.record_failure(coord.subentry_id)
+        sys_obj.pin_lockout.record_failure("system")
+    assert coord.pin_lockout.is_locked_out(coord.subentry_id) is True
+    assert sys_obj.pin_lockout.is_locked_out("system") is True
+
+    await call_ws(
+        hass,
+        conn,
+        5,
+        "latter/system/command",
+        command="set_security_pin",
+        payload={"subentry_id": coord.subentry_id, "pin": "1357"},
+        studio_rev=STUDIO_REV,
+    )
+    assert not conn.errors
+    assert coord.pin_lockout.is_locked_out(coord.subentry_id) is False
+    assert sys_obj.pin_lockout.is_locked_out("system") is False
+    payload_override = build_studio_state_payload(hass, coord, include_catalog=False)
+    assert payload_override["config"]["has_security_pin"] is True
+    assert payload_override["config"]["has_device_security_pin"] is True
+
+    # 5) System PIN clear resets all trackers too
+    for _ in range(6):
+        coord.pin_lockout.record_failure(coord.subentry_id)
+        sys_obj.pin_lockout.record_failure("system")
+    await call_ws(
+        hass,
+        conn,
+        6,
+        "latter/system/command",
+        command="set_security_pin",
+        payload={"clear": True},
+        studio_rev=STUDIO_REV,
+    )
+    assert not conn.errors
+    assert coord.pin_lockout.is_locked_out(coord.subentry_id) is False
+    assert sys_obj.pin_lockout.is_locked_out("system") is False
+
+    assert await hass.config_entries.async_unload(entry.entry_id) is True

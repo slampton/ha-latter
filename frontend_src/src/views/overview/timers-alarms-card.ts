@@ -55,20 +55,8 @@ export function renderOverviewTimersAlarmsCard(
     store.entity.stageDeviceSetting("alarms_summary", serializeAlarmsSummary(next), focusId);
   };
 
-  const nowMs = Number.isFinite(store.liveClockNowMs) ? store.liveClockNowMs : Date.now();
-  const timerEndsMs = liveData.timer_ends_at ? Date.parse(liveData.timer_ends_at) : Number.NaN;
-  const liveTimerRemainingSec =
-    liveData.timer_running && Number.isFinite(timerEndsMs)
-      ? Math.max(0, Math.ceil((timerEndsMs - nowMs) / 1000))
-      : Math.max(0, Math.round(Number(liveData.timer_remaining_sec || 0)));
-
-  const stopwatchStartedMs = liveData.stopwatch_started_at
-    ? Date.parse(liveData.stopwatch_started_at)
-    : Number.NaN;
-  const liveStopwatchElapsedSec =
-    liveData.stopwatch_running && Number.isFinite(stopwatchStartedMs)
-      ? Math.max(0, Math.floor((nowMs - stopwatchStartedMs) / 1000))
-      : Math.max(0, Math.round(Number(liveData.stopwatch_elapsed_sec || 0)));
+  const liveTimerRemainingSec = store.activeTimerRemainingSec();
+  const liveStopwatchElapsedSec = store.activeStopwatchElapsedSec();
 
   const timerActive = Boolean(liveData.timer_running || liveData.timer_paused);
   const stopwatchActive = Boolean(liveData.stopwatch_running || liveData.stopwatch_paused);

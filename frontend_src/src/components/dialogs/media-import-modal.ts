@@ -9,7 +9,7 @@ import { focusSafe, html, live, nothing, type TemplateResult } from "../../lib/l
 import type { StudioStore } from "../../state/store.js";
 import { fmtNumber } from "../../utils/format.js";
 import { renderSvgIcon } from "../controls.js";
-import { createDialogBackdropHandlers } from "../controls/aria-helpers.js";
+import { createDialogBackdropHandlers, isDialogSuspended } from "../controls/aria-helpers.js";
 
 const ICON_FOLDER =
   "M10,4H4C2.89,4 2,4.89 2,6V18A2,2 0 0,0 4,20H20A2,2 0 0,0 22,18V8C22,6.89 21.1,6 20,6H12L10,4Z";
@@ -23,6 +23,10 @@ export function renderMediaImportDialog(store: StudioStore): TemplateResult {
       store.entity.closeMediaImportModal();
     }
   };
+  const onClose = (ev: Event): void => {
+    if (isDialogSuspended(ev)) return;
+    close();
+  };
   const backdrop = createDialogBackdropHandlers(close, () => store.mediaImportModal.importing);
 
   if (!modal.open) {
@@ -34,7 +38,7 @@ export function renderMediaImportDialog(store: StudioStore): TemplateResult {
         if (modal.importing) ev.preventDefault();
         else close();
       }}
-      @close=${close}
+      @close=${onClose}
       @pointerdown=${backdrop.onPointerDown}
       @click=${backdrop.onClick}
       class="studio-dialog photo-dialog"
@@ -104,7 +108,7 @@ export function renderMediaImportDialog(store: StudioStore): TemplateResult {
       if (modal.importing) ev.preventDefault();
       else close();
     }}
-    @close=${close}
+    @close=${onClose}
     @pointerdown=${backdrop.onPointerDown}
     @click=${backdrop.onClick}
     class="studio-dialog photo-dialog"
@@ -136,6 +140,12 @@ export function renderMediaImportDialog(store: StudioStore): TemplateResult {
       </div>
 
       <p class="dialog-text">${store.t("media_import.subtitle")}</p>
+
+      ${store.modalError
+        ? html`<div role="alert" class="alert alert-danger">
+            <div class="alert-body"><span>${store.modalError}</span></div>
+          </div>`
+        : nothing}
 
       ${modal.error
         ? html`<div role="alert" class="alert alert-error">
@@ -263,7 +273,10 @@ export function renderMediaImportDialog(store: StudioStore): TemplateResult {
                         })}
                       </div>
                       ${totalImagePages > 1
-                        ? html`<div class="photo-pagination" role="navigation" aria-label="Pages">
+                        ? html`<nav
+                            aria-label=${store.t("common.pagination_nav_aria")}
+                            class="photo-pagination"
+                          >
                             <span class="row-description">
                               ${store.t("photos.page_status", {
                                 start: fmtNumber((curPage - 1) * MEDIA_PAGE_SIZE + 1, store.hass, 0),
@@ -307,7 +320,7 @@ export function renderMediaImportDialog(store: StudioStore): TemplateResult {
                                 ${store.t("photos.next_page")}
                               </button>
                             </div>
-                          </div>`
+                          </nav>`
                         : nothing}`
                     : nothing}`}
       </div>
@@ -340,6 +353,7 @@ export function renderMediaImportDialog(store: StudioStore): TemplateResult {
               <button
                 type="button"
                 id="btn-media-new-col-from-folder"
+                aria-pressed=${modal.useNewFolderCollection ? "true" : "false"}
                 ?disabled=${modal.importing}
                 @click=${() => {
                   const nextOn = !modal.useNewFolderCollection;
@@ -350,7 +364,7 @@ export function renderMediaImportDialog(store: StudioStore): TemplateResult {
                   };
                   store.host.requestUpdate();
                 }}
-                class="btn ${modal.useNewFolderCollection ? "btn-primary" : "btn-secondary"} btn-compact"
+                class="btn btn-secondary btn-compact"
               >
                 ${store.t("media_import.new_from_folder")}
               </button>

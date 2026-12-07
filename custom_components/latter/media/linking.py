@@ -720,13 +720,53 @@ def async_refresh_ma_link(hass: HomeAssistant, coordinator: Any) -> str:
 
 
 @callback
-def async_set_ma_player_link(hass: HomeAssistant, coordinator: Any, ma_entity_id: str) -> None:
-    """Save the Device's Music Assistant player link to its subentry and re-resolve."""
-    coordinator.update_device_config(
-        {**coordinator.device_data, CONF_MA_PLAYER_ENTITY: ma_entity_id},
+def _persist_ma_link_config(
+    coord: Any,
+    ma_entity_id: str,
+    *,
+    bump_prefs_seq: bool,
+    task_name: str,
+    on_applied: Callable[[], Any] | None = None,
+) -> None:
+    """Persist `CONF_MA_PLAYER_ENTITY` immediately when unlocked, or serialize behind `config_lock`."""
+    lock = getattr(coord, "config_lock", None)
+    if (
+        lock is not None
+        and lock.locked()
+        and hasattr(coord, "create_background_task")
+        and hasattr(coord, "async_mutate_device_config")
+    ):
+
+        async def _deferred() -> None:
+            await coord.async_mutate_device_config(
+                lambda cur: {**cur, CONF_MA_PLAYER_ENTITY: ma_entity_id},
+                bump_prefs_seq=bump_prefs_seq,
+                mark_applied=True,
+            )
+            if on_applied is not None:
+                on_applied()
+
+        coord.create_background_task(_deferred(), task_name)
+        return
+    coord.update_device_config(
+        {**coord.device_data, CONF_MA_PLAYER_ENTITY: ma_entity_id},
+        bump_prefs_seq=bump_prefs_seq,
         mark_applied=True,
     )
-    async_refresh_ma_link(hass, coordinator)
+    if on_applied is not None:
+        on_applied()
+
+
+@callback
+def async_set_ma_player_link(hass: HomeAssistant, coordinator: Any, ma_entity_id: str) -> None:
+    """Save the Device's Music Assistant player link to its subentry and re-resolve."""
+    _persist_ma_link_config(
+        coordinator,
+        ma_entity_id,
+        bump_prefs_seq=True,
+        task_name=f"latter_set_ma_link_{getattr(coordinator, 'subentry_id', 'device')}",
+        on_applied=lambda: async_refresh_ma_link(hass, coordinator),
+    )
 
 
 @callback
@@ -765,10 +805,11 @@ def _heal_single_coordinator_ma_link(
     )
     if should_persist and resolved_ma:
         _LOGGER.info("Updated Music Assistant player link for '%s': %s", getattr(coord, "device_slug", local_spk), resolved_ma)
-        coord.update_device_config(
-            {**coord.device_data, CONF_MA_PLAYER_ENTITY: resolved_ma},
+        _persist_ma_link_config(
+            coord,
+            resolved_ma,
             bump_prefs_seq=False,
-            mark_applied=True,
+            task_name=f"latter_heal_ma_link_{getattr(coord, 'subentry_id', 'device')}",
         )
 
     active_spk = str(getattr(coord, "active_speaker", "") or "")
