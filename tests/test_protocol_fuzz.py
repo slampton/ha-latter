@@ -170,19 +170,38 @@ class TestBleAreaScoring(unittest.TestCase):
     """BLE Area hysteresis, silence decay constants, deadband, and path-loss distance math."""
 
     def test_silence_decay_and_hysteresis_takeover(self) -> None:
-        decayed_a = -58.0 - ble_math.SILENCE_DECAY_DB_PER_S * max(0.0, 9.0 - ble_math.SILENCE_GRACE_SECONDS)
-        self.assertAlmostEqual(decayed_a, -58.0 - 7.0 * 1.5)
-        decision = ble_math.decide_area({"area_a": decayed_a, "area_b": -64.0}, "area_a", 9.0, last_switch=0.0)
+        # 1 missed 6 s standby burst (age 12.5 s < 18 s STALE_PROXY_SECONDS) keeps a stronger
+        # winning Area locked against a weaker cross-floor/adjacent Area without ping-ponging.
+        self.assertLess(12.5, ble_math.STALE_PROXY_SECONDS)
+        decayed_missed_burst = -58.0 - ble_math.SILENCE_DECAY_DB_PER_S * max(
+            0.0, 12.5 - ble_math.SILENCE_GRACE_SECONDS
+        )
+        self.assertAlmostEqual(decayed_missed_burst, -58.0 - 6.0 * 1.0)
+        hold_decision = ble_math.decide_area(
+            {"area_a": decayed_missed_burst, "area_b": -72.0}, "area_a", 12.5, last_switch=0.0
+        )
+        assert hold_decision is not None
+        self.assertEqual(hold_decision.best_area_id, "area_a")
+        self.assertFalse(hold_decision.switch)
+
+        # Sustained silence eventually lets an adjacent Area take over once hysteresis clears.
+        decayed_a = -58.0 - ble_math.SILENCE_DECAY_DB_PER_S * max(
+            0.0, 16.5 - ble_math.SILENCE_GRACE_SECONDS
+        )
+        self.assertAlmostEqual(decayed_a, -58.0 - 10.0 * 1.0)
+        decision = ble_math.decide_area({"area_a": decayed_a, "area_b": -64.0}, "area_a", 16.5, last_switch=0.0)
         assert decision is not None
         self.assertEqual(decision.best_area_id, "area_b")
         self.assertFalse(decision.switch)
 
-        decayed_a2 = -58.0 - ble_math.SILENCE_DECAY_DB_PER_S * max(0.0, 10.0 - ble_math.SILENCE_GRACE_SECONDS)
-        decision = ble_math.decide_area({"area_a": decayed_a2, "area_b": -64.0}, "area_a", 10.0, last_switch=0.0)
+        decayed_a2 = -58.0 - ble_math.SILENCE_DECAY_DB_PER_S * max(
+            0.0, 17.5 - ble_math.SILENCE_GRACE_SECONDS
+        )
+        decision = ble_math.decide_area({"area_a": decayed_a2, "area_b": -64.0}, "area_a", 17.5, last_switch=0.0)
         assert decision is not None
         self.assertTrue(decision.switch)
         self.assertEqual(decision.best_area_id, "area_b")
-        self.assertGreater(12.5, ble_math.STALE_PROXY_SECONDS)
+        self.assertGreater(18.5, ble_math.STALE_PROXY_SECONDS)
 
     def test_cross_floor_penalty(self) -> None:
         self.assertAlmostEqual(ble_math.CROSS_FLOOR_ATTENUATION_DB, 6.0)

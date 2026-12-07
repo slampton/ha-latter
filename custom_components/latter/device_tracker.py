@@ -59,6 +59,12 @@ class LatterBleDeviceTracker(TrackerEntity):
         """Initialize the BLE device tracker under its Latter `DeviceEntry`."""
         self.coordinator = coordinator
         self._attr_unique_id = f"{coordinator.subentry_id}_ble_tracker"
+        self._last_written_snapshot: tuple[Any, ...] | None = None
+
+    @property
+    def force_update(self) -> bool:
+        """Only write state changes when tracker state or attributes actually change."""
+        return False
 
     @property
     def device_info(self) -> DeviceInfo:
@@ -132,7 +138,30 @@ class LatterBleDeviceTracker(TrackerEntity):
         """Accept in-place entity_id renames without tearing down subscriptions."""
         super().async_entity_id_changed(old_entity_id)
 
+    def _build_state_snapshot(self) -> tuple[Any, ...]:
+        """Return a comparable snapshot of tracker zones and attributes to skip no-op writes."""
+        zones = self.in_zones
+        _, attrs = self.coordinator.get_current_area_and_distance()
+        return (
+            tuple(zones) if zones is not None else None,
+            attrs["area_id"],
+            attrs["area_name"],
+            attrs["floor_id"],
+            attrs["floor_name"],
+            attrs["closest_proxy"],
+            attrs["distance_m"],
+            attrs["rssi"],
+            attrs["match_method"],
+            attrs["assigned_person"],
+            attrs["last_seen"],
+            attrs["area_last_seen"],
+        )
+
     @callback
     def _handle_tracker_update(self) -> None:
-        """Write updated tracker state to Home Assistant."""
+        """Write updated tracker state to Home Assistant only when tracker data changed."""
+        snap = self._build_state_snapshot()
+        if snap == self._last_written_snapshot:
+            return
+        self._last_written_snapshot = snap
         self.async_write_ha_state()

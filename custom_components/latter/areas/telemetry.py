@@ -49,6 +49,7 @@ from ..protocol_policy import activity_payload
 from ..protocol_specs import DEFAULT_HOME_CATEGORIES, parse_home_categories
 from .catalogs import get_area_available_domains, get_area_entities
 from .curation import (
+    AREA_CONTROL_DOMAINS,
     compute_climate_caps,
     compute_vacuum_caps,
     extract_climate_temps,
@@ -102,6 +103,11 @@ def _is_relevant_area_sensor(
         return True
     unit = str(attrs.get("unit_of_measurement") or "").strip().lower()
     return unit in _RELEVANT_AREA_SENSOR_UNITS
+
+
+def _is_area_control_change(changed_eid: str) -> bool:
+    """Return True for registry rebuilds (`""`) or entities in `AREA_CONTROL_DOMAINS`."""
+    return not changed_eid or changed_eid.split(".", 1)[0] in AREA_CONTROL_DOMAINS
 
 
 @callback
@@ -675,7 +681,8 @@ def _build_active_area_listener(
                 if _is_relevant_area_sensor(coordinator.hass, changed_eid, lux_ent):
                     _invalidate_area_domain(coordinator)
                 return
-            schedule_area_push()
+            if _is_area_control_change(changed_eid):
+                schedule_area_push()
 
         unsubs_area.append(
             idx.register_area_listener(listen_area_id, _on_indexed_area_change)

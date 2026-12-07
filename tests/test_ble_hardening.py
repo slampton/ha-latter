@@ -429,3 +429,69 @@ async def test_dump_ble_diagnostics_per_device_overrides_and_unrecorded_timestam
     assert coord.ble_away_timeout_s == 180
 
     assert await hass.config_entries.async_unload(entry.entry_id) is True
+
+
+async def test_device_tracker_no_force_update_and_area_index_ignores_non_control_domains(
+    hass: Any, setup_latter_hub: Any
+) -> None:
+    """Verify LatterBleDeviceTracker disables force_update, dedupes no-op updates, and AreaStateIndex ignores device_tracker."""
+    from unittest.mock import patch
+
+    from custom_components.latter.hub_registry import get_area_state_index
+
+    ensure_area(hass, "Garage", area_id="garage")
+    entry, _sys_obj, coord = await setup_latter_hub(
+        hass,
+        with_device=True,
+        extra_device_data={"default_area": "garage"},
+    )
+    coord.async_set_active_area("garage", sync_device_registry=False)
+    await hass.async_block_till_done()
+
+    # 1) LatterBleDeviceTracker overrides TrackerEntity.force_update -> False and skips identical writes
+    tracker_ent = LatterBleDeviceTracker(coord)
+    tracker_ent.hass = hass
+    assert tracker_ent.force_update is False
+    write_calls: list[int] = []
+    with patch.object(tracker_ent, "async_write_ha_state", side_effect=lambda: write_calls.append(1)):
+        tracker_ent._handle_tracker_update()
+        tracker_ent._handle_tracker_update()
+        tracker_ent._handle_tracker_update()
+        assert len(write_calls) == 1
+
+        ensure_area(hass, "Kitchen", area_id="kitchen")
+        coord.async_set_active_area("kitchen", sync_device_registry=False)
+        tracker_ent._handle_tracker_update()
+        assert len(write_calls) == 2
+
+    # 2) AreaStateIndex ignores device_tracker.* changes in active Area (preventing 5 Hz feedback loops),
+    #    while still scheduling pushes for AREA_CONTROL_DOMAINS (e.g. light.*).
+    coord.async_set_active_area("garage", sync_device_registry=False)
+    register_entity(
+        hass,
+        "device_tracker.pocket_assistant",
+        platform=DOMAIN,
+        config_entry_id=entry.entry_id,
+        area_id="garage",
+        original_name="Pocket Assistant",
+    )
+    register_entity(
+        hass,
+        "light.garage_overhead",
+        platform="test",
+        area_id="garage",
+        original_name="Garage Overhead",
+    )
+    idx = get_area_state_index(hass)
+    idx.rebuild()
+
+    notify_calls: list[int] = []
+    with patch.object(coord, "schedule_debounced_notify", side_effect=lambda: notify_calls.append(1)):
+        hass.states.async_set("device_tracker.pocket_assistant", "home")
+        hass.states.async_set("device_tracker.pocket_assistant", "not_home")
+        assert notify_calls == []
+
+        hass.states.async_set("light.garage_overhead", "on")
+        assert len(notify_calls) >= 1
+
+    assert await hass.config_entries.async_unload(entry.entry_id) is True
