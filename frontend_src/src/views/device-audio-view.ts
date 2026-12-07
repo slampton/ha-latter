@@ -30,7 +30,7 @@ export function renderDeviceAudioView(store: StudioStore): TemplateResult {
 
   const voiceItems = store.entity.getSectionItems("voice");
   const voicePrimary = voiceItems.filter((it) => {
-    if (it.domain === "assist_satellite") return false;
+    if (it.domain === "assist_satellite" || it.domain === "timer_list") return false;
     const k = it.key || it.pref_key || (it.entity_id ? it.entity_id.split(".").pop() || "" : "");
     if (k === "va_visual_profile" || k.endsWith("_visual_profile")) return false;
     if (k === "wake_word_mode" || k.endsWith("_wake_word_mode")) return false;

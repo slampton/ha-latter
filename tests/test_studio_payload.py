@@ -101,6 +101,15 @@ class TestEntitySections(unittest.TestCase):
             ),
             "voice",
         )
+        self.assertEqual(
+            self.classify(
+                "timer_list.desk_display_timers",
+                "Timers",
+                domain="timer_list",
+                key="timers",
+            ),
+            "voice",
+        )
 
     def test_device_prefix_never_decides(self) -> None:
         self.assertEqual(

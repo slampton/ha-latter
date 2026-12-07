@@ -137,7 +137,7 @@ def classify_esphome_entity_section(
     device_object_prefixes: tuple[str, ...] = (),
 ) -> str:
     """Classify an ESPHome entity into a focused section ID."""
-    if domain == "assist_satellite" or (
+    if domain in ("assist_satellite", "timer_list") or (
         domain == "select" and (translation_key or "") in ASSIST_SATELLITE_TRANSLATION_KEYS
     ):
         return "voice"
