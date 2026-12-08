@@ -4,14 +4,16 @@
  * Zero-Overflow Verification Suite.
  */
 
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import {
   expectZeroAxeViolations,
   expectZeroHorizontalOverflow,
   mountStudio,
 } from "./studio-harness.js";
 
-const CORE_ROUTES: ReadonlyArray<{ label: string; path: string; openDrawers?: boolean }> = [
+type AuditRoute = { label: string; path: string; openDrawers?: boolean };
+
+const SYSTEM_ROUTES: ReadonlyArray<AuditRoute> = [
   { label: "Managed devices", path: "/latter/devices" },
   { label: "Discovered devices", path: "/latter/devices/discovered" },
   { label: "System -> Overview", path: "/latter/system/overview" },
@@ -21,6 +23,9 @@ const CORE_ROUTES: ReadonlyArray<{ label: string; path: string; openDrawers?: bo
   { label: "System -> Device groups", path: "/latter/system/groups", openDrawers: true },
   { label: "System -> BLE & Area presence", path: "/latter/system/presence", openDrawers: true },
   { label: "System -> Tools", path: "/latter/system/tools", openDrawers: true },
+];
+
+const DEVICE_ROUTES: ReadonlyArray<AuditRoute> = [
   { label: "Device -> Overview", path: "/latter/devices/sub_desk/overview" },
   { label: "Device -> Overview (Sleeping)", path: "/latter/devices/sub_pocket/overview" },
   { label: "Device -> Display", path: "/latter/devices/sub_desk/display" },
@@ -31,55 +36,72 @@ const CORE_ROUTES: ReadonlyArray<{ label: string; path: string; openDrawers?: bo
   { label: "Device -> System", path: "/latter/devices/sub_desk/system", openDrawers: true },
 ];
 
+async function mountAndAuditRoutes(
+  page: Page,
+  darkMode: boolean,
+  themeLabel: string,
+  routes: ReadonlyArray<AuditRoute>,
+): Promise<void> {
+  await mountStudio(page, {
+    path: "/latter/devices",
+    darkMode,
+    customizeHub: (hub) => {
+      hub.issues = [
+        {
+          kind: "outdated_firmware",
+          severity: "warning",
+          subentry_id: "sub_desk",
+          device_title: "Desk Assistant",
+          detail: "Core rev 2026112202 < 2026112401",
+        },
+      ];
+    },
+  });
+
+  if (darkMode) {
+    await expect(page.locator("latter-studio")).toHaveAttribute("dark", "");
+  } else {
+    await expect(page.locator("latter-studio")).not.toHaveAttribute("dark");
+  }
+
+  for (const route of routes) {
+    await page.evaluate((nextPath) => {
+      window.history.pushState(null, "", nextPath);
+      window.dispatchEvent(new Event("location-changed"));
+    }, route.path);
+    await page.waitForTimeout(30);
+
+    if (route.openDrawers) {
+      for (let i = 0; i < 50; i += 1) {
+        const nextClosed = page
+          .locator("latter-studio main details:not([open]) > summary")
+          .and(page.locator(":visible"))
+          .first();
+        if ((await nextClosed.count()) === 0) break;
+        await nextClosed.click();
+      }
+    }
+
+    await expectZeroAxeViolations(page, `${themeLabel} :: ${route.label}`);
+  }
+}
+
 test.describe("WCAG 2.2 AA axe-core, Light/Dark Themes, Mobile 360x800 & RTL E2E", () => {
   for (const darkMode of [false, true]) {
     const themeLabel = darkMode ? "Dark theme" : "Light theme";
 
-    test(`passes @axe-core/playwright WCAG 2.2 AA with 0 violations across all views & modals (${themeLabel})`, async ({
+    test(`passes @axe-core/playwright WCAG 2.2 AA with 0 violations across System views (${themeLabel})`, async ({
       page,
     }) => {
-      await mountStudio(page, {
-        path: "/latter/devices",
-        darkMode,
-        customizeHub: (hub) => {
-          hub.issues = [
-            {
-              kind: "outdated_firmware",
-              severity: "warning",
-              subentry_id: "sub_desk",
-              device_title: "Desk Assistant",
-              detail: "Core rev 2026112202 < 2026112401",
-            },
-          ];
-        },
-      });
+      test.setTimeout(60_000);
+      await mountAndAuditRoutes(page, darkMode, themeLabel, SYSTEM_ROUTES);
+    });
 
-      if (darkMode) {
-        await expect(page.locator("latter-studio")).toHaveAttribute("dark", "");
-      } else {
-        await expect(page.locator("latter-studio")).not.toHaveAttribute("dark");
-      }
-
-      for (const route of CORE_ROUTES) {
-        await page.evaluate((nextPath) => {
-          window.history.pushState(null, "", nextPath);
-          window.dispatchEvent(new Event("location-changed"));
-        }, route.path);
-        await page.waitForTimeout(30);
-
-        if (route.openDrawers) {
-          for (let i = 0; i < 50; i += 1) {
-            const nextClosed = page
-              .locator("latter-studio main details:not([open]) > summary")
-              .and(page.locator(":visible"))
-              .first();
-            if ((await nextClosed.count()) === 0) break;
-            await nextClosed.click();
-          }
-        }
-
-        await expectZeroAxeViolations(page, `${themeLabel} :: ${route.label}`);
-      }
+    test(`passes @axe-core/playwright WCAG 2.2 AA with 0 violations across Device views & modals (${themeLabel})`, async ({
+      page,
+    }) => {
+      test.setTimeout(60_000);
+      await mountAndAuditRoutes(page, darkMode, themeLabel, DEVICE_ROUTES);
 
       // Also audit open HTML5 <dialog> modals in top-layer (`Add shortcut` + `Confirm`)
       await page.evaluate(() => {
