@@ -9,7 +9,7 @@ Turnkey Home Assistant integration and **Latter Studio** control plane for ESPHo
 [![License](https://img.shields.io/badge/License-Apache%202.0-green.svg)](LICENSE)
 <!-- ha-marketplace:exclude-end -->
 
-Most ESPHome display projects hardcode entity IDs into YAML or focus on a single screen—renaming a light, switching a speaker, or carrying a display into another Area means editing YAML and reflashing. Latter keeps that configuration in Home Assistant instead: flash once from your browser, configure everything live in **Latter Studio**, and let every device adapt automatically to the Area it is in.
+Most ESPHome display projects hardcode entity IDs into YAML or focus on a single screen. Renaming a light, switching a speaker, or carrying a display into another Area means editing YAML and reflashing. Latter keeps that configuration in Home Assistant instead: flash once from your browser, configure everything live in **Latter Studio**, and let every device adapt automatically to the Area it is in.
 
 <!-- TODO(v0.9.0): Add Desk Assistant + 5-device hero photo here once captured -->
 <!-- ![Latter running across Desk Assistant and supported handhelds](docs/media/latter-hardware-hero.jpg) -->
