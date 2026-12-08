@@ -460,6 +460,12 @@ def _normalize_group_config_value(key: str, val: Any) -> Any:
         return normalize_pinned_items(val, strict=False)
     if key == CONF_PINNED_PAGE_TITLES:
         return normalize_pinned_page_titles(val, strict=False)
+    spec = DEVICE_PREF_SPEC_MAP.get(key)
+    if spec is not None and spec.domain == "select" and spec.options:
+        sval = str(val).strip()
+        if sval not in spec.options:
+            return spec.default
+        return sval
     return val
 
 

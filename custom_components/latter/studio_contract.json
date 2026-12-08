@@ -1,6 +1,6 @@
 {
   "studio_contract": {
-    "studio_rev": 59,
+    "studio_rev": 60,
     "group_drift_exempt_keys": [
       "manual_brightness",
       "day_brightness",

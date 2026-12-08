@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 from typing import Any
 
+import pytest
+
 from custom_components.latter.const import (
     CONF_DEVICE_GROUPS,
     STUDIO_REV,
@@ -657,3 +659,52 @@ async def test_group_baseline_reset_releases_system_lock_and_batch_setting_paral
     assert coord1.device_data.get("glass_style") == "Dark"
     assert coord2.device_data.get("glass_style") == "Dark"
     assert await hass.config_entries.async_unload(entry.entry_id) is True
+
+
+def test_va_visual_profile_10_options_and_stale_group_coercion() -> None:
+    """Verify D-095: 10 canonical VA profiles validate cleanly and retired group options coerce to Nebula."""
+    from custom_components.latter.groups.device_groups import _normalize_group_entry
+    from custom_components.latter.studio.settings_cleaners import (
+        SettingsScopeError,
+        clean_device_settings,
+    )
+
+    canonical = (
+        "Nebula",
+        "Solaris",
+        "Rings",
+        "Aether",
+        "Reticle",
+        "Filament",
+        "Mirage",
+        "Ridge",
+        "Bloom",
+        "Rim Aura",
+    )
+    for opt in canonical:
+        cleaned = clean_device_settings({"va_visual_profile": opt})
+        assert cleaned["va_visual_profile"] == opt
+
+    for retired in ("Light Bar", "Dot Wave"):
+        with pytest.raises(SettingsScopeError):
+            clean_device_settings({"va_visual_profile": retired})
+
+        normalized = _normalize_group_entry(
+            {
+                "id": "custom_va_test",
+                "name": "Custom VA",
+                "include_display": True,
+                "device_config": {"va_visual_profile": retired},
+            }
+        )
+        assert normalized["device_config"]["va_visual_profile"] == "Nebula"
+
+    preserved = _normalize_group_entry(
+        {
+            "id": "custom_va_keep",
+            "name": "Custom VA Keep",
+            "include_display": True,
+            "device_config": {"va_visual_profile": "Rim Aura"},
+        }
+    )
+    assert preserved["device_config"]["va_visual_profile"] == "Rim Aura"

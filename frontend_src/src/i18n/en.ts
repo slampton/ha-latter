@@ -1810,8 +1810,13 @@ export const PREF_OPTION_LABELS: Readonly<Record<string, string>> = {
   Nebula: "Nebula",
   Solaris: "Solaris",
   Rings: "Rings",
-  "Light Bar": "Light bar",
-  "Dot Wave": "Dot wave",
+  Aether: "Aether",
+  Reticle: "Reticle",
+  Filament: "Filament",
+  Mirage: "Mirage",
+  Ridge: "Ridge",
+  Bloom: "Bloom",
+  "Rim Aura": "Rim aura",
 
   // Home, start screen, clock & calendar
   Home: "Home",
