@@ -171,6 +171,63 @@ export const CALENDAR_WEEK_START_OPTIONS: ReadonlyArray<string> =
 export const MAX_WORLD_CLOCKS = 4;
 export const DEFAULT_ALARMS_SUMMARY = "07:00|0|1;08:30|0|2;09:00|0|2";
 
+export interface WakeWordModelMeta {
+  readonly sensKey: string;
+  readonly cutoffKey: string;
+  readonly wakeWordName: string;
+  readonly presets: Readonly<{
+    "Slightly sensitive": number;
+    "Moderately sensitive": number;
+    "Very sensitive": number;
+  }>;
+}
+
+export const WAKE_WORD_CUTOFF_MIN = 77;
+export const WAKE_WORD_CUTOFF_MAX = 254;
+
+/**
+ * Per-model micro_wake_word sensitivity presets (quantized uint8 cutoffs matching
+ * Home Assistant Voice PE and upstream manifests, D-096).
+ */
+export const WAKE_WORD_MODELS: ReadonlyArray<WakeWordModelMeta> = [
+  {
+    sensKey: "ww_sens_okay_nabu",
+    cutoffKey: "ww_cutoff_okay_nabu",
+    wakeWordName: "Okay Nabu",
+    presets: { "Slightly sensitive": 217, "Moderately sensitive": 176, "Very sensitive": 143 },
+  },
+  {
+    sensKey: "ww_sens_hey_luna",
+    cutoffKey: "ww_cutoff_hey_luna",
+    wakeWordName: "Hey Luna",
+    presets: { "Slightly sensitive": 247, "Moderately sensitive": 235, "Very sensitive": 212 },
+  },
+  {
+    sensKey: "ww_sens_hey_jarvis",
+    cutoffKey: "ww_cutoff_hey_jarvis",
+    wakeWordName: "Hey Jarvis",
+    presets: { "Slightly sensitive": 247, "Moderately sensitive": 235, "Very sensitive": 212 },
+  },
+  {
+    sensKey: "ww_sens_hey_mycroft",
+    cutoffKey: "ww_cutoff_hey_mycroft",
+    wakeWordName: "Hey Mycroft",
+    presets: { "Slightly sensitive": 253, "Moderately sensitive": 242, "Very sensitive": 237 },
+  },
+  {
+    sensKey: "ww_sens_alexa",
+    cutoffKey: "ww_cutoff_alexa",
+    wakeWordName: "Alexa",
+    presets: { "Slightly sensitive": 230, "Moderately sensitive": 217, "Very sensitive": 199 },
+  },
+];
+
+export const WAKE_WORD_BY_SENS_KEY: Readonly<Record<string, WakeWordModelMeta>> =
+  Object.fromEntries(WAKE_WORD_MODELS.map((m) => [m.sensKey, m]));
+
+export const WAKE_WORD_BY_CUTOFF_KEY: Readonly<Record<string, WakeWordModelMeta>> =
+  Object.fromEntries(WAKE_WORD_MODELS.map((m) => [m.cutoffKey, m]));
+
 export const RETURN_TO_HOME_TIMEOUT_OPTIONS: ReadonlyArray<string> =
   DEVICE_PREF_SPECS_MAP.return_to_home_timeout?.options ?? [];
 

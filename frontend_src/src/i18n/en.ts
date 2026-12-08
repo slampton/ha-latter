@@ -523,6 +523,25 @@ export const EN_STRINGS = {
   "batch.cat_power": "Power",
   "batch.cat_presence": "Presence",
   "batch.cat_system": "System",
+  "batch.sub_brightness": "Brightness",
+  "batch.sub_screensaver": "Screensaver",
+  "batch.sub_colors_wallpapers": "Colors & wallpapers",
+  "batch.sub_voice_visuals": "Voice assistant",
+  "batch.sub_home_screen": "Home screen",
+  "batch.sub_clock_time": "Time & clock",
+  "batch.sub_calendar": "Calendar",
+  "batch.sub_music": "Music",
+  "batch.sub_cameras": "Cameras",
+  "batch.sub_weather_sky": "Sky & weather",
+  "batch.sub_apps_launchers": "Apps & launchers",
+  "batch.sub_voice_assistant": "Voice assistant",
+  "batch.sub_wake_word_sensitivity": "Wake word sensitivity",
+  "batch.sub_sound_playback": "Sound & playback",
+  "batch.sub_sleep_wake": "Sleep & wake",
+  "batch.sub_dnd_notifications": "Do not disturb & notifications",
+  "batch.sub_bedtime": "Bedtime mode",
+  "batch.sub_area_tracking": "Area tracking",
+  "batch.sub_security": "Security",
   "batch.staged_count": "{count} staged",
   "batch.staged_badge": "Staged",
   "batch.mixed_badge": "Mixed",
@@ -1508,6 +1527,11 @@ export const EN_STRINGS = {
   "dev_audio.vfm_delay_desc":
     "How long a BLE-detected Area stays stable before moving the Device (3 to 60 seconds).",
   "dev_audio.ww_sensitivity_summary": "Wake word sensitivity (per model)",
+  "dev_audio.ww_active_chip": "Active",
+  "dev_audio.ww_sensitivity_hint":
+    "Higher probability cutoffs require stronger confidence and reduce false wakes (254 / 0.996 is strictest). Presets match Home Assistant Voice PE.",
+  "dev_audio.ww_cutoff_desc":
+    "Quantized probability cutoff (77 to 254; higher is less sensitive).",
   "dev_audio.default_speaker_label": "Default speaker",
   "dev_audio.default_speaker_desc":
     "Primary speaker controlled from Music and Home when this Device starts up.",
@@ -1653,7 +1677,7 @@ export const EN_STRINGS = {
 export type StudioTranslationKey = keyof typeof EN_STRINGS;
 
 /**
- * Sentence-case labels for all 80 `DevicePrefSpec` keys + group/device setting keys.
+ * Sentence-case labels for all 85 `DevicePrefSpec` keys + group/device setting keys.
  */
 export const PREF_LABELS: Readonly<Record<string, string>> = {
   wake_word_mode: "Wake word mode",
@@ -1709,6 +1733,11 @@ export const PREF_LABELS: Readonly<Record<string, string>> = {
   ww_sens_hey_jarvis: "Hey Jarvis sensitivity",
   ww_sens_hey_mycroft: "Hey Mycroft sensitivity",
   ww_sens_alexa: "Alexa sensitivity",
+  ww_cutoff_okay_nabu: "Okay Nabu custom cutoff",
+  ww_cutoff_hey_luna: "Hey Luna custom cutoff",
+  ww_cutoff_hey_jarvis: "Hey Jarvis custom cutoff",
+  ww_cutoff_hey_mycroft: "Hey Mycroft custom cutoff",
+  ww_cutoff_alexa: "Alexa custom cutoff",
   wake_screen_on_assist: "Wake screen on Assist",
   alert_volume: "Alert volume",
   volume_step_size: "Local volume step",

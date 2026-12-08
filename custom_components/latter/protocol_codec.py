@@ -775,7 +775,7 @@ def pack_device_prefs_fields(
     acked_boot_id: int = 0,
     acked_client_seq: int = 0,
 ) -> tuple[Any, ...]:
-    """Return the ordered body fields (`indices 3..89`) for Protocol v3 `device_prefs`."""
+    """Return the ordered body fields (`indices 3..94`) for Protocol v3 `device_prefs`."""
     home_enabled = bool(resolve_device_pref_value(cfg, "home_screen_enabled"))
     clean_hex = str(custom_color_hex or "").strip().upper()
     if clean_hex and not _HEX_RGB_RE.fullmatch(clean_hex):

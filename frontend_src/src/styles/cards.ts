@@ -256,7 +256,9 @@ export const CARD_STYLES = css`
     font-size:var(--studio-font-body);
     font-weight: var(--studio-weight-medium);
   }
-  .card-content > .subsection-title:first-child { padding-block-start: 0; border-block-start: none; }
+  .card-content > .subsection-title:first-child,
+  .card-content > .settings-list:first-child > .subsection-title:first-child,
+  #system-controls-list > .settings-list:first-child > .subsection-title:first-child { padding-block-start: 0; border-block-start: none; }
   .lux-bounds-row {
     display: flex;
     align-items: safe center;

@@ -49,6 +49,7 @@ import {
   parseDeviceRuntimeTelemetryRows,
   renderDeviceSystemView,
 } from "../../src/views/device-system-view.js";
+import { renderBatchControlsCard } from "../../src/views/groups/batch-controls.js";
 import {
   deriveGroupCapabilities,
   renderGroupBaselineDrawer,
@@ -103,6 +104,9 @@ function flattenWithDirectives(node: unknown): string {
       return out;
     }
     if (tpl._$litDirective$ && Array.isArray(tpl.values)) {
+      if (tpl.values.length === 1) {
+        return flattenWithDirectives(tpl.values[0]);
+      }
       if (tpl.values.length === 2 && typeof tpl.values[1] === "function") {
         return flattenWithDirectives((tpl.values[1] as () => unknown)());
       }
@@ -563,7 +567,7 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
     assert.equal(store.currentViewId, "photos");
   });
 
-  it("constructs STUDIO_REV=60 WS payloads with snapshot-isolated saves and expected_config_rev", async () => {
+  it("constructs STUDIO_REV=61 WS payloads with snapshot-isolated saves and expected_config_rev", async () => {
     const { store, wsLog } = createHeadlessStore();
     store.applyRoute({ prefix: "/latter", path: "devices/sub_desk/overview" });
 
@@ -581,10 +585,10 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
         config: { do_not_disturb: true },
         expected_config_rev: 7,
       },
-      studio_rev: 60,
+      studio_rev: 61,
     });
 
-    // System setting save on System scope sends `subentry_id: null` + `expected_config_rev` + `studio_rev: 60`
+    // System setting save on System scope sends `subentry_id: null` + `expected_config_rev` + `studio_rev: 61`
     wsLog.length = 0;
     store.applyRoute({ prefix: "/latter", path: "system/presence" });
     store.entity.stageSystemSetting("ble_away_timeout_s", 240, undefined, 60_000);
@@ -598,7 +602,7 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
         config: { ble_away_timeout_s: 240 },
         expected_config_rev: 3,
       },
-      studio_rev: 60,
+      studio_rev: 61,
     });
 
     // `studio_rev_mismatch` sets `studioRevMismatch = true`
@@ -2765,5 +2769,259 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
     assert.equal(store.currentViewId, "area_tracking");
     assert.equal(store.openFusionAreas.has("conservatory"), true);
     assert.equal(store.isHandoffTarget("area-box-conservatory"), true);
+  });
+
+  it("renders wake-word weights, Active chip, custom cutoff sliders, and grouped Batch controls (D-096)", () => {
+    const { store } = createHeadlessStore({
+      capabilities: {
+        has_display: true,
+        has_voice: true,
+        has_audio: true,
+        has_ble_beacon: true,
+        is_roaming_device: true,
+      },
+      device_prefs: [
+        {
+          key: "wake_word_mode",
+          label: "Wake word mode",
+          section: "audio",
+          group_tier: "behavior",
+          domain: "select",
+          value: "Always On",
+          options: ["Always On", "Docked Only", "Disabled"],
+        },
+        {
+          key: "ww_sens_okay_nabu",
+          label: "Okay Nabu sensitivity",
+          section: "audio",
+          group_tier: "behavior",
+          domain: "select",
+          value: "Custom",
+          options: ["Slightly sensitive", "Moderately sensitive", "Very sensitive", "Custom"],
+        },
+        {
+          key: "ww_cutoff_okay_nabu",
+          label: "Okay Nabu custom cutoff",
+          section: "audio",
+          group_tier: "behavior",
+          domain: "number",
+          value: 235,
+          min: 77,
+          max: 254,
+          step: 1,
+        },
+        {
+          key: "ww_sens_hey_jarvis",
+          label: "Hey Jarvis sensitivity",
+          section: "audio",
+          group_tier: "behavior",
+          domain: "select",
+          value: "Slightly sensitive",
+          options: ["Slightly sensitive", "Moderately sensitive", "Very sensitive", "Custom"],
+        },
+        {
+          key: "ww_cutoff_hey_jarvis",
+          label: "Hey Jarvis custom cutoff",
+          section: "audio",
+          group_tier: "behavior",
+          domain: "number",
+          value: 251,
+          min: 77,
+          max: 254,
+          step: 1,
+        },
+      ],
+      esphome: {
+        sections: [
+          {
+            id: "voice",
+            title: "Voice",
+            items: [
+              {
+                entity_id: "select.desk_assistant_wake_word",
+                key: "wake_word",
+                domain: "select",
+                name: "Wake word",
+                state: "Okay Nabu",
+              },
+              {
+                entity_id: "select.desk_assistant_wake_word_2",
+                key: "wake_word_n",
+                domain: "select",
+                name: "Wake word 2",
+                state: "hey_jarvis",
+              },
+            ],
+          },
+        ],
+      },
+    });
+
+    // 1. Device -> Audio view: Active chips on both friendly + snake_case wake words, weights in options,
+    //    custom cutoff slider rendered only when "Custom" is selected
+    const audioHtml = flattenWithDirectives(renderDeviceAudioView(store));
+    assert.equal(audioHtml.split("chip-primary").length - 1, 2);
+    assert.ok(audioHtml.includes("Slightly sensitive (0.851 · 217)"));
+    assert.ok(audioHtml.includes("Slightly sensitive (0.969 · 247)"));
+    assert.ok(audioHtml.includes("cfg-ww_cutoff_okay_nabu"));
+    assert.ok(audioHtml.includes("235 (0.922)"));
+    assert.equal(audioHtml.includes("cfg-ww_cutoff_hey_jarvis"), false);
+
+    // 2. Group Baseline Drawer: formats preset weights and conditionally renders custom cutoff slider
+    const customGroup: DeviceGroup = {
+      id: "wall_panels",
+      name: "Wall & Desk Panels",
+      description: "Stationary panels",
+      builtin: true,
+      include_display: false,
+      include_interface: false,
+      device_config: {
+        wake_word_mode: "Always On",
+        ww_sens_okay_nabu: "Custom",
+        ww_cutoff_okay_nabu: 240,
+        ww_sens_hey_jarvis: "Slightly sensitive",
+      },
+    };
+    store.openGroupIds.add("wall_panels");
+    const allDevs = store.state!.system_devices || [];
+    const drawerHtml = flattenWithDirectives(
+      renderGroupBaselineDrawer(store, customGroup, allDevs, allDevs),
+    );
+    assert.ok(drawerHtml.includes("Slightly sensitive (0.851 · 217)"));
+    assert.ok(drawerHtml.includes("Okay Nabu custom cutoff"));
+    assert.ok(drawerHtml.includes("240 (0.941)"));
+    assert.equal(drawerHtml.includes("Hey Jarvis custom cutoff"), false);
+
+    // 3. BatchController clears staged cutoff when switching sensitivity away from "Custom"
+    store.groups.stageBatchSetting("ww_sens_okay_nabu", "Custom");
+    store.groups.stageBatchSetting("ww_cutoff_okay_nabu", 235);
+    assert.equal(store.batchDraft.get("ww_cutoff_okay_nabu"), 235);
+    store.groups.stageBatchSetting("ww_sens_okay_nabu", "Slightly sensitive");
+    assert.equal(store.batchDraft.has("ww_cutoff_okay_nabu"), false);
+    store.groups.resetBatchDraft();
+
+    // 4. Batch Controls card: renders logical sub-group headings & conditional cutoff visibility
+    const batchControls: SharedControlItem[] = [
+      {
+        key: "wake_word_mode",
+        pref_key: "wake_word_mode",
+        name: "Wake word mode",
+        section: "audio",
+        section_title: "Audio",
+        subgroup: "voice_assistant",
+        domain: "select",
+        options: ["Always On", "Docked Only", "Disabled"],
+        targets: [
+          { device_slug: "desk_assistant", device_group: "wall_panels", is_online: true, is_roaming: false, pref_key: "wake_word_mode", state: "Always On" },
+          { device_slug: "pocket_assistant", device_group: "pocket_carry", is_online: true, is_roaming: true, pref_key: "wake_word_mode", state: "Always On" },
+        ],
+      },
+      {
+        key: "ww_sens_okay_nabu",
+        pref_key: "ww_sens_okay_nabu",
+        name: "Okay Nabu sensitivity",
+        section: "audio",
+        section_title: "Audio",
+        subgroup: "wake_word_sensitivity",
+        domain: "select",
+        options: ["Slightly sensitive", "Moderately sensitive", "Very sensitive", "Custom"],
+        targets: [
+          { device_slug: "desk_assistant", device_group: "wall_panels", is_online: true, is_roaming: false, pref_key: "ww_sens_okay_nabu", state: "Slightly sensitive" },
+          { device_slug: "pocket_assistant", device_group: "pocket_carry", is_online: true, is_roaming: true, pref_key: "ww_sens_okay_nabu", state: "Slightly sensitive" },
+        ],
+      },
+      {
+        key: "ww_cutoff_okay_nabu",
+        pref_key: "ww_cutoff_okay_nabu",
+        name: "Okay Nabu custom cutoff",
+        section: "audio",
+        section_title: "Audio",
+        subgroup: "wake_word_sensitivity",
+        domain: "number",
+        min: 77,
+        max: 254,
+        step: 1,
+        targets: [
+          { device_slug: "desk_assistant", device_group: "wall_panels", is_online: true, is_roaming: false, pref_key: "ww_cutoff_okay_nabu", state: "230" },
+          { device_slug: "pocket_assistant", device_group: "pocket_carry", is_online: true, is_roaming: true, pref_key: "ww_cutoff_okay_nabu", state: "230" },
+        ],
+      },
+      {
+        key: "ww_sens_alexa",
+        pref_key: "ww_sens_alexa",
+        name: "Alexa sensitivity",
+        section: "audio",
+        section_title: "Audio",
+        subgroup: "wake_word_sensitivity",
+        domain: "select",
+        options: ["Slightly sensitive", "Moderately sensitive", "Very sensitive", "Custom"],
+        targets: [
+          { device_slug: "desk_assistant", device_group: "wall_panels", is_online: true, is_roaming: false, pref_key: "ww_sens_alexa", state: "Custom" },
+          { device_slug: "pocket_assistant", device_group: "pocket_carry", is_online: true, is_roaming: true, pref_key: "ww_sens_alexa", state: "Slightly sensitive" },
+        ],
+      },
+      {
+        key: "ww_cutoff_alexa",
+        pref_key: "ww_cutoff_alexa",
+        name: "Alexa custom cutoff",
+        section: "audio",
+        section_title: "Audio",
+        subgroup: "wake_word_sensitivity",
+        domain: "number",
+        min: 77,
+        max: 254,
+        step: 1,
+        targets: [
+          { device_slug: "desk_assistant", device_group: "wall_panels", is_online: true, is_roaming: false, pref_key: "ww_cutoff_alexa", state: "247" },
+          { device_slug: "pocket_assistant", device_group: "pocket_carry", is_online: true, is_roaming: true, pref_key: "ww_cutoff_alexa", state: "247" },
+        ],
+      },
+      {
+        key: "alert_volume",
+        pref_key: "alert_volume",
+        name: "Alert volume",
+        section: "audio",
+        section_title: "Audio",
+        subgroup: "sound_playback",
+        domain: "number",
+        min: 10,
+        max: 100,
+        step: 5,
+        unit: "%",
+        targets: [
+          { device_slug: "desk_assistant", device_group: "wall_panels", is_online: true, is_roaming: false, pref_key: "alert_volume", state: "70" },
+          { device_slug: "pocket_assistant", device_group: "pocket_carry", is_online: true, is_roaming: true, pref_key: "alert_volume", state: "70" },
+        ],
+      },
+    ];
+    store.batchCategoryFilter = "audio";
+    const batchHtmlPreset = flattenWithDirectives(
+      renderBatchControlsCard(
+        store,
+        store.state!.device_groups || [],
+        store.state!.system_devices || [],
+        batchControls,
+      ),
+    );
+    assert.ok(batchHtmlPreset.includes('<h3 class="subsection-title">Voice assistant</h3>'));
+    assert.ok(batchHtmlPreset.includes('<h3 class="subsection-title">Wake word sensitivity</h3>'));
+    assert.ok(batchHtmlPreset.includes('<h3 class="subsection-title">Sound &amp; playback</h3>') || batchHtmlPreset.includes('<h3 class="subsection-title">Sound & playback</h3>'));
+    // Uniform preset hides okay_nabu cutoff; Mixed with one device on Custom shows alexa cutoff
+    assert.equal(batchHtmlPreset.includes("Okay Nabu custom cutoff"), false);
+    assert.ok(batchHtmlPreset.includes("Alexa custom cutoff"));
+    assert.ok(batchHtmlPreset.includes("247 (0.969)"));
+
+    // Staging "Custom" for okay_nabu reveals its cutoff slider immediately
+    store.groups.stageBatchSetting("ww_sens_okay_nabu", "Custom");
+    const batchHtmlStaged = flattenWithDirectives(
+      renderBatchControlsCard(
+        store,
+        store.state!.device_groups || [],
+        store.state!.system_devices || [],
+        batchControls,
+      ),
+    );
+    assert.ok(batchHtmlStaged.includes("Okay Nabu custom cutoff"));
+    assert.ok(batchHtmlStaged.includes("230 (0.902)"));
   });
 });

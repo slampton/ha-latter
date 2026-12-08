@@ -37,6 +37,8 @@ import {
   formatCatalogEntityLabel,
   formatClockHhMm,
   formatHourSlot,
+  formatWakeWordCutoff,
+  formatWakeWordPresetOption,
   hassFirstWeekday,
   hsvToHex,
   issueMessage,
@@ -453,5 +455,40 @@ describe("i18n catalogs, UTF-8 byte bounds, locale formatters & telemetry parser
     assert.match(formatClockHhMm("19:45", false, enHass), /7:45\s*PM/i);
     assert.match(formatHourSlot(22, false, enHass), /10:00\s*PM/i);
     assert.equal(formatClockHhMm("07:05", true, enHass), "07:05");
+  });
+
+  it("formats wake-word quantized cutoffs and per-model preset weight labels accurately", () => {
+    assert.equal(formatWakeWordCutoff(252), "252 (0.988)");
+    assert.equal(formatWakeWordCutoff(217), "217 (0.851)");
+    assert.equal(formatWakeWordCutoff(50), "77 (0.302)");
+    assert.equal(formatWakeWordCutoff(255), "254 (0.996)");
+    assert.equal(formatWakeWordCutoff(Number.NaN), "77 (0.302)");
+
+    const expected: Array<[string, [number, number, number]]> = [
+      ["ww_sens_okay_nabu", [217, 176, 143]],
+      ["ww_sens_hey_luna", [247, 235, 212]],
+      ["ww_sens_hey_jarvis", [247, 235, 212]],
+      ["ww_sens_hey_mycroft", [253, 242, 237]],
+      ["ww_sens_alexa", [230, 217, 199]],
+    ];
+    for (const [prefKey, [s, m, v]] of expected) {
+      assert.equal(
+        formatWakeWordPresetOption(prefKey, "Slightly sensitive", "Slightly sensitive"),
+        `Slightly sensitive (${(s / 255).toFixed(3)} · ${s})`,
+      );
+      assert.equal(
+        formatWakeWordPresetOption(prefKey, "Moderately sensitive", "Moderately sensitive"),
+        `Moderately sensitive (${(m / 255).toFixed(3)} · ${m})`,
+      );
+      assert.equal(
+        formatWakeWordPresetOption(prefKey, "Very sensitive", "Very sensitive"),
+        `Very sensitive (${(v / 255).toFixed(3)} · ${v})`,
+      );
+      assert.equal(formatWakeWordPresetOption(prefKey, "Custom", "Custom"), "Custom");
+    }
+    assert.equal(
+      formatWakeWordPresetOption("clock_face", "Slightly sensitive", "Slightly sensitive"),
+      "Slightly sensitive",
+    );
   });
 });

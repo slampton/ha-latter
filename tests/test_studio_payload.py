@@ -500,5 +500,82 @@ async def test_studio_payload_skip_sections_and_single_pass_optimizations(
     assert await hass.config_entries.async_unload(entry.entry_id) is True
 
 
+async def test_system_shared_controls_subgroup_layout_and_ordering(
+    hass: Any, setup_latter_hub: Any
+) -> None:
+    """Verify every `system_controls` entry emits a canonical subgroup in deterministic section order (D-096)."""
+    from custom_components.latter.studio.payload import build_studio_state_payload
+
+    entry, _sys_obj, coord = await setup_latter_hub(hass, with_device=True)
+    assert coord is not None
+    coord._runtime.hello_manifest = {
+        "display": 1,
+        "w": 466,
+        "h": 466,
+        "shape": "circle",
+        "battery": 1,
+        "speaker": 1,
+        "mic": 1,
+        "ble": 1,
+        "imu": 1,
+        "stationary": 0,
+    }
+
+    payload = build_studio_state_payload(hass, coord, include_catalog=False)
+    controls = payload["system_controls"]
+    assert controls
+
+    # Every control has a non-empty subgroup string
+    for ctrl in controls:
+        assert isinstance(ctrl.get("subgroup"), str) and ctrl["subgroup"], ctrl
+
+    # Sections appear strictly in canonical order without interleaving
+    expected_sections = ["display", "interface", "audio", "power", "presence", "system"]
+    seen_sections: list[str] = []
+    for ctrl in controls:
+        sec = ctrl["section"]
+        if not seen_sections or seen_sections[-1] != sec:
+            seen_sections.append(sec)
+    assert seen_sections == expected_sections
+
+    # Within each section, subgroups are contiguous (no subgroup split across non-adjacent blocks)
+    for sec in expected_sections:
+        sec_ctrls = [c for c in controls if c["section"] == sec]
+        seen_subs: list[str] = []
+        for ctrl in sec_ctrls:
+            sub = ctrl["subgroup"]
+            if not seen_subs or seen_subs[-1] != sub:
+                assert sub not in seen_subs, f"Subgroup {sub!r} split in section {sec!r}"
+                seen_subs.append(sub)
+
+    # Audio section mirrors Device -> Audio: voice_assistant -> wake_word_sensitivity -> sound_playback,
+    # with each ww_cutoff_<m> immediately following ww_sens_<m>
+    audio_ctrls = [c for c in controls if c["section"] == "audio"]
+    audio_subs: list[str] = []
+    for ctrl in audio_ctrls:
+        if not audio_subs or audio_subs[-1] != ctrl["subgroup"]:
+            audio_subs.append(ctrl["subgroup"])
+    assert audio_subs == ["voice_assistant", "wake_word_sensitivity", "sound_playback"]
+
+    ww_keys = [
+        c["pref_key"]
+        for c in audio_ctrls
+        if c["subgroup"] == "wake_word_sensitivity"
+    ]
+    assert ww_keys == [
+        "ww_sens_okay_nabu",
+        "ww_cutoff_okay_nabu",
+        "ww_sens_hey_luna",
+        "ww_cutoff_hey_luna",
+        "ww_sens_hey_jarvis",
+        "ww_cutoff_hey_jarvis",
+        "ww_sens_hey_mycroft",
+        "ww_cutoff_hey_mycroft",
+        "ww_sens_alexa",
+        "ww_cutoff_alexa",
+    ]
+    assert await hass.config_entries.async_unload(entry.entry_id) is True
+
+
 if __name__ == "__main__":
     unittest.main()

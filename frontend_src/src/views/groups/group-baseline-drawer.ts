@@ -28,6 +28,8 @@ import {
   VIRTUAL_COLLECTION_ALL,
   VIRTUAL_COLLECTION_DEFAULTS,
   VIRTUAL_COLLECTION_UPLOADS,
+  WAKE_WORD_BY_CUTOFF_KEY,
+  WAKE_WORD_MODELS,
 } from "../../constants.js";
 import {
   CALENDAR_LOOKAHEAD_OPTIONS,
@@ -47,6 +49,8 @@ import {
   defaultLocaleTimeFormat,
   fmtNumber,
   formatCatalogEntityLabel,
+  formatWakeWordCutoff,
+  formatWakeWordPresetOption,
   isValidHexColor,
 } from "../../utils/format.js";
 
@@ -205,7 +209,7 @@ function renderSpecSelect(
     >
       ${options.map(
         (opt) => html`<option value=${opt} .selected=${live(opt === cur)}>
-          ${store.tPrefOption(key, opt)}
+          ${formatWakeWordPresetOption(key, opt, store.tPrefOption(key, opt))}
         </option>`,
       )}
     </select>`,
@@ -266,6 +270,7 @@ function renderSpecRange(
     step,
     unit,
     is24h: defaultLocaleTimeFormat(store.hass).startsWith("24"),
+    formatValue: key in WAKE_WORD_BY_CUTOFF_KEY ? formatWakeWordCutoff : undefined,
     hass: store.hass,
     onCommit: (nextVal) =>
       void store.groups.updateGroupBaseline(group.id, { [key]: nextVal }),
@@ -507,11 +512,16 @@ function renderBaselineBehaviorSection(
       <div class="card-content settings-list">
         ${h.renderSpecSelect("wake_word_mode", cfg.wake_word_mode)}
         ${wwMode !== "Disabled"
-          ? html`${h.renderSpecSelect("ww_sens_okay_nabu", cfg.ww_sens_okay_nabu)}
-              ${h.renderSpecSelect("ww_sens_hey_luna", cfg.ww_sens_hey_luna)}
-              ${h.renderSpecSelect("ww_sens_hey_jarvis", cfg.ww_sens_hey_jarvis)}
-              ${h.renderSpecSelect("ww_sens_hey_mycroft", cfg.ww_sens_hey_mycroft)}
-              ${h.renderSpecSelect("ww_sens_alexa", cfg.ww_sens_alexa)}`
+          ? WAKE_WORD_MODELS.map((meta) => {
+              const sensSpec = store.entity.getPrefSpec(meta.sensKey);
+              const sensVal = String(
+                cfg[meta.sensKey] ?? sensSpec?.default ?? "Slightly sensitive",
+              );
+              return html`${h.renderSpecSelect(meta.sensKey, cfg[meta.sensKey])}
+                ${sensVal === "Custom"
+                  ? h.renderSpecRange(meta.cutoffKey, cfg[meta.cutoffKey])
+                  : nothing}`;
+            })
           : nothing}
         ${h.renderSpecSwitch("wake_screen_on_assist", cfg.wake_screen_on_assist)}
         ${h.renderSpecRange("alert_volume", cfg.alert_volume)}

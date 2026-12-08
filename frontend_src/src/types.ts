@@ -1,5 +1,5 @@
 /**
- * TypeScript domain & Home Assistant panel types for Latter Studio (`STUDIO_REV = 59`).
+ * TypeScript domain & Home Assistant panel types for Latter Studio (`STUDIO_REV = 61`).
  */
 
 import type {
@@ -594,6 +594,7 @@ export interface SharedControlItem {
   pref_key?: string;
   section: string;
   section_title: string;
+  subgroup?: string;
   name: string;
   domain: string;
   state?: string;

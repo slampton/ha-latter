@@ -11,6 +11,7 @@ import {
   renderRangeControl,
   renderSettingsRow,
 } from "../../components/controls.js";
+import { WAKE_WORD_BY_CUTOFF_KEY } from "../../constants.js";
 import { CALENDAR_LOOKAHEAD_OPTIONS, type StudioTranslationKey } from "../../i18n/index.js";
 import { html, live, nothing, type TemplateResult } from "../../lib/lit.js";
 import type { StudioStore } from "../../state/store.js";
@@ -23,6 +24,8 @@ import {
   defaultLocaleTimeFormat,
   entityLabel,
   fmtNumber,
+  formatWakeWordCutoff,
+  formatWakeWordPresetOption,
   isValidHexColor,
 } from "../../utils/format.js";
 
@@ -38,17 +41,65 @@ const BATCH_CATEGORY_META: ReadonlyArray<{
   { id: "system", labelKey: "batch.cat_system" },
 ];
 
+const BATCH_SUBGROUP_LABELS: Readonly<Record<string, StudioTranslationKey>> = {
+  brightness: "batch.sub_brightness",
+  screensaver: "batch.sub_screensaver",
+  colors_wallpapers: "batch.sub_colors_wallpapers",
+  voice_visuals: "batch.sub_voice_visuals",
+  home_screen: "batch.sub_home_screen",
+  clock_time: "batch.sub_clock_time",
+  calendar: "batch.sub_calendar",
+  music: "batch.sub_music",
+  cameras: "batch.sub_cameras",
+  weather_sky: "batch.sub_weather_sky",
+  apps_launchers: "batch.sub_apps_launchers",
+  voice_assistant: "batch.sub_voice_assistant",
+  wake_word_sensitivity: "batch.sub_wake_word_sensitivity",
+  sound_playback: "batch.sub_sound_playback",
+  sleep_wake: "batch.sub_sleep_wake",
+  dnd_notifications: "batch.sub_dnd_notifications",
+  bedtime: "batch.sub_bedtime",
+  area_tracking: "batch.sub_area_tracking",
+  security: "batch.sub_security",
+};
+
+function shouldShowBatchCutoffControl(
+  store: StudioStore,
+  cutoffCtrl: SharedControlItem,
+  systemControls: readonly SharedControlItem[],
+): boolean {
+  const prefKey = cutoffCtrl.pref_key || "";
+  const meta = WAKE_WORD_BY_CUTOFF_KEY[prefKey];
+  if (!meta) return true;
+  if (store.batchDraft.has(prefKey)) return true;
+  const sensCtrl = systemControls.find((c) => c.pref_key === meta.sensKey);
+  if (!sensCtrl) return false;
+  const sensEff = store.groups.getEffectiveBatchValue(sensCtrl);
+  if (sensEff.staged) return sensEff.value === "Custom";
+  if (!sensEff.mixed) return sensEff.value === "Custom";
+  return store.groups
+    .filteredControlTargets(sensCtrl)
+    .some((target) => String(target.state) === "Custom");
+}
+
 function renderBatchControlRow(
   store: StudioStore,
   fc: SharedControlItem,
   hasRoundTarget: boolean,
+  systemControls: readonly SharedControlItem[],
 ): TemplateResult | typeof nothing {
   const targets = store.groups.filteredControlTargets(fc);
   if (!targets.length) return nothing;
+  const prefKey = fc.pref_key || "";
+  if (
+    prefKey in WAKE_WORD_BY_CUTOFF_KEY &&
+    !shouldShowBatchCutoffControl(store, fc, systemControls)
+  ) {
+    return nothing;
+  }
 
   const eff = store.groups.getEffectiveBatchValue(fc);
   const { value: curState, mixed, staged } = eff;
-  const prefKey = fc.pref_key || "";
   const label = prefKey
     ? store.tPrefLabel(prefKey, entityLabel(fc.name))
     : entityLabel(fc.name);
@@ -101,8 +152,9 @@ function renderBatchControlRow(
             </option>`
           : nothing}
         ${filteredOptions.map((opt) => {
-          const optText =
+          const baseText =
             optLabels[opt] || (prefKey ? store.tPrefOption(prefKey, opt) : opt);
+          const optText = prefKey ? formatWakeWordPresetOption(prefKey, opt, baseText) : baseText;
           return html`<option
             value=${opt}
             .selected=${live(!(mixed && !staged) && opt === curState)}
@@ -199,6 +251,7 @@ function renderBatchControlRow(
               step,
               unit: fc.unit,
               is24h: defaultLocaleTimeFormat(store.hass).startsWith("24"),
+              formatValue: prefKey in WAKE_WORD_BY_CUTOFF_KEY ? formatWakeWordCutoff : undefined,
               hass: store.hass,
               onCommit: (raw) => {
                 if (prefKey) store.groups.stageBatchSetting(prefKey, raw);
@@ -255,6 +308,37 @@ function renderBatchControlRow(
     description: desc,
     stacked: fc.domain === "pills",
     control,
+  });
+}
+
+function renderGroupedBatchControls(
+  store: StudioStore,
+  controls: readonly SharedControlItem[],
+  hasRoundTarget: boolean,
+  systemControls: readonly SharedControlItem[],
+): TemplateResult[] {
+  const buckets: Array<{ subgroup: string; rows: TemplateResult[] }> = [];
+  const bySubgroup = new Map<string, { subgroup: string; rows: TemplateResult[] }>();
+
+  for (const fc of controls) {
+    const row = renderBatchControlRow(store, fc, hasRoundTarget, systemControls);
+    if (row === nothing) continue;
+    const subId = String(fc.subgroup || "").trim();
+    let bucket = bySubgroup.get(subId);
+    if (!bucket) {
+      bucket = { subgroup: subId, rows: [] };
+      bySubgroup.set(subId, bucket);
+      buckets.push(bucket);
+    }
+    bucket.rows.push(row);
+  }
+
+  return buckets.map((bucket) => {
+    const labelKey = bucket.subgroup ? BATCH_SUBGROUP_LABELS[bucket.subgroup] : undefined;
+    return html`<div class="settings-list">
+      ${labelKey ? html`<h3 class="subsection-title">${store.t(labelKey)}</h3>` : nothing}
+      ${bucket.rows}
+    </div>`;
   });
 }
 
@@ -518,7 +602,10 @@ export function renderBatchControlsCard(
               ? BATCH_CATEGORY_META.map((cat) => {
                   const catControls = systemControls.filter((fc) => fc.section === cat.id);
                   const hasAnyRow = catControls.some(
-                    (fc) => store.groups.filteredControlTargets(fc).length > 0,
+                    (fc) =>
+                      store.groups.filteredControlTargets(fc).length > 0 &&
+                      (!(fc.pref_key && fc.pref_key in WAKE_WORD_BY_CUTOFF_KEY) ||
+                        shouldShowBatchCutoffControl(store, fc, systemControls)),
                   );
                   const hasCopyBlock =
                     cat.id === "interface" &&
@@ -543,15 +630,16 @@ export function renderBatchControlsCard(
                     <summary>${store.t(cat.labelKey)}</summary>
                     ${isOpen
                       ? (() => {
-                          const rows = catControls
-                            .map((fc) => renderBatchControlRow(store, fc, hasRoundTarget))
-                            .filter((row) => row !== nothing);
+                          const grouped = renderGroupedBatchControls(
+                            store,
+                            catControls,
+                            hasRoundTarget,
+                            systemControls,
+                          );
                           const copyBlock =
                             cat.id === "interface" ? renderBatchCopyListsSection() : nothing;
                           return html`<div class="card-content stack">
-                            ${rows.length
-                              ? html`<div class="settings-list">${rows}</div>`
-                              : nothing}
+                            ${grouped}
                             ${copyBlock}
                           </div>`;
                         })()
@@ -559,18 +647,19 @@ export function renderBatchControlsCard(
                   </details>`;
                 })
               : (() => {
-                  const rows = systemControls
-                    .filter((fc) => fc.section === activeCat)
-                    .map((fc) => renderBatchControlRow(store, fc, hasRoundTarget))
-                    .filter((row) => row !== nothing);
+                  const catControls = systemControls.filter((fc) => fc.section === activeCat);
+                  const grouped = renderGroupedBatchControls(
+                    store,
+                    catControls,
+                    hasRoundTarget,
+                    systemControls,
+                  );
                   const copyBlock =
                     activeCat === "interface" ? renderBatchCopyListsSection() : nothing;
-                  if (!rows.length && copyBlock === nothing) {
+                  if (!grouped.length && copyBlock === nothing) {
                     return html`<p class="empty-state">${store.t("batch.empty_category")}</p>`;
                   }
-                  return html`${rows.length
-                    ? html`<div class="settings-list">${rows}</div>`
-                    : nothing}
+                  return html`${grouped}
                   ${copyBlock}`;
                 })()}
           </div>`,

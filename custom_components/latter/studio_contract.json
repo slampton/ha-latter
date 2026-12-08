@@ -1,6 +1,6 @@
 {
   "studio_contract": {
-    "studio_rev": 60,
+    "studio_rev": 61,
     "group_drift_exempt_keys": [
       "manual_brightness",
       "day_brightness",
@@ -1313,6 +1313,36 @@
       "label": "Show seconds",
       "section": "interface",
       "group_tier": "interface",
+      "unit": ""
+    },
+    "ww_cutoff_okay_nabu": {
+      "label": "Okay Nabu custom cutoff",
+      "section": "audio",
+      "group_tier": "behavior",
+      "unit": ""
+    },
+    "ww_cutoff_hey_luna": {
+      "label": "Hey Luna custom cutoff",
+      "section": "audio",
+      "group_tier": "behavior",
+      "unit": ""
+    },
+    "ww_cutoff_hey_jarvis": {
+      "label": "Hey Jarvis custom cutoff",
+      "section": "audio",
+      "group_tier": "behavior",
+      "unit": ""
+    },
+    "ww_cutoff_hey_mycroft": {
+      "label": "Hey Mycroft custom cutoff",
+      "section": "audio",
+      "group_tier": "behavior",
+      "unit": ""
+    },
+    "ww_cutoff_alexa": {
+      "label": "Alexa custom cutoff",
+      "section": "audio",
+      "group_tier": "behavior",
       "unit": ""
     }
   }

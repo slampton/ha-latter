@@ -15,6 +15,7 @@ import {
   GROUP_DRIFT_EXEMPT_KEYS,
   GROUP_INTERFACE_NON_PREF_KEYS,
   TOOLS_ITEMS_CATALOG,
+  WAKE_WORD_BY_SENS_KEY,
 } from "../constants.js";
 import type {
   DeviceCapabilities,
@@ -248,6 +249,10 @@ export class BatchController {
     if (!cleanKey) return;
     this.batchPillDrafts.delete(cleanKey);
     this.store.batchDraft.set(cleanKey, value);
+    const wwMeta = WAKE_WORD_BY_SENS_KEY[cleanKey];
+    if (wwMeta && String(value ?? "") !== "Custom") {
+      this.store.batchDraft.delete(wwMeta.cutoffKey);
+    }
     this.store.host.requestUpdate();
   }
 

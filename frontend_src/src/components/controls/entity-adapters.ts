@@ -3,11 +3,18 @@
  * (`components/controls/entity-adapters.ts`, `D-061`, `D-062`).
  */
 
+import { WAKE_WORD_BY_CUTOFF_KEY } from "../../constants.js";
 import { t, tPrefLabel, tPrefOption } from "../../i18n/index.js";
 import { focusSafe, html, live, nothing, type TemplateResult } from "../../lib/lit.js";
 import type { StudioStore } from "../../state/store.js";
 import type { CatalogChoice, DevicePrefItem, EspHomeEntityItem } from "../../types.js";
-import { compareLocaleText, entityLabel, fmtNumber } from "../../utils/format.js";
+import {
+  compareLocaleText,
+  entityLabel,
+  fmtNumber,
+  formatWakeWordCutoff,
+  formatWakeWordPresetOption,
+} from "../../utils/format.js";
 import {
   isDeviceTime24h,
   renderSelectOptions,
@@ -308,7 +315,7 @@ export function renderPrefControlRow(
         ${opts.map(
           (opt) =>
             html`<option value=${opt} .selected=${live(opt === st)}>
-              ${tPrefOption(pref.key, opt, overlay)}
+              ${formatWakeWordPresetOption(pref.key, opt, tPrefOption(pref.key, opt, overlay))}
             </option>`,
         )}
       </select>`,
@@ -341,6 +348,7 @@ export function renderPrefControlRow(
           step,
           unit: pref.unit,
           is24h: isDeviceTime24h(store),
+          formatValue: pref.key in WAKE_WORD_BY_CUTOFF_KEY ? formatWakeWordCutoff : undefined,
           hass: store.hass,
           onCommit: (raw) => store.entity.stageDeviceSetting(pref.key, raw),
         }),

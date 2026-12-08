@@ -199,6 +199,7 @@ export interface RangeControlOptions {
   unit?: string;
   is24h?: boolean;
   maximumFractionDigits?: number;
+  formatValue?: (value: number) => string;
   disabled?: boolean;
   hass?: HomeAssistant | null;
   onCommit: (value: number) => void;
@@ -213,9 +214,11 @@ export function renderRangeControl(opts: RangeControlOptions): TemplateResult {
   const unitSuffix =
     !isHourSlot && opts.unit ? (opts.unit === "%" ? "%" : ` ${opts.unit}`) : "";
   const formatVal = (v: number): string =>
-    isHourSlot
-      ? formatHourSlot(v, resolvedIs24h, opts.hass)
-      : `${fmtNumber(v, opts.hass, maxFrac)}${unitSuffix}`;
+    opts.formatValue
+      ? opts.formatValue(v)
+      : isHourSlot
+        ? formatHourSlot(v, resolvedIs24h, opts.hass)
+        : `${fmtNumber(v, opts.hass, maxFrac)}${unitSuffix}`;
   const initialText = formatVal(opts.value);
 
   const handleLiveInput = (ev: Event): void => {

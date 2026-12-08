@@ -1,7 +1,7 @@
 // AUTO-GENERATED FROM protocol_v3.json + studio_contract.json BY tools/gen_studio_schema.py — DO NOT EDIT MANUALLY.
 
 export const PROTOCOL_CONTRACT_VERSION = 3;
-export const STUDIO_REV = 60;
+export const STUDIO_REV = 61;
 
 export const ALLOWED_DEVICE_ACTIONS: ReadonlyArray<string> = [
   "restart",
@@ -317,11 +317,11 @@ export const DEVICE_PREF_SPECS_CATALOG: ReadonlyArray<DevicePrefSpecItem> = [
   {key: "album_sort_order", label: "Album sort order", domain: "select", default: "Alphabetical", section: "interface", group_tier: "interface", options: ["Alphabetical", "Newest on Top", "Oldest on Top"], min: null, max: null, step: null, unit: "", capability: "display" },
   {key: "artist_album_sort_order", label: "Artist album sort order", domain: "select", default: "Oldest on Top", section: "interface", group_tier: "interface", options: ["Oldest on Top", "Newest on Top", "Alphabetical"], min: null, max: null, step: null, unit: "", capability: "display" },
   {key: "podcast_sort_order", label: "Podcast sort order", domain: "select", default: "Newest on Top", section: "interface", group_tier: "interface", options: ["Newest on Top", "Oldest on Top"], min: null, max: null, step: null, unit: "", capability: "display" },
-  {key: "ww_sens_okay_nabu", label: "Okay Nabu sensitivity", domain: "select", default: "Moderately sensitive", section: "audio", group_tier: "behavior", options: ["Slightly sensitive", "Moderately sensitive", "Very sensitive"], min: null, max: null, step: null, unit: "", capability: "mic" },
-  {key: "ww_sens_hey_luna", label: "Hey Luna sensitivity", domain: "select", default: "Moderately sensitive", section: "audio", group_tier: "behavior", options: ["Slightly sensitive", "Moderately sensitive", "Very sensitive"], min: null, max: null, step: null, unit: "", capability: "mic" },
-  {key: "ww_sens_hey_jarvis", label: "Hey Jarvis sensitivity", domain: "select", default: "Moderately sensitive", section: "audio", group_tier: "behavior", options: ["Slightly sensitive", "Moderately sensitive", "Very sensitive"], min: null, max: null, step: null, unit: "", capability: "mic" },
-  {key: "ww_sens_hey_mycroft", label: "Hey Mycroft sensitivity", domain: "select", default: "Moderately sensitive", section: "audio", group_tier: "behavior", options: ["Slightly sensitive", "Moderately sensitive", "Very sensitive"], min: null, max: null, step: null, unit: "", capability: "mic" },
-  {key: "ww_sens_alexa", label: "Alexa sensitivity", domain: "select", default: "Moderately sensitive", section: "audio", group_tier: "behavior", options: ["Slightly sensitive", "Moderately sensitive", "Very sensitive"], min: null, max: null, step: null, unit: "", capability: "mic" },
+  {key: "ww_sens_okay_nabu", label: "Okay Nabu sensitivity", domain: "select", default: "Slightly sensitive", section: "audio", group_tier: "behavior", options: ["Slightly sensitive", "Moderately sensitive", "Very sensitive", "Custom"], min: null, max: null, step: null, unit: "", capability: "mic" },
+  {key: "ww_sens_hey_luna", label: "Hey Luna sensitivity", domain: "select", default: "Slightly sensitive", section: "audio", group_tier: "behavior", options: ["Slightly sensitive", "Moderately sensitive", "Very sensitive", "Custom"], min: null, max: null, step: null, unit: "", capability: "mic" },
+  {key: "ww_sens_hey_jarvis", label: "Hey Jarvis sensitivity", domain: "select", default: "Slightly sensitive", section: "audio", group_tier: "behavior", options: ["Slightly sensitive", "Moderately sensitive", "Very sensitive", "Custom"], min: null, max: null, step: null, unit: "", capability: "mic" },
+  {key: "ww_sens_hey_mycroft", label: "Hey Mycroft sensitivity", domain: "select", default: "Slightly sensitive", section: "audio", group_tier: "behavior", options: ["Slightly sensitive", "Moderately sensitive", "Very sensitive", "Custom"], min: null, max: null, step: null, unit: "", capability: "mic" },
+  {key: "ww_sens_alexa", label: "Alexa sensitivity", domain: "select", default: "Slightly sensitive", section: "audio", group_tier: "behavior", options: ["Slightly sensitive", "Moderately sensitive", "Very sensitive", "Custom"], min: null, max: null, step: null, unit: "", capability: "mic" },
   {key: "wake_screen_on_assist", label: "Wake screen on Assist", domain: "switch", default: true, section: "audio", group_tier: "behavior", options: [], min: null, max: null, step: null, unit: "", capability: "display" },
   {key: "alert_volume", label: "Alert volume", domain: "number", default: 80, section: "audio", group_tier: "behavior", options: [], min: 20, max: 100, step: 5, unit: "%", capability: "speaker" },
   {key: "volume_step_size", label: "Local volume step", domain: "number", default: 5, section: "audio", group_tier: "behavior", options: [], min: 1, max: 10, step: 1, unit: "%", capability: "speaker" },
@@ -366,6 +366,11 @@ export const DEVICE_PREF_SPECS_CATALOG: ReadonlyArray<DevicePrefSpecItem> = [
   {key: "music_default_tab", label: "Default music view", domain: "select", default: "Now Playing", section: "interface", group_tier: "interface", options: ["Now Playing", "Library", "Queue"], min: null, max: null, step: null, unit: "", capability: "display" },
   {key: "camera_hud_timeout", label: "Overlay auto-hide", domain: "select", default: "6s", section: "interface", group_tier: "interface", options: ["3s", "6s", "10s", "Always On"], min: null, max: null, step: null, unit: "", capability: "display" },
   {key: "show_clock_seconds", label: "Show seconds", domain: "switch", default: true, section: "interface", group_tier: "interface", options: [], min: null, max: null, step: null, unit: "", capability: "display" },
+  {key: "ww_cutoff_okay_nabu", label: "Okay Nabu custom cutoff", domain: "number", default: 230, section: "audio", group_tier: "behavior", options: [], min: 77, max: 254, step: 1, unit: "", capability: "mic" },
+  {key: "ww_cutoff_hey_luna", label: "Hey Luna custom cutoff", domain: "number", default: 251, section: "audio", group_tier: "behavior", options: [], min: 77, max: 254, step: 1, unit: "", capability: "mic" },
+  {key: "ww_cutoff_hey_jarvis", label: "Hey Jarvis custom cutoff", domain: "number", default: 251, section: "audio", group_tier: "behavior", options: [], min: 77, max: 254, step: 1, unit: "", capability: "mic" },
+  {key: "ww_cutoff_hey_mycroft", label: "Hey Mycroft custom cutoff", domain: "number", default: 254, section: "audio", group_tier: "behavior", options: [], min: 77, max: 254, step: 1, unit: "", capability: "mic" },
+  {key: "ww_cutoff_alexa", label: "Alexa custom cutoff", domain: "number", default: 247, section: "audio", group_tier: "behavior", options: [], min: 77, max: 254, step: 1, unit: "", capability: "mic" },
 ];
 
 export const DEVICE_PREF_SPECS_MAP: Readonly<Record<string, DevicePrefSpecItem>> = Object.fromEntries(DEVICE_PREF_SPECS_CATALOG.map((s) => [s.key, s]));

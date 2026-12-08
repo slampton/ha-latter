@@ -12,16 +12,19 @@ import {
   renderPrefControlRow,
   renderRangeRow,
   renderSelectRow,
+  renderSettingsRow,
   renderSwitchRow,
 } from "../components/controls.js";
-import { html, nothing, type TemplateResult } from "../lib/lit.js";
+import { WAKE_WORD_MODELS } from "../constants.js";
+import { html, live, nothing, type TemplateResult } from "../lib/lit.js";
 import type { StudioStore } from "../state/store.js";
+import { formatWakeWordCutoff, formatWakeWordPresetOption } from "../utils/format.js";
 
 export function renderDeviceAudioView(store: StudioStore): TemplateResult {
   const data = store.state;
   const cfg = data?.config || {};
   const caps = data?.capabilities || {};
-  const live = data?.live || {};
+  const liveData = data?.live || {};
 
   const wwModePref = store.entity.getPref("wake_word_mode");
   const wwDisabled = wwModePref ? String(wwModePref.value) === "Disabled" : false;
@@ -35,7 +38,14 @@ export function renderDeviceAudioView(store: StudioStore): TemplateResult {
     if (k === "va_visual_profile" || k.endsWith("_visual_profile")) return false;
     if (k === "wake_word_mode" || k.endsWith("_wake_word_mode")) return false;
     if (k === "wake_screen_on_assist" || k.endsWith("_wake_screen_on_assist")) return false;
-    if (k.startsWith("ww_sens_") || k.includes("_ww_sens_")) return false;
+    if (
+      k.startsWith("ww_sens_") ||
+      k.includes("_ww_sens_") ||
+      k.startsWith("ww_cutoff_") ||
+      k.includes("_ww_cutoff_")
+    ) {
+      return false;
+    }
     if (
       wwDisabled &&
       (it.key === "wake_word" ||
@@ -48,15 +58,96 @@ export function renderDeviceAudioView(store: StudioStore): TemplateResult {
     return true;
   });
 
-  const sensitivityPrefs = wwDisabled
+  const normalizeWakeWordToken = (raw: string): string =>
+    raw.trim().toLowerCase().replace(/[\s_-]+/g, "_");
+  const activeWakeWords = new Set<string>();
+  for (const it of voiceItems) {
+    const k = it.key || it.pref_key || (it.entity_id ? it.entity_id.split(".").pop() || "" : "");
+    if (
+      it.key === "wake_word" ||
+      it.key === "wake_word_n" ||
+      k.endsWith("_wake_word") ||
+      k.endsWith("_wake_word_n")
+    ) {
+      const st = String(it.state ?? "").trim();
+      const low = st.toLowerCase();
+      if (
+        st &&
+        low !== "no wake word" &&
+        low !== "none" &&
+        low !== "unknown" &&
+        low !== "unavailable"
+      ) {
+        activeWakeWords.add(normalizeWakeWordToken(st));
+      }
+    }
+  }
+
+  const sensitivityRows = wwDisabled
     ? []
-    : store.entity.getPrefs([
-        "ww_sens_okay_nabu",
-        "ww_sens_hey_luna",
-        "ww_sens_hey_jarvis",
-        "ww_sens_hey_mycroft",
-        "ww_sens_alexa",
-      ]);
+    : WAKE_WORD_MODELS.flatMap((meta) => {
+        const sensPref = store.entity.getPref(meta.sensKey);
+        if (!sensPref) return [];
+        const cutoffPref = store.entity.getPref(meta.cutoffKey);
+        const curSens = String(sensPref.value ?? "Slightly sensitive");
+        const opts = sensPref.options || [];
+        const label = store.tPrefLabel(meta.sensKey, sensPref.label);
+        const isActive = activeWakeWords.has(normalizeWakeWordToken(meta.wakeWordName));
+        const selectId = `cfg-${meta.sensKey}`;
+        const rows: TemplateResult[] = [
+          renderSettingsRow({
+            forId: selectId,
+            label,
+            labelHtml: html`<label for=${selectId} class="row-label row-label-inline">
+              <span>${label}</span>
+              ${isActive
+                ? html`<span class="chip chip-primary">${store.t("dev_audio.ww_active_chip")}</span>`
+                : nothing}
+            </label>`,
+            control: html`<select
+              id=${selectId}
+              .value=${live(curSens)}
+              @change=${(ev: Event) =>
+                store.entity.stageDeviceSetting(
+                  meta.sensKey,
+                  (ev.currentTarget as HTMLSelectElement).value,
+                  selectId,
+                )}
+            >
+              ${opts.map(
+                (opt) => html`<option value=${opt} .selected=${live(opt === curSens)}>
+                  ${formatWakeWordPresetOption(meta.sensKey, opt, store.tPrefOption(meta.sensKey, opt))}
+                </option>`,
+              )}
+            </select>`,
+          }),
+        ];
+        if (curSens === "Custom" && cutoffPref) {
+          const min = cutoffPref.min ?? 77;
+          const max = cutoffPref.max ?? 254;
+          const step = cutoffPref.step ?? 1;
+          const rawNum = Number(cutoffPref.value);
+          const cutoffVal = Number.isFinite(rawNum) ? rawNum : min;
+          const cutoffLabel = store.tPrefLabel(meta.cutoffKey, cutoffPref.label);
+          const cutoffId = `cfg-${meta.cutoffKey}`;
+          rows.push(
+            renderRangeRow({
+              id: cutoffId,
+              label: cutoffLabel,
+              ariaLabel: cutoffLabel,
+              description: store.t("dev_audio.ww_cutoff_desc"),
+              value: cutoffVal,
+              min,
+              max,
+              step,
+              formatValue: formatWakeWordCutoff,
+              hass: store.hass,
+              onCommit: (val) => store.entity.stageDeviceSetting(meta.cutoffKey, val, cutoffId),
+            }),
+          );
+        }
+        return rows;
+      });
 
   const soundPrefs = store.entity.getPrefs([
     "alert_volume",
@@ -71,9 +162,9 @@ export function renderDeviceAudioView(store: StudioStore): TemplateResult {
   const dwellSeconds = Number(cfg.area_follow_dwell_s ?? 10);
 
   const savedMa = String(cfg.ma_player_entity || "").trim();
-  const resolvedMa = String(live.resolved_ma_player || "").trim();
-  const maLinkSource = String(live.ma_link_source || "").trim();
-  const maUnmatched = live.ma_link_matched === false;
+  const resolvedMa = String(liveData.resolved_ma_player || "").trim();
+  const maLinkSource = String(liveData.ma_link_source || "").trim();
+  const maUnmatched = liveData.ma_link_matched === false;
   const maPlayersCatalog = data?.catalog?.ma_players;
   const showMaRow = Boolean(
     (maPlayersCatalog && maPlayersCatalog.length > 0) ||
@@ -153,11 +244,12 @@ export function renderDeviceAudioView(store: StudioStore): TemplateResult {
                       })
                     : nothing}`
               : nothing}
-            ${sensitivityPrefs.length
+            ${sensitivityRows.length
               ? html`<details class="sub-collapsible">
                   <summary>${store.t("dev_audio.ww_sensitivity_summary")}</summary>
                   <div class="card-content settings-list">
-                    ${sensitivityPrefs.map((p) => renderPrefControlRow(store, p))}
+                    <p class="help-text">${store.t("dev_audio.ww_sensitivity_hint")}</p>
+                    ${sensitivityRows}
                   </div>
                 </details>`
               : nothing}`,

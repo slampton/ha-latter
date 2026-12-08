@@ -26,6 +26,12 @@ export const CONTROL_STYLES = css`
     min-inline-size: 0;
   }
   .row-label { font-weight: var(--studio-weight-regular); }
+  .row-label-inline {
+    display: inline-flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: var(--studio-space-2);
+  }
   .row-description { line-height: var(--studio-line-height); text-wrap: pretty; }
   .settings-row-control {
     display: flex;

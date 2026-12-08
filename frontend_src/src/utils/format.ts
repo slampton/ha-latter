@@ -4,7 +4,12 @@
  * Note: Avoid literal `#RRGGBB` color constants here so `[STUDIO TOKENS]` stays 100% pure.
  */
 
-import { LABEL_ACRONYMS } from "../constants.js";
+import {
+  LABEL_ACRONYMS,
+  WAKE_WORD_BY_SENS_KEY,
+  WAKE_WORD_CUTOFF_MAX,
+  WAKE_WORD_CUTOFF_MIN,
+} from "../constants.js";
 import { localizeRepairIssue } from "../i18n/index.js";
 import type { HomeAssistant, IssueItem } from "../types.js";
 
@@ -677,4 +682,32 @@ export function truncateUtf8Bytes(raw: string, maxBytes: number): string {
     out += cp;
   }
   return out;
+}
+
+/**
+ * Formats a quantized uint8 micro_wake_word cutoff (`77..254`) with its normalized probability
+ * (e.g. `252 (0.988)`).
+ */
+export function formatWakeWordCutoff(cutoff: number): string {
+  const n = Number.isFinite(cutoff)
+    ? Math.max(WAKE_WORD_CUTOFF_MIN, Math.min(WAKE_WORD_CUTOFF_MAX, Math.round(cutoff)))
+    : WAKE_WORD_CUTOFF_MIN;
+  return `${n} (${(n / 255).toFixed(3)})`;
+}
+
+/**
+ * Appends the model-specific probability & quantized cutoff weight to canonical wake-word
+ * sensitivity preset labels (e.g. `Slightly sensitive (0.851 · 217)`), leaving `Custom` bare.
+ */
+export function formatWakeWordPresetOption(
+  prefKey: string,
+  rawOption: string,
+  baseLabel: string,
+): string {
+  const meta = WAKE_WORD_BY_SENS_KEY[prefKey];
+  if (!meta) return baseLabel;
+  const presets = meta.presets as Readonly<Record<string, number | undefined>>;
+  const cutoff = presets[rawOption];
+  if (cutoff === undefined) return baseLabel;
+  return `${baseLabel} (${(cutoff / 255).toFixed(3)} · ${cutoff})`;
 }

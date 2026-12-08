@@ -75,8 +75,8 @@ async def test_protocol_v3_device_prefs_cumulative_ack_and_save_custom_color(
 ) -> None:
     """Verify cumulative (acked_boot_id, acked_client_seq) across hello, set_device_prefs, and save_custom_color."""
     _entry, _sys_obj, coord = await setup_latter_hub(hass)
-    assert STUDIO_REV == 60
-    assert MIN_FIRMWARE_CORE_REV == 2026120701
+    assert STUDIO_REV == 61
+    assert MIN_FIRMWARE_CORE_REV == 2026120702
 
     manifest_json = json.dumps(
         {
@@ -100,7 +100,7 @@ async def test_protocol_v3_device_prefs_cumulative_ack_and_save_custom_color(
     )
     await hass.async_block_till_done()
     _, fields = _prefs_fields(coord)
-    assert len(fields) == 90
+    assert len(fields) == 95
     assert fields[88] == "12345"
     assert fields[89] == "4"
 

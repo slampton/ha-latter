@@ -212,6 +212,120 @@ _SHARED_SECTION_ORDER: Final[dict[str, int]] = {
     "system": 5,
 }
 
+_SHARED_CONTROL_FALLBACK_LAYOUT: Final[tuple[str, int]] = ("", 999)
+
+# Canonical logical sub-group and intra-section ordering for Batch Controls across all 6 categories,
+# mirroring each Device tab 1:1 (D-096).
+_SHARED_CONTROL_LAYOUT: Final[dict[str, tuple[str, int]]] = {
+    # Display (21)
+    "auto_brightness_mode": ("brightness", 10),
+    "manual_brightness": ("brightness", 20),
+    "day_brightness": ("brightness", 30),
+    "night_brightness": ("brightness", 40),
+    "day_start_hour": ("brightness", 50),
+    "night_start_hour": ("brightness", 60),
+    "screensaver_mode": ("screensaver", 110),
+    "screensaver_style": ("screensaver", 120),
+    "screensaver_brightness": ("screensaver", 130),
+    "screensaver_photo_collection": ("screensaver", 140),
+    "screensaver_cycle_minutes": ("screensaver", 150),
+    "screensaver_shuffle": ("screensaver", 160),
+    "screensaver_photo_clock": ("screensaver", 170),
+    "color_profile": ("colors_wallpapers", 210),
+    "device_custom_color": ("colors_wallpapers", 220),
+    "glass_style": ("colors_wallpapers", 230),
+    "wallpaper_source": ("colors_wallpapers", 240),
+    "wallpaper_collection": ("colors_wallpapers", 250),
+    "wallpaper_cycle_minutes": ("colors_wallpapers", 260),
+    "wallpaper_scrim": ("colors_wallpapers", 270),
+    "va_visual_profile": ("voice_visuals", 310),
+    # Interface (42)
+    "home_screen_enabled": ("home_screen", 10),
+    "start_screen": ("home_screen", 20),
+    "return_to_home_timeout": ("home_screen", 30),
+    "home_show_time": ("home_screen", 40),
+    "home_clock_tap_action": ("home_screen", 50),
+    "home_show_date": ("home_screen", 60),
+    "home_date_tap_action": ("home_screen", 70),
+    "home_show_weather": ("home_screen", 80),
+    "home_weather_tap_action": ("home_screen", 90),
+    "home_show_battery": ("home_screen", 100),
+    "wake_greeting": ("home_screen", 110),
+    "weather_background": ("home_screen", 120),
+    "home_sun": ("home_screen", 130),
+    "home_moon": ("home_screen", 140),
+    "activity_card": ("home_screen", 150),
+    "activity_sources": ("home_screen", 160),
+    "time_format": ("clock_time", 210),
+    "clock_face": ("clock_time", 220),
+    "show_clock_seconds": ("clock_time", 230),
+    "show_utc_clock": ("clock_time", 240),
+    "calendar_default_tab": ("calendar", 310),
+    "calendar_lookahead_days": ("calendar", 320),
+    "calendar_week_start": ("calendar", 330),
+    "music_default_tab": ("music", 410),
+    "album_art_style": ("music", 420),
+    "music_overlay_style": ("music", 430),
+    "music_auto_open": ("music", 440),
+    "album_sort_order": ("music", 450),
+    "artist_album_sort_order": ("music", 460),
+    "podcast_sort_order": ("music", 470),
+    "camera_default_view": ("cameras", 510),
+    "camera_framing": ("cameras", 520),
+    "camera_carousel_interval": ("cameras", 530),
+    "camera_stream_mode": ("cameras", 540),
+    "camera_hud_timeout": ("cameras", 550),
+    "camera_doorbell_popup": ("cameras", 560),
+    "weather_app_background": ("weather_sky", 610),
+    "home_categories": ("apps_launchers", 710),
+    "area_categories": ("apps_launchers", 720),
+    "device_remote_group": ("apps_launchers", 730),
+    "tools_items": ("apps_launchers", 740),
+    "games_items": ("apps_launchers", 750),
+    # Audio (18)
+    "wake_word_mode": ("voice_assistant", 10),
+    "wake_screen_on_assist": ("voice_assistant", 20),
+    "sync_device_area": ("voice_assistant", 30),
+    "area_follow_dwell_s": ("voice_assistant", 40),
+    "ww_sens_okay_nabu": ("wake_word_sensitivity", 110),
+    "ww_cutoff_okay_nabu": ("wake_word_sensitivity", 111),
+    "ww_sens_hey_luna": ("wake_word_sensitivity", 120),
+    "ww_cutoff_hey_luna": ("wake_word_sensitivity", 121),
+    "ww_sens_hey_jarvis": ("wake_word_sensitivity", 130),
+    "ww_cutoff_hey_jarvis": ("wake_word_sensitivity", 131),
+    "ww_sens_hey_mycroft": ("wake_word_sensitivity", 140),
+    "ww_cutoff_hey_mycroft": ("wake_word_sensitivity", 141),
+    "ww_sens_alexa": ("wake_word_sensitivity", 150),
+    "ww_cutoff_alexa": ("wake_word_sensitivity", 151),
+    "area_handoff": ("sound_playback", 210),
+    "alert_volume": ("sound_playback", 220),
+    "volume_step_size": ("sound_playback", 230),
+    "game_sound_effects": ("sound_playback", 240),
+    # Power (15)
+    "tap_to_wake": ("sleep_wake", 10),
+    "pickup_to_wake": ("sleep_wake", 20),
+    "battery_screen_timeout": ("sleep_wake", 30),
+    "docked_idle_timeout": ("sleep_wake", 40),
+    "battery_hibernate_timeout": ("sleep_wake", 50),
+    "do_not_disturb": ("dnd_notifications", 110),
+    "notify_wake_policy": ("dnd_notifications", 120),
+    "dnd_allow_critical": ("dnd_notifications", 130),
+    "bedtime_active": ("bedtime", 210),
+    "bedtime_display": ("bedtime", 220),
+    "bedtime_brightness": ("bedtime", 230),
+    "bedtime_mute_wake_word": ("bedtime", 240),
+    "bedtime_schedule": ("bedtime", 250),
+    "bedtime_start_hour": ("bedtime", 260),
+    "bedtime_end_hour": ("bedtime", 270),
+    # Presence (3)
+    "native_ble_tracking": ("area_tracking", 10),
+    "ble_auto_switch": ("area_tracking", 20),
+    "ble_beacon_mode": ("area_tracking", 30),
+    # System (2)
+    "security_pin_policy": ("security", 10),
+    "settings_access_policy": ("security", 20),
+}
+
 _LOCALE_OVERLAYS_CACHE: dict[str, dict[str, str]] = {}
 _LOCALES_LOADED: bool = False
 _LOCALES_PRELOAD_SCHEDULED: bool = False
@@ -787,11 +901,15 @@ def _make_shared_control(
 ) -> dict[str, Any]:
     """Construct a canonical shared control entry for `system_controls`."""
     pref_key, _tier, section, domain = ident
+    subgroup, _order = _SHARED_CONTROL_LAYOUT.get(
+        pref_key, _SHARED_CONTROL_FALLBACK_LAYOUT
+    )
     entry: dict[str, Any] = {
         "key": f"{section}:{domain}:{name.lower()}",
         "pref_key": pref_key,
         "section": section,
         "section_title": _SHARED_SECTION_TITLES.get(section, section.title()),
+        "subgroup": subgroup,
         "name": name,
         "domain": domain,
         "state": opts.get("state", ""),
@@ -1258,6 +1376,9 @@ def build_system_shared_controls(
         controls,
         key=lambda x: (
             _SHARED_SECTION_ORDER.get(x["section"], _SHARED_SECTION_FALLBACK_ORDER),
+            _SHARED_CONTROL_LAYOUT.get(
+                x["pref_key"], _SHARED_CONTROL_FALLBACK_LAYOUT
+            )[1],
             x["name"].lower(),
         ),
     )

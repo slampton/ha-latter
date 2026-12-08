@@ -209,7 +209,7 @@ class TestDevicePrefsProtocol(unittest.TestCase):
             self.assertNotIn(retired_key, studio_scope.DEVICE_SETTING_KEYS)
             with self.assertRaises(studio_scope.SettingsScopeError):
                 studio_scope.clean_device_settings({retired_key: "1"})
-        self.assertEqual(len(studio_scope.DEVICE_PREF_SPECS), 80)
+        self.assertEqual(len(studio_scope.DEVICE_PREF_SPECS), 85)
         self.assertEqual(
             studio_scope.DEVICE_PREF_SPEC_MAP["home_clock_tap_action"].options,
             ("Time App", "Clock Face", "None"),
@@ -250,6 +250,78 @@ class TestDevicePrefsProtocol(unittest.TestCase):
         raw_schema = json.loads(HA_PROTO_JSON.read_text(encoding="utf-8"))
         self.assertTrue(all("esphome_section" not in s for s in raw_schema["device_pref_specs"]))
         self.assertEqual(studio_scope.MAX_DOCK_ITEMS, 24)
+
+        expected_cutoffs = {
+            "okay_nabu": 230,
+            "hey_luna": 251,
+            "hey_jarvis": 251,
+            "hey_mycroft": 254,
+            "alexa": 247,
+        }
+        for model_key, default_cutoff in expected_cutoffs.items():
+            sens_spec = studio_scope.DEVICE_PREF_SPEC_MAP[f"ww_sens_{model_key}"]
+            self.assertEqual(sens_spec.default, "Slightly sensitive")
+            self.assertEqual(
+                sens_spec.options,
+                ("Slightly sensitive", "Moderately sensitive", "Very sensitive", "Custom"),
+            )
+            cutoff_spec = studio_scope.DEVICE_PREF_SPEC_MAP[f"ww_cutoff_{model_key}"]
+            self.assertEqual(
+                (
+                    cutoff_spec.domain,
+                    cutoff_spec.section,
+                    cutoff_spec.group_tier,
+                    cutoff_spec.capability,
+                    cutoff_spec.min_val,
+                    cutoff_spec.max_val,
+                    cutoff_spec.step,
+                    cutoff_spec.default,
+                ),
+                ("number", "audio", "behavior", "mic", 77, 254, 1, default_cutoff),
+            )
+
+        cleaned = studio_scope.clean_device_settings(
+            {
+                "ww_sens_okay_nabu": "Custom",
+                "ww_cutoff_okay_nabu": 240,
+                "ww_cutoff_hey_luna": 50,
+                "ww_cutoff_alexa": 255,
+            }
+        )
+        self.assertEqual(cleaned["ww_sens_okay_nabu"], "Custom")
+        self.assertEqual(cleaned["ww_cutoff_okay_nabu"], 240)
+        self.assertEqual(cleaned["ww_cutoff_hey_luna"], 77)
+        self.assertEqual(cleaned["ww_cutoff_alexa"], 254)
+
+        spec_fields = raw_schema["domains"]["device_prefs"]["fields"]
+        idx_by_name = {f["name"]: i for i, f in enumerate(spec_fields)}
+        packed = _PAYLOADS_MOD.pack_device_prefs_fields(
+            12, cleaned, native_ble_tracking=False, custom_color_hex="#3898FF"
+        )
+        self.assertEqual(packed[idx_by_name["ww_sens_okay_nabu"]], "Custom")
+        self.assertEqual(packed[idx_by_name["ww_cutoff_okay_nabu"]], 240)
+        self.assertEqual(packed[idx_by_name["ww_cutoff_hey_luna"]], 77)
+        self.assertEqual(packed[idx_by_name["ww_cutoff_alexa"]], 254)
+
+        dirty_parsed = _PAYLOADS_MOD.parse_dirty_prefs_records(
+            "\x1e".join(
+                [
+                    "ww_sens_okay_nabu=Custom",
+                    "ww_cutoff_okay_nabu=240",
+                    "ww_cutoff_hey_luna=50",
+                    "ww_cutoff_alexa=255",
+                ]
+            )
+        )
+        self.assertEqual(
+            dirty_parsed,
+            {
+                "ww_sens_okay_nabu": "Custom",
+                "ww_cutoff_okay_nabu": 240,
+                "ww_cutoff_hey_luna": 77,
+                "ww_cutoff_alexa": 254,
+            },
+        )
 
         for key, default_val in (
             ("manual_brightness", 80),
