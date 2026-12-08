@@ -335,7 +335,7 @@ export class SettingsSaveController {
         if (res) {
           this.store.ingestPayload(res, false);
         }
-        this.store.announcePolite(this.store.t("shell.saved_status"));
+        this.store.showSavedToast();
       } catch (err) {
         clearOwnedInFlight();
         if (myGen !== (this.deviceSaveGen.get(targetSubentryId) ?? 0)) return;
@@ -598,7 +598,7 @@ export class SettingsSaveController {
         if (res) {
           this.store.ingestPayload(res, false);
         }
-        this.store.announcePolite(this.store.t("shell.saved_status"));
+        this.store.showSavedToast();
       } catch (err) {
         clearOwnedInFlight();
         if (mySysGen !== this.systemSaveGen) return;

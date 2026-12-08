@@ -55,9 +55,18 @@ import {
   renderGroupBaselineDrawer,
 } from "../../src/views/groups/group-baseline-drawer.js";
 import { renderSystemOverviewView } from "../../src/views/system-overview-view.js";
-import { renderSystemPresenceView } from "../../src/views/system-presence-view.js";
+import {
+  renderSystemPresenceView,
+  resolveBleCalibrationQuietNotice,
+} from "../../src/views/system-presence-view.js";
 import { renderSystemRemotesView } from "../../src/views/system-remotes-view.js";
-import { calibrateAreaIlluminanceOp } from "../../src/state/ble-calibration-ops.js";
+import {
+  calibrateAreaIlluminanceOp,
+  setAreaFusionOp,
+  setAreaIlluminanceOp,
+  setBleScannerOffsetOp,
+} from "../../src/state/ble-calibration-ops.js";
+import { setDevicePhotoPoolOp } from "../../src/state/photo-ops.js";
 
 function flattenTemplate(node: unknown): string {
   if (node === null || node === undefined || node === nothing) return "";
@@ -567,7 +576,7 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
     assert.equal(store.currentViewId, "photos");
   });
 
-  it("constructs STUDIO_REV=62 WS payloads with snapshot-isolated saves and expected_config_rev", async () => {
+  it("constructs STUDIO_REV=63 WS payloads with snapshot-isolated saves and expected_config_rev", async () => {
     const { store, wsLog } = createHeadlessStore();
     store.applyRoute({ prefix: "/latter", path: "devices/sub_desk/overview" });
 
@@ -585,10 +594,10 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
         config: { do_not_disturb: true },
         expected_config_rev: 7,
       },
-      studio_rev: 62,
+      studio_rev: 63,
     });
 
-    // System setting save on System scope sends `subentry_id: null` + `expected_config_rev` + `studio_rev: 62`
+    // System setting save on System scope sends `subentry_id: null` + `expected_config_rev` + `studio_rev: 63`
     wsLog.length = 0;
     store.applyRoute({ prefix: "/latter", path: "system/presence" });
     store.entity.stageSystemSetting("ble_away_timeout_s", 240, undefined, 60_000);
@@ -602,8 +611,9 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
         config: { ble_away_timeout_s: 240 },
         expected_config_rev: 3,
       },
-      studio_rev: 62,
+      studio_rev: 63,
     });
+    store.dismissToast();
 
     // `studio_rev_mismatch` sets `studioRevMismatch = true`
     store.ws.setHass({
@@ -3023,5 +3033,266 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
     );
     assert.ok(batchHtmlStaged.includes("Okay Nabu custom cutoff"));
     assert.ok(batchHtmlStaged.includes("230 (0.902)"));
+  });
+
+  it("D-098: diagnoses all Walk-around BLE calibration quiet-signal conditions accurately", () => {
+    const { store } = createHeadlessStore();
+    store.applyRoute({ prefix: "/latter", path: "system/presence" });
+    const baseDevice: SystemDeviceEntry = {
+      subentry_id: "sub_pocket",
+      device_slug: "pocket_assistant",
+      title: "Pocket Assistant",
+      model_label: "Portable Display",
+      area_id: "",
+      has_assigned_area: false,
+      area_label: "Roaming",
+      status_code: "online",
+      status_label: "Online",
+      is_online: true,
+      kind: "device",
+      has_display: true,
+      has_battery: true,
+      is_roaming: true,
+      device_group: "pocket_carry",
+      device_remote_group: "pocket_carry",
+      device_group_name: "Pocket Carry",
+      assigned_person: "",
+      active_area_name: "Unassigned",
+      is_latter_native: true,
+      battery_level: 85,
+      is_charging: false,
+      is_usb_connected: false,
+      wifi_rssi: -52,
+      ip_address: "192.168.1.50",
+      has_ble: true,
+      ble_tracked: true,
+      ble_beacon_mode: "Handheld Only",
+      display_power_state: 0,
+      ble_transmitter_state: "",
+      ble_transmitter_low_power: false,
+      ble_survey_rows: [],
+      ble_packets_seen: 0,
+      is_current: false,
+    };
+
+    // 1. Live stream paused -> non-warning info alert
+    store.bleLiveStreamActive = false;
+    const paused = resolveBleCalibrationQuietNotice(store, baseDevice, 2);
+    assert.equal(paused.isWarning, false);
+    assert.match(paused.message, /paused.*Resume stream.*Pocket Assistant/);
+
+    // 2. Zero Bluetooth proxies
+    store.bleLiveStreamActive = true;
+    const noProxies = resolveBleCalibrationQuietNotice(store, baseDevice, 0);
+    assert.equal(noProxies.isWarning, true);
+    assert.match(noProxies.message, /No Bluetooth proxies are active/);
+
+    // 3. Adopted BLE tag / Companion App states
+    const companionOff = resolveBleCalibrationQuietNotice(
+      store,
+      {
+        ...baseDevice,
+        kind: "ble_tag",
+        title: "Alex Phone",
+        ble_category: "phone",
+        ble_transmitter_state: "Stopped",
+        ble_transmitter_low_power: false,
+      },
+      2,
+    );
+    assert.match(companionOff.message, /Alex Phone Companion App BLE transmitter is currently Stopped/);
+
+    const companionLowPower = resolveBleCalibrationQuietNotice(
+      store,
+      {
+        ...baseDevice,
+        kind: "ble_tag",
+        title: "Alex Phone",
+        ble_category: "phone",
+        ble_transmitter_state: "Transmitting",
+        ble_transmitter_low_power: true,
+      },
+      2,
+    );
+    assert.match(companionLowPower.message, /low-power setting/);
+
+    const genericPhone = resolveBleCalibrationQuietNotice(
+      store,
+      {
+        ...baseDevice,
+        kind: "ble_tag",
+        title: "Alex Phone",
+        ble_category: "phone",
+        ble_transmitter_state: "",
+        ble_transmitter_low_power: false,
+      },
+      2,
+    );
+    assert.match(genericPhone.message, /unlock the phone/);
+
+    const genericTag = resolveBleCalibrationQuietNotice(
+      store,
+      {
+        ...baseDevice,
+        kind: "ble_tag",
+        title: "Key Tag",
+        ble_category: "ble_tag",
+        ble_transmitter_state: "",
+        ble_transmitter_low_power: false,
+      },
+      2,
+    );
+    assert.match(genericTag.message, /check its battery/);
+
+    // 4. Hibernating vs offline Latter Device (checked before USB because sensors are unavailable offline)
+    const sleeping = resolveBleCalibrationQuietNotice(
+      store,
+      { ...baseDevice, is_online: false, status_label: "Sleeping" },
+      2,
+    );
+    assert.match(sleeping.message, /hibernating \(Sleeping\)/);
+
+    const offline = resolveBleCalibrationQuietNotice(
+      store,
+      { ...baseDevice, is_online: false, status_label: "Offline" },
+      2,
+    );
+    assert.match(offline.message, /currently offline/);
+
+    // 5. Plugged in / charging with Handheld beacon mode -> explicit unplug guidance
+    const pluggedInHandheld = resolveBleCalibrationQuietNotice(
+      store,
+      { ...baseDevice, is_usb_connected: true, ble_beacon_mode: "Handheld Only" },
+      2,
+    );
+    assert.match(pluggedInHandheld.message, /plugged in.*Handheld only.*unplug it.*Always/);
+
+    const chargingScreenOffMode = resolveBleCalibrationQuietNotice(
+      store,
+      { ...baseDevice, is_charging: true, ble_beacon_mode: "Handheld + Screen Off" },
+      2,
+    );
+    assert.match(chargingScreenOffMode.message, /plugged in.*Handheld \+ screen off.*unplug it/);
+
+    // 6. On battery with screen off: Handheld Only vs Handheld + Screen Off
+    const screenOffHandheld = resolveBleCalibrationQuietNotice(
+      store,
+      { ...baseDevice, display_power_state: 2, ble_beacon_mode: "Handheld Only" },
+      2,
+    );
+    assert.match(screenOffHandheld.message, /screen off.*Handheld only.*pauses the beacon/);
+
+    const screenOffBurst = resolveBleCalibrationQuietNotice(
+      store,
+      { ...baseDevice, display_power_state: 2, ble_beacon_mode: "Handheld + Screen Off" },
+      2,
+    );
+    assert.match(screenOffBurst.message, /slower standby BLE bursts \(Handheld \+ screen off\)/);
+
+    // 7. General roaming battery vs Always / mains fallback
+    const roamingGeneral = resolveBleCalibrationQuietNotice(
+      store,
+      { ...baseDevice, display_power_state: 0, ble_beacon_mode: "Handheld Only" },
+      2,
+    );
+    assert.match(roamingGeneral.message, /wake it, unplug it if charging/);
+
+    const pluggedInAlways = resolveBleCalibrationQuietNotice(
+      store,
+      { ...baseDevice, is_usb_connected: true, ble_beacon_mode: "Always" },
+      2,
+    );
+    assert.match(pluggedInAlways.message, /after voice or Wi-Fi activity/);
+
+    // 8. Rendered view emits `#ble-calibration-signal-alert` with the plugged-in guidance
+    store.state!.ble_proxy_count = 2;
+    store.state!.system_devices = [
+      { ...baseDevice, is_usb_connected: true, ble_beacon_mode: "Handheld Only" },
+    ];
+    store.bleSurveySubentryId = "sub_pocket";
+    const rendered = flattenWithDirectives(renderSystemPresenceView(store));
+    assert.ok(rendered.includes('id="ble-calibration-signal-alert"'));
+    assert.ok(rendered.includes("unplug it to activate the beacon"));
+  });
+
+  it("D-098: shows bottom-of-screen Saved toast across inline saves and above open modals without polluting modalError", async () => {
+    const { store } = createHeadlessStore();
+    store.applyRoute({ prefix: "/latter", path: "devices/sub_desk/overview" });
+
+    // Device inline save -> shows "Saved" toast + increments toastSeq
+    const seqBefore = store.toastSeq;
+    store.entity.stageDeviceSetting("do_not_disturb", true, undefined, 60_000);
+    await store.entity.flushDeviceBucket("sub_desk");
+    assert.equal(store.toastMessage, "Saved");
+    assert.equal(store.toastIsError, false);
+    assert.equal(store.toastSeq, seqBefore + 1);
+    assert.equal(store.modalError, "");
+
+    // System inline save -> shows "Saved" toast
+    store.dismissToast();
+    store.applyRoute({ prefix: "/latter", path: "system/presence" });
+    store.entity.stageSystemSetting("ble_away_timeout_s", 240, undefined, 60_000);
+    await store.entity.flushSystemSettings();
+    assert.equal(store.toastMessage, "Saved");
+    assert.equal(store.toastIsError, false);
+
+    // Group baseline & scope saves -> show "Saved" toast
+    store.dismissToast();
+    await store.groups.updateGroupBaseline("wall_panels", { alert_volume: 65 });
+    assert.equal(store.toastMessage, "Saved");
+    store.dismissToast();
+    await store.groups.updateGroupScope("wall_panels", { include_display: true });
+    assert.equal(store.toastMessage, "Saved");
+
+    // BLE calibration ops (fusion, illuminance, scanner offset) -> show "Saved" toast
+    store.dismissToast();
+    await setAreaFusionOp(store, "kitchen", { mode: "hybrid" });
+    assert.equal(store.toastMessage, "Saved");
+    store.dismissToast();
+    await setAreaIlluminanceOp(store, "kitchen", { dark_lux: 15 });
+    assert.equal(store.toastMessage, "Saved");
+    store.dismissToast();
+    await setBleScannerOffsetOp(store, "proxy_1", 2);
+    assert.equal(store.toastMessage, "Saved");
+
+    // Photo pool inline save without custom toast -> shows "Saved" toast
+    store.dismissToast();
+    store.applyRoute({ prefix: "/latter", path: "devices/sub_desk/display" });
+    await setDevicePhotoPoolOp(store, { target: "wallpaper", mode: "single" });
+    assert.equal(store.toastMessage, "Saved");
+
+    // ESPHome inline controls (espSelect, espNumber, optimistic espAction) -> show "Saved" toast
+    store.dismissToast();
+    await store.entity.espSelect("select.desk_assistant_wake_word", "Okay Nabu");
+    assert.equal(store.toastMessage, "Saved");
+    store.dismissToast();
+    await store.entity.espNumber("number.desk_assistant_volume", 60);
+    assert.equal(store.toastMessage, "Saved");
+    store.dismissToast();
+    await store.entity.espAction("switch.desk_assistant_mute", "turn_on", "on");
+    assert.equal(store.toastMessage, "Saved");
+
+    // Non-optimistic espAction without toastMessage & silent runDeviceAction remain quiet
+    store.dismissToast();
+    await store.entity.espAction("button.desk_assistant_ping", "press");
+    assert.equal(store.toastMessage, "");
+    await store.entity.runDeviceAction("request_telemetry");
+    assert.equal(store.toastMessage, "");
+
+    // Open modal separation: non-error "Saved" toast renders via toastMessage (leaving modalError empty),
+    // whereas error toasts still route into modalError!
+    store.appConfigModal = { open: true, app: "home_hub" };
+    assert.equal(store.hasOpenModal, true);
+    const modalSeqBefore = store.toastSeq;
+    store.showSavedToast();
+    assert.equal(store.toastMessage, "Saved");
+    assert.equal(store.toastIsError, false);
+    assert.equal(store.modalError, "");
+    assert.equal(store.toastSeq, modalSeqBefore + 1);
+
+    store.showToast("Failed to save setting", true);
+    assert.equal(store.modalError, "Failed to save setting");
+
+    store.dismissToast();
   });
 });

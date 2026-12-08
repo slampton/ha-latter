@@ -67,6 +67,7 @@ export class LatterStudio extends LitElement {
   private _lastRouteHeadingKey = "";
   private _lastLocaleSig = "";
   private _lastModalOpenSig = "";
+  private _lastToastSeq = 0;
 
   constructor() {
     super();
@@ -100,6 +101,7 @@ export class LatterStudio extends LitElement {
 
   override disconnectedCallback(): void {
     this._lastModalOpenSig = "";
+    this._lastToastSeq = 0;
     super.disconnectedCallback();
   }
 
@@ -257,8 +259,17 @@ export class LatterStudio extends LitElement {
     }
 
     const toastEl = root.getElementById("studio-toast") as HTMLElement | null;
+    const toastSeqChanged = this.store.toastSeq !== this._lastToastSeq;
+    this._lastToastSeq = this.store.toastSeq;
     if (toastEl && typeof toastEl.showPopover === "function") {
       try {
+        if (
+          (toastSeqChanged || modalSigChanged) &&
+          toastEl.matches(":popover-open") &&
+          typeof toastEl.hidePopover === "function"
+        ) {
+          toastEl.hidePopover();
+        }
         if (!toastEl.matches(":popover-open")) {
           toastEl.showPopover();
         }
@@ -601,7 +612,7 @@ export class LatterStudio extends LitElement {
         overlay: this.store.localeOverlay,
       })}
 
-      ${this.store.toastMessage && !this.store.hasOpenModal
+      ${this.store.toastMessage && (!this.store.hasOpenModal || !this.store.toastIsError)
         ? html`<div
             id="studio-toast"
             popover="manual"

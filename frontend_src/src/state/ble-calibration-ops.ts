@@ -131,6 +131,7 @@ export async function setBleScannerOffsetOp(
       }
       store.ingestPayload(res, false);
     }
+    store.showSavedToast();
   } catch (err) {
     store.showToast(formatWsError(err, "Could not update BLE scanner offset"), true);
   }
@@ -217,7 +218,7 @@ export async function setAreaFusionOp(
       store.activeSubentryId || null,
     );
     if (res) store.ingestPayload(res, false);
-    store.announcePolite(store.t("shell.saved_status"));
+    store.showSavedToast();
   } catch (err) {
     store.showToast(formatWsError(err, "Could not update Area fusion"), true);
   }
@@ -235,7 +236,7 @@ export async function setAreaIlluminanceOp(
       store.activeSubentryId || null,
     );
     if (res) store.ingestPayload(res, false);
-    store.announcePolite(store.t("shell.saved_status"));
+    store.showSavedToast();
   } catch (err) {
     store.showToast(formatWsError(err, "Could not update Area ambient light"), true);
   }

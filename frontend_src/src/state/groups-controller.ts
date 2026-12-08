@@ -321,7 +321,7 @@ export class GroupsController implements GroupsControllerContract, IlluminanceCa
         this.store.activeSubentryId || null,
       );
       if (res) this.store.ingestPayload(res, false);
-      this.store.announcePolite(this.store.t("shell.saved_status"));
+      this.store.showSavedToast();
     } catch (err) {
       this.store.showToast(formatWsError(err, "Could not update group baseline"), true);
     }
@@ -342,7 +342,7 @@ export class GroupsController implements GroupsControllerContract, IlluminanceCa
         this.store.activeSubentryId || null,
       );
       if (res) this.store.ingestPayload(res, false);
-      this.store.announcePolite(this.store.t("shell.saved_status"));
+      this.store.showSavedToast();
     } catch (err) {
       this.store.showToast(formatWsError(err, "Could not update group scope"), true);
     }

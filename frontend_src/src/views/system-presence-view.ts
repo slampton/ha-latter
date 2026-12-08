@@ -11,6 +11,7 @@ import type {
   AreaIlluminanceSensorChoice,
   AreaPresenceRow,
   BleAreaSignatureSummary,
+  SystemDeviceEntry,
 } from "../types.js";
 import {
   compareLocaleText,
@@ -28,6 +29,123 @@ function normalizeAreaFusionChoices(
   row: AreaPresenceRow | undefined,
 ): ReadonlyArray<{ entity_id: string; name: string }> {
   return row?.fusion_sensor_choices ?? [];
+}
+
+export interface BleCalibrationQuietNotice {
+  message: string;
+  isWarning: boolean;
+}
+
+export function resolveBleCalibrationQuietNotice(
+  store: StudioStore,
+  dev: SystemDeviceEntry | undefined,
+  bleProxyCount: number,
+): BleCalibrationQuietNotice {
+  const deviceLabel = dev?.title || store.t("presence_sys.this_device");
+
+  if (!store.bleLiveStreamActive) {
+    return {
+      message: store.t("presence_sys.quiet_stream_paused", { device: deviceLabel }),
+      isWarning: false,
+    };
+  }
+
+  if (bleProxyCount <= 0) {
+    return {
+      message: store.t("presence_sys.quiet_no_proxies"),
+      isWarning: true,
+    };
+  }
+
+  if (dev?.kind === "ble_tag") {
+    const txState = String(dev.ble_transmitter_state || "").trim();
+    if (txState && txState.toLowerCase() !== "transmitting") {
+      return {
+        message: store.t("presence_sys.quiet_companion_off", {
+          device: deviceLabel,
+          state: txState,
+        }),
+        isWarning: true,
+      };
+    }
+    if (dev.ble_transmitter_low_power) {
+      return {
+        message: store.t("presence_sys.quiet_companion_low_power", { device: deviceLabel }),
+        isWarning: true,
+      };
+    }
+    if (dev.ble_category === "phone") {
+      return {
+        message: store.t("presence_sys.quiet_phone_general", { device: deviceLabel }),
+        isWarning: true,
+      };
+    }
+    return {
+      message: store.t("presence_sys.quiet_tag_general", { device: deviceLabel }),
+      isWarning: true,
+    };
+  }
+
+  if (dev && dev.is_online === false) {
+    if (dev.status_label === "Sleeping") {
+      return {
+        message: store.t("presence_sys.quiet_sleeping", { device: deviceLabel }),
+        isWarning: true,
+      };
+    }
+    return {
+      message: store.t("presence_sys.quiet_offline", { device: deviceLabel }),
+      isWarning: true,
+    };
+  }
+
+  const rawMode = String(dev?.ble_beacon_mode || "").trim();
+  const isAlwaysMode = rawMode === "Always";
+  const isBatteryRoaming = Boolean(dev && dev.has_battery && dev.is_roaming);
+  const isPluggedIn = Boolean(dev && (dev.is_usb_connected || dev.is_charging));
+
+  if (isPluggedIn && isBatteryRoaming && !isAlwaysMode) {
+    return {
+      message: store.t("presence_sys.quiet_plugged_in", {
+        device: deviceLabel,
+        mode: store.tPrefOption("ble_beacon_mode", rawMode || "Handheld Only"),
+      }),
+      isWarning: true,
+    };
+  }
+
+  if (!isPluggedIn && isBatteryRoaming && dev?.display_power_state === 2) {
+    if (rawMode === "Handheld Only") {
+      return {
+        message: store.t("presence_sys.quiet_screen_off_handheld", {
+          device: deviceLabel,
+          mode: store.tPrefOption("ble_beacon_mode", rawMode),
+        }),
+        isWarning: true,
+      };
+    }
+    if (rawMode === "Handheld + Screen Off") {
+      return {
+        message: store.t("presence_sys.quiet_screen_off_burst", {
+          device: deviceLabel,
+          mode: store.tPrefOption("ble_beacon_mode", rawMode),
+        }),
+        isWarning: true,
+      };
+    }
+  }
+
+  if (isBatteryRoaming && !isAlwaysMode) {
+    return {
+      message: store.t("presence_sys.quiet_roaming_general", { device: deviceLabel }),
+      isWarning: true,
+    };
+  }
+
+  return {
+    message: store.t("presence_sys.quiet_always_on_general", { device: deviceLabel }),
+    isWarning: true,
+  };
 }
 
 export function renderSystemPresenceView(store: StudioStore): TemplateResult {
@@ -795,19 +913,32 @@ export function renderSystemPresenceView(store: StudioStore): TemplateResult {
                       </select>`,
                     })}
 
-                    ${hasFreshSignal
-                      ? html`<div class="alert">
+                    ${(() => {
+                      if (hasFreshSignal) {
+                        return html`<div id="ble-calibration-signal-alert" class="alert">
                           <div class="alert-body">
                             <span>${store.t("presence_sys.live_signal_active")}<strong>${activeSurveyDev?.active_area_name || store.t("common.unassigned")}</strong>${store.t("presence_sys.packets_observed", {
                               count: fmtNumber(packetsSeen, store.hass, 0),
                             })}</span>
                           </div>
-                        </div>`
-                      : html`<div class="alert alert-warning">
-                          <div class="alert-body">
-                            <span>${store.t("presence_sys.no_recent_packets_prefix")}<strong>${activeSurveyDev?.title || store.t("presence_sys.this_device")}</strong>${store.t("presence_sys.no_recent_packets_suffix")}</span>
-                          </div>
-                        </div>`}
+                        </div>`;
+                      }
+                      const bleProxyCount =
+                        data?.ble_proxy_count !== undefined ? Number(data.ble_proxy_count) : 1;
+                      const quietNotice = resolveBleCalibrationQuietNotice(
+                        store,
+                        activeSurveyDev,
+                        bleProxyCount,
+                      );
+                      return html`<div
+                        id="ble-calibration-signal-alert"
+                        class="alert${quietNotice.isWarning ? " alert-warning" : ""}"
+                      >
+                        <div class="alert-body">
+                          <span>${quietNotice.message}</span>
+                        </div>
+                      </div>`;
+                    })()}
 
                     ${renderSettingsRow({
                       forId: "ble-calibrate-area-select",

@@ -512,24 +512,34 @@ export class EntityController implements EntityControllerContract {
       { action },
       "Device action failed",
     );
-    if (ok && toastMessage) {
-      this.store.showToast(toastMessage);
+    if (ok) {
+      if (toastMessage) {
+        this.store.showToast(toastMessage);
+      } else if (optimisticState !== undefined) {
+        this.store.showSavedToast();
+      }
     }
     return ok;
   }
 
   async espSelect(entityId: string, option: string): Promise<void> {
-    await this.executeEntityAction(entityId, option, { option }, "Could not update option");
+    if (await this.executeEntityAction(entityId, option, { option }, "Could not update option")) {
+      this.store.showSavedToast();
+    }
   }
 
   async espNumber(entityId: string, level: number): Promise<void> {
     if (!Number.isFinite(level)) return;
-    await this.executeEntityAction(
-      entityId,
-      String(level),
-      { level },
-      "Could not update level",
-    );
+    if (
+      await this.executeEntityAction(
+        entityId,
+        String(level),
+        { level },
+        "Could not update level",
+      )
+    ) {
+      this.store.showSavedToast();
+    }
   }
 
   isDeviceActionPending(action: string): boolean {

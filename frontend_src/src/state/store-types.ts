@@ -478,6 +478,7 @@ export interface StudioStoreContext {
 
   toastMessage: string;
   toastIsError: boolean;
+  toastSeq: number;
   modalError: string;
   politeAnnouncement: string;
   assertiveAnnouncement: string;
@@ -676,7 +677,8 @@ export interface StudioStoreContext {
   announcePolite(message: string): void;
   recordPoliteAnnouncementSilent(message: string): string;
   announceAssertive(message: string): void;
-  showToast(message: string, isError?: boolean): void;
+  showToast(message: string, isError?: boolean, durationMs?: number): void;
+  showSavedToast(): void;
   dismissToast(): void;
   pauseToastTimer(): void;
   resumeToastTimer(): void;

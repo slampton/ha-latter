@@ -839,7 +839,7 @@ export async function setDevicePhotoPoolOp(
     if (toastMessage) {
       store.showToast(toastMessage);
     } else {
-      store.announcePolite(store.t("shell.saved_status"));
+      store.showSavedToast();
     }
     return true;
   } catch (err) {

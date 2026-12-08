@@ -577,5 +577,110 @@ async def test_system_shared_controls_subgroup_layout_and_ordering(
     assert await hass.config_entries.async_unload(entry.entry_id) is True
 
 
+async def test_system_devices_ble_hint_fields_for_calibration_d098(
+    hass: Any, setup_latter_hub: Any
+) -> None:
+    """Verify `system_devices[]` emits real beacon mode, display power state, and Companion TX fields (D-098)."""
+    from custom_components.latter.const import CONF_BLE_TARGET_ADDRESS
+    from custom_components.latter.studio.payload import build_studio_state_payload
+
+    entry, _sys_obj, coord = await setup_latter_hub(
+        hass,
+        with_device=True,
+        with_ble_tag=True,
+        extra_device_data={"ble_beacon_mode": "Handheld + Screen Off"},
+    )
+    assert coord is not None
+    coord._runtime.hello_manifest = {
+        "display": 1,
+        "w": 466,
+        "h": 466,
+        "shape": "circle",
+        "battery": 1,
+        "ble": 1,
+        "stationary": 0,
+    }
+    coord.display_power_state = 2
+
+    payload = build_studio_state_payload(hass, coord, include_catalog=False)
+    devs_by_sub = {d["subentry_id"]: d for d in payload["system_devices"]}
+    latter_dev = devs_by_sub[coord.subentry_id]
+    assert latter_dev["is_online"] is True
+    assert latter_dev["ble_beacon_mode"] == "Handheld + Screen Off"
+    assert latter_dev["display_power_state"] == 2
+    assert latter_dev["ble_transmitter_state"] == ""
+    assert latter_dev["ble_transmitter_low_power"] is False
+
+    # Hardware MAC tag emits empty Companion App transmitter fields
+    ble_dev_mac = devs_by_sub["sub_tag"]
+    assert ble_dev_mac["kind"] == "ble_tag"
+    assert ble_dev_mac["ble_beacon_mode"] == ""
+    assert ble_dev_mac["display_power_state"] is None
+    assert ble_dev_mac["ble_transmitter_state"] == ""
+    assert ble_dev_mac["ble_transmitter_low_power"] is False
+
+    # Offline Device clears stale display_power_state to None
+    hass.states.async_set("sensor.pocket_assistant_system_rpc_outbox", "unavailable")
+    hass.states.async_set("media_player.pocket_assistant_music", "unavailable")
+    payload_offline = build_studio_state_payload(hass, coord, include_catalog=False)
+    latter_offline = next(
+        d for d in payload_offline["system_devices"] if d["subentry_id"] == coord.subentry_id
+    )
+    assert latter_offline["is_online"] is False
+    assert latter_offline["display_power_state"] is None
+    hass.states.async_set("sensor.pocket_assistant_system_rpc_outbox", "")
+
+    # Companion App BLE transmitter reflects real state & low-power flag
+    tag_sub = entry.subentries["sub_tag"]
+    hass.config_entries.async_update_subentry(
+        entry,
+        tag_sub,
+        data={
+            **tag_sub.data,
+            CONF_BLE_TARGET_ADDRESS: "sensor.test_phone_ble_transmitter",
+        },
+    )
+    hass.states.async_set(
+        "sensor.test_phone_ble_transmitter",
+        "Stopped",
+        {"Transmitting power": "ultraLow", "Advertise mode": "lowPower"},
+    )
+    payload_tx_off = build_studio_state_payload(hass, coord, include_catalog=False)
+    ble_dev_off = next(d for d in payload_tx_off["system_devices"] if d["subentry_id"] == "sub_tag")
+    assert ble_dev_off["ble_beacon_mode"] == ""
+    assert ble_dev_off["display_power_state"] is None
+    assert ble_dev_off["ble_transmitter_state"] == "Stopped"
+    assert ble_dev_off["ble_transmitter_low_power"] is True
+
+    # Switching Companion App transmitter to balanced/high clears `ble_transmitter_low_power`
+    hass.states.async_set(
+        "sensor.test_phone_ble_transmitter",
+        "Transmitting",
+        {"Transmitting power": "high", "Advertise mode": "lowLatency"},
+    )
+    payload_high = build_studio_state_payload(hass, coord, include_catalog=False)
+    ble_dev_high = next(d for d in payload_high["system_devices"] if d["subentry_id"] == "sub_tag")
+    assert ble_dev_high["ble_transmitter_state"] == "Transmitting"
+    assert ble_dev_high["ble_transmitter_low_power"] is False
+
+    # Stationary mains Device does not emit handheld `ble_beacon_mode`
+    coord._runtime.hello_manifest = {
+        "display": 1,
+        "w": 480,
+        "h": 480,
+        "shape": "rect",
+        "battery": 0,
+        "ble": 1,
+        "stationary": 1,
+    }
+    payload_mains = build_studio_state_payload(hass, coord, include_catalog=False)
+    mains_dev = next(
+        d for d in payload_mains["system_devices"] if d["subentry_id"] == coord.subentry_id
+    )
+    assert mains_dev["ble_beacon_mode"] == ""
+
+    assert await hass.config_entries.async_unload(entry.entry_id) is True
+
+
 if __name__ == "__main__":
     unittest.main()

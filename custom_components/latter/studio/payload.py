@@ -1840,6 +1840,49 @@ def _resolve_system_device_status(
     return "online", "Online"
 
 
+def _resolve_system_device_ble_hint_fields(
+    hass: HomeAssistant, coord: LatterCoordinator, *, is_online: bool
+) -> dict[str, Any]:
+    """Emit real per-Device beacon/display/transmitter fields for Walk-around BLE calibration hints."""
+    if coord.is_ble_tag:
+        tx = inspect_companion_ble_transmitter(hass, coord.ble_target_address)
+        if tx is None:
+            return {
+                "ble_beacon_mode": "",
+                "display_power_state": None,
+                "ble_transmitter_state": "",
+                "ble_transmitter_low_power": False,
+            }
+        tx_state = str(tx.get("state") or "").strip()
+        tx_power_norm = "".join(
+            ch for ch in str(tx.get("tx_power") or "").lower() if ch.isalpha()
+        )
+        adv_mode_norm = "".join(
+            ch for ch in str(tx.get("advertise_mode") or "").lower() if ch.isalpha()
+        )
+        return {
+            "ble_beacon_mode": "",
+            "display_power_state": None,
+            "ble_transmitter_state": tx_state,
+            "ble_transmitter_low_power": (
+                tx_power_norm in ("ultralow", "low") or adv_mode_norm == "lowpower"
+            ),
+        }
+
+    beacon_mode = (
+        str(resolve_device_pref_value(coord.device_data, "ble_beacon_mode") or "")
+        if (coord.has_battery and coord.is_roaming_device)
+        else ""
+    )
+    disp_pwr = int(coord.display_power_state) if (is_online and coord.has_display) else None
+    return {
+        "ble_beacon_mode": beacon_mode,
+        "display_power_state": disp_pwr,
+        "ble_transmitter_state": "",
+        "ble_transmitter_low_power": False,
+    }
+
+
 def _build_system_device_item(
     hass: HomeAssistant,
     coord: LatterCoordinator,
@@ -1968,6 +2011,7 @@ def _build_system_device_item(
         "ble_survey_rows": c_survey_rows,
         "ble_packets_seen": tracker.packets_seen if tracker is not None else 0,
         "is_current": coord.subentry_id == current_subentry_id,
+        **_resolve_system_device_ble_hint_fields(hass, coord, is_online=c_is_online),
     }
 
 

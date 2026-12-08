@@ -121,8 +121,8 @@ function createWave6Store(): { store: StudioStore; wsCalls: Array<Record<string,
 }
 
 describe("Wave 6 Studio Media, Pagination, & Upload Contract", () => {
-  it("keeps STUDIO_REV at 62 and initializes modal pagination/crop defaults cleanly", () => {
-    assert.equal(STUDIO_REV, 62);
+  it("keeps STUDIO_REV at 63 and initializes modal pagination/crop defaults cleanly", () => {
+    assert.equal(STUDIO_REV, 63);
     const picker = emptyPhotoPickerModalState();
     assert.equal(picker.page, 1);
     assert.equal(picker.open, false);

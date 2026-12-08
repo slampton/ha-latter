@@ -1,5 +1,5 @@
 /**
- * TypeScript domain & Home Assistant panel types for Latter Studio (`STUDIO_REV = 61`).
+ * TypeScript domain & Home Assistant panel types for Latter Studio (`STUDIO_REV = 63`).
  */
 
 import type {
@@ -256,6 +256,10 @@ export interface SystemDeviceEntry {
   ip_address: string;
   has_ble: boolean;
   ble_tracked: boolean;
+  ble_beacon_mode?: string;
+  display_power_state?: number | null;
+  ble_transmitter_state?: string;
+  ble_transmitter_low_power?: boolean;
   ble_survey_rows: BleSurveyRow[];
   ble_packets_seen: number;
   is_current: boolean;

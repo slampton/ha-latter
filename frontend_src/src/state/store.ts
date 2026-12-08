@@ -130,6 +130,7 @@ export {
 };
 
 const INFO_TOAST_DURATION_MS = 3_500;
+const SAVED_TOAST_DURATION_MS = 2_500;
 
 export class StudioStore implements ReactiveController, StudioStoreContext {
   readonly host: ReactiveControllerHost & HTMLElement;
@@ -159,12 +160,14 @@ export class StudioStore implements ReactiveController, StudioStoreContext {
   // Live regions & toast feedback
   toastMessage = "";
   toastIsError = false;
+  toastSeq = 0;
   modalError = "";
   politeAnnouncement = "";
   assertiveAnnouncement = "";
   private politeSeq = 0;
   private assertiveSeq = 0;
   private toastTimer: ReturnType<typeof setTimeout> | null = null;
+  private toastDurationMs = INFO_TOAST_DURATION_MS;
   private toastPaused = false;
   private toastPendingAutoDismiss = false;
   private readonly transientTimers = new Map<string, () => void>();
@@ -629,27 +632,26 @@ export class StudioStore implements ReactiveController, StudioStoreContext {
     this.host.requestUpdate();
   }
 
-  showToast(message: string, isError = false): void {
+  showToast(message: string, isError = false, durationMs = INFO_TOAST_DURATION_MS): void {
     if (this.host.isConnected === false) return;
     const clean = String(message || "");
-    if (this.hasOpenModal) {
-      if (isError) {
-        this.announceAssertive(clean);
-      } else {
-        this.announcePolite(clean);
-      }
+    const errFlag = Boolean(isError);
+    if (errFlag && this.hasOpenModal) {
+      this.announceAssertive(clean);
       this.modalError = clean;
       this.host.requestUpdate();
       return;
     }
     this.modalError = "";
+    this.toastSeq += 1;
     this.toastMessage = clean;
-    this.toastIsError = isError;
+    this.toastIsError = errFlag;
+    this.toastDurationMs = Math.max(500, Number(durationMs) || INFO_TOAST_DURATION_MS);
     if (this.toastTimer) {
       clearTimeout(this.toastTimer);
       this.toastTimer = null;
     }
-    if (isError) {
+    if (errFlag) {
       this.toastPendingAutoDismiss = false;
       this.announceAssertive(clean);
     } else {
@@ -661,10 +663,14 @@ export class StudioStore implements ReactiveController, StudioStoreContext {
           this.toastPendingAutoDismiss = false;
           this.toastMessage = "";
           this.host.requestUpdate();
-        }, INFO_TOAST_DURATION_MS);
+        }, this.toastDurationMs);
       }
     }
     this.host.requestUpdate();
+  }
+
+  showSavedToast(): void {
+    this.showToast(this.t("shell.saved_status"), false, SAVED_TOAST_DURATION_MS);
   }
 
   pauseToastTimer(): void {
@@ -689,7 +695,7 @@ export class StudioStore implements ReactiveController, StudioStoreContext {
         this.toastPendingAutoDismiss = false;
         this.toastMessage = "";
         this.host.requestUpdate();
-      }, INFO_TOAST_DURATION_MS);
+      }, this.toastDurationMs);
     }
   }
 
