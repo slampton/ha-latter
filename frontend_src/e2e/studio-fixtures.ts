@@ -103,7 +103,7 @@ export function createDefaultMockHubState(): MockHubState {
   const devices: Record<string, MockDeviceRecord> = {
     sub_desk: {
       nodeName: "desk_assistant",
-      swVersion: "3.0.0",
+      swVersion: "0.9.0",
       mac: "AA:BB:CC:11:22:01",
       manufacturer: "Latter",
       deviceConfigRev: 4,
@@ -211,7 +211,7 @@ export function createDefaultMockHubState(): MockHubState {
         active_area_illuminance_unit: "lx",
         active_area_ambient_pct: 64,
         ma_link_matched: true,
-        device_sw_version: "3.0.0",
+        device_sw_version: "0.9.0",
         core_rev: "2026112402",
         firmware_outdated: false,
         fw_update_entity: "update.desk_assistant_firmware",
@@ -238,7 +238,7 @@ export function createDefaultMockHubState(): MockHubState {
     },
     sub_pocket: {
       nodeName: "pocket_assistant",
-      swVersion: "3.0.0",
+      swVersion: "0.9.0",
       mac: "AA:BB:CC:11:22:02",
       manufacturer: "Latter",
       deviceConfigRev: 2,
@@ -312,7 +312,7 @@ export function createDefaultMockHubState(): MockHubState {
       live: {
         active_area_name: "Kitchen",
         ble_closest_proxy: "Kitchen Proxy",
-        device_sw_version: "3.0.0",
+        device_sw_version: "0.9.0",
         core_rev: "2026112402",
         firmware_outdated: false,
         is_ble_sleep_expected: true,
@@ -320,7 +320,7 @@ export function createDefaultMockHubState(): MockHubState {
     },
     sub_wrist: {
       nodeName: "wrist_assist",
-      swVersion: "3.0.0",
+      swVersion: "0.9.0",
       mac: "AA:BB:CC:11:22:03",
       manufacturer: "Latter",
       deviceConfigRev: 1,
@@ -389,7 +389,7 @@ export function createDefaultMockHubState(): MockHubState {
       },
       live: {
         active_area_name: "Harbor Studio",
-        device_sw_version: "3.0.0",
+        device_sw_version: "0.9.0",
         core_rev: "2026112402",
         firmware_outdated: false,
       },

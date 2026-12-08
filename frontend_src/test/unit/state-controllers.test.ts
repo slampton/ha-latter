@@ -245,13 +245,13 @@ function createHeadlessStore(initialPayload?: Partial<StudioStatePayload>): Head
   const basePayload: StudioStatePayload = {
     subentry_id: "sub_desk",
     title: "Desk Assistant",
-    version: "3.0.0",
+    version: "0.9.0",
     studio_rev: STUDIO_REV,
     system_config_rev: 3,
     device_config_rev: 7,
     system_info: {
       ha_version: "2026.11.2",
-      integration_version: "3.0.0",
+      integration_version: "0.9.0",
       min_firmware_core_rev: 2026112402,
       studio_rev: STUDIO_REV,
     },

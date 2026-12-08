@@ -106,7 +106,7 @@ function handleMockWsCall(hub: MockHubState, msg: Record<string, unknown>): unkn
     return buildPayloadFromHub(hub, msg.subentry_id as string | null, Boolean(msg.include_logs));
   }
   if (type === "latter/device/export" || type === "latter/system/export") {
-    return { bundle: { schema: "latter.backup.v3", version: "3.0.0" } };
+    return { bundle: { schema: "latter.backup.v3", version: "0.9.0" } };
   }
   if (type === "latter/device/reset") {
     const subId = String(msg.subentry_id || "");
@@ -414,7 +414,7 @@ function buildHostHtml(opts: Required<Pick<MountStudioOptions, "darkMode" | "dir
       customElements.define("ha-icon", MockHaIcon);
     }
 
-    await import("http://studio.local/latter_ui_3.0.0/latter-studio.js");
+    await import("http://studio.local/latter_ui_0.9.0/latter-studio.js");
     const el = document.querySelector("latter-studio");
 
     let activeSubCallback = null;
@@ -468,7 +468,7 @@ function buildHostHtml(opts: Required<Pick<MountStudioOptions, "darkMode" | "dir
         "update.desk_assistant_firmware": {
           entity_id: "update.desk_assistant_firmware",
           state: "off",
-          attributes: { installed_version: "3.0.0", latest_version: "3.0.0" },
+          attributes: { installed_version: "0.9.0", latest_version: "0.9.0" },
         },
       },
       localize: (key) => "",
@@ -564,7 +564,7 @@ export async function mountStudio(
   await page.route("http://studio.local/**", async (route) => {
     const req = route.request();
     const url = new URL(req.url());
-    if (url.pathname === "/latter_ui_3.0.0/latter-studio.js") {
+    if (url.pathname === "/latter_ui_0.9.0/latter-studio.js") {
       await route.fulfill({
         status: 200,
         contentType: "application/javascript; charset=utf-8",
@@ -572,7 +572,7 @@ export async function mountStudio(
       });
       return;
     }
-    if (url.pathname === "/latter_ui_3.0.0/latter-studio-mdi.js") {
+    if (url.pathname === "/latter_ui_0.9.0/latter-studio-mdi.js") {
       await route.fulfill({
         status: 200,
         contentType: "application/javascript; charset=utf-8",

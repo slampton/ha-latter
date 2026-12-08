@@ -168,7 +168,7 @@ function createHarness(initialPayload?: Partial<StudioStatePayload>): {
   const basePayload: StudioStatePayload = {
     subentry_id: "sub_desk",
     title: "Desk Assistant",
-    version: "3.0.0",
+    version: "0.9.0",
     studio_rev: STUDIO_REV,
     system_config_rev: 4,
     device_config_rev: 8,

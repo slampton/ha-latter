@@ -522,7 +522,7 @@ async def test_payload_device_system_catalog_online_and_edge_branches(
     hass.states.async_set(
         "update.wall_panel_project_firmware",
         "on",
-        {"installed_version": "3.0.0", "latest_version": "3.0.1"},
+        {"installed_version": "0.9.0", "latest_version": "0.9.1"},
     )
 
     # Device 2: Stationary display without local speaker entity, no default_area, ESPHome device in kitchen
@@ -554,7 +554,7 @@ async def test_payload_device_system_catalog_online_and_edge_branches(
         name="Probe Node",
         manufacturer="Latter",
         model="probe-board",
-        sw_version="3.0.0",
+        sw_version="0.9.0",
         area_id="office",
     )
     register_entity(

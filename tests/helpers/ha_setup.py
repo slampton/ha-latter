@@ -623,7 +623,7 @@ def seed_esphome_device(
         name=name,
         manufacturer="Latter",
         model=f"{slug}-board",
-        sw_version="3.0.0",
+        sw_version="0.9.0",
         area_id=area_id,
     )
     manifest = build_test_manifest(

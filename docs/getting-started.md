@@ -6,7 +6,7 @@ This guide takes one Device from the box to fully working in about 20 minutes—
 
 - **A supported Device** *(optional if setting up standalone BLE presence).* See the [device table](../README.md#get-started-in-minutes).
 - **Home Assistant `2026.12` or newer** (includes the built-in **Settings → Marketplace**).
-- **A desktop computer running Chrome or Edge**, plus a **USB-C data cable** (power-only cables won't expose a serial port).
+- **A desktop browser with Web Serial support** (such as Chrome, Edge, Brave, or Opera), plus a **USB-C data cable** (power-only cables won't expose a serial port).
 - **2.4 GHz Wi-Fi.** Neither the ESP32-S3 nor the ESP32-C6 co-processor on the P4 boards joins 5 GHz networks.
 - **Optional:** [Music Assistant](https://music-assistant.io) for library browsing and queue transfer, and one ESPHome Bluetooth proxy per Area for roaming presence.
 
@@ -86,6 +86,6 @@ With **Track the Area with BLE Proxies** enabled and one Area-assigned ESPHome B
 ## Quick Checks If Needed
 
 - **"Discovered: Latter" never appears:** confirm the device is online in the ESPHome integration (Latter rescans 5 seconds after device-registry updates, or reload ESPHome to trigger a scan). If the Latter hub is already set up, look under **Studio → Devices → Discovered** (and check any collapsed **Ignored** list).
-- **Screens stay empty or taps do nothing:** confirm the bound ESPHome device is online, its **System: RPC Outbox** sensor (`sensor.<node>_system_rpc_outbox`, enabled by default and auto-hidden from dashboards) was not manually disabled, and both `esphome-latter-core` and `ha-latter` are on `v3.0.0+` (`esphome.<node>_latter_push_v3` and `esphome.<node>_latter_set_slots` appear in **Developer Tools → Actions**). → [Troubleshooting](troubleshooting.md)
-- **Raspberry Pi / microSD Recorder tip (optional):** Latter already marks volatile BLE RF attributes unrecorded and keeps all 70 device preferences off Home Assistant's SQLite recorder. To also keep the hidden ESPHome RPC transport pipe out of `home-assistant_v2.db`, add `recorder: exclude: entity_globs: ["sensor.*_system_rpc_outbox"]` in `configuration.yaml`.
+- **Screens stay empty or taps do nothing:** confirm the bound ESPHome device is online, its **System: RPC Outbox** sensor (`sensor.<node>_system_rpc_outbox`, enabled by default and auto-hidden from dashboards) was not manually disabled, and both `esphome-latter-core` and `ha-latter` are on `v0.9.0+` (`esphome.<node>_latter_push_v3` and `esphome.<node>_latter_set_slots` appear in **Developer Tools → Actions**). → [Troubleshooting](troubleshooting.md)
+- **Raspberry Pi / microSD Recorder tip (optional):** Latter already marks volatile BLE RF attributes unrecorded and keeps all 85 device preferences off Home Assistant's SQLite recorder. To also keep the hidden ESPHome RPC transport pipe out of `home-assistant_v2.db`, add `recorder: exclude: entity_globs: ["sensor.*_system_rpc_outbox"]` in `configuration.yaml`.
 - **Replacing physical hardware:** if you swap in a new ESP32 board for an existing Device, open **Settings → Devices & Services → Latter**, click **⋮ → Reconfigure** (**Reconfigure or Replace Hardware**) on that Device subentry, and pick the replacement ESPHome device to rebind it in place while keeping all Studio shortcuts, settings, and Area rules.

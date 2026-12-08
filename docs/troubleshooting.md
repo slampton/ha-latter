@@ -16,7 +16,7 @@ You can also create the Latter System hub by hand (**Settings → Devices & Serv
 Latter communicates over Zero-Privilege RPC—you do **not** need *"Allow the device to perform Home Assistant actions"*. Instead, check:
 1. **The bound ESPHome device is online** in **Settings → Devices & Services → ESPHome**.
 2. **The `System: RPC Outbox` entity is enabled** on the ESPHome device (`sensor.<node>_system_rpc_outbox`, enabled by default and auto-hidden from dashboards). Latter listens to that entity for every tap and browse request from the device.
-3. **Both `ha-latter` and `esphome-latter-core` are on `v3.0.0` or newer**, so `esphome.<node>_latter_push_v3` is registered under **Developer Tools → Actions**.
+3. **Both `ha-latter` and `esphome-latter-core` are on `v0.9.0` or newer**, so `esphome.<node>_latter_push_v3` is registered under **Developer Tools → Actions**.
 
 **Studio shows "Device is offline or hibernating" and Quick actions are disabled**
 

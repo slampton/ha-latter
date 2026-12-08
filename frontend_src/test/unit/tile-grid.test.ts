@@ -73,7 +73,7 @@ function createPinnedStoreHarness() {
     type: "state",
     subentry_id: "sub_desk",
     title: "Desk Assistant",
-    version: "3.0.0",
+    version: "0.9.0",
     studio_rev: STUDIO_REV,
     system_config_rev: 1,
     device_config_rev: 1,

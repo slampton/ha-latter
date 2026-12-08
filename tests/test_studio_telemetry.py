@@ -221,7 +221,7 @@ async def test_studio_telemetry_link_report_and_discovered_devices_payload(
         )
         attrs: dict[str, Any] = {"friendly_name": name}
         if eid.startswith("update."):
-            attrs.update({"installed_version": "3.0.0", "latest_version": "3.0.1"})
+            attrs.update({"installed_version": "0.9.0", "latest_version": "0.9.1"})
         if cat:
             attrs["entity_category"] = cat
         hass.states.async_set(eid, state, attrs)
@@ -281,7 +281,7 @@ async def test_studio_telemetry_link_report_and_discovered_devices_payload(
     assert disc_dev.id in disc_ids
     assert ignored_dev.id not in disc_ids
     assert ignored_dev.id in ignored_ids
-    assert payload["system_info"]["integration_version"] == "3.0.0"
+    assert payload["system_info"]["integration_version"] == "0.9.0"
     assert await hass.config_entries.async_unload(entry.entry_id) is True
 
 

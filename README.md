@@ -2,8 +2,6 @@
 
 Turnkey Home Assistant integration and **Latter Studio** control plane for ESPHome touch displays, wearables, couch remotes, and Bluetooth Area presence.
 
-Most ESPHome display projects hardcode entity IDs into YAML—a renamed light, a new speaker, or carrying a handheld into another Area means editing YAML and reflashing. Latter keeps that mapping in Home Assistant instead: every device knows which Area it is in, and Latter pushes the right controls, media, weather, agenda, and images to it live at runtime.
-
 <!-- ha-marketplace:exclude-start -->
 [![Validate](https://github.com/slampton/ha-latter/actions/workflows/validate.yml/badge.svg)](https://github.com/slampton/ha-latter/actions/workflows/validate.yml)
 [![Release](https://img.shields.io/github/v/release/slampton/ha-latter)](https://github.com/slampton/ha-latter/releases)
@@ -11,67 +9,56 @@ Most ESPHome display projects hardcode entity IDs into YAML—a renamed light, a
 [![License](https://img.shields.io/badge/License-Apache%202.0-green.svg)](LICENSE)
 <!-- ha-marketplace:exclude-end -->
 
+Most ESPHome display projects hardcode entity IDs into YAML or focus on a single screen—renaming a light, switching a speaker, or carrying a display into another Area means editing YAML and reflashing. Latter keeps that configuration in Home Assistant instead: flash once from your browser, configure everything live in **Latter Studio**, and let every device adapt automatically to the Area it is in.
+
+<!-- TODO(v0.9.0): Add Desk Assistant + 5-device hero photo here once captured -->
+<!-- ![Latter running across Desk Assistant and supported handhelds](docs/media/latter-hardware-hero.jpg) -->
+
 | Repository | Runs on | Responsibility |
 | :--- | :--- | :--- |
-| **ha-latter** *(this repo)* | Home Assistant | Integration and **Latter Studio**: live entity mapping, BLE Area presence & sensor fusion, signed ESP32 media proxy, and 7 public `latter.*` services. |
-| **[esphome-latter-core](https://github.com/slampton/esphome-latter-core)** | ESP32-S3 / ESP32-P4 | Compiled C++20 companion OS for five Waveshare touch displays, [Web Installer](https://slampton.github.io/esphome-latter-core/), board-porting catalog, and standalone `latter_beacon`. |
+| **ha-latter** *(this repo)* | Home Assistant | Integration and **Latter Studio**: live entity mapping, visual tile-grid editor, BLE Area presence & sensor fusion, signed local media proxy, and 7 public `latter.*` actions. |
+| **[esphome-latter-core](https://github.com/slampton/esphome-latter-core)** | ESP32-P4 / ESP32-S3 | Compiled C++20 companion OS for five Waveshare touch displays, [Web Installer](https://slampton.github.io/esphome-latter-core/), board-porting catalog, and standalone `latter_beacon`. |
 
-You need both repos for the touch displays. If you only want BLE Area presence and occupancy fusion from the Bluetooth proxies, phones, watches, and beacons you already own, `ha-latter` works standalone with zero displays configured.
-
----
-
-## What It Does
-
-### Devices Know Which Area They're In
-Latter reads RSSI from your existing Bluetooth proxies to track Latter displays, phones and watches (via Home Assistant's [Private BLE Device](https://www.home-assistant.io/integrations/private_ble_device/) integration), and iBeacons.
-- **Voice Follows Me:** when a roaming handheld or watch moves to a new Area, Latter updates its Home Assistant Area so *"Turn off the lights"* to Assist targets where you're standing. Fixed panels sync their **Assigned Area** two-way with Home Assistant.
-- **Cross-floor & sensor fusion:** per-Area occupancy binary sensors (`binary_sensor.latter_system_<area>_occupancy`) fuse BLE with mmWave, PIR, and door sensors, applying a 6 dB cross-floor penalty so upstairs devices don't flap into downstairs Areas.
-
-→ [How presence works, and how it compares to Bermuda](docs/presence.md)
-
-### Music Assistant on a Small Screen
-- **Paginated browsing:** favorites, playlists, artists, albums, podcasts, radio, and audiobooks sized to each screen's geometry.
-- **Speaker moves & grouping:** transfer playback queues across speakers (holding metadata and album art steady across spin-up and healing cold/idle queues automatically) or join/unjoin speaker groups.
-- **Lyrics & universal transport:** pulls synced and plain lyrics directly from Music Assistant over your LAN; transport, seek, and AV-receiver volume overrides work with any `media_player`.
-
-### Dynamic Area Control, 5-Tab Home Hub, Live Cameras & Time
-- **Area Control:** scenes, lights (brightness, HSV color wheel, 2700–6500 K temperature), blinds/curtains, fans, switches, climate, and media—ordered and filtered automatically to entities present in the active Area.
-- **5-Tab Home Hub, 3-Tab Cameras & PIN Policies:** whole-home **Alarm**, **Broadcast** intercom (inline Assist STT `Speak` + paginated Quick Phrases), **Thermostat**, **Entry & Garage**, and **Vacuum**, plus a dedicated **Cameras** app (**Grid** 2×2 live MJPEG, **Single** live view + doorbell intercom with customizable quick replies, and **Carousel** auto-rotation). Home Assistant `alarm_control_panel` codes pass straight through for arming/disarming (`alarm_caps`), while per-device **Perimeter Security Policies** (`Auto`, `Allow`, `Require PIN`, or `Block`) and **On-device Settings Access** (`Open`, `Require PIN`, or `Studio Only`) guard locks, garage covers, code-less alarms, and on-device settings with HMAC session-key PIN unwrapping and brute-force lockout.
-- **Time, Calendar, World Clocks & 2-Way Alarms:** 4-tab **Calendar** (`Overview`, `Day`, `Week`, `Month` + local event create/delete), custom-labeled World Clocks, optional UTC card, local countdown timers, stopwatch, and 3 recurring NVS alarms synced two-way between the screen and Studio.
-
-### Auto-Detected Doorbell Popups
-Latter detects your doorbell's ring entity automatically, wakes displays for 20 seconds with a live camera view, and lets you **listen** (FFmpeg noise-reduced audio) or **reply by push-to-talk** and quick replies (spoken via TTS on the doorbell's speaker; [experimental](#requirements--project-status)).
-
-### Latter Studio
-An admin-only sidebar control plane where every change pushes live without reflashing (and queues automatically for sleeping battery Devices):
-- **System scope:** shared Home Hub & weather entities (searchable WAI-ARIA comboboxes), cameras (on-demand signed previews) & doorbell audio filter, dedicated **Photos** library (`/latter/system/photos`: 6 built-in presets, 15 MB multi-photo uploads with interactive crop staging, Home Assistant `/media` folder import, and collections), 24-swatch custom color library, TV/AV remotes & remote groups, operational Device groups + staged **Batch controls**, live WebSocket BLE calibration + 1-click 7-day illuminance auto-calibration, doorbell speaker testing, HMAC key rotation, JSON backup/restore, and **Support & diagnostics**.
-- **Per-Device scope:** **Overview** (status tiles, outdated-firmware warnings, quick actions, sleep-safe **Do not disturb**, **Open in Home Assistant**, assignments, and 2-way **Timers & alarms**), **Display** (**Screensaver** including *Photo frame* & dedicated brightness, **Voice assistant**, **Brightness** including per-Area *Ambient light*, **Colors** + adaptive **Glass style** `Auto` / `Clear` / `Dark`, and **Wallpapers** + scrim), **Interface** (Single-App kiosk mode, **Home screen**, drag-and-drop **App Dock**, and per-app configuration modals for **Pinned**, **Home hub**, **Cameras**, **Area control**, **Music**, **Remote**, **Sky & weather**, **Time**, **Calendar**, **Clock face**, **Tools**, and **Games**), **Audio**, **Power** (**Sleep & wake**, **Power & battery**, **Do not disturb & notifications**, and **Bedtime mode**), **Presence**, and **System** (**Diagnostics**, **Developer & telemetry**, **Security & access**, and **Danger zone**)—aligned 1:1 with on-device **Settings**.
-
-![Latter Studio — System Overview](docs/media/studio-system-overview.png)
-
-→ [Latter Studio guide](docs/studio.md)
+You need both repos for the touch displays. If you only want BLE Area presence and occupancy fusion from the Bluetooth proxies, phones, watches, and beacons you already own, `ha-latter` works standalone with **zero displays** configured.
 
 ---
 
 ## Get Started in Minutes
 
-**1. Pick a supported board.** All five run the full Latter OS without modification:
+Already own a Waveshare 4" ESP32-P4 panel (`ESP32-P4-86-Panel-ETH-2RO` or `WIFI6-Touch-LCD-4B`) from another project? **Desk Assistant** is the fastest board to flash and try out—and the four handheld/wearable boards below run the exact same firmware if you want roaming voice, music, and Area presence *(or skip to Step 3 for standalone BLE presence with zero displays)*:
 
 | Device | Waveshare Hardware | Display | Best For |
 | :--- | :--- | :--- | :--- |
-| **Pocket Assistant** | [Waveshare ESP32-S3-Touch-AMOLED-1.75C][ws-175c] | 1.75" round AMOLED, 466×466 | Carrying Area to Area; voice and music |
-| **Mobile Assistant** | [Waveshare ESP32-S3-Touch-AMOLED-2.16][ws-216] | 2.16" square AMOLED, 480×480 | Handheld album art, sliders, and browsing |
-| **Wrist Assist** | [Waveshare ESP32-S3-Touch-AMOLED-2.06][ws-206] | 2.06" watch AMOLED, 410×502 | Wearable timers, alarms, Assist, and per-person presence |
-| **Remote Assistant** | [Waveshare ESP32-P4-WIFI6-Touch-LCD-3.5][ws-p4-35] | 3.5" IPS, 320×480 | Fast P4 couch remote for TVs and media |
-| **Desk Assistant** | [Waveshare ESP32-P4-86-Panel-ETH-2RO / WIFI6-Touch-LCD-4B][ws-p4-desk] | 4.0" IPS, 720×720 | Always-on desk or wall panel |
+| **Desk Assistant** *(recommended first board)* | [Waveshare ESP32-P4-86-Panel-ETH-2RO / WIFI6-Touch-LCD-4B][ws-p4-desk] | 4.0" IPS, 720×720 | Always-on desk or wall panel with sharp HD typography and wake word on by default |
+| **Remote Assistant** | [Waveshare ESP32-P4-WIFI6-Touch-LCD-3.5][ws-p4-35] | 3.5" IPS, 320×480 | Fast P4 handheld couch remote for TVs, AV receivers, and whole-home control |
+| **Mobile Assistant** | [Waveshare ESP32-S3-Touch-AMOLED-2.16][ws-216] | 2.16" square AMOLED, 480×480 | Roaming handheld with extra space for album art, sliders, and browsing |
+| **Pocket Assistant** | [Waveshare ESP32-S3-Touch-AMOLED-1.75C][ws-175c] | 1.75" round AMOLED, 466×466 | Compact round handheld for carrying Area to Area; voice and music |
+| **Wrist Assist** | [Waveshare ESP32-S3-Touch-AMOLED-2.06][ws-206] | 2.06" watch AMOLED, 410×502 | Wearable timers, alarms, Assist, and per-person BLE presence |
 
-<sub>Hardware links above are Waveshare affiliate links—buying through them supports Latter at no extra cost to you. (On the Desk Assistant page, both `ESP32-P4-86-Panel-ETH-2RO` and `ESP32-P4-WIFI6-Touch-LCD-4B` share the same mainboard and are validated.)</sub>
+<sub>Hardware links above are Waveshare affiliate links—completely optional, and buying through them helps cover hardware bring-up costs at no extra cost to you. Both `ESP32-P4-86-Panel-ETH-2RO` and `ESP32-P4-WIFI6-Touch-LCD-4B` share the same validated mainboard; the Web Installer includes an upfront `rev1` / `rev3` silicon selector for Desk Assistant. These five boards are a starting point—see [Porting hardware](https://github.com/slampton/esphome-latter-core/blob/main/docs/porting-hardware.md) to bring up other ESP32-S3 or ESP32-P4 displays.</sub>
 
-**2. Flash it in Chrome or Edge** over USB-C with the **[Latter Web Installer](https://slampton.github.io/esphome-latter-core/)**, configure Wi-Fi over the same USB cable, and adopt the discovered ESPHome device in Home Assistant (leave *"Allow the device to perform Home Assistant actions"* **off**). → [Flashing guide](https://github.com/slampton/esphome-latter-core/blob/main/docs/flashing.md)
+1. **Flash from your browser (~2 minutes):** Connect your board over USB-C, open the **[Latter Web Installer](https://slampton.github.io/esphome-latter-core/)**, pick your board, flash, and enter Wi-Fi credentials over the same USB cable (Improv Serial)—or compile locally in ESPHome Device Builder. → [Flashing guide](https://github.com/slampton/esphome-latter-core/blob/main/docs/flashing.md)
+2. **Add the ESPHome device in Home Assistant:** Accept **Discovered: ESPHome** and leave *"Allow the device to perform Home Assistant actions"* **off**.
+3. **Install Latter (`Home Assistant 2026.12+`):** Open **Settings → Marketplace → ⋮ → Custom repositories**, add `https://github.com/slampton/ha-latter` as **Integration**, and install **Latter**. (New Marketplace installs load immediately; restart Home Assistant after future updates.)
+4. **Accept discovery & open Latter Studio:** Click **Add** on **Discovered: Latter** under **Settings → Devices & Services** (or **Add Integration → Latter** with no display selected for standalone BLE presence), then open **Latter** in the sidebar to map entities, tile grids, speakers, cameras, and themes live. → [Full walkthrough](docs/getting-started.md)
 
-**3. Install Latter from the Home Assistant Marketplace:** in Home Assistant `2026.12+`, open **Settings → Marketplace → ⋮ → Custom repositories**, add `https://github.com/slampton/ha-latter` as **Integration**, and install **Latter**. (New Marketplace installs load immediately; restart Home Assistant after future updates.)
+---
 
-**4. Accept discovery & open Latter Studio:** click **Add** on **Discovered: Latter** under **Settings → Devices & Services** (or **Add Integration → Latter** with no display selected for standalone BLE presence), then click **Configure** or open **Latter** in the sidebar to map your shared entities, speakers, and colors & wallpapers live. → [Full walkthrough](docs/getting-started.md)
+## What It Does
+
+| Capability | Highlights |
+| :--- | :--- |
+| **Visual Tile-Grid & Kiosk Mode** | Design up to **32 custom-titled pages** in **Studio → Interface → Pinned** with a drag-and-drop `2×3` / `3×3` / `4×3` variable-span tile grid (`1×1`–`4×3`, circular bezel preview, 1-click cross-device reflow), and optionally disable the Home screen for a locked **Single-App Kiosk** on Pinned, Cameras, Clock, or Music—zero YAML |
+| **BLE Area Presence & Sensor Fusion** | Tracks Latter displays, Android phones (1-click Companion App BLE Transmitter discovery), iPhones & Apple Watches (`Private BLE Device` with 0 ms RPA rotation), and local tags via your existing Bluetooth proxies. Moves roaming handhelds' HA Area (**Voice Follows Me**), fuses BLE with mmWave/PIR/door sensors (`binary_sensor.latter_system_<area>_occupancy`), applies a `6.0 dB` cross-floor penalty, and resolves proxy-less Areas via multi-spot signatures → [Presence & Bermuda comparison](docs/presence.md) |
+| **Music Assistant** | 5-tab media deck (**Now Playing**, 8-category **Library** with Recently Played & Play Shuffled, **Track** with queue, album tracks, artist/album bios & direct tap-to-seek synced LRC/plain **Lyrics**, **Speakers** with grouping & one-tap queue transfer, and **Volume** with AV-receiver volume overrides) |
+| **Dynamic Area Control** | Scenes, lights (brightness, HSV color wheel, 2000–6500 K temperature), blinds/curtains, fans, switches, climate, and media—filtered automatically to entities in the active Area |
+| **5-Tab Home Hub & PIN Policies** | Whole-home **Alarm**, **Broadcast** intercom (`Speak` inline STT + Quick Phrases), **Thermostat**, **Entry & Garage**, and **Vacuum**. Alarm codes pass straight through to HA (`alarm_caps`), while per-Device **Perimeter Security Policies** (`Auto`, `Allow`, `Require PIN`, `Block`) and **On-device Settings Access** (`Open`, `Require PIN`, `Studio Only`) guard locks, garages, code-less alarms, and Settings with session-key-wrapped PINs and brute-force lockout |
+| **Live Cameras & Doorbell Popups** | **Grid** (2×2 live MJPEG), **Single**, **Carousel**, and optional **Pinned** fixed monitor tab, plus auto-detected doorbell ring popups with FFmpeg noise-reduced audio **Listen**, push-to-talk **Reply** (TTS on door speaker; [experimental](#requirements--project-status)), custom quick replies, and PIN-gated unlock |
+| **TV / AV Remote + Voice Dictation** | Tactile zero-latency D-pad with hold-to-repeat, capability-aware volume slider, power across up to 10 TVs/streamers/AVRs, and on-device **voice-to-text dictation** directly into TV search boxes (Android TV, Fire TV, Apple TV, Roku, webOS, Kodi) |
+| **Time, Calendar & Alarms** | 4-tab **Calendar** (`Overview`, `Day`, `Week`, `Month` + local create/delete), custom-labeled World Clocks, local timers, stopwatch, and 3 recurring NVS alarms synced two-way with Studio |
+| **Latter Studio** | Admin-only sidebar panel styled natively for Home Assistant (light & dark themes) where every edit saves live and queues safely for hibernating battery Devices: shared entities, **Photos** library (7 built-in presets, 15 MB crop-staged uploads, `/media` folder import), **Device groups** & staged **Batch controls**, live WebSocket BLE & ambient-light calibration, JSON backup/restore, and per-Device views aligned 1:1 with on-device **Settings** → [Studio guide](docs/studio.md) |
+
+![Latter Studio — System Overview](docs/media/studio-system-overview.png)
 
 ---
 
@@ -79,30 +66,30 @@ An admin-only sidebar control plane where every change pushes live without refla
 
 ```mermaid
 flowchart LR
-    DEV["ESP32-S3 / P4 Display<br/>(esphome-latter-core)"] -- "System: RPC Outbox<br/>(zero-privilege taps & sync)" --> HA["Latter Integration<br/>(ha-latter)"]
-    HA -- "latter_push_v3 & latter_set_slots<br/>(7 domains + signed LAN media)" --> DEV
+    DEV["ESP32-P4 / S3 Display<br/>(esphome-latter-core)"] -- "System: RPC Outbox<br/>(zero-privilege taps & sync)" --> HA["Latter Integration<br/>(ha-latter)"]
+    HA -- "latter_push_v3 & latter_set_slots<br/>(7 domains + signed Zero-WAN LAN media)" --> DEV
     BLE["ESPHome BLE Proxies"] -- "RSSI" --> HA
     HA <--> STUDIO["Latter Studio<br/>(live admin panel)"]
     HA <--> ECOSYS["HA Areas · Assist · Music Assistant"]
 ```
 
-- **Zero-Privilege Bound RPC & Protocol v3 Push.** Displays bind strictly by `esphome_device_id` and hardware MAC (`via_device_id`), requiring neither `allow_service_calls` nor `device_slug` YAML substitutions. Outbound taps stream over an auto-hidden `System: RPC Outbox` entity into a private `LatterRpcDispatcher`, while inbound state pushes across 7 content-hashed domains (`area_context`, `active_media`, `remote_config`, `weather_forecast`, `calendar_agenda`, `device_prefs`, `shortcuts`) via `latter_push_v3` and `latter_set_slots`. Signed URLs and preference payloads stay off Home Assistant's `state_changed` bus and SQLite recorder.
-- **Sleep-Safe Preferences & `O(1)` Area Index.** All 80 typed device preferences persist in config subentries and reconcile offline NVS edits on `device_hello`, so Studio and Device Groups work while battery handhelds hibernate. Home Assistant exposes a curated 8-platform entity surface (screen light, screensaver/DND/bedtime/kiosk/handoff switches, dismiss/find buttons, group/wake-word/display/screensaver/start-screen selects, alert & bedtime volume/brightness controls, timer/alarm states, Area occupancy, and metric BLE distance) with automatic capability reconciliation. Runtime lookups run against an incremental `O(1)` `AreaStateIndex` (`hub_registry.py`) instead of scanning `hass.states.async_all()`.
-- **ESP32-Native Signed Local Media Proxy.** ESP-IDF's JPEG decoder rejects progressive JPEGs and cannot resolve `.local` mDNS hostnames. Latter re-encodes local artwork, `720p` wallpapers, camera snapshots, and live single or 2×2 MJPEG streams as baseline 4:2:0 JPEG on executor threads, applying circular masks for round screens. Every media endpoint serves over Home Assistant's numeric LAN IPv4 with constant-time, parameter-scoped HMAC signatures (`http/`).
+- **Zero-Privilege Bound RPC & Direct Push Sync.** Displays bind strictly by `esphome_device_id` and hardware MAC (`via_device_id`), requiring neither `allow_service_calls` nor `device_slug` YAML substitutions. Outbound taps stream over an auto-hidden `System: RPC Outbox` entity into a private `LatterRpcDispatcher`, while inbound state pushes across 7 content-hashed domains (`latter_push_v3` / `latter_set_slots`), keeping signed URLs and preference payloads off Home Assistant's `state_changed` bus and SQLite recorder.
+- **Sleep-Safe Preferences, Pi-Friendly Overhead & `O(1)` Area Index.** All 85 typed device preferences persist in config subentries and reconcile offline NVS edits on `device_hello`, so Studio and Device Groups work while battery handhelds hibernate. Designed to run smoothly on a Raspberry Pi 4 / HA Green: local push (`iot_class: local_push`), zero 1 Hz background timers (`sensor.<slug>_timer_ends` uses `TIMESTAMP`), `_unrecorded_attributes` on volatile BLE fields, targeted O(1) Bluetooth matchers, shared 1-ingest camera grid fan-out, and an incremental `AreaStateIndex`.
+- **ESP32-Native Signed Local Media Proxy (100% Zero-WAN).** ESP-IDF's JPEG decoder rejects progressive JPEGs and cannot resolve `.local` mDNS hostnames. Latter re-encodes local artwork, `720p` wallpapers, camera snapshots, and live single or 2×2 MJPEG streams as baseline 4:2:0 JPEG on executor threads (applying circular masks for round screens) and serves them strictly over Home Assistant's numeric LAN IPv4 with constant-time, parameter-scoped HMAC signatures (`http/`). Zero outbound cloud or WAN requests are made anywhere in the integration.
 
 ---
 
 ## Already Running ESPHome or Building Your Own?
 
-- **Use existing Bluetooth proxies & phones for presence:** track phones, watches, and iBeacons without flashing Latter display firmware. → [Existing ESPHome devices](docs/existing-esphome.md) · [Presence & Bermuda comparison](docs/presence.md#coming-from-bermuda)
-- **Automate or build custom hardware:** everything the flagship displays use is open and documented:
+- **Use existing Bluetooth proxies & phones for presence:** Track phones, watches, and local beacons without flashing Latter display firmware. → [Existing ESPHome devices](docs/existing-esphome.md) · [Presence & Bermuda comparison](docs/presence.md#coming-from-bermuda)
+- **Automate or port new hardware:** Everything the five flagship displays use is open and documented:
 
 | Reference | Covers |
 | :--- | :--- |
-| **[Services](docs/reference/services.md)** | All 7 public `latter.*` services, parameters, security PIN rules, and special targets (`all`, `occupied_areas`, `person.<id>`) |
+| **[Services](docs/reference/services.md)** | All 7 public `latter.*` actions, parameters, security PIN rules, and special targets (`all`, `occupied_areas`, `person.<id>`) |
 | **[Entities](docs/reference/entities.md)** | The 3-tier entity architecture across all 8 Home Assistant platforms, occupancy attributes, and `latter_event` payloads |
 | **[HTTP API](docs/reference/http-api.md)** | Signed baseline-JPEG & PCM/FLAC endpoints, Bearer wallpaper upload, and Studio WebSocket architecture |
-| **[Device protocol](https://github.com/slampton/esphome-latter-core/blob/main/docs/device-protocol.md)** | Discovery, Manifest v2, 7-domain Protocol v3 push, and `System: RPC Outbox` framing |
+| **[Device protocol](https://github.com/slampton/esphome-latter-core/blob/main/docs/device-protocol.md)** | Discovery, Hardware Manifest v2, 7-domain push sync, and `System: RPC Outbox` framing |
 | **[Porting hardware](https://github.com/slampton/esphome-latter-core/blob/main/docs/porting-hardware.md)** | Bringing up a new ESP32-S3 or ESP32-P4 display board on `esphome-latter-core` (`latter_core:` schema & `check_boards.py --external`) |
 
 ---
@@ -117,14 +104,14 @@ flowchart LR
 | **Bluetooth proxies** | 1 per Area *(optional)* | ESPHome active proxies verified; assign each proxy to its Home Assistant Area |
 | **`ffmpeg`** | Optional (bundled in HA OS) | Used for noise-reduced doorbell camera audio & video streaming |
 
-**Zero-WAN local-first network footprint:** everything in `custom_components/latter` runs 100% locally on your LAN with zero outbound WAN calls.
+**Version `0.9.0` (Pre-1.0 Public Beta):**
+Latter is feature-complete and bench-validated by the maintainer across all five supported boards, and is now opening up for broader community testing, bug reports, and feedback on the road to `1.0.0`.
 
-**Version `3.0.0` Status:**
-- **Stable:** device discovery, Latter Studio, 7-domain Protocol v3 sync, Area control, Home Hub, Time/Alarms, Music Assistant browsing & transfer, BLE Area presence & sensor fusion, doorbell camera popups, and JSON backup/restore.
-- **Experimental / Current Limits:** doorbell listen & push-to-talk TTS reply (no live device-to-door audio or on-device echo cancellation yet); BLE calibration uses per-scanner gain trim + multi-scanner Area signatures rather than `(x, y, z)` floorplan coordinates.
-- **CI Gate:** `dev` fast-forwards `main` only after `hassfest`, Marketplace validation, `ruff`, `mypy --strict`, `pytest`, and the stock `esbuild` + `lit` Studio build and Playwright / axe-core E2E suites pass (see [CONTRIBUTING.md](CONTRIBUTING.md)).
+- **Tested on hardware (Pre-1.0 Beta):** Auto-discovery, Latter Studio, live zero-reflash sync, Visual Tile-Grid `Pinned` editor & Single-App Mode, Area control, Home Hub, Time/Alarms/Calendar, Music Assistant browsing & transfer, Remote control & voice dictation, BLE Area presence & sensor fusion, doorbell camera popups, and JSON backup/restore.
+- **Experimental / Known Limits:** Doorbell listen & push-to-talk reply transcribes speech and speaks via TTS on the door speaker (true full-duplex two-way audio with on-device echo cancellation is planned, not shipped yet); BLE presence resolves discrete Areas and Floors (including proxy-less Areas via signatures) rather than `(x, y, z)` floorplan coordinates.
+- **CI Gate:** Every promotion from `dev` to `main` passes `hassfest`, Marketplace validation, `ruff`, `mypy --strict`, `pytest` (95%+ coverage floor against real Home Assistant Core), and the stock `esbuild` + `lit` Studio build with Playwright / axe-core E2E suites (see [CONTRIBUTING.md](CONTRIBUTING.md)).
 
-Bugs and feature requests: [GitHub Issues](https://github.com/slampton/ha-latter/issues).
+Feedback, bug reports, and ideas are very welcome: [GitHub Issues](https://github.com/slampton/ha-latter/issues).
 
 ---
 
@@ -132,7 +119,7 @@ Bugs and feature requests: [GitHub Issues](https://github.com/slampton/ha-latter
 
 | Guide | Covers |
 | :--- | :--- |
-| **[Getting started](docs/getting-started.md)** | Unboxing to working in ~20 minutes |
+| **[Getting started](docs/getting-started.md)** | Unboxing to working in ~20 minutes (or 0-display BLE setup in 5 minutes) |
 | **[Latter Studio](docs/studio.md)** | Every System and Device view in the Studio sidebar panel |
 | **[Presence](docs/presence.md)** | BLE Area tracking, live calibration, sensor fusion, and migrating from Bermuda |
 | **[Existing ESPHome devices](docs/existing-esphome.md)** | Using your Bluetooth proxies, beacons, and phones |
@@ -140,15 +127,15 @@ Bugs and feature requests: [GitHub Issues](https://github.com/slampton/ha-latter
 | **[Troubleshooting](docs/troubleshooting.md)** | Common setup, image, presence, music, and update fixes |
 | **[Reference](docs/reference/)** | Services, entities, and HTTP API specs |
 
-**Removal:** delete the **Latter** integration entry under **Settings → Devices & Services**, remove **Latter** in **Settings → Marketplace**, and restart Home Assistant. Optional cleanup on disk: `.storage/latter.site`, `.storage/latter.runtime.*`, `.storage/latter.wallpapers.v1`, and `.storage/latter/wallpapers/`.
+**Removal:** Delete the **Latter** integration entry under **Settings → Devices & Services**, remove **Latter** in **Settings → Marketplace**, and restart Home Assistant. Optional cleanup on disk: `.storage/latter.site`, `.storage/latter.runtime.*`, `.storage/latter.wallpapers.v1`, and `.storage/latter/wallpapers/`.
 
 ## Support & License
 
 Latter is free and open source ([Apache License 2.0](LICENSE)), designed, tested on physical hardware, and maintained by Sean Lampton (AI coding assistants are used for drafting code and docs; architecture, hardware bring-up, and bench validation are done by hand). Hardware bring-up costs real money—if Latter is useful to you:
 - [GitHub Sponsors](https://github.com/sponsors/slampton) · [Buy Me a Coffee](https://www.buymeacoffee.com/slampton)
 
-[ws-175c]: https://www.waveshare.com/esp32-s3-touch-amoled-1.75c.htm?&aff_id=140049
-[ws-216]: https://www.waveshare.com/esp32-s3-touch-amoled-2.16.htm?&aff_id=140049
-[ws-206]: https://www.waveshare.com/esp32-s3-touch-amoled-2.06.htm?&aff_id=140049
-[ws-p4-35]: https://www.waveshare.com/esp32-p4-wifi6-touch-lcd-3.5.htm?&aff_id=140049
 [ws-p4-desk]: https://www.waveshare.com/esp32-p4-wifi6-touch-lcd-4b.htm?&aff_id=140049
+[ws-p4-35]: https://www.waveshare.com/esp32-p4-wifi6-touch-lcd-3.5.htm?&aff_id=140049
+[ws-216]: https://www.waveshare.com/esp32-s3-touch-amoled-2.16.htm?&aff_id=140049
+[ws-175c]: https://www.waveshare.com/esp32-s3-touch-amoled-1.75c.htm?&aff_id=140049
+[ws-206]: https://www.waveshare.com/esp32-s3-touch-amoled-2.06.htm?&aff_id=140049
