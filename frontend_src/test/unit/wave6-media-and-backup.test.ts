@@ -74,7 +74,7 @@ function createWave6Store(): { store: StudioStore; wsCalls: Array<Record<string,
     studio_rev: STUDIO_REV,
     system: {
       system_config_rev: 1,
-      min_firmware_core_rev: 2026120702,
+      min_firmware_core_rev: 2026120703,
       studio_rev: STUDIO_REV,
       settings: {},
     },
@@ -121,8 +121,8 @@ function createWave6Store(): { store: StudioStore; wsCalls: Array<Record<string,
 }
 
 describe("Wave 6 Studio Media, Pagination, & Upload Contract", () => {
-  it("keeps STUDIO_REV at 61 and initializes modal pagination/crop defaults cleanly", () => {
-    assert.equal(STUDIO_REV, 61);
+  it("keeps STUDIO_REV at 62 and initializes modal pagination/crop defaults cleanly", () => {
+    assert.equal(STUDIO_REV, 62);
     const picker = emptyPhotoPickerModalState();
     assert.equal(picker.page, 1);
     assert.equal(picker.open, false);

@@ -1200,3 +1200,13 @@ A standing decision stays in force until a new entry supersedes it. Changing one
 - **Why:** Flat alphabetical Batch Controls scattered per-model sensitivity rows between unrelated audio settings (`Alert volume`, `Area follow dwell`, `Game sound effects`, `Local volume step`) and scrambled Display, Interface, and Power controls; displaying exact Voice PE / manifest cutoffs alongside `Custom` sliders (`77..254`) lets power users eliminate false wakes without editing YAML while preparing cleanly for future two-stage server verification.
 - **Alternatives:** Keep flat alphabetical sorting in `system_controls` (scales poorly past 100 shared controls); hardcode custom tighter presets that diverge from Voice PE expectations (surprises users expecting standard Voice PE behavior).
 - **Status:** Accepted.
+
+
+### D-097: Voice Assistant 9-Profile Lockstep & `Rings` Retirement (`STUDIO_REV` 62)
+- **Date:** 2026-12-07
+- **Decision:** (`STUDIO_REV` `61 → 62`, `MIN_FIRMWARE_CORE_REV = 2026120703`, firmware `D-104`) Amends D-095 to retire `Rings` cleanly across Protocol v3 and Latter Studio in favor of its kinetic HUD replacement `Reticle`:
+  1. **Schema & Localization Parity (`protocol_v3.json`, `studio_contract.json`, `const.py`, `frontend_src/src/i18n/en.ts`)**: Updates `va_visual_profile` to the 9 canonical options (`Nebula`, `Solaris`, `Reticle`, `Aether`, `Filament`, `Mirage`, `Ridge`, `Bloom`, `Rim Aura`), removes `Rings` from `PREF_OPTION_LABELS`, and regenerates `protocol-schema.ts`, `studio/locales/en.json`, and `frontend/*` bundles.
+  2. **Stale Group Coercion Coverage (`tests/test_studio_cmd_groups.py`)**: Verifies strict Device saves reject `"Rings"`, `"Light Bar"`, and `"Dot Wave"`, while `_normalize_group_entry()` coerces any stored Device Group baseline referencing `"Rings"` cleanly to `"Nebula"` without legacy aliases.
+- **Why:** Keeping both `Rings` and its successor `Reticle` cluttered **Device → Display → Voice assistant** and Device Group selectors once `Reticle` became the canonical HUD profile; removing `Rings` in lockstep with `D-104` preserves a tight, curated 9-profile repertoire with zero legacy shims.
+- **Alternatives:** Retain `Rings` alongside `Reticle` or alias `"Rings"` to `"Reticle"` in `settings_cleaners.py` (violates Zero-Legacy).
+- **Status:** Accepted.
