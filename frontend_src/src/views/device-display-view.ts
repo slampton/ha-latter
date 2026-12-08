@@ -125,13 +125,25 @@ export function renderDeviceDisplayView(store: StudioStore): TemplateResult {
   // Screensaver card
   const ssModePref = store.entity.getPref("screensaver_mode");
   const ssStylePref = store.entity.getPref("screensaver_style");
+  const ssClockFacePref = store.entity.getPref("screensaver_clock_face");
   const ssBrightPref = store.entity.getPref("screensaver_brightness");
   const ssPhotoClockPref = store.entity.getPref("screensaver_photo_clock");
+  const clockShowWeatherPref = store.entity.getPref("clock_show_weather");
+  const clockShowAlarmPref = store.entity.getPref("clock_show_alarm");
 
   const ssModeVal = String(ssModePref?.value ?? cfg.screensaver_mode ?? "Docked Only");
   const ssNever = ssModeVal === "Never";
-  const ssStyleVal = String(ssStylePref?.value ?? cfg.screensaver_style ?? "Ambient Clock");
+  const ssStyleVal = String(ssStylePref?.value ?? cfg.screensaver_style ?? "Clock Face");
+  const ssIsClockFace = !ssNever && ssStyleVal === "Clock Face";
   const ssIsPhotoFrame = !ssNever && ssStyleVal === "Photo Frame";
+  const clockShowWeatherOn = parseBoolPref(
+    clockShowWeatherPref?.value ?? cfg.clock_show_weather,
+    true,
+  );
+  const clockShowAlarmOn = parseBoolPref(
+    clockShowAlarmPref?.value ?? cfg.clock_show_alarm,
+    true,
+  );
   const rawSsBright = Number(ssBrightPref?.value ?? cfg.screensaver_brightness ?? 0);
   const ssBrightVal = Number.isFinite(rawSsBright) && rawSsBright >= 5
     ? Math.min(100, Math.max(5, Math.round(rawSsBright / 5) * 5))
@@ -356,6 +368,35 @@ export function renderDeviceDisplayView(store: StudioStore): TemplateResult {
               body: html`<div class="settings-list">
                   ${ssModePref ? renderPrefControlRow(store, ssModePref) : nothing}
                   ${!ssNever && ssStylePref ? renderPrefControlRow(store, ssStylePref) : nothing}
+                  ${ssIsClockFace && ssClockFacePref
+                    ? renderPrefControlRow(store, ssClockFacePref)
+                    : nothing}
+                  ${ssIsClockFace
+                    ? html`${renderSwitchRow({
+                          id: "cfg-ss-clock_show_weather",
+                          label: store.tPrefLabel("clock_show_weather"),
+                          description: store.t("dialogs.clock_show_weather_desc"),
+                          checked: clockShowWeatherOn,
+                          onChange: (checked) =>
+                            store.entity.stageDeviceSetting(
+                              "clock_show_weather",
+                              checked,
+                              "cfg-ss-clock_show_weather",
+                            ),
+                        })}
+                        ${renderSwitchRow({
+                          id: "cfg-ss-clock_show_alarm",
+                          label: store.tPrefLabel("clock_show_alarm"),
+                          description: store.t("dialogs.clock_show_alarm_desc"),
+                          checked: clockShowAlarmOn,
+                          onChange: (checked) =>
+                            store.entity.stageDeviceSetting(
+                              "clock_show_alarm",
+                              checked,
+                              "cfg-ss-clock_show_alarm",
+                            ),
+                        })}`
+                    : nothing}
                   ${!ssNever
                     ? html`${renderSwitchRow({
                           id: "cfg-screensaver_brightness_match",

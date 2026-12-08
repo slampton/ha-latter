@@ -567,7 +567,6 @@ def _matches_enforced_keys(
     *,
     use_runtime_wp: bool,
 ) -> bool:
-    is_round = bool(getattr(coordinator, "is_round_display", True))
     for k in enforced_keys:
         if (
             k in GROUP_DRIFT_EXEMPT_KEYS
@@ -577,8 +576,6 @@ def _matches_enforced_keys(
         ):
             continue
         want_v = base_dev[k]
-        if k == "clock_face" and want_v == "Modern Analog" and not is_round:
-            want_v = "Minimal Digital"
         cur_v = resolve_behavior_key_value(dev_data, k)
         if k == CONF_WALLPAPER_SOURCE and use_runtime_wp:
             cur_v = str(getattr(coordinator, "configured_wallpaper_source", cur_v) or "").strip()
@@ -703,14 +700,11 @@ def _collect_coordinator_group_updates(
     dev_cfg: Mapping[str, Any],
     enforced_keys: Iterable[str],
 ) -> dict[str, Any]:
-    is_round = bool(getattr(coord, "is_round_display", True))
     updates: dict[str, Any] = {}
     for k in enforced_keys:
         if k not in dev_cfg or dev_cfg[k] is None or not coordinator_supports_group_key(coord, k):
             continue
         want_v = dev_cfg[k]
-        if k == "clock_face" and want_v == "Modern Analog" and not is_round:
-            want_v = "Minimal Digital"
         cur_v = resolve_behavior_key_value(cur_data, k)
         if k == CONF_WALLPAPER_SOURCE:
             cur_v = str(getattr(coord, "configured_wallpaper_source", cur_v) or "").strip()

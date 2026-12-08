@@ -132,10 +132,10 @@ async def test_online_set_device_prefs_rpc_and_diagnostic_sensor(
         "set_device_prefs",
         {
             "base_seq": coord.prefs_seq,
-            "changes": "clock_face=Hybrid Digital",
+            "changes": "clock_face=Hybrid Ring",
         },
     )
-    assert coord.get_device_pref("clock_face") == "Hybrid Digital"
+    assert coord.get_device_pref("clock_face") == "Hybrid Ring"
     assert coord.device_group == "pocket_carry"
 
     # Diverging an operational key (`tap_to_wake` or `alert_volume`) flips `device_group` to `custom`

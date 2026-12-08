@@ -176,6 +176,9 @@
       "screensaver_style": {
         "name": "Screensaver style"
       },
+      "screensaver_clock_face": {
+        "name": "Screensaver clock face"
+      },
       "auto_brightness_mode": {
         "name": "Auto-brightness mode"
       },

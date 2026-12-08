@@ -226,6 +226,7 @@ _SHARED_CONTROL_LAYOUT: Final[dict[str, tuple[str, int]]] = {
     "night_start_hour": ("brightness", 60),
     "screensaver_mode": ("screensaver", 110),
     "screensaver_style": ("screensaver", 120),
+    "screensaver_clock_face": ("screensaver", 125),
     "screensaver_brightness": ("screensaver", 130),
     "screensaver_photo_collection": ("screensaver", 140),
     "screensaver_cycle_minutes": ("screensaver", 150),
@@ -259,6 +260,8 @@ _SHARED_CONTROL_LAYOUT: Final[dict[str, tuple[str, int]]] = {
     "time_format": ("clock_time", 210),
     "clock_face": ("clock_time", 220),
     "show_clock_seconds": ("clock_time", 230),
+    "clock_show_weather": ("clock_time", 232),
+    "clock_show_alarm": ("clock_time", 234),
     "show_utc_clock": ("clock_time", 240),
     "calendar_default_tab": ("calendar", 310),
     "calendar_lookahead_days": ("calendar", 320),
@@ -746,10 +749,6 @@ def build_device_prefs_payload(
             and val == "Home"
         ):
             val = "Time App"
-        elif spec.key == "clock_face" and not coordinator.is_round_display:
-            opts = [o for o in opts if o != "Modern Analog"]
-            if val == "Modern Analog":
-                val = "Minimal Digital"
         prefs.append(
             {
                 "key": spec.key,
@@ -964,12 +963,6 @@ def _append_pref_spec_shared_controls(
             if not coordinator_supports_pref(coord, spec):
                 continue
             cur_val = resolve_device_pref_value(coord.device_data, spec.key)
-            if (
-                spec.key == "clock_face"
-                and not coord.is_round_display
-                and cur_val == "Modern Analog"
-            ):
-                cur_val = "Minimal Digital"
             state_val = (
                 ("on" if cur_val else "off")
                 if spec.domain == "switch"

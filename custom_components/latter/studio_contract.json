@@ -1,6 +1,6 @@
 {
   "studio_contract": {
-    "studio_rev": 63,
+    "studio_rev": 64,
     "group_drift_exempt_keys": [
       "manual_brightness",
       "day_brightness",
@@ -1343,6 +1343,24 @@
       "label": "Alexa custom cutoff",
       "section": "audio",
       "group_tier": "behavior",
+      "unit": ""
+    },
+    "screensaver_clock_face": {
+      "label": "Screensaver clock face",
+      "section": "display",
+      "group_tier": "display",
+      "unit": ""
+    },
+    "clock_show_weather": {
+      "label": "Show weather on clock",
+      "section": "interface",
+      "group_tier": "interface",
+      "unit": ""
+    },
+    "clock_show_alarm": {
+      "label": "Show next alarm on clock",
+      "section": "interface",
+      "group_tier": "interface",
       "unit": ""
     }
   }

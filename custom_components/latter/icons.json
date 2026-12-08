@@ -88,6 +88,9 @@
       "screensaver_style": {
         "default": "mdi:image-multiple-outline"
       },
+      "screensaver_clock_face": {
+        "default": "mdi:clock-outline"
+      },
       "start_screen": {
         "default": "mdi:home-circle-outline"
       },

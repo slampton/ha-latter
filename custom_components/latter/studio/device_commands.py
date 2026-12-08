@@ -234,12 +234,6 @@ def _merge_group_baseline_for_device(
         ):
             continue
         want_v = dev_cfg[key]
-        if (
-            key == "clock_face"
-            and want_v == "Modern Analog"
-            and not coordinator.is_round_display
-        ):
-            want_v = "Minimal Digital"
         baseline_raw[key] = want_v
 
     baseline_cleaned = (

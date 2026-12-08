@@ -39,7 +39,7 @@ class TestProtocolV3Contract(unittest.TestCase):
             "remote_config": 8,
             "weather_forecast": 15,
             "calendar_agenda": 4,
-            "device_prefs": 92,
+            "device_prefs": 95,
             "shortcuts": 6,
         }
         domains = self.schema.get("domains", {})

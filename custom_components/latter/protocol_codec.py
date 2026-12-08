@@ -733,10 +733,9 @@ def _apply_pref_trait_clamps(
     is_round_display: bool,
     supports_hw_jpeg: bool,
 ) -> bool | int | str:
+    _ = is_round_display  # D-090 lifted: all 8 clock faces are supported on every display shape
     if name == "start_screen" and not home_enabled and val == "Home":
         return "Time App"
-    if name == "clock_face" and not is_round_display and val == "Modern Analog":
-        return "Minimal Digital"
     if name == "camera_doorbell_popup" and not supports_hw_jpeg:
         return "Snapshot"
     return val

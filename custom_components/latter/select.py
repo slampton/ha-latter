@@ -41,6 +41,7 @@ _DISPLAY_TIER_A_SELECTS: tuple[str, ...] = (
 _DISPLAY_TIER_B_SELECTS: tuple[str, ...] = (
     "bedtime_display",
     "music_auto_open",
+    "screensaver_clock_face",
 )
 
 
@@ -263,7 +264,7 @@ class LatterStartScreenSelect(_BaseLatterSelect):
 
 
 class LatterClockFaceSelect(_BaseLatterSelect):
-    """Exposes `select.<device_slug>_clock_face` with round-display Modern Analog filtering."""
+    """Exposes `select.<device_slug>_clock_face` across all panel shapes (D-090 lifted)."""
 
     def __init__(self, coordinator: LatterCoordinator) -> None:
         """Initialize Clock Face select (disabled by default)."""
@@ -276,8 +277,5 @@ class LatterClockFaceSelect(_BaseLatterSelect):
 
     @property
     def options(self) -> list[str]:
-        """Exclude `'Modern Analog'` on non-round displays."""
-        all_opts = DEVICE_PREF_SPEC_MAP["clock_face"].options
-        if self.coordinator.is_round_display:
-            return list(all_opts)
-        return [o for o in all_opts if o != "Modern Analog"]
+        """Return all canonical Clock Face options for every display shape."""
+        return list(DEVICE_PREF_SPEC_MAP["clock_face"].options)

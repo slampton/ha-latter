@@ -302,7 +302,7 @@ async def test_studio_commands_photo_library_pools_and_media_import(
         {
             "config": {
                 "screensaver_mode": "Docked Only",
-                "screensaver_style": "Ambient Clock",
+                "screensaver_style": "Clock Face",
             }
         },
     )

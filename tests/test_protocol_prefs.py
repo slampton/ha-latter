@@ -121,7 +121,10 @@ class TestDevicePrefsProtocol(unittest.TestCase):
             9,
             {
                 "power_profile": "Handheld Roaming",
-                "clock_face": "Modern Analog",
+                "clock_face": "Chronograph",
+                "screensaver_clock_face": "Split-Flap",
+                "clock_show_weather": False,
+                "clock_show_alarm": True,
                 "alert_volume": 75,
             },
             native_ble_tracking=True,
@@ -131,27 +134,30 @@ class TestDevicePrefsProtocol(unittest.TestCase):
         self.assertEqual(len(fields), len(spec_fields))
         self.assertEqual(fields[0], 9)
         idx_by_name = {f["name"]: i for i, f in enumerate(spec_fields)}
-        # Rectangular display clamps "Modern Analog" to "Minimal Digital"
-        self.assertEqual(fields[idx_by_name["clock_face"]], "Minimal Digital")
+        # D-090 lifted: all 8 clock faces (including Chronograph) are supported on every panel shape
+        self.assertEqual(fields[idx_by_name["clock_face"]], "Chronograph")
+        self.assertEqual(fields[idx_by_name["screensaver_clock_face"]], "Split-Flap")
+        self.assertIs(fields[idx_by_name["clock_show_weather"]], False)
+        self.assertIs(fields[idx_by_name["clock_show_alarm"]], True)
         self.assertIs(fields[idx_by_name["ble_beacon_enabled"]], True)
         self.assertEqual(fields[idx_by_name["theme_color_hex"]], "#112233")
         self.assertEqual(fields[idx_by_name["alert_volume"]], 75)
 
         round_fields = _PAYLOADS_MOD.pack_device_prefs_fields(
             9,
-            {"clock_face": "Modern Analog"},
+            {"clock_face": "Chronograph"},
             native_ble_tracking=True,
             custom_color_hex="#112233",
             is_round_display=True,
         )
-        self.assertEqual(round_fields[idx_by_name["clock_face"]], "Modern Analog")
+        self.assertEqual(round_fields[idx_by_name["clock_face"]], "Chronograph")
 
         packer = _PAYLOADS_MOD.DomainPayloadPacker()
         _rev, wire = packer.pack("device_prefs", *fields)
         wire_parts = wire.split("\x1f")
         self.assertEqual(len(wire_parts), 3 + len(spec_fields))
         self.assertEqual(wire_parts[3 + idx_by_name["ble_beacon_enabled"]], "1")
-        self.assertEqual(wire_parts[3 + idx_by_name["clock_face"]], "Minimal Digital")
+        self.assertEqual(wire_parts[3 + idx_by_name["clock_face"]], "Chronograph")
 
     def test_parse_dirty_prefs_records_validates_and_maps_ble_beacon(self) -> None:
         raw = "\x1e".join(
@@ -162,7 +168,7 @@ class TestDevicePrefsProtocol(unittest.TestCase):
                 "screensaver_photo_clock=1",
                 "weather_app_background=0",
                 "color_profile=NotARealProfile",
-                "clock_face=Hybrid Digital",
+                "clock_face=Hybrid Ring",
                 "home_clock_tap_action=Clock Face",
                 "local_clock_label=  Harbor Studio  ",
                 "show_utc_clock=1",
@@ -183,7 +189,7 @@ class TestDevicePrefsProtocol(unittest.TestCase):
                 "screensaver_mode": "Always",
                 "screensaver_photo_clock": True,
                 "weather_app_background": False,
-                "clock_face": "Hybrid Digital",
+                "clock_face": "Hybrid Ring",
                 "home_clock_tap_action": "Clock Face",
                 "local_clock_label": "Harbor Studio",
                 "show_utc_clock": True,
@@ -209,7 +215,7 @@ class TestDevicePrefsProtocol(unittest.TestCase):
             self.assertNotIn(retired_key, studio_scope.DEVICE_SETTING_KEYS)
             with self.assertRaises(studio_scope.SettingsScopeError):
                 studio_scope.clean_device_settings({retired_key: "1"})
-        self.assertEqual(len(studio_scope.DEVICE_PREF_SPECS), 85)
+        self.assertEqual(len(studio_scope.DEVICE_PREF_SPECS), 88)
         self.assertEqual(
             studio_scope.DEVICE_PREF_SPEC_MAP["home_clock_tap_action"].options,
             ("Time App", "Clock Face", "None"),

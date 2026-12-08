@@ -257,18 +257,12 @@ def test_settings_cleaners_area_device_and_announcement_edge_cases() -> None:
     with pytest.raises(cleaners.SettingsScopeError, match="Unknown security PIN policy"):
         cleaners.clean_device_settings({"security_pin_policy": "always_open"})
 
-    # Hardware trait guards: strict raise and non-strict fallback for clock_face and camera_doorbell_popup
-    with pytest.raises(cleaners.SettingsScopeError, match="Modern Analog"):
-        cleaners.clean_device_settings(
-            {"clock_face": "Modern Analog"},
-            is_round_display=False,
-            strict_traits=True,
-        )
+    # Hardware trait guards: D-090 lifted (Chronograph allowed on non-round), hw_jpeg guard on doorbell popup
     assert cleaners.clean_device_settings(
-        {"clock_face": "Modern Analog"},
+        {"clock_face": "Chronograph"},
         is_round_display=False,
-        strict_traits=False,
-    ) == {"clock_face": "Minimal Digital"}
+        strict_traits=True,
+    ) == {"clock_face": "Chronograph"}
     assert cleaners.clean_device_settings(
         {"camera_doorbell_popup": "Live Video"},
         supports_hw_jpeg=False,
@@ -621,7 +615,7 @@ async def test_payload_device_system_catalog_online_and_edge_branches(
                     CONF_NATIVE_BLE_TRACKING: True,
                     "home_screen_enabled": False,
                     "start_screen": "Home",
-                    "clock_face": "Modern Analog",
+                    "clock_face": "Chronograph",
                 },
                 subentry_type=SUBENTRY_DEVICE,
                 title="Wall Panel",
@@ -731,8 +725,8 @@ async def test_payload_device_system_catalog_online_and_edge_branches(
 
     prefs_by_key = {p["key"]: p for p in wall_payload["device_prefs"]}
     assert prefs_by_key["start_screen"]["value"] == "Time App"
-    assert prefs_by_key["clock_face"]["value"] == "Minimal Digital"
-    assert "Modern Analog" not in prefs_by_key["clock_face"]["options"]
+    assert prefs_by_key["clock_face"]["value"] == "Chronograph"
+    assert "Chronograph" in prefs_by_key["clock_face"]["options"]
 
     clock_shared = next(
         c for c in wall_payload["system_controls"] if c["pref_key"] == "clock_face"
@@ -740,7 +734,7 @@ async def test_payload_device_system_catalog_online_and_edge_branches(
     wall_shared_target = next(
         t for t in clock_shared["targets"] if t["device_slug"] == "wall_panel"
     )
-    assert wall_shared_target["state"] == "Minimal Digital"
+    assert wall_shared_target["state"] == "Chronograph"
 
     action_keys = [a["key"] for a in wall_payload["quick_actions"]]
     assert "deactivate_screensaver" in action_keys

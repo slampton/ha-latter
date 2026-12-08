@@ -1121,8 +1121,8 @@ async def test_device_groups_and_config_defaults_edge_cases(
     assert seeded_pk["device_config"][CONF_WALLPAPER_SOURCE] == "preset:forest_mountains"
     assert seeded_pk["device_config"][CONF_DEVICE_CUSTOM_COLOR] == "#112233"
 
-    # Matching square display rewrites Modern Analog -> Minimal Digital (562) and reads runtime wallpaper (565)
-    seeded_sq["device_config"]["clock_face"] = "Modern Analog"
+    # D-090 lifted: Chronograph is preserved on square displays without clamping
+    seeded_sq["device_config"]["clock_face"] = "Minimal Digital"
     assert (
         device_groups.device_matches_group_baseline(
             hass, square_coord, groups=[seeded_sq], group_id="sq_display_grp"
@@ -1141,14 +1141,14 @@ async def test_device_groups_and_config_defaults_edge_cases(
         == DEFAULT_DEVICE_GROUP
     )
 
-    # _collect_coordinator_group_updates rewrites Modern Analog -> Minimal Digital on square display (line 699)
+    # _collect_coordinator_group_updates preserves Chronograph on square displays (D-090 lifted)
     sq_updates = device_groups._collect_coordinator_group_updates(
         square_coord,
-        {**square_coord.device_data, "clock_face": "Hybrid Digital"},
-        {"clock_face": "Modern Analog"},
+        {**square_coord.device_data, "clock_face": "Hybrid Ring"},
+        {"clock_face": "Chronograph"},
         ("clock_face",),
     )
-    assert sq_updates["clock_face"] == "Minimal Digital"
+    assert sq_updates["clock_face"] == "Chronograph"
 
     # _apply_wallpaper_override_and_timers invokes set_configured_wallpaper_source
     recorded_wp: list[str] = []

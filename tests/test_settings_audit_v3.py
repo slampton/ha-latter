@@ -133,7 +133,7 @@ async def test_sixteen_new_config_entities_gating_options_and_pruning(
     # Fetch reloaded coordinator
     reloaded_coord = next(iter(_entry.runtime_data.coordinators.values()))
 
-    # Round display includes "Modern Analog"; rectangular display filters it out
+    # D-090 lifted: both round and rectangular displays expose all 8 unified clock faces
     reloaded_coord._runtime.hello_manifest = {
         "w": 466,
         "h": 466,
@@ -151,7 +151,7 @@ async def test_sixteen_new_config_entities_gating_options_and_pruning(
     await hass.async_block_till_done()
     cf_state = hass.states.get(f"select.{slug}_clock_face")
     assert cf_state is not None
-    assert "Modern Analog" in cf_state.attributes["options"]
+    assert "Chronograph" in cf_state.attributes["options"]
 
     reloaded_coord._runtime.hello_manifest = {
         "w": 480,
@@ -170,7 +170,7 @@ async def test_sixteen_new_config_entities_gating_options_and_pruning(
     await hass.async_block_till_done()
     cf_state_sq = hass.states.get(f"select.{slug}_clock_face")
     assert cf_state_sq is not None
-    assert "Modern Analog" not in cf_state_sq.attributes["options"]
+    assert "Chronograph" in cf_state_sq.attributes["options"]
 
     # Disabling home_screen filters "Home" from start_screen options
     await hass.services.async_call(

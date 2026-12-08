@@ -68,18 +68,13 @@ export function buildOrderedPillItems(
 function resolvePrefOptions(
   store: StudioStore,
   key: string,
-  caps?: DeviceCapabilities,
+  _caps?: DeviceCapabilities,
 ): readonly string[] {
   const livePref = store.entity.getPref(key);
   const spec = store.entity.getPrefSpec(key);
-  const base =
-    livePref?.options && livePref.options.length > 0
-      ? livePref.options
-      : spec?.options || [];
-  if (key === "clock_face" && caps?.is_round === false) {
-    return base.filter((opt) => opt !== "Modern Analog");
-  }
-  return base;
+  return livePref?.options && livePref.options.length > 0
+    ? livePref.options
+    : spec?.options || [];
 }
 
 function resolvePrefStringValue(
@@ -511,6 +506,20 @@ export function renderAppConfigModalBody(store: StudioStore): TemplateResult | t
           ? !["", "0", "false", "off", "disabled"].includes(showSecRaw.trim().toLowerCase())
           : Boolean(showSecRaw)
         : true;
+    const showWeatherRaw = store.entity.getPref("clock_show_weather")?.value ?? cfg.clock_show_weather;
+    const showWeatherOn =
+      showWeatherRaw !== undefined && showWeatherRaw !== null
+        ? typeof showWeatherRaw === "string"
+          ? !["", "0", "false", "off", "disabled"].includes(showWeatherRaw.trim().toLowerCase())
+          : Boolean(showWeatherRaw)
+        : true;
+    const showAlarmRaw = store.entity.getPref("clock_show_alarm")?.value ?? cfg.clock_show_alarm;
+    const showAlarmOn =
+      showAlarmRaw !== undefined && showAlarmRaw !== null
+        ? typeof showAlarmRaw === "string"
+          ? !["", "0", "false", "off", "disabled"].includes(showAlarmRaw.trim().toLowerCase())
+          : Boolean(showAlarmRaw)
+        : true;
     body = html`<div class="settings-list">
       ${renderEditableSelectPref(store, "clock_face", "cfg-clock_face", caps)}
       ${renderEditableSelectPref(store, "time_format", "cfg-time_format", caps)}
@@ -524,6 +533,30 @@ export function renderAppConfigModalBody(store: StudioStore): TemplateResult | t
             "show_clock_seconds",
             checked,
             "cfg-show_clock_seconds",
+          ),
+      })}
+      ${renderSwitchRow({
+        id: "cfg-clock_show_weather",
+        label: store.tPrefLabel("clock_show_weather"),
+        description: store.t("dialogs.clock_show_weather_desc"),
+        checked: showWeatherOn,
+        onChange: (checked) =>
+          store.entity.stageDeviceSetting(
+            "clock_show_weather",
+            checked,
+            "cfg-clock_show_weather",
+          ),
+      })}
+      ${renderSwitchRow({
+        id: "cfg-clock_show_alarm",
+        label: store.tPrefLabel("clock_show_alarm"),
+        description: store.t("dialogs.clock_show_alarm_desc"),
+        checked: showAlarmOn,
+        onChange: (checked) =>
+          store.entity.stageDeviceSetting(
+            "clock_show_alarm",
+            checked,
+            "cfg-clock_show_alarm",
           ),
       })}
     </div>`;

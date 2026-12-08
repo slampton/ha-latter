@@ -1307,10 +1307,7 @@ def _apply_device_enums_and_traits(
     if not eff_home_enabled and eff_start == "Home":
         out["start_screen"] = "Time App"
 
-    if is_round_display is False and out.get("clock_face") == "Modern Analog":
-        if strict_traits:
-            raise SettingsScopeError("Modern Analog clock face is only supported on round displays")
-        out["clock_face"] = "Minimal Digital"
+    _ = is_round_display  # D-090 lifted: all 8 clock faces are supported on every display shape
 
     if supports_hw_jpeg is False and out.get("camera_doorbell_popup") == "Live Video":
         if strict_traits:

@@ -215,10 +215,7 @@ export function renderDeviceInterfaceView(store: StudioStore): TemplateResult {
     clockFacePref?.options && clockFacePref.options.length > 0
       ? clockFacePref.options
       : clockFaceSpec?.options || [];
-  const filteredClockFaceOpts =
-    caps.is_round === false
-      ? rawClockFaceOpts.filter((opt) => opt !== "Modern Analog")
-      : rawClockFaceOpts;
+  const filteredClockFaceOpts = rawClockFaceOpts;
   const clockFaceRaw = String(clockFacePref?.value ?? cfg.clock_face ?? "Minimal Digital");
   const resolvedClockFaceValue =
     (filteredClockFaceOpts.length > 0 && !filteredClockFaceOpts.includes(clockFaceRaw)
