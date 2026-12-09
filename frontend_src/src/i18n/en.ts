@@ -1871,7 +1871,6 @@ export const PREF_OPTION_LABELS: Readonly<Record<string, string>> = {
   Dark: "Dark",
   Nebula: "Nebula",
   Solaris: "Solaris",
-  Aether: "Aether",
   Reticle: "Reticle",
   Filament: "Filament",
   Mirage: "Mirage",

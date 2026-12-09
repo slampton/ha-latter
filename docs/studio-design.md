@@ -1233,3 +1233,13 @@ A standing decision stays in force until a new entry supersedes it. Changing one
 - **Why:** Unifying the Clock App and Clock Face screensaver eliminates the limited standalone Ambient Clock while allowing users to pick independent active vs. idle clock faces and opt in/out of weather and alarm complications, and lifting the round-only clamp gives square, portrait, and wide landscape displays access to the full horological lineup.
 - **Alternatives:** Keep `Ambient Clock` separate from `Clock Face` (duplicates clock configuration and limits idle clock variety); hide `Chronograph` on rectangular panels (unnecessary once the firmware renders responsive 2-column wide layouts).
 - **Status:** Accepted.
+
+
+### D-100: Voice Assistant 8-Profile Lineup (`Aether` Promoted to `Nebula`) & Schema Lockstep (`STUDIO_REV` 65)
+- **Date:** 2026-12-08
+- **Decision:** (`STUDIO_REV` `64 → 65`, `MIN_FIRMWARE_CORE_REV = 2026120802`, firmware `D-106`) Synchronizes Home Assistant and Latter Studio with the consolidated 8-profile Voice Assistant visualization roster (`Nebula`, `Solaris`, `Reticle`, `Filament`, `Mirage`, `Ridge`, `Bloom`, `Rim Aura`):
+  1. **Schema & Localization Parity (`protocol_v3.json`, `studio_contract.json`, `const.py`, `frontend_src/src/i18n/en.ts`, `frontend_src/src/types.ts`)**: Removes the retired `"Aether"` option from `va_visual_profile` and `PREF_OPTION_LABELS` (zero legacy aliases; stored `"Aether"` Device Group baselines coerce cleanly to `"Nebula"` via existing `_normalize_group_entry` option validation) and regenerates `protocol-schema.ts`, `studio/locales/en.json`, and `frontend/*` bundles.
+  2. **Contract Verification (`tests/test_studio_cmd_groups.py`, rev lockstep suites)**: Extends stale Device Group coercion coverage to include `"Aether"` alongside `"Rings"`, `"Light Bar"`, and `"Dot Wave"`, confirming direct validation rejects retired options while persisted groups safely fall back to `"Nebula"`.
+- **Why:** Firmware `D-106` retires legacy `Nebula` and promotes the volumetric `Aether` engine to become the canonical default `Nebula` alongside dynamic-range, Solaris, and Reticle refinements; removing the duplicate `"Aether"` option keeps Studio's Visual profile selector aligned with firmware with zero legacy aliases.
+- **Alternatives:** Retain `"Aether"` as a hidden alias in Studio/HA settings cleaners (violates Zero-Legacy and complicates option validation).
+- **Status:** Accepted.

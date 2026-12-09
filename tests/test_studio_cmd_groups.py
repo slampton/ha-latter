@@ -661,8 +661,8 @@ async def test_group_baseline_reset_releases_system_lock_and_batch_setting_paral
     assert await hass.config_entries.async_unload(entry.entry_id) is True
 
 
-def test_va_visual_profile_9_options_and_stale_group_coercion() -> None:
-    """Verify D-095/D-097: 9 canonical VA profiles validate cleanly and retired group options coerce to Nebula."""
+def test_va_visual_profile_8_options_and_stale_group_coercion() -> None:
+    """Verify D-095/D-097/D-100: 8 canonical VA profiles validate cleanly and retired group options coerce to Nebula."""
     from custom_components.latter.groups.device_groups import _normalize_group_entry
     from custom_components.latter.studio.settings_cleaners import (
         SettingsScopeError,
@@ -673,7 +673,6 @@ def test_va_visual_profile_9_options_and_stale_group_coercion() -> None:
         "Nebula",
         "Solaris",
         "Reticle",
-        "Aether",
         "Filament",
         "Mirage",
         "Ridge",
@@ -684,7 +683,7 @@ def test_va_visual_profile_9_options_and_stale_group_coercion() -> None:
         cleaned = clean_device_settings({"va_visual_profile": opt})
         assert cleaned["va_visual_profile"] == opt
 
-    for retired in ("Rings", "Light Bar", "Dot Wave"):
+    for retired in ("Aether", "Rings", "Light Bar", "Dot Wave"):
         with pytest.raises(SettingsScopeError):
             clean_device_settings({"va_visual_profile": retired})
 

@@ -1,7 +1,7 @@
 // AUTO-GENERATED FROM protocol_v3.json + studio_contract.json BY tools/gen_studio_schema.py — DO NOT EDIT MANUALLY.
 
 export const PROTOCOL_CONTRACT_VERSION = 3;
-export const STUDIO_REV = 64;
+export const STUDIO_REV = 65;
 
 export const ALLOWED_DEVICE_ACTIONS: ReadonlyArray<string> = [
   "restart",
@@ -301,7 +301,7 @@ export const DEVICE_PREF_SPECS_CATALOG: ReadonlyArray<DevicePrefSpecItem> = [
   {key: "day_start_hour", label: "Day start hour", domain: "number", default: 7, section: "display", group_tier: "behavior", options: [], min: 0, max: 23, step: 1, unit: ":00", capability: "display" },
   {key: "night_start_hour", label: "Night start hour", domain: "number", default: 20, section: "display", group_tier: "behavior", options: [], min: 0, max: 23, step: 1, unit: ":00", capability: "display" },
   {key: "color_profile", label: "Color profile", domain: "select", default: "Steel Blue", section: "display", group_tier: "display", options: ["Steel Blue", "Pink", "Blue", "Green", "Custom"], min: null, max: null, step: null, unit: "", capability: "display" },
-  {key: "va_visual_profile", label: "Visual profile", domain: "select", default: "Nebula", section: "display", group_tier: "display", options: ["Nebula", "Solaris", "Reticle", "Aether", "Filament", "Mirage", "Ridge", "Bloom", "Rim Aura"], min: null, max: null, step: null, unit: "", capability: "display" },
+  {key: "va_visual_profile", label: "Visual profile", domain: "select", default: "Nebula", section: "display", group_tier: "display", options: ["Nebula", "Solaris", "Reticle", "Filament", "Mirage", "Ridge", "Bloom", "Rim Aura"], min: null, max: null, step: null, unit: "", capability: "display" },
   {key: "home_screen_enabled", label: "Enable Home screen", domain: "switch", default: true, section: "interface", group_tier: "interface", options: [], min: null, max: null, step: null, unit: "", capability: "display" },
   {key: "start_screen", label: "Start screen", domain: "select", default: "Home", section: "interface", group_tier: "interface", options: ["Home", "Pinned", "Time App", "Calendar", "Clock Face", "Media", "Home Hub", "Area Controls", "Remote", "Weather", "Cameras", "Games", "Tools"], min: null, max: null, step: null, unit: "", capability: "display" },
   {key: "return_to_home_timeout", label: "Return to Home timeout", domain: "select", default: "2 min", section: "interface", group_tier: "interface", options: ["15s", "30s", "1 min", "2 min", "5 min", "10 min", "Never"], min: null, max: null, step: null, unit: "", capability: "display" },
