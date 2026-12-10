@@ -662,7 +662,7 @@ async def test_group_baseline_reset_releases_system_lock_and_batch_setting_paral
 
 
 def test_va_visual_profile_8_options_and_stale_group_coercion() -> None:
-    """Verify D-095/D-097/D-100: 8 canonical VA profiles validate cleanly and retired group options coerce to Nebula."""
+    """Verify D-095/D-097/D-100/D-109: 9 canonical VA profiles validate cleanly and retired group options coerce to Nebula."""
     from custom_components.latter.groups.device_groups import _normalize_group_entry
     from custom_components.latter.studio.settings_cleaners import (
         SettingsScopeError,
@@ -678,6 +678,7 @@ def test_va_visual_profile_8_options_and_stale_group_coercion() -> None:
         "Ridge",
         "Bloom",
         "Rim Aura",
+        "Jazzy",
     )
     for opt in canonical:
         cleaned = clean_device_settings({"va_visual_profile": opt})
@@ -702,7 +703,7 @@ def test_va_visual_profile_8_options_and_stale_group_coercion() -> None:
             "id": "custom_va_keep",
             "name": "Custom VA Keep",
             "include_display": True,
-            "device_config": {"va_visual_profile": "Rim Aura"},
+            "device_config": {"va_visual_profile": "Jazzy"},
         }
     )
-    assert preserved["device_config"]["va_visual_profile"] == "Rim Aura"
+    assert preserved["device_config"]["va_visual_profile"] == "Jazzy"

@@ -1877,6 +1877,7 @@ export const PREF_OPTION_LABELS: Readonly<Record<string, string>> = {
   Ridge: "Ridge",
   Bloom: "Bloom",
   "Rim Aura": "Rim aura",
+  Jazzy: "Jazzy",
 
   // Home, start screen, clock & calendar
   Home: "Home",
