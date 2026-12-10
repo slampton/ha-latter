@@ -19,6 +19,8 @@ from ..const import DOMAIN
 from ..protocol_specs import DEFAULT_AREA_CATEGORIES, parse_area_categories
 from .curation import (
     AREA_CONTROL_DOMAINS,
+    LIGHT_CAP_COLOR_TEMP,
+    compute_entity_caps,
     extract_climate_temps,
     find_area_media_entities as find_area_media_entities,
     format_entity_slot_name,
@@ -313,6 +315,13 @@ def get_area_entities(
                 state_obj.domain, _DEFAULT_DOMAIN_PRIORITY
             ),
         }
+        if state_obj.domain in ("light", "cover", "fan"):
+            caps, min_k, max_k = compute_entity_caps(state_obj)
+            if caps > 0:
+                item["caps"] = caps
+            if state_obj.domain == "light" and (caps & LIGHT_CAP_COLOR_TEMP):
+                item["min_kelvin"] = min_k
+                item["max_kelvin"] = max_k
         if state_obj.domain == "light":
             color_hex, kelvin = get_light_color_state(state_obj)
             if color_hex:

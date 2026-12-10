@@ -15,7 +15,7 @@ from homeassistant.const import (
 )
 from homeassistant.core import HomeAssistant, State
 from homeassistant.helpers import entity_registry as er
-from homeassistant.util.color import color_temperature_to_rgb, color_xy_to_RGB
+from homeassistant.util.color import color_xy_to_RGB
 
 from ..const import DOMAIN
 from ..media.linking import is_music_assistant_player
@@ -38,6 +38,32 @@ SLIDER_CAPABLE_DOMAINS: Final[set[str]] = {
     "cover",
     "fan",
 }
+
+LIGHT_CAP_BRIGHTNESS: Final = 0x01
+LIGHT_CAP_COLOR_TEMP: Final = 0x02
+LIGHT_CAP_COLOR: Final = 0x04
+LIGHT_CAP_MODE_COLOR: Final = 0x08
+COVER_CAP_POSITION: Final = 0x01
+COVER_CAP_STOP: Final = 0x02
+FAN_CAP_SPEED: Final = 0x01
+
+_LIGHT_COLOR_MODES: Final[frozenset[str]] = frozenset(
+    {"hs", "xy", "rgb", "rgbw", "rgbww"}
+)
+_LIGHT_BRIGHTNESS_MODES: Final[frozenset[str]] = frozenset(
+    {"brightness", "color_temp", "hs", "xy", "rgb", "rgbw", "rgbww", "white"}
+)
+_LIGHT_COLOR_ATTRS: Final[tuple[str, ...]] = (
+    "rgb_color",
+    "hs_color",
+    "xy_color",
+    "rgbw_color",
+    "rgbww_color",
+)
+_DEFAULT_MIN_KELVIN: Final = 2000
+_DEFAULT_MAX_KELVIN: Final = 6500
+_MIN_KELVIN_BOUND: Final = 1500
+_MAX_KELVIN_BOUND: Final = 10000
 
 WINDOW_COVER_CLASSES: Final[set[str]] = {
     "awning",
@@ -114,16 +140,110 @@ def is_curated_area_entity(
     )
 
 
+def _compute_light_caps(attrs: dict[str, Any]) -> tuple[int, int, int]:
+    """Compute `(caps, min_kelvin, max_kelvin)` for a `light` entity."""
+    modes = {str(m).lower() for m in (attrs.get("supported_color_modes") or ()) if m}
+    color_mode = str(attrs.get("color_mode") or "").lower()
+    has_color_attr = any(attrs.get(k) is not None for k in _LIGHT_COLOR_ATTRS)
+    caps = 0
+    if modes:
+        if modes != {"onoff"}:
+            if modes & _LIGHT_BRIGHTNESS_MODES:
+                caps |= LIGHT_CAP_BRIGHTNESS
+            if "color_temp" in modes:
+                caps |= LIGHT_CAP_COLOR_TEMP
+            if modes & _LIGHT_COLOR_MODES:
+                caps |= LIGHT_CAP_COLOR
+    elif color_mode != "onoff":
+        if attrs.get("brightness") is not None or color_mode in _LIGHT_BRIGHTNESS_MODES:
+            caps |= LIGHT_CAP_BRIGHTNESS
+        if (
+            attrs.get("color_temp_kelvin") is not None
+            or attrs.get("min_color_temp_kelvin") is not None
+            or attrs.get("max_color_temp_kelvin") is not None
+            or color_mode == "color_temp"
+        ):
+            caps |= LIGHT_CAP_COLOR_TEMP | LIGHT_CAP_BRIGHTNESS
+        if has_color_attr or color_mode in _LIGHT_COLOR_MODES:
+            caps |= LIGHT_CAP_COLOR | LIGHT_CAP_BRIGHTNESS
+        if caps == 0:
+            caps = LIGHT_CAP_BRIGHTNESS
+
+    if (caps & LIGHT_CAP_COLOR) and (
+        color_mode in _LIGHT_COLOR_MODES
+        or (not color_mode and has_color_attr)
+    ):
+        caps |= LIGHT_CAP_MODE_COLOR
+
+    if not (caps & LIGHT_CAP_COLOR_TEMP):
+        return (caps, 0, 0)
+
+    min_f = _safe_finite_float(attrs.get("min_color_temp_kelvin"))
+    max_f = _safe_finite_float(attrs.get("max_color_temp_kelvin"))
+    min_k = (
+        max(_MIN_KELVIN_BOUND, min(_MAX_KELVIN_BOUND, round(min_f)))
+        if min_f is not None
+        else _DEFAULT_MIN_KELVIN
+    )
+    max_k = (
+        max(_MIN_KELVIN_BOUND, min(_MAX_KELVIN_BOUND, round(max_f)))
+        if max_f is not None
+        else _DEFAULT_MAX_KELVIN
+    )
+    if min_k >= max_k:
+        min_k, max_k = _DEFAULT_MIN_KELVIN, _DEFAULT_MAX_KELVIN
+    return (caps, min_k, max_k)
+
+
+def _compute_cover_caps(attrs: dict[str, Any]) -> int:
+    """Compute capability bitmask for a `cover` entity."""
+    if "supported_features" not in attrs:
+        return COVER_CAP_POSITION | COVER_CAP_STOP
+    sf = int(attrs.get("supported_features") or 0)
+    caps = 0
+    if bool(sf & 4) or attrs.get("current_position") is not None:
+        caps |= COVER_CAP_POSITION
+    if bool(sf & 8):
+        caps |= COVER_CAP_STOP
+    return caps
+
+
+def _compute_fan_caps(attrs: dict[str, Any]) -> int:
+    """Compute capability bitmask for a `fan` entity."""
+    if "supported_features" not in attrs:
+        return FAN_CAP_SPEED
+    sf = int(attrs.get("supported_features") or 0)
+    if bool(sf & 1) or attrs.get("percentage") is not None:
+        return FAN_CAP_SPEED
+    return 0
+
+
+def compute_entity_caps(state_obj: State) -> tuple[int, int, int]:
+    """Return `(caps, min_kelvin, max_kelvin)` for Area Control slider domains."""
+    domain = state_obj.domain
+    attrs = state_obj.attributes
+    if domain == "light":
+        return _compute_light_caps(attrs)
+    if domain == "cover":
+        return (_compute_cover_caps(attrs), 0, 0)
+    if domain == "fan":
+        return (_compute_fan_caps(attrs), 0, 0)
+    return (0, 0, 0)
+
+
 def get_entity_level(state_obj: State) -> int:
-    """Return `0..100` for slider-capable domains (`light`, `cover`, `fan`) or `-1` for others."""
+    """Return `0..100` for level-capable entities (`light`, `cover`, `fan`) or `-1` otherwise."""
     domain = state_obj.domain
     if domain not in SLIDER_CAPABLE_DOMAINS:
         return -1
 
+    caps, _, _ = compute_entity_caps(state_obj)
     attrs = state_obj.attributes
     is_active = state_obj.state in (STATE_ON, STATE_OPEN)
 
     if domain == "cover":
+        if not (caps & COVER_CAP_POSITION):
+            return -1
         pos_f = _safe_finite_float(attrs.get("current_position"))
         return (
             max(0, min(100, round(pos_f)))
@@ -131,9 +251,11 @@ def get_entity_level(state_obj: State) -> int:
             else (100 if state_obj.state == STATE_OPEN else 0)
         )
 
-    if not is_active:
-        return 0
     if domain == "light":
+        if not (caps & LIGHT_CAP_BRIGHTNESS):
+            return -1
+        if not is_active:
+            return 0
         bri_f = _safe_finite_float(attrs.get("brightness"))
         return (
             max(1, min(100, round((bri_f / 255.0) * 100)))
@@ -141,6 +263,10 @@ def get_entity_level(state_obj: State) -> int:
             else 100
         )
 
+    if not (caps & FAN_CAP_SPEED):
+        return -1
+    if not is_active:
+        return 0
     pct_f = _safe_finite_float(attrs.get("percentage"))
     return max(1, min(100, round(pct_f))) if pct_f is not None else 100
 
@@ -165,7 +291,7 @@ def _rgb_seq_to_hex(raw: object) -> str:
     return f"#{r:02X}{g:02X}{b:02X}"
 
 
-def _extract_light_color_hex(attrs: dict[str, Any], kelvin: int | None) -> str:
+def _extract_light_color_hex(attrs: dict[str, Any]) -> str:
     if hex_rgb := _rgb_seq_to_hex(attrs.get("rgb_color")):
         return hex_rgb
 
@@ -192,8 +318,6 @@ def _extract_light_color_hex(attrs: dict[str, Any], kelvin: int | None) -> str:
         if x_f is not None and y_f is not None and y_f > 0.0:
             return _rgb_seq_to_hex(color_xy_to_RGB(x_f, y_f))
 
-    if kelvin is not None:
-        return _rgb_seq_to_hex(color_temperature_to_rgb(kelvin))
     return ""
 
 
@@ -204,7 +328,9 @@ def get_light_color_state(state_obj: State) -> tuple[str, int | None]:
     attrs = state_obj.attributes
     k_f = _safe_finite_float(attrs.get("color_temp_kelvin"))
     kelvin = round(k_f) if k_f is not None and k_f >= 1000.0 else None
-    return (_extract_light_color_hex(attrs, kelvin), kelvin)
+    if str(attrs.get("color_mode") or "").lower() == "color_temp":
+        return ("", kelvin)
+    return (_extract_light_color_hex(attrs), kelvin)
 
 
 def format_entity_slot_name(state_obj: State, area_name: str = "") -> str:

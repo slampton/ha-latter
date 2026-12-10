@@ -181,6 +181,17 @@ def test_rpc_slots_parsers_and_receiver_frame_reassembler_edge_cases() -> None:
                 "level": 65,
                 "color_hex": "#3388FF",
                 "kelvin": 2700,
+                "caps": 15,
+                "min_kelvin": 2200,
+                "max_kelvin": 6500,
+            },
+            {
+                "name": "Warm Lamp",
+                "id": "light.warm_lamp",
+                "type": "light",
+                "active": True,
+                "level": 80,
+                "kelvin": 2700,
             },
             {
                 "name": "Accent Light",
@@ -194,7 +205,8 @@ def test_rpc_slots_parsers_and_receiver_frame_reassembler_edge_cases() -> None:
         include_levels=True,
     )
     assert light_rows == [
-        "Desk Lamp\x1flight.desk_lamp\x1flight\x1f1\x1f65\x1f\x1f0\x1f#3388FF\x1f2700",
+        "Desk Lamp\x1flight.desk_lamp\x1flight\x1f1\x1f65\x1f\x1f0\x1f#3388FF\x1f2700\x1f15\x1f2200\x1f6500",
+        "Warm Lamp\x1flight.warm_lamp\x1flight\x1f1\x1f80\x1f\x1f0\x1f\x1f2700",
         "Accent Light\x1flight.accent_light\x1flight\x1f0\x1f0",
     ]
 

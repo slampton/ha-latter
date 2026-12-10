@@ -16,7 +16,18 @@ from custom_components.latter.areas.catalogs import (
     get_areas_summary,
     get_home_wide_entities,
 )
-from custom_components.latter.areas.curation import get_light_color_state
+from custom_components.latter.areas.curation import (
+    COVER_CAP_POSITION,
+    COVER_CAP_STOP,
+    FAN_CAP_SPEED,
+    LIGHT_CAP_BRIGHTNESS,
+    LIGHT_CAP_COLOR,
+    LIGHT_CAP_COLOR_TEMP,
+    LIGHT_CAP_MODE_COLOR,
+    compute_entity_caps,
+    get_entity_level,
+    get_light_color_state,
+)
 from custom_components.latter.areas.registry import match_area_by_name_or_id
 from custom_components.latter.areas.telemetry import (
     get_available_home_categories,
@@ -663,14 +674,97 @@ async def test_light_color_kelvin_export_and_kelvin_bounds_clamping(
     }
     assert by_id["light.rgb_bulb"]["color_hex"] == "#3388FF"
     assert by_id["light.rgb_bulb"]["kelvin"] == 2700
+    assert by_id["light.rgb_bulb"]["min_kelvin"] == 2200
+    assert by_id["light.rgb_bulb"]["max_kelvin"] == 5000
+    assert by_id["light.rgb_bulb"]["caps"] == (
+        LIGHT_CAP_BRIGHTNESS
+        | LIGHT_CAP_COLOR_TEMP
+        | LIGHT_CAP_COLOR
+        | LIGHT_CAP_MODE_COLOR
+    )
     assert by_id["light.hs_bulb"]["color_hex"] == "#00FF00"
     assert "kelvin" not in by_id["light.hs_bulb"]
     assert by_id["light.xy_bulb"]["color_hex"].startswith("#")
-    assert by_id["light.ct_bulb"]["color_hex"].startswith("#")
+    assert "color_hex" not in by_id["light.ct_bulb"]
     assert by_id["light.ct_bulb"]["kelvin"] == 3000
+    assert by_id["light.ct_bulb"]["caps"] == (
+        LIGHT_CAP_BRIGHTNESS | LIGHT_CAP_COLOR_TEMP
+    )
     assert "color_hex" not in by_id["light.off_bulb"]
     assert "kelvin" not in by_id["light.off_bulb"]
     assert get_light_color_state(hass.states.get("light.off_bulb")) == ("", None)
+
+    # Verify explicit capability tiers (on/off light, CT-mode Hue, positionless cover, speedless fan)
+    register_entity(hass, "light.relay_only", platform="tplink", area_id="office")
+    hass.states.async_set(
+        "light.relay_only",
+        "on",
+        {"friendly_name": "Relay Only", "supported_color_modes": ["onoff"]},
+    )
+    register_entity(hass, "light.hue_white_mode", platform="hue", area_id="office")
+    hass.states.async_set(
+        "light.hue_white_mode",
+        "on",
+        {
+            "friendly_name": "Hue White Mode",
+            "supported_color_modes": ["color_temp", "xy"],
+            "color_mode": "color_temp",
+            "color_temp_kelvin": 3200,
+            "rgb_color": (255, 220, 180),
+            "min_color_temp_kelvin": 5000,
+            "max_color_temp_kelvin": 2000,
+        },
+    )
+    register_entity(hass, "cover.simple_blind", platform="somfy", area_id="office")
+    hass.states.async_set(
+        "cover.simple_blind",
+        "open",
+        {"friendly_name": "Simple Blind", "supported_features": 3},
+    )
+    register_entity(hass, "cover.pos_blind", platform="somfy", area_id="office")
+    hass.states.async_set(
+        "cover.pos_blind",
+        "open",
+        {"friendly_name": "Pos Blind", "supported_features": 15, "current_position": 40},
+    )
+    register_entity(hass, "fan.relay_fan", platform="tplink", area_id="office")
+    hass.states.async_set(
+        "fan.relay_fan",
+        "on",
+        {"friendly_name": "Relay Fan", "supported_features": 0},
+    )
+    register_entity(hass, "fan.speed_fan", platform="tplink", area_id="office")
+    hass.states.async_set(
+        "fan.speed_fan",
+        "on",
+        {"friendly_name": "Speed Fan", "supported_features": 1, "percentage": 50},
+    )
+    await hass.async_block_till_done()
+
+    assert compute_entity_caps(hass.states.get("light.relay_only")) == (0, 0, 0)
+    assert get_entity_level(hass.states.get("light.relay_only")) == -1
+    assert compute_entity_caps(hass.states.get("light.hue_white_mode")) == (
+        LIGHT_CAP_BRIGHTNESS | LIGHT_CAP_COLOR_TEMP | LIGHT_CAP_COLOR,
+        2000,
+        6500,
+    )
+    assert get_light_color_state(hass.states.get("light.hue_white_mode")) == ("", 3200)
+    assert compute_entity_caps(hass.states.get("cover.simple_blind")) == (0, 0, 0)
+    assert get_entity_level(hass.states.get("cover.simple_blind")) == -1
+    assert compute_entity_caps(hass.states.get("cover.pos_blind")) == (
+        COVER_CAP_POSITION | COVER_CAP_STOP,
+        0,
+        0,
+    )
+    assert get_entity_level(hass.states.get("cover.pos_blind")) == 40
+    assert compute_entity_caps(hass.states.get("fan.relay_fan")) == (0, 0, 0)
+    assert get_entity_level(hass.states.get("fan.relay_fan")) == -1
+    assert compute_entity_caps(hass.states.get("fan.speed_fan")) == (
+        FAN_CAP_SPEED,
+        0,
+        0,
+    )
+    assert get_entity_level(hass.states.get("fan.speed_fan")) == 50
 
     light_calls: list[dict[str, Any]] = []
     mock_service(hass, "light", "turn_on", lambda call: light_calls.append(dict(call.data)))

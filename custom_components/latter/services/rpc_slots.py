@@ -200,7 +200,33 @@ def _pack_browse_slot_rows(
             if isinstance(raw_k, int) and not isinstance(raw_k, bool) and raw_k > 0
             else ""
         )
-        if s_col or s_kelvin:
+        raw_caps = slot.get("caps")
+        s_caps = (
+            str(raw_caps)
+            if isinstance(raw_caps, int) and not isinstance(raw_caps, bool) and raw_caps > 0
+            else ""
+        )
+        raw_min_k = slot.get("min_kelvin")
+        s_min_k = (
+            str(raw_min_k)
+            if isinstance(raw_min_k, int) and not isinstance(raw_min_k, bool) and raw_min_k > 0
+            else ""
+        )
+        raw_max_k = slot.get("max_kelvin")
+        s_max_k = (
+            str(raw_max_k)
+            if isinstance(raw_max_k, int) and not isinstance(raw_max_k, bool) and raw_max_k > 0
+            else ""
+        )
+        if s_caps or s_min_k or s_max_k:
+            s_qid = _clean_slot_text(raw_qid or "", 128, 128)
+            s_cur = 1 if bool(slot.get("is_current", False)) else 0
+            packed_rows.append(
+                f"{s_name}\x1f{s_id}\x1f{s_type}\x1f{s_act}\x1f{s_lvl}"
+                f"\x1f{s_qid}\x1f{s_cur}\x1f{s_col}\x1f{s_kelvin}"
+                f"\x1f{s_caps}\x1f{s_min_k}\x1f{s_max_k}"
+            )
+        elif s_col or s_kelvin:
             s_qid = _clean_slot_text(raw_qid or "", 128, 128)
             s_cur = 1 if bool(slot.get("is_current", False)) else 0
             packed_rows.append(
