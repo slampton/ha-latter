@@ -103,7 +103,7 @@ describe("crop-math, alarms, world-clocks, MDI catalog & combobox ranking", () =
     assert.deepEqual(safeZero, { x: 0.4, y: 0.6, zoom: 2 });
   });
 
-  it("parses and serializes 3-slot alarms and formats timer/stopwatch durations", () => {
+  it("parses and serializes dynamic 0-6 alarms and formats timer/stopwatch durations", () => {
     const parsed = parseAlarmsSummary("6:15|1|1;08:30|0|2;23:45|1|0");
     assert.deepEqual(parsed, [
       { time: "06:15", enabled: true, recurrence: 1 },
@@ -111,12 +111,24 @@ describe("crop-math, alarms, world-clocks, MDI catalog & combobox ranking", () =
       { time: "23:45", enabled: true, recurrence: 0 },
     ]);
     assert.equal(serializeAlarmsSummary(parsed), "06:15|1|1;08:30|0|2;23:45|1|0");
+    assert.deepEqual(parseAlarmsSummary(""), []);
+    assert.equal(serializeAlarmsSummary([]), "");
 
-    // Corrupt or out-of-range segments fall back per-slot to DEFAULT_ALARM_SLOTS
-    const fallbackParsed = parseAlarmsSummary("25:00|1|1;bad;09:05|1|3");
-    assert.deepEqual(fallbackParsed[0], DEFAULT_ALARM_SLOTS[0]);
-    assert.deepEqual(fallbackParsed[1], DEFAULT_ALARM_SLOTS[1]);
-    assert.deepEqual(fallbackParsed[2], { time: "09:05", enabled: true, recurrence: 3 });
+    // Corrupt or out-of-range segments fall back all-or-nothing to DEFAULT_ALARM_SLOTS
+    assert.deepEqual(parseAlarmsSummary("25:00|1|1;bad;09:05|1|3"), DEFAULT_ALARM_SLOTS);
+
+    // 6-slot round-trip and >6-slot truncation (MAX_ALARM_SLOTS = 6)
+    const sixWire = "06:00|1|1;07:00|0|1;08:00|1|2;09:00|0|2;10:00|1|3;11:00|0|0";
+    const sixParsed = parseAlarmsSummary(sixWire);
+    assert.equal(sixParsed.length, 6);
+    assert.equal(serializeAlarmsSummary(sixParsed), sixWire);
+    const sevenParsed = parseAlarmsSummary(`${sixWire};12:00|1|0`);
+    assert.equal(sevenParsed.length, 6);
+    assert.equal(serializeAlarmsSummary(sevenParsed), sixWire);
+
+    // Unset / undefined falls back to 2-slot DEFAULT_ALARM_SLOTS
+    assert.deepEqual(parseAlarmsSummary(undefined), DEFAULT_ALARM_SLOTS);
+    assert.equal(DEFAULT_ALARM_SLOTS.length, 2);
 
     assert.equal(formatClockDuration(0), "00:00");
     assert.equal(formatClockDuration(-15), "00:00");
@@ -162,8 +174,8 @@ describe("crop-math, alarms, world-clocks, MDI catalog & combobox ranking", () =
     );
   });
 
-  it("maintains 7,447-icon MDI firmware parity, solid route preview icons, style filters, synonyms, and STUDIO_REV = 66", () => {
-    assert.equal(STUDIO_REV, 66);
+  it("maintains 7,447-icon MDI firmware parity, solid route preview icons, style filters, synonyms, and STUDIO_REV = 67", () => {
+    assert.equal(STUDIO_REV, 67);
     assert.deepEqual(DEVICE_PREF_SPECS_MAP.home_clock_tap_action?.options, [
       "Time App",
       "Clock Face",

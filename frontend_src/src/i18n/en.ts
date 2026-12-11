@@ -1402,8 +1402,11 @@ export const EN_STRINGS = {
   "dev_overview.alarms_label": "Alarms",
   "dev_overview.alarms_enabled_summary": "{count} enabled • {nextTime}",
   "dev_overview.alarms_desc":
-    "Syncs 2-way with on-device alarm edits (1-minute precision).",
+    "Syncs 2-way with on-device alarm edits (up to 6 alarms, 1-minute precision).",
   "dev_overview.alarms_group_aria": "Device alarms",
+  "dev_overview.add_alarm": "Add alarm",
+  "dev_overview.delete_alarm": "Delete alarm",
+  "dev_overview.no_alarms_configured": "No alarms configured.",
   "dev_overview.alarm_time_label": "Alarm {index} time",
   "dev_overview.alarm_schedule_label": "Alarm {index} schedule",
   "dev_overview.alarm_rec_daily": "Daily",

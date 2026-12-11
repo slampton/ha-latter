@@ -1,9 +1,9 @@
 /**
  * Pure alarm-slot wire parser, serializer, and duration formatter.
- * Wire format: `HH:MM|<enabled 0|1>|<recurrence 0..3>;...` (3 fixed alarm slots).
+ * Wire format: 0..6 semicolon-separated `HH:MM|<enabled 0|1>|<recurrence 0..3>` records.
  */
 
-import { DEFAULT_ALARMS_SUMMARY } from "../constants.js";
+import { DEFAULT_ALARMS_SUMMARY, MAX_ALARM_SLOTS } from "../constants.js";
 
 export interface AlarmSlotView {
   time: string;
@@ -11,22 +11,21 @@ export interface AlarmSlotView {
   recurrence: number;
 }
 
-export const DEFAULT_ALARM_SLOTS: readonly [AlarmSlotView, AlarmSlotView, AlarmSlotView] = [
+export const DEFAULT_ALARM_SLOTS: readonly AlarmSlotView[] = [
   { time: "07:00", enabled: false, recurrence: 1 },
   { time: "08:30", enabled: false, recurrence: 2 },
-  { time: "09:00", enabled: false, recurrence: 2 },
 ];
 
-function parseSingleAlarmSlot(segRaw: string | undefined, fallback: AlarmSlotView): AlarmSlotView {
+function parseSingleAlarmSlot(segRaw: string | undefined): AlarmSlotView | null {
   const seg = (segRaw || "").trim();
   const m = /^(\d{1,2}):(\d{2})\|([01])\|([0-3])$/.exec(seg);
   if (!m) {
-    return { ...fallback };
+    return null;
   }
   const hh = Number(m[1]);
   const mm = Number(m[2]);
   if (hh < 0 || hh > 23 || mm < 0 || mm > 59) {
-    return { ...fallback };
+    return null;
   }
   return {
     time: `${String(hh).padStart(2, "0")}:${String(mm).padStart(2, "0")}`,
@@ -35,21 +34,35 @@ function parseSingleAlarmSlot(segRaw: string | undefined, fallback: AlarmSlotVie
   };
 }
 
-export function parseAlarmsSummary(raw: unknown): [AlarmSlotView, AlarmSlotView, AlarmSlotView] {
-  const text = String(raw || DEFAULT_ALARMS_SUMMARY).trim();
-  const parts = text.split(";");
-  return [
-    parseSingleAlarmSlot(parts[0], DEFAULT_ALARM_SLOTS[0]),
-    parseSingleAlarmSlot(parts[1], DEFAULT_ALARM_SLOTS[1]),
-    parseSingleAlarmSlot(parts[2], DEFAULT_ALARM_SLOTS[2]),
-  ];
+export function parseAlarmsSummary(raw: unknown): AlarmSlotView[] {
+  if (raw === undefined || raw === null) {
+    return DEFAULT_ALARM_SLOTS.map((s) => ({ ...s }));
+  }
+  const text = String(raw).trim();
+  if (!text) {
+    return [];
+  }
+  const parts = text.split(";").slice(0, MAX_ALARM_SLOTS);
+  const parsed: AlarmSlotView[] = [];
+  for (const part of parts) {
+    const slot = parseSingleAlarmSlot(part);
+    if (!slot) {
+      return DEFAULT_ALARM_SLOTS.map((s) => ({ ...s }));
+    }
+    parsed.push(slot);
+  }
+  return parsed;
 }
 
 export function serializeAlarmsSummary(slots: ReadonlyArray<AlarmSlotView>): string {
   return slots
-    .slice(0, 3)
+    .slice(0, MAX_ALARM_SLOTS)
     .map((s) => `${s.time}|${s.enabled ? 1 : 0}|${s.recurrence}`)
     .join(";");
+}
+
+export function defaultAlarmsSummary(): string {
+  return DEFAULT_ALARMS_SUMMARY;
 }
 
 export function formatClockDuration(rawSec: unknown): string {

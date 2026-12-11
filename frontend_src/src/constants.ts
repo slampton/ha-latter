@@ -169,7 +169,8 @@ export const CALENDAR_WEEK_START_OPTIONS: ReadonlyArray<string> =
   DEVICE_PREF_SPECS_MAP.calendar_week_start?.options ?? [];
 
 export const MAX_WORLD_CLOCKS = 4;
-export const DEFAULT_ALARMS_SUMMARY = "07:00|0|1;08:30|0|2;09:00|0|2";
+export const DEFAULT_ALARMS_SUMMARY = "07:00|0|1;08:30|0|2";
+export const MAX_ALARM_SLOTS = 6;
 
 export interface WakeWordModelMeta {
   readonly sensKey: string;

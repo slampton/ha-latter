@@ -151,7 +151,7 @@ async def test_context_builder_curated_entities_and_area_actions(
     )
     assert areas_summary and areas_summary[0]["id"] == "living_room"
     assert areas_summary[0]["name"] == "Living Room"
-    assert "1 on" in areas_summary[0]["subtitle"]
+    assert " on" not in areas_summary[0]["subtitle"]
     assert areas_summary[0]["icon"].startswith("mdi:")
 
     all_lr = get_area_entities(hass, "living_room", "all", coord.local_speaker)
@@ -805,5 +805,48 @@ async def test_light_color_kelvin_export_and_kelvin_bounds_clamping(
     await async_execute_area_action(hass, "light.rgb_bulb", "set_kelvin", level=6200)
     await async_execute_area_action(hass, "light.ct_bulb", "set_kelvin", level=1500)
     assert [c["color_temp_kelvin"] for c in light_calls] == [2200, 5000, 2000]
+
+    # D-113: Natural alphabetical ordering independent of On/Off state (no jumping on toggle)
+    ensure_area(hass, "Den", area_id="den")
+    den_entities = [
+        ("light.den_wall_2", "on", {"friendly_name": "Den Wall 2", "brightness": 180}),
+        ("light.den_wall_1", "off", {"friendly_name": "Den Wall 1"}),
+        ("light.den_lamp_10", "off", {"friendly_name": "Den Lamp 10"}),
+        ("light.den_lamp_2", "on", {"friendly_name": "Den Lamp 2", "brightness": 255}),
+        ("light.den_lamp_1", "on", {"friendly_name": "Den Lamp 1", "brightness": 120}),
+        ("switch.den_b", "on", {"friendly_name": "Den Media Amp"}),
+        ("switch.den_a", "off", {"friendly_name": "Den Desk Charger"}),
+    ]
+    for eid, st_val, attrs in den_entities:
+        register_entity(hass, eid, platform="tplink", area_id="den")
+        hass.states.async_set(eid, st_val, attrs)
+    await hass.async_block_till_done()
+
+    expected_lights = [
+        "light.den_lamp_1",
+        "light.den_lamp_2",
+        "light.den_lamp_10",
+        "light.den_wall_1",
+        "light.den_wall_2",
+    ]
+    assert [
+        it["id"] for it in get_area_entities(hass, "den", "light", coord.local_speaker)
+    ] == expected_lights
+    assert [
+        it["id"] for it in get_area_entities(hass, "den", "switch", coord.local_speaker)
+    ] == ["switch.den_a", "switch.den_b"]
+
+    # Toggling lights & switches On <-> Off MUST NOT relocate them in the list
+    hass.states.async_set("light.den_wall_1", "on", {"friendly_name": "Den Wall 1", "brightness": 255})
+    hass.states.async_set("light.den_lamp_1", "off", {"friendly_name": "Den Lamp 1"})
+    hass.states.async_set("switch.den_a", "on", {"friendly_name": "Den Desk Charger"})
+    hass.states.async_set("switch.den_b", "off", {"friendly_name": "Den Media Amp"})
+    await hass.async_block_till_done()
+    assert [
+        it["id"] for it in get_area_entities(hass, "den", "light", coord.local_speaker)
+    ] == expected_lights
+    assert [
+        it["id"] for it in get_area_entities(hass, "den", "switch", coord.local_speaker)
+    ] == ["switch.den_a", "switch.den_b"]
 
     assert await hass.config_entries.async_unload(entry.entry_id) is True

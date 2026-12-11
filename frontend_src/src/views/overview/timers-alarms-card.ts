@@ -7,7 +7,7 @@ import {
   renderCard,
   renderSettingsRow,
 } from "../../components/controls.js";
-import { DEFAULT_ALARMS_SUMMARY } from "../../constants.js";
+import { DEFAULT_ALARMS_SUMMARY, MAX_ALARM_SLOTS } from "../../constants.js";
 import {
   type AlarmSlotView,
   formatClockDuration,
@@ -34,25 +34,42 @@ export function renderOverviewTimersAlarmsCard(
   if (isBleOnly || !caps.has_display) return nothing;
 
   const alarmsSummaryPref = store.entity.getPref("alarms_summary");
-  const alarmSlots = parseAlarmsSummary(
-    alarmsSummaryPref?.value ?? cfg.alarms_summary ?? DEFAULT_ALARMS_SUMMARY,
-  );
+  const rawAlarms =
+    alarmsSummaryPref?.value !== undefined
+      ? alarmsSummaryPref.value
+      : cfg.alarms_summary !== undefined
+        ? cfg.alarms_summary
+        : DEFAULT_ALARMS_SUMMARY;
+  const alarmSlots = parseAlarmsSummary(rawAlarms);
   const updateAlarmSlot = (
-    idx: 0 | 1 | 2,
+    idx: number,
     patch: Partial<AlarmSlotView>,
     focusId?: string,
   ): void => {
-    const next: [AlarmSlotView, AlarmSlotView, AlarmSlotView] = [
-      { ...alarmSlots[0] },
-      { ...alarmSlots[1] },
-      { ...alarmSlots[2] },
-    ];
-    const merged = { ...next[idx], ...patch };
+    if (idx < 0 || idx >= alarmSlots.length) return;
+    const next = alarmSlots.map((s) => ({ ...s }));
+    const cur = next[idx];
+    if (!cur) return;
+    const merged: AlarmSlotView = { ...cur, ...patch };
     if (!/^\d{2}:\d{2}$/.test(merged.time)) {
       return;
     }
     next[idx] = merged;
     store.entity.stageDeviceSetting("alarms_summary", serializeAlarmsSummary(next), focusId);
+  };
+  const addAlarmSlot = (): void => {
+    if (alarmSlots.length >= MAX_ALARM_SLOTS) return;
+    const next = [...alarmSlots.map((s) => ({ ...s })), { time: "08:00", enabled: false, recurrence: 0 }];
+    store.entity.stageDeviceSetting(
+      "alarms_summary",
+      serializeAlarmsSummary(next),
+      `cfg-alarm_${next.length}_time`,
+    );
+  };
+  const removeAlarmSlot = (idx: number): void => {
+    if (idx < 0 || idx >= alarmSlots.length) return;
+    const next = alarmSlots.filter((_, i) => i !== idx).map((s) => ({ ...s }));
+    store.entity.stageDeviceSetting("alarms_summary", serializeAlarmsSummary(next));
   };
 
   const liveTimerRemainingSec = store.activeTimerRemainingSec();
@@ -183,78 +200,98 @@ export function renderOverviewTimersAlarmsCard(
               role="group"
               aria-label=${store.t("dev_overview.alarms_group_aria")}
             >
-              ${([0, 1, 2] as const).map((idx) => {
-                const slot = alarmSlots[idx];
-                const timeId = `cfg-alarm_${idx + 1}_time`;
-                const recId = `cfg-alarm_${idx + 1}_recurrence`;
-                const enId = `cfg-alarm_${idx + 1}_enabled`;
-                return html`<div class="list-row">
-                  <div class="list-row-main">
-                    <div class="stacked-field">
-                      <label for=${timeId}>
-                        ${store.t("dev_overview.alarm_time_label", { index: idx + 1 })}
+              ${alarmSlots.length === 0
+                ? html`<p class="row-description">${store.t("dev_overview.no_alarms_configured")}</p>`
+                : alarmSlots.map((slot, idx) => {
+                    const timeId = `cfg-alarm_${idx + 1}_time`;
+                    const recId = `cfg-alarm_${idx + 1}_recurrence`;
+                    const enId = `cfg-alarm_${idx + 1}_enabled`;
+                    return html`<div class="list-row">
+                      <div class="list-row-main">
+                        <div class="stacked-field">
+                          <label for=${timeId}>
+                            ${store.t("dev_overview.alarm_time_label", { index: idx + 1 })}
+                          </label>
+                          <input
+                            type="time"
+                            id=${timeId}
+                            step="60"
+                            .value=${live(slot.time)}
+                            @change=${(ev: Event) => {
+                              const val = (ev.currentTarget as HTMLInputElement).value;
+                              if (val) {
+                                updateAlarmSlot(idx, { time: val.slice(0, 5) }, timeId);
+                              }
+                            }}
+                          />
+                        </div>
+                        <div class="stacked-field">
+                          <label for=${recId}>
+                            ${store.t("dev_overview.alarm_schedule_label", { index: idx + 1 })}
+                          </label>
+                          <select
+                            id=${recId}
+                            .value=${live(String(slot.recurrence))}
+                            @change=${(ev: Event) =>
+                              updateAlarmSlot(
+                                idx,
+                                {
+                                  recurrence: Number(
+                                    (ev.currentTarget as HTMLSelectElement).value,
+                                  ),
+                                },
+                                recId,
+                              )}
+                          >
+                            ${alarmRecurrenceChoices.map(
+                              (opt) =>
+                                html`<option
+                                  value=${String(opt.value)}
+                                  .selected=${live(opt.value === slot.recurrence)}
+                                >
+                                  ${opt.label}
+                                </option>`,
+                            )}
+                          </select>
+                        </div>
+                      </div>
+                      <label for=${enId} class="inline-switch">
+                        <span>${store.t("common.enabled")}</span>
+                        <input
+                          type="checkbox"
+                          id=${enId}
+                          .checked=${live(slot.enabled)}
+                          @change=${(ev: Event) =>
+                            updateAlarmSlot(
+                              idx,
+                              { enabled: (ev.currentTarget as HTMLInputElement).checked },
+                              enId,
+                            )}
+                          role="switch"
+                          class="switch"
+                        />
                       </label>
-                      <input
-                        type="time"
-                        id=${timeId}
-                        step="60"
-                        .value=${live(slot.time)}
-                        @change=${(ev: Event) => {
-                          const val = (ev.currentTarget as HTMLInputElement).value;
-                          if (val) {
-                            updateAlarmSlot(idx, { time: val.slice(0, 5) }, timeId);
-                          }
-                        }}
-                      />
-                    </div>
-                    <div class="stacked-field">
-                      <label for=${recId}>
-                        ${store.t("dev_overview.alarm_schedule_label", { index: idx + 1 })}
-                      </label>
-                      <select
-                        id=${recId}
-                        .value=${live(String(slot.recurrence))}
-                        @change=${(ev: Event) =>
-                          updateAlarmSlot(
-                            idx,
-                            {
-                              recurrence: Number(
-                                (ev.currentTarget as HTMLSelectElement).value,
-                              ),
-                            },
-                            recId,
-                          )}
+                      <button
+                        type="button"
+                        class="btn btn-secondary btn-compact"
+                        @click=${() => removeAlarmSlot(idx)}
                       >
-                        ${alarmRecurrenceChoices.map(
-                          (opt) =>
-                            html`<option
-                              value=${String(opt.value)}
-                              .selected=${live(opt.value === slot.recurrence)}
-                            >
-                              ${opt.label}
-                            </option>`,
-                        )}
-                      </select>
-                    </div>
-                  </div>
-                  <label for=${enId} class="inline-switch">
-                    <span>${store.t("common.enabled")}</span>
-                    <input
-                      type="checkbox"
-                      id=${enId}
-                      .checked=${live(slot.enabled)}
-                      @change=${(ev: Event) =>
-                        updateAlarmSlot(
-                          idx,
-                          { enabled: (ev.currentTarget as HTMLInputElement).checked },
-                          enId,
-                        )}
-                      role="switch"
-                      class="switch"
-                    />
-                  </label>
-                </div>`;
-              })}
+                        ${store.t("dev_overview.delete_alarm")}
+                      </button>
+                    </div>`;
+                  })}
+              ${alarmSlots.length < MAX_ALARM_SLOTS
+                ? html`<div>
+                    <button
+                      type="button"
+                      id="btn-add-alarm"
+                      class="btn btn-secondary btn-compact"
+                      @click=${() => addAlarmSlot()}
+                    >
+                      ${store.t("dev_overview.add_alarm")}
+                    </button>
+                  </div>`
+                : nothing}
             </div>
           </div>
         </details>

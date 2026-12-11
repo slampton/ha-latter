@@ -568,10 +568,24 @@ class TestDevicePrefsProtocol(unittest.TestCase):
                 studio_scope.clean_device_settings({"world_clocks": bad_wc})
 
         self.assertEqual(
+            studio_scope.normalize_alarms_summary("", strict=True),
+            "",
+        )
+        self.assertEqual(
+            studio_scope.normalize_alarms_summary("7:05|1|0", strict=True),
+            "07:05|1|0",
+        )
+        self.assertEqual(
             studio_scope.normalize_alarms_summary("6:07|1|0;08:30|0|2;23:59|1|3", strict=True),
             "06:07|1|0;08:30|0|2;23:59|1|3",
         )
-        for bad_alarms in ("", "07:00|1|0", "25:00|1|0;08:30|0|2;09:00|0|2", "07:60|1|0;08:30|0|2;09:00|0|2", "07:00|1|9;08:30|0|2;09:00|0|2"):
+        six_alarms = ";".join(f"{7 + i:02d}:00|0|1" for i in range(6))
+        self.assertEqual(
+            studio_scope.normalize_alarms_summary(six_alarms, strict=True),
+            six_alarms,
+        )
+        seven_alarms = ";".join(f"{7 + i:02d}:00|0|1" for i in range(7))
+        for bad_alarms in (seven_alarms, "25:00|1|0;08:30|0|2", "07:60|1|0;08:30|0|2", "07:00|1|9;08:30|0|2"):
             with self.assertRaises(ValueError):
                 studio_scope.normalize_alarms_summary(bad_alarms, strict=True)
             with self.assertRaises(studio_scope.SettingsScopeError):

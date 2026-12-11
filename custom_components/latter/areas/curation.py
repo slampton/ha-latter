@@ -333,11 +333,17 @@ def get_light_color_state(state_obj: State) -> tuple[str, int | None]:
     return (_extract_light_color_hex(attrs), kelvin)
 
 
-def format_entity_slot_name(state_obj: State, area_name: str = "") -> str:
-    """Format a compact, informative slot label for ESPHome display cards."""
+def base_entity_display_name(state_obj: State, area_name: str = "") -> str:
+    """Return the stable, state-independent display name for an Area entity."""
     friendly = str(state_obj.attributes.get("friendly_name") or state_obj.entity_id)
     if area_name and friendly.lower().startswith(area_name.lower() + " "):
         friendly = friendly[len(area_name) + 1 :].strip() or friendly
+    return friendly
+
+
+def format_entity_slot_name(state_obj: State, area_name: str = "") -> str:
+    """Format a compact, informative slot label for ESPHome display cards."""
+    friendly = base_entity_display_name(state_obj, area_name)
 
     domain = state_obj.domain
     level = get_entity_level(state_obj)

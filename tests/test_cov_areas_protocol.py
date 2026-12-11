@@ -391,12 +391,16 @@ def test_protocol_specs_world_clocks_alarms_shortcuts_and_prefs() -> None:
     )
     assert len(protocol_specs.parse_world_clocks_spec(five_clocks, strict=False)) == 4
 
-    assert (
-        protocol_specs.normalize_alarms_summary("", strict=False)
-        == protocol_specs.DEFAULT_ALARMS_SUMMARY
-    )
+    assert protocol_specs.normalize_alarms_summary("", strict=False) == ""
     assert (
         protocol_specs.normalize_alarms_summary("07:00|1|0", strict=False)
+        == "07:00|1|0"
+    )
+    assert (
+        protocol_specs.normalize_alarms_summary(
+            "07:00|1|0;08:00|0|1;09:00|0|2;10:00|0|3;11:00|1|0;12:00|0|1;13:00|0|2",
+            strict=False,
+        )
         == protocol_specs.DEFAULT_ALARMS_SUMMARY
     )
     assert (

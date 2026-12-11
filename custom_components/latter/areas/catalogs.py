@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import re
 from typing import Any, Final
 
 from homeassistant.const import (
@@ -21,6 +22,7 @@ from ..protocol_specs import DEFAULT_AREA_CATEGORIES, parse_area_categories
 from .curation import (
     AREA_CONTROL_DOMAINS,
     LIGHT_CAP_COLOR_TEMP,
+    base_entity_display_name,
     compute_entity_caps,
     extract_climate_temps,
     find_area_media_entities as find_area_media_entities,
@@ -57,6 +59,16 @@ _DOMAIN_PRIORITY: Final[dict[str, int]] = {
     "media_player": 7,
 }
 _DEFAULT_DOMAIN_PRIORITY: Final = 99
+_NATURAL_SORT_RE: Final = re.compile(r"(\d+)")
+
+
+def _natural_sort_key(text: str) -> tuple[tuple[int, int | str], ...]:
+    """Return a natural case-insensitive sort key (`Lamp 2` < `Lamp 10`)."""
+    return tuple(
+        (0, int(part)) if part.isdigit() else (1, part)
+        for part in _NATURAL_SORT_RE.split(text.casefold())
+        if part
+    )
 _ACTIVE_ENTITY_STATES: Final[frozenset[str]] = frozenset(
     {
         STATE_ON,
@@ -160,7 +172,6 @@ def get_areas_summary(
             idx.entities_in_area(area.id, ("sensor",)), ent_reg, bound_device_ids
         )
         total = 0
-        lights_on = 0
         climate_fallback: float | None = None
 
         for state_obj in idx.entities_in_area(area.id, AREA_CONTROL_DOMAINS):
@@ -175,9 +186,7 @@ def get_areas_summary(
             ):
                 continue
             total += 1
-            if state_obj.domain == "light" and state_obj.state == STATE_ON:
-                lights_on += 1
-            elif (
+            if (
                 state_obj.domain == "climate"
                 and climate_fallback is None
                 and state_obj.attributes.get("current_temperature") is not None
@@ -192,13 +201,7 @@ def get_areas_summary(
         if total == 0:
             continue
         temp_val = area_temp if area_temp is not None else climate_fallback
-        suffix_parts: list[str] = []
-        if temp_val is not None:
-            suffix_parts.append(f"{round(temp_val)}°")
-        if lights_on > 0:
-            suffix_parts.append(f"{lights_on} on")
-
-        subtitle = " · ".join(suffix_parts)
+        subtitle = f"{round(temp_val)}°" if temp_val is not None else ""
         items.append(
             {
                 "name": area.name,
@@ -356,6 +359,7 @@ def get_area_entities(
             "_prio": _DOMAIN_PRIORITY.get(
                 state_obj.domain, _DEFAULT_DOMAIN_PRIORITY
             ),
+            "_sort_name": base_entity_display_name(state_obj, area_name),
         }
         if state_obj.domain in ("light", "cover", "fan"):
             caps, min_k, max_k = compute_entity_caps(state_obj)
@@ -372,5 +376,13 @@ def get_area_entities(
                 item["kelvin"] = kelvin
         items.append(item)
 
-    items.sort(key=lambda x: (x["_prio"], not x["active"], x["name"].lower()))
+    items.sort(
+        key=lambda x: (
+            x["_prio"],
+            _natural_sort_key(str(x["_sort_name"])),
+            str(x["id"]),
+        )
+    )
+    for it in items:
+        it.pop("_sort_name", None)
     return items

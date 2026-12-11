@@ -1,7 +1,7 @@
 // AUTO-GENERATED FROM protocol_v3.json + studio_contract.json BY tools/gen_studio_schema.py — DO NOT EDIT MANUALLY.
 
 export const PROTOCOL_CONTRACT_VERSION = 3;
-export const STUDIO_REV = 66;
+export const STUDIO_REV = 67;
 
 export const ALLOWED_DEVICE_ACTIONS: ReadonlyArray<string> = [
   "restart",
@@ -333,7 +333,7 @@ export const DEVICE_PREF_SPECS_CATALOG: ReadonlyArray<DevicePrefSpecItem> = [
   {key: "local_clock_label", label: "Local clock label", domain: "text", default: "", section: "interface", group_tier: null, options: [], min: null, max: null, step: null, unit: "", capability: "display" },
   {key: "show_utc_clock", label: "Show UTC clock", domain: "switch", default: false, section: "interface", group_tier: "interface", options: [], min: null, max: null, step: null, unit: "", capability: "display" },
   {key: "world_clocks", label: "World clocks", domain: "text", default: "", section: "interface", group_tier: "interface", options: [], min: null, max: null, step: null, unit: "", capability: "display" },
-  {key: "alarms_summary", label: "Alarms", domain: "text", default: "07:00|0|1;08:30|0|2;09:00|0|2", section: "overview", group_tier: null, options: [], min: null, max: null, step: null, unit: "", capability: "display" },
+  {key: "alarms_summary", label: "Alarms", domain: "text", default: "07:00|0|1;08:30|0|2", section: "overview", group_tier: null, options: [], min: null, max: null, step: null, unit: "", capability: "display" },
   {key: "calendar_lookahead_days", label: "Overview lookahead", domain: "number", default: 30, section: "interface", group_tier: "interface", options: [], min: 7, max: 60, step: 1, unit: "d", capability: "display" },
   {key: "calendar_week_start", label: "Start week on", domain: "select", default: "Sunday", section: "interface", group_tier: "interface", options: ["Sunday", "Monday"], min: null, max: null, step: null, unit: "", capability: "display" },
   {key: "bedtime_active", label: "Bedtime mode", domain: "switch", default: false, section: "power", group_tier: null, options: [], min: null, max: null, step: null, unit: "", capability: "display" },

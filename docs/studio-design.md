@@ -1253,3 +1253,13 @@ A standing decision stays in force until a new entry supersedes it. Changing one
 - **Why:** Per-Area pinned entities are a property of the Area itself—storing them at the System scope lets roaming handhelds, wearables, and wall panels automatically inherit each Area's curated top page without per-Device duplication, while making overflowing mode bars configurable between Scrollable and TileGrid More Menu gives admins control over navigation ergonomics per Device or Device Group.
 - **Alternatives:** Store per-Area pins per Device (forces duplicating Area layouts across every roaming and stationary panel); keep `"all"` alongside `"pinned"` (leaves an uncurated dump tab and bloats category bounds).
 - **Status:** Accepted.
+
+
+### D-102: Dynamic 0–6 Alarms (`alarms_summary`), Temperature-Only Area Summary Subtitle & Lockstep Schema (`STUDIO_REV` 67)
+- **Date:** 2026-12-10
+- **Decision:** (`STUDIO_REV` `66 → 67`, `MIN_FIRMWARE_CORE_REV = 2026121002`, firmware `D-114`)
+  1. **Dynamic 0–6 On-Device Alarms (`protocol_v3.json`, `protocol_specs.py`, `frontend_src/src/{constants,domain/alarms,i18n/en,views/overview/timers-alarms-card}.ts`)**: Replaces the fixed 3-slot `alarms_summary` codec with dynamic `0..6` semicolon-separated `HH:MM|0..1|0..3` records (default `"07:00|0|1;08:30|0|2"`, empty string `""` = 0 alarms). Studio's **Device → Overview → Timers & Alarms** drawer now renders the dynamic alarm list with per-row remove buttons, an **Add alarm** button (`#btn-add-alarm`) when `< 6` alarms exist, and a clean empty hint at `0` alarms.
+  2. **Temperature-Only Area Picker Subtitle (`areas/catalogs.py`)**: Removes `" · N on"` from `get_areas_summary()` so on-device `Select Area` Control Tile cards stay calm and glanceable with temperature only (`"71°"`).
+- **Why:** Moving Timers and Alarms onto the unified Control Tile Grid expands capacity to up to 6 alarms on Desk and tablets while starting cleanly at 2 defaults plus `+ Add`, and removing active-light counts from the Area picker eliminates visual noise.
+- **Alternatives:** Keep 3 fixed alarm slots (limits desktop/tablet panels and forces empty placeholders).
+- **Status:** Accepted.

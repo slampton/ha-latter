@@ -123,7 +123,7 @@ _DEFAULT_LOOKAHEAD_DAYS: Final = 30
 _SPACE_ORD: Final = 0x20
 _DEL_ORD: Final = 0x7F
 _MAX_IANA_LEN: Final = 48
-_ALARM_SLOT_COUNT: Final = 3
+_MAX_ALARM_SLOTS: Final = 6
 _MAX_HOUR: Final = 23
 _MAX_MINUTE: Final = 59
 
@@ -163,7 +163,7 @@ def normalize_screensaver_brightness(val: object) -> int:
 
 
 MAX_WORLD_CLOCKS: Final = 4
-DEFAULT_ALARMS_SUMMARY: Final = "07:00|0|1;08:30|0|2;09:00|0|2"
+DEFAULT_ALARMS_SUMMARY: Final = "07:00|0|1;08:30|0|2"
 
 WORLD_CLOCK_ZONES: Final[tuple[WorldClockZoneDict, ...]] = tuple(
     STUDIO_CONTRACT_DATA["world_clock_zones"]
@@ -452,17 +452,17 @@ def _format_single_alarm_slot(part: str, *, strict: bool) -> str | None:
 
 
 def normalize_alarms_summary(val: object, *, strict: bool = False) -> str:
-    """Validate and canonicalize 3 semicolon-separated `HH:MM|0..1|0..3` alarm records."""
-    text = str(val or "").strip()
+    """Validate and canonicalize 0..6 semicolon-separated `HH:MM|0..1|0..3` alarm records."""
+    if val is None:
+        return "" if strict else DEFAULT_ALARMS_SUMMARY
+    text = str(val).strip()
     if not text:
-        if strict:
-            raise ValueError("Alarms summary requires 3 alarm slots")
-        return DEFAULT_ALARMS_SUMMARY
+        return ""
     parts = [p.strip() for p in text.split(";")]
-    if len(parts) != _ALARM_SLOT_COUNT:
+    if len(parts) > _MAX_ALARM_SLOTS:
         if strict:
             raise ValueError(
-                "Alarms summary requires exactly 3 semicolon-separated slots"
+                f"Alarms summary supports at most {_MAX_ALARM_SLOTS} semicolon-separated slots"
             )
         return DEFAULT_ALARMS_SUMMARY
     normalized: list[str] = []
