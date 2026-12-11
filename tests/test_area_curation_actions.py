@@ -150,7 +150,9 @@ async def test_context_builder_curated_entities_and_area_actions(
         hass, active_area_id="living_room", local_speaker=coord.local_speaker
     )
     assert areas_summary and areas_summary[0]["id"] == "living_room"
-    assert "1 on" in areas_summary[0]["name"]
+    assert areas_summary[0]["name"] == "Living Room"
+    assert "1 on" in areas_summary[0]["subtitle"]
+    assert areas_summary[0]["icon"].startswith("mdi:")
 
     all_lr = get_area_entities(hass, "living_room", "all", coord.local_speaker)
     lr_ids = {item["id"] for item in all_lr}
@@ -165,9 +167,9 @@ async def test_context_builder_curated_entities_and_area_actions(
             "living_room",
             coord.local_speaker,
             all_lr,
-            area_categories="media,light,all",
+            area_categories="media,light,pinned",
         )
-        == "media,light,all"
+        == "media,light"
     )
     assert (
         get_area_available_domains(
@@ -185,10 +187,41 @@ async def test_context_builder_curated_entities_and_area_actions(
             "living_room",
             coord.local_speaker,
             [],
-            area_categories="all,light",
+            area_categories="pinned,light",
         )
         == ""
     )
+
+    # D-111 / D-101: Per-Area pinned entities expose 'pinned' first in exact configured order across mixed domains
+    global_cfg_pin = get_global_config(hass)
+    global_cfg_pin["area_pinned_entities"] = {
+        "living_room": [
+            "fan.lr_ceiling",
+            "switch.lr_plug",
+            "light.lr_lamp",
+            "light.nonexistent",
+        ]
+    }
+    try:
+        assert (
+            get_area_available_domains(
+                hass,
+                "living_room",
+                coord.local_speaker,
+                all_lr,
+            )
+            == "pinned,scene,light,cover,fan,switch,climate,media"
+        )
+        pinned_items = get_area_entities(
+            hass, "living_room", "pinned", coord.local_speaker
+        )
+        assert [it["id"] for it in pinned_items] == [
+            "fan.lr_ceiling",
+            "switch.lr_plug",
+            "light.lr_lamp",
+        ]
+    finally:
+        global_cfg_pin.pop("area_pinned_entities", None)
 
     assert len(get_area_entities(hass, "living_room", "lights", coord.local_speaker)) == 1
     assert len(get_area_entities(hass, "living_room", "covers", coord.local_speaker)) == 1

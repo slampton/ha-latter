@@ -15,7 +15,8 @@ from homeassistant.const import (
 from homeassistant.core import HomeAssistant, State
 from homeassistant.helpers import area_registry as ar, entity_registry as er
 
-from ..const import DOMAIN
+from ..const import CONF_AREA_PINNED_ENTITIES, DOMAIN
+from ..hub_registry import peek_global_config
 from ..protocol_specs import DEFAULT_AREA_CATEGORIES, parse_area_categories
 from .curation import (
     AREA_CONTROL_DOMAINS,
@@ -33,12 +34,14 @@ from .registry import (
     apply_ha_display_precision,
     get_area_state_index,
     latter_bound_esphome_device_ids,
+    resolve_area_icon,
 )
 
 __all__ = [
     "find_area_media_entities",
     "get_area_available_domains",
     "get_area_entities",
+    "get_area_pinned_entity_ids",
     "get_areas_summary",
     "get_home_wide_entities",
 ]
@@ -195,14 +198,16 @@ def get_areas_summary(
         if lights_on > 0:
             suffix_parts.append(f"{lights_on} on")
 
-        label = f"{area.name} ({', '.join(suffix_parts)})" if suffix_parts else area.name
+        subtitle = " · ".join(suffix_parts)
         items.append(
             {
-                "name": label,
+                "name": area.name,
                 "id": area.id,
                 "type": "area",
                 "active": area.id == active_area_id,
                 "level": -1,
+                "icon": resolve_area_icon(area),
+                "subtitle": subtitle,
                 "_raw_name": area.name,
             }
         )
@@ -224,6 +229,26 @@ def _parse_domain_filter(domain_filter: str) -> tuple[str, ...]:
     if raw in AREA_CONTROL_DOMAINS:
         return (raw,)
     return AREA_CONTROL_DOMAINS
+
+
+def get_area_pinned_entity_ids(
+    hass: HomeAssistant, area_id: str | None
+) -> list[str]:
+    """Return the System-configured ordered list of pinned entity IDs for `area_id`."""
+    if not area_id:
+        return []
+    raw_map = peek_global_config(hass).get(CONF_AREA_PINNED_ENTITIES)
+    if not isinstance(raw_map, dict):
+        return []
+    raw_list = raw_map.get(area_id)
+    if not isinstance(raw_list, (list, tuple)):
+        return []
+    out: list[str] = []
+    for item in raw_list:
+        eid = str(item or "").strip()
+        if eid and eid not in out:
+            out.append(eid)
+    return out
 
 
 def get_area_available_domains(
@@ -250,9 +275,14 @@ def get_area_available_domains(
         parse_area_categories(DEFAULT_AREA_CATEGORIES)
     )
     present_types = {str(it.get("type") or "") for it in all_items}
+    present_ids = {str(it.get("id") or "") for it in all_items}
+    pinned_ids = get_area_pinned_entity_ids(hass, area_id)
+    has_pinned = any(eid in present_ids for eid in pinned_ids)
     ordered: list[str] = []
     for tok in configured:
-        if tok in ("scene", "light", "cover", "fan", "climate") and tok in present_types:
+        if tok == "pinned" and has_pinned:
+            ordered.append("pinned")
+        elif tok in ("scene", "light", "cover", "fan", "climate") and tok in present_types:
             ordered.append(tok)
         elif tok == "switch" and (
             "switch" in present_types or "input_boolean" in present_types
@@ -260,8 +290,6 @@ def get_area_available_domains(
             ordered.append("switch")
         elif tok == "media" and "media_player" in present_types:
             ordered.append("media")
-        elif tok == "all":
-            ordered.append("all")
     return ",".join(ordered)
 
 
@@ -272,6 +300,20 @@ def get_area_entities(
     local_speaker: str = "",
 ) -> list[dict[str, Any]]:
     """Return curated controllable entities for a specific Area via `AreaStateIndex`."""
+    is_pinned_filter = domain_filter.strip().lower() == "pinned"
+    if is_pinned_filter:
+        pinned_ids = get_area_pinned_entity_ids(hass, area_id)
+        if not pinned_ids:
+            return []
+        all_items = get_area_entities(
+            hass,
+            area_id=area_id,
+            domain_filter="all",
+            local_speaker=local_speaker,
+        )
+        by_id = {str(it["id"]): it for it in all_items}
+        return [by_id[eid] for eid in pinned_ids if eid in by_id]
+
     area_reg = ar.async_get(hass)
     ent_reg = er.async_get(hass)
     idx = get_area_state_index(hass)

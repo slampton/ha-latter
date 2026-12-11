@@ -218,7 +218,18 @@ def _pack_browse_slot_rows(
             if isinstance(raw_max_k, int) and not isinstance(raw_max_k, bool) and raw_max_k > 0
             else ""
         )
-        if s_caps or s_min_k or s_max_k:
+        s_icon = _clean_slot_text(slot.get("icon", ""), 64, 64)
+        s_sub = _clean_slot_text(slot.get("subtitle", ""), 64, 96)
+        if s_icon or s_sub:
+            s_qid = _clean_slot_text(raw_qid or "", 128, 128)
+            s_cur = 1 if bool(slot.get("is_current", False)) else 0
+            packed_rows.append(
+                f"{s_name}\x1f{s_id}\x1f{s_type}\x1f{s_act}\x1f{s_lvl}"
+                f"\x1f{s_qid}\x1f{s_cur}\x1f{s_col}\x1f{s_kelvin}"
+                f"\x1f{s_caps}\x1f{s_min_k}\x1f{s_max_k}"
+                f"\x1f{s_icon}\x1f{s_sub}"
+            )
+        elif s_caps or s_min_k or s_max_k:
             s_qid = _clean_slot_text(raw_qid or "", 128, 128)
             s_cur = 1 if bool(slot.get("is_current", False)) else 0
             packed_rows.append(

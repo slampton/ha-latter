@@ -201,6 +201,7 @@ navigate:
             - "cameras:carousel"
             - "cameras:pinned"
             - "app:area"
+            - "area:pinned"
             - "area:light"
             - "area:climate"
             - "app:home_hub"

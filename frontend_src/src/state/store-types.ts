@@ -568,6 +568,8 @@ export interface StudioStoreContext {
   backupRestoreSubentryId: string;
   logsOpen: boolean;
   logFilter: string;
+  selectedPinnedAreaId: string;
+  pendingPinnedAreaEntityId: string;
 
   confirmModal: ConfirmModalState;
   resetModal: {

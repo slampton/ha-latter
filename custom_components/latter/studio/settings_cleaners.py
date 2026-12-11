@@ -158,6 +158,7 @@ class SystemSettingsViewDict(TypedDict):
     ble_max_velocity_mps: float
     ble_away_timeout_s: int
     ignored_discovered_devices: list[str]
+    area_pinned_entities: dict[str, list[str]]
 
 
 class AnnouncementDispatchDict(TypedDict):
@@ -169,7 +170,7 @@ class AnnouncementDispatchDict(TypedDict):
 type SettingValue = (
     bool | int | float | str | list[str] | list[ShortcutItemDict] | list[VolumeOverrideDict]
     | list[RemoteGroupDict] | list[CustomPaletteDict] | dict[str, CameraConfigEntryDict]
-    | dict[str, str] | None
+    | dict[str, list[str]] | dict[str, str] | None
 )
 
 # ---------------------------------------------------------------------------
@@ -185,6 +186,7 @@ SYSTEM_SETTING_KEYS: Final[tuple[str, ...]] = (
     "remotes_list", "remote_groups", "volume_overrides", "calendar_entities",
     "custom_palettes", "doorbell_noise_reduction", "ble_attenuation",
     "ble_max_radius_m", "ble_max_velocity_mps", "ble_away_timeout_s", "ignored_discovered_devices",
+    "area_pinned_entities",
 )
 BACKUP_EXTRA_SYSTEM_KEYS: Final[tuple[str, ...]] = (
     "ble_scanner_offsets",
@@ -228,6 +230,17 @@ MAX_GARAGES: Final = 6
 MAX_VACUUMS: Final = 6
 MAX_BROADCAST_SPEAKERS: Final = 32
 MAX_BROADCAST_PHRASES: Final = 12
+MAX_AREA_PINNED_ENTITIES: Final = 24
+_AREA_PINNED_PREFIXES: Final[tuple[str, ...]] = (
+    "scene.",
+    "light.",
+    "cover.",
+    "fan.",
+    "switch.",
+    "input_boolean.",
+    "climate.",
+    "media_player.",
+)
 MAX_BROADCAST_PHRASE_LEN: Final = 64
 DEFAULT_STUDIO_BROADCAST_PHRASES: Final[tuple[str, ...]] = (
     "Dinner is ready", "Come upstairs", "Leaving soon",
@@ -811,6 +824,44 @@ def _clean_system_single_entities(incoming: Mapping[str, object], out: dict[str,
         out[key] = ent
 
 
+def _clean_area_pinned_entities(
+    raw: object, *, strict: bool = False
+) -> dict[str, list[str]]:
+    if not isinstance(raw, Mapping):
+        if strict:
+            raise SettingsScopeError("area_pinned_entities must be a mapping")
+        return {}
+    out: dict[str, list[str]] = {}
+    for raw_area, raw_ents in list(raw.items())[:_MAX_BACKUP_AREAS]:
+        area_id = _text(raw_area)[:_MAX_AREA_ID_LEN]
+        if not area_id:
+            continue
+        if not isinstance(raw_ents, (list, tuple)):
+            if strict:
+                raise SettingsScopeError(
+                    f"area_pinned_entities[{area_id}] must be a list of entity IDs"
+                )
+            continue
+        cleaned: list[str] = []
+        for item in raw_ents:
+            ent = _text(item)[:_MAX_ENTITY_ID_LEN]
+            if not ent:
+                continue
+            if not ent.startswith(_AREA_PINNED_PREFIXES):
+                if strict:
+                    raise SettingsScopeError(
+                        f"Unsupported entity domain for area_pinned_entities[{area_id}]: {ent}"
+                    )
+                continue
+            if ent not in cleaned:
+                cleaned.append(ent)
+            if len(cleaned) >= MAX_AREA_PINNED_ENTITIES:
+                break
+        if cleaned:
+            out[area_id] = cleaned
+    return out
+
+
 def _clean_system_ble_and_misc(incoming: Mapping[str, object], out: dict[str, SettingValue]) -> None:
     for key, dflt, lo, hi, ndigits in _SYSTEM_BLE_FLOAT_SPECS:
         if key in incoming:
@@ -825,6 +876,10 @@ def _clean_system_ble_and_misc(incoming: Mapping[str, object], out: dict[str, Se
         )
     if "ignored_discovered_devices" in incoming:
         out["ignored_discovered_devices"] = _ignored_device_ids(incoming["ignored_discovered_devices"], strict=True)
+    if "area_pinned_entities" in incoming:
+        out["area_pinned_entities"] = _clean_area_pinned_entities(
+            incoming["area_pinned_entities"], strict=True
+        )
 
 
 def clean_system_settings(incoming: Mapping[str, object]) -> dict[str, SettingValue]:
@@ -1386,6 +1441,7 @@ def system_settings_view(global_cfg: Mapping[str, object]) -> SystemSettingsView
         "ble_max_velocity_mps": _ble_float(global_cfg.get("ble_max_velocity_mps"), DEFAULT_BLE_MAX_VELOCITY_MPS, BLE_MAX_VELOCITY_MIN_MPS, BLE_MAX_VELOCITY_MAX_MPS, 1),
         "ble_away_timeout_s": _ble_int(global_cfg.get("ble_away_timeout_s"), DEFAULT_BLE_AWAY_TIMEOUT_S, BLE_AWAY_TIMEOUT_MIN_S, BLE_AWAY_TIMEOUT_MAX_S),
         "ignored_discovered_devices": _ignored_device_ids(global_cfg.get("ignored_discovered_devices")),
+        "area_pinned_entities": _clean_area_pinned_entities(global_cfg.get("area_pinned_entities")),
     }
 
 

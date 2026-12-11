@@ -438,7 +438,8 @@ class TestSaveScopes(unittest.TestCase):
     def test_device_save_normalizes_and_validates(self) -> None:
         out = settings.clean_device_settings(
             {
-                "area_categories": " Media , light , media , ALL ",
+                "area_categories": " Media , light , media , PINNED ",
+                "nav_bar_overflow": "More Menu",
                 "wallpaper_cycle_minutes": -5,
                 "area_handoff": 1,
                 "assigned_person": " person.a ",
@@ -447,12 +448,31 @@ class TestSaveScopes(unittest.TestCase):
         self.assertEqual(
             out,
             {
-                "area_categories": "media,light,all",
+                "area_categories": "media,light,pinned",
+                "nav_bar_overflow": "More Menu",
                 "wallpaper_cycle_minutes": 0,
                 "area_handoff": True,
                 "assigned_person": "person.a",
             },
         )
+        sys_pinned = settings.clean_system_settings(
+            {
+                "area_pinned_entities": {
+                    "living_room": ["light.sofa", "fan.ceiling", "light.sofa", "switch.lamp"],
+                    "empty_area": [],
+                }
+            }
+        )
+        self.assertEqual(
+            sys_pinned,
+            {"area_pinned_entities": {"living_room": ["light.sofa", "fan.ceiling", "switch.lamp"]}},
+        )
+        with self.assertRaises(settings.SettingsScopeError):
+            settings.clean_system_settings(
+                {"area_pinned_entities": {"living_room": ["sensor.temp"]}}
+            )
+        with self.assertRaises(settings.SettingsScopeError):
+            settings.clean_device_settings({"nav_bar_overflow": "Invalid"})
         self.assertEqual(
             settings.clean_device_settings({"device_custom_color": "#3898ff"}),
             {"device_custom_color": "#3898FF"},

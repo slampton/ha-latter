@@ -50,7 +50,7 @@ class TestResetPolicy(unittest.TestCase):
     }
     DEFAULTS: ClassVar[dict[str, Any]] = {
         "device_group": "wall_panels",
-        "area_categories": "scene,light,cover,fan,switch,climate,media",
+        "area_categories": "pinned,scene,light,cover,fan,switch,climate,media",
         "native_ble_tracking": False,
         "ble_auto_switch": False,
         "sync_device_area": False,
@@ -422,15 +422,15 @@ class TestDevicePrefsProtocol(unittest.TestCase):
         self.assertEqual(_PAYLOADS_MOD.parse_area_categories(None), [])
         self.assertEqual(
             _PAYLOADS_MOD.parse_area_categories(_PAYLOADS_MOD.DEFAULT_AREA_CATEGORIES),
-            ["scene", "light", "cover", "fan", "switch", "climate", "media"],
+            ["pinned", "scene", "light", "cover", "fan", "switch", "climate", "media"],
         )
         self.assertEqual(
-            _PAYLOADS_MOD.parse_area_categories("media, light, bogus, media, all"),
-            ["media", "light", "all"],
+            _PAYLOADS_MOD.parse_area_categories("media, light, bogus, media, pinned, all"),
+            ["media", "light", "pinned"],
         )
         self.assertEqual(
-            _PAYLOADS_MOD.normalize_area_categories(" Media , light , media , ALL "),
-            "media,light,all",
+            _PAYLOADS_MOD.normalize_area_categories(" Media , light , media , PINNED "),
+            "media,light,pinned",
         )
         for bad in ("", "   ", "bogus", "light,bogus"):
             with self.assertRaises(ValueError):

@@ -26,6 +26,7 @@ from homeassistant.helpers import (
 )
 from homeassistant.util import dt as dt_util
 
+from ..areas.catalogs import get_area_entities
 from ..areas.registry import (
     all_illuminance_sensor_choices,
     resolve_area_ambient_light,
@@ -280,6 +281,7 @@ _SHARED_CONTROL_LAYOUT: Final[dict[str, tuple[str, int]]] = {
     "camera_hud_timeout": ("cameras", 550),
     "camera_doorbell_popup": ("cameras", 560),
     "weather_app_background": ("weather_sky", 610),
+    "nav_bar_overflow": ("apps_launchers", 705),
     "home_categories": ("apps_launchers", 710),
     "area_categories": ("apps_launchers", 720),
     "device_remote_group": ("apps_launchers", 730),
@@ -1603,8 +1605,22 @@ def build_base_entity_catalog(hass: HomeAssistant) -> dict[str, Any]:
             )
 
     area_name_by_id = {a["id"]: a["name"] for a in areas_list}
+    area_entities: dict[str, list[dict[str, str]]] = {}
+    for a_item in areas_list:
+        aid = a_item["id"]
+        ents = get_area_entities(hass, area_id=aid, domain_filter="all")
+        if ents:
+            area_entities[aid] = [
+                {
+                    "id": str(e["id"]),
+                    "name": str(e["name"]),
+                    "domain": str(e["type"]),
+                }
+                for e in ents
+            ]
     return {
         "areas": areas_list,
+        "area_entities": area_entities,
         "ma_speakers": buckets["ma_speakers"],
         "ma_players": _build_ma_players_catalog(hass),
         "volume_targets": buckets["volume_targets"],

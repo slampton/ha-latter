@@ -196,6 +196,13 @@ export function renderAppConfigModalBody(store: StudioStore): TemplateResult | t
                 ${store.t("dialogs.broadcast_speakers_empty_system")}
               </p>`,
       })}
+      ${renderEditableSelectPref(
+        store,
+        "nav_bar_overflow",
+        "cfg-hh-nav_bar_overflow",
+        caps,
+        store.t("dialogs.nav_bar_overflow_desc"),
+      )}
     </div>`;
     extraAction = html`<button
       type="button"
@@ -390,7 +397,25 @@ export function renderAppConfigModalBody(store: StudioStore): TemplateResult | t
           overlay: store.localeOverlay,
         }),
       })}
+      ${renderEditableSelectPref(
+        store,
+        "nav_bar_overflow",
+        "cfg-nav_bar_overflow",
+        caps,
+        store.t("dialogs.nav_bar_overflow_desc"),
+      )}
     </div>`;
+    extraAction = html`<button
+      type="button"
+      id="btn-area-open-pinned"
+      @click=${() => {
+        store.entity.closeAppConfigModal();
+        store.openSystemSection("shared_entities", "card-area-pinned");
+      }}
+      class="btn btn-text"
+    >
+      ${store.t("dialogs.manage_area_pinned")}
+    </button>`;
   } else if (app === "music") {
     const musicKeys = [
       "music_default_tab",

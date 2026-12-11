@@ -1,7 +1,7 @@
 // AUTO-GENERATED FROM protocol_v3.json + studio_contract.json BY tools/gen_studio_schema.py — DO NOT EDIT MANUALLY.
 
 export const PROTOCOL_CONTRACT_VERSION = 3;
-export const STUDIO_REV = 65;
+export const STUDIO_REV = 66;
 
 export const ALLOWED_DEVICE_ACTIONS: ReadonlyArray<string> = [
   "restart",
@@ -100,6 +100,7 @@ export const SHORTCUT_ROUTES_CATALOG: ReadonlyArray<CatalogItem> = [
   {token: "cameras:carousel", label: "Cameras: Carousel", group: "Cameras"},
   {token: "cameras:pinned", label: "Cameras: Pinned", group: "Cameras"},
   {token: "area:picker", label: "Switch Area", group: "Area Control"},
+  {token: "area:pinned", label: "Area: Pinned", group: "Area Control"},
   {token: "area:scene", label: "Area: Scenes", group: "Area Control"},
   {token: "area:light", label: "Area: Lights", group: "Area Control"},
   {token: "area:cover", label: "Area: Blinds & Curtains", group: "Area Control"},
@@ -107,7 +108,6 @@ export const SHORTCUT_ROUTES_CATALOG: ReadonlyArray<CatalogItem> = [
   {token: "area:switch", label: "Area: Switches", group: "Area Control"},
   {token: "area:climate", label: "Area: Climate", group: "Area Control"},
   {token: "area:media", label: "Area: Media", group: "Area Control"},
-  {token: "area:all", label: "Area: All Devices", group: "Area Control"},
   {token: "weather:current", label: "Current Weather", group: "Sky & Weather"},
   {token: "weather:forecast", label: "5-Day Forecast", group: "Sky & Weather"},
   {token: "weather:sun", label: "Sun Path", group: "Sky & Weather"},
@@ -161,6 +161,7 @@ export const ACTIVITY_SOURCES_CATALOG: ReadonlyArray<CatalogItem> = [
 ];
 
 export const AREA_CATEGORIES_CATALOG: ReadonlyArray<CatalogItem> = [
+  {token: "pinned", label: "Pinned"},
   {token: "scene", label: "Scenes"},
   {token: "light", label: "Lights"},
   {token: "cover", label: "Blinds & Curtains"},
@@ -168,7 +169,6 @@ export const AREA_CATEGORIES_CATALOG: ReadonlyArray<CatalogItem> = [
   {token: "switch", label: "Switches"},
   {token: "climate", label: "Climate"},
   {token: "media", label: "Media"},
-  {token: "all", label: "All Devices"},
 ];
 
 export const HOME_CATEGORIES_CATALOG: ReadonlyArray<CatalogItem> = [
@@ -374,6 +374,7 @@ export const DEVICE_PREF_SPECS_CATALOG: ReadonlyArray<DevicePrefSpecItem> = [
   {key: "screensaver_clock_face", label: "Screensaver clock face", domain: "select", default: "Match Clock Face", section: "display", group_tier: "display", options: ["Match Clock Face", "Minimal Digital", "Split-Flap", "Hybrid Ring", "Chronograph", "Poster Stack", "Nixie Glow", "Word Clock", "Live Weather"], min: null, max: null, step: null, unit: "", capability: "display" },
   {key: "clock_show_weather", label: "Show weather on clock", domain: "switch", default: true, section: "interface", group_tier: "interface", options: [], min: null, max: null, step: null, unit: "", capability: "display" },
   {key: "clock_show_alarm", label: "Show next alarm on clock", domain: "switch", default: true, section: "interface", group_tier: "interface", options: [], min: null, max: null, step: null, unit: "", capability: "display" },
+  {key: "nav_bar_overflow", label: "Overflow menu style", domain: "select", default: "Scrollable", section: "interface", group_tier: "interface", options: ["Scrollable", "More Menu"], min: null, max: null, step: null, unit: "", capability: "display" },
 ];
 
 export const DEVICE_PREF_SPECS_MAP: Readonly<Record<string, DevicePrefSpecItem>> = Object.fromEntries(DEVICE_PREF_SPECS_CATALOG.map((s) => [s.key, s]));
@@ -401,8 +402,9 @@ export const DEFAULT_ACTIVITY_SOURCES_TOKENS: ReadonlyArray<string> = [
   "timers",
 ];
 
-export const DEFAULT_AREA_CATEGORIES = "scene,light,cover,fan,switch,climate,media";
+export const DEFAULT_AREA_CATEGORIES = "pinned,scene,light,cover,fan,switch,climate,media";
 export const DEFAULT_AREA_CATEGORIES_TOKENS: ReadonlyArray<string> = [
+  "pinned",
   "scene",
   "light",
   "cover",

@@ -22,7 +22,7 @@ import {
 } from "../components/dialogs/camera-config-modal.js";
 import { focusSafe, html, live, nothing, type TemplateResult } from "../lib/lit.js";
 import type { StringListKey, StudioStore } from "../state/store.js";
-import type { CatalogChoice, SystemConfig } from "../types.js";
+import type { AreaEntityChoice, CatalogChoice, SystemConfig } from "../types.js";
 import { fmtNumber, formatCatalogEntityLabel, isValidHexColor } from "../utils/format.js";
 
 const ICON_THERMOSTAT =
@@ -55,6 +55,28 @@ function findCatalogChoice(
   const clean = String(id || "").trim();
   if (!clean || !choices) return undefined;
   return choices.find((c) => c.id === clean);
+}
+
+function formatAreaDomainBadge(domain: string): string {
+  switch (domain) {
+    case "scene":
+      return "Scene";
+    case "light":
+      return "Light";
+    case "cover":
+      return "Blind";
+    case "fan":
+      return "Fan";
+    case "switch":
+    case "input_boolean":
+      return "Switch";
+    case "climate":
+      return "Climate";
+    case "media_player":
+      return "Speaker";
+    default:
+      return domain;
+  }
 }
 
 export function renderSystemSharedView(store: StudioStore): TemplateResult {
@@ -583,6 +605,145 @@ export function renderSystemSharedView(store: StudioStore): TemplateResult {
                 </div>`
               : nothing}`,
         })}
+
+        ${(() => {
+          const pinnedMap = sc?.area_pinned_entities || {};
+          const areaEntitiesMap = cat.area_entities || {};
+          const areaOptions = (cat.areas || []).filter((a) => {
+            const ents = areaEntitiesMap[a.id];
+            const pins = pinnedMap[a.id];
+            return (ents && ents.length > 0) || (pins && pins.length > 0);
+          });
+          const activeAreaId = areaOptions.some((a) => a.id === store.selectedPinnedAreaId)
+            ? store.selectedPinnedAreaId
+            : areaOptions[0]?.id || "";
+          const areaEnts: readonly AreaEntityChoice[] = activeAreaId
+            ? areaEntitiesMap[activeAreaId] || []
+            : [];
+          const entById = new Map(areaEnts.map((e) => [e.id, e]));
+          const pinnedIds = activeAreaId ? pinnedMap[activeAreaId] || [] : [];
+          const pinnedSet = new Set(pinnedIds);
+          const remainingEnts = areaEnts.filter((e) => !pinnedSet.has(e.id));
+          const pendingEntId = remainingEnts.some((e) => e.id === store.pendingPinnedAreaEntityId)
+            ? store.pendingPinnedAreaEntityId
+            : "";
+
+          return renderCard({
+            id: "card-area-pinned",
+            handoffActive: store.isHandoffTarget("card-area-pinned"),
+            title: store.t("card.area_pinned"),
+            subtitle: store.t("shared.area_pinned_subtitle"),
+            contentClass: "stack",
+            body: areaOptions.length
+              ? html`<div class="settings-list">
+                    ${renderSettingsRow({
+                      label: store.t("shared.area_pinned_area_label"),
+                      forId: "sys-area-pinned-select",
+                      control: html`<select
+                        id="sys-area-pinned-select"
+                        aria-label=${store.t("shared.area_pinned_select_aria")}
+                        .value=${live(activeAreaId)}
+                        @change=${(ev: Event) => {
+                          store.selectedPinnedAreaId = (
+                            ev.currentTarget as HTMLSelectElement
+                          ).value;
+                          store.pendingPinnedAreaEntityId = "";
+                          store.host.requestUpdate();
+                        }}
+                      >
+                        ${areaOptions.map((a) => {
+                          const cnt = (pinnedMap[a.id] || []).length;
+                          const lbl =
+                            cnt > 0
+                              ? store.t("shared.area_pinned_count", {
+                                  name: a.name,
+                                  count: fmtNumber(cnt, store.hass, 0),
+                                })
+                              : a.name;
+                          return html`<option
+                            value=${a.id}
+                            .selected=${live(a.id === activeAreaId)}
+                          >
+                            ${lbl}
+                          </option>`;
+                        })}
+                      </select>`,
+                    })}
+                  </div>
+                  ${pinnedIds.length
+                    ? renderSortableList({
+                        id: "sys-area-pinned-list",
+                        ariaLabel: store.t("card.area_pinned"),
+                        items: pinnedIds,
+                        overlay: store.localeOverlay,
+                        getKey: (eid) => `area-pin:${activeAreaId}:${eid}`,
+                        getLabel: (eid) => entById.get(eid)?.name || eid,
+                        onReorder: (fromIdx, toIdx) =>
+                          store.entity.reorderAreaPinnedEntities(activeAreaId, fromIdx, toIdx),
+                        renderContent: (eid) => {
+                          const meta = entById.get(eid);
+                          const dom = meta?.domain || eid.split(".", 1)[0] || "";
+                          return html`<div class="hub-slot-row">
+                            <span>${meta?.name || eid}</span>
+                            ${dom
+                              ? html`<span class="hub-slot-meta">
+                                  <span class="chip">${formatAreaDomainBadge(dom)}</span>
+                                </span>`
+                              : nothing}
+                          </div>`;
+                        },
+                        renderActions: (eid, idx) =>
+                          renderTrashIconButton(
+                            store.t("shared.area_pinned_remove_aria", {
+                              name: entById.get(eid)?.name || eid,
+                            }),
+                            () => store.entity.removeAreaPinnedEntity(activeAreaId, idx),
+                          ),
+                      })
+                    : html`<p class="empty-state">${store.t("shared.area_pinned_empty")}</p>`}
+                  ${remainingEnts.length > 0 && pinnedIds.length < 24
+                    ? html`<div class="input-action-row">
+                        <select
+                          id="sys-area-pinned-add"
+                          aria-label=${store.t("shared.area_pinned_add_aria")}
+                          .value=${live(pendingEntId)}
+                          @change=${(ev: Event) => {
+                            store.pendingPinnedAreaEntityId = (
+                              ev.currentTarget as HTMLSelectElement
+                            ).value;
+                            store.host.requestUpdate();
+                          }}
+                        >
+                          <option value="" .selected=${live(pendingEntId === "")}>
+                            ${store.t("shared.area_pinned_add_placeholder")}
+                          </option>
+                          ${remainingEnts.map(
+                            (e) => html`<option
+                              value=${e.id}
+                              .selected=${live(e.id === pendingEntId)}
+                            >
+                              ${`${e.name} (${formatAreaDomainBadge(e.domain)})`}
+                            </option>`,
+                          )}
+                        </select>
+                        <button
+                          type="button"
+                          id="btn-area-pinned-add"
+                          class="btn btn-secondary btn-compact"
+                          ?disabled=${!pendingEntId}
+                          @click=${() => {
+                            if (activeAreaId && pendingEntId) {
+                              store.entity.addAreaPinnedEntity(activeAreaId, pendingEntId);
+                            }
+                          }}
+                        >
+                          ${store.t("shared.area_pinned_add_btn")}
+                        </button>
+                      </div>`
+                    : nothing}`
+              : html`<p class="empty-state">${store.t("shared.area_pinned_no_areas")}</p>`,
+          });
+        })()}
 
         ${renderCard({
           id: "card-custom-colors",

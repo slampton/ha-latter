@@ -40,6 +40,7 @@ from ..const import (
     CONF_AREA_CATEGORIES,
     CONF_AREA_FOLLOW_DWELL_S,
     CONF_AREA_HANDOFF,
+    CONF_AREA_PINNED_ENTITIES,
     CONF_ASSIGNED_PERSON,
     CONF_BLE_AREA_SIGNATURES,
     CONF_BLE_ATTENUATION,
@@ -3576,6 +3577,13 @@ class LatterCoordinator:
                         else self.async_refresh_calendar_agenda()
                     )
         self.async_notify_listeners()
+        if (
+            (changed_keys is None or CONF_AREA_PINNED_ENTITIES in changed_keys)
+            and not self.is_ble_tag
+            and self.has_display
+            and self.on_area_changed_push_slots is not None
+        ):
+            self.hass.async_create_task(self.on_area_changed_push_slots(self))
 
     @callback
     def _on_ble_address_matched(self, addr: str) -> None:

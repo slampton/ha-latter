@@ -209,6 +209,24 @@ def test_rpc_slots_parsers_and_receiver_frame_reassembler_edge_cases() -> None:
         "Warm Lamp\x1flight.warm_lamp\x1flight\x1f1\x1f80\x1f\x1f0\x1f\x1f2700",
         "Accent Light\x1flight.accent_light\x1flight\x1f0\x1f0",
     ]
+    area_rows = _pack_browse_slot_rows(
+        [
+            {
+                "name": "Garage",
+                "id": "garage",
+                "type": "area",
+                "active": True,
+                "level": -1,
+                "icon": "mdi:garage",
+                "subtitle": "71° · 2 on",
+            }
+        ],
+        "areas",
+        include_levels=False,
+    )
+    assert area_rows == [
+        "Garage\x1fgarage\x1farea\x1f1\x1f-1\x1f\x1f0\x1f\x1f\x1f\x1f\x1f\x1fmdi:garage\x1f71° · 2 on"
+    ]
 
     # 7. rpc_receiver header & envelope validation
     assert parse_rpc_frame("onlytwo:1|{}") is None

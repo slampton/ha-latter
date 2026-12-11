@@ -15,11 +15,11 @@ from .protocol_specs import (
 
 DOMAIN: Final = "latter"
 INTEGRATION_VERSION: Final = "0.9.0"
-STUDIO_REV: Final[int] = 65
+STUDIO_REV: Final[int] = 66
 if int(STUDIO_CONTRACT["studio_rev"]) != STUDIO_REV:
     raise RuntimeError("const.py STUDIO_REV is out of sync with studio_contract.json")
 
-MIN_FIRMWARE_CORE_REV: Final = 2026120902
+MIN_FIRMWARE_CORE_REV: Final = 2026121001
 OUTBOX_ENTITY_SUFFIX: Final = "_system_rpc_outbox"
 OUTBOX_UNIQUE_ID_MARKER: Final = "/text_sensor/System: RPC Outbox"
 OUTBOX_ENTITY_NAME: Final = "System: RPC Outbox"
@@ -156,7 +156,7 @@ DEFAULT_SYNC_DEVICE_AREA: Final = True
 DEFAULT_AREA_FOLLOW_DWELL_S: Final = 10
 DEFAULT_AREA_HANDOFF: Final = False
 DEFAULT_DOCK_ROUTES: Final = "app:pinned,app:music,app:home_hub,app:cameras,app:area,app:remote,app:games,app:tools"
-DEFAULT_AREA_CATEGORIES: Final = "scene,light,cover,fan,switch,climate,media"
+DEFAULT_AREA_CATEGORIES: Final = "pinned,scene,light,cover,fan,switch,climate,media"
 DEFAULT_HOME_CATEGORIES: Final = "alarm,intercom,thermostat,entry,vacuum"
 # Home Activity Card: protocol_v3.json defaults.activity_card / defaults.activity_sources (checked by the tests)
 DEFAULT_ACTIVITY_CARD: Final = True
@@ -262,9 +262,10 @@ CONF_DEVICE_GROUP: Final = "device_group"
 DEFAULT_DEVICE_GROUP: Final = "custom"
 CONF_DEVICE_GROUPS: Final = "device_groups"
 
-# Area Sensor Fusion, Ambient Light & Event Bus
+# Area Sensor Fusion, Ambient Light, Pinned Controls & Event Bus
 CONF_AREA_FUSION_CONFIG: Final = "area_fusion_config"
 CONF_AREA_ILLUMINANCE_CONFIG: Final = "area_illuminance_config"
+CONF_AREA_PINNED_ENTITIES: Final = "area_pinned_entities"
 DEFAULT_AREA_DARK_LUX: Final = 0.5
 DEFAULT_AREA_BRIGHT_LUX: Final = 40.0
 AMBIENT_LIGHT_DEADBAND_PCT: Final = 4
@@ -298,6 +299,7 @@ GLOBAL_CONFIG_KEYS: Final[tuple[str, ...]] = (
     CONF_DEVICE_GROUPS,
     CONF_AREA_FUSION_CONFIG,
     CONF_AREA_ILLUMINANCE_CONFIG,
+    CONF_AREA_PINNED_ENTITIES,
     CONF_SYSTEM_BLE_UUID,
     CONF_IGNORED_DISCOVERED_DEVICES,
 )

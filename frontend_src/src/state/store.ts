@@ -265,6 +265,8 @@ export class StudioStore implements ReactiveController, StudioStoreContext {
   backupRestoreSubentryId = "";
   logsOpen = false;
   logFilter = "all";
+  selectedPinnedAreaId = "";
+  pendingPinnedAreaEntityId = "";
 
   // Modal states
   confirmModal: ConfirmModalState = emptyConfirmModalState();

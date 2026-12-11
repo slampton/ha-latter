@@ -997,6 +997,7 @@ function renderBaselineInterfaceSection(
         DEFAULT_AREA_CATEGORIES,
         1,
       )}
+      ${h.renderSpecSelect("nav_bar_overflow", cfg.nav_bar_overflow)}
       ${h.renderPills(
         "tools_items",
         cfg.tools_items,

@@ -190,6 +190,7 @@ export const EN_STRINGS = {
   "card.home_hub_weather": "Home hub & weather",
   "card.calendars": "Calendars",
   "card.cameras_doorbell": "Cameras & doorbell audio",
+  "card.area_pinned": "Area pinned controls",
   "card.custom_colors": "Custom colors",
   "card.photo_library": "Photo library",
   "card.remote_controls": "Remote controls",
@@ -376,6 +377,19 @@ export const EN_STRINGS = {
   "shared.cam_cfg_unlock": "Unlock / Open button",
   "shared.cam_cfg_unlock_desc": "Optionally link a specific door lock or garage door to show an Unlock/Open button on this camera.",
   "shared.cam_cfg_unlock_none": "None (hide button)",
+  "shared.area_pinned_subtitle":
+    "Pin key lights, fans, switches, scenes, or speakers per Area for the top Pinned tab across all Devices.",
+  "shared.area_pinned_area_label": "Area",
+  "shared.area_pinned_add_placeholder": "— Choose an entity to pin —",
+  "shared.area_pinned_add_btn": "Pin control",
+  "shared.area_pinned_empty":
+    "No controls pinned for this Area. The Pinned tab stays hidden here until you pin one.",
+  "shared.area_pinned_no_areas":
+    "No Areas with controllable entities found in Home Assistant.",
+  "shared.area_pinned_remove_aria": "Unpin {name}",
+  "shared.area_pinned_count": "{name} ({count} pinned)",
+  "shared.area_pinned_select_aria": "Area for pinned controls",
+  "shared.area_pinned_add_aria": "Entity to pin in Area",
   "shared.colors_subtitle":
     "Shared 24-swatch accent library available across all Devices.",
   "shared.add_color": "Add color",
@@ -889,6 +903,9 @@ export const EN_STRINGS = {
   "dialogs.area_cats_label": "Area categories",
   "dialogs.area_cats_desc":
     "Toggle and reorder categories shown on the Area screen. The first available category opens by default; categories with no entities in the active Area are not displayed.",
+  "dialogs.nav_bar_overflow_desc":
+    "Choose whether overflowing app bars (Area Controls and Home Hub) scroll horizontally or collapse extra tabs into a More grid.",
+  "dialogs.manage_area_pinned": "Manage pinned controls",
   "dialogs.remote_group_label": "Remote control scope",
   "dialogs.remote_group_desc":
     "Choose which remotes appear on this Device's Remote screen.",
@@ -1816,6 +1833,7 @@ export const PREF_LABELS: Readonly<Record<string, string>> = {
   activity_sources: "Activity card sources",
   area_categories: "Area categories",
   home_categories: "Home categories",
+  nav_bar_overflow: "Overflow menu style",
   tools_items: "Enabled tools",
   games_items: "Enabled games",
   broadcast_speaker_entities: "Broadcast speakers",
@@ -1988,6 +2006,8 @@ export const PREF_OPTION_LABELS: Readonly<Record<string, string>> = {
   Queue: "Queue",
   "3s": "3 seconds",
   "6s": "6 seconds",
+  Scrollable: "Scrollable bar",
+  "More Menu": "More button",
 };
 
 /**

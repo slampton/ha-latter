@@ -149,6 +149,12 @@ interface AreaChoice {
   name: string;
 }
 
+export interface AreaEntityChoice {
+  id: string;
+  name: string;
+  domain: string;
+}
+
 export type ShortcutBadgeStyle = "" | "inverted";
 export type ShortcutAccent = "" | "primary" | "gold" | "green" | "red" | "orange";
 
@@ -179,6 +185,7 @@ interface ShortcutEntityOption {
 
 interface EntityCatalog {
   areas?: AreaChoice[];
+  area_entities?: Record<string, AreaEntityChoice[]>;
   ma_speakers?: CatalogChoice[];
   ma_players?: CatalogChoice[];
   volume_targets?: CatalogChoice[];
@@ -337,6 +344,7 @@ export interface SystemConfig {
   custom_palettes: CustomPalette[];
   doorbell_noise_reduction: "strong" | "light" | "off" | string;
   ignored_discovered_devices?: string[];
+  area_pinned_entities?: Record<string, string[]>;
   ble_attenuation?: number;
   ble_max_radius_m?: number;
   ble_max_velocity_mps?: number;
@@ -381,6 +389,7 @@ export interface DeviceConfig {
   pinned_page_titles?: Record<string, string>;
   area_categories?: string;
   home_categories?: string;
+  nav_bar_overflow?: string;
   tools_items?: string;
   games_items?: string;
   activity_card?: boolean;

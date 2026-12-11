@@ -1,6 +1,6 @@
 {
   "studio_contract": {
-    "studio_rev": 65,
+    "studio_rev": 66,
     "group_drift_exempt_keys": [
       "manual_brightness",
       "day_brightness",
@@ -151,6 +151,7 @@
       "cameras:carousel": "Cameras",
       "cameras:pinned": "Cameras",
       "area:picker": "Area Control",
+      "area:pinned": "Area Control",
       "area:scene": "Area Control",
       "area:light": "Area Control",
       "area:cover": "Area Control",
@@ -158,7 +159,6 @@
       "area:switch": "Area Control",
       "area:climate": "Area Control",
       "area:media": "Area Control",
-      "area:all": "Area Control",
       "weather:current": "Sky & Weather",
       "weather:forecast": "Sky & Weather",
       "weather:sun": "Sky & Weather",
@@ -211,14 +211,14 @@
         "timers": "Timers"
       },
       "area_categories": {
+        "pinned": "Pinned",
         "scene": "Scenes",
         "light": "Lights",
         "cover": "Blinds & Curtains",
         "fan": "Fans",
         "switch": "Switches",
         "climate": "Climate",
-        "media": "Media",
-        "all": "All Devices"
+        "media": "Media"
       },
       "home_categories": {
         "alarm": "Security Alarm",
@@ -1359,6 +1359,12 @@
     },
     "clock_show_alarm": {
       "label": "Show next alarm on clock",
+      "section": "interface",
+      "group_tier": "interface",
+      "unit": ""
+    },
+    "nav_bar_overflow": {
+      "label": "Overflow menu style",
       "section": "interface",
       "group_tier": "interface",
       "unit": ""

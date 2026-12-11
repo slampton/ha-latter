@@ -121,7 +121,7 @@ async def test_studio_commands_device_groups_and_backup_restore(
         {
             "target": "group:guest_suites",
             "config": {
-                "area_categories": "light,scene,all",
+                "area_categories": "light,scene,pinned",
                 "tools_items": "flashlight,calculator,dice",
                 "games_items": "blocks,chomp",
                 "pinned_items": [

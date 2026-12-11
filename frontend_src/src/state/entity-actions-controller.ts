@@ -604,6 +604,53 @@ export class EntityController implements EntityControllerContract {
     this.tokenLists.area_categories.reorder(fromIndex, toIndex);
   }
 
+  private stageAreaPinnedEntitiesMap(areaId: string, nextList: string[]): void {
+    const cleanArea = String(areaId || "").trim();
+    if (!cleanArea) return;
+    const cur = this.store.state?.system_config?.area_pinned_entities || {};
+    const next: Record<string, string[]> = {};
+    for (const [k, v] of Object.entries(cur)) {
+      if (Array.isArray(v) && v.length > 0) {
+        next[k] = [...v];
+      }
+    }
+    const deduped = Array.from(new Set(nextList.map((e) => String(e || "").trim()).filter(Boolean))).slice(0, 24);
+    if (deduped.length > 0) {
+      next[cleanArea] = deduped;
+    } else {
+      delete next[cleanArea];
+    }
+    this.stageSystemSetting("area_pinned_entities", next);
+  }
+
+  addAreaPinnedEntity(areaId: string, entityId: string): void {
+    const eid = String(entityId || "").trim();
+    if (!areaId || !eid) return;
+    const cur = this.store.state?.system_config?.area_pinned_entities?.[areaId] || [];
+    if (cur.includes(eid) || cur.length >= 24) return;
+    this.store.pendingPinnedAreaEntityId = "";
+    this.stageAreaPinnedEntitiesMap(areaId, [...cur, eid]);
+  }
+
+  removeAreaPinnedEntity(areaId: string, idx: number): void {
+    const cur = this.store.state?.system_config?.area_pinned_entities?.[areaId] || [];
+    if (idx < 0 || idx >= cur.length) return;
+    const next = cur.filter((_, i) => i !== idx);
+    this.stageAreaPinnedEntitiesMap(areaId, next);
+  }
+
+  reorderAreaPinnedEntities(areaId: string, fromIdx: number, toIdx: number): void {
+    const cur = this.store.state?.system_config?.area_pinned_entities?.[areaId] || [];
+    if (fromIdx < 0 || toIdx < 0 || fromIdx >= cur.length || toIdx >= cur.length || fromIdx === toIdx) {
+      return;
+    }
+    const next = [...cur];
+    const [moved] = next.splice(fromIdx, 1);
+    if (moved === undefined) return;
+    next.splice(toIdx, 0, moved);
+    this.stageAreaPinnedEntitiesMap(areaId, next);
+  }
+
   getEnabledHomeCategories(): string[] {
     return this.tokenLists.home_categories.getEnabled();
   }
