@@ -196,9 +196,9 @@ async def test_context_builder_curated_entities_and_area_actions(
     global_cfg_pin = get_global_config(hass)
     global_cfg_pin["area_pinned_entities"] = {
         "living_room": [
-            "fan.lr_ceiling",
-            "switch.lr_plug",
-            "light.lr_lamp",
+            "fan.lr_fan",
+            "switch.lr_outlet",
+            "light.lr_ceiling",
             "light.nonexistent",
         ]
     }
@@ -216,9 +216,9 @@ async def test_context_builder_curated_entities_and_area_actions(
             hass, "living_room", "pinned", coord.local_speaker
         )
         assert [it["id"] for it in pinned_items] == [
-            "fan.lr_ceiling",
-            "switch.lr_plug",
-            "light.lr_lamp",
+            "fan.lr_fan",
+            "switch.lr_outlet",
+            "light.lr_ceiling",
         ]
     finally:
         global_cfg_pin.pop("area_pinned_entities", None)

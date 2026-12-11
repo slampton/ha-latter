@@ -450,12 +450,12 @@ async def test_glass_style_end_to_end_pref_select_wire_and_studio(
         supports_hw_jpeg=coord.supports_hw_jpeg,
         do_not_disturb=coord.do_not_disturb,
     )
-    assert len(packed_fields) == 95  # indices 3..97 inclusive
+    assert len(packed_fields) == 96  # indices 3..98 inclusive
     assert packed_fields[69] == "Dark"
     assert packed_fields[70:75] == (True, True, True, "Current Weather", True)
     _seq, prefs_payload = coord.get_device_prefs_payload()
     wire_parts = str(prefs_payload["payload"]).split("\x1f")
-    assert len(wire_parts) == 98  # 3 header fields + 95 pref fields
+    assert len(wire_parts) == 99  # 3 header fields + 96 pref fields
     assert wire_parts[72] == "Dark"
     assert wire_parts[73:78] == ["1", "1", "1", "Current Weather", "1"]
 

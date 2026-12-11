@@ -100,7 +100,7 @@ async def test_protocol_v3_device_prefs_cumulative_ack_and_save_custom_color(
     )
     await hass.async_block_till_done()
     _, fields = _prefs_fields(coord)
-    assert len(fields) == 98
+    assert len(fields) == 99
     assert fields[88] == "12345"
     assert fields[89] == "4"
 
