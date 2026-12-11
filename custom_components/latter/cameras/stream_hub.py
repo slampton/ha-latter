@@ -40,7 +40,7 @@ from .transcode import (
     async_terminate_ffmpeg_process,
     build_ffmpeg_video_cmd,
     compose_grid_frame,
-    compute_grid_cell_size,
+    compute_grid_ingest_size,
     format_mjpeg_chunk,
     inspect_jpeg_header,
     normalize_fit_mode,
@@ -1009,10 +1009,14 @@ class LatterCameraStreamHub:
     async def _async_compose_grid_bounded(
         self, slot_frames: list[bytes | None], producer: _GridProducer
     ) -> bytes:
-        cell_w, cell_h = compute_grid_cell_size(producer.out_w, producer.out_h)
+        ingest_w, ingest_h = compute_grid_ingest_size(
+            producer.out_w, producer.out_h, producer.fit_mode
+        )
         exact_sizes = (
             [
-                self._rtsp_output_dims.get((cam, cell_w, cell_h, producer.fit_mode, 0))
+                self._rtsp_output_dims.get(
+                    (cam, ingest_w, ingest_h, producer.fit_mode, 0)
+                )
                 for cam in producer.cams
             ]
             if producer.fit_mode == "contain"
@@ -1109,7 +1113,7 @@ class LatterCameraStreamHub:
                         f"Maximum concurrent grid streams ({_MAX_CONCURRENT_GRID_PRODUCERS}) reached"
                     )
 
-                quad_w, quad_h = compute_grid_cell_size(out_w, out_h)
+                quad_w, quad_h = compute_grid_ingest_size(out_w, out_h, fit_mode)
                 attached, limit_err = await self._async_subscribe_grid_slots(
                     list(cams), (quad_w, quad_h, target_fps), fit_mode
                 )
@@ -1186,11 +1190,11 @@ class LatterCameraStreamHub:
         out_w, out_h = align16(width), align16(height)
         fit_mode = normalize_fit_mode(fit)
         labels = self._resolve_grid_labels(cams, label_overrides or {})
-        cell_w, cell_h = compute_grid_cell_size(out_w, out_h)
+        ingest_w, ingest_h = compute_grid_ingest_size(out_w, out_h, fit_mode)
 
         results = await asyncio.gather(
             *(
-                self.async_get_snapshot(cid, cell_w, cell_h, fit=fit_mode)
+                self.async_get_snapshot(cid, ingest_w, ingest_h, fit=fit_mode)
                 for cid in cams
             ),
             return_exceptions=True,
@@ -1216,7 +1220,7 @@ class LatterCameraStreamHub:
 
         exact_sizes = (
             [
-                self._rtsp_output_dims.get((cam, cell_w, cell_h, fit_mode, 0))
+                self._rtsp_output_dims.get((cam, ingest_w, ingest_h, fit_mode, 0))
                 for cam in cams
             ]
             if fit_mode == "contain"

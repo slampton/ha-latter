@@ -44,7 +44,7 @@ MAX_RTSP_EMPTY_RETRIES: Final[int] = 2
 MJPEG_QUEUE_MAXSIZE: Final[int] = 32
 
 GRID_GUTTER_PX: Final[int] = 2
-GRID_BG_RGB: Final[tuple[int, int, int]] = (20, 24, 32)
+GRID_BG_RGB: Final[tuple[int, int, int]] = (0, 0, 0)
 GRID_OFFLINE_TILE_RGB: Final[tuple[int, int, int]] = (28, 33, 44)
 GRID_OFFLINE_BORDER_RGB: Final[tuple[int, int, int]] = (52, 60, 76)
 GRID_OFFLINE_TEXT_RGB: Final[tuple[int, int, int]] = (180, 190, 206)
@@ -395,10 +395,26 @@ def transcode_camera_frame(
 
 
 def compute_grid_cell_size(out_w: int, out_h: int) -> tuple[int, int]:
-    """Return 16px-aligned `(cell_w, cell_h)` matching upstream 2x2 tile decode dimensions."""
+    """Return exact edge-to-edge quadrant `(cell_w, cell_h)` with zero outer margin."""
     return (
-        align16((out_w - GRID_GUTTER_PX) // 2, minimum=_MACROBLOCK_ALIGN),
-        align16((out_h - GRID_GUTTER_PX) // 2, minimum=_MACROBLOCK_ALIGN),
+        max(1, (int(out_w) - GRID_GUTTER_PX) // 2),
+        max(1, (int(out_h) - GRID_GUTTER_PX) // 2),
+    )
+
+
+def compute_grid_ingest_size(
+    out_w: int, out_h: int, fit: str = "fill"
+) -> tuple[int, int]:
+    """Return 16px-aligned upstream `(ingest_w, ingest_h)` keeping Pillow's zero-resize fast path."""
+    cell_w, cell_h = compute_grid_cell_size(out_w, out_h)
+    if normalize_fit_mode(fit) == "fill":
+        return (
+            align16(cell_w + _MACROBLOCK_ALIGN - 1, minimum=_MACROBLOCK_ALIGN),
+            align16(cell_h + _MACROBLOCK_ALIGN - 1, minimum=_MACROBLOCK_ALIGN),
+        )
+    return (
+        align16(cell_w, minimum=_MACROBLOCK_ALIGN),
+        align16(cell_h, minimum=_MACROBLOCK_ALIGN),
     )
 
 

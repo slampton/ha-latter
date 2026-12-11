@@ -19,6 +19,7 @@ from custom_components.latter.cameras.transcode import (
     compose_grid_frame,
     compute_contain_size,
     compute_grid_cell_size,
+    compute_grid_ingest_size,
     format_mjpeg_chunk,
     inspect_jpeg_header,
     normalize_fit_mode,
@@ -210,9 +211,13 @@ def test_grid_font_caching_aligned_tiles_and_media_cache_draft(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """2x2 grid caches default fonts, avoids resizing aligned tiles, and media_cache drafts JPEGs."""
-    assert compute_grid_cell_size(800, 480) == (384, 224)
-    assert compute_grid_cell_size(464, 464) == (224, 224)
-    assert compute_grid_cell_size(64, 64) == (16, 16)
+    assert compute_grid_cell_size(800, 480) == (399, 239)
+    assert compute_grid_cell_size(464, 464) == (231, 231)
+    assert compute_grid_cell_size(64, 64) == (31, 31)
+    assert compute_grid_ingest_size(800, 480, "fill") == (400, 240)
+    assert compute_grid_ingest_size(464, 464, "fill") == (240, 240)
+    assert compute_grid_ingest_size(64, 64, "fill") == (32, 32)
+    assert compute_grid_ingest_size(800, 480, "contain") == (384, 224)
 
     # 1) Offline tile font lookup is cached at module level across repeated frames
     cameras_mod._load_tile_font.cache_clear()
@@ -230,9 +235,9 @@ def test_grid_font_caching_aligned_tiles_and_media_cache_draft(
     assert len(font_loads) <= 2
 
     # 2) Pre-aligned 16px tiles (fill exact, contain <=16px delta, fill <=16px crop) avoid resize/fit
-    tile_fill = _make_real_or_stub_jpeg(384, 224)
+    tile_fill = _make_real_or_stub_jpeg(399, 239)
     tile_crop = _make_real_or_stub_jpeg(400, 240)
-    tile_contain = _make_real_or_stub_jpeg(368, 208)
+    tile_contain = _make_real_or_stub_jpeg(384, 224)
 
     resize_calls = 0
     fit_calls = 0
@@ -459,9 +464,9 @@ def test_grid_tile_height_invariance_across_single_primer_and_rtsp() -> None:
         ((288, 352), (960, 720), (320, 240), (128, 96), None),
     ]
     for (out_w, out_h), (nw, nh), (sw, sh), (gw, gh), cached_exact in board_cases:
-        cell_w, cell_h = compute_grid_cell_size(out_w, out_h)
+        ingest_w, ingest_h = compute_grid_ingest_size(out_w, out_h, "contain")
         primer_src = _make_bright_jpeg(nw, nh)
-        primer_tile = transcode_camera_frame(primer_src, cell_w, cell_h, fit="contain")
+        primer_tile = transcode_camera_frame(primer_src, ingest_w, ingest_h, fit="contain")
         single_tile = _make_bright_jpeg(sw, sh)
         rtsp_tile = _make_bright_jpeg(gw, gh)
 
