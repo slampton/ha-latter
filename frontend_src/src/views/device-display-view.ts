@@ -32,6 +32,7 @@ import {
   defaultLocaleTimeFormat,
   defaultThemeHex,
   fmtNumber,
+  formatCatalogEntityLabel,
   isValidHexColor,
 } from "../utils/format.js";
 
@@ -128,6 +129,8 @@ export function renderDeviceDisplayView(store: StudioStore): TemplateResult {
   const ssClockFacePref = store.entity.getPref("screensaver_clock_face");
   const ssBrightPref = store.entity.getPref("screensaver_brightness");
   const ssPhotoClockPref = store.entity.getPref("screensaver_photo_clock");
+  const ssCamLayoutPref = store.entity.getPref("screensaver_camera_layout");
+  const ssCamClockPref = store.entity.getPref("screensaver_camera_clock");
   const clockShowWeatherPref = store.entity.getPref("clock_show_weather");
   const clockShowAlarmPref = store.entity.getPref("clock_show_alarm");
 
@@ -136,6 +139,33 @@ export function renderDeviceDisplayView(store: StudioStore): TemplateResult {
   const ssStyleVal = String(ssStylePref?.value ?? cfg.screensaver_style ?? "Clock Face");
   const ssIsClockFace = !ssNever && ssStyleVal === "Clock Face";
   const ssIsPhotoFrame = !ssNever && ssStyleVal === "Photo Frame";
+  const ssIsCameraView = !ssNever && ssStyleVal === "Camera View";
+  const ssCamLayoutVal =
+    String(ssCamLayoutPref?.value ?? cfg.screensaver_camera_layout ?? "Grid") === "Single"
+      ? "Single"
+      : "Grid";
+  const ssCamClockOn = parseBoolPref(
+    ssCamClockPref?.value ?? cfg.screensaver_camera_clock,
+    false,
+  );
+  const visibleCameras = store.entity.getVisibleCameras();
+  const camConfigs = data?.system_config?.camera_configs || {};
+  const camCatalogMap = new Map(
+    (data?.catalog?.cameras || []).map((c) => [c.id, c]),
+  );
+  const camDisplayLabel = (entityId: string): string => {
+    const customLbl = String(camConfigs[entityId]?.label || "").trim();
+    return customLbl || formatCatalogEntityLabel(camCatalogMap.get(entityId)?.name, entityId);
+  };
+  const ssSingleCamRaw = String(cfg.screensaver_camera_entity || "").trim();
+  const ssSingleCamVal = visibleCameras.includes(ssSingleCamRaw) ? ssSingleCamRaw : "";
+  const ssGridCamsRaw = Array.isArray(cfg.screensaver_camera_grid_entities)
+    ? cfg.screensaver_camera_grid_entities
+        .map((c) => String(c || "").trim())
+        .filter((id, idx, arr) => id && visibleCameras.includes(id) && arr.indexOf(id) === idx)
+        .slice(0, 4)
+    : [];
+  const ssGridCustomMode = ssGridCamsRaw.length > 0;
   const clockShowWeatherOn = parseBoolPref(
     clockShowWeatherPref?.value ?? cfg.clock_show_weather,
     true,
@@ -516,6 +546,189 @@ export function renderDeviceDisplayView(store: StudioStore): TemplateResult {
                                   "cfg-screensaver_photo_clock",
                                 ),
                             })}
+                      </div>
+                    </div>`
+                  : nothing}
+
+                ${ssIsCameraView
+                  ? html`<div id="screensaver-camera-view-section" class="stack">
+                      ${visibleCameras.length === 0
+                        ? html`<div id="screensaver-camera-empty-hint" class="alert">
+                            <div class="alert-body">
+                              <span>${store.t("dev_display.screensaver_camera_empty")}</span>
+                            </div>
+                            <button
+                              type="button"
+                              id="btn-ss-configure-cameras"
+                              @click=${() =>
+                                store.openSystemSection("shared_entities", "card-cameras-doorbell")}
+                              class="btn btn-secondary btn-compact"
+                            >
+                              ${store.t("dev_display.screensaver_camera_configure")}
+                            </button>
+                          </div>`
+                        : nothing}
+
+                      <div class="settings-list">
+                        ${renderSettingsRow({
+                          label: store.tPrefLabel("screensaver_camera_layout"),
+                          forId: "cfg-screensaver_camera_layout",
+                          control: html`<select
+                            id="cfg-screensaver_camera_layout"
+                            .value=${live(ssCamLayoutVal)}
+                            @change=${(ev: Event) =>
+                              store.entity.stageDeviceSetting(
+                                "screensaver_camera_layout",
+                                (ev.currentTarget as HTMLSelectElement).value,
+                                "cfg-screensaver_camera_layout",
+                              )}
+                          >
+                            <option value="Grid" .selected=${live(ssCamLayoutVal === "Grid")}>
+                              ${store.t("dev_display.screensaver_camera_layout_grid")}
+                            </option>
+                            <option value="Single" .selected=${live(ssCamLayoutVal === "Single")}>
+                              ${store.t("dev_display.screensaver_camera_layout_single")}
+                            </option>
+                          </select>`,
+                        })}
+
+                        ${ssCamLayoutVal === "Single" && visibleCameras.length > 0
+                          ? renderSettingsRow({
+                              label: store.t("dev_display.screensaver_camera_single_label"),
+                              description: store.t("dev_display.screensaver_camera_single_desc"),
+                              forId: "cfg-screensaver_camera_entity",
+                              control: html`<select
+                                id="cfg-screensaver_camera_entity"
+                                .value=${live(ssSingleCamVal)}
+                                @change=${(ev: Event) =>
+                                  store.entity.stageDeviceSetting(
+                                    "screensaver_camera_entity",
+                                    (ev.currentTarget as HTMLSelectElement).value,
+                                    "cfg-screensaver_camera_entity",
+                                  )}
+                              >
+                                <option value="" .selected=${live(ssSingleCamVal === "")}>
+                                  ${store.t("dev_display.screensaver_camera_single_auto")}
+                                </option>
+                                ${visibleCameras.map(
+                                  (entId) => html`<option
+                                    value=${entId}
+                                    .selected=${live(ssSingleCamVal === entId)}
+                                  >
+                                    ${camDisplayLabel(entId)}
+                                  </option>`,
+                                )}
+                              </select>`,
+                            })
+                          : nothing}
+
+                        ${ssCamLayoutVal === "Grid" && visibleCameras.length > 1
+                          ? html`${renderSettingsRow({
+                                label: store.t("dev_display.screensaver_camera_grid_label"),
+                                forId: "cfg-screensaver_camera_grid_mode",
+                                control: html`<select
+                                  id="cfg-screensaver_camera_grid_mode"
+                                  .value=${live(ssGridCustomMode ? "custom" : "auto")}
+                                  @change=${(ev: Event) => {
+                                    const mode = (ev.currentTarget as HTMLSelectElement).value;
+                                    store.entity.stageDeviceSetting(
+                                      "screensaver_camera_grid_entities",
+                                      mode === "custom" ? visibleCameras.slice(0, 4) : [],
+                                      "cfg-screensaver_camera_grid_mode",
+                                    );
+                                  }}
+                                >
+                                  <option value="auto" .selected=${live(!ssGridCustomMode)}>
+                                    ${store.t("dev_display.screensaver_camera_grid_auto")}
+                                  </option>
+                                  <option value="custom" .selected=${live(ssGridCustomMode)}>
+                                    ${store.t("dev_display.screensaver_camera_grid_custom")}
+                                  </option>
+                                </select>`,
+                              })}
+                              ${ssGridCustomMode
+                                ? ([
+                                    "dev_display.screensaver_camera_slot_0",
+                                    "dev_display.screensaver_camera_slot_1",
+                                    "dev_display.screensaver_camera_slot_2",
+                                    "dev_display.screensaver_camera_slot_3",
+                                  ] as const)
+                                    .slice(0, Math.min(4, visibleCameras.length))
+                                    .map((slotKey, slotIdx) => {
+                                      const slotVal = ssGridCamsRaw[slotIdx] || "";
+                                      const otherPicks = new Set(
+                                        ssGridCamsRaw.filter((_, i) => i !== slotIdx),
+                                      );
+                                      return renderSettingsRow({
+                                        label: store.t(slotKey),
+                                        forId: `cfg-screensaver_camera_grid_${slotIdx}`,
+                                        control: html`<select
+                                          id=${`cfg-screensaver_camera_grid_${slotIdx}`}
+                                          .value=${live(slotVal)}
+                                          @change=${(ev: Event) => {
+                                            const picked = (
+                                              ev.currentTarget as HTMLSelectElement
+                                            ).value;
+                                            const nextSlots = [...ssGridCamsRaw];
+                                            while (nextSlots.length <= slotIdx) {
+                                              nextSlots.push("");
+                                            }
+                                            nextSlots[slotIdx] = picked;
+                                            const cleaned: string[] = [];
+                                            for (const id of nextSlots) {
+                                              if (
+                                                id &&
+                                                visibleCameras.includes(id) &&
+                                                !cleaned.includes(id)
+                                              ) {
+                                                cleaned.push(id);
+                                              }
+                                            }
+                                            store.entity.stageDeviceSetting(
+                                              "screensaver_camera_grid_entities",
+                                              cleaned.slice(0, 4),
+                                              `cfg-screensaver_camera_grid_${slotIdx}`,
+                                            );
+                                          }}
+                                        >
+                                          ${slotIdx > 0
+                                            ? html`<option
+                                                value=""
+                                                .selected=${live(slotVal === "")}
+                                              >
+                                                ${store.t(
+                                                  "dev_display.screensaver_camera_slot_empty",
+                                                )}
+                                              </option>`
+                                            : nothing}
+                                          ${visibleCameras.map(
+                                            (entId) => html`<option
+                                              value=${entId}
+                                              .selected=${live(slotVal === entId)}
+                                              ?disabled=${otherPicks.has(entId)}
+                                            >
+                                              ${camDisplayLabel(entId)}
+                                            </option>`,
+                                          )}
+                                        </select>`,
+                                      });
+                                    },
+                                  )
+                                : nothing}`
+                          : nothing}
+
+                        ${renderSwitchRow({
+                          id: "cfg-screensaver_camera_clock",
+                          label: store.tPrefLabel("screensaver_camera_clock"),
+                          description: store.t("dev_display.screensaver_camera_clock_desc"),
+                          checked: ssCamClockOn,
+                          onChange: (checked) =>
+                            store.entity.stageDeviceSetting(
+                              "screensaver_camera_clock",
+                              checked,
+                              "cfg-screensaver_camera_clock",
+                            ),
+                        })}
                       </div>
                     </div>`
                   : nothing}

@@ -238,7 +238,7 @@ async def test_area_ambient_light_wire_packing_and_studio_command(
     coord.cached_area_payload = None
     _state, area_attrs = coord.get_area_context_payload()
     wire = area_attrs["payload"].split("\x1f")
-    assert len(wire) == 44
+    assert len(wire) == 45
     assert wire[42] == f"{amb['ambient_pct']}|5.6"
 
     # Update per-Area calibration via Studio WebSocket command and confirm immediate refresh

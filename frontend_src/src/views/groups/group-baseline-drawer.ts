@@ -619,6 +619,28 @@ function renderBaselineDisplaySection(
     ? String(rawCustomHex).toUpperCase()
     : "#3898FF";
   const groupSsStyle = String(cfg.screensaver_style ?? "Clock Face");
+  const groupSsCamLayout =
+    String(cfg.screensaver_camera_layout ?? "Grid") === "Single" ? "Single" : "Grid";
+  const sysCamerasDisp = store.state?.system_config?.camera_entities || [];
+  const camConfigsDisp = store.state?.system_config?.camera_configs || {};
+  const camCatalogDisp = new Map(
+    (store.state?.catalog?.cameras || []).map((c) => [c.id, c]),
+  );
+  const groupDispCamLabel = (entityId: string): string => {
+    const customLbl = String(camConfigsDisp[entityId]?.label || "").trim();
+    return customLbl || formatCatalogEntityLabel(camCatalogDisp.get(entityId)?.name, entityId);
+  };
+  const groupSsSingleCamRaw = String(cfg.screensaver_camera_entity || "").trim();
+  const groupSsSingleCam = sysCamerasDisp.includes(groupSsSingleCamRaw)
+    ? groupSsSingleCamRaw
+    : "";
+  const groupSsGridCams = Array.isArray(cfg.screensaver_camera_grid_entities)
+    ? cfg.screensaver_camera_grid_entities
+        .map((c) => String(c || "").trim())
+        .filter((id, idx, arr) => id && sysCamerasDisp.includes(id) && arr.indexOf(id) === idx)
+        .slice(0, 4)
+    : [];
+  const groupSsGridCustom = groupSsGridCams.length > 0;
 
   const sysWallpapers = store.state?.system_wallpapers || [];
   const photoCollections = store.state?.photo_collections || [];
@@ -833,6 +855,126 @@ function renderBaselineDisplaySection(
                 }),
             })}
             ${h.renderSpecSwitch("screensaver_photo_clock", cfg.screensaver_photo_clock)}`
+        : nothing}
+      ${groupSsStyle === "Camera View"
+        ? html`${h.renderSpecSelect("screensaver_camera_layout", cfg.screensaver_camera_layout)}
+            ${groupSsCamLayout === "Single" && sysCamerasDisp.length > 0
+              ? renderSettingsRow({
+                  label: store.t("groups.screensaver_camera_entity_label"),
+                  control: html`<select
+                    aria-label=${store.t("groups.for_group_aria", {
+                      label: store.t("groups.screensaver_camera_entity_label"),
+                      group: group.name,
+                    })}
+                    .value=${live(groupSsSingleCam)}
+                    @change=${(ev: Event) =>
+                      void store.groups.updateGroupBaseline(gid, {
+                        screensaver_camera_entity: (ev.currentTarget as HTMLSelectElement).value,
+                      })}
+                  >
+                    <option value="" .selected=${live(groupSsSingleCam === "")}>
+                      ${store.t("dev_display.screensaver_camera_single_auto")}
+                    </option>
+                    ${sysCamerasDisp.map(
+                      (entId) => html`<option
+                        value=${entId}
+                        .selected=${live(groupSsSingleCam === entId)}
+                      >
+                        ${groupDispCamLabel(entId)}
+                      </option>`,
+                    )}
+                  </select>`,
+                })
+              : nothing}
+            ${groupSsCamLayout === "Grid" && sysCamerasDisp.length > 1
+              ? html`${renderSettingsRow({
+                    label: store.t("groups.screensaver_camera_grid_label"),
+                    control: html`<select
+                      aria-label=${store.t("groups.for_group_aria", {
+                        label: store.t("groups.screensaver_camera_grid_label"),
+                        group: group.name,
+                      })}
+                      .value=${live(groupSsGridCustom ? "custom" : "auto")}
+                      @change=${(ev: Event) => {
+                        const mode = (ev.currentTarget as HTMLSelectElement).value;
+                        void store.groups.updateGroupBaseline(gid, {
+                          screensaver_camera_grid_entities:
+                            mode === "custom" ? sysCamerasDisp.slice(0, 4) : [],
+                        });
+                      }}
+                    >
+                      <option value="auto" .selected=${live(!groupSsGridCustom)}>
+                        ${store.t("dev_display.screensaver_camera_grid_auto")}
+                      </option>
+                      <option value="custom" .selected=${live(groupSsGridCustom)}>
+                        ${store.t("dev_display.screensaver_camera_grid_custom")}
+                      </option>
+                    </select>`,
+                  })}
+                  ${groupSsGridCustom
+                    ? ([
+                        "dev_display.screensaver_camera_slot_0",
+                        "dev_display.screensaver_camera_slot_1",
+                        "dev_display.screensaver_camera_slot_2",
+                        "dev_display.screensaver_camera_slot_3",
+                      ] as const)
+                        .slice(0, Math.min(4, sysCamerasDisp.length))
+                        .map((slotKey, slotIdx) => {
+                          const slotVal = groupSsGridCams[slotIdx] || "";
+                          const otherPicks = new Set(
+                            groupSsGridCams.filter((_, i) => i !== slotIdx),
+                          );
+                          return renderSettingsRow({
+                            label: store.t(slotKey),
+                            control: html`<select
+                              aria-label=${store.t("groups.for_group_aria", {
+                                label: store.t(slotKey),
+                                group: group.name,
+                              })}
+                              .value=${live(slotVal)}
+                              @change=${(ev: Event) => {
+                                const picked = (ev.currentTarget as HTMLSelectElement).value;
+                                const nextSlots = [...groupSsGridCams];
+                                while (nextSlots.length <= slotIdx) {
+                                  nextSlots.push("");
+                                }
+                                nextSlots[slotIdx] = picked;
+                                const cleaned: string[] = [];
+                                for (const id of nextSlots) {
+                                  if (
+                                    id &&
+                                    sysCamerasDisp.includes(id) &&
+                                    !cleaned.includes(id)
+                                  ) {
+                                    cleaned.push(id);
+                                  }
+                                }
+                                void store.groups.updateGroupBaseline(gid, {
+                                  screensaver_camera_grid_entities: cleaned.slice(0, 4),
+                                });
+                              }}
+                            >
+                              ${slotIdx > 0
+                                ? html`<option value="" .selected=${live(slotVal === "")}>
+                                    ${store.t("dev_display.screensaver_camera_slot_empty")}
+                                  </option>`
+                                : nothing}
+                              ${sysCamerasDisp.map(
+                                (entId) => html`<option
+                                  value=${entId}
+                                  .selected=${live(slotVal === entId)}
+                                  ?disabled=${otherPicks.has(entId)}
+                                >
+                                  ${groupDispCamLabel(entId)}
+                                </option>`,
+                              )}
+                            </select>`,
+                          });
+                        },
+                      )
+                    : nothing}`
+              : nothing}
+            ${h.renderSpecSwitch("screensaver_camera_clock", cfg.screensaver_camera_clock)}`
         : nothing}
       ${h.renderSpecSelect("color_profile", cfg.color_profile)}
       ${colorProfile === "Custom"

@@ -1,7 +1,7 @@
 // AUTO-GENERATED FROM protocol_v1.json + studio_contract.json BY tools/gen_studio_schema.py — DO NOT EDIT MANUALLY.
 
 export const PROTOCOL_CONTRACT_VERSION = 1;
-export const STUDIO_REV = 67;
+export const STUDIO_REV = 68;
 
 export const ALLOWED_DEVICE_ACTIONS: ReadonlyArray<string> = [
   "restart",
@@ -293,7 +293,7 @@ export const DEVICE_PREF_SPECS_CATALOG: ReadonlyArray<DevicePrefSpecItem> = [
   {key: "docked_idle_timeout", label: "Docked idle timeout", domain: "select", default: "1 min", section: "power", group_tier: "behavior", options: ["10s", "15s", "30s", "1 min", "2 min", "5 min", "Never"], min: null, max: null, step: null, unit: "", capability: "display" },
   {key: "battery_hibernate_timeout", label: "Battery hibernate timeout", domain: "select", default: "15 min", section: "power", group_tier: "behavior", options: ["5 min", "10 min", "15 min", "30 min", "Disabled"], min: null, max: null, step: null, unit: "", capability: "display_battery" },
   {key: "screensaver_mode", label: "Screensaver mode", domain: "select", default: "Docked Only", section: "display", group_tier: "behavior", options: ["Docked Only", "Always", "Never"], min: null, max: null, step: null, unit: "", capability: "display" },
-  {key: "screensaver_style", label: "Screensaver style", domain: "select", default: "Clock Face", section: "display", group_tier: "display", options: ["Clock Face", "Photo Frame", "Aurora", "Starfield", "Digital Rain", "Fireworks", "Bioluminescent Reef", "Orbital Orrery", "Prism Silk", "Rain on Glass"], min: null, max: null, step: null, unit: "", capability: "display" },
+  {key: "screensaver_style", label: "Screensaver style", domain: "select", default: "Clock Face", section: "display", group_tier: "display", options: ["Clock Face", "Photo Frame", "Camera View", "Aurora", "Starfield", "Digital Rain", "Fireworks", "Bioluminescent Reef", "Orbital Orrery", "Prism Silk", "Rain on Glass"], min: null, max: null, step: null, unit: "", capability: "display" },
   {key: "auto_brightness_mode", label: "Auto brightness mode", domain: "select", default: "Sun Synchronized", section: "display", group_tier: "behavior", options: ["Disabled", "Sun Synchronized", "Time Schedule", "Ambient Light"], min: null, max: null, step: null, unit: "", capability: "display" },
   {key: "manual_brightness", label: "Manual brightness", domain: "number", default: 80, section: "display", group_tier: "behavior", options: [], min: 1, max: 100, step: 1, unit: "%", capability: "display" },
   {key: "day_brightness", label: "Day brightness", domain: "number", default: 90, section: "display", group_tier: "behavior", options: [], min: 1, max: 100, step: 1, unit: "%", capability: "display" },
@@ -305,7 +305,7 @@ export const DEVICE_PREF_SPECS_CATALOG: ReadonlyArray<DevicePrefSpecItem> = [
   {key: "home_screen_enabled", label: "Enable Home screen", domain: "switch", default: true, section: "interface", group_tier: "interface", options: [], min: null, max: null, step: null, unit: "", capability: "display" },
   {key: "start_screen", label: "Start screen", domain: "select", default: "Home", section: "interface", group_tier: "interface", options: ["Home", "Pinned", "Time App", "Calendar", "Clock Face", "Media", "Home Hub", "Area Controls", "Remote", "Weather", "Cameras", "Games", "Tools"], min: null, max: null, step: null, unit: "", capability: "display" },
   {key: "return_to_home_timeout", label: "Return to Home timeout", domain: "select", default: "2 min", section: "interface", group_tier: "interface", options: ["15s", "30s", "1 min", "2 min", "5 min", "10 min", "Never"], min: null, max: null, step: null, unit: "", capability: "display" },
-  {key: "clock_face", label: "Clock face", domain: "select", default: "Minimal Digital", section: "interface", group_tier: "interface", options: ["Minimal Digital", "Split-Flap", "Hybrid Ring", "Chronograph", "Poster Stack", "Nixie Glow", "Word Clock", "Live Weather"], min: null, max: null, step: null, unit: "", capability: "display" },
+  {key: "clock_face", label: "Clock face", domain: "select", default: "Minimal Digital", section: "interface", group_tier: "interface", options: ["Minimal Digital", "Split-Flap", "Hybrid Ring", "Chronograph", "Poster Stack", "Nixie Tube", "Word Clock", "Live Weather"], min: null, max: null, step: null, unit: "", capability: "display" },
   {key: "time_format", label: "Time format", domain: "select", default: "12-Hour (AM/PM)", section: "interface", group_tier: "interface", options: ["12-Hour (AM/PM)", "24-Hour"], min: null, max: null, step: null, unit: "", capability: "display" },
   {key: "weather_background", label: "Live weather background on Home", domain: "switch", default: true, section: "interface", group_tier: "interface", options: [], min: null, max: null, step: null, unit: "", capability: "display" },
   {key: "home_sun", label: "Sun", domain: "switch", default: true, section: "interface", group_tier: "interface", options: [], min: null, max: null, step: null, unit: "", capability: "display" },
@@ -371,10 +371,12 @@ export const DEVICE_PREF_SPECS_CATALOG: ReadonlyArray<DevicePrefSpecItem> = [
   {key: "ww_cutoff_hey_jarvis", label: "Hey Jarvis custom cutoff", domain: "number", default: 251, section: "audio", group_tier: "behavior", options: [], min: 77, max: 254, step: 1, unit: "", capability: "mic" },
   {key: "ww_cutoff_hey_mycroft", label: "Hey Mycroft custom cutoff", domain: "number", default: 254, section: "audio", group_tier: "behavior", options: [], min: 77, max: 254, step: 1, unit: "", capability: "mic" },
   {key: "ww_cutoff_alexa", label: "Alexa custom cutoff", domain: "number", default: 247, section: "audio", group_tier: "behavior", options: [], min: 77, max: 254, step: 1, unit: "", capability: "mic" },
-  {key: "screensaver_clock_face", label: "Screensaver clock face", domain: "select", default: "Match Clock Face", section: "display", group_tier: "display", options: ["Match Clock Face", "Minimal Digital", "Split-Flap", "Hybrid Ring", "Chronograph", "Poster Stack", "Nixie Glow", "Word Clock", "Live Weather"], min: null, max: null, step: null, unit: "", capability: "display" },
+  {key: "screensaver_clock_face", label: "Screensaver clock face", domain: "select", default: "Match Clock Face", section: "display", group_tier: "display", options: ["Match Clock Face", "Minimal Digital", "Split-Flap", "Hybrid Ring", "Chronograph", "Poster Stack", "Nixie Tube", "Word Clock", "Live Weather"], min: null, max: null, step: null, unit: "", capability: "display" },
   {key: "clock_show_weather", label: "Show weather on clock", domain: "switch", default: true, section: "interface", group_tier: "interface", options: [], min: null, max: null, step: null, unit: "", capability: "display" },
   {key: "clock_show_alarm", label: "Show next alarm on clock", domain: "switch", default: true, section: "interface", group_tier: "interface", options: [], min: null, max: null, step: null, unit: "", capability: "display" },
   {key: "nav_bar_overflow", label: "Overflow menu style", domain: "select", default: "Scrollable", section: "interface", group_tier: "interface", options: ["Scrollable", "More Menu"], min: null, max: null, step: null, unit: "", capability: "display" },
+  {key: "screensaver_camera_layout", label: "Camera layout", domain: "select", default: "Grid", section: "display", group_tier: "display", options: ["Grid", "Single"], min: null, max: null, step: null, unit: "", capability: "display" },
+  {key: "screensaver_camera_clock", label: "Show subtle clock", domain: "switch", default: false, section: "display", group_tier: "display", options: [], min: null, max: null, step: null, unit: "", capability: "display" },
 ];
 
 export const DEVICE_PREF_SPECS_MAP: Readonly<Record<string, DevicePrefSpecItem>> = Object.fromEntries(DEVICE_PREF_SPECS_CATALOG.map((s) => [s.key, s]));

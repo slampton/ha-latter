@@ -574,6 +574,7 @@ def build_area_context_payload(coordinator: Any) -> tuple[str, dict[str, Any]]:
         "doorbell_talk_state": coordinator.doorbell_talk_state,
         "broadcast_phrases": _build_broadcast_phrases_summary(coordinator),
         "doorbell_reply_phrases": _build_doorbell_reply_phrases_summary(coordinator),
+        "screensaver_cameras": coordinator.build_screensaver_cameras_wire(),
         "alert_id": coordinator.alert_id,
         "alert_title": coordinator.alert_title,
         "alert_message": coordinator.alert_message,
@@ -642,6 +643,7 @@ def build_area_context_payload(coordinator: Any) -> tuple[str, dict[str, Any]]:
         area_attrs["screensaver_photo_url"],
         area_ambient_wire,
         area_attrs["doorbell_reply_phrases"],
+        area_attrs["screensaver_cameras"],
     )
     area_attrs["rev"] = area_rev
     area_attrs["payload"] = area_payload

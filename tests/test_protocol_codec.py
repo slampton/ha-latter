@@ -34,12 +34,12 @@ class TestProtocolV1Contract(unittest.TestCase):
     def test_domain_field_counts_and_contiguous_indices(self) -> None:
         """Every Protocol v1 domain must have contiguous 3..COUNT-1 indices matching expected counts."""
         expected_counts = {
-            "area_context": 41,
+            "area_context": 42,
             "active_media": 21,
             "remote_config": 8,
             "weather_forecast": 15,
             "calendar_agenda": 4,
-            "device_prefs": 96,
+            "device_prefs": 98,
             "shortcuts": 6,
         }
         domains = self.schema.get("domains", {})

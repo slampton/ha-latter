@@ -15,11 +15,11 @@ from .protocol_specs import (
 
 DOMAIN: Final = "latter"
 INTEGRATION_VERSION: Final = "0.9.0"
-STUDIO_REV: Final[int] = 67
+STUDIO_REV: Final[int] = 68
 if int(STUDIO_CONTRACT["studio_rev"]) != STUDIO_REV:
     raise RuntimeError("const.py STUDIO_REV is out of sync with studio_contract.json")
 
-MIN_FIRMWARE_CORE_REV: Final = 2026121102
+MIN_FIRMWARE_CORE_REV: Final = 2026121201
 OUTBOX_ENTITY_SUFFIX: Final = "_system_rpc_outbox"
 OUTBOX_UNIQUE_ID_MARKER: Final = "/text_sensor/System: RPC Outbox"
 OUTBOX_ENTITY_NAME: Final = "System: RPC Outbox"
@@ -91,6 +91,9 @@ CONF_HOME_CATEGORIES: Final = "home_categories"
 CONF_CAMERA_VISIBLE_ENTITIES: Final = "camera_visible_entities"
 CONF_CAMERA_CAROUSEL_ENTITIES: Final = "camera_carousel_entities"
 CONF_CAMERA_PINNED_ENTITY: Final = "camera_pinned_entity"
+CONF_SCREENSAVER_CAMERA_ENTITY: Final = "screensaver_camera_entity"
+CONF_SCREENSAVER_CAMERA_GRID_ENTITIES: Final = "screensaver_camera_grid_entities"
+MAX_SCREENSAVER_CAMERA_GRID: Final = 4
 CONF_BROADCAST_SPEAKERS: Final = "broadcast_speakers"
 CONF_BROADCAST_PHRASES: Final = "broadcast_phrases"
 CONF_DOORBELL_REPLY_PHRASES: Final = "doorbell_reply_phrases"

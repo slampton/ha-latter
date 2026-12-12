@@ -176,8 +176,8 @@ async def test_p0_1_configured_unlock_entity_requires_pin_on_rpc(
     hass: Any, setup_latter_hub: Any
 ) -> None:
     """P0-1: Configured garage_entities & camera_configs[*].unlock_entity require perimeter PIN."""
-    assert STUDIO_REV == 67
-    assert MIN_FIRMWARE_CORE_REV == 2026121102
+    assert STUDIO_REV == 68
+    assert MIN_FIRMWARE_CORE_REV == 2026121201
     assert (
         is_sensitive_perimeter_action(
             "switch",
@@ -1040,4 +1040,120 @@ async def test_etag_and_if_none_match_on_artwork_and_wallpaper_views(
         assert r_art_304.headers.get("X-Latter-Cache") == "HIT"
     finally:
         clear_http_caches()
+        assert await hass.config_entries.async_unload(entry.entry_id) is True
+
+
+@pytest.mark.asyncio
+async def test_camera_view_screensaver_contract_and_wire_encoding(
+    hass: Any, setup_latter_hub: Any
+) -> None:
+    """D-104/D-119: Camera View screensaver prefs, area_context field 44, validation, groups & backup."""
+    from custom_components.latter.backup import DEVICE_CONFIG_EXPORT_KEYS
+    from custom_components.latter.const import (
+        CONF_SCREENSAVER_CAMERA_ENTITY,
+        CONF_SCREENSAVER_CAMERA_GRID_ENTITIES,
+    )
+    from custom_components.latter.groups.device_groups import (
+        GROUP_DISPLAY_DEVICE_KEYS,
+        default_group_baseline_config,
+        resolve_behavior_key_value,
+    )
+    from custom_components.latter.protocol_specs import DEVICE_PREF_SPEC_MAP
+    from custom_components.latter.select import _DISPLAY_TIER_B_SELECTS
+    from custom_components.latter.studio.device_commands import validate_device_camera_lists
+    from custom_components.latter.studio.payload import StudioCommandError
+    from custom_components.latter.studio.settings_cleaners import (
+        SettingsScopeError,
+        clean_device_settings,
+    )
+
+    assert "Camera View" in DEVICE_PREF_SPEC_MAP["screensaver_style"].options
+    assert DEVICE_PREF_SPEC_MAP["screensaver_camera_layout"].options == ("Grid", "Single")
+    assert DEVICE_PREF_SPEC_MAP["screensaver_camera_layout"].default == "Grid"
+    assert DEVICE_PREF_SPEC_MAP["screensaver_camera_clock"].default is False
+    assert "screensaver_camera_layout" in _DISPLAY_TIER_B_SELECTS
+    assert CONF_SCREENSAVER_CAMERA_ENTITY in DEVICE_CONFIG_EXPORT_KEYS
+    assert CONF_SCREENSAVER_CAMERA_GRID_ENTITIES in DEVICE_CONFIG_EXPORT_KEYS
+    assert CONF_SCREENSAVER_CAMERA_ENTITY in GROUP_DISPLAY_DEVICE_KEYS
+    assert CONF_SCREENSAVER_CAMERA_GRID_ENTITIES in GROUP_DISPLAY_DEVICE_KEYS
+
+    disp_base = default_group_baseline_config(include_display=True)
+    assert disp_base["screensaver_camera_layout"] == "Grid"
+    assert disp_base["screensaver_camera_clock"] is False
+    assert disp_base[CONF_SCREENSAVER_CAMERA_ENTITY] == ""
+    assert disp_base[CONF_SCREENSAVER_CAMERA_GRID_ENTITIES] == []
+    assert (
+        resolve_behavior_key_value(
+            {CONF_SCREENSAVER_CAMERA_ENTITY: "camera.front"},
+            CONF_SCREENSAVER_CAMERA_ENTITY,
+        )
+        == "camera.front"
+    )
+    assert resolve_behavior_key_value(
+        {
+            CONF_SCREENSAVER_CAMERA_GRID_ENTITIES: [
+                "camera.a",
+                "camera.b",
+                "camera.c",
+                "camera.d",
+                "camera.e",
+            ]
+        },
+        CONF_SCREENSAVER_CAMERA_GRID_ENTITIES,
+    ) == ["camera.a", "camera.b", "camera.c", "camera.d"]
+
+    cleaned = clean_device_settings(
+        {
+            "screensaver_style": "Camera View",
+            "screensaver_camera_layout": "Single",
+            "screensaver_camera_clock": True,
+            CONF_SCREENSAVER_CAMERA_ENTITY: "camera.front",
+            CONF_SCREENSAVER_CAMERA_GRID_ENTITIES: ["camera.front", "camera.back"],
+        }
+    )
+    assert cleaned["screensaver_style"] == "Camera View"
+    assert cleaned["screensaver_camera_layout"] == "Single"
+    assert cleaned["screensaver_camera_clock"] is True
+    assert cleaned[CONF_SCREENSAVER_CAMERA_ENTITY] == "camera.front"
+    assert cleaned[CONF_SCREENSAVER_CAMERA_GRID_ENTITIES] == ["camera.front", "camera.back"]
+
+    with pytest.raises(SettingsScopeError):
+        clean_device_settings({CONF_SCREENSAVER_CAMERA_ENTITY: "light.kitchen"})
+
+    global_cfg = {CONF_CAMERA_ENTITIES: ["camera.front", "camera.back"]}
+    validate_device_camera_lists(
+        {
+            CONF_SCREENSAVER_CAMERA_ENTITY: "camera.front",
+            CONF_SCREENSAVER_CAMERA_GRID_ENTITIES: ["camera.back", "camera.front"],
+        },
+        global_cfg,
+    )
+    with pytest.raises(StudioCommandError):
+        validate_device_camera_lists(
+            {CONF_SCREENSAVER_CAMERA_ENTITY: "camera.unknown"},
+            global_cfg,
+        )
+    with pytest.raises(StudioCommandError):
+        validate_device_camera_lists(
+            {CONF_SCREENSAVER_CAMERA_GRID_ENTITIES: ["camera.unknown"]},
+            global_cfg,
+        )
+
+    entry, _sys_obj, coord = await setup_latter_hub(hass)
+    try:
+        sys_cfg = get_global_config(hass)
+        sys_cfg[CONF_CAMERA_ENTITIES] = ["camera.front", "camera.back", "camera.garage"]
+        coord.update_device_config(
+            {
+                **coord.device_data,
+                CONF_SCREENSAVER_CAMERA_ENTITY: "camera.back",
+                CONF_SCREENSAVER_CAMERA_GRID_ENTITIES: ["camera.garage", "camera.front"],
+            }
+        )
+        assert coord.build_screensaver_cameras_wire() == "camera.back|camera.garage,camera.front"
+        _area_name, area_attrs = coord.get_area_context_payload()
+        fields = str(area_attrs["payload"]).split("\x1f")
+        assert len(fields) == 45
+        assert fields[44] == "camera.back|camera.garage,camera.front"
+    finally:
         assert await hass.config_entries.async_unload(entry.entry_id) is True

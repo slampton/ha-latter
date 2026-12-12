@@ -179,6 +179,9 @@
       "screensaver_clock_face": {
         "name": "Screensaver clock face"
       },
+      "screensaver_camera_layout": {
+        "name": "Screensaver camera layout"
+      },
       "auto_brightness_mode": {
         "name": "Auto-brightness mode"
       },

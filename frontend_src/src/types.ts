@@ -398,6 +398,8 @@ export interface DeviceConfig {
   camera_visible_entities?: string[];
   camera_carousel_entities?: string[];
   camera_pinned_entity?: string;
+  screensaver_camera_entity?: string;
+  screensaver_camera_grid_entities?: string[];
   camera_default_view?: string;
   camera_carousel_interval?: string;
   camera_framing?: string;

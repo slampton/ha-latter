@@ -1,6 +1,6 @@
 {
   "studio_contract": {
-    "studio_rev": 67,
+    "studio_rev": 68,
     "group_drift_exempt_keys": [
       "manual_brightness",
       "day_brightness",
@@ -1367,6 +1367,18 @@
       "label": "Overflow menu style",
       "section": "interface",
       "group_tier": "interface",
+      "unit": ""
+    },
+    "screensaver_camera_layout": {
+      "label": "Camera layout",
+      "section": "display",
+      "group_tier": "display",
+      "unit": ""
+    },
+    "screensaver_camera_clock": {
+      "label": "Show subtle clock",
+      "section": "display",
+      "group_tier": "display",
       "unit": ""
     }
   }

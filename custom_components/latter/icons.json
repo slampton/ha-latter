@@ -91,6 +91,9 @@
       "screensaver_clock_face": {
         "default": "mdi:clock-outline"
       },
+      "screensaver_camera_layout": {
+        "default": "mdi:view-grid-outline"
+      },
       "start_screen": {
         "default": "mdi:home-circle-outline"
       },

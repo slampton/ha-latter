@@ -214,6 +214,7 @@ DEVICE_SETTING_KEYS: Final[tuple[str, ...]] = (
     *DEVICE_BOOL_KEYS,
     "dock_items", "pinned_items", "pinned_page_titles", "broadcast_speaker_entities",
     "camera_visible_entities", "camera_carousel_entities", "camera_pinned_entity",
+    "screensaver_camera_entity", "screensaver_camera_grid_entities",
     "wallpaper_favorites", "wallpaper_cycle_minutes",
     "screensaver_photo_ids", "screensaver_cycle_minutes",
     "device_custom_color", "area_follow_dwell_s", "ble_ref_power",
@@ -1248,16 +1249,18 @@ def _clean_device_lists_and_shortcuts(incoming: Mapping[str, object], out: dict[
         ("broadcast_speaker_entities", "media_player.", MAX_BROADCAST_SPEAKERS),
         ("camera_visible_entities", "camera.", MAX_LIST_ITEMS),
         ("camera_carousel_entities", "camera.", MAX_LIST_ITEMS),
+        ("screensaver_camera_grid_entities", "camera.", 4),
     ):
         if key in incoming:
             out[key] = _domain_entity_list(incoming[key], prefix, limit, key)
-    if "camera_pinned_entity" in incoming:
-        pinned_cam = _text(incoming["camera_pinned_entity"])[:_MAX_ENTITY_ID_LEN]
-        if pinned_cam and not pinned_cam.startswith("camera."):
-            raise SettingsScopeError(
-                f"Expected a camera.* entity for camera_pinned_entity, got {pinned_cam}"
-            )
-        out["camera_pinned_entity"] = pinned_cam
+    for cam_key in ("camera_pinned_entity", "screensaver_camera_entity"):
+        if cam_key in incoming:
+            cam_ent = _text(incoming[cam_key])[:_MAX_ENTITY_ID_LEN]
+            if cam_ent and not cam_ent.startswith("camera."):
+                raise SettingsScopeError(
+                    f"Expected a camera.* entity for {cam_key}, got {cam_ent}"
+                )
+            out[cam_key] = cam_ent
 
 
 def _clean_text_pref_spec(key: str, raw_v: object) -> str:

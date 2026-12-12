@@ -352,7 +352,7 @@ async def test_dnd_allow_critical_and_doorbell_reply_phrases_wire_and_backup(
     coord.cached_area_payload = None
     _st, area_attrs = coord.get_area_context_payload()
     wire = area_attrs["payload"].split("\x1f")
-    assert len(wire) == 44
+    assert len(wire) == 45
     assert "Coming right out!" in wire[43]
     assert "Leave on bench" in wire[43]
 

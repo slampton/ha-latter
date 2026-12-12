@@ -40,6 +40,7 @@ CAPABILITY_GATED_ENTITIES: Final[tuple[tuple[str, str, str], ...]] = (
     ("select", "screensaver_mode", "display"),
     ("select", "screensaver_style", "display"),
     ("select", "screensaver_clock_face", "display"),
+    ("select", "screensaver_camera_layout", "display"),
     ("select", "auto_brightness_mode", "display"),
     ("select", "color_profile", "display"),
     ("select", "start_screen", "display"),

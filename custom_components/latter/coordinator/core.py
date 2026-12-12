@@ -86,6 +86,8 @@ from ..const import (
     CONF_PINNED_PAGE_TITLES,
     CONF_REMOTE_GROUPS,
     CONF_REMOTES_LIST,
+    CONF_SCREENSAVER_CAMERA_ENTITY,
+    CONF_SCREENSAVER_CAMERA_GRID_ENTITIES,
     CONF_SCREENSAVER_CYCLE_MINUTES,
     CONF_SCREENSAVER_PHOTO_COLLECTION,
     CONF_SCREENSAVER_PHOTO_IDS,
@@ -1718,6 +1720,29 @@ class LatterCoordinator:
     @property
     def pinned_camera_entity(self) -> str:
         return self.configured_camera_pinned_entity
+
+    @property
+    def configured_screensaver_camera_entity(self) -> str:
+        raw = str(
+            self._live_subentry().data.get(CONF_SCREENSAVER_CAMERA_ENTITY) or ""
+        ).strip()
+        return raw if raw and raw in self.visible_camera_entities else ""
+
+    @property
+    def configured_screensaver_camera_grid_entities(self) -> list[str]:
+        return self._dedup_scoped_ids(
+            self._live_subentry().data.get(CONF_SCREENSAVER_CAMERA_GRID_ENTITIES),
+            set(self.visible_camera_entities),
+            4,
+        )
+
+    def build_screensaver_cameras_wire(self) -> str:
+        """Encode optional Camera View screensaver camera picks as '<single>|<grid_csv>'."""
+        single = self.configured_screensaver_camera_entity
+        grid = self.configured_screensaver_camera_grid_entities
+        if not single and not grid:
+            return ""
+        return f"{single}|{','.join(grid)}"
 
     @property
     def system_broadcast_speakers(self) -> list[str]:

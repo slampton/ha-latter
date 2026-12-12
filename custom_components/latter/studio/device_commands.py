@@ -21,6 +21,8 @@ from ..const import (
     CONF_DEVICE_GROUP,
     CONF_DEVICE_REMOTE_GROUP,
     CONF_MA_PLAYER_ENTITY,
+    CONF_SCREENSAVER_CAMERA_ENTITY,
+    CONF_SCREENSAVER_CAMERA_GRID_ENTITIES,
     CONF_SCREENSAVER_CYCLE_MINUTES,
     CONF_SCREENSAVER_PHOTO_COLLECTION,
     CONF_SCREENSAVER_PHOTO_IDS,
@@ -106,9 +108,15 @@ def validate_device_camera_lists(
         CONF_CAMERA_VISIBLE_ENTITIES in updates
         or CONF_CAMERA_CAROUSEL_ENTITIES in updates
         or CONF_CAMERA_PINNED_ENTITY in updates
+        or CONF_SCREENSAVER_CAMERA_ENTITY in updates
+        or CONF_SCREENSAVER_CAMERA_GRID_ENTITIES in updates
     ):
         system_cameras = set(sys_view["camera_entities"])
-        for key in (CONF_CAMERA_VISIBLE_ENTITIES, CONF_CAMERA_CAROUSEL_ENTITIES):
+        for key in (
+            CONF_CAMERA_VISIBLE_ENTITIES,
+            CONF_CAMERA_CAROUSEL_ENTITIES,
+            CONF_SCREENSAVER_CAMERA_GRID_ENTITIES,
+        ):
             if key not in updates:
                 continue
             for cam_id in updates[key]:
@@ -117,12 +125,13 @@ def validate_device_camera_lists(
                         "not_found",
                         f"Camera '{cam_id}' is not configured in System shared entities",
                     )
-        pinned_cam = str(updates.get(CONF_CAMERA_PINNED_ENTITY) or "").strip()
-        if pinned_cam and pinned_cam not in system_cameras:
-            raise StudioCommandError(
-                "not_found",
-                f"Camera '{pinned_cam}' is not configured in System shared entities",
-            )
+        for cam_key in (CONF_CAMERA_PINNED_ENTITY, CONF_SCREENSAVER_CAMERA_ENTITY):
+            cam_ent = str(updates.get(cam_key) or "").strip()
+            if cam_ent and cam_ent not in system_cameras:
+                raise StudioCommandError(
+                    "not_found",
+                    f"Camera '{cam_ent}' is not configured in System shared entities",
+                )
     if CONF_BROADCAST_SPEAKER_ENTITIES in updates:
         system_speakers = set(sys_view["broadcast_speakers"])
         for spk_id in updates[CONF_BROADCAST_SPEAKER_ENTITIES]:

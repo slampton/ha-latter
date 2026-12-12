@@ -258,6 +258,8 @@ export const GROUP_DISPLAY_NON_PREF_KEYS: ReadonlyArray<string> = [
   "screensaver_photo_collection",
   "screensaver_cycle_minutes",
   "screensaver_shuffle",
+  "screensaver_camera_entity",
+  "screensaver_camera_grid_entities",
   "device_custom_color",
 ];
 

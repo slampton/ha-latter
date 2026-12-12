@@ -42,6 +42,7 @@ _DISPLAY_TIER_B_SELECTS: tuple[str, ...] = (
     "bedtime_display",
     "music_auto_open",
     "screensaver_clock_face",
+    "screensaver_camera_layout",
 )
 
 

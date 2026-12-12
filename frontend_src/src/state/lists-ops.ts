@@ -454,6 +454,19 @@ export function toggleVisibleCameraOp(
     if (getPinnedCameraOp(store) === cleanId) {
       setPinnedCameraOp(store, "");
     }
+    const rawSsCam = String(store.state?.config?.screensaver_camera_entity || "").trim();
+    if (rawSsCam === cleanId) {
+      store.entity.stageDeviceSetting("screensaver_camera_entity", "");
+    }
+    const rawSsGrid = Array.isArray(store.state?.config?.screensaver_camera_grid_entities)
+      ? store.state.config.screensaver_camera_grid_entities
+          .map((c) => String(c || "").trim())
+          .filter(Boolean)
+      : [];
+    if (rawSsGrid.length > 0 && rawSsGrid.includes(cleanId)) {
+      const prunedGrid = rawSsGrid.filter((id) => next.includes(id));
+      store.entity.stageDeviceSetting("screensaver_camera_grid_entities", prunedGrid);
+    }
   }
 }
 

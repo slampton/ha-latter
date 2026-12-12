@@ -40,6 +40,8 @@ from ..const import (
     CONF_NATIVE_BLE_TRACKING,
     CONF_PINNED_ITEMS,
     CONF_PINNED_PAGE_TITLES,
+    CONF_SCREENSAVER_CAMERA_ENTITY,
+    CONF_SCREENSAVER_CAMERA_GRID_ENTITIES,
     CONF_SCREENSAVER_CYCLE_MINUTES,
     CONF_SCREENSAVER_PHOTO_COLLECTION,
     CONF_SCREENSAVER_PHOTO_MODE,
@@ -68,6 +70,7 @@ from ..const import (
     DEFAULT_WALLPAPER_CYCLE_MINUTES,
     DEFAULT_WALLPAPER_MODE,
     DOMAIN,
+    MAX_SCREENSAVER_CAMERA_GRID,
     MIN_FIRMWARE_CORE_REV,
 )
 from ..hub_registry import (
@@ -165,6 +168,8 @@ GROUP_DISPLAY_DEVICE_KEYS: Final[tuple[str, ...]] = (
     CONF_SCREENSAVER_PHOTO_COLLECTION,
     CONF_SCREENSAVER_CYCLE_MINUTES,
     CONF_SCREENSAVER_SHUFFLE,
+    CONF_SCREENSAVER_CAMERA_ENTITY,
+    CONF_SCREENSAVER_CAMERA_GRID_ENTITIES,
     CONF_DEVICE_CUSTOM_COLOR,
     *tuple(s.key for s in DEVICE_PREF_SPECS if s.group_tier == "display"),
 )
@@ -208,6 +213,8 @@ _DISPLAY_CAPABILITY_NON_PREF_KEYS: Final[frozenset[str]] = frozenset(
         CONF_SCREENSAVER_PHOTO_COLLECTION,
         CONF_SCREENSAVER_CYCLE_MINUTES,
         CONF_SCREENSAVER_SHUFFLE,
+        CONF_SCREENSAVER_CAMERA_ENTITY,
+        CONF_SCREENSAVER_CAMERA_GRID_ENTITIES,
         CONF_DEVICE_CUSTOM_COLOR,
         *GROUP_INTERFACE_NON_PREF_KEYS,
     }
@@ -283,6 +290,8 @@ def default_group_baseline_config(
                 CONF_SCREENSAVER_PHOTO_COLLECTION: DEFAULT_SCREENSAVER_PHOTO_COLLECTION,
                 CONF_SCREENSAVER_CYCLE_MINUTES: DEFAULT_SCREENSAVER_CYCLE_MINUTES,
                 CONF_SCREENSAVER_SHUFFLE: DEFAULT_SCREENSAVER_SHUFFLE,
+                CONF_SCREENSAVER_CAMERA_ENTITY: "",
+                CONF_SCREENSAVER_CAMERA_GRID_ENTITIES: [],
                 CONF_DEVICE_CUSTOM_COLOR: "#3898FF",
             }
         )
@@ -370,6 +379,11 @@ def _resolve_display_key_value(data: Mapping[str, Any], key: str) -> tuple[bool,
         val = raw_sm if raw_sm in ("off", "single", "collection", "custom") else DEFAULT_SCREENSAVER_PHOTO_MODE
     elif key == CONF_SCREENSAVER_SHUFFLE:
         val = _coerce_bool_field(data.get(key, DEFAULT_SCREENSAVER_SHUFFLE))
+    elif key == CONF_SCREENSAVER_CAMERA_ENTITY:
+        raw_cam = str(data.get(key) or "").strip()
+        val = raw_cam if raw_cam.startswith("camera.") else ""
+    elif key == CONF_SCREENSAVER_CAMERA_GRID_ENTITIES:
+        val = _dedup_prefixed_list(data.get(key), "camera.", MAX_SCREENSAVER_CAMERA_GRID)
     elif key == CONF_DEVICE_CUSTOM_COLOR:
         raw_c = str(data.get(key) or "").strip().upper()
         val = raw_c if raw_c.startswith("#") and len(raw_c) == _HEX_COLOR_LEN else "#3898FF"

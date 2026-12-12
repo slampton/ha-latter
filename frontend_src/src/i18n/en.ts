@@ -1219,6 +1219,8 @@ export const EN_STRINGS = {
   "groups.pool_collection_prefix": "Collection: {name}",
   "groups.pool_photo_prefix": "Photo: {name}",
   "groups.screensaver_pool_label": "Photo frame source",
+  "groups.screensaver_camera_entity_label": "Screensaver camera",
+  "groups.screensaver_camera_grid_label": "Grid cameras",
   "groups.wallpaper_pool_label": "Wallpaper source",
   "confirm.reset_dock.title": "Reset App Dock to default?",
   "confirm.reset_dock.body":
@@ -1434,6 +1436,25 @@ export const EN_STRINGS = {
   "dev_display.exit_screensaver_btn": "Exit screensaver",
   "dev_display.screensaver_photo_clock_desc":
     "Draws a compact subtle clock in the corner while displaying photos.",
+  "dev_display.screensaver_camera_clock_desc":
+    "Draws a compact subtle clock in the corner while displaying live cameras.",
+  "dev_display.screensaver_camera_empty":
+    "No cameras are configured for this Device. Screensaver falls back to Clock face until a camera is added.",
+  "dev_display.screensaver_camera_configure": "Configure cameras",
+  "dev_display.screensaver_camera_layout_grid": "2×2 grid",
+  "dev_display.screensaver_camera_layout_single": "Single camera",
+  "dev_display.screensaver_camera_single_label": "Camera",
+  "dev_display.screensaver_camera_single_desc":
+    "Leave on Automatic to follow the pinned or first visible camera.",
+  "dev_display.screensaver_camera_single_auto": "Automatic (pinned or first)",
+  "dev_display.screensaver_camera_grid_label": "Grid cameras",
+  "dev_display.screensaver_camera_grid_auto": "Automatic (first 4 visible)",
+  "dev_display.screensaver_camera_grid_custom": "Custom (pick up to 4)",
+  "dev_display.screensaver_camera_slot_0": "Top-left",
+  "dev_display.screensaver_camera_slot_1": "Top-right",
+  "dev_display.screensaver_camera_slot_2": "Bottom-left",
+  "dev_display.screensaver_camera_slot_3": "Bottom-right",
+  "dev_display.screensaver_camera_slot_empty": "Empty",
   "dev_display.screensaver_match_active_label": "Match active brightness",
   "dev_display.screensaver_match_active_desc":
     "Uses the current screen brightness while the screensaver is active. Turn off to set a dedicated dim level.",
@@ -1735,6 +1756,8 @@ export const PREF_LABELS: Readonly<Record<string, string>> = {
   screensaver_mode: "Screensaver mode",
   screensaver_style: "Screensaver style",
   screensaver_clock_face: "Screensaver clock face",
+  screensaver_camera_layout: "Camera layout",
+  screensaver_camera_clock: "Show subtle clock",
   screensaver_brightness: "Screensaver brightness",
   screensaver_photo_clock: "Show subtle clock",
   bedtime_active: "Bedtime mode",
@@ -1843,6 +1866,8 @@ export const PREF_LABELS: Readonly<Record<string, string>> = {
   camera_visible_entities: "Visible cameras",
   camera_carousel_entities: "Carousel cameras",
   camera_pinned_entity: "Pinned camera",
+  screensaver_camera_entity: "Screensaver camera",
+  screensaver_camera_grid_entities: "Screensaver grid cameras",
 };
 
 /**
@@ -1872,6 +1897,7 @@ export const PREF_OPTION_LABELS: Readonly<Record<string, string>> = {
   "Screen Off": "Screen off",
   "Ambient Clock": "Ambient clock",
   "Photo Frame": "Photo frame",
+  "Camera View": "Camera view",
   Aurora: "Aurora",
   Starfield: "Starfield",
   "Digital Rain": "Digital rain",
@@ -1920,7 +1946,7 @@ export const PREF_OPTION_LABELS: Readonly<Record<string, string>> = {
   "Hybrid Ring": "Hybrid ring",
   Chronograph: "Chronograph",
   "Poster Stack": "Poster stack",
-  "Nixie Glow": "Nixie glow",
+  "Nixie Tube": "Nixie tube",
   "Word Clock": "Word clock",
   "Live Weather": "Live weather",
   "12-Hour (AM/PM)": "12-hour (AM/PM)",
