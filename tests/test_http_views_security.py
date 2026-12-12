@@ -790,26 +790,40 @@ async def test_real_aiohttp_client_http_views_end_to_end(
 
 @pytest.mark.asyncio
 async def test_adversarial_cross_device_replay_query_tamper_and_upload_unauth(
-    hass: Any, setup_latter_hub: Any, monkeypatch: pytest.MonkeyPatch
+    hass: Any,
+    setup_latter_hub: Any,
+    make_esphome_device: Any,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Reject cross-device signature replay, query parameter tampering, and unauthenticated uploads."""
     from custom_components.latter.const import CONF_DEVICE_SLUG, CONF_ESPHOME_DEVICE_ID, SUBENTRY_DEVICE
     from custom_components.latter.http.camera_views import LatterCameraAudioStreamView
-    from tests.helpers import make_subentry, register_device
+    from tests.helpers import make_subentry
 
     install_camera_mocks(monkeypatch)
-    entry, sys_obj, coord_a = await setup_latter_hub(hass)
-    dev_b = register_device(
-        hass, config_entry_id="esphome_b", entry_domain="esphome", name="Desk Display"
+    entry, _sys_obj_init, _coord_a_init = await setup_latter_hub(hass)
+    dev_b, mac_b = make_esphome_device(
+        hass,
+        slug="desk_b",
+        mac="aa:bb:cc:dd:ee:02",
+        name="Desk Display",
+        stationary=1,
     )
     sub_b = make_subentry(
         subentry_id="sub_desk_b",
         subentry_type=SUBENTRY_DEVICE,
         title="Desk Display",
-        data={CONF_ESPHOME_DEVICE_ID: dev_b.id, CONF_DEVICE_SLUG: "desk_b"},
+        unique_id=mac_b,
+        data={
+            CONF_ESPHOME_DEVICE_ID: dev_b.id,
+            "mac": mac_b,
+            CONF_DEVICE_SLUG: "desk_b",
+        },
     )
     hass.config_entries.async_add_subentry(entry, sub_b)
     await hass.async_block_till_done()
+    sys_obj = entry.runtime_data
+    coord_a = sys_obj.coordinators["sub_pocket"]
     coord_b = sys_obj.coordinators["sub_desk_b"]
 
     get_global_config(hass)[CONF_CAMERA_ENTITIES] = ["camera.porch"]
