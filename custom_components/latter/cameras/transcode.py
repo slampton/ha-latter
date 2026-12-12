@@ -825,6 +825,16 @@ class MjpegStreamParser:
                 del self._buf[:soi]
 
             eoi = self._buf.find(b"\xff\xd9", _EOI_MARKER_LEN)
+            search_limit = eoi if eoi != -1 else len(self._buf)
+            b_pos = self._buf.find(b"\r\n--", _EOI_MARKER_LEN, search_limit)
+            if b_pos != -1:
+                h_end = self._buf.find(b"\r\n\r\n", b_pos + 4, search_limit)
+                if h_end != -1:
+                    line_start = self._buf.rfind(b"\r\n--", _EOI_MARKER_LEN, h_end)
+                    hdr_slice = self._buf[line_start:h_end].lower()
+                    if b"content-type:" in hdr_slice or b"content-length:" in hdr_slice:
+                        del self._buf[: line_start + 2]
+                        continue
             if eoi == -1:
                 if len(self._buf) > self._max_frame_bytes:
                     self._buf.clear()

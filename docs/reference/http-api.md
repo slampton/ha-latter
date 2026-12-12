@@ -20,7 +20,7 @@ Latter stores a 256-bit HMAC secret in `.storage/latter.site` (rotatable anytime
 | **Doorbell camera audio** | Exact-expiry HMAC | 10 minutes | `camera_audio:<entity_id>\|<nr>\|<fmt>` |
 | **Studio photo upload** | HA Admin `Bearer` | Current admin session | `requires_auth = True` + `hass_user.is_admin` |
 
-Day-bucketed signatures stay identical throughout a UTC day so Protocol v3 content hashes remain stable and devices avoid redundant image downloads. LAN IPv4 addresses are resolved asynchronously via `homeassistant.components.network.async_get_source_ip` (zero blocking sockets on the event loop) so ESP32 clients never hit `.local` mDNS names.
+Day-bucketed signatures stay identical throughout a UTC day so Protocol v1 content hashes remain stable and devices avoid redundant image downloads. LAN IPv4 addresses are resolved asynchronously via `homeassistant.components.network.async_get_source_ip` (zero blocking sockets on the event loop) so ESP32 clients never hit `.local` mDNS names.
 
 ---
 

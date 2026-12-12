@@ -195,7 +195,7 @@ async def test_resolve_camera_capabilities_and_singleton_lifecycle(
 async def test_stage2_manifest_video_caps_studio_and_http_streaming(
     hass: Any, setup_latter_hub: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """End-to-end Stage 2 test: P4 video manifest, Studio payload/commands, area_context v3, and HTTP stream/grid."""
+    """End-to-end Stage 2 test: P4 video manifest, Studio payload/commands, area_context v1, and HTTP stream/grid."""
     entry, _sys_obj, coord = await setup_latter_hub(hass)
     try:
         # S3 default manifest has hw_jpeg=False, 5/2 fps
@@ -206,7 +206,7 @@ async def test_stage2_manifest_video_caps_studio_and_http_streaming(
         # P4 AC manifest unlocks hw_jpeg=True, 800x480, 15/8 fps
         coord._runtime.hello_manifest = {
             "v": 2,
-            "contract": 3,
+            "contract": 1,
             "w": 800,
             "h": 480,
             "shape": "square",
@@ -487,7 +487,7 @@ async def test_stage2_manifest_video_caps_studio_and_http_streaming(
 
         coord._runtime.hello_manifest = {
             "v": 2,
-            "contract": 3,
+            "contract": 1,
             "w": 466,
             "h": 466,
             "shape": "circle",

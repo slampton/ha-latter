@@ -641,7 +641,7 @@ class TestActivityCard(unittest.TestCase):
         self.assertEqual(p(True, ""), (0, ""))
 
     def test_defaults_match_the_protocol_and_the_setting_is_everywhere(self) -> None:
-        protocol = json.loads((LATTER_DIR / "protocol_v3.json").read_text(encoding="utf-8"))
+        protocol = json.loads((LATTER_DIR / "protocol_v1.json").read_text(encoding="utf-8"))
         self.assertEqual(protocol["defaults"]["activity_card"], "1")
         self.assertEqual(protocol["defaults"]["activity_sources"], ",".join(self.policy.ACTIVITY_SOURCE_KEYS))
         const_src = (LATTER_DIR / "const.py").read_text(encoding="utf-8")

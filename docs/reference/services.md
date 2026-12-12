@@ -49,11 +49,11 @@ Admin-only action that resets `target_device` (**required**; never falls back to
 - `latter_options` (`true` default): resets Studio per-device settings back to onboarding defaults while preserving the bound ESPHome device, MAC, slug, and Music Assistant player link.
 
 ### `latter.navigate`
-Switches one or more Latter displays to any canonical Protocol v3 page or subpage route (`home`, `app:home`, `app:settings`, `quick_actions`, or any route token from `catalogs.shortcut_routes` such as `cameras:grid`, `weather:forecast`, `music:lyrics`, `home_hub:thermostat`, `area:light`, `time:timers`, or `settings:display|interface|audio|power|presence|system|update|info`; requires firmware core rev `2026112201+`).
+Switches one or more Latter displays to any canonical Protocol v1 page or subpage route (`home`, `app:home`, `app:settings`, `quick_actions`, or any route token from `catalogs.shortcut_routes` such as `cameras:grid`, `weather:forecast`, `music:lyrics`, `home_hub:thermostat`, `area:light`, `time:timers`, or `settings:display|interface|audio|power|presence|system|update|info`; requires firmware core rev `2026112201+`).
 
 | Field | Type | Default | Notes |
 | :--- | :--- | :--- | :--- |
-| `route` | string | **required** | Canonical Latter route token (validated against `protocol_v3.json`; unknown routes raise `ServiceValidationError`) |
+| `route` | string | **required** | Canonical Latter route token (validated against `protocol_v1.json`; unknown routes raise `ServiceValidationError`) |
 | `wake` | bool | `true` | Sends `nav:<route>` when `true` or `nav_silent:<route>` when `false`; **Bedtime Mode** (`bedtime_active`) always forces `nav_silent:<route>` so bedroom displays stay dark |
 | `target_device` | string | — | Device slug, device ID, `all`, `occupied_areas`, or `person.<id>`. Multi-target calls skip sleeping/offline displays without aborting; explicit single-device calls raise an error if offline |
 
@@ -73,7 +73,7 @@ Bound ESPHome displays emit compact chunked frames on `sensor.<node>_system_rpc_
 
 | Category | Wire RPC Method | Summary |
 | :--- | :--- | :--- |
-| **Lifecycle & Telemetry** | `device_hello` | Registers `contract=3`, `boot_id`, Hardware Manifest v2, `prefs_seq`, and `dirty_prefs`, mints a per-boot HMAC PIN session key, and pushes fresh Protocol v3 domains. |
+| **Lifecycle & Telemetry** | `device_hello` | Registers `contract=1`, `boot_id`, Hardware Manifest v2, `prefs_seq`, and `dirty_prefs`, mints a per-boot HMAC PIN session key, and pushes fresh Protocol v1 domains. |
 | | `device_telemetry` | Streams on-demand internal SRAM, PSRAM low-water, BLE radio state, profiler state, and `[PROF:LINK]` metrics into Studio's `live.telemetry`. |
 | | `display_state` | Reports live `power_state`, `brightness_pct`, and `screensaver_active` for `light.<slug>_screen` and `switch.<slug>_screensaver`. |
 | | `timer_alarm_state` | Reports `timer_running`, `timer_paused`, `remaining_sec`, `ringing`, and stopwatch state for Tier 2 timer/alarm entities and Studio Overview. |
@@ -89,7 +89,7 @@ Bound ESPHome displays emit compact chunked frames on `sensor.<node>_system_rpc_
 | | `area_action` | Executes Area or Home Hub (`home_hub.alarm`, `home_hub.thermostat`, `home_hub.lock`, `home_hub.garage`, `home_hub.vacuum`) control actions. |
 | | `set_active_area` | Bound-device counterpart of `latter.set_active_area`. |
 | | `shortcut_action` | Executes an `(entity_id, action)` pair strictly allowlisted on the calling Device's `dock_items` or `pinned_items`. |
-| **Calendar & Intercom** | `calendar_fetch` | Fetches and deduplicates up to 64 structured events across configured Site calendars (`[start_date .. end_date]`, up to 60 days) and pushes chunks via `latter_set_calendar_view`. |
+| **Calendar & Intercom** | `calendar_fetch` | Fetches and deduplicates up to 128 structured events across configured Site calendars (`[start_date .. end_date]`, up to 60 days) and pushes chunks via `latter_set_calendar_view`. |
 | | `calendar_create_event` | Creates a timed, all-day, or RFC 5545 recurring (`rrule`) event on a writable configured Site calendar. |
 | | `calendar_delete_event` | Deletes an event (or recurring instance) on a writable configured Site calendar. |
 | | `intercom_broadcast` | Bound-device counterpart of `latter.intercom_broadcast` from the Home Hub **Broadcast** tab. |

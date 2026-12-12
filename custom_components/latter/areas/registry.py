@@ -226,7 +226,7 @@ def normalize_ambient_lux(
 
 
 def format_ambient_lux(lux: float) -> str:
-    """Format a lux reading compactly for Protocol v3 and Studio (`0`, `5.6`, `42`)."""
+    """Format a lux reading compactly for Protocol v1 and Studio (`0`, `5.6`, `42`)."""
     if not math.isfinite(lux) or lux < _MIN_REPORTED_LUX:
         return "0"
     clamped = min(_MAX_CLAMPED_LUX, float(lux))
@@ -603,7 +603,7 @@ def resolve_area_ambient_light(
     latter_dev_ids: set[str] | frozenset[str] | None = None,
     lux_choices: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    """Resolve active Area illuminance reading and calibrated Protocol v3 `area_ambient_light` payload."""
+    """Resolve active Area illuminance reading and calibrated Protocol v1 `area_ambient_light` payload."""
     cfg = area_illuminance_settings(hass, area_id)
     configured_ent = str(cfg["entity_id"] or "auto")
     out: dict[str, Any] = {
@@ -646,7 +646,7 @@ def apply_ambient_light_deadband(
     *,
     deadband_pct: int = AMBIENT_LIGHT_DEADBAND_PCT,
 ) -> tuple[str, int | None, str]:
-    """Suppress minor ambient-lux jitter within the same Area to keep Protocol v3 quiet."""
+    """Suppress minor ambient-lux jitter within the same Area to keep Protocol v1 quiet."""
     prev_area, prev_pct, _prev_wire = prev
     if (
         area_id != prev_area

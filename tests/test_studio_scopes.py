@@ -26,7 +26,7 @@ reset_policy = device_groups
 
 
 class TestShortcutPolicy(unittest.TestCase):
-    """dock_items and pinned_items share one Universal Shortcut Engine across Protocol v3, HA, and Studio."""
+    """dock_items and pinned_items share one Universal Shortcut Engine across Protocol v1, HA, and Studio."""
 
     def test_normalize_dock_and_pinned_lists(self) -> None:
         dock_out = settings.normalize_dock_items(
@@ -100,7 +100,7 @@ class TestShortcutPolicy(unittest.TestCase):
                 settings.clean_device_settings({"pinned_items": bad_pinned})
 
     def test_one_default_and_route_catalog_in_both_repos(self) -> None:
-        protocol_json = json.loads((LATTER_DIR / "protocol_v3.json").read_text(encoding="utf-8"))
+        protocol_json = json.loads((LATTER_DIR / "protocol_v1.json").read_text(encoding="utf-8"))
         default_routes = protocol_json["defaults"]["dock_routes"]
         self.assertEqual(settings.DEFAULT_DOCK_ROUTES, default_routes)
         const_src = (LATTER_DIR / "const.py").read_text(encoding="utf-8")
@@ -247,7 +247,7 @@ class TestShortcutPolicy(unittest.TestCase):
         self.assertEqual(settings.normalize_pinned_page_titles("not_a_dict", strict=False), {})
 
     def test_media_handoff_is_one_latter_setting(self) -> None:
-        protocol_json = json.loads((LATTER_DIR / "protocol_v3.json").read_text(encoding="utf-8"))
+        protocol_json = json.loads((LATTER_DIR / "protocol_v1.json").read_text(encoding="utf-8"))
         studio_contract = json.loads((LATTER_DIR / "studio_contract.json").read_text(encoding="utf-8"))
         self.assertNotIn(
             "handoff_media", studio_contract["ha_services"]["set_active_area"]["fields"]

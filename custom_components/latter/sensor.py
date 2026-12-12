@@ -499,6 +499,7 @@ class LatterBleDistanceSensor(_BaseLatterSensor):
     _attr_device_class = SensorDeviceClass.DISTANCE
     _attr_state_class = SensorStateClass.MEASUREMENT
     _attr_suggested_display_precision = 1
+    _unrecorded_attributes = _PRESENCE_UNRECORDED_ATTRS
 
     def __init__(self, coordinator: LatterCoordinator) -> None:
         """Initialize BLE distance sensor."""
@@ -683,6 +684,7 @@ class LatterPersonBleDistanceSensor(_BaseLatterPersonSensor):
     _attr_device_class = SensorDeviceClass.DISTANCE
     _attr_state_class = SensorStateClass.MEASUREMENT
     _attr_suggested_display_precision = 1
+    _unrecorded_attributes = _PRESENCE_UNRECORDED_ATTRS
 
     def __init__(self, hass: HomeAssistant, person_entity: str) -> None:
         """Initialize person BLE distance sensor."""

@@ -1,4 +1,4 @@
-"""Synchronous Protocol v3 camera capability bitmask and Studio metadata resolver."""
+"""Synchronous Protocol v1 camera capability bitmask and Studio metadata resolver."""
 
 from __future__ import annotations
 
@@ -105,7 +105,7 @@ def resolve_camera_capabilities(
     camera_config: Mapping[str, Any] | None = None,
     pinned_entity: str = "",
 ) -> dict[str, Any]:
-    """Compute Protocol v3 camera `caps` bitmask and Studio capability metadata synchronously."""
+    """Compute Protocol v1 camera `caps` bitmask and Studio capability metadata synchronously."""
     cam_ent = (camera_entity_id or "").strip()
     state = hass.states.get(cam_ent) if cam_ent else None
     attrs: Mapping[str, Any] = state.attributes if state is not None else {}

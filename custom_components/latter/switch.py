@@ -222,7 +222,7 @@ class LatterScreensaverSwitch(_BaseLatterSwitch):
 
 
 class LatterPrefSwitch(_BaseLatterSwitch):
-    """Sleep-safe switch backed directly by a Protocol v3 `device_prefs` boolean key."""
+    """Sleep-safe switch backed directly by a Protocol v1 `device_prefs` boolean key."""
 
     def __init__(
         self,

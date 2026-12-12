@@ -738,6 +738,7 @@ class LatterBleFabric:
         self._trackers_by_ibeacon_uuid.clear()
         self._trackers_by_eddystone.clear()
         self._fallback_trackers.clear()
+        invalidate_area_fusion_index(self.hass)
         if not self._occupancy_listeners and self._unsub_sensor_events is not None:
             self._unsub_sensor_events()
             self._unsub_sensor_events = None

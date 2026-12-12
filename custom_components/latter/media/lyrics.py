@@ -14,7 +14,7 @@ from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
 
 from ..identity import esphome_service
-from ..protocol_codec import escape_v3_subfield, unescape_v3_subfield, utf8_safe_truncate
+from ..protocol_codec import escape_proto_subfield, unescape_proto_subfield, utf8_safe_truncate
 from .linking import resolve_ma_counterpart_entity, safe_int
 from .ma_backend import (
     async_fetch_native_get_queue_dict,
@@ -245,7 +245,7 @@ def _normalize_search_metadata(
     fallbacks: tuple[str, str, str],
 ) -> tuple[str, str, str, str, str, str]:
     fallback_title, fallback_artist, fallback_album = fallbacks
-    parts = [unescape_v3_subfield(p.strip()) for p in search.split("|")]
+    parts = [unescape_proto_subfield(p.strip()) for p in search.split("|")]
     title = parts[0] if len(parts) >= 1 and parts[0] else ""
     artist = parts[1] if len(parts) >= _SEARCH_ARTIST_IDX and parts[1] else ""
     album = parts[2] if len(parts) >= _SEARCH_ALBUM_IDX and parts[2] else ""
@@ -457,7 +457,7 @@ def build_lyrics_track_key(title: str, artist: str) -> str:
     if not clean_title:
         return ""
     clean_artist = str(artist or "").strip()
-    return f"{escape_v3_subfield(clean_title)}|{escape_v3_subfield(clean_artist)}"
+    return f"{escape_proto_subfield(clean_title)}|{escape_proto_subfield(clean_artist)}"
 
 
 async def async_fetch_track_lyrics(

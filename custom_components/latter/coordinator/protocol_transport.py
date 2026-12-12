@@ -1,4 +1,4 @@
-"""Protocol v3 payload packing, dirty-domain push transport, beacon UUID, and calendar window pushes."""
+"""Protocol v1 payload packing, dirty-domain push transport, beacon UUID, and calendar window pushes."""
 
 from __future__ import annotations
 
@@ -105,7 +105,7 @@ def build_shortcuts_payload(
     coord: LatterCoordinator,
     packer: DomainPayloadPacker,
 ) -> tuple[int, tuple[str, ...]]:
-    """Build and pack the Protocol v3 `shortcuts` domain frames."""
+    """Build and pack the Protocol v1 `shortcuts` domain frames."""
     dock_wire = resolve_shortcut_wire_items(
         coord.hass, coord.dock_items, max_len=MAX_DOCK_ITEMS
     )
@@ -127,7 +127,7 @@ def build_device_prefs_payload(
     acked_boot_id: int,
     acked_client_seq: int,
 ) -> tuple[int, dict[str, Any]]:
-    """Build and pack the Protocol v3 `device_prefs` domain payload."""
+    """Build and pack the Protocol v1 `device_prefs` domain payload."""
     eff_seq = max(1, coord.prefs_seq)
     fields = pack_device_prefs_fields(
         eff_seq,
@@ -156,7 +156,7 @@ def build_device_prefs_payload(
 
 
 def repack_cached_weather_domain(coord: LatterCoordinator) -> None:
-    """Re-pack cached weather attributes into a fresh Protocol v3 `weather_forecast` frame."""
+    """Re-pack cached weather attributes into a fresh Protocol v1 `weather_forecast` frame."""
     wa = coord.weather_attributes
     if not wa or "condition" not in wa:
         return
@@ -185,7 +185,7 @@ def repack_cached_weather_domain(coord: LatterCoordinator) -> None:
 def collect_priority_domain_pairs(
     coord: LatterCoordinator,
 ) -> tuple[tuple[str, str], ...]:
-    """Collect priority structural Protocol v3 domain payloads."""
+    """Collect priority structural Protocol v1 domain payloads."""
     prefs_pair = (
         "device_prefs",
         str(coord.get_device_prefs_payload()[1].get("payload") or ""),
@@ -208,7 +208,7 @@ def collect_priority_domain_pairs(
 def collect_feed_domain_pairs(
     coord: LatterCoordinator,
 ) -> tuple[tuple[str, str], ...]:
-    """Collect secondary telemetry/feed Protocol v3 domain payloads."""
+    """Collect secondary telemetry/feed Protocol v1 domain payloads."""
     if not coord.has_display:
         return ()
     return (
@@ -277,7 +277,7 @@ async def async_push_shortcuts_frames(
     shortcuts_frames: tuple[str, ...],
     last_pushed: dict[str, str],
 ) -> bool:
-    """Push chunked Protocol v3 `shortcuts` frames to `esphome.<svc>`, aborting on disconnect."""
+    """Push chunked Protocol v1 `shortcuts` frames to `esphome.<svc>`, aborting on disconnect."""
     shortcuts_sig = "\n".join(shortcuts_frames)
     if not shortcuts_frames or last_pushed.get("shortcuts") == shortcuts_sig:
         return True
@@ -302,7 +302,7 @@ async def async_push_shortcuts_frames(
     return True
 
 
-async def async_push_dirty_v3_domains(
+async def async_push_dirty_proto_domains(
     coord: LatterCoordinator,
     *,
     lock: asyncio.Lock,
@@ -312,10 +312,10 @@ async def async_push_dirty_v3_domains(
     invalidate_prefs_cache: Callable[[], None],
     force_domains: set[str] | None = None,
 ) -> None:
-    """Push dirty Protocol v3 domain frames serialized per Device, aborting on disconnect."""
+    """Push dirty Protocol v1 domain frames serialized per Device, aborting on disconnect."""
     if is_cleaned_up() or coord.is_ble_tag or not (
         svc := esphome_service(
-            coord.hass, coord.esphome_device_id, "latter_push_v3"
+            coord.hass, coord.esphome_device_id, "latter_push_v1"
         )
     ):
         return

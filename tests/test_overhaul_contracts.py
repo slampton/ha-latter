@@ -35,12 +35,12 @@ from custom_components.latter.groups.device_groups import (
 )
 from custom_components.latter.protocol_codec import (
     DomainPayloadPacker,
-    V3Records,
-    build_v3_records,
-    encode_v3_records,
+    ProtoRecords,
+    build_proto_records,
+    encode_proto_records,
     pack_device_prefs_fields,
-    sanitize_v3_subfield,
-    unescape_v3_subfield,
+    sanitize_proto_subfield,
+    unescape_proto_subfield,
 )
 from custom_components.latter.protocol_specs import (
     DEVICE_PREF_SPEC_MAP,
@@ -86,8 +86,8 @@ def _encode_rpc_part(boot_hex: str, seq: int, part: int, total: int, body: str) 
 
 
 def test_studio_contract_split_and_pref_ui_merge() -> None:
-    """Verify `studio_contract.json` owns Studio metadata/UI while `protocol_v3.json` stays lean."""
-    proto = json.loads((LATTER_DIR / "protocol_v3.json").read_text(encoding="utf-8"))
+    """Verify `studio_contract.json` owns Studio metadata/UI while `protocol_v1.json` stays lean."""
+    proto = json.loads((LATTER_DIR / "protocol_v1.json").read_text(encoding="utf-8"))
     contract = json.loads((LATTER_DIR / "studio_contract.json").read_text(encoding="utf-8"))
 
     assert STUDIO_REV == 67
@@ -113,12 +113,12 @@ def test_studio_contract_split_and_pref_ui_merge() -> None:
     assert GLASS_STYLE_OPTIONS == ("Auto", "Clear", "Dark")
 
 
-def test_v3_subfield_escaping_symmetry_and_no_double_escape() -> None:
-    """Verify `sanitize_v3_subfield` escapes `\\`, `|`, `;`, strips control chars, and never double-escapes `V3Records`."""
+def test_proto_subfield_escaping_symmetry_and_no_double_escape() -> None:
+    """Verify `sanitize_proto_subfield` escapes `\\`, `|`, `;`, strips control chars, and never double-escapes `ProtoRecords`."""
     raw = "A\\B|C;D\x1eE\x1fF\nG"
-    escaped = sanitize_v3_subfield(raw)
+    escaped = sanitize_proto_subfield(raw)
     assert escaped == "A\\\\B\\pC\\sD E F G"
-    assert unescape_v3_subfield(escaped) == "A\\B|C;D E F G"
+    assert unescape_proto_subfield(escaped) == "A\\B|C;D E F G"
 
     # Control characters \x1e / \x1f never appear in output
     assert "\x1e" not in escaped
@@ -127,12 +127,12 @@ def test_v3_subfield_escaping_symmetry_and_no_double_escape() -> None:
     assert ";" not in escaped
 
     # Logical length cap respects unescaped logical characters and never ends on dangling backslash
-    capped = sanitize_v3_subfield("a|b\\c;d", max_len=4)
-    assert unescape_v3_subfield(capped) == "a|b\\"
+    capped = sanitize_proto_subfield("a|b\\c;d", max_len=4)
+    assert unescape_proto_subfield(capped) == "a|b\\"
     assert capped == "a\\pb\\\\"
 
-    # Pre-sanitized V3Records (including slices!) must NOT be double-escaped when encoded or packed
-    recs = build_v3_records(
+    # Pre-sanitized ProtoRecords (including slices!) must NOT be double-escaped when encoded or packed
+    recs = build_proto_records(
         [
             ("k1", "Alpha | Beta; C\\D"),
             ("k2", "Second | Entry"),
@@ -141,19 +141,19 @@ def test_v3_subfield_escaping_symmetry_and_no_double_escape() -> None:
         (16, 48),
         5,
     )
-    assert isinstance(recs, V3Records)
-    encoded_full = encode_v3_records(recs)
+    assert isinstance(recs, ProtoRecords)
+    encoded_full = encode_proto_records(recs)
     assert encoded_full == "k1|Alpha \\p Beta\\s C\\\\D\x1ek2|Second \\p Entry\x1ek3|Third \\s Entry"
     assert "\\\\p" not in encoded_full
     assert "\\\\s" not in encoded_full
 
     sliced = recs[0:2]
-    assert isinstance(sliced, V3Records)
-    encoded_slice = encode_v3_records(sliced)
+    assert isinstance(sliced, ProtoRecords)
+    encoded_slice = encode_proto_records(sliced)
     assert encoded_slice == "k1|Alpha \\p Beta\\s C\\\\D\x1ek2|Second \\p Entry"
 
-    # Raw (unsanitized) tuples passed directly to encode_v3_records ARE escaped once
-    raw_encoded = encode_v3_records([("id1", "X|Y;Z\\W")])
+    # Raw (unsanitized) tuples passed directly to encode_proto_records ARE escaped once
+    raw_encoded = encode_proto_records([("id1", "X|Y;Z\\W")])
     assert raw_encoded == "id1|X\\pY\\sZ\\\\W"
 
     # Packing through DomainPayloadPacker preserves single escaping
@@ -222,7 +222,7 @@ async def test_outdated_firmware_repair_non_blocking_and_auto_clearing(
         manifest_raw=json.dumps(
             {
                 "v": 2,
-                "contract": 3,
+                "contract": 1,
                 "w": 466,
                 "h": 466,
                 "shape": "circle",
@@ -250,7 +250,7 @@ async def test_outdated_firmware_repair_non_blocking_and_auto_clearing(
     }
 
     # Best-effort domain sync STILL ran despite outdated firmware
-    push_calls = [c for c in calls if c.service.endswith("_latter_push_v3")]
+    push_calls = [c for c in calls if c.service.endswith("_latter_push_v1")]
     assert len(push_calls) >= 1
 
     # Studio payload & diagnostics expose `min_firmware_core_rev`, `core_rev`, `firmware_outdated`, and issue row
@@ -277,7 +277,7 @@ async def test_outdated_firmware_repair_non_blocking_and_auto_clearing(
         manifest_raw=json.dumps(
             {
                 "v": 2,
-                "contract": 3,
+                "contract": 1,
                 "w": 466,
                 "h": 466,
                 "shape": "circle",
@@ -361,7 +361,7 @@ async def test_reconnect_storm_deduplicated_across_rpc_receiver_and_device_hello
     pushed_domains = [
         str(c.data.get("domain"))
         for c in calls
-        if c.service.endswith("_latter_push_v3")
+        if c.service.endswith("_latter_push_v1")
     ]
     # Must NOT republish the 6 non-prefs display domains twice!
     for dom in ("active_media", "weather_forecast", "area_context", "calendar_agenda", "remote_config", "shortcuts"):
@@ -407,7 +407,7 @@ async def test_reconnect_storm_deduplicated_across_rpc_receiver_and_device_hello
     pushed_domains_b = [
         str(c.data.get("domain"))
         for c in calls
-        if c.service.endswith("_latter_push_v3")
+        if c.service.endswith("_latter_push_v1")
     ]
     for dom in ("active_media", "weather_forecast", "area_context", "calendar_agenda", "remote_config", "shortcuts"):
         assert pushed_domains_b.count(dom) == 1, f"Domain {dom} pushed {pushed_domains_b.count(dom)} times"
@@ -542,7 +542,7 @@ async def test_headless_display_zero_defaults_runtime_restore_and_capability_pru
         manifest_raw=json.dumps(
             {
                 "v": 2,
-                "contract": 3,
+                "contract": 1,
                 "w": 466,
                 "h": 466,
                 "shape": "circle",
@@ -605,7 +605,7 @@ async def test_headless_display_zero_defaults_runtime_restore_and_capability_pru
     pushed_headless = {
         str(c.data.get("domain"))
         for c in calls
-        if c.service.endswith("_latter_push_v3")
+        if c.service.endswith("_latter_push_v1")
     }
     assert pushed_headless == {"device_prefs"}
 
@@ -621,7 +621,7 @@ async def test_headless_display_zero_defaults_runtime_restore_and_capability_pru
         manifest_raw=json.dumps(
             {
                 "v": 2,
-                "contract": 3,
+                "contract": 1,
                 "display": 0,
                 "shape": "none",
                 "audio": 0,
@@ -724,7 +724,7 @@ async def test_reconnect_deferral_multipart_hello_fallback_and_unload_cleanup(
     full_manifest = json.dumps(
         {
             "v": 2,
-            "contract": 3,
+            "contract": 1,
             "w": 1024,
             "h": 600,
             "shape": "square",
@@ -766,7 +766,7 @@ async def test_reconnect_deferral_multipart_hello_fallback_and_unload_cleanup(
         await flush_debouncers(hass)
         prev_timer = receiver._unsub_reconnect_timer
         assert prev_timer is not None
-        assert not [c for c in calls if c.service.endswith("_latter_push_v3")]
+        assert not [c for c in calls if c.service.endswith("_latter_push_v1")]
 
         for idx in range(3):
             hass.states.async_set(
@@ -778,7 +778,7 @@ async def test_reconnect_deferral_multipart_hello_fallback_and_unload_cleanup(
             assert cur_timer is not None
             assert cur_timer is not prev_timer
             prev_timer = cur_timer
-            assert not [c for c in calls if c.service.endswith("_latter_push_v3")]
+            assert not [c for c in calls if c.service.endswith("_latter_push_v1")]
 
         # Final 4/4 chunk completes `device_hello`, cancels timer, merges dirty_prefs, and pushes all domains ONCE
         hass.states.async_set(outbox_eid, _encode_rpc_part("cafe4401", 1, 4, 4, chunks[3]))
@@ -794,7 +794,7 @@ async def test_reconnect_deferral_multipart_hello_fallback_and_unload_cleanup(
         await flush_debouncers(hass)
 
     pushed_after_hello = [
-        c for c in calls if c.service.endswith("_latter_push_v3")
+        c for c in calls if c.service.endswith("_latter_push_v1")
     ]
     prefs_pushes = [c for c in pushed_after_hello if c.data.get("domain") == "device_prefs"]
     assert len(prefs_pushes) == 1
@@ -819,7 +819,7 @@ async def test_reconnect_deferral_multipart_hello_fallback_and_unload_cleanup(
         await hass.async_block_till_done()
         await flush_debouncers(hass)
         assert receiver._unsub_reconnect_timer is not None
-        assert not [c for c in calls if c.service.endswith("_latter_push_v3")]
+        assert not [c for c in calls if c.service.endswith("_latter_push_v1")]
 
         async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=1))
         await hass.async_block_till_done()
@@ -828,7 +828,7 @@ async def test_reconnect_deferral_multipart_hello_fallback_and_unload_cleanup(
         fallback_domains = {
             str(c.data.get("domain"))
             for c in calls
-            if c.service.endswith("_latter_push_v3")
+            if c.service.endswith("_latter_push_v1")
         }
         assert {"active_media", "weather_forecast", "area_context", "device_prefs"} <= fallback_domains
 
@@ -846,7 +846,7 @@ async def test_reconnect_deferral_multipart_hello_fallback_and_unload_cleanup(
         reboot_domains = {
             str(c.data.get("domain"))
             for c in calls
-            if c.service.endswith("_latter_push_v3")
+            if c.service.endswith("_latter_push_v1")
         }
         assert {"active_media", "weather_forecast", "area_context", "device_prefs"} <= reboot_domains
 
@@ -862,7 +862,7 @@ async def test_reconnect_deferral_multipart_hello_fallback_and_unload_cleanup(
         )
         await hass.async_block_till_done()
         await flush_debouncers(hass)
-        assert not [c for c in calls if c.service.endswith("_latter_push_v3")]
+        assert not [c for c in calls if c.service.endswith("_latter_push_v1")]
 
     # 3) Re-disconnecting cancels pending timer; unloading while timer is armed cancels cleanly
     hass.states.async_set(outbox_eid, STATE_UNAVAILABLE)

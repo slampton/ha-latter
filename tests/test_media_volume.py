@@ -1,4 +1,4 @@
-"""Tests for 21-field active_media Protocol v3 payload and mute/shuffle/repeat/favorite commands."""
+"""Tests for 21-field active_media Protocol v1 payload and mute/shuffle/repeat/favorite commands."""
 
 from __future__ import annotations
 
@@ -29,7 +29,7 @@ from custom_components.latter.media.state_payload import (
     build_active_media_payload,
 )
 from custom_components.latter.protocol_codec import FIELD_SEP
-from custom_components.latter.protocol_specs import PROTOCOL_V3_DATA
+from custom_components.latter.protocol_specs import PROTOCOL_V1_DATA
 from tests.helpers import (
     add_mock_entry,
     mock_service,
@@ -262,7 +262,7 @@ async def test_active_media_21_fields_and_mute_shuffle_repeat_favorite_commands(
     wire_fields = attrs["payload"].split(FIELD_SEP)
     assert (
         len(wire_fields)
-        == 3 + len(PROTOCOL_V3_DATA["domains"]["active_media"]["fields"])
+        == 3 + len(PROTOCOL_V1_DATA["domains"]["active_media"]["fields"])
         == 24
     )
     assert wire_fields[17] == "0"  # shuffle

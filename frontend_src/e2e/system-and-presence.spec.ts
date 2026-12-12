@@ -484,4 +484,102 @@ test.describe("System Overview, Presence, Shared Entities & Photos E2E", () => {
     expect(ctrl.wsCalls.some((m) => m.command === "import_media_photos")).toBe(true);
     expect(pageErrors).toEqual([]);
   });
+
+  test("manages #card-area-pinned controls and surfaces BLE calibration quiet-signal notice", async ({
+    page,
+  }) => {
+    const pageErrors: string[] = [];
+    page.on("pageerror", (err) => pageErrors.push(err.message));
+
+    const ctrl = await mountStudio(page, {
+      path: "/latter/system/shared",
+      customizeHub: (hub) => {
+        hub.devices["sub_pocket"]!.entry.ble_packets_seen = 0;
+        hub.devices["sub_pocket"]!.entry.ble_survey_rows = [];
+        hub.devices["sub_phone_alex"]!.entry.ble_transmitter_state = "Transmitting";
+        hub.devices["sub_phone_alex"]!.entry.ble_transmitter_low_power = true;
+        hub.devices["sub_phone_alex"]!.entry.ble_packets_seen = 0;
+        hub.devices["sub_phone_alex"]!.entry.ble_survey_rows = [];
+        hub.devices["sub_wrist"]!.entry.ble_packets_seen = 14;
+        hub.devices["sub_wrist"]!.entry.ble_survey_rows = [
+          {
+            area_id: "kitchen",
+            area_name: "Kitchen",
+            scanner_name: "Kitchen Proxy",
+            scanner_source: "esp_kitchen",
+            raw_rssi: -58,
+            offset_db: 0,
+            effective_rssi: -58,
+            distance_m: 1.5,
+            is_winner: true,
+            is_fresh: true,
+            age_seconds: 1,
+            packet_count: 14,
+          },
+        ];
+      },
+    });
+
+    // 1. `#card-area-pinned` add, reorder, and delete Area pinned entities
+    const areaPinnedCard = page.locator("#card-area-pinned");
+    await expect(areaPinnedCard).toBeVisible();
+    await page.locator("#sys-area-pinned-select").selectOption("harbor_studio");
+    await page.locator("#sys-area-pinned-add").selectOption("scene.evening_focus");
+    await page.locator("#btn-area-pinned-add").click();
+    await page.locator("#sys-area-pinned-add").selectOption("climate.main_zone");
+    await page.locator("#btn-area-pinned-add").click();
+
+    const pinnedList = page.locator("#sys-area-pinned-list");
+    await expect(pinnedList.locator(".sortable-row")).toHaveCount(2);
+    await expect(pinnedList.locator(".sortable-row").first()).toContainText("Evening Focus");
+
+    // Move first pinned entity down -> Main Zone becomes first
+    await pinnedList
+      .locator(".sortable-row")
+      .first()
+      .getByRole("button", { name: /Move .* down/ })
+      .click();
+    await expect(pinnedList.locator(".sortable-row").first()).toContainText("Main Zone");
+
+    await expect
+      .poll(() =>
+        ctrl.wsCalls.some(
+          (m) =>
+            m.command === "save_system_config" &&
+            Array.isArray(
+              (
+                ((m.payload as Record<string, unknown>)?.config as Record<string, unknown>)
+                  ?.area_pinned_entities as Record<string, unknown> | undefined
+              )?.harbor_studio,
+            ),
+        ),
+      )
+      .toBe(true);
+
+    // 2. BLE calibration quiet-signal notice (`resolveBleCalibrationQuietNotice`)
+    await page.locator("a[data-view='area_tracking']").click();
+    const blePicker = page.locator("#ble-survey-device-picker");
+    await expect(blePicker).toBeVisible();
+    const signalAlert = page.locator("#ble-calibration-signal-alert");
+
+    // Active stream surfaces warning notices for Sleeping & Low-power companion
+    await blePicker.selectOption("sub_pocket");
+    await expect(signalAlert).toHaveClass(/alert-warning/);
+    await expect(signalAlert).toContainText("Sleeping");
+
+    await blePicker.selectOption("sub_phone_alex");
+    await expect(signalAlert).toHaveClass(/alert-warning/);
+    await expect(signalAlert).toContainText("low-power");
+
+    // Pausing live stream switches to non-warning paused notice; resuming + selecting active tag clears warning
+    await page.locator("#btn-toggle-ble-stream").click();
+    await expect(signalAlert).not.toHaveClass(/alert-warning/);
+    await expect(signalAlert).toContainText("paused");
+
+    await page.locator("#btn-toggle-ble-stream").click();
+    await blePicker.selectOption("sub_wrist");
+    await expect(signalAlert).not.toHaveClass(/alert-warning/);
+    await expect(signalAlert).toContainText("Live BLE signal active");
+    expect(pageErrors).toEqual([]);
+  });
 });

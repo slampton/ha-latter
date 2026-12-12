@@ -1593,7 +1593,7 @@ async def test_backup_sensor_and_binary_sensor_edge_cases(
     sys_res = await backup_mod.async_restore_backup_bundle(
         hass,
         {
-            "schema": "latter.backup.v3",
+            "schema": "latter.backup.v1",
             "scope": "system",
             "global_config": {
                 CONF_WEATHER_ENTITY: "weather.home",
@@ -1610,12 +1610,12 @@ async def test_backup_sensor_and_binary_sensor_edge_cases(
     # async_restore_backup_bundle device scope errors (377, 379)
     with pytest.raises(ValueError, match="missing 'device' payload"):
         await backup_mod.async_restore_backup_bundle(
-            hass, {"schema": "latter.backup.v3", "scope": "device"}, [coord], target_coordinator=coord
+            hass, {"schema": "latter.backup.v1", "scope": "device"}, [coord], target_coordinator=coord
         )
     with pytest.raises(ValueError, match="selected Device"):
         await backup_mod.async_restore_backup_bundle(
             hass,
-            {"schema": "latter.backup.v3", "scope": "device", "device": dev_snap},
+            {"schema": "latter.backup.v1", "scope": "device", "device": dev_snap},
             [coord],
             target_coordinator=None,
         )

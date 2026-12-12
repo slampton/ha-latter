@@ -8,7 +8,7 @@ Latter spans **8 Home Assistant platforms** ([`sensor.py`](../../custom_componen
 
 1. **Tier 1 — Stock-Clean Hardware & OS Entities on the Bound `ESPHome` Device:** `Music` (Sendspin `media_player`), Assist satellite + `Wake word` / `Wake word 2` selects, `Project Firmware`, battery/USB telemetry, and auto-hidden `System: RPC Outbox` (`RegistryEntryHider.INTEGRATION`). → [Using your device](https://github.com/slampton/esphome-latter-core/blob/main/docs/using-your-device.md)
 2. **Tier 2 — Automation & Control Surface on the `Latter` Device:** curated presence, screen light, screensaver, Do Not Disturb, Bedtime Mode, timer/alarm, config, and quick-action entities backed by the Device's subentry—with sleep-safe preference entities staying available even while a battery device is asleep or hibernating.
-3. **Tier 3 — Studio Preferences & Developer Telemetry (`device_prefs` & `device_telemetry`):** all **80 typed device preferences** (`protocol_specs.py`, merged from `protocol_v3.json` + `studio_contract.json`) push directly over `esphome.<node>_latter_push_v3` across **7 Protocol v3 domains**, while on-demand heap/PSRAM/BLE/link diagnostics stream over `device_telemetry` straight into Latter Studio's **System → Developer & telemetry** drawer—keeping signed URLs, preference blobs, and diagnostic churn off Home Assistant's `state_changed` bus and SQLite recorder. When a Device's hardware capabilities change across firmware updates, `reconcile_capability_entities()` automatically prunes stale display/mic/speaker/touch/IMU/roaming entities on `device_hello`. Full wire schemas live in [`DEVICE_CONTRACT.md`](https://github.com/slampton/esphome-latter-core/blob/main/DEVICE_CONTRACT.md).
+3. **Tier 3 — Studio Preferences & Developer Telemetry (`device_prefs` & `device_telemetry`):** all **89 typed device preferences** (`protocol_specs.py`, merged from `protocol_v1.json` + `studio_contract.json`) push directly over `esphome.<node>_latter_push_v1` across **7 Protocol v1 domains**, while on-demand heap/PSRAM/BLE/link diagnostics stream over `device_telemetry` straight into Latter Studio's **System → Developer & telemetry** drawer—keeping signed URLs, preference blobs, and diagnostic churn off Home Assistant's `state_changed` bus and SQLite recorder. When a Device's hardware capabilities change across firmware updates, `reconcile_capability_entities()` automatically prunes stale display/mic/speaker/touch/IMU/roaming entities on `device_hello`. Full wire schemas live in [`DEVICE_CONTRACT.md`](https://github.com/slampton/esphome-latter-core/blob/main/DEVICE_CONTRACT.md).
 
 ---
 
@@ -38,23 +38,24 @@ Latter spans **8 Home Assistant platforms** ([`sensor.py`](../../custom_componen
 
 ### Additional Sleep-Safe Automation Config Entities (`EntityCategory.CONFIG`, 0 Hz Recorder)
 
-To support Home Assistant scripts and automations without polluting Area dashboards or Recorder history, Latter exposes 16 sleep-safe `EntityCategory.CONFIG` preference entities—split into **8 Tier A entities enabled by default** and **8 Tier B opt-in entities disabled by default** (enable any Tier B entity in Home Assistant's entity settings). All 16 gate strictly on Hardware Manifest v2 traits and are pruned automatically by `reconcile_capability_entities()`.
+To support Home Assistant scripts and automations without polluting Area dashboards or Recorder history, Latter exposes 17 sleep-safe `EntityCategory.CONFIG` preference entities—split into **8 Tier A entities enabled by default** and **9 Tier B opt-in entities disabled by default** (enable any Tier B entity in Home Assistant's entity settings). All 17 gate strictly on Hardware Manifest v2 traits and are pruned automatically by `reconcile_capability_entities()`.
 
 | Tier | Entity | Platform | Hardware Gate | Options / Range & Behavior |
 | :--- | :--- | :--- | :--- | :--- |
 | **Tier A** *(enabled)* | `select.<slug>_screensaver_mode` | `select` | Display | *Docked Only* · *Always* · *Never* |
-| **Tier A** *(enabled)* | `select.<slug>_screensaver_style` | `select` | Display | *Ambient Clock* · *Photo Frame* · *Aurora* · *Starfield* · *Ember* · *Boids* · *Matrix* · *Plasma* |
+| **Tier A** *(enabled)* | `select.<slug>_screensaver_style` | `select` | Display | *Clock Face* · *Photo Frame* · *Aurora* · *Starfield* · *Digital Rain* · *Fireworks* · *Bioluminescent Reef* · *Orbital Orrery* · *Prism Silk* · *Rain on Glass* |
 | **Tier A** *(enabled)* | `select.<slug>_auto_brightness_mode` | `select` | Display | *Manual* · *Time Schedule* · *Sun Synchronized* · *Ambient Light* |
-| **Tier A** *(enabled)* | `select.<slug>_color_profile` | `select` | Display | *Blue* · *Teal* · *Green* · *Gold* · *Coral* · *Rose* · *Purple* · *Monochrome* · *Custom* |
+| **Tier A** *(enabled)* | `select.<slug>_color_profile` | `select` | Display | *Steel Blue* · *Pink* · *Blue* · *Green* · *Custom* |
 | **Tier A** *(enabled)* | `select.<slug>_start_screen` | `select` | Display | Active launch/kiosk screen; dynamically hides *Home* when `switch.<slug>_home_screen` is `off` |
 | **Tier A** *(enabled)* | `switch.<slug>_home_screen` | `switch` | Display | Toggles Home Screen vs. Single-App kiosk mode (`home_screen_enabled`) |
 | **Tier A** *(enabled)* | `switch.<slug>_wake_screen_on_assist` | `switch` | Display + Mic | Controls whether Assist voice turns wake a sleeping display |
 | **Tier A** *(enabled)* | `switch.<slug>_media_handoff` | `switch` | Display or Speaker | Enables automatic Media Area handoff (`area_handoff`) |
 | **Tier B** *(opt-in)* | `select.<slug>_bedtime_display` | `select` | Display | *Screen Off* · *Ambient Clock* (idle behavior during Bedtime Mode) |
 | **Tier B** *(opt-in)* | `select.<slug>_music_auto_open` | `select` | Display | *Now Playing* · *Lyrics* · *Off* |
-| **Tier B** *(opt-in)* | `select.<slug>_clock_face` | `select` | Display | *Minimal Digital* · *Modern Analog* *(round displays only)* · *Hybrid Digital* |
+| **Tier B** *(opt-in)* | `select.<slug>_screensaver_clock_face` | `select` | Display | *Match Clock Face* · *Minimal Digital* · *Split-Flap* · *Hybrid Ring* · *Chronograph* · *Poster Stack* · *Nixie Glow* · *Word Clock* · *Live Weather* |
+| **Tier B** *(opt-in)* | `select.<slug>_clock_face` | `select` | Display | *Minimal Digital* · *Split-Flap* · *Hybrid Ring* · *Chronograph* · *Poster Stack* · *Nixie Glow* · *Word Clock* · *Live Weather* |
 | **Tier B** *(opt-in)* | `select.<slug>_tap_to_wake` | `select` | Display + Touch | *Single Tap* · *Double Tap* · *Docked Only* · *Disabled* |
-| **Tier B** *(opt-in)* | `select.<slug>_pickup_to_wake` | `select` | Display + IMU | *Always On* · *Battery Only* · *Disabled* |
+| **Tier B** *(opt-in)* | `select.<slug>_pickup_to_wake` | `select` | Display + IMU | *Always On* · *Docked Only* · *Disabled* |
 | **Tier B** *(opt-in)* | `switch.<slug>_ble_auto_switch` | `switch` | Roaming BLE | Enables automatic Area switching from BLE proxy tracking (`ble_auto_switch`) |
 | **Tier B** *(opt-in)* | `switch.<slug>_voice_follows_me` | `switch` | Roaming BLE + Mic | Syncs bound ESPHome Device Area to the active Area (`sync_device_area`) |
 | **Tier B** *(opt-in)* | `number.<slug>_bedtime_brightness` | `number` | Display | `5–50%` (step `5%`) night-wake brightness cap during Bedtime Mode (exempt from Device Group drift) |

@@ -4,7 +4,7 @@
  * - Security PIN, HMAC signing key rotation, System & Device diagnostics, & Support version copy
  * - Modals (`colorWheelModal.painted`, `resetModal`, `addBleModal`)
  * - Discovered `adopt` (with post-adopt jump to `adopted_subentry_id`) + `ignore` / `unignore`
- * - Announcements, strict v3 backup/restore, & timezone-formatted System/Device logs
+ * - Announcements, strict v1 backup/restore, & timezone-formatted System/Device logs
  */
 
 import { formatWsError } from "../api/ws-client.js";

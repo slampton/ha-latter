@@ -1,4 +1,4 @@
-"""Unit tests for Protocol v3 schema parity, DomainPayloadPacker, V3Records builders, and absent values."""
+"""Unit tests for Protocol v1 schema parity, DomainPayloadPacker, ProtoRecords builders, and absent values."""
 
 from __future__ import annotations
 
@@ -9,30 +9,30 @@ import unittest
 from custom_components.latter import protocol_codec as _PAYLOADS_MOD, protocol_policy
 from tests.conftest import LATTER_DIR, REPO_ROOT, read_py_tree
 
-HA_PROTO_JSON = LATTER_DIR / "protocol_v3.json"
-CORE_PROTO_JSON = REPO_ROOT.parent / "esphome-latter-core" / "protocol" / "latter_v3.json"
+HA_PROTO_JSON = LATTER_DIR / "protocol_v1.json"
+CORE_PROTO_JSON = REPO_ROOT.parent / "esphome-latter-core" / "protocol" / "latter_v1.json"
 DomainPayloadPacker = _PAYLOADS_MOD.DomainPayloadPacker
-sanitize_v3_field = _PAYLOADS_MOD.sanitize_v3_field
+sanitize_proto_field = _PAYLOADS_MOD.sanitize_proto_field
 
 
-class TestProtocolV3Contract(unittest.TestCase):
-    """Verify Protocol v3 schema parity, field counts, and packing/hashing invariants."""
+class TestProtocolV1Contract(unittest.TestCase):
+    """Verify Protocol v1 schema parity, field counts, and packing/hashing invariants."""
 
     def setUp(self) -> None:
         self.schema = json.loads(HA_PROTO_JSON.read_text(encoding="utf-8"))
 
     def test_schema_files_byte_identical(self) -> None:
-        """Both repos must carry a byte-identical Protocol v3 JSON specification."""
+        """Both repos must carry a byte-identical Protocol v1 JSON specification."""
         self.assertTrue(HA_PROTO_JSON.is_file(), f"Missing {HA_PROTO_JSON}")
         if CORE_PROTO_JSON.is_file():
             self.assertEqual(
                 HA_PROTO_JSON.read_bytes(),
                 CORE_PROTO_JSON.read_bytes(),
-                "ha-latter/custom_components/latter/protocol_v3.json and esphome-latter-core/protocol/latter_v3.json differ",
+                "ha-latter/custom_components/latter/protocol_v1.json and esphome-latter-core/protocol/latter_v1.json differ",
             )
 
     def test_domain_field_counts_and_contiguous_indices(self) -> None:
-        """Every v3 domain must have contiguous 3..COUNT-1 indices matching expected counts."""
+        """Every Protocol v1 domain must have contiguous 3..COUNT-1 indices matching expected counts."""
         expected_counts = {
             "area_context": 41,
             "active_media": 21,
@@ -61,7 +61,7 @@ class TestProtocolV3Contract(unittest.TestCase):
     def test_content_hashed_revision_and_delimiters(self) -> None:
         """Unchanged domain content must not bump rev; delimiter characters must be sanitized."""
         packer = DomainPayloadPacker(epoch=1761900000)
-        self.assertEqual(sanitize_v3_field("a\x1fb\nc"), "a b c")
+        self.assertEqual(sanitize_proto_field("a\x1fb\nc"), "a b c")
         for dom_name, dom_spec in self.schema["domains"].items():
             field_count = len(dom_spec["fields"])
             sample_fields = [f"val_{i}\x1finjected\nline" for i in range(field_count)]
@@ -73,7 +73,7 @@ class TestProtocolV3Contract(unittest.TestCase):
                 3 + field_count,
                 f"Domain {dom_name} packed token count mismatch",
             )
-            self.assertEqual(tokens[0], "v3")
+            self.assertEqual(tokens[0], "v1")
             self.assertEqual(tokens[1], "1761900000")
             self.assertEqual(tokens[2], "1")
 
@@ -180,9 +180,9 @@ class TestCalendarAgendaRecords(unittest.TestCase):
 
     def test_sanitizing_keeps_the_separators_out(self) -> None:
         nasty = "A|B\\C;D\x1fE\x1eF\x1dG\nH\r\tI\x00J\u2028K  \u00a0 L"
-        clean = self.p.sanitize_v3_subfield(nasty)
+        clean = self.p.sanitize_proto_subfield(nasty)
         self.assertEqual(clean, "A\\pB\\\\C\\sD E F G H I J K L")
-        self.assertEqual(self.p.unescape_v3_subfield(clean), "A|B\\C;D E F G H I J K L")
+        self.assertEqual(self.p.unescape_proto_subfield(clean), "A|B\\C;D E F G H I J K L")
         records = self.p.calendar_agenda_records(
             [self.ev(2026, 11, 8, 9, 0, summary=nasty, location=" Area | 2; B\\1\n")], self.today
         )
@@ -190,31 +190,31 @@ class TestCalendarAgendaRecords(unittest.TestCase):
         for sub in records[0]:
             self.assertFalse(any(ch in sub for ch in "|;\x1f\x1e\x1d\n\r\t\x00"), repr(sub))
         self.assertEqual(location, "Area \\p 2\\s B\\\\1")
-        self.assertEqual(self.p.unescape_v3_subfield(location), "Area | 2; B\\1")
+        self.assertEqual(self.p.unescape_proto_subfield(location), "Area | 2; B\\1")
         self.assertTrue(title.startswith("A\\pB\\\\C\\sD E F"))
         packed = DomainPayloadPacker(epoch=7).pack("calendar_agenda", records, 1, nasty)[1]
         self.assertEqual(len(packed.split("\x1f")), 6)
-        # Pre-sanitized V3Records must NOT be double-escaped when packed!
+        # Pre-sanitized ProtoRecords must NOT be double-escaped when packed!
         self.assertEqual(packed.split("\x1f")[3].count("|"), 3)
         self.assertIn("Area \\p 2\\s B\\\\1", packed.split("\x1f")[3])
         self.assertNotIn("Area \\\\p", packed.split("\x1f")[3])
 
-    def test_sanitize_v3_subfield_ascii_fast_path_parity(self) -> None:
+    def test_sanitize_proto_subfield_ascii_fast_path_parity(self) -> None:
         """ASCII fast path must strip every ASCII control char (0x00-0x1F, 0x7F) identically to Unicode path."""
         all_ctrl = "".join(chr(c) for c in range(0x20)) + "\x7f"
         ascii_in = f"Hello{all_ctrl}World|a;b\\c"
         self.assertEqual(
-            self.p.sanitize_v3_subfield(ascii_in),
+            self.p.sanitize_proto_subfield(ascii_in),
             "Hello World\\pa\\sb\\\\c",
         )
         # Verify mixed Unicode separators (\u2028, \u2029, \u00a0) + non-ASCII stay intact on slow path
         unicode_in = "Café\u2028Line\u2029Two\u00a0|ok;yes\\no\x07end"
         self.assertEqual(
-            self.p.sanitize_v3_subfield(unicode_in),
+            self.p.sanitize_proto_subfield(unicode_in),
             "Café Line Two \\pok\\syes\\\\no end",
         )
         self.assertEqual(
-            self.p.unescape_v3_subfield(self.p.sanitize_v3_subfield(unicode_in)),
+            self.p.unescape_proto_subfield(self.p.sanitize_proto_subfield(unicode_in)),
             "Café Line Two |ok;yes\\no end",
         )
 
@@ -231,7 +231,7 @@ class TestCalendarAgendaRecords(unittest.TestCase):
             self.assertEqual(len(location), self.p.CALENDAR_LOCATION_MAX)
             self.assertIn(all_day, ("0", "1"))
         # Cutting never leaves trailing whitespace.
-        self.assertEqual(self.p.sanitize_v3_subfield("abc def", 4), "abc")
+        self.assertEqual(self.p.sanitize_proto_subfield("abc def", 4), "abc")
 
     def test_rev_is_deterministic(self) -> None:
         events = [self.ev(2026, 11, 8, 9, 0, summary="Standup"), self.ev(2026, 11, 10, 12, 0, summary="Lunch")]
@@ -246,9 +246,9 @@ class TestCalendarAgendaRecords(unittest.TestCase):
         self.assertEqual(r4[0], r1[0] + 1)
 
     def test_plain_lists_are_not_records(self) -> None:
-        # Only an explicit V3Records is encoded as records; a plain string keeps the old field sanitizing.
-        self.assertEqual(sanitize_v3_field("a\x1eb"), "a b")
-        self.assertEqual(sanitize_v3_field(self.p.V3Records([("a", "b"), ("c", "d")])), "a|b\x1ec|d")
+        # Only an explicit ProtoRecords is encoded as records; a plain string keeps the old field sanitizing.
+        self.assertEqual(sanitize_proto_field("a\x1eb"), "a b")
+        self.assertEqual(sanitize_proto_field(self.p.ProtoRecords([("a", "b"), ("c", "d")])), "a|b\x1ec|d")
 
 
 class TestRecordsFields(unittest.TestCase):
@@ -263,7 +263,7 @@ class TestRecordsFields(unittest.TestCase):
         desc = next(f for f in self.spec["domains"][domain]["fields"] if f["name"] == field)["description"]
         return next(tok for tok in desc.split() if "|" in tok).split("|")
 
-    def test_every_records_field_is_built_with_v3_records(self) -> None:
+    def test_every_records_field_is_built_with_proto_records(self) -> None:
         records_fields = {
             (dom, f["name"])
             for dom, spec in self.spec["domains"].items()
@@ -336,10 +336,10 @@ class TestRecordsFields(unittest.TestCase):
         self.assertEqual(recs[1][2], "")
         self.assertEqual(recs[1][3], "1")
         self.assertEqual(recs[1][4], "")
-        self.assertEqual(self.p.encode_v3_records(recs).count("\x1e"), 1)
+        self.assertEqual(self.p.encode_proto_records(recs).count("\x1e"), 1)
         many = [{"entity_id": f"camera.c{i}", "name": "c", "area_id": "", "caps": 0} for i in range(15)]
         self.assertEqual(len(self.p.camera_records(many)), self.p.CAMERAS_MAX_RECORDS)
-        self.assertEqual(self.p.encode_v3_records(self.p.camera_records([])), "")
+        self.assertEqual(self.p.encode_proto_records(self.p.camera_records([])), "")
 
     def test_broadcast_phrases(self) -> None:
         recs = self.p.broadcast_phrase_records(
@@ -359,7 +359,7 @@ class TestRecordsFields(unittest.TestCase):
             len(self.p.broadcast_phrase_records([f"Phrase {i}" for i in range(20)])),
             self.p.BROADCAST_PHRASES_MAX_RECORDS,
         )
-        self.assertEqual(self.p.encode_v3_records(self.p.broadcast_phrase_records([])), "")
+        self.assertEqual(self.p.encode_proto_records(self.p.broadcast_phrase_records([])), "")
 
     def test_home_hub_and_area_climate_records(self) -> None:
         self.assertEqual(
@@ -543,7 +543,7 @@ class TestRecordsFields(unittest.TestCase):
 
 
 class TestAbsentValues(unittest.TestCase):
-    """Protocol v3 sends "" for a missing value: no none/None/NONE/unknown/Idle placeholders, no made-up states."""
+    """Protocol v1 sends "" for a missing value: no none/None/NONE/unknown/Idle placeholders, no made-up states."""
 
     SOURCES = (
         "coordinator",
@@ -584,7 +584,7 @@ class TestAbsentValues(unittest.TestCase):
             self.assertEqual(ha_value(absent), "", repr(absent))
         for real in ("off", "locked", "disarmed", 0, 0.0, "None of these"):
             self.assertEqual(ha_value(real), real)
-        self.assertEqual(sanitize_v3_field(ha_value(None)), "")
+        self.assertEqual(sanitize_proto_field(ha_value(None)), "")
 
     def test_spec_states_the_rule(self) -> None:
         spec = json.loads(HA_PROTO_JSON.read_text(encoding="utf-8"))

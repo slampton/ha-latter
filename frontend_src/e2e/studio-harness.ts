@@ -106,7 +106,7 @@ function handleMockWsCall(hub: MockHubState, msg: Record<string, unknown>): unkn
     return buildPayloadFromHub(hub, msg.subentry_id as string | null, Boolean(msg.include_logs));
   }
   if (type === "latter/device/export" || type === "latter/system/export") {
-    return { bundle: { schema: "latter.backup.v3", version: "0.9.0" } };
+    return { bundle: { schema: "latter.backup.v1", version: "0.9.0" } };
   }
   if (type === "latter/device/reset") {
     const subId = String(msg.subentry_id || "");

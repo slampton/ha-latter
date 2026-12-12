@@ -218,7 +218,7 @@ async def test_static_ibeacon_roaming_wake_sticky_hot_swap_and_ble_sleep_hold(
     # 1) device_hello with compile-time DEFAULT_BLE_BEACON_UUID MUST NOT clobber derived per-device UUID
     await coord.async_handle_device_hello(
         "42",
-        '{"v":2,"contract":3,"board":"waveshare_s3_175c","w":466,"h":466,"shape":"circle",'
+        '{"v":2,"contract":1,"board":"waveshare_s3_175c","w":466,"h":466,"shape":"circle",'
         '"display":1,"touch":1,"audio":1,"mic":1,"spk":1,"imu":1,"battery":1,"stationary":0,"wearable":0,'
         f'"beacon":{{"uuid":"{DEFAULT_BLE_BEACON_UUID}","major":1,"minor":1}},"core_rev":{MIN_FIRMWARE_CORE_REV}}}',
     )
@@ -386,7 +386,7 @@ async def test_coprocessor_ble_mac_persists_across_sleep_and_ble_radio_wake_grac
         "sub_remote_p4",
         {
             "v": 2,
-            "contract": 3,
+            "contract": 1,
             "board": "waveshare_p4_35",
             "w": 320,
             "h": 480,
@@ -474,7 +474,7 @@ async def test_coprocessor_ble_mac_persists_across_sleep_and_ble_radio_wake_grac
     tracker.is_away = True
     await coord.async_handle_device_hello(
         "2053920193",
-        '{"v":2,"contract":3,"board":"waveshare_p4_35","w":320,"h":480,"shape":"square",'
+        '{"v":2,"contract":1,"board":"waveshare_p4_35","w":320,"h":480,"shape":"square",'
         '"display":1,"touch":1,"audio":1,"mic":1,"spk":1,"imu":0,"battery":1,"stationary":0,"wearable":0,'
         f'"beacon":{{"uuid":"4C415454-4552-434F-5245-000000000220","major":1,"minor":4}},"core_rev":{MIN_FIRMWARE_CORE_REV}}}',
     )

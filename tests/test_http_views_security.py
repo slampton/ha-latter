@@ -493,7 +493,7 @@ async def test_wallpaper_upload_rbac_limits_and_proxy_views(
     )
     coord._runtime.hello_manifest = {
         "v": 2,
-        "contract": 3,
+        "contract": 1,
         "w": 720,
         "h": 720,
         "shape": "square",
@@ -521,7 +521,7 @@ async def test_wallpaper_upload_rbac_limits_and_proxy_views(
     # 1280x800 landscape tablet manifest gets square 800x800 album art and 1280x800 wallpaper
     coord._runtime.hello_manifest = {
         "v": 2,
-        "contract": 3,
+        "contract": 1,
         "w": 1280,
         "h": 800,
         "shape": "rect",
@@ -541,17 +541,17 @@ async def test_wallpaper_upload_rbac_limits_and_proxy_views(
     # 320x480 portrait Remote gets square 320x320 album art and 320x480 wallpaper;
     # 1024x600 stays native; 1920x1200 and 1920x1920 scale proportionally down to WALLPAPER_MAX_DIM=1280
     coord._runtime.hello_manifest = {
-        "v": 2, "contract": 3, "w": 320, "h": 480, "shape": "rect", "art_edge": 320, "display": 1
+        "v": 2, "contract": 1, "w": 320, "h": 480, "shape": "rect", "art_edge": 320, "display": 1
     }
     assert coord.art_dimensions == (320, 320)
     assert coord.wallpaper_dimensions == (320, 480)
-    coord._runtime.hello_manifest = {"v": 2, "contract": 3, "w": 1024, "h": 600, "shape": "rect", "display": 1}
+    coord._runtime.hello_manifest = {"v": 2, "contract": 1, "w": 1024, "h": 600, "shape": "rect", "display": 1}
     assert coord.art_dimensions == (600, 600)
     assert coord.wallpaper_dimensions == (1024, 600)
-    coord._runtime.hello_manifest = {"v": 2, "contract": 3, "w": 1920, "h": 1200, "shape": "rect", "display": 1}
+    coord._runtime.hello_manifest = {"v": 2, "contract": 1, "w": 1920, "h": 1200, "shape": "rect", "display": 1}
     assert coord.art_dimensions == (800, 800)
     assert coord.wallpaper_dimensions == (1280, 800)
-    coord._runtime.hello_manifest = {"v": 2, "contract": 3, "w": 1920, "h": 1920, "shape": "square", "display": 1}
+    coord._runtime.hello_manifest = {"v": 2, "contract": 1, "w": 1920, "h": 1920, "shape": "square", "display": 1}
     assert coord.art_dimensions == (1280, 1280)
     assert coord.wallpaper_dimensions == (1280, 1280)
 
@@ -784,5 +784,69 @@ async def test_real_aiohttp_client_http_views_end_to_end(
     assert resp_wp.status == 200
     assert resp_wp.content_type == "image/jpeg"
     assert (await resp_wp.read()).startswith(b"\xff\xd8")
+
+    assert await hass.config_entries.async_unload(entry.entry_id) is True
+
+
+@pytest.mark.asyncio
+async def test_adversarial_cross_device_replay_query_tamper_and_upload_unauth(
+    hass: Any, setup_latter_hub: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Reject cross-device signature replay, query parameter tampering, and unauthenticated uploads."""
+    from custom_components.latter.const import CONF_DEVICE_SLUG, CONF_ESPHOME_DEVICE_ID, SUBENTRY_DEVICE
+    from custom_components.latter.http.camera_views import LatterCameraAudioStreamView
+    from tests.helpers import make_subentry, register_device
+
+    install_camera_mocks(monkeypatch)
+    entry, sys_obj, coord_a = await setup_latter_hub(hass)
+    dev_b = register_device(
+        hass, config_entry_id="esphome_b", entry_domain="esphome", name="Desk Display"
+    )
+    sub_b = make_subentry(
+        subentry_id="sub_desk_b",
+        subentry_type=SUBENTRY_DEVICE,
+        title="Desk Display",
+        data={CONF_ESPHOME_DEVICE_ID: dev_b.id, CONF_DEVICE_SLUG: "desk_b"},
+    )
+    hass.config_entries.async_add_subentry(entry, sub_b)
+    await hass.async_block_till_done()
+    coord_b = sys_obj.coordinators["sub_desk_b"]
+
+    get_global_config(hass)[CONF_CAMERA_ENTITIES] = ["camera.porch"]
+    hass.states.async_set("camera.porch", "streaming", {"friendly_name": "Porch"})
+
+    # 1) Unauthenticated (hass_user=None) upload rejected with 403
+    upload_view = LatterWallpaperUploadView(hass)
+    r_unauth = await upload_view.post(_MultipartRequest(is_admin=None, parts=[]))  # type: ignore[arg-type]
+    assert r_unauth.status == 403
+
+    # 2) Cross-device replay from coord_a -> coord_b fails 403 on all views
+    wp_view = LatterWallpaperProxyView(hass)
+    art_view = LatterArtworkTranscoderView(hass)
+    snap_view = LatterCameraSnapshotView(hass)
+    stream_view = LatterCameraStreamView(hass)
+    grid_view = LatterCameraGridView(hass)
+    audio_view = LatterCameraAudioStreamView(hass)
+
+    sig_wp_a = coord_a.sign_payload_resource("wallpaper:preset:forest_mountains|466|466|circle|wallpaper")
+    sig_art_a = coord_a.sign_payload_resource("artwork|466|466|square")
+    sig_cam_a = coord_a.sign_payload_resource("camera:camera.porch|466|466|circle")
+    sig_stream_a = parse_qs(urlsplit(coord_a.build_camera_stream_url()).query)["sig"][0]
+    sig_aud_a = coord_a.sign_on_demand_resource("camera_audio:camera.porch|strong|flac")
+
+    assert (await wp_view.get(_make_get_request(f"/api/latter/wallpaper/{coord_b.device_slug}?src=preset:forest_mountains&w=466&h=466&shape=circle&mode=wallpaper&sig={sig_wp_a}"), coord_b.device_slug)).status == 403
+    assert (await art_view.get(_make_get_request(f"/api/latter/artwork/{coord_b.device_slug}?w=466&h=466&shape=square&sig={sig_art_a}"), coord_b.device_slug)).status == 403
+    assert (await snap_view.get(_make_get_request(f"/api/latter/camera/{coord_b.device_slug}?entity_id=camera.porch&w=466&h=466&shape=circle&sig={sig_cam_a}"), coord_b.device_slug)).status == 403
+    assert (await stream_view.get(_make_get_request(f"/api/latter/camera_stream/{coord_b.device_slug}?entity_id=camera.porch&sig={sig_stream_a}"), coord_b.device_slug)).status == 403
+    assert (await grid_view.get(_make_get_request(f"/api/latter/camera_grid/{coord_b.device_slug}?cameras=camera.porch&sig={sig_stream_a}"), coord_b.device_slug)).status == 403
+    assert (await audio_view.get(_make_get_request(f"/api/latter/camera_audio/{coord_b.device_slug}?entity_id=camera.porch&nr=strong&fmt=flac&sig={sig_aud_a}"), coord_b.device_slug)).status == 403
+
+    # 3) Query-param tampering on coord_a fails 403
+    assert (await wp_view.get(_make_get_request(f"/api/latter/wallpaper/{coord_a.device_slug}?src=preset:ocean_waves&w=466&h=466&shape=circle&mode=wallpaper&sig={sig_wp_a}"), coord_a.device_slug)).status == 403
+    assert (await wp_view.get(_make_get_request(f"/api/latter/wallpaper/{coord_a.device_slug}?src=preset:forest_mountains&w=480&h=466&shape=circle&mode=wallpaper&sig={sig_wp_a}"), coord_a.device_slug)).status == 403
+    assert (await art_view.get(_make_get_request(f"/api/latter/artwork/{coord_a.device_slug}?w=480&h=466&shape=square&sig={sig_art_a}"), coord_a.device_slug)).status == 403
+    assert (await snap_view.get(_make_get_request(f"/api/latter/camera/{coord_a.device_slug}?entity_id=camera.porch&w=480&h=466&shape=circle&sig={sig_cam_a}"), coord_a.device_slug)).status == 403
+    assert (await audio_view.get(_make_get_request(f"/api/latter/camera_audio/{coord_a.device_slug}?entity_id=camera.porch&nr=off&fmt=flac&sig={sig_aud_a}"), coord_a.device_slug)).status == 403
+    assert (await audio_view.get(_make_get_request(f"/api/latter/camera_audio/{coord_a.device_slug}?entity_id=camera.porch&nr=strong&fmt=wav&sig={sig_aud_a}"), coord_a.device_slug)).status == 403
 
     assert await hass.config_entries.async_unload(entry.entry_id) is True

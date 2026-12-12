@@ -6,7 +6,9 @@ import ast
 import asyncio
 from pathlib import Path
 import time
+from types import SimpleNamespace
 from typing import Any
+from unittest.mock import AsyncMock, MagicMock, patch
 
 from homeassistant.core import State
 from homeassistant.exceptions import ServiceValidationError
@@ -727,3 +729,137 @@ def test_wave3_ast_single_owner_guardrails() -> None:
     assert unlocked_config_violations == [], (
         f"Unlocked async update_device_config calls: {unlocked_config_violations}"
     )
+
+
+def test_wave4_sync_ble_tracker_target_change_clears_matched_addresses() -> None:
+    """Reconfiguring a BLE target address or UUID clears old matched addresses so ghost MACs cannot match."""
+    from custom_components.latter.coordinator.ble_presence import sync_ble_tracker
+
+    old_tracker = MagicMock()
+    old_tracker.beacon_uuid = "E2C56DB5-DFFB-48D2-B060-D0F5A71096E1"
+    old_tracker.target_address = "11:22:33:44:55:66"
+
+    cleared_calls: list[bool] = []
+    created_kwargs: list[dict[str, Any]] = []
+
+    class _FakeTracker:
+        def __init__(self, **kwargs: Any) -> None:
+            created_kwargs.append(kwargs)
+
+        def async_start(self) -> None:
+            pass
+
+    coord = SimpleNamespace(
+        hass=SimpleNamespace(),
+        native_ble_tracking_enabled=True,
+        ble_beacon_uuid="E2C56DB5-DFFB-48D2-B060-D0F5A71096E1",
+        ble_target_address="AA:BB:CC:DD:EE:FF",
+        hardware_manifest={},
+        device_slug="keys_tag",
+        ble_scanner_offsets={},
+        ble_area_signatures={},
+        ble_ref_power=None,
+        ble_attenuation=2.4,
+        ble_max_radius_m=18.0,
+        ble_max_velocity_mps=4.0,
+        ble_away_timeout_s=180,
+        esphome_device_id=None,
+        is_ble_sleep_expected=lambda: False,
+        subentry_id="sub_tag",
+    )
+
+    with patch(
+        "custom_components.latter.coordinator.ble_presence.LatterNativeBleTracker",
+        side_effect=_FakeTracker,
+    ):
+        new_tracker = sync_ble_tracker(
+            coord,  # type: ignore[arg-type]
+            old_tracker,
+            initial_matched_addresses=["11:22:33:44:55:66"],
+            on_area_detected=lambda _a, _s: None,
+            on_address_matched=lambda _addr: None,
+            clear_matched_addresses=lambda: cleared_calls.append(True),
+        )
+
+    assert isinstance(new_tracker, _FakeTracker)
+    old_tracker.async_stop.assert_called_once()
+    assert cleared_calls == [True]
+    assert len(created_kwargs) == 1
+    assert created_kwargs[0]["initial_matched_addresses"] == []
+    assert created_kwargs[0]["target_address"] == "AA:BB:CC:DD:EE:FF"
+
+
+@pytest.mark.asyncio
+async def test_wave4_pinned_slots_task_uses_tracked_background_task() -> None:
+    """`CONF_AREA_PINNED_ENTITIES` slot pushes use `create_background_task`, never untracked `hass.async_create_task`."""
+    from custom_components.latter.const import CONF_AREA_PINNED_ENTITIES
+    from custom_components.latter.coordinator.core import LatterCoordinator
+
+    created_tasks: list[str] = []
+    push_calls: list[Any] = []
+
+    async def _on_push(coord_arg: Any) -> None:
+        push_calls.append(coord_arg)
+
+    def _create_bg(coro: Any, name: str) -> asyncio.Task[Any]:
+        created_tasks.append(name)
+        return asyncio.create_task(coro)
+
+    fake_coord = SimpleNamespace(
+        _cleaned_up=False,
+        is_ble_tag=False,
+        has_display=True,
+        device_slug="desk_panel",
+        hass=SimpleNamespace(
+            async_create_task=MagicMock(
+                side_effect=AssertionError("Must not call untracked hass.async_create_task")
+            )
+        ),
+        _ble_tracker=None,
+        _bind_all_listeners=MagicMock(),
+        async_push_beacon_uuid=AsyncMock(),
+        async_notify_listeners=MagicMock(),
+        on_area_changed_push_slots=_on_push,
+        create_background_task=_create_bg,
+    )
+
+    await LatterCoordinator.async_on_global_config_updated(
+        fake_coord,  # type: ignore[arg-type]
+        {CONF_AREA_PINNED_ENTITIES},
+        skip_shared_feed_refresh=True,
+    )
+    await asyncio.sleep(0)
+    assert created_tasks == ["latter_area_pinned_slots_desk_panel"]
+    assert push_calls == [fake_coord]
+    fake_coord.hass.async_create_task.assert_not_called()
+
+
+def test_wave4_ble_fabric_stop_invalidates_fusion_index_and_distance_unrecorded_attrs() -> None:
+    """`_async_stop_fabric` clears `fusion_index` and diagnostic BLE distance sensors exclude churn attrs."""
+    from homeassistant.const import EntityCategory
+
+    from custom_components.latter.hub_registry import DOMAIN_DATA_KEY, LatterDomainData
+    from custom_components.latter.presence.ble_fabric import LatterBleFabric
+    from custom_components.latter.sensor import (
+        _PRESENCE_UNRECORDED_ATTRS,
+        LatterBleDistanceSensor,
+        LatterPersonBleDistanceSensor,
+    )
+
+    domain_data = LatterDomainData()
+    domain_data.fusion_index["living_room"] = ["binary_sensor.motion"]
+    fake_hass = SimpleNamespace(data={DOMAIN_DATA_KEY: domain_data})
+    fabric = LatterBleFabric(fake_hass)  # type: ignore[arg-type]
+    fabric._async_stop_fabric()
+    assert domain_data.fusion_index == {}
+
+    fake_dev_coord = SimpleNamespace(subentry_id="sub_1")
+    fake_person_hass = SimpleNamespace(states=SimpleNamespace(get=lambda _eid: None))
+    instances = (
+        LatterBleDistanceSensor(fake_dev_coord),  # type: ignore[arg-type]
+        LatterPersonBleDistanceSensor(fake_person_hass, "person.alex"),  # type: ignore[arg-type]
+    )
+    for ent in instances:
+        assert ent.entity_category == EntityCategory.DIAGNOSTIC
+        assert ent.entity_registry_enabled_default is False
+        assert _PRESENCE_UNRECORDED_ATTRS.issubset(type(ent)._unrecorded_attributes)

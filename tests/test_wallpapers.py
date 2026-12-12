@@ -534,6 +534,30 @@ class TestPhotoLibraryAndCrop(unittest.TestCase):
             self.assertEqual([c.name for c in wp.get_photo_library_snapshot().collections], ["Single Commit Album"])
             self.assertEqual(res_ok["photos"][0]["collections"], [cid])
 
+    def test_url_signer_adversarial_cross_device_tamper_and_expiry(self) -> None:
+        """Signed resources reject cross-device replay, query parameter tampering, wrong secrets, and expiry."""
+        secret, now = b"s" * 32, 1_800_000_000
+        exp_long = resource_signing.day_bucketed_expiry(now, resource_signing.PAYLOAD_TTL_DAYS)
+        exp_short = resource_signing.exact_expiry(now, resource_signing.ON_DEMAND_TTL_SECONDS)
+
+        cases = (
+            ("wallpaper:photo:a_1234|466|466|circle|wallpaper", "wallpaper:photo:a_1234|480|466|circle|wallpaper", exp_long),
+            ("wallpaper:photo:a_1234|466|466|circle|wallpaper", "wallpaper:photo:b_5678|466|466|circle|wallpaper", exp_long),
+            ("camera:camera.front|466|466|circle", "camera:camera.back|466|466|circle", exp_long),
+            ("camera:camera.front|466|466|circle", "camera:camera.front|466|466|square", exp_long),
+            ("camera_audio:camera.front|strong|flac", "camera_audio:camera.front|off|flac", exp_short),
+            ("camera_audio:camera.front|strong|flac", "camera_audio:camera.front|strong|wav", exp_short),
+            ("media_preview:local|trips/a.jpg|160|160", "media_preview:local|../secret.jpg|160|160", exp_short),
+        )
+        for legit_res, tampered_res, exp_ts in cases:
+            sig = resource_signing.sign(secret, "dev_a", legit_res, exp_ts)
+            self.assertTrue(resource_signing.verify(secret, "dev_a", legit_res, sig, now))
+            self.assertFalse(resource_signing.verify(secret, "dev_b", legit_res, sig, now))
+            self.assertFalse(resource_signing.verify(secret, "system", legit_res, sig, now))
+            self.assertFalse(resource_signing.verify(secret, "dev_a", tampered_res, sig, now))
+            self.assertFalse(resource_signing.verify(b"x" * 32, "dev_a", legit_res, sig, now))
+            self.assertFalse(resource_signing.verify(secret, "dev_a", legit_res, sig, exp_ts + 1))
+
 
 if __name__ == "__main__":
     unittest.main()

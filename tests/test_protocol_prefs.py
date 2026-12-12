@@ -1,4 +1,4 @@
-"""Unit tests for device reset policy, Protocol v3 `device_prefs` packing/dirty_prefs, and Universal Shortcut Engine."""
+"""Unit tests for device reset policy, Protocol v1 `device_prefs` packing/dirty_prefs, and Universal Shortcut Engine."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ from custom_components.latter.groups import device_groups as reset_policy
 from custom_components.latter.studio import settings_cleaners as studio_scope
 from tests.conftest import LATTER_DIR
 
-HA_PROTO_JSON = LATTER_DIR / "protocol_v3.json"
+HA_PROTO_JSON = LATTER_DIR / "protocol_v1.json"
 DomainPayloadPacker = protocol_codec.DomainPayloadPacker
 _PAYLOADS_MOD = SimpleNamespace(
     **(vars(protocol_specs) | vars(protocol_codec) | vars(protocol_policy))
@@ -112,7 +112,7 @@ class TestResetPolicy(unittest.TestCase):
 
 
 class TestDevicePrefsProtocol(unittest.TestCase):
-    """Protocol v3 `device_prefs` packing, offline `dirty_prefs` parsing, and `PowerProfile` cascade."""
+    """Protocol v1 `device_prefs` packing, offline `dirty_prefs` parsing, and `PowerProfile` cascade."""
 
     def test_pack_device_prefs_matches_schema_field_count_and_ble_consolidation(self) -> None:
         schema = json.loads(HA_PROTO_JSON.read_text(encoding="utf-8"))
@@ -624,7 +624,7 @@ class TestShortcutsProtocolAndPolicy(unittest.TestCase):
     """Universal Shortcut Engine: normalization, confirm defaults, explicit security verbs, live state, and multi-chunk packing."""
 
     def test_shortcut_item_normalization_and_confirm_defaults(self) -> None:
-        # Badge style & accent catalogs stay in 1:1 parity with protocol_v3.json
+        # Badge style & accent catalogs stay in 1:1 parity with protocol_v1.json
         spec = json.loads(HA_PROTO_JSON.read_text(encoding="utf-8"))
         self.assertEqual(
             protocol_specs.SHORTCUT_BADGE_STYLE_TOKENS,
@@ -790,8 +790,8 @@ class TestShortcutsProtocolAndPolicy(unittest.TestCase):
         parts1 = frames1[1].split("\x1f")
         self.assertEqual(len(parts0), 9)
         self.assertEqual(len(parts1), 9)
-        self.assertEqual(parts0[:5], ["v3", "777", "1", "0", "2"])
-        self.assertEqual(parts1[:5], ["v3", "777", "1", "1", "2"])
+        self.assertEqual(parts0[:5], ["v1", "777", "1", "0", "2"])
+        self.assertEqual(parts1[:5], ["v1", "777", "1", "1", "2"])
         dock_wire_rows = parts0[5].split("\x1e")
         self.assertEqual(dock_wire_rows[0], "route|app:pinned||||0|-1|||||||")
         self.assertEqual(
@@ -825,7 +825,7 @@ class TestShortcutsProtocolAndPolicy(unittest.TestCase):
             pinned_page_titles=title_recs,
         )
         self.assertEqual(rev2, 2)
-        self.assertTrue(all(f.startswith("v3\x1f777\x1f2\x1f") for f in frames2))
+        self.assertTrue(all(f.startswith("v1\x1f777\x1f2\x1f") for f in frames2))
 
         pinned_items[0]["accent"] = "green"
         rev3, frames3 = packer.pack_shortcuts(
@@ -844,3 +844,62 @@ class TestShortcutsProtocolAndPolicy(unittest.TestCase):
         self.assertEqual(rev4, 4)
         self.assertEqual(frames4[0].split("\x1f")[8], "0|Media Wall")
         self.assertEqual(frames4[1].split("\x1f")[8], "")
+
+    def test_wave6_post_dec1_prefs_and_doorbell_reply_wire_roundtrip(self) -> None:
+        """0/6 alarms, nav_bar_overflow, screensaver clock toggles, ww_cutoff_*, and doorbell_reply_phrases pack cleanly."""
+        schema = json.loads(HA_PROTO_JSON.read_text(encoding="utf-8"))
+        idx_by_name = {f["name"]: i for i, f in enumerate(schema["domains"]["device_prefs"]["fields"])}
+        six_alarms = ";".join(f"{6 + i:02d}:15|1|{i % 4}" for i in range(6))
+
+        empty_fields = _PAYLOADS_MOD.pack_device_prefs_fields(
+            1,
+            {"alarms_summary": "", "nav_bar_overflow": "More Menu", "screensaver_clock_face": "Split-Flap", "clock_show_weather": False, "clock_show_alarm": False, "ww_cutoff_okay_nabu": 195},
+            native_ble_tracking=False,
+            custom_color_hex="#3898FF",
+        )
+        self.assertEqual(empty_fields[idx_by_name["alarms_summary"]], "")
+        self.assertEqual(empty_fields[idx_by_name["nav_bar_overflow"]], "More Menu")
+        self.assertEqual(empty_fields[idx_by_name["screensaver_clock_face"]], "Split-Flap")
+        self.assertIs(empty_fields[idx_by_name["clock_show_weather"]], False)
+        self.assertIs(empty_fields[idx_by_name["clock_show_alarm"]], False)
+        self.assertEqual(empty_fields[idx_by_name["ww_cutoff_okay_nabu"]], 195)
+
+        dirty_roundtrip = _PAYLOADS_MOD.parse_dirty_prefs_records(
+            "\x1e".join(
+                [
+                    "alarms_summary=",
+                    "nav_bar_overflow=More Menu",
+                    "screensaver_clock_face=Hybrid Ring",
+                    "clock_show_weather=0",
+                    "clock_show_alarm=1",
+                    "ww_cutoff_okay_nabu=195",
+                    "ww_cutoff_alexa=220",
+                ]
+            )
+        )
+        self.assertEqual(
+            dirty_roundtrip,
+            {
+                "alarms_summary": "",
+                "nav_bar_overflow": "More Menu",
+                "screensaver_clock_face": "Hybrid Ring",
+                "clock_show_weather": False,
+                "clock_show_alarm": True,
+                "ww_cutoff_okay_nabu": 195,
+                "ww_cutoff_alexa": 220,
+            },
+        )
+        self.assertEqual(
+            _PAYLOADS_MOD.parse_dirty_prefs_records("screensaver_clock_face=Bogus Face"),
+            {},
+        )
+        dirty_six = _PAYLOADS_MOD.parse_dirty_prefs_records(f"alarms_summary={six_alarms}")
+        self.assertEqual(dirty_six["alarms_summary"], six_alarms)
+
+        reply_recs = _PAYLOADS_MOD.doorbell_reply_phrase_records(
+            ["One moment; please!", "Leave | at \\ door"]
+        )
+        self.assertEqual(
+            [r[0] for r in reply_recs],
+            ["One moment\\s please!", "Leave \\p at \\\\ door"],
+        )

@@ -24,7 +24,7 @@ Prefer compiling locally? See the [Flashing guide](https://github.com/slampton/e
 
 Once on Wi-Fi, Home Assistant shows **Discovered: ESPHome**. Web Installer firmware automatically appends a 6-character MAC suffix (`<name>-<mac6>`) so multiple identical Devices can be added side-by-side without mDNS or entity-name collisions. Click **Add**, and assign the device to the Area where it lives (or usually docks).
 
-> **Leave extra permissions off:** Latter communicates over a bound Zero-Privilege RPC channel (**System: RPC Outbox** + `esphome.<node>_latter_push_v3`). Leave *"Allow the device to perform Home Assistant actions"* **unchecked**.
+> **Leave extra permissions off:** Latter communicates over a bound Zero-Privilege RPC channel (**System: RPC Outbox** + `esphome.<node>_latter_push_v1`). Leave *"Allow the device to perform Home Assistant actions"* **unchecked**.
 
 ## 3. Install Latter from the Home Assistant Marketplace
 
@@ -86,6 +86,6 @@ With **Track the Area with BLE Proxies** enabled and one Area-assigned ESPHome B
 ## Quick Checks If Needed
 
 - **"Discovered: Latter" never appears:** confirm the device is online in the ESPHome integration (Latter rescans 5 seconds after device-registry updates, or reload ESPHome to trigger a scan). If the Latter hub is already set up, look under **Studio → Devices → Discovered** (and check any collapsed **Ignored** list).
-- **Screens stay empty or taps do nothing:** confirm the bound ESPHome device is online, its **System: RPC Outbox** sensor (`sensor.<node>_system_rpc_outbox`, enabled by default and auto-hidden from dashboards) was not manually disabled, and both `esphome-latter-core` and `ha-latter` are on `v0.9.0+` (`esphome.<node>_latter_push_v3` and `esphome.<node>_latter_set_slots` appear in **Developer Tools → Actions**). → [Troubleshooting](troubleshooting.md)
+- **Screens stay empty or taps do nothing:** confirm the bound ESPHome device is online, its **System: RPC Outbox** sensor (`sensor.<node>_system_rpc_outbox`, enabled by default and auto-hidden from dashboards) was not manually disabled, and both `esphome-latter-core` and `ha-latter` are on `v0.9.0+` (`esphome.<node>_latter_push_v1` and `esphome.<node>_latter_set_slots` appear in **Developer Tools → Actions**). → [Troubleshooting](troubleshooting.md)
 - **Raspberry Pi / microSD Recorder tip (optional):** Latter already marks volatile BLE RF attributes unrecorded and keeps all 85 device preferences off Home Assistant's SQLite recorder. To also keep the hidden ESPHome RPC transport pipe out of `home-assistant_v2.db`, add `recorder: exclude: entity_globs: ["sensor.*_system_rpc_outbox"]` in `configuration.yaml`.
 - **Replacing physical hardware:** if you swap in a new ESP32 board for an existing Device, open **Settings → Devices & Services → Latter**, click **⋮ → Reconfigure** (**Reconfigure or Replace Hardware**) on that Device subentry, and pick the replacement ESPHome device to rebind it in place while keeping all Studio shortcuts, settings, and Area rules.

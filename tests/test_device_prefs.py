@@ -102,7 +102,7 @@ async def test_device_hello_cases_a_b_and_c(
     pushed_domains = [
         c.data.get("domain")
         for c in calls
-        if c.domain == "esphome" and c.service == f"{coord.device_slug}_latter_push_v3"
+        if c.domain == "esphome" and c.service == f"{coord.device_slug}_latter_push_v1"
     ]
     assert "device_prefs" in pushed_domains
 
@@ -159,7 +159,7 @@ async def test_online_set_device_prefs_rpc_and_diagnostic_sensor(
     _seq, payload_attrs = coord.get_device_prefs_payload()
     assert payload_attrs["device_group"] == "custom"
     assert payload_attrs["alert_volume"] == 70
-    assert payload_attrs["payload"].startswith("v3\x1f")
+    assert payload_attrs["payload"].startswith("v1\x1f")
 
     assert await hass.config_entries.async_unload(entry.entry_id) is True
 
@@ -684,7 +684,7 @@ async def test_tools_games_prefs_and_stopwatch_live_device_actions(
     ble_coord = next(c for c in sys_obj.coordinators.values() if c.is_ble_tag)
     conn = make_ws_connection(hass)
 
-    # 1) Save `tools_items` & `games_items` via Studio `save_device_config` -> bumps prefs_seq & packs v3 indices 52..53
+    # 1) Save `tools_items` & `games_items` via Studio `save_device_config` -> bumps prefs_seq & packs proto indices 52..53
     seq_before = coord.prefs_seq
     await call_ws(
         hass,

@@ -1,4 +1,4 @@
-"""Home Hub summaries, `area_context` v3 payload builder, and coordinator Area listeners."""
+"""Home Hub summaries, `area_context` Protocol v1 payload builder, and coordinator Area listeners."""
 
 from __future__ import annotations
 
@@ -34,7 +34,7 @@ from ..protocol_codec import (
     LOCKS_MAX_RECORDS,
     THERMOSTATS_MAX_RECORDS,
     VACUUMS_MAX_RECORDS,
-    V3Records,
+    ProtoRecords,
     area_climate_records,
     broadcast_phrase_records,
     build_time_zone_payloads,
@@ -363,7 +363,7 @@ def get_area_climates_summary(
     hass: HomeAssistant,
     area_id: str | None,
     local_speaker: str = "",
-) -> V3Records:
+) -> ProtoRecords:
     """Return `area_climate_records` for curated `climate.*` entities in `area_id`."""
     if not area_id:
         return area_climate_records(())
@@ -407,21 +407,21 @@ def get_area_climates_summary(
     return area_climate_records(rows)
 
 
-def _build_broadcast_phrases_summary(coordinator: Any) -> V3Records:
+def _build_broadcast_phrases_summary(coordinator: Any) -> ProtoRecords:
     phrases = getattr(coordinator, "broadcast_phrases", None)
     if not isinstance(phrases, (list, tuple)):
         phrases = DEFAULT_BROADCAST_PHRASES
     return broadcast_phrase_records(phrases)
 
 
-def _build_doorbell_reply_phrases_summary(coordinator: Any) -> V3Records:
+def _build_doorbell_reply_phrases_summary(coordinator: Any) -> ProtoRecords:
     phrases = getattr(coordinator, "doorbell_reply_phrases", None)
     if not isinstance(phrases, (list, tuple)):
         phrases = DEFAULT_DOORBELL_REPLY_PHRASES
     return doorbell_reply_phrase_records(phrases)
 
 
-def _build_cameras_summary(coordinator: Any) -> V3Records:
+def _build_cameras_summary(coordinator: Any) -> ProtoRecords:
     visible_cams = getattr(
         coordinator, "visible_camera_entities", coordinator.camera_entities
     )
@@ -454,7 +454,7 @@ def _build_cameras_summary(coordinator: Any) -> V3Records:
 
 
 def build_area_context_payload(coordinator: Any) -> tuple[str, dict[str, Any]]:
-    """Compute state and attributes for Protocol v3 `area_context`."""
+    """Compute state and attributes for Protocol v1 `area_context`."""
     now_m = time.monotonic()
     cached = coordinator.cached_area_payload
     if cached is not None and (now_m - cached[0]) < _AREA_CACHE_TTL_S:

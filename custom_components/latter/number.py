@@ -45,7 +45,7 @@ async def async_setup_entry(
 
 
 class _BaseLatterPrefNumber(NumberEntity):
-    """Base sleep-safe percentage number entity backed by Protocol v3 `device_prefs`."""
+    """Base sleep-safe percentage number entity backed by Protocol v1 `device_prefs`."""
 
     _attr_has_entity_name = True
     _attr_should_poll = False

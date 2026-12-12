@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate frontend_src/src/protocol-schema.ts from protocol_v3.json + studio_contract.json."""
+"""Generate frontend_src/src/protocol-schema.ts from protocol_v1.json + studio_contract.json."""
 
 from __future__ import annotations
 
@@ -46,7 +46,7 @@ def _validate_pref_ui_coverage(
     device_pref_ui: dict[str, Any],
 ) -> None:
     if not isinstance(device_pref_specs, list) or not device_pref_specs:
-        raise ValueError("protocol_v3.json['device_pref_specs'] must be a non-empty list")
+        raise ValueError("protocol_v1.json['device_pref_specs'] must be a non-empty list")
     if not isinstance(device_pref_ui, dict) or not device_pref_ui:
         raise ValueError("studio_contract.json['device_pref_ui'] must be a non-empty object")
 
@@ -55,9 +55,9 @@ def _validate_pref_ui_coverage(
     for spec in device_pref_specs:
         key = str(spec.get("key") or "")
         if not key:
-            raise ValueError("protocol_v3.json['device_pref_specs'] contains an entry with empty key")
+            raise ValueError("protocol_v1.json['device_pref_specs'] contains an entry with empty key")
         if key in seen:
-            raise ValueError(f"Duplicate key {key!r} in protocol_v3.json['device_pref_specs']")
+            raise ValueError(f"Duplicate key {key!r} in protocol_v1.json['device_pref_specs']")
         seen.add(key)
         spec_keys.append(key)
 
@@ -66,7 +66,7 @@ def _validate_pref_ui_coverage(
     extra_ui = sorted(ui_key_set - seen)
     if missing_ui or extra_ui:
         raise ValueError(
-            "1:1 key coverage mismatch between protocol_v3.json['device_pref_specs'] and "
+            "1:1 key coverage mismatch between protocol_v1.json['device_pref_specs'] and "
             f"studio_contract.json['device_pref_ui'] (missing={missing_ui}, extra={extra_ui})"
         )
 
@@ -100,7 +100,7 @@ def _validate_catalog_ui_coverage(
     catalog_ui: dict[str, Any],
 ) -> None:
     if not isinstance(protocol_catalogs, dict) or "shortcut_routes" not in protocol_catalogs:
-        raise ValueError("protocol_v3.json['catalogs'] must be an object containing 'shortcut_routes'")
+        raise ValueError("protocol_v1.json['catalogs'] must be an object containing 'shortcut_routes'")
     if not isinstance(catalog_ui, dict):
         raise ValueError("studio_contract.json['catalog_ui'] must be an object")
 
@@ -112,7 +112,7 @@ def _validate_catalog_ui_coverage(
         missing = sorted(route_tokens - set(route_groups.keys()))
         extra = sorted(set(route_groups.keys()) - route_tokens)
         raise ValueError(
-            "1:1 key mismatch between protocol_v3.json['catalogs']['shortcut_routes'] and "
+            "1:1 key mismatch between protocol_v1.json['catalogs']['shortcut_routes'] and "
             f"studio_contract.json['catalog_ui']['shortcut_route_groups'] (missing={missing}, extra={extra})"
         )
     for tok, grp in route_groups.items():
@@ -127,7 +127,7 @@ def _validate_catalog_ui_coverage(
         missing_c = sorted(non_fw_cats - set(catalog_labels.keys()))
         extra_c = sorted(set(catalog_labels.keys()) - non_fw_cats)
         raise ValueError(
-            "1:1 catalog mismatch between protocol_v3.json['catalogs'] and "
+            "1:1 catalog mismatch between protocol_v1.json['catalogs'] and "
             f"studio_contract.json['catalog_ui']['catalog_labels'] (missing={missing_c}, extra={extra_c})"
         )
     for cat_name in sorted(non_fw_cats):
@@ -151,11 +151,11 @@ def validate_contracts(
     protocol_schema: dict[str, Any],
     studio_data: dict[str, Any],
 ) -> None:
-    """Validate protocol_v3.json + studio_contract.json ownership split and 1:1 UI coverage."""
+    """Validate protocol_v1.json + studio_contract.json ownership split and 1:1 UI coverage."""
     leaked_keys = sorted(_REQUIRED_STUDIO_TOP_KEYS.intersection(protocol_schema.keys()))
     if leaked_keys:
         raise ValueError(
-            f"protocol_v3.json must not contain Studio/HA-owned keys {leaked_keys}"
+            f"protocol_v1.json must not contain Studio/HA-owned keys {leaked_keys}"
         )
 
     studio_top = set(studio_data.keys())
@@ -303,7 +303,7 @@ def build_typescript_schema(
     protocol_schema: dict[str, Any],
     studio_data: dict[str, Any],
 ) -> str:
-    """Render ha-latter/frontend_src/src/protocol-schema.ts from protocol_v3.json + studio_contract.json."""
+    """Render ha-latter/frontend_src/src/protocol-schema.ts from protocol_v1.json + studio_contract.json."""
     validate_contracts(protocol_schema, studio_data)
 
     studio_contract = studio_data["studio_contract"]
@@ -315,7 +315,7 @@ def build_typescript_schema(
     device_pref_ui = studio_data["device_pref_ui"]
 
     lines: list[str] = [
-        "// AUTO-GENERATED FROM protocol_v3.json + studio_contract.json BY tools/gen_studio_schema.py — DO NOT EDIT MANUALLY.",
+        "// AUTO-GENERATED FROM protocol_v1.json + studio_contract.json BY tools/gen_studio_schema.py — DO NOT EDIT MANUALLY.",
         "",
         f"export const PROTOCOL_CONTRACT_VERSION = {int(protocol_schema['contract_version'])};",
         f"export const STUDIO_REV = {int(studio_contract['studio_rev'])};",
@@ -362,13 +362,13 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--check",
         action="store_true",
-        help="Verify protocol-schema.ts matches protocol_v3.json + studio_contract.json without writing.",
+        help="Verify protocol-schema.ts matches protocol_v1.json + studio_contract.json without writing.",
     )
     args = parser.parse_args(argv)
 
     repo_root = Path(__file__).resolve().parent.parent
     comp_dir = repo_root / "custom_components" / "latter"
-    protocol_path = comp_dir / "protocol_v3.json"
+    protocol_path = comp_dir / "protocol_v1.json"
     studio_path = comp_dir / "studio_contract.json"
     ts_path = repo_root / "frontend_src" / "src" / "protocol-schema.ts"
 

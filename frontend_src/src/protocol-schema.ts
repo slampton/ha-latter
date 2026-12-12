@@ -1,6 +1,6 @@
-// AUTO-GENERATED FROM protocol_v3.json + studio_contract.json BY tools/gen_studio_schema.py — DO NOT EDIT MANUALLY.
+// AUTO-GENERATED FROM protocol_v1.json + studio_contract.json BY tools/gen_studio_schema.py — DO NOT EDIT MANUALLY.
 
-export const PROTOCOL_CONTRACT_VERSION = 3;
+export const PROTOCOL_CONTRACT_VERSION = 1;
 export const STUDIO_REV = 67;
 
 export const ALLOWED_DEVICE_ACTIONS: ReadonlyArray<string> = [

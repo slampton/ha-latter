@@ -41,14 +41,14 @@ from tests.helpers import (
 
 
 def test_navigate_route_catalog_and_normalizer() -> None:
-    """Verify `NAVIGATE_ROUTES` derives from `protocol_v3.json` and rejects private/unknown routes."""
+    """Verify `NAVIGATE_ROUTES` derives from `protocol_v1.json` and rejects private/unknown routes."""
     expected_extra = frozenset({"home", "app:home", "app:settings", "quick_actions"})
     expected_all = frozenset(SHORTCUT_ROUTE_TOKENS) | expected_extra
     assert set(SHORTCUT_ROUTE_TOKENS).issubset(NAVIGATE_ROUTES)
     assert expected_extra == NAVIGATE_EXTRA_ROUTES
     assert expected_all == NAVIGATE_ROUTES
 
-    # Every shortcut route in protocol_v3.json plus extra canonical routes normalize cleanly
+    # Every shortcut route in protocol_v1.json plus extra canonical routes normalize cleanly
     for route in (*SHORTCUT_ROUTE_TOKENS, "home", "app:home", "app:settings", "quick_actions"):
         assert normalize_navigate_route(route) == route
         assert normalize_navigate_route(f"  {route.upper()}  ") == route
@@ -98,7 +98,7 @@ async def test_navigate_single_device_wake_bedtime_and_validation(
         lambda call: sent_cmds.append(str(call.data["command"])),
     )
 
-    # 1. Default wake=True -> nav:<route> (including deep Protocol v3 subpages & case/whitespace trimming)
+    # 1. Default wake=True -> nav:<route> (including deep Protocol v1 subpages & case/whitespace trimming)
     await hass.services.async_call(
         DOMAIN,
         SERVICE_NAVIGATE,

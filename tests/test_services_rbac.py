@@ -417,7 +417,7 @@ async def test_all_domain_services_ma_link_and_browse_lru(
     manifest = json.dumps(
         {
             "v": 2,
-            "contract": 3,
+            "contract": 1,
             "board": "pocket_board",
             "w": 466,
             "h": 466,
@@ -435,7 +435,7 @@ async def test_all_domain_services_ma_link_and_browse_lru(
     await sys_obj.rpc_dispatcher.async_dispatch(
         coord,
         RPC_DEVICE_HELLO,
-        {"contract": 3, "boot_id": "boot_abc", "manifest": manifest},
+        {"contract": 1, "boot_id": "boot_abc", "manifest": manifest},
     )
 
     # 3) set_active_speaker & media_command (including container fallback!) & media_volume with number override

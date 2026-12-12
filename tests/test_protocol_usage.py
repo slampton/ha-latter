@@ -1,7 +1,7 @@
-"""Protocol v3 usage: ha-latter's side of the device <-> Home Assistant contract matches protocol_v3.json.
+"""Protocol v1 usage: ha-latter's side of the device <-> Home Assistant contract matches protocol_v1.json.
 
 - `SCHEMA["ha_services"]` (7 public user actions) matches `services.yaml`, `PUBLIC_SERVICES`, and `hass.services`.
-- `SCHEMA["rpc_methods"]` (20 private bound-device RPC methods) matches `ALL_RPC_METHODS` and `LatterRpcDispatcher`.
+- `SCHEMA["rpc_methods"]` (21 private bound-device RPC methods) matches `ALL_RPC_METHODS` and `LatterRpcDispatcher`.
 - Every esphome device-action call built from a literal dict sends exactly the protocol's variables
   (Home Assistant's ESPHome integration requires all of a user-defined action's arguments).
 The firmware side is checked by esphome-latter-core/tools/check_protocol_usage.py.
@@ -17,7 +17,7 @@ from typing import Any
 import unittest
 
 COMP = Path(__file__).resolve().parent.parent / "custom_components" / "latter"
-SCHEMA = json.loads((COMP / "protocol_v3.json").read_text(encoding="utf-8"))
+SCHEMA = json.loads((COMP / "protocol_v1.json").read_text(encoding="utf-8"))
 STUDIO_CONTRACT = json.loads((COMP / "studio_contract.json").read_text(encoding="utf-8"))
 
 EXPECTED_PUBLIC_SERVICES = {
@@ -224,7 +224,7 @@ class TestProtocolUsage(unittest.TestCase):
                 self.assertEqual(want_fields - registered[svc], set())
                 self.assertEqual(want_fields - documented[svc], set())
 
-    def test_rpc_methods_twenty_internal_dispatcher_parity(self) -> None:
+    def test_rpc_methods_internal_dispatcher_parity(self) -> None:
         rpc_consts = _const_string_map("RPC_")
         all_rpc_tuple = _const_tuple_values("ALL_RPC_METHODS", rpc_consts)
         dispatched, read_strings = _rpc_dispatcher_dispatched_methods_and_fields()
@@ -256,7 +256,7 @@ class TestProtocolUsage(unittest.TestCase):
 async def test_live_hub_registers_only_seven_public_services_and_private_rpc_dispatcher(
     hass: Any, setup_latter_hub: Any
 ) -> None:
-    """Verify runtime `hass.services` exposes ONLY the 7 public actions while `hub.rpc_dispatcher` handles all 20 RPCs."""
+    """Verify runtime `hass.services` exposes ONLY the 7 public actions while `hub.rpc_dispatcher` handles all 21 RPCs."""
     from custom_components.latter.const import ALL_RPC_METHODS, DOMAIN, PUBLIC_SERVICES
     from custom_components.latter.services.rpc_dispatcher import LatterRpcDispatcher
 

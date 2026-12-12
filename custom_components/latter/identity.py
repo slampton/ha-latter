@@ -236,7 +236,7 @@ def manifest_supports_hw_jpeg(manifest: Mapping[str, Any]) -> bool:
 # ---------------------------------------------------------------------------
 
 LATTER_CONTRACT_ACTION_SUFFIXES: Final[tuple[str, ...]] = (
-    "_latter_push_v3",
+    "_latter_push_v1",
     "_latter_device_command",
     "_latter_set_slots",
     "_latter_set_music_lyrics",

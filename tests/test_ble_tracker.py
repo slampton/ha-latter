@@ -740,7 +740,7 @@ async def test_derive_device_beacon_uuid_rotation_and_override_precedence(
     # Pre-upgrade device_hello carrying stale shared system_ble_uuid MUST NOT clobber derived UUID
     await c1.async_handle_device_hello(
         "77",
-        '{"v":2,"contract":3,"board":"waveshare_s3_175c","w":466,"h":466,"shape":"circle",'
+        '{"v":2,"contract":1,"board":"waveshare_s3_175c","w":466,"h":466,"shape":"circle",'
         '"display":1,"touch":1,"audio":1,"mic":1,"spk":1,"imu":1,"battery":1,"stationary":0,"wearable":0,'
         f'"beacon":{{"uuid":"{sys_uuid_a}","major":1,"minor":1}},"core_rev":{MIN_FIRMWARE_CORE_REV}}}',
     )
@@ -1023,7 +1023,7 @@ async def test_identical_p4_c6_devices_isolated_by_derived_uuid_and_suppressed_f
     )
     p4_manifest = {
         "v": 2,
-        "contract": 3,
+        "contract": 1,
         "board": "waveshare_p4_35",
         "w": 320,
         "h": 480,

@@ -34,9 +34,11 @@ export type { BatchPillState };
 function slugifyGroupName(raw: string): string {
   return raw
     .trim()
+    .slice(0, 64)
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "_")
-    .replace(/^_+|_+$/g, "");
+    .replace(/^_+|_+$/g, "")
+    .slice(0, 48);
 }
 
 export class GroupsController implements GroupsControllerContract, IlluminanceCalibrationState {

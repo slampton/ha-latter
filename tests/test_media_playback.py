@@ -306,7 +306,7 @@ async def test_desk_720x720_native_album_art_dimensions_and_http_proxy(
 
     coord._runtime.hello_manifest = {
         "v": 2,
-        "contract": 3,
+        "contract": 1,
         "board": "desk_p4_board",
         "w": 720,
         "h": 720,
@@ -318,7 +318,7 @@ async def test_desk_720x720_native_album_art_dimensions_and_http_proxy(
     # High-res 1200x1200 and 1280x800 tablet manifests stay native under WALLPAPER_MAX_DIM=1280
     coord._runtime.hello_manifest = {
         "v": 2,
-        "contract": 3,
+        "contract": 1,
         "w": 1200,
         "h": 1200,
         "shape": "square",
@@ -328,7 +328,7 @@ async def test_desk_720x720_native_album_art_dimensions_and_http_proxy(
 
     coord._runtime.hello_manifest = {
         "v": 2,
-        "contract": 3,
+        "contract": 1,
         "w": 1280,
         "h": 800,
         "shape": "rect",
@@ -341,7 +341,7 @@ async def test_desk_720x720_native_album_art_dimensions_and_http_proxy(
     # 320x480 portrait Remote gets square 320x320 album art and 320x480 full wallpaper
     coord._runtime.hello_manifest = {
         "v": 2,
-        "contract": 3,
+        "contract": 1,
         "w": 320,
         "h": 480,
         "shape": "rect",
@@ -354,7 +354,7 @@ async def test_desk_720x720_native_album_art_dimensions_and_http_proxy(
     # Oversized 1920x1200 manifest scales wallpaper to 1280x800 and square album art to 800x800
     coord._runtime.hello_manifest = {
         "v": 2,
-        "contract": 3,
+        "contract": 1,
         "w": 1920,
         "h": 1200,
         "shape": "rect",
@@ -366,7 +366,7 @@ async def test_desk_720x720_native_album_art_dimensions_and_http_proxy(
     # Restore 720x720 Desk manifest and verify signed art_url + HTTP baseline JPEG output
     coord._runtime.hello_manifest = {
         "v": 2,
-        "contract": 3,
+        "contract": 1,
         "w": 720,
         "h": 720,
         "shape": "square",

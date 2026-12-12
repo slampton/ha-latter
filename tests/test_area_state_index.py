@@ -381,7 +381,7 @@ async def test_calendar_feeds_and_doorbell_ring_reflex(
 async def test_area_icon_resolution_wire_packing_and_live_registry_update(
     hass: Any, setup_latter_hub: Any
 ) -> None:
-    """Verify explicit AreaEntry.icon, 24-archetype name inference, unassigned empty string, and Protocol v3 field 42."""
+    """Verify explicit AreaEntry.icon, 24-archetype name inference, unassigned empty string, and Protocol v1 field 42."""
     assert resolve_area_icon(None) == ""
     assert (
         resolve_area_icon(SimpleNamespace(id="custom", name="Kitchen", icon="  mdi:lamp  "))

@@ -215,7 +215,7 @@ def build_backup_bundle(
         photo_lib = export_photo_library_metadata()
         return {
             "id": backup_id,
-            "schema": "latter.backup.v3",
+            "schema": "latter.backup.v1",
             "version": INTEGRATION_VERSION,
             "scope": "system",
             "name": label,
@@ -235,7 +235,7 @@ def build_backup_bundle(
     label = name.strip() or f"{dev_snap['title']} ({now.strftime('%Y-%m-%d %H:%M')})"
     return {
         "id": backup_id,
-        "schema": "latter.backup.v3",
+        "schema": "latter.backup.v1",
         "version": INTEGRATION_VERSION,
         "scope": "device",
         "name": label,
@@ -391,7 +391,7 @@ async def async_restore_backup_bundle(
     target_coordinator: Any | None = None,
 ) -> dict[str, Any]:
     """Restore a System or Device backup bundle atomically (Phase 1 validate, Phase 2 commit)."""
-    if not isinstance(bundle, dict) or bundle.get("schema") != "latter.backup.v3":
+    if not isinstance(bundle, dict) or bundle.get("schema") != "latter.backup.v1":
         raise ValueError("Invalid Latter backup bundle schema")
 
     scope = str(bundle.get("scope") or "device")

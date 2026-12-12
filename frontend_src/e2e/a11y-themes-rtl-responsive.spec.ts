@@ -26,7 +26,7 @@ const SYSTEM_ROUTES: ReadonlyArray<AuditRoute> = [
 ];
 
 const DEVICE_ROUTES: ReadonlyArray<AuditRoute> = [
-  { label: "Device -> Overview", path: "/latter/devices/sub_desk/overview" },
+  { label: "Device -> Overview", path: "/latter/devices/sub_desk/overview", openDrawers: true },
   { label: "Device -> Overview (Sleeping)", path: "/latter/devices/sub_pocket/overview" },
   { label: "Device -> Display", path: "/latter/devices/sub_desk/display" },
   { label: "Device -> Interface", path: "/latter/devices/sub_desk/interface" },
@@ -34,6 +34,7 @@ const DEVICE_ROUTES: ReadonlyArray<AuditRoute> = [
   { label: "Device -> Power", path: "/latter/devices/sub_desk/power" },
   { label: "Device -> Presence", path: "/latter/devices/sub_pocket/presence" },
   { label: "Device -> System", path: "/latter/devices/sub_desk/system", openDrawers: true },
+  { label: "Device -> System (Using System PIN)", path: "/latter/devices/sub_pocket/system", openDrawers: true },
 ];
 
 async function mountAndAuditRoutes(
@@ -46,6 +47,11 @@ async function mountAndAuditRoutes(
     path: "/latter/devices",
     darkMode,
     customizeHub: (hub) => {
+      hub.systemConfig.area_pinned_entities = {
+        harbor_studio: ["scene.evening_focus", "climate.main_zone"],
+      };
+      hub.devices["sub_desk"]!.config.ww_sens_okay_nabu = "Custom";
+      hub.devices["sub_pocket"]!.config.has_device_security_pin = false;
       hub.issues = [
         {
           kind: "outdated_firmware",
@@ -226,6 +232,8 @@ test.describe("WCAG 2.2 AA axe-core, Light/Dark Themes, Mobile 360x800 & RTL E2E
       "/latter/devices/sub_desk/overview",
       "/latter/devices/sub_desk/display",
       "/latter/devices/sub_desk/interface",
+      "/latter/devices/sub_desk/audio",
+      "/latter/devices/sub_desk/system",
     ]) {
       await page.evaluate((p) => {
         window.history.pushState(null, "", p);
@@ -258,10 +266,13 @@ test.describe("WCAG 2.2 AA axe-core, Light/Dark Themes, Mobile 360x800 & RTL E2E
 
     for (const rtlPath of [
       "/latter/system/overview",
+      "/latter/system/shared",
       "/latter/system/presence",
       "/latter/devices",
       "/latter/devices/sub_desk/overview",
       "/latter/devices/sub_desk/interface",
+      "/latter/devices/sub_desk/audio",
+      "/latter/devices/sub_desk/system",
     ]) {
       await page.evaluate((p) => {
         window.history.pushState(null, "", p);

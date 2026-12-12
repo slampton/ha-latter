@@ -389,7 +389,7 @@ def extract_climate_temps(state_obj: State) -> tuple[int | float | None, float |
 
 
 def compute_alarm_caps(state_obj: State | None) -> int:
-    """Compute Protocol v3 `alarm_caps` u16 bitmask from an `alarm_control_panel` state."""
+    """Compute Protocol v1 `alarm_caps` u16 bitmask from an `alarm_control_panel` state."""
     if state_obj is None:
         return 0
     attrs = state_obj.attributes
@@ -411,7 +411,7 @@ def compute_alarm_caps(state_obj: State | None) -> int:
 
 
 def compute_climate_caps(state_obj: State | None) -> int:
-    """Compute Protocol v3 `climate_caps` u16 bitmask from a `climate` state."""
+    """Compute Protocol v1 `climate_caps` u16 bitmask from a `climate` state."""
     if state_obj is None:
         return 0
     attrs = state_obj.attributes
@@ -442,7 +442,7 @@ def compute_climate_caps(state_obj: State | None) -> int:
 
 
 def compute_vacuum_caps(state_obj: State | None) -> int:
-    """Compute Protocol v3 `vacuum_caps` u16 bitmask from a `vacuum` state."""
+    """Compute Protocol v1 `vacuum_caps` u16 bitmask from a `vacuum` state."""
     if state_obj is None:
         return 0
     sf = int(state_obj.attributes.get("supported_features", 0) or 0)

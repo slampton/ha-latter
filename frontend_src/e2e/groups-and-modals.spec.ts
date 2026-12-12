@@ -367,4 +367,88 @@ test.describe("Device Groups, Non-Detaching DND & WAI-ARIA Modals E2E", () => {
         .toBe(true);
     }
   });
+
+  test("stacks Saved popover toast above open dialogs, restores suspended modals across confirm, and syncs Clock Face group baselines", async ({
+    page,
+  }) => {
+    const pageErrors: string[] = [];
+    page.on("pageerror", (err) => pageErrors.push(err.message));
+
+    const ctrl = await mountStudio(page, { path: "/latter/devices/sub_desk/interface" });
+
+    // 1. Editing inside an open <dialog> displays top-layer `popover="manual"` "Saved" toast while modal stays open
+    const pinnedRow = page
+      .locator("#dock-shortcuts-container .dock-row")
+      .filter({ hasText: "Pinned" });
+    await pinnedRow.getByRole("button", { name: "Configure" }).click();
+    const appModal = page.locator("#latter-app-config-modal");
+    await expect(appModal).toBeVisible();
+
+    const titleInput = appModal.locator("#pinned-page-title-input");
+    await titleInput.fill("Main Controls");
+    await titleInput.press("Enter");
+    const toast = page.locator("#studio-toast");
+    await expect(toast).toHaveAttribute("popover", "manual");
+    await expect(toast).toBeVisible();
+    await expect(toast).toContainText("Saved");
+    await expect(appModal).toBeVisible();
+
+    // 2. Place a tile on Page 1, add Page 2, then delete non-empty Page 1 -> `#latter-confirm-modal` suspends
+    //    parent `<dialog>` via `isDialogSuspended(ev)` and cancelling restores `#latter-app-config-modal` cleanly
+    await appModal.locator('.pinned-grid-empty-cell[data-grid-cell="0,0"]').click();
+    const scModal = page.locator("#latter-shortcut-modal");
+    await expect(scModal).toBeVisible();
+    await scModal.locator("#shortcut-save-btn").click();
+    await expect(scModal).toBeHidden();
+    await expect(appModal.locator(".pinned-grid-tile")).toHaveCount(1);
+
+    await appModal.locator("#btn-pinned-add-page").click();
+    await appModal.locator("#pinned-page-tab-0").click();
+    await appModal.locator("#btn-pinned-delete-page").click();
+    const confirmModal = page.locator("#latter-confirm-modal");
+    await expect(confirmModal).toBeVisible();
+    await expect(appModal).toBeHidden();
+    await confirmModal.getByRole("button", { name: "Cancel" }).click();
+    await expect(confirmModal).toBeHidden();
+    await expect(appModal).toBeVisible();
+    await expect(appModal.locator("#pinned-page-tab-0")).toContainText("Main Controls");
+    await appModal.getByRole("button", { name: "Done" }).click();
+    await expect(appModal).toBeHidden();
+
+    // 3. Group Baseline Drawer renders `Clock Face` (`screensaver_clock_face`) + `clock_show_weather` / `clock_show_alarm`
+    await page.locator("#tab-scope-system").click();
+    await page.locator("a[data-view='system_sync']").click();
+    const wallBox = page.locator("#group-box-wall_panels");
+    await wallBox.locator("details.sub-collapsible > summary").first().click();
+    await wallBox.getByRole("switch", { name: /Include display/ }).click();
+    await wallBox.getByRole("switch", { name: /Include interface & shortcuts/ }).click();
+
+    await expect(wallBox.getByLabel("Screensaver style for Wall & Desk Panels")).toHaveValue(
+      "Clock Face",
+    );
+    const ssClockFace = wallBox.getByLabel("Screensaver clock face for Wall & Desk Panels");
+    await expect(ssClockFace).toBeVisible();
+    await ssClockFace.selectOption("Minimal Digital");
+
+    const clockWeatherSwitch = wallBox.getByRole("switch", {
+      name: "Show weather on clock for Wall & Desk Panels",
+    });
+    const clockAlarmSwitch = wallBox.getByRole("switch", {
+      name: "Show next alarm on clock for Wall & Desk Panels",
+    });
+    await expect(clockWeatherSwitch).toBeVisible();
+    await expect(clockAlarmSwitch).toBeVisible();
+    await clockWeatherSwitch.click();
+
+    await expect
+      .poll(() =>
+        ctrl.wsCalls.some(
+          (m) =>
+            m.command === "update_group_baseline" &&
+            (m.payload as Record<string, unknown>)?.group_id === "wall_panels",
+        ),
+      )
+      .toBe(true);
+    expect(pageErrors).toEqual([]);
+  });
 });

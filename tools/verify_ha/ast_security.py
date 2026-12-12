@@ -262,7 +262,7 @@ def _extract_string_tuple_assign(tree: ast.Module, name: str) -> set[str]:
 def _check_service_schema_parity(latter_dir: Path, failures: list[str]) -> None:
     services_yaml = latter_dir / "services.yaml"
     const_path = latter_dir / "const.py"
-    proto_path = latter_dir / "protocol_v3.json"
+    proto_path = latter_dir / "protocol_v1.json"
     studio_contract_path = latter_dir / "studio_contract.json"
 
     if not services_yaml.is_file():
@@ -274,7 +274,7 @@ def _check_service_schema_parity(latter_dir: Path, failures: list[str]) -> None:
         if yaml_services != EXPECTED_PUBLIC_SERVICES:
             failures.append(
                 f"[PUBLIC SERVICES] services.yaml keys ({sorted(yaml_services)}) != "
-                f"canonical 6 PUBLIC_SERVICES ({sorted(EXPECTED_PUBLIC_SERVICES)})"
+                f"canonical 7 PUBLIC_SERVICES ({sorted(EXPECTED_PUBLIC_SERVICES)})"
             )
 
     const_txt = const_path.read_text(encoding="utf-8") if const_path.is_file() else ""
@@ -293,7 +293,7 @@ def _check_service_schema_parity(latter_dir: Path, failures: list[str]) -> None:
     if const_svcs != EXPECTED_PUBLIC_SERVICES:
         failures.append(
             f"[PUBLIC SERVICES] const.py SERVICE_* values ({sorted(const_svcs)}) != "
-            f"canonical 6 PUBLIC_SERVICES ({sorted(EXPECTED_PUBLIC_SERVICES)})"
+            f"canonical 7 PUBLIC_SERVICES ({sorted(EXPECTED_PUBLIC_SERVICES)})"
         )
 
     if not studio_contract_path.is_file():
@@ -312,7 +312,7 @@ def _check_service_schema_parity(latter_dir: Path, failures: list[str]) -> None:
         proto_rpcs = set(proto_data.get("rpc_methods", {}).keys())
         if const_rpcs != proto_rpcs:
             failures.append(
-                "[RPC DISPATCHER] const.py RPC_* constants != protocol_v3.json rpc_methods "
+                "[RPC DISPATCHER] const.py RPC_* constants != protocol_v1.json rpc_methods "
                 f"(diff={sorted(const_rpcs ^ proto_rpcs)})"
             )
 
@@ -322,7 +322,7 @@ def _check_services_and_rpc_split(
     parsed_trees: dict[str, ast.Module],
     failures: list[str],
 ) -> None:
-    """Enforce exact 6 public services vs private 20-method LatterRpcDispatcher."""
+    """Enforce exact 7 public services vs private 21-method LatterRpcDispatcher."""
     _check_service_schema_parity(latter_dir, failures)
     pub_rel = "custom_components/latter/services/public_actions.py"
     disp_rel = "custom_components/latter/services/rpc_dispatcher.py"

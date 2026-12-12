@@ -177,7 +177,7 @@ async def test_p0_1_configured_unlock_entity_requires_pin_on_rpc(
 ) -> None:
     """P0-1: Configured garage_entities & camera_configs[*].unlock_entity require perimeter PIN."""
     assert STUDIO_REV == 67
-    assert MIN_FIRMWARE_CORE_REV == 2026121101
+    assert MIN_FIRMWARE_CORE_REV == 2026121102
     assert (
         is_sensitive_perimeter_action(
             "switch",
@@ -763,11 +763,12 @@ async def test_l3_backup_full_roundtrip_pruning_and_atomic_rejection(
             }
         }
         global_cfg[CONF_DEVICE_GROUPS] = [{"id": "desks", "name": "Desks", "device_config": {}}]
+        global_cfg[CONF_SECURITY_PIN_HASH] = "pbkdf2_sha256$600000$abcd$ef01"
 
         coord.update_device_config(
             {
                 **coord.device_data,
-                CONF_SITE_ID: "oakland_hq",
+                CONF_SITE_ID: "primary_site",
                 CONF_BLE_DEVICE_ATTENUATION: 3.2,
                 CONF_BLE_DEVICE_MAX_RADIUS_M: 9.5,
                 CONF_BLE_DEVICE_AWAY_TIMEOUT_S: 180,
@@ -786,9 +787,11 @@ async def test_l3_backup_full_roundtrip_pruning_and_atomic_rejection(
         created_ids.extend([p1["id"], p2["id"]])
 
         bundle = build_backup_bundle(hass, "system", [coord])
+        assert CONF_SECURITY_PIN_HASH not in bundle.get("global_config", {})
+        assert "hmac_secret_hex" not in bundle.get("global_config", {})
         assert bundle["global_config"][CONF_BLE_SCANNER_OFFSETS] == {"AA:BB:CC:DD:EE:01": -3.5}
         dev_snap = bundle["devices"][coord.device_slug]
-        assert dev_snap["device_config"][CONF_SITE_ID] == "oakland_hq"
+        assert dev_snap["device_config"][CONF_SITE_ID] == "primary_site"
         assert dev_snap["device_config"][CONF_BLE_DEVICE_ATTENUATION] == 3.2
         assert dev_snap["device_config"][CONF_BLE_DEVICE_MAX_RADIUS_M] == 9.5
         assert dev_snap["device_config"][CONF_BLE_DEVICE_AWAY_TIMEOUT_S] == 180
@@ -810,6 +813,7 @@ async def test_l3_backup_full_roundtrip_pruning_and_atomic_rejection(
         restore_bundle["photo_metadata"].pop(p2["id"], None)
         restore_bundle["devices"][coord.device_slug]["active_area_id"] = "nonexistent_area_999"
         restore_bundle["devices"][coord.device_slug]["active_remote_slot"] = True
+        restore_bundle["global_config"][CONF_SECURITY_PIN_HASH] = "pbkdf2_sha256$600000$rogue$deadbeef"
 
         # Mutate live state before restore to prove restore puts it back
         get_global_config(hass)[CONF_BLE_SCANNER_OFFSETS] = {"AA:BB:CC:DD:EE:01": 1.0}
@@ -823,8 +827,9 @@ async def test_l3_backup_full_roundtrip_pruning_and_atomic_rejection(
 
         summary = await async_restore_backup_bundle(hass, restore_bundle, [coord])
         assert summary["scope"] == "system"
+        assert get_global_config(hass)[CONF_SECURITY_PIN_HASH] == "pbkdf2_sha256$600000$abcd$ef01"
         assert get_global_config(hass)[CONF_BLE_SCANNER_OFFSETS] == {"AA:BB:CC:DD:EE:01": -3.5}
-        assert coord.device_data[CONF_SITE_ID] == "oakland_hq"
+        assert coord.device_data[CONF_SITE_ID] == "primary_site"
         assert coord.device_data[CONF_BLE_DEVICE_ATTENUATION] == 3.2
         assert coord.active_area_id == valid_area.id
         p2_after = get_photo_library_snapshot().photos.get(p2["id"])

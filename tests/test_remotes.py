@@ -560,7 +560,7 @@ async def test_remote_volume_parity_set_guards_and_platform_fallback() -> None:
 
 
 async def test_build_remote_config_payload_live_volume_telemetry_and_caps() -> None:
-    """Verify live vol_target_name, vol_pct, vol_muted, vol_caps, and v3 wire packing."""
+    """Verify live vol_target_name, vol_pct, vol_muted, vol_caps, and Protocol v1 wire packing."""
     states = {
         "media_player.avr": State(
             "media_player.avr",

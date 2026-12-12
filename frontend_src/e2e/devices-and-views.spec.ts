@@ -260,4 +260,90 @@ test.describe("Devices List & Per-Device Views E2E", () => {
       "Firmware update required",
     );
   });
+
+  test("manages dynamic 0-6 alarms, wake-word Active badge & custom cutoff, and 3-state PIN inheritance", async ({
+    page,
+  }) => {
+    const pageErrors: string[] = [];
+    page.on("pageerror", (err) => pageErrors.push(err.message));
+
+    // 1. Dynamic 0-6 alarms drawer in Device -> Overview
+    const ctrl = await mountStudio(page, { path: "/latter/devices/sub_desk/overview" });
+    const alarmsDrawer = page.locator("#overview-alarms-drawer");
+    await alarmsDrawer.locator("summary").click();
+    await expect(page.locator("#overview-alarms-chip")).toContainText("All off");
+
+    await page.locator("#btn-add-alarm").click();
+    const alarm3Time = page.locator("#cfg-alarm_3_time");
+    await expect(alarm3Time).toBeVisible();
+    await alarm3Time.fill("09:45");
+    await alarm3Time.dispatchEvent("change");
+    await page.locator("#cfg-alarm_3_enabled").click();
+    await expect(page.locator("#overview-alarms-chip")).toContainText("1 enabled");
+    await expect
+      .poll(() =>
+        ctrl.wsCalls.some(
+          (m) =>
+            m.command === "save_device_config" &&
+            typeof ((m.payload as Record<string, unknown>)?.config as Record<string, unknown>)
+              ?.alarms_summary === "string" &&
+            String(
+              ((m.payload as Record<string, unknown>)?.config as Record<string, unknown>)
+                ?.alarms_summary,
+            ).includes("09:45"),
+        ),
+      )
+      .toBe(true);
+
+    // Delete all 3 alarms -> drops cleanly to 0 alarms empty state
+    for (let i = 0; i < 3; i += 1) {
+      await alarmsDrawer.getByRole("button", { name: "Delete alarm" }).first().click();
+    }
+    await expect(alarmsDrawer).toContainText("No alarms configured.");
+    await expect(page.locator("#overview-alarms-chip")).toContainText("All off");
+
+    // 2. Wake-word `Active` badge + `Custom` cutoff slider gating in Device -> Audio
+    await page.locator("a[data-view='audio_voice']").click();
+    await expect(page.locator("#view-audio_voice")).toBeVisible();
+    await page.locator("#view-audio_voice details.sub-collapsible > summary").click();
+    const okayNabuRow = page.locator(".settings-row", { hasText: "Okay Nabu sensitivity" });
+    await expect(okayNabuRow.locator(".chip-primary")).toHaveText("Active");
+    await expect(page.locator("#cfg-ww_cutoff_okay_nabu")).toHaveCount(0);
+
+    await page.locator("#cfg-ww_sens_okay_nabu").selectOption("Custom");
+    await expect(page.locator("#cfg-ww_cutoff_okay_nabu")).toBeVisible();
+    await page.locator("#cfg-ww_sens_okay_nabu").selectOption("Slightly sensitive");
+    await expect(page.locator("#cfg-ww_cutoff_okay_nabu")).toHaveCount(0);
+
+    // 3. 3-state PIN inheritance (`Device PIN override` -> `Using System PIN` -> `Not set`)
+    await page.locator("a[data-view='system']").click();
+    await expect(page.locator("#dev-security-pin-status")).toHaveText("Device PIN override");
+    await expect(page.locator("#dev-security-pin-status")).toHaveClass(/chip-success/);
+
+    await page.getByRole("button", { name: "Clear PIN" }).click();
+    const confirmModal = page.locator("#latter-confirm-modal");
+    await expect(confirmModal).toBeVisible();
+    await expect(confirmModal).toContainText("fall back to the System security PIN");
+    await page.locator("#btn-confirm-modal-accept").click();
+    await expect(confirmModal).toBeHidden();
+
+    await expect(page.locator("#dev-security-pin-status")).toHaveText("Using System PIN");
+    await expect(page.locator("#btn-manage-system-pin")).toBeVisible();
+    await page.locator("#btn-manage-system-pin").click();
+    await expect(page.locator("#view-system_tools")).toBeVisible();
+    await expect(page.locator("#card-perimeter-security")).toBeVisible();
+
+    // Clear System PIN -> Device falls through to `Not set` + `#dev-pin-missing-alert`
+    await page.locator("#card-perimeter-security").getByRole("button", { name: "Clear PIN" }).click();
+    await page.locator("#btn-confirm-modal-accept").click();
+    await page.locator("#tab-scope-device").click();
+    await page
+      .locator("table.data-table tbody tr", { hasText: "Desk Assistant" })
+      .locator("a")
+      .click();
+    await page.locator("a[data-view='system']").click();
+    await expect(page.locator("#dev-security-pin-status")).toHaveText("Not set");
+    await expect(page.locator("#dev-pin-missing-alert")).toBeVisible();
+    expect(pageErrors).toEqual([]);
+  });
 });

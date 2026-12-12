@@ -1,4 +1,4 @@
-"""Unit and Hypothesis property-based fuzz tests for Protocol v3, PIN wrapping, RPC reassembly, HMAC signing, BLE math, Studio scope, repairs, MA linking, and diagnostics redaction."""
+"""Unit and Hypothesis property-based fuzz tests for Protocol v1, PIN wrapping, RPC reassembly, HMAC signing, BLE math, Studio scope, repairs, MA linking, and diagnostics redaction."""
 
 from __future__ import annotations
 
@@ -502,7 +502,7 @@ class TestDiagnosticsSanitizer(unittest.TestCase):
                 "AA:BB:CC:DD:EE:FF": {"url": "http://192.168.1.10:8123/api/latter/camera/desk?w=466&sig=1762000000.deadbeef"}
             },
             "sensors": {
-                "area_context": {"payload": "v3\x1f1\x1f1\x1fsecret", "rev": 4},
+                "area_context": {"payload": "v1\x1f1\x1f1\x1fsecret", "rev": 4},
                 "calendar_agenda": {"records": [["TODAY 14:30", "Doctor Appointment", "123 Private Way", "0"]], "event_count": 1},
             },
         }
@@ -524,17 +524,17 @@ def _flip_hex_char(hex_str: str, idx: int) -> str:
 
 
 class TestHypothesisProtocolAndSecurityFuzz(unittest.TestCase):
-    """Property-based Hypothesis fuzzers for Protocol v3 delimiters, UTF-8 truncation, PIN AEAD wrap, and RPC chunking."""
+    """Property-based Hypothesis fuzzers for Protocol v1 delimiters, UTF-8 truncation, PIN AEAD wrap, and RPC chunking."""
 
     @settings(max_examples=100, deadline=None, database=None)
     @given(
         subfields=st.lists(_ADVERSARIAL_TEXT, min_size=1, max_size=8),
         records=st.lists(st.lists(_ADVERSARIAL_TEXT, min_size=1, max_size=5), min_size=1, max_size=6),
     )
-    def test_v3_multi_tier_delimiter_escaping_and_record_packing(
+    def test_proto_multi_tier_delimiter_escaping_and_record_packing(
         self, subfields: list[str], records: list[list[str]]
     ) -> None:
-        escaped_parts = [protocol_codec.escape_v3_subfield(s) for s in subfields]
+        escaped_parts = [protocol_codec.escape_proto_subfield(s) for s in subfields]
         for esc in escaped_parts:
             self.assertNotIn("|", esc)
             self.assertNotIn(";", esc)
@@ -543,11 +543,11 @@ class TestHypothesisProtocolAndSecurityFuzz(unittest.TestCase):
         pipe_joined = "|".join(escaped_parts)
         semi_joined = ";".join(escaped_parts)
         self.assertEqual(
-            [protocol_codec.unescape_v3_subfield(tok) for tok in pipe_joined.split("|")],
+            [protocol_codec.unescape_proto_subfield(tok) for tok in pipe_joined.split("|")],
             [_UNSAFE_CTRL_RE.sub(" ", s) for s in subfields],
         )
         self.assertEqual(
-            [protocol_codec.unescape_v3_subfield(tok) for tok in semi_joined.split(";")],
+            [protocol_codec.unescape_proto_subfield(tok) for tok in semi_joined.split(";")],
             [_UNSAFE_CTRL_RE.sub(" ", s) for s in subfields],
         )
 
@@ -558,7 +558,7 @@ class TestHypothesisProtocolAndSecurityFuzz(unittest.TestCase):
         for sf in wire_fields[3:]:
             self.assertIsNone(_UNSAFE_CTRL_RE.search(sf))
 
-        encoded_recs = protocol_codec.encode_v3_records(records)
+        encoded_recs = protocol_codec.encode_proto_records(records)
         rec_slices = encoded_recs.split(protocol_codec.RECORD_SEP)
         self.assertEqual(len(rec_slices), len(records))
         for rec_str, orig_rec in zip(rec_slices, records, strict=True):

@@ -211,7 +211,7 @@ from ..presence.ble_registry import (
     normalize_uuid_hex,
 )
 from ..presence.ble_tracker import LatterNativeBleTracker
-from ..protocol_codec import DomainPayloadPacker, V3Records
+from ..protocol_codec import DomainPayloadPacker, ProtoRecords
 from ..protocol_policy import (
     PinLockoutTracker,
     effective_security_pin_policy,
@@ -291,21 +291,21 @@ from .hello_prefs import (
     merge_hello_device_prefs,
     sync_outdated_firmware_issue,
 )
-from .runtime import (
-    LatterDeviceRuntime,
-    apply_stored_runtime,
-    build_persisted_snapshot,
-    get_rpc_receiver_factory,
-)
-from .v3_transport import (
+from .protocol_transport import (
     async_push_beacon_uuid as async_push_coordinator_beacon_uuid,
     async_push_calendar_window as async_push_coordinator_calendar_window,
-    async_push_dirty_v3_domains as async_push_coordinator_dirty_v3_domains,
+    async_push_dirty_proto_domains as async_push_coordinator_dirty_proto_domains,
     async_push_shortcuts_frames as async_push_coordinator_shortcuts_frames,
     build_device_prefs_payload,
     build_shortcuts_payload,
     repack_cached_weather_domain,
     resolve_shortcut_wire_items,
+)
+from .runtime import (
+    LatterDeviceRuntime,
+    apply_stored_runtime,
+    build_persisted_snapshot,
+    get_rpc_receiver_factory,
 )
 from .visuals import (
     bind_screensaver_cycle_timer as bind_coordinator_screensaver_timer,
@@ -417,7 +417,7 @@ def _presence_options_changed(
 
 
 class LatterCoordinator:
-    """Pure push coordinator managing Protocol v3 domains, BLE presence, media, and Area state."""
+    """Pure push coordinator managing Protocol v1 domains, BLE presence, media, and Area state."""
 
     def __init__(
         self,
@@ -435,7 +435,7 @@ class LatterCoordinator:
         self._listeners: dict[Callable[[], None], None] = {}
         self._background_tasks: set[asyncio.Task[Any]] = set()
         self.config_lock = _TaskReentrantLock()
-        self._v3_push_lock = asyncio.Lock()
+        self._proto_push_lock = asyncio.Lock()
         self._slots_push_lock = asyncio.Lock()
         self._lyrics_push_lock = asyncio.Lock()
         self._cal_view_push_lock = asyncio.Lock()
@@ -529,7 +529,7 @@ class LatterCoordinator:
         self._doorbell_ring_map: dict[str, str] = {}
         self._doorbell_ring_cooldown_until: dict[str, float] = {}
         self._ble_tracker: LatterNativeBleTracker | None = None
-        self._last_pushed_v3: dict[str, str] = {}
+        self._last_pushed_proto: dict[str, str] = {}
         self.active_speaker: str = (
             str(self.get_opt(CONF_DEFAULT_SPEAKER) or "").strip() or self.local_speaker
         )
@@ -569,11 +569,11 @@ class LatterCoordinator:
         self._transfer_hold_track_key: str = ""
 
     def _init_feeds_and_alerts(self) -> None:
-        self.forecast_records: V3Records = V3Records()
+        self.forecast_records: ProtoRecords = ProtoRecords()
         self.weather_attributes: dict[str, Any] = init_weather_attributes(
             self.pack_domain_payload
         )
-        self.calendar_records: V3Records = V3Records()
+        self.calendar_records: ProtoRecords = ProtoRecords()
         self.calendar_events: list[dict[str, Any]] = []
         self._last_cal_window: tuple[date, date] | None = None
         self.alert_id: int = 0
@@ -2649,7 +2649,7 @@ class LatterCoordinator:
     @callback
     def _on_prefs_ack_echo(self) -> None:
         self._packer.bump_domain_rev("device_prefs")
-        self._last_pushed_v3.pop("device_prefs", None)
+        self._last_pushed_proto.pop("device_prefs", None)
 
     @callback
     def _take_transport_reconnect_sync_mono(self) -> float:
@@ -2709,7 +2709,7 @@ class LatterCoordinator:
     def on_transport_disconnected(self) -> None:
         """Handle bound ESPHome outbox transitioning to `unavailable`."""
         self._transport_reconnect_sync_mono = 0.0
-        self.clear_last_pushed_v3()
+        self.clear_last_pushed_proto()
         if self.doorbell_talk_state != "idle":
             self.create_background_task(
                 async_reset_doorbell_session(self.hass, self),
@@ -2721,7 +2721,7 @@ class LatterCoordinator:
     def on_transport_reconnected(self) -> None:
         """Handle bound ESPHome outbox recovering from `unavailable` without a simultaneous `device_hello`."""
         self._transport_reconnect_sync_mono = time.monotonic()
-        self.clear_last_pushed_v3()
+        self.clear_last_pushed_proto()
         self.create_background_task(
             self.async_provision_pin_session_key(),
             f"latter_pin_key_{self.device_slug}",
@@ -3098,7 +3098,7 @@ class LatterCoordinator:
         self.async_notify_listeners()
 
     # -----------------------------------------------------------------------
-    # Protocol v3 Domain Packing & Dirty-Domain Push Transport
+    # Protocol v1 Domain Packing & Dirty-Domain Push Transport
     # -----------------------------------------------------------------------
 
     @property
@@ -3106,13 +3106,13 @@ class LatterCoordinator:
         return self._packer.epoch
 
     def pack_domain_payload(self, domain: str, *fields: Any) -> tuple[int, str]:
-        """Pack a Protocol v3 domain payload and advance its domain revision."""
+        """Pack a Protocol v1 domain payload and advance its domain revision."""
         return self._packer.pack(domain, *fields)
 
     @callback
-    def clear_last_pushed_v3(self) -> None:
-        """Clear last-pushed Protocol v3 domain digest cache."""
-        self._last_pushed_v3.clear()
+    def clear_last_pushed_proto(self) -> None:
+        """Clear last-pushed Protocol v1 domain digest cache."""
+        self._last_pushed_proto.clear()
 
     async def async_push_beacon_uuid(self) -> None:
         """Push the configured System/Device BLE Beacon UUID to ESPHome."""
@@ -3122,18 +3122,18 @@ class LatterCoordinator:
         self, svc: str, shortcuts_frames: tuple[str, ...]
     ) -> bool:
         return await async_push_coordinator_shortcuts_frames(
-            self, svc, shortcuts_frames, self._last_pushed_v3
+            self, svc, shortcuts_frames, self._last_pushed_proto
         )
 
-    async def async_push_dirty_v3_domains(
+    async def async_push_dirty_proto_domains(
         self, *, force_domains: set[str] | None = None
     ) -> None:
-        """Push dirty Protocol v3 domain frames serialized per Device, aborting on disconnect."""
-        await async_push_coordinator_dirty_v3_domains(
+        """Push dirty Protocol v1 domain frames serialized per Device, aborting on disconnect."""
+        await async_push_coordinator_dirty_proto_domains(
             self,
-            lock=self._v3_push_lock,
+            lock=self._proto_push_lock,
             packer=self._packer,
-            last_pushed=self._last_pushed_v3,
+            last_pushed=self._last_pushed_proto,
             is_cleaned_up=lambda: self._cleaned_up,
             invalidate_prefs_cache=self._invalidate_prefs_cache,
             force_domains=force_domains,
@@ -3141,10 +3141,10 @@ class LatterCoordinator:
 
     @callback
     def force_republish_all_domains(self) -> None:
-        """Bump packer epoch, invalidate cached frames, and schedule a full Protocol v3 republish."""
+        """Bump packer epoch, invalidate cached frames, and schedule a full Protocol v1 republish."""
         self._notify_debouncer.async_cancel()
         self._packer.force_republish_all_domains()
-        self._last_pushed_v3.clear()
+        self._last_pushed_proto.clear()
         self._cached_media_payload = None
         self._cached_media_anchor = None
         self._cached_area_payload = None
@@ -3155,13 +3155,13 @@ class LatterCoordinator:
         self.async_update_listeners()
         if not self.is_ble_tag:
             self.create_background_task(
-                self.async_push_dirty_v3_domains(),
-                f"latter_push_v3_republish_{self.device_slug}",
+                self.async_push_dirty_proto_domains(),
+                f"latter_push_v1_republish_{self.device_slug}",
             )
 
     async def _async_debounced_notify(self) -> None:
         self.async_update_listeners()
-        await self.async_push_dirty_v3_domains()
+        await self.async_push_dirty_proto_domains()
 
     @callback
     def schedule_debounced_notify(self) -> None:
@@ -3174,7 +3174,7 @@ class LatterCoordinator:
     def invalidate_domains(
         self, *domains: str, persist: bool = False
     ) -> None:
-        """Invalidate only the specified Protocol v3 domain caches and schedule a debounced push."""
+        """Invalidate only the specified Protocol v1 domain caches and schedule a debounced push."""
         for dom in domains:
             if dom == "active_media":
                 self._cached_media_payload = None
@@ -3253,7 +3253,7 @@ class LatterCoordinator:
 
     @callback
     def apply_calendar_snapshot(
-        self, records: V3Records, raw_rows: list[dict[str, Any]]
+        self, records: ProtoRecords, raw_rows: list[dict[str, Any]]
     ) -> None:
         apply_coordinator_calendar_snapshot(self, records, raw_rows)
 
@@ -3288,7 +3288,7 @@ class LatterCoordinator:
 
     @callback
     def apply_weather_snapshot(
-        self, weather_ent: str | None, snap: tuple[V3Records, dict[str, Any]] | None
+        self, weather_ent: str | None, snap: tuple[ProtoRecords, dict[str, Any]] | None
     ) -> None:
         apply_coordinator_weather_snapshot(self, weather_ent, snap)
 
@@ -3443,7 +3443,7 @@ class LatterCoordinator:
         await self.async_refresh_calendar_agenda()
 
     async def async_setup(self) -> None:
-        """Load persisted runtime state, bind listeners, and seed Protocol v3 domains."""
+        """Load persisted runtime state, bind listeners, and seed Protocol v1 domains."""
         if self._rpc_receiver is None and (
             rpc_factory := get_rpc_receiver_factory()
         ) is not None:
@@ -3583,7 +3583,10 @@ class LatterCoordinator:
             and self.has_display
             and self.on_area_changed_push_slots is not None
         ):
-            self.hass.async_create_task(self.on_area_changed_push_slots(self))
+            self.create_background_task(
+                self.on_area_changed_push_slots(self),
+                f"latter_area_pinned_slots_{self.device_slug}",
+            )
 
     @callback
     def _on_ble_address_matched(self, addr: str) -> None:
@@ -3609,6 +3612,12 @@ class LatterCoordinator:
         self.bind_screensaver_cycle_timer()
 
     @callback
+    def _clear_matched_ble_addresses(self) -> None:
+        if self._matched_ble_addresses:
+            self._matched_ble_addresses = []
+            self.schedule_persist_runtime_state()
+
+    @callback
     def sync_ble_tracker(self) -> None:
         """Start, stop, or reconfigure the native BLE spatial tracker from current options."""
         self._ble_tracker = sync_coordinator_ble_tracker(
@@ -3617,6 +3626,7 @@ class LatterCoordinator:
             initial_matched_addresses=self._matched_ble_addresses,
             on_area_detected=self._async_on_native_ble_area_detected,
             on_address_matched=self._on_ble_address_matched,
+            clear_matched_addresses=self._clear_matched_ble_addresses,
         )
 
     @callback

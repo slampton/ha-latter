@@ -1377,7 +1377,7 @@ async def test_camera_views_snapshot_stream_grid_and_audio(
 
         # Headless display=0 manifest -> video_max_dims == (0, 0) -> 400
         orig_hello_manifest = coord._runtime.hello_manifest
-        coord._runtime.hello_manifest = {"v": 2, "contract": 3, "display": 0, "w": 0, "h": 0}
+        coord._runtime.hello_manifest = {"v": 2, "contract": 1, "display": 0, "w": 0, "h": 0}
         headless_max_w, headless_max_h = coord.video_max_dims
         assert (headless_max_w, headless_max_h) == (0, 0)
         headless_sig = coord.sign_payload_resource(

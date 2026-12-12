@@ -618,7 +618,7 @@ function renderBaselineDisplaySection(
   const customHex = isValidHexColor(rawCustomHex)
     ? String(rawCustomHex).toUpperCase()
     : "#3898FF";
-  const groupSsStyle = String(cfg.screensaver_style ?? "Ambient Clock");
+  const groupSsStyle = String(cfg.screensaver_style ?? "Clock Face");
 
   const sysWallpapers = store.state?.system_wallpapers || [];
   const photoCollections = store.state?.photo_collections || [];
@@ -723,6 +723,9 @@ function renderBaselineDisplaySection(
       )}
       ${h.renderSpecSelect("wallpaper_scrim", cfg.wallpaper_scrim)}
       ${h.renderSpecSelect("screensaver_style", cfg.screensaver_style)}
+      ${groupSsStyle === "Clock Face"
+        ? h.renderSpecSelect("screensaver_clock_face", cfg.screensaver_clock_face)
+        : nothing}
       ${(() => {
         const rawSsBri = Number(cfg.screensaver_brightness ?? 0);
         const ssBriVal = Number.isFinite(rawSsBri) && rawSsBri >= 5
@@ -944,6 +947,8 @@ function renderBaselineInterfaceSection(
         : nothing}
       ${h.renderSpecSelect("clock_face", cfg.clock_face, clockFaceExclude)}
       ${h.renderSpecSwitch("show_clock_seconds", cfg.show_clock_seconds)}
+      ${h.renderSpecSwitch("clock_show_weather", cfg.clock_show_weather)}
+      ${h.renderSpecSwitch("clock_show_alarm", cfg.clock_show_alarm)}
       ${homeScreenEnabled
         ? html`${h.renderSpecSwitch("home_show_date", cfg.home_show_date)}
             ${cfg.home_show_date !== false

@@ -490,3 +490,23 @@ def test_grid_tile_height_invariance_across_single_primer_and_rtsp() -> None:
         bbox_rtsp = _measure_grid_quadrant_bbox(grid_rtsp, out_w, out_h, 0)
         assert bbox_primer == bbox_rtsp == (gw, gh)
         assert bbox_single == bbox_rtsp == (gw, gh)
+
+
+def test_mjpeg_parser_recovers_from_truncated_boundary_frame() -> None:
+    """Truncated frame missing EOI recovers cleanly at the next multipart boundary."""
+    valid_f2 = _make_baseline_420_jpeg(320, 192)
+    truncated_stream = (
+        b"--frame\r\nContent-Length: 0\r\n\r\n"
+        b"--frame\r\nContent-Type: image/jpeg\r\n\r\n"
+        b"\xff\xd8\xff\xe0\x00\x04\x11\x22"
+        b"\r\n--frame\r\nContent-Type: image/jpeg\r\n\r\n"
+        + valid_f2
+        + b"\r\n--frame--\r\n"
+    )
+    assert MjpegStreamParser().feed(truncated_stream) == [valid_f2]
+
+    chunked_parser = MjpegStreamParser()
+    extracted: list[bytes] = []
+    for idx in range(0, len(truncated_stream), 13):
+        extracted.extend(chunked_parser.feed(truncated_stream[idx : idx + 13]))
+    assert extracted == [valid_f2]

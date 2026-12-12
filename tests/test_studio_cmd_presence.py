@@ -246,7 +246,7 @@ async def test_studio_commands_security_pin_secrecy_and_presence_calibration(
         assert caps["grid_cols"] == coord.grid_cols
         assert caps["grid_rows"] == coord.grid_rows
 
-        # Coordinator Protocol v3 shortcuts frame emits 14-column wire records + pinned_page_titles
+        # Coordinator Protocol v1 shortcuts frame emits 14-column wire records + pinned_page_titles
         _sc_rev, sc_frames = coord.get_shortcuts_payload()
         sc_parts = sc_frames[0].split("\x1f")
         assert len(sc_parts) == 9
@@ -523,7 +523,7 @@ async def test_on_demand_camera_preview_minting_zero_device(
     assert await hass.config_entries.async_unload(entry0.entry_id) is True
 
 
-async def test_v3_subscribe_diet_and_optimistic_concurrency(
+async def test_proto_subscribe_diet_and_optimistic_concurrency(
     hass: Any, setup_latter_hub: Any
 ) -> None:
     """Verify D-064/D-065 event-first subscribe, section-hash omit, 250 ms survey delta, isolated timer tick, and config_rev concurrency."""

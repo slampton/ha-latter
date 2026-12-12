@@ -1,4 +1,4 @@
-"""Regression tests for Wave 5 Pass B: Protocol v3 echo loops, coordinator/hub/BLE/Studio invariants."""
+"""Regression tests for Wave 5 Pass B: Protocol v1 echo loops, coordinator/hub/BLE/Studio invariants."""
 
 from __future__ import annotations
 
@@ -45,7 +45,7 @@ from custom_components.latter.presence.ble_tracker import (
     SURVEY_RETENTION_SECONDS,
     LatterNativeBleTracker,
 )
-from custom_components.latter.protocol_codec import V3Records
+from custom_components.latter.protocol_codec import ProtoRecords
 from custom_components.latter.services.rpc_dispatcher import async_dispatch_bound_rpc
 from custom_components.latter.services.rpc_slots import async_push_browse_slots
 from custom_components.latter.studio.payload import (
@@ -70,13 +70,13 @@ def _prefs_fields(coord: Any) -> tuple[int, list[str]]:
     return rev, str(payload["payload"]).split("\x1f")
 
 
-async def test_protocol_v3_device_prefs_cumulative_ack_and_save_custom_color(
+async def test_protocol_v1_device_prefs_cumulative_ack_and_save_custom_color(
     hass: Any, setup_latter_hub: Any
 ) -> None:
     """Verify cumulative (acked_boot_id, acked_client_seq) across hello, set_device_prefs, and save_custom_color."""
     _entry, _sys_obj, coord = await setup_latter_hub(hass)
     assert STUDIO_REV == 67
-    assert MIN_FIRMWARE_CORE_REV == 2026121101
+    assert MIN_FIRMWARE_CORE_REV == 2026121102
 
     manifest_json = json.dumps(
         {
@@ -115,9 +115,9 @@ async def test_protocol_v3_device_prefs_cumulative_ack_and_save_custom_color(
     assert nb_fields[88] == "99999"
     assert nb_fields[89] == "1"
 
-    # 2. set_device_prefs with empty, rejected, or no-op changes still bumps device_prefs v3 rev & echoes ACK
+    # 2. set_device_prefs with empty, rejected, or no-op changes still bumps device_prefs proto rev & echoes ACK
     _, fields_before = _prefs_fields(coord)
-    v3_rev_before = int(fields_before[2])
+    proto_rev_before = int(fields_before[2])
     await async_dispatch_bound_rpc(
         hass,
         coord,
@@ -125,8 +125,8 @@ async def test_protocol_v3_device_prefs_cumulative_ack_and_save_custom_color(
         {"base_seq": coord.prefs_seq, "changes": "", "boot_id": "99999", "client_seq": 2},
     )
     _, fields_empty = _prefs_fields(coord)
-    v3_rev_empty = int(fields_empty[2])
-    assert v3_rev_empty > v3_rev_before
+    proto_rev_empty = int(fields_empty[2])
+    assert proto_rev_empty > proto_rev_before
     assert fields_empty[89] == "2"
 
     await async_dispatch_bound_rpc(
@@ -141,8 +141,8 @@ async def test_protocol_v3_device_prefs_cumulative_ack_and_save_custom_color(
         },
     )
     _, fields_rej = _prefs_fields(coord)
-    v3_rev_rej = int(fields_rej[2])
-    assert v3_rev_rej > v3_rev_empty
+    proto_rev_rej = int(fields_rej[2])
+    assert proto_rev_rej > proto_rev_empty
     assert fields_rej[89] == "3"
 
     # 3. save_custom_color updates both color_profile="Custom" and custom hex atomically with ACK
@@ -162,7 +162,7 @@ async def test_protocol_v3_device_prefs_cumulative_ack_and_save_custom_color(
     assert c_fields[89] == "4"
 
 
-async def test_protocol_v3_push_seq_slots_lyrics_and_single_calendar_push(
+async def test_protocol_v1_push_seq_slots_lyrics_and_single_calendar_push(
     hass: Any, setup_latter_hub: Any
 ) -> None:
     """Verify monotonic push_seq & area_id on slots, superseding lyrics drops, and single calendar push."""
@@ -397,7 +397,7 @@ async def test_area_reset_sticky_reconnect_optimistic_guard_media_zero_and_feeds
             coord,
             "weather.home",
             (
-                V3Records(),
+                ProtoRecords(),
                 {
                     "condition": "sunny",
                     "temperature": 22,
@@ -410,7 +410,7 @@ async def test_area_reset_sticky_reconnect_optimistic_guard_media_zero_and_feeds
                 },
             ),
         )
-        apply_coordinator_calendar_snapshot(coord, V3Records(), [])
+        apply_coordinator_calendar_snapshot(coord, ProtoRecords(), [])
     assert inv_spy.call_args_list[0].args == ("weather_forecast",)
     assert inv_spy.call_args_list[1].args == ("calendar_agenda",)
 

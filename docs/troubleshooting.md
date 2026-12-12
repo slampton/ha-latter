@@ -6,7 +6,7 @@
 
 Latter discovers devices from Home Assistant's device and service registries, not from the network. Check these in order:
 1. **The device is in the ESPHome integration and online.** Latter needs the ESPHome device first.
-2. **The device registers at least one Latter action.** Look in **Developer Tools → Actions** for `esphome.<name>_latter_ping`, `esphome.<name>_latter_push_v3`, or `esphome.<name>_latter_set_slots`. If none of them are there, the device isn't running Latter firmware.
+2. **The device registers at least one Latter action.** Look in **Developer Tools → Actions** for `esphome.<name>_latter_ping`, `esphome.<name>_latter_push_v1`, or `esphome.<name>_latter_set_slots`. If none of them are there, the device isn't running Latter firmware.
 3. **A rescan has run.** Latter rescans 5 seconds after any device-registry change, and when ESPHome registers a new action. Reloading the ESPHome integration triggers a rescan.
 
 You can also create the Latter System hub by hand (**Settings → Devices & Services → Add Integration → Latter**, leaving **Initial ESPHome Device (optional)** blank if you want standalone BLE presence). Once the Latter hub is installed, click **Configure** on the Latter integration card (or **Latter** in the sidebar) and adopt additional displays or Bluetooth trackers under **Devices → Discovered**—and expand **Ignored (`<N>`)** on **Discovered devices** if a previously ignored ESPHome node isn't listed.
@@ -16,7 +16,7 @@ You can also create the Latter System hub by hand (**Settings → Devices & Serv
 Latter communicates over Zero-Privilege RPC—you do **not** need *"Allow the device to perform Home Assistant actions"*. Instead, check:
 1. **The bound ESPHome device is online** in **Settings → Devices & Services → ESPHome**.
 2. **The `System: RPC Outbox` entity is enabled** on the ESPHome device (`sensor.<node>_system_rpc_outbox`, enabled by default and auto-hidden from dashboards). Latter listens to that entity for every tap and browse request from the device.
-3. **Both `ha-latter` and `esphome-latter-core` are on `v0.9.0` or newer**, so `esphome.<node>_latter_push_v3` is registered under **Developer Tools → Actions**.
+3. **Both `ha-latter` and `esphome-latter-core` are on `v0.9.0` or newer**, so `esphome.<node>_latter_push_v1` is registered under **Developer Tools → Actions**.
 
 **Studio shows "Device is offline or hibernating" and Quick actions are disabled**
 
@@ -24,7 +24,7 @@ Battery handhelds and wearables enter deep-sleep hibernation after their **Batte
 
 **I renamed the device or replaced physical hardware**
 
-Renaming a device in Home Assistant works immediately—nothing breaks and there is **no `device_slug` YAML substitution** to keep in sync. Latter resolves both inbound `latter_push_v3` actions and outbound `System: RPC Outbox` frames directly from the bound `esphome_device_id` (falling back to MAC address if the ESPHome entry was re-created). If you flashed replacement hardware and Home Assistant created a brand-new ESPHome device entry, open **Settings → Devices & Services → Latter**, click **⋮ → Reconfigure** (**Reconfigure or Replace Hardware**) on that Device subentry, and select the new ESPHome device to rebind it in place while keeping all Studio shortcuts, settings, and Area assignments.
+Renaming a device in Home Assistant works immediately—nothing breaks and there is **no `device_slug` YAML substitution** to keep in sync. Latter resolves both inbound `latter_push_v1` actions and outbound `System: RPC Outbox` frames directly from the bound `esphome_device_id` (falling back to MAC address if the ESPHome entry was re-created). If you flashed replacement hardware and Home Assistant created a brand-new ESPHome device entry, open **Settings → Devices & Services → Latter**, click **⋮ → Reconfigure** (**Reconfigure or Replace Hardware**) on that Device subentry, and select the new ESPHome device to rebind it in place while keeping all Studio shortcuts, settings, and Area assignments.
 
 ---
 
@@ -105,4 +105,4 @@ Start one update at a time: ESPHome Device Builder runs simultaneous uploads in 
 
 ## Getting help
 
-When you [open an issue](https://github.com/slampton/ha-latter/issues), open **Studio → System → Tools → Support & diagnostics** and click **Download System diagnostics** (or **Device → System → Diagnostics → Download diagnostics** for a single Device; also available via **Settings → Devices & Services → Latter → ⋮ → Download diagnostics**) and **Copy version summary** to paste your exact Home Assistant, Latter integration, minimum firmware core, and Studio contract versions. Latter automatically redacts URL `sig=` signatures, Protocol v3 `payload` blobs, security PINs/hashes, BLE UUIDs/addresses, calendar titles and locations, and MAC dictionary keys, though you should still review the file (for example, LAN IP addresses) before posting it publicly.
+When you [open an issue](https://github.com/slampton/ha-latter/issues), open **Studio → System → Tools → Support & diagnostics** and click **Download System diagnostics** (or **Device → System → Diagnostics → Download diagnostics** for a single Device; also available via **Settings → Devices & Services → Latter → ⋮ → Download diagnostics**) and **Copy version summary** to paste your exact Home Assistant, Latter integration, minimum firmware core, and Studio contract versions. Latter automatically redacts URL `sig=` signatures, Protocol v1 `payload` blobs, security PINs/hashes, BLE UUIDs/addresses, calendar titles and locations, and MAC dictionary keys, though you should still review the file (for example, LAN IP addresses) before posting it publicly.

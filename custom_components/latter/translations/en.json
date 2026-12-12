@@ -281,7 +281,7 @@
         "step": {
           "confirm": {
             "title": "Verify ESPHome connection and firmware for {device_slug}",
-            "description": "Latter failed to push browse or area slots to **{device_slug}** 5 consecutive times ({service_name}: {error}). Verify that the ESPHome device is online and running matching Protocol v3 firmware."
+            "description": "Latter failed to push browse or area slots to **{device_slug}** 5 consecutive times ({service_name}: {error}). Verify that the ESPHome device is online and running matching Protocol v1 firmware."
           }
         }
       }

@@ -1,4 +1,4 @@
-"""Pure-stdlib Protocol v3 schema specs, catalogs, World Clock / Alarm / Shortcut normalizers."""
+"""Pure-stdlib Protocol v1 schema specs, catalogs, World Clock / Alarm / Shortcut normalizers."""
 
 from __future__ import annotations
 
@@ -25,7 +25,7 @@ class WorldClockZoneDict(TypedDict, total=False):
 
 
 class CatalogItemDict(TypedDict, total=False):
-    """Merged Protocol v3 + Studio contract catalog item."""
+    """Merged Protocol v1 + Studio contract catalog item."""
 
     token: str
     label: str
@@ -56,16 +56,16 @@ class ShortcutItemDict(TypedDict):
 _AVAILABLE_IANA_ZONES: frozenset[str] | None = None
 _ZONEINFO_CACHE: dict[str, ZoneInfo | None] = {}
 
-PROTOCOL_V3_DATA: Final[dict[str, Any]] = json.loads(
-    (Path(__file__).resolve().parent / "protocol_v3.json").read_text(encoding="utf-8")
+PROTOCOL_V1_DATA: Final[dict[str, Any]] = json.loads(
+    (Path(__file__).resolve().parent / "protocol_v1.json").read_text(encoding="utf-8")
 )
 STUDIO_CONTRACT_DATA: Final[dict[str, Any]] = json.loads(
     (Path(__file__).resolve().parent / "studio_contract.json").read_text(
         encoding="utf-8"
     )
 )
-PROTOCOL_V3_DOMAINS: Final[tuple[str, ...]] = tuple(
-    PROTOCOL_V3_DATA["domains"].keys()
+PROTOCOL_V1_DOMAINS: Final[tuple[str, ...]] = tuple(
+    PROTOCOL_V1_DATA["domains"].keys()
 )
 STUDIO_CONTRACT: Final[dict[str, Any]] = STUDIO_CONTRACT_DATA["studio_contract"]
 
@@ -100,7 +100,7 @@ PrefGroupTier = Literal["behavior", "display", "interface"]
 
 @dataclass(frozen=True, slots=True)
 class DevicePrefSpec:
-    """Declarative specification for one Protocol v3 `device_prefs` subentry preference."""
+    """Declarative specification for one Protocol v1 `device_prefs` subentry preference."""
 
     key: str
     label: str
@@ -475,7 +475,7 @@ def normalize_alarms_summary(val: object, *, strict: bool = False) -> str:
 
 
 # ---------------------------------------------------------------------------
-# Protocol v3 Category & Launcher Catalogs (merged with studio_contract.json)
+# Protocol v1 Category & Launcher Catalogs (merged with studio_contract.json)
 # ---------------------------------------------------------------------------
 
 _CATALOG_UI: Final[dict[str, Any]] = STUDIO_CONTRACT_DATA["catalog_ui"]
@@ -484,14 +484,14 @@ _CATALOG_LABELS: Final[dict[str, dict[str, str]]] = _CATALOG_UI["catalog_labels"
 
 
 def _merge_labeled_catalog(cat_name: str) -> tuple[CatalogItemDict, ...]:
-    raw_items: list[dict[str, Any]] = PROTOCOL_V3_DATA["catalogs"][cat_name]
+    raw_items: list[dict[str, Any]] = PROTOCOL_V1_DATA["catalogs"][cat_name]
     labels_map = _CATALOG_LABELS.get(cat_name)
     if not isinstance(labels_map, dict):
         raise RuntimeError(f"studio_contract.json catalog_ui.catalog_labels missing {cat_name!r}")
     raw_tokens = {str(item["token"]) for item in raw_items}
     if set(labels_map.keys()) != raw_tokens:
         raise RuntimeError(
-            f"studio_contract.json catalog_ui.catalog_labels[{cat_name!r}] keys do not match protocol_v3.json"
+            f"studio_contract.json catalog_ui.catalog_labels[{cat_name!r}] keys do not match protocol_v1.json"
         )
     merged: list[CatalogItemDict] = []
     for raw in raw_items:
@@ -504,11 +504,11 @@ def _merge_labeled_catalog(cat_name: str) -> tuple[CatalogItemDict, ...]:
 
 
 def _merge_shortcut_routes() -> tuple[CatalogItemDict, ...]:
-    raw_routes: list[dict[str, Any]] = PROTOCOL_V3_DATA["catalogs"]["shortcut_routes"]
+    raw_routes: list[dict[str, Any]] = PROTOCOL_V1_DATA["catalogs"]["shortcut_routes"]
     raw_tokens = {str(r["token"]) for r in raw_routes}
     if set(_SHORTCUT_ROUTE_GROUPS.keys()) != raw_tokens:
         raise RuntimeError(
-            "studio_contract.json catalog_ui.shortcut_route_groups keys do not match protocol_v3.json"
+            "studio_contract.json catalog_ui.shortcut_route_groups keys do not match protocol_v1.json"
         )
     merged: list[CatalogItemDict] = []
     for raw in raw_routes:
@@ -533,7 +533,7 @@ AREA_CATEGORY_TOKENS: Final[tuple[str, ...]] = tuple(
     str(c["token"]) for c in AREA_CATEGORIES_CATALOG
 )
 DEFAULT_AREA_CATEGORIES: Final[str] = str(
-    PROTOCOL_V3_DATA["defaults"]["area_categories"]
+    PROTOCOL_V1_DATA["defaults"]["area_categories"]
 )
 
 HOME_CATEGORIES_CATALOG: Final[tuple[CatalogItemDict, ...]] = _merge_labeled_catalog(
@@ -543,7 +543,7 @@ HOME_CATEGORY_TOKENS: Final[tuple[str, ...]] = tuple(
     str(c["token"]) for c in HOME_CATEGORIES_CATALOG
 )
 DEFAULT_HOME_CATEGORIES: Final[str] = str(
-    PROTOCOL_V3_DATA["defaults"]["home_categories"]
+    PROTOCOL_V1_DATA["defaults"]["home_categories"]
 )
 
 TOOLS_ITEMS_CATALOG: Final[tuple[CatalogItemDict, ...]] = _merge_labeled_catalog(
@@ -552,7 +552,7 @@ TOOLS_ITEMS_CATALOG: Final[tuple[CatalogItemDict, ...]] = _merge_labeled_catalog
 TOOLS_ITEM_TOKENS: Final[tuple[str, ...]] = tuple(
     str(c["token"]) for c in TOOLS_ITEMS_CATALOG
 )
-DEFAULT_TOOLS_ITEMS: Final[str] = str(PROTOCOL_V3_DATA["defaults"]["tools_items"])
+DEFAULT_TOOLS_ITEMS: Final[str] = str(PROTOCOL_V1_DATA["defaults"]["tools_items"])
 
 GAMES_ITEMS_CATALOG: Final[tuple[CatalogItemDict, ...]] = _merge_labeled_catalog(
     "games_items"
@@ -560,7 +560,7 @@ GAMES_ITEMS_CATALOG: Final[tuple[CatalogItemDict, ...]] = _merge_labeled_catalog
 GAMES_ITEM_TOKENS: Final[tuple[str, ...]] = tuple(
     str(c["token"]) for c in GAMES_ITEMS_CATALOG
 )
-DEFAULT_GAMES_ITEMS: Final[str] = str(PROTOCOL_V3_DATA["defaults"]["games_items"])
+DEFAULT_GAMES_ITEMS: Final[str] = str(PROTOCOL_V1_DATA["defaults"]["games_items"])
 
 ACTIVITY_SOURCES_CATALOG: Final[tuple[CatalogItemDict, ...]] = _merge_labeled_catalog(
     "activity_sources"
@@ -569,7 +569,7 @@ ACTIVITY_SOURCE_KEYS: Final[tuple[str, ...]] = tuple(
     str(c["token"]) for c in ACTIVITY_SOURCES_CATALOG
 )
 DEFAULT_ACTIVITY_SOURCES: Final[str] = str(
-    PROTOCOL_V3_DATA["defaults"]["activity_sources"]
+    PROTOCOL_V1_DATA["defaults"]["activity_sources"]
 )
 
 
@@ -686,7 +686,7 @@ NAVIGATE_EXTRA_ROUTES: Final[frozenset[str]] = frozenset(
 NAVIGATE_ROUTES: Final[frozenset[str]] = (
     frozenset(SHORTCUT_ROUTE_TOKENS) | NAVIGATE_EXTRA_ROUTES
 )
-DEFAULT_DOCK_ROUTES: Final[str] = str(PROTOCOL_V3_DATA["defaults"]["dock_routes"])
+DEFAULT_DOCK_ROUTES: Final[str] = str(PROTOCOL_V1_DATA["defaults"]["dock_routes"])
 SHORTCUT_BADGE_STYLES_CATALOG: Final[tuple[CatalogItemDict, ...]] = (
     _merge_labeled_catalog("shortcut_badge_styles")
 )
@@ -1176,7 +1176,7 @@ def normalize_pinned_page_titles(
 
 
 # ---------------------------------------------------------------------------
-# Protocol v3 Device Preference Specs & Value Resolver
+# Protocol v1 Device Preference Specs & Value Resolver
 # ---------------------------------------------------------------------------
 
 _DEVICE_PREF_UI: Final[dict[str, dict[str, Any]]] = STUDIO_CONTRACT_DATA[
@@ -1184,11 +1184,11 @@ _DEVICE_PREF_UI: Final[dict[str, dict[str, Any]]] = STUDIO_CONTRACT_DATA[
 ]
 
 _PROTOCOL_PREF_KEYS: Final[set[str]] = {
-    str(raw["key"]) for raw in PROTOCOL_V3_DATA["device_pref_specs"]
+    str(raw["key"]) for raw in PROTOCOL_V1_DATA["device_pref_specs"]
 }
 if set(_DEVICE_PREF_UI.keys()) != _PROTOCOL_PREF_KEYS:
     raise RuntimeError(
-        "studio_contract.json device_pref_ui keys do not match protocol_v3.json device_pref_specs"
+        "studio_contract.json device_pref_ui keys do not match protocol_v1.json device_pref_specs"
     )
 
 DEVICE_PREF_SPECS: Final[tuple[DevicePrefSpec, ...]] = tuple(
@@ -1206,7 +1206,7 @@ DEVICE_PREF_SPECS: Final[tuple[DevicePrefSpec, ...]] = tuple(
         step=int(raw["step"]) if raw.get("step") is not None else None,
         unit=str(_DEVICE_PREF_UI[str(raw["key"])].get("unit") or ""),
     )
-    for raw in PROTOCOL_V3_DATA["device_pref_specs"]
+    for raw in PROTOCOL_V1_DATA["device_pref_specs"]
 )
 
 DEVICE_PREF_SPEC_MAP: Final[dict[str, DevicePrefSpec]] = {

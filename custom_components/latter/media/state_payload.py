@@ -1,4 +1,4 @@
-"""Protocol v3 `active_media` capability bitmask and payload builder."""
+"""Protocol v1 `active_media` capability bitmask and payload builder."""
 
 from __future__ import annotations
 
@@ -368,7 +368,7 @@ def _parse_position_updated_at(attrs: dict[str, Any], m_attrs: dict[str, Any]) -
 def build_active_media_payload(
     coordinator: Any,
 ) -> tuple[str | None, dict[str, Any]]:
-    """Compute state and Protocol v3 `active_media` payload for one coordinator."""
+    """Compute state and Protocol v1 `active_media` payload for one coordinator."""
     now_m = time.monotonic()
     cached: tuple[float, tuple[str | None, dict[str, Any]]] | None = (
         coordinator.cached_media_payload

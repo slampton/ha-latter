@@ -184,7 +184,7 @@ navigate:
         text:
     route:
       name: Target route
-      description: Canonical Latter page or subpage route token (pick a common route or enter any supported Protocol v3 shortcut route).
+      description: Canonical Latter page or subpage route token (pick a common route or enter any supported Protocol v1 shortcut route).
       required: true
       selector:
         select:

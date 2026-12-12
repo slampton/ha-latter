@@ -82,7 +82,7 @@ async def async_setup_entry(
 
 
 class _BaseLatterSelect(SelectEntity):
-    """Base sleep-safe select entity backed by the Device subentry and Protocol v3 `device_prefs`."""
+    """Base sleep-safe select entity backed by the Device subentry and Protocol v1 `device_prefs`."""
 
     _attr_has_entity_name = True
     _attr_should_poll = False
@@ -231,7 +231,7 @@ class LatterGlassStyleSelect(_BaseLatterSelect):
 
 
 class LatterPrefSelect(_BaseLatterSelect):
-    """Exposes a sleep-safe `select.<device_slug>_<pref_key>` backed by Protocol v3 `device_prefs`."""
+    """Exposes a sleep-safe `select.<device_slug>_<pref_key>` backed by Protocol v1 `device_prefs`."""
 
     def __init__(
         self,

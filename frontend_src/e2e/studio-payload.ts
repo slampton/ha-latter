@@ -135,7 +135,7 @@ export function buildPayloadFromHub(
             ts: "2026-11-21T19:00:00Z",
             level: "INFO",
             source: "coordinator",
-            message: "Synchronized Protocol v3 payload for desk_assistant",
+            message: "Synchronized Protocol v1 payload for desk_assistant",
           },
         ]
       : [],
@@ -278,6 +278,21 @@ export function buildPayloadFromHub(
         },
       ],
       illuminance_sensors: structuredClone(hub.illuminanceSensors),
+      area_entities: {
+        harbor_studio: [
+          { id: "scene.evening_focus", name: "Evening Focus", domain: "scene" },
+          { id: "climate.main_zone", name: "Main Zone", domain: "climate" },
+          { id: "media_player.studio_monitors", name: "Studio Monitors", domain: "media_player" },
+        ],
+        kitchen: [
+          { id: "light.kitchen_island", name: "Kitchen Island", domain: "light" },
+          { id: "light.kitchen_pendant", name: "Kitchen Island Pendant", domain: "light" },
+        ],
+        entryway: [
+          { id: "lock.front_entry", name: "Front Entry Lock", domain: "lock" },
+          { id: "cover.main_garage", name: "Main Garage", domain: "cover" },
+        ],
+      },
     },
     capabilities: structuredClone(rec.capabilities),
     config: structuredClone(rec.config),

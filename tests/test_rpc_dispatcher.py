@@ -146,15 +146,15 @@ async def test_rpc_outbox_single_and_multipart_dispatch_and_target_pinning(
     ]
     assert slot_pushes and "#3388FF\x1f3200" in str(slot_pushes[-1].data.get("slots", ""))
 
-    # 4. Disconnect (`unavailable`) -> reconnect (`unknown`) clears push cache and republishes all 5 v3 domains
+    # 4. Disconnect (`unavailable`) -> reconnect (`unknown`) clears push cache and republishes all 5 Protocol v1 domains
     before_reconnect_idx = len(calls)
     hass.states.async_set("sensor.pocket_assistant_system_rpc_outbox", "unavailable")
     await hass.async_block_till_done()
-    assert coord_a._last_pushed_v3 == {}
+    assert coord_a._last_pushed_proto == {}
 
-    # Pushing while unavailable is skipped cleanly without poisoning _last_pushed_v3
-    await coord_a.async_push_dirty_v3_domains()
-    assert coord_a._last_pushed_v3 == {}
+    # Pushing while unavailable is skipped cleanly without poisoning _last_pushed_proto
+    await coord_a.async_push_dirty_proto_domains()
+    assert coord_a._last_pushed_proto == {}
 
     hass.states.async_set("sensor.pocket_assistant_system_rpc_outbox", "unknown")
     await hass.async_block_till_done()
@@ -166,7 +166,7 @@ async def test_rpc_outbox_single_and_multipart_dispatch_and_target_pinning(
     reconnected_domains = {
         c.data.get("domain")
         for c in calls[before_reconnect_idx:]
-        if c.domain == "esphome" and c.service == "pocket_assistant_latter_push_v3"
+        if c.domain == "esphome" and c.service == "pocket_assistant_latter_push_v1"
     }
     assert {
         "active_media",
@@ -176,14 +176,14 @@ async def test_rpc_outbox_single_and_multipart_dispatch_and_target_pinning(
         "remote_config",
     } <= reconnected_domains
 
-    # 5. Transient ESPHome service failure (e.g., ConnectionNotEstablishedAPIError) never poisons _last_pushed_v3
+    # 5. Transient ESPHome service failure (e.g., ConnectionNotEstablishedAPIError) never poisons _last_pushed_proto
     async def _failing_push(_call: Any) -> None:
         raise HomeAssistantError("Not connected to panel_b")
 
-    mock_service(hass, "esphome", "panel_b_latter_push_v3", _failing_push)
-    coord_b._last_pushed_v3.clear()
-    await coord_b.async_push_dirty_v3_domains()
-    assert coord_b._last_pushed_v3 == {}
+    mock_service(hass, "esphome", "panel_b_latter_push_v1", _failing_push)
+    coord_b._last_pushed_proto.clear()
+    await coord_b.async_push_dirty_proto_domains()
+    assert coord_b._last_pushed_proto == {}
 
     # 6. Malformed / oversize / unauthorized service RPCs are rejected safely
     assert parse_rpc_frame("not_a_valid_frame") is None

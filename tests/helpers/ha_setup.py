@@ -550,7 +550,7 @@ def build_test_manifest(
     """Build a canonical `device_hello` hardware manifest dictionary for tests."""
     manifest: dict[str, Any] = {
         "v": 2,
-        "contract": 3,
+        "contract": 1,
         "board": f"{slug}_board",
         "w": w,
         "h": h,
@@ -668,7 +668,7 @@ def seed_esphome_device(
 
     for svc_suffix in (
         "latter_ping",
-        "latter_push_v3",
+        "latter_push_v1",
         "latter_set_beacon_uuid",
         "latter_device_command",
         "latter_set_slots",

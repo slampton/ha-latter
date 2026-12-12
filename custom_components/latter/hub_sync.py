@@ -43,7 +43,7 @@ from .hub_registry import (
     notify_studio_subscribers,
     register_hub_hooks,
 )
-from .protocol_codec import V3Records
+from .protocol_codec import ProtoRecords
 
 _SKY_TRACKED_ENTITIES: tuple[str, ...] = ("sun.sun", "sensor.moon_phase", "sensor.moon")
 _HOURS_PER_DAY = 24
@@ -364,7 +364,7 @@ async def async_refresh_hub_weather(
     snap = await async_fetch_weather_snapshot(sys_obj.hass, weather_ent)
     if snap is None:
         sky_only = (
-            V3Records(),
+            ProtoRecords(),
             {
                 "condition": "",
                 "temperature": None,
@@ -404,7 +404,7 @@ async def async_refresh_hub_calendar(
     *,
     coalesce: bool = False,
     exclude_subentry_id: str | None = None,
-) -> tuple[V3Records, list[dict[str, Any]]]:
+) -> tuple[ProtoRecords, list[dict[str, Any]]]:
     """Fetch and deduplicate upcoming calendar events once for the Site and fan out to all display coordinators."""
     rt = _get_feed_runtime(sys_obj)
     bind_hub_feed_listeners(sys_obj)
@@ -479,7 +479,7 @@ def _register_default_hub_hooks() -> None:
         days: int,
         coalesce: bool,
         exclude_subentry_id: str | None = None,
-    ) -> tuple[V3Records, list[dict[str, Any]]]:
+    ) -> tuple[ProtoRecords, list[dict[str, Any]]]:
         return await async_refresh_hub_calendar(
             sys_obj,
             days=days,

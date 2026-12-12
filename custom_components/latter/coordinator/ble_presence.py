@@ -422,6 +422,7 @@ def sync_ble_tracker(
     initial_matched_addresses: list[str],
     on_area_detected: Callable[[str, str], None],
     on_address_matched: Callable[[str], None],
+    clear_matched_addresses: Callable[[], None] | None = None,
 ) -> LatterNativeBleTracker | None:
     """Start, stop, or reconfigure the native BLE spatial tracker from current options."""
     if not coord.native_ble_tracking_enabled:
@@ -430,6 +431,7 @@ def sync_ble_tracker(
         return None
 
     tracker = current_tracker
+    eff_initial_addresses: list[str] = initial_matched_addresses
     if tracker is not None:
         if (
             getattr(tracker, "beacon_uuid", coord.ble_beacon_uuid)
@@ -439,6 +441,9 @@ def sync_ble_tracker(
         ):
             tracker.async_stop()
             tracker = None
+            eff_initial_addresses = []
+            if clear_matched_addresses is not None:
+                clear_matched_addresses()
         else:
             tracker.configure_spatial_engine(
                 scanner_offsets=coord.ble_scanner_offsets,
@@ -470,7 +475,7 @@ def sync_ble_tracker(
                 manifest_beacon if isinstance(manifest_beacon, dict) else None
             ),
             should_hold_during_ble_sleep=coord.is_ble_sleep_expected,
-            initial_matched_addresses=initial_matched_addresses,
+            initial_matched_addresses=eff_initial_addresses,
             on_address_matched=on_address_matched,
             subentry_id=coord.subentry_id,
         )

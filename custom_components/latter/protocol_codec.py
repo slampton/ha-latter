@@ -1,4 +1,4 @@
-"""Pure-stdlib Protocol v3 payload packer, multi-tier delimiter escaping, and record formatters."""
+"""Pure-stdlib Protocol v1 payload packer, multi-tier delimiter escaping, and record formatters."""
 
 from __future__ import annotations
 
@@ -30,8 +30,8 @@ from .protocol_specs import (
     MAX_PINNED_ITEMS as MAX_PINNED_ITEMS,
     MAX_PINNED_PAGE_TITLES as MAX_PINNED_PAGE_TITLES,
     PINNED_PAGE_TITLE_MAX as PINNED_PAGE_TITLE_MAX,
-    PROTOCOL_V3_DATA,
-    PROTOCOL_V3_DOMAINS as PROTOCOL_V3_DOMAINS,
+    PROTOCOL_V1_DATA,
+    PROTOCOL_V1_DOMAINS as PROTOCOL_V1_DOMAINS,
     SHORTCUT_ACCENT_TOKENS as SHORTCUT_ACCENT_TOKENS,
     SHORTCUT_ACCENTS_CATALOG as SHORTCUT_ACCENTS_CATALOG,
     SHORTCUT_BADGE_STYLE_TOKENS as SHORTCUT_BADGE_STYLE_TOKENS,
@@ -94,7 +94,7 @@ _MAX_PERCENT: Final = 100
 _COLOR_PALETTE_MOD: Final = 6
 _EPOCH_BITS: Final = 31
 
-_V3_FIELD_UNSAFE_RE: Final = re.compile(r"[\x00-\x1f\x7f\u2028\u2029]")
+_PROTO_FIELD_UNSAFE_RE: Final = re.compile(r"[\x00-\x1f\x7f\u2028\u2029]")
 _SWITCH_TRUE_TOKENS: Final[frozenset[str]] = frozenset({"1", "true", "on", "yes"})
 _SWITCH_FALSE_TOKENS: Final[frozenset[str]] = frozenset({"0", "false", "off", "no"})
 _HEX_RGB_RE: Final = re.compile(r"^#[0-9A-Fa-f]{6}$")
@@ -141,7 +141,7 @@ CALENDAR_WINDOW_LOCATION_MAX: Final = 64
 CALENDAR_WINDOW_DESC_MAX: Final = 160
 
 _DEVICE_PREFS_BODY_NAMES: Final[tuple[str, ...]] = tuple(
-    str(f["name"]) for f in PROTOCOL_V3_DATA["domains"]["device_prefs"]["fields"]
+    str(f["name"]) for f in PROTOCOL_V1_DATA["domains"]["device_prefs"]["fields"]
 )
 _UNESCAPE_MAP: Final[dict[str, str]] = {"\\": "\\", "p": "|", "s": ";"}
 
@@ -163,18 +163,18 @@ def utf8_safe_truncate(s: str | None, max_bytes: int) -> str:
     return raw[:max_bytes].decode("utf-8", errors="ignore")
 
 
-def escape_v3_subfield(val: object) -> str:
+def escape_proto_subfield(val: object) -> str:
     """Escape `\\` -> `\\\\`, `|` -> `\\p`, `;` -> `\\s` after stripping control characters."""
     if val is None:
         return ""
     if isinstance(val, bool):
         return "1" if val else "0"
-    clean = _V3_FIELD_UNSAFE_RE.sub(" ", str(val))
+    clean = _PROTO_FIELD_UNSAFE_RE.sub(" ", str(val))
     return clean.replace("\\", "\\\\").replace("|", "\\p").replace(";", "\\s")
 
 
-def unescape_v3_subfield(val: str | None) -> str:
-    """Decode a subfield encoded with `escape_v3_subfield` (`\\\\` -> `\\`, `\\p` -> `|`, `\\s` -> `;`)."""
+def unescape_proto_subfield(val: str | None) -> str:
+    """Decode a subfield encoded with `escape_proto_subfield` (`\\\\` -> `\\`, `\\p` -> `|`, `\\s` -> `;`)."""
     if not val:
         return ""
     s = str(val)
@@ -194,14 +194,14 @@ def unescape_v3_subfield(val: str | None) -> str:
     return "".join(out)
 
 
-class V3Records(tuple[Sequence[Any], ...]):
-    """A Protocol v3 `records` field: a tuple of records, each a sequence of subfields."""
+class ProtoRecords(tuple[Sequence[Any], ...]):
+    """A Protocol v1 `records` field: a tuple of records, each a sequence of subfields."""
 
     _sanitized: bool = False
 
     @classmethod
-    def from_sanitized(cls, rows: Iterable[Sequence[str]]) -> V3Records:
-        """Build `V3Records` whose subfields are already escaped via `sanitize_v3_subfield`."""
+    def from_sanitized(cls, rows: Iterable[Sequence[str]]) -> ProtoRecords:
+        """Build `ProtoRecords` whose subfields are already escaped via `sanitize_proto_subfield`."""
         inst = cls(rows)
         inst._sanitized = True
         return inst
@@ -210,12 +210,12 @@ class V3Records(tuple[Sequence[Any], ...]):
     def __getitem__(self, key: SupportsIndex, /) -> Sequence[Any]: ...
 
     @overload
-    def __getitem__(self, key: slice[Any, Any, Any], /) -> V3Records: ...
+    def __getitem__(self, key: slice[Any, Any, Any], /) -> ProtoRecords: ...
 
     def __getitem__(self, key: SupportsIndex | slice[Any, Any, Any], /) -> Any:
         result = super().__getitem__(key)
         if isinstance(key, slice):
-            return V3Records.from_sanitized(result) if self._sanitized else V3Records(result)
+            return ProtoRecords.from_sanitized(result) if self._sanitized else ProtoRecords(result)
         return result
 
 
@@ -230,7 +230,7 @@ def _is_control_or_sep_char(ch: str) -> bool:
     return code <= _CTRL_MAX_ORD or code == _DEL_ORD or unicodedata.category(ch) in ("Cc", "Zl", "Zp")
 
 
-def sanitize_v3_subfield(val: object, max_len: int | None = None) -> str:
+def sanitize_proto_subfield(val: object, max_len: int | None = None) -> str:
     """Return one escaped, delimiter-safe records subfield (`\\` -> `\\\\`, `|` -> `\\p`, `;` -> `\\s`)."""
     if val is None:
         return ""
@@ -246,25 +246,25 @@ def sanitize_v3_subfield(val: object, max_len: int | None = None) -> str:
     return s.replace("\\", "\\\\").replace("|", "\\p").replace(";", "\\s")
 
 
-def encode_v3_records(records: Iterable[Sequence[object]]) -> str:
+def encode_proto_records(records: Iterable[Sequence[object]]) -> str:
     """Encode records as `0x1E`-joined records of `|`-joined, sanitized subfields."""
-    if isinstance(records, V3Records) and records._sanitized:
+    if isinstance(records, ProtoRecords) and records._sanitized:
         return RECORD_SEP.join(SUBFIELD_SEP.join(str(sub) for sub in rec) for rec in records)
     return RECORD_SEP.join(
-        SUBFIELD_SEP.join(sanitize_v3_subfield(sub) for sub in rec) for rec in records
+        SUBFIELD_SEP.join(sanitize_proto_subfield(sub) for sub in rec) for rec in records
     )
 
 
-def build_v3_records(
+def build_proto_records(
     rows: Iterable[Sequence[object]], caps: Sequence[int | None], max_records: int
-) -> V3Records:
+) -> ProtoRecords:
     """Return up to `max_records` sanitized records; `caps[i]` caps subfield `i` (`None` = uncapped)."""
     out: list[tuple[str, ...]] = []
     for row in rows:
         if len(out) >= max_records:
             break
-        out.append(tuple(sanitize_v3_subfield(val, cap) for val, cap in zip(row, caps, strict=True)))
-    return V3Records.from_sanitized(out)
+        out.append(tuple(sanitize_proto_subfield(val, cap) for val, cap in zip(row, caps, strict=True)))
+    return ProtoRecords.from_sanitized(out)
 
 
 def _whole_number(val: object) -> str:
@@ -309,7 +309,7 @@ def _int_or_zero(val: object) -> int:
         return 0
 
 
-def thermostat_records(thermostats: Iterable[Mapping[str, Any]]) -> V3Records:
+def thermostat_records(thermostats: Iterable[Mapping[str, Any]]) -> ProtoRecords:
     """Records for configured Home Hub thermostats (`entity_id|name|area_id|state|target_temp|current_temp|caps`)."""
     rows = (
         (
@@ -318,25 +318,25 @@ def thermostat_records(thermostats: Iterable[Mapping[str, Any]]) -> V3Records:
         )
         for t in thermostats
     )
-    return build_v3_records(rows, (None, HUB_ENTITY_NAME_MAX, None, 24, None, None, None), THERMOSTATS_MAX_RECORDS)
+    return build_proto_records(rows, (None, HUB_ENTITY_NAME_MAX, None, 24, None, None, None), THERMOSTATS_MAX_RECORDS)
 
 
-def entry_records(entries: Iterable[Mapping[str, Any]], max_records: int) -> V3Records:
+def entry_records(entries: Iterable[Mapping[str, Any]], max_records: int) -> ProtoRecords:
     """Records for configured Home Hub locks or garage doors (`entity_id|name|area_id|state`)."""
     rows = ((e.get("entity_id"), e.get("name"), e.get("area_id"), e.get("state")) for e in entries)
-    return build_v3_records(rows, (None, HUB_ENTITY_NAME_MAX, None, 24), max_records)
+    return build_proto_records(rows, (None, HUB_ENTITY_NAME_MAX, None, 24), max_records)
 
 
-def vacuum_records(vacuums: Iterable[Mapping[str, Any]]) -> V3Records:
+def vacuum_records(vacuums: Iterable[Mapping[str, Any]]) -> ProtoRecords:
     """Records for configured Home Hub robot vacuums (`entity_id|name|area_id|state|caps`)."""
     rows = (
         (v.get("entity_id"), v.get("name"), v.get("area_id"), v.get("state"), _int_or_zero(v.get("caps")))
         for v in vacuums
     )
-    return build_v3_records(rows, (None, HUB_ENTITY_NAME_MAX, None, 24, None), VACUUMS_MAX_RECORDS)
+    return build_proto_records(rows, (None, HUB_ENTITY_NAME_MAX, None, 24, None), VACUUMS_MAX_RECORDS)
 
 
-def area_climate_records(climates: Iterable[Mapping[str, Any]]) -> V3Records:
+def area_climate_records(climates: Iterable[Mapping[str, Any]]) -> ProtoRecords:
     """Records for active-Area climate entities (`entity_id|name|state|target_temp|current_temp|caps`)."""
     rows = (
         (
@@ -345,19 +345,19 @@ def area_climate_records(climates: Iterable[Mapping[str, Any]]) -> V3Records:
         )
         for c in climates
     )
-    return build_v3_records(rows, (None, HUB_ENTITY_NAME_MAX, 24, None, None, None), AREA_CLIMATES_MAX_RECORDS)
+    return build_proto_records(rows, (None, HUB_ENTITY_NAME_MAX, 24, None, None, None), AREA_CLIMATES_MAX_RECORDS)
 
 
-def camera_records(cameras: Iterable[Mapping[str, Any]]) -> V3Records:
+def camera_records(cameras: Iterable[Mapping[str, Any]]) -> ProtoRecords:
     """Records for configured cameras, in configured order (`entity_id|name|area_id|caps|unlock_entity`)."""
     rows = (
         (c.get("entity_id"), c.get("name"), c.get("area_id"), _int_or_zero(c.get("caps")), c.get("unlock_entity") or "")
         for c in cameras
     )
-    return build_v3_records(rows, (None, CAMERA_NAME_MAX, None, None, None), CAMERAS_MAX_RECORDS)
+    return build_proto_records(rows, (None, CAMERA_NAME_MAX, None, None, None), CAMERAS_MAX_RECORDS)
 
 
-def broadcast_phrase_records(phrases: Iterable[object]) -> V3Records:
+def broadcast_phrase_records(phrases: Iterable[object]) -> ProtoRecords:
     """Pack ordered Quick Broadcast phrases for `area_context.broadcast_phrases`."""
     rows: list[tuple[str]] = []
     seen: set[str] = set()
@@ -368,10 +368,10 @@ def broadcast_phrase_records(phrases: Iterable[object]) -> V3Records:
             rows.append((clean,))
             if len(rows) >= BROADCAST_PHRASES_MAX_RECORDS:
                 break
-    return build_v3_records(rows, (BROADCAST_PHRASE_MAX_LEN,), BROADCAST_PHRASES_MAX_RECORDS)
+    return build_proto_records(rows, (BROADCAST_PHRASE_MAX_LEN,), BROADCAST_PHRASES_MAX_RECORDS)
 
 
-def doorbell_reply_phrase_records(phrases: Iterable[object]) -> V3Records:
+def doorbell_reply_phrase_records(phrases: Iterable[object]) -> ProtoRecords:
     """Pack ordered Doorbell Quick Reply phrases for `area_context.doorbell_reply_phrases`."""
     rows: list[tuple[str]] = []
     seen: set[str] = set()
@@ -382,12 +382,12 @@ def doorbell_reply_phrase_records(phrases: Iterable[object]) -> V3Records:
             rows.append((clean,))
             if len(rows) >= DOORBELL_REPLY_PHRASES_MAX_RECORDS:
                 break
-    return build_v3_records(
+    return build_proto_records(
         rows, (DOORBELL_REPLY_PHRASE_MAX_LEN,), DOORBELL_REPLY_PHRASES_MAX_RECORDS
     )
 
 
-def remote_slot_records(slots: Iterable[Mapping[str, Any]]) -> V3Records:
+def remote_slot_records(slots: Iterable[Mapping[str, Any]]) -> ProtoRecords:
     """Records for the configured remote slots (`index` 1-based); `kind` is the domain of `entity_id`."""
     rows: list[tuple[object, ...]] = []
     for s in slots:
@@ -396,16 +396,16 @@ def remote_slot_records(slots: Iterable[Mapping[str, Any]]) -> V3Records:
         if kind not in REMOTE_KINDS:
             raise ValueError(f"A remote slot needs a remote or media_player entity, got {entity_id!r}")
         rows.append((int(s["index"]), s.get("label"), entity_id, kind, s.get("area_id"), s.get("state")))
-    return build_v3_records(rows, (None, REMOTE_LABEL_MAX, None, None, None, None), REMOTE_MAX_RECORDS)
+    return build_proto_records(rows, (None, REMOTE_LABEL_MAX, None, None, None, None), REMOTE_MAX_RECORDS)
 
 
-def forecast_records(days: Iterable[Mapping[str, Any]]) -> V3Records:
+def forecast_records(days: Iterable[Mapping[str, Any]]) -> ProtoRecords:
     """Daily forecast records: `day` (`MON..SUN`), `condition`, `high` and `low` as whole degrees."""
     rows = (
         (d.get("day"), d.get("condition"), _whole_number(d.get("high")), _whole_number(d.get("low")))
         for d in days
     )
-    return build_v3_records(rows, (3, FORECAST_COND_MAX, None, None), FORECAST_MAX_RECORDS)
+    return build_proto_records(rows, (3, FORECAST_COND_MAX, None, None), FORECAST_MAX_RECORDS)
 
 
 def normalize_temp_unit(unit: object) -> str:
@@ -424,7 +424,7 @@ def pack_weather_forecast_fields(
     wind_bearing: Any = None,
     high: Any = None,
     low: Any = None,
-    forecast_5d: V3Records | None = None,
+    forecast_5d: ProtoRecords | None = None,
     sun_state: Any = "",
     sun_elevation: Any = None,
     sun_azimuth: Any = None,
@@ -433,7 +433,7 @@ def pack_weather_forecast_fields(
     moon_phase: Any = "",
     temp_unit: Any = "",
 ) -> tuple[Any, ...]:
-    """Return the 15 ordered body fields (`indices 3..17`) for Protocol v3 `weather_forecast`."""
+    """Return the 15 ordered body fields (`indices 3..17`) for Protocol v1 `weather_forecast`."""
     return (
         ha_value(condition),
         _finite_float_field(temperature),
@@ -442,7 +442,7 @@ def pack_weather_forecast_fields(
         _finite_float_field(wind_bearing),
         _finite_float_field(high),
         _finite_float_field(low),
-        forecast_5d if isinstance(forecast_5d, V3Records) else V3Records(),
+        forecast_5d if isinstance(forecast_5d, ProtoRecords) else ProtoRecords(),
         ha_value(sun_state),
         _finite_float_field(sun_elevation),
         _finite_float_field(sun_azimuth),
@@ -486,7 +486,7 @@ def pack_active_media_fields(
     media_caps: int = 0,
     is_default_speaker: bool = False,
 ) -> tuple[Any, ...]:
-    """Return the 21 ordered body fields (`indices 3..23`) for Protocol v3 `active_media`."""
+    """Return the 21 ordered body fields (`indices 3..23`) for Protocol v1 `active_media`."""
     return (
         ha_value(state), ha_value(title), ha_value(artist), ha_value(album),
         _finite_float_field(duration), _finite_float_field(position), _clamp_volume_field(volume),
@@ -511,7 +511,7 @@ def calendar_time_label(local_start: datetime, today: date, all_day: bool) -> st
     return month_day if all_day else f"{month_day} {time_str}"
 
 
-def calendar_agenda_records(events: Iterable[Mapping[str, Any]], today: date) -> V3Records:
+def calendar_agenda_records(events: Iterable[Mapping[str, Any]], today: date) -> ProtoRecords:
     """Return `calendar_agenda.summary` records for events already sorted by start."""
     out: list[tuple[str, str, str, str]] = []
     for ev in events:
@@ -520,16 +520,16 @@ def calendar_agenda_records(events: Iterable[Mapping[str, Any]], today: date) ->
         all_day = bool(ev.get("all_day"))
         out.append(
             (
-                sanitize_v3_subfield(calendar_time_label(ev["start_dt"], today, all_day), CALENDAR_TIME_MAX),
-                sanitize_v3_subfield(ev.get("summary"), CALENDAR_TITLE_MAX),
-                sanitize_v3_subfield(ev.get("location"), CALENDAR_LOCATION_MAX),
+                sanitize_proto_subfield(calendar_time_label(ev["start_dt"], today, all_day), CALENDAR_TIME_MAX),
+                sanitize_proto_subfield(ev.get("summary"), CALENDAR_TITLE_MAX),
+                sanitize_proto_subfield(ev.get("location"), CALENDAR_LOCATION_MAX),
                 "1" if all_day else "0",
             )
         )
-    return V3Records.from_sanitized(out)
+    return ProtoRecords.from_sanitized(out)
 
 
-def calendar_sources_records(sources: Iterable[Mapping[str, Any]]) -> V3Records:
+def calendar_sources_records(sources: Iterable[Mapping[str, Any]]) -> ProtoRecords:
     """Records for configured/discovered calendars (`entity_id|label|color_idx|can_create|can_delete`)."""
     rows: list[tuple[object, ...]] = []
     for idx, src in enumerate(sources):
@@ -544,21 +544,21 @@ def calendar_sources_records(sources: Iterable[Mapping[str, Any]]) -> V3Records:
         can_create = "1" if bool(src.get("can_create", False)) else "0"
         can_delete = "1" if bool(src.get("can_delete", False)) else "0"
         rows.append((ent_id, label, str(color_idx), can_create, can_delete))
-    return build_v3_records(rows, (None, CALENDAR_SOURCE_LABEL_MAX, 1, 1, 1), CALENDAR_SOURCES_MAX)
+    return build_proto_records(rows, (None, CALENDAR_SOURCE_LABEL_MAX, 1, 1, 1), CALENDAR_SOURCES_MAX)
 
 
-def calendar_locations_records(locations: Iterable[object]) -> V3Records:
+def calendar_locations_records(locations: Iterable[object]) -> ProtoRecords:
     """Single-subfield `0x1E`-joined location suggestions (`zone.*` friendly names + recent locations)."""
     rows: list[tuple[str]] = []
     seen: set[str] = set()
     for raw in locations:
-        clean = sanitize_v3_subfield(raw, CALENDAR_LOCATION_ITEM_MAX)
+        clean = sanitize_proto_subfield(raw, CALENDAR_LOCATION_ITEM_MAX)
         if clean and (key := clean.lower()) not in seen:
             seen.add(key)
             rows.append((clean,))
             if len(rows) >= CALENDAR_LOCATIONS_MAX:
                 break
-    return V3Records.from_sanitized(rows)
+    return ProtoRecords.from_sanitized(rows)
 
 
 def _sanitize_window_field(val: object, max_len: int | None = None) -> str:
@@ -625,28 +625,28 @@ def pack_calendar_window_chunks(
     ]
 
 
-def sanitize_v3_field(val: object) -> str:
-    """Convert a field value to a delimiter-safe Protocol v3 string (`V3Records` encoded as records)."""
+def sanitize_proto_field(val: object) -> str:
+    """Convert a field value to a delimiter-safe Protocol v1 string (`ProtoRecords` encoded as records)."""
     if val is None:
         return ""
-    if isinstance(val, V3Records):
-        return encode_v3_records(val)
+    if isinstance(val, ProtoRecords):
+        return encode_proto_records(val)
     if isinstance(val, bool):
         return "1" if val else "0"
     if isinstance(val, float) and not math.isfinite(val):
         return ""
-    return _V3_FIELD_UNSAFE_RE.sub(" ", str(val))
+    return _PROTO_FIELD_UNSAFE_RE.sub(" ", str(val))
 
 
 class DomainPayloadPacker:
-    """Content-hashed per-domain Protocol v3 payload packer (`'v3\\x1f<epoch>\\x1f<rev>\\x1f...'`)."""
+    """Content-hashed per-domain Protocol v1 payload packer (`'v1\\x1f<epoch>\\x1f<rev>\\x1f...'`)."""
 
     def __init__(self, epoch: int | None = None) -> None:
         """Initialize the packer with a 31-bit session epoch."""
         self.epoch: int = int(epoch) if epoch else (secrets.randbits(_EPOCH_BITS) or 1)
         self.rev: int = 1
         self._domain_hashes: dict[str, str] = {}
-        self._domain_revs: dict[str, int] = dict.fromkeys(PROTOCOL_V3_DOMAINS, 1)
+        self._domain_revs: dict[str, int] = dict.fromkeys(PROTOCOL_V1_DOMAINS, 1)
 
     def _bump_or_keep_rev(self, domain: str, digest: str) -> int:
         prev_digest = self._domain_hashes.get(domain)
@@ -664,24 +664,24 @@ class DomainPayloadPacker:
 
     def pack(self, domain: str, *fields: object) -> tuple[int, str]:
         """Pack domain fields with content-hashed per-domain revision."""
-        body = FIELD_SEP.join(sanitize_v3_field(f) for f in fields)
+        body = FIELD_SEP.join(sanitize_proto_field(f) for f in fields)
         digest = hashlib.sha256(body.encode("utf-8")).hexdigest()[:16]
         cur_rev = self._bump_or_keep_rev(domain, digest)
-        return cur_rev, f"v3\x1f{self.epoch}\x1f{cur_rev}\x1f{body}"
+        return cur_rev, f"v1\x1f{self.epoch}\x1f{cur_rev}\x1f{body}"
 
     def pack_shortcuts(
         self,
-        dock_records: V3Records,
-        pinned_records: V3Records,
+        dock_records: ProtoRecords,
+        pinned_records: ProtoRecords,
         pinned_page_titles: Iterable[Sequence[object]] = (),
         *,
         chunk_size: int = SHORTCUTS_CHUNK_SIZE,
     ) -> tuple[int, tuple[str, ...]]:
         """Pack chunked `shortcuts` frames sharing one content-hashed revision across all chunks."""
         eff_chunk_size = max(1, int(chunk_size))
-        dock_blob = encode_v3_records(dock_records)
-        pinned_full_blob = encode_v3_records(pinned_records)
-        pinned_titles_blob = encode_v3_records(pinned_page_titles)
+        dock_blob = encode_proto_records(dock_records)
+        pinned_full_blob = encode_proto_records(pinned_records)
+        pinned_titles_blob = encode_proto_records(pinned_page_titles)
         digest = hashlib.sha256(
             f"{dock_blob}\x1f{pinned_full_blob}\x1f{pinned_titles_blob}".encode()
         ).hexdigest()[:16]
@@ -689,14 +689,14 @@ class DomainPayloadPacker:
         pinned_total = len(pinned_records)
         chunk_count = max(1, math.ceil(pinned_total / eff_chunk_size))
         frames = [
-            f"v3\x1f{self.epoch}\x1f{cur_rev}\x1f"
+            f"v1\x1f{self.epoch}\x1f{cur_rev}\x1f"
             + FIELD_SEP.join(
                 (
                     str(chunk_idx),
                     str(chunk_count),
                     dock_blob if chunk_idx == 0 else "",
                     str(pinned_total),
-                    encode_v3_records(pinned_records[chunk_idx * eff_chunk_size : (chunk_idx + 1) * eff_chunk_size]),
+                    encode_proto_records(pinned_records[chunk_idx * eff_chunk_size : (chunk_idx + 1) * eff_chunk_size]),
                     pinned_titles_blob if chunk_idx == 0 else "",
                 )
             )
@@ -706,7 +706,7 @@ class DomainPayloadPacker:
 
     def force_republish_all_domains(self) -> None:
         """Bump per-domain revisions across all 7 domains so a reconnected device receives a full snapshot."""
-        for dom in PROTOCOL_V3_DOMAINS:
+        for dom in PROTOCOL_V1_DOMAINS:
             self._domain_revs[dom] = max(1, self._domain_revs.get(dom, 1)) + 1
             self.rev = max(self.rev, self._domain_revs[dom])
         self._domain_hashes.clear()
@@ -774,7 +774,7 @@ def pack_device_prefs_fields(
     acked_boot_id: int = 0,
     acked_client_seq: int = 0,
 ) -> tuple[Any, ...]:
-    """Return the ordered body fields (`indices 3..94`) for Protocol v3 `device_prefs`."""
+    """Return the ordered body fields (`indices 3..94`) for Protocol v1 `device_prefs`."""
     home_enabled = bool(resolve_device_pref_value(cfg, "home_screen_enabled"))
     clean_hex = str(custom_color_hex or "").strip().upper()
     if clean_hex and not _HEX_RGB_RE.fullmatch(clean_hex):
@@ -950,10 +950,10 @@ def format_tz_record(
     iana: str, now_utc: datetime | None = None, custom_label: str | None = None
 ) -> str:
     """Format `<iana>|<label>|<abbr>|<utc_offset_min>|<is_dst>` for `area_context`."""
-    clean_iana = sanitize_v3_field(iana).strip()
+    clean_iana = sanitize_proto_field(iana).strip()
     if not clean_iana:
         return ""
-    safe_iana = escape_v3_subfield(clean_iana)
+    safe_iana = escape_proto_subfield(clean_iana)
     if clean_iana in _UTC_ZONE_ALIASES:
         return f"{safe_iana}|UTC|UTC|0|0"
 
@@ -969,7 +969,7 @@ def format_tz_record(
             else clean_iana.rsplit("/", 1)[-1].replace("_", " ")
         )
         city = sanitize_clock_label(raw_city) or safe_iana
-    safe_city = escape_v3_subfield(city)
+    safe_city = escape_proto_subfield(city)
 
     tz = get_cached_zoneinfo(clean_iana)
     if tz is not None:
@@ -978,23 +978,23 @@ def format_tz_record(
         dst_td = local_dt.dst() or timedelta(0)
         off_min = round(off_td.total_seconds() / _MINUTES_PER_HOUR)
         is_dst = dst_td.total_seconds() != 0
-        raw_abbr = _V3_FIELD_UNSAFE_RE.sub("", local_dt.tzname() or "").replace("|", "").replace(";", "").strip()
+        raw_abbr = _PROTO_FIELD_UNSAFE_RE.sub("", local_dt.tzname() or "").replace("|", "").replace(";", "").strip()
         if (not raw_abbr or raw_abbr[0] in "+-") and cat_entry is not None:
             raw_abbr = str(cat_entry["dst_abbr" if is_dst else "std_abbr"])
-        abbr = escape_v3_subfield(raw_abbr or _format_utc_offset_abbr(off_min))
+        abbr = escape_proto_subfield(raw_abbr or _format_utc_offset_abbr(off_min))
         return f"{safe_iana}|{safe_city}|{abbr}|{off_min}|{'1' if is_dst else '0'}"
     if cat_entry is None:
         return ""
     is_dst = _catalog_dst_active(str(cat_entry["rule"]), int(cat_entry["std_off"]), now)
     off_min = int(cat_entry["dst_off" if is_dst else "std_off"])
-    abbr = escape_v3_subfield(str(cat_entry["dst_abbr" if is_dst else "std_abbr"]))
+    abbr = escape_proto_subfield(str(cat_entry["dst_abbr" if is_dst else "std_abbr"]))
     return f"{safe_iana}|{safe_city}|{abbr}|{off_min}|{'1' if is_dst else '0'}"
 
 
 def build_time_zone_payloads(
     hass_time_zone: str | None, world_clocks_spec: str | None, now_utc: datetime | None = None
 ) -> tuple[str, str]:
-    """Build `(local_tz_info, world_clocks_summary)` for Protocol v3 `area_context`."""
+    """Build `(local_tz_info, world_clocks_summary)` for Protocol v1 `area_context`."""
     now = (now_utc or datetime.now(UTC)).astimezone(UTC)
     local_tz_info = format_tz_record(str(hass_time_zone or "").strip(), now)
     world_records = [

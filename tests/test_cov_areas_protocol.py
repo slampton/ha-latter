@@ -1,4 +1,4 @@
-"""Real-HA coverage tests for Areas modules (`actions`, `telemetry`, `registry`, `curation`, `catalogs`, `sync`) and Protocol v3 modules (`protocol_codec`, `protocol_specs`, `protocol_policy`)."""
+"""Real-HA coverage tests for Areas modules (`actions`, `telemetry`, `registry`, `curation`, `catalogs`, `sync`) and Protocol v1 modules (`protocol_codec`, `protocol_specs`, `protocol_policy`)."""
 
 from __future__ import annotations
 
@@ -71,19 +71,19 @@ from tests.helpers import (
 
 
 def test_protocol_codec_escaping_records_and_dirty_prefs() -> None:
-    """Exercise Protocol v3 subfield escaping, numeric edge guards, record caps, and dirty prefs parsing."""
-    assert protocol_codec.escape_v3_subfield(None) == ""
-    assert protocol_codec.escape_v3_subfield(True) == "1"
-    assert protocol_codec.escape_v3_subfield(False) == "0"
-    escaped = protocol_codec.escape_v3_subfield("a\\b|c;d\ne")
+    """Exercise Protocol v1 subfield escaping, numeric edge guards, record caps, and dirty prefs parsing."""
+    assert protocol_codec.escape_proto_subfield(None) == ""
+    assert protocol_codec.escape_proto_subfield(True) == "1"
+    assert protocol_codec.escape_proto_subfield(False) == "0"
+    escaped = protocol_codec.escape_proto_subfield("a\\b|c;d\ne")
     assert escaped == "a\\\\b\\pc\\sd e"
-    assert protocol_codec.unescape_v3_subfield(escaped) == "a\\b|c;d e"
+    assert protocol_codec.unescape_proto_subfield(escaped) == "a\\b|c;d e"
 
-    assert protocol_codec.sanitize_v3_subfield(None) == ""
-    assert protocol_codec.sanitize_v3_subfield(True) == "1"
-    assert protocol_codec.sanitize_v3_subfield(False) == "0"
-    assert protocol_codec.sanitize_v3_field(float("nan")) == ""
-    assert protocol_codec.sanitize_v3_field(float("inf")) == ""
+    assert protocol_codec.sanitize_proto_subfield(None) == ""
+    assert protocol_codec.sanitize_proto_subfield(True) == "1"
+    assert protocol_codec.sanitize_proto_subfield(False) == "0"
+    assert protocol_codec.sanitize_proto_field(float("nan")) == ""
+    assert protocol_codec.sanitize_proto_field(float("inf")) == ""
 
     # Numeric coercion guards across forecast, weather, thermostat, camera, and active_media packers
     fc = protocol_codec.forecast_records(
@@ -196,7 +196,7 @@ def test_protocol_codec_escaping_records_and_dirty_prefs() -> None:
     )
     names = [
         str(f["name"])
-        for f in protocol_specs.PROTOCOL_V3_DATA["domains"]["device_prefs"]["fields"]
+        for f in protocol_specs.PROTOCOL_V1_DATA["domains"]["device_prefs"]["fields"]
     ]
     by_name = dict(zip(names, pref_fields, strict=True))
     assert by_name["theme_color_hex"] == ""

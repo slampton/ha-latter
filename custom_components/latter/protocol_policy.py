@@ -11,7 +11,7 @@ import secrets
 import time
 from typing import Any, Final
 
-from .protocol_codec import V3Records, build_v3_records
+from .protocol_codec import ProtoRecords, build_proto_records
 from .protocol_specs import (
     MAX_GRID_COLS,
     MAX_GRID_PAGES,
@@ -197,8 +197,8 @@ def _shortcut_grid_wire_fields(
 
 def shortcut_records(
     items: Iterable[Mapping[str, Any]], *, max_records: int = MAX_PINNED_ITEMS
-) -> V3Records:
-    """Encode resolved shortcut items (`kind|target|action|label|icon|confirm|state|badge_style|accent|page|col|row|col_span|row_span`) into `V3Records`."""
+) -> ProtoRecords:
+    """Encode resolved shortcut items (`kind|target|action|label|icon|confirm|state|badge_style|accent|page|col|row|col_span|row_span`) into `ProtoRecords`."""
     rows: list[tuple[object, ...]] = []
     for it in items:
         kind = str(it.get("kind") or "")
@@ -233,18 +233,18 @@ def shortcut_records(
                 row_span_str,
             )
         )
-    return build_v3_records(
+    return build_proto_records(
         rows,
         (None, None, None, SHORTCUT_LABEL_MAX, None, 1, 2, 16, 16, 2, 1, 1, 1, 1),
         max_records,
     )
 
 
-def pinned_page_title_records(titles: Mapping[str, str]) -> V3Records:
-    """Encode normalized Pinned App page titles (`page_index|title`) into `V3Records`."""
+def pinned_page_title_records(titles: Mapping[str, str]) -> ProtoRecords:
+    """Encode normalized Pinned App page titles (`page_index|title`) into `ProtoRecords`."""
     clean = normalize_pinned_page_titles(titles, strict=False)
     rows = [(page_str, title) for page_str, title in clean.items()]
-    return build_v3_records(
+    return build_proto_records(
         rows,
         (2, PINNED_PAGE_TITLE_MAX),
         MAX_PINNED_PAGE_TITLES,
@@ -252,7 +252,7 @@ def pinned_page_title_records(titles: Mapping[str, str]) -> V3Records:
 
 
 def activity_payload(card_on: bool, sources: str) -> tuple[int, str]:
-    """Return `(activity_card, activity_sources)` for Protocol v3."""
+    """Return `(activity_card, activity_sources)` for Protocol v1."""
     clean = normalize_activity_sources(sources)
     return (1 if card_on and clean else 0), clean
 

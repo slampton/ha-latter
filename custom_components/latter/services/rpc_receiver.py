@@ -381,7 +381,7 @@ class LatterRpcReceiver:
             )
             if is_hello:
                 self._cancel_reconnect_timer()
-                self.coordinator.clear_last_pushed_v3()
+                self.coordinator.clear_last_pushed_proto()
                 self.coordinator.async_update_listeners()
                 return
             self.coordinator.async_update_listeners()
@@ -389,7 +389,7 @@ class LatterRpcReceiver:
             return
         if is_hello:
             if self._cancel_reconnect_timer():
-                self.coordinator.clear_last_pushed_v3()
+                self.coordinator.clear_last_pushed_proto()
                 self.coordinator.async_update_listeners()
             return
         if (

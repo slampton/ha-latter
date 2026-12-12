@@ -9,7 +9,7 @@ import uuid
 from .protocol_specs import (
     DEFAULT_GAMES_ITEMS as DEFAULT_GAMES_ITEMS,
     DEFAULT_TOOLS_ITEMS as DEFAULT_TOOLS_ITEMS,
-    PROTOCOL_V3_DATA,
+    PROTOCOL_V1_DATA,
     STUDIO_CONTRACT,
 )
 
@@ -19,7 +19,7 @@ STUDIO_REV: Final[int] = 67
 if int(STUDIO_CONTRACT["studio_rev"]) != STUDIO_REV:
     raise RuntimeError("const.py STUDIO_REV is out of sync with studio_contract.json")
 
-MIN_FIRMWARE_CORE_REV: Final = 2026121101
+MIN_FIRMWARE_CORE_REV: Final = 2026121102
 OUTBOX_ENTITY_SUFFIX: Final = "_system_rpc_outbox"
 OUTBOX_UNIQUE_ID_MARKER: Final = "/text_sensor/System: RPC Outbox"
 OUTBOX_ENTITY_NAME: Final = "System: RPC Outbox"
@@ -158,7 +158,7 @@ DEFAULT_AREA_HANDOFF: Final = False
 DEFAULT_DOCK_ROUTES: Final = "app:pinned,app:music,app:home_hub,app:cameras,app:area,app:remote,app:games,app:tools"
 DEFAULT_AREA_CATEGORIES: Final = "pinned,scene,light,cover,fan,switch,climate,media"
 DEFAULT_HOME_CATEGORIES: Final = "alarm,intercom,thermostat,entry,vacuum"
-# Home Activity Card: protocol_v3.json defaults.activity_card / defaults.activity_sources (checked by the tests)
+# Home Activity Card: protocol_v1.json defaults.activity_card / defaults.activity_sources (checked by the tests)
 DEFAULT_ACTIVITY_CARD: Final = True
 DEFAULT_ACTIVITY_SOURCES: Final = "calendar,music_queue,stopwatch,alarms,timers"
 DEFAULT_WALLPAPER_MODE: Final = "off"
@@ -237,8 +237,8 @@ ALL_RPC_METHODS: Final[tuple[str, ...]] = (
     RPC_TIMER_ALARM_STATE,
     RPC_VERIFY_SETTINGS_PIN,
 )
-if set(ALL_RPC_METHODS) != set(PROTOCOL_V3_DATA["rpc_methods"].keys()):
-    raise RuntimeError("const.py ALL_RPC_METHODS is out of sync with protocol_v3.json rpc_methods")
+if set(ALL_RPC_METHODS) != set(PROTOCOL_V1_DATA["rpc_methods"].keys()):
+    raise RuntimeError("const.py ALL_RPC_METHODS is out of sync with protocol_v1.json rpc_methods")
 
 # HTTP Endpoints (Artwork, Wallpaper, Wallpaper Upload, Camera Snapshot, Camera Stream/Grid/Audio)
 API_ARTWORK_PROXY_PATH: Final = "/api/latter/artwork/{target_device}"

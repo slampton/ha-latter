@@ -1,4 +1,4 @@
-"""Unified TV/AV Remote slot discovery, `remote_config` Protocol v3 builder, and command maps."""
+"""Unified TV/AV Remote slot discovery, `remote_config` Protocol v1 builder, and command maps."""
 
 from __future__ import annotations
 
@@ -21,7 +21,7 @@ from .media.playback import (
     async_execute_volume_action,
     read_volume_from_target,
 )
-from .protocol_codec import V3Records, ha_value, remote_slot_records
+from .protocol_codec import ProtoRecords, ha_value, remote_slot_records
 
 if TYPE_CHECKING:
     from .coordinator import LatterCoordinator
@@ -631,7 +631,7 @@ def build_remote_config_payload(
     populated_count = len(slot_rows)
     clamped_active = max(1, min(max(1, len(slots)), coordinator.active_remote_slot))
     active_slot = clamped_active if populated_count else None
-    slots_summary = remote_slot_records(slot_rows) if populated_count else V3Records()
+    slots_summary = remote_slot_records(slot_rows) if populated_count else ProtoRecords()
     state_str = (slots[clamped_active - 1]["name"] or None) if populated_count else None
     hass = getattr(coordinator, "hass", None)
     if populated_count and hass is not None:

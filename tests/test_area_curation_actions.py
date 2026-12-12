@@ -68,7 +68,7 @@ from tests.helpers import (
 async def test_context_builder_curated_entities_and_area_actions(
     hass: Any, setup_latter_hub: Any
 ) -> None:
-    """Exercise Area Context v3 building, curated filtering, whole-home summary, and all action verbs."""
+    """Exercise Area Context Protocol v1 building, curated filtering, whole-home summary, and all action verbs."""
     entry, _sys_obj, coord = await setup_latter_hub(hass)
 
     # Seed rich controllable & environmental entities in living_room
@@ -299,7 +299,7 @@ async def test_context_builder_curated_entities_and_area_actions(
 
     area_state, area_attrs = coord.get_area_context_payload()
     assert area_state == "Living Room"
-    assert area_attrs["payload"].startswith("v3\x1f")
+    assert area_attrs["payload"].startswith("v1\x1f")
 
     # Mock target services and record calls across all action domains
     for svc_dom, svcs in {

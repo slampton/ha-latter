@@ -29,7 +29,7 @@ from .const import (
     DOMAIN,
     INTEGRATION_VERSION,
 )
-from .protocol_codec import V3Records
+from .protocol_codec import ProtoRecords
 from .protocol_policy import PinLockoutTracker
 
 _LOGGER = logging.getLogger(__name__)
@@ -510,7 +510,7 @@ class HubRuntimeHooks:
     refresh_calendar: (
         Callable[
             [LatterSystemHub, int, bool, str | None],
-            Awaitable[tuple[V3Records, list[dict[str, Any]]]],
+            Awaitable[tuple[ProtoRecords, list[dict[str, Any]]]],
         ]
         | None
     ) = None
@@ -530,7 +530,7 @@ def register_hub_hooks(
     refresh_calendar: (
         Callable[
             [LatterSystemHub, int, bool, str | None],
-            Awaitable[tuple[V3Records, list[dict[str, Any]]]],
+            Awaitable[tuple[ProtoRecords, list[dict[str, Any]]]],
         ]
         | None
     ) = None,
@@ -580,10 +580,10 @@ class LatterSystemHub:
         )
         self.coordinators: dict[str, Any] = {}
 
-        self.weather_snapshot: tuple[V3Records, dict[str, Any]] | None = None
+        self.weather_snapshot: tuple[ProtoRecords, dict[str, Any]] | None = None
         self.weather_loaded: bool = False
 
-        self.calendar_records: V3Records = V3Records()
+        self.calendar_records: ProtoRecords = ProtoRecords()
         self.calendar_raw_rows: list[dict[str, Any]] = []
         self.calendar_loaded: bool = False
 
@@ -688,7 +688,7 @@ class LatterSystemHub:
         *,
         coalesce: bool = False,
         exclude_subentry_id: str | None = None,
-    ) -> tuple[V3Records, list[dict[str, Any]]]:
+    ) -> tuple[ProtoRecords, list[dict[str, Any]]]:
         """Fetch and deduplicate upcoming calendar events once for the Site and fan out."""
         if _HUB_HOOKS.refresh_calendar is not None:
             return await _HUB_HOOKS.refresh_calendar(

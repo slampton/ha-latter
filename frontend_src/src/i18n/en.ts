@@ -1846,7 +1846,7 @@ export const PREF_LABELS: Readonly<Record<string, string>> = {
 };
 
 /**
- * Maps canonical wire option strings (`protocol_v3.json` / ESPHome select options) to
+ * Maps canonical wire option strings (`protocol_v1.json` / ESPHome select options) to
  * localized Sentence-case display labels without changing wire values.
  */
 export const PREF_OPTION_LABELS: Readonly<Record<string, string>> = {

@@ -75,7 +75,7 @@ def _redact_mac_dict_key(key: str, *, parent_key: str = "") -> str:
 
 
 def sanitize_diagnostics_payload(obj: Any, *, parent_key: str = "") -> Any:
-    """Recursively strip HMAC signatures, v3 payloads, MAC keys, PINs, and calendar PII from diagnostics."""
+    """Recursively strip HMAC signatures, Protocol v1 payloads, MAC keys, PINs, and calendar PII from diagnostics."""
     if isinstance(obj, dict):
         out: dict[str, Any] = {}
         for raw_k, raw_v in obj.items():

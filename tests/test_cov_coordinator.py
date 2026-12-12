@@ -796,10 +796,10 @@ async def test_area_ble_registry_sync_rename_and_reconnect_flows(
     assert await hass.config_entries.async_unload(entry.entry_id) is True
 
 
-async def test_telemetry_prefs_timer_commands_v3_transport_and_target_matching(
+async def test_telemetry_prefs_timer_commands_proto_transport_and_target_matching(
     hass: Any, setup_latter_hub: Any
 ) -> None:
-    """Exercise PIN/display/telemetry/prefs/timer ticks, command failures, v3 abort paths, setup/listeners, and target matching."""
+    """Exercise PIN/display/telemetry/prefs/timer ticks, command failures, proto abort paths, setup/listeners, and target matching."""
     entry, sys_obj, coord = await setup_latter_hub(hass, with_device=True, with_ble_tag=True)
     ble_coord = next(c for c in sys_obj.coordinators.values() if c.is_ble_tag)
     slug = coord.device_slug
@@ -964,8 +964,8 @@ async def test_telemetry_prefs_timer_commands_v3_transport_and_target_matching(
     await coord.async_push_beacon_uuid()
     mock_service(hass, "esphome", f"{slug}_latter_set_beacon_uuid")
 
-    # 10) `async_push_dirty_v3_domains` & `_async_push_shortcuts_frames` disconnect abort paths
-    push_svc = f"{slug}_latter_push_v3"
+    # 10) `async_push_dirty_proto_domains` & `_async_push_shortcuts_frames` disconnect abort paths
+    push_svc = f"{slug}_latter_push_v1"
 
     # Case A: outbox flips unavailable mid-domain loop (lines 3461-3462)
     def _disconnect_after_first(_call: Any) -> None:
@@ -973,9 +973,9 @@ async def test_telemetry_prefs_timer_commands_v3_transport_and_target_matching(
 
     mock_service(hass, "esphome", push_svc, handler=_disconnect_after_first)
     hass.states.async_set(outbox_eid, "")
-    coord.clear_last_pushed_v3()
-    await coord.async_push_dirty_v3_domains()
-    assert coord._last_pushed_v3 == {}
+    coord.clear_last_pushed_proto()
+    await coord.async_push_dirty_proto_domains()
+    assert coord._last_pushed_proto == {}
 
     # Case B: service raises while outbox is unavailable (lines 3474-3475)
     def _disconnect_and_raise(_call: Any) -> None:
@@ -984,21 +984,21 @@ async def test_telemetry_prefs_timer_commands_v3_transport_and_target_matching(
 
     mock_service(hass, "esphome", push_svc, handler=_disconnect_and_raise)
     hass.states.async_set(outbox_eid, "")
-    coord.clear_last_pushed_v3()
-    await coord.async_push_dirty_v3_domains()
-    assert coord._last_pushed_v3 == {}
+    coord.clear_last_pushed_proto()
+    await coord.async_push_dirty_proto_domains()
+    assert coord._last_pushed_proto == {}
 
     # Case C: shortcuts frames abort when outbox flips unavailable before 2nd frame (lines 3434-3435)
     mock_service(hass, "esphome", push_svc, handler=_disconnect_after_first)
     hass.states.async_set(outbox_eid, "")
-    coord.clear_last_pushed_v3()
+    coord.clear_last_pushed_proto()
     assert await coord._async_push_shortcuts_frames(push_svc, ("frame_1", "frame_2")) is False
-    assert coord._last_pushed_v3 == {}
+    assert coord._last_pushed_proto == {}
     mock_service(hass, "esphome", push_svc, handler=_disconnect_and_raise)
     hass.states.async_set(outbox_eid, "")
-    coord.clear_last_pushed_v3()
+    coord.clear_last_pushed_proto()
     assert await coord._async_push_shortcuts_frames(push_svc, ("frame_1",)) is False
-    assert coord._last_pushed_v3 == {}
+    assert coord._last_pushed_proto == {}
     hass.states.async_set(outbox_eid, "")
     mock_service(hass, "esphome", push_svc)
 
