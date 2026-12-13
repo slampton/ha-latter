@@ -309,7 +309,7 @@ function createHarness(initialPayload?: Partial<StudioStatePayload>): {
       remote_groups: [],
       volume_overrides: [],
       calendar_entities: [],
-      custom_palettes: [],
+      custom_colors: [],
       doorbell_noise_reduction: "strong",
     },
     photo_collections: [],

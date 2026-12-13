@@ -479,7 +479,7 @@ export function createDefaultMockHubState(): MockHubState {
       ],
       volume_overrides: [],
       calendar_entities: ["calendar.team_schedule"],
-      custom_palettes: [{ name: "Ocean Teal", hex: "#0088AA" }],
+      custom_colors: [{ name: "Ocean Teal", hex: "#0088AA" }],
       doorbell_noise_reduction: "strong",
       ble_attenuation: 2.6,
       ble_max_radius_m: 12,

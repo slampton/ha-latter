@@ -46,7 +46,7 @@ class TestResetPolicy(unittest.TestCase):
         "device_custom_color": "#FF0000",
         "default_area": "kitchen",
         "native_ble_tracking": True,
-        "custom_palettes": [{"name": "x", "hex": "#000000"}],
+        "custom_colors": [{"name": "x", "hex": "#000000"}],
     }
     DEFAULTS: ClassVar[dict[str, Any]] = {
         "device_group": "wall_panels",
@@ -72,7 +72,7 @@ class TestResetPolicy(unittest.TestCase):
         self.assertEqual(out["pinned_items"], [])
         self.assertEqual(out["default_area"], "office")
         self.assertFalse(out["native_ble_tracking"])
-        for dropped in ("wallpaper_source", "wallpaper_favorites", "device_custom_color", "custom_palettes"):
+        for dropped in ("wallpaper_source", "wallpaper_favorites", "device_custom_color", "custom_colors"):
             self.assertNotIn(dropped, out)
 
     def test_ble_tag_reset_keeps_name_and_address(self) -> None:
@@ -167,7 +167,7 @@ class TestDevicePrefsProtocol(unittest.TestCase):
                 "screensaver_mode=Always",
                 "screensaver_photo_clock=1",
                 "weather_app_background=0",
-                "color_profile=NotARealProfile",
+                "accent_color=NotARealProfile",
                 "clock_face=Hybrid Ring",
                 "home_clock_tap_action=Clock Face",
                 "local_clock_label=  Harbor Studio  ",

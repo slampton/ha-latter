@@ -185,8 +185,8 @@
       "auto_brightness_mode": {
         "name": "Auto-brightness mode"
       },
-      "color_profile": {
-        "name": "Color profile"
+      "accent_color": {
+        "name": "Accent color"
       },
       "start_screen": {
         "name": "Start screen"

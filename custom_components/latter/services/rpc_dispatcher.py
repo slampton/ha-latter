@@ -29,7 +29,7 @@ from ..areas.catalogs import (
 from ..const import (
     ALL_RPC_METHODS,
     CONF_ALARM_ENTITY,
-    CONF_CUSTOM_PALETTES,
+    CONF_CUSTOM_COLORS,
     CONF_DEFAULT_SPEAKER,
     CONF_DEVICE_CUSTOM_COLOR,
     DOMAIN,
@@ -103,7 +103,7 @@ _EXPECTED_PROTOCOL_CONTRACT = 1
 _MIN_QUEUE_OVERRIDE_ITEMS = 2
 _MAX_LYRIC_FETCH_LINES = 128
 _QUEUE_PAGE_STRIDE = 50
-_MAX_CUSTOM_PALETTE_ENTRIES = 24
+_MAX_CUSTOM_COLOR_ENTRIES = 24
 _MAX_CALENDAR_FETCH_DAYS = 60
 _DEFAULT_CALENDAR_FETCH_DAYS = 30
 _AREA_ACTION_STATE_WAIT_S = 0.15
@@ -1027,7 +1027,7 @@ class LatterRpcDispatcher:
         await coord.async_update_device_prefs(
             {
                 CONF_DEVICE_CUSTOM_COLOR: raw_hex,
-                "color_profile": "Custom",
+                "accent_color": "Custom",
             },
             force_bump=True,
             boot_id=boot_id,
@@ -1035,24 +1035,24 @@ class LatterRpcDispatcher:
         )
         async with get_system_config_lock(self.hass):
             global_cfg = get_global_config(self.hass)
-            raw_palettes = global_cfg.get(CONF_CUSTOM_PALETTES)
-            palettes: list[dict[str, str]] = [
+            raw_colors = global_cfg.get(CONF_CUSTOM_COLORS)
+            colors: list[dict[str, str]] = [
                 {str(k): str(v) for k, v in p.items()}
-                for p in (raw_palettes if isinstance(raw_palettes, list) else ())
+                for p in (raw_colors if isinstance(raw_colors, list) else ())
                 if isinstance(p, dict)
             ]
             existing = next(
-                (p for p in palettes if str(p.get("hex", "")).upper() == raw_hex),
+                (p for p in colors if str(p.get("hex", "")).upper() == raw_hex),
                 None,
             )
             if existing is not None:
                 if data.get("name"):
                     existing["name"] = name
             else:
-                palettes.insert(0, {"name": name, "hex": raw_hex})
-                palettes = palettes[:_MAX_CUSTOM_PALETTE_ENTRIES]
+                colors.insert(0, {"name": name, "hex": raw_hex})
+                colors = colors[:_MAX_CUSTOM_COLOR_ENTRIES]
             _, changed_keys = await async_save_global_config(
-                self.hass, {CONF_CUSTOM_PALETTES: palettes}
+                self.hass, {CONF_CUSTOM_COLORS: colors}
             )
         if changed_keys:
             await async_broadcast_global_config(self.hass, changed_keys)

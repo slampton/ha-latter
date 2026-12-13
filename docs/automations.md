@@ -160,7 +160,7 @@ actions:
 
 ## Switch Do Not Disturb, Bedtime Mode, kiosk mode, or display profiles on a schedule (even while sleeping)
 
-Because Latter's `EntityCategory.CONFIG` entities (`switch.<slug>_do_not_disturb`, `switch.<slug>_bedtime_mode`, `switch.<slug>_home_screen`, `select.<slug>_start_screen`, `select.<slug>_screensaver_mode`, `select.<slug>_screensaver_style`, `select.<slug>_auto_brightness_mode`, `select.<slug>_color_profile`, `select.<slug>_device_group`, `select.<slug>_wake_word_mode`, and `number.<slug>_alert_volume`) write to the Device's sleep-safe subentry (`device_prefs`), automations succeed even if a battery handheld is currently hibernating (while live `light.<slug>_screen`, `switch.<slug>_screensaver`, and `button.<slug>_dismiss_alert` control awake displays directly):
+Because Latter's `EntityCategory.CONFIG` entities (`switch.<slug>_do_not_disturb`, `switch.<slug>_bedtime_mode`, `switch.<slug>_home_screen`, `select.<slug>_start_screen`, `select.<slug>_screensaver_mode`, `select.<slug>_screensaver_style`, `select.<slug>_auto_brightness_mode`, `select.<slug>_accent_color`, `select.<slug>_device_group`, `select.<slug>_wake_word_mode`, and `number.<slug>_alert_volume`) write to the Device's sleep-safe subentry (`device_prefs`), automations succeed even if a battery handheld is currently hibernating (while live `light.<slug>_screen`, `switch.<slug>_screensaver`, and `button.<slug>_dismiss_alert` control awake displays directly):
 
 ```yaml
 alias: Quiet bedside alert volume and switch to Ambient Clock at night

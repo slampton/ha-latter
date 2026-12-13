@@ -9,7 +9,7 @@
 
 import { formatWsError } from "../api/ws-client.js";
 import { STUDIO_REV } from "../constants.js";
-import type { CustomPalette, StudioScope } from "../types.js";
+import type { CustomColor, StudioScope } from "../types.js";
 import {
   copyTextToClipboard,
   defaultThemeHex,
@@ -322,12 +322,12 @@ export class ToolsController implements ToolsControllerContract {
     this.store.host.requestUpdate();
     try {
       const name = this.store.colorWheelModal.name.trim() || hex;
-      const existing: CustomPalette[] = [
-        ...(this.store.state?.system_config?.custom_palettes || []),
+      const existing: CustomColor[] = [
+        ...(this.store.state?.system_config?.custom_colors || []),
       ];
       if (!existing.some((p) => p.hex.toUpperCase() === hex)) {
         existing.push({ name, hex });
-        this.store.entity.stageSystemSetting("custom_palettes", existing);
+        this.store.entity.stageSystemSetting("custom_colors", existing);
         await this.store.entity.flushSystemSettings();
       }
       if (this.store.colorWheelModal.targetScope === "device" && this.store.activeSubentryId) {

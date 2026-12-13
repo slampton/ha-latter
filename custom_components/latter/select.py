@@ -36,7 +36,7 @@ _DISPLAY_TIER_A_SELECTS: tuple[str, ...] = (
     "screensaver_mode",
     "screensaver_style",
     "auto_brightness_mode",
-    "color_profile",
+    "accent_color",
 )
 _DISPLAY_TIER_B_SELECTS: tuple[str, ...] = (
     "bedtime_display",

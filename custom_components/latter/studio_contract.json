@@ -1,6 +1,6 @@
 {
   "studio_contract": {
-    "studio_rev": 68,
+    "studio_rev": 69,
     "group_drift_exempt_keys": [
       "manual_brightness",
       "day_brightness",
@@ -919,8 +919,8 @@
       "group_tier": "behavior",
       "unit": ":00"
     },
-    "color_profile": {
-      "label": "Color profile",
+    "accent_color": {
+      "label": "Accent color",
       "section": "display",
       "group_tier": "display",
       "unit": ""

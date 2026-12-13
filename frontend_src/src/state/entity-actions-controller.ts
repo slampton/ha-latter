@@ -14,7 +14,7 @@ import {
 } from "../constants.js";
 import type {
   ConfigurableAppId,
-  CustomPalette,
+  CustomColor,
   DeviceCapabilities,
   DevicePrefItem,
   EspHomeEntityItem,
@@ -902,20 +902,20 @@ export class EntityController implements EntityControllerContract {
 
   // ---------- Colors, Photo Library, Media Import & Device Photo Pools ----------
 
-  applyDeviceCustomColor(hex: string, switchColorProfile = true): void {
+  applyDeviceCustomColor(hex: string, switchAccentColor = true): void {
     if (!isValidHexColor(hex)) return;
     this.stageDeviceSetting("device_custom_color", hex.toUpperCase());
-    if (switchColorProfile) {
-      this.stageDeviceSetting("color_profile", "Custom");
+    if (switchAccentColor) {
+      this.stageDeviceSetting("accent_color", "Custom");
     }
   }
 
-  deleteCustomPalette(hex: string): void {
+  deleteCustomColor(hex: string): void {
     const target = hex.toUpperCase();
-    const next: CustomPalette[] = (this.store.state?.system_config?.custom_palettes || []).filter(
+    const next: CustomColor[] = (this.store.state?.system_config?.custom_colors || []).filter(
       (p) => p.hex.toUpperCase() !== target,
     );
-    this.stageSystemSetting("custom_palettes", next);
+    this.stageSystemSetting("custom_colors", next);
   }
 
   openPhotoUploadModal(options?: {

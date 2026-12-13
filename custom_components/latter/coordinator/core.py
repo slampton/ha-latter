@@ -65,7 +65,7 @@ from ..const import (
     CONF_CAMERA_ENTITIES,
     CONF_CAMERA_PINNED_ENTITY,
     CONF_CAMERA_VISIBLE_ENTITIES,
-    CONF_CUSTOM_PALETTES,
+    CONF_CUSTOM_COLORS,
     CONF_DEFAULT_AREA,
     CONF_DEFAULT_SPEAKER,
     CONF_DEVICE_CUSTOM_COLOR,
@@ -1618,8 +1618,8 @@ class LatterCoordinator:
             return DEFAULT_ACTIVITY_SOURCES
 
     @property
-    def custom_palettes(self) -> list[dict[str, str]]:
-        val = self.get_opt(CONF_CUSTOM_PALETTES, [])
+    def custom_colors(self) -> list[dict[str, str]]:
+        val = self.get_opt(CONF_CUSTOM_COLORS, [])
         if not isinstance(val, list):
             return []
         return [
@@ -1636,7 +1636,7 @@ class LatterCoordinator:
         raw = str(self.get_opt(CONF_DEVICE_CUSTOM_COLOR, "") or "").strip().upper()
         if raw.startswith("#") and len(raw) == _HEX_COLOR_LEN:
             return raw
-        return self.custom_palettes[0]["hex"] if self.custom_palettes else "#3898FF"
+        return self.custom_colors[0]["hex"] if self.custom_colors else "#3898FF"
 
     @property
     def weather_entity(self) -> str | None:

@@ -44,7 +44,7 @@ _TIER_A_ENTITIES: tuple[tuple[str, str], ...] = (
     ("select", "screensaver_mode"),
     ("select", "screensaver_style"),
     ("select", "auto_brightness_mode"),
-    ("select", "color_profile"),
+    ("select", "accent_color"),
     ("select", "start_screen"),
     ("switch", "home_screen"),
     ("switch", "wake_screen_on_assist"),

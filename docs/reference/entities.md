@@ -45,7 +45,7 @@ To support Home Assistant scripts and automations without polluting Area dashboa
 | **Tier A** *(enabled)* | `select.<slug>_screensaver_mode` | `select` | Display | *Docked Only* · *Always* · *Never* |
 | **Tier A** *(enabled)* | `select.<slug>_screensaver_style` | `select` | Display | *Clock Face* · *Photo Frame* · *Aurora* · *Starfield* · *Digital Rain* · *Fireworks* · *Bioluminescent Reef* · *Orbital Orrery* · *Prism Silk* · *Rain on Glass* |
 | **Tier A** *(enabled)* | `select.<slug>_auto_brightness_mode` | `select` | Display | *Manual* · *Time Schedule* · *Sun Synchronized* · *Ambient Light* |
-| **Tier A** *(enabled)* | `select.<slug>_color_profile` | `select` | Display | *Steel Blue* · *Pink* · *Blue* · *Green* · *Custom* |
+| **Tier A** *(enabled)* | `select.<slug>_accent_color` | `select` | Display | *Steel Blue* · *Pink* · *Blue* · *Green* · *Custom* |
 | **Tier A** *(enabled)* | `select.<slug>_start_screen` | `select` | Display | Active launch/kiosk screen; dynamically hides *Home* when `switch.<slug>_home_screen` is `off` |
 | **Tier A** *(enabled)* | `switch.<slug>_home_screen` | `switch` | Display | Toggles Home Screen vs. Single-App kiosk mode (`home_screen_enabled`) |
 | **Tier A** *(enabled)* | `switch.<slug>_wake_screen_on_assist` | `switch` | Display + Mic | Controls whether Assist voice turns wake a sleeping display |

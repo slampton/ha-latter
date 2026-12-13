@@ -73,16 +73,16 @@ async def test_device_hello_cases_a_b_and_c(
     assert coord.prefs_key_seq["wake_word_mode"] == ha_seq
 
     # Case C: Offline touchscreen edit at `base_seq = seq_after_adopt`:
-    # - `color_profile` was NOT edited in HA after `seq_after_adopt` (`prefs_key_seq <= dev_seq`) -> touchscreen wins!
+    # - `accent_color` was NOT edited in HA after `seq_after_adopt` (`prefs_key_seq <= dev_seq`) -> touchscreen wins!
     # - `wake_word_mode` WAS edited in HA after `seq_after_adopt` (`prefs_key_seq > dev_seq`) -> HA sleep-safe edit wins!
     await coord.async_handle_device_hello(
         boot_id="boot_a",
         manifest_raw=manifest_raw,
         prefs_seq=seq_after_adopt,
-        dirty_prefs="\x1e".join(["color_profile=Pink", "wake_word_mode=Disabled"]),
+        dirty_prefs="\x1e".join(["accent_color=Pink", "wake_word_mode=Disabled"]),
     )
     assert coord.prefs_seq == max(ha_seq, seq_after_adopt) + 1
-    assert coord.get_device_pref("color_profile") == "Pink"
+    assert coord.get_device_pref("accent_color") == "Pink"
     assert coord.get_device_pref("wake_word_mode") == "Always On"
 
     # Case B: Replace Hardware / wiped ESP32 (`coord.prefs_seq > 0`, replacement board boots with `prefs_seq=0`)
@@ -93,11 +93,11 @@ async def test_device_hello_cases_a_b_and_c(
         boot_id="boot_replacement",
         manifest_raw=manifest_raw,
         prefs_seq=0,
-        dirty_prefs="color_profile=Green",
+        dirty_prefs="accent_color=Green",
     )
     await hass.async_block_till_done()
     assert coord.prefs_seq == seq_before_replace
-    assert coord.get_device_pref("color_profile") == "Pink"
+    assert coord.get_device_pref("accent_color") == "Pink"
     assert coord.get_device_pref("alert_volume") == 65
     pushed_domains = [
         c.data.get("domain")
@@ -267,13 +267,13 @@ async def test_studio_device_action_and_sleep_safe_device_groups(
         payload={
             "group_id": "handhelds",
             "include_display": True,
-            "config": {"color_profile": "Green"},
+            "config": {"accent_color": "Green"},
         },
     )
     assert conn.errors == []
-    assert coord.get_device_pref("color_profile") == "Green"
+    assert coord.get_device_pref("accent_color") == "Green"
     assert resolve_effective_device_group(hass, coord) == "handhelds"
-    await coord.async_update_device_prefs({"color_profile": "Steel Blue"})
+    await coord.async_update_device_prefs({"accent_color": "Steel Blue"})
     assert resolve_effective_device_group(hass, coord) == "custom"
 
     # Batch Controls target `roaming` pushes settings across roaming Devices without altering group baselines

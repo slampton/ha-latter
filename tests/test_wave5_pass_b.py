@@ -75,8 +75,8 @@ async def test_protocol_v1_device_prefs_cumulative_ack_and_save_custom_color(
 ) -> None:
     """Verify cumulative (acked_boot_id, acked_client_seq) across hello, set_device_prefs, and save_custom_color."""
     _entry, _sys_obj, coord = await setup_latter_hub(hass)
-    assert STUDIO_REV == 68
-    assert MIN_FIRMWARE_CORE_REV == 2026121202
+    assert STUDIO_REV == 69
+    assert MIN_FIRMWARE_CORE_REV == 2026121301
 
     manifest_json = json.dumps(
         {
@@ -145,7 +145,7 @@ async def test_protocol_v1_device_prefs_cumulative_ack_and_save_custom_color(
     assert proto_rev_rej > proto_rev_empty
     assert fields_rej[89] == "3"
 
-    # 3. save_custom_color updates both color_profile="Custom" and custom hex atomically with ACK
+    # 3. save_custom_color updates both accent_color="Custom" and custom hex atomically with ACK
     rev_pre_color, fields_pre_color = _prefs_fields(coord)
     await async_dispatch_bound_rpc(
         hass,
@@ -157,7 +157,7 @@ async def test_protocol_v1_device_prefs_cumulative_ack_and_save_custom_color(
     assert rev_color > rev_pre_color
     assert int(c_fields[2]) > int(fields_pre_color[2])
     assert coord.device_data.get(CONF_DEVICE_CUSTOM_COLOR) == "#11AAFF"
-    assert coord.device_data.get("color_profile") == "Custom"
+    assert coord.device_data.get("accent_color") == "Custom"
     assert c_fields[88] == "99999"
     assert c_fields[89] == "4"
 

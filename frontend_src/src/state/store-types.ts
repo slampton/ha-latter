@@ -441,7 +441,7 @@ export interface EntityControllerContract {
   getPinnedPageTitles(): Record<string, string>;
   savePinnedPageTitles(nextTitles: Record<string, string>): void;
   savePinnedGridState(nextItems: ShortcutItem[], nextTitles?: Record<string, string>): void;
-  applyDeviceCustomColor(hex: string, switchColorProfile?: boolean): void;
+  applyDeviceCustomColor(hex: string, switchAccentColor?: boolean): void;
   clearCameraPreviewCache(): void;
   isDeviceActionPending(action: string): boolean;
 }

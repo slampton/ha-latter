@@ -381,7 +381,7 @@ class TestSaveScopes(unittest.TestCase):
                     "junk",
                 ],
                 "doorbell_noise_reduction": "loud",
-                "custom_palettes": [
+                "custom_colors": [
                     {"name": "", "hex": "#00ff88"},
                     {"hex": "blue"},
                     {"hex": "#00FF88"},
@@ -398,13 +398,13 @@ class TestSaveScopes(unittest.TestCase):
             out["volume_overrides"], [{"speaker": "media_player.a", "target": "number.b"}]
         )
         self.assertEqual(out["doorbell_noise_reduction"], "strong")
-        self.assertEqual(out["custom_palettes"], [{"name": "#00FF88", "hex": "#00FF88"}])
+        self.assertEqual(out["custom_colors"], [{"name": "#00FF88", "hex": "#00FF88"}])
         self.assertEqual(
             out["remote_groups"],
             [{"id": "rg_1", "name": "rg_1", "area_id": "", "remotes": ["remote.tv"]}],
         )
         self.assertEqual(
-            settings.clean_system_settings({"custom_palettes": []}), {"custom_palettes": []}
+            settings.clean_system_settings({"custom_colors": []}), {"custom_colors": []}
         )
         self.assertEqual(
             settings.clean_system_settings({"camera_entities": []}), {"camera_entities": []}

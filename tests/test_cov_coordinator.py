@@ -39,7 +39,7 @@ from custom_components.latter.const import (
     CONF_BLE_REF_POWER,
     CONF_BLE_SCANNER_OFFSETS,
     CONF_BROADCAST_PHRASES,
-    CONF_CUSTOM_PALETTES,
+    CONF_CUSTOM_COLORS,
     CONF_DEFAULT_AREA,
     CONF_DEVICE_GROUPS,
     CONF_GAMES_ITEMS,
@@ -337,7 +337,7 @@ async def test_core_pure_helpers_and_option_fallbacks(
 
     # Global config malformed values & weather_entity getter
     gcfg = get_global_config(hass)
-    gcfg[CONF_CUSTOM_PALETTES] = "not_a_list"
+    gcfg[CONF_CUSTOM_COLORS] = "not_a_list"
     gcfg[CONF_BROADCAST_PHRASES] = "not_a_list"
     gcfg[CONF_REMOTE_GROUPS] = "not_a_list"
     gcfg[CONF_WEATHER_ENTITY] = "weather.home"
@@ -348,7 +348,7 @@ async def test_core_pure_helpers_and_option_fallbacks(
     gcfg[CONF_BLE_MAX_VELOCITY_MPS] = "bad"
     gcfg[CONF_BLE_AWAY_TIMEOUT_S] = "bad"
 
-    assert coord.custom_palettes == []
+    assert coord.custom_colors == []
     assert coord.broadcast_phrases == []
     assert coord.remote_groups == []
     assert coord.weather_entity == "weather.home"

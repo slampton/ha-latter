@@ -15,11 +15,11 @@ from .protocol_specs import (
 
 DOMAIN: Final = "latter"
 INTEGRATION_VERSION: Final = "0.9.0"
-STUDIO_REV: Final[int] = 68
+STUDIO_REV: Final[int] = 69
 if int(STUDIO_CONTRACT["studio_rev"]) != STUDIO_REV:
     raise RuntimeError("const.py STUDIO_REV is out of sync with studio_contract.json")
 
-MIN_FIRMWARE_CORE_REV: Final = 2026121202
+MIN_FIRMWARE_CORE_REV: Final = 2026121301
 OUTBOX_ENTITY_SUFFIX: Final = "_system_rpc_outbox"
 OUTBOX_UNIQUE_ID_MARKER: Final = "/text_sensor/System: RPC Outbox"
 OUTBOX_ENTITY_NAME: Final = "System: RPC Outbox"
@@ -123,7 +123,7 @@ CONF_SCREENSAVER_PHOTO_COLLECTION: Final = "screensaver_photo_collection"
 CONF_SCREENSAVER_PHOTO_IDS: Final = "screensaver_photo_ids"
 CONF_SCREENSAVER_CYCLE_MINUTES: Final = "screensaver_cycle_minutes"
 CONF_SCREENSAVER_SHUFFLE: Final = "screensaver_shuffle"
-CONF_CUSTOM_PALETTES: Final = "custom_palettes"
+CONF_CUSTOM_COLORS: Final = "custom_colors"
 CONF_DEVICE_CUSTOM_COLOR: Final = "device_custom_color"
 CONF_DOORBELL_NOISE_REDUCTION: Final = "doorbell_noise_reduction"
 CONF_SECURITY_PIN_POLICY: Final = "security_pin_policy"
@@ -297,7 +297,7 @@ GLOBAL_CONFIG_KEYS: Final[tuple[str, ...]] = (
     CONF_REMOTES_LIST,
     CONF_REMOTE_GROUPS,
     CONF_CALENDAR_ENTITIES,
-    CONF_CUSTOM_PALETTES,
+    CONF_CUSTOM_COLORS,
     CONF_DOORBELL_NOISE_REDUCTION,
     CONF_DEVICE_GROUPS,
     CONF_AREA_FUSION_CONFIG,

@@ -109,7 +109,7 @@ export function renderDeviceDisplayView(store: StudioStore): TemplateResult {
   const data = store.state;
   const cfg = data?.config || {};
   const liveData = data?.live || {};
-  const palettes = (data?.system_config?.custom_palettes || []).filter((p) =>
+  const customColors = (data?.system_config?.custom_colors || []).filter((p) =>
     isValidHexColor(p.hex),
   );
   const curDevEntry =
@@ -284,7 +284,7 @@ export function renderDeviceDisplayView(store: StudioStore): TemplateResult {
 
   // Column 2: Colors card (`isValidHexColor` validation) & Glass style
   const caps = data?.capabilities || {};
-  const colorProfilePref = store.entity.getPref("color_profile");
+  const accentColorPref = store.entity.getPref("accent_color");
   const glassStyleSpec = store.entity.getPrefSpec("glass_style");
   const glassStyleSupported = !glassStyleSpec || isCatalogItemSupported(glassStyleSpec, caps);
   const glassStylePref = glassStyleSupported ? store.entity.getPref("glass_style") : undefined;
@@ -824,14 +824,14 @@ export function renderDeviceDisplayView(store: StudioStore): TemplateResult {
         ${renderCard({
           heading: html`<h2 class="card-title">${store.t("card.colors")}</h2>`,
           contentClass: "settings-list",
-          body: html`${colorProfilePref ? renderPrefControlRow(store, colorProfilePref) : nothing}
+          body: html`${accentColorPref ? renderPrefControlRow(store, accentColorPref) : nothing}
             ${renderSettingsRow({
               label: store.t("dev_display.custom_color_label"),
-              forId: "dev-custom-palette-select",
+              forId: "dev-custom-color-select",
               description: store.t("dev_display.custom_color_desc"),
               control: html`<span class="swatch" style=${swatchStyle} aria-hidden="true"></span>
                 <select
-                  id="dev-custom-palette-select"
+                  id="dev-custom-color-select"
                   .value=${live(curHex)}
                   @change=${(ev: Event) => {
                     const val = (ev.currentTarget as HTMLSelectElement).value;
@@ -840,17 +840,17 @@ export function renderDeviceDisplayView(store: StudioStore): TemplateResult {
                     }
                   }}
                 >
-                  ${!palettes.length
+                  ${!customColors.length
                     ? html`<option value=${curHex} .selected=${live(true)}>
                         ${store.t("dev_display.current_color_option", { hex: curHex })}
                       </option>`
                     : html`
-                        ${!palettes.some((p) => p.hex.toUpperCase() === curHex)
+                        ${!customColors.some((p) => p.hex.toUpperCase() === curHex)
                           ? html`<option value=${curHex} .selected=${live(true)}>
                               ${store.t("dev_display.current_color_option", { hex: curHex })}
                             </option>`
                           : nothing}
-                        ${palettes.map((p) => {
+                        ${customColors.map((p) => {
                           const h = p.hex.toUpperCase();
                           return html`<option value=${h} .selected=${live(h === curHex)}>
                             ${p.name || h} (${h})

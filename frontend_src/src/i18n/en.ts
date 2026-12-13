@@ -516,7 +516,7 @@ export const EN_STRINGS = {
   "groups.confirm_copy_confirm": "Copy into baseline",
   "groups.include_display": "Include display settings",
   "groups.include_display_desc":
-    "Sync wallpapers, screensaver style, color profile, glass style, and visual profile.",
+    "Sync wallpapers, screensaver style, accent color, glass style, and visual profile.",
   "groups.include_interface": "Include interface & shortcuts",
   "groups.include_interface_desc":
     "Sync start screen, App Dock, pinned shortcuts, and hub categories.",
@@ -1466,7 +1466,7 @@ export const EN_STRINGS = {
   "dev_display.screensaver_shuffle_desc":
     "Randomizes photo order instead of advancing alphabetically.",
   "dev_display.custom_color_label": "Custom color",
-  "dev_display.custom_color_desc": "Used when Color profile is set to Custom.",
+  "dev_display.custom_color_desc": "Used when Accent color is set to Custom.",
   "dev_display.glass_style_desc":
     "Auto adapts contrast over bright backdrops, Clear keeps crisp translucent glass, and Dark uses high-contrast dark glass.",
   "dev_display.current_color_option": "Current ({hex})",
@@ -1776,7 +1776,7 @@ export const PREF_LABELS: Readonly<Record<string, string>> = {
   night_brightness: "Night brightness",
   day_start_hour: "Day start hour",
   night_start_hour: "Night start hour",
-  color_profile: "Color profile",
+  accent_color: "Accent color",
   glass_style: "Glass style",
   wallpaper_scrim: "Wallpaper scrim",
   va_visual_profile: "Visual profile",

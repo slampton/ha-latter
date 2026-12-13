@@ -378,7 +378,7 @@ function createHeadlessStore(initialPayload?: Partial<StudioStatePayload>): Head
       remote_groups: [],
       volume_overrides: [],
       calendar_entities: [],
-      custom_palettes: [],
+      custom_colors: [],
       doorbell_noise_reduction: "strong",
     },
     system_wallpapers: [],
@@ -576,7 +576,7 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
     assert.equal(store.currentViewId, "photos");
   });
 
-  it("constructs STUDIO_REV=68 WS payloads with snapshot-isolated saves and expected_config_rev", async () => {
+  it("constructs STUDIO_REV=69 WS payloads with snapshot-isolated saves and expected_config_rev", async () => {
     const { store, wsLog } = createHeadlessStore();
     store.applyRoute({ prefix: "/latter", path: "devices/sub_desk/overview" });
 
@@ -594,10 +594,10 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
         config: { do_not_disturb: true },
         expected_config_rev: 7,
       },
-      studio_rev: 68,
+      studio_rev: 69,
     });
 
-    // System setting save on System scope sends `subentry_id: null` + `expected_config_rev` + `studio_rev: 68`
+    // System setting save on System scope sends `subentry_id: null` + `expected_config_rev` + `studio_rev: 69`
     wsLog.length = 0;
     store.applyRoute({ prefix: "/latter", path: "system/presence" });
     store.entity.stageSystemSetting("ble_away_timeout_s", 240, undefined, 60_000);
@@ -611,7 +611,7 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
         config: { ble_away_timeout_s: 240 },
         expected_config_rev: 3,
       },
-      studio_rev: 68,
+      studio_rev: 69,
     });
     store.dismissToast();
 
@@ -1425,7 +1425,7 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
       builtin: false,
       include_display: true,
       include_interface: false,
-      device_config: { glass_style: "Clear", color_profile: "Steel Blue" },
+      device_config: { glass_style: "Clear", accent_color: "Steel Blue" },
     };
     store.openGroupIds.add("custom_display");
     const deskMember = store.state!.system_devices.find((d) => d.subentry_id === "sub_desk")!;
@@ -1704,7 +1704,7 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
           { speaker: "remote.shield_tv", target: "media_player.marantz_avr" },
         ],
         calendar_entities: [],
-        custom_palettes: [],
+        custom_colors: [],
         doorbell_noise_reduction: "strong",
       },
     });

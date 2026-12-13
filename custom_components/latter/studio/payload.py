@@ -237,7 +237,7 @@ _SHARED_CONTROL_LAYOUT: Final[dict[str, tuple[str, int]]] = {
     "screensaver_shuffle": ("screensaver", 160),
     "screensaver_photo_clock": ("screensaver", 170),
     "screensaver_camera_clock": ("screensaver", 172),
-    "color_profile": ("colors_wallpapers", 210),
+    "accent_color": ("colors_wallpapers", 210),
     "device_custom_color": ("colors_wallpapers", 220),
     "glass_style": ("colors_wallpapers", 230),
     "wallpaper_source": ("colors_wallpapers", 240),

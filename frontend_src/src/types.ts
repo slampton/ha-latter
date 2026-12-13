@@ -312,7 +312,7 @@ export interface RemoteGroup {
   remotes: string[];
 }
 
-export interface CustomPalette {
+export interface CustomColor {
   name: string;
   hex: string;
 }
@@ -341,7 +341,7 @@ export interface SystemConfig {
   remote_groups: RemoteGroup[];
   volume_overrides: VolumeOverride[];
   calendar_entities: string[];
-  custom_palettes: CustomPalette[];
+  custom_colors: CustomColor[];
   doorbell_noise_reduction: "strong" | "light" | "off" | string;
   ignored_discovered_devices?: string[];
   area_pinned_entities?: Record<string, string[]>;

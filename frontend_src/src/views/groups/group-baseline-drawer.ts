@@ -612,7 +612,7 @@ function renderBaselineDisplaySection(
 
   const gid = group.id;
   const cfg = group.device_config || {};
-  const colorProfile = String(cfg.color_profile || "Steel Blue");
+  const accentColor = String(cfg.accent_color || "Steel Blue");
   const rawCustomHex =
     typeof cfg.device_custom_color === "string" ? cfg.device_custom_color : null;
   const customHex = isValidHexColor(rawCustomHex)
@@ -976,8 +976,8 @@ function renderBaselineDisplaySection(
               : nothing}
             ${h.renderSpecSwitch("screensaver_camera_clock", cfg.screensaver_camera_clock)}`
         : nothing}
-      ${h.renderSpecSelect("color_profile", cfg.color_profile)}
-      ${colorProfile === "Custom"
+      ${h.renderSpecSelect("accent_color", cfg.accent_color)}
+      ${accentColor === "Custom"
         ? renderSettingsRow({
             label: store.tPrefLabel("device_custom_color"),
             control: html`<input

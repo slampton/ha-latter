@@ -67,7 +67,7 @@
       "clock_face": {
         "default": "mdi:clock-outline"
       },
-      "color_profile": {
+      "accent_color": {
         "default": "mdi:palette-outline"
       },
       "device_group": {

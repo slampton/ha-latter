@@ -85,7 +85,7 @@ export function renderSystemSharedView(store: StudioStore): TemplateResult {
   const cat = data?.catalog || {};
   const cameras = sc?.camera_entities || [];
   const calendars = sc?.calendar_entities || [];
-  const palettes = (sc?.custom_palettes || []).filter((p) => isValidHexColor(p.hex));
+  const customColors = (sc?.custom_colors || []).filter((p) => isValidHexColor(p.hex));
   const noiseRed = sc?.doorbell_noise_reduction || "strong";
 
   const doorbellFilterOptions = [
@@ -758,9 +758,9 @@ export function renderSystemSharedView(store: StudioStore): TemplateResult {
             ${store.t("shared.add_color")}
           </button>`,
           contentClass: "settings-list",
-          body: html`<div id="sys-custom-palettes-list" class="settings-list">
-            ${palettes.length
-              ? palettes.map((p) => {
+          body: html`<div id="sys-custom-colors-list" class="settings-list">
+            ${customColors.length
+              ? customColors.map((p) => {
                   const h = p.hex.toUpperCase();
                   const swStyle = `--swatch-color:${h}`;
                   return renderSettingsRow({
@@ -771,7 +771,7 @@ export function renderSystemSharedView(store: StudioStore): TemplateResult {
                     description: html`<code>${h}</code>`,
                     control: renderTrashIconButton(
                       store.t("shared.delete_color_aria", { name: p.name || h }),
-                      () => store.entity.deleteCustomPalette(h),
+                      () => store.entity.deleteCustomColor(h),
                     ),
                   });
                 })

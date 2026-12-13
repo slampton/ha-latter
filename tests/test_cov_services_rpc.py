@@ -21,7 +21,7 @@ from custom_components.latter.const import (
     CONF_ALARM_ENTITY,
     CONF_BROADCAST_SPEAKERS,
     CONF_CALENDAR_ENTITIES,
-    CONF_CUSTOM_PALETTES,
+    CONF_CUSTOM_COLORS,
     CONF_REMOTES_LIST,
     DOMAIN,
     RPC_AREA_ACTION,
@@ -1036,17 +1036,19 @@ async def test_rpc_dispatcher_perimeter_media_browse_area_and_palette_edges(
         await dispatcher.async_dispatch(coord, RPC_CALENDAR_FETCH, {"req_id": 12, "days": 14})
         refresh_spy.assert_awaited_once_with(days=30, exclude_subentry_id=coord.subentry_id)
 
-    # 10. save_custom_color updates an existing palette entry's name in place without duplicating
+    # 10. save_custom_color updates an existing custom color entry's name in place without duplicating
     await dispatcher.async_dispatch(
         coord, RPC_SAVE_CUSTOM_COLOR, {"hex_color": "#445566", "name": "Slate"}
     )
     await dispatcher.async_dispatch(
         coord, RPC_SAVE_CUSTOM_COLOR, {"hex_color": "#445566", "name": "Storm Slate"}
     )
-    await dispatcher.async_dispatch(coord, RPC_SAVE_CUSTOM_COLOR, {"hex_color": "#445566"})
-    palettes = get_global_config(hass).get(CONF_CUSTOM_PALETTES)
-    assert isinstance(palettes, list)
-    matching = [p for p in palettes if p.get("hex") == "#445566"]
+    await dispatcher.async_dispatch(
+        coord, RPC_SAVE_CUSTOM_COLOR, {"hex_color": "#445566"}
+    )
+    colors = get_global_config(hass).get(CONF_CUSTOM_COLORS)
+    assert isinstance(colors, list)
+    matching = [c for c in colors if c.get("hex") == "#445566"]
     assert matching == [{"name": "Storm Slate", "hex": "#445566"}]
 
     # 11. get_rpc_dispatcher recreates dispatcher on sys_obj if missing/invalid

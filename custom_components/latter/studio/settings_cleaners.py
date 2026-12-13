@@ -116,7 +116,7 @@ class RemoteGroupDict(TypedDict):
     remotes: list[str]
 
 
-class CustomPaletteDict(TypedDict):
+class CustomColorDict(TypedDict):
     name: str
     hex: str
 
@@ -151,7 +151,7 @@ class SystemSettingsViewDict(TypedDict):
     remote_groups: list[RemoteGroupDict]
     volume_overrides: list[VolumeOverrideDict]
     calendar_entities: list[str]
-    custom_palettes: list[CustomPaletteDict]
+    custom_colors: list[CustomColorDict]
     doorbell_noise_reduction: str
     ble_attenuation: float
     ble_max_radius_m: float
@@ -169,7 +169,7 @@ class AnnouncementDispatchDict(TypedDict):
 
 type SettingValue = (
     bool | int | float | str | list[str] | list[ShortcutItemDict] | list[VolumeOverrideDict]
-    | list[RemoteGroupDict] | list[CustomPaletteDict] | dict[str, CameraConfigEntryDict]
+    | list[RemoteGroupDict] | list[CustomColorDict] | dict[str, CameraConfigEntryDict]
     | dict[str, list[str]] | dict[str, str] | None
 )
 
@@ -184,7 +184,7 @@ SYSTEM_SETTING_KEYS: Final[tuple[str, ...]] = (
     "broadcast_speakers", "broadcast_phrases", "doorbell_reply_phrases",
     "camera_entities", "camera_configs",
     "remotes_list", "remote_groups", "volume_overrides", "calendar_entities",
-    "custom_palettes", "doorbell_noise_reduction", "ble_attenuation",
+    "custom_colors", "doorbell_noise_reduction", "ble_attenuation",
     "ble_max_radius_m", "ble_max_velocity_mps", "ble_away_timeout_s", "ignored_discovered_devices",
     "area_pinned_entities",
 )
@@ -252,10 +252,10 @@ DEFAULT_STUDIO_DOORBELL_REPLY_PHRASES: Final[tuple[str, ...]] = (
     "Be right there.", "Leave it at the door.", "Not interested, thanks.",
 )
 MAX_CALENDARS: Final = 8
-MAX_CUSTOM_PALETTES: Final = 24
+MAX_CUSTOM_COLORS: Final = 24
 MAX_REMOTE_GROUPS: Final = 20
 MAX_REMOTE_GROUP_NAME_LEN: Final = 64
-MAX_PALETTE_NAME_LEN: Final = 48
+MAX_CUSTOM_COLOR_NAME_LEN: Final = 48
 MAX_ANNOUNCE_TITLE_LEN: Final = 64
 MAX_ANNOUNCE_MESSAGE_LEN: Final = 500
 MAX_IGNORED_DISCOVERED: Final = 100
@@ -497,17 +497,17 @@ def _remote_groups(val: object, *, strict: bool = False) -> list[RemoteGroupDict
     return out
 
 
-def _custom_palettes(val: object) -> list[CustomPaletteDict]:
+def _custom_colors(val: object) -> list[CustomColorDict]:
     if not isinstance(val, (list, tuple)):
         return []
-    out: list[CustomPaletteDict] = []
+    out: list[CustomColorDict] = []
     for item in val:
         if not isinstance(item, Mapping):
             continue
         hex_val = _text(item.get("hex")).upper()
         if _HEX_COLOR.match(hex_val) and all(p["hex"] != hex_val for p in out):
-            out.append({"name": _text(item.get("name"))[:MAX_PALETTE_NAME_LEN] or hex_val, "hex": hex_val})
-    return out[:MAX_CUSTOM_PALETTES]
+            out.append({"name": _text(item.get("name"))[:MAX_CUSTOM_COLOR_NAME_LEN] or hex_val, "hex": hex_val})
+    return out[:MAX_CUSTOM_COLORS]
 
 
 def _ignored_device_ids(val: object, *, strict: bool = False) -> list[str]:
@@ -907,8 +907,8 @@ def clean_system_settings(incoming: Mapping[str, object]) -> dict[str, SettingVa
         out["remote_groups"] = _remote_groups(incoming["remote_groups"], strict=True)
     if "volume_overrides" in incoming:
         out["volume_overrides"] = _volume_overrides(incoming["volume_overrides"], strict=True)
-    if "custom_palettes" in incoming:
-        out["custom_palettes"] = _custom_palettes(incoming["custom_palettes"])
+    if "custom_colors" in incoming:
+        out["custom_colors"] = _custom_colors(incoming["custom_colors"])
     if "doorbell_noise_reduction" in incoming:
         out["doorbell_noise_reduction"] = _noise_reduction(incoming["doorbell_noise_reduction"])
     _clean_system_ble_and_misc(incoming, out)
@@ -1437,7 +1437,7 @@ def system_settings_view(global_cfg: Mapping[str, object]) -> SystemSettingsView
         "remote_groups": _remote_groups(global_cfg.get("remote_groups")),
         "volume_overrides": _volume_overrides(global_cfg.get("volume_overrides")),
         "calendar_entities": _safe_domain_entity_list(global_cfg.get("calendar_entities"), "calendar.", MAX_CALENDARS),
-        "custom_palettes": _custom_palettes(global_cfg.get("custom_palettes")),
+        "custom_colors": _custom_colors(global_cfg.get("custom_colors")),
         "doorbell_noise_reduction": _noise_reduction(global_cfg.get("doorbell_noise_reduction")),
         "ble_attenuation": _ble_float(global_cfg.get("ble_attenuation"), DEFAULT_BLE_ATTENUATION, BLE_ATTENUATION_MIN, BLE_ATTENUATION_MAX, 2),
         "ble_max_radius_m": _ble_float(global_cfg.get("ble_max_radius_m"), DEFAULT_BLE_MAX_RADIUS_M, BLE_MAX_RADIUS_MIN_M, BLE_MAX_RADIUS_MAX_M, 1),

@@ -135,17 +135,17 @@ def test_settings_cleaners_system_and_view_edge_cases() -> None:
     )
     assert len(capped_rgs["remote_groups"]) == cleaners.MAX_REMOTE_GROUPS
 
-    # Non-mapping palette entry skipped, remotes_list normalized, ignored_discovered_devices strict + cap
+    # Non-mapping custom color entry skipped, remotes_list normalized, ignored_discovered_devices strict + cap
     sys_misc = cleaners.clean_system_settings(
         {
-            "custom_palettes": ["bad_item", {"name": "Ocean", "hex": "#112233"}],
+            "custom_colors": ["bad_item", {"name": "Ocean", "hex": "#112233"}],
             "remotes_list": ["remote.den_tv", "media_player.avr", "remote.den_tv"],
             "ignored_discovered_devices": [
                 f"dev_{i}" for i in range(cleaners.MAX_IGNORED_DISCOVERED + 5)
             ],
         }
     )
-    assert sys_misc["custom_palettes"] == [{"name": "Ocean", "hex": "#112233"}]
+    assert sys_misc["custom_colors"] == [{"name": "Ocean", "hex": "#112233"}]
     assert sys_misc["remotes_list"] == ["remote.den_tv", "media_player.avr"]
     assert len(sys_misc["ignored_discovered_devices"]) == cleaners.MAX_IGNORED_DISCOVERED
 

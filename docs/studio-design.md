@@ -1281,3 +1281,13 @@ A standing decision stays in force until a new entry supersedes it. Changing one
 - **Why:** Reusing the existing Device Display Screensaver card and Device Group Baseline Drawer keeps camera screensaver setup discoverable next to Photo Frame and Clock Face while defaulting cleanly to Automatic (first 4 visible / pinned or first) with zero mandatory configuration.
 - **Alternatives:** Configure screensaver cameras solely inside `Configure Cameras` modal (splits Screensaver settings across Display and Interface tabs).
 - **Status:** Accepted.
+
+
+### D-105: Single-Accent Naming Unification (`accent_color` & `custom_colors`, `STUDIO_REV` 69)
+- **Date:** 2026-12-13
+- **Decision:** (`STUDIO_REV` `68 → 69`, `MIN_FIRMWARE_CORE_REV = 2026121301`, firmware `D-124`) Unifies Home Assistant, Protocol v1, and Latter Studio on the single-accent color model (zero legacy aliases or shims):
+  1. **Device Preference & Entity Rename (`protocol_v1.json`, `studio_contract.json`, `select.py`, `strings.json`, `translations/en.json`, `icons.json`)**: Renames `color_profile` → `accent_color` (HA entity `select.<slug>_accent_color`, Studio/entity label **"Accent color"**) across `device_prefs`, `device_pref_ui`, `GroupBaselineDrawer`, `BatchController`, and `save_custom_color` RPC (`accent_color="Custom"`).
+  2. **System Custom Swatch Library Rename (`const.py`, `coordinator/{core,device_sync}.py`, `services/rpc_dispatcher.py`, `studio/{payload,settings_cleaners}.py`, `frontend_src/src/**`)**: Renames `CONF_CUSTOM_PALETTES` / `custom_palettes` → `CONF_CUSTOM_COLORS` / `custom_colors` and TypeScript `CustomPalette` / `palette` → `CustomColor` / `customColor` across backend config storage, Studio WebSocket payloads, settings cleaners, DOM IDs (`#dev-custom-color-select`, `#sys-custom-colors-list`), and Studio i18n keys (`display.accent_color`, `shared.custom_colors*`).
+- **Why:** Firmware `D-124` retires the vestigial two-color `theme_secondary` system in favor of one custom accent (`theme_primary`) over neutral silver/slate chrome. Keeping "color profile" and "custom palettes" in HA and Studio implied multi-color pairs that no longer exist; `accent_color` and `custom_colors` match the UI copy and single-accent mental model end to end.
+- **Alternatives:** Retain `color_profile` / `custom_palettes` as backend wire keys with a UI-only label rename (creates permanent naming drift between code, HA entity IDs, and docs); keep legacy fallback aliases (violates Zero-Legacy).
+- **Status:** Accepted.

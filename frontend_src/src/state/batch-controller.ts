@@ -260,7 +260,7 @@ export class BatchController {
     const cleaned = String(hex || "").trim().toUpperCase();
     if (!ctrl.pref_key || !isValidHexColor(cleaned)) return;
     this.store.batchDraft.set(ctrl.pref_key, cleaned);
-    this.store.batchDraft.set("color_profile", "Custom");
+    this.store.batchDraft.set("accent_color", "Custom");
     this.store.host.requestUpdate();
   }
 

@@ -78,7 +78,7 @@ Bound ESPHome displays emit compact chunked frames on `sensor.<node>_system_rpc_
 | | `display_state` | Reports live `power_state`, `brightness_pct`, and `screensaver_active` for `light.<slug>_screen` and `switch.<slug>_screensaver`. |
 | | `timer_alarm_state` | Reports `timer_running`, `timer_paused`, `remaining_sec`, `ringing`, and stopwatch state for Tier 2 timer/alarm entities and Studio Overview. |
 | **Preferences & Appearance** | `set_device_prefs` | Reconciles on-device typed preference edits (`base_seq`, `changes`), detaching `device_group` to `custom` if an enforced non-exempt baseline diverges. |
-| | `save_custom_color` | Saves `#RRGGBB` into the 24-swatch System color library and switches the calling Device's `color_profile` to `Custom`. |
+| | `save_custom_color` | Saves `#RRGGBB` into the 24-swatch System color library and switches the calling Device's `accent_color` to `Custom`. |
 | | `verify_settings_pin` | Verifies a session-key-wrapped `4–12` digit PIN for PIN-gated on-device Settings (`settings_access_policy: "Require PIN"`), emitting `settings_unlock:<ok\|denied\|locked\|no_pin>`. |
 | **Media & Remotes** | `music_browse` | Paginates local Music Assistant library categories, speakers, active queues, track info, and local Music Assistant lyrics (`lyrics` / `lyrics_fetch` -> `latter_set_music_lyrics`, 100% Zero-WAN). |
 | | `media_command` | Executes `play`, `pause`, `toggle`, `next`, `previous`, `stop`, `seek`, `clear_queue`, `play_media`, `join`, `unjoin`, and queue reordering (auto-healing cold Sendspin queues). |
