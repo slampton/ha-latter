@@ -452,8 +452,8 @@ async def async_handle_device_hello(
         if not transport_just_synced:
             cancel_notify_debouncer()
             coord.clear_last_pushed_proto()
-            await coord.async_provision_pin_session_key()
             coord.force_republish_all_domains()
+            await coord.async_provision_pin_session_key()
         await coord.async_push_beacon_uuid()
 
 

@@ -195,12 +195,12 @@ def collect_priority_domain_pairs(
     return (
         prefs_pair,
         (
-            "remote_config",
-            str(coord.get_remote_config_payload()[1].get("payload") or ""),
-        ),
-        (
             "area_context",
             str(coord.get_area_context_payload()[1].get("payload") or ""),
+        ),
+        (
+            "remote_config",
+            str(coord.get_remote_config_payload()[1].get("payload") or ""),
         ),
     )
 
