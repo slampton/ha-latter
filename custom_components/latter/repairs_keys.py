@@ -164,7 +164,11 @@ def evaluate_device_health(health: DeviceHealth) -> HealthActions:
         reason = (
             health.reset
             if health.reset in CRASH_RESETS
-            else (health.reset or "crash")
+            else (
+                "prior-crash"
+                if health.reset in CLEAN_RESETS
+                else (health.reset or "crash")
+            )
         )
         raise_issues[ISSUE_CRASHED] = {"reason": reason, "core_rev": core_rev}
         if health.reset == BROWNOUT_RESET:

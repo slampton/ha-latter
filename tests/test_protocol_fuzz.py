@@ -393,6 +393,11 @@ class TestDeviceHealthAndIssues(unittest.TestCase):
 
         rb = health.evaluate_device_health(health.parse_device_health({"reset": "panic", "rollback": "1"}))
         self.assertEqual(set(rb.raise_issues), {"device_crashed", "firmware_rolled_back"})
+        carried = health.evaluate_device_health(
+            health.parse_device_health({"core_rev": 41, "reset": "software", "crash": 1, "rollback": 0})
+        )
+        self.assertEqual(carried.raise_issues, {"device_crashed": {"reason": "prior-crash", "core_rev": "41"}})
+        self.assertEqual(carried.delete_issues, {"firmware_rolled_back"})
         self.assertEqual(health.parse_device_health(None), health.DeviceHealth(None, None, None, None))
 
 
