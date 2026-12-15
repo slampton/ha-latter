@@ -59,6 +59,7 @@ from ..const import (
 )
 from ..coordinator import LatterCoordinator
 from ..doorbell import (
+    async_schedule_door_speaker_restore,
     async_speak_to_doorbell_speaker,
     resolve_doorbell_targets,
 )
@@ -774,12 +775,13 @@ async def _cmd_test_doorbell_speaker(
             "not_supported",
             f"No door speaker is linked to '{cam_ent}'",
         )
-    await async_speak_to_doorbell_speaker(
+    prev_vol = await async_speak_to_doorbell_speaker(
         hass,
         door_spk,
         msg,
         tts_lead_in=bool(target_info.get("tts_lead_in")),
     )
+    async_schedule_door_speaker_restore(hass, speaker_coord, door_spk, msg, prev_vol)
 
 
 async def _cmd_send_announcement(

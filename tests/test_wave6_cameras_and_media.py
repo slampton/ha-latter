@@ -477,9 +477,10 @@ async def test_p0_3_p1_4_p1_5_p1_8_p1_9_p1_10_p1_11_f10_cameras_and_doorbell(
         calls.clear()
         hass.states.async_set("tts.piper", "idle")
         hass.states.async_set("media_player.front_door_speaker", "idle", {"volume_level": 0.1})
-        await async_speak_to_doorbell_speaker(
+        prev_vol = await async_speak_to_doorbell_speaker(
             hass, "media_player.front_door_speaker", "Hello there", tts_lead_in=True
         )
+        assert prev_vol == pytest.approx(0.1)
         assert coord.doorbell_talk_state == "idle"
         assert any(
             c.domain == "media_player" and c.service == "volume_set" for c in calls

@@ -591,6 +591,7 @@ class LatterCoordinator:
         self.last_device_health: dict[str, Any] | None = None
         self._doorbell_reply_task: asyncio.Task[Any] | None = None
         self._doorbell_reply_resume_listen: bool = False
+        self._doorbell_saved_speaker_vol: tuple[str, float] | None = None
         self.doorbell_noise_reduction: str = normalize_noise_reduction(
             self.get_opt(
                 CONF_DOORBELL_NOISE_REDUCTION, DEFAULT_DOORBELL_NOISE_REDUCTION
@@ -798,6 +799,14 @@ class LatterCoordinator:
     @doorbell_reply_resume_listen.setter
     def doorbell_reply_resume_listen(self, value: bool) -> None:
         self._doorbell_reply_resume_listen = bool(value)
+
+    @property
+    def doorbell_saved_speaker_vol(self) -> tuple[str, float] | None:
+        return self._doorbell_saved_speaker_vol
+
+    @doorbell_saved_speaker_vol.setter
+    def doorbell_saved_speaker_vol(self, value: tuple[str, float] | None) -> None:
+        self._doorbell_saved_speaker_vol = value
 
     @property
     def doorbell_ring_cooldown_until(self) -> dict[str, float]:

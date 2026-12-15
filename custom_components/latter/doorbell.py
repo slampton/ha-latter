@@ -227,17 +227,19 @@ async def _async_stop_local_speaker(hass: HomeAssistant, local_spk: str) -> None
         _LOGGER.debug("Doorbell media_stop on %s skipped: %s", local_spk, err)
 
 
-async def _async_boost_door_speaker_if_quiet(hass: HomeAssistant, door_spk: str) -> None:
+async def _async_boost_door_speaker_if_quiet(
+    hass: HomeAssistant, door_spk: str
+) -> float | None:
     mp_st = hass.states.get(door_spk)
     if mp_st is None:
-        return
+        return None
     cur_vol = mp_st.attributes.get("volume_level")
     if cur_vol is None or isinstance(cur_vol, bool):
-        return
+        return None
     try:
         f_vol = float(cur_vol)
     except (TypeError, ValueError):
-        return
+        return None
     if math.isfinite(f_vol) and f_vol < _MIN_DOOR_SPEAKER_VOL:
         try:
             await hass.services.async_call(
@@ -246,8 +248,35 @@ async def _async_boost_door_speaker_if_quiet(hass: HomeAssistant, door_spk: str)
                 {ATTR_ENTITY_ID: door_spk, "volume_level": _BOOSTED_DOOR_SPEAKER_VOL},
                 blocking=True,
             )
+            return f_vol
         except Exception as err:  # noqa: BLE001
             _LOGGER.debug("Doorbell speaker volume boost on %s skipped: %s", door_spk, err)
+    return None
+
+
+async def _async_restore_door_speaker_volume(
+    hass: HomeAssistant, door_spk: str, prev_vol: float | None
+) -> None:
+    if not door_spk or prev_vol is None:
+        return
+    try:
+        await hass.services.async_call(
+            "media_player",
+            "volume_set",
+            {ATTR_ENTITY_ID: door_spk, "volume_level": prev_vol},
+            blocking=False,
+        )
+    except Exception as err:  # noqa: BLE001
+        _LOGGER.debug("Doorbell speaker volume restore on %s skipped: %s", door_spk, err)
+
+
+async def _async_restore_saved_door_speaker_vol(
+    hass: HomeAssistant, coordinator: Any
+) -> None:
+    saved = coordinator.doorbell_saved_speaker_vol
+    coordinator.doorbell_saved_speaker_vol = None
+    if saved is not None:
+        await _async_restore_door_speaker_volume(hass, saved[0], saved[1])
 
 
 async def async_speak_to_doorbell_speaker(
@@ -256,13 +285,13 @@ async def async_speak_to_doorbell_speaker(
     message: str,
     *,
     tts_lead_in: bool = False,
-) -> None:
-    """Statelessly boost a quiet door speaker and play a TTS announcement on it."""
+) -> float | None:
+    """Statelessly boost a quiet door speaker, play TTS, and return prior volume if boosted."""
     clean_spk = str(door_spk or "").strip()
     spoken_text = (message or "").strip() or _DEFAULT_QUICK_REPLY
     if not clean_spk:
-        return
-    await _async_boost_door_speaker_if_quiet(hass, clean_spk)
+        return None
+    prev_vol = await _async_boost_door_speaker_if_quiet(hass, clean_spk)
     tts_text = f"... {spoken_text}" if tts_lead_in else spoken_text
     tts_states = get_area_state_index(hass).states_for_domain("tts")
     tts_ent = tts_states[0].entity_id if tts_states else ""
@@ -276,6 +305,33 @@ async def async_speak_to_doorbell_speaker(
         )
     except Exception as err:  # noqa: BLE001
         _LOGGER.debug("Doorbell TTS announce to %s failed: %s", clean_spk, err)
+        await _async_restore_door_speaker_volume(hass, clean_spk, prev_vol)
+        return None
+    return prev_vol
+
+
+def async_schedule_door_speaker_restore(
+    hass: HomeAssistant,
+    coordinator: Any,
+    door_spk: str,
+    message: str,
+    prev_vol: float | None,
+) -> None:
+    """Restore a temporarily boosted door speaker after stateless Studio quick-reply TTS ends."""
+    clean_spk = str(door_spk or "").strip()
+    if not clean_spk or prev_vol is None:
+        return
+    spoken_text = (message or "").strip() or _DEFAULT_QUICK_REPLY
+    max_wait_s = max(2.2, min(12.0, len(spoken_text) * 0.1 + 2.0))
+
+    async def _restore_after_tts() -> None:
+        await _async_wait_door_speaker_done(hass, clean_spk, max_wait_s)
+        await _async_restore_door_speaker_volume(hass, clean_spk, prev_vol)
+
+    coordinator.create_background_task(
+        _restore_after_tts(),
+        f"latter_doorbell_vol_restore_{coordinator.device_slug}",
+    )
 
 
 async def _async_wait_door_speaker_done(
@@ -323,6 +379,7 @@ async def async_reset_doorbell_session(hass: HomeAssistant, coordinator: Any) ->
     """Reset doorbell intercom talk/listen state and reap any active FFmpeg audio stream."""
     async with coordinator.doorbell_talk_lock:
         _cancel_pending_reply(coordinator)
+        await _async_restore_saved_door_speaker_vol(hass, coordinator)
         prev_state = coordinator.doorbell_talk_state
         coordinator.doorbell_talk_state = "idle"
         await async_stop_device_audio(hass, coordinator.subentry_id)
@@ -361,12 +418,18 @@ async def _async_handle_doorbell_talk_locked(
 
     door_spk = target_info["door_speaker"]
     if door_spk:
-        await async_speak_to_doorbell_speaker(
+        prev_vol = await async_speak_to_doorbell_speaker(
             hass,
             door_spk,
             spoken_text,
             tts_lead_in=bool(target_info["tts_lead_in"]),
         )
+        if prev_vol is not None:
+            saved = coordinator.doorbell_saved_speaker_vol
+            if saved is not None and saved[0] != door_spk:
+                await _async_restore_saved_door_speaker_vol(hass, coordinator)
+            if coordinator.doorbell_saved_speaker_vol is None:
+                coordinator.doorbell_saved_speaker_vol = (door_spk, prev_vol)
 
     max_wait_s = max(2.2, min(12.0, len(spoken_text) * 0.1 + 2.0))
 
@@ -375,6 +438,7 @@ async def _async_handle_doorbell_talk_locked(
         async with coordinator.doorbell_talk_lock:
             if coordinator.doorbell_talk_state != "talking":
                 return
+            await _async_restore_saved_door_speaker_vol(hass, coordinator)
             if was_listening and local_spk:
                 cams = set(coordinator.visible_camera_entities or ())
                 if cam_ent in cams:

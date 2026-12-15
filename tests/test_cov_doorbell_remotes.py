@@ -246,25 +246,25 @@ async def test_doorbell_speaker_helpers_and_volume_boost(hass: Any) -> None:
     )
 
     # Missing state -> no boost
-    await _async_boost_door_speaker_if_quiet(hass, "media_player.missing_door")
+    assert await _async_boost_door_speaker_if_quiet(hass, "media_player.missing_door") is None
     # Missing / bool / non-numeric / NaN / already loud volume_level -> no boost
     for raw_vol in (None, True, "bad_float", float("nan"), 0.50):
         attrs = {} if raw_vol is None else {"volume_level": raw_vol}
         hass.states.async_set("media_player.door_spk", "idle", attrs)
-        await _async_boost_door_speaker_if_quiet(hass, "media_player.door_spk")
+        assert await _async_boost_door_speaker_if_quiet(hass, "media_player.door_spk") is None
     assert vol_calls == []
 
-    # Quiet speaker (< 0.25) -> boosted to 0.80
+    # Quiet speaker (< 0.25) -> boosted to 0.80 and returns prior volume
     hass.states.async_set("media_player.door_spk", "idle", {"volume_level": 0.10})
-    await _async_boost_door_speaker_if_quiet(hass, "media_player.door_spk")
+    assert await _async_boost_door_speaker_if_quiet(hass, "media_player.door_spk") == pytest.approx(0.10)
     assert vol_calls == [{"entity_id": "media_player.door_spk", "volume_level": 0.80}]
 
-    # Boost service error is caught cleanly
+    # Boost service error is caught cleanly and returns None
     def _fail_vol(_call: Any) -> None:
         raise HomeAssistantError("Door speaker offline")
 
     mock_service(hass, "media_player", "volume_set", _fail_vol)
-    await _async_boost_door_speaker_if_quiet(hass, "media_player.door_spk")
+    assert await _async_boost_door_speaker_if_quiet(hass, "media_player.door_spk") is None
 
 
 async def test_doorbell_intercom_talk_reply_restore_and_task_fallbacks(
@@ -439,12 +439,14 @@ async def test_doorbell_intercom_talk_reply_restore_and_task_fallbacks(
             assert first_task.cancelled()
             assert coord.doorbell_reply_resume_listen is True
 
-            # Release gate -> `_post_reply_restore` resumes listen_start (`was_listening=True`) without self-cancelling
+            # Release gate -> `_post_reply_restore` restores door speaker volume (0.12) & resumes listen_start
             second_task = coord.doorbell_reply_task
             assert second_task is not None
             reply_gate.set()
             await second_task
             assert coord.doorbell_talk_state == "listening"
+            assert coord.doorbell_saved_speaker_vol is None
+            assert {"entity_id": "media_player.front_door_spk", "volume_level": 0.12} in vol_calls
             assert len(play_calls) >= 1
 
             # Stop listening, then talk while idle -> `_post_reply_restore` returns to idle
@@ -484,6 +486,11 @@ async def test_doorbell_intercom_talk_reply_restore_and_task_fallbacks(
             reply_gate.set()
             await abort_task
             assert coord.doorbell_talk_state == "idle"
+            assert coord.doorbell_saved_speaker_vol == ("media_player.front_door_spk", 0.12)
+            vol_calls.clear()
+            await doorbell_mod.async_reset_doorbell_session(hass, coord)
+            assert coord.doorbell_saved_speaker_vol is None
+            assert vol_calls == [{"entity_id": "media_player.front_door_spk", "volume_level": 0.12}]
     finally:
         assert await hass.config_entries.async_unload(entry.entry_id) is True
 
