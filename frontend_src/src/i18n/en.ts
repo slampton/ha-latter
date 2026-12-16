@@ -1596,7 +1596,7 @@ export const EN_STRINGS = {
   "dev_audio.ww_sensitivity_summary": "Wake word sensitivity (per model)",
   "dev_audio.ww_active_chip": "Active",
   "dev_audio.ww_sensitivity_hint":
-    "Higher probability cutoffs require stronger confidence and reduce false wakes (254 / 0.996 is strictest). Presets match Home Assistant Voice PE.",
+    "Higher probability cutoffs require stronger confidence and reduce false wakes (254 / 0.996 is strictest). Presets match Home Assistant Voice PE and automatically relax for Okay Nabu, Hey Jarvis, and Hey Mycroft when Home Assistant's server-side wake word verification is active.",
   "dev_audio.ww_cutoff_desc":
     "Quantized probability cutoff (77 to 254; higher is less sensitive).",
   "dev_audio.default_speaker_label": "Default speaker",

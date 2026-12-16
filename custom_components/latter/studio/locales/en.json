@@ -1310,7 +1310,7 @@
   "dev_audio.vfm_delay_desc": "How long a BLE-detected Area stays stable before moving the Device (3 to 60 seconds).",
   "dev_audio.ww_sensitivity_summary": "Wake word sensitivity (per model)",
   "dev_audio.ww_active_chip": "Active",
-  "dev_audio.ww_sensitivity_hint": "Higher probability cutoffs require stronger confidence and reduce false wakes (254 / 0.996 is strictest). Presets match Home Assistant Voice PE.",
+  "dev_audio.ww_sensitivity_hint": "Higher probability cutoffs require stronger confidence and reduce false wakes (254 / 0.996 is strictest). Presets match Home Assistant Voice PE and automatically relax for Okay Nabu, Hey Jarvis, and Hey Mycroft when Home Assistant's server-side wake word verification is active.",
   "dev_audio.ww_cutoff_desc": "Quantized probability cutoff (77 to 254; higher is less sensitive).",
   "dev_audio.default_speaker_label": "Default speaker",
   "dev_audio.default_speaker_desc": "Primary speaker controlled from Music and Home when this Device starts up.",
