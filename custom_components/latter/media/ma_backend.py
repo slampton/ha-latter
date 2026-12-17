@@ -40,6 +40,9 @@ _KNOWN_MEDIA_TYPES: Final[frozenset[str]] = frozenset(
 _NON_MA_URI_SCHEMES: Final[frozenset[str]] = frozenset(
     {"http", "https", "rtsp", "rtsps", "media-source"}
 )
+_NON_AUDIO_MA_PLAYER_TYPES: Final[frozenset[str]] = frozenset(
+    {"display", "light", "controller"}
+)
 
 
 @dataclass(slots=True, frozen=True)
@@ -170,18 +173,27 @@ def parse_media_uri_type(uri: str | None, *, play_media_safe: bool = False) -> s
     return tok if tok in _KNOWN_MEDIA_TYPES else ""
 
 
-def is_ma_dashboard_entity(hass: HomeAssistant, entry: er.RegistryEntry) -> bool:
-    """Return True when a Music Assistant `media_player` entry is a TV dashboard display, not a speaker."""
-    uid = str(entry.unique_id or "").strip().lower()
-    if uid.startswith("dashboard:"):
+def is_ma_non_speaker_entity(hass: HomeAssistant, entry: er.RegistryEntry) -> bool:
+    """Return True when a Music Assistant `media_player` is a non-audio device (dashboard, display, light, or controller)."""
+    uid = str(entry.unique_id or "").strip()
+    if uid.lower().startswith("dashboard:"):
         return True
     dev_cls = str(entry.device_class or entry.original_device_class or "").strip().lower()
     if dev_cls == "tv":
         return True
     st = hass.states.get(entry.entity_id)
-    return bool(
-        st is not None and str(st.attributes.get("device_class") or "").strip().lower() == "tv"
-    )
+    if st is not None:
+        if str(st.attributes.get("device_class") or "").strip().lower() == "tv":
+            return True
+        raw_ptype = st.attributes.get("mass_player_type")
+        if raw_ptype is not None:
+            norm_ptype = str(getattr(raw_ptype, "value", raw_ptype) or "").strip().lower()
+            return norm_ptype in _NON_AUDIO_MA_PLAYER_TYPES
+    if uid and (p_obj := lookup_mass_player(hass, uid)) is not None:
+        raw_model_type = attr_or_key(p_obj, "type")
+        norm_model_type = str(getattr(raw_model_type, "value", raw_model_type) or "").strip().lower()
+        return norm_model_type in _NON_AUDIO_MA_PLAYER_TYPES
+    return False
 
 
 def normalize_repeat_mode(val: Any) -> str | None:

@@ -34,6 +34,7 @@ from custom_components.latter.media.linking import (
     clear_ma_counterpart_cache,
     get_ma_mass_client,
     interpolate_speaker_position,
+    is_music_assistant_player,
     resolve_ma_counterpart_entity,
     resolve_ma_queue_id_sync,
     safe_float,
@@ -44,6 +45,7 @@ from custom_components.latter.media.linking import (
 from custom_components.latter.media.lyrics import clear_lyrics_cache
 from custom_components.latter.media.ma_backend import (
     _async_apply_mass_favorite,
+    is_ma_non_speaker_entity,
     lookup_mass_player,
 )
 from custom_components.latter.media.playback import (
@@ -1414,3 +1416,66 @@ async def test_playback_podcast_start_item_respects_sort_pref(
         clear_ma_counterpart_cache(hass)
         await flush_debouncers(hass)
         assert await hass.config_entries.async_unload(entry.entry_id) is True
+
+
+async def test_ma_211_non_speaker_filtering_and_nullable_favorite(hass: Any) -> None:
+    """MA 2.11.0 non-audio players (controller/light/display) and tri-state nullable favorites."""
+    mass_players = {
+        "ctrl_model_only": SimpleNamespace(player_id="ctrl_model_only", type=SimpleNamespace(value="controller")),
+        "pair_model_only": SimpleNamespace(player_id="pair_model_only", type=SimpleNamespace(value="stereo_pair")),
+    }
+    ma_entry = add_mock_entry(hass, domain="music_assistant", title="Music Assistant")
+    if hasattr(ma_entry, "mock_state"):
+        ma_entry.mock_state(hass, ConfigEntryState.LOADED)
+    ma_entry.runtime_data = SimpleNamespace(mass=SimpleNamespace(players=mass_players))
+
+    ent_reg = er.async_get(hass)
+    cases = [
+        ("ctrl_attr", "media_player.ma_knob", {"mass_player_type": "controller"}, True),
+        ("light_attr", "media_player.ma_wled", {"mass_player_type": "light"}, True),
+        ("disp_attr", "media_player.ma_screen", {"mass_player_type": "display"}, True),
+        ("dashboard:tv1", "media_player.ma_dash", {}, True),
+        ("tv_cls", "media_player.ma_tv_cls", {"device_class": "tv"}, True),
+        ("ctrl_model_only", "media_player.ma_knob_model", {}, True),
+        ("spk_normal", "media_player.ma_desk", {"mass_player_type": "player", "device_class": "speaker"}, False),
+        ("grp_normal", "media_player.ma_group", {"mass_player_type": "group", "device_class": "speaker"}, False),
+        ("pair_model_only", "media_player.ma_pair", {"device_class": "speaker"}, False),
+    ]
+    for uid, eid, attrs, expect_non_speaker in cases:
+        reg_ent = register_entity(
+            hass,
+            eid,
+            platform="music_assistant",
+            config_entry=ma_entry,
+            unique_id=uid,
+        )
+        assert reg_ent.entity_id == eid
+        hass.states.async_set(eid, STATE_IDLE, attrs)
+        st = hass.states.get(eid)
+        assert st is not None
+        assert is_ma_non_speaker_entity(hass, reg_ent) is expect_non_speaker
+        assert is_music_assistant_player(hass, st) is (not expect_non_speaker)
+
+    # Confirm non-audio entities are excluded from registry listing too
+    assert ent_reg.async_get("media_player.ma_knob") is not None
+
+    # Tri-state nullable favorite (MA 2.11.0): un-liking transitions True -> None (neutral)
+    coord = SimpleNamespace(media_favorite_overrides={})
+    coord.media_favorite_overrides["library://track/99"] = (False, True)
+    coord.media_favorite_overrides["song|artist"] = (False, True)
+    # Still True on server -> keep optimistic False
+    assert resolve_effective_favorite(coord, "Song", "Artist", "library://track/99", True) is False
+    assert "library://track/99" in coord.media_favorite_overrides
+    # Server confirms neutral None -> clears both override keys and returns False
+    assert resolve_effective_favorite(coord, "Song", "Artist", "library://track/99", None) is False
+    assert "library://track/99" not in coord.media_favorite_overrides
+    assert "song|artist" not in coord.media_favorite_overrides
+    # External re-like in MA UI now immediately reflects True
+    assert resolve_effective_favorite(coord, "Song", "Artist", "library://track/99", True) is True
+
+    # Optimistic like from neutral None stays True while server still reports None, clears on True
+    coord.media_favorite_overrides["library://track/100"] = (True, None)
+    assert resolve_effective_favorite(coord, "New", "Artist", "library://track/100", None) is True
+    assert "library://track/100" in coord.media_favorite_overrides
+    assert resolve_effective_favorite(coord, "New", "Artist", "library://track/100", True) is True
+    assert "library://track/100" not in coord.media_favorite_overrides

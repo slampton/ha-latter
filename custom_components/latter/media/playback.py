@@ -792,7 +792,9 @@ def resolve_effective_favorite(
     for k in keys:
         if (entry := overrides.get(k)) is not None:
             opt_val, snap_val = entry
-            if raw_source_fav is not None and raw_source_fav != snap_val:
+            if (raw_source_fav is not None and raw_source_fav != snap_val) or (
+                snap_val is True and raw_source_fav is None
+            ):
                 for drop_k in keys:
                     overrides.pop(drop_k, None)
                 return bool(raw_source_fav)

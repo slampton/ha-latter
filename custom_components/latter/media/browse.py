@@ -33,7 +33,7 @@ from .ma_backend import (
     async_call_ma_get_library as call_ma_get_library,
     async_get_queue_items_page,
     async_get_recently_played_items,
-    is_ma_dashboard_entity,
+    is_ma_non_speaker_entity,
     parse_media_uri_type,
 )
 
@@ -213,7 +213,7 @@ def _ma_browse_entity(hass: HomeAssistant, preferred_speakers: list[str]) -> str
         for ent in er.async_entries_for_config_entry(er.async_get(hass), entry_id)
         if ent.domain == "media_player"
         and ent.disabled_by is None
-        and not is_ma_dashboard_entity(hass, ent)
+        and not is_ma_non_speaker_entity(hass, ent)
         and (st := hass.states.get(ent.entity_id)) is not None
         and st.state not in ("unavailable", "unknown")
     ]
@@ -364,7 +364,7 @@ async def _browse_speakers(
             if (
                 reg_ent is None
                 or reg_ent.platform != "music_assistant"
-                or is_ma_dashboard_entity(hass, reg_ent)
+                or is_ma_non_speaker_entity(hass, reg_ent)
             ):
                 continue
 

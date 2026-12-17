@@ -24,7 +24,7 @@ from ..repairs_keys import link_ma_player_issue_id
 from .ma_backend import (
     attr_or_key as _attr_or_key,
     get_ma_mass_client as get_ma_mass_client,
-    is_ma_dashboard_entity,
+    is_ma_non_speaker_entity,
     lookup_mass_player as _lookup_mass_player_by_hass,
     resolve_ma_queue_id_sync as resolve_ma_queue_id_sync,
 )
@@ -79,9 +79,13 @@ class _MaResolveCtx:
 
 
 def is_music_assistant_player(hass: HomeAssistant, state_obj: State) -> bool:
-    """Return True if the `media_player` entity is provided by Music Assistant."""
+    """Return True if the `media_player` entity is a playable Music Assistant speaker."""
     entry = er.async_get(hass).async_get(state_obj.entity_id)
-    return entry is not None and entry.platform == "music_assistant"
+    return (
+        entry is not None
+        and entry.platform == "music_assistant"
+        and not is_ma_non_speaker_entity(hass, entry)
+    )
 
 
 def safe_opt_float(val: Any) -> float | None:
@@ -503,7 +507,7 @@ def ma_player_entities(hass: HomeAssistant) -> list[RegistryEntry]:
         if entry.domain == "media_player"
         and entry.platform == "music_assistant"
         and not entry.disabled_by
-        and not is_ma_dashboard_entity(hass, entry)
+        and not is_ma_non_speaker_entity(hass, entry)
     ]
 
 
