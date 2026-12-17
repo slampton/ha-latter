@@ -12,6 +12,7 @@ import {
   STUDIO_REV,
   SYSTEM_WS_COMMANDS,
 } from "../protocol-schema.js";
+import type { DeviceWsCommand, SystemWsCommand } from "../protocol-schema.js";
 import type {
   HomeAssistant,
   MediaBrowseResult,
@@ -23,48 +24,10 @@ import type {
 } from "../types.js";
 
 export { DEVICE_WS_COMMANDS, SYSTEM_WS_COMMANDS };
+export type { DeviceWsCommand, SystemWsCommand };
 
 export const WS_STANDARD_TIMEOUT_MS = 15_000;
 export const WS_LONG_TIMEOUT_MS = 60_000;
-
-export type SystemWsCommand =
-  | "set_ble_scanner_offset"
-  | "set_area_fusion"
-  | "set_area_illuminance"
-  | "calibrate_area_illuminance"
-  | "capture_ble_area_signature"
-  | "clear_ble_area_signature"
-  | "send_announcement"
-  | "check_system_updates"
-  | "clear_internal_logs"
-  | "remove_device"
-  | "add_latter_device"
-  | "ignore_discovered_device"
-  | "unignore_discovered_device"
-  | "add_ble_device"
-  | "create_device_group"
-  | "delete_device_group"
-  | "update_group_baseline"
-  | "apply_batch_device_setting"
-  | "test_doorbell_speaker"
-  | "mint_camera_preview_url"
-  | "delete_photo"
-  | "create_photo_collection"
-  | "rename_photo_collection"
-  | "delete_photo_collection"
-  | "update_photo_metadata"
-  | "bulk_update_photos"
-  | "browse_media_folder"
-  | "import_media_photos"
-  | "save_system_config"
-  | "rotate_signing_key"
-  | "set_security_pin";
-
-export type DeviceWsCommand =
-  | "esphome_entity_action"
-  | "device_action"
-  | "set_device_photo_pool"
-  | "save_device_config";
 
 export interface WsErrorLike {
   code?: string;

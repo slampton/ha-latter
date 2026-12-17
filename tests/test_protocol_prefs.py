@@ -129,12 +129,11 @@ class TestDevicePrefsProtocol(unittest.TestCase):
             },
             native_ble_tracking=True,
             custom_color_hex="#112233",
-            is_round_display=False,
         )
         self.assertEqual(len(fields), len(spec_fields))
         self.assertEqual(fields[0], 9)
         idx_by_name = {f["name"]: i for i, f in enumerate(spec_fields)}
-        # D-090 lifted: all 8 clock faces (including Chronograph) are supported on every panel shape
+        # D-105: all 8 clock faces (including Chronograph) are supported on every panel shape
         self.assertEqual(fields[idx_by_name["clock_face"]], "Chronograph")
         self.assertEqual(fields[idx_by_name["screensaver_clock_face"]], "Split-Flap")
         self.assertIs(fields[idx_by_name["clock_show_weather"]], False)
@@ -148,7 +147,6 @@ class TestDevicePrefsProtocol(unittest.TestCase):
             {"clock_face": "Chronograph"},
             native_ble_tracking=True,
             custom_color_hex="#112233",
-            is_round_display=True,
         )
         self.assertEqual(round_fields[idx_by_name["clock_face"]], "Chronograph")
 

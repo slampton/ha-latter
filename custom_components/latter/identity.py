@@ -131,18 +131,22 @@ def manifest_has_touch(manifest: Mapping[str, Any]) -> bool:
 
 
 def manifest_has_mic(manifest: Mapping[str, Any]) -> bool:
-    """Return False when the manifest reports `mic == 0`, or omits `mic` with `audio == 0`."""
+    """Return False when the manifest reports `mic == 0`, or omits `mic` with `audio` null/0."""
     mic_flag = manifest_flag(manifest, "mic")
     if mic_flag is not None:
         return mic_flag != 0
+    if "audio" in manifest and manifest["audio"] is None:
+        return False
     return manifest_flag(manifest, "audio") != 0
 
 
 def manifest_has_speaker(manifest: Mapping[str, Any]) -> bool:
-    """Return False when the manifest reports `spk == 0`, or omits `spk` with `audio == 0`."""
+    """Return False when the manifest reports `spk == 0`, or omits `spk` with `audio` null/0."""
     spk_flag = manifest_flag(manifest, "spk")
     if spk_flag is not None:
         return spk_flag != 0
+    if "audio" in manifest and manifest["audio"] is None:
+        return False
     return manifest_flag(manifest, "audio") != 0
 
 

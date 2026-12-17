@@ -76,7 +76,7 @@ async def test_protocol_v1_device_prefs_cumulative_ack_and_save_custom_color(
     """Verify cumulative (acked_boot_id, acked_client_seq) across hello, set_device_prefs, and save_custom_color."""
     _entry, _sys_obj, coord = await setup_latter_hub(hass)
     assert STUDIO_REV == 69
-    assert MIN_FIRMWARE_CORE_REV == 2026121301
+    assert MIN_FIRMWARE_CORE_REV == 2026121601
 
     manifest_json = json.dumps(
         {
@@ -88,7 +88,7 @@ async def test_protocol_v1_device_prefs_cumulative_ack_and_save_custom_color(
         }
     )
 
-    # 1. device_hello carries (boot_id, client_seq) -> encoded into device_prefs fields 88..89
+    # 1. device_hello carries (boot_id, client_seq) -> encoded into device_prefs fields 4..5
     # Even when transport_just_synced is recent, ack_echo must bypass dedup skip and republish.
     coord._transport_reconnect_sync_mono = time.monotonic()
     await coord.async_handle_device_hello(
@@ -101,19 +101,19 @@ async def test_protocol_v1_device_prefs_cumulative_ack_and_save_custom_color(
     await hass.async_block_till_done()
     _, fields = _prefs_fields(coord)
     assert len(fields) == 101
-    assert fields[88] == "12345"
-    assert fields[89] == "4"
+    assert fields[4] == "12345"
+    assert fields[5] == "4"
 
     # Out-of-order lower client_seq for same boot_id must NOT regress acked_client_seq
     coord.record_pref_client_ack("12345", 2)
     _, fields_oo = _prefs_fields(coord)
-    assert fields_oo[89] == "4"
+    assert fields_oo[5] == "4"
 
     # New boot_id resets acked_client_seq cleanly
     coord.record_pref_client_ack("99999", 1)
     _, nb_fields = _prefs_fields(coord)
-    assert nb_fields[88] == "99999"
-    assert nb_fields[89] == "1"
+    assert nb_fields[4] == "99999"
+    assert nb_fields[5] == "1"
 
     # 2. set_device_prefs with empty, rejected, or no-op changes still bumps device_prefs proto rev & echoes ACK
     _, fields_before = _prefs_fields(coord)
@@ -127,7 +127,7 @@ async def test_protocol_v1_device_prefs_cumulative_ack_and_save_custom_color(
     _, fields_empty = _prefs_fields(coord)
     proto_rev_empty = int(fields_empty[2])
     assert proto_rev_empty > proto_rev_before
-    assert fields_empty[89] == "2"
+    assert fields_empty[5] == "2"
 
     await async_dispatch_bound_rpc(
         hass,
@@ -143,7 +143,7 @@ async def test_protocol_v1_device_prefs_cumulative_ack_and_save_custom_color(
     _, fields_rej = _prefs_fields(coord)
     proto_rev_rej = int(fields_rej[2])
     assert proto_rev_rej > proto_rev_empty
-    assert fields_rej[89] == "3"
+    assert fields_rej[5] == "3"
 
     # 3. save_custom_color updates both accent_color="Custom" and custom hex atomically with ACK
     rev_pre_color, fields_pre_color = _prefs_fields(coord)
@@ -158,8 +158,8 @@ async def test_protocol_v1_device_prefs_cumulative_ack_and_save_custom_color(
     assert int(c_fields[2]) > int(fields_pre_color[2])
     assert coord.device_data.get(CONF_DEVICE_CUSTOM_COLOR) == "#11AAFF"
     assert coord.device_data.get("accent_color") == "Custom"
-    assert c_fields[88] == "99999"
-    assert c_fields[89] == "4"
+    assert c_fields[4] == "99999"
+    assert c_fields[5] == "4"
 
 
 async def test_protocol_v1_push_seq_slots_lyrics_and_single_calendar_push(

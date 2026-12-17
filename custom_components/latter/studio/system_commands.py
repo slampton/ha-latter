@@ -12,6 +12,7 @@ from typing import Any, Final
 from urllib.parse import quote
 
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import (
     area_registry as ar,
     device_registry as dr,
@@ -122,6 +123,12 @@ from .payload import (
     StudioCommandError,
     is_coordinator_online_for_studio,
     log_studio_event,
+)
+from .schema_helpers import (
+    non_bool_int as _non_bool_int,
+    non_bool_number as _non_bool_number,
+    str_cap as _str_cap,
+    strict_schema as _schema,
 )
 from .settings_cleaners import (
     MAX_IGNORED_DISCOVERED,
@@ -290,12 +297,17 @@ async def _cmd_delete_device_group(
     _extra: dict[str, Any],
 ) -> None:
     g_id = str(body.get("group_id") or "").strip()
+    if not g_id:
+        raise StudioCommandError("invalid_format", "group_id is required")
     if any(b["id"] == g_id for b in DEFAULT_DEVICE_GROUPS):
         raise StudioCommandError(
             "not_allowed", "Built-in Device Groups cannot be deleted"
         )
     async with get_system_config_lock(hass):
-        groups = [g for g in get_device_groups(hass) if g.get("id") != g_id]
+        existing_groups = get_device_groups(hass)
+        if not any(g.get("id") == g_id for g in existing_groups):
+            raise StudioCommandError("not_found", f"Unknown Device Group '{g_id}'")
+        groups = [g for g in existing_groups if g.get("id") != g_id]
         _, changed_keys = await async_save_global_config(
             hass, {CONF_DEVICE_GROUPS: groups}
         )
@@ -516,7 +528,7 @@ def _select_batch_target_coordinators(
     all_coords: list[LatterCoordinator],
     raw_target: str,
 ) -> list[LatterCoordinator]:
-    """Filter non-BLE coordinators matching `raw_target`."""
+    """Filter non-BLE coordinators matching `raw_target`, rejecting unknown group targets."""
     if raw_target == "all":
         return all_coords
     if raw_target == "online":
@@ -530,6 +542,13 @@ def _select_batch_target_coordinators(
         if raw_target.startswith("group:")
         else raw_target
     )
+    known_group_ids = {DEFAULT_DEVICE_GROUP} | {
+        str(g.get("id") or "").strip()
+        for g in get_device_groups(hass)
+        if str(g.get("id") or "").strip()
+    }
+    if not target_id or target_id not in known_group_ids:
+        raise StudioCommandError("not_found", f"Unknown batch target '{raw_target}'")
     return [c for c in all_coords if c.device_group == target_id]
 
 
@@ -546,7 +565,6 @@ async def _async_apply_batch_to_coordinator(
         dev_cleaned = clean_device_settings(
             dev_filtered,
             current=coord.device_data,
-            is_round_display=coord.is_round_display,
             supports_hw_jpeg=coord.supports_hw_jpeg,
         )
         merged = {**coord.device_data, **dev_cleaned}
@@ -757,7 +775,7 @@ async def _cmd_test_doorbell_speaker(
     cam_ent = str(body.get("camera_entity") or "").strip()
     if not cameras:
         raise StudioCommandError(
-            "invalid_format", "Add a camera in Shared Entities first"
+            "invalid_format", "Add a camera in Shared entities first"
         )
     if cam_ent not in cameras:
         raise StudioCommandError(
@@ -775,12 +793,15 @@ async def _cmd_test_doorbell_speaker(
             "not_supported",
             f"No door speaker is linked to '{cam_ent}'",
         )
-    prev_vol = await async_speak_to_doorbell_speaker(
-        hass,
-        door_spk,
-        msg,
-        tts_lead_in=bool(target_info.get("tts_lead_in")),
-    )
+    try:
+        prev_vol = await async_speak_to_doorbell_speaker(
+            hass,
+            door_spk,
+            msg,
+            tts_lead_in=bool(target_info.get("tts_lead_in")),
+        )
+    except (HomeAssistantError, ServiceValidationError) as err:
+        raise StudioCommandError("command_failed", str(err)) from err
     async_schedule_door_speaker_restore(hass, speaker_coord, door_spk, msg, prev_vol)
 
 
@@ -800,12 +821,15 @@ async def _cmd_send_announcement(
         if not cameras:
             raise StudioCommandError(
                 "invalid_format",
-                "Add a camera in Shared Entities first, or turn off the camera snapshot",
+                "Add a camera in Shared entities first, or turn off the camera snapshot",
             )
         data["camera_entity"] = cameras[0]
-    await hass.services.async_call(
-        DOMAIN, announcement["service"], data, blocking=True
-    )
+    try:
+        await hass.services.async_call(
+            DOMAIN, announcement["service"], data, blocking=True
+        )
+    except (HomeAssistantError, ServiceValidationError) as err:
+        raise StudioCommandError("command_failed", str(err)) from err
 
 
 def _prune_group_baseline_deleted_photos(
@@ -1848,7 +1872,7 @@ async def _cmd_capture_ble_area_signature(
     if tracker is None:
         raise StudioCommandError(
             "not_supported",
-            f"{survey_coord.device_title} has no BLE tracker: enable Track the Area with BLE Proxies for it first",
+            f"{survey_coord.device_title} has no BLE tracker: enable Track the Area with BLE proxies for it first",
         )
 
     scanners_sig = tracker.capture_area_signature()
@@ -1911,6 +1935,8 @@ async def _cmd_clear_ble_area_signature(
     target_area_id = str(body.get("area_id") or "").strip()
     if not target_area_id:
         raise StudioCommandError("invalid_format", "area_id is required")
+    if ar.async_get(hass).async_get_area(target_area_id) is None:
+        raise StudioCommandError("not_found", f"Unknown Area '{target_area_id}'")
     async with get_system_config_lock(hass):
         live_cfg = get_global_config(hass)
         raw_sigs = live_cfg.get(CONF_BLE_AREA_SIGNATURES)
@@ -2248,28 +2274,6 @@ async def _cmd_add_ble_device(
 # ---------------------------------------------------------------------------
 # System Command Schemas & Dispatch Table
 # ---------------------------------------------------------------------------
-
-
-def _str_cap(max_len: int) -> Any:
-    return vol.All(str, vol.Length(max=max_len))
-
-
-def _non_bool_int(val: Any) -> int:
-    if isinstance(val, bool) or not isinstance(val, int):
-        raise vol.Invalid("Expected an integer")
-    return val
-
-
-def _non_bool_number(val: Any) -> int | float:
-    if isinstance(val, bool) or not isinstance(val, (int, float)):
-        raise vol.Invalid("Expected a number")
-    if not math.isfinite(float(val)):
-        raise vol.Invalid("Expected a finite number")
-    return val
-
-
-def _schema(fields: dict[Any, Any]) -> vol.Schema:
-    return vol.Schema(fields, extra=vol.PREVENT_EXTRA)
 
 
 SYSTEM_COMMAND_SCHEMAS: dict[str, vol.Schema] = {

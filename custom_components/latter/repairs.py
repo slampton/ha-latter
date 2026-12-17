@@ -247,7 +247,9 @@ class LinkMaPlayerRepairFlow(RepairsFlow):
                 {
                     key: selector.EntitySelector(
                         selector.EntitySelectorConfig(
-                            domain="media_player", integration="music_assistant"
+                            domain="media_player",
+                            integration="music_assistant",
+                            include_entities=sorted(valid),
                         )
                     )
                 }

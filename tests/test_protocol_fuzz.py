@@ -293,7 +293,10 @@ class _Dev:
 
 
 def _ts_command_set(ts_src: str, const_name: str) -> set[str]:
-    match = re.search(rf"const {const_name}(?::\s*[^=]+)?\s*=\s*new Set\(\[(.*?)\]\);", ts_src, re.S)
+    list_name = const_name.removesuffix("S") + "_LIST"
+    match = re.search(rf"const {list_name}\s*=\s*\[(.*?)\]\s*as const;", ts_src, re.S)
+    if match is None:
+        match = re.search(rf"const {const_name}(?::\s*[^=]+)?\s*=\s*new Set\(\[(.*?)\]\);", ts_src, re.S)
     assert match is not None, const_name
     return set(re.findall(r'"([a-z_]+)"', match.group(1)))
 

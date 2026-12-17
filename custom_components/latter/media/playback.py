@@ -845,10 +845,14 @@ async def _async_execute_favorite_toggle(
     raw_source_fav = resolve_raw_source_favorite(attrs, m_attrs, live_q_fav)
     target_fav = not resolve_effective_favorite(coordinator, title, artist, item_uri, raw_source_fav)
     overrides = coordinator.media_favorite_overrides
+    matches_source = (raw_source_fav is not None and target_fav == raw_source_fav) or (
+        raw_source_fav is None and not target_fav
+    )
     for k in (item_uri, f"{title.lower()}|{artist.lower()}" if title else ""):
         if k:
             overrides.pop(k, None)
-            overrides[k] = (target_fav, raw_source_fav)
+            if not matches_source:
+                overrides[k] = (target_fav, raw_source_fav)
     while len(overrides) > _MAX_FAVORITE_OVERRIDES:
         overrides.pop(next(iter(overrides)), None)
 
@@ -954,7 +958,6 @@ async def _async_handle_play_resume_command(
             coordinator.last_media_type,
             last_media_title=coordinator.last_media_title,
             last_media_artist=coordinator.last_media_artist,
-            last_media_album=coordinator.last_media_album,
             immediate=play_failed_empty,
             already_tried_ma=bool(ma_target and cmd_target == ma_target),
         )

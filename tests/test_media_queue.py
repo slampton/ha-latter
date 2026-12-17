@@ -320,6 +320,7 @@ async def test_active_queue_graceful_fallback_and_offset_pagination(
         supports_response=SupportsResponse.ONLY,
     )
 
+    # Pre-HA-2026.12 payloads lacking `queue_items` return empty cleanly (no legacy fallback shim).
     fallback_slots = await ma_browse.async_browse_media_items(
         hass=hass,
         mode="active_queue",
@@ -327,12 +328,7 @@ async def test_active_queue_graceful_fallback_and_offset_pagination(
         last_speaker="media_player.pocket_assistant_music",
         local_speaker="media_player.pocket_assistant_music",
     )
-    assert [s["name"] for s in fallback_slots] == [
-        "Nutshell — Alice In Chains",
-        "I Stay Away — Alice In Chains",
-    ]
-    assert [s["queue_item_id"] for s in fallback_slots] == ["qid_cur", "qid_next"]
-    assert [s["is_current"] for s in fallback_slots] == [True, False]
+    assert fallback_slots == []
 
     # Native HA 2026.12 `get_queue(limit, offset)` with 75 items: verify page 12 (offset=50) pagination
     seventy_five = [

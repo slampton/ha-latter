@@ -19,7 +19,7 @@ STUDIO_REV: Final[int] = 69
 if int(STUDIO_CONTRACT["studio_rev"]) != STUDIO_REV:
     raise RuntimeError("const.py STUDIO_REV is out of sync with studio_contract.json")
 
-MIN_FIRMWARE_CORE_REV: Final = 2026121301
+MIN_FIRMWARE_CORE_REV: Final = 2026121601
 OUTBOX_ENTITY_SUFFIX: Final = "_system_rpc_outbox"
 OUTBOX_UNIQUE_ID_MARKER: Final = "/text_sensor/System: RPC Outbox"
 OUTBOX_ENTITY_NAME: Final = "System: RPC Outbox"
@@ -134,7 +134,7 @@ CONF_IGNORED_DISCOVERED_DEVICES: Final = "ignored_discovered_devices"
 CONF_SYSTEM_CONFIG_REV: Final = "system_config_rev"
 
 # Active Device Preference Keys imported directly by integration modules
-# (full 70-key catalog lives canonically in `protocol_specs.DEVICE_PREF_KEYS`)
+# (full 91-key catalog lives canonically in `protocol_specs.DEVICE_PREF_KEYS`)
 CONF_DO_NOT_DISTURB: Final = "do_not_disturb"
 CONF_WORLD_CLOCKS: Final = "world_clocks"
 CONF_MUSIC_AUTO_OPEN: Final = "music_auto_open"
@@ -305,6 +305,15 @@ GLOBAL_CONFIG_KEYS: Final[tuple[str, ...]] = (
     CONF_AREA_PINNED_ENTITIES,
     CONF_SYSTEM_BLE_UUID,
     CONF_IGNORED_DISCOVERED_DEVICES,
+)
+
+STORED_GLOBAL_CONFIG_KEYS: Final[frozenset[str]] = frozenset(
+    (
+        *GLOBAL_CONFIG_KEYS,
+        "hmac_secret_hex",
+        CONF_SECURITY_PIN_HASH,
+        CONF_SYSTEM_CONFIG_REV,
+    )
 )
 
 # Special values for `target_device` in `latter.notify`, `latter.intercom_broadcast`, and `latter.navigate`

@@ -19,7 +19,7 @@ export const ALLOWED_DEVICE_ACTIONS: ReadonlyArray<string> = [
   "reset_stopwatch",
 ];
 
-export const SYSTEM_WS_COMMANDS: ReadonlySet<string> = new Set([
+export const SYSTEM_WS_COMMAND_LIST = [
   "set_ble_scanner_offset",
   "set_area_fusion",
   "set_area_illuminance",
@@ -51,14 +51,22 @@ export const SYSTEM_WS_COMMANDS: ReadonlySet<string> = new Set([
   "save_system_config",
   "rotate_signing_key",
   "set_security_pin",
-]);
+] as const;
 
-export const DEVICE_WS_COMMANDS: ReadonlySet<string> = new Set([
+export type SystemWsCommand = (typeof SYSTEM_WS_COMMAND_LIST)[number];
+
+export const SYSTEM_WS_COMMANDS: ReadonlySet<string> = new Set(SYSTEM_WS_COMMAND_LIST);
+
+export const DEVICE_WS_COMMAND_LIST = [
   "esphome_entity_action",
   "device_action",
   "set_device_photo_pool",
   "save_device_config",
-]);
+] as const;
+
+export type DeviceWsCommand = (typeof DEVICE_WS_COMMAND_LIST)[number];
+
+export const DEVICE_WS_COMMANDS: ReadonlySet<string> = new Set(DEVICE_WS_COMMAND_LIST);
 
 export const GROUP_DRIFT_EXEMPT_KEYS: ReadonlySet<string> = new Set([
   "manual_brightness",

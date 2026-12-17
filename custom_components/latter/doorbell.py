@@ -494,8 +494,8 @@ async def async_execute_doorbell_intercom(
     camera_index: int | None = None,
     resume_listen: bool = False,
 ) -> dict[str, Any]:
-    """Execute a doorbell listen, push-to-talk reply, noise-reduction, or camera carousel action."""
-    act = (action or "listen_toggle").strip().lower()
+    """Execute a doorbell listen or push-to-talk reply action."""
+    act = (action or "").strip().lower()
     async with coordinator.doorbell_talk_lock:
         if (
             noise_reduction
@@ -508,11 +508,7 @@ async def async_execute_doorbell_intercom(
         target_info = resolve_doorbell_targets(hass, cam_ent, coordinator.volume_overrides)
         local_spk = coordinator.local_speaker
 
-        if act == "select_camera":
-            coordinator.async_notify_listeners()
-            return target_info
-
-        if act in ("talk_message", "quick_reply", "talk"):
+        if act in ("talk_message", "quick_reply"):
             return await _async_handle_doorbell_talk_locked(
                 hass,
                 coordinator,
@@ -521,22 +517,6 @@ async def async_execute_doorbell_intercom(
                 target_info=target_info,
                 message=message,
                 resume_listen=resume_listen,
-            )
-
-        if act == "set_noise_reduction":
-            if not (
-                coordinator.doorbell_talk_state == "listening"
-                and local_spk
-                and cam_ent
-            ):
-                coordinator.async_notify_listeners()
-                return target_info
-            act = "listen_start"
-        elif act == "listen_toggle":
-            act = (
-                "listen_stop"
-                if coordinator.doorbell_talk_state == "listening"
-                else "listen_start"
             )
 
         if act == "listen_stop":

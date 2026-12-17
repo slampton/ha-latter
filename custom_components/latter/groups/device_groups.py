@@ -746,7 +746,6 @@ async def _async_apply_group_to_single_coord_locked(
         cleaned = clean_device_settings(
             updates,
             current=cur_data,
-            is_round_display=bool(getattr(coord, "is_round_display", True)),
             supports_hw_jpeg=bool(getattr(coord, "supports_hw_jpeg", False)),
         )
         if not cleaned:

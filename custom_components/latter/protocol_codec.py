@@ -580,7 +580,7 @@ def pack_calendar_window_chunks(
     push_seq: int = 0,
     chunk_size: int = CALENDAR_WINDOW_CHUNK_SIZE,
 ) -> list[dict[str, Any]]:
-    """Pack up to 64 structured calendar events into `latter_set_calendar_view` action chunk dicts."""
+    """Pack up to 128 structured calendar events into `latter_set_calendar_view` action chunk dicts."""
     eff_chunk_size = max(1, min(_MAX_CAL_CHUNK_SIZE, int(chunk_size)))
     encoded_records: list[str] = []
     for ev in events[:CALENDAR_WINDOW_MAX_EVENTS]:
@@ -730,10 +730,8 @@ def _apply_pref_trait_clamps(
     val: bool | int | str,
     *,
     home_enabled: bool,
-    is_round_display: bool,
     supports_hw_jpeg: bool,
 ) -> bool | int | str:
-    _ = is_round_display  # D-090 lifted: all 8 clock faces are supported on every display shape
     if name == "start_screen" and not home_enabled and val == "Home":
         return "Time App"
     if name == "camera_doorbell_popup" and not supports_hw_jpeg:
@@ -747,7 +745,6 @@ def _resolve_pref_body_field(
     *,
     overrides: Mapping[str, bool | int | str],
     home_enabled: bool,
-    is_round_display: bool,
     supports_hw_jpeg: bool,
 ) -> bool | int | str:
     if name in overrides:
@@ -758,7 +755,7 @@ def _resolve_pref_body_field(
         return _safe_launcher_csv(cfg.get("games_items", DEFAULT_GAMES_ITEMS), normalize_games_items, DEFAULT_GAMES_ITEMS)
     val = resolve_device_pref_value(cfg, name)
     return _apply_pref_trait_clamps(
-        name, val, home_enabled=home_enabled, is_round_display=is_round_display, supports_hw_jpeg=supports_hw_jpeg
+        name, val, home_enabled=home_enabled, supports_hw_jpeg=supports_hw_jpeg
     )
 
 
@@ -768,13 +765,12 @@ def pack_device_prefs_fields(
     *,
     native_ble_tracking: bool,
     custom_color_hex: str,
-    is_round_display: bool = True,
     supports_hw_jpeg: bool = True,
     do_not_disturb: bool | None = None,
     acked_boot_id: int = 0,
     acked_client_seq: int = 0,
 ) -> tuple[Any, ...]:
-    """Return the ordered body fields (`indices 3..94`) for Protocol v1 `device_prefs`."""
+    """Return the ordered body fields (`indices 3..100`) for Protocol v1 `device_prefs`."""
     home_enabled = bool(resolve_device_pref_value(cfg, "home_screen_enabled"))
     clean_hex = str(custom_color_hex or "").strip().upper()
     if clean_hex and not _HEX_RGB_RE.fullmatch(clean_hex):
@@ -794,7 +790,6 @@ def pack_device_prefs_fields(
             cfg,
             overrides=overrides,
             home_enabled=home_enabled,
-            is_round_display=is_round_display,
             supports_hw_jpeg=supports_hw_jpeg,
         )
         for name in _DEVICE_PREFS_BODY_NAMES

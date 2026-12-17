@@ -85,7 +85,6 @@ _ITEM_DICT_ATTRS: Final[tuple[str, ...]] = (
     "provider_instance",
     "provider_domain",
     "provider_mappings",
-    "stream_details",
     "streamdetails",
     "audio_format",
     "content_type",
@@ -175,6 +174,8 @@ def parse_media_uri_type(uri: str | None, *, play_media_safe: bool = False) -> s
 
 def is_ma_non_speaker_entity(hass: HomeAssistant, entry: er.RegistryEntry) -> bool:
     """Return True when a Music Assistant `media_player` is a non-audio device (dashboard, display, light, or controller)."""
+    if entry.platform != "music_assistant":
+        return False
     uid = str(entry.unique_id or "").strip()
     if uid.lower().startswith("dashboard:"):
         return True
@@ -556,19 +557,6 @@ def _extract_queue_response_body(resp: Any, ma_target: str) -> dict[str, Any]:
     return resp
 
 
-def _fallback_cur_next_items(q_data: dict[str, Any]) -> list[dict[str, Any]]:
-    out: list[dict[str, Any]] = []
-    if (cur_raw := q_data.get("current_item")) is not None and (cur_d := extract_item_dict(cur_raw)):
-        out.append(cur_d)
-    if (
-        (nxt_raw := q_data.get("next_item")) is not None
-        and (nxt_d := extract_item_dict(nxt_raw))
-        and (not out or not nxt_d.get("queue_item_id") or nxt_d.get("queue_item_id") != out[0].get("queue_item_id"))
-    ):
-        out.append(nxt_d)
-    return out
-
-
 async def async_get_queue_items_page(
     hass: HomeAssistant,
     ma_target: str,
@@ -606,10 +594,11 @@ async def async_get_queue_items_page(
         else None
     )
     raw_q_items = body.get("queue_items")
-    if isinstance(raw_q_items, list):
-        items = [extract_item_dict(it) for it in raw_q_items]
-    else:
-        items = _fallback_cur_next_items(body) if eff_offset == 0 else []
+    items = (
+        [extract_item_dict(it) for it in raw_q_items]
+        if isinstance(raw_q_items, list)
+        else []
+    )
     return MaQueuePage(
         items=items,
         total_items=total_count if total_count is not None else (eff_offset + len(items)),

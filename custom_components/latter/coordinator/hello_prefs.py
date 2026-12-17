@@ -300,7 +300,6 @@ def merge_hello_device_prefs(
             cleaned = clean_device_settings(
                 seeded,
                 current=coord.device_data,
-                is_round_display=coord.is_round_display,
                 supports_hw_jpeg=coord.supports_hw_jpeg,
             )
             if cleaned:
@@ -343,7 +342,6 @@ def merge_hello_device_prefs(
         cleaned = clean_device_settings(
             accepted,
             current=coord.device_data,
-            is_round_display=coord.is_round_display,
             supports_hw_jpeg=coord.supports_hw_jpeg,
         )
         if cleaned:
@@ -475,7 +473,6 @@ async def async_update_device_prefs(
         cleaned = clean_device_settings(
             dict(updates),
             current=coord.device_data,
-            is_round_display=coord.is_round_display,
             supports_hw_jpeg=coord.supports_hw_jpeg,
         )
         if not cleaned and not force_bump and not ack_echo:

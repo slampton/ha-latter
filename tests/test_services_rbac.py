@@ -798,11 +798,11 @@ async def test_remote_calendar_notify_intercom_and_doorbell_services(
         )
     assert exc_ic.value.translation_key == "invalid_intercom_media_url"
 
-    # 4) doorbell_intercom (listen_start, set_noise_reduction, talk_message, listen_stop)
+    # 4) doorbell_intercom (listen_start, talk_message, quick_reply, listen_stop; legacy actions rejected)
     get_global_config(hass)[CONF_CAMERA_ENTITIES] = ["camera.front"]
     hass.states.async_set("camera.front", "streaming", {"friendly_name": "Front"})
     hass.states.async_set("media_player.front_speaker", "idle", {"volume_level": 0.2})
-    for db_act in ("listen_start", "set_noise_reduction", "talk_message", "listen_stop"):
+    for db_act in ("listen_start", "talk_message", "quick_reply", "listen_stop"):
         res_db = await sys_obj.rpc_dispatcher.async_dispatch(
             coord,
             RPC_DOORBELL_INTERCOM,
@@ -814,6 +814,13 @@ async def test_remote_calendar_notify_intercom_and_doorbell_services(
             },
         )
         assert res_db["status"] == "ok"
+    for dead_act in ("listen_toggle", "talk", "select_camera", "set_noise_reduction"):
+        with pytest.raises(ServiceValidationError):
+            await sys_obj.rpc_dispatcher.async_dispatch(
+                coord,
+                RPC_DOORBELL_INTERCOM,
+                {"action": dead_act, "camera_entity": "camera.front"},
+            )
 
     assert ("remote", "send_command") in {(d, s) for d, s, _ in calls_log}
     assert ("calendar", "create_event") in {(d, s) for d, s, _ in calls_log}

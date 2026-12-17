@@ -136,13 +136,11 @@ async def async_find_queue_resume_items(
     *,
     last_media_title: str = "",
     last_media_artist: str = "",
-    last_media_album: str = "",
 ) -> tuple[list[str], float, str | None, str | None]:
     """Resolve a lightweight fallback replay target if MA's persistent queue is empty.
 
     Returns `(resume_uris, resume_pos, container_uri, start_item)`.
     """
-    _ = last_media_album
     ma_entity = resolve_ma_counterpart_entity(hass, speaker_entity_id)
     direct_uris, cur_uri, next_uri, album_ref, pos = await _async_query_ma_queue_for_resume(
         hass, ma_entity, last_media_position
@@ -474,7 +472,6 @@ async def async_resume_idle_speaker_queue(
     *,
     last_media_title: str = "",
     last_media_artist: str = "",
-    last_media_album: str = "",
     immediate: bool = False,
     already_tried_ma: bool = False,
 ) -> bool:
@@ -517,7 +514,6 @@ async def async_resume_idle_speaker_queue(
         last_media_position,
         last_media_title=last_media_title,
         last_media_artist=last_media_artist,
-        last_media_album=last_media_album,
     )
     if not resume_uris:
         _LOGGER.debug("No resumable queue URI found for idle speaker '%s'", speaker_entity_id)

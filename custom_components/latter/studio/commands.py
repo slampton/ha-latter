@@ -303,6 +303,11 @@ async def _async_dispatch_scoped_command(
     return extra
 
 
+_READ_ONLY_STUDIO_COMMANDS: Final[frozenset[str]] = frozenset(
+    {"mint_camera_preview_url", "browse_media_folder"}
+)
+
+
 async def async_execute_studio_command(
     hass: HomeAssistant,
     command: str,
@@ -331,13 +336,21 @@ async def async_execute_studio_command(
         raise StudioCommandError(
             "not_found", f"No Latter Device with subentry_id '{subentry_id}'"
         )
-    return await _async_dispatch_scoped_command(
-        hass,
-        cmd_scope,
-        target if cmd_scope == "device" else None,
-        cmd,
-        dict(payload or {}),
-    )
+    try:
+        extra = await _async_dispatch_scoped_command(
+            hass,
+            cmd_scope,
+            target if cmd_scope == "device" else None,
+            cmd,
+            dict(payload or {}),
+        )
+    except TargetNotAllowed as err:
+        raise StudioCommandError("not_allowed", str(err)) from err
+    except SettingsScopeError as err:
+        raise StudioCommandError("invalid_format", str(err)) from err
+    if cmd not in _READ_ONLY_STUDIO_COMMANDS:
+        _get_shared_memo(hass).invalidate()
+    return extra
 
 
 @require_admin
@@ -951,22 +964,15 @@ async def _async_handle_ws_command_impl(
     except StudioCommandError as err:
         connection.send_error(msg["id"], err.code, str(err))
         return
-    except TargetNotAllowed as err:
-        connection.send_error(msg["id"], "not_allowed", str(err))
-        return
-    except SettingsScopeError as err:
-        connection.send_error(msg["id"], "invalid_format", str(err))
-        return
     except Exception as err:
         _LOGGER.exception("Latter Studio command '%s' failed: %s", cmd, err)
         connection.send_error(msg["id"], "command_failed", str(err))
         return
 
-    if cmd in ("mint_camera_preview_url", "browse_media_folder"):
+    if cmd in _READ_ONLY_STUDIO_COMMANDS:
         connection.send_result(msg["id"], extra)
         return
 
-    _get_shared_memo(hass).invalidate()
     post_selected = _resolve_post_command_target(hass, selected, extra)
     skip_sections = _command_response_skip_sections(cmd, body)
     if post_selected is not selected:
@@ -1180,7 +1186,7 @@ async def ws_handle_device_reset(
         connection.send_error(
             msg["id"],
             "not_found",
-            f"No Latter device with subentry_id '{msg['subentry_id']}'",
+            f"No Latter Device with subentry_id '{msg['subentry_id']}'",
         )
         return
     try:

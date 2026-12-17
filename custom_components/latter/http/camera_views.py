@@ -656,6 +656,14 @@ def _build_camera_audio_ffmpeg_cmd(
         cmd.extend(["-rtsp_transport", "tcp"])
     cmd.extend(
         [
+            "-fflags",
+            "+nobuffer",
+            "-flags",
+            "low_delay",
+            "-analyzeduration",
+            "250000",
+            "-probesize",
+            "200000",
             "-rw_timeout",
             "5000000",
             "-i",
@@ -673,6 +681,8 @@ def _build_camera_audio_ffmpeg_cmd(
             str(cfg.out_ch),
             "-c:a",
             out_codec,
+            "-flush_packets",
+            "1",
             "-f",
             out_fmt,
             "pipe:1",
@@ -691,7 +701,6 @@ async def _async_pipe_ffmpeg_audio(
 ) -> web.StreamResponse:
     """Run FFmpeg audio transcode under per-hass `CameraAudioStreamManager` and pipe stdout."""
     mgr = get_camera_audio_manager(hass)
-    await mgr.async_stop_device(cfg.coord.subentry_id)
 
     content_type = "audio/flac" if cfg.fmt == "flac" else "audio/wav"
     resp = web.StreamResponse(

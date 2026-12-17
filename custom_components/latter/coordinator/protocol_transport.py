@@ -134,7 +134,6 @@ def build_device_prefs_payload(
         raw_subentry_data,
         native_ble_tracking=coord.native_ble_tracking_enabled,
         custom_color_hex=coord.device_custom_color,
-        is_round_display=coord.is_round_display,
         supports_hw_jpeg=coord.supports_hw_jpeg,
         do_not_disturb=coord.do_not_disturb,
         acked_boot_id=acked_boot_id,

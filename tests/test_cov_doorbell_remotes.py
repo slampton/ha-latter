@@ -317,33 +317,32 @@ async def test_doorbell_intercom_talk_reply_restore_and_task_fallbacks(
         assert exc_cam.value.translation_domain == DOMAIN
         assert exc_cam.value.translation_key == "not_supported"
 
-        # `select_camera` with valid index and invalid non-int index
+        # `listen_start` with valid `camera_index`, `noise_reduction`, and invalid non-int index
         info_idx = await async_execute_doorbell_intercom(
-            hass, coord, action="select_camera", camera_index=1
+            hass,
+            coord,
+            action="listen_start",
+            camera_index=1,
+            noise_reduction="strong",
         )
         assert info_idx["camera_entity"] == "camera.side_gate"
         assert coord.active_carousel_camera == "camera.side_gate"
-        assert coord.doorbell_talk_state == "idle"
+        assert coord.doorbell_noise_reduction == "strong"
+        assert coord.doorbell_talk_state == "listening"
 
         bad_index: Any = "not_a_number"
         info_bad = await async_execute_doorbell_intercom(
-            hass, coord, action="select_camera", camera_index=bad_index
+            hass, coord, action="listen_stop", camera_index=bad_index
         )
         assert info_bad["camera_entity"] == "camera.side_gate"
-
-        # `set_noise_reduction` while idle updates setting without starting listen
-        await async_execute_doorbell_intercom(
-            hass, coord, action="set_noise_reduction", noise_reduction="strong"
-        )
-        assert coord.doorbell_noise_reduction == "strong"
         assert coord.doorbell_talk_state == "idle"
 
-        # `listen_toggle` flips idle -> listening -> idle
+        # `listen_start` -> `listen_stop` with explicit camera_entity
         await async_execute_doorbell_intercom(
-            hass, coord, action="listen_toggle", camera_entity="camera.front_door"
+            hass, coord, action="listen_start", camera_entity="camera.front_door"
         )
         assert coord.doorbell_talk_state == "listening"
-        await async_execute_doorbell_intercom(hass, coord, action="listen_toggle")
+        await async_execute_doorbell_intercom(hass, coord, action="listen_stop")
         assert coord.doorbell_talk_state == "idle"
 
         # `_async_start_camera_audio_listen` early return when no cameras configured
@@ -461,7 +460,7 @@ async def test_doorbell_intercom_talk_reply_restore_and_task_fallbacks(
             await async_execute_doorbell_intercom(
                 hass,
                 coord,
-                action="talk",
+                action="talk_message",
                 camera_entity="camera.front_door",
                 message="Thank you",
             )
@@ -475,7 +474,7 @@ async def test_doorbell_intercom_talk_reply_restore_and_task_fallbacks(
             await async_execute_doorbell_intercom(
                 hass,
                 coord,
-                action="talk",
+                action="talk_message",
                 camera_entity="camera.front_door",
                 message="Hold on",
             )

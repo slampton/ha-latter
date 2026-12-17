@@ -446,18 +446,19 @@ async def test_glass_style_end_to_end_pref_select_wire_and_studio(
         coord.device_data,
         native_ble_tracking=coord.native_ble_tracking_enabled,
         custom_color_hex=coord.device_custom_color,
-        is_round_display=coord.is_round_display,
         supports_hw_jpeg=coord.supports_hw_jpeg,
         do_not_disturb=coord.do_not_disturb,
     )
     assert len(packed_fields) == 98  # indices 3..100 inclusive
-    assert packed_fields[69] == "Dark"
-    assert packed_fields[70:75] == (True, True, True, "Current Weather", True)
+    assert packed_fields[31] == "Dark"  # wire index 34: glass_style
+    assert packed_fields[38:42] == (True, True, True, True)  # wire 41..44: home_show_{date,time,weather,battery}
+    assert packed_fields[44] == "Current Weather"  # wire 47: home_weather_tap_action
     _seq, prefs_payload = coord.get_device_prefs_payload()
     wire_parts = str(prefs_payload["payload"]).split("\x1f")
     assert len(wire_parts) == 101  # 3 header fields + 98 pref fields
-    assert wire_parts[72] == "Dark"
-    assert wire_parts[73:78] == ["1", "1", "1", "Current Weather", "1"]
+    assert wire_parts[34] == "Dark"
+    assert wire_parts[41:45] == ["1", "1", "1", "1"]
+    assert wire_parts[47] == "Current Weather"
 
     # Studio payload and WS save_device_config / apply_batch_control
     conn = make_ws_connection(hass)

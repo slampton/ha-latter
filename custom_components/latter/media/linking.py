@@ -24,7 +24,7 @@ from ..repairs_keys import link_ma_player_issue_id
 from .ma_backend import (
     attr_or_key as _attr_or_key,
     get_ma_mass_client as get_ma_mass_client,
-    is_ma_non_speaker_entity,
+    is_ma_non_speaker_entity as is_ma_non_speaker_entity,
     lookup_mass_player as _lookup_mass_player_by_hass,
     resolve_ma_queue_id_sync as resolve_ma_queue_id_sync,
 )
@@ -384,7 +384,7 @@ def _in_ma_reconnect_grace(hass: HomeAssistant, *entity_ids: str) -> bool:
 
 
 def _collect_tracked_ma_linking_entities(hass: HomeAssistant) -> frozenset[str]:
-    """Return enabled ESPHome and Music Assistant `media_player` entity IDs to monitor."""
+    """Return enabled ESPHome and Music Assistant speaker `media_player` entity IDs to monitor."""
     ent_reg = er.async_get(hass)
     return frozenset(
         entry.entity_id
@@ -392,6 +392,7 @@ def _collect_tracked_ma_linking_entities(hass: HomeAssistant) -> frozenset[str]:
         if entry.domain == "media_player"
         and entry.platform in ("music_assistant", "esphome")
         and not entry.disabled_by
+        and not (entry.platform == "music_assistant" and is_ma_non_speaker_entity(hass, entry))
     )
 
 
@@ -437,6 +438,8 @@ def _ensure_ma_cache_listeners(hass: HomeAssistant) -> None:
             "music_assistant",
             "esphome",
         ):
+            return
+        if ent.platform == "music_assistant" and is_ma_non_speaker_entity(hass, ent):
             return
         if ent.platform == "esphome" and old_st is not None and not old_live and new_live:
             _arm_ma_reconnect_grace(hass, entity_id)
@@ -945,6 +948,8 @@ def resolve_ma_counterpart_with_source(hass: HomeAssistant, speaker_entity_id: s
     ent_reg = er.async_get(hass)
     spk_entry = ent_reg.async_get(speaker_entity_id)
     if spk_entry is not None and spk_entry.platform == "music_assistant":
+        if is_ma_non_speaker_entity(hass, spk_entry):
+            return None, "unmatched"
         return speaker_entity_id, "direct"
 
     _ensure_ma_cache_listeners(hass)

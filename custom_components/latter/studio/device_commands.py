@@ -8,6 +8,7 @@ from typing import Any, Final
 
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.helpers import entity_registry as er
 import probatio as vol
 
 from ..areas.actions import async_execute_area_action
@@ -49,12 +50,18 @@ from ..groups.device_groups import (
 )
 from ..hub_registry import get_latter_system
 from ..identity import device_entities
-from ..media.linking import async_refresh_ma_link
+from ..media.linking import async_refresh_ma_link, is_ma_non_speaker_entity
 from ..presence.ble_registry import normalize_uuid_hex
 from ..protocol_specs import normalize_activity_sources
 from ..wallpapers.models import VIRTUAL_COLLECTION_IDS
 from ..wallpapers.pools import known_collection_ids, known_wallpaper_ids
 from .payload import StudioCommandError, log_studio_event
+from .schema_helpers import (
+    non_bool_int as _non_bool_int,
+    non_bool_number as _non_bool_number,
+    str_cap as _str_cap,
+    strict_schema as _schema,
+)
 from .settings_cleaners import (
     MAX_PHOTO_POOL_IDS,
     SettingsScopeError,
@@ -189,7 +196,21 @@ def _resolve_device_group_transition(
     return bool(new_grp_id != old_grp_id), new_grp_id, target_grp
 
 
+def _validate_ma_player_choice(hass: HomeAssistant, updates: dict[str, Any]) -> None:
+    """Reject non-speaker Music Assistant entities (displays, lights, controllers) as `ma_player_entity`."""
+    ma_ent = str(updates.get(CONF_MA_PLAYER_ENTITY) or "").strip()
+    if not ma_ent:
+        return
+    reg_ent = er.async_get(hass).async_get(ma_ent)
+    if reg_ent is not None and is_ma_non_speaker_entity(hass, reg_ent):
+        raise StudioCommandError(
+            "invalid_format",
+            "Selected Music Assistant entity is not a speaker player",
+        )
+
+
 def _prepare_device_config_updates(
+    hass: HomeAssistant,
     coordinator: LatterCoordinator,
     raw_cfg: dict[str, Any],
     current: dict[str, Any],
@@ -199,10 +220,10 @@ def _prepare_device_config_updates(
     updates = clean_device_settings(
         raw_cfg,
         current=current,
-        is_round_display=coordinator.is_round_display,
         supports_hw_jpeg=coordinator.supports_hw_jpeg,
         strict_traits=True,
     )
+    _validate_ma_player_choice(hass, updates)
     validate_remote_group_choice(updates, global_cfg)
     validate_device_camera_lists(updates, global_cfg)
     _normalize_device_beacon_uuid_update(coordinator, updates)
@@ -249,7 +270,6 @@ def _merge_group_baseline_for_device(
         clean_device_settings(
             baseline_raw,
             current=current,
-            is_round_display=coordinator.is_round_display,
             supports_hw_jpeg=coordinator.supports_hw_jpeg,
         )
         if baseline_raw
@@ -291,7 +311,7 @@ async def _cmd_save_device_config(
             )
         current = coordinator.device_data
         updates = _prepare_device_config_updates(
-            coordinator, raw_cfg, current, global_cfg
+            hass, coordinator, raw_cfg, current, global_cfg
         )
         merged_device: dict[str, Any] = {**current, **updates}
         _strip_global_keys_from_device_cfg(merged_device)
@@ -620,28 +640,6 @@ async def _cmd_set_device_photo_pool(
         if did_change:
             coordinator.schedule_persist_runtime_state()
             coordinator.async_notify_listeners()
-
-
-def _str_cap(max_len: int) -> Any:
-    return vol.All(str, vol.Length(max=max_len))
-
-
-def _non_bool_int(val: Any) -> int:
-    if isinstance(val, bool) or not isinstance(val, int):
-        raise vol.Invalid("Expected an integer")
-    return val
-
-
-def _non_bool_number(val: Any) -> int | float:
-    if isinstance(val, bool) or not isinstance(val, (int, float)):
-        raise vol.Invalid("Expected a number")
-    if not math.isfinite(float(val)):
-        raise vol.Invalid("Expected a finite number")
-    return val
-
-
-def _schema(fields: dict[Any, Any]) -> vol.Schema:
-    return vol.Schema(fields, extra=vol.PREVENT_EXTRA)
 
 
 DEVICE_COMMAND_SCHEMAS: dict[str, vol.Schema] = {

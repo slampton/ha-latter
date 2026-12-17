@@ -75,6 +75,7 @@ ORCHESTRATION_TIER_EXACT: Final[frozenset[str]] = frozenset(
         "studio/commands.py",
         "studio/system_commands.py",
         "studio/device_commands.py",
+        "studio/schema_helpers.py",
     }
 )
 

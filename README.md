@@ -74,7 +74,7 @@ flowchart LR
 ```
 
 - **Zero-Privilege Bound RPC & Direct Push Sync.** Displays bind strictly by `esphome_device_id` and hardware MAC (`via_device_id`), requiring neither `allow_service_calls` nor `device_slug` YAML substitutions. Outbound taps stream over an auto-hidden `System: RPC Outbox` entity into a private `LatterRpcDispatcher`, while inbound state pushes across 7 content-hashed domains (`latter_push_v1` / `latter_set_slots`), keeping signed URLs and preference payloads off Home Assistant's `state_changed` bus and SQLite recorder.
-- **Sleep-Safe Preferences, Pi-Friendly Overhead & `O(1)` Area Index.** All 89 typed device preferences persist in config subentries and reconcile offline NVS edits on `device_hello`, so Studio and Device Groups work while battery handhelds hibernate. Designed to run smoothly on a Raspberry Pi 4 / HA Green: local push (`iot_class: local_push`), zero 1 Hz background timers (`sensor.<slug>_timer_ends` uses `TIMESTAMP`), `_unrecorded_attributes` on volatile BLE fields, targeted O(1) Bluetooth matchers, shared 1-ingest camera grid fan-out, and an incremental `AreaStateIndex`.
+- **Sleep-Safe Preferences, Pi-Friendly Overhead & `O(1)` Area Index.** All 91 typed device preferences persist in config subentries and reconcile offline NVS edits on `device_hello`, so Studio and Device Groups work while battery handhelds hibernate. Designed to run smoothly on a Raspberry Pi 4 / HA Green: local push (`iot_class: local_push`), zero 1 Hz background timers (`sensor.<slug>_timer_ends` uses `TIMESTAMP`), `_unrecorded_attributes` on volatile BLE fields, targeted O(1) Bluetooth matchers, shared 1-ingest camera grid fan-out, and an incremental `AreaStateIndex`.
 - **ESP32-Native Signed Local Media Proxy (100% Zero-WAN).** ESP-IDF's JPEG decoder rejects progressive JPEGs and cannot resolve `.local` mDNS hostnames. Latter re-encodes local artwork, `720p` wallpapers, camera snapshots, and live single or 2×2 MJPEG streams as baseline 4:2:0 JPEG on executor threads (applying circular masks for round screens) and serves them strictly over Home Assistant's numeric LAN IPv4 with constant-time, parameter-scoped HMAC signatures (`http/`). Zero outbound cloud or WAN requests are made anywhere in the integration.
 
 ---
@@ -100,7 +100,7 @@ flowchart LR
 | :--- | :--- | :--- |
 | **Home Assistant** | `2026.12` or newer | Built-in **Settings → Marketplace** |
 | **ESPHome** | `2026.12.1` or newer | Only needed when compiling firmware in ESPHome Device Builder |
-| **Music Assistant** | `2.10.12` or newer *(optional)* | Needed for library browsing, queue transfer, and default intercom speakers |
+| **Music Assistant** | `2.11.0` or newer *(optional)* | Needed for library browsing, queue transfer, and default intercom speakers |
 | **Bluetooth proxies** | 1 per Area *(optional)* | ESPHome active proxies verified; assign each proxy to its Home Assistant Area |
 | **`ffmpeg`** | Optional (bundled in HA OS) | Used for noise-reduced doorbell camera audio & video streaming |
 

@@ -34,6 +34,7 @@ from .const import (
     CONF_DEFAULT_SPEAKER,
     CONF_DEVICE_CUSTOM_COLOR,
     CONF_DEVICE_GROUP,
+    CONF_DEVICE_REMOTE_GROUP,
     CONF_DEVICE_SLUG,
     CONF_DOCK_ITEMS,
     CONF_GAMES_ITEMS,
@@ -142,7 +143,7 @@ DEVICE_CONFIG_EXPORT_KEYS: Final[tuple[str, ...]] = (
     CONF_SCREENSAVER_SHUFFLE,
     CONF_DEVICE_CUSTOM_COLOR,
     CONF_SECURITY_PIN_POLICY,
-    "device_remote_group",
+    CONF_DEVICE_REMOTE_GROUP,
     CONF_SITE_ID,
     *tuple(s.key for s in DEVICE_PREF_SPECS if s.key != "weather_sim_condition"),
 )
@@ -267,7 +268,6 @@ def _build_restored_device_config(
             sanitized = clean_device_settings(
                 cleanable,
                 current=merged,
-                is_round_display=bool(getattr(coord, "is_round_display", True)),
                 supports_hw_jpeg=bool(getattr(coord, "supports_hw_jpeg", False)),
             )
         except SettingsScopeError as err:

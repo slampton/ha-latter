@@ -1371,19 +1371,21 @@ async def test_init_lifecycle_discovery_and_rollback_edge_cases(
     await ensure_bluetooth_manager(hass)
     ensure_area(hass, "Living Room", area_id="living_room")
 
-    # 1) _async_ensure_global_store loads existing dict, repairs invalid hex & UUID (lines 174, 192-196, 201-202)
+    # 1) _async_ensure_global_store loads existing dict, repairs invalid hex & UUID, and prunes unknown keys
     seed_store: Store[dict[str, Any]] = Store(hass, STORAGE_VERSION, GLOBAL_STORAGE_KEY)
     await seed_store.async_save(
         {
             "hmac_secret_hex": "z" * 64,
             CONF_SYSTEM_BLE_UUID: "not-a-valid-uuid",
-            "extra_preserved": "ok",
+            CONF_WEATHER_ENTITY: "weather.home",
+            "extra_legacy_key": "stale",
         }
     )
     domain_data = hub_registry.get_domain_data(hass)
     domain_data.global_store = None
     repaired_cfg = await latter_init._async_ensure_global_store(hass)
-    assert repaired_cfg["extra_preserved"] == "ok"
+    assert repaired_cfg[CONF_WEATHER_ENTITY] == "weather.home"
+    assert "extra_legacy_key" not in repaired_cfg
     assert len(domain_data.hmac_secret) == 32
     assert repaired_cfg[CONF_SYSTEM_BLE_UUID] != "not-a-valid-uuid"
 

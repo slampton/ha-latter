@@ -114,6 +114,7 @@ from ..hub_registry import (
 )
 from ..identity import esphome_service, get_discovered_latter_devices
 from ..media.linking import (
+    is_ma_non_speaker_entity,
     is_music_assistant_player,
     ma_player_entities,
     resolve_ma_counterpart_with_source,
@@ -1561,8 +1562,10 @@ def build_base_entity_catalog(hass: HomeAssistant) -> dict[str, Any]:
         item = {"id": ent_id, "name": f"{friendly} ({ent_id}){suffix_state}"}
 
         if domain == "media_player":
-            buckets["remotes"].append(item)
-            buckets["volume_targets"].append(item)
+            reg_ent = ent_reg.async_get(ent_id)
+            if not (reg_ent is not None and is_ma_non_speaker_entity(hass, reg_ent)):
+                buckets["remotes"].append(item)
+                buckets["volume_targets"].append(item)
             if is_music_assistant_player(hass, state_obj):
                 buckets["ma_speakers"].append(
                     _enrich_hub_catalog_item(item, state_obj, idx, area_reg)

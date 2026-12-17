@@ -117,12 +117,8 @@ _DOORBELL_INTERCOM_ACTIONS: frozenset[str] = frozenset(
     {
         "listen_start",
         "listen_stop",
-        "listen_toggle",
         "talk_message",
         "quick_reply",
-        "talk",
-        "set_noise_reduction",
-        "select_camera",
     }
 )
 
@@ -407,7 +403,7 @@ async def async_enforce_perimeter_security_policy(
 
 
 class LatterRpcDispatcher:
-    """Private in-process dispatcher for all 20 authenticated bound-device RPC methods (`ALL_RPC_METHODS`)."""
+    """Private in-process dispatcher for all 21 authenticated bound-device RPC methods (`ALL_RPC_METHODS`)."""
 
     def __init__(self, hass: HomeAssistant) -> None:
         """Initialize the private RPC dispatcher."""
@@ -971,7 +967,7 @@ class LatterRpcDispatcher:
     async def _rpc_doorbell_intercom(
         self, coord: LatterCoordinator, data: dict[str, object]
     ) -> dict[str, object]:
-        action = str(data.get("action") or "listen_toggle").strip().lower()
+        action = str(data.get("action") or "").strip().lower()
         if action not in _DOORBELL_INTERCOM_ACTIONS:
             raise ServiceValidationError(
                 f"Unsupported doorbell intercom action '{action}'.",

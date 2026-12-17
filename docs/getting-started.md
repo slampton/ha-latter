@@ -53,7 +53,7 @@ Click **Latter** in the Home Assistant sidebar—or click **Configure** on the *
 3. **Devices → your Device → Overview:** set its **Device group** and **Assigned person** under **Assignments**, and configure recurring 2-way **Alarms** under **Timers & alarms**.
 4. **Devices → your Device → Display & Interface:** choose your **Screensaver**, **Brightness** (including per-Area *Ambient light*), **Colors**, and **Wallpapers** on **Display**, then reorder or toggle apps on the **App Dock** and click **Configure** on **Cameras**, **Time** (to add custom-labeled **World clocks**), **Music**, **Home hub**, or **Area control** on **Interface**.
 5. **Devices → your Device → Audio:** pick the Device's default speaker and Assist wake word.
-6. **Devices → your Device → Tools → Perimeter security** *(optional)*: set the policy (`Auto`, `Allow`, `Require PIN`, or `Block`) and PIN for locks, garage covers, and code-less alarms (Home Assistant alarm panels with their own code prompt automatically).
+6. **Devices → your Device → System → Perimeter security** *(optional)*: set the policy (`Auto`, `Allow`, `Require PIN`, or `Block`) and PIN for locks, garage covers, and code-less alarms (Home Assistant alarm panels with their own code prompt automatically).
 
 Every change reaches online Devices within a second or two—nothing needs to be reflashed, and edits made while a battery Device is sleeping queue automatically in Home Assistant until it wakes.
 
@@ -74,7 +74,7 @@ With **Track the Area with BLE Proxies** enabled and one Area-assigned ESPHome B
 
 ## Performance & System Requirements
 
-`ha-latter` is local-push (`iot_class: local_push`) with zero polling loops, zero 1 Hz background timers (`sensor.<slug>_timer_ends` uses `TIMESTAMP`), targeted O(1) Bluetooth matchers (unrelated neighborhood BLE traffic never enters Python), `_unrecorded_attributes` on volatile presence fields, 45 s debounced `.storage` writes, bounded image/camera concurrency, and a ~141 KB Brotli Latter Studio UI with hash-gated WebSocket updates.
+`ha-latter` is local-push (`iot_class: local_push`) with zero polling loops, zero 1 Hz background timers (`sensor.<slug>_timer_ends` uses `TIMESTAMP`), targeted O(1) Bluetooth matchers (unrelated neighborhood BLE traffic never enters Python), `_unrecorded_attributes` on volatile presence fields, 45 s debounced `.storage` writes, bounded image/camera concurrency, and a ~155 KB Brotli Latter Studio UI with hash-gated WebSocket updates.
 
 | Tier | Target Hardware | Recommended Scale | Camera Streaming Guidance |
 | :--- | :--- | :--- | :--- |

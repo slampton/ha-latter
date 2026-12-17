@@ -18,7 +18,7 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.util.color import color_xy_to_RGB
 
 from ..const import DOMAIN
-from ..media.linking import is_music_assistant_player
+from ..media.linking import is_ma_non_speaker_entity, is_music_assistant_player
 from ..protocol_codec import ha_value
 from .registry import get_area_state_index, latter_bound_esphome_device_ids
 
@@ -505,6 +505,7 @@ def find_area_media_entities(
         return result
 
     idx = get_area_state_index(hass)
+    ent_reg = er.async_get(hass)
     for state_obj in sorted(
         idx.entities_in_area(area_id, ("media_player",)), key=lambda s: s.entity_id
     ):
@@ -515,7 +516,12 @@ def find_area_media_entities(
         if is_music_assistant_player(hass, state_obj) and not result["speaker"]:
             result["speaker"] = state_obj.entity_id
         dev_class = str(state_obj.attributes.get("device_class") or "").lower()
-        if dev_class == "tv" and not result["remote"]:
+        reg_ent = ent_reg.async_get(state_obj.entity_id)
+        if (
+            dev_class == "tv"
+            and not result["remote"]
+            and not (reg_ent is not None and is_ma_non_speaker_entity(hass, reg_ent))
+        ):
             result["remote"] = state_obj.entity_id
 
     for state_obj in sorted(

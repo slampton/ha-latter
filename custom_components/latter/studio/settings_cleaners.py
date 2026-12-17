@@ -1348,7 +1348,6 @@ def _apply_device_enums_and_traits(
     current: Mapping[str, object] | None,
     out: dict[str, SettingValue],
     *,
-    is_round_display: bool | None,
     supports_hw_jpeg: bool | None,
     strict_traits: bool,
 ) -> None:
@@ -1364,8 +1363,6 @@ def _apply_device_enums_and_traits(
     )
     if not eff_home_enabled and eff_start == "Home":
         out["start_screen"] = "Time App"
-
-    _ = is_round_display  # D-090 lifted: all 8 clock faces are supported on every display shape
 
     if supports_hw_jpeg is False and out.get("camera_doorbell_popup") == "Live Video":
         if strict_traits:
@@ -1387,7 +1384,6 @@ def clean_device_settings(
     incoming: Mapping[str, object],
     current: Mapping[str, object] | None = None,
     *,
-    is_round_display: bool | None = None,
     supports_hw_jpeg: bool | None = None,
     strict_traits: bool = False,
 ) -> dict[str, SettingValue]:
@@ -1404,7 +1400,6 @@ def clean_device_settings(
         incoming,
         current,
         out,
-        is_round_display=is_round_display,
         supports_hw_jpeg=supports_hw_jpeg,
         strict_traits=strict_traits,
     )

@@ -1,5 +1,5 @@
 /**
- * TypeScript domain & Home Assistant panel types for Latter Studio (`STUDIO_REV = 65`).
+ * TypeScript domain & Home Assistant panel types for Latter Studio (`STUDIO_REV = 69`).
  */
 
 import type {

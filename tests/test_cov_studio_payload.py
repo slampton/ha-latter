@@ -257,10 +257,9 @@ def test_settings_cleaners_area_device_and_announcement_edge_cases() -> None:
     with pytest.raises(cleaners.SettingsScopeError, match="Unknown security PIN policy"):
         cleaners.clean_device_settings({"security_pin_policy": "always_open"})
 
-    # Hardware trait guards: D-090 lifted (Chronograph allowed on non-round), hw_jpeg guard on doorbell popup
+    # Hardware trait guards: D-105 (Chronograph allowed on all shapes), hw_jpeg guard on doorbell popup
     assert cleaners.clean_device_settings(
         {"clock_face": "Chronograph"},
-        is_round_display=False,
         strict_traits=True,
     ) == {"clock_face": "Chronograph"}
     assert cleaners.clean_device_settings(

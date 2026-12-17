@@ -40,6 +40,7 @@ from .const import (
     INTEGRATION_VERSION,
     PLATFORMS,
     STORAGE_VERSION,
+    STORED_GLOBAL_CONFIG_KEYS,
 )
 from .coordinator import LatterCoordinator, register_rpc_receiver_factory
 from .doorbell import bind_coordinator_doorbell_listener
@@ -159,6 +160,7 @@ async def _async_ensure_global_store(hass: HomeAssistant) -> dict[str, Any]:
     """Load or initialize the shared Site configuration store (`.storage/latter.site`)."""
     async with get_system_config_lock(hass):
         domain_data = get_domain_data(hass)
+        changed = False
         if domain_data.global_store is None:
             store: Store[dict[str, Any]] = Store(
                 hass, STORAGE_VERSION, GLOBAL_STORAGE_KEY
@@ -167,10 +169,21 @@ async def _async_ensure_global_store(hass: HomeAssistant) -> dict[str, Any]:
             loaded = await store.async_load()
             domain_data.global_config.clear()
             if isinstance(loaded, dict):
-                domain_data.global_config.update(loaded)
+                pruned = {
+                    k: v
+                    for k, v in loaded.items()
+                    if k in STORED_GLOBAL_CONFIG_KEYS
+                }
+                if len(pruned) != len(loaded):
+                    _LOGGER.debug(
+                        "Pruned %d unrecognized key(s) from %s",
+                        len(loaded) - len(pruned),
+                        GLOBAL_STORAGE_KEY,
+                    )
+                    changed = True
+                domain_data.global_config.update(pruned)
 
         global_cfg = domain_data.global_config
-        changed = False
         secret_hex = str(global_cfg.get("hmac_secret_hex") or "").strip()
         if len(secret_hex) != _SECRET_HEX_LEN:
             secret_hex = secrets.token_hex(32)
