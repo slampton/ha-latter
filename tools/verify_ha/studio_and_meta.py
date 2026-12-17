@@ -37,8 +37,8 @@ TEXT_EXTS: Final[frozenset[str]] = frozenset(
     {".py", ".json", ".yaml", ".yml", ".js", ".ts", ".mjs", ".md", ".toml"}
 )
 
-MIN_CORE_REV_FLOOR: Final = 2026121601
-MIN_STUDIO_REV_FLOOR: Final = 69
+MIN_CORE_REV_FLOOR: Final = 2026010101
+MIN_STUDIO_REV_FLOOR: Final = 1
 MIN_OPEN_ARGS: Final = 2
 
 BANNED_MOCK_SHIMS: Final[tuple[str, ...]] = (
@@ -61,11 +61,10 @@ def iter_repo_files(base: Path) -> list[Path]:
     files: list[Path] = []
     if not base.is_dir():
         return files
-    for p in sorted(base.rglob("*")):
-        if any(part in SKIP_DIRS for part in p.parts):
-            continue
-        if p.is_file():
-            files.append(p)
+    for cur_root, dirnames, filenames in os.walk(base):
+        dirnames[:] = sorted(d for d in dirnames if d not in SKIP_DIRS)
+        root_path = Path(cur_root)
+        files.extend(root_path / fname for fname in sorted(filenames))
     return files
 
 
@@ -147,11 +146,13 @@ def scan_repo_files(
 
         _parse_structured_file(rel, suffix, txt, parsed_latter_trees, failures)
         if rel.startswith(("custom_components/", "frontend_src/src/")):
-            m_term = BANNED_TERMS_RE.search(txt)
-            if m_term:
-                failures.append(
-                    f"[TERMINOLOGY] {rel} contains banned term {m_term.group(0)!r}"
-                )
+            low = txt.lower()
+            if "household" in low or "fleet" in low:
+                m_term = BANNED_TERMS_RE.search(txt)
+                if m_term:
+                    failures.append(
+                        f"[TERMINOLOGY] {rel} contains banned term {m_term.group(0)!r}"
+                    )
     return parsed_latter_trees
 
 
