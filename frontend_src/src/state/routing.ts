@@ -94,7 +94,7 @@ function slugToView<T extends string>(map: Readonly<Record<T, string>>, slug: st
  */
 export function deviceHasView(
   viewId: DeviceViewId,
-  caps?: DeviceCapabilities,
+  _caps?: DeviceCapabilities,
   kind?: string,
 ): boolean {
   if (
@@ -106,18 +106,7 @@ export function deviceHasView(
   ) {
     return true;
   }
-  if (kind === "ble_tag") return false;
-  if (!caps) return true;
-  if (viewId === "display" || viewId === "interface") {
-    return caps.has_display !== false;
-  }
-  if (viewId === "audio_voice") {
-    return !(caps.has_audio === false && caps.has_voice === false);
-  }
-  if (viewId === "power") {
-    return caps.has_power !== false;
-  }
-  return true;
+  return kind !== "ble_tag";
 }
 
 export function storeDeviceHasView(store: StudioStoreContext, viewId: DeviceViewId): boolean {

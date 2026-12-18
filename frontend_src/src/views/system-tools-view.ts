@@ -33,7 +33,7 @@ export function renderSystemToolsView(store: StudioStore): TemplateResult {
       : store.t("tools_sys.doorbell_desc_ready", { camera: primaryCamera });
   const hasSystemPin = store.hasSystemSecurityPin;
   const isBroadcast = store.announceMode === "broadcast";
-  const displayDevices = latterDevices.filter((d) => d.has_display !== false);
+  const displayDevices = latterDevices;
   const effectiveAnnounceTarget =
     isBroadcast && store.announceTarget !== "all" && store.announceTarget !== "occupied_areas"
       ? "all"

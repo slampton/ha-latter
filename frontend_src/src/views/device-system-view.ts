@@ -384,7 +384,7 @@ export function renderDeviceSystemView(store: StudioStore): TemplateResult {
       settingsAccessSpec?.default ??
       "Open",
   );
-  const showSettingsAccessPolicy = data?.capabilities?.has_display !== false;
+  const showSettingsAccessPolicy = !isBleOnly;
   const hasDevicePin = store.hasDeviceSecurityPin;
   const hasSystemPin = store.hasSystemSecurityPin;
   const hasPin = store.hasConfiguredSecurityPin;

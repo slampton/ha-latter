@@ -112,7 +112,7 @@ def _setup_device_sensors(
             LatterCurrentAreaSensor(coordinator),
             LatterBleDistanceSensor(coordinator),
         ]
-        if not coordinator.is_ble_tag and coordinator.has_display:
+        if not coordinator.is_ble_tag:
             dev_entities.append(LatterTimerEndsSensor(coordinator))
         if (
             floors_initially_enabled

@@ -101,7 +101,6 @@ from ..groups.device_groups import (
 )
 from ..groups.esphome_inspector import (
     get_esphome_device_entities,
-    present_section_ids,
 )
 from ..hub_registry import (
     get_area_state_index,
@@ -721,11 +720,7 @@ def compute_controls_signature(
                     coord.device_config_rev,
                     is_online,
                     coord.is_roaming_device,
-                    coord.has_display,
                     coord.is_round_display,
-                    coord.has_touch,
-                    coord.has_mic,
-                    coord.has_speaker,
                     coord.has_imu,
                     coord.has_battery,
                     coord.has_ble_beacon,
@@ -779,7 +774,7 @@ def build_speaker_volume_payload(
     coordinator: LatterCoordinator,
 ) -> dict[str, Any] | None:
     """Return local speaker volume metadata outside `esphome.sections`."""
-    if coordinator.is_ble_tag or not coordinator.has_speaker:
+    if coordinator.is_ble_tag:
         return None
     local_spk = coordinator.local_speaker
     if not local_spk:
@@ -826,17 +821,16 @@ def build_quick_actions_payload(
         or esphome_service(hass, coordinator.esphome_device_id, "latter_device_command")
     )
     cmd_state = "unknown" if can_run_cmd else "unavailable"
-    action_specs: list[tuple[str, str, str]] = []
-    if coordinator.has_speaker:
-        action_specs.append(("find_my", "Find My Device", "identify"))
-    if coordinator.has_mic:
-        action_specs.append(("trigger_va", "Trigger Voice Assistant", ""))
-    if coordinator.has_display:
-        if bool(getattr(coordinator, "screensaver_active", False)):
-            action_specs.append(("deactivate_screensaver", "Exit Screensaver", ""))
-        else:
-            action_specs.append(("activate_screensaver", "Activate Screensaver", ""))
-    action_specs.append(("restart", "Restart Device", "restart"))
+    action_specs: list[tuple[str, str, str]] = [
+        ("find_my", "Find My Device", "identify"),
+        ("trigger_va", "Trigger Voice Assistant", ""),
+        (
+            ("deactivate_screensaver", "Exit Screensaver", "")
+            if bool(getattr(coordinator, "screensaver_active", False))
+            else ("activate_screensaver", "Activate Screensaver", "")
+        ),
+        ("restart", "Restart Device", "restart"),
+    ]
 
     return [
         {
@@ -937,7 +931,6 @@ def _targets_for_shared_control(
     state_fn: Callable[[LatterCoordinator], str],
     *,
     roaming_only: bool = False,
-    display_only: bool = False,
 ) -> list[dict[str, Any]]:
     """Collect per-Device state targets for a shared System control."""
     return [
@@ -950,8 +943,7 @@ def _targets_for_shared_control(
             "state": str(state_fn(coord)),
         }
         for coord, is_online, is_roaming, device_group in coord_meta
-        if (not roaming_only or is_roaming)
-        and (not display_only or coord.has_display)
+        if not roaming_only or is_roaming
     ]
 
 
@@ -1122,7 +1114,7 @@ def _append_display_shared_controls(
 ) -> None:
     """Append custom color, wallpaper, and Photo Frame screensaver controls."""
     color_targets = _targets_for_shared_control(
-        coord_meta, CONF_DEVICE_CUSTOM_COLOR, lambda c: c.device_custom_color, display_only=True
+        coord_meta, CONF_DEVICE_CUSTOM_COLOR, lambda c: c.device_custom_color
     )
     if color_targets:
         controls.append(
@@ -1135,7 +1127,7 @@ def _append_display_shared_controls(
         )
 
     wp_targets = _targets_for_shared_control(
-        coord_meta, CONF_WALLPAPER_SOURCE, lambda c: c.wallpaper_source, display_only=True
+        coord_meta, CONF_WALLPAPER_SOURCE, lambda c: c.wallpaper_source
     )
     if wp_targets:
         wp_opts, wp_labels = _build_wallpaper_option_pairs(hass)
@@ -1153,7 +1145,6 @@ def _append_display_shared_controls(
         coord_meta,
         CONF_WALLPAPER_CYCLE_MINUTES,
         lambda c: str(c.wallpaper_cycle_minutes),
-        display_only=True,
     )
     if wp_rot_targets:
         controls.append(
@@ -1178,7 +1169,7 @@ def _append_display_shared_controls(
     col_opts, col_labels = _build_collection_option_pairs()
 
     wp_col_targets = _targets_for_shared_control(
-        coord_meta, CONF_WALLPAPER_COLLECTION, lambda c: c.wallpaper_collection, display_only=True
+        coord_meta, CONF_WALLPAPER_COLLECTION, lambda c: c.wallpaper_collection
     )
     if wp_col_targets:
         controls.append(
@@ -1195,7 +1186,6 @@ def _append_display_shared_controls(
         coord_meta,
         CONF_SCREENSAVER_PHOTO_COLLECTION,
         lambda c: c.screensaver_photo_collection,
-        display_only=True,
     )
     if ss_col_targets:
         controls.append(
@@ -1213,7 +1203,6 @@ def _append_display_shared_controls(
         coord_meta,
         CONF_SCREENSAVER_CYCLE_MINUTES,
         lambda c: str(c.screensaver_cycle_minutes),
-        display_only=True,
     )
     if ss_rot_targets:
         controls.append(
@@ -1238,7 +1227,6 @@ def _append_display_shared_controls(
         coord_meta,
         CONF_SCREENSAVER_SHUFFLE,
         lambda c: "on" if c.screensaver_shuffle else "off",
-        display_only=True,
     )
     if ss_shuf_targets:
         controls.append(
@@ -1259,7 +1247,6 @@ def _append_interface_shared_controls(
         coord_meta,
         CONF_ACTIVITY_CARD,
         lambda c: "on" if c.activity_card_enabled else "off",
-        display_only=True,
     )
     if act_card_targets:
         controls.append(
@@ -1296,7 +1283,7 @@ def _append_interface_shared_controls(
         (CONF_TOOLS_ITEMS, "Tools", 1, TOOLS_ITEMS_CATALOG, lambda c: c.tools_items_csv),
         (CONF_GAMES_ITEMS, "Games", 1, GAMES_ITEMS_CATALOG, lambda c: c.games_items_csv),
     ):
-        targets = _targets_for_shared_control(coord_meta, conf_key, getter, display_only=True)
+        targets = _targets_for_shared_control(coord_meta, conf_key, getter)
         if targets:
             controls.append(
                 _make_shared_control(
@@ -1310,7 +1297,7 @@ def _append_interface_shared_controls(
             )
 
     rem_targets = _targets_for_shared_control(
-        coord_meta, CONF_DEVICE_REMOTE_GROUP, lambda c: c.device_remote_group, display_only=True
+        coord_meta, CONF_DEVICE_REMOTE_GROUP, lambda c: c.device_remote_group
     )
     if rem_targets:
         raw_global_cfg = peek_global_config(hass)
@@ -1890,7 +1877,7 @@ def _resolve_system_device_ble_hint_fields(
         if (coord.has_battery and coord.is_roaming_device)
         else ""
     )
-    disp_pwr = int(coord.display_power_state) if (is_online and coord.has_display) else None
+    disp_pwr = int(coord.display_power_state) if (is_online and not coord.is_ble_tag) else None
     return {
         "ble_beacon_mode": beacon_mode,
         "display_power_state": disp_pwr,
@@ -1918,8 +1905,7 @@ def _build_system_device_item(
     c_manifest = coord.hardware_manifest
     c_dev_id = coord.esphome_device_id
     c_has_native_svc = bool(
-        esphome_service(hass, c_dev_id, "latter_set_slots")
-        or esphome_service(hass, c_dev_id, "latter_show_notification")
+        esphome_service(hass, c_dev_id, "latter_push_v1")
         or c_manifest
     )
     tracker = coord.ble_tracker
@@ -1996,7 +1982,6 @@ def _build_system_device_item(
         "is_online": c_is_online,
         "kind": "ble_tag" if coord.is_ble_tag else "device",
         "ble_category": c_ble_cat,
-        "has_display": coord.has_display,
         "has_battery": coord.has_battery,
         "has_imu": coord.has_imu,
         "is_roaming": coord.is_roaming_device,
@@ -2181,34 +2166,12 @@ def build_system_section(
 
 def _build_device_capabilities(
     coordinator: LatterCoordinator,
-    sec_ids: set[str],
-    local_spk_id: str,
 ) -> dict[str, Any]:
     """Build capability flags for the targeted `coordinator`."""
     return {
-        "has_display": coordinator.has_display,
-        "has_touch": coordinator.has_touch,
         "has_imu": coordinator.has_imu,
         "is_round": coordinator.is_round_display,
         "has_battery": coordinator.has_battery,
-        "has_power": not coordinator.is_ble_tag
-        and (
-            coordinator.has_display
-            or coordinator.has_battery
-            or coordinator.has_speaker
-            or coordinator.has_mic
-            or ("battery" in sec_ids)
-        ),
-        "has_voice": not coordinator.is_ble_tag
-        and (coordinator.has_mic or ("voice" in sec_ids)),
-        "has_audio": (
-            not coordinator.is_ble_tag
-            and (
-                coordinator.has_audio
-                or bool(local_spk_id)
-                or ("music" in sec_ids)
-            )
-        ),
         "has_ble_beacon": coordinator.has_ble_beacon,
         "is_roaming_device": coordinator.is_roaming_device,
         "hw_jpeg": coordinator.supports_hw_jpeg,
@@ -2664,7 +2627,6 @@ def build_studio_state_payload(
     wallpapers_catalog, clean_wp_favs, clean_ss_ids = _resolve_device_wallpapers_and_pools(
         hass, coordinator, skip_wallpapers=("wallpapers" in skip_sections)
     )
-    sec_ids = present_section_ids(esphome_inspector.get("sections"))
     latter_idents = coordinator.device_identifiers
     latter_dev = next(
         (
@@ -2686,9 +2648,7 @@ def build_studio_state_payload(
 
     payload: dict[str, Any] = {
         **base,
-        "capabilities": _build_device_capabilities(
-            coordinator, sec_ids, coordinator.local_speaker
-        ),
+        "capabilities": _build_device_capabilities(coordinator),
         "config": _build_device_config_data(
             hass,
             coordinator,

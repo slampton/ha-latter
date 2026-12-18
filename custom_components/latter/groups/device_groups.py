@@ -136,15 +136,9 @@ _MAX_CAM_LIST: Final = 10
 _FLOAT_EPSILON: Final = 1e-4
 
 _CAPABILITY_ATTRS: Final[dict[str, tuple[tuple[str, bool], ...]]] = {
-    "display": (("has_display", True),),
-    "touch": (("has_display", True), ("has_touch", True)),
-    "display_imu": (("has_display", True), ("has_imu", True)),
-    "display_battery": (("has_display", True), ("has_battery", True)),
-    "display_speaker": (("has_display", True), ("has_speaker", True)),
-    "hw_jpeg": (("has_display", True), ("supports_hw_jpeg", False)),
-    "mic": (("has_mic", True),),
-    "speaker": (("has_speaker", True),),
-    "beacon": (("has_ble_beacon", True),),
+    "imu": (("has_imu", True),),
+    "battery": (("has_battery", True),),
+    "hw_jpeg": (("supports_hw_jpeg", False),),
     "beacon_battery": (("has_ble_beacon", True), ("has_battery", True)),
 }
 
@@ -202,24 +196,6 @@ GROUP_ALL_DEVICE_KEYS: Final[tuple[str, ...]] = (
     *GROUP_INTERFACE_DEVICE_KEYS,
 )
 
-_DISPLAY_CAPABILITY_NON_PREF_KEYS: Final[frozenset[str]] = frozenset(
-    {
-        CONF_WALLPAPER_MODE,
-        CONF_WALLPAPER_SOURCE,
-        CONF_WALLPAPER_COLLECTION,
-        CONF_WALLPAPER_CYCLE_MINUTES,
-        CONF_SCREENSAVER_PHOTO_MODE,
-        CONF_SCREENSAVER_PHOTO_SOURCE,
-        CONF_SCREENSAVER_PHOTO_COLLECTION,
-        CONF_SCREENSAVER_CYCLE_MINUTES,
-        CONF_SCREENSAVER_SHUFFLE,
-        CONF_SCREENSAVER_CAMERA_ENTITY,
-        CONF_SCREENSAVER_CAMERA_GRID_ENTITIES,
-        CONF_DEVICE_CUSTOM_COLOR,
-        *GROUP_INTERFACE_NON_PREF_KEYS,
-    }
-)
-
 _BUILTIN_GROUPS_BY_ID: Final[dict[str, dict[str, Any]]] = {
     g["id"]: g for g in DEFAULT_DEVICE_GROUPS
 }
@@ -229,10 +205,6 @@ def coordinator_supports_pref(coordinator: Any, spec: DevicePrefSpec) -> bool:
     """Return True when `coordinator`'s hardware supports preference `spec`."""
     if getattr(coordinator, "is_ble_tag", False):
         return False
-    if spec.capability == "display_or_audio":
-        return bool(getattr(coordinator, "has_display", True)) or bool(
-            getattr(coordinator, "has_speaker", True)
-        )
     checks = _CAPABILITY_ATTRS.get(spec.capability)
     if checks is None:
         return True
@@ -257,8 +229,6 @@ def coordinator_supports_group_key(coordinator: Any, key: str) -> bool:
         getattr(coordinator, "is_roaming_device", True)
     ):
         return False
-    if key in _DISPLAY_CAPABILITY_NON_PREF_KEYS:
-        return bool(getattr(coordinator, "has_display", True))
     spec = DEVICE_PREF_SPEC_MAP.get(key)
     return coordinator_supports_pref(coordinator, spec) if spec is not None else True
 
@@ -823,13 +793,11 @@ def detect_hardware_defaults(
     """Auto-detect group, area, and roaming BLE capability from the device's hardware manifest."""
     dev_id = dev.id if dev is not None else None
     eff_manifest = manifest if manifest is not None else read_device_hardware_manifest(hass, dev_id)
-    has_native_slots = bool(esphome_service(hass, dev_id, "latter_set_slots"))
     has_ble_beacon = isinstance(eff_manifest.get("beacon"), dict)
     esp_area = str(dev.area_id or "").strip() if dev is not None else ""
     return compute_hardware_defaults(
         eff_manifest,
         esp_area_id=esp_area,
-        has_native_slots=has_native_slots,
         has_ble_beacon=has_ble_beacon,
     )
 

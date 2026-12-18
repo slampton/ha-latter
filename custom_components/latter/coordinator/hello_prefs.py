@@ -363,11 +363,9 @@ async def async_apply_hello_manifest(
     coord: LatterCoordinator,
     boot_id: str,
     parsed: dict[str, Any],
-    prev_caps: tuple[bool, bool, bool, bool, bool, bool, bool, bool],
+    prev_caps: tuple[bool, bool, bool, bool],
     *,
-    get_capability_fingerprint: Callable[
-        [], tuple[bool, bool, bool, bool, bool, bool, bool, bool]
-    ],
+    get_capability_fingerprint: Callable[[], tuple[bool, bool, bool, bool]],
 ) -> None:
     """Apply parsed `device_hello` hardware manifest, health repairs, and capability pruning."""
     ble_tracker = coord.ble_tracker
@@ -398,9 +396,7 @@ async def async_handle_device_hello(
     prefs_seq: int,
     dirty_prefs: str,
     client_seq: int,
-    get_capability_fingerprint: Callable[
-        [], tuple[bool, bool, bool, bool, bool, bool, bool, bool]
-    ],
+    get_capability_fingerprint: Callable[[], tuple[bool, bool, bool, bool]],
     set_entered_hibernate: Callable[[bool], None],
     merge_prefs: Callable[[int, dict[str, Any]], bool],
     mark_options_applied: Callable[[], None],

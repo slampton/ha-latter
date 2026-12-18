@@ -230,16 +230,16 @@ class TestDevicePrefsProtocol(unittest.TestCase):
         batt_spec = studio_scope.DEVICE_PREF_SPEC_MAP["home_show_battery"]
         self.assertEqual(
             (batt_spec.domain, batt_spec.section, batt_spec.group_tier, batt_spec.default, batt_spec.capability),
-            ("switch", "interface", "interface", True, "display_battery"),
+            ("switch", "interface", "interface", True, "battery"),
         )
         for show_key in ("home_show_date", "home_show_time", "home_show_weather"):
             sp = studio_scope.DEVICE_PREF_SPEC_MAP[show_key]
             self.assertEqual((sp.domain, sp.section, sp.group_tier, sp.default, sp.capability),
-                             ("switch", "interface", "interface", True, "display"))
+                             ("switch", "interface", "interface", True, "always"))
         dnd_spec = studio_scope.DEVICE_PREF_SPEC_MAP["do_not_disturb"]
         self.assertEqual(
             (dnd_spec.domain, dnd_spec.section, dnd_spec.group_tier, dnd_spec.capability),
-            ("switch", "power", None, "display_or_audio"),
+            ("switch", "power", None, "always"),
         )
         glass_spec = studio_scope.DEVICE_PREF_SPEC_MAP["glass_style"]
         self.assertEqual(
@@ -281,7 +281,7 @@ class TestDevicePrefsProtocol(unittest.TestCase):
                     cutoff_spec.step,
                     cutoff_spec.default,
                 ),
-                ("number", "audio", "behavior", "mic", 77, 254, 1, default_cutoff),
+                ("number", "audio", "behavior", "always", 77, 254, 1, default_cutoff),
             )
 
         cleaned = studio_scope.clean_device_settings(

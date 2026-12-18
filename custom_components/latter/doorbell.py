@@ -568,7 +568,7 @@ def _resolve_doorbell_camera_label(coordinator: Any, cam_ent: str) -> str:
 def bind_coordinator_doorbell_listener(coordinator: Any) -> None:
     """Auto-detect sibling doorbell ring / visitor entities on configured cameras and subscribe."""
     coordinator.replace_doorbell_ring_unsub(None)
-    if coordinator.is_ble_tag or not coordinator.has_display:
+    if coordinator.is_ble_tag:
         return
 
     visible_cams = coordinator.visible_camera_entities

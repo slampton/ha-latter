@@ -608,10 +608,10 @@ async def _cmd_set_device_photo_pool(
 ) -> None:
     if coordinator is None:
         raise StudioCommandError("not_found", "Device required")
-    if coordinator.is_ble_tag or not coordinator.has_display:
+    if coordinator.is_ble_tag:
         raise StudioCommandError(
             "not_supported",
-            f"{coordinator.device_title} has no display for photo pools",
+            f"{coordinator.device_title} is a BLE tag and does not support photo pools",
         )
     target = str(body.get("target") or "").strip().lower()
     if target not in ("wallpaper", "screensaver"):

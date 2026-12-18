@@ -48,7 +48,7 @@ export function isCatalogItemSupported(
   caps?: DeviceCapabilities,
 ): boolean {
   const cap = item.capability;
-  if (!cap || !caps) return true;
+  if (!cap || cap === "always" || !caps) return true;
   switch (cap) {
     case "round":
       return caps.is_round !== false;
@@ -56,28 +56,10 @@ export function isCatalogItemSupported(
       return caps.has_imu !== false;
     case "no_imu":
       return caps.has_imu !== true;
-    case "display_imu":
-      return caps.has_display !== false && caps.has_imu !== false;
-    case "display":
-      return caps.has_display !== false;
-    case "touch":
-      return caps.has_display !== false && caps.has_touch !== false;
-    case "display_or_audio":
-      return caps.has_display !== false || caps.has_audio !== false;
     case "battery":
       return caps.has_battery !== false;
-    case "display_battery":
-      return caps.has_display !== false && caps.has_battery !== false;
-    case "beacon":
-      return caps.has_ble_beacon !== false;
     case "beacon_battery":
       return caps.has_ble_beacon !== false && caps.has_battery !== false;
-    case "mic":
-      return caps.has_voice !== false;
-    case "speaker":
-      return caps.has_audio !== false;
-    case "display_speaker":
-      return caps.has_display !== false && caps.has_audio !== false;
     case "hw_jpeg":
       return caps.hw_jpeg === true;
     default:

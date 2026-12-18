@@ -330,7 +330,7 @@ async def async_push_browse_slots(
 
     if esphome_action is None:
         _LOGGER.debug(
-            "No ESPHome service matching *_latter_set_slots found (target slug '%s'); device is screenless or offline.",
+            "No ESPHome service matching *_latter_set_slots found (target slug '%s'); device is offline.",
             coord.device_slug,
         )
         return
@@ -614,12 +614,12 @@ async def _async_execute_intercom_broadcast(
 
 
 def is_coord_in_quiet_mode(coord: LatterCoordinator) -> bool:
-    """Return True when a Device is in Bedtime Mode (display) or Do Not Disturb (display/speaker)."""
+    """Return True when a Device is in Bedtime Mode or Do Not Disturb."""
     if coord.is_ble_tag:
         return False
-    if coord.has_display and bool(coord.get_device_pref("bedtime_active")):
+    if bool(coord.get_device_pref("bedtime_active")):
         return True
-    return bool((coord.has_display or coord.has_speaker) and coord.do_not_disturb)
+    return bool(coord.do_not_disturb)
 
 
 async def async_push_calendar_window(

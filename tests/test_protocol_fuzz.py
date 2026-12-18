@@ -111,12 +111,7 @@ class TestVoiceFollowsMe(unittest.TestCase):
         self.assertFalse(manifest_is_roaming({"stationary": "x"}))
         self.assertFalse(manifest_is_roaming({"display": 1}))
 
-    def test_display_and_wearable_traits(self) -> None:
-        self.assertTrue(traits.manifest_has_display({"display": 1}))
-        self.assertFalse(traits.manifest_has_display({"display": 0}))
-        self.assertFalse(traits.manifest_has_display({"display": "0"}))
-        self.assertTrue(traits.manifest_has_display({}))
-        self.assertTrue(traits.manifest_has_display({"display": "x"}))
+    def test_wearable_traits(self) -> None:
         self.assertTrue(traits.manifest_is_wearable({"wearable": 1}))
         self.assertFalse(traits.manifest_is_wearable({"wearable": 0}))
         self.assertFalse(traits.manifest_is_wearable({}))

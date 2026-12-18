@@ -31,36 +31,9 @@ if TYPE_CHECKING:
 _LOGGER = logging.getLogger(__name__)
 
 CAPABILITY_GATED_ENTITIES: Final[tuple[tuple[str, str, str], ...]] = (
-    ("sensor", "timer_ends", "display"),
-    ("binary_sensor", "timer_active", "display"),
-    ("binary_sensor", "alarm_ringing", "display"),
-    ("light", "screen", "display"),
-    ("button", "dismiss_alert", "display"),
-    ("select", "glass_style", "display"),
-    ("select", "screensaver_mode", "display"),
-    ("select", "screensaver_style", "display"),
-    ("select", "screensaver_clock_face", "display"),
-    ("select", "screensaver_camera_layout", "display"),
-    ("select", "auto_brightness_mode", "display"),
-    ("select", "accent_color", "display"),
-    ("select", "start_screen", "display"),
-    ("select", "bedtime_display", "display"),
-    ("select", "music_auto_open", "display"),
-    ("select", "clock_face", "display"),
-    ("select", "tap_to_wake", "touch"),
-    ("select", "pickup_to_wake", "display_imu"),
-    ("switch", "bedtime_mode", "display"),
-    ("switch", "screensaver", "display"),
-    ("switch", "home_screen", "display"),
-    ("switch", "wake_screen_on_assist", "display_mic"),
+    ("select", "pickup_to_wake", "imu"),
     ("switch", "ble_auto_switch", "portable_ble"),
-    ("switch", "voice_follows_me", "portable_mic"),
-    ("switch", "media_handoff", "speaker"),
-    ("number", "bedtime_brightness", "display"),
-    ("select", "wake_word_mode", "mic"),
-    ("button", "find_my_device", "speaker"),
-    ("number", "alert_volume", "speaker"),
-    ("switch", "do_not_disturb", "display_or_speaker"),
+    ("switch", "voice_follows_me", "portable"),
 )
 
 
@@ -395,13 +368,9 @@ def on_ha_device_area_updated(
 
 def capability_fingerprint(
     coord: LatterCoordinator,
-) -> tuple[bool, bool, bool, bool, bool, bool, bool, bool]:
+) -> tuple[bool, bool, bool, bool]:
     """Return the canonical hardware capability tuple for change detection."""
     return (
-        coord.has_display,
-        coord.has_touch,
-        coord.has_mic,
-        coord.has_speaker,
         coord.has_imu,
         coord.has_battery,
         coord.has_ble_beacon,
@@ -411,24 +380,12 @@ def capability_fingerprint(
 
 def supports_entity_capability(coord: LatterCoordinator, cap: str) -> bool:
     """Return True when `coord`'s reported hardware capabilities support entity class `cap`."""
-    if cap == "display":
-        return coord.has_display
-    if cap == "touch":
-        return coord.has_display and coord.has_touch
-    if cap == "display_imu":
-        return coord.has_display and coord.has_imu
-    if cap == "display_mic":
-        return coord.has_display and coord.has_mic
-    if cap == "mic":
-        return coord.has_mic
-    if cap == "speaker":
-        return coord.has_speaker
-    if cap == "display_or_speaker":
-        return coord.has_display or coord.has_speaker
+    if cap == "imu":
+        return coord.has_imu
     if cap == "portable_ble":
         return coord.has_ble_beacon and coord.is_roaming_device
-    if cap == "portable_mic":
-        return coord.has_mic and coord.is_roaming_device
+    if cap == "portable":
+        return coord.is_roaming_device
     return True
 
 

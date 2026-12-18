@@ -457,7 +457,7 @@ class TestStudioInteractiveFlows(unittest.TestCase):
               subentry_id: "sub_1",
               device_config_rev: 1,
               config: { kind: "device", device_slug: "alex_pocket", device_group: "handhelds" },
-              system_devices: [{ subentry_id: "sub_1", title: "Alex Pocket", kind: "device", is_online: true, has_display: true }],
+              system_devices: [{ subentry_id: "sub_1", title: "Alex Pocket", kind: "device", is_online: true }],
             };
 
             store.openSystemSection("area_tracking", "area-box-living");

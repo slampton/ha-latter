@@ -27,13 +27,11 @@ async def async_setup_entry(
     for coordinator in coordinators:
         if coordinator.is_ble_tag:
             continue
-        dev_entities: list[ButtonEntity] = []
-        if coordinator.has_speaker:
-            dev_entities.append(LatterFindMyDeviceButton(coordinator))
-        if coordinator.has_display:
-            dev_entities.append(LatterDismissAlertButton(coordinator))
-        if dev_entities:
-            async_add_entities(dev_entities, config_subentry_id=coordinator.subentry_id)
+        dev_entities: list[ButtonEntity] = [
+            LatterFindMyDeviceButton(coordinator),
+            LatterDismissAlertButton(coordinator),
+        ]
+        async_add_entities(dev_entities, config_subentry_id=coordinator.subentry_id)
 
 
 class _BaseLatterButton(ButtonEntity):

@@ -253,48 +253,36 @@ async def test_navigate_single_device_fallback_and_headless_rejection(
     assert desk_cmds == ["nav:app:home"]
     assert await hass.config_entries.async_unload(entry.entry_id) is True
 
-    # Headless (display=0) explicit target is rejected with not_supported
-    headless_dev, headless_mac = seed_esphome_device(
-        hass,
-        slug="voice_puck",
-        mac="aa:bb:cc:dd:ee:11",
-        name="Voice Puck",
-        area_id="office",
-        stationary=1,
-        display=0,
-    )
-    sub_headless = make_subentry_dict(
+    # BLE tag explicit target is rejected with not_supported
+    sub_ble_tag = make_subentry_dict(
         {
-            CONF_DEVICE_SLUG: "voice_puck",
-            CONF_ESPHOME_DEVICE_ID: headless_dev.id,
-            "mac": headless_mac,
-            CONF_DEFAULT_AREA: "office",
+            CONF_DEVICE_SLUG: "alex_phone",
+            "ble_target_address": "11:22:33:44:55:99",
         },
-        subentry_type=SUBENTRY_DEVICE,
-        title="Voice Puck",
-        unique_id=f"latter_{headless_mac}",
-        subentry_id="sub_headless",
+        subentry_type=SUBENTRY_BLE_TAG,
+        title="Alex Phone",
+        unique_id="latter_ble_112233445599",
+        subentry_id="sub_ble_nav",
     )
     entry2 = add_mock_entry(
         hass,
-        entry_id="entry_headless_nav",
+        entry_id="entry_ble_tag_nav",
         domain=DOMAIN,
         title="Latter",
-        subentries_data=[sub_headless],
+        subentries_data=[sub_ble_tag],
         unique_id=f"{DOMAIN}_2",
     )
-    await seed_device_hello_manifest(hass, "sub_headless", get_test_manifest(hass, headless_dev.id))
     assert await hass.config_entries.async_setup(entry2.entry_id) is True
     await hass.async_block_till_done()
 
-    with pytest.raises(ServiceValidationError) as exc_headless:
+    with pytest.raises(HomeAssistantError) as exc_ble:
         await hass.services.async_call(
             DOMAIN,
             SERVICE_NAVIGATE,
-            {"target_device": "voice_puck", "route": "home"},
+            {"target_device": "alex_phone", "route": "home"},
             blocking=True,
         )
-    assert exc_headless.value.translation_key == "not_supported"
+    assert exc_ble.value.translation_key == "ble_tag_no_commands"
     assert await hass.config_entries.async_unload(entry2.entry_id) is True
 
 
@@ -334,15 +322,6 @@ async def test_navigate_multi_target_all_occupied_person_and_offline_skip(
         area_id="living_room",
         stationary=0,
         display=1,
-    )
-    headless_dev, headless_mac = seed_esphome_device(
-        hass,
-        slug="voice_puck",
-        mac="aa:bb:cc:dd:ee:24",
-        name="Voice Puck",
-        area_id="office",
-        stationary=1,
-        display=0,
     )
 
     subentries = [
@@ -387,18 +366,6 @@ async def test_navigate_multi_target_all_occupied_person_and_offline_skip(
         ),
         make_subentry_dict(
             {
-                CONF_DEVICE_SLUG: "voice_puck",
-                CONF_ESPHOME_DEVICE_ID: headless_dev.id,
-                "mac": headless_mac,
-                CONF_DEFAULT_AREA: "office",
-            },
-            subentry_type=SUBENTRY_DEVICE,
-            title="Voice Puck",
-            unique_id=f"latter_{headless_mac}",
-            subentry_id="sub_headless",
-        ),
-        make_subentry_dict(
-            {
                 CONF_DEVICE_SLUG: "alex_phone",
                 "ble_target_address": "11:22:33:44:55:66",
                 CONF_ASSIGNED_PERSON: "person.alex",
@@ -420,7 +387,6 @@ async def test_navigate_multi_target_all_occupied_person_and_offline_skip(
     await seed_device_hello_manifest(hass, "sub_desk", get_test_manifest(hass, desk_dev.id))
     await seed_device_hello_manifest(hass, "sub_bedroom", get_test_manifest(hass, bed_dev.id))
     await seed_device_hello_manifest(hass, "sub_pocket", get_test_manifest(hass, pocket_dev.id))
-    await seed_device_hello_manifest(hass, "sub_headless", get_test_manifest(hass, headless_dev.id))
     assert await hass.config_entries.async_setup(entry.entry_id) is True
     await hass.async_block_till_done()
 
@@ -428,7 +394,6 @@ async def test_navigate_multi_target_all_occupied_person_and_offline_skip(
         "desk_panel": [],
         "bedroom_panel": [],
         "pocket_handheld": [],
-        "voice_puck": [],
     }
     for slug in recorded:
         mock_service(
@@ -443,7 +408,7 @@ async def test_navigate_multi_target_all_occupied_person_and_offline_skip(
         "sensor.pocket_handheld_system_rpc_outbox", STATE_UNAVAILABLE
     )
 
-    # 1. target_device="all": awake gets nav:, bedtime gets nav_silent:, offline & headless skipped cleanly
+    # 1. target_device="all": awake gets nav:, bedtime gets nav_silent:, offline & BLE tags skipped cleanly
     await hass.services.async_call(
         DOMAIN,
         SERVICE_NAVIGATE,
@@ -453,7 +418,6 @@ async def test_navigate_multi_target_all_occupied_person_and_offline_skip(
     assert recorded["desk_panel"] == ["nav:cameras:grid"]
     assert recorded["bedroom_panel"] == ["nav_silent:cameras:grid"]
     assert recorded["pocket_handheld"] == []
-    assert recorded["voice_puck"] == []
 
     for cmds in recorded.values():
         cmds.clear()

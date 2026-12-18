@@ -103,13 +103,10 @@ export function deriveGroupCapabilities(
 ): DeviceCapabilities {
   if (group.id === "pocket_carry") {
     return {
-      has_display: true,
       is_round: true,
       has_imu: true,
       has_battery: true,
       has_ble_beacon: true,
-      has_voice: true,
-      has_audio: true,
       is_roaming_device: true,
       hw_jpeg: false,
       grid_cols: 2,
@@ -118,13 +115,10 @@ export function deriveGroupCapabilities(
   }
   if (group.id === "handhelds") {
     return {
-      has_display: true,
       is_round: false,
       has_imu: deriveMembersHasImu(members),
       has_battery: true,
       has_ble_beacon: true,
-      has_voice: true,
-      has_audio: true,
       is_roaming_device: true,
       hw_jpeg: members.length > 0 ? members.some((m) => m.hw_jpeg === true) : true,
       grid_cols: 2,
@@ -133,13 +127,10 @@ export function deriveGroupCapabilities(
   }
   if (group.id === "wearables") {
     return {
-      has_display: true,
       is_round: false,
       has_imu: true,
       has_battery: true,
       has_ble_beacon: true,
-      has_voice: true,
-      has_audio: true,
       is_roaming_device: true,
       hw_jpeg: false,
       grid_cols: 2,
@@ -148,13 +139,10 @@ export function deriveGroupCapabilities(
   }
   if (group.id === "wall_panels") {
     return {
-      has_display: true,
       is_round: false,
       has_imu: false,
       has_battery: false,
       has_ble_beacon: true,
-      has_voice: true,
-      has_audio: true,
       is_roaming_device: false,
       hw_jpeg: true,
       grid_cols: 3,
@@ -163,7 +151,6 @@ export function deriveGroupCapabilities(
   }
   if (members.length > 0) {
     return {
-      has_display: members.some((m) => m.has_display !== false),
       has_imu: deriveMembersHasImu(members),
       has_battery: members.some((m) => m.has_battery !== false),
       has_ble_beacon: members.some((m) => m.has_ble !== false),
@@ -606,7 +593,7 @@ function renderBaselineDisplaySection(
   group: DeviceGroup,
   h: BaselineSectionHelpers,
 ): TemplateResult | typeof nothing {
-  if (!group.include_display || h.caps.has_display === false) {
+  if (!group.include_display) {
     return nothing;
   }
 
@@ -1010,7 +997,7 @@ function renderBaselineInterfaceSection(
   group: DeviceGroup,
   h: BaselineSectionHelpers,
 ): TemplateResult | typeof nothing {
-  if (!group.include_interface || h.caps.has_display === false) {
+  if (!group.include_interface) {
     return nothing;
   }
 

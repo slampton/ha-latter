@@ -107,7 +107,7 @@ async def async_setup_entry(
     coordinators = _entry_coordinators(hass, entry)
 
     for coordinator in coordinators:
-        if not coordinator.is_ble_tag and coordinator.has_display:
+        if not coordinator.is_ble_tag:
             async_add_entities(
                 [
                     LatterTimerActiveBinarySensor(coordinator),

@@ -31,19 +31,20 @@ class TestStudioStoreTelemetryAndPresenceState(unittest.TestCase):
             store.state = {
               subentry_id: "sub_ble",
               config: { kind: "ble_tag" },
-              capabilities: { has_display: false, has_audio: false, has_voice: false, has_power: false },
+              capabilities: {},
               system_devices: [{ subentry_id: "sub_ble", kind: "ble_tag" }],
             };
             const bleViews = ["dashboard", "display", "interface", "audio_voice", "power", "presence", "system"]
               .filter((v) => store.deviceHasView(v));
-            const headlessViews = ["dashboard", "display", "interface", "audio_voice", "power", "presence", "system"]
-              .filter((v) => deviceHasView(v, { has_display: false, has_audio: true, has_voice: true, has_power: false }, "device"));
-            process.stdout.write(JSON.stringify({ bleViews, headlessViews }));
+            const deviceViews = ["dashboard", "display", "interface", "audio_voice", "power", "presence", "system"]
+              .filter((v) => deviceHasView(v, {}, "device"));
+            process.stdout.write(JSON.stringify({ bleViews, deviceViews }));
             """
         )
         self.assertEqual(got["bleViews"], ["dashboard", "presence", "system"])
         self.assertEqual(
-            got["headlessViews"], ["dashboard", "audio_voice", "presence", "system"]
+            got["deviceViews"],
+            ["dashboard", "display", "interface", "audio_voice", "power", "presence", "system"],
         )
 
     def test_system_presence_walk_around_state_and_ble_stream_pause_resume(self) -> None:

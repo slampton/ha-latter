@@ -174,8 +174,8 @@ describe("crop-math, alarms, world-clocks, MDI catalog & combobox ranking", () =
     );
   });
 
-  it("maintains 7,447-icon MDI firmware parity, solid route preview icons, style filters, synonyms, and STUDIO_REV = 69", () => {
-    assert.equal(STUDIO_REV, 69);
+  it("maintains 7,447-icon MDI firmware parity, solid route preview icons, style filters, synonyms, and STUDIO_REV = 70", () => {
+    assert.equal(STUDIO_REV, 70);
     assert.deepEqual(DEVICE_PREF_SPECS_MAP.home_clock_tap_action?.options, [
       "Time App",
       "Clock Face",
@@ -191,7 +191,7 @@ describe("crop-math, alarms, world-clocks, MDI catalog & combobox ranking", () =
       "5-Day Forecast",
       "None",
     ]);
-    assert.equal(DEVICE_PREF_SPECS_MAP.home_show_battery?.capability, "display_battery");
+    assert.equal(DEVICE_PREF_SPECS_MAP.home_show_battery?.capability, "battery");
     const glassSpec = DEVICE_PREF_SPECS_MAP.glass_style;
     assert.ok(glassSpec);
     assert.equal(glassSpec.domain, "select");
@@ -199,8 +199,8 @@ describe("crop-math, alarms, world-clocks, MDI catalog & combobox ranking", () =
     assert.deepEqual(glassSpec.options, ["Auto", "Clear", "Dark"]);
     assert.equal(glassSpec.section, "display");
     assert.equal(glassSpec.group_tier, "display");
-    assert.equal(glassSpec.capability, "display");
-    assert.equal(DEVICE_PREF_SPECS_MAP.do_not_disturb?.capability, "display_or_audio");
+    assert.equal(glassSpec.capability, "always");
+    assert.equal(DEVICE_PREF_SPECS_MAP.do_not_disturb?.capability, "always");
     assert.equal(DEFAULT_GAMES_ITEMS, "blocks,snake,drop_four,marbles,archery,bricks,chomp");
     assert.deepEqual(
       GAMES_ITEMS_CATALOG.map((g) => [g.token, g.capability ?? null]),

@@ -97,7 +97,6 @@ function createPinnedStoreHarness() {
         status_label: "Online",
         is_online: true,
         kind: "device",
-        has_display: true,
         has_battery: false,
         has_imu: false,
         is_roaming: false,
@@ -143,7 +142,6 @@ function createPinnedStoreHarness() {
       ],
     },
     capabilities: {
-      has_display: true,
       has_imu: false,
       is_round: false,
       screen_w: 720,

@@ -17,7 +17,7 @@ Most ESPHome display projects hardcode entity IDs into YAML or focus on a single
 | Repository | Runs on | Responsibility |
 | :--- | :--- | :--- |
 | **ha-latter** *(this repo)* | Home Assistant | Integration and **Latter Studio**: live entity mapping, visual tile-grid editor, BLE Area presence & sensor fusion, signed local media proxy, and 7 public `latter.*` actions. |
-| **[esphome-latter-core](https://github.com/slampton/esphome-latter-core)** | ESP32-P4 / ESP32-S3 | Compiled C++20 companion OS for five Waveshare touch displays, [Web Installer](https://slampton.github.io/esphome-latter-core/), board-porting catalog, and standalone `latter_beacon`. |
+| **[esphome-latter-core](https://github.com/slampton/esphome-latter-core)** | ESP32-P4 / ESP32-S3 | Compiled C++20 companion OS for five Waveshare touch displays, [Web Installer](https://slampton.github.io/esphome-latter-core/), and board-porting catalog. |
 
 You need both repos for the touch displays. If you only want BLE Area presence and occupancy fusion from the Bluetooth proxies, phones, watches, and beacons you already own, `ha-latter` works standalone with **zero displays** configured.
 
@@ -89,8 +89,8 @@ flowchart LR
 | **[Services](docs/reference/services.md)** | All 7 public `latter.*` actions, parameters, security PIN rules, and special targets (`all`, `occupied_areas`, `person.<id>`) |
 | **[Entities](docs/reference/entities.md)** | The 3-tier entity architecture across all 8 Home Assistant platforms, occupancy attributes, and `latter_event` payloads |
 | **[HTTP API](docs/reference/http-api.md)** | Signed baseline-JPEG & PCM/FLAC endpoints, Bearer wallpaper upload, and Studio WebSocket architecture |
-| **[Device protocol](https://github.com/slampton/esphome-latter-core/blob/main/docs/device-protocol.md)** | Discovery, Hardware Manifest v2, 7-domain push sync, and `System: RPC Outbox` framing |
-| **[Porting hardware](https://github.com/slampton/esphome-latter-core/blob/main/docs/porting-hardware.md)** | Bringing up a new ESP32-S3 or ESP32-P4 display board on `esphome-latter-core` (`latter_core:` schema & `check_boards.py --external`) |
+| **[Device protocol](https://github.com/slampton/esphome-latter-core/blob/main/docs/device-protocol.md)** | Discovery, Hardware Manifest v1, 7-domain push sync, and `System: RPC Outbox` framing |
+| **[Porting hardware](https://github.com/slampton/esphome-latter-core/blob/main/docs/porting-hardware.md)** | Bringing up a new ESP32-S3 or ESP32-P4 display board on `esphome-latter-core` (`latter_core:` schema & `check_boards.py --check-docs`) |
 
 ---
 

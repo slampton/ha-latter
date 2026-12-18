@@ -210,7 +210,7 @@ export function renderOverviewStatusCard(
         </span>
         <strong class="status-tile-value">${store.t("status.plugged_in")}</strong>
         <span class="status-tile-meta">
-          ${caps.has_power ? store.t("status.sleep_wake_active") : store.t("status.always_on")}
+          ${store.t("status.sleep_wake_active")}
         </span>`;
 
   return renderCard({

@@ -138,7 +138,6 @@ def _build_coordinator_diagnostics(coordinator: LatterCoordinator) -> dict[str, 
         "runtime": {
             "device_slug": coordinator.device_slug,
             "kind": "ble_tag" if coordinator.is_ble_tag else "device",
-            "has_display": coordinator.has_display,
             "is_roaming": coordinator.is_roaming_device,
             "is_wearable": coordinator.is_wearable,
             "display_shape": coordinator.display_shape,

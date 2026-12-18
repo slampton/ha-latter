@@ -121,7 +121,7 @@ def _seed_bedtime_schedule_trackers(
     """Seed initial schedule state per coordinator without clobbering manual overrides on restart."""
     cur_hour = int(dt_util.now().hour) % _HOURS_PER_DAY
     for coord in list(sys_obj.coordinators.values()):
-        if coord.is_ble_tag or not coord.has_display:
+        if coord.is_ble_tag:
             continue
         if coord.subentry_id in rt.bedtime_sched_trackers:
             continue
@@ -180,7 +180,6 @@ def _handle_sky_state_change(sys_obj: LatterSystemHub) -> None:
         for coord in list(sys_obj.coordinators.values()):
             if (
                 not coord.is_ble_tag
-                and coord.has_display
                 and not getattr(coord, "_cleaned_up", False)
             ):
                 coord.apply_weather_snapshot(weather_ent, sys_obj.weather_snapshot)
@@ -314,7 +313,7 @@ async def async_evaluate_hub_bedtime_schedules(
     cur_hour = int(local_dt.hour) % _HOURS_PER_DAY
     live_ids: set[str] = set()
     for coord in list(sys_obj.coordinators.values()):
-        if coord.is_ble_tag or not coord.has_display:
+        if coord.is_ble_tag:
             continue
         sub_id = coord.subentry_id
         live_ids.add(sub_id)
@@ -381,7 +380,6 @@ async def async_refresh_hub_weather(
         for coord in list(sys_obj.coordinators.values()):
             if (
                 not coord.is_ble_tag
-                and coord.has_display
                 and not getattr(coord, "_cleaned_up", False)
             ):
                 coord.apply_weather_snapshot(None, sky_only)
@@ -392,7 +390,6 @@ async def async_refresh_hub_weather(
     for coord in list(sys_obj.coordinators.values()):
         if (
             not coord.is_ble_tag
-            and coord.has_display
             and not getattr(coord, "_cleaned_up", False)
         ):
             coord.apply_weather_snapshot(weather_ent, snap)
@@ -441,7 +438,6 @@ async def async_refresh_hub_calendar(
         for coord in list(sys_obj.coordinators.values()):
             if (
                 coord.is_ble_tag
-                or not coord.has_display
                 or getattr(coord, "_cleaned_up", False)
             ):
                 continue

@@ -934,7 +934,7 @@ async def test_device_groups_and_config_defaults_edge_cases(
     )
     assert hw_bad_int[CONF_DEVICE_GROUP] == "pocket_carry"
 
-    hw_slots = config_defaults.compute_hardware_defaults({}, has_native_slots=True)
+    hw_slots = config_defaults.compute_hardware_defaults({})
     assert hw_slots[CONF_DEVICE_GROUP] == "handhelds"
 
     merged_ma = config_defaults.merge_device_option_defaults(
@@ -1224,12 +1224,11 @@ async def test_hub_registry_and_identity_edge_cases(
     # Pure helpers in identity (lines 126, 186, 220-221)
     assert identity_mod.manifest_flag({"w": True}, "w") is None
     assert identity_mod.manifest_flag({"w": [1]}, "w") is None
-    assert identity_mod.manifest_is_round({"display": 0, "shape": "circle"}) is False
-    assert identity_mod.manifest_is_round({"display": 1, "shape": "rect"}) is False
-    assert identity_mod.manifest_is_round({"display": 1, "shape": "square"}) is False
-    assert identity_mod.manifest_is_round({"display": 1, "shape": "circle"}) is True
-    headless_vc = identity_mod.manifest_video_caps({"display": 0, "w": 466, "h": 466})
-    assert (headless_vc["max_w"], headless_vc["max_h"]) == (0, 0)
+    assert identity_mod.manifest_is_round({"shape": "rect"}) is False
+    assert identity_mod.manifest_is_round({"shape": "square"}) is False
+    assert identity_mod.manifest_is_round({"shape": "circle"}) is True
+    no_video_vc = identity_mod.manifest_video_caps({"video": None, "w": 466, "h": 466})
+    assert (no_video_vc["max_w"], no_video_vc["max_h"]) == (0, 0)
 
     entry, sys_obj, coord = await setup_latter_hub(hass, with_device=True)
     assert coord is not None

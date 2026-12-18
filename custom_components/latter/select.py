@@ -57,28 +57,25 @@ async def async_setup_entry(
     for coordinator in coordinators:
         if coordinator.is_ble_tag:
             continue
-        dev_entities: list[SelectEntity] = [LatterDeviceGroupSelect(coordinator)]
-        if coordinator.has_mic:
-            dev_entities.append(LatterWakeWordModeSelect(coordinator))
-        if coordinator.has_display:
-            dev_entities.extend(
+        dev_entities: list[SelectEntity] = [
+            LatterDeviceGroupSelect(coordinator),
+            LatterWakeWordModeSelect(coordinator),
+            *(
                 LatterPrefSelect(coordinator, key, enabled_default=True)
                 for key in _DISPLAY_TIER_A_SELECTS
-            )
-            dev_entities.append(LatterStartScreenSelect(coordinator))
-            dev_entities.extend(
+            ),
+            LatterStartScreenSelect(coordinator),
+            *(
                 LatterPrefSelect(coordinator, key, enabled_default=False)
                 for key in _DISPLAY_TIER_B_SELECTS
+            ),
+            LatterClockFaceSelect(coordinator),
+            LatterPrefSelect(coordinator, "tap_to_wake", enabled_default=False),
+        ]
+        if coordinator.has_imu:
+            dev_entities.append(
+                LatterPrefSelect(coordinator, "pickup_to_wake", enabled_default=False)
             )
-            dev_entities.append(LatterClockFaceSelect(coordinator))
-            if coordinator.has_touch:
-                dev_entities.append(
-                    LatterPrefSelect(coordinator, "tap_to_wake", enabled_default=False)
-                )
-            if coordinator.has_imu:
-                dev_entities.append(
-                    LatterPrefSelect(coordinator, "pickup_to_wake", enabled_default=False)
-                )
         async_add_entities(dev_entities, config_subentry_id=coordinator.subentry_id)
 
 

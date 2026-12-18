@@ -189,8 +189,6 @@ def collect_priority_domain_pairs(
         "device_prefs",
         str(coord.get_device_prefs_payload()[1].get("payload") or ""),
     )
-    if not coord.has_display:
-        return (prefs_pair,)
     return (
         prefs_pair,
         (
@@ -208,8 +206,6 @@ def collect_feed_domain_pairs(
     coord: LatterCoordinator,
 ) -> tuple[tuple[str, str], ...]:
     """Collect secondary telemetry/feed Protocol v1 domain payloads."""
-    if not coord.has_display:
-        return ()
     return (
         ("weather_forecast", str(coord.weather_attributes.get("payload") or "")),
         (
@@ -340,15 +336,14 @@ async def async_push_dirty_proto_domains(
         ):
             return
 
-        if coord.has_display:
-            _, shortcuts_frames = coord.get_shortcuts_payload()
-            if not await async_push_shortcuts_frames(
-                coord, svc, shortcuts_frames, last_pushed
-            ):
-                return
-            await async_push_domain_pairs(
-                coord, svc, collect_feed_domain_pairs(coord), last_pushed
-            )
+        _, shortcuts_frames = coord.get_shortcuts_payload()
+        if not await async_push_shortcuts_frames(
+            coord, svc, shortcuts_frames, last_pushed
+        ):
+            return
+        await async_push_domain_pairs(
+            coord, svc, collect_feed_domain_pairs(coord), last_pushed
+        )
 
 
 async def async_push_calendar_window(
@@ -365,7 +360,6 @@ async def async_push_calendar_window(
     if (
         is_cleaned_up()
         or coord.is_ble_tag
-        or not coord.has_display
         or coord.is_rpc_outbox_unavailable()
     ):
         return

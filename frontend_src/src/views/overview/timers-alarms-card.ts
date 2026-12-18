@@ -29,9 +29,8 @@ export function renderOverviewTimersAlarmsCard(
   const data = store.state;
   const cfg = data?.config || {};
   const liveData = data?.live || {};
-  const caps = data?.capabilities || {};
 
-  if (isBleOnly || !caps.has_display) return nothing;
+  if (isBleOnly) return nothing;
 
   const alarmsSummaryPref = store.entity.getPref("alarms_summary");
   const rawAlarms =

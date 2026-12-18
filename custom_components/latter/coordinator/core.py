@@ -182,13 +182,8 @@ from ..identity import (
     esphome_service,
     get_bound_esphome_device,
     manifest_flag,
-    manifest_has_audio,
     manifest_has_battery,
-    manifest_has_display,
     manifest_has_imu,
-    manifest_has_mic,
-    manifest_has_speaker,
-    manifest_has_touch,
     manifest_is_roaming,
     manifest_is_round,
     manifest_is_wearable,
@@ -339,7 +334,6 @@ _DISPLAY_SHAPE_MAP: dict[str, str] = {
     "square": "square",
     "rect": "square",
     "rectangle": "square",
-    "none": "none",
 }
 
 
@@ -1338,26 +1332,6 @@ class LatterCoordinator:
         return bool(self.subentry.subentry_type == SUBENTRY_BLE_TAG)
 
     @property
-    def has_display(self) -> bool:
-        return not self.is_ble_tag and manifest_has_display(self.hardware_manifest)
-
-    @property
-    def has_touch(self) -> bool:
-        return not self.is_ble_tag and manifest_has_touch(self.hardware_manifest)
-
-    @property
-    def has_mic(self) -> bool:
-        return not self.is_ble_tag and manifest_has_mic(self.hardware_manifest)
-
-    @property
-    def has_speaker(self) -> bool:
-        return not self.is_ble_tag and manifest_has_speaker(self.hardware_manifest)
-
-    @property
-    def has_audio(self) -> bool:
-        return not self.is_ble_tag and manifest_has_audio(self.hardware_manifest)
-
-    @property
     def has_imu(self) -> bool:
         return not self.is_ble_tag and manifest_has_imu(self.hardware_manifest)
 
@@ -1389,24 +1363,24 @@ class LatterCoordinator:
 
     @property
     def is_round_display(self) -> bool:
-        return self.has_display and manifest_is_round(self.hardware_manifest)
+        return not self.is_ble_tag and manifest_is_round(self.hardware_manifest)
 
     @property
     def screen_width(self) -> int:
-        if self.is_ble_tag or not self.has_display:
+        if self.is_ble_tag:
             return 0
         val = manifest_flag(self.hardware_manifest, "w")
         return val if val is not None and val > 0 else 0
 
     @property
     def screen_height(self) -> int:
-        if self.is_ble_tag or not self.has_display:
+        if self.is_ble_tag:
             return 0
         val = manifest_flag(self.hardware_manifest, "h")
         return val if val is not None and val > 0 else 0
 
     def _resolved_grid_dims(self) -> tuple[int, int]:
-        if self.is_ble_tag or not self.has_display:
+        if self.is_ble_tag:
             return (2, 3)
         hw = self.hardware_manifest
         w, h = self.screen_width, self.screen_height
@@ -1443,20 +1417,20 @@ class LatterCoordinator:
 
     @property
     def video_max_dims(self) -> tuple[int, int]:
-        if self.is_ble_tag or not self.has_display:
+        if self.is_ble_tag:
             return (0, 0)
         caps = manifest_video_caps(self.hardware_manifest)
         return (int(caps["max_w"]), int(caps["max_h"]))
 
     @property
     def video_max_fps(self) -> int:
-        if self.is_ble_tag or not self.has_display:
+        if self.is_ble_tag:
             return 0
         return int(manifest_video_caps(self.hardware_manifest)["max_fps"])
 
     @property
     def video_grid_fps(self) -> int:
-        if self.is_ble_tag or not self.has_display:
+        if self.is_ble_tag:
             return 0
         return int(manifest_video_caps(self.hardware_manifest)["grid_fps"])
 
@@ -1532,8 +1506,8 @@ class LatterCoordinator:
 
     @property
     def display_shape(self) -> str:
-        if not self.has_display:
-            return _DISPLAY_SHAPE_MAP["none"]
+        if self.is_ble_tag:
+            return ""
         hw_shape = str(self.hardware_manifest.get("shape") or "").strip().lower()
         return _DISPLAY_SHAPE_MAP.get(hw_shape, DEFAULT_DISPLAY_SHAPE)
 
@@ -2166,7 +2140,7 @@ class LatterCoordinator:
     @property
     def screensaver_photo_frame_active(self) -> bool:
         return bool(
-            self.has_display
+            not self.is_ble_tag
             and self.get_device_pref("screensaver_style") == "Photo Frame"
             and self.get_device_pref("screensaver_mode") != "Never"
         )
@@ -2731,7 +2705,7 @@ class LatterCoordinator:
 
     def _capability_fingerprint(
         self,
-    ) -> tuple[bool, bool, bool, bool, bool, bool, bool, bool]:
+    ) -> tuple[bool, bool, bool, bool]:
         return capability_fingerprint(self)
 
     @callback
@@ -3614,7 +3588,6 @@ class LatterCoordinator:
         if (
             (changed_keys is None or CONF_AREA_PINNED_ENTITIES in changed_keys)
             and not self.is_ble_tag
-            and self.has_display
             and self.on_area_changed_push_slots is not None
         ):
             self.create_background_task(

@@ -15,11 +15,11 @@ from .protocol_specs import (
 
 DOMAIN: Final = "latter"
 INTEGRATION_VERSION: Final = "0.9.0"
-STUDIO_REV: Final[int] = 69
+STUDIO_REV: Final[int] = 70
 if int(STUDIO_CONTRACT["studio_rev"]) != STUDIO_REV:
     raise RuntimeError("const.py STUDIO_REV is out of sync with studio_contract.json")
 
-MIN_FIRMWARE_CORE_REV: Final = 2026121601
+MIN_FIRMWARE_CORE_REV: Final = 2026121801
 OUTBOX_ENTITY_SUFFIX: Final = "_system_rpc_outbox"
 OUTBOX_UNIQUE_ID_MARKER: Final = "/text_sensor/System: RPC Outbox"
 OUTBOX_ENTITY_NAME: Final = "System: RPC Outbox"
@@ -146,8 +146,8 @@ DEFAULT_DOORBELL_NOISE_REDUCTION: Final = "strong"
 DOORBELL_NOISE_REDUCTION_LEVELS: Final[tuple[str, ...]] = ("strong", "light", "off")
 # Used only until the Device reports its hardware manifest (screen shape and size live there)
 DEFAULT_DISPLAY_SHAPE: Final = "circle"
-DEFAULT_LIST_SLOT_COUNT: Final = 5
-DEFAULT_CARD_SLOT_COUNT: Final = 3
+DEFAULT_LIST_SLOT_COUNT: Final = 12
+DEFAULT_CARD_SLOT_COUNT: Final = 4
 DEFAULT_NATIVE_BLE_TRACKING: Final = True
 DEFAULT_BLE_BEACON_UUID: Final = "4C415454-4552-434F-5245-000000000220"
 DEFAULT_BLE_ATTENUATION: Final = 2.2

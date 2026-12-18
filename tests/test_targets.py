@@ -219,7 +219,7 @@ class BleDeviceTrackerAndPersonTests(unittest.TestCase):
         self.assertIn("LatterCurrentAreaSensor(coordinator)", sensor_src)
         self.assertIn("LatterBleDistanceSensor(coordinator)", sensor_src)
         self.assertIn(
-            "if not coordinator.is_ble_tag and coordinator.has_display:\n"
+            "if not coordinator.is_ble_tag:\n"
             "            dev_entities.append(LatterTimerEndsSensor(coordinator))",
             sensor_src,
         )

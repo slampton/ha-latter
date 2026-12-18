@@ -245,7 +245,6 @@ export interface SystemDeviceEntry {
   is_online: boolean;
   kind: "device" | "ble_tag";
   ble_category?: "phone" | "ble_tag" | "" | string;
-  has_display: boolean;
   has_battery: boolean;
   has_imu?: boolean;
   hw_jpeg?: boolean;
@@ -423,14 +422,9 @@ export interface DeviceConfig {
 }
 
 export interface DeviceCapabilities {
-  has_display?: boolean;
-  has_touch?: boolean;
   has_imu?: boolean;
   is_round?: boolean;
   has_battery?: boolean;
-  has_power?: boolean;
-  has_voice?: boolean;
-  has_audio?: boolean;
   has_ble_beacon?: boolean;
   is_roaming_device?: boolean;
   hw_jpeg?: boolean;

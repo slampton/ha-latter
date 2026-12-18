@@ -236,7 +236,6 @@ def apply_stored_runtime(
     if isinstance(saved_manifest, dict) and (
         ("w" in saved_manifest and "h" in saved_manifest)
         or "core_rev" in saved_manifest
-        or "display" in saved_manifest
     ):
         runtime.hello_manifest = dict(saved_manifest)
     if saved_boot_id := str(stored.get("last_boot_id") or "").strip():

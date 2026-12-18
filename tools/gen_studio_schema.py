@@ -317,7 +317,6 @@ def build_typescript_schema(
     lines: list[str] = [
         "// AUTO-GENERATED FROM protocol_v1.json + studio_contract.json BY tools/gen_studio_schema.py — DO NOT EDIT MANUALLY.",
         "",
-        f"export const PROTOCOL_CONTRACT_VERSION = {int(protocol_schema['contract_version'])};",
         f"export const STUDIO_REV = {int(studio_contract['studio_rev'])};",
         "",
         "export const ALLOWED_DEVICE_ACTIONS: ReadonlyArray<string> = [",

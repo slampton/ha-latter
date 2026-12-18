@@ -33,41 +33,30 @@ async def async_setup_entry(
     for coordinator in coordinators:
         if coordinator.is_ble_tag:
             continue
-        dev_entities: list[SwitchEntity] = []
-        if coordinator.has_display:
-            dev_entities.extend(
-                [
-                    LatterBedtimeModeSwitch(coordinator),
-                    LatterScreensaverSwitch(coordinator),
-                    LatterPrefSwitch(
-                        coordinator,
-                        "home_screen",
-                        "home_screen_enabled",
-                        enabled_default=True,
-                    ),
-                ]
-            )
-            if coordinator.has_mic:
-                dev_entities.append(
-                    LatterPrefSwitch(
-                        coordinator,
-                        "wake_screen_on_assist",
-                        "wake_screen_on_assist",
-                        enabled_default=True,
-                    )
-                )
-        if coordinator.has_display or coordinator.has_speaker:
-            dev_entities.append(LatterDoNotDisturbSwitch(coordinator))
-        if coordinator.has_speaker:
-            dev_entities.append(
-                LatterOptionSwitch(
-                    coordinator,
-                    "media_handoff",
-                    CONF_AREA_HANDOFF,
-                    "area_handoff_enabled",
-                    enabled_default=True,
-                )
-            )
+        dev_entities: list[SwitchEntity] = [
+            LatterBedtimeModeSwitch(coordinator),
+            LatterScreensaverSwitch(coordinator),
+            LatterPrefSwitch(
+                coordinator,
+                "home_screen",
+                "home_screen_enabled",
+                enabled_default=True,
+            ),
+            LatterPrefSwitch(
+                coordinator,
+                "wake_screen_on_assist",
+                "wake_screen_on_assist",
+                enabled_default=True,
+            ),
+            LatterDoNotDisturbSwitch(coordinator),
+            LatterOptionSwitch(
+                coordinator,
+                "media_handoff",
+                CONF_AREA_HANDOFF,
+                "area_handoff_enabled",
+                enabled_default=True,
+            ),
+        ]
         if coordinator.has_ble_beacon and coordinator.is_roaming_device:
             dev_entities.append(
                 LatterOptionSwitch(
@@ -78,7 +67,7 @@ async def async_setup_entry(
                     enabled_default=False,
                 )
             )
-        if coordinator.has_mic and coordinator.is_roaming_device:
+        if coordinator.is_roaming_device:
             dev_entities.append(
                 LatterOptionSwitch(
                     coordinator,
@@ -88,11 +77,10 @@ async def async_setup_entry(
                     enabled_default=False,
                 )
             )
-        if dev_entities:
-            async_add_entities(
-                dev_entities,
-                config_subentry_id=coordinator.subentry_id,
-            )
+        async_add_entities(
+            dev_entities,
+            config_subentry_id=coordinator.subentry_id,
+        )
 
 
 class _BaseLatterSwitch(SwitchEntity):

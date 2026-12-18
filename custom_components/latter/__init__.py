@@ -338,7 +338,7 @@ def _register_domain_bus_listeners(
             ("binary_sensor.", "event.", "camera.")
         ):
             for coord in iter_coordinators(hass):
-                if not coord.is_ble_tag and coord.has_display:
+                if not coord.is_ble_tag:
                     bind_coordinator_doorbell_listener(coord)
 
     @callback
@@ -430,7 +430,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         domain_data.unsub_started_scan = None
         _async_scan_all_esphome_devices_for_discovery(hass)
         for coord in iter_coordinators(hass):
-            if not coord.is_ble_tag and coord.has_display:
+            if not coord.is_ble_tag:
                 bind_coordinator_doorbell_listener(coord)
 
     if hass.is_running:

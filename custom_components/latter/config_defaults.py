@@ -167,16 +167,15 @@ def compute_hardware_defaults(
     manifest: Mapping[str, object] | None,
     *,
     esp_area_id: str = "",
-    has_native_slots: bool = False,
     has_ble_beacon: bool = False,
     dock_items: list[ShortcutItemDict] | None = None,
 ) -> dict[str, Any]:
-    """Compute onboarding defaults purely from hardware manifest traits and Area/slot flags."""
+    """Compute onboarding defaults purely from hardware manifest traits."""
+    _ = has_ble_beacon
     m = manifest or {}
     clean_area = str(esp_area_id or "").strip()
-    has_display = _manifest_int(m, "display") != 0 if "display" in m else True
     is_stationary = _manifest_int(m, "stationary") == 1
-    if m and has_display and _manifest_int(m, "w") > 0 and _manifest_int(m, "h") > 0:
+    if m and _manifest_int(m, "w") > 0 and _manifest_int(m, "h") > 0:
         is_wearable = _manifest_int(m, "wearable") == 1
         is_round_battery = (
             str(m.get("shape") or "").strip().lower() == "circle"
@@ -208,31 +207,20 @@ def compute_hardware_defaults(
             CONF_GAMES_ITEMS: DEFAULT_GAMES_ITEMS,
         }
 
-    if has_native_slots and has_display:
-        return {
-            CONF_DEVICE_GROUP: "handhelds",
-            CONF_NATIVE_BLE_TRACKING: True,
-            CONF_BLE_AUTO_SWITCH: True,
-            CONF_SYNC_DEVICE_AREA: True,
-            CONF_AREA_HANDOFF: DEFAULT_AREA_HANDOFF,
-            CONF_DEFAULT_AREA: "",
-            CONF_DOCK_ITEMS: list(dock_items) if dock_items is not None else default_dock_items(),
-            CONF_PINNED_ITEMS: [],
-            CONF_PINNED_PAGE_TITLES: {},
-            CONF_AREA_CATEGORIES: DEFAULT_AREA_CATEGORIES,
-            CONF_HOME_CATEGORIES: DEFAULT_HOME_CATEGORIES,
-            CONF_TOOLS_ITEMS: DEFAULT_TOOLS_ITEMS,
-            CONF_GAMES_ITEMS: DEFAULT_GAMES_ITEMS,
-        }
-
-    can_roam = has_ble_beacon and not is_stationary
     return {
-        CONF_DEVICE_GROUP: DEFAULT_DEVICE_GROUP,
-        CONF_NATIVE_BLE_TRACKING: can_roam,
-        CONF_BLE_AUTO_SWITCH: can_roam,
-        CONF_SYNC_DEVICE_AREA: can_roam,
-        CONF_AREA_HANDOFF: False,
-        CONF_DEFAULT_AREA: clean_area,
+        CONF_DEVICE_GROUP: "handhelds",
+        CONF_NATIVE_BLE_TRACKING: True,
+        CONF_BLE_AUTO_SWITCH: True,
+        CONF_SYNC_DEVICE_AREA: True,
+        CONF_AREA_HANDOFF: DEFAULT_AREA_HANDOFF,
+        CONF_DEFAULT_AREA: "",
+        CONF_DOCK_ITEMS: list(dock_items) if dock_items is not None else default_dock_items(),
+        CONF_PINNED_ITEMS: [],
+        CONF_PINNED_PAGE_TITLES: {},
+        CONF_AREA_CATEGORIES: DEFAULT_AREA_CATEGORIES,
+        CONF_HOME_CATEGORIES: DEFAULT_HOME_CATEGORIES,
+        CONF_TOOLS_ITEMS: DEFAULT_TOOLS_ITEMS,
+        CONF_GAMES_ITEMS: DEFAULT_GAMES_ITEMS,
     }
 
 

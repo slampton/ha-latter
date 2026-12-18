@@ -32,13 +32,11 @@ async def async_setup_entry(
     for coordinator in coordinators:
         if coordinator.is_ble_tag:
             continue
-        dev_entities: list[NumberEntity] = []
-        if coordinator.has_speaker:
-            dev_entities.append(LatterAlertVolumeNumber(coordinator))
-        if coordinator.has_display:
-            dev_entities.append(LatterBedtimeBrightnessNumber(coordinator))
-        if dev_entities:
-            async_add_entities(
+        dev_entities: list[NumberEntity] = [
+            LatterAlertVolumeNumber(coordinator),
+            LatterBedtimeBrightnessNumber(coordinator),
+        ]
+        async_add_entities(
                 dev_entities,
                 config_subentry_id=coordinator.subentry_id,
             )

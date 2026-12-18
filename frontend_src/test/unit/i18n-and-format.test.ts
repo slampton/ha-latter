@@ -105,7 +105,6 @@ describe("i18n catalogs, UTF-8 byte bounds, locale formatters & telemetry parser
     assert.equal(t("support.core_rev"), "Minimum firmware core");
     assert.equal(t("status.firmware_update_required"), "Firmware update required");
     assert.equal(t("dev_tools.firmware_core"), "Firmware core");
-    assert.equal(t("sys_overview.screenless_one"), "1 screenless");
     assert.equal(
       t("dev_tools.profiler_desc"),
       "Streams frame, power, and link diagnostics to ESPHome logs. Automatically turns off after 24 hours.",

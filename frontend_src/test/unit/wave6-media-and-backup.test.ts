@@ -62,7 +62,6 @@ function createWave6Store(): { store: StudioStore; wsCalls: Array<Record<string,
     device_slug: "desk",
     title: "Desk",
     online: true,
-    has_display: true,
     is_ble_tag: false,
     config_rev: 2,
     screen_w: 466,
@@ -89,7 +88,6 @@ function createWave6Store(): { store: StudioStore; wsCalls: Array<Record<string,
         wallpaper_source: "photo:p1",
       },
       capabilities: {
-        has_display: true,
         screen_w: 466,
         screen_h: 466,
         screen_shape: "circle",
@@ -121,8 +119,8 @@ function createWave6Store(): { store: StudioStore; wsCalls: Array<Record<string,
 }
 
 describe("Wave 6 Studio Media, Pagination, & Upload Contract", () => {
-  it("keeps STUDIO_REV at 69 and initializes modal pagination/crop defaults cleanly", () => {
-    assert.equal(STUDIO_REV, 69);
+  it("keeps STUDIO_REV at 70 and initializes modal pagination/crop defaults cleanly", () => {
+    assert.equal(STUDIO_REV, 70);
     const picker = emptyPhotoPickerModalState();
     assert.equal(picker.page, 1);
     assert.equal(picker.open, false);

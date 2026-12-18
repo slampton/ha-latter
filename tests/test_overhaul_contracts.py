@@ -90,7 +90,7 @@ def test_studio_contract_split_and_pref_ui_merge() -> None:
     proto = json.loads((LATTER_DIR / "protocol_v1.json").read_text(encoding="utf-8"))
     contract = json.loads((LATTER_DIR / "studio_contract.json").read_text(encoding="utf-8"))
 
-    assert STUDIO_REV == 69
+    assert STUDIO_REV == 70
     assert WALLPAPER_MAX_DIM == 1280
     assert contract["studio_contract"]["studio_rev"] == STUDIO_REV
     assert "studio_contract" not in proto
@@ -492,100 +492,59 @@ async def test_glass_style_end_to_end_pref_select_wire_and_studio(
     assert await hass.config_entries.async_unload(entry.entry_id) is True
 
 
-async def test_headless_display_zero_defaults_runtime_restore_and_capability_pruning(
+async def test_hardware_capability_entity_pruning_and_manifest_v1(
     hass: Any, setup_latter_hub: Any
 ) -> None:
-    """Verify headless `display=0`, audio-less pruning, `display_shape='none'`, display push skip, and `do_not_disturb`."""
-    # 1) compute_hardware_defaults never classifies a headless stationary node as wall_panels
-    headless_defaults = compute_hardware_defaults(
-        {
-            "display": 0,
-            "w": 0,
-            "h": 0,
-            "stationary": 1,
-            "shape": "none",
-            "core_rev": MIN_FIRMWARE_CORE_REV,
-        },
-        esp_area_id="living_room",
-        has_native_slots=True,
-        has_ble_beacon=True,
-    )
-    assert headless_defaults[CONF_DEVICE_GROUP] == "custom"
-    assert headless_defaults[CONF_NATIVE_BLE_TRACKING] is False
-    assert headless_defaults[CONF_BLE_AUTO_SWITCH] is False
-    assert headless_defaults[CONF_SYNC_DEVICE_AREA] is False
-
+    """Verify Hardware Manifest v1 capability reconciliation prunes IMU/portable entities while keeping core display & audio entities."""
     entry, _sys_obj, coord = await setup_latter_hub(hass, with_device=True)
     slug = coord.device_slug
     ent_reg = er.async_get(hass)
 
-    # All capability-gated entities exist initially on a full-featured display+audio device
-    display_eids = (
+    core_eids = (
         f"sensor.{slug}_timer_ends",
         f"binary_sensor.{slug}_timer_active",
         f"binary_sensor.{slug}_alarm_ringing",
         f"light.{slug}_screen",
         f"button.{slug}_dismiss_alert",
+        f"button.{slug}_find_my_device",
+        f"number.{slug}_alert_volume",
         f"select.{slug}_glass_style",
+        f"select.{slug}_wake_word_mode",
         f"switch.{slug}_bedtime_mode",
         f"switch.{slug}_screensaver",
+        f"switch.{slug}_do_not_disturb",
     )
-    mic_eid = f"select.{slug}_wake_word_mode"
-    spk_eids = (f"button.{slug}_find_my_device", f"number.{slug}_alert_volume")
-    dnd_eid = f"switch.{slug}_do_not_disturb"
+    for eid in core_eids:
+        assert ent_reg.async_get(eid) is not None, f"Expected core entity {eid}"
 
-    for eid in (*display_eids, mic_eid, *spk_eids, dnd_eid):
-        assert ent_reg.async_get(eid) is not None, f"Expected initial entity {eid}"
-
-    # 2) Audio-less display device (`audio=0, mic=0, spk=0`) prunes mic & speaker entities but keeps display + DND
+    # 1) Stationary non-IMU wall panel manifest (`imu=0, stationary=1, battery=0`) prunes portable/IMU entities
     await coord.async_handle_device_hello(
-        boot_id="boot_no_audio",
+        boot_id="boot_wall_panel",
         manifest_raw=json.dumps(
             {
-                "v": 2,
-                "contract": 1,
-                "w": 466,
-                "h": 466,
-                "shape": "circle",
-                "display": 1,
-                "audio": 0,
-                "mic": 0,
-                "spk": 0,
+                "v": 1,
+                "w": 720,
+                "h": 720,
+                "shape": "square",
+                "imu": 0,
+                "battery": 0,
+                "stationary": 1,
                 "core_rev": MIN_FIRMWARE_CORE_REV,
             }
         ),
     )
-    assert coord.has_display is True
-    assert coord.has_mic is False
-    assert coord.has_speaker is False
-    assert ent_reg.async_get(mic_eid) is None
-    for eid in spk_eids:
-        assert ent_reg.async_get(eid) is None
-    for eid in (*display_eids, dnd_eid):
+    assert coord.has_imu is False
+    assert coord.is_roaming_device is False
+    assert coord.display_shape == "square"
+    assert ent_reg.async_get(f"select.{slug}_pickup_to_wake") is None
+    assert ent_reg.async_get(f"switch.{slug}_voice_follows_me") is None
+    assert ent_reg.async_get(f"switch.{slug}_ble_auto_switch") is None
+    for eid in core_eids:
         assert ent_reg.async_get(eid) is not None
-    assert coordinator_supports_pref(coord, DEVICE_PREF_SPEC_MAP["do_not_disturb"]) is True
 
-    # 3) _apply_stored_runtime preserves display=0 manifest even when w & h are omitted; display_shape is "none"
-    coord._runtime.hello_manifest = {}
-    coord._apply_stored_runtime(
-        {
-            "hello_manifest": {
-                "display": 0,
-                "shape": "none",
-                "audio": 1,
-                "mic": 0,
-                "spk": 1,
-                "core_rev": MIN_FIRMWARE_CORE_REV,
-            }
-        }
-    )
-    assert coord.has_display is False
-    assert coord.display_shape == "none"
-    assert coord.has_speaker is True
-    assert coord.has_mic is False
-
-    # Headless speaker device supports `do_not_disturb` (`display_or_audio`) and respects quiet mode
+    # 2) Quiet mode (`do_not_disturb`) suppresses normal notifications
     assert coordinator_supports_pref(coord, DEVICE_PREF_SPEC_MAP["do_not_disturb"]) is True
+    assert coordinator_supports_pref(coord, DEVICE_PREF_SPEC_MAP["home_show_battery"]) is False
     await coord.async_update_device_prefs({"do_not_disturb": True})
     assert is_coord_in_quiet_mode(coord) is True
     calls = get_service_calls(hass)
@@ -598,53 +557,14 @@ async def test_headless_display_zero_defaults_runtime_restore_and_capability_pru
     )
     assert not any(c.service.endswith("_latter_show_notification") for c in calls)
 
-    # Headless speaker device skips display-only domain pushes and ONLY pushes `device_prefs`
-    calls = get_service_calls(hass)
-    calls.clear()
-    coord.force_republish_all_domains()
-    await flush_debouncers(hass)
-    pushed_headless = {
-        str(c.data.get("domain"))
-        for c in calls
-        if c.service.endswith("_latter_push_v1")
-    }
-    assert pushed_headless == {"device_prefs"}
-
-    # 4) Reconciling headless speaker device prunes all 8 display entities while keeping DND
-    coord.reconcile_capability_entities()
-    for eid in display_eids:
-        assert ent_reg.async_get(eid) is None, f"Stale display entity {eid} not pruned"
-    assert ent_reg.async_get(dnd_eid) is not None
-
-    # 5) Headless silent device (`display=0, audio=0`) prunes DND too and does NOT support DND pref
-    await coord.async_handle_device_hello(
-        boot_id="boot_silent_headless",
-        manifest_raw=json.dumps(
-            {
-                "v": 2,
-                "contract": 1,
-                "display": 0,
-                "shape": "none",
-                "audio": 0,
-                "core_rev": MIN_FIRMWARE_CORE_REV,
-            }
-        ),
-    )
-    assert coord.has_display is False
-    assert coord.has_speaker is False
-    assert coord.display_shape == "none"
-    assert ent_reg.async_get(dnd_eid) is None
-    assert coordinator_supports_pref(coord, DEVICE_PREF_SPEC_MAP["do_not_disturb"]) is False
-
     assert await hass.config_entries.async_unload(entry.entry_id) is True
 
 
-def test_compute_hardware_defaults_stationary_and_screenless_edges() -> None:
-    """Verify area-less stationary wall panels and screenless stationary nodes never default to roaming/VFM."""
+def test_compute_hardware_defaults_stationary_and_portable_edges() -> None:
+    """Verify area-less stationary wall panels stay static while portable devices enable BLE tracking and VFM."""
     # 1) Stationary wall panel onboarded before HA Area assignment stays static in `wall_panels`
     panel_no_area = compute_hardware_defaults(
         {
-            "display": 1,
             "w": 1024,
             "h": 600,
             "shape": "square",
@@ -653,7 +573,6 @@ def test_compute_hardware_defaults_stationary_and_screenless_edges() -> None:
             "core_rev": MIN_FIRMWARE_CORE_REV,
         },
         esp_area_id="",
-        has_native_slots=True,
         has_ble_beacon=True,
     )
     assert panel_no_area[CONF_DEVICE_GROUP] == "wall_panels"
@@ -662,44 +581,42 @@ def test_compute_hardware_defaults_stationary_and_screenless_edges() -> None:
     assert panel_no_area[CONF_SYNC_DEVICE_AREA] is False
     assert panel_no_area[CONF_DEFAULT_AREA] == ""
 
-    # 2) Screenless stationary node (`display=0, stationary=1`) never enables VFM `sync_device_area`
-    screenless_stationary = compute_hardware_defaults(
+    # 2) Stationary wall panel with Area keeps default_area without enabling roaming/VFM
+    panel_with_area = compute_hardware_defaults(
         {
-            "display": 0,
-            "w": 0,
-            "h": 0,
-            "shape": "none",
+            "w": 720,
+            "h": 720,
+            "shape": "square",
             "stationary": 1,
+            "battery": 0,
             "core_rev": MIN_FIRMWARE_CORE_REV,
         },
         esp_area_id="office",
-        has_native_slots=False,
         has_ble_beacon=True,
     )
-    assert screenless_stationary[CONF_DEVICE_GROUP] == "custom"
-    assert screenless_stationary[CONF_NATIVE_BLE_TRACKING] is False
-    assert screenless_stationary[CONF_BLE_AUTO_SWITCH] is False
-    assert screenless_stationary[CONF_SYNC_DEVICE_AREA] is False
-    assert screenless_stationary[CONF_DEFAULT_AREA] == "office"
+    assert panel_with_area[CONF_DEVICE_GROUP] == "wall_panels"
+    assert panel_with_area[CONF_NATIVE_BLE_TRACKING] is False
+    assert panel_with_area[CONF_BLE_AUTO_SWITCH] is False
+    assert panel_with_area[CONF_SYNC_DEVICE_AREA] is False
+    assert panel_with_area[CONF_DEFAULT_AREA] == "office"
 
-    # 3) Screenless roaming node (`display=0, stationary=0`) with BLE beacon still tracks & syncs Area
-    screenless_roaming = compute_hardware_defaults(
+    # 3) Roaming handheld (`stationary=0, battery=1`) with BLE beacon tracks & syncs Area
+    portable_roaming = compute_hardware_defaults(
         {
-            "display": 0,
-            "w": 0,
-            "h": 0,
-            "shape": "none",
+            "w": 466,
+            "h": 466,
+            "shape": "circle",
             "stationary": 0,
+            "battery": 1,
             "core_rev": MIN_FIRMWARE_CORE_REV,
         },
         esp_area_id="",
-        has_native_slots=False,
         has_ble_beacon=True,
     )
-    assert screenless_roaming[CONF_DEVICE_GROUP] == "custom"
-    assert screenless_roaming[CONF_NATIVE_BLE_TRACKING] is True
-    assert screenless_roaming[CONF_BLE_AUTO_SWITCH] is True
-    assert screenless_roaming[CONF_SYNC_DEVICE_AREA] is True
+    assert portable_roaming[CONF_DEVICE_GROUP] == "pocket_carry"
+    assert portable_roaming[CONF_NATIVE_BLE_TRACKING] is True
+    assert portable_roaming[CONF_BLE_AUTO_SWITCH] is True
+    assert portable_roaming[CONF_SYNC_DEVICE_AREA] is True
 
 
 async def test_reconnect_deferral_multipart_hello_fallback_and_unload_cleanup(

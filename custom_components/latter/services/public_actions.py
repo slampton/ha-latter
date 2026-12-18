@@ -85,7 +85,7 @@ def _resolve_display_targets(
     kind = target_kind(raw_target)
 
     all_coords = [
-        c for c in iter_coordinators(hass) if not c.is_ble_tag and c.has_display
+        c for c in iter_coordinators(hass) if not c.is_ble_tag
     ]
     if kind == "all":
         return list(all_coords), kind
@@ -110,12 +110,10 @@ async def _async_deliver_notify_to_coord(
     """Deliver a single toast notification and optional TTS announcement to `coord`."""
     in_bedtime = bool(
         not coord.is_ble_tag
-        and coord.has_display
         and coord.get_device_pref("bedtime_active")
     )
     in_dnd = bool(
         not coord.is_ble_tag
-        and (coord.has_display or coord.has_speaker)
         and coord.do_not_disturb
     )
     dnd_allow_crit = bool(coord.get_device_pref("dnd_allow_critical"))
@@ -275,15 +273,8 @@ async def _async_handle_navigate(call: ServiceCall) -> None:
     is_multi_target = kind in ("all", "occupied_areas", "person")
 
     async def _nav_one(coord: LatterCoordinator) -> None:
-        if not is_multi_target and not coord.is_ble_tag and not coord.has_display:
-            raise ServiceValidationError(
-                f"Target Latter device {coord.device_slug} does not have a display.",
-                translation_domain=DOMAIN,
-                translation_key="not_supported",
-            )
         in_bedtime = bool(
             not coord.is_ble_tag
-            and coord.has_display
             and coord.get_device_pref("bedtime_active")
         )
         cmd = f"nav_silent:{route}" if (not wake or in_bedtime) else f"nav:{route}"

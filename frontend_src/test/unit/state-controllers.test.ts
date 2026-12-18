@@ -269,7 +269,6 @@ function createHeadlessStore(initialPayload?: Partial<StudioStatePayload>): Head
         status_label: "Online",
         is_online: true,
         kind: "device",
-        has_display: true,
         has_battery: false,
         has_imu: false,
         hw_jpeg: true,
@@ -303,7 +302,6 @@ function createHeadlessStore(initialPayload?: Partial<StudioStatePayload>): Head
         status_label: "Sleeping",
         is_online: false,
         kind: "device",
-        has_display: true,
         has_battery: true,
         has_imu: true,
         hw_jpeg: false,
@@ -338,7 +336,6 @@ function createHeadlessStore(initialPayload?: Partial<StudioStatePayload>): Head
         is_online: true,
         kind: "ble_tag",
         ble_category: "phone",
-        has_display: false,
         has_battery: false,
         is_roaming: true,
         device_group: "",
@@ -382,7 +379,7 @@ function createHeadlessStore(initialPayload?: Partial<StudioStatePayload>): Head
       doorbell_noise_reduction: "strong",
     },
     system_wallpapers: [],
-    capabilities: { has_display: true, has_audio: true, has_voice: true, has_power: true, hw_jpeg: true },
+    capabilities: { hw_jpeg: true },
     config: {
       device_slug: "desk_assistant",
       kind: "device",
@@ -547,9 +544,9 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
   it("parses Studio URLs across Devices, Discovered, Device tabs, and System tabs", () => {
     const { store } = createHeadlessStore();
 
-    assert.equal(deviceHasView("display", { has_display: true }, "device"), true);
-    assert.equal(deviceHasView("display", { has_display: true }, "ble_tag"), false);
-    assert.equal(deviceHasView("presence", { has_display: false }, "ble_tag"), true);
+    assert.equal(deviceHasView("display", {}, "device"), true);
+    assert.equal(deviceHasView("display", {}, "ble_tag"), false);
+    assert.equal(deviceHasView("presence", {}, "ble_tag"), true);
 
     store.applyRoute({ prefix: "/latter", path: "" });
     assert.equal(store.currentScope, "device");
@@ -576,7 +573,7 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
     assert.equal(store.currentViewId, "photos");
   });
 
-  it("constructs STUDIO_REV=69 WS payloads with snapshot-isolated saves and expected_config_rev", async () => {
+  it("constructs STUDIO_REV=70 WS payloads with snapshot-isolated saves and expected_config_rev", async () => {
     const { store, wsLog } = createHeadlessStore();
     store.applyRoute({ prefix: "/latter", path: "devices/sub_desk/overview" });
 
@@ -594,10 +591,10 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
         config: { do_not_disturb: true },
         expected_config_rev: 7,
       },
-      studio_rev: 69,
+      studio_rev: 70,
     });
 
-    // System setting save on System scope sends `subentry_id: null` + `expected_config_rev` + `studio_rev: 69`
+    // System setting save on System scope sends `subentry_id: null` + `expected_config_rev` + `studio_rev: 70`
     wsLog.length = 0;
     store.applyRoute({ prefix: "/latter", path: "system/presence" });
     store.entity.stageSystemSetting("ble_away_timeout_s", 240, undefined, 60_000);
@@ -611,7 +608,7 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
         config: { ble_away_timeout_s: 240 },
         expected_config_rev: 3,
       },
-      studio_rev: 69,
+      studio_rev: 70,
     });
     store.dismissToast();
 
@@ -856,7 +853,7 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
     // On a non-IMU device with all 7 default games stored, turning off the 4th visible game is blocked
     const { store: noImuStore } = createHeadlessStore({
       subentry_id: "sub_desk",
-      capabilities: { has_display: true, has_imu: false, is_round: false },
+      capabilities: { has_imu: false, is_round: false },
       config: {
         device_slug: "desk_assistant",
         kind: "device",
@@ -881,7 +878,7 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
     // Symmetric guard on an IMU device: turning off the last IMU-supported game is blocked
     const { store: imuStore } = createHeadlessStore({
       subentry_id: "sub_pocket",
-      capabilities: { has_display: true, has_imu: true, is_round: true },
+      capabilities: { has_imu: true, is_round: true },
       config: {
         device_slug: "pocket_assistant",
         kind: "device",
@@ -1183,7 +1180,7 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
     assert.deepEqual(telemRows[8], { label: "NVS flash writes", value: "4 writes (1 erases, 8 ms max)" });
   });
 
-  it("renders core_rev, firmware_outdated warning banner/badges, and screenless System overview counts", () => {
+  it("renders core_rev and firmware_outdated warning banner/badges", () => {
     const flattenTemplate = (node: unknown): string => {
       if (node === null || node === undefined || node === nothing) return "";
       if (typeof node === "string" || typeof node === "number" || typeof node === "boolean") {
@@ -1249,47 +1246,6 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
       live: { firmware_outdated: true },
     });
     assert.equal(renderFirmwareOutdatedBanner(bleStore), nothing);
-
-    // System overview reports screenless devices cleanly without hardcoding "audio"
-    const { store: screenlessStore } = createHeadlessStore({
-      system_devices: [
-        {
-          subentry_id: "sub_relay",
-          device_slug: "hallway_node",
-          title: "Hallway Node",
-          model_label: "Latter Node",
-          area_id: "hallway",
-          has_assigned_area: true,
-          area_label: "Hallway",
-          status_code: "online",
-          status_label: "Online",
-          is_online: true,
-          kind: "device",
-          has_display: false,
-          has_battery: false,
-          is_roaming: false,
-          device_group: "custom",
-          device_remote_group: "area_auto",
-          device_group_name: "Custom",
-          assigned_person: "",
-          active_area_name: "Hallway",
-          is_latter_native: true,
-          battery_level: null,
-          is_charging: false,
-          is_usb_connected: true,
-          wifi_rssi: -52,
-          ip_address: "192.168.10.40",
-          has_ble: true,
-          ble_tracked: false,
-          ble_survey_rows: [],
-          ble_packets_seen: 0,
-          is_current: true,
-        },
-      ],
-    });
-    const sysOvHtml = flattenTemplate(renderSystemOverviewView(screenlessStore));
-    assert.ok(sysOvHtml.includes("1 screenless"));
-    assert.equal(sysOvHtml.includes("1 audio"), false);
   });
 
   it("wires 3-way glass_style across Display view, Group baselines, Batch controls, and capability gates", async () => {
@@ -1317,30 +1273,9 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
       return "";
     };
 
-    // Capability gating for `glass_style` (`display`) and `do_not_disturb` (`display_or_audio`)
-    assert.equal(isCatalogItemSupported(DEVICE_PREF_SPECS_MAP.glass_style!, { has_display: true }), true);
-    assert.equal(isCatalogItemSupported(DEVICE_PREF_SPECS_MAP.glass_style!, { has_display: false }), false);
-    assert.equal(
-      isCatalogItemSupported(DEVICE_PREF_SPECS_MAP.do_not_disturb!, {
-        has_display: false,
-        has_audio: true,
-      }),
-      true,
-    );
-    assert.equal(
-      isCatalogItemSupported(DEVICE_PREF_SPECS_MAP.do_not_disturb!, {
-        has_display: true,
-        has_audio: false,
-      }),
-      true,
-    );
-    assert.equal(
-      isCatalogItemSupported(DEVICE_PREF_SPECS_MAP.do_not_disturb!, {
-        has_display: false,
-        has_audio: false,
-      }),
-      false,
-    );
+    // `glass_style` and `do_not_disturb` are supported on all Latter Devices (`always`)
+    assert.equal(isCatalogItemSupported(DEVICE_PREF_SPECS_MAP.glass_style!, {}), true);
+    assert.equal(isCatalogItemSupported(DEVICE_PREF_SPECS_MAP.do_not_disturb!, {}), true);
 
     const glassPref = {
       key: "glass_style",
@@ -1410,13 +1345,6 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
       glass_style: "Dark",
     });
 
-    // Non-display capabilities omit `#cfg-glass_style`
-    const { store: headlessStore } = createHeadlessStore({
-      capabilities: { has_display: false, has_audio: true },
-    });
-    const headlessDisplayHtml = flattenTemplate(renderDeviceDisplayView(headlessStore));
-    assert.equal(headlessDisplayHtml.includes("cfg-glass_style"), false);
-
     // 2. Group Baseline Drawer renders `Glass style` under Display tier when `include_display: true`
     const displayGroup: DeviceGroup = {
       id: "custom_display",
@@ -1434,13 +1362,6 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
     );
     assert.ok(groupDrawerHtml.includes("Glass style"));
     assert.ok(groupDrawerHtml.includes("Glass style for Bright Areas"));
-
-    // Screenless custom group omits `Glass style` in Display tier
-    const screenlessMember: SystemDeviceEntry = { ...deskMember, has_display: false };
-    const screenlessGroupHtml = flattenTemplate(
-      renderGroupBaselineDrawer(store, displayGroup, [screenlessMember], [screenlessMember]),
-    );
-    assert.equal(screenlessGroupHtml.includes("Glass style"), false);
 
     // Group overlay respects `include_display` for `glass_style` (`group_tier: "display"`)
     const payloadWithDisplayGrp = structuredClone(store.state!);
@@ -1473,10 +1394,10 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
     assert.equal(store.groups.previewBatchDetachmentCount(), 0);
   });
 
-  it("renders grouped Home screen element toggles, conditional tap actions, and display_battery gating (D-085)", () => {
+  it("renders grouped Home screen element toggles, conditional tap actions, and battery gating (D-085)", () => {
     // 1. Battery display shows all 5 new controls + Home elements / Background subsections + "None" option
     const { store: battStore } = createHeadlessStore({
-      capabilities: { has_display: true, has_battery: true, is_round: true },
+      capabilities: { has_battery: true, is_round: true },
       config: {
         home_screen_enabled: true,
         home_show_time: true,
@@ -1503,7 +1424,7 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
 
     // 2. Hiding Time / Date / Weather hides their paired tap selects; non-battery device hides Show battery
     const { store: wallStore } = createHeadlessStore({
-      capabilities: { has_display: true, has_battery: false, is_round: false },
+      capabilities: { has_battery: false, is_round: false },
       config: {
         home_screen_enabled: true,
         start_screen: "Clock Face",
@@ -1559,7 +1480,7 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
 
   it("deduplicates Wi-Fi Signal in Device System and surfaces Power & battery telemetry in Device Power", () => {
     const { store } = createHeadlessStore({
-      capabilities: { has_display: true, has_battery: true, has_power: true },
+      capabilities: { has_battery: true },
       system_devices: [
         {
           subentry_id: "sub_desk",
@@ -1806,21 +1727,9 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
     assert.ok(!unmatchedHtml.includes("media_player.desk_panel"));
   });
 
-  it("supports Device System routing, display_speaker capability gate, group drift-exempt keys, and PIN missing alert (D-090/D-091)", () => {
-    // 1. Device System route & capability gate
-    assert.equal(deviceHasView("system", { has_display: false }), true);
-    assert.equal(
-      isCatalogItemSupported({ capability: "display_speaker" }, { has_display: true, has_audio: true }),
-      true,
-    );
-    assert.equal(
-      isCatalogItemSupported({ capability: "display_speaker" }, { has_display: true, has_audio: false }),
-      false,
-    );
-    assert.equal(
-      isCatalogItemSupported({ capability: "display_speaker" }, { has_display: false, has_audio: true }),
-      false,
-    );
+  it("supports Device System routing, group drift-exempt keys, and PIN missing alert (D-090/D-091)", () => {
+    // 1. Device System route
+    assert.equal(deviceHasView("system", {}), true);
 
     // 2. Group drift-exempt brightness & alert_volume keys never detach a grouped Device to Custom
     const payload = {
@@ -1865,7 +1774,7 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
 
     // 3. Device System view renders settings_access_policy & missing-PIN warning alert
     const { store: sysStore } = createHeadlessStore({
-      capabilities: { has_display: true },
+      capabilities: {},
       config: {
         device_slug: "desk_panel",
         security_pin_policy: "auto",
@@ -2545,7 +2454,6 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
           status_label: "Online",
           is_online: true,
           kind: "device",
-          has_display: true,
           has_battery: false,
           is_roaming: false,
           device_group: "wall_panels",
@@ -2784,9 +2692,6 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
   it("renders wake-word weights, Active chip, custom cutoff sliders, and grouped Batch controls (D-096)", () => {
     const { store } = createHeadlessStore({
       capabilities: {
-        has_display: true,
-        has_voice: true,
-        has_audio: true,
         has_ble_beacon: true,
         is_roaming_device: true,
       },
@@ -3050,7 +2955,6 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
       status_label: "Online",
       is_online: true,
       kind: "device",
-      has_display: true,
       has_battery: true,
       is_roaming: true,
       device_group: "pocket_carry",

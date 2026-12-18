@@ -29,7 +29,7 @@ async def async_setup_entry(
     coordinators: list[LatterCoordinator] = list(entry.runtime_data.coordinators.values())
 
     for coordinator in coordinators:
-        if coordinator.is_ble_tag or not coordinator.has_display:
+        if coordinator.is_ble_tag:
             continue
         async_add_entities(
             [LatterScreenLight(coordinator)],

@@ -261,7 +261,7 @@ export class ToolsController implements ToolsControllerContract {
       : "—";
     const studioRev = String(info?.studio_rev ?? STUDIO_REV);
     const devs = this.store.state?.system_devices || [];
-    const displayCount = devs.filter((d) => d.kind !== "ble_tag" && d.has_display !== false).length;
+    const displayCount = devs.filter((d) => d.kind !== "ble_tag").length;
     const bleTagCount = devs.filter((d) => d.kind === "ble_tag").length;
     return [
       `Home Assistant: ${haVer}`,

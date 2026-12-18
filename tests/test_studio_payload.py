@@ -154,9 +154,8 @@ class TestEntitySections(unittest.TestCase):
             entity_sections.present_section_ids([{"id": "battery", "items": []}, "junk"]), set()
         )
         payload_src = read_py_tree("studio/payload.py")
-        self.assertIn('sec_ids = present_section_ids(esphome_inspector.get("sections"))', payload_src)
+        self.assertIn('"has_battery": coordinator.has_battery', payload_src)
         self.assertNotIn('("sleep" in sec_ids)', payload_src)
-        self.assertIn('("battery" in sec_ids)', payload_src)
         self.assertNotIn('s.get("count"', payload_src)
 
     def test_ha_wake_word_is_the_one_wake_word_control(self) -> None:
@@ -262,9 +261,9 @@ class TestStudioTimeAndCatalogLogic(unittest.TestCase):
               isCatalogItemSupported,
               overlayDevicePrefsOnSections,
             } from "./src/state/group-overlay.js";
-            const roundImuCaps = { has_display: true, is_round: true, has_imu: true };
-            const rectWallCaps = { has_display: true, is_round: false, has_imu: false };
-            const unknownImuCaps = { has_display: true };
+            const roundImuCaps = { is_round: true, has_imu: true };
+            const rectWallCaps = { is_round: false, has_imu: false };
+            const unknownImuCaps = {};
             const roundTools = TOOLS_ITEMS_CATALOG.filter((it) => isCatalogItemSupported(it, roundImuCaps)).map((it) => it.token);
             const rectTools = TOOLS_ITEMS_CATALOG.filter((it) => isCatalogItemSupported(it, rectWallCaps)).map((it) => it.token);
             const imuGames = GAMES_ITEMS_CATALOG.filter((it) => isCatalogItemSupported(it, roundImuCaps)).map((it) => it.token);
@@ -372,7 +371,7 @@ async def test_build_studio_state_payload_device_ble_tag_and_system_scopes(
     dev_payload = build_studio_state_payload(hass, coord, include_catalog=True)
     assert dev_payload["config"]["kind"] == "device"
     assert "catalog" in dev_payload
-    assert dev_payload["capabilities"]["has_display"] is True
+    assert "has_display" not in dev_payload["capabilities"]
     sys_dev_map = {d["subentry_id"]: d for d in dev_payload["system_devices"]}
     assert sys_dev_map[coord.subentry_id]["has_imu"] is coord.has_imu
     assert sys_dev_map[tag_coord.subentry_id]["has_imu"] is False
@@ -389,10 +388,10 @@ async def test_build_studio_state_payload_device_ble_tag_and_system_scopes(
     assert "catalog" not in diet_payload
     assert len(diet_payload["system_devices"]) == 2
 
-    # BLE tag payload marks kind="ble_tag" with empty hardware display sections
+    # BLE tag payload marks kind="ble_tag"
     ble_payload = build_studio_state_payload(hass, tag_coord, include_catalog=False)
     assert ble_payload["config"]["kind"] == "ble_tag"
-    assert ble_payload["capabilities"]["has_display"] is False
+    assert "has_display" not in ble_payload["capabilities"]
 
     # System-only payload (coordinator=None) works cleanly without an active device
     sys_payload = build_studio_state_payload(hass, None, include_catalog=True)
@@ -475,23 +474,21 @@ async def test_studio_payload_skip_sections_and_single_pass_optimizations(
     assert row1["model_label"] == "Apple AirTag"
     assert row2["model_label"] == "Apple AirTag"
 
-    # 4) Screenless mains-powered audio/voice device has_power=True; security_pin_policy shared control omits inverted option_labels
+    # 4) Stationary mains-powered display sets has_battery=False; security_pin_policy shared control omits inverted option_labels
     coord._runtime.hello_manifest = {
-        "display": 0,
+        "v": 1,
+        "w": 720,
+        "h": 720,
         "battery": 0,
-        "speaker": 1,
-        "mic": 1,
         "stationary": 1,
     }
-    screenless_payload = payload_mod.build_studio_state_payload(
+    wall_payload = payload_mod.build_studio_state_payload(
         hass, coord, include_catalog=False
     )
-    assert screenless_payload["capabilities"]["has_display"] is False
-    assert screenless_payload["capabilities"]["has_battery"] is False
-    assert screenless_payload["capabilities"]["has_power"] is True
+    assert wall_payload["capabilities"]["has_battery"] is False
     pin_ctrl = next(
         c
-        for c in screenless_payload["system_controls"]
+        for c in wall_payload["system_controls"]
         if c.get("pref_key") == "security_pin_policy"
     )
     assert pin_ctrl["name"] == "Perimeter security policy"

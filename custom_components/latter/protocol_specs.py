@@ -83,17 +83,11 @@ DEVICE_ENTITY_VERBS: Final[frozenset[str]] = frozenset(
 
 PrefDomain = Literal["select", "switch", "number", "text"]
 PrefCapability = Literal[
-    "display",
-    "touch",
-    "display_imu",
-    "display_battery",
-    "display_speaker",
-    "display_or_audio",
-    "hw_jpeg",
-    "mic",
-    "speaker",
-    "beacon",
+    "always",
+    "imu",
+    "battery",
     "beacon_battery",
+    "hw_jpeg",
 ]
 PrefGroupTier = Literal["behavior", "display", "interface"]
 

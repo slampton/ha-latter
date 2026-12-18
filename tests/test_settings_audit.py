@@ -213,16 +213,13 @@ async def test_sixteen_new_config_entities_gating_options_and_pruning(
     )
     assert bool(reloaded_coord.get_opt(CONF_SYNC_DEVICE_AREA)) is False
 
-    # Reconcile capability pruning: stationary wall panel with no IMU/mic prunes roaming/IMU/mic entities
+    # Reconcile capability pruning: stationary wall panel with no IMU prunes roaming/IMU entities
     reloaded_coord._runtime.hello_manifest = {
+        "v": 1,
         "w": 720,
         "h": 720,
         "shape": "square",
-        "display": 1,
-        "touch": 1,
         "imu": 0,
-        "mic": 0,
-        "spk": 1,
         "battery": 0,
         "stationary": 1,
     }
@@ -230,7 +227,7 @@ async def test_sixteen_new_config_entities_gating_options_and_pruning(
     assert ent_reg.async_get(f"select.{slug}_pickup_to_wake") is None
     assert ent_reg.async_get(f"switch.{slug}_ble_auto_switch") is None
     assert ent_reg.async_get(f"switch.{slug}_voice_follows_me") is None
-    assert ent_reg.async_get(f"switch.{slug}_wake_screen_on_assist") is None
+    assert ent_reg.async_get(f"switch.{slug}_wake_screen_on_assist") is not None
     assert ent_reg.async_get(f"select.{slug}_screensaver_mode") is not None
 
 

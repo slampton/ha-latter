@@ -120,41 +120,6 @@ def manifest_is_wearable(manifest: Mapping[str, Any]) -> bool:
     return manifest_flag(manifest, "wearable") == 1
 
 
-def manifest_has_display(manifest: Mapping[str, Any]) -> bool:
-    """Return False only when the manifest reports `display == 0` (a screenless node)."""
-    return manifest_flag(manifest, "display") != 0
-
-
-def manifest_has_touch(manifest: Mapping[str, Any]) -> bool:
-    """Return False when the manifest reports `display == 0` or `touch == 0`."""
-    return manifest_has_display(manifest) and manifest_flag(manifest, "touch") != 0
-
-
-def manifest_has_mic(manifest: Mapping[str, Any]) -> bool:
-    """Return False when the manifest reports `mic == 0`, or omits `mic` with `audio` null/0."""
-    mic_flag = manifest_flag(manifest, "mic")
-    if mic_flag is not None:
-        return mic_flag != 0
-    if "audio" in manifest and manifest["audio"] is None:
-        return False
-    return manifest_flag(manifest, "audio") != 0
-
-
-def manifest_has_speaker(manifest: Mapping[str, Any]) -> bool:
-    """Return False when the manifest reports `spk == 0`, or omits `spk` with `audio` null/0."""
-    spk_flag = manifest_flag(manifest, "spk")
-    if spk_flag is not None:
-        return spk_flag != 0
-    if "audio" in manifest and manifest["audio"] is None:
-        return False
-    return manifest_flag(manifest, "audio") != 0
-
-
-def manifest_has_audio(manifest: Mapping[str, Any]) -> bool:
-    """Return True when the hardware exposes a microphone or speaker."""
-    return manifest_has_mic(manifest) or manifest_has_speaker(manifest)
-
-
 def manifest_has_imu(manifest: Mapping[str, Any]) -> bool:
     """Return True when the hardware exposes an active motion IMU (non-stationary `imu == 1`)."""
     if not manifest:
@@ -174,21 +139,20 @@ def manifest_has_battery(manifest: Mapping[str, Any]) -> bool:
 
 def manifest_is_round(manifest: Mapping[str, Any]) -> bool:
     """Return True when the hardware display shape is circular."""
-    if not manifest_has_display(manifest):
-        return False
     return str(manifest.get("shape") or "circle").strip().lower() == "circle"
 
 
 def manifest_video_caps(manifest: Mapping[str, Any]) -> dict[str, Any]:
     """Parse hardware manifest `video` capabilities with conservative defaults."""
-    has_disp = manifest_has_display(manifest)
+    if "video" in manifest and manifest.get("video") is None:
+        return {"hw_jpeg": False, "max_w": 0, "max_h": 0, "max_fps": 0, "grid_fps": 0}
     has_batt = manifest_has_battery(manifest)
 
     raw_video = manifest.get("video")
-    default_w = (int(manifest.get("w") or _DEFAULT_DISPLAY_DIM) & ~15) if has_disp else 0
-    default_h = (int(manifest.get("h") or _DEFAULT_DISPLAY_DIM) & ~15) if has_disp else 0
+    default_w = int(manifest.get("w") or _DEFAULT_DISPLAY_DIM) & ~15
+    default_h = int(manifest.get("h") or _DEFAULT_DISPLAY_DIM) & ~15
     if isinstance(raw_video, Mapping):
-        hw_jpeg = has_disp and bool(int(raw_video.get("hw_jpeg") or 0))
+        hw_jpeg = bool(int(raw_video.get("hw_jpeg") or 0))
         raw_max_w = raw_video.get("max_w")
         raw_max_h = raw_video.get("max_h")
         max_w = int(raw_max_w) if raw_max_w is not None else default_w
@@ -206,20 +170,16 @@ def manifest_video_caps(manifest: Mapping[str, Any]) -> dict[str, Any]:
         max_fps = 5
         grid_fps = 2
 
-    if not has_disp:
-        max_w = 0
-        max_h = 0
-    else:
-        max_w = (
-            max(_MIN_VIDEO_DIM, (max_w // _MACROBLOCK_ALIGN) * _MACROBLOCK_ALIGN)
-            if max_w > 0
-            else _DEFAULT_ALIGNED_DIM
-        )
-        max_h = (
-            max(_MIN_VIDEO_DIM, (max_h // _MACROBLOCK_ALIGN) * _MACROBLOCK_ALIGN)
-            if max_h > 0
-            else _DEFAULT_ALIGNED_DIM
-        )
+    max_w = (
+        max(_MIN_VIDEO_DIM, (max_w // _MACROBLOCK_ALIGN) * _MACROBLOCK_ALIGN)
+        if max_w > 0
+        else _DEFAULT_ALIGNED_DIM
+    )
+    max_h = (
+        max(_MIN_VIDEO_DIM, (max_h // _MACROBLOCK_ALIGN) * _MACROBLOCK_ALIGN)
+        if max_h > 0
+        else _DEFAULT_ALIGNED_DIM
+    )
 
     return {
         "hw_jpeg": hw_jpeg,
@@ -241,14 +201,6 @@ def manifest_supports_hw_jpeg(manifest: Mapping[str, Any]) -> bool:
 
 LATTER_CONTRACT_ACTION_SUFFIXES: Final[tuple[str, ...]] = (
     "_latter_push_v1",
-    "_latter_device_command",
-    "_latter_set_slots",
-    "_latter_set_music_lyrics",
-    "_latter_set_calendar_view",
-    "_latter_show_notification",
-    "_latter_ping",
-    "_latter_set_beacon_uuid",
-    "_latter_factory_reset",
 )
 
 
@@ -363,12 +315,7 @@ def is_latter_compatible_esphome_device(
             return True
 
     model_str = f"{device.model or ''} {device.sw_version or ''}".lower()
-    if "latter" in model_str:
-        return True
-    return (
-        find_device_entity_by_suffix(hass, device, "update", ("_project_firmware",))
-        is not None
-    )
+    return "latter" in model_str
 
 
 def find_esphome_device_by_mac(
@@ -419,7 +366,6 @@ def read_device_hardware_manifest(
     if isinstance(cached_manifest, dict) and (
         ("w" in cached_manifest and "h" in cached_manifest)
         or "core_rev" in cached_manifest
-        or "display" in cached_manifest
     ):
         return dict(cached_manifest)
     return {}
@@ -474,7 +420,6 @@ def get_discovered_latter_devices(
         hw_defs = compute_hardware_defaults(
             manifest,
             esp_area_id=esp_area_id,
-            has_native_slots=bool(esphome_service(hass, dev.id, "latter_set_slots")),
             has_ble_beacon=isinstance(manifest.get("beacon"), Mapping),
         )
         raw_model = str(dev.model or "").strip()

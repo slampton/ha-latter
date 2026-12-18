@@ -808,7 +808,6 @@ async def test_wave4_pinned_slots_task_uses_tracked_background_task() -> None:
     fake_coord = SimpleNamespace(
         _cleaned_up=False,
         is_ble_tag=False,
-        has_display=True,
         device_slug="desk_panel",
         hass=SimpleNamespace(
             async_create_task=MagicMock(

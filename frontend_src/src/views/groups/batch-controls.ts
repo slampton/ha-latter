@@ -431,7 +431,7 @@ export function renderBatchControlsCard(
       : store.t("batch.apply_to_n", { count: fmtNumber(matchingDevs.length, store.hass, 0) });
 
   const renderBatchCopyListsSection = (): TemplateResult | typeof nothing => {
-    if (!latterDevices.length || !matchingDevs.some((d) => d.has_display !== false)) {
+    if (!latterDevices.length || !matchingDevs.length) {
       return nothing;
     }
     return html`<div class="settings-list">
@@ -610,7 +610,7 @@ export function renderBatchControlsCard(
                   const hasCopyBlock =
                     cat.id === "interface" &&
                     latterDevices.length > 0 &&
-                    matchingDevs.some((d) => d.has_display !== false);
+                    matchingDevs.length > 0;
                   if (!hasAnyRow && !hasCopyBlock) return nothing;
                   const isOpen = store.openBatchCategories.has(cat.id);
                   return html`<details

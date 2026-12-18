@@ -166,7 +166,6 @@ export class BatchController {
     );
     if (!dev) return undefined;
     return {
-      has_display: dev.has_display,
       has_imu: dev.has_imu,
       has_battery: dev.has_battery,
       has_ble_beacon: dev.has_ble,

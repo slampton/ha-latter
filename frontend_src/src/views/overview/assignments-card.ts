@@ -21,7 +21,6 @@ export function renderOverviewAssignmentsCard(
   const { curDevEntry, isBleOnly } = opts;
   const data = store.state;
   const cfg = data?.config || {};
-  const caps = data?.capabilities || {};
 
   const effBleCat = String(cfg.effective_ble_category || curDevEntry?.ble_category || "ble_tag");
   const rawBleCat = String(cfg.ble_category || "auto").trim().toLowerCase();
@@ -135,7 +134,7 @@ export function renderOverviewAssignmentsCard(
         onChange: (val) =>
           store.entity.stageDeviceSetting("assigned_person", val, "cfg-assigned_person"),
       })}
-      ${!isBleOnly && caps.has_display
+      ${!isBleOnly
         ? renderSettingsRow({
             label: store.t("dev_overview.remote_group_label"),
             description: store.t("dev_overview.remote_group_desc"),

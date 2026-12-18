@@ -45,11 +45,11 @@ Selects `entity_id` (`media_player.*`, required) as the device's active speaker.
 
 ### `latter.reset_device`
 Admin-only action that resets `target_device` (**required**; never falls back to a default device):
-- `device_settings` (`true` default): calls `esphome.<node>_latter_factory_reset` (erases saved on-device NVS preferences and restarts while keeping compiled Wi-Fi and API pairing; requires firmware core rev `2026121601+`).
+- `device_settings` (`true` default): calls `esphome.<node>_latter_factory_reset` (erases saved on-device NVS preferences and restarts while keeping compiled Wi-Fi and API pairing; requires firmware core rev `2026121801+`).
 - `latter_options` (`true` default): resets Studio per-device settings back to onboarding defaults while preserving the bound ESPHome device, MAC, slug, and Music Assistant player link.
 
 ### `latter.navigate`
-Switches one or more Latter displays to any canonical Protocol v1 page or subpage route (`home`, `app:home`, `app:settings`, `quick_actions`, or any route token from `catalogs.shortcut_routes` such as `cameras:grid`, `weather:forecast`, `music:lyrics`, `home_hub:thermostat`, `area:light`, `time:timers`, or `settings:display|interface|audio|power|presence|system|update|info`; requires firmware core rev `2026121601+`).
+Switches one or more Latter displays to any canonical Protocol v1 page or subpage route (`home`, `app:home`, `app:settings`, `quick_actions`, or any route token from `catalogs.shortcut_routes` such as `cameras:grid`, `weather:forecast`, `music:lyrics`, `home_hub:thermostat`, `area:light`, `time:timers`, or `settings:display|interface|audio|power|presence|system|update|info`; requires firmware core rev `2026121801+`).
 
 | Field | Type | Default | Notes |
 | :--- | :--- | :--- | :--- |
@@ -73,7 +73,7 @@ Bound ESPHome displays emit compact chunked frames on `sensor.<node>_system_rpc_
 
 | Category | Wire RPC Method | Summary |
 | :--- | :--- | :--- |
-| **Lifecycle & Telemetry** | `device_hello` | Registers `contract=1`, `boot_id`, Hardware Manifest v2, `prefs_seq`, and `dirty_prefs`, mints a per-boot HMAC PIN session key, and pushes fresh Protocol v1 domains. |
+| **Lifecycle & Telemetry** | `device_hello` | Registers `contract=1`, `boot_id`, Hardware Manifest v1, `prefs_seq`, and `dirty_prefs`, mints a per-boot HMAC PIN session key, and pushes fresh Protocol v1 domains. |
 | | `device_telemetry` | Streams on-demand internal SRAM, PSRAM low-water, BLE radio state, profiler state, and `[PROF:LINK]` metrics into Studio's `live.telemetry`. |
 | | `display_state` | Reports live `power_state`, `brightness_pct`, and `screensaver_active` for `light.<slug>_screen` and `switch.<slug>_screensaver`. |
 | | `timer_alarm_state` | Reports `timer_running`, `timer_paused`, `remaining_sec`, `ringing`, and stopwatch state for Tier 2 timer/alarm entities and Studio Overview. |

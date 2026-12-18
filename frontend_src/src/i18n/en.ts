@@ -122,7 +122,6 @@ export const EN_STRINGS = {
   "status.charging": "Charging",
   "status.plugged_in": "Plugged in",
   "status.on_battery": "On battery",
-  "status.always_on": "Always on",
   "status.sleep_wake_active": "Sleep & wake active",
   "status.stationary": "Stationary",
   "status.roaming": "Roaming",
@@ -236,8 +235,6 @@ export const EN_STRINGS = {
   "sys_overview.phones_many": "{count} phones",
   "sys_overview.ble_tags_one": "1 BLE tag",
   "sys_overview.ble_tags_many": "{count} BLE tags",
-  "sys_overview.screenless_one": "1 screenless",
-  "sys_overview.screenless_many": "{count} screenless",
   "sys_overview.open_device": "Open Device",
   "sys_overview.discovered_banner_title": "Hardware ready to adopt",
   "sys_overview.discovered_banner_one":
