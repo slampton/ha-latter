@@ -35,7 +35,8 @@ NEGATIVE_CACHE_TTL_SECONDS: Final[float] = 300.0
 _MAX_LYRICS_CACHE_ENTRIES: Final[int] = 64
 _MIN_RELEASE_YEAR: Final[int] = 1000
 _MAX_RELEASE_YEAR: Final[int] = 2999
-_MAX_TRACK_KEY_BYTES: Final[int] = 160
+_MAX_TRACK_TITLE_BYTES: Final[int] = 96
+_MAX_TRACK_ARTIST_BYTES: Final[int] = 64
 _MAX_LYRIC_LINE_BYTES: Final[int] = 200
 _SEARCH_ARTIST_IDX: Final[int] = 2
 _SEARCH_ALBUM_IDX: Final[int] = 3
@@ -453,10 +454,10 @@ async def _search_library_track_lyrics(
 
 def build_lyrics_track_key(title: str, artist: str) -> str:
     """Build an escaped `title|artist` track key matching firmware `build_music_track_key()`."""
-    clean_title = str(title or "").strip()
+    clean_title = utf8_safe_truncate(str(title or "").strip(), _MAX_TRACK_TITLE_BYTES)
     if not clean_title:
         return ""
-    clean_artist = str(artist or "").strip()
+    clean_artist = utf8_safe_truncate(str(artist or "").strip(), _MAX_TRACK_ARTIST_BYTES)
     return f"{escape_proto_subfield(clean_title)}|{escape_proto_subfield(clean_artist)}"
 
 
@@ -699,9 +700,7 @@ async def async_push_music_lyrics(
     if esphome_action is None:
         return False
 
-    clean_key = utf8_safe_truncate(
-        _UNSAFE_CTRL_RE.sub(" ", str(track_key or "")).strip(), _MAX_TRACK_KEY_BYTES
-    )
+    clean_key = _UNSAFE_CTRL_RE.sub(" ", str(track_key or "")).strip()
     encoded_rows: list[str] = []
     for row in list(lines)[:MAX_LYRIC_LINES]:
         t_ms = safe_int(row.get("t_ms", -1), -1)
@@ -721,7 +720,7 @@ async def async_push_music_lyrics(
                 if (
                     push_seq != coordinator.lyrics_push_seq
                     or getattr(coordinator, "is_cleaned_up", False)
-                    or coordinator.is_rpc_outbox_unavailable()
+                    or coordinator.is_transport_unavailable()
                 ):
                     return False
                 chunk_slice = encoded_rows[

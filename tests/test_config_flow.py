@@ -632,7 +632,7 @@ async def test_fresh_auto_adoption_resolves_desk_wrist_pocket_on_hello(
         MIN_FIRMWARE_CORE_REV,
     )
     from custom_components.latter.hub_registry import DOMAIN_DATA_KEY
-    from custom_components.latter.identity import peek_outbox_hello_manifest
+    from custom_components.latter.identity import peek_unbound_hello_manifest
 
     # Empty domain data early return in _seed_global_defaults
     saved_dd = hass.data.pop(DOMAIN_DATA_KEY, None)
@@ -644,7 +644,7 @@ async def test_fresh_auto_adoption_resolves_desk_wrist_pocket_on_hello(
 
     entry, _sys_obj, _coord = await setup_latter_hub(hass)
 
-    # 1) Live compact single-part `device_hello` (<=255 chars HA state limit) is peeked directly on fresh adoption
+    # 1) Live unbound `esphome.latter_rpc` `device_hello` event is cached and peeked directly on fresh adoption
     desk_live, _ = make_esphome_device(
         hass,
         slug="desk_live",
@@ -664,15 +664,15 @@ async def test_fresh_auto_adoption_resolves_desk_wrist_pocket_on_hello(
         "stationary": 1,
     }
     hello_env = json.dumps(
-        {"method": "device_hello", "params": {"manifest": compact_manifest}},
+        {"s": "device_hello", "d": {"manifest": compact_manifest}},
         separators=(",", ":"),
     )
-    hass.states.async_set(
-        "sensor.desk_live_system_rpc_outbox",
-        f"deadbeef:1:1/1|{hello_env}",
-        {},
+    hass.bus.async_fire(
+        "esphome.latter_rpc",
+        {"device_id": desk_live.id, "p": f"deadbeef:1|{hello_env}"},
     )
-    assert peek_outbox_hello_manifest(hass, desk_live.id) == compact_manifest
+    await hass.async_block_till_done()
+    assert peek_unbound_hello_manifest(hass, desk_live.id) == compact_manifest
     merged_live = _apply_onboarding_profile_and_defaults(
         hass,
         desk_live,

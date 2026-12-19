@@ -98,6 +98,11 @@ CALENDAR_WINDOW_DESC_MAX: Final = 160
 _DEVICE_PREFS_BODY_NAMES: Final[tuple[str, ...]] = tuple(
     str(f["name"]) for f in PROTOCOL_V1_DATA["domains"]["device_prefs"]["fields"]
 )
+_DOMAIN_FIELD_COUNTS: Final[dict[str, int]] = {
+    dom: len(spec.get("fields", ()))
+    for dom, spec in PROTOCOL_V1_DATA.get("domains", {}).items()
+    if isinstance(spec, Mapping)
+}
 _UNESCAPE_MAP: Final[dict[str, str]] = {"\\": "\\", "p": "|", "s": ";"}
 
 
@@ -196,8 +201,8 @@ def sanitize_proto_subfield(val: object, max_len: int | None = None) -> str:
         s = " ".join(text.translate(_ASCII_CTRL_TRANS).split())
     else:
         s = " ".join("".join(" " if _is_control_or_sep_char(ch) else ch for ch in text).split())
-    if max_len is not None and len(s) > max_len:
-        s = s[:max_len].rstrip()
+    if max_len is not None and len(s.encode("utf-8")) > max_len:
+        s = utf8_safe_truncate(s, max_len).rstrip()
     return s.replace("\\", "\\\\").replace("|", "\\p").replace(";", "\\s")
 
 
@@ -523,7 +528,9 @@ def _sanitize_window_field(val: object, max_len: int | None = None) -> str:
     if isinstance(val, bool):
         return "1" if val else "0"
     s = " ".join("".join(" " if _is_control_or_sep_char(ch) else ch for ch in str(val)).split())
-    return s[:max_len].rstrip() if max_len is not None and len(s) > max_len else s
+    if max_len is not None and len(s.encode("utf-8")) > max_len:
+        return utf8_safe_truncate(s, max_len).rstrip()
+    return s
 
 
 def pack_calendar_window_chunks(
@@ -618,7 +625,12 @@ class DomainPayloadPacker:
         return cur_rev
 
     def pack(self, domain: str, *fields: object) -> tuple[int, str]:
-        """Pack domain fields with content-hashed per-domain revision."""
+        """Pack domain fields with content-hashed per-domain revision and schema arity check."""
+        expected_len = _DOMAIN_FIELD_COUNTS.get(domain)
+        if expected_len is not None and len(fields) != expected_len:
+            raise ValueError(
+                f"Protocol v1 domain {domain!r} expects {expected_len} body fields, got {len(fields)}"
+            )
         body = FIELD_SEP.join(sanitize_proto_field(f) for f in fields)
         digest = hashlib.sha256(body.encode("utf-8")).hexdigest()[:16]
         cur_rev = self._bump_or_keep_rev(domain, digest)
@@ -725,7 +737,7 @@ def pack_device_prefs_fields(
     acked_boot_id: int = 0,
     acked_client_seq: int = 0,
 ) -> tuple[Any, ...]:
-    """Return the ordered body fields (`indices 3..100`) for Protocol v1 `device_prefs`."""
+    """Return the ordered body fields (`indices 3..96`) for Protocol v1 `device_prefs`."""
     home_enabled = bool(resolve_device_pref_value(cfg, "home_screen_enabled"))
     clean_hex = str(custom_color_hex or "").strip().upper()
     if clean_hex and not _HEX_RGB_RE.fullmatch(clean_hex):

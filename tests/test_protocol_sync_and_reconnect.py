@@ -75,8 +75,8 @@ async def test_protocol_v1_device_prefs_cumulative_ack_and_save_custom_color(
 ) -> None:
     """Verify cumulative (acked_boot_id, acked_client_seq) across hello, set_device_prefs, and save_custom_color."""
     _entry, _sys_obj, coord = await setup_latter_hub(hass)
-    assert STUDIO_REV == 71
-    assert MIN_FIRMWARE_CORE_REV == 2026121802
+    assert STUDIO_REV == 72
+    assert MIN_FIRMWARE_CORE_REV == 2026121803
 
     manifest_json = json.dumps(
         {
@@ -346,6 +346,7 @@ async def test_area_reset_sticky_reconnect_optimistic_guard_media_zero_and_feeds
     )
     fake_tracker = MagicMock()
     fake_tracker.current_area_id = "kitchen"
+    fake_tracker.packets_seen = 1
     orig_tracker = coord._ble_tracker
     coord._ble_tracker = fake_tracker
     try:
@@ -599,7 +600,7 @@ async def test_studio_ble_dirty_rev_notifications_offline_status_and_controls_si
         device_id=coord.esphome_device_id,
     )
     hass.states.async_set(f"update.{slug}_firmware", "on")
-    with patch.object(coord, "is_rpc_outbox_unavailable", return_value=True):
+    with patch.object(coord, "is_transport_unavailable", return_value=True):
         payload = build_studio_state_payload(hass, coord, include_catalog=False)
     dev_row = next(
         d for d in payload["system_devices"] if d["subentry_id"] == coord.subentry_id

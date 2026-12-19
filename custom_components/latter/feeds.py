@@ -68,6 +68,16 @@ def _opt_float(val: Any) -> float | None:
         return None
 
 
+def _opt_int_deg(val: Any) -> int | None:
+    """Parse an optional solar angle rounded to whole degrees to suppress sub-degree wire chatter."""
+    if val is None or isinstance(val, bool):
+        return None
+    try:
+        return round(float(val))
+    except (ValueError, TypeError):
+        return None
+
+
 def compute_moon_phase(utc_timestamp_s: float) -> str:
     """Compute the canonical 8-bucket Home Assistant moon phase for `utc_timestamp_s`."""
     frac = ((float(utc_timestamp_s) - _REF_NEW_MOON_UTC_S) / _SYNODIC_MONTH_S) % 1.0
@@ -91,8 +101,8 @@ def read_sun_and_moon_fields(hass: HomeAssistant) -> dict[str, Any]:
 
     return {
         "sun_state": ha_value(sun_obj.state) if sun_obj is not None else "",
-        "sun_elevation": _opt_float(sun_attrs.get("elevation")),
-        "sun_azimuth": _opt_float(sun_attrs.get("azimuth")),
+        "sun_elevation": _opt_int_deg(sun_attrs.get("elevation")),
+        "sun_azimuth": _opt_int_deg(sun_attrs.get("azimuth")),
         "sun_next_rising": ha_value(sun_attrs.get("next_rising")),
         "sun_next_setting": ha_value(sun_attrs.get("next_setting")),
         "moon_phase": moon_val,

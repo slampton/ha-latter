@@ -280,8 +280,9 @@ async def test_verify_settings_pin_rpc_ok_denied_locked_and_no_pin(
     _entry, sys_obj, coord = await setup_latter_hub(hass)
     sent_cmds: list[str] = []
 
-    async def _capture_cmd(cmd: str, **_kwargs: Any) -> None:
+    async def _capture_cmd(cmd: str, **_kwargs: Any) -> bool:
         sent_cmds.append(cmd)
+        return True
 
     coord.async_send_device_command = AsyncMock(side_effect=_capture_cmd)  # type: ignore[method-assign]
 
@@ -294,6 +295,7 @@ async def test_verify_settings_pin_rpc_ok_denied_locked_and_no_pin(
     # 2. Configure Device PIN and mint session key -> valid wrapped PIN returns ok
     pin_hash = hash_security_pin("2468")
     coord.update_device_config({**coord.device_data, CONF_SECURITY_PIN_HASH: pin_hash})
+    assert await coord.async_provision_pin_session_key() is True
     nonce = 0
 
     def _wrap(pin: str) -> str:

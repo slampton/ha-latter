@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from datetime import date, datetime, timedelta
-import json
 import logging
 from types import SimpleNamespace
 from typing import Any
@@ -56,8 +55,7 @@ from custom_components.latter.services.rpc_dispatcher import (
 )
 from custom_components.latter.services.rpc_receiver import (
     DEDUP_HISTORY_LIMIT,
-    PARTIAL_TTL_SECONDS,
-    RpcReassembler,
+    RpcDeduplicator,
     parse_rpc_frame,
 )
 from custom_components.latter.services.rpc_slots import (
@@ -228,59 +226,35 @@ def test_rpc_slots_parsers_and_receiver_frame_reassembler_edge_cases() -> None:
     ]
 
     # 7. rpc_receiver header & envelope validation
-    assert parse_rpc_frame("onlytwo:1|{}") is None
-    assert parse_rpc_frame("a1b2:notint:1/1|{}") is None
-    assert parse_rpc_frame("a1b2:1:x/1|{}") is None
-    assert parse_rpc_frame("a1b2:1:1/y|{}") is None
-    assert parse_rpc_frame("a1b2:0:1/1|{}") is None
+    assert parse_rpc_frame("onlyone|{}") is None
+    assert parse_rpc_frame("a1b2:notint|{}") is None
+    assert parse_rpc_frame("a1b2:1:1/1|{}") is None
+    assert parse_rpc_frame("zzzz:1|{}") is None
+    assert parse_rpc_frame("a1b2:0|{}") is None
 
-    reassembler = RpcReassembler()
-    assert reassembler.feed("a1b2:1:1/1|{bad_json", now_mono=10.0) is None
-    assert reassembler.feed("a1b2:2:1/1|[1,2,3]", now_mono=10.0) is None
-    assert reassembler.feed('a1b2:3:1/1|{"s":""}', now_mono=10.0) is None
-    assert reassembler.feed('a1b2:4:1/1|{"s":"caf\u00e9"}', now_mono=10.0) is None
-    assert reassembler.feed('a1b2:5:1/1|{"s":"latter.device_hello"}', now_mono=10.0) == (
+    dedup = RpcDeduplicator()
+    assert dedup.feed("a1b2:1|{bad_json") is None
+    assert dedup.feed("a1b2:2|[1,2,3]") is None
+    assert dedup.feed('a1b2:3|{"s":""}') is None
+    assert dedup.feed('a1b2:4|{"s":"caf\u00e9"}') is None
+    assert dedup.feed('a1b2:5|{"s":"latter.device_hello"}') == (
         "device_hello",
         {},
     )
-    assert reassembler.feed('a1b2:6:1/1|{"s":"device_hello","d":["bad"]}', now_mono=10.0) is None
+    assert dedup.feed('a1b2:6|{"s":"device_hello","d":["bad"]}') is None
 
-    # 8. Inflight partial TTL pruning (_prune): tolerates transient multi-second Wi-Fi stalls (45 s TTL)
-    assert PARTIAL_TTL_SECONDS == 45.0
-    assert reassembler.feed('a1b2:7:1/2|{"s":"device', now_mono=20.0) is None
-    assert ("a1b2", 7) in reassembler._inflight
-    assert reassembler.feed('a1b2:7:2/2|_hello"}', now_mono=40.0) == ("device_hello", {})
-    assert ("a1b2", 7) not in reassembler._inflight
+    # 8. boot_id rollover clears completed history cleanly
+    assert dedup.feed('c0de:1|{"s":"device_hello"}') == ("device_hello", {})
+    assert dedup._last_boot_id == "c0de"
+    assert list(dedup._completed.keys()) == [("c0de", 1)]
 
-    assert reassembler.feed('a1b2:17:1/2|{"s":"device', now_mono=20.0) is None
-    assert ("a1b2", 17) in reassembler._inflight
-    assert (
-        reassembler.feed(
-            'a1b2:8:1/1|{"s":"device_hello"}',
-            now_mono=20.0 + PARTIAL_TTL_SECONDS + 2.0,
-        )
-        == ("device_hello", {})
-    )
-    assert ("a1b2", 17) not in reassembler._inflight
-
-    # 9. seed_silent across a boot_id rollover clears inflight & completed history
-    assert reassembler.feed('a1b2:9:1/2|{"s":"part', now_mono=50.0) is None
-    assert ("a1b2", 9) in reassembler._inflight
-    reassembler.seed_silent('c0de:1:1/1|{"s":"device_hello"}')
-    assert reassembler._last_boot_id == "c0de"
-    assert reassembler._inflight == {}
-    assert list(reassembler._completed.keys()) == [("c0de", 1)]
-
-    # 10. Completed dedup history eviction beyond DEDUP_HISTORY_LIMIT
+    # 9. Completed dedup history eviction beyond DEDUP_HISTORY_LIMIT
     for seq in range(2, DEDUP_HISTORY_LIMIT + 6):
-        res = reassembler.feed(
-            f'c0de:{seq}:1/1|{{"s":"device_hello"}}',
-            now_mono=100.0 + seq,
-        )
+        res = dedup.feed(f'c0de:{seq}|{{"s":"device_hello"}}')
         assert res == ("device_hello", {})
-    assert len(reassembler._completed) == DEDUP_HISTORY_LIMIT
-    assert ("c0de", 1) not in reassembler._completed
-    assert ("c0de", DEDUP_HISTORY_LIMIT + 5) in reassembler._completed
+    assert len(dedup._completed) == DEDUP_HISTORY_LIMIT
+    assert ("c0de", 1) not in dedup._completed
+    assert ("c0de", DEDUP_HISTORY_LIMIT + 5) in dedup._completed
 
 
 async def test_rpc_dispatcher_standalone_singletons_and_calendar_feature_defaults(
@@ -464,7 +438,7 @@ async def test_rpc_slots_calendar_window_and_crud_edge_cases(
         lambda call: created_svc_calls.append(dict(call.data)),
     )
 
-    # Auto-resolve first writable calendar and execute timed service-call create with location & description
+    # Auto-resolve first writable calendar and execute timed service-call create with location
     await async_execute_calendar_create_event(
         hass,
         coord,
@@ -473,7 +447,6 @@ async def test_rpc_slots_calendar_window_and_crud_edge_cases(
             "start_date_time": "2026-11-22 10:00:00",
             "end_date_time": "2026-11-22 11:00:00",
             "location": "Main Hall",
-            "description": "Review Site milestones",
         },
     )
     assert len(created_svc_calls) == 1
@@ -481,7 +454,6 @@ async def test_rpc_slots_calendar_window_and_crud_edge_cases(
     assert created_svc_calls[0]["start_date_time"] == "2026-11-22 10:00:00"
     assert created_svc_calls[0]["end_date_time"] == "2026-11-22 11:00:00"
     assert created_svc_calls[0]["location"] == "Main Hall"
-    assert created_svc_calls[0]["description"] == "Review Site milestones"
 
     # Invalid rrule raises ServiceValidationError
     with pytest.raises(ServiceValidationError) as exc_rr:
@@ -496,7 +468,7 @@ async def test_rpc_slots_calendar_window_and_crud_edge_cases(
         )
     assert exc_rr.value.translation_key == "not_supported"
 
-    # Valid rrule with entity-level async_create_event forwards description
+    # Valid rrule with entity-level async_create_event forwards location and rrule
     entity_created: list[dict[str, Any]] = []
 
     class _CalEntityStub:
@@ -515,13 +487,14 @@ async def test_rpc_slots_calendar_window_and_crud_edge_cases(
             "calendar_entity": "calendar.site_schedule",
             "summary": "Weekly Standup",
             "rrule": "FREQ=WEEKLY",
-            "description": "Bring status updates",
+            "location": "Studio B",
             "start_date_time": "2026-11-23 09:00:00",
             "end_date_time": "2026-11-23 09:30:00",
         },
     )
     assert len(entity_created) == 1
-    assert entity_created[0]["description"] == "Bring status updates"
+    assert entity_created[0]["rrule"] == "FREQ=WEEKLY"
+    assert entity_created[0]["location"] == "Studio B"
 
     # Delete validation error (missing uid or non-deletable calendar)
     hass.data.pop("calendar", None)
@@ -1007,12 +980,9 @@ async def test_rpc_dispatcher_perimeter_media_browse_area_and_palette_edges(
         await dispatcher.async_dispatch(coord, RPC_CALENDAR_FETCH, {"req_id": 12, "days": 14})
         refresh_spy.assert_awaited_once_with(days=30, exclude_subentry_id=coord.subentry_id)
 
-    # 10. save_custom_color updates an existing custom color entry's name in place without duplicating
+    # 10. save_custom_color deduplicates repeated hex entries using canonical `Custom (#RRGGBB)` label
     await dispatcher.async_dispatch(
-        coord, RPC_SAVE_CUSTOM_COLOR, {"hex_color": "#445566", "name": "Slate"}
-    )
-    await dispatcher.async_dispatch(
-        coord, RPC_SAVE_CUSTOM_COLOR, {"hex_color": "#445566", "name": "Storm Slate"}
+        coord, RPC_SAVE_CUSTOM_COLOR, {"hex_color": "#445566"}
     )
     await dispatcher.async_dispatch(
         coord, RPC_SAVE_CUSTOM_COLOR, {"hex_color": "#445566"}
@@ -1020,7 +990,7 @@ async def test_rpc_dispatcher_perimeter_media_browse_area_and_palette_edges(
     colors = get_global_config(hass).get(CONF_CUSTOM_COLORS)
     assert isinstance(colors, list)
     matching = [c for c in colors if c.get("hex") == "#445566"]
-    assert matching == [{"name": "Storm Slate", "hex": "#445566"}]
+    assert matching == [{"name": "Custom (#445566)", "hex": "#445566"}]
 
     # 11. get_rpc_dispatcher recreates dispatcher on sys_obj if missing/invalid
     sys_obj.rpc_dispatcher = "corrupted"
@@ -1042,39 +1012,46 @@ async def test_rpc_dispatcher_perimeter_media_browse_area_and_palette_edges(
 async def test_rpc_receiver_registry_remove_state_remove_and_dispatch_error(
     hass: Any, setup_latter_hub: Any, caplog: Any
 ) -> None:
-    """Exercise rpc_receiver dispatch error logging, state removal, unknown registry action, and entity removal."""
+    """Exercise rpc_receiver dispatch error logging, fallback entity state removal, and registry events."""
+    from tests.helpers import fire_latter_rpc
+
     entry, _sys_obj, coord = await setup_latter_hub(hass)
     receiver = coord._rpc_receiver
     assert receiver is not None
-    rpc_eid = receiver.tracked_entity_id
-    assert rpc_eid is not None
+    dev_id = receiver.bound_esphome_device_id
+    assert dev_id == coord.esphome_device_id
 
     # 1. Dispatch error inside _async_safe_dispatch logs warning cleanly
-    bad_color_env = json.dumps(
-        {"s": "save_custom_color", "d": {"hex_color": "#ZZZZZZ"}},
-        separators=(",", ":"),
-    )
     with caplog.at_level(logging.WARNING):
-        hass.states.async_set(rpc_eid, f"d00d:1:1/1|{bad_color_env}")
+        fire_latter_rpc(hass, str(dev_id), "d00d", 1, "save_custom_color", {"hex_color": "#ZZZZZZ"})
         await hass.async_block_till_done()
     assert "Bound RPC 'save_custom_color' from device 'pocket_assistant' failed:" in caplog.text
 
-    # 2. Removing the state fires state_changed with new_state=None and returns cleanly
-    hass.states.async_remove(rpc_eid)
-    await hass.async_block_till_done()
-    assert receiver.tracked_entity_id == rpc_eid
+    # 2. Fallback entity availability mode handles state removal, unknown registry action, and entity removal
+    esp_entry = hass.config_entries.async_get_entry(f"esp_entry_{coord.device_slug}")
+    assert esp_entry is not None
+    orig_rt = esp_entry.runtime_data
+    fallback_eid = f"button.{coord.device_slug}_actions_restart_device"
+    try:
+        esp_entry.runtime_data = None
+        receiver.rebind()
+        assert receiver._tracked_avail_entity_id == fallback_eid
 
-    # 3. Unknown entity-registry event action returns early
-    receiver._async_on_entity_registry_updated(
-        Event(er.EVENT_ENTITY_REGISTRY_UPDATED, {"action": "noop", "entity_id": rpc_eid})
-    )
-    assert receiver.tracked_entity_id == rpc_eid
+        hass.states.async_remove(fallback_eid)
+        await hass.async_block_till_done()
+        assert receiver._tracked_avail_entity_id == fallback_eid
 
-    # 4. Removing the outbox entity from EntityRegistry triggers rebind() -> ent_id is None
-    ent_reg = er.async_get(hass)
-    ent_reg.async_remove(rpc_eid)
-    await hass.async_block_till_done()
-    assert receiver.tracked_entity_id is None
-    assert receiver.is_device_unavailable() is False
+        receiver._async_on_entity_registry_updated(
+            Event(er.EVENT_ENTITY_REGISTRY_UPDATED, {"action": "noop", "entity_id": fallback_eid})
+        )
+        assert receiver._tracked_avail_entity_id == fallback_eid
+
+        ent_reg = er.async_get(hass)
+        ent_reg.async_remove(fallback_eid)
+        await hass.async_block_till_done()
+        assert receiver._tracked_avail_entity_id is None
+        assert receiver.is_device_unavailable() is False
+    finally:
+        esp_entry.runtime_data = orig_rt
 
     assert await hass.config_entries.async_unload(entry.entry_id) is True

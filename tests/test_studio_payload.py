@@ -597,7 +597,9 @@ async def test_system_devices_ble_hint_fields_for_calibration_d098(
     assert ble_dev_mac["ble_transmitter_low_power"] is False
 
     # Offline Device clears stale display_power_state to None
-    hass.states.async_set("sensor.pocket_assistant_system_rpc_outbox", "unavailable")
+    from tests.helpers import set_esphome_available
+
+    set_esphome_available(hass, "pocket_assistant", False)
     hass.states.async_set("media_player.pocket_assistant_music", "unavailable")
     payload_offline = build_studio_state_payload(hass, coord, include_catalog=False)
     latter_offline = next(
@@ -605,7 +607,7 @@ async def test_system_devices_ble_hint_fields_for_calibration_d098(
     )
     assert latter_offline["is_online"] is False
     assert latter_offline["display_power_state"] is None
-    hass.states.async_set("sensor.pocket_assistant_system_rpc_outbox", "")
+    set_esphome_available(hass, "pocket_assistant", True)
 
     # Companion App BLE transmitter reflects real state & low-power flag
     tag_sub = entry.subentries["sub_tag"]

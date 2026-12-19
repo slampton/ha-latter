@@ -63,6 +63,7 @@ _STEREO_CHANNELS = 2
 _MAX_GRID_CAMERAS = 4
 _AUDIO_READ_CHUNK = 4096
 _AUDIO_READ_TIMEOUT_S: Final[float] = 15.0
+_STREAM_WRITE_TIMEOUT_S: Final[float] = 10.0
 _SYSTEM_PREVIEW_W = 320
 _SYSTEM_PREVIEW_H = 180
 
@@ -363,10 +364,12 @@ async def _async_stream_mjpeg_iterator(
         )
         await resp.prepare(request)
         try:
-            await resp.write(first_chunk)
+            async with asyncio.timeout(_STREAM_WRITE_TIMEOUT_S):
+                await resp.write(first_chunk)
             async for chunk in stream_iter:
-                await resp.write(chunk)
-        except (asyncio.CancelledError, ConnectionResetError):
+                async with asyncio.timeout(_STREAM_WRITE_TIMEOUT_S):
+                    await resp.write(chunk)
+        except (asyncio.CancelledError, ConnectionResetError, TimeoutError):
             pass
         except Exception as err:  # noqa: BLE001
             _LOGGER.debug("Camera stream closed (%s): %s", label, err)
@@ -435,6 +438,7 @@ class LatterCameraStreamView(HomeAssistantView):
             fit=fit_mode,
             rot=int(rot_str),
             circular_mask=False,
+            device_id=coord.subentry_id,
         )
         return await _async_stream_mjpeg_iterator(
             request, stream_iter, "Camera stream unavailable", cam_entity
@@ -549,6 +553,7 @@ class LatterCameraGridView(HomeAssistantView):
             fps=req_fps,
             fit=fit_mode,
             label_overrides=label_overrides or None,
+            device_id=coord.subentry_id,
         )
         return await _async_stream_mjpeg_iterator(
             request, stream_iter, "Camera grid stream unavailable", "grid"
@@ -729,7 +734,8 @@ async def _async_pipe_ffmpeg_audio(
                     chunk = await proc.stdout.read(_AUDIO_READ_CHUNK)
                 if not chunk:
                     break
-                await resp.write(chunk)
+                async with asyncio.timeout(_STREAM_WRITE_TIMEOUT_S):
+                    await resp.write(chunk)
     except (asyncio.CancelledError, ConnectionResetError):
         pass
     except TimeoutError:

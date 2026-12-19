@@ -84,7 +84,12 @@ from .protocol_specs import warm_timezone_cache
 from .repairs import async_delete_device_issues
 from .services.public_actions import async_setup_services, async_unload_services
 from .services.rpc_dispatcher import LatterRpcDispatcher
-from .services.rpc_receiver import LatterRpcReceiver
+from .services.rpc_receiver import (
+    LatterRpcReceiver,
+    async_stop_rpc_event_router,
+    ensure_rpc_event_excluded_from_recorder,
+    ensure_rpc_event_router,
+)
 from .services.rpc_slots import async_push_active_area_entities
 from .studio.panel import (
     async_register_studio_icon_module,
@@ -380,6 +385,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     )
     await _async_ensure_global_store(hass)
     await get_area_state_index(hass).async_start()
+    ensure_rpc_event_router(hass)
     await async_setup_services(hass)
 
     @callback
@@ -419,6 +425,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
             await async_shutdown_camera_feeds(hass)
             await async_shutdown_doorbell_streams(hass)
             clear_ma_counterpart_cache(hass)
+            async_stop_rpc_event_router(hass)
             async_stop_area_state_index(hass)
 
         domain_data.unsub_stop_cleanup = hass.bus.async_listen_once(
@@ -428,6 +435,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     @callback
     def _on_ha_started(_ev: Event[Any]) -> None:
         domain_data.unsub_started_scan = None
+        ensure_rpc_event_excluded_from_recorder(hass)
         _async_scan_all_esphome_devices_for_discovery(hass)
         for coord in iter_coordinators(hass):
             if not coord.is_ble_tag:
@@ -500,6 +508,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: LatterConfigEntry) -> bo
     )
     await _async_ensure_global_store(hass)
     await get_area_state_index(hass).async_start()
+    ensure_rpc_event_router(hass)
     await async_setup_services(hass)
     sys_obj = get_latter_system(hass)
     if sys_obj is None:
@@ -637,6 +646,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: LatterConfigEntry) -> b
             for other in hass.config_entries.async_entries(DOMAIN)
         )
         if not other_loaded:
+            async_stop_rpc_event_router(hass)
             if domain_data is not None:
                 domain_data.system_hub = None
                 domain_data.own_area_writes.clear()

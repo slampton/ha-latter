@@ -161,11 +161,17 @@ def apply_display_state_update(
         except (TypeError, ValueError):
             pass
 
+    prev_power = coord.display_power_state
     coord.display_power_state = next_power
     if next_power != 0:
         coord.lyrics_watch_active = False
     coord.display_brightness_pct = next_bri
     coord.async_update_listeners()
+    if prev_power == 2 and next_power in (0, 1) and not coord.is_ble_tag:
+        coord.create_background_task(
+            coord.async_flush_deferred_display_off_state(),
+            f"latter_display_wake_flush_{coord.device_slug}",
+        )
 
 
 def apply_device_telemetry_update(
@@ -176,7 +182,7 @@ def apply_device_telemetry_update(
     set_entered_hibernate: Callable[[bool], None],
 ) -> None:
     """Apply live `device_telemetry` RPC diagnostics and update hibernate/BLE state."""
-    raw_link = payload.get("link_json", payload.get("link"))
+    raw_link = payload.get("link_json")
     link_dict: dict[str, Any] = {}
     if isinstance(raw_link, Mapping):
         link_dict = dict(raw_link)
@@ -188,12 +194,7 @@ def apply_device_telemetry_update(
         except (TypeError, ValueError):
             link_dict = {}
 
-    link_state = str(
-        link_dict.get("state")
-        or link_dict.get("status")
-        or payload.get("link_state")
-        or ""
-    ).strip().lower()
+    link_state = str(link_dict.get("state") or "").strip().lower()
     if link_state == "hibernating":
         if not entered_hibernate:
             set_entered_hibernate(True)
@@ -336,7 +337,7 @@ def merge_hello_device_prefs(
                 coord.prefs_key_seq.setdefault(key, coord.prefs_seq)
         return ble_tracking_changed
 
-    if dev_seq <= 0:
+    if dev_seq <= 0 and not incoming_prefs:
         return False
     if not incoming_prefs:
         coord.prefs_seq = max(coord.prefs_seq, dev_seq)
@@ -347,6 +348,8 @@ def merge_hello_device_prefs(
         for k, v in incoming_prefs.items()
         if coord.prefs_key_seq.get(k, 0) <= dev_seq
     }
+    if not accepted and dev_seq <= 0:
+        return False
     new_seq = max(coord.prefs_seq, dev_seq) + 1
     if accepted:
         cleaned = clean_device_settings(
@@ -531,11 +534,24 @@ async def async_handle_device_hello(
             and (time.monotonic() - prev_sync_mono) < RECONNECT_SYNC_DEDUP_S
         )
         await handle_reconnect()
-        if not transport_just_synced:
+        if is_new_boot:
             cancel_notify_debouncer()
             coord.clear_last_pushed_proto()
+            coord.clear_last_pushed_beacon_uuid()
+            coord.clear_last_pushed_area_slots_sig()
             coord.force_republish_all_domains()
             await coord.async_provision_pin_session_key()
+        else:
+            if not coord.pin_key_delivered:
+                await coord.async_provision_pin_session_key()
+            if not transport_just_synced:
+                cancel_notify_debouncer()
+                force_doms = (
+                    {"device_prefs"}
+                    if (ack_echo or prefs_merged or autodetect_applied)
+                    else None
+                )
+                await coord.async_push_dirty_proto_domains(force_domains=force_doms)
         await coord.async_push_beacon_uuid()
 
 

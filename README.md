@@ -66,14 +66,14 @@ Already own a Waveshare 4" ESP32-P4 panel (`ESP32-P4-86-Panel-ETH-2RO` or `WIFI6
 
 ```mermaid
 flowchart LR
-    DEV["ESP32-P4 / S3 Display<br/>(esphome-latter-core)"] -- "System: RPC Outbox<br/>(zero-privilege taps & sync)" --> HA["Latter Integration<br/>(ha-latter)"]
+    DEV["ESP32-P4 / S3 Display<br/>(esphome-latter-core)"] -- "esphome.latter_rpc<br/>(zero-privilege taps & sync)" --> HA["Latter Integration<br/>(ha-latter)"]
     HA -- "latter_push_v1 & latter_set_slots<br/>(7 domains + signed Zero-WAN LAN media)" --> DEV
     BLE["ESPHome BLE Proxies"] -- "RSSI" --> HA
     HA <--> STUDIO["Latter Studio<br/>(live admin panel)"]
     HA <--> ECOSYS["HA Areas · Assist · Music Assistant"]
 ```
 
-- **Zero-Privilege Bound RPC & Direct Push Sync.** Displays bind strictly by `esphome_device_id` and hardware MAC (`via_device_id`), requiring neither `allow_service_calls` nor `device_slug` YAML substitutions. Outbound taps stream over an auto-hidden `System: RPC Outbox` entity into a private `LatterRpcDispatcher`, while inbound state pushes across 7 content-hashed domains (`latter_push_v1` / `latter_set_slots`), keeping signed URLs and preference payloads off Home Assistant's `state_changed` bus and SQLite recorder.
+- **Zero-Privilege Bound RPC & Direct Push Sync.** Displays bind strictly by `esphome_device_id` and hardware MAC (`via_device_id`), requiring neither `allow_service_calls` nor `device_slug` YAML substitutions. Outbound taps arrive as atomic `<boot_id>:<seq>|<json>` envelopes over native `esphome.latter_rpc` events (automatically excluded from Home Assistant's SQLite Recorder) into a private `LatterRpcDispatcher`, while inbound state pushes across 7 content-hashed domains (`latter_push_v1` / `latter_set_slots`), keeping signed URLs and preference payloads off Home Assistant's `state_changed` bus and SQLite recorder.
 - **Sleep-Safe Preferences, Pi-Friendly Overhead & `O(1)` Area Index.** All 91 typed device preferences persist in config subentries and reconcile offline NVS edits on `device_hello`, so Studio and Device Groups work while battery handhelds hibernate. Designed to run smoothly on a Raspberry Pi 4 / HA Green: local push (`iot_class: local_push`), zero 1 Hz background timers (`sensor.<slug>_timer_ends` uses `TIMESTAMP`), `_unrecorded_attributes` on volatile BLE fields, targeted O(1) Bluetooth matchers, shared 1-ingest camera grid fan-out, and an incremental `AreaStateIndex`.
 - **ESP32-Native Signed Local Media Proxy (100% Zero-WAN).** ESP-IDF's JPEG decoder rejects progressive JPEGs and cannot resolve `.local` mDNS hostnames. Latter re-encodes local artwork, `720p` wallpapers, camera snapshots, and live single or 2×2 MJPEG streams as baseline 4:2:0 JPEG on executor threads (applying circular masks for round screens) and serves them strictly over Home Assistant's numeric LAN IPv4 with constant-time, parameter-scoped HMAC signatures (`http/`). Zero outbound cloud or WAN requests are made anywhere in the integration.
 
@@ -89,7 +89,7 @@ flowchart LR
 | **[Services](docs/reference/services.md)** | All 7 public `latter.*` actions, parameters, security PIN rules, and special targets (`all`, `occupied_areas`, `person.<id>`) |
 | **[Entities](docs/reference/entities.md)** | The 3-tier entity architecture across all 8 Home Assistant platforms, occupancy attributes, and `latter_event` payloads |
 | **[HTTP API](docs/reference/http-api.md)** | Signed baseline-JPEG & PCM/FLAC endpoints, Bearer wallpaper upload, and Studio WebSocket architecture |
-| **[Device protocol](https://github.com/slampton/esphome-latter-core/blob/main/docs/device-protocol.md)** | Discovery, Hardware Manifest v1, 7-domain push sync, and `System: RPC Outbox` framing |
+| **[Device protocol](https://github.com/slampton/esphome-latter-core/blob/main/docs/device-protocol.md)** | Discovery, Hardware Manifest v1, 7-domain push sync, and native `esphome.latter_rpc` framing |
 | **[Porting hardware](https://github.com/slampton/esphome-latter-core/blob/main/docs/porting-hardware.md)** | Bringing up a new ESP32-S3 or ESP32-P4 display board on `esphome-latter-core` (`latter_core:` schema & `check_boards.py --check-docs`) |
 
 ---

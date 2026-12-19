@@ -89,6 +89,7 @@ async def test_three_tier_security_pin_policy_and_pbkdf2_verification(
         "require_pin", provided_code="2580", stored_pin_hash=pin_hash
     ) == (True, "")
 
+    assert await coord.async_provision_pin_session_key() is True
     nonce_seq = 0
 
     def _wrap(ent: str, act: str, pin: str) -> str:
@@ -750,9 +751,10 @@ async def test_set_security_pin_inheritance_noop_clear_lockout_reset_and_ble_rej
     assert payload_inherited["config"]["has_security_pin"] is True
     assert payload_inherited["config"]["has_device_security_pin"] is False
 
-    # 4) Lock out device & system trackers, then update Device PIN -> lockout cleared & has_device_security_pin=True
+    # 4) Lock out device (5 tries) & system (15 tries ceiling) trackers, then update Device PIN -> lockout cleared & has_device_security_pin=True
     for _ in range(6):
         coord.pin_lockout.record_failure(coord.subentry_id)
+    for _ in range(16):
         sys_obj.pin_lockout.record_failure("system")
     assert coord.pin_lockout.is_locked_out(coord.subentry_id) is True
     assert sys_obj.pin_lockout.is_locked_out("system") is True

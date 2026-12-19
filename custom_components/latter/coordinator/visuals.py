@@ -163,6 +163,8 @@ def bind_wallpaper_cycle_timer(
 
     @callback
     def _on_wallpaper_tick(_now: datetime) -> None:
+        if not coord.radio_connected or coord.display_power_state != 0:
+            return
         tick_pool = coord.resolve_wallpaper_rotation_pool()
         if len(tick_pool) < _MIN_ROTATION_POOL_LEN:
             return
@@ -208,7 +210,11 @@ def bind_screensaver_cycle_timer(
 
     @callback
     def _on_screensaver_tick(_now: datetime) -> None:
-        if not coord.screensaver_photo_frame_active:
+        if (
+            not coord.screensaver_photo_frame_active
+            or not coord.radio_connected
+            or coord.display_power_state != 1
+        ):
             return
         tick_pool = coord.resolve_screensaver_photo_pool()
         if len(tick_pool) < _MIN_ROTATION_POOL_LEN:

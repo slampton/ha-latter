@@ -1324,10 +1324,10 @@ async def test_hub_registry_and_identity_edge_cases(
     assert found_by_mac is not None and found_by_mac.id == esp_dev.id
     assert identity_mod.find_esphome_device_by_mac(hass, "ff:ee:dd:cc:bb:aa") is None
 
-    # Missing or invalid hardware manifest normalizes to {}, and idle outbox peek returns {}
+    # Missing or invalid hardware manifest normalizes to {}, and unbound hello cache miss returns {}
     assert identity_mod.normalize_hardware_manifest(None) == {}
     assert identity_mod.normalize_hardware_manifest({"bad": 1}) == {}
-    assert identity_mod.peek_outbox_hello_manifest(hass, esp_dev.id) == {}
+    assert identity_mod.peek_unbound_hello_manifest(hass, esp_dev.id) == {}
 
     assert await hass.config_entries.async_unload(entry.entry_id) is True
 

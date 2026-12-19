@@ -106,19 +106,32 @@ async def test_home_hub_rebuild_alarm_caps_separate_pins_climate_cover_and_categ
     assert alarm_sum["alarm_caps"] == 13
     assert compute_alarm_caps(None) == 0
 
-    # Verify code_arm_required=True + arm_night (sf=7) -> 1 | 2 | 4 | 8 | 16 = 31, and +arm_vacation (sf=39) -> 63
+    # Verify code_format=="number" + code_arm_required=True -> 1 | 2 | 4 | 8 | 16 = 31, +arm_vacation (sf=39) -> 63
     hass.states.async_set(
         "alarm_control_panel.full_caps",
         "disarmed",
-        {"code_format": "text", "code_arm_required": True, "supported_features": 7},
+        {"code_format": "number", "code_arm_required": True, "supported_features": 7},
     )
     assert compute_alarm_caps(hass.states.get("alarm_control_panel.full_caps")) == 31
     hass.states.async_set(
         "alarm_control_panel.vacation_caps",
         "disarmed",
-        {"code_format": "text", "code_arm_required": True, "supported_features": 39},
+        {"code_format": "number", "code_arm_required": True, "supported_features": 39},
     )
     assert compute_alarm_caps(hass.states.get("alarm_control_panel.vacation_caps")) == 63
+    # Non-numeric code_format=="text" must NOT advertise numeric PIN pad bits (0x01 | 0x02)
+    hass.states.async_set(
+        "alarm_control_panel.text_caps",
+        "disarmed",
+        {"code_format": "text", "code_arm_required": True, "supported_features": 7},
+    )
+    assert compute_alarm_caps(hass.states.get("alarm_control_panel.text_caps")) == 28
+    hass.states.async_set(
+        "alarm_control_panel.text_vacation_caps",
+        "disarmed",
+        {"code_format": "text", "code_arm_required": True, "supported_features": 39},
+    )
+    assert compute_alarm_caps(hass.states.get("alarm_control_panel.text_vacation_caps")) == 60
     hass.states.async_set(
         "alarm_control_panel.zero_sf",
         "disarmed",
@@ -201,6 +214,7 @@ async def test_home_hub_rebuild_alarm_caps_separate_pins_climate_cover_and_categ
 
     # 2. Separate PINs on home_hub.alarm:
     # Arming requires ZERO PIN when code_arm_required=False and omits "code"
+    assert await coord.async_provision_pin_session_key() is True
     hub_nonce = 0
 
     def _wrap_hub(ent: str, act: str, pin: str) -> str:

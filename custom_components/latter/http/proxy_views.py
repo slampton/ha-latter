@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 from http import HTTPStatus
 import ipaddress
@@ -35,7 +36,7 @@ _LOGGER = logging.getLogger(__name__)
 _DEFAULT_MIN_DIM = 32
 _DEFAULT_MAX_DIM = 1920
 _LOCAL_FETCH_CHUNK_BYTES = 65536
-_LOCAL_FETCH_TIMEOUT_S = 8
+_UPSTREAM_TIMEOUT_S = 3.0
 _DIGEST_PREFIX_BYTES = 4096
 _DIGEST_HEX_LEN = 16
 
@@ -210,7 +211,8 @@ async def _async_try_entity_media_image(
                     build_cached_jpeg_response(request, cached_ent, hit=True),
                 )
         try:
-            img_data, _mime = await get_img()
+            async with asyncio.timeout(_UPSTREAM_TIMEOUT_S):
+                img_data, _mime = await get_img()
         except Exception as err:  # noqa: BLE001
             _LOGGER.debug("async_get_media_image(%s) failed: %s", spk, err)
             img_data = None
@@ -247,7 +249,7 @@ async def _async_download_local_artwork_bytes(
     try:
         async with session.get(
             pic_url,
-            timeout=ClientTimeout(total=_LOCAL_FETCH_TIMEOUT_S),
+            timeout=ClientTimeout(total=_UPSTREAM_TIMEOUT_S),
             allow_redirects=False,
         ) as resp:
             if resp.status != HTTPStatus.OK:

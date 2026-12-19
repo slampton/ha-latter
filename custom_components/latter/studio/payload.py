@@ -88,7 +88,6 @@ from ..const import (
     DOMAIN,
     INTEGRATION_VERSION,
     MIN_FIRMWARE_CORE_REV,
-    OUTBOX_ENTITY_SUFFIX,
     STUDIO_REV,
     normalize_device_slug,
 )
@@ -612,7 +611,6 @@ def _has_active_esphome_entity(
         if (
             e_reg.platform != "esphome"
             or e_reg.hidden_by is not None
-            or e_reg.entity_id.endswith(OUTBOX_ENTITY_SUFFIX)
             or e_reg.domain
             in (
                 "select",
@@ -668,7 +666,7 @@ def is_coordinator_online_for_studio(
             and tracker.packets_seen > 0
             and coord.is_online
         )
-    if coord.is_rpc_outbox_unavailable():
+    if coord.is_transport_unavailable():
         return False
     entries: list[er.RegistryEntry] | None = None
     if lookup is not None:
@@ -2311,7 +2309,13 @@ def _build_single_wallpaper_thumb_url(
     if not source_id:
         return ""
     wp_shape = "square" if coordinator.display_shape == "square" else "circle"
-    slug = normalize_device_slug(coordinator.device_slug or "system")
+    sys_obj = get_latter_system(coordinator.hass)
+    use_sys_scope = sys_obj is not None and sys_obj.url_signer is not None
+    slug = (
+        "system"
+        if use_sys_scope
+        else normalize_device_slug(coordinator.device_slug or "system")
+    )
     preset = PRESET_BY_ID.get(source_id)
     if preset is not None:
         mode = "wallpaper" if preset["kind"] == "dynamic_preset" else "screensaver"
@@ -2321,9 +2325,12 @@ def _build_single_wallpaper_thumb_url(
         crop_tag = rec.crop.crop_hash()
     else:
         return ""
-    sig = coordinator.sign_payload_resource(
-        f"wallpaper:{source_id}|240|240|{wp_shape}|{mode}"
+    sign_fn = (
+        sys_obj.url_signer.sign_payload_resource
+        if use_sys_scope and sys_obj is not None
+        else coordinator.sign_payload_resource
     )
+    sig = sign_fn(f"wallpaper:{source_id}|240|240|{wp_shape}|{mode}")
     v_q = f"&v={crop_tag}" if crop_tag else ""
     return (
         f"/api/latter/wallpaper/{slug}"
@@ -2493,10 +2500,16 @@ def _resolve_device_wallpapers_and_pools(
         valid_wp_ids = known_wallpaper_ids(include_dynamic=True)
         valid_ss_ids = known_wallpaper_ids(include_dynamic=False)
     else:
+        sys_obj = get_latter_system(hass)
+        use_sys_scope = sys_obj is not None and sys_obj.url_signer is not None
         wallpapers_catalog = list_wallpaper_catalog(
-            coordinator.device_slug,
+            "system" if use_sys_scope else coordinator.device_slug,
             coordinator.wallpaper_source,
-            sign_resource=coordinator.sign_payload_resource,
+            sign_resource=(
+                sys_obj.url_signer.sign_payload_resource
+                if use_sys_scope and sys_obj is not None
+                else coordinator.sign_payload_resource
+            ),
             display_shape=coordinator.display_shape,
         )
         valid_wp_ids = {str(item.get("id") or "") for item in wallpapers_catalog}

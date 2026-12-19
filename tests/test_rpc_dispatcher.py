@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 from datetime import timedelta
-import json
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntryState
@@ -35,24 +34,26 @@ from custom_components.latter.media.state_payload import build_active_media_payl
 from custom_components.latter.services.rpc_dispatcher import async_dispatch_bound_rpc
 from custom_components.latter.services.rpc_receiver import (
     MAX_RPC_BYTES,
-    RpcReassembler,
+    RpcDeduplicator,
     parse_rpc_frame,
 )
 from custom_components.latter.studio.payload import build_studio_state_payload
 from tests.helpers import (
     add_mock_entry,
+    fire_latter_rpc,
     get_service_calls,
     make_subentry,
     mock_service,
     register_device,
     register_entity,
+    set_esphome_available,
 )
 
 
-async def test_rpc_outbox_single_and_multipart_dispatch_and_target_pinning(
+async def test_rpc_event_dispatch_dedup_and_target_pinning(
     hass: Any, setup_latter_hub: Any, make_esphome_device: Any, caplog: Any
 ) -> None:
-    """Verify `System: RPC Outbox` state changes reassemble chunks, deduplicate replays, and pin target_device."""
+    """Verify native `esphome.latter_rpc` events dispatch atomically, deduplicate replays, and pin target_device."""
     entry, _sys_obj_init, _coord_a_init = await setup_latter_hub(hass)
 
     # Add a second device B so we can prove Device A cannot spoof target_device="panel_b"
@@ -77,9 +78,15 @@ async def test_rpc_outbox_single_and_multipart_dispatch_and_target_pinning(
     register_entity(hass, "light.kitchen_ceiling", platform="hue", area_id="kitchen")
     hass.states.async_set("light.kitchen_ceiling", "off", {"friendly_name": "Kitchen Ceiling"})
 
-    # 1. Single-frame RPC attempting to spoof target_device="panel_b" while setting active area to kitchen
-    spoof_envelope = json.dumps({"s": "set_active_area", "d": {"target_device": "panel_b", "area_id": "kitchen"}})
-    hass.states.async_set("sensor.pocket_assistant_system_rpc_outbox", f"a1b2:1:1/1|{spoof_envelope}")
+    # 1. Atomic event RPC attempting to spoof target_device="panel_b" while setting active area to kitchen
+    fire_latter_rpc(
+        hass,
+        str(coord_a.esphome_device_id),
+        "a1b2",
+        1,
+        "set_active_area",
+        {"target_device": "panel_b", "area_id": "kitchen"},
+    )
     await hass.async_block_till_done()
 
     # Device A moved to kitchen; Device B stayed in bedroom!
@@ -88,25 +95,34 @@ async def test_rpc_outbox_single_and_multipart_dispatch_and_target_pinning(
 
     # 2. Replay of exact same (boot_id, seq) is ignored
     coord_a.active_area_id = "living_room"
-    hass.states.async_set("sensor.pocket_assistant_system_rpc_outbox", "")
-    hass.states.async_set("sensor.pocket_assistant_system_rpc_outbox", f"a1b2:1:1/1|{spoof_envelope}")
+    fire_latter_rpc(
+        hass,
+        str(coord_a.esphome_device_id),
+        "a1b2",
+        1,
+        "set_active_area",
+        {"target_device": "panel_b", "area_id": "kitchen"},
+    )
     await hass.async_block_till_done()
     assert coord_a.active_area_id == "living_room"
 
-    # 3. Multi-chunk (3-part) RPC frame reassembles and executes area_action
+    # 3. Atomic RPC frame with `latter.` prefix executes area_action
     calls = get_service_calls(hass)
-    full_env = json.dumps({"s": "latter.area_action", "d": {"action": "turn_on", "entity_id": "light.kitchen_ceiling"}})
-    c1, c2, c3 = full_env[:25], full_env[25:55], full_env[55:]
-    hass.states.async_set("sensor.pocket_assistant_system_rpc_outbox", f"a1b2:2:1/3|{c1}")
-    hass.states.async_set("sensor.pocket_assistant_system_rpc_outbox", f"a1b2:2:2/3|{c2}")
-    hass.states.async_set("sensor.pocket_assistant_system_rpc_outbox", f"a1b2:2:3/3|{c3}")
+    fire_latter_rpc(
+        hass,
+        str(coord_a.esphome_device_id),
+        "a1b2",
+        2,
+        "latter.area_action",
+        {"action": "turn_on", "entity_id": "light.kitchen_ceiling"},
+    )
     await hass.async_block_till_done()
     if coord_a._background_tasks:
         await asyncio.gather(*list(coord_a._background_tasks))
     await hass.async_block_till_done()
     assert any(c.domain == "light" and c.service == "turn_on" for c in calls)
 
-    # 3b. Single-frame area_action set_color passes plaintext #RRGGBB without brightness override and pushes 9-col light slots
+    # 3b. Single-frame area_action set_color passes plaintext #RRGGBB without brightness override and pushes light slots
     await coord_a.async_handle_device_hello("a1b2", "")
     await hass.async_block_till_done()
     assert coord_a.is_online is True
@@ -116,19 +132,20 @@ async def test_rpc_outbox_single_and_multipart_dispatch_and_target_pinning(
         "on",
         {"friendly_name": "Kitchen Ceiling", "brightness": 128, "rgb_color": (51, 136, 255), "color_temp_kelvin": 3200},
     )
-    set_color_env = json.dumps(
+    fire_latter_rpc(
+        hass,
+        str(coord_a.esphome_device_id),
+        "a1b2",
+        3,
+        "area_action",
         {
-            "s": "area_action",
-            "d": {
-                "entity_id": "light.kitchen_ceiling",
-                "action": "set_color",
-                "level": "-1",
-                "area_id": "kitchen",
-                "code": "#3388FF",
-            },
-        }
+            "entity_id": "light.kitchen_ceiling",
+            "action": "set_color",
+            "level": "-1",
+            "area_id": "kitchen",
+            "code": "#3388FF",
+        },
     )
-    hass.states.async_set("sensor.pocket_assistant_system_rpc_outbox", f"a1b2:3:1/1|{set_color_env}")
     await hass.async_block_till_done()
     if coord_a._background_tasks:
         await asyncio.gather(*list(coord_a._background_tasks))
@@ -146,19 +163,21 @@ async def test_rpc_outbox_single_and_multipart_dispatch_and_target_pinning(
     ]
     assert slot_pushes and "#3388FF\x1f3200" in str(slot_pushes[-1].data.get("slots", ""))
 
-    # 4. Disconnect (`unavailable`) -> reconnect (`unknown`) clears push cache and republishes all 5 Protocol v1 domains
+    # 4. Disconnect retains `_last_pushed_proto` (same-boot delta sync) and clears `pin_key_delivered`;
+    # silent reconnect fallback (no device_hello) clears push cache and republishes all Protocol v1 domains
     before_reconnect_idx = len(calls)
-    hass.states.async_set("sensor.pocket_assistant_system_rpc_outbox", "unavailable")
+    set_esphome_available(hass, "pocket_assistant", False)
     await hass.async_block_till_done()
-    assert coord_a._last_pushed_proto == {}
+    assert coord_a.pin_key_delivered is False
 
-    # Pushing while unavailable is skipped cleanly without poisoning _last_pushed_proto
+    # Pushing while unavailable is skipped cleanly without calling ESPHome services
+    push_count_offline = len(calls)
     await coord_a.async_push_dirty_proto_domains()
-    assert coord_a._last_pushed_proto == {}
+    assert len(calls) == push_count_offline
 
-    hass.states.async_set("sensor.pocket_assistant_system_rpc_outbox", "unknown")
+    set_esphome_available(hass, "pocket_assistant", True)
     await hass.async_block_till_done()
-    # Reconnect fallback is deferred briefly so multipart device_hello can arrive first
+    # Reconnect fallback is deferred briefly so `device_hello` can arrive first
     from pytest_homeassistant.common import async_fire_time_changed
 
     async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=1))
@@ -187,11 +206,10 @@ async def test_rpc_outbox_single_and_multipart_dispatch_and_target_pinning(
 
     # 6. Malformed / oversize / unauthorized service RPCs are rejected safely
     assert parse_rpc_frame("not_a_valid_frame") is None
-    assert parse_rpc_frame("zzzz:1:1/1|{}") is None
-    assert parse_rpc_frame("a1b2:1:1/1|" + ("x" * (MAX_RPC_BYTES + 10))) is None
-    r = RpcReassembler()
-    assert r.feed("a1b2:5:1/2|" + ("a" * 5000), now_mono=10.0) is None
-    assert r.feed("a1b2:5:2/2|" + ("b" * 5000), now_mono=11.0) is None
+    assert parse_rpc_frame("zzzz:1|{}") is None
+    assert parse_rpc_frame("a1b2:1|" + ("x" * (MAX_RPC_BYTES + 10))) is None
+    r = RpcDeduplicator()
+    assert r.feed("a1b2:5|" + ("a" * (MAX_RPC_BYTES + 1))) is None
 
     # Disallowed admin service via bound RPC is rejected and logged
     await async_dispatch_bound_rpc(hass, coord_a, "reset_device", {})

@@ -19,14 +19,13 @@ from .protocol_specs import (
 
 DOMAIN: Final = "latter"
 INTEGRATION_VERSION: Final = "0.9.0"
-STUDIO_REV: Final[int] = 71
+STUDIO_REV: Final[int] = 72
 if int(STUDIO_CONTRACT["studio_rev"]) != STUDIO_REV:
     raise RuntimeError("const.py STUDIO_REV is out of sync with studio_contract.json")
 
-MIN_FIRMWARE_CORE_REV: Final = 2026121802
-OUTBOX_ENTITY_SUFFIX: Final = "_system_rpc_outbox"
-OUTBOX_UNIQUE_ID_MARKER: Final = "/text_sensor/System: RPC Outbox"
-OUTBOX_ENTITY_NAME: Final = "System: RPC Outbox"
+MIN_FIRMWARE_CORE_REV: Final = 2026121803
+LATTER_RPC_EVENT_TYPE: Final = "esphome.latter_rpc"
+LATTER_RPC_PAYLOAD_KEY: Final = "p"
 PLATFORMS: Final[tuple[str, ...]] = (
     "sensor",
     "binary_sensor",
@@ -197,7 +196,7 @@ PUBLIC_SERVICES: Final[tuple[str, ...]] = (
     SERVICE_DUMP_BLE_DIAGNOSTICS,
 )
 
-# Private Bound Firmware Outbox RPC Methods (`latter_rpc_outbox` -> LatterRpcDispatcher)
+# Private Bound Firmware Event RPC Methods (`esphome.latter_rpc` -> LatterRpcDispatcher)
 RPC_DEVICE_HELLO: Final = "device_hello"
 RPC_DEVICE_TELEMETRY: Final = "device_telemetry"
 RPC_DISPLAY_STATE: Final = "display_state"

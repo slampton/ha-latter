@@ -8,7 +8,7 @@ Device media, MJPEG stream, and audio endpoints allow an ESP32 on the local LAN 
 
 ## URL Signing & LAN Resolution
 
-Latter stores a 256-bit HMAC secret in `.storage/latter.site` (rotatable anytime via **Rotate signing key** in Studio). Unauthenticated `GET` resource URLs carry `sig=<expiry>.<128-bit HMAC-SHA256>`, binding the target scope (`<subentry_id>` or `system`), resource type, server-chosen dimensions/crop/allowlist hash, and expiry timestamp, verified in constant time:
+Latter stores a 256-bit HMAC root secret in `.storage/latter.site` (rotatable anytime via **Rotate signing key** in Studio) and derives purpose-separated subkeys via RFC 5869 HKDF-SHA256 (`"assets"` for artwork & wallpapers; `"privacy"` bound to `privacy_subkey_epoch` for cameras & audio). Unauthenticated `GET` resource URLs carry `sig=<expiry>.<128-bit HMAC-SHA256>`, binding the target scope (`<subentry_id>` or `system` for Studio previews), resource type, server-chosen dimensions/crop/allowlist hash, and expiry timestamp, verified in constant time (with active camera streams revoked immediately on secret rotation, allowlist removal, or device cleanup, and capped at `2` subscribers per Device / `16` System-wide):
 
 | Endpoint / Resource | Auth / Expiry Mode | Lifetime | Signed Canonical Resource / Check |
 | :--- | :--- | :--- | :--- |
@@ -42,7 +42,7 @@ Serves active speaker album art locally via Home Assistant's `media_player` imag
 - **Query params:** `sig` (**required**), optional `m` / `v` cache buster, `w`, `h`, `shape`.
 
 ### 2. `GET /api/latter/wallpaper/{target_device}`
-Serves a wallpaper or *Photo frame* screensaver image for a Device subentry or `"system"` preview.
+Serves a wallpaper or *Photo frame* screensaver image for a Device subentry (strictly private/LAN client IPs) or `"system"` Studio preview.
 - **Query params:** `sig` (**required**), `src` (`preset:<name>` across the **6 bundled `720p` presets**—`forest_mountains`, `wheat_field`, `ocean_waves`, `sahara_dunes`, `andromeda_galaxy`, `mars_crater`—or `photo:<id>` from `.storage/latter/wallpapers/`), optional `w`, `h`, `shape`, `mode` (`wallpaper` \| `screensaver` \| `preview`).
 
 ### 3. `POST /api/latter/wallpaper/upload`
@@ -65,4 +65,4 @@ Streams a camera's RTSP/HTTP audio through `ffmpeg` (`-protocol_whitelist`, `-t 
 - **Query params:** `sig` (**required**, binding `entity_id`, `nr`, `fmt`), `entity_id`, `nr` (`strong` \| `light` \| `off`), `fmt` (`flac` \| `wav`).
 
 ### Studio Static Mount
-Latter Studio serves its content-hashed admin `panel_custom` bundle (`latter-studio.js` + lazy `latter-studio-mdi.js` + precompressed `.gz`/`.br` siblings) from a versioned static mount (`/latter_ui_<ver>`). Aside from `POST /api/latter/wallpaper/upload`, Studio communicates exclusively over admin-gated WebSocket commands (`latter/system/*` and `latter/device/*`, version-locked via `STUDIO_REV = 70`). Integration brand icons live in `custom_components/latter/brand/` and are served natively by Home Assistant.
+Latter Studio serves its content-hashed admin `panel_custom` bundle (`latter-studio.js` + lazy `latter-studio-mdi.js` + precompressed `.gz`/`.br` siblings) from a versioned static mount (`/latter_ui_<ver>`). Aside from `POST /api/latter/wallpaper/upload`, Studio communicates exclusively over admin-gated WebSocket commands (`latter/system/*` and `latter/device/*`, version-locked via `STUDIO_REV` in `const.py` / `studio_contract.json`). Integration brand icons live in `custom_components/latter/brand/` and are served natively by Home Assistant.

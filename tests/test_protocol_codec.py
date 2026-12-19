@@ -166,17 +166,17 @@ class TestCalendarAgendaRecords(unittest.TestCase):
             list(records),
             [("TODAY 14:30", "Dentist", "12 Main St", "0"), ("TOM ALL DAY", "Trip", "", "1")],
         )
-        _rev, packed = DomainPayloadPacker(epoch=7).pack("calendar_agenda", records, 2, "TODAY 14:30: Dentist")
+        _rev, packed = DomainPayloadPacker(epoch=7).pack("calendar_agenda", records, 2, "TODAY 14:30: Dentist", "")
         fields = packed.split("\x1f")
-        self.assertEqual(len(fields), 6)
+        self.assertEqual(len(fields), 7)
         self.assertEqual(fields[3], "TODAY 14:30|Dentist|12 Main St|0\x1eTOM ALL DAY|Trip||1")
         self.assertEqual([r.split("|") for r in fields[3].split("\x1e")], [list(r) for r in records])
-        self.assertEqual(fields[4:], ["2", "TODAY 14:30: Dentist"])
+        self.assertEqual(fields[4:], ["2", "TODAY 14:30: Dentist", ""])
 
     def test_no_events_is_an_empty_field(self) -> None:
         records = self.p.calendar_agenda_records([], self.today)
-        _rev, packed = DomainPayloadPacker(epoch=7).pack("calendar_agenda", records, 0, "")
-        self.assertEqual(packed.split("\x1f")[3:], ["", "0", ""])
+        _rev, packed = DomainPayloadPacker(epoch=7).pack("calendar_agenda", records, 0, "", "")
+        self.assertEqual(packed.split("\x1f")[3:], ["", "0", "", ""])
 
     def test_sanitizing_keeps_the_separators_out(self) -> None:
         nasty = "A|B\\C;D\x1fE\x1eF\x1dG\nH\r\tI\x00J\u2028K  \u00a0 L"
@@ -192,8 +192,8 @@ class TestCalendarAgendaRecords(unittest.TestCase):
         self.assertEqual(location, "Area \\p 2\\s B\\\\1")
         self.assertEqual(self.p.unescape_proto_subfield(location), "Area | 2; B\\1")
         self.assertTrue(title.startswith("A\\pB\\\\C\\sD E F"))
-        packed = DomainPayloadPacker(epoch=7).pack("calendar_agenda", records, 1, nasty)[1]
-        self.assertEqual(len(packed.split("\x1f")), 6)
+        packed = DomainPayloadPacker(epoch=7).pack("calendar_agenda", records, 1, nasty, "")[1]
+        self.assertEqual(len(packed.split("\x1f")), 7)
         # Pre-sanitized ProtoRecords must NOT be double-escaped when packed!
         self.assertEqual(packed.split("\x1f")[3].count("|"), 3)
         self.assertIn("Area \\p 2\\s B\\\\1", packed.split("\x1f")[3])
@@ -237,12 +237,12 @@ class TestCalendarAgendaRecords(unittest.TestCase):
         events = [self.ev(2026, 11, 8, 9, 0, summary="Standup"), self.ev(2026, 11, 10, 12, 0, summary="Lunch")]
         a = DomainPayloadPacker(epoch=7)
         b = DomainPayloadPacker(epoch=7)
-        r1 = a.pack("calendar_agenda", self.p.calendar_agenda_records(events, self.today), 2, "x")
-        r2 = a.pack("calendar_agenda", self.p.calendar_agenda_records(list(events), self.today), 2, "x")
-        r3 = b.pack("calendar_agenda", self.p.calendar_agenda_records(events, self.today), 2, "x")
+        r1 = a.pack("calendar_agenda", self.p.calendar_agenda_records(events, self.today), 2, "x", "")
+        r2 = a.pack("calendar_agenda", self.p.calendar_agenda_records(list(events), self.today), 2, "x", "")
+        r3 = b.pack("calendar_agenda", self.p.calendar_agenda_records(events, self.today), 2, "x", "")
         self.assertEqual(r1, r2)
         self.assertEqual(r1, r3)
-        r4 = a.pack("calendar_agenda", self.p.calendar_agenda_records(events[:1], self.today), 1, "x")
+        r4 = a.pack("calendar_agenda", self.p.calendar_agenda_records(events[:1], self.today), 1, "x", "")
         self.assertEqual(r4[0], r1[0] + 1)
 
     def test_plain_lists_are_not_records(self) -> None:

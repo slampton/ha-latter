@@ -27,12 +27,14 @@ _LAZY_EXPORTS: dict[str, str] = {
     "make_ws_connection": "tests.helpers.ble_and_ws",
     "mock_clientsession_get": "tests.helpers.ble_and_ws",
     "seed_ble_proxies": "tests.helpers.ble_and_ws",
+    "FakeEspHomeRuntimeData": "tests.helpers.ha_setup",
     "RecordedServiceCall": "tests.helpers.ha_setup",
     "add_mock_entry": "tests.helpers.ha_setup",
     "build_test_manifest": "tests.helpers.ha_setup",
     "ensure_area": "tests.helpers.ha_setup",
     "ensure_floor": "tests.helpers.ha_setup",
     "find_entity_instance": "tests.helpers.ha_setup",
+    "fire_latter_rpc": "tests.helpers.ha_setup",
     "flush_debouncers": "tests.helpers.ha_setup",
     "get_extra_js_urls": "tests.helpers.ha_setup",
     "get_platform_entities": "tests.helpers.ha_setup",
@@ -50,6 +52,7 @@ _LAZY_EXPORTS: dict[str, str] = {
     "register_entity": "tests.helpers.ha_setup",
     "seed_device_hello_manifest": "tests.helpers.ha_setup",
     "seed_esphome_device": "tests.helpers.ha_setup",
+    "set_esphome_available": "tests.helpers.ha_setup",
 }
 
 

@@ -221,10 +221,11 @@ def collect_feed_domain_pairs(
 
 
 async def async_push_beacon_uuid(coord: LatterCoordinator) -> None:
-    """Push the configured System/Device BLE Beacon UUID to ESPHome."""
+    """Push the configured System/Device BLE Beacon UUID to ESPHome (cached per boot_id)."""
     if (
         coord.is_ble_tag
-        or coord.is_rpc_outbox_unavailable()
+        or coord.is_hibernating
+        or coord.is_transport_unavailable()
         or not (
             svc := esphome_service(
                 coord.hass, coord.esphome_device_id, "latter_set_beacon_uuid"
@@ -232,11 +233,16 @@ async def async_push_beacon_uuid(coord: LatterCoordinator) -> None:
         )
     ):
         return
+    uuid_key = (coord.last_boot_id, coord.ble_beacon_uuid)
+    if coord.last_pushed_beacon_uuid == uuid_key:
+        return
     try:
         await coord.hass.services.async_call(
             "esphome", svc, {"uuid": coord.ble_beacon_uuid}, blocking=True
         )
+        coord.last_pushed_beacon_uuid = uuid_key
     except Exception as err:  # noqa: BLE001
+        coord.clear_last_pushed_beacon_uuid()
         _LOGGER.debug("esphome.%s failed: %s", svc, err)
 
 
@@ -248,8 +254,7 @@ async def async_push_domain_pairs(
 ) -> bool:
     """Push dirty `(domain, payload)` frames to `esphome.<svc>`, aborting on disconnect."""
     for dom, payload in pairs:
-        if coord.is_rpc_outbox_unavailable():
-            last_pushed.clear()
+        if coord.is_transport_unavailable():
             return False
         if not payload or last_pushed.get(dom) == payload:
             continue
@@ -258,11 +263,14 @@ async def async_push_domain_pairs(
                 "esphome", svc, {"domain": dom, "payload": payload}, blocking=True
             )
             last_pushed[dom] = payload
+            if dom == "area_context":
+                coord.last_pushed_alert_id = max(
+                    coord.last_pushed_alert_id, coord.alert_id
+                )
         except Exception as err:  # noqa: BLE001
             last_pushed.pop(dom, None)
             _LOGGER.debug("esphome.%s (%s) failed: %s", svc, dom, err)
-            if coord.is_rpc_outbox_unavailable():
-                last_pushed.clear()
+            if coord.is_transport_unavailable():
                 return False
     return True
 
@@ -279,8 +287,7 @@ async def async_push_shortcuts_frames(
         return True
     try:
         for frame in shortcuts_frames:
-            if coord.is_rpc_outbox_unavailable():
-                last_pushed.clear()
+            if coord.is_transport_unavailable():
                 return False
             await coord.hass.services.async_call(
                 "esphome",
@@ -292,8 +299,7 @@ async def async_push_shortcuts_frames(
     except Exception as err:  # noqa: BLE001
         last_pushed.pop("shortcuts", None)
         _LOGGER.debug("esphome.%s (shortcuts) failed: %s", svc, err)
-        if coord.is_rpc_outbox_unavailable():
-            last_pushed.clear()
+        if coord.is_transport_unavailable():
             return False
     return True
 
@@ -309,22 +315,29 @@ async def async_push_dirty_proto_domains(
     force_domains: set[str] | None = None,
 ) -> None:
     """Push dirty Protocol v1 domain frames serialized per Device, aborting on disconnect."""
-    if is_cleaned_up() or coord.is_ble_tag or not (
-        svc := esphome_service(
-            coord.hass, coord.esphome_device_id, "latter_push_v1"
+    if (
+        is_cleaned_up()
+        or coord.is_ble_tag
+        or coord.is_hibernating
+        or not (
+            svc := esphome_service(
+                coord.hass, coord.esphome_device_id, "latter_push_v1"
+            )
         )
     ):
         return
-    if coord.is_rpc_outbox_unavailable():
-        last_pushed.clear()
+    if coord.is_transport_unavailable():
         return
     rpc_recv = coord.rpc_receiver
     if rpc_recv is not None and rpc_recv.is_reconnect_deferred:
         return
 
     async with lock:
-        if is_cleaned_up() or coord.is_rpc_outbox_unavailable():
-            last_pushed.clear()
+        if (
+            is_cleaned_up()
+            or coord.is_hibernating
+            or coord.is_transport_unavailable()
+        ):
             return
         if force_domains:
             for dom in force_domains:
@@ -332,6 +345,26 @@ async def async_push_dirty_proto_domains(
                 last_pushed.pop(dom, None)
                 if dom == "device_prefs":
                     invalidate_prefs_cache()
+
+        if coord.is_battery_display_off_deferral_active():
+            deferred_pairs: list[tuple[str, str]] = [
+                (
+                    "device_prefs",
+                    str(coord.get_device_prefs_payload()[1].get("payload") or ""),
+                )
+            ]
+            if coord.alert_id > coord.last_pushed_alert_id:
+                deferred_pairs.append(
+                    (
+                        "area_context",
+                        str(coord.get_area_context_payload()[1].get("payload") or ""),
+                    )
+                )
+            await async_push_domain_pairs(
+                coord, svc, tuple(deferred_pairs), last_pushed
+            )
+            return
+
         if not await async_push_domain_pairs(
             coord, svc, collect_priority_domain_pairs(coord), last_pushed
         ):
@@ -361,7 +394,8 @@ async def async_push_calendar_window(
     if (
         is_cleaned_up()
         or coord.is_ble_tag
-        or coord.is_rpc_outbox_unavailable()
+        or coord.is_hibernating
+        or coord.is_transport_unavailable()
     ):
         return
     today = dt_util.now().date()
@@ -400,7 +434,8 @@ async def async_push_calendar_window(
             if (
                 push_seq != coord.cal_view_push_seq
                 or is_cleaned_up()
-                or coord.is_rpc_outbox_unavailable()
+                or coord.is_hibernating
+                or coord.is_transport_unavailable()
             ):
                 break
             try:

@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
+import json
 from types import MappingProxyType, SimpleNamespace
 from typing import Any
 
@@ -579,6 +580,72 @@ async def seed_device_hello_manifest(
     await store.async_save({"hello_manifest": dict(manifest)})
 
 
+class FakeEspHomeRuntimeData:
+    """Minimal stand-in for ESPHome `RuntimeEntryData` availability signaling."""
+
+    def __init__(self, *, available: bool = True) -> None:
+        self.available: bool = available
+        self._listeners: list[Callable[[], None]] = []
+
+    def async_subscribe_device_updated(self, cb: Callable[[], None]) -> Callable[[], None]:
+        self._listeners.append(cb)
+
+        def _unsub() -> None:
+            if cb in self._listeners:
+                self._listeners.remove(cb)
+
+        return _unsub
+
+    def set_available(self, available: bool) -> None:
+        if self.available == available:
+            return
+        self.available = available
+        for cb in list(self._listeners):
+            cb()
+
+
+def set_esphome_available(
+    hass: HomeAssistant, slug_or_device_id: str, available: bool
+) -> None:
+    """Toggle simulated ESPHome Native API availability for a seeded test device."""
+    entries = hass.config_entries.async_entries("esphome")
+    target_entry = next(
+        (ce for ce in entries if ce.entry_id == f"esp_entry_{slug_or_device_id}"),
+        None,
+    )
+    if target_entry is None:
+        dev_reg = dr.async_get(hass)
+        dev = dev_reg.async_get(slug_or_device_id)
+        if dev is not None:
+            for ce_id in dev.config_entries:
+                ce = hass.config_entries.async_get_entry(ce_id)
+                if ce is not None and ce.domain == "esphome":
+                    target_entry = ce
+                    break
+    if target_entry is not None and isinstance(
+        getattr(target_entry, "runtime_data", None), FakeEspHomeRuntimeData
+    ):
+        target_entry.runtime_data.set_available(available)
+
+
+def fire_latter_rpc(
+    hass: HomeAssistant,
+    esphome_device_id: str,
+    boot_id: str,
+    seq: int,
+    service: str,
+    data: Mapping[str, Any] | None = None,
+) -> str:
+    """Emit a native `esphome.latter_rpc` event frame and return the raw frame string."""
+    body = json.dumps({"s": service, "d": dict(data or {})}, separators=(",", ":"))
+    frame = f"{boot_id}:{seq}|{body}"
+    hass.bus.async_fire(
+        "esphome.latter_rpc",
+        {"device_id": esphome_device_id, "p": frame},
+    )
+    return frame
+
+
 def seed_esphome_device(
     hass: HomeAssistant,
     *,
@@ -604,6 +671,7 @@ def seed_esphome_device(
         entry_id=f"esp_entry_{slug}",
         version=1,
     )
+    esp_entry.runtime_data = FakeEspHomeRuntimeData(available=True)
     dev = register_device(
         hass,
         config_entry_id=esp_entry.entry_id,
@@ -626,17 +694,17 @@ def seed_esphome_device(
     )
     hass.data.setdefault("_latter_test_manifests", {})[dev.id] = manifest
 
-    rpc_eid = f"sensor.{slug}_system_rpc_outbox"
+    restart_eid = f"button.{slug}_actions_restart_device"
     register_entity(
         hass,
-        rpc_eid,
+        restart_eid,
         platform="esphome",
         config_entry=esp_entry,
         device_id=dev.id,
-        original_name="System: RPC Outbox",
-        unique_id=f"{mac.upper()}/0/text_sensor/System: RPC Outbox",
+        original_name="Actions: Restart Device",
+        unique_id=f"{mac.upper()}/0/button/Actions: Restart Device",
     )
-    hass.states.async_set(rpc_eid, "")
+    hass.states.async_set(restart_eid, "unknown")
 
     if with_speaker:
         spk_eid = f"media_player.{slug}_music"

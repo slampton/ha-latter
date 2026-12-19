@@ -1,6 +1,6 @@
 {
   "studio_contract": {
-    "studio_rev": 71,
+    "studio_rev": 72,
     "group_drift_exempt_keys": [
       "manual_brightness",
       "day_brightness",
@@ -228,7 +228,7 @@
         "vacuum": "Robot Vacuum"
       },
       "tools_items": {
-        "stopwatch": "Analog Chronograph",
+        "stopwatch": "Chronograph",
         "level": "Bubble Level",
         "flashlight": "Flashlight",
         "calculator": "Calculator",

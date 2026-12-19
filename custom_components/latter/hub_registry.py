@@ -608,7 +608,7 @@ class LatterSystemHub:
             if _HUB_HOOKS.url_signer_factory is not None
             else None
         )
-        self.pin_lockout = PinLockoutTracker()
+        self.pin_lockout = PinLockoutTracker(max_failures=15)
         self._rpc_dispatcher: Any = (
             _HUB_HOOKS.rpc_dispatcher_factory(hass)
             if _HUB_HOOKS.rpc_dispatcher_factory is not None
@@ -674,7 +674,7 @@ class LatterSystemHub:
         )
 
     async def async_rotate_hmac_secret(self) -> None:
-        """Mint a fresh 256-bit HMAC signing secret, persist it, and republish all signed URLs."""
+        """Mint a fresh 256-bit HMAC signing secret, revoke active streams, and rotate session keys."""
         new_hex = secrets.token_hex(32)
         new_secret = bytes.fromhex(new_hex)
         async with get_system_config_lock(self.hass):
@@ -685,13 +685,27 @@ class LatterSystemHub:
                 )
             if self._url_signer is not None:
                 await self._url_signer.async_prime_lan_base_url()
-            get_domain_data(self.hass).hmac_secret = new_secret
+            domain_data = get_domain_data(self.hass)
+            domain_data.hmac_secret = new_secret
+            domain_data.privacy_subkey_epoch += 1
             global_cfg = self.live_global_config()
             global_cfg["hmac_secret_hex"] = new_hex
             await self.store.async_save(global_cfg)
+        cam_hub = domain_data.camera_hub
+        revoke_video = getattr(cam_hub, "async_revoke_all_streams", None)
+        if callable(revoke_video):
+            await revoke_video()
+        aud_mgr = domain_data.camera_audio_manager
+        shutdown_audio = getattr(aud_mgr, "async_shutdown", None)
+        if callable(shutdown_audio):
+            await shutdown_audio()
         for coord in list(self.coordinators.values()):
             coord.update_hmac_secret(new_secret)
             coord.force_republish_all_domains()
+            if not getattr(coord, "is_ble_tag", False) and hasattr(
+                coord, "async_provision_pin_session_key"
+            ):
+                await coord.async_provision_pin_session_key()
         notify_studio_subscribers(self.hass)
 
     @callback
@@ -740,6 +754,7 @@ class LatterDomainData:
     global_store: Store[dict[str, Any]] | None = None
     global_config: dict[str, Any] = field(default_factory=dict)
     hmac_secret: bytes = b""
+    privacy_subkey_epoch: int = 1
     system_config_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     system_hub: LatterSystemHub | None = None
 
@@ -748,6 +763,10 @@ class LatterDomainData:
     unsub_delayed_scan: Callable[[], None] | None = None
     unsub_stop_cleanup: Callable[[], None] | None = None
     unsub_started_scan: Callable[[], None] | None = None
+    rpc_event_unsub: Callable[[], None] | None = None
+    rpc_receivers_by_esphome_id: dict[str, Any] = field(default_factory=dict)
+    unbound_hello_manifests: dict[str, dict[str, Any]] = field(default_factory=dict)
+    rpc_recorder_excluded: bool = False
     own_area_writes: dict[str, tuple[str, float]] = field(default_factory=dict)
 
     area_state_index: AreaStateIndex | None = None

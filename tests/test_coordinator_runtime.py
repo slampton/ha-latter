@@ -15,7 +15,6 @@ from homeassistant.const import (
     ATTR_ENTITY_ID,
     EVENT_CORE_CONFIG_UPDATE,
     STATE_PLAYING,
-    STATE_UNAVAILABLE,
 )
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import (
@@ -559,6 +558,13 @@ async def test_wallpaper_and_screensaver_pools_timers_and_apply_options(
     ):
         coord.bind_screensaver_cycle_timer()
     assert len(ss_ticks) == 1
+    # [B-4] Photo Frame rotation skips when display_power_state != 1 (not in screensaver)
+    coord.display_power_state = 0
+    before_idle = coord.current_screensaver_photo
+    ss_ticks[0](dt_util.utcnow())
+    assert coord.current_screensaver_photo == before_idle
+
+    coord.display_power_state = 1
     before_shuffle = coord.current_screensaver_photo
     ss_ticks[0](dt_util.utcnow())
     assert coord.current_screensaver_photo != before_shuffle
@@ -726,19 +732,20 @@ async def test_area_ble_registry_sync_rename_and_reconnect_flows(
     coord.async_on_ha_device_area_updated(str(coord.esphome_device_id), "")
     assert coord.active_area_id is None
 
-    # 6) `_resolve_rpc_outbox_entity_id` & `is_rpc_outbox_unavailable` fallback without `_rpc_receiver`
+    # 6) `is_transport_unavailable` fallback without `_rpc_receiver` (via `esphome_entry.runtime_data.available`)
+    from tests.helpers import set_esphome_available
+
     orig_ble_recv = ble_coord._rpc_receiver
     orig_dev_recv = coord._rpc_receiver
-    outbox_eid = f"sensor.{coord.device_slug}_system_rpc_outbox"
     try:
         ble_coord._rpc_receiver = None
-        assert ble_coord.is_rpc_outbox_unavailable() is False
+        assert ble_coord.is_transport_unavailable() is False
 
         coord._rpc_receiver = None
-        hass.states.async_set(outbox_eid, STATE_UNAVAILABLE)
-        assert coord.is_rpc_outbox_unavailable() is True
-        hass.states.async_set(outbox_eid, "")
-        assert coord.is_rpc_outbox_unavailable() is False
+        set_esphome_available(hass, coord.device_slug, False)
+        assert coord.is_transport_unavailable() is True
+        set_esphome_available(hass, coord.device_slug, True)
+        assert coord.is_transport_unavailable() is False
     finally:
         ble_coord._rpc_receiver = orig_ble_recv
         coord._rpc_receiver = orig_dev_recv
@@ -816,7 +823,6 @@ async def test_telemetry_prefs_timer_commands_proto_transport_and_target_matchin
     entry, sys_obj, coord = await setup_latter_hub(hass, with_device=True, with_ble_tag=True)
     ble_coord = next(c for c in sys_obj.coordinators.values() if c.is_ble_tag)
     slug = coord.device_slug
-    outbox_eid = f"sensor.{slug}_system_rpc_outbox"
     manifest_raw = json.dumps(coord.hardware_manifest)
 
     # 1) PIN session key guard for BLE tag + grid capability trait resolution & shortcuts cache invalidation
@@ -869,7 +875,7 @@ async def test_telemetry_prefs_timer_commands_proto_transport_and_target_matchin
 
     coord.apply_device_telemetry({"link_json": json.dumps({"state": "hibernating"})})
     assert coord._entered_hibernate is True
-    coord.apply_device_telemetry({"link": {"state": "connected"}})
+    coord.apply_device_telemetry({"link_json": json.dumps({"state": "connected"})})
     assert coord._entered_hibernate is False
 
     # 4) `_merge_hello_device_prefs` empty incoming_prefs with prefs_seq > 0 & `ble_beacon_enabled=0` flip
@@ -958,14 +964,7 @@ async def test_telemetry_prefs_timer_commands_proto_transport_and_target_matchin
     assert err_info.value.translation_placeholders["command"] == "set_pin_key"
     mock_service(hass, "esphome", f"{slug}_latter_device_command")
 
-    rst_ent = register_entity(
-        hass,
-        f"button.{slug}_actions_restart_device",
-        platform="esphome",
-        device_id=coord.esphome_device_id,
-        config_entry_id=f"esp_entry_{slug}",
-        original_name="Restart Device",
-    ).entity_id
+    rst_ent = f"button.{slug}_actions_restart_device"
     hass.states.async_set(rst_ent, "unknown")
     press_calls = mock_service(hass, "button", "press")
     with patch("custom_components.latter.coordinator.core.esphome_service", return_value=None):
@@ -978,41 +977,44 @@ async def test_telemetry_prefs_timer_commands_proto_transport_and_target_matchin
     mock_service(hass, "esphome", f"{slug}_latter_set_beacon_uuid")
 
     # 10) `async_push_dirty_proto_domains` & `async_push_shortcuts_frames` disconnect abort paths
+    from tests.helpers import set_esphome_available
+
     push_svc = f"{slug}_latter_push_v1"
 
-    # Case A: outbox flips unavailable mid-domain loop (lines 3461-3462)
+    # Case A: ESPHome transport flips unavailable mid-domain loop
     def _disconnect_after_first(_call: Any) -> None:
-        hass.states.async_set(outbox_eid, STATE_UNAVAILABLE)
+        set_esphome_available(hass, slug, False)
 
     mock_service(hass, "esphome", push_svc, handler=_disconnect_after_first)
-    hass.states.async_set(outbox_eid, "")
+    set_esphome_available(hass, slug, True)
     coord.clear_last_pushed_proto()
     await coord.async_push_dirty_proto_domains()
-    assert coord._last_pushed_proto == {}
+    # First domain (`device_prefs`) succeeded before transport flipped unavailable; loop aborted remaining domains
+    assert list(coord._last_pushed_proto.keys()) == ["device_prefs"]
 
-    # Case B: service raises while outbox is unavailable (lines 3474-3475)
+    # Case B: service raises while ESPHome transport is unavailable
     def _disconnect_and_raise(_call: Any) -> None:
-        hass.states.async_set(outbox_eid, STATE_UNAVAILABLE)
+        set_esphome_available(hass, slug, False)
         raise RuntimeError("socket closed")
 
     mock_service(hass, "esphome", push_svc, handler=_disconnect_and_raise)
-    hass.states.async_set(outbox_eid, "")
+    set_esphome_available(hass, slug, True)
     coord.clear_last_pushed_proto()
     await coord.async_push_dirty_proto_domains()
     assert coord._last_pushed_proto == {}
 
-    # Case C: shortcuts frames abort when outbox flips unavailable before 2nd frame
+    # Case C: shortcuts frames abort when ESPHome transport flips unavailable before 2nd frame
     mock_service(hass, "esphome", push_svc, handler=_disconnect_after_first)
-    hass.states.async_set(outbox_eid, "")
+    set_esphome_available(hass, slug, True)
     coord.clear_last_pushed_proto()
     assert await async_push_shortcuts_frames(coord, push_svc, ("frame_1", "frame_2"), coord._last_pushed_proto) is False
     assert coord._last_pushed_proto == {}
     mock_service(hass, "esphome", push_svc, handler=_disconnect_and_raise)
-    hass.states.async_set(outbox_eid, "")
+    set_esphome_available(hass, slug, True)
     coord.clear_last_pushed_proto()
     assert await async_push_shortcuts_frames(coord, push_svc, ("frame_1",), coord._last_pushed_proto) is False
     assert coord._last_pushed_proto == {}
-    hass.states.async_set(outbox_eid, "")
+    set_esphome_available(hass, slug, True)
     mock_service(hass, "esphome", push_svc)
 
     # 11) `get_shortcuts_payload()` cache hit

@@ -357,6 +357,11 @@ def _validate_pin_key_material(key_id: str, key_bytes: bytes) -> tuple[str, byte
     return kid, raw_key
 
 
+def _has_forbidden_pin_bind_chars(val: str) -> bool:
+    """Return True when `val` contains `|` or ASCII control characters that could spoof MAC fields."""
+    return any(ch == "|" or ord(ch) < 0x20 or ord(ch) == 0x7F for ch in val)
+
+
 def wrap_pin_code(
     key_id: str,
     key_bytes: bytes,
@@ -379,6 +384,8 @@ def wrap_pin_code(
     nonce_hex8 = f"{nonce_int:08x}"
     ent = str(entity_id or "").strip()
     act = str(action or "").strip()
+    if _has_forbidden_pin_bind_chars(ent) or _has_forbidden_pin_bind_chars(act):
+        raise ValueError("PIN binding fields must not contain '|' or control characters")
     pt_bytes = clean_code.encode("ascii")
     keystream = hmac.new(
         raw_key,
@@ -438,6 +445,10 @@ def unwrap_pin_code(
 
     ent = str(entity_id or "").strip()
     act = str(action or "").strip()
+    if _has_forbidden_pin_bind_chars(ent) or _has_forbidden_pin_bind_chars(act):
+        raise PinWrapError(
+            "malformed", "PIN binding fields contain forbidden delimiter or control characters"
+        )
     expected_mac = hmac.new(
         raw_key,
         f"latter-pin-v1|{expected_kid}|{nonce_hex8}|{ent}|{act}|{ct_hex}".encode(),

@@ -398,7 +398,8 @@ def compute_alarm_caps(state_obj: State | None) -> int:
         return 0
     attrs = state_obj.attributes
     caps = 0
-    if bool(attrs.get("code_format")):
+    code_fmt = str(attrs.get("code_format") or "").strip().lower()
+    if code_fmt == "number":
         caps |= 0x01
         if bool(attrs.get("code_arm_required", False)):
             caps |= 0x02

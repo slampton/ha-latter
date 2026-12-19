@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from typing import Any
 
-from homeassistant.const import STATE_UNAVAILABLE
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 import pytest
 import yaml
@@ -178,9 +177,9 @@ async def test_navigate_single_device_wake_bedtime_and_validation(
     assert exc_tag.value.translation_key == "ble_tag_no_commands"
 
     # 7. Explicit single target while offline/sleeping raises device_offline_or_sleeping
-    hass.states.async_set(
-        "sensor.pocket_assistant_system_rpc_outbox", STATE_UNAVAILABLE
-    )
+    from tests.helpers import set_esphome_available
+
+    set_esphome_available(hass, "pocket_assistant", False)
     with pytest.raises(HomeAssistantError) as exc_off:
         await hass.services.async_call(
             DOMAIN,
@@ -400,9 +399,9 @@ async def test_navigate_multi_target_all_occupied_person_and_offline_skip(
         )
 
     # Mark pocket_handheld hibernating/offline
-    hass.states.async_set(
-        "sensor.pocket_handheld_system_rpc_outbox", STATE_UNAVAILABLE
-    )
+    from tests.helpers import set_esphome_available
+
+    set_esphome_available(hass, "pocket_handheld", False)
 
     # 1. target_device="all": awake gets nav:, bedtime gets nav_silent:, offline & BLE tags skipped cleanly
     await hass.services.async_call(

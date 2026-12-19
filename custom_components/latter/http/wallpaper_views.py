@@ -59,7 +59,11 @@ from ..wallpapers.models import (
 )
 from ..wallpapers.pools import list_photo_collections, list_wallpaper_catalog
 from ..wallpapers.store import get_photo_crop, save_uploaded_photo_bytes
-from .proxy_views import build_cached_jpeg_response, parse_dimensions_and_shape
+from .proxy_views import (
+    build_cached_jpeg_response,
+    is_private_or_loopback_client,
+    parse_dimensions_and_shape,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -590,6 +594,14 @@ class LatterWallpaperProxyView(HomeAssistantView):
 
     async def get(self, request: web.Request, target_device: str) -> web.Response:
         """Handle GET /api/latter/wallpaper/{target_device}?w=...&h=...&mode=...&src=..."""
+        if (
+            normalize_device_slug(target_device) != "system"
+            and not is_private_or_loopback_client(request)
+        ):
+            return web.Response(
+                status=HTTPStatus.FORBIDDEN,
+                text="Device wallpaper endpoints require local LAN client",
+            )
         media_root = str(request.query.get("media_root") or "").strip()
         media_path = str(request.query.get("media_path") or "").strip()
         if media_root or media_path:

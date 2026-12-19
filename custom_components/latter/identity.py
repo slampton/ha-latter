@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
-import json
 from typing import Any, Final
 
 from homeassistant.config_entries import ConfigEntry
@@ -22,14 +21,10 @@ from .const import (
     DEFAULT_DEVICE_GROUP,
     DEFAULT_DISPLAY_SHAPE,
     DOMAIN,
-    OUTBOX_ENTITY_NAME,
-    OUTBOX_ENTITY_SUFFIX,
-    OUTBOX_UNIQUE_ID_MARKER,
-    RPC_DEVICE_HELLO,
     SUBENTRY_DEVICE,
     normalize_device_slug,
 )
-from .hub_registry import peek_global_config
+from .hub_registry import peek_domain_data, peek_global_config
 from .protocol_specs import humanize_device_model_label
 
 _DEFAULT_DISPLAY_DIM: Final = 480
@@ -221,6 +216,16 @@ def _esphome_entry_for_device(
     return ce if ce is not None and ce.domain == "esphome" else None
 
 
+def esphome_config_entry_for_device(
+    hass: HomeAssistant, device_or_id: dr.DeviceEntry | str | None
+) -> ConfigEntry[Any] | None:
+    """Return the bound ESPHome `ConfigEntry` owning `device_or_id`, or `None`."""
+    dev = get_bound_esphome_device(hass, device_or_id)
+    if dev is None:
+        return None
+    return _esphome_entry_for_device(hass, dev)
+
+
 def is_esphome_device(hass: HomeAssistant, device: dr.DeviceEntry) -> bool:
     """Return True if `device` belongs to an ESPHome config entry."""
     return _esphome_entry_for_device(hass, device) is not None
@@ -374,45 +379,22 @@ def normalize_hardware_manifest(manifest: Any) -> dict[str, Any]:
     return dict(manifest) if is_valid_hardware_manifest(manifest) else {}
 
 
-def peek_outbox_hello_manifest(
+def peek_unbound_hello_manifest(
     hass: HomeAssistant,
     device_or_id: dr.DeviceEntry | str | None,
 ) -> dict[str, Any]:
-    """Inspect a live single-part `device_hello` frame in `latter_rpc_outbox`, if available."""
-    outbox_eid = find_device_entity_by_suffix(
-        hass,
-        device_or_id,
-        "sensor",
-        (OUTBOX_ENTITY_SUFFIX,),
-        original_names=(OUTBOX_ENTITY_NAME,),
-        unique_id_suffixes=(OUTBOX_UNIQUE_ID_MARKER,),
+    """Return a cached `device_hello` hardware manifest captured from `esphome.latter_rpc` before onboarding."""
+    dev = get_bound_esphome_device(hass, device_or_id)
+    dev_id = dev.id if dev is not None else (
+        device_or_id.strip() if isinstance(device_or_id, str) else ""
     )
-    if not outbox_eid:
+    if not dev_id:
         return {}
-    state_obj = hass.states.get(outbox_eid)
-    raw = str(getattr(state_obj, "state", "") or "").strip() if state_obj is not None else ""
-    if "|" not in raw:
+    domain_data = peek_domain_data(hass)
+    if domain_data is None:
         return {}
-    header, body = raw.split("|", 1)
-    parts = header.split(":")
-    if len(parts) != 3 or parts[2] != "1/1" or not body.startswith("{"):
-        return {}
-    try:
-        envelope = json.loads(body)
-    except (TypeError, ValueError):
-        return {}
-    if not isinstance(envelope, Mapping) or envelope.get("method") != RPC_DEVICE_HELLO:
-        return {}
-    params = envelope.get("params")
-    if not isinstance(params, Mapping):
-        return {}
-    raw_manifest = params.get("manifest")
-    if isinstance(raw_manifest, str) and raw_manifest.strip().startswith("{"):
-        try:
-            raw_manifest = json.loads(raw_manifest)
-        except (TypeError, ValueError):
-            return {}
-    return normalize_hardware_manifest(raw_manifest)
+    cached = domain_data.unbound_hello_manifests.get(dev_id)
+    return normalize_hardware_manifest(cached) if cached else {}
 
 
 # ---------------------------------------------------------------------------
@@ -459,7 +441,7 @@ def get_discovered_latter_devices(
 
     out: list[dict[str, Any]] = []
     for dev in candidates:
-        manifest = peek_outbox_hello_manifest(hass, dev.id)
+        manifest = peek_unbound_hello_manifest(hass, dev.id)
         esp_area_id = str(dev.area_id or "").strip()
         hw_defs = compute_hardware_defaults(
             manifest,

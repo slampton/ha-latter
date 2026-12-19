@@ -58,7 +58,7 @@ CAMERA_CAP_SHOW_UNLOCK: Final[int] = 32
 CAMERA_CAP_PINNED: Final[int] = 64
 
 FFMPEG_PROTOCOL_WHITELIST: Final[str] = (
-    "file,crypto,data,http,https,tcp,tls,rtp,rtsp,udp"
+    "crypto,http,https,tcp,tls,rtp,rtsp,udp"
 )
 _ALLOWED_STREAM_SCHEMES: Final[tuple[str, ...]] = (
     "rtsp://",

@@ -313,7 +313,7 @@ async def test_static_ibeacon_roaming_wake_sticky_hot_swap_and_ble_sleep_hold(
         original_name="Wi-Fi Signal",
     )
     hass.states.async_set("sensor.pocket_assistant_wi_fi_signal", "-58")
-    coord.apply_device_telemetry({"link": {"state": "ok"}, "ble_active": False})
+    coord.apply_device_telemetry({"link_json": '{"state":"ok"}', "ble_active": False})
 
     t_hold = tracker.last_packet_monotonic + AWAY_TIMEOUT_SECONDS + 60.0
     tracker.check_away_timeout(t_hold)
@@ -323,7 +323,7 @@ async def test_static_ibeacon_roaming_wake_sticky_hot_swap_and_ble_sleep_hold(
     assert cur_name == "Bedroom"
 
     # Battery hibernation latch via device_telemetry RPC holds Area when Wi-Fi goes unavailable
-    coord.apply_device_telemetry({"link": {"state": "hibernating"}})
+    coord.apply_device_telemetry({"link_json": '{"state":"hibernating"}'})
     await hass.async_block_till_done()
     hass.states.async_set("sensor.pocket_assistant_wi_fi_signal", "unavailable")
     tracker.check_away_timeout(t_hold + 60.0)
@@ -332,7 +332,7 @@ async def test_static_ibeacon_roaming_wake_sticky_hot_swap_and_ble_sleep_hold(
 
     # Whereas actively advertising unseen (ble_active == True via device_telemetry) marks Away cleanly
     hass.states.async_set("sensor.pocket_assistant_wi_fi_signal", "-60")
-    coord.apply_device_telemetry({"link": {"state": "ok"}, "ble_active": True, "int_ram_free_kb": 120})
+    coord.apply_device_telemetry({"link_json": '{"state":"ok"}', "ble_active": True, "int_ram_free_kb": 120})
     await hass.async_block_till_done()
     tracker.check_away_timeout(t_hold + 120.0)
     assert tracker.is_away is True

@@ -73,7 +73,7 @@ from .identity import (
     is_esphome_device,
     is_latter_compatible_esphome_device,
     normalize_hardware_manifest,
-    peek_outbox_hello_manifest,
+    peek_unbound_hello_manifest,
 )
 from .media.linking import discover_ma_player_for_device
 from .repairs import async_delete_device_issues
@@ -207,7 +207,7 @@ def _apply_onboarding_profile_and_defaults(
         if manifest is not None
         else (
             _cached_manifest_for_device(hass, dev.id)
-            or peek_outbox_hello_manifest(hass, dev.id)
+            or peek_unbound_hello_manifest(hass, dev.id)
         )
     )
     is_stationary_hw = int(hw_manifest.get("stationary") or 0) == 1
@@ -318,7 +318,7 @@ def _build_schema(
     default_id = default_dev.id if default_dev else None
     hw_manifest = (
         _cached_manifest_for_device(hass, default_id)
-        or peek_outbox_hello_manifest(hass, default_id)
+        or peek_unbound_hello_manifest(hass, default_id)
     )
     hw_defs = detect_hardware_defaults(hass, default_dev, hw_manifest)
     is_roaming_default = bool(

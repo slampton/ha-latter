@@ -188,6 +188,7 @@ async def test_services_rbac_and_validation_errors(
         )
     assert exc_pin_req.value.translation_key == "security_pin_required"
 
+    assert await coord.async_provision_pin_session_key() is True
     wrapped_sc_pin = wrap_pin_code(
         coord.pin_session_key_id,
         coord.pin_session_key_bytes,

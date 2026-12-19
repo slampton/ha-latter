@@ -383,10 +383,6 @@ async def test_esphome_device_and_entity_rename_sync_and_heal(
         "media_player.pocket_assistant_music",
         new_entity_id="media_player.living_room_assistant_music",
     )
-    ent_reg.async_update_entity(
-        "sensor.pocket_assistant_system_rpc_outbox",
-        new_entity_id="sensor.living_room_assistant_system_rpc_outbox",
-    )
     hass.states.async_set(
         "media_player.living_room_assistant_music",
         "idle",
@@ -405,10 +401,10 @@ async def test_esphome_device_and_entity_rename_sync_and_heal(
     assert payload["system_devices"][0]["title"] == "Living Room Assistant"
     assert payload["esphome"]["device"]["node_name"] == "living_room_assistant"
 
-    # Default speaker, active_speaker, last_speaker & RPC outbox all migrated cleanly
+    # Default speaker, active_speaker, last_speaker & bound RPC receiver all stayed intact across rename
     assert coord.get_opt(CONF_DEFAULT_SPEAKER) == "media_player.living_room_assistant_music"
     assert coord.active_speaker == "media_player.living_room_assistant_music"
-    assert coord.rpc_receiver.tracked_entity_id == "sensor.living_room_assistant_system_rpc_outbox"
+    assert coord.rpc_receiver.bound_esphome_device_id == esp_dev_id
     _m_state, m_attrs = build_active_media_payload(coord)
     assert m_attrs["speaker_name"] == "Living Room Assistant"
     assert not any(

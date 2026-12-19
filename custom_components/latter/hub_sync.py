@@ -46,6 +46,12 @@ from .hub_registry import (
 from .protocol_codec import ProtoRecords
 
 _SKY_TRACKED_ENTITIES: tuple[str, ...] = ("sun.sun", "sensor.moon_phase", "sensor.moon")
+_SKY_IMMEDIATE_PUSH_KEYS: tuple[str, ...] = (
+    "sun_state",
+    "moon_phase",
+    "sun_next_rising",
+    "sun_next_setting",
+)
 _HOURS_PER_DAY = 24
 _DEFAULT_BEDTIME_START_HOUR = 22
 _DEFAULT_BEDTIME_END_HOUR = 7
@@ -176,6 +182,8 @@ def _handle_sky_state_change(sys_obj: LatterSystemHub) -> None:
         if merged == fields:
             return
         sys_obj.weather_snapshot = (recs, merged)
+        if not any(merged.get(k) != fields.get(k) for k in _SKY_IMMEDIATE_PUSH_KEYS):
+            return
         weather_ent = sys_obj.weather_entity
         for coord in list(sys_obj.coordinators.values()):
             if (
@@ -452,7 +460,7 @@ async def async_refresh_hub_calendar(
             if (
                 win is not None
                 and callable(push_win)
-                and not coord.is_rpc_outbox_unavailable()
+                and not coord.is_transport_unavailable()
             ):
                 await push_win(
                     start_date_raw=win[0].isoformat(),

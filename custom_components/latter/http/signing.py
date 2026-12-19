@@ -5,6 +5,8 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable
 import hashlib
 import hmac
+import ipaddress
+import math
 import time
 from typing import Final
 from urllib.parse import quote, urlparse
@@ -30,8 +32,54 @@ _HTTP_DEFAULT_PORT: Final = 80
 _HTTPS_DEFAULT_PORT: Final = 443
 _MIN_PREVIEW_DIM: Final = 32
 _MAX_PREVIEW_DIM: Final = 240
+_HKDF_HASH_LEN: Final = 32
+_PRIVACY_RESOURCE_PREFIXES: Final[tuple[str, ...]] = (
+    "camera:",
+    "camera_allow:",
+    "camera_stream:",
+    "camera_audio:",
+)
 
 _CROP_HASH_RESOLVER: Callable[[str], str] | None = None
+
+
+def hkdf_sha256(
+    ikm: bytes,
+    info: bytes,
+    *,
+    salt: bytes = b"",
+    length: int = _HKDF_HASH_LEN,
+) -> bytes:
+    """Derive `length` bytes using RFC 5869 HKDF-SHA256 (pure stdlib)."""
+    if length <= 0 or length > 255 * _HKDF_HASH_LEN:
+        raise ValueError("HKDF output length out of range")
+    eff_salt = salt if salt else (b"\x00" * _HKDF_HASH_LEN)
+    prk = hmac.new(eff_salt, ikm, hashlib.sha256).digest()
+    blocks = math.ceil(length / _HKDF_HASH_LEN)
+    okm = bytearray()
+    prev = b""
+    for idx in range(1, blocks + 1):
+        prev = hmac.new(prk, prev + info + bytes((idx,)), hashlib.sha256).digest()
+        okm.extend(prev)
+    return bytes(okm[:length])
+
+
+def derive_purpose_subkey(
+    master_secret: bytes, purpose: str, epoch: int = 1
+) -> bytes:
+    """Derive a domain-separated 256-bit HTTP signing subkey for `purpose` and `epoch`."""
+    clean_purpose = str(purpose or "assets").strip().lower()
+    eff_epoch = max(1, int(epoch))
+    info = f"latter-http-v1|{clean_purpose}|e{eff_epoch}".encode()
+    return hkdf_sha256(master_secret, info)
+
+
+def _is_private_ip_literal(host: str) -> bool:
+    try:
+        ip = ipaddress.ip_address(host.split("%", 1)[0])
+    except ValueError:
+        return False
+    return bool(ip.is_private or ip.is_loopback or ip.is_link_local)
 
 
 def register_crop_hash_resolver(resolver: Callable[[str], str]) -> None:
@@ -124,24 +172,36 @@ class UrlSigner:
         self._cached_lan_base_url_mono = 0.0
         return self.get_lan_base_url()
 
+    def _signing_key_for_resource(self, resource: str) -> bytes:
+        """Select the HKDF-SHA256 purpose subkey (`privacy` vs `assets`) for `resource`."""
+        if str(resource).startswith(_PRIVACY_RESOURCE_PREFIXES):
+            domain_data = peek_domain_data(self.hass)
+            epoch = domain_data.privacy_subkey_epoch if domain_data is not None else 1
+            return derive_purpose_subkey(self._hmac_secret, "privacy", epoch=epoch)
+        return derive_purpose_subkey(self._hmac_secret, "assets", epoch=1)
+
     def sign_payload_resource(
         self, resource: str, ttl_days: int = PAYLOAD_TTL_DAYS
     ) -> str:
         """Sign a resource whose URL is embedded in a payload: day-bucketed, identical all UTC day."""
         exp = day_bucketed_expiry(int(time.time()), ttl_days)
-        return sign(self._hmac_secret, self.entry_id, resource, exp)
+        return sign(self._signing_key_for_resource(resource), self.entry_id, resource, exp)
 
     def sign_on_demand_resource(
         self, resource: str, ttl_s: int = ON_DEMAND_TTL_SECONDS
     ) -> str:
         """Sign a resource whose URL is minted on demand and never embedded in a payload: exact expiry."""
         exp = exact_expiry(int(time.time()), ttl_s)
-        return sign(self._hmac_secret, self.entry_id, resource, exp)
+        return sign(self._signing_key_for_resource(resource), self.entry_id, resource, exp)
 
     def verify_resource(self, resource: str, sig: str | None = None) -> bool:
         """Verify a resource-scoped expiring signature (either mode)."""
         return verify(
-            self._hmac_secret, self.entry_id, resource, sig, int(time.time())
+            self._signing_key_for_resource(resource),
+            self.entry_id,
+            resource,
+            sig,
+            int(time.time()),
         )
 
     def get_lan_base_url(self) -> str:
@@ -164,10 +224,19 @@ class UrlSigner:
         port = parsed.port if (parsed and parsed.port) else active_port
         scheme = (parsed.scheme or "http") if parsed else "http"
 
-        if not host or host.endswith(".local") or host == "localhost":
-            domain_data = peek_domain_data(self.hass)
-            cached_ip = domain_data.probed_lan_ip if domain_data is not None else ""
+        domain_data = peek_domain_data(self.hass)
+        cached_ip = domain_data.probed_lan_ip if domain_data is not None else ""
+        if scheme != "https" and (
+            not host
+            or host.endswith(".local")
+            or host == "localhost"
+            or (cached_ip and not _is_private_ip_literal(host))
+        ):
             host = cached_ip or host or "homeassistant.local"
+            scheme = "http"
+            port = active_port
+        elif not host:
+            host = cached_ip or "homeassistant.local"
             scheme = "http"
             port = active_port
 

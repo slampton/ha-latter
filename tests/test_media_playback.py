@@ -515,7 +515,7 @@ async def test_default_speaker_auto_open_persistence_listener_and_lyrics_push(
         pushed_lyrics.append(f"{req_id}:{search}")
 
     monkeypatch.setattr(media_playback, "async_fetch_and_push_music_lyrics", _fake_push_lyrics)
-    monkeypatch.setattr(coord, "is_rpc_outbox_unavailable", lambda: False)
+    monkeypatch.setattr(coord, "is_transport_unavailable", lambda: False)
 
     coord.active_speaker = other_spk
     bind_coordinator_speaker_listener(coord)

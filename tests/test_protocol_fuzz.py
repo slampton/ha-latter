@@ -424,33 +424,29 @@ class TestMaPlayerLink(unittest.TestCase):
         self.assertFalse(hasattr(ma_link, "slug_matched_ma_player"))
 
 
-class TestBoundRpcReassembler(unittest.TestCase):
-    """Bound Device-to-HA text_sensor RPC framing, multi-part reassembly, and replay rejection."""
+class TestBoundRpcDeduplicator(unittest.TestCase):
+    """Bound Device-to-HA native `esphome.latter_rpc` atomic framing and replay rejection."""
 
-    def test_single_part_multipart_and_reboot_reset(self) -> None:
-        rx = rpc_protocol.RpcReassembler()
-        msg = rx.feed('1a2b3c4d:1:1/1|{"s":"area_action","d":{"entity_id":"light.kitchen","action":"turn_on"}}', now_mono=10.0)
+    def test_atomic_frame_unicode_and_reboot_reset(self) -> None:
+        rx = rpc_protocol.RpcDeduplicator()
+        msg = rx.feed('1a2b3c4d:1|{"s":"area_action","d":{"entity_id":"light.kitchen","action":"turn_on"}}')
         assert msg is not None
         self.assertEqual((msg[0], msg[1]["entity_id"]), ("area_action", "light.kitchen"))
         self.assertIsNone(
-            rx.feed('1a2b3c4d:1:1/1|{"s":"area_action","d":{"entity_id":"light.kitchen","action":"turn_on"}}', now_mono=11.0)
+            rx.feed('1a2b3c4d:1|{"s":"area_action","d":{"entity_id":"light.kitchen","action":"turn_on"}}')
         )
 
         body = json.dumps(
             {"s": "latter.device_hello", "d": {"manifest": {"v": 2, "label": "Café Living — Panel ✨", "w": 720, "h": 720}}},
             ensure_ascii=False,
         )
-        p1, p2, p3 = body[:45], body[45:95], body[95:]
-        self.assertIsNone(rx.feed(f"00aa11bb:7:1/3|{p1}", now_mono=20.0))
-        self.assertIsNone(rx.feed(f"00aa11bb:7:2/3|{p2}", now_mono=20.1))
-        done = rx.feed(f"00aa11bb:7:3/3|{p3}", now_mono=20.2)
+        done = rx.feed(f"00aa11bb:7|{body}")
         assert done is not None
         manifest = done[1]["manifest"]
         assert isinstance(manifest, dict)
         self.assertEqual((done[0], manifest["label"]), ("device_hello", "Café Living — Panel ✨"))
 
-        self.assertIsNone(rx.feed('00aa11bb:8:1/2|{"s":"music_', now_mono=30.0))
-        fresh = rx.feed('99ff0011:1:1/1|{"s":"calendar_fetch","d":{"req_id":4}}', now_mono=31.0)
+        fresh = rx.feed('99ff0011:1|{"s":"calendar_fetch","d":{"req_id":4}}')
         assert fresh is not None
         self.assertEqual((fresh[0], fresh[1]["req_id"]), ("calendar_fetch", 4))
 
@@ -555,9 +551,10 @@ class TestHypothesisProtocolAndSecurityFuzz(unittest.TestCase):
         )
 
         packer = protocol_codec.DomainPayloadPacker(epoch=123456)
-        _rev, frame = packer.pack("area_context", *subfields)
+        padded_area = [*subfields, *([""] * (42 - len(subfields)))]
+        _rev, frame = packer.pack("area_context", *padded_area)
         wire_fields = frame.split(protocol_codec.FIELD_SEP)
-        self.assertEqual(len(wire_fields), 3 + len(subfields))
+        self.assertEqual(len(wire_fields), 3 + 42)
         for sf in wire_fields[3:]:
             self.assertIsNone(_UNSAFE_CTRL_RE.search(sf))
 
@@ -659,41 +656,16 @@ class TestHypothesisProtocolAndSecurityFuzz(unittest.TestCase):
             )
         )
         encoded_json = json.dumps({"s": f"latter.{svc}", "d": payload_dict}, ensure_ascii=False)
-        max_parts = min(rpc_protocol.MAX_RPC_PARTS, max(1, len(encoded_json)))
-        total = data.draw(st.integers(min_value=1, max_value=max_parts))
-
-        cuts = sorted(data.draw(st.lists(st.integers(1, len(encoded_json) - 1), min_size=total - 1, max_size=total - 1, unique=True))) if total > 1 else []
-        bounds = [0, *cuts, len(encoded_json)]
-        slices = [encoded_json[bounds[i] : bounds[i + 1]] for i in range(total)]
-        order = data.draw(st.permutations(list(range(1, total + 1))))
-        dup_part = data.draw(st.integers(min_value=1, max_value=total))
-
-        rx = rpc_protocol.RpcReassembler()
+        rx = rpc_protocol.RpcDeduplicator()
         boot_id = "deadbeef"
         seq = data.draw(st.integers(min_value=1, max_value=10000))
-        seen: set[int] = set()
-        result: tuple[str, dict[str, object]] | None = None
-        for step_idx, part_no in enumerate(order):
-            raw_frame = f"{boot_id}:{seq}:{part_no}/{total}|{slices[part_no - 1]}"
-            out = rx.feed(raw_frame, now_mono=100.0 + step_idx * 0.05)
-            seen.add(part_no)
-            if len(seen) < total:
-                self.assertIsNone(out)
-                if part_no == dup_part:
-                    self.assertIsNone(rx.feed(raw_frame, now_mono=100.0 + step_idx * 0.05 + 0.01))
-            else:
-                result = out
+        raw_frame = f"{boot_id}:{seq}|{encoded_json}"
+        result = rx.feed(raw_frame)
         assert result is not None
         self.assertEqual(result, (svc, payload_dict))
         # Replay after completion is suppressed
-        self.assertIsNone(rx.feed(f"{boot_id}:{seq}:1/{total}|{slices[0]}", now_mono=120.0))
+        self.assertIsNone(rx.feed(raw_frame))
 
-        # > MAX_RPC_PARTS rejected
-        over_parts = data.draw(st.integers(min_value=rpc_protocol.MAX_RPC_PARTS + 1, max_value=64))
-        self.assertIsNone(rx.feed(f"{boot_id}:{seq + 1}:1/{over_parts}|{{}}", now_mono=121.0))
-
-        # > MAX_RPC_BYTES rejected (single-frame and accumulated multi-part)
-        oversized_chunk = "x" * (rpc_protocol.MAX_RPC_BYTES // 2 + 64)
-        self.assertIsNone(rx.feed(f"{boot_id}:{seq + 2}:1/1|{oversized_chunk * 2}", now_mono=122.0))
-        self.assertIsNone(rx.feed(f"{boot_id}:{seq + 3}:1/2|{oversized_chunk}", now_mono=123.0))
-        self.assertIsNone(rx.feed(f"{boot_id}:{seq + 3}:2/2|{oversized_chunk}", now_mono=123.1))
+        # > MAX_RPC_BYTES rejected
+        oversized_body = "x" * (rpc_protocol.MAX_RPC_BYTES + 64)
+        self.assertIsNone(rx.feed(f"{boot_id}:{seq + 1}|{oversized_body}"))

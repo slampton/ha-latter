@@ -553,16 +553,6 @@ async def test_payload_device_system_catalog_online_and_edge_branches(
     )
     register_entity(
         hass,
-        "sensor.probe_node_system_rpc_outbox",
-        platform="esphome",
-        config_entry=probe_esp_entry,
-        device_id=probe_dev.id,
-        original_name="System: RPC Outbox",
-        unique_id=f"{probe_mac.upper()}/0/text_sensor/System: RPC Outbox",
-    )
-    hass.states.async_set("sensor.probe_node_system_rpc_outbox", "")
-    register_entity(
-        hass,
         "button.probe_node_restart",
         platform="esphome",
         config_entry=probe_esp_entry,

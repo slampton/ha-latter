@@ -59,6 +59,9 @@ _FULL_CIRCLE_DEG: Final[int] = 360
 _MAX_GRID_SLOTS: Final[int] = 4
 _MAX_CONCURRENT_GRID_PRODUCERS: Final[int] = 4
 _MAX_CONCURRENT_GRID_COMPOSES: Final[int] = 2
+_MAX_CONCURRENT_CAMERA_TRANSCODES: Final[int] = 4
+MAX_STREAM_SUBSCRIBERS_PER_DEVICE: Final[int] = 2
+MAX_TOTAL_STREAM_SUBSCRIBERS: Final[int] = 16
 _SEMAPHORE_ACQUIRE_TIMEOUT_S: Final[float] = 0.25
 _PROC_TERM_TIMEOUT_S: Final[float] = 1.5
 _PROC_KILL_WAIT_S: Final[float] = 1.0
@@ -130,11 +133,64 @@ class LatterCameraStreamHub:
         self._idle_timeout_s = max(0.05, float(idle_timeout_s))
         self._video_semaphore = asyncio.Semaphore(self._max_concurrent_ingests)
         self._grid_compose_semaphore = asyncio.Semaphore(_MAX_CONCURRENT_GRID_COMPOSES)
+        self._transcode_sem = asyncio.Semaphore(_MAX_CONCURRENT_CAMERA_TRANSCODES)
         self._ingests: dict[str, _CameraIngest] = {}
         self._subscribe_locks: dict[str, asyncio.Lock] = {}
         self._grid_producers: dict[_GridProducerKey, _GridProducer] = {}
         self._grid_locks: dict[_GridProducerKey, asyncio.Lock] = {}
         self._rtsp_output_dims: dict[tuple[str, int, int, str, int], tuple[int, int]] = {}
+        self._device_stream_handles: dict[str, list[asyncio.Event]] = {}
+        self._all_stream_handles: set[asyncio.Event] = set()
+
+    def _register_stream_handle(self, device_id: str) -> asyncio.Event:
+        """Register an active stream handle enforcing per-device (evict oldest) and global caps."""
+        if device_id:
+            bucket = self._device_stream_handles.setdefault(device_id, [])
+            while len(bucket) >= MAX_STREAM_SUBSCRIBERS_PER_DEVICE:
+                oldest = bucket.pop(0)
+                self._all_stream_handles.discard(oldest)
+                oldest.set()
+        if len(self._all_stream_handles) >= MAX_TOTAL_STREAM_SUBSCRIBERS:
+            raise CameraIngestLimitError(
+                f"Maximum concurrent camera stream subscribers ({MAX_TOTAL_STREAM_SUBSCRIBERS}) reached"
+            )
+        revoke_ev = asyncio.Event()
+        self._all_stream_handles.add(revoke_ev)
+        if device_id:
+            self._device_stream_handles.setdefault(device_id, []).append(revoke_ev)
+        return revoke_ev
+
+    def _unregister_stream_handle(self, device_id: str, revoke_ev: asyncio.Event) -> None:
+        self._all_stream_handles.discard(revoke_ev)
+        if device_id and (bucket := self._device_stream_handles.get(device_id)) is not None:
+            if revoke_ev in bucket:
+                bucket.remove(revoke_ev)
+            if not bucket:
+                self._device_stream_handles.pop(device_id, None)
+
+    def revoke_device_streams(self, device_id: str) -> int:
+        """Immediately signal all active video/grid stream subscribers for `device_id` to terminate."""
+        if not device_id:
+            return 0
+        handles = self._device_stream_handles.pop(device_id, [])
+        for ev in handles:
+            self._all_stream_handles.discard(ev)
+            ev.set()
+        return len(handles)
+
+    async def async_revoke_all_streams(self) -> int:
+        """Immediately revoke all active camera video/grid subscribers across all Devices."""
+        handles = list(self._all_stream_handles)
+        self._all_stream_handles.clear()
+        self._device_stream_handles.clear()
+        for ev in handles:
+            ev.set()
+        return len(handles)
+
+    async def _async_transcode_bounded(self, fn: Any) -> bytes:
+        async with self._transcode_sem:
+            out: bytes = await self.hass.async_add_executor_job(fn)
+            return out
 
     async def _async_resolve_ffmpeg_binary(self) -> str | None:
         return await async_resolve_ffmpeg_binary(self.hass)
@@ -291,6 +347,7 @@ class LatterCameraStreamHub:
 
     async def async_shutdown(self) -> None:
         """Cancel and terminate all active grid producers and camera ingests cleanly on unload."""
+        await self.async_revoke_all_streams()
         grid_producers = list(self._grid_producers.values())
         self._grid_producers.clear()
         for producer in grid_producers:
@@ -343,7 +400,7 @@ class LatterCameraStreamHub:
             if ingest.closed or ingest.latest_seq > 0 or not getattr(image_obj, "content", None):
                 return
             cached_dims = self._rtsp_output_dims.get((ingest.entity_id, width, height, fit, rot))
-            encoded = await self.hass.async_add_executor_job(
+            encoded = await self._async_transcode_bounded(
                 partial(
                     transcode_camera_frame,
                     image_obj.content,
@@ -544,7 +601,7 @@ class LatterCameraStreamHub:
             ingest.publish(raw_frame, frame_profile, is_baseline_420=True)
             return
         try:
-            encoded = await self.hass.async_add_executor_job(
+            encoded = await self._async_transcode_bounded(
                 partial(
                     transcode_camera_frame,
                     raw_frame,
@@ -695,7 +752,7 @@ class LatterCameraStreamHub:
             image_obj = await ha_camera.async_get_image(
                 self.hass, ingest.entity_id, timeout=_SNAPSHOT_TIMEOUT_S
             )
-            encoded = await self.hass.async_add_executor_job(
+            encoded = await self._async_transcode_bounded(
                 partial(
                     transcode_camera_frame,
                     image_obj.content,
@@ -749,7 +806,7 @@ class LatterCameraStreamHub:
             if sub.fit == "contain"
             else None
         )
-        out: bytes = await self.hass.async_add_executor_job(
+        return await self._async_transcode_bounded(
             partial(
                 transcode_camera_frame,
                 frame,
@@ -762,7 +819,6 @@ class LatterCameraStreamHub:
                 exact_size=cached_dims,
             )
         )
-        return out
 
     async def async_get_snapshot(
         self,
@@ -808,7 +864,7 @@ class LatterCameraStreamHub:
             raise CameraFetchError(str(err)) from err
 
         try:
-            jpeg = await self.hass.async_add_executor_job(
+            jpeg = await self._async_transcode_bounded(
                 partial(
                     transcode_camera_frame,
                     image_obj.content,
@@ -825,20 +881,51 @@ class LatterCameraStreamHub:
         return jpeg, False
 
     async def _async_wait_next_ingest_frame(
-        self, ingest: _CameraIngest, sub: _CameraSubscriber, wait_timeout_s: float
+        self,
+        ingest: _CameraIngest,
+        sub: _CameraSubscriber,
+        wait_timeout_s: float,
+        revoke_ev: asyncio.Event | None = None,
     ) -> bytes | None:
         ev = ingest.next_frame_event
-        try:
-            await asyncio.wait_for(ev.wait(), timeout=wait_timeout_s)
-        except TimeoutError as err:
-            if (
-                ingest.latest_frame is not None
-                and self._ingest_frame_satisfies_subscriber(ingest, sub)
-            ):
-                return await self._async_format_for_subscriber(ingest, sub, ingest.latest_frame)
-            if ingest.latest_error is not None:
-                raise CameraFetchError(str(ingest.latest_error)) from err
-            return None
+        if revoke_ev is None:
+            try:
+                await asyncio.wait_for(ev.wait(), timeout=wait_timeout_s)
+            except TimeoutError as err:
+                if (
+                    ingest.latest_frame is not None
+                    and self._ingest_frame_satisfies_subscriber(ingest, sub)
+                ):
+                    return await self._async_format_for_subscriber(ingest, sub, ingest.latest_frame)
+                if ingest.latest_error is not None:
+                    raise CameraFetchError(str(ingest.latest_error)) from err
+                return None
+        else:
+            ev_task = asyncio.create_task(ev.wait())
+            rev_task = asyncio.create_task(revoke_ev.wait())
+            try:
+                done, _pending = await asyncio.wait(
+                    {ev_task, rev_task},
+                    timeout=wait_timeout_s,
+                    return_when=asyncio.FIRST_COMPLETED,
+                )
+            finally:
+                for p in (ev_task, rev_task):
+                    if not p.done():
+                        p.cancel()
+                        with contextlib.suppress(asyncio.CancelledError, Exception):
+                            await p
+            if revoke_ev.is_set():
+                return None
+            if not done:
+                if (
+                    ingest.latest_frame is not None
+                    and self._ingest_frame_satisfies_subscriber(ingest, sub)
+                ):
+                    return await self._async_format_for_subscriber(ingest, sub, ingest.latest_frame)
+                if ingest.latest_error is not None:
+                    raise CameraFetchError(str(ingest.latest_error))
+                return None
         if ingest.latest_frame is None and ingest.latest_error is not None:
             raise CameraFetchError(str(ingest.latest_error)) from ingest.latest_error
         return None
@@ -854,16 +941,22 @@ class LatterCameraStreamHub:
         rot: int = 0,
         circular_mask: bool = False,
         wait_timeout_s: float = STREAM_WAIT_TIMEOUT_SECONDS,
+        device_id: str = "",
     ) -> AsyncIterator[bytes]:
         """Yield Baseline 4:2:0 JPEG frames for one camera from the shared `_CameraIngest` pool."""
-        ingest, sub = await self._subscribe(
-            entity_id, width, height, fps, fit=fit, rot=rot, circular_mask=circular_mask
-        )
+        revoke_ev = self._register_stream_handle(device_id)
+        try:
+            ingest, sub = await self._subscribe(
+                entity_id, width, height, fps, fit=fit, rot=rot, circular_mask=circular_mask
+            )
+        except BaseException:
+            self._unregister_stream_handle(device_id, revoke_ev)
+            raise
         min_interval = 1.0 / float(sub.fps)
         last_seq = 0
         last_emit = 0.0
         try:
-            while not ingest.closed:
+            while not ingest.closed and not revoke_ev.is_set():
                 if (
                     ingest.latest_seq > last_seq
                     and ingest.latest_frame is not None
@@ -872,6 +965,8 @@ class LatterCameraStreamHub:
                     now = time.monotonic()
                     if last_emit > 0.0 and (now - last_emit) < min_interval * 0.9:
                         await asyncio.sleep(min_interval - (now - last_emit))
+                    if revoke_ev.is_set():
+                        break
                     frame, last_seq = ingest.latest_frame, ingest.latest_seq
                     if frame is None:
                         continue
@@ -883,12 +978,15 @@ class LatterCameraStreamHub:
                 if ingest.latest_frame is None and ingest.latest_error is not None:
                     raise CameraFetchError(str(ingest.latest_error)) from ingest.latest_error
 
-                keepalive = await self._async_wait_next_ingest_frame(ingest, sub, wait_timeout_s)
-                if keepalive is not None:
+                keepalive = await self._async_wait_next_ingest_frame(
+                    ingest, sub, wait_timeout_s, revoke_ev=revoke_ev
+                )
+                if keepalive is not None and not revoke_ev.is_set():
                     last_emit = time.monotonic()
                     yield keepalive
         finally:
             self._unsubscribe(ingest, sub)
+            self._unregister_stream_handle(device_id, revoke_ev)
 
     async def async_iter_mjpeg_chunks(
         self,
@@ -900,10 +998,18 @@ class LatterCameraStreamHub:
         fit: str = "contain",
         rot: int = 0,
         circular_mask: bool = False,
+        device_id: str = "",
     ) -> AsyncGenerator[bytes]:
         """Yield multipart MJPEG chunks with exact `Content-Length` headers for HTTP streaming."""
         async for frame in self.async_iter_stream_frames(
-            entity_id, width, height, fps=fps, fit=fit, rot=rot, circular_mask=circular_mask
+            entity_id,
+            width,
+            height,
+            fps=fps,
+            fit=fit,
+            rot=rot,
+            circular_mask=circular_mask,
+            device_id=device_id,
         ):
             yield format_mjpeg_chunk(frame)
 
@@ -1049,15 +1155,23 @@ class LatterCameraStreamHub:
     async def _async_run_grid_producer(self, producer: _GridProducer) -> None:
         interval = 1.0 / float(producer.fps)
         try:
-            if producer.attached and not any(
-                pair is not None
-                and pair[0].latest_frame is not None
-                and self._ingest_frame_satisfies_subscriber(pair[0], pair[1])
-                for pair in producer.attached
-            ):
-                await self._async_wait_grid_slot_events(
-                    producer, min(_GRID_FIRST_FRAME_CAP_S, interval * 2.0)
+            first_deadline = time.monotonic() + min(
+                _GRID_FIRST_FRAME_CAP_S, interval * 2.0
+            )
+            while (
+                not producer.closed
+                and producer.attached
+                and not any(
+                    pair is not None
+                    and pair[0].latest_frame is not None
+                    and self._ingest_frame_satisfies_subscriber(pair[0], pair[1])
+                    for pair in producer.attached
                 )
+            ):
+                rem = first_deadline - time.monotonic()
+                if rem <= _MIN_SLEEP_THRESHOLD_S:
+                    break
+                await self._async_wait_grid_slot_events(producer, rem)
 
             while not producer.closed:
                 t0 = time.monotonic()
@@ -1255,17 +1369,43 @@ class LatterCameraStreamHub:
 
     @staticmethod
     async def _async_wait_next_grid_frame(
-        producer: _GridProducer, wait_timeout_s: float
+        producer: _GridProducer,
+        wait_timeout_s: float,
+        revoke_ev: asyncio.Event | None = None,
     ) -> bytes | None:
         ev = producer.next_frame_event
-        try:
-            await asyncio.wait_for(ev.wait(), timeout=wait_timeout_s)
-        except TimeoutError as err:
-            if producer.latest_frame is not None:
-                return producer.latest_frame
-            if producer.latest_error is not None:
-                raise CameraFetchError(str(producer.latest_error)) from err
-            return None
+        if revoke_ev is None:
+            try:
+                await asyncio.wait_for(ev.wait(), timeout=wait_timeout_s)
+            except TimeoutError as err:
+                if producer.latest_frame is not None:
+                    return producer.latest_frame
+                if producer.latest_error is not None:
+                    raise CameraFetchError(str(producer.latest_error)) from err
+                return None
+        else:
+            ev_task = asyncio.create_task(ev.wait())
+            rev_task = asyncio.create_task(revoke_ev.wait())
+            try:
+                done, _pending = await asyncio.wait(
+                    {ev_task, rev_task},
+                    timeout=wait_timeout_s,
+                    return_when=asyncio.FIRST_COMPLETED,
+                )
+            finally:
+                for p in (ev_task, rev_task):
+                    if not p.done():
+                        p.cancel()
+                        with contextlib.suppress(asyncio.CancelledError, Exception):
+                            await p
+            if revoke_ev.is_set():
+                return None
+            if not done:
+                if producer.latest_frame is not None:
+                    return producer.latest_frame
+                if producer.latest_error is not None:
+                    raise CameraFetchError(str(producer.latest_error))
+                return None
         if producer.latest_frame is None and producer.latest_error is not None:
             raise CameraFetchError(str(producer.latest_error)) from producer.latest_error
         return None
@@ -1281,6 +1421,7 @@ class LatterCameraStreamHub:
         stale_after_s: float = GRID_STALE_FRAME_SECONDS,
         label_overrides: Mapping[str, str] | None = None,
         wait_timeout_s: float = STREAM_WAIT_TIMEOUT_SECONDS,
+        device_id: str = "",
     ) -> AsyncIterator[bytes]:
         """Subscribe to a shared 2x2 grid producer and yield composited Baseline JPEG frames."""
         cams = tuple(c.strip() for c in entity_ids if c and c.strip())[:_MAX_GRID_SLOTS]
@@ -1289,12 +1430,17 @@ class LatterCameraStreamHub:
         fit_mode = normalize_fit_mode(fit)
         labels = tuple(self._resolve_grid_labels(list(cams), label_overrides or {}))
 
-        producer, token = await self._subscribe_grid(
-            cams, labels, out_w, out_h, target_fps, fit_mode, stale_after_s
-        )
+        revoke_ev = self._register_stream_handle(device_id)
+        try:
+            producer, token = await self._subscribe_grid(
+                cams, labels, out_w, out_h, target_fps, fit_mode, stale_after_s
+            )
+        except BaseException:
+            self._unregister_stream_handle(device_id, revoke_ev)
+            raise
         last_seq = 0
         try:
-            while not producer.closed:
+            while not producer.closed and not revoke_ev.is_set():
                 if producer.latest_seq > last_seq and producer.latest_frame is not None:
                     frame, last_seq = producer.latest_frame, producer.latest_seq
                     yield frame
@@ -1304,12 +1450,13 @@ class LatterCameraStreamHub:
                         str(producer.latest_error)
                     ) from producer.latest_error
                 keepalive = await self._async_wait_next_grid_frame(
-                    producer, wait_timeout_s
+                    producer, wait_timeout_s, revoke_ev=revoke_ev
                 )
-                if keepalive is not None:
+                if keepalive is not None and not revoke_ev.is_set():
                     yield keepalive
         finally:
             await self._async_unsubscribe_grid(producer, token)
+            self._unregister_stream_handle(device_id, revoke_ev)
 
     async def async_iter_grid_mjpeg_chunks(
         self,
@@ -1320,10 +1467,17 @@ class LatterCameraStreamHub:
         fps: int = 5,
         fit: str = "contain",
         label_overrides: Mapping[str, str] | None = None,
+        device_id: str = "",
     ) -> AsyncGenerator[bytes]:
         """Yield multipart MJPEG chunks for the server-side 2x2 camera grid."""
         async for frame in self.async_iter_grid_frames(
-            entity_ids, width, height, fps=fps, fit=fit, label_overrides=label_overrides
+            entity_ids,
+            width,
+            height,
+            fps=fps,
+            fit=fit,
+            label_overrides=label_overrides,
+            device_id=device_id,
         ):
             yield format_mjpeg_chunk(frame)
 

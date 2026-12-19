@@ -15,7 +15,7 @@ You can also create the Latter System hub by hand (**Settings → Devices & Serv
 
 Latter communicates over Zero-Privilege RPC—you do **not** need *"Allow the device to perform Home Assistant actions"*. Instead, check:
 1. **The bound ESPHome device is online** in **Settings → Devices & Services → ESPHome**.
-2. **The `System: RPC Outbox` entity is enabled** on the ESPHome device (`sensor.<node>_system_rpc_outbox`, enabled by default and auto-hidden from dashboards). Latter listens to that entity for every tap and browse request from the device.
+2. **The ESPHome Native API connection is healthy** (`esphome.<node>_latter_push_v1` is registered and the device emits `esphome.latter_rpc` events on connect and taps). You do not need to enable *"Allow the device to perform Home Assistant actions"*.
 3. **Both `ha-latter` and `esphome-latter-core` are on `v0.9.0` or newer**, so `esphome.<node>_latter_push_v1` is registered under **Developer Tools → Actions**.
 
 **Studio shows "Device is offline or hibernating" and Quick actions are disabled**
@@ -24,7 +24,7 @@ Battery handhelds and wearables enter deep-sleep hibernation after their **Batte
 
 **I renamed the device or replaced physical hardware**
 
-Renaming a device in Home Assistant works immediately—nothing breaks and there is **no `device_slug` YAML substitution** to keep in sync. Latter resolves both inbound `latter_push_v1` actions and outbound `System: RPC Outbox` frames directly from the bound `esphome_device_id` (falling back to MAC address if the ESPHome entry was re-created). If you flashed replacement hardware and Home Assistant created a brand-new ESPHome device entry, open **Settings → Devices & Services → Latter**, click **⋮ → Reconfigure** (**Reconfigure or Replace Hardware**) on that Device subentry, and select the new ESPHome device to rebind it in place while keeping all Studio shortcuts, settings, and Area assignments.
+Renaming a device in Home Assistant works immediately—nothing breaks and there is **no `device_slug` YAML substitution** to keep in sync. Latter resolves both inbound `latter_push_v1` actions and outbound `esphome.latter_rpc` events directly from the bound `esphome_device_id` (falling back to MAC address if the ESPHome entry was re-created). If you flashed replacement hardware and Home Assistant created a brand-new ESPHome device entry, open **Settings → Devices & Services → Latter**, click **⋮ → Reconfigure** (**Reconfigure or Replace Hardware**) on that Device subentry, and select the new ESPHome device to rebind it in place while keeping all Studio shortcuts, settings, and Area assignments.
 
 ---
 

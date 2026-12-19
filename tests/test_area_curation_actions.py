@@ -599,6 +599,7 @@ async def test_wrapped_pin_enforced_on_area_and_shortcut_rpc(
         }
     )
     await hass.async_block_till_done()
+    assert await coord.async_provision_pin_session_key() is True
     assert coord.pin_session_key_id and coord.pin_session_key_bytes
 
     # 1. Unwrapped plaintext PIN on `area_action` is rejected

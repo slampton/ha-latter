@@ -25,7 +25,7 @@ async def test_studio_rev_mismatch_on_all_read_and_mutation_endpoints(
     hass: Any, setup_latter_hub: Any
 ) -> None:
     """Verify mandatory studio_rev schema validation, non-admin rejection, and studio_rev_mismatch on all 9 WS endpoints."""
-    assert STUDIO_REV == 71
+    assert STUDIO_REV == 72
     entry, _sys_obj, coord = await setup_latter_hub(hass)
     ensure_area(hass, "Living Room", area_id="living_room")
 
@@ -270,11 +270,13 @@ async def test_unplugged_esphome_device_with_restore_selects_is_offline_and_noti
         assert dev_online["is_online"] is True
         assert dev_online["status_code"] == "online"
 
-        # Simulate unplugging: Wi-Fi, IP, and System: RPC Outbox go `unavailable`, while `select.*_assistant`
+        # Simulate unplugging: ESPHome transport, Wi-Fi, and IP go `unavailable`, while `select.*_assistant`
         # and `update.*_project_firmware` remain populated!
+        from tests.helpers import set_esphome_available
+
         hass.states.async_set(f"sensor.{slug}_wi_fi_signal", "unavailable")
         hass.states.async_set(f"sensor.{slug}_ip_address", "unavailable")
-        hass.states.async_set(f"sensor.{slug}_system_rpc_outbox", "unavailable")
+        set_esphome_available(hass, slug, False)
         await hass.async_block_till_done()
 
         assert listener_hits >= 1

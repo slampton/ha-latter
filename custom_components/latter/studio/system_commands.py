@@ -214,6 +214,14 @@ async def _cmd_save_system_config(
         if changed:
             _, changed_keys = await async_save_global_config(hass, changed)
     if changed_keys:
+        if "camera_entities" in changed_keys:
+            dd = get_domain_data(hass)
+            revoke_all = getattr(dd.camera_hub, "async_revoke_all_streams", None)
+            if callable(revoke_all):
+                await revoke_all()
+            shutdown_aud = getattr(dd.camera_audio_manager, "async_shutdown", None)
+            if callable(shutdown_aud):
+                await shutdown_aud()
         await async_broadcast_global_config(hass, changed_keys)
         log_studio_event(hass, "INFO", "studio", "Saved System settings")
 
@@ -700,6 +708,7 @@ async def _cmd_set_device_security_pin(
         target_coord.update_device_config(merged_pin_cfg, defer_apply=True)
         await target_coord.async_apply_options()
     _reset_pin_lockout(hass, target_coord)
+    await target_coord.async_provision_pin_session_key()
     log_studio_event(hass, "INFO", target_coord.device_slug, log_msg)
 
 
@@ -719,6 +728,9 @@ async def _cmd_set_system_security_pin(
         _reset_pin_lockout(hass)
         if changed_keys:
             await async_broadcast_global_config(hass, changed_keys)
+            for coord in iter_coordinators(hass):
+                if not coord.is_ble_tag and not coord.has_device_security_pin:
+                    await coord.async_provision_pin_session_key()
             log_studio_event(hass, "INFO", "system", "Cleared System security PIN")
         return
 
@@ -734,6 +746,9 @@ async def _cmd_set_system_security_pin(
     _reset_pin_lockout(hass)
     if changed_keys:
         await async_broadcast_global_config(hass, changed_keys)
+        for coord in iter_coordinators(hass):
+            if not coord.is_ble_tag and not coord.has_device_security_pin:
+                await coord.async_provision_pin_session_key()
         log_studio_event(hass, "INFO", "system", "Updated System security PIN")
 
 

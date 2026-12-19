@@ -136,8 +136,11 @@ async def _async_deliver_notify_to_coord(
         camera_entity=env.cam_ent,
     )
 
-    esp_notify_svc = esphome_service(
-        hass, coord.esphome_device_id, "latter_show_notification"
+    is_reachable = not coord.is_hibernating and not coord.is_transport_unavailable()
+    esp_notify_svc = (
+        esphome_service(hass, coord.esphome_device_id, "latter_show_notification")
+        if is_reachable
+        else None
     )
     if esp_notify_svc:
         try:
@@ -159,7 +162,7 @@ async def _async_deliver_notify_to_coord(
         except Exception as err:  # noqa: BLE001
             _LOGGER.debug("Direct esphome.%s call skipped: %s", esp_notify_svc, err)
 
-    if env.is_announce and env.message and not suppress_quiet and not in_dnd:
+    if is_reachable and env.is_announce and env.message and not suppress_quiet and not in_dnd:
         sat_ent = resolve_assist_satellite_entity(hass, coord.local_speaker, coord)
         target_list = (
             [sat_ent]

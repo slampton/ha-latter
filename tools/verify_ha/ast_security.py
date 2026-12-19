@@ -137,19 +137,10 @@ def _check_call_node(
             )
 
     if func_tail == "async_update_entity":
-        kw_map = {kw.arg: kw.value for kw in node.keywords if kw.arg}
-        has_unpacked_kw = any(kw.arg is None for kw in node.keywords)
-        is_outbox_autohide = (
-            rel == "custom_components/latter/services/rpc_receiver.py"
-            and not has_unpacked_kw
-            and set(kw_map.keys()) == {"hidden_by"}
-            and call_attr_chain(kw_map["hidden_by"]) == "er.RegistryEntryHider.INTEGRATION"
+        failures.append(
+            f"[VOICE FOLLOWS ME] {rel}:{node.lineno} calls async_update_entity() "
+            "(foreign entity mutation forbidden; area_id= strictly banned)"
         )
-        if not is_outbox_autohide:
-            failures.append(
-                f"[VOICE FOLLOWS ME] {rel}:{node.lineno} calls async_update_entity() "
-                "(foreign entity mutation forbidden; area_id= strictly banned)"
-            )
 
 
 def _check_area_sync_and_verbs(
@@ -352,6 +343,312 @@ def _check_services_and_rpc_split(
     if not has_dispatcher:
         failures.append(
             f"[RPC DISPATCHER] {disp_rel} must define class LatterRpcDispatcher"
+        )
+
+
+_ALLOWED_UNAUTH_HTTP_VIEW_RELS: Final[frozenset[str]] = frozenset(
+    {
+        "custom_components/latter/http/proxy_views.py",
+        "custom_components/latter/http/wallpaper_views.py",
+        "custom_components/latter/http/camera_views.py",
+    }
+)
+
+_RPC_DELEGATED_HELPERS: Final[dict[str, tuple[tuple[str, str, str], ...]]] = {
+    "music_browse": (
+        (
+            "custom_components/latter/services/rpc_dispatcher.py",
+            "LatterRpcDispatcher._fetch_music_browse_items",
+            "data",
+        ),
+    ),
+    "device_telemetry": (
+        (
+            "custom_components/latter/coordinator/hello_prefs.py",
+            "apply_device_telemetry_update",
+            "payload",
+        ),
+    ),
+    "calendar_create_event": (
+        (
+            "custom_components/latter/services/rpc_slots.py",
+            "async_execute_calendar_create_event",
+            "data",
+        ),
+        (
+            "custom_components/latter/services/rpc_slots.py",
+            "_parse_calendar_event_window",
+            "data",
+        ),
+    ),
+    "calendar_delete_event": (
+        (
+            "custom_components/latter/services/rpc_slots.py",
+            "async_execute_calendar_delete_event",
+            "data",
+        ),
+    ),
+}
+
+
+def _find_ast_func(
+    parsed_trees: dict[str, ast.Module], rel: str, qualname: str
+) -> ast.FunctionDef | ast.AsyncFunctionDef | None:
+    tree = parsed_trees.get(rel)
+    if tree is None:
+        return None
+    if "." in qualname:
+        cls_name, fn_name = qualname.split(".", 1)
+        for node in tree.body:
+            if isinstance(node, ast.ClassDef) and node.name == cls_name:
+                for item in node.body:
+                    if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)) and item.name == fn_name:
+                        return item
+        return None
+    for node in tree.body:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == qualname:
+            return node
+    return None
+
+
+def _collect_dict_get_keys(
+    fn_node: ast.FunctionDef | ast.AsyncFunctionDef, param_name: str
+) -> set[str]:
+    keys: set[str] = set()
+    for node in ast.walk(fn_node):
+        if (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr == "get"
+            and isinstance(node.func.value, ast.Name)
+            and node.func.value.id == param_name
+            and node.args
+            and isinstance(node.args[0], ast.Constant)
+            and isinstance(node.args[0].value, str)
+        ):
+            keys.add(node.args[0].value)
+    return keys
+
+
+def _check_rpc_field_parity(
+    latter_dir: Path,
+    parsed_trees: dict[str, ast.Module],
+    failures: list[str],
+) -> None:
+    proto_path = latter_dir / "protocol_v1.json"
+    if not proto_path.is_file():
+        return
+    proto_data = json.loads(proto_path.read_text(encoding="utf-8"))
+    rpc_methods: dict[str, dict[str, object]] = proto_data.get("rpc_methods", {})
+    disp_rel = "custom_components/latter/services/rpc_dispatcher.py"
+    for method, spec in sorted(rpc_methods.items()):
+        raw_fields = spec.get("fields", [])
+        declared = {str(f) for f in raw_fields} if isinstance(raw_fields, list) else set()
+        fn_node = _find_ast_func(parsed_trees, disp_rel, f"LatterRpcDispatcher._rpc_{method}")
+        if fn_node is None:
+            failures.append(
+                f"[RPC FIELD PARITY] {disp_rel} missing LatterRpcDispatcher._rpc_{method}"
+            )
+            continue
+        read_keys = _collect_dict_get_keys(fn_node, "data")
+        for helper_rel, helper_qual, param_name in _RPC_DELEGATED_HELPERS.get(method, ()):
+            helper_fn = _find_ast_func(parsed_trees, helper_rel, helper_qual)
+            if helper_fn is not None:
+                read_keys |= _collect_dict_get_keys(helper_fn, param_name)
+        extra = read_keys - declared
+        missing = declared - read_keys
+        if extra:
+            failures.append(
+                f"[RPC FIELD PARITY] _rpc_{method} reads undeclared RPC keys {sorted(extra)} "
+                "(not in protocol_v1.json rpc_methods)"
+            )
+        if missing:
+            failures.append(
+                f"[RPC FIELD PARITY] _rpc_{method} never reads declared RPC keys {sorted(missing)}"
+            )
+
+
+def _extract_dict_literal_keys(node: ast.AST) -> set[str] | None:
+    if not isinstance(node, ast.Dict):
+        return None
+    keys: set[str] = set()
+    for k in node.keys:
+        if k is None:
+            return None
+        if isinstance(k, ast.Constant) and isinstance(k.value, str):
+            keys.add(k.value)
+        else:
+            return None
+    return keys
+
+
+def _collect_fn_service_and_dict_vars(
+    rel: str,
+    fn: ast.FunctionDef | ast.AsyncFunctionDef,
+    device_actions: dict[str, dict[str, object]],
+    failures: list[str],
+) -> tuple[dict[str, str], dict[str, set[str]]]:
+    svc_var_to_action: dict[str, str] = {}
+    dict_var_to_keys: dict[str, set[str]] = {}
+    for node in ast.walk(fn):
+        if not isinstance(node, (ast.Assign, ast.AnnAssign)) or node.value is None:
+            continue
+        targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+        if len(targets) != 1 or not isinstance(targets[0], ast.Name):
+            continue
+        var_name = targets[0].id
+        val = node.value
+        if (
+            isinstance(val, ast.Call)
+            and call_attr_chain(val.func).rsplit(".", 1)[-1] == "esphome_service"
+            and len(val.args) >= 3
+            and isinstance(val.args[2], ast.Constant)
+            and isinstance(val.args[2].value, str)
+        ):
+            action_name = val.args[2].value
+            svc_var_to_action[var_name] = action_name
+            if action_name not in device_actions:
+                failures.append(
+                    f"[DEVICE ACTION PARITY] {rel}:{val.lineno} resolves undeclared "
+                    f"device action {action_name!r}"
+                )
+        lit_keys = _extract_dict_literal_keys(val)
+        if lit_keys is not None:
+            dict_var_to_keys[var_name] = lit_keys
+    return svc_var_to_action, dict_var_to_keys
+
+
+def _verify_esphome_call_payload(
+    rel: str,
+    node: ast.Call,
+    action_name: str,
+    device_actions: dict[str, dict[str, object]],
+    dict_var_to_keys: dict[str, set[str]],
+    failures: list[str],
+) -> None:
+    spec = device_actions.get(action_name)
+    if not isinstance(spec, dict):
+        return
+    raw_vars = spec.get("variables", {})
+    allowed_keys = set(raw_vars.keys()) if isinstance(raw_vars, dict) else set()
+    payload_arg: ast.AST | None = node.args[2] if len(node.args) >= 3 else next(
+        (kw.value for kw in node.keywords if kw.arg == "service_data"),
+        None,
+    )
+    if payload_arg is None:
+        return
+    sent_keys = _extract_dict_literal_keys(payload_arg)
+    if sent_keys is None and isinstance(payload_arg, ast.Name):
+        sent_keys = dict_var_to_keys.get(payload_arg.id)
+    if sent_keys is not None and sent_keys != allowed_keys:
+        failures.append(
+            f"[DEVICE ACTION PARITY] {rel}:{node.lineno} call to {action_name} "
+            f"payload keys {sorted(sent_keys)} != protocol {sorted(allowed_keys)}"
+        )
+
+
+def _check_outbound_device_action_payloads(
+    latter_dir: Path,
+    parsed_trees: dict[str, ast.Module],
+    failures: list[str],
+) -> None:
+    proto_path = latter_dir / "protocol_v1.json"
+    if not proto_path.is_file():
+        return
+    proto_data = json.loads(proto_path.read_text(encoding="utf-8"))
+    device_actions: dict[str, dict[str, object]] = proto_data.get("device_actions", {})
+
+    for rel, tree in sorted(parsed_trees.items()):
+        for fn in ast.walk(tree):
+            if not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                continue
+            svc_var_to_action, dict_var_to_keys = _collect_fn_service_and_dict_vars(
+                rel, fn, device_actions, failures
+            )
+            if not svc_var_to_action:
+                continue
+            for node in ast.walk(fn):
+                if (
+                    isinstance(node, ast.Call)
+                    and call_attr_chain(node.func).rsplit(".", 1)[-1] == "async_call"
+                    and len(node.args) >= 2
+                    and isinstance(node.args[0], ast.Constant)
+                    and node.args[0].value == "esphome"
+                    and isinstance(node.args[1], ast.Name)
+                    and node.args[1].id in svc_var_to_action
+                ):
+                    _verify_esphome_call_payload(
+                        rel,
+                        node,
+                        svc_var_to_action[node.args[1].id],
+                        device_actions,
+                        dict_var_to_keys,
+                        failures,
+                    )
+
+
+def _check_ffmpeg_whitelist_and_unauth_views(
+    parsed_trees: dict[str, ast.Module],
+    failures: list[str],
+) -> None:
+    transcode_rel = "custom_components/latter/cameras/transcode.py"
+    transcode_tree = parsed_trees.get(transcode_rel)
+    whitelist_val: str | None = None
+    if transcode_tree is not None:
+        for node in transcode_tree.body:
+            if isinstance(node, (ast.Assign, ast.AnnAssign)) and isinstance(
+                node.value, ast.Constant
+            ) and isinstance(node.value.value, str):
+                targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+                if any(isinstance(t, ast.Name) and t.id == "FFMPEG_PROTOCOL_WHITELIST" for t in targets):
+                    whitelist_val = node.value.value
+                    break
+    if not whitelist_val:
+        failures.append(
+            f"[SECURITY] {transcode_rel} must define non-empty string constant FFMPEG_PROTOCOL_WHITELIST"
+        )
+    else:
+        tokens = {tok.strip().lower() for tok in whitelist_val.split(",") if tok.strip()}
+        forbidden = tokens & {"file", "data"}
+        if forbidden or not tokens:
+            failures.append(
+                f"[SECURITY] {transcode_rel} FFMPEG_PROTOCOL_WHITELIST contains forbidden protocols "
+                f"{sorted(forbidden)}"
+            )
+
+    for rel, tree in sorted(parsed_trees.items()):
+        for node in tree.body:
+            if not isinstance(node, ast.ClassDef):
+                continue
+            for stmt in node.body:
+                if not isinstance(stmt, (ast.Assign, ast.AnnAssign)) or stmt.value is None:
+                    continue
+                targets = stmt.targets if isinstance(stmt, ast.Assign) else [stmt.target]
+                if (
+                    any(isinstance(t, ast.Name) and t.id == "requires_auth" for t in targets)
+                    and isinstance(stmt.value, ast.Constant)
+                    and stmt.value.value is False
+                    and rel not in _ALLOWED_UNAUTH_HTTP_VIEW_RELS
+                ):
+                    failures.append(
+                        f"[SECURITY] {rel}:{stmt.lineno} defines unauthenticated HTTP view "
+                        f"{node.name} outside allowed signed-HTTP view modules"
+                    )
+
+    for rel in sorted(_ALLOWED_UNAUTH_HTTP_VIEW_RELS):
+        tree = parsed_trees.get(rel)
+        if tree is None:
+            failures.append(f"[SECURITY] Missing expected signed-HTTP view module {rel}")
+            continue
+        called_tails = {
+            call_attr_chain(n.func).rsplit(".", 1)[-1]
+            for n in ast.walk(tree)
+            if isinstance(n, ast.Call)
+        }
+        failures.extend(
+            f"[SECURITY] {rel} must enforce {req_call}() on unauthenticated HTTP views"
+            for req_call in ("verify_resource", "is_private_or_loopback_client")
+            if req_call not in called_tails
         )
 
 
@@ -606,4 +903,7 @@ def check_ast_and_runtime_invariants(
     _check_diagnostics_redaction(parsed_trees, failures)
     _check_backup_system_key_parity(parsed_trees, failures)
     _check_services_and_rpc_split(latter_dir, parsed_trees, failures)
+    _check_rpc_field_parity(latter_dir, parsed_trees, failures)
+    _check_outbound_device_action_payloads(latter_dir, parsed_trees, failures)
+    _check_ffmpeg_whitelist_and_unauth_views(parsed_trees, failures)
     _check_http_and_runtime_sources(root, latter_dir, all_latter_py, failures)

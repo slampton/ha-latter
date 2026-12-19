@@ -3,7 +3,7 @@
 Latter separates its service surface cleanly into two layers ([`services/`](../../custom_components/latter/services/), [`services.yaml`](../../custom_components/latter/services.yaml)):
 
 1. **7 Public Home Assistant Actions (`hass.services` under `latter.*`):** `latter.notify`, `latter.intercom_broadcast`, `latter.set_active_area`, `latter.set_active_speaker`, `latter.reset_device`, `latter.navigate`, and `latter.dump_ble_diagnostics`—registered for Home Assistant automations, scripts, and Developer Tools.
-2. **21 Private Bound-Device Wire RPCs (`LatterRpcDispatcher`):** invoked strictly by bound ESPHome displays over their Zero-Privilege **System: RPC Outbox** (`LatterRpcReceiver` in `services/rpc_receiver.py` -> private `LatterRpcDispatcher` in `services/rpc_dispatcher.py`, authenticated by bound `esphome_device_id` so `allow_service_calls` is never required and internal wire RPCs never pollute `hass.services`).
+2. **21 Private Bound-Device Wire RPCs (`LatterRpcDispatcher`):** invoked strictly by bound ESPHome displays over native Zero-Privilege **`esphome.latter_rpc`** events (`LatterRpcReceiver` in `services/rpc_receiver.py` -> private `LatterRpcDispatcher` in `services/rpc_dispatcher.py`, authenticated by bound `esphome_device_id`, automatically excluded from Home Assistant's SQLite Recorder, so `allow_service_calls` is never required and internal wire RPCs never pollute `hass.services`).
 
 ---
 
@@ -45,11 +45,11 @@ Selects `entity_id` (`media_player.*`, required) as the device's active speaker.
 
 ### `latter.reset_device`
 Admin-only action that resets `target_device` (**required**; never falls back to a default device):
-- `device_settings` (`true` default): calls `esphome.<node>_latter_factory_reset` (erases saved on-device NVS preferences and restarts while keeping compiled Wi-Fi and API pairing; requires firmware core rev `2026121801+`).
+- `device_settings` (`true` default): calls `esphome.<node>_latter_factory_reset` (erases saved on-device NVS preferences and restarts while keeping compiled Wi-Fi and API pairing; requires lockstep firmware core rev `MIN_FIRMWARE_CORE_REV+`).
 - `latter_options` (`true` default): resets Studio per-device settings back to onboarding defaults while preserving the bound ESPHome device, MAC, slug, and Music Assistant player link.
 
 ### `latter.navigate`
-Switches one or more Latter displays to any canonical Protocol v1 page or subpage route (`home`, `app:home`, `app:settings`, `quick_actions`, or any route token from `catalogs.shortcut_routes` such as `cameras:grid`, `weather:forecast`, `music:lyrics`, `home_hub:thermostat`, `area:light`, `time:timers`, or `settings:display|interface|audio|power|presence|system|update|info`; requires firmware core rev `2026121801+`).
+Switches one or more Latter displays to any canonical Protocol v1 page or subpage route (`home`, `app:home`, `app:settings`, `quick_actions`, or any route token from `catalogs.shortcut_routes` such as `cameras:grid`, `weather:forecast`, `music:lyrics`, `home_hub:thermostat`, `area:light`, `time:timers`, or `settings:display|interface|audio|power|presence|system|update|info`; requires lockstep firmware core rev `MIN_FIRMWARE_CORE_REV+`).
 
 | Field | Type | Default | Notes |
 | :--- | :--- | :--- | :--- |
@@ -69,7 +69,7 @@ Response-only diagnostic action (`SupportsResponse.ONLY`) returning a structured
 
 ## Private Bound-Device Wire RPCs (`LatterRpcDispatcher`)
 
-Bound ESPHome displays emit compact chunked frames on `sensor.<node>_system_rpc_outbox` (`ALL_RPC_METHODS` in [`const.py`](../../custom_components/latter/const.py), dispatched in [`services/rpc_dispatcher.py`](../../custom_components/latter/services/rpc_dispatcher.py) strictly against the calling `LatterCoordinator`):
+Bound ESPHome displays emit atomic `<8hex_boot_id>:<seq>|<json>` frames (`<= 16 KiB`) over native `esphome.latter_rpc` events (`ALL_RPC_METHODS` in [`const.py`](../../custom_components/latter/const.py), dispatched in [`services/rpc_dispatcher.py`](../../custom_components/latter/services/rpc_dispatcher.py) strictly against the calling `LatterCoordinator`):
 
 | Category | Wire RPC Method | Summary |
 | :--- | :--- | :--- |
@@ -97,6 +97,6 @@ Bound ESPHome displays emit compact chunked frames on `sensor.<node>_system_rpc_
 
 ### Session-Key PIN Unwrapping & Perimeter Security (`services/rpc_dispatcher.py` & `protocol_policy.py`)
 
-- **Authenticated `v1:` PIN Envelopes & Lockout:** PINs entered on the touch keypad (`4–12` digits) are wrapped with the Device's per-boot session key (`v1:<key_id>:<nonce_hex8>:<ct_hex>:<mac_hex32>`) before crossing `System: RPC Outbox`, unwrapped in constant time by `unwrap_rpc_pin_code`, and guarded by `PinLockoutTracker` (`5` consecutive failures trigger `60 s` exponential backoff).
+- **Authenticated `v1:` PIN Envelopes & Lockout:** PINs entered on the touch keypad (`4–12` digits) are wrapped with the Device's per-session key (`v1:<key_id>:<nonce_hex8>:<ct_hex>:<mac_hex32>`, rotated on disconnect, PIN change, or secret rotation) before crossing `esphome.latter_rpc`, unwrapped in constant time by `unwrap_rpc_pin_code`, and guarded by per-Device (`5` attempts) and System (`15` attempts) `PinLockoutTracker` instances (`60 s` exponential backoff up to `900 s`, including native `alarm_control_panel` rejections).
 - **Home Assistant Alarm Panels with a Code (`alarm_caps`):** when the target `alarm_control_panel` defines `code_format`, `disarm` (and `arm_*` when `code_arm_required` is true) validates `code` and passes it straight through to Home Assistant's alarm service. Arming is never blocked by `security_pin_policy: block`.
 - **Locks, Garage/Gate Covers & Code-Less Alarms:** opening actions (`unlock`/`open`, opening garage/gate/door covers, and `disarm` on code-less alarms) enforce the calling Device's Studio **Perimeter security policy** (`allow`, `require_pin`, or `block`; `auto` resolves to `require_pin` on stationary panels or when an HA alarm code exists), verifying `code` in constant time against the PBKDF2-HMAC-SHA256 Device security PIN (falling back to the System security PIN).

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import threading
 from typing import Any
 
@@ -166,6 +165,7 @@ async def test_pin_session_key_crypto_bounds_and_exponential_lockout(
         {**coord.device_data, CONF_SECURITY_PIN_POLICY: "require_pin"}
     )
 
+    assert await coord.async_provision_pin_session_key() is True
     clock_val = 5000.0
     coord.pin_lockout._clock = lambda: clock_val
     sys_obj.pin_lockout._clock = lambda: clock_val
@@ -272,18 +272,25 @@ async def test_pin_session_key_crypto_bounds_and_exponential_lockout(
     assert await hass.config_entries.async_unload(entry.entry_id) is True
 
 
-async def test_rpc_receiver_rebind_silent_seed_no_replay_and_hidden_outbox(
+async def test_rpc_receiver_event_dedup_and_recorder_exclusion(
     hass: Any, setup_latter_hub: Any
 ) -> None:
-    """Verify rebind() seeds (boot_id, seq) silently without replay and auto-hides outbox."""
-    entry, _sys_obj, coord = await setup_latter_hub(hass)
-    ent_reg = er.async_get(hass)
-    rpc_eid = f"sensor.{coord.device_slug}_system_rpc_outbox"
+    """Verify native `esphome.latter_rpc` deduplicates `(boot_id, seq)` without foreign entity mutations."""
+    from types import SimpleNamespace
 
-    # Verify initial setup auto-hid the outbox entity with RegistryEntryHider.INTEGRATION
-    reg_entry = ent_reg.async_get(rpc_eid)
-    assert reg_entry is not None
-    assert reg_entry.hidden_by == er.RegistryEntryHider.INTEGRATION
+    from homeassistant.helpers.recorder import DATA_INSTANCE as RECORDER_DATA_INSTANCE
+
+    from custom_components.latter.services.rpc_receiver import (
+        ensure_rpc_event_excluded_from_recorder,
+    )
+    from tests.helpers import fire_latter_rpc
+
+    fake_recorder = SimpleNamespace(exclude_event_types=set())
+    hass.data[RECORDER_DATA_INSTANCE] = fake_recorder
+
+    entry, _sys_obj, coord = await setup_latter_hub(hass)
+    assert ensure_rpc_event_excluded_from_recorder(hass) is True
+    assert "esphome.latter_rpc" in fake_recorder.exclude_event_types
 
     register_entity(
         hass,
@@ -296,39 +303,44 @@ async def test_rpc_receiver_rebind_silent_seed_no_replay_and_hidden_outbox(
     calls = get_service_calls(hass)
     calls.clear()
 
-    # Simulate receiver stop + stale frame sitting in state machine across HA/ESPHome reconnect
-    coord._rpc_receiver.stop()
-    ent_reg.async_update_entity(rpc_eid, hidden_by=None)
-    env_json = json.dumps(
-        {
-            "s": "area_action",
-            "d": {"entity_id": "light.living_lamp", "action": "toggle"},
-        },
-        separators=(",", ":"),
+    # First emission of (b00742, seq=17) dispatches once
+    fire_latter_rpc(
+        hass,
+        str(coord.esphome_device_id),
+        "b00742",
+        17,
+        "area_action",
+        {"entity_id": "light.living_lamp", "action": "toggle"},
     )
-    stale_frame = f"b00742:17:1/1|{env_json}"
-    hass.states.async_set(rpc_eid, stale_frame)
-
-    # Rebind must auto-hide outbox AND silently seed (b00742, 17) with ZERO replay!
-    coord._rpc_receiver.rebind()
     await hass.async_block_till_done()
-    assert ent_reg.async_get(rpc_eid).hidden_by == er.RegistryEntryHider.INTEGRATION
-    assert [c for c in calls if c.domain == "light"] == []
+    assert len([c for c in calls if c.domain == "light"]) == 1
 
-    # Re-emitting seq 17 on same boot_id is still ignored (already seeded in _completed)
-    hass.states.async_set(rpc_eid, "")
-    hass.states.async_set(rpc_eid, stale_frame)
+    # Re-emitting (b00742, seq=17) is ignored by RpcDeduplicator
+    fire_latter_rpc(
+        hass,
+        str(coord.esphome_device_id),
+        "b00742",
+        17,
+        "area_action",
+        {"entity_id": "light.living_lamp", "action": "toggle"},
+    )
     await hass.async_block_till_done()
-    assert [c for c in calls if c.domain == "light"] == []
+    assert len([c for c in calls if c.domain == "light"]) == 1
 
     # Emitting (b00742, seq=18) dispatches normally!
-    next_frame = f"b00742:18:1/1|{env_json}"
-    hass.states.async_set(rpc_eid, next_frame)
+    fire_latter_rpc(
+        hass,
+        str(coord.esphome_device_id),
+        "b00742",
+        18,
+        "area_action",
+        {"entity_id": "light.living_lamp", "action": "toggle"},
+    )
     await hass.async_block_till_done()
     light_calls = [c for c in calls if c.domain == "light"]
-    assert len(light_calls) == 1
-    assert light_calls[0].service == "toggle"
-    assert light_calls[0].data == {"entity_id": "light.living_lamp"}
+    assert len(light_calls) == 2
+    assert light_calls[-1].service == "toggle"
+    assert light_calls[-1].data == {"entity_id": "light.living_lamp"}
     assert await hass.config_entries.async_unload(entry.entry_id) is True
 
 

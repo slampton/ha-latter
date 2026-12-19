@@ -16,7 +16,7 @@ from homeassistant.core import (
     State,
     callback,
 )
-from homeassistant.exceptions import ServiceValidationError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.event import async_track_state_change_event
 
 from ..areas.actions import async_execute_area_action
@@ -148,13 +148,13 @@ async def _async_wait_state_change_or_timeout(
 
 
 def _get_system_pin_lockout(hass: HomeAssistant) -> PinLockoutTracker:
-    """Return the System-wide `PinLockoutTracker` singleton."""
+    """Return the System-wide `PinLockoutTracker` singleton (ceiling 15 failures)."""
     sys_obj = get_latter_system(hass)
     if sys_obj is not None:
         return sys_obj.pin_lockout
     domain_data = get_domain_data(hass)
     if domain_data.pin_lockout is None:
-        domain_data.pin_lockout = PinLockoutTracker()
+        domain_data.pin_lockout = PinLockoutTracker(max_failures=15)
     return domain_data.pin_lockout
 
 
@@ -164,11 +164,14 @@ def _check_pin_not_locked_out(
     *,
     now_m: float | None = None,
 ) -> None:
-    """Raise `security_pin_locked_out` when either the Device or System lockout cooldown is active."""
-    sys_lockout = _get_system_pin_lockout(hass)
-    if coord.pin_lockout.is_locked_out(
-        coord.subentry_id, now=now_m
-    ) or sys_lockout.is_locked_out("system", now=now_m):
+    """Raise `security_pin_locked_out` when the applicable Device or System cooldown is active."""
+    dev_locked = coord.pin_lockout.is_locked_out(coord.subentry_id, now=now_m)
+    sys_locked = (
+        False
+        if coord.has_device_security_pin
+        else _get_system_pin_lockout(hass).is_locked_out("system", now=now_m)
+    )
+    if dev_locked or sys_locked:
         raise ServiceValidationError(
             "Too many failed security PIN attempts; temporarily locked out.",
             translation_domain=DOMAIN,
@@ -184,9 +187,13 @@ def _record_pin_failure_and_raise(
     *,
     now_m: float | None = None,
 ) -> NoReturn:
-    """Record a failed PIN attempt on Device + System trackers and raise the validation error."""
+    """Record a failed PIN attempt (isolated to Device when using a per-Device PIN) and raise."""
     dev_rem = coord.pin_lockout.record_failure(coord.subentry_id, now=now_m)
-    sys_rem = _get_system_pin_lockout(hass).record_failure("system", now=now_m)
+    sys_rem = (
+        0.0
+        if coord.has_device_security_pin
+        else _get_system_pin_lockout(hass).record_failure("system", now=now_m)
+    )
     final_key = (
         "security_pin_locked_out" if (dev_rem > 0.0 or sys_rem > 0.0) else err_key
     )
@@ -198,9 +205,41 @@ def _record_pin_failure_and_raise(
 
 
 def _record_pin_success(hass: HomeAssistant, coord: LatterCoordinator) -> None:
-    """Clear failure streaks on the calling Device and System lockout trackers after valid PIN verification."""
+    """Clear failure streaks on the applicable Device (and System when using System PIN) tracker."""
     coord.pin_lockout.record_success(coord.subentry_id)
-    _get_system_pin_lockout(hass).record_success("system")
+    if not coord.has_device_security_pin:
+        _get_system_pin_lockout(hass).record_success("system")
+
+
+async def _async_execute_area_action_with_alarm_lockout(
+    hass: HomeAssistant,
+    coord: LatterCoordinator,
+    *,
+    entity_id: str,
+    action: str,
+    level: int | float | None = None,
+    code: str | None = None,
+) -> None:
+    """Execute an area/shortcut action and track native `alarm_control_panel` code rejections."""
+    is_alarm_with_code = entity_id.startswith("alarm_control_panel.") and bool(
+        str(code or "").strip()
+    )
+    try:
+        await async_execute_area_action(
+            hass,
+            entity_id=entity_id,
+            action=action,
+            level=level,
+            code=code,
+        )
+    except (HomeAssistantError, ServiceValidationError):
+        if is_alarm_with_code:
+            coord.pin_lockout.record_failure(coord.subentry_id)
+            if not coord.has_device_security_pin:
+                _get_system_pin_lockout(hass).record_failure("system")
+        raise
+    if is_alarm_with_code:
+        _record_pin_success(hass, coord)
 
 
 def unwrap_rpc_pin_code(
@@ -526,7 +565,7 @@ class LatterRpcDispatcher:
     ) -> object:
         return await async_execute_intercom_broadcast(
             self.hass,
-            data,
+            {"message": data.get("message")},
             caller_subentry_id=coord.subentry_id,
         )
 
@@ -906,8 +945,9 @@ class LatterRpcDispatcher:
         await _async_wait_state_change_or_timeout(
             self.hass,
             entity_id,
-            async_execute_area_action(
+            _async_execute_area_action_with_alarm_lockout(
                 self.hass,
+                coord,
                 entity_id=entity_id,
                 action=action,
                 level=level,
@@ -1012,7 +1052,7 @@ class LatterRpcDispatcher:
                 translation_key="invalid_hex_color",
                 translation_placeholders={"hex_color": raw_hex},
             )
-        name = str(data.get("name") or f"Custom ({raw_hex})").strip()
+        name = f"Custom ({raw_hex})"
         boot_id = str(data.get("boot_id") or "").strip()
         client_seq = max(0, parse_int(data.get("client_seq"), 0))
 
@@ -1037,10 +1077,7 @@ class LatterRpcDispatcher:
                 (p for p in colors if str(p.get("hex", "")).upper() == raw_hex),
                 None,
             )
-            if existing is not None:
-                if data.get("name"):
-                    existing["name"] = name
-            else:
+            if existing is None:
                 colors.insert(0, {"name": name, "hex": raw_hex})
                 colors = colors[:_MAX_CUSTOM_COLOR_ENTRIES]
             _, changed_keys = await async_save_global_config(
@@ -1091,8 +1128,9 @@ class LatterRpcDispatcher:
             action=action,
             provided_code=code,
         )
-        await async_execute_area_action(
+        await _async_execute_area_action_with_alarm_lockout(
             self.hass,
+            coord,
             entity_id=entity_id,
             action=action,
             code=code,
@@ -1123,5 +1161,5 @@ async def async_dispatch_bound_rpc(
     service_name: str,
     data: Mapping[str, object] | None,
 ) -> object:
-    """Dispatch a reassembled RPC from `coord`'s bound `System: RPC Outbox` entity via `LatterRpcDispatcher`."""
+    """Dispatch a bound `esphome.latter_rpc` call via `LatterRpcDispatcher`."""
     return await get_rpc_dispatcher(hass).async_dispatch(coord, service_name, data)

@@ -1,6 +1,6 @@
 // AUTO-GENERATED FROM protocol_v1.json + studio_contract.json BY tools/gen_studio_schema.py — DO NOT EDIT MANUALLY.
 
-export const STUDIO_REV = 71;
+export const STUDIO_REV = 72;
 
 export const ALLOWED_DEVICE_ACTIONS: ReadonlyArray<string> = [
   "restart",
@@ -136,7 +136,7 @@ export const SHORTCUT_ROUTES_CATALOG: ReadonlyArray<CatalogItem> = [
   {token: "music:lyrics", label: "Music Lyrics", group: "Music"},
   {token: "music:info", label: "Track Info", group: "Music"},
   {token: "remote:devices", label: "Remote Devices", group: "Remote"},
-  {token: "tools:stopwatch", label: "Analog Chronograph", group: "Tools", capability: "round"},
+  {token: "tools:stopwatch", label: "Chronograph", group: "Tools", capability: "round"},
   {token: "tools:level", label: "Bubble Level", group: "Tools", capability: "imu"},
   {token: "tools:flashlight", label: "Flashlight", group: "Tools"},
   {token: "tools:calculator", label: "Calculator", group: "Tools"},
@@ -187,7 +187,7 @@ export const HOME_CATEGORIES_CATALOG: ReadonlyArray<CatalogItem> = [
 ];
 
 export const TOOLS_ITEMS_CATALOG: ReadonlyArray<CatalogItem> = [
-  {token: "stopwatch", label: "Analog Chronograph", capability: "round"},
+  {token: "stopwatch", label: "Chronograph", capability: "round"},
   {token: "level", label: "Bubble Level", capability: "imu"},
   {token: "flashlight", label: "Flashlight"},
   {token: "calculator", label: "Calculator"},

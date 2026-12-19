@@ -297,8 +297,28 @@ async def async_push_browse_slots(
     **opts: Unpack[BrowseSlotOptions],
 ) -> None:
     """Paginate items and push them to the Device's bound `esphome.<node>_latter_set_slots` action."""
-    esphome_action = esphome_service(hass, coord.esphome_device_id, "latter_set_slots")
+    if (
+        getattr(coord, "is_cleaned_up", False)
+        or getattr(coord, "is_hibernating", False)
+        or (
+            hasattr(coord, "is_transport_unavailable")
+            and coord.is_transport_unavailable()
+        )
+    ):
+        return
+
+    req_id = max(0, int(opts.get("req_id", 0)))
     is_area_slots = bool(opts.get("is_area_slots", False))
+    if (
+        req_id == 0
+        and is_area_slots
+        and hasattr(coord, "is_battery_display_off_deferral_active")
+        and coord.is_battery_display_off_deferral_active()
+    ):
+        coord.deferred_area_slots_dirty = True
+        return
+
+    esphome_action = esphome_service(hass, coord.esphome_device_id, "latter_set_slots")
     mode_low = str(mode).strip().lower()
     include_levels = (is_area_slots or mode_low == "speakers") and esphome_action is not None
 
@@ -330,16 +350,26 @@ async def async_push_browse_slots(
         )
         return
 
+    area_id_str = str(opts.get("area_id") or "")
+    slots_blob = "\x1e".join(packed_rows)
+    slots_sig = (area_id_str, str(mode), clamped_page, total_pages, slots_blob)
+    if (
+        req_id == 0
+        and is_area_slots
+        and getattr(coord, "last_pushed_area_slots_sig", None) == slots_sig
+    ):
+        return
+
     push_seq = coord.next_slots_push_seq()
     payload: dict[str, object] = {
         "is_area_slots": is_area_slots,
-        "req_id": max(0, int(opts.get("req_id", 0))),
+        "req_id": req_id,
         "push_seq": push_seq,
-        "area_id": str(opts.get("area_id") or ""),
+        "area_id": area_id_str,
         "mode": str(mode),
         "page": clamped_page,
         "total_pages": total_pages,
-        "slots": "\x1e".join(packed_rows),
+        "slots": slots_blob,
     }
     fail_counts = get_domain_data(hass).slot_push_failures
     fail_key = coord.subentry_id
@@ -348,14 +378,26 @@ async def async_push_browse_slots(
             if (
                 push_seq != coord.slots_push_seq
                 or getattr(coord, "is_cleaned_up", False)
+                or getattr(coord, "is_hibernating", False)
+                or (
+                    hasattr(coord, "is_transport_unavailable")
+                    and coord.is_transport_unavailable()
+                )
             ):
                 return
             await hass.services.async_call(
                 "esphome", esphome_action, payload, blocking=True
             )
+            if is_area_slots:
+                coord.last_pushed_area_slots_sig = slots_sig
         if fail_counts.pop(fail_key, 0) >= _SLOT_PUSH_REPAIR_THRESHOLD:
             ir.async_delete_issue(hass, DOMAIN, slot_push_failing_issue_id(fail_key))
     except Exception as err:  # noqa: BLE001
+        if getattr(coord, "is_hibernating", False) or (
+            hasattr(coord, "is_transport_unavailable")
+            and coord.is_transport_unavailable()
+        ):
+            return
         _record_slot_push_failure(hass, coord, esphome_action, err)
 
 
@@ -743,7 +785,6 @@ async def async_execute_calendar_create_event(
 
     summary = str(data.get("summary") or "Reminder").strip() or "Reminder"
     location = str(data.get("location") or "").strip()
-    description = str(data.get("description") or "").strip()
     rrule = str(data.get("rrule") or "").strip().upper()
     if rrule and not _RRULE_RE.fullmatch(rrule):
         raise ServiceValidationError(
@@ -763,8 +804,6 @@ async def async_execute_calendar_create_event(
         }
         if location:
             rfc_kwargs["location"] = location
-        if description:
-            rfc_kwargs["description"] = description
         await create_fn(**rfc_kwargs)
     else:
         if rrule:
@@ -783,8 +822,6 @@ async def async_execute_calendar_create_event(
             payload["end_date_time"] = dtend_val.strftime("%Y-%m-%d %H:%M:%S")
         if location:
             payload["location"] = location
-        if description:
-            payload["description"] = description
         await hass.services.async_call(
             "calendar", "create_event", payload, blocking=True, context=Context()
         )
@@ -808,7 +845,6 @@ async def async_execute_calendar_delete_event(
     cal_entity = str(data.get("calendar_entity") or "").strip()
     uid = str(data.get("uid") or "").strip()
     recurrence_id = str(data.get("recurrence_id") or "").strip()
-    recurrence_range = str(data.get("recurrence_range") or "").strip()
 
     valid_cals = discover_calendars(hass, coord.calendar_entities)
     if (
@@ -829,7 +865,6 @@ async def async_execute_calendar_delete_event(
         await delete_fn(
             uid,
             recurrence_id=recurrence_id or None,
-            recurrence_range=recurrence_range or None,
         )
     else:
         raise ServiceValidationError(

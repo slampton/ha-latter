@@ -7,7 +7,6 @@ import json
 from typing import Any
 from unittest.mock import patch
 
-from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.helpers import (
     entity_registry as er,
     issue_registry as ir,
@@ -54,9 +53,9 @@ from custom_components.latter.repairs_keys import (
     outdated_firmware_issue_id,
 )
 from custom_components.latter.services.rpc_receiver import (
-    MAX_RPC_PARTS,
+    MAX_RPC_BYTES,
     RECONNECT_DEFER_SECONDS,
-    RpcReassembler,
+    RpcDeduplicator,
 )
 from custom_components.latter.services.rpc_slots import is_coord_in_quiet_mode
 from custom_components.latter.studio.commands import (
@@ -75,14 +74,16 @@ from tests.helpers import (
     LATTER_DIR,
     call_ws,
     find_entity_instance,
+    fire_latter_rpc,
     flush_debouncers,
     get_service_calls,
     make_ws_connection,
+    set_esphome_available,
 )
 
 
-def _encode_rpc_part(boot_hex: str, seq: int, part: int, total: int, body: str) -> str:
-    return f"{boot_hex}:{seq}:{part}/{total}|{body}"
+def _encode_rpc_frame(boot_hex: str, seq: int, body: str) -> str:
+    return f"{boot_hex}:{seq}|{body}"
 
 
 def test_studio_contract_split_and_pref_ui_merge() -> None:
@@ -90,7 +91,7 @@ def test_studio_contract_split_and_pref_ui_merge() -> None:
     proto = json.loads((LATTER_DIR / "protocol_v1.json").read_text(encoding="utf-8"))
     contract = json.loads((LATTER_DIR / "studio_contract.json").read_text(encoding="utf-8"))
 
-    assert STUDIO_REV == 71
+    assert STUDIO_REV == 72
     assert WALLPAPER_MAX_DIM == 1280
     assert contract["studio_contract"]["studio_rev"] == STUDIO_REV
     assert "studio_contract" not in proto
@@ -156,43 +157,31 @@ def test_proto_subfield_escaping_symmetry_and_no_double_escape() -> None:
     raw_encoded = encode_proto_records([("id1", "X|Y;Z\\W")])
     assert raw_encoded == "id1|X\\pY\\sZ\\\\W"
 
-    # Packing through DomainPayloadPacker preserves single escaping
-    _rev, packed = DomainPayloadPacker(epoch=3).pack("shortcuts", sliced, 1, 1)
-    assert packed.split("\x1f")[3] == encoded_slice
+    # Packing through DomainPayloadPacker preserves single escaping (shortcuts has 6 body fields)
+    _rev, packed = DomainPayloadPacker(epoch=3).pack("shortcuts", 0, 1, sliced, 0, "", "")
+    assert packed.split("\x1f")[5] == encoded_slice
 
 
-def test_rpc_reassembler_seed_silent_mid_multipart_and_32_part_limit() -> None:
-    """Verify `MAX_RPC_PARTS == 32` and `seed_silent()` on `part < total` stages instead of dropping."""
-    assert MAX_RPC_PARTS == 32
+def test_rpc_deduplicator_atomic_frames_boot_rollover_and_16k_limit() -> None:
+    """Verify `MAX_RPC_BYTES == 16384`, atomic `<boot_id>:<seq>|<json>` decoding, and replay suppression."""
+    assert MAX_RPC_BYTES == 16384
 
-    # 1) seed_silent on part 1/3 stages in-flight so parts 2/3 & 3/3 complete cleanly
-    reasm = RpcReassembler()
+    dedup = RpcDeduplicator()
     payload = json.dumps({"s": "device_hello", "d": {"boot_id": "b1", "manifest": "{}"}})
-    chunk = max(1, (len(payload) + 2) // 3)
-    parts = [payload[i : i + chunk] for i in range(0, len(payload), chunk)]
-    assert len(parts) == 3
+    frame = _encode_rpc_frame("b1", 7, payload)
+    assert dedup.feed(frame) == ("device_hello", {"boot_id": "b1", "manifest": "{}"})
+    # Replay of exact same (boot_id, seq) is suppressed
+    assert dedup.feed(frame) is None
 
-    reasm.seed_silent(_encode_rpc_part("b1", 7, 1, 3, parts[0]))
-    assert reasm.feed(_encode_rpc_part("b1", 7, 2, 3, parts[1])) is None
-    res = reasm.feed(_encode_rpc_part("b1", 7, 3, 3, parts[2]))
-    assert res == ("device_hello", {"boot_id": "b1", "manifest": "{}"})
+    # Large atomic payload (> 255 B, <= 16384 B) decodes cleanly in one event without chunking
+    big_payload = json.dumps({"s": "device_telemetry", "d": {"pad": "x" * 2048}})
+    assert dedup.feed(_encode_rpc_frame("b2", 1, big_payload)) == (
+        "device_telemetry",
+        {"pad": "x" * 2048},
+    )
 
-    # 2) seed_silent on final part (part == total) marks completed and suppresses replay
-    reasm.seed_silent(_encode_rpc_part("b1", 8, 2, 2, '{"s":"ping","d":{}}'))
-    assert reasm.feed(_encode_rpc_part("b1", 8, 2, 2, '{"s":"ping","d":{}}')) is None
-
-    # 3) 24-part RPC (> old 16 limit, <= 32) reassembles cleanly
-    big_payload = json.dumps({"s": "device_telemetry", "d": {"pad": "x" * 240}})
-    n_parts = 24
-    step = (len(big_payload) + n_parts - 1) // n_parts
-    chunks24 = [big_payload[i * step : (i + 1) * step] for i in range(n_parts)]
-    out: tuple[str, dict[str, object]] | None = None
-    for idx, piece in enumerate(chunks24, 1):
-        out = reasm.feed(_encode_rpc_part("b2", 1, idx, n_parts, piece))
-    assert out == ("device_telemetry", {"pad": "x" * 240})
-
-    # 4) 33-part RPC (> MAX_RPC_PARTS) is rejected
-    assert reasm.feed(_encode_rpc_part("b2", 2, 1, 33, "{")) is None
+    # Oversize frame (> MAX_RPC_BYTES) is rejected
+    assert dedup.feed(_encode_rpc_frame("b2", 2, "{" + ("x" * MAX_RPC_BYTES))) is None
 
 
 async def test_outdated_firmware_repair_non_blocking_and_auto_clearing(
@@ -307,7 +296,6 @@ async def test_reconnect_storm_deduplicated_across_rpc_receiver_and_device_hello
 ) -> None:
     """Verify a single ESPHome reconnect does NOT rotate PIN key or republish all 7 domains twice."""
     entry, _sys_obj, coord = await setup_latter_hub(hass, with_device=True)
-    outbox_eid = f"sensor.{coord.device_slug}_system_rpc_outbox"
     compact_manifest = json.dumps(
         {
             "v": 2,
@@ -323,31 +311,24 @@ async def test_reconnect_storm_deduplicated_across_rpc_receiver_and_device_hello
     )
     calls = get_service_calls(hass)
 
-    # Case A: unavailable -> unknown (transport reconnect) followed immediately by device_hello
+    # Case A: unavailable -> available (transport reconnect) followed immediately by cold-boot device_hello
     with patch("custom_components.latter.coordinator.core.async_call_later", return_value=lambda: None):
-        hass.states.async_set(outbox_eid, STATE_UNAVAILABLE)
+        set_esphome_available(hass, coord.device_slug, False)
         await hass.async_block_till_done()
         calls.clear()
 
-        hass.states.async_set(outbox_eid, STATE_UNKNOWN)
+        set_esphome_available(hass, coord.device_slug, True)
         await hass.async_block_till_done()
         await flush_debouncers(hass)
 
-        hello_frame = _encode_rpc_part(
+        fire_latter_rpc(
+            hass,
+            str(coord.esphome_device_id),
             "deadbeef01",
             1,
-            1,
-            1,
-            json.dumps(
-                {
-                    "s": "device_hello",
-                    "d": {"boot_id": "deadbeef01", "manifest": compact_manifest, "prefs_seq": 0},
-                },
-                separators=(",", ":"),
-            ),
+            "device_hello",
+            {"boot_id": "deadbeef01", "manifest": compact_manifest, "prefs_seq": 0},
         )
-        assert len(hello_frame) <= 255
-        hass.states.async_set(outbox_eid, hello_frame)
         await hass.async_block_till_done()
         await flush_debouncers(hass)
 
@@ -373,27 +354,21 @@ async def test_reconnect_storm_deduplicated_across_rpc_receiver_and_device_hello
     assert pushed_domains.index("shortcuts") < pushed_domains.index("calendar_agenda")
     assert pushed_domains.index("shortcuts") < pushed_domains.index("active_media")
 
-    # Case B: unavailable -> device_hello in a single state transition
+    # Case B: second cold boot (`deadbeef02`) republishes all domains cleanly once
     with patch("custom_components.latter.coordinator.core.async_call_later", return_value=lambda: None):
-        hass.states.async_set(outbox_eid, STATE_UNAVAILABLE)
+        set_esphome_available(hass, coord.device_slug, False)
         await hass.async_block_till_done()
         calls.clear()
 
-        hello_frame_b = _encode_rpc_part(
+        set_esphome_available(hass, coord.device_slug, True)
+        fire_latter_rpc(
+            hass,
+            str(coord.esphome_device_id),
             "deadbeef02",
             1,
-            1,
-            1,
-            json.dumps(
-                {
-                    "s": "device_hello",
-                    "d": {"boot_id": "deadbeef02", "manifest": compact_manifest, "prefs_seq": 0},
-                },
-                separators=(",", ":"),
-            ),
+            "device_hello",
+            {"boot_id": "deadbeef02", "manifest": compact_manifest, "prefs_seq": 0},
         )
-        assert len(hello_frame_b) <= 255
-        hass.states.async_set(outbox_eid, hello_frame_b)
         await hass.async_block_till_done()
         await flush_debouncers(hass)
 
@@ -616,17 +591,16 @@ def test_compute_hardware_defaults_stationary_and_portable_edges() -> None:
     assert portable_roaming[CONF_SYNC_DEVICE_AREA] is True
 
 
-async def test_reconnect_deferral_multipart_hello_fallback_and_unload_cleanup(
+async def test_reconnect_deferral_hello_fallback_and_unload_cleanup(
     hass: Any, setup_latter_hub: Any
 ) -> None:
-    """Verify deferred reconnect prevents stale pref overwrite on multipart `device_hello`, falls back on silence, and cancels cleanly."""
+    """Verify deferred reconnect prevents stale pref overwrite before `device_hello`, falls back on silence, and cancels cleanly."""
     from pytest_homeassistant.common import async_fire_time_changed
 
     assert RECONNECT_DEFER_SECONDS == 0.5
     entry, _sys_obj, coord = await setup_latter_hub(hass, with_device=True)
     receiver = coord.rpc_receiver
     assert receiver is not None
-    outbox_eid = f"sensor.{coord.device_slug}_system_rpc_outbox"
     calls = get_service_calls(hass)
 
     # Seed baseline HA pref state (`night_brightness=35` at `prefs_seq=5`)
@@ -635,7 +609,6 @@ async def test_reconnect_deferral_multipart_hello_fallback_and_unload_cleanup(
     coord.prefs_key_seq.clear()
     await flush_debouncers(hass)
 
-    # Build realistic 4-part chunked `device_hello` carrying an offline edit (`night_brightness=55`, `prefs_seq=6`)
     full_manifest = json.dumps(
         {
             "v": 2,
@@ -654,49 +627,32 @@ async def test_reconnect_deferral_multipart_hello_fallback_and_unload_cleanup(
         },
         separators=(",", ":"),
     )
-    hello_env = json.dumps(
-        {
-            "s": "device_hello",
-            "d": {
+
+    # 1) Disconnect -> reconnect arms deferral timer without pushing stale `device_prefs`; atomic `device_hello` cancels timer & merges dirty_prefs
+    with patch("custom_components.latter.coordinator.core.async_call_later", return_value=lambda: None):
+        set_esphome_available(hass, coord.device_slug, False)
+        await hass.async_block_till_done()
+        calls.clear()
+
+        set_esphome_available(hass, coord.device_slug, True)
+        await hass.async_block_till_done()
+        await flush_debouncers(hass)
+        assert receiver._unsub_reconnect_timer is not None
+        assert not [c for c in calls if c.service.endswith("_latter_push_v1")]
+
+        fire_latter_rpc(
+            hass,
+            str(coord.esphome_device_id),
+            "cafe4401",
+            1,
+            "device_hello",
+            {
                 "boot_id": "cafe4401",
                 "manifest": full_manifest,
                 "prefs_seq": 6,
                 "dirty_prefs": "night_brightness=55",
             },
-        },
-        separators=(",", ":"),
-    )
-    step = (len(hello_env) + 3) // 4
-    chunks = [hello_env[i * step : (i + 1) * step] for i in range(4)]
-    assert len(chunks) == 4 and all(chunks)
-
-    # 1) `unavailable -> unknown` arms timer without pushing stale `device_prefs`; multipart chunks postpone timer
-    with patch("custom_components.latter.coordinator.core.async_call_later", return_value=lambda: None):
-        hass.states.async_set(outbox_eid, STATE_UNAVAILABLE)
-        await hass.async_block_till_done()
-        calls.clear()
-
-        hass.states.async_set(outbox_eid, STATE_UNKNOWN)
-        await hass.async_block_till_done()
-        await flush_debouncers(hass)
-        prev_timer = receiver._unsub_reconnect_timer
-        assert prev_timer is not None
-        assert not [c for c in calls if c.service.endswith("_latter_push_v1")]
-
-        for idx in range(3):
-            hass.states.async_set(
-                outbox_eid, _encode_rpc_part("cafe4401", 1, idx + 1, 4, chunks[idx])
-            )
-            await hass.async_block_till_done()
-            # Each incoming multipart slice reschedules (postpones) the reconnect fallback timer
-            cur_timer = receiver._unsub_reconnect_timer
-            assert cur_timer is not None
-            assert cur_timer is not prev_timer
-            prev_timer = cur_timer
-            assert not [c for c in calls if c.service.endswith("_latter_push_v1")]
-
-        # Final 4/4 chunk completes `device_hello`, cancels timer, merges dirty_prefs, and pushes all domains ONCE
-        hass.states.async_set(outbox_eid, _encode_rpc_part("cafe4401", 1, 4, 4, chunks[3]))
+        )
         await hass.async_block_till_done()
         await flush_debouncers(hass)
         assert receiver._unsub_reconnect_timer is None
@@ -724,13 +680,13 @@ async def test_reconnect_deferral_multipart_hello_fallback_and_unload_cleanup(
     ]
     assert len(pin_pushes) == 1
 
-    # 2) Fallback republish when NO `device_hello` arrives after `unavailable -> unknown`
+    # 2) Fallback republish when NO `device_hello` arrives after disconnect -> reconnect
     with patch("custom_components.latter.coordinator.core.async_call_later", return_value=lambda: None):
-        hass.states.async_set(outbox_eid, STATE_UNAVAILABLE)
+        set_esphome_available(hass, coord.device_slug, False)
         await hass.async_block_till_done()
         calls.clear()
 
-        hass.states.async_set(outbox_eid, STATE_UNKNOWN)
+        set_esphome_available(hass, coord.device_slug, True)
         await hass.async_block_till_done()
         await flush_debouncers(hass)
         assert receiver._unsub_reconnect_timer is not None
@@ -748,7 +704,7 @@ async def test_reconnect_deferral_multipart_hello_fallback_and_unload_cleanup(
         assert {"active_media", "weather_forecast", "area_context", "device_prefs"} <= fallback_domains
 
         # 2b) Cold-boot `device_hello` arriving shortly after fallback reconnect MUST still republish
-        # (never dedup-skipped on `is_new_boot`), while same-boot clean `device_hello` within 5 s dedups.
+        # (never dedup-skipped on `is_new_boot`), while same-boot clean `device_hello` skips unchanged domains.
         calls.clear()
         await coord.async_handle_device_hello(
             boot_id="cafe4402",
@@ -780,16 +736,16 @@ async def test_reconnect_deferral_multipart_hello_fallback_and_unload_cleanup(
         assert not [c for c in calls if c.service.endswith("_latter_push_v1")]
 
     # 3) Re-disconnecting cancels pending timer; unloading while timer is armed cancels cleanly
-    hass.states.async_set(outbox_eid, STATE_UNAVAILABLE)
+    set_esphome_available(hass, coord.device_slug, False)
     await hass.async_block_till_done()
-    hass.states.async_set(outbox_eid, STATE_UNKNOWN)
+    set_esphome_available(hass, coord.device_slug, True)
     await hass.async_block_till_done()
     assert receiver._unsub_reconnect_timer is not None
-    hass.states.async_set(outbox_eid, STATE_UNAVAILABLE)
+    set_esphome_available(hass, coord.device_slug, False)
     await hass.async_block_till_done()
     assert receiver._unsub_reconnect_timer is None
 
-    hass.states.async_set(outbox_eid, STATE_UNKNOWN)
+    set_esphome_available(hass, coord.device_slug, True)
     await hass.async_block_till_done()
     assert receiver._unsub_reconnect_timer is not None
     assert await hass.config_entries.async_unload(entry.entry_id) is True

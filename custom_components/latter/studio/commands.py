@@ -110,10 +110,6 @@ _MAX_MEMO_ENTRIES: Final = 16
 _SECONDS_PER_DAY: Final = 86400
 _BLE_DISCOVERY_BUCKET_S: Final = 10
 
-_EXCLUDED_STATUS_WATCH_SUFFIXES: Final[tuple[str, ...]] = (
-    "_system_rpc_outbox",
-)
-
 _STUDIO_STATUS_WATCH_SUFFIXES: Final[tuple[str, ...]] = (
     "_wi_fi_signal",
     "_ip_address",
@@ -631,8 +627,7 @@ def _rebind_subscribed_entity_states(
         e.entity_id
         for c in iter_coordinators(hass)
         for e in device_entities(hass, c.esphome_device_id)
-        if not e.entity_id.endswith(_EXCLUDED_STATUS_WATCH_SUFFIXES)
-        and (
+        if (
             (target is not None and c is target)
             or e.domain in STUDIO_BULK_CONTROL_DOMAINS
             or e.domain == "update"

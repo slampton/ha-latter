@@ -194,8 +194,10 @@ async def test_studio_device_action_and_sleep_safe_device_groups(
     )
 
     # Put Device to sleep (`unavailable`) and verify Device Groups still sync & detect drift via subentries!
+    from tests.helpers import set_esphome_available
+
     hass.states.async_set(wifi_eid, "unavailable")
-    hass.states.async_set(f"sensor.{slug}_system_rpc_outbox", "unavailable")
+    set_esphome_available(hass, slug, False)
 
     await call_ws(
         hass,
@@ -575,8 +577,10 @@ async def test_tier2_select_number_sleep_safe_and_buttons_online_vs_offline(
         hass, with_device=True, with_ble_tag=True
     )
     slug = coord.device_slug
+    from tests.helpers import set_esphome_available
+
     wifi_eid = _register_wifi_sensor(hass, coord, "unavailable")
-    hass.states.async_set(f"sensor.{slug}_system_rpc_outbox", "unavailable")
+    set_esphome_available(hass, slug, False)
 
     # BLE tags do not create Tier 2 display/audio controls
     assert hass.states.get("select.keys_tag_device_group") is None
@@ -636,7 +640,7 @@ async def test_tier2_select_number_sleep_safe_and_buttons_online_vs_offline(
 
     # Bring Device online -> buttons, screen light, and screensaver switch dispatch `esphome.<slug>_latter_device_command`
     hass.states.async_set(wifi_eid, "-49")
-    hass.states.async_set(f"sensor.{slug}_system_rpc_outbox", "")
+    set_esphome_available(hass, slug, True)
     coord.async_update_listeners()
     assert find_btn.available is True
     assert dismiss_btn.available is True

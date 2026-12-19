@@ -800,7 +800,7 @@ async def test_commands_subscribe_survey_flush_stopping_and_remove_device(
     assert conn.messages == []
 
     # Rotate signing key so HMAC token changes -> SectionTokenGate refreshes signed wallpaper sections
-    # `_system_rpc_outbox` is NO LONGER watched (avoids RPC frame push spam); watched entity mutation triggers push
+    # Native `esphome.latter_rpc` events do NOT spam Studio state pushes; watched entity mutation triggers push
     await call_ws(
         hass,
         conn,
@@ -819,7 +819,10 @@ async def test_commands_subscribe_survey_flush_stopping_and_remove_device(
     assert "wallpapers" in rotated_events[-1]
 
     conn.messages.clear()
-    hass.states.async_set(f"sensor.{coord.device_slug}_system_rpc_outbox", "frame_1")
+    hass.bus.async_fire(
+        "esphome.latter_rpc",
+        {"device_id": coord.esphome_device_id, "p": "deadbeef:99|{\"s\":\"invalid\",\"d\":{}}"},
+    )
     await hass.async_block_till_done()
     async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=2))
     await hass.async_block_till_done()

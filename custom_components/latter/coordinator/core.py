@@ -148,9 +148,6 @@ from ..const import (
     GLOBAL_CONFIG_KEYS,
     INTEGRATION_VERSION,
     MIN_FIRMWARE_CORE_REV,
-    OUTBOX_ENTITY_NAME,
-    OUTBOX_ENTITY_SUFFIX,
-    OUTBOX_UNIQUE_ID_MARKER,
     SUBENTRY_BLE_TAG,
     WALLPAPER_MAX_DIM,
     derive_device_beacon_uuid,
@@ -175,10 +172,12 @@ from ..hub_registry import (
     get_area_state_index,
     get_latter_system,
     iter_coordinators,
+    peek_domain_data,
     peek_global_config,
 )
 from ..identity import (
     device_entities,
+    esphome_config_entry_for_device,
     esphome_service,
     get_bound_esphome_device,
     manifest_flag,
@@ -434,6 +433,7 @@ class LatterCoordinator:
         self._slots_push_lock = asyncio.Lock()
         self._lyrics_push_lock = asyncio.Lock()
         self._cal_view_push_lock = asyncio.Lock()
+        self._pin_provision_lock = asyncio.Lock()
         self._slots_push_seq: int = 0
         self._lyrics_push_seq: int = 0
         self._cal_view_push_seq: int = 0
@@ -501,13 +501,20 @@ class LatterCoordinator:
         self._unsub_doorbell_ring_state: Callable[[], None] | None = None
         self._unsub_reconnect_post_delay: Callable[[], None] | None = None
         self._transport_reconnect_sync_mono: float = 0.0
+        self._last_reconnect_snapshot: tuple[str | None, str] | None = None
+        self._browse_tasks: dict[str, asyncio.Task[Any]] = {}
 
     def _init_telemetry_and_ble(self) -> None:
         self._entered_hibernate: bool = False
         self._pin_key_id: str = ""
         self._pin_key_bytes: bytes = b""
         self._pin_last_nonce: int = 0
+        self._pin_key_delivered: bool = False
         self.pin_lockout = PinLockoutTracker()
+        self._last_pushed_beacon_uuid: tuple[str, str] | None = None
+        self._last_pushed_area_slots_sig: tuple[Any, ...] | None = None
+        self._deferred_area_slots_dirty: bool = False
+        self._last_pushed_alert_id: int = 0
         self.display_power_state: int = 0
         self.display_brightness_pct: int = self._initial_brightness_pct()
         self.has_device_telemetry: bool = False
@@ -1012,6 +1019,92 @@ class LatterCoordinator:
     @property
     def pin_last_nonce(self) -> int:
         return self._pin_last_nonce
+
+    @property
+    def pin_key_delivered(self) -> bool:
+        return self._pin_key_delivered
+
+    @property
+    def last_boot_id(self) -> str:
+        return str(self._runtime.last_boot_id or "")
+
+    @property
+    def is_hibernating(self) -> bool:
+        return self._entered_hibernate
+
+    @property
+    def last_pushed_beacon_uuid(self) -> tuple[str, str] | None:
+        return self._last_pushed_beacon_uuid
+
+    @last_pushed_beacon_uuid.setter
+    def last_pushed_beacon_uuid(self, value: tuple[str, str] | None) -> None:
+        self._last_pushed_beacon_uuid = value
+
+    @callback
+    def clear_last_pushed_beacon_uuid(self) -> None:
+        self._last_pushed_beacon_uuid = None
+
+    @property
+    def last_pushed_area_slots_sig(self) -> tuple[Any, ...] | None:
+        return self._last_pushed_area_slots_sig
+
+    @last_pushed_area_slots_sig.setter
+    def last_pushed_area_slots_sig(self, value: tuple[Any, ...] | None) -> None:
+        self._last_pushed_area_slots_sig = value
+
+    @callback
+    def clear_last_pushed_area_slots_sig(self) -> None:
+        self._last_pushed_area_slots_sig = None
+
+    @property
+    def deferred_area_slots_dirty(self) -> bool:
+        return self._deferred_area_slots_dirty
+
+    @deferred_area_slots_dirty.setter
+    def deferred_area_slots_dirty(self, value: bool) -> None:
+        self._deferred_area_slots_dirty = bool(value)
+
+    @property
+    def last_pushed_alert_id(self) -> int:
+        return self._last_pushed_alert_id
+
+    @last_pushed_alert_id.setter
+    def last_pushed_alert_id(self, value: int) -> None:
+        self._last_pushed_alert_id = int(value)
+
+    def is_battery_display_off_deferral_active(self) -> bool:
+        """Return True when a battery Device's display is off and non-wake pushes should defer."""
+        return (
+            not self.is_ble_tag
+            and self.has_battery
+            and self.display_power_state == 2
+        )
+
+    @callback
+    def replace_browse_task(
+        self, channel: str, coro: Coroutine[Any, Any, Any], name: str
+    ) -> asyncio.Task[Any]:
+        """Cancel any superseded in-flight browse task for `channel` and spawn `coro`."""
+        prev = self._browse_tasks.pop(channel, None)
+        if prev is not None and not prev.done():
+            prev.cancel()
+        task = self.create_background_task(coro, name)
+        self._browse_tasks[channel] = task
+
+        def _cleanup(done_task: asyncio.Task[Any]) -> None:
+            if self._browse_tasks.get(channel) is done_task:
+                self._browse_tasks.pop(channel, None)
+
+        task.add_done_callback(_cleanup)
+        return task
+
+    @callback
+    def cancel_browse_tasks(self) -> None:
+        """Cancel all in-flight per-channel browse tasks."""
+        for task in list(self._browse_tasks.values()):
+            if not task.done():
+                task.cancel()
+        self._browse_tasks.clear()
 
     @callback
     def record_pin_nonce(self, nonce: int) -> None:
@@ -1856,6 +1949,11 @@ class LatterCoordinator:
         )
 
     @property
+    def has_device_security_pin(self) -> bool:
+        """Return True when this Device defines its own per-Device Security PIN override."""
+        return bool(self.device_security_pin_hash)
+
+    @property
     def security_pin_hash(self) -> str | None:
         if self.device_security_pin_hash:
             return self.device_security_pin_hash
@@ -2479,31 +2577,34 @@ class LatterCoordinator:
         """Return True after coordinator teardown has started."""
         return self._cleaned_up
 
-    def _resolve_rpc_outbox_entity_id(self) -> str | None:
-        if self._rpc_receiver is not None and (
-            tracked := self._rpc_receiver.tracked_entity_id
-        ):
-            return str(tracked)
+    def _esphome_runtime_available(self) -> bool | None:
+        """Return `runtime_data.available` from the bound ESPHome ConfigEntry, or `None` if absent."""
         if not self.esphome_device_id:
             return None
-        return self.device_entity(
-            "sensor",
-            OUTBOX_ENTITY_SUFFIX,
-            original_names=(OUTBOX_ENTITY_NAME,),
-            unique_id_suffixes=(OUTBOX_UNIQUE_ID_MARKER,),
-        )
+        ce = esphome_config_entry_for_device(self.hass, self.esphome_device_id)
+        rt = getattr(ce, "runtime_data", None) if ce is not None else None
+        avail = getattr(rt, "available", None) if rt is not None else None
+        return avail if isinstance(avail, bool) else None
 
-    def is_rpc_outbox_unavailable(self) -> bool:
-        """Return True when the bound RPC outbox entity exists in HA and reports `unavailable`."""
+    def is_transport_unavailable(self) -> bool:
+        """Return True when the bound ESPHome API transport reports unavailable."""
         if self._rpc_receiver is not None and hasattr(
             self._rpc_receiver, "is_device_unavailable"
         ):
             return bool(self._rpc_receiver.is_device_unavailable())
-        ent_id = self._resolve_rpc_outbox_entity_id()
-        if not ent_id:
-            return False
-        st = self.hass.states.get(ent_id)
-        return st is not None and st.state == STATE_UNAVAILABLE
+        rt_avail = self._esphome_runtime_available()
+        if rt_avail is not None:
+            return not rt_avail
+        for domain, suffixes in (
+            ("button", ("_actions_restart_device",)),
+            ("light", ("_display_screen_backlight",)),
+            ("sensor", ("_wi_fi_signal", "_ip_address")),
+        ):
+            ent_id = self.device_entity(domain, *suffixes)
+            if ent_id:
+                st = self.hass.states.get(ent_id)
+                return st is not None and st.state == STATE_UNAVAILABLE
+        return False
 
     @property
     def is_online(self) -> bool:
@@ -2523,8 +2624,11 @@ class LatterCoordinator:
 
     def is_device_online(self) -> bool:
         """Return True when the bound ESPHome Device has an active connection in Home Assistant."""
-        if self.is_ble_tag or self.is_rpc_outbox_unavailable():
+        if self.is_ble_tag or self.is_transport_unavailable():
             return False
+        rt_avail = self._esphome_runtime_available()
+        if rt_avail is not None:
+            return rt_avail and not self._entered_hibernate
         saw_conn_sensor = False
         for sfx in ("_wi_fi_signal", "_ip_address"):
             ent_id = self.device_entity("sensor", sfx)
@@ -2536,12 +2640,16 @@ class LatterCoordinator:
                 return True
         if saw_conn_sensor or self._entered_hibernate:
             return False
-        if self.has_device_telemetry or bool(self._runtime.last_boot_id):
-            outbox_id = self._resolve_rpc_outbox_entity_id()
-            if outbox_id:
-                st = self.hass.states.get(outbox_id)
-                return st is not None and st.state != STATE_UNAVAILABLE
-        return False
+        for domain, sfx in (
+            ("button", "_actions_restart_device"),
+            ("light", "_display_screen_backlight"),
+        ):
+            ent_id = self.device_entity(domain, sfx)
+            if ent_id:
+                st = self.hass.states.get(ent_id)
+                if st is not None:
+                    return st.state != STATE_UNAVAILABLE
+        return self.has_device_telemetry or bool(self._runtime.last_boot_id)
 
     def is_ble_sleep_expected(self) -> bool:
         """Pure query: return True when BLE silence is intentional (light sleep/docked pause or hibernate)."""
@@ -2568,6 +2676,10 @@ class LatterCoordinator:
         return self.device_telemetry.get("ble_active") is True
 
     async def _async_finish_reconnect_post_delay(self) -> None:
+        if self._cleaned_up or self.is_transport_unavailable() or self._entered_hibernate:
+            return
+        prev_snap = self._last_reconnect_snapshot
+        self._last_reconnect_snapshot = None
         enforce_local_speaker_if_remote_idle(self, "device_reconnect_post_delay")
         if (
             self.ble_auto_switch_enabled
@@ -2581,8 +2693,13 @@ class LatterCoordinator:
                 sync_device_registry=True,
                 ble_driven=True,
             )
-        self.async_notify_listeners()
-        if self.on_area_changed_push_slots is not None:
+        cur_snap = (self.active_area_id, self.active_speaker)
+        changed = prev_snap is None or cur_snap != prev_snap
+        if changed:
+            self.async_notify_listeners()
+        if self.on_area_changed_push_slots is not None and (
+            changed or self._last_pushed_area_slots_sig is None
+        ):
             await self.on_area_changed_push_slots(self)
 
     async def _async_handle_reconnect(self) -> None:
@@ -2603,7 +2720,8 @@ class LatterCoordinator:
                     sync_device_registry=True,
                     ble_driven=True,
                 )
-        self.async_notify_listeners()
+        self._last_reconnect_snapshot = (self.active_area_id, self.active_speaker)
+        self.async_update_listeners()
 
         @callback
         def _on_post_delay(_now: datetime) -> None:
@@ -2617,17 +2735,40 @@ class LatterCoordinator:
             self.hass, 1.5, _on_post_delay
         )
 
+    async def async_flush_deferred_display_off_state(self) -> None:
+        """Flush domains and area slots deferred while a battery Device's display was off."""
+        if (
+            self._cleaned_up
+            or self.is_ble_tag
+            or self.is_transport_unavailable()
+            or self.is_battery_display_off_deferral_active()
+        ):
+            return
+        await self.async_push_dirty_proto_domains()
+        if (
+            self._deferred_area_slots_dirty
+            and self.on_area_changed_push_slots is not None
+        ):
+            self._deferred_area_slots_dirty = False
+            await self.on_area_changed_push_slots(self)
+
     async def async_provision_pin_session_key(self) -> bool:
-        """Mint a fresh per-boot/reconnect HMAC PIN session key in RAM and push to firmware."""
-        if self.is_ble_tag:
+        """Transactionally mint and deliver a fresh per-session HMAC PIN key in RAM."""
+        if self.is_ble_tag or self._cleaned_up:
             return False
-        key_id, key_bytes = mint_pin_session_key()
-        self._pin_key_id = key_id
-        self._pin_key_bytes = key_bytes
-        self._pin_last_nonce = 0
-        return await self.async_send_device_command(
-            f"set_pin_key:{key_id}:{key_bytes.hex()}"
-        )
+        async with self._pin_provision_lock:
+            key_id, key_bytes = mint_pin_session_key()
+            ok = await self.async_send_device_command(
+                f"set_pin_key:{key_id}:{key_bytes.hex()}"
+            )
+            if ok:
+                self._pin_key_id = key_id
+                self._pin_key_bytes = key_bytes
+                self._pin_last_nonce = 0
+                self._pin_key_delivered = True
+                return True
+            self._pin_key_delivered = False
+            return False
 
     @callback
     def _set_entered_hibernate(self, value: bool) -> None:
@@ -2702,9 +2843,16 @@ class LatterCoordinator:
 
     @callback
     def on_transport_disconnected(self) -> None:
-        """Handle bound ESPHome outbox transitioning to `unavailable`."""
+        """Handle bound ESPHome transport transitioning to unavailable (preserving same-boot delta cache)."""
         self._transport_reconnect_sync_mono = 0.0
-        self.clear_last_pushed_proto()
+        self._pin_key_delivered = False
+        self._last_reconnect_snapshot = None
+        self._notify_debouncer.async_cancel()
+        self.replace_area_debounce_unsub(None)
+        self.cancel_browse_tasks()
+        if self._unsub_reconnect_post_delay is not None:
+            self._unsub_reconnect_post_delay()
+            self._unsub_reconnect_post_delay = None
         if self.doorbell_talk_state != "idle":
             self.create_background_task(
                 async_reset_doorbell_session(self.hass, self),
@@ -2714,9 +2862,11 @@ class LatterCoordinator:
 
     @callback
     def on_transport_reconnected(self) -> None:
-        """Handle bound ESPHome outbox recovering from `unavailable` without a simultaneous `device_hello`."""
+        """Handle bound ESPHome transport recovering without a simultaneous `device_hello`."""
         self._transport_reconnect_sync_mono = time.monotonic()
         self.clear_last_pushed_proto()
+        self.clear_last_pushed_beacon_uuid()
+        self.clear_last_pushed_area_slots_sig()
         self.create_background_task(
             self.async_provision_pin_session_key(),
             f"latter_pin_key_{self.device_slug}",
@@ -2784,7 +2934,7 @@ class LatterCoordinator:
             changed = True
         if changed:
             self._cached_prefs_payload = None
-        return changed or parsed_seq > 0
+        return parsed_seq > 0
 
     async def async_handle_device_hello(
         self,
@@ -2968,7 +3118,7 @@ class LatterCoordinator:
             self.hass, self.esphome_device_id, "latter_device_command"
         )
 
-        if not wifi_offline and not self.is_rpc_outbox_unavailable():
+        if not wifi_offline and not self.is_transport_unavailable():
             if svc:
                 try:
                     await self.hass.services.async_call(
@@ -3440,8 +3590,6 @@ class LatterCoordinator:
         if not self.is_ble_tag:
             if self._rpc_receiver is not None:
                 self._rpc_receiver.start()
-            await self.async_provision_pin_session_key()
-            await self.async_push_beacon_uuid()
             await self._async_sync_startup_feeds()
         self._applied_options_snapshot = self._capture_options_snapshot()
         async_audit_coordinator_health(self.hass, self)
@@ -3609,10 +3757,27 @@ class LatterCoordinator:
         self._cleaned_up = True
         self._runtime.close()
         self._notify_debouncer.async_cancel()
+        self.cancel_browse_tasks()
         self.cancel_background_tasks()
         self._area_follow.cancel()
         self.invalidate_bound_entity_cache()
+        self._pin_key_delivered = False
         if not self.is_ble_tag:
+            if (dd := peek_domain_data(self.hass)) is not None:
+                cam_hub = dd.camera_hub
+                revoke_dev = getattr(cam_hub, "revoke_device_streams", None)
+                if callable(revoke_dev):
+                    revoke_dev(self.subentry_id)
+                aud_mgr = dd.camera_audio_manager
+                if (
+                    aud_mgr is not None
+                    and hasattr(aud_mgr, "has_active_stream")
+                    and aud_mgr.has_active_stream(self.subentry_id)
+                ):
+                    self.hass.async_create_task(
+                        aud_mgr.async_stop_device(self.subentry_id),
+                        f"latter_cleanup_audio_{self.device_slug}",
+                    )
             ir.async_delete_issue(
                 self.hass, DOMAIN, outdated_firmware_issue_id(self.subentry_id)
             )

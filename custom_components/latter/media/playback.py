@@ -57,6 +57,7 @@ _DEFAULT_NUMBER_MAX: Final[float] = 100.0
 _DEFAULT_STEP_FRACTION: Final[float] = 0.05
 _SPINUP_GUARD_S: Final[float] = 2.5
 _PLAY_GUARD_S: Final[float] = 2.5
+_MEDIA_POSITION_DRIFT_THRESHOLD_S: Final[float] = 2.5
 _COLD_RESUME_GUARD_S: Final[float] = 3.5
 _MAX_FAVORITE_OVERRIDES: Final[int] = 32
 _UNSET: Final = object()
@@ -425,7 +426,7 @@ def _maybe_schedule_proactive_lyrics_push(
     new_lyr_key = build_lyrics_track_key(
         coordinator.last_media_title, coordinator.last_media_artist
     )
-    if not new_lyr_key or coordinator.is_rpc_outbox_unavailable():
+    if not new_lyr_key or coordinator.is_transport_unavailable():
         return
     power_state = getattr(coordinator, "display_power_state", 0)
     if coordinator.lyrics_watch_active and power_state != 0:
@@ -541,6 +542,24 @@ def bind_coordinator_speaker_listener(coordinator: Any) -> None:
             _maybe_auto_switch_to_default_speaker(coordinator, default_spk, old_state, new_state)
             return
 
+        if is_media_position_only_tick(old_state, new_state):
+            if (
+                old_state is not None
+                and new_state is not None
+                and new_state.state == STATE_PLAYING
+            ):
+                expected_pos = interpolate_speaker_position(old_state)
+                actual_pos = interpolate_speaker_position(new_state)
+                if actual_pos > 0:
+                    coordinator.last_media_position = actual_pos
+                if abs(actual_pos - expected_pos) < _MEDIA_POSITION_DRIFT_THRESHOLD_S:
+                    return
+            coordinator.cached_media_anchor = None
+            coordinator.cached_media_payload = None
+            _sync_active_speaker_media_snapshot(coordinator)
+            coordinator.schedule_debounced_notify()
+            return
+
         prev_lyr_key = build_lyrics_track_key(
             coordinator.last_media_title, coordinator.last_media_artist
         )
@@ -553,10 +572,6 @@ def bind_coordinator_speaker_listener(coordinator: Any) -> None:
         ) and hasattr(coordinator, "sync_persisted_media_position"):
             coordinator.sync_persisted_media_position()
         _maybe_schedule_proactive_lyrics_push(coordinator, prev_lyr_key, new_state)
-        if is_media_position_only_tick(old_state, new_state):
-            coordinator.cached_media_payload = None
-            coordinator.schedule_debounced_notify()
-            return
         coordinator.async_notify_listeners()
 
     coordinator.replace_speaker_state_unsub(

@@ -83,7 +83,7 @@ from ..identity import (
     find_device_entity_by_suffix,
     get_bound_esphome_device,
     normalize_hardware_manifest,
-    peek_outbox_hello_manifest,
+    peek_unbound_hello_manifest,
 )
 from ..media.linking import discover_ma_player_for_device
 from ..protocol_specs import (
@@ -792,7 +792,7 @@ def detect_hardware_defaults(
     eff_manifest = (
         normalize_hardware_manifest(manifest)
         if manifest is not None
-        else peek_outbox_hello_manifest(hass, dev_id)
+        else peek_unbound_hello_manifest(hass, dev_id)
     )
     esp_area = str(dev.area_id or "").strip() if dev is not None else ""
     return compute_hardware_defaults(
