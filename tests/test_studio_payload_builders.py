@@ -10,6 +10,7 @@ from unittest.mock import MagicMock, patch
 from homeassistant.const import STATE_UNAVAILABLE
 from homeassistant.helpers import (
     device_registry as dr,
+    entity_registry as er,
     issue_registry as ir,
 )
 import pytest
@@ -775,7 +776,9 @@ async def test_payload_device_system_catalog_online_and_edge_branches(
         return list(orig_states_for_domain(domain))
 
     with patch.object(idx, "states_for_domain", side_effect=_dup_states_for_domain):
-        shortcuts = payload_mod._build_shortcut_entities_catalog(idx, {"office": "Office"})
+        shortcuts = payload_mod._build_shortcut_entities_catalog(
+            hass, idx, {"office": "Office"}, er.async_get(hass)
+        )
     assert sum(1 for item in shortcuts if item["id"] == "light.office_lamp") == 1
 
     # 7. Stationary device without local speaker (speaker_volume=None) + ESPHome device area inheritance

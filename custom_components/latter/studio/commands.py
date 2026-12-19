@@ -35,6 +35,7 @@ from homeassistant.helpers import (
     area_registry as ar,
     device_registry as dr,
     entity_registry as er,
+    floor_registry as fr,
     issue_registry as ir,
 )
 from homeassistant.helpers.event import async_call_later, async_track_state_change_event
@@ -50,10 +51,10 @@ from ..const import (
 from ..coordinator import LatterCoordinator
 from ..groups.device_groups import async_reset_device
 from ..hub_registry import (
-    _is_irrelevant_registry_update,
     get_domain_data,
     get_latter_system,
     get_system_config_rev,
+    is_irrelevant_registry_update,
     is_own_area_write_event,
     iter_coordinators,
     peek_domain_data,
@@ -779,7 +780,7 @@ def _attach_subscription_listeners(
             hass.bus.async_listen(er.EVENT_ENTITY_REGISTRY_UPDATED, registry_changed),
             hass.bus.async_listen(dr.EVENT_DEVICE_REGISTRY_UPDATED, registry_changed),
             hass.bus.async_listen(ar.EVENT_AREA_REGISTRY_UPDATED, registry_changed),
-            hass.bus.async_listen("floor_registry_updated", registry_changed),
+            hass.bus.async_listen(fr.EVENT_FLOOR_REGISTRY_UPDATED, registry_changed),
             hass.bus.async_listen(
                 ir.EVENT_REPAIRS_ISSUE_REGISTRY_UPDATED, _on_repairs_updated
             ),
@@ -901,7 +902,7 @@ async def ws_handle_subscribe(
 
     @callback
     def _registry_changed(event: Any) -> None:
-        if is_own_area_write_event(hass, event) or _is_irrelevant_registry_update(
+        if is_own_area_write_event(hass, event) or is_irrelevant_registry_update(
             str(getattr(event, "event_type", "") or ""),
             getattr(event, "data", None),
         ):

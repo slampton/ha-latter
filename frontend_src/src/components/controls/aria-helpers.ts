@@ -267,10 +267,17 @@ export function createDialogBackdropHandlers(
   onClose: () => void,
   isBusy?: () => boolean,
 ): {
+  onCancel: (ev: Event) => void;
   onPointerDown: (ev: Event) => void;
   onClick: (ev: Event) => void;
 } {
   return {
+    onCancel: (ev: Event) => {
+      ev.preventDefault();
+      if (!isBusy?.()) {
+        onClose();
+      }
+    },
     onPointerDown: (ev: Event) => {
       const dlg = ev.currentTarget as HTMLDialogElement | null;
       const pev = ev as PointerEvent;

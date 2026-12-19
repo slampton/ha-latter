@@ -30,6 +30,7 @@ from ..hub_registry import (
     get_area_state_index,
     is_media_position_only_tick,
     peek_global_config,
+    resolve_entity_display_name,
 )
 from ..protocol_codec import (
     AREA_CLIMATES_MAX_RECORDS,
@@ -255,7 +256,9 @@ def get_home_hub_summary(
         thermostats.append(
             {
                 "entity_id": t_st.entity_id,
-                "name": str(t_st.attributes.get("friendly_name") or t_st.entity_id),
+                "name": resolve_entity_display_name(
+                    hass, t_st.entity_id, t_st, ent_reg.async_get(t_st.entity_id)
+                ),
                 "area_id": _area_of(t_st.entity_id),
                 "state": ha_value(t_st.state),
                 "target_temp": tgt_temp,
@@ -267,7 +270,9 @@ def get_home_hub_summary(
     locks = [
         {
             "entity_id": l_st.entity_id,
-            "name": str(l_st.attributes.get("friendly_name") or l_st.entity_id),
+            "name": resolve_entity_display_name(
+                hass, l_st.entity_id, l_st, ent_reg.async_get(l_st.entity_id)
+            ),
             "area_id": _area_of(l_st.entity_id),
             "state": ha_value(l_st.state),
         }
@@ -277,7 +282,9 @@ def get_home_hub_summary(
     garages = [
         {
             "entity_id": g_st.entity_id,
-            "name": str(g_st.attributes.get("friendly_name") or g_st.entity_id),
+            "name": resolve_entity_display_name(
+                hass, g_st.entity_id, g_st, ent_reg.async_get(g_st.entity_id)
+            ),
             "area_id": _area_of(g_st.entity_id),
             "state": ha_value(g_st.state),
         }
@@ -287,7 +294,9 @@ def get_home_hub_summary(
     vacuums = [
         {
             "entity_id": v_st.entity_id,
-            "name": str(v_st.attributes.get("friendly_name") or v_st.entity_id),
+            "name": resolve_entity_display_name(
+                hass, v_st.entity_id, v_st, ent_reg.async_get(v_st.entity_id)
+            ),
             "area_id": _area_of(v_st.entity_id),
             "state": ha_value(v_st.state),
             "caps": compute_vacuum_caps(v_st),
@@ -391,7 +400,9 @@ def get_area_climates_summary(
         ):
             continue
         tgt_temp, cur_temp = extract_climate_temps(state_obj)
-        friendly = str(state_obj.attributes.get("friendly_name") or state_obj.entity_id)
+        friendly = resolve_entity_display_name(
+            hass, state_obj.entity_id, state_obj, ent_reg.async_get(state_obj.entity_id)
+        )
         if area_name and friendly.lower().startswith(area_name.lower() + " "):
             friendly = friendly[len(area_name) + 1 :].strip() or friendly
         rows.append(
@@ -773,8 +784,8 @@ def _build_shortcuts_listener(coordinator: Any) -> Callable[[], None] | None:
             and new_st is not None
             and old_st.state == new_st.state
             and old_st.attributes.get("icon") == new_st.attributes.get("icon")
-            and old_st.attributes.get("friendly_name")
-            == new_st.attributes.get("friendly_name")
+            and resolve_entity_display_name(None, old_st.entity_id, old_st)
+            == resolve_entity_display_name(None, new_st.entity_id, new_st)
         ):
             return
         coordinator.async_notify_listeners()

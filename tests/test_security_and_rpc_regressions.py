@@ -32,8 +32,8 @@ from custom_components.latter.const import (
 from custom_components.latter.doorbell import bind_coordinator_doorbell_listener
 from custom_components.latter.hub_registry import get_global_config
 from custom_components.latter.media_cache import (
-    _ARTWORK_LRU_CACHE,
-    _THUMB_LRU_CACHE,
+    ARTWORK_LRU_CACHE,
+    THUMB_LRU_CACHE,
     cache_get,
     cache_put,
     evict_wallpaper_lru_cache,
@@ -333,7 +333,7 @@ async def test_rpc_receiver_rebind_silent_seed_no_replay_and_hidden_outbox(
 
 
 def test_multithreaded_lru_cache_and_mask_concurrency_stress() -> None:
-    """Verify concurrent _ARTWORK_LRU_CACHE / _THUMB_LRU_CACHE reads, writes, and evictions never raise."""
+    """Verify concurrent ARTWORK_LRU_CACHE / THUMB_LRU_CACHE reads, writes, and evictions never raise."""
     errors: list[BaseException] = []
     barrier = threading.Barrier(8)
 
@@ -342,10 +342,10 @@ def test_multithreaded_lru_cache_and_mask_concurrency_stress() -> None:
             barrier.wait(timeout=5.0)
             for i in range(250):
                 key = (f"photo:photo_{i % 48}", 240, 240, tid % 2 == 0, 1.0)
-                cache_put(_ARTWORK_LRU_CACHE, key, b"\xff\xd8\xff\xd9", limit=24)
-                cache_put(_THUMB_LRU_CACHE, key, b"\xff\xd8\xff\xd9", limit=32)
-                _ = cache_get(_ARTWORK_LRU_CACHE, key)
-                _ = cache_get(_THUMB_LRU_CACHE, key)
+                cache_put(ARTWORK_LRU_CACHE, key, b"\xff\xd8\xff\xd9", limit=24)
+                cache_put(THUMB_LRU_CACHE, key, b"\xff\xd8\xff\xd9", limit=32)
+                _ = cache_get(ARTWORK_LRU_CACHE, key)
+                _ = cache_get(THUMB_LRU_CACHE, key)
                 if i % 7 == 0:
                     evict_wallpaper_lru_cache(f"photo:photo_{i % 48}")
                 if i % 19 == 0:

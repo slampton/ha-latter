@@ -195,20 +195,8 @@ export class ToolsController implements ToolsControllerContract {
 
   // ---------- Diagnostics & Support Card (`D-066`) ----------
 
-  private async resolveConfigEntryId(): Promise<string> {
-    const fromLinks = this.store.state?.links?.entry_id || "";
-    if (fromLinks) return fromLinks;
-    const hass = this.store.hass;
-    if (!hass) return "";
-    try {
-      const entries = await hass.callWS<Array<{ entry_id?: string }>>({
-        type: "config_entries/get",
-        domain: "latter",
-      });
-      return String(entries?.[0]?.entry_id || "");
-    } catch {
-      return "";
-    }
+  private resolveConfigEntryId(): string {
+    return this.store.state?.links?.entry_id || "";
   }
 
   private async triggerSignedPathDownload(rawPath: string): Promise<void> {
@@ -222,7 +210,7 @@ export class ToolsController implements ToolsControllerContract {
   }
 
   async downloadDeviceDiagnostics(): Promise<void> {
-    const entryId = await this.resolveConfigEntryId();
+    const entryId = this.resolveConfigEntryId();
     const latterDeviceId = this.store.state?.links?.latter_device_id || "";
     if (!entryId) {
       this.store.showToast("Diagnostics entry ID is not available", true);
@@ -239,7 +227,7 @@ export class ToolsController implements ToolsControllerContract {
   }
 
   async downloadSystemDiagnostics(): Promise<void> {
-    const entryId = await this.resolveConfigEntryId();
+    const entryId = this.resolveConfigEntryId();
     if (!entryId) {
       this.store.showToast("Diagnostics entry ID is not available", true);
       return;

@@ -126,20 +126,12 @@ export function renderColorWheelDialog(store: StudioStore): TemplateResult {
   };
   const backdrop = createDialogBackdropHandlers(close, () => store.colorWheelModal.busy);
 
-  const onCancel = (ev: Event): void => {
-    if (modal.busy) {
-      ev.preventDefault();
-    } else {
-      close();
-    }
-  };
-
   if (!modal.open) {
     return html`<dialog
       id="latter-cw-modal"
       aria-labelledby="latter-cw-title"
       closedby=${modal.busy ? "none" : "any"}
-      @cancel=${onCancel}
+      @cancel=${backdrop.onCancel}
       @close=${onClose}
       @pointerdown=${backdrop.onPointerDown}
       @click=${backdrop.onClick}
@@ -218,7 +210,7 @@ export function renderColorWheelDialog(store: StudioStore): TemplateResult {
     id="latter-cw-modal"
     aria-labelledby="latter-cw-title"
     closedby=${modal.busy ? "none" : "any"}
-    @cancel=${onCancel}
+    @cancel=${backdrop.onCancel}
     @close=${onClose}
     @pointerdown=${backdrop.onPointerDown}
     @click=${backdrop.onClick}

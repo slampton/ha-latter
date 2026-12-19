@@ -19,7 +19,7 @@ from homeassistant.util import dt as dt_util
 
 from .cameras.audio_streams import async_stop_device_audio
 from .const import DOMAIN, DOORBELL_NOISE_REDUCTION_LEVELS, normalize_noise_reduction
-from .hub_registry import get_area_state_index
+from .hub_registry import get_area_state_index, resolve_entity_display_name
 from .identity import esphome_service
 from .media.tts_queue import async_announce_on_targets
 from .protocol_codec import utf8_safe_truncate
@@ -90,9 +90,7 @@ def resolve_doorbell_targets(
     info["camera_entity"] = cam_ent
     cam_state = hass.states.get(cam_ent)
     if cam_state is not None:
-        info["friendly_name"] = str(
-            cam_state.attributes.get("friendly_name") or cam_ent
-        )
+        info["friendly_name"] = resolve_entity_display_name(hass, cam_ent, cam_state)
 
     if volume_overrides and cam_ent in volume_overrides:
         mapped_spk = str(volume_overrides[cam_ent]).strip()
@@ -558,9 +556,11 @@ def _resolve_doorbell_camera_label(coordinator: Any, cam_ent: str) -> str:
             if custom:
                 return custom
     cam_st = coordinator.hass.states.get(cam_ent)
-    return (
-        str(cam_st.attributes.get("friendly_name") if cam_st else "")
-        or cam_ent.split(".", 1)[-1].replace("_", " ").title()
+    return resolve_entity_display_name(
+        coordinator.hass,
+        cam_ent,
+        cam_st,
+        fallback=cam_ent.split(".", 1)[-1].replace("_", " ").title(),
     )
 
 

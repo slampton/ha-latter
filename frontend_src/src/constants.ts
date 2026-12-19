@@ -198,12 +198,6 @@ export const WAKE_WORD_MODELS: ReadonlyArray<WakeWordModelMeta> = [
     presets: { "Slightly sensitive": 217, "Moderately sensitive": 176, "Very sensitive": 143 },
   },
   {
-    sensKey: "ww_sens_hey_luna",
-    cutoffKey: "ww_cutoff_hey_luna",
-    wakeWordName: "Hey Luna",
-    presets: { "Slightly sensitive": 247, "Moderately sensitive": 235, "Very sensitive": 212 },
-  },
-  {
     sensKey: "ww_sens_hey_jarvis",
     cutoffKey: "ww_cutoff_hey_jarvis",
     wakeWordName: "Hey Jarvis",
@@ -214,12 +208,6 @@ export const WAKE_WORD_MODELS: ReadonlyArray<WakeWordModelMeta> = [
     cutoffKey: "ww_cutoff_hey_mycroft",
     wakeWordName: "Hey Mycroft",
     presets: { "Slightly sensitive": 253, "Moderately sensitive": 242, "Very sensitive": 237 },
-  },
-  {
-    sensKey: "ww_sens_alexa",
-    cutoffKey: "ww_cutoff_alexa",
-    wakeWordName: "Alexa",
-    presets: { "Slightly sensitive": 230, "Moderately sensitive": 217, "Very sensitive": 199 },
   },
 ];
 

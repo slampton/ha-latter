@@ -100,6 +100,9 @@ class LatterDeviceRuntime:
         """Stop future saves and cancel any pending delayed/final-write store callbacks."""
         self._closed = True
         self._dirty = False
+        # HA Core's Store exposes make_read_only() (stops disk writes) but lacks a public
+        # cancel_delay_save() hook, so cancel pending delay/final-write listeners defensively
+        # on dynamic subentry teardown to avoid dangling timer handles.
         for attr in (
             "_async_cleanup_delay_listener",
             "_async_cleanup_final_write_listener",
@@ -107,9 +110,7 @@ class LatterDeviceRuntime:
             cancel_fn = getattr(self.store, attr, None)
             if callable(cancel_fn):
                 cancel_fn()
-        make_ro = getattr(self.store, "make_read_only", None)
-        if callable(make_ro):
-            make_ro()
+        self.store.make_read_only()
 
     def seed_snapshot(self, snapshot: dict[str, Any]) -> None:
         """Record the baseline snapshot after initial load."""

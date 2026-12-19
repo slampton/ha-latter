@@ -857,44 +857,28 @@ async def test_ble_fabric_ibeacon_events_matcher_fallbacks_and_away_tick(
     fabric.rebind_fusion_sensor_listener()
     fabric._async_check_away_timeouts(datetime.now(tz=UTC))
 
-    # Targeted Apple iBeacon BluetoothCallbackMatcher TypeError fallback tiers
-    # (manufacturer_id + manufacturer_data_start + connectable -> drop connectable -> manufacturer_id only)
+    # Native HA 2026.12+ targeted Apple iBeacon BluetoothCallbackMatcher + orphan sensor cleanup
     orig_matcher = bluetooth.BluetoothCallbackMatcher
     seen_matcher_kwargs: list[dict[str, Any]] = []
 
-    def _no_connectable(*args: Any, **kwargs: Any) -> Any:
+    def _record_matcher(*args: Any, **kwargs: Any) -> Any:
         seen_matcher_kwargs.append(dict(kwargs))
-        if "connectable" in kwargs:
-            raise TypeError("no connectable")
         return orig_matcher(*args, **kwargs)
 
-    def _mfg_only(*args: Any, **kwargs: Any) -> Any:
-        seen_matcher_kwargs.append(dict(kwargs))
-        if "connectable" in kwargs or "manufacturer_data_start" in kwargs:
-            raise TypeError("mfg only")
-        return orig_matcher(*args, **kwargs)
-
-    with patch.object(bluetooth, "BluetoothCallbackMatcher", side_effect=_no_connectable):
+    with patch.object(bluetooth, "BluetoothCallbackMatcher", side_effect=_record_matcher):
         fabric._async_start_fabric()
-        assert fabric._unsub_ble is not None
-        assert any(
-            kw.get("manufacturer_id") == APPLE_COMPANY_ID
-            and kw.get("manufacturer_data_start") == [0x02, 0x15]
-            for kw in seen_matcher_kwargs
-        )
-        fabric._async_stop_fabric()
-
-    seen_matcher_kwargs.clear()
-    with patch.object(bluetooth, "BluetoothCallbackMatcher", side_effect=_mfg_only):
-        fabric._async_start_fabric()
-        assert fabric._unsub_ble is not None
-        assert any(
-            kw == {"manufacturer_id": APPLE_COMPANY_ID}
-            for kw in seen_matcher_kwargs
-        )
-        orphan_sensor_unsub = MagicMock()
-        fabric._unsub_sensor_events = orphan_sensor_unsub
-        fabric._async_stop_fabric()
+        try:
+            assert fabric._unsub_ble is not None
+            assert any(
+                kw.get("manufacturer_id") == APPLE_COMPANY_ID
+                and kw.get("manufacturer_data_start") == [0x02, 0x15]
+                and kw.get("connectable") is False
+                for kw in seen_matcher_kwargs
+            )
+            orphan_sensor_unsub = MagicMock()
+            fabric._unsub_sensor_events = orphan_sensor_unsub
+        finally:
+            fabric._async_stop_fabric()
         orphan_sensor_unsub.assert_called_once()
         assert fabric._unsub_sensor_events is None
 
@@ -1195,7 +1179,7 @@ async def test_ble_tracker_targets_matching_rpa_pruning_and_entity_fallbacks(
     )
     assert trk_ed_ns._target_eddystone_namespace_hex == ed_ns
     ed_svc = {"0000feaa-0000-1000-8000-00805f9b34fb": bytes([0x00, 0xEC]) + bytes.fromhex(f"{ed_ns}112233445566")}
-    assert trk_ed_ns._matches_raw_adv("00:11:22:33:44:55", {}, ed_svc) is True
+    assert trk_ed_ns.matches_raw_adv("00:11:22:33:44:55", {}, ed_svc) is True
 
     trk_colon_uuid = LatterNativeBleTracker(
         hass,
@@ -1326,8 +1310,8 @@ async def test_ble_tracker_targets_matching_rpa_pruning_and_entity_fallbacks(
     trk_ent_rem.async_start()
     try:
         # Empty address ignored; non-matching dynamic RPA ignored; bad dynamic MAC ignored; stale address cleared
-        trk_ent_rem._record_matched_ble_address("")
-        trk_ent_rem._record_matched_ble_address("51:AA:BB:CC:DD:99")
+        trk_ent_rem.record_matched_ble_address("")
+        trk_ent_rem.record_matched_ble_address("51:AA:BB:CC:DD:99")
         assert "51:AA:BB:CC:DD:99" not in trk_ent_rem._matched_ble_addresses
 
         trk_ent_rem._apply_dynamic_entity_mac("not-a-mac")
@@ -1355,12 +1339,12 @@ async def test_ble_tracker_targets_matching_rpa_pruning_and_entity_fallbacks(
     trk_pool.async_start()
     try:
         for i in range(66):
-            trk_pool._record_matched_ble_address(f"AA:BB:CC:00:01:{i:02X}", seed_scanners=False)
+            trk_pool.record_matched_ble_address(f"AA:BB:CC:00:01:{i:02X}", seed_scanners=False)
         assert len(trk_pool._matched_ble_addresses) == 64
 
         # Matched address without UUID/Eddystone matches raw adv
         kept_addr = next(iter(trk_pool._matched_ble_addresses))
-        assert trk_pool._matches_raw_adv(kept_addr, {}, {}) is True
+        assert trk_pool.matches_raw_adv(kept_addr, {}, {}) is True
 
         # Prune expired RPAs while keeping dynamic MAC & static _target_mac_ints, then trigger sync via check_away_timeout
         now_m = time.monotonic()
@@ -1505,11 +1489,11 @@ async def test_ble_tracker_scoring_calibration_and_commit_edge_cases(
             obs_time=now,
             address="AA:BB:CC:DD:EE:41",
         )
-        tracker._async_on_ble_advertisement(bad_adv, None)
+        tracker.async_on_ble_advertisement(bad_adv, None)
         assert tracker.packets_seen == 0
 
         # Empty source ignored
-        tracker._ingest_proxy_observation("", -55, now)
+        tracker.ingest_proxy_observation("", -55, now)
         assert tracker.packets_seen == 0
 
         # Early MAC discovery when _target_mac_ints was empty on first packet
@@ -1521,7 +1505,7 @@ async def test_ble_tracker_scoring_calibration_and_commit_edge_cases(
             }
         )
         # Unmapped scanner observation triggers signature evaluation & early MAC discovery
-        tracker._ingest_proxy_observation("99:88:77:66:55:44", -62, now, "Patio Relay")
+        tracker.ingest_proxy_observation("99:88:77:66:55:44", -62, now, "Patio Relay")
         assert bool(tracker._target_mac_ints)
         assert "99:88:77:66:55:44" in tracker._unmapped_rssi
         assert tracker.current_area_id == "patio"

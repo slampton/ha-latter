@@ -153,11 +153,11 @@ async def test_ble_passive_matcher_rssi_hysteresis_and_cross_floor_penalty(
     # Bedroom is on floor_2. Even at -41 dBm raw, the -6.0 dB cross-floor penalty drops its score below living_room!
     now_cf = time.monotonic()
     for step in range(3):
-        tracker._ingest_proxy_observation(
+        tracker.ingest_proxy_observation(
             "AA:BB:CC:00:00:11", -45, now_cf + step * 0.2, "Living Room Proxy"
         )
     for step in range(3):
-        tracker._ingest_proxy_observation(
+        tracker.ingest_proxy_observation(
             "AA:BB:CC:00:00:33", -42, now_cf + 0.7 + step * 0.2, "Bedroom Proxy"
         )
     assert tracker.current_area_id == "living_room"
@@ -166,7 +166,7 @@ async def test_ble_passive_matcher_rssi_hysteresis_and_cross_floor_penalty(
     tracker._last_switch_monotonic = time.monotonic() - 20.0
     now_k = time.monotonic() + 2.0
     for i in range(4):
-        tracker._ingest_proxy_observation(
+        tracker.ingest_proxy_observation(
             "AA:BB:CC:00:00:22", -36, now_k + i * 0.2, "Kitchen Proxy"
         )
     assert tracker.current_area_id == "kitchen"

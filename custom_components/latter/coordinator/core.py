@@ -2474,15 +2474,16 @@ class LatterCoordinator:
     # Connection Predicates, `device_hello`, Prefs Convergence & Commands
     # -----------------------------------------------------------------------
 
+    @property
+    def is_cleaned_up(self) -> bool:
+        """Return True after coordinator teardown has started."""
+        return self._cleaned_up
+
     def _resolve_rpc_outbox_entity_id(self) -> str | None:
-        if self._rpc_receiver is not None:
-            tracked = getattr(
-                self._rpc_receiver,
-                "tracked_entity_id",
-                getattr(self._rpc_receiver, "_tracked_entity_id", None),
-            )
-            if tracked:
-                return str(tracked)
+        if self._rpc_receiver is not None and (
+            tracked := self._rpc_receiver.tracked_entity_id
+        ):
+            return str(tracked)
         if not self.esphome_device_id:
             return None
         return self.device_entity(

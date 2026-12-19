@@ -687,10 +687,7 @@ export function renderPhotoUploadDialog(store: StudioStore): TemplateResult {
       id="latter-photo-upload-modal"
       aria-labelledby="latter-photo-upload-title"
       closedby=${uploadBusy ? "none" : "any"}
-      @cancel=${(ev: Event) => {
-        if (uploadBusy) ev.preventDefault();
-        else close();
-      }}
+      @cancel=${backdrop.onCancel}
       @close=${onClose}
       @pointerdown=${backdrop.onPointerDown}
       @click=${backdrop.onClick}
@@ -811,10 +808,7 @@ export function renderPhotoUploadDialog(store: StudioStore): TemplateResult {
     id="latter-photo-upload-modal"
     aria-labelledby="latter-photo-upload-title"
     closedby=${uploadBusy ? "none" : "any"}
-    @cancel=${(ev: Event) => {
-      if (uploadBusy) ev.preventDefault();
-      else close();
-    }}
+    @cancel=${backdrop.onCancel}
     @close=${onClose}
     @pointerdown=${backdrop.onPointerDown}
     @click=${backdrop.onClick}
@@ -838,7 +832,7 @@ export function renderPhotoUploadDialog(store: StudioStore): TemplateResult {
       </div>
 
       ${store.modalError
-        ? html`<div role="alert" class="alert alert-danger">
+        ? html`<div role="alert" class="alert alert-error">
             <div class="alert-body"><span>${store.modalError}</span></div>
           </div>`
         : nothing}
@@ -1206,20 +1200,12 @@ export function renderPhotoEditDialog(store: StudioStore): TemplateResult {
   };
   const backdrop = createDialogBackdropHandlers(close, () => store.photoEditModal.busy);
 
-  const onCancel = (ev: Event): void => {
-    if (modal.busy) {
-      ev.preventDefault();
-    } else {
-      close();
-    }
-  };
-
   if (!modal.open || !modal.photoId) {
     return html`<dialog
       id="latter-photo-edit-modal"
       aria-labelledby="latter-photo-edit-title"
       closedby=${modal.busy ? "none" : "any"}
-      @cancel=${onCancel}
+      @cancel=${backdrop.onCancel}
       @close=${onClose}
       @pointerdown=${backdrop.onPointerDown}
       @click=${backdrop.onClick}
@@ -1281,7 +1267,7 @@ export function renderPhotoEditDialog(store: StudioStore): TemplateResult {
     id="latter-photo-edit-modal"
     aria-labelledby="latter-photo-edit-title"
     closedby=${modal.busy ? "none" : "any"}
-    @cancel=${onCancel}
+    @cancel=${backdrop.onCancel}
     @close=${onClose}
     @pointerdown=${backdrop.onPointerDown}
     @click=${backdrop.onClick}
@@ -1303,7 +1289,7 @@ export function renderPhotoEditDialog(store: StudioStore): TemplateResult {
       </div>
 
       ${store.modalError
-        ? html`<div role="alert" class="alert alert-danger">
+        ? html`<div role="alert" class="alert alert-error">
             <div class="alert-body"><span>${store.modalError}</span></div>
           </div>`
         : nothing}

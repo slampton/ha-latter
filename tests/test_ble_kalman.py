@@ -65,41 +65,41 @@ async def test_rayleigh_multipath_spike_fast_override_gate_and_velocity_clamping
 
     t0 = time.monotonic()
     for step in range(3):
-        tracker._ingest_proxy_observation(
+        tracker.ingest_proxy_observation(
             "AA:BB:CC:00:00:11", -55, t0 + step * 0.4, "Living Room Proxy"
         )
     assert tracker.current_area_id == "living_room"
 
     # Stationary device: living_room suffers a 1-packet deep body/channel fade (-88 dBm after 0.2s -> ~97 m/s!)
     # while kitchen gets a single-packet multipath spike (-46 dBm).
-    tracker._ingest_proxy_observation(
+    tracker.ingest_proxy_observation(
         "AA:BB:CC:00:00:11", -88, t0 + 1.0, "Living Room Proxy"
     )
     lr_state = tracker._scanner_states["AA:BB:CC:00:00:11"]
     # 3-sample median over [-55, -55, -88] is -55.0! Even a 2nd fade [-55, -88, -88] is velocity-clamped!
     assert lr_state.x_dbm > -57.0
 
-    tracker._ingest_proxy_observation(
+    tracker.ingest_proxy_observation(
         "AA:BB:CC:00:00:11", -88, t0 + 1.15, "Living Room Proxy"
     )
     # Velocity gate clamps sudden recession (3.5 m/s * 0.15s = +0.525m max recession from ~1.5m -> ~2.0m = -65.7 dBm)
     assert lr_state.x_dbm > -64.0
 
     # Single-packet multipath spike on a cold scanner (bedroom at -38 dBm, packet_count == 1) CANNOT trigger FAST_OVERRIDE_DB!
-    tracker._ingest_proxy_observation(
+    tracker.ingest_proxy_observation(
         "AA:BB:CC:00:00:33", -38, t0 + 1.2, "Bedroom Proxy"
     )
     assert tracker.current_area_id == "living_room"
 
     # Stationary baseline in kitchen (-76 dBm x 2), followed by a single-packet channel-hop spike (-45 dBm):
     # 3-sample median over [-76, -76, -45] is -76.0 -> ZERO spike leakage into Kalman filter!
-    tracker._ingest_proxy_observation(
+    tracker.ingest_proxy_observation(
         "AA:BB:CC:00:00:22", -76, t0 + 1.5, "Kitchen Proxy"
     )
-    tracker._ingest_proxy_observation(
+    tracker.ingest_proxy_observation(
         "AA:BB:CC:00:00:22", -76, t0 + 1.8, "Kitchen Proxy"
     )
-    tracker._ingest_proxy_observation(
+    tracker.ingest_proxy_observation(
         "AA:BB:CC:00:00:22", -45, t0 + 2.1, "Kitchen Proxy"
     )
     kit_state = tracker._scanner_states["AA:BB:CC:00:00:22"]
@@ -131,13 +131,13 @@ async def test_multi_scanner_same_area_aggregation_never_averages_down(
     # Alternate North (-50 dBm) and South (-84 dBm -> >12m / weak) while Kitchen sits at -60 dBm after hold
     tracker._last_switch_monotonic = t0 - 15.0
     for idx in range(6):
-        tracker._ingest_proxy_observation(
+        tracker.ingest_proxy_observation(
             "AA:BB:CC:00:00:11", -50, t0 + idx * 0.4, "Living Room Proxy"
         )
-        tracker._ingest_proxy_observation(
+        tracker.ingest_proxy_observation(
             "AA:BB:CC:00:00:19", -84, t0 + idx * 0.4 + 0.15, "Living Room South"
         )
-        tracker._ingest_proxy_observation(
+        tracker.ingest_proxy_observation(
             "AA:BB:CC:00:00:22", -60, t0 + idx * 0.4 + 0.25, "Kitchen Proxy"
         )
 
@@ -152,16 +152,16 @@ async def test_multi_scanner_same_area_aggregation_never_averages_down(
     t1 = t0 + 20.0
     tracker._scanner_states.clear()
     for idx in range(3):
-        tracker._ingest_proxy_observation(
+        tracker.ingest_proxy_observation(
             "AA:BB:CC:00:00:11", -54, t1 + idx * 0.3, "Living Room Proxy"
         )
-        tracker._ingest_proxy_observation(
+        tracker.ingest_proxy_observation(
             "AA:BB:CC:00:00:19", -76, t1 + idx * 0.3 + 0.1, "Living Room South"
         )
     assert tracker.current_area_id == "living_room"
     tracker._last_switch_monotonic = t1 - 10.0
     for idx in range(3):
-        tracker._ingest_proxy_observation(
+        tracker.ingest_proxy_observation(
             "AA:BB:CC:00:00:22", -48, t1 + 1.2 + idx * 0.3, "Kitchen Proxy"
         )
     # -48 - (-54 + 1.5) = +4.5 dB < 5.0 dB HYSTERESIS_DB because of the +1.5 dB 2-scanner corroboration bonus!
@@ -193,9 +193,9 @@ async def test_multi_scanner_vector_signature_trilateration_and_proxyless_area(
     t0 = time.monotonic()
     for step in range(5):
         ts = t0 + step * 0.3
-        coord.ble_tracker._ingest_proxy_observation("AA:BB:CC:00:00:11", -68, ts, "Living Room Proxy")
-        coord.ble_tracker._ingest_proxy_observation("AA:BB:CC:00:00:22", -66, ts + 0.05, "Kitchen Proxy")
-        coord.ble_tracker._ingest_proxy_observation("AA:BB:CC:00:00:33", -74, ts + 0.10, "Bedroom Proxy")
+        coord.ble_tracker.ingest_proxy_observation("AA:BB:CC:00:00:11", -68, ts, "Living Room Proxy")
+        coord.ble_tracker.ingest_proxy_observation("AA:BB:CC:00:00:22", -66, ts + 0.05, "Kitchen Proxy")
+        coord.ble_tracker.ingest_proxy_observation("AA:BB:CC:00:00:33", -74, ts + 0.10, "Bedroom Proxy")
 
     # Capture signature via real Studio WebSocket command
     conn = make_ws_connection(hass)
@@ -226,9 +226,9 @@ async def test_multi_scanner_vector_signature_trilateration_and_proxyless_area(
     t1 = time.monotonic() + 1.0
     for step in range(4):
         ts = t1 + step * 0.3
-        tag_coord.ble_tracker._ingest_proxy_observation("AA:BB:CC:00:00:11", -58, ts, "Living Room Proxy")
-        tag_coord.ble_tracker._ingest_proxy_observation("AA:BB:CC:00:00:22", -56, ts + 0.05, "Kitchen Proxy")
-        tag_coord.ble_tracker._ingest_proxy_observation("AA:BB:CC:00:00:33", -64, ts + 0.10, "Bedroom Proxy")
+        tag_coord.ble_tracker.ingest_proxy_observation("AA:BB:CC:00:00:11", -58, ts, "Living Room Proxy")
+        tag_coord.ble_tracker.ingest_proxy_observation("AA:BB:CC:00:00:22", -56, ts + 0.05, "Kitchen Proxy")
+        tag_coord.ble_tracker.ingest_proxy_observation("AA:BB:CC:00:00:33", -64, ts + 0.10, "Bedroom Proxy")
 
     assert tag_coord.ble_tracker.current_area_id == "guest_bath"
     assert tag_coord.ble_tracker.match_method == "signature"
@@ -244,9 +244,9 @@ async def test_multi_scanner_vector_signature_trilateration_and_proxyless_area(
     t2 = t1 + 5.0
     for step in range(4):
         ts = t2 + step * 0.3
-        tag_coord.ble_tracker._ingest_proxy_observation("AA:BB:CC:00:00:11", -36, ts, "Living Room Proxy")
-        tag_coord.ble_tracker._ingest_proxy_observation("AA:BB:CC:00:00:22", -66, ts + 0.05, "Kitchen Proxy")
-        tag_coord.ble_tracker._ingest_proxy_observation("AA:BB:CC:00:00:33", -74, ts + 0.10, "Bedroom Proxy")
+        tag_coord.ble_tracker.ingest_proxy_observation("AA:BB:CC:00:00:11", -36, ts, "Living Room Proxy")
+        tag_coord.ble_tracker.ingest_proxy_observation("AA:BB:CC:00:00:22", -66, ts + 0.05, "Kitchen Proxy")
+        tag_coord.ble_tracker.ingest_proxy_observation("AA:BB:CC:00:00:33", -74, ts + 0.10, "Bedroom Proxy")
 
     assert tag_coord.ble_tracker.current_area_id == "living_room"
     assert tag_coord.ble_tracker.match_method == "distance"

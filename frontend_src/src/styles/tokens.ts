@@ -197,8 +197,7 @@ export const TOKEN_STYLES = css`
     );
 
     display: block;
-    min-height: 100vh;
-    min-height: 100dvh;
+    min-height: calc(100dvh - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
     background: var(--studio-bg);
     color: var(--studio-text);
     font-family: var(--studio-font-family);
@@ -320,8 +319,7 @@ export const TOKEN_STYLES = css`
   * { box-sizing: border-box; }
   .hidden { display: none !important; }
   .studio-root {
-    min-height: 100vh;
-    min-height: 100dvh;
+    min-height: calc(100dvh - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
     display: flex;
     flex-direction: column;
     background: var(--studio-bg);

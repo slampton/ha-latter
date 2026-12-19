@@ -75,8 +75,8 @@ async def test_protocol_v1_device_prefs_cumulative_ack_and_save_custom_color(
 ) -> None:
     """Verify cumulative (acked_boot_id, acked_client_seq) across hello, set_device_prefs, and save_custom_color."""
     _entry, _sys_obj, coord = await setup_latter_hub(hass)
-    assert STUDIO_REV == 70
-    assert MIN_FIRMWARE_CORE_REV == 2026121801
+    assert STUDIO_REV == 71
+    assert MIN_FIRMWARE_CORE_REV == 2026121802
 
     manifest_json = json.dumps(
         {
@@ -100,7 +100,7 @@ async def test_protocol_v1_device_prefs_cumulative_ack_and_save_custom_color(
     )
     await hass.async_block_till_done()
     _, fields = _prefs_fields(coord)
-    assert len(fields) == 101
+    assert len(fields) == 97
     assert fields[4] == "12345"
     assert fields[5] == "4"
 
@@ -440,7 +440,7 @@ async def test_ble_rpa_shortcircuit_away_unmapped_delta_fusion_none_and_pruned_k
     )
     tracker.async_start()
     try:
-        # Weak RSSI must short-circuit BEFORE _matches_target_device / _record_matched_ble_address
+        # Weak RSSI must short-circuit BEFORE _matches_target_device / record_matched_ble_address
         with patch.object(tracker, "_matches_target_device") as match_spy:
             inject_ble_adv(
                 hass,

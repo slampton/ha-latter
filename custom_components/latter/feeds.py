@@ -11,7 +11,11 @@ from typing import Any, Final
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.util import dt as dt_util
 
-from .hub_registry import get_area_state_index, get_latter_system
+from .hub_registry import (
+    get_area_state_index,
+    get_latter_system,
+    resolve_entity_display_name,
+)
 from .protocol_codec import (
     CALENDAR_SOURCES_MAX,
     CALENDAR_WINDOW_MAX_EVENTS,
@@ -120,9 +124,12 @@ def build_calendar_sources_and_locations(
     for idx, cal_id in enumerate(targets):
         st = hass.states.get(cal_id)
         attrs = st.attributes if st is not None else {}
-        label = str(
-            attrs.get("friendly_name") or cal_id.split(".", 1)[-1].replace("_", " ").title()
-        ).strip()
+        label = resolve_entity_display_name(
+            hass,
+            cal_id,
+            st,
+            fallback=cal_id.split(".", 1)[-1].replace("_", " ").title(),
+        )
         if st is not None and "supported_features" in attrs:
             feats = int(attrs.get("supported_features") or 0)
             can_create = (feats & _CAL_CREATE_FLAG) != 0
@@ -145,10 +152,12 @@ def build_calendar_sources_and_locations(
         for zone_st in get_area_state_index(hass).states_for_domain("zone")
         if zone_st.state not in ("unavailable", "unknown")
         and (
-            z_name := str(
-                zone_st.attributes.get("friendly_name")
-                or zone_st.entity_id.split(".", 1)[-1].replace("_", " ").title()
-            ).strip()
+            z_name := resolve_entity_display_name(
+                hass,
+                zone_st.entity_id,
+                zone_st,
+                fallback=zone_st.entity_id.split(".", 1)[-1].replace("_", " ").title(),
+            )
         )
     ]
     loc_candidates.extend(str(loc) for loc in recent_locations if loc)

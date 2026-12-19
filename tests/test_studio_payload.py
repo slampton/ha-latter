@@ -546,14 +546,10 @@ async def test_system_shared_controls_subgroup_layout_and_ordering(
     assert ww_keys == [
         "ww_sens_okay_nabu",
         "ww_cutoff_okay_nabu",
-        "ww_sens_hey_luna",
-        "ww_cutoff_hey_luna",
         "ww_sens_hey_jarvis",
         "ww_cutoff_hey_jarvis",
         "ww_sens_hey_mycroft",
         "ww_cutoff_hey_mycroft",
-        "ww_sens_alexa",
-        "ww_cutoff_alexa",
     ]
     assert await hass.config_entries.async_unload(entry.entry_id) is True
 
@@ -660,6 +656,67 @@ async def test_system_devices_ble_hint_fields_for_calibration_d098(
     )
     assert mains_dev["ble_beacon_mode"] == ""
 
+    assert await hass.config_entries.async_unload(entry.entry_id) is True
+
+
+async def test_resolve_entity_display_name_and_system_scope_links_entry_id(
+    hass: Any,
+) -> None:
+    """Verify `resolve_entity_display_name` fallback chain and System-scope `links.entry_id`."""
+    from types import SimpleNamespace
+
+    from custom_components.latter.hub_registry import resolve_entity_display_name
+    from custom_components.latter.studio.payload import build_studio_state_payload
+    from tests.helpers import add_mock_entry, prepare_latter_dependencies, register_entity
+
+    await prepare_latter_dependencies(hass)
+
+    # 1) Explicit `friendly_name` attribute wins over `state.name` and registry
+    reg_entry = register_entity(
+        hass,
+        "light.kitchen_disp",
+        platform="test",
+        unique_id="kitchen_light_disp",
+        original_name="Registry Original",
+    )
+    hass.states.async_set("light.kitchen_disp", "on", {"friendly_name": "Kitchen Pendant"})
+    assert resolve_entity_display_name(hass, "light.kitchen_disp") == "Kitchen Pendant"
+
+    # 2) Non-entity-id `state.name` wins when `friendly_name` attribute is absent
+    fake_state = SimpleNamespace(
+        entity_id="light.hall", attributes={}, name="Hallway Sconce"
+    )
+    assert (
+        resolve_entity_display_name(
+            hass, "light.hall", state=fake_state, reg_entry=reg_entry
+        )
+        == "Hallway Sconce"
+    )
+
+    # 3) Registry `name` / `original_name` wins when state has no display name
+    blank_state = SimpleNamespace(
+        entity_id="light.kitchen_disp", attributes={}, name="light.kitchen_disp"
+    )
+    assert (
+        resolve_entity_display_name(
+            hass, "light.kitchen_disp", state=blank_state, reg_entry=reg_entry
+        )
+        == "Registry Original"
+    )
+
+    # 4) Explicit `fallback` and finally `entity_id` when neither state nor registry has a name
+    assert (
+        resolve_entity_display_name(hass, "sensor.missing_xyz", fallback="Custom Fallback")
+        == "Custom Fallback"
+    )
+    assert resolve_entity_display_name(hass, "sensor.missing_xyz") == "sensor.missing_xyz"
+
+    # 5) System-scope Studio payload (`coordinator=None`) exposes `links.entry_id`
+    entry = add_mock_entry(hass, entry_id="sys_entry_links_01", data={})
+    assert await hass.config_entries.async_setup(entry.entry_id) is True
+    await hass.async_block_till_done()
+    sys_payload = build_studio_state_payload(hass, None, include_catalog=False)
+    assert sys_payload["links"]["entry_id"] == "sys_entry_links_01"
     assert await hass.config_entries.async_unload(entry.entry_id) is True
 
 

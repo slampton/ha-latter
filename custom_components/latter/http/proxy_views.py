@@ -9,6 +9,9 @@ import logging
 from typing import TypedDict, Unpack
 
 from aiohttp import ClientTimeout, web
+from homeassistant.components.media_player.const import (
+    DATA_COMPONENT as MEDIA_PLAYER_DATA_COMPONENT,
+)
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
@@ -19,7 +22,7 @@ from ..const import API_ARTWORK_PROXY_PATH
 from ..coordinator import LatterCoordinator, resolve_coordinator
 from ..media.linking import resolve_ma_counterpart_entity
 from ..media_cache import (
-    _ARTWORK_LRU_CACHE,
+    ARTWORK_LRU_CACHE,
     MAX_ART_CACHE_ENTRIES,
     MAX_UPSTREAM_IMAGE_BYTES,
     cache_get,
@@ -38,14 +41,14 @@ _DIGEST_HEX_LEN = 16
 
 
 class _RenderDimOpts(TypedDict, total=False):
-    """Keyword bounds and circle-mask defaults for `_parse_dimensions_and_shape`."""
+    """Keyword bounds and circle-mask defaults for `parse_dimensions_and_shape`."""
 
     min_dim: int
     max_dim: int
     default_circle: bool | None
 
 
-def _parse_dimensions_and_shape(
+def parse_dimensions_and_shape(
     request: web.Request,
     default_w: int,
     default_h: int,
@@ -70,17 +73,17 @@ def _parse_dimensions_and_shape(
     return width, height, is_circle, ("circle" if is_circle else "square")
 
 
-def _parse_render_params(
+def parse_render_params(
     request: web.Request,
     coordinator: LatterCoordinator,
     **opts: Unpack[_RenderDimOpts],
 ) -> tuple[int, int, bool, str]:
     """Parse and clamp render params for a Device coordinator."""
     default_w, default_h = coordinator.art_dimensions
-    return _parse_dimensions_and_shape(request, default_w, default_h, **opts)
+    return parse_dimensions_and_shape(request, default_w, default_h, **opts)
 
 
-def _is_private_or_loopback_client(request: web.Request) -> bool:
+def is_private_or_loopback_client(request: web.Request) -> bool:
     """Return True when `request.remote` is absent (in-process test) or a private/loopback/link-local LAN IP."""
     host_str = str(getattr(request, "remote", None) or "").strip()
     if not host_str:
@@ -170,7 +173,7 @@ async def _async_try_entity_media_image(
     dims: tuple[int, int, bool],
 ) -> tuple[bytes | None, tuple[str, int, int, bool, float] | None, web.Response | None]:
     """Query `media_player` entity `async_get_media_image()`, returning `(raw_bytes, cache_key, early_response)`."""
-    comp = hass.data.get("media_player")
+    comp = hass.data.get(MEDIA_PLAYER_DATA_COMPONENT)
     get_entity = getattr(comp, "get_entity", None)
     if not callable(get_entity):
         return None, None, None
@@ -199,7 +202,7 @@ async def _async_try_entity_media_image(
                     tok = f"{title}|{artist}|{album}"
         if tok:
             ent_cache_key = (f"ent:{spk}:{tok}", width, height, circular, 1.0)
-            cached_ent = cache_get(_ARTWORK_LRU_CACHE, ent_cache_key)
+            cached_ent = cache_get(ARTWORK_LRU_CACHE, ent_cache_key)
             if cached_ent is not None:
                 return (
                     None,
@@ -299,7 +302,7 @@ async def _async_fetch_local_ha_artwork(
     width, height, circular = dims
     pic_url = f"{base_url.rstrip('/')}{raw_pic}"
     cache_key = (pic_url, width, height, circular, 1.0)
-    cached_bytes = cache_get(_ARTWORK_LRU_CACHE, cache_key)
+    cached_bytes = cache_get(ARTWORK_LRU_CACHE, cache_key)
     if cached_bytes is not None:
         return None, None, build_cached_jpeg_response(request, cached_bytes, hit=True)
     raw_bytes, err_resp = await _async_download_local_artwork_bytes(hass, pic_url)
@@ -314,7 +317,7 @@ async def _async_serve_speaker_artwork(
     coordinator: LatterCoordinator,
 ) -> web.Response:
     """Fetch active speaker artwork strictly via HA Core `media_player` entity or local `/` HA paths (Zero-WAN)."""
-    width, height, circular, shape_str = _parse_render_params(
+    width, height, circular, shape_str = parse_render_params(
         request, coordinator, default_circle=None
     )
     if not coordinator.verify_resource(
@@ -355,7 +358,7 @@ async def _async_serve_speaker_artwork(
         )
 
     if cache_key is not None:
-        cache_put(_ARTWORK_LRU_CACHE, cache_key, jpeg_bytes, MAX_ART_CACHE_ENTRIES)
+        cache_put(ARTWORK_LRU_CACHE, cache_key, jpeg_bytes, MAX_ART_CACHE_ENTRIES)
     return build_cached_jpeg_response(request, jpeg_bytes, hit=False)
 
 
@@ -372,7 +375,7 @@ class LatterArtworkTranscoderView(HomeAssistantView):
 
     async def get(self, request: web.Request, target_device: str) -> web.Response:
         """Handle GET /api/latter/artwork/{target_device}?w=...&h=...&v=..."""
-        if not _is_private_or_loopback_client(request):
+        if not is_private_or_loopback_client(request):
             return web.Response(
                 status=HTTPStatus.FORBIDDEN,
                 text="Artwork proxy requires local LAN client",

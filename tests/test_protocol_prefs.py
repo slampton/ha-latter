@@ -213,7 +213,7 @@ class TestDevicePrefsProtocol(unittest.TestCase):
             self.assertNotIn(retired_key, studio_scope.DEVICE_SETTING_KEYS)
             with self.assertRaises(studio_scope.SettingsScopeError):
                 studio_scope.clean_device_settings({retired_key: "1"})
-        self.assertEqual(len(studio_scope.DEVICE_PREF_SPECS), 91)
+        self.assertEqual(len(studio_scope.DEVICE_PREF_SPECS), 87)
         self.assertEqual(
             protocol_specs.DEVICE_PREF_SPEC_MAP["home_clock_tap_action"].options,
             ("Time App", "Clock Face", "None"),
@@ -257,10 +257,8 @@ class TestDevicePrefsProtocol(unittest.TestCase):
 
         expected_cutoffs = {
             "okay_nabu": 230,
-            "hey_luna": 251,
             "hey_jarvis": 251,
             "hey_mycroft": 254,
-            "alexa": 247,
         }
         for model_key, default_cutoff in expected_cutoffs.items():
             sens_spec = protocol_specs.DEVICE_PREF_SPEC_MAP[f"ww_sens_{model_key}"]
@@ -288,14 +286,14 @@ class TestDevicePrefsProtocol(unittest.TestCase):
             {
                 "ww_sens_okay_nabu": "Custom",
                 "ww_cutoff_okay_nabu": 240,
-                "ww_cutoff_hey_luna": 50,
-                "ww_cutoff_alexa": 255,
+                "ww_cutoff_hey_jarvis": 50,
+                "ww_cutoff_hey_mycroft": 255,
             }
         )
         self.assertEqual(cleaned["ww_sens_okay_nabu"], "Custom")
         self.assertEqual(cleaned["ww_cutoff_okay_nabu"], 240)
-        self.assertEqual(cleaned["ww_cutoff_hey_luna"], 77)
-        self.assertEqual(cleaned["ww_cutoff_alexa"], 254)
+        self.assertEqual(cleaned["ww_cutoff_hey_jarvis"], 77)
+        self.assertEqual(cleaned["ww_cutoff_hey_mycroft"], 254)
 
         spec_fields = raw_schema["domains"]["device_prefs"]["fields"]
         idx_by_name = {f["name"]: i for i, f in enumerate(spec_fields)}
@@ -304,16 +302,16 @@ class TestDevicePrefsProtocol(unittest.TestCase):
         )
         self.assertEqual(packed[idx_by_name["ww_sens_okay_nabu"]], "Custom")
         self.assertEqual(packed[idx_by_name["ww_cutoff_okay_nabu"]], 240)
-        self.assertEqual(packed[idx_by_name["ww_cutoff_hey_luna"]], 77)
-        self.assertEqual(packed[idx_by_name["ww_cutoff_alexa"]], 254)
+        self.assertEqual(packed[idx_by_name["ww_cutoff_hey_jarvis"]], 77)
+        self.assertEqual(packed[idx_by_name["ww_cutoff_hey_mycroft"]], 254)
 
         dirty_parsed = _PAYLOADS_MOD.parse_dirty_prefs_records(
             "\x1e".join(
                 [
                     "ww_sens_okay_nabu=Custom",
                     "ww_cutoff_okay_nabu=240",
-                    "ww_cutoff_hey_luna=50",
-                    "ww_cutoff_alexa=255",
+                    "ww_cutoff_hey_jarvis=50",
+                    "ww_cutoff_hey_mycroft=255",
                 ]
             )
         )
@@ -322,8 +320,8 @@ class TestDevicePrefsProtocol(unittest.TestCase):
             {
                 "ww_sens_okay_nabu": "Custom",
                 "ww_cutoff_okay_nabu": 240,
-                "ww_cutoff_hey_luna": 77,
-                "ww_cutoff_alexa": 254,
+                "ww_cutoff_hey_jarvis": 77,
+                "ww_cutoff_hey_mycroft": 254,
             },
         )
 
@@ -871,7 +869,7 @@ class TestShortcutsProtocolAndPolicy(unittest.TestCase):
                     "clock_show_weather=0",
                     "clock_show_alarm=1",
                     "ww_cutoff_okay_nabu=195",
-                    "ww_cutoff_alexa=220",
+                    "ww_cutoff_hey_mycroft=220",
                 ]
             )
         )
@@ -884,7 +882,7 @@ class TestShortcutsProtocolAndPolicy(unittest.TestCase):
                 "clock_show_weather": False,
                 "clock_show_alarm": True,
                 "ww_cutoff_okay_nabu": 195,
-                "ww_cutoff_alexa": 220,
+                "ww_cutoff_hey_mycroft": 220,
             },
         )
         self.assertEqual(

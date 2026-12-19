@@ -18,7 +18,7 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.util.color import color_xy_to_RGB
 
 from ..const import DOMAIN
-from ..hub_registry import get_area_state_index
+from ..hub_registry import get_area_state_index, resolve_entity_display_name
 from ..media.linking import is_music_assistant_player
 from ..media.ma_backend import is_ma_non_speaker_entity
 from ..protocol_codec import ha_value
@@ -130,7 +130,9 @@ def is_curated_area_entity(
     if domain in ("light", "scene", "fan", "climate", "switch", "input_boolean"):
         return True
     if domain == "cover":
-        name_low = str(attrs.get("friendly_name") or state_obj.entity_id).lower()
+        name_low = resolve_entity_display_name(
+            hass, state_obj.entity_id, state_obj, entry
+        ).lower()
         return (
             any(k in name_low for k in _WINDOW_COVER_KEYWORDS)
             or str(attrs.get("device_class") or "").lower() in WINDOW_COVER_CLASSES
@@ -337,7 +339,7 @@ def get_light_color_state(state_obj: State) -> tuple[str, int | None]:
 
 def base_entity_display_name(state_obj: State, area_name: str = "") -> str:
     """Return the stable, state-independent display name for an Area entity."""
-    friendly = str(state_obj.attributes.get("friendly_name") or state_obj.entity_id)
+    friendly = resolve_entity_display_name(None, state_obj.entity_id, state_obj)
     if area_name and friendly.lower().startswith(area_name.lower() + " "):
         friendly = friendly[len(area_name) + 1 :].strip() or friendly
     return friendly
@@ -477,8 +479,8 @@ def get_home_alarm_summary(
             return {
                 "entity_id": state_obj.entity_id,
                 "state": ha_value(state_obj.state),
-                "name": str(
-                    state_obj.attributes.get("friendly_name") or "Home Alarm"
+                "name": resolve_entity_display_name(
+                    hass, state_obj.entity_id, state_obj, fallback="Home Alarm"
                 ),
                 "supported_features": int(
                     state_obj.attributes.get("supported_features") or 0

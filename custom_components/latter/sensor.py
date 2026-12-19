@@ -15,7 +15,11 @@ from homeassistant.components.sensor import (
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EntityCategory, UnitOfLength
 from homeassistant.core import Event, HomeAssistant, callback
-from homeassistant.helpers import area_registry as ar, entity_registry as er
+from homeassistant.helpers import (
+    area_registry as ar,
+    entity_registry as er,
+    floor_registry as fr,
+)
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
@@ -27,6 +31,7 @@ from .hub_registry import (
     get_domain_data,
     get_system_device_info,
     iter_coordinators,
+    resolve_entity_display_name,
 )
 from .presence.area_fusion import get_sensor_presence_area_ids
 from .presence.ble_fabric import get_ble_fabric
@@ -37,7 +42,7 @@ from .presence.ble_registry import (
 )
 
 PARALLEL_UPDATES = 0
-EVENT_FLOOR_REGISTRY_UPDATED = "floor_registry_updated"
+EVENT_FLOOR_REGISTRY_UPDATED = fr.EVENT_FLOOR_REGISTRY_UPDATED
 MAX_OCCUPANTS_STATE_CHARS = 250
 _PRESENCE_UNRECORDED_ATTRS: Final[frozenset[str]] = frozenset(
     {
@@ -520,11 +525,12 @@ class _BaseLatterPersonSensor(SensorEntity):
         self._person_entity = person_entity
         self._person_slug = normalize_device_slug(person_entity.split(".", 1)[-1])
         p_st = hass.states.get(person_entity)
-        self._person_friendly = (
-            str(p_st.attributes.get("friendly_name") or "").strip()
-            if p_st
-            else ""
-        ) or self._person_slug.replace("_", " ").title()
+        self._person_friendly = resolve_entity_display_name(
+            hass,
+            person_entity,
+            p_st,
+            fallback=self._person_slug.replace("_", " ").title(),
+        )
         self._attr_translation_placeholders = {"person_name": self._person_friendly}
         self._cached_person: tuple[str, dict[str, Any]] | None = None
         self._coord_unsubs: dict[str, Callable[[], None]] = {}

@@ -13,6 +13,7 @@ from homeassistant.helpers import (
     area_registry as ar,
     device_registry as dr,
     entity_registry as er,
+    floor_registry as fr,
 )
 from homeassistant.helpers.event import (
     async_track_state_change_event,
@@ -26,12 +27,13 @@ from ..areas.registry import (
 )
 from ..const import CONF_AREA_ILLUMINANCE_CONFIG
 from ..hub_registry import (
-    _is_irrelevant_registry_update,
     get_domain_data,
+    is_irrelevant_registry_update,
     is_own_area_write_event,
     iter_coordinators,
     mark_studio_ble_dirty,
     peek_global_config,
+    resolve_entity_display_name,
 )
 from .area_fusion import (
     area_fusion_sensor_choices,
@@ -194,11 +196,12 @@ def _collect_area_tracker_occupants(
             if p_ent not in persons:
                 persons.append(p_ent)
             p_st = hass.states.get(p_ent)
-            p_name = (
-                str(p_st.attributes.get("friendly_name") or "").strip()
-                if p_st
-                else ""
-            ) or p_ent.split(".", 1)[-1].replace("_", " ").title()
+            p_name = resolve_entity_display_name(
+                hass,
+                p_ent,
+                p_st,
+                fallback=p_ent.split(".", 1)[-1].replace("_", " ").title(),
+            )
             if p_name not in occupant_names:
                 occupant_names.append(p_name)
         else:
@@ -269,7 +272,7 @@ class LatterBleFabric:
                 ar.EVENT_AREA_REGISTRY_UPDATED, self._invalidate_caches
             ),
             self.hass.bus.async_listen(
-                "floor_registry_updated", self._invalidate_caches
+                fr.EVENT_FLOOR_REGISTRY_UPDATED, self._invalidate_caches
             ),
         ]
 
@@ -298,7 +301,7 @@ class LatterBleFabric:
         """Invalidate scanner-to-Area caches, fusion index, and targeted fusion listeners."""
         if event is not None and (
             is_own_area_write_event(self.hass, event)
-            or _is_irrelevant_registry_update(
+            or is_irrelevant_registry_update(
                 str(getattr(event, "event_type", "") or ""),
                 getattr(event, "data", None),
             )
@@ -539,23 +542,17 @@ class LatterBleFabric:
 
         for tracker in self._trackers:
             indexed = False
-            mac_ints: set[int] = set(tracker._target_mac_ints)
-            if tracker._dynamic_target_mac_int is not None:
-                mac_ints.add(tracker._dynamic_target_mac_int)
-            for matched_addr in tracker._matched_ble_addresses:
-                if (m_int := mac_to_int(matched_addr)) is not None:
-                    mac_ints.add(m_int)
-            for m_int in mac_ints:
+            for m_int in tracker.indexed_mac_ints():
                 by_mac.setdefault(m_int, []).append(tracker)
                 indexed = True
-            if tracker._target_uuid_hex:
-                by_uuid.setdefault(tracker._target_uuid_hex, []).append(tracker)
+            if tracker.target_uuid_hex:
+                by_uuid.setdefault(tracker.target_uuid_hex, []).append(tracker)
                 indexed = True
                 if tracker.wants_eddystone_matcher:
-                    by_eddy.setdefault(tracker._target_uuid_hex, []).append(tracker)
-            if tracker._target_eddystone_namespace_hex:
+                    by_eddy.setdefault(tracker.target_uuid_hex, []).append(tracker)
+            if tracker.target_eddystone_namespace_hex:
                 by_eddy.setdefault(
-                    tracker._target_eddystone_namespace_hex, []
+                    tracker.target_eddystone_namespace_hex, []
                 ).append(tracker)
                 indexed = True
             if not indexed:
@@ -582,15 +579,10 @@ class LatterBleFabric:
         try:
             from homeassistant.components import bluetooth
 
-            try:
-                ed_matcher = bluetooth.BluetoothCallbackMatcher(
-                    service_data_uuid=EDDYSTONE_SERVICE_DATA_UUID,
-                    connectable=False,
-                )
-            except TypeError:
-                ed_matcher = bluetooth.BluetoothCallbackMatcher(
-                    service_data_uuid=EDDYSTONE_SERVICE_DATA_UUID,
-                )
+            ed_matcher = bluetooth.BluetoothCallbackMatcher(
+                service_data_uuid=EDDYSTONE_SERVICE_DATA_UUID,
+                connectable=False,
+            )
             self._unsub_eddystone = bluetooth.async_register_callback(
                 self.hass,
                 self._async_on_shared_ble_advertisement,
@@ -605,21 +597,11 @@ class LatterBleFabric:
         try:
             from homeassistant.components import bluetooth
 
-            reg_adv_cb = getattr(bluetooth, "async_register_advertisement_callback", None)
-            if callable(reg_adv_cb):
-                for addr in missing:
-                    self._adv_unsubs[addr] = reg_adv_cb(
-                        self.hass,
-                        self._async_on_raw_ble_advertisement,
-                        addr,
-                    )
-                return
             for addr in missing:
-                self._adv_unsubs[addr] = bluetooth.async_register_callback(
+                self._adv_unsubs[addr] = bluetooth.async_register_advertisement_callback(
                     self.hass,
-                    self._async_on_shared_ble_advertisement,
-                    bluetooth.BluetoothCallbackMatcher(address=addr),
-                    bluetooth.BluetoothScanningMode.PASSIVE,
+                    self._async_on_raw_ble_advertisement,
+                    addr,
                 )
         except Exception as err:  # noqa: BLE001
             _LOGGER.debug("Raw BLE advertisement callback sync skipped: %s", err)
@@ -634,7 +616,7 @@ class LatterBleFabric:
         wanted: set[str] = {
             mac.upper()
             for tracker in self._trackers
-            for mac in (*tracker.target_macs_formatted, *tracker._matched_ble_addresses)
+            for mac in (*tracker.target_macs_formatted, *tracker.matched_ble_addresses)
             if mac
         }
         for stale_addr in list(self._adv_unsubs):
@@ -677,22 +659,11 @@ class LatterBleFabric:
         try:
             from homeassistant.components import bluetooth
 
-            try:
-                matcher = bluetooth.BluetoothCallbackMatcher(
-                    manufacturer_id=APPLE_COMPANY_ID,
-                    manufacturer_data_start=[0x02, 0x15],
-                    connectable=False,
-                )
-            except TypeError:
-                try:
-                    matcher = bluetooth.BluetoothCallbackMatcher(
-                        manufacturer_id=APPLE_COMPANY_ID,
-                        manufacturer_data_start=[0x02, 0x15],
-                    )
-                except TypeError:
-                    matcher = bluetooth.BluetoothCallbackMatcher(
-                        manufacturer_id=APPLE_COMPANY_ID,
-                    )
+            matcher = bluetooth.BluetoothCallbackMatcher(
+                manufacturer_id=APPLE_COMPANY_ID,
+                manufacturer_data_start=[0x02, 0x15],
+                connectable=False,
+            )
             unsubs.append(
                 bluetooth.async_register_callback(
                     self.hass,
@@ -804,6 +775,14 @@ class LatterBleFabric:
     def _async_on_shared_ble_advertisement(
         self, service_info: object, change: object
     ) -> None:
+        try:
+            from homeassistant.components import bluetooth
+
+            restored_fn = getattr(bluetooth, "async_advertisement_restored", None)
+            if callable(restored_fn) and restored_fn(self.hass, service_info):
+                return
+        except (KeyError, AttributeError, TypeError, ValueError):
+            pass
         adv_addr = str(getattr(service_info, "address", "") or "").strip().upper()
         mfg_data: Mapping[int, bytes] = getattr(service_info, "manufacturer_data", {}) or {}
         svc_data: Mapping[str, bytes] = getattr(service_info, "service_data", {}) or {}
@@ -815,7 +794,7 @@ class LatterBleFabric:
         ambiguous_mac = len(owner_ids) > 1
         for tracker in candidates:
             allow_fallback = self._allow_fallback_for_tracker(tracker, adv_int, owner_ids)
-            tracker._async_on_ble_advertisement(
+            tracker.async_on_ble_advertisement(
                 service_info,
                 change,
                 allow_ibeacon_fallback=allow_fallback,
@@ -871,7 +850,7 @@ class LatterBleFabric:
         det_rp = extract_adv_ref_power_dbm(adv_data, mfg_data, svc_data)
         for tracker in candidates:
             allow_fallback = self._allow_fallback_for_tracker(tracker, adv_int, owner_ids)
-            if not tracker._matches_raw_adv(
+            if not tracker.matches_raw_adv(
                 addr_str,
                 mfg_data,
                 svc_data,
@@ -879,12 +858,12 @@ class LatterBleFabric:
                 ambiguous_bound_mac=ambiguous_mac,
             ):
                 continue
-            tracker._record_matched_ble_address(addr_str, seed_scanners=False)
+            tracker.record_matched_ble_address(addr_str, seed_scanners=False)
             if is_stale:
                 continue
             if det_rp is not None:
                 tracker.detected_ref_power_dbm = det_rp
-            tracker._ingest_proxy_observation(
+            tracker.ingest_proxy_observation(
                 source,
                 rssi_int,
                 obs_mono,

@@ -34,10 +34,7 @@ export function renderMediaImportDialog(store: StudioStore): TemplateResult {
       id="latter-media-import-modal"
       aria-labelledby="latter-media-import-title"
       closedby=${modal.importing ? "none" : "any"}
-      @cancel=${(ev: Event) => {
-        if (modal.importing) ev.preventDefault();
-        else close();
-      }}
+      @cancel=${backdrop.onCancel}
       @close=${onClose}
       @pointerdown=${backdrop.onPointerDown}
       @click=${backdrop.onClick}
@@ -104,10 +101,7 @@ export function renderMediaImportDialog(store: StudioStore): TemplateResult {
     id="latter-media-import-modal"
     aria-labelledby="latter-media-import-title"
     closedby=${modal.importing ? "none" : "any"}
-    @cancel=${(ev: Event) => {
-      if (modal.importing) ev.preventDefault();
-      else close();
-    }}
+    @cancel=${backdrop.onCancel}
     @close=${onClose}
     @pointerdown=${backdrop.onPointerDown}
     @click=${backdrop.onClick}
@@ -142,7 +136,7 @@ export function renderMediaImportDialog(store: StudioStore): TemplateResult {
       <p class="dialog-text">${store.t("media_import.subtitle")}</p>
 
       ${store.modalError
-        ? html`<div role="alert" class="alert alert-danger">
+        ? html`<div role="alert" class="alert alert-error">
             <div class="alert-body"><span>${store.modalError}</span></div>
           </div>`
         : nothing}

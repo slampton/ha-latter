@@ -9,7 +9,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
 from ..doorbell import resolve_doorbell_targets
-from ..hub_registry import get_area_state_index
+from ..hub_registry import get_area_state_index, resolve_entity_display_name
 from .transcode import (
     CAMERA_CAP_HAS_AUDIO as CAMERA_CAP_HAS_AUDIO,
     CAMERA_CAP_HAS_TALKBACK as CAMERA_CAP_HAS_TALKBACK,
@@ -121,11 +121,15 @@ def resolve_camera_capabilities(
         )
         or ""
     )
-    friendly_name = str(
-        attrs.get("friendly_name")
-        or target_info.get("friendly_name")
-        or (cam_ent.split(".", 1)[-1].replace("_", " ").title() if cam_ent else "Camera")
-    )
+    friendly_name = resolve_entity_display_name(
+        hass,
+        cam_ent,
+        state,
+        fallback=str(
+            target_info.get("friendly_name")
+            or (cam_ent.split(".", 1)[-1].replace("_", " ").title() if cam_ent else "Camera")
+        ),
+    ) if cam_ent else "Camera"
 
     try:
         supported_features = int(attrs.get("supported_features") or 0)

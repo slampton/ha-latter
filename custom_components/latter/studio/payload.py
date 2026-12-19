@@ -15,6 +15,7 @@ from typing import Any, Final, TypedDict, Unpack
 from urllib.parse import quote
 from weakref import WeakKeyDictionary
 
+from homeassistant.components.system_log.const import DOMAIN as SYSTEM_LOG_DOMAIN
 import homeassistant.const as ha_const
 from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.core import HomeAssistant
@@ -110,6 +111,7 @@ from ..hub_registry import (
     iter_coordinators,
     peek_domain_data,
     peek_global_config,
+    resolve_entity_display_name,
 )
 from ..identity import esphome_service, get_discovered_latter_devices
 from ..media.linking import (
@@ -298,14 +300,10 @@ _SHARED_CONTROL_LAYOUT: Final[dict[str, tuple[str, int]]] = {
     "area_follow_dwell_s": ("voice_assistant", 40),
     "ww_sens_okay_nabu": ("wake_word_sensitivity", 110),
     "ww_cutoff_okay_nabu": ("wake_word_sensitivity", 111),
-    "ww_sens_hey_luna": ("wake_word_sensitivity", 120),
-    "ww_cutoff_hey_luna": ("wake_word_sensitivity", 121),
-    "ww_sens_hey_jarvis": ("wake_word_sensitivity", 130),
-    "ww_cutoff_hey_jarvis": ("wake_word_sensitivity", 131),
-    "ww_sens_hey_mycroft": ("wake_word_sensitivity", 140),
-    "ww_cutoff_hey_mycroft": ("wake_word_sensitivity", 141),
-    "ww_sens_alexa": ("wake_word_sensitivity", 150),
-    "ww_cutoff_alexa": ("wake_word_sensitivity", 151),
+    "ww_sens_hey_jarvis": ("wake_word_sensitivity", 120),
+    "ww_cutoff_hey_jarvis": ("wake_word_sensitivity", 121),
+    "ww_sens_hey_mycroft": ("wake_word_sensitivity", 130),
+    "ww_cutoff_hey_mycroft": ("wake_word_sensitivity", 131),
     "area_handoff": ("sound_playback", 210),
     "alert_volume": ("sound_playback", 220),
     "volume_step_size": ("sound_playback", 230),
@@ -542,7 +540,7 @@ def log_studio_event(
 
 def _extract_system_log_entry(rec: Any) -> dict[str, str] | None:
     """Convert one Home Assistant `system_log` record into a `StudioLogEntry` if Latter-related."""
-    d = rec.to_dict() if hasattr(rec, "to_dict") else {}
+    d = rec if isinstance(rec, dict) else (rec.to_dict() if hasattr(rec, "to_dict") else {})
     logger_name = str(d.get("name") or "")
     msgs = d.get("message")
     msg_str = str(msgs[0] if isinstance(msgs, list) and msgs else (msgs or ""))
@@ -572,7 +570,7 @@ def get_combined_system_and_studio_logs(hass: HomeAssistant) -> list[dict[str, s
         list(domain_data.internal_logs) if domain_data is not None else []
     )
     try:
-        sys_log = hass.data.get("system_log")
+        sys_log = hass.data.get(SYSTEM_LOG_DOMAIN)
         records = getattr(sys_log, "records", None)
         if records is not None:
             raw_list = (
@@ -1369,14 +1367,14 @@ def build_system_shared_controls(
     )
 
 
-def _is_garage_cover_state(state_obj: Any) -> bool:
+def _is_garage_cover_state(state_obj: Any, hass: HomeAssistant | None = None) -> bool:
     """Return True strictly for garage door `cover.*` entities."""
     dev_class = str(state_obj.attributes.get("device_class") or "").strip().lower()
     if dev_class == "garage":
         return True
     if dev_class != "":
         return False
-    friendly = str(state_obj.attributes.get("friendly_name") or "")
+    friendly = resolve_entity_display_name(hass, state_obj.entity_id, state_obj, fallback="")
     return "garage" in f"{state_obj.entity_id} {friendly}".lower()
 
 
@@ -1412,11 +1410,8 @@ def _build_ma_players_catalog(hass: HomeAssistant) -> list[dict[str, str]]:
     ma_players: list[dict[str, str]] = []
     for ma_entry in ma_player_entities(hass):
         ma_st = hass.states.get(ma_entry.entity_id)
-        ma_name = str(
-            (ma_st.attributes.get("friendly_name") if ma_st else None)
-            or ma_entry.name
-            or ma_entry.original_name
-            or ma_entry.entity_id
+        ma_name = resolve_entity_display_name(
+            hass, ma_entry.entity_id, ma_st, ma_entry
         )
         ma_suffix = (
             " (unavailable)"
@@ -1434,7 +1429,10 @@ def _build_ma_players_catalog(hass: HomeAssistant) -> list[dict[str, str]]:
 
 
 def _build_shortcut_entities_catalog(
-    idx: Any, area_name_by_id: dict[str, str]
+    hass: HomeAssistant,
+    idx: Any,
+    area_name_by_id: dict[str, str],
+    ent_reg: er.EntityRegistry,
 ) -> list[dict[str, str]]:
     """Build sorted shortcut entity picker entries from `AreaStateIndex`."""
     shortcut_entities: list[dict[str, str]] = []
@@ -1445,7 +1443,9 @@ def _build_shortcut_entities_catalog(
             if eid in seen_sc_ids:
                 continue
             seen_sc_ids.add(eid)
-            friendly_lbl = str(st_obj.attributes.get("friendly_name") or eid)
+            friendly_lbl = resolve_entity_display_name(
+                hass, eid, st_obj, ent_reg.async_get(eid)
+            )
             dclass = str(st_obj.attributes.get("device_class") or "")
             ent_icon = resolve_shortcut_entity_icon(
                 sc_dom,
@@ -1476,11 +1476,11 @@ def _build_shortcut_entities_catalog(
 
 
 def _build_local_speaker_catalog_item(
-    state_obj: Any, idx: Any, area_reg: ar.AreaRegistry
+    hass: HomeAssistant, state_obj: Any, idx: Any, area_reg: ar.AreaRegistry
 ) -> dict[str, Any]:
     """Build the enriched built-in speaker picker item for a coordinator's local `media_player`."""
     ent_id = state_obj.entity_id
-    friendly = str(state_obj.attributes.get("friendly_name") or ent_id)
+    friendly = resolve_entity_display_name(hass, ent_id, state_obj)
     suffix_state = " (unavailable)" if state_obj.state == STATE_UNAVAILABLE else ""
     clean_lbl = (
         friendly[:-_MUSIC_SUFFIX_LEN].strip()
@@ -1542,12 +1542,12 @@ def build_base_entity_catalog(hass: HomeAssistant) -> dict[str, Any]:
     for state_obj in sorted(catalog_states, key=lambda s: s.entity_id):
         ent_id = state_obj.entity_id
         domain = state_obj.domain
-        friendly = str(state_obj.attributes.get("friendly_name") or ent_id)
+        reg_ent = ent_reg.async_get(ent_id)
+        friendly = resolve_entity_display_name(hass, ent_id, state_obj, reg_ent)
         suffix_state = " (unavailable)" if state_obj.state == STATE_UNAVAILABLE else ""
         item = {"id": ent_id, "name": f"{friendly} ({ent_id}){suffix_state}"}
 
         if domain == "media_player":
-            reg_ent = ent_reg.async_get(ent_id)
             if not (reg_ent is not None and is_ma_non_speaker_entity(hass, reg_ent)):
                 buckets["remotes"].append(item)
                 buckets["volume_targets"].append(item)
@@ -1576,7 +1576,7 @@ def build_base_entity_catalog(hass: HomeAssistant) -> dict[str, Any]:
             enriched_cam["has_talkback"] = cam_caps["has_talkback"]
             enriched_cam["is_doorbell"] = cam_caps["is_doorbell"]
             buckets["cameras"].append(enriched_cam)
-        elif domain == "cover" and _is_garage_cover_state(state_obj):
+        elif domain == "cover" and _is_garage_cover_state(state_obj, hass):
             buckets["garages"].append(
                 _enrich_hub_catalog_item(item, state_obj, idx, area_reg)
             )
@@ -1627,7 +1627,9 @@ def build_base_entity_catalog(hass: HomeAssistant) -> dict[str, Any]:
         "calendars": buckets["calendars"],
         "persons": buckets["persons"],
         "illuminance_sensors": all_illuminance_sensor_choices(hass),
-        "shortcut_entities": _build_shortcut_entities_catalog(idx, area_name_by_id),
+        "shortcut_entities": _build_shortcut_entities_catalog(
+            hass, idx, area_name_by_id, ent_reg
+        ),
     }
 
 
@@ -1653,7 +1655,7 @@ def tailor_catalog_for_coordinator(
     if local_state is not None and local_state.domain == "media_player":
         tailored.append(
             _build_local_speaker_catalog_item(
-                local_state, get_area_state_index(hass), ar.async_get(hass)
+                hass, local_state, get_area_state_index(hass), ar.async_get(hass)
             )
         )
         tailored.sort(key=lambda item: str(item.get("id") or ""))
@@ -2604,6 +2606,8 @@ def build_studio_state_payload(
         else get_all_areas_presence_summary(hass)
     )
     if coordinator is None:
+        latter_entries = hass.config_entries.async_entries(DOMAIN)
+        sys_entry_id = latter_entries[0].entry_id if latter_entries else ""
         out_sys: dict[str, Any] = {
             **base,
             "capabilities": {},
@@ -2612,6 +2616,11 @@ def build_studio_state_payload(
             "quick_actions": [],
             "speaker_volume": None,
             "esphome": {"device": {}, "sections": []},
+            "links": {
+                "entry_id": sys_entry_id,
+                "esphome_device_id": "",
+                "latter_device_id": "",
+            },
             "live": {"area_presence_grid": presence_grid},
         }
         if "wallpapers" not in skip_sections:

@@ -696,7 +696,7 @@ export function renderAppConfigModalBody(store: StudioStore): TemplateResult | t
   return html`<div class="dialog-body">
     <h1 id="latter-app-config-title" class="dialog-title">${title}</h1>
     ${store.modalError
-      ? html`<div role="alert" class="alert alert-danger">
+      ? html`<div role="alert" class="alert alert-error">
           <div class="alert-body"><span>${store.modalError}</span></div>
         </div>`
       : nothing}
@@ -732,7 +732,7 @@ export function renderAppConfigDialog(store: StudioStore): TemplateResult {
     id="latter-app-config-modal"
     aria-labelledby="latter-app-config-title"
     closedby="any"
-    @cancel=${close}
+    @cancel=${backdrop.onCancel}
     @close=${onClose}
     @pointerdown=${backdrop.onPointerDown}
     @click=${backdrop.onClick}

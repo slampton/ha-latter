@@ -12,7 +12,12 @@ from typing import Any, Final
 from homeassistant.core import HomeAssistant, State
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
-from ..hub_registry import get_area_state_index, get_domain_data, peek_domain_data
+from ..hub_registry import (
+    get_area_state_index,
+    get_domain_data,
+    peek_domain_data,
+    resolve_entity_display_name,
+)
 from .linking import (
     resolve_ma_counterpart_entity,
     safe_int,
@@ -283,8 +288,8 @@ async def async_lookup_ma_track_uri(
 
 
 def _format_local_speaker_name(hass: HomeAssistant, state_obj: State) -> str:
-    friendly = str(state_obj.attributes.get("friendly_name") or state_obj.entity_id)
     entry = er.async_get(hass).async_get(state_obj.entity_id)
+    friendly = resolve_entity_display_name(hass, state_obj.entity_id, state_obj, entry)
     if entry and entry.device_id:
         dev = dr.async_get(hass).async_get(entry.device_id)
         if dev and (dev_name := str(dev.name_by_user or dev.name or "").strip()):
@@ -368,7 +373,9 @@ async def _browse_speakers(
         friendly = (
             _format_local_speaker_name(hass, state_obj)
             if is_local
-            else str(state_obj.attributes.get("friendly_name") or ent_id)
+            else resolve_entity_display_name(
+                hass, ent_id, state_obj, ent_reg.async_get(ent_id)
+            )
         )
         is_active = (active_speaker in local_ids) if is_local else (ent_id == active_speaker)
         is_last = (last_speaker in local_ids) if is_local else (ent_id == last_speaker)

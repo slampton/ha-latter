@@ -1,6 +1,6 @@
 {
   "studio_contract": {
-    "studio_rev": 70,
+    "studio_rev": 71,
     "group_drift_exempt_keys": [
       "manual_brightness",
       "day_brightness",
@@ -1027,12 +1027,6 @@
       "group_tier": "behavior",
       "unit": ""
     },
-    "ww_sens_hey_luna": {
-      "label": "Hey Luna sensitivity",
-      "section": "audio",
-      "group_tier": "behavior",
-      "unit": ""
-    },
     "ww_sens_hey_jarvis": {
       "label": "Hey Jarvis sensitivity",
       "section": "audio",
@@ -1041,12 +1035,6 @@
     },
     "ww_sens_hey_mycroft": {
       "label": "Hey Mycroft sensitivity",
-      "section": "audio",
-      "group_tier": "behavior",
-      "unit": ""
-    },
-    "ww_sens_alexa": {
-      "label": "Alexa sensitivity",
       "section": "audio",
       "group_tier": "behavior",
       "unit": ""
@@ -1321,12 +1309,6 @@
       "group_tier": "behavior",
       "unit": ""
     },
-    "ww_cutoff_hey_luna": {
-      "label": "Hey Luna custom cutoff",
-      "section": "audio",
-      "group_tier": "behavior",
-      "unit": ""
-    },
     "ww_cutoff_hey_jarvis": {
       "label": "Hey Jarvis custom cutoff",
       "section": "audio",
@@ -1335,12 +1317,6 @@
     },
     "ww_cutoff_hey_mycroft": {
       "label": "Hey Mycroft custom cutoff",
-      "section": "audio",
-      "group_tier": "behavior",
-      "unit": ""
-    },
-    "ww_cutoff_alexa": {
-      "label": "Alexa custom cutoff",
       "section": "audio",
       "group_tier": "behavior",
       "unit": ""

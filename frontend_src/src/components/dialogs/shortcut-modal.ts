@@ -261,7 +261,7 @@ export function renderShortcutDialog(store: StudioStore): TemplateResult {
       id="latter-shortcut-modal"
       aria-labelledby="latter-shortcut-title"
       closedby="any"
-      @cancel=${close}
+      @cancel=${backdrop.onCancel}
       @close=${onClose}
       @pointerdown=${backdrop.onPointerDown}
       @click=${backdrop.onClick}
@@ -426,7 +426,7 @@ export function renderShortcutDialog(store: StudioStore): TemplateResult {
     id="latter-shortcut-modal"
     aria-labelledby="latter-shortcut-title"
     closedby="any"
-    @cancel=${close}
+    @cancel=${backdrop.onCancel}
     @close=${onClose}
     @pointerdown=${backdrop.onPointerDown}
     @click=${backdrop.onClick}
@@ -435,7 +435,7 @@ export function renderShortcutDialog(store: StudioStore): TemplateResult {
     <div class="dialog-body">
       <h1 id="latter-shortcut-title" class="dialog-title">${scTitle}</h1>
       ${store.modalError
-        ? html`<div role="alert" class="alert alert-danger">
+        ? html`<div role="alert" class="alert alert-error">
             <div class="alert-body"><span>${store.modalError}</span></div>
           </div>`
         : nothing}

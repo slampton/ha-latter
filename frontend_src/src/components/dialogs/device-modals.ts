@@ -11,14 +11,6 @@ import type { StudioStore } from "../../state/store.js";
 import { renderSelectOptions, renderSwitchRow } from "../controls.js";
 import { createDialogBackdropHandlers, isDialogSuspended } from "../controls/aria-helpers.js";
 
-function guardDialogCancel(ev: Event, closeFn: () => void, busy = false): void {
-  if (busy) {
-    ev.preventDefault();
-  } else {
-    closeFn();
-  }
-}
-
 export function renderResetDeviceDialog(store: StudioStore): TemplateResult {
   const rs = store.resetModal;
   const close = (): void => {
@@ -38,7 +30,7 @@ export function renderResetDeviceDialog(store: StudioStore): TemplateResult {
       id="latter-reset-modal"
       aria-labelledby="latter-reset-title"
       closedby=${rs.busy ? "none" : "any"}
-      @cancel=${(ev: Event) => guardDialogCancel(ev, close, rs.busy)}
+      @cancel=${backdrop.onCancel}
       @close=${onClose}
       @pointerdown=${backdrop.onPointerDown}
       @click=${backdrop.onClick}
@@ -53,7 +45,7 @@ export function renderResetDeviceDialog(store: StudioStore): TemplateResult {
     aria-labelledby="latter-reset-title"
     aria-describedby="latter-reset-desc"
     closedby=${rs.busy ? "none" : "any"}
-    @cancel=${(ev: Event) => guardDialogCancel(ev, close, rs.busy)}
+    @cancel=${backdrop.onCancel}
     @close=${onClose}
     @pointerdown=${backdrop.onPointerDown}
     @click=${backdrop.onClick}
@@ -69,7 +61,7 @@ export function renderResetDeviceDialog(store: StudioStore): TemplateResult {
         </span>
       </div>
       ${store.modalError
-        ? html`<div role="alert" class="alert alert-danger">
+        ? html`<div role="alert" class="alert alert-error">
             <div class="alert-body"><span>${store.modalError}</span></div>
           </div>`
         : nothing}
@@ -154,7 +146,7 @@ export function renderAddBleDialog(store: StudioStore): TemplateResult {
       id="latter-add-dev-modal"
       aria-labelledby="latter-add-dev-title"
       closedby=${modal.busy ? "none" : "any"}
-      @cancel=${(ev: Event) => guardDialogCancel(ev, close, modal.busy)}
+      @cancel=${backdrop.onCancel}
       @close=${onClose}
       @pointerdown=${backdrop.onPointerDown}
       @click=${backdrop.onClick}
@@ -171,7 +163,7 @@ export function renderAddBleDialog(store: StudioStore): TemplateResult {
     id="latter-add-dev-modal"
     aria-labelledby="latter-add-dev-title"
     closedby=${modal.busy ? "none" : "any"}
-    @cancel=${(ev: Event) => guardDialogCancel(ev, close, modal.busy)}
+    @cancel=${backdrop.onCancel}
     @close=${onClose}
     @pointerdown=${backdrop.onPointerDown}
     @click=${backdrop.onClick}
@@ -181,7 +173,7 @@ export function renderAddBleDialog(store: StudioStore): TemplateResult {
       <h1 id="latter-add-dev-title" class="dialog-title">${store.t("dialogs.ble_title")}</h1>
       <p class="dialog-text">${store.t("dialogs.ble_body")}</p>
       ${store.modalError
-        ? html`<div role="alert" class="alert alert-danger">
+        ? html`<div role="alert" class="alert alert-error">
             <div class="alert-body"><span>${store.modalError}</span></div>
           </div>`
         : nothing}
@@ -292,7 +284,7 @@ export function renderSaveGroupDialog(store: StudioStore): TemplateResult {
       id="latter-save-group-modal"
       aria-labelledby="latter-save-group-title"
       closedby=${modal.busy ? "none" : "any"}
-      @cancel=${(ev: Event) => guardDialogCancel(ev, close, Boolean(modal.busy))}
+      @cancel=${backdrop.onCancel}
       @close=${onClose}
       @pointerdown=${backdrop.onPointerDown}
       @click=${backdrop.onClick}
@@ -306,7 +298,7 @@ export function renderSaveGroupDialog(store: StudioStore): TemplateResult {
     id="latter-save-group-modal"
     aria-labelledby="latter-save-group-title"
     closedby=${modal.busy ? "none" : "any"}
-    @cancel=${(ev: Event) => guardDialogCancel(ev, close, Boolean(modal.busy))}
+    @cancel=${backdrop.onCancel}
     @close=${onClose}
     @pointerdown=${backdrop.onPointerDown}
     @click=${backdrop.onClick}
@@ -318,7 +310,7 @@ export function renderSaveGroupDialog(store: StudioStore): TemplateResult {
       </h1>
       <p class="dialog-text">${store.t("dialogs.save_group_body")}</p>
       ${store.modalError
-        ? html`<div role="alert" class="alert alert-danger">
+        ? html`<div role="alert" class="alert alert-error">
             <div class="alert-body"><span>${store.modalError}</span></div>
           </div>`
         : nothing}

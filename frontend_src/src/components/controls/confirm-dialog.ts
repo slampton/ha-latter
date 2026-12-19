@@ -33,12 +33,6 @@ export function renderConfirmDialog(opts: ConfirmDialogOptions): TemplateResult 
   const isBusy = Boolean(opts.busy);
   const backdrop = createDialogBackdropHandlers(opts.onCancel, () => isBusy);
 
-  const onCancel = (ev: Event): void => {
-    ev.preventDefault();
-    if (!isBusy) {
-      opts.onCancel();
-    }
-  };
   const onClose = (): void => {
     if (opts.open && !isBusy) {
       opts.onCancel();
@@ -51,7 +45,7 @@ export function renderConfirmDialog(opts: ConfirmDialogOptions): TemplateResult 
       aria-labelledby=${titleId}
       aria-describedby=${descId}
       closedby=${isBusy ? "none" : "any"}
-      @cancel=${onCancel}
+      @cancel=${backdrop.onCancel}
       @close=${onClose}
       @pointerdown=${backdrop.onPointerDown}
       @click=${backdrop.onClick}
@@ -76,7 +70,7 @@ export function renderConfirmDialog(opts: ConfirmDialogOptions): TemplateResult 
     aria-labelledby=${titleId}
     aria-describedby=${descId}
     closedby=${isBusy ? "none" : "any"}
-    @cancel=${onCancel}
+    @cancel=${backdrop.onCancel}
     @close=${onClose}
     @pointerdown=${backdrop.onPointerDown}
     @click=${backdrop.onClick}

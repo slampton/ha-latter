@@ -12,7 +12,12 @@ from homeassistant.helpers import (
 )
 
 from ..const import CONF_AREA_FUSION_CONFIG, DOMAIN
-from ..hub_registry import get_domain_data, peek_domain_data, peek_global_config
+from ..hub_registry import (
+    get_domain_data,
+    peek_domain_data,
+    peek_global_config,
+    resolve_entity_display_name,
+)
 
 FUSION_DEVICE_CLASSES: Final[frozenset[str]] = frozenset(
     {"occupancy", "presence", "motion", "moving", "door", "opening"}
@@ -229,12 +234,7 @@ def discover_area_fusion_sensors(
             continue
 
         state_str = str(st.state if st else "unknown").lower()
-        friendly = (
-            str(st.attributes.get("friendly_name") if st else "")
-            or (entry.name if entry else "")
-            or (entry.original_name if entry else "")
-            or eid
-        ).strip()
+        friendly = resolve_entity_display_name(hass, eid, st, entry)
         available.append(
             {
                 "entity_id": eid,
@@ -274,12 +274,7 @@ def area_fusion_sensor_choices(
         if _resolve_sensor_device_class(entry, st) != "":
             continue
         state_str = str(st.state if st else "unknown").lower()
-        friendly = (
-            str(st.attributes.get("friendly_name") if st else "")
-            or (entry.name if entry else "")
-            or (entry.original_name if entry else "")
-            or eid
-        ).strip()
+        friendly = resolve_entity_display_name(hass, eid, st, entry)
         seen.add(eid)
         choices.append(
             {

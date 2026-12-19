@@ -84,9 +84,9 @@ from custom_components.latter.http.camera_views import (
 )
 from custom_components.latter.http.proxy_views import (
     LatterArtworkTranscoderView,
-    _is_private_or_loopback_client,
-    _parse_dimensions_and_shape,
     _resolve_artwork_candidates_and_path,
+    is_private_or_loopback_client,
+    parse_dimensions_and_shape,
 )
 from custom_components.latter.http.signing import UrlSigner, camera_allowlist_hash
 from custom_components.latter.http.wallpaper_views import (
@@ -535,34 +535,34 @@ async def test_proxy_views_artwork_and_client_ip_branches(
     """Exercise query parsing, LAN IP classification, entity media_image cache/limits, and HTTP error paths."""
     clear_http_caches()
     # 1) Pure helpers
-    assert _parse_dimensions_and_shape(
+    assert parse_dimensions_and_shape(
         _make_get_request("/x?w=not_int&h=bad"), 466, 466
     ) == (466, 466, False, "square")
-    assert _is_private_or_loopback_client(_make_get_request("/x", remote=None)) is True
+    assert is_private_or_loopback_client(_make_get_request("/x", remote=None)) is True
     assert (
-        _is_private_or_loopback_client(_make_get_request("/x", remote="127.0.0.1"))
+        is_private_or_loopback_client(_make_get_request("/x", remote="127.0.0.1"))
         is True
     )
     assert (
-        _is_private_or_loopback_client(_make_get_request("/x", remote="fe80::1%eth0"))
+        is_private_or_loopback_client(_make_get_request("/x", remote="fe80::1%eth0"))
         is True
     )
     assert (
-        _is_private_or_loopback_client(
+        is_private_or_loopback_client(
             _make_get_request("/x", remote="::ffff:192.168.1.5")
         )
         is True
     )
     assert (
-        _is_private_or_loopback_client(_make_get_request("/x", remote="::ffff:8.8.8.8"))
+        is_private_or_loopback_client(_make_get_request("/x", remote="::ffff:8.8.8.8"))
         is False
     )
     assert (
-        _is_private_or_loopback_client(_make_get_request("/x", remote="93.184.216.34"))
+        is_private_or_loopback_client(_make_get_request("/x", remote="93.184.216.34"))
         is False
     )
     assert (
-        _is_private_or_loopback_client(_make_get_request("/x", remote="not-an-ip"))
+        is_private_or_loopback_client(_make_get_request("/x", remote="not-an-ip"))
         is False
     )
 

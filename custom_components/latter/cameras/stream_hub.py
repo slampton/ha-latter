@@ -13,7 +13,11 @@ from typing import Any, Final
 
 from homeassistant.core import HomeAssistant
 
-from ..hub_registry import get_domain_data, peek_domain_data
+from ..hub_registry import (
+    get_domain_data,
+    peek_domain_data,
+    resolve_entity_display_name,
+)
 from .transcode import (
     FFMPEG_READ_CHUNK_BYTES,
     FFMPEG_READ_TIMEOUT_SECONDS,
@@ -910,8 +914,14 @@ class LatterCameraStreamHub:
                 labels.append(custom_lbl)
                 continue
             st = self.hass.states.get(cam)
-            friendly = str(st.attributes.get("friendly_name") or "").strip() if st else ""
-            labels.append(friendly or cam.split(".", 1)[-1].replace("_", " ").title())
+            labels.append(
+                resolve_entity_display_name(
+                    self.hass,
+                    cam,
+                    st,
+                    fallback=cam.split(".", 1)[-1].replace("_", " ").title(),
+                )
+            )
         return labels
 
     async def _async_try_subscribe_grid_slot(

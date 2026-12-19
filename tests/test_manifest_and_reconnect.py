@@ -90,7 +90,7 @@ def test_studio_contract_split_and_pref_ui_merge() -> None:
     proto = json.loads((LATTER_DIR / "protocol_v1.json").read_text(encoding="utf-8"))
     contract = json.loads((LATTER_DIR / "studio_contract.json").read_text(encoding="utf-8"))
 
-    assert STUDIO_REV == 70
+    assert STUDIO_REV == 71
     assert WALLPAPER_MAX_DIM == 1280
     assert contract["studio_contract"]["studio_rev"] == STUDIO_REV
     assert "studio_contract" not in proto
@@ -101,7 +101,7 @@ def test_studio_contract_split_and_pref_ui_merge() -> None:
     proto_keys = {spec["key"] for spec in proto["device_pref_specs"]}
     ui_keys = set(contract["device_pref_ui"])
     assert proto_keys == ui_keys
-    assert len(DEVICE_PREF_SPECS) == 91
+    assert len(DEVICE_PREF_SPECS) == 87
     for raw_spec in proto["device_pref_specs"]:
         for ui_only in ("label", "section", "group_tier", "unit"):
             assert ui_only not in raw_spec
@@ -449,13 +449,13 @@ async def test_glass_style_end_to_end_pref_select_wire_and_studio(
         supports_hw_jpeg=coord.supports_hw_jpeg,
         do_not_disturb=coord.do_not_disturb,
     )
-    assert len(packed_fields) == 98  # indices 3..100 inclusive
+    assert len(packed_fields) == 94  # indices 3..96 inclusive
     assert packed_fields[31] == "Dark"  # wire index 34: glass_style
     assert packed_fields[38:42] == (True, True, True, True)  # wire 41..44: home_show_{date,time,weather,battery}
     assert packed_fields[44] == "Current Weather"  # wire 47: home_weather_tap_action
     _seq, prefs_payload = coord.get_device_prefs_payload()
     wire_parts = str(prefs_payload["payload"]).split("\x1f")
-    assert len(wire_parts) == 101  # 3 header fields + 98 pref fields
+    assert len(wire_parts) == 97  # 3 header fields + 94 pref fields
     assert wire_parts[34] == "Dark"
     assert wire_parts[41:45] == ["1", "1", "1", "1"]
     assert wire_parts[47] == "Current Weather"

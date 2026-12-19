@@ -12,6 +12,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
 
 from ..feeds import async_fetch_calendar_window
+from ..hub_registry import resolve_entity_display_name
 from ..identity import esphome_service
 from ..protocol_codec import (
     DomainPayloadPacker,
@@ -72,7 +73,7 @@ def resolve_shortcut_wire_items(
             domain, raw_state, action=str(item.get("action") or "")
         )
         eff_label = str(item.get("label") or "") or sanitize_shortcut_label(
-            (st.attributes.get("friendly_name") if st is not None else None) or target
+            resolve_entity_display_name(hass, target, st)
         )
         eff_icon = str(item.get("icon") or "") or resolve_shortcut_entity_icon(
             domain,

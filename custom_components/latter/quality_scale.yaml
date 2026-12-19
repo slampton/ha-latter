@@ -28,7 +28,7 @@ rules:
   has-entity-name: done
   runtime-data:
     status: done
-    comment: Hub and coordinator runtime state stored on typed ConfigEntry.runtime_data (LatterConfigEntry = ConfigEntry[LatterRuntimeData]); domain-level setup state stored under typed HassKey[LatterDomainData] with zero untyped hass.data[DOMAIN] accesses.
+    comment: Hub and coordinator runtime state stored on typed ConfigEntry.runtime_data (LatterConfigEntry = ConfigEntry[LatterSystemHub]); domain-level setup state stored under typed HassKey[LatterDomainData] with zero untyped hass.data[DOMAIN] accesses.
   test-before-configure: done
   test-before-setup:
     status: exempt

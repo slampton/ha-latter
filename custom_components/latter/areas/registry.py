@@ -32,6 +32,7 @@ from ..hub_registry import (
     get_domain_data,
     iter_coordinators,
     peek_global_config,
+    resolve_entity_display_name,
 )
 from ..identity import resolve_bound_esphome_device_id
 
@@ -339,7 +340,12 @@ def _is_illuminance_sensor(
 
 
 def _build_lux_choice_item(
-    state_obj: State, *, area_id: str = "", area_name: str = ""
+    hass: HomeAssistant,
+    state_obj: State,
+    *,
+    area_id: str = "",
+    area_name: str = "",
+    reg_entry: er.RegistryEntry | None = None,
 ) -> dict[str, Any]:
     lux_val = _parse_illuminance_state(state_obj)
     attrs = state_obj.attributes
@@ -349,7 +355,9 @@ def _build_lux_choice_item(
     )
     return {
         "entity_id": state_obj.entity_id,
-        "name": str(attrs.get("friendly_name") or state_obj.entity_id),
+        "name": resolve_entity_display_name(
+            hass, state_obj.entity_id, state_obj, reg_entry
+        ),
         "lux": lux_val,
         "lux_display": format_ambient_lux(lux_val) if lux_val is not None else "",
         "unit": unit,
@@ -382,7 +390,13 @@ def area_illuminance_sensor_choices(
             continue
         seen_eids.add(state_obj.entity_id)
         choices.append(
-            _build_lux_choice_item(state_obj, area_id=area_id, area_name=area_name)
+            _build_lux_choice_item(
+                hass,
+                state_obj,
+                area_id=area_id,
+                area_name=area_name,
+                reg_entry=entry,
+            )
         )
 
     cfg_ent = str(area_illuminance_settings(hass, area_id)["entity_id"])
@@ -396,9 +410,11 @@ def area_illuminance_sensor_choices(
         cfg_area = area_reg.async_get_area(cfg_aid) if cfg_aid else None
         choices.append(
             _build_lux_choice_item(
+                hass,
                 cfg_st,
                 area_id=cfg_aid,
                 area_name=cfg_area.name if cfg_area is not None else "",
+                reg_entry=ent_reg.async_get(cfg_ent),
             )
         )
     return choices
@@ -411,15 +427,18 @@ def all_illuminance_sensor_choices(hass: HomeAssistant) -> list[dict[str, Any]]:
     area_reg = ar.async_get(hass)
     choices: list[dict[str, Any]] = []
     for state_obj in sorted(idx.states_for_domain("sensor"), key=lambda s: s.entity_id):
-        if not _is_illuminance_sensor(state_obj, ent_reg.async_get(state_obj.entity_id)):
+        reg_ent = ent_reg.async_get(state_obj.entity_id)
+        if not _is_illuminance_sensor(state_obj, reg_ent):
             continue
         aid = idx.resolve_entity_area_id(state_obj.entity_id) or ""
         area_entry = area_reg.async_get_area(aid) if aid else None
         choices.append(
             _build_lux_choice_item(
+                hass,
                 state_obj,
                 area_id=aid,
                 area_name=area_entry.name if area_entry is not None else "",
+                reg_entry=reg_ent,
             )
         )
     return choices
@@ -568,7 +587,7 @@ def _resolve_explicit_ambient_light(
     if st is None:
         return out
     out["resolved_entity"] = configured_ent
-    out["resolved_name"] = str(st.attributes.get("friendly_name") or configured_ent)
+    out["resolved_name"] = resolve_entity_display_name(hass, configured_ent, st)
     out["unit"] = str(st.attributes.get("unit_of_measurement") or "lx").strip() or "lx"
     lux_val = _parse_illuminance_state(st)
     if lux_val is None:

@@ -711,8 +711,8 @@ async def test_tools_games_prefs_and_stopwatch_live_device_actions(
     assert coord.prefs_seq > seq_before
     _eff_seq, prefs_payload = coord.get_device_prefs_payload()
     wire_tokens = prefs_payload["payload"].split("\x1f")
-    assert wire_tokens[99] == "dice,flashlight,coin_flip"
-    assert wire_tokens[100] == "blocks,snake"
+    assert wire_tokens[95] == "dice,flashlight,coin_flip"
+    assert wire_tokens[96] == "blocks,snake"
 
     # Reject empty tools_items or games_items
     await call_ws(

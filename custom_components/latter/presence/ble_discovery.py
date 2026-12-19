@@ -299,6 +299,11 @@ def _describe_entity_ble_target(hass: HomeAssistant, addr: str) -> str:
             return classified
         return "Private BLE (phone or watch)"
 
+    if (ent_entry is not None and ent_entry.platform == "tile_ble") or (
+        dev_entry is not None
+        and str(dev_entry.manufacturer or "").strip().lower().startswith("tile")
+    ):
+        return "Tile Tracker"
     if (ent_entry is not None and ent_entry.platform == "bthome") or ("bthome" in low):
         return _describe_bthome_entity(hass, dev_entry)
     if (ent_entry is not None and ent_entry.platform == "ibeacon") or (
@@ -575,7 +580,12 @@ def _filter_and_dedupe_ble_entities(
     by_dev_id: dict[tuple[str, str], list[er.RegistryEntry]] = {}
     devless_entries: list[er.RegistryEntry] = []
     for entry in all_entities:
-        if entry.disabled_by or entry.platform not in ("private_ble_device", "ibeacon", "bthome"):
+        if entry.disabled_by or entry.platform not in (
+            "private_ble_device",
+            "ibeacon",
+            "bthome",
+            "tile_ble",
+        ):
             continue
         if entry.domain not in ("device_tracker", "sensor", "binary_sensor"):
             continue
@@ -653,6 +663,34 @@ def _consolidate_ibeacon_entities(
     return final_items
 
 
+def _resolve_tile_ble_candidate_telemetry(
+    ctx: _DiscoveryCtx,
+    entry: er.RegistryEntry,
+    rssi_int: int | None,
+    area_name: str,
+    src_scanner: str,
+) -> tuple[str, int | None, str, str]:
+    mac_ints: list[int] = []
+    got_dev = ctx.dev_reg.async_get(entry.device_id) if entry.device_id else None
+    if isinstance(got_dev, dr.DeviceEntry):
+        for _ct, cv in got_dev.connections:
+            if (m_int := mac_to_int(str(cv))) is not None and m_int not in mac_ints:
+                mac_ints.append(m_int)
+    if not mac_ints and (uid_mac := mac_to_int(str(entry.unique_id or ""))) is not None:
+        mac_ints.append(uid_mac)
+    for m_int in mac_ints:
+        mac_fmt = int_to_mac(m_int)
+        ctx.seen_targets.add(mac_fmt.lower())
+        live_adv = ctx.live_index.by_mac.get(mac_fmt)
+        if live_adv is None:
+            continue
+        if rssi_int is None:
+            rssi_int = live_adv["rssi"]
+        area_name = area_name or str(live_adv["area_name"] or "")
+        src_scanner = src_scanner or str(live_adv["scanner"] or "")
+    return "Tile Tracker", rssi_int, area_name, src_scanner
+
+
 def _resolve_bthome_candidate_telemetry(
     ctx: _DiscoveryCtx,
     entry: er.RegistryEntry,
@@ -710,6 +748,9 @@ def _resolve_entity_candidate_telemetry(
             area_name or str(live_adv["area_name"] or ""),
             src_scanner or str(live_adv["scanner"] or ""),
         )
+
+    if entry.platform == "tile_ble":
+        return _resolve_tile_ble_candidate_telemetry(ctx, entry, rssi_int, area_name, src_scanner)
 
     if entry.platform == "bthome":
         return _resolve_bthome_candidate_telemetry(ctx, entry, rssi_int, area_name, src_scanner)

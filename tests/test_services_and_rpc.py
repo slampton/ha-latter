@@ -541,35 +541,7 @@ async def test_rpc_slots_calendar_window_and_crud_edge_cases(
         )
     assert exc_del_empty.value.translation_key == "not_supported"
 
-    # Delete via calendar.delete_event service fallback when entity method is absent
-    deleted_svc_calls: list[dict[str, Any]] = []
-    mock_service(
-        hass,
-        "calendar",
-        "delete_event",
-        lambda call: deleted_svc_calls.append(dict(call.data)),
-    )
-    await async_execute_calendar_delete_event(
-        hass,
-        coord,
-        {
-            "calendar_entity": "calendar.site_schedule",
-            "uid": "evt-99",
-            "recurrence_id": "20261123T090000Z",
-            "recurrence_range": "THISANDFUTURE",
-        },
-    )
-    assert deleted_svc_calls == [
-        {
-            "entity_id": "calendar.site_schedule",
-            "uid": "evt-99",
-            "recurrence_id": "20261123T090000Z",
-            "recurrence_range": "THISANDFUTURE",
-        }
-    ]
-
-    # Without entity delete method AND without calendar.delete_event service, raises not_supported
-    hass.services.async_remove("calendar", "delete_event")
+    # Without entity delete method, raises not_supported (HA Core has no calendar.delete_event service)
     with pytest.raises(ServiceValidationError) as exc_del_nosvc:
         await async_execute_calendar_delete_event(
             hass,

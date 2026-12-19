@@ -584,7 +584,7 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
     assert.equal(store.currentViewId, "photos");
   });
 
-  it("constructs STUDIO_REV=70 WS payloads with snapshot-isolated saves and expected_config_rev", async () => {
+  it("constructs STUDIO_REV=71 WS payloads with snapshot-isolated saves and expected_config_rev", async () => {
     const { store, wsLog } = createHeadlessStore();
     store.applyRoute({ prefix: "/latter", path: "devices/sub_desk/overview" });
 
@@ -602,10 +602,10 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
         config: { do_not_disturb: true },
         expected_config_rev: 7,
       },
-      studio_rev: 70,
+      studio_rev: 71,
     });
 
-    // System setting save on System scope sends `subentry_id: null` + `expected_config_rev` + `studio_rev: 70`
+    // System setting save on System scope sends `subentry_id: null` + `expected_config_rev` + `studio_rev: 71`
     wsLog.length = 0;
     store.applyRoute({ prefix: "/latter", path: "system/presence" });
     store.entity.stageSystemSetting("ble_away_timeout_s", 240, undefined, 60_000);
@@ -619,7 +619,7 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
         config: { ble_away_timeout_s: 240 },
         expected_config_rev: 3,
       },
-      studio_rev: 70,
+      studio_rev: 71,
     });
     store.dismissToast();
 
@@ -2866,23 +2866,23 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
         ],
       },
       {
-        key: "ww_sens_alexa",
-        pref_key: "ww_sens_alexa",
-        name: "Alexa sensitivity",
+        key: "ww_sens_hey_jarvis",
+        pref_key: "ww_sens_hey_jarvis",
+        name: "Hey Jarvis sensitivity",
         section: "audio",
         section_title: "Audio",
         subgroup: "wake_word_sensitivity",
         domain: "select",
         options: ["Slightly sensitive", "Moderately sensitive", "Very sensitive", "Custom"],
         targets: [
-          { device_slug: "desk_assistant", device_group: "wall_panels", is_online: true, is_roaming: false, pref_key: "ww_sens_alexa", state: "Custom" },
-          { device_slug: "pocket_assistant", device_group: "pocket_carry", is_online: true, is_roaming: true, pref_key: "ww_sens_alexa", state: "Slightly sensitive" },
+          { device_slug: "desk_assistant", device_group: "wall_panels", is_online: true, is_roaming: false, pref_key: "ww_sens_hey_jarvis", state: "Custom" },
+          { device_slug: "pocket_assistant", device_group: "pocket_carry", is_online: true, is_roaming: true, pref_key: "ww_sens_hey_jarvis", state: "Slightly sensitive" },
         ],
       },
       {
-        key: "ww_cutoff_alexa",
-        pref_key: "ww_cutoff_alexa",
-        name: "Alexa custom cutoff",
+        key: "ww_cutoff_hey_jarvis",
+        pref_key: "ww_cutoff_hey_jarvis",
+        name: "Hey Jarvis custom cutoff",
         section: "audio",
         section_title: "Audio",
         subgroup: "wake_word_sensitivity",
@@ -2891,8 +2891,8 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
         max: 254,
         step: 1,
         targets: [
-          { device_slug: "desk_assistant", device_group: "wall_panels", is_online: true, is_roaming: false, pref_key: "ww_cutoff_alexa", state: "247" },
-          { device_slug: "pocket_assistant", device_group: "pocket_carry", is_online: true, is_roaming: true, pref_key: "ww_cutoff_alexa", state: "247" },
+          { device_slug: "desk_assistant", device_group: "wall_panels", is_online: true, is_roaming: false, pref_key: "ww_cutoff_hey_jarvis", state: "247" },
+          { device_slug: "pocket_assistant", device_group: "pocket_carry", is_online: true, is_roaming: true, pref_key: "ww_cutoff_hey_jarvis", state: "247" },
         ],
       },
       {
@@ -2925,9 +2925,9 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
     assert.ok(batchHtmlPreset.includes('<h3 class="subsection-title">Voice assistant</h3>'));
     assert.ok(batchHtmlPreset.includes('<h3 class="subsection-title">Wake word sensitivity</h3>'));
     assert.ok(batchHtmlPreset.includes('<h3 class="subsection-title">Sound &amp; playback</h3>') || batchHtmlPreset.includes('<h3 class="subsection-title">Sound & playback</h3>'));
-    // Uniform preset hides okay_nabu cutoff; Mixed with one device on Custom shows alexa cutoff
+    // Uniform preset hides okay_nabu cutoff; Mixed with one device on Custom shows hey_jarvis cutoff
     assert.equal(batchHtmlPreset.includes("Okay Nabu custom cutoff"), false);
-    assert.ok(batchHtmlPreset.includes("Alexa custom cutoff"));
+    assert.ok(batchHtmlPreset.includes("Hey Jarvis custom cutoff"));
     assert.ok(batchHtmlPreset.includes("247 (0.969)"));
 
     // Staging "Custom" for okay_nabu reveals its cutoff slider immediately
@@ -3253,7 +3253,7 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
   });
 
   it("enforces System Photo Library upload contract, picker/collection pagination reset, crop bounds, and batch upload totalCount", async () => {
-    assert.equal(STUDIO_REV, 70);
+    assert.equal(STUDIO_REV, 71);
     const picker = emptyPhotoPickerModalState();
     assert.equal(picker.page, 1);
     assert.equal(picker.open, false);

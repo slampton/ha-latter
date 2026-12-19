@@ -465,10 +465,8 @@ describe("i18n catalogs, UTF-8 byte bounds, locale formatters & telemetry parser
 
     const expected: Array<[string, [number, number, number]]> = [
       ["ww_sens_okay_nabu", [217, 176, 143]],
-      ["ww_sens_hey_luna", [247, 235, 212]],
       ["ww_sens_hey_jarvis", [247, 235, 212]],
       ["ww_sens_hey_mycroft", [253, 242, 237]],
-      ["ww_sens_alexa", [230, 217, 199]],
     ];
     for (const [prefKey, [s, m, v]] of expected) {
       assert.equal(

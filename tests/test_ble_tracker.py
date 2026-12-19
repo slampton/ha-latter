@@ -1343,3 +1343,70 @@ async def test_consecutive_4mac_esp32_batch_and_ambiguous_bound_mac_disambiguati
     finally:
         tracker_a.async_stop()
         tracker_b.async_stop()
+
+
+async def test_tile_ble_integration_discovery_and_ambient_feed_dedupe(
+    hass: Any,
+) -> None:
+    """Verify HA 2026.12 `tile_ble` platform discovery, labeling, and ambient `0xFEED` MAC dedupe."""
+    await prepare_latter_dependencies(hass)
+    ensure_area(hass, "Kitchen", area_id="kitchen")
+    await seed_ble_proxies(
+        hass,
+        [("kit_proxy", "aa:bb:cc:00:00:22", "Kitchen Proxy", "kitchen")],
+    )
+
+    tile_mac = "DC:11:22:33:E4:99"
+    # Seed a live ambient 0xFEED advertisement from the same Tile MAC
+    inject_ble_adv(
+        hass,
+        make_ibeacon_service_info(
+            "",
+            rssi=-52,
+            source="AA:BB:CC:00:00:22",
+            address=tile_mac,
+            local_name="",
+            service_data={"0000feed-0000-1000-8000-00805f9b34fb": b"\x02\x00\xaa\xbb"},
+            service_uuids=["0000feed-0000-1000-8000-00805f9b34fb"],
+        ),
+    )
+
+    # Register native HA 2026.12 `tile_ble` device + `device_tracker` entity
+    tile_dev = register_device(
+        hass,
+        config_entry_id="entry_tile_ble",
+        entry_domain="tile_ble",
+        identifiers={("tile_ble", tile_mac.lower())},
+        connections={("bluetooth", tile_mac.lower())},
+        name="Backpack Tile",
+        manufacturer="Tile",
+        model="Mate",
+    )
+    tile_eid = "device_tracker.backpack_tile"
+    register_entity(
+        hass,
+        tile_eid,
+        platform="tile_ble",
+        config_entry_id="entry_tile_ble",
+        device_id=tile_dev.id,
+        unique_id=f"tile_ble_{tile_mac.lower()}",
+        original_name="Backpack Tile",
+    )
+    hass.states.async_set(
+        tile_eid,
+        "home",
+        {"friendly_name": "Backpack Tile", "source_type": "bluetooth_le"},
+    )
+
+    candidates = get_discovered_ble_candidates(hass, set(), set())
+    by_target = {c["target_address"]: c for c in candidates}
+
+    # Native `tile_ble` entity appears with live RSSI/area, and raw ambient MAC is deduplicated!
+    assert tile_eid in by_target
+    assert tile_mac not in by_target
+    row = by_target[tile_eid]
+    assert row["kind"] == "Tile Tracker"
+    assert row["title"] == "Backpack Tile"
+    assert row["rssi"] == -52
+    assert row["area_name"] == "Kitchen"
+    assert describe_ble_target_model(hass, tile_eid) == "Tile Tracker"

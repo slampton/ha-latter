@@ -1190,7 +1190,7 @@ async def test_hub_registry_and_identity_edge_cases(
     assert hub_registry.iter_registry_entities(cast(Any, SimpleNamespace(entities=None))) == ()
     assert list(hub_registry.iter_registry_entities(cast(Any, SimpleNamespace(entities=["e1"])))) == ["e1"]
     assert (
-        hub_registry._is_irrelevant_registry_update(
+        hub_registry.is_irrelevant_registry_update(
             "unrelated_registry_event", {"action": "update", "changes": {"name": "X"}}
         )
         is False

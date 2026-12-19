@@ -3,11 +3,21 @@
   "name": "Latter",
   "after_dependencies": [
     "assist_pipeline",
+    "assist_satellite",
     "bluetooth",
     "bluetooth_adapters",
+    "calendar",
     "camera",
+    "esphome",
     "ffmpeg",
-    "recorder"
+    "media_player",
+    "music_assistant",
+    "person",
+    "private_ble_device",
+    "recorder",
+    "system_log",
+    "tile_ble",
+    "tts"
   ],
   "categories": [
     "ai_voice.voice_assistants",

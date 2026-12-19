@@ -98,9 +98,9 @@ flowchart LR
 
 | Requirement | Version | Notes |
 | :--- | :--- | :--- |
-| **Home Assistant** | `2026.12` or newer | Built-in **Settings → Marketplace** |
+| **Home Assistant** | `2026.12.2` or newer | Built-in **Settings → Marketplace** |
 | **ESPHome** | `2026.12.1` or newer | Only needed when compiling firmware in ESPHome Device Builder |
-| **Music Assistant** | `2.11.0` or newer *(optional)* | Needed for library browsing, queue transfer, and default intercom speakers |
+| **Music Assistant** | `2.11.1` or newer *(optional)* | Needed for library browsing, queue transfer, and default intercom speakers |
 | **Bluetooth proxies** | 1 per Area *(optional)* | ESPHome active proxies verified; assign each proxy to its Home Assistant Area |
 | **`ffmpeg`** | Optional (bundled in HA OS) | Used for noise-reduced doorbell camera audio & video streaming |
 
@@ -127,7 +127,7 @@ Feedback, bug reports, and ideas are very welcome: [GitHub Issues](https://githu
 | **[Troubleshooting](docs/troubleshooting.md)** | Common setup, image, presence, music, and update fixes |
 | **[Reference](docs/reference/)** | Services, entities, and HTTP API specs |
 
-**Removal:** Delete the **Latter** integration entry under **Settings → Devices & Services**, remove **Latter** in **Settings → Marketplace**, and restart Home Assistant. Optional cleanup on disk: `.storage/latter.site`, `.storage/latter.runtime.*`, `.storage/latter.wallpapers.v1`, and `.storage/latter/wallpapers/`.
+**Removal:** Delete the **Latter** integration entry under **Settings → Devices & Services**, remove **Latter** in **Settings → Marketplace**, and restart Home Assistant. Optional cleanup on disk: `.storage/latter.site`, `.storage/latter.runtime.*`, and `.storage/latter/wallpapers/`.
 
 ## Support & License
 

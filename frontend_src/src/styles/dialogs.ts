@@ -8,7 +8,6 @@ import { css } from "../lib/lit.js";
 export const DIALOG_STYLES = css`
   dialog.studio-dialog {
     inline-size: min(460px, calc(100vw - 32px));
-    max-block-size: calc(100vh - 32px);
     max-block-size: calc(100dvh - 32px);
     padding: var(--studio-space-5);
     border: none;

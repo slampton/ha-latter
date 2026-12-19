@@ -110,7 +110,7 @@ export function renderCameraConfigDialog(store: StudioStore): TemplateResult {
       id="latter-camera-config-modal"
       aria-labelledby="latter-cam-cfg-title"
       closedby="any"
-      @cancel=${close}
+      @cancel=${backdrop.onCancel}
       @close=${onClose}
       @pointerdown=${backdrop.onPointerDown}
       @click=${backdrop.onClick}
@@ -134,7 +134,7 @@ export function renderCameraConfigDialog(store: StudioStore): TemplateResult {
     id="latter-camera-config-modal"
     aria-labelledby="latter-cam-cfg-title"
     closedby="any"
-    @cancel=${close}
+    @cancel=${backdrop.onCancel}
     @close=${onClose}
     @pointerdown=${backdrop.onPointerDown}
     @click=${backdrop.onClick}
@@ -150,7 +150,7 @@ export function renderCameraConfigDialog(store: StudioStore): TemplateResult {
         ${haName !== m.cameraId ? `${haName} (${m.cameraId})` : m.cameraId}
       </p>
       ${store.modalError
-        ? html`<div role="alert" class="alert alert-danger">
+        ? html`<div role="alert" class="alert alert-error">
             <div class="alert-body"><span>${store.modalError}</span></div>
           </div>`
         : nothing}

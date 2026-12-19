@@ -157,7 +157,7 @@ def _handle_core_config_updated(sys_obj: LatterSystemHub) -> None:
             "latter_system_lan_url",
         )
     for coord in list(sys_obj.coordinators.values()):
-        if getattr(coord, "_cleaned_up", False):
+        if getattr(coord, "is_cleaned_up", False):
             continue
         coord.url_signer.invalidate_lan_base_url()
         if not coord.is_ble_tag:
@@ -180,7 +180,7 @@ def _handle_sky_state_change(sys_obj: LatterSystemHub) -> None:
         for coord in list(sys_obj.coordinators.values()):
             if (
                 not coord.is_ble_tag
-                and not getattr(coord, "_cleaned_up", False)
+                and not getattr(coord, "is_cleaned_up", False)
             ):
                 coord.apply_weather_snapshot(weather_ent, sys_obj.weather_snapshot)
         return
@@ -380,7 +380,7 @@ async def async_refresh_hub_weather(
         for coord in list(sys_obj.coordinators.values()):
             if (
                 not coord.is_ble_tag
-                and not getattr(coord, "_cleaned_up", False)
+                and not getattr(coord, "is_cleaned_up", False)
             ):
                 coord.apply_weather_snapshot(None, sky_only)
         return
@@ -390,7 +390,7 @@ async def async_refresh_hub_weather(
     for coord in list(sys_obj.coordinators.values()):
         if (
             not coord.is_ble_tag
-            and not getattr(coord, "_cleaned_up", False)
+            and not getattr(coord, "is_cleaned_up", False)
         ):
             coord.apply_weather_snapshot(weather_ent, snap)
 
@@ -438,7 +438,7 @@ async def async_refresh_hub_calendar(
         for coord in list(sys_obj.coordinators.values()):
             if (
                 coord.is_ble_tag
-                or getattr(coord, "_cleaned_up", False)
+                or getattr(coord, "is_cleaned_up", False)
             ):
                 continue
             coord.apply_calendar_snapshot(records, raw_rows)
@@ -538,7 +538,7 @@ async def async_broadcast_global_config(
     coords = [
         coord
         for coord in iter_coordinators(hass)
-        if not getattr(coord, "_cleaned_up", False)
+        if not getattr(coord, "is_cleaned_up", False)
     ]
     if len(coords) == 1:
         await coords[0].async_on_global_config_updated(

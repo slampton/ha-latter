@@ -144,7 +144,7 @@ async def test_sensor_fusion_modes_and_voice_follows_me_invariant(
     assert coord.ble_tracker is not None
     t_ble = time.monotonic()
     for step in range(3):
-        coord.ble_tracker._ingest_proxy_observation(
+        coord.ble_tracker.ingest_proxy_observation(
             "AA:BB:CC:00:00:22", -48, t_ble + step * 0.2, "Kitchen Proxy"
         )
     assert coord.ble_tracker.current_area_id == "kitchen"
@@ -187,13 +187,13 @@ async def test_sensor_fusion_modes_and_voice_follows_me_invariant(
         "sensors": [kitchen_occ_eid],
     }
     fabric._invalidate_caches()
-    coord.ble_tracker._ingest_proxy_observation(
+    coord.ble_tracker.ingest_proxy_observation(
         "AA:BB:CC:00:00:11", -35, t_ble + 20.0, "Living Room Proxy"
     )
-    coord.ble_tracker._ingest_proxy_observation(
+    coord.ble_tracker.ingest_proxy_observation(
         "AA:BB:CC:00:00:11", -35, t_ble + 20.3, "Living Room Proxy"
     )
-    coord.ble_tracker._ingest_proxy_observation(
+    coord.ble_tracker.ingest_proxy_observation(
         "AA:BB:CC:00:00:11", -35, t_ble + 20.6, "Living Room Proxy"
     )
     assert coord.ble_tracker.current_area_id == "living_room"
@@ -644,7 +644,7 @@ async def test_first_class_floor_entities_gated_on_configured_floors(
     assert watch_coord.ble_tracker is not None
     t0 = time.monotonic()
     for step in range(3):
-        watch_coord.ble_tracker._ingest_proxy_observation(
+        watch_coord.ble_tracker.ingest_proxy_observation(
             "AA:BB:CC:00:00:33", -54, t0 + step * 0.2, "Bedroom Proxy"
         )
     await flush_debouncers(hass)

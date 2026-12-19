@@ -720,7 +720,7 @@ async def async_push_music_lyrics(
             for chunk_idx in range(chunk_count):
                 if (
                     push_seq != coordinator.lyrics_push_seq
-                    or getattr(coordinator, "_cleaned_up", False)
+                    or getattr(coordinator, "is_cleaned_up", False)
                     or coordinator.is_rpc_outbox_unavailable()
                 ):
                     return False

@@ -660,11 +660,31 @@ class LatterNativeBleTracker:
             or mac_int in self._target_mac_ints
         )
 
+    @property
+    def target_uuid_hex(self) -> str:
+        """Normalized lowercase 32-hex iBeacon/Eddystone target UUID."""
+        return self._target_uuid_hex
+
+    @property
+    def target_eddystone_namespace_hex(self) -> str:
+        """Normalized lowercase 20-hex Eddystone-UID namespace."""
+        return self._target_eddystone_namespace_hex
+
+    def indexed_mac_ints(self) -> set[int]:
+        """Return all static, dynamic, and matched MAC integers for O(1) fabric indexing."""
+        mac_ints: set[int] = set(self._target_mac_ints)
+        if self._dynamic_target_mac_int is not None:
+            mac_ints.add(self._dynamic_target_mac_int)
+        for matched_addr in self._matched_ble_addresses:
+            if (m_int := mac_to_int(matched_addr)) is not None:
+                mac_ints.add(m_int)
+        return mac_ints
+
     def _get_scanner_offset(self, scanner_source: str) -> float:
         return float(self._scanner_offsets.get(scanner_source.strip().upper(), 0.0))
 
     @callback
-    def _record_matched_ble_address(
+    def record_matched_ble_address(
         self, addr: str, *, seed_scanners: bool = True
     ) -> None:
         """Record a matched BLE address with monotonic timestamp, bounded to 64 entries."""
@@ -864,7 +884,7 @@ class LatterNativeBleTracker:
         m_int = mac_to_int(t_addr)
         if m_int is not None:
             self._target_mac_ints.add(m_int)
-            self._record_matched_ble_address(int_to_mac(m_int), seed_scanners=sync_fabric)
+            self.record_matched_ble_address(int_to_mac(m_int), seed_scanners=sync_fabric)
             return
         if "." in t_addr:
             self._seed_entity_target_address(t_addr, sync_fabric=sync_fabric)
@@ -997,7 +1017,7 @@ class LatterNativeBleTracker:
                         return True
         return False
 
-    def _matches_raw_adv(
+    def matches_raw_adv(
         self,
         address: str,
         mfg_data: Mapping[int, bytes],
@@ -1062,7 +1082,7 @@ class LatterNativeBleTracker:
             service_info, "service_data", {}
         ) or {}
         adv_address = str(getattr(service_info, "address", "") or "")
-        matched = self._matches_raw_adv(
+        matched = self.matches_raw_adv(
             adv_address,
             mfg_data,
             service_data,
@@ -1071,7 +1091,7 @@ class LatterNativeBleTracker:
         )
         if matched:
             if adv_address:
-                self._record_matched_ble_address(adv_address)
+                self.record_matched_ble_address(adv_address)
             detected = extract_adv_ref_power_dbm(service_info, mfg_data, service_data)
             if detected is not None:
                 self.detected_ref_power_dbm = detected
@@ -1404,7 +1424,7 @@ class LatterNativeBleTracker:
         return captured
 
     @callback
-    def _async_on_ble_advertisement(
+    def async_on_ble_advertisement(
         self,
         service_info: object,
         _change: object,
@@ -1428,7 +1448,7 @@ class LatterNativeBleTracker:
             ambiguous_bound_mac=ambiguous_bound_mac,
         ):
             return
-        self._ingest_proxy_observation(source, rssi_int, obs_mono, source)
+        self.ingest_proxy_observation(source, rssi_int, obs_mono, source)
 
     def _resolve_cached_scanner_area(self, norm_source: str) -> str | None:
         cached_area = self._scanner_area_cache.get(norm_source)
@@ -1438,7 +1458,7 @@ class LatterNativeBleTracker:
         return None if cached_area == _UNMAPPED else cached_area
 
     @callback
-    def _ingest_proxy_observation(
+    def ingest_proxy_observation(
         self,
         source: str,
         rssi: int,

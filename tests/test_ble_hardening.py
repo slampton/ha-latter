@@ -159,8 +159,8 @@ async def test_person_multi_device_carry_priority_and_area_deduplication(
     t0 = time.monotonic()
     # Phone is in Kitchen; USB-docked Pocket Assistant advertises AFTER Phone from Bedroom
     assert phone.ble_tracker is not None and pocket.ble_tracker is not None
-    phone.ble_tracker._ingest_proxy_observation("AA:BB:CC:00:00:22", -55, t0, "Kitchen Proxy")
-    pocket.ble_tracker._ingest_proxy_observation(
+    phone.ble_tracker.ingest_proxy_observation("AA:BB:CC:00:00:22", -55, t0, "Kitchen Proxy")
+    pocket.ble_tracker.ingest_proxy_observation(
         "AA:BB:CC:00:00:33", -50, t0 + 0.4, "Bedroom Proxy"
     )
 
@@ -182,10 +182,10 @@ async def test_person_multi_device_carry_priority_and_area_deduplication(
     # Equal-rank phones: Work Phone switches into Living Room AFTER Phone settled in Kitchen.
     # Even when Phone continues emitting 1 Hz packets in Kitchen, Person stays locked to Living Room (no ping-pong)!
     assert work_phone.ble_tracker is not None
-    work_phone.ble_tracker._ingest_proxy_observation(
+    work_phone.ble_tracker.ingest_proxy_observation(
         "AA:BB:CC:00:00:11", -56, t0 + 2.0, "Living Room Proxy"
     )
-    phone.ble_tracker._ingest_proxy_observation(
+    phone.ble_tracker.ingest_proxy_observation(
         "AA:BB:CC:00:00:22", -55, t0 + 2.5, "Kitchen Proxy"
     )
     p_area2, p_attrs2 = resolve_person_area_and_distance(hass, "person.alex")
@@ -216,9 +216,9 @@ async def test_partial_calibration_signature_fairness_multi_spot_and_dynamic_are
     t0 = time.monotonic()
     for step in range(4):
         ts = t0 + step * 0.3
-        tracker._ingest_proxy_observation("AA:BB:CC:00:00:11", -68, ts, "Living Room Proxy")
-        tracker._ingest_proxy_observation("AA:BB:CC:00:00:22", -66, ts + 0.05, "Kitchen Proxy")
-        tracker._ingest_proxy_observation("AA:BB:CC:00:00:33", -74, ts + 0.10, "Bedroom Proxy")
+        tracker.ingest_proxy_observation("AA:BB:CC:00:00:11", -68, ts, "Living Room Proxy")
+        tracker.ingest_proxy_observation("AA:BB:CC:00:00:22", -66, ts + 0.05, "Kitchen Proxy")
+        tracker.ingest_proxy_observation("AA:BB:CC:00:00:33", -74, ts + 0.10, "Bedroom Proxy")
 
     conn = make_ws_connection(hass)
     await call_ws(
@@ -243,9 +243,9 @@ async def test_partial_calibration_signature_fairness_multi_spot_and_dynamic_are
     t_kit = t0 + 5.0
     for step in range(10):
         ts = t_kit + step * 0.4
-        tracker._ingest_proxy_observation("AA:BB:CC:00:00:11", -79, ts, "Living Room Proxy")
-        tracker._ingest_proxy_observation("AA:BB:CC:00:00:22", -64, ts + 0.05, "Kitchen Proxy")
-        tracker._ingest_proxy_observation("AA:BB:CC:00:00:33", -85, ts + 0.10, "Bedroom Proxy")
+        tracker.ingest_proxy_observation("AA:BB:CC:00:00:11", -79, ts, "Living Room Proxy")
+        tracker.ingest_proxy_observation("AA:BB:CC:00:00:22", -64, ts + 0.05, "Kitchen Proxy")
+        tracker.ingest_proxy_observation("AA:BB:CC:00:00:33", -85, ts + 0.10, "Bedroom Proxy")
     assert tracker.current_area_id == "kitchen"
     assert tracker.match_method == "distance"
 
@@ -254,9 +254,9 @@ async def test_partial_calibration_signature_fairness_multi_spot_and_dynamic_are
     tracker._scanner_states.clear()
     for step in range(4):
         ts = t_spot2 + step * 0.3
-        tracker._ingest_proxy_observation("AA:BB:CC:00:00:11", -74, ts, "Living Room Proxy")
-        tracker._ingest_proxy_observation("AA:BB:CC:00:00:22", -62, ts + 0.05, "Kitchen Proxy")
-        tracker._ingest_proxy_observation("AA:BB:CC:00:00:33", -70, ts + 0.10, "Bedroom Proxy")
+        tracker.ingest_proxy_observation("AA:BB:CC:00:00:11", -74, ts, "Living Room Proxy")
+        tracker.ingest_proxy_observation("AA:BB:CC:00:00:22", -62, ts + 0.05, "Kitchen Proxy")
+        tracker.ingest_proxy_observation("AA:BB:CC:00:00:33", -70, ts + 0.10, "Bedroom Proxy")
     await call_ws(
         hass,
         conn,
@@ -277,9 +277,9 @@ async def test_partial_calibration_signature_fairness_multi_spot_and_dynamic_are
     tracker._scanner_states.clear()
     for step in range(4):
         ts = t_match1 + step * 0.3
-        tracker._ingest_proxy_observation("AA:BB:CC:00:00:11", -68, ts, "Living Room Proxy")
-        tracker._ingest_proxy_observation("AA:BB:CC:00:00:22", -66, ts + 0.05, "Kitchen Proxy")
-        tracker._ingest_proxy_observation("AA:BB:CC:00:00:33", -74, ts + 0.10, "Bedroom Proxy")
+        tracker.ingest_proxy_observation("AA:BB:CC:00:00:11", -68, ts, "Living Room Proxy")
+        tracker.ingest_proxy_observation("AA:BB:CC:00:00:22", -66, ts + 0.05, "Kitchen Proxy")
+        tracker.ingest_proxy_observation("AA:BB:CC:00:00:33", -74, ts + 0.10, "Bedroom Proxy")
     assert tracker.current_area_id == "guest_bath"
     assert tracker.match_method == "signature"
 
@@ -361,7 +361,7 @@ async def test_dump_ble_diagnostics_per_device_overrides_and_unrecorded_timestam
     # Feed live observations so packet_rate_hz, last_seen, and area_last_seen populate
     t0 = time.monotonic()
     for step in range(4):
-        tracker._ingest_proxy_observation(
+        tracker.ingest_proxy_observation(
             "AA:BB:CC:00:00:11", -57, t0 + step * 0.5, "Living Room Proxy"
         )
     assert tracker.last_seen_iso != ""

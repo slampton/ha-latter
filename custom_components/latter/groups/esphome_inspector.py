@@ -9,6 +9,7 @@ from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.util import slugify
 
 from ..areas.registry import apply_ha_display_precision
+from ..hub_registry import resolve_entity_display_name
 from ..identity import device_entities, esphome_node_name, get_bound_esphome_device
 
 ASSIST_SATELLITE_TRANSLATION_KEYS: Final[frozenset[str]] = frozenset(
@@ -178,8 +179,8 @@ def _format_entity_item(
     if getattr(entry, "has_entity_name", False) and (entry.name or entry.original_name):
         raw_friendly = str(entry.name or entry.original_name)
     else:
-        raw_friendly = str(
-            attrs.get("friendly_name") or entry.name or entry.original_name or entry.entity_id
+        raw_friendly = resolve_entity_display_name(
+            hass, entry.entity_id, state_obj, entry
         )
     clean_name = raw_friendly
     for candidate_prefix in (dev_prefix, slug_words):

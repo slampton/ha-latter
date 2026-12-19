@@ -636,6 +636,8 @@ export async function copyTextToClipboard(
     mountTarget.appendChild(ta);
     ta.focus({ preventScroll: true });
     ta.select();
+    // Non-TLS LAN `http://<ha-host>:8123` origins disable `navigator.clipboard`
+    // (Secure Context only); retain offscreen textarea + `execCommand("copy")` fallback.
     const ok = typeof document.execCommand === "function" && document.execCommand("copy");
     mountTarget.removeChild(ta);
     prevActive?.focus?.({ preventScroll: true });
@@ -664,7 +666,13 @@ export function navigateHaPath(path: string, replace = false): void {
   } else {
     globalThis.history.pushState(null, "", path);
   }
-  globalThis.dispatchEvent(new Event("location-changed", { bubbles: true, composed: true }));
+  globalThis.dispatchEvent(
+    new CustomEvent("location-changed", {
+      bubbles: true,
+      composed: true,
+      detail: { replace },
+    }),
+  );
 }
 
 export function truncateUtf8Bytes(raw: string, maxBytes: number): string {

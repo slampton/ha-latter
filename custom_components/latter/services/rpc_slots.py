@@ -10,6 +10,9 @@ import re
 import time
 from typing import TypedDict, Unpack
 
+from homeassistant.components.calendar.const import (
+    DATA_COMPONENT as CALENDAR_DATA_COMPONENT,
+)
 from homeassistant.const import ATTR_ENTITY_ID
 from homeassistant.core import Context, HomeAssistant, ServiceCall
 from homeassistant.exceptions import ServiceValidationError, Unauthorized
@@ -344,7 +347,7 @@ async def async_push_browse_slots(
         async with coord.slots_push_lock:
             if (
                 push_seq != coord.slots_push_seq
-                or getattr(coord, "_cleaned_up", False)
+                or getattr(coord, "is_cleaned_up", False)
             ):
                 return
             await hass.services.async_call(
@@ -636,7 +639,7 @@ def _is_calendar_deletable(hass: HomeAssistant, cal_id: str) -> bool:
 
 
 def _get_calendar_entity_obj(hass: HomeAssistant, cal_id: str) -> object | None:
-    comp = hass.data.get("calendar")
+    comp = hass.data.get(CALENDAR_DATA_COMPONENT)
     get_entity = getattr(comp, "get_entity", None)
     return get_entity(cal_id) if callable(get_entity) else None
 
@@ -827,15 +830,6 @@ async def async_execute_calendar_delete_event(
             uid,
             recurrence_id=recurrence_id or None,
             recurrence_range=recurrence_range or None,
-        )
-    elif hass.services.has_service("calendar", "delete_event"):
-        del_payload: dict[str, object] = {ATTR_ENTITY_ID: cal_entity, "uid": uid}
-        if recurrence_id:
-            del_payload["recurrence_id"] = recurrence_id
-        if recurrence_range:
-            del_payload["recurrence_range"] = recurrence_range
-        await hass.services.async_call(
-            "calendar", "delete_event", del_payload, blocking=True, context=Context()
         )
     else:
         raise ServiceValidationError(

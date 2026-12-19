@@ -367,7 +367,7 @@ async def test_studio_commands_security_pin_secrecy_and_presence_calibration(
         }
 
         assert coord._ble_tracker is not None
-        coord._ble_tracker._ingest_proxy_observation(
+        coord._ble_tracker.ingest_proxy_observation(
             "AA:BB:CC:00:00:11", -56, time.monotonic(), "Living Room Proxy"
         )
         st_offset = await _sys_cmd(

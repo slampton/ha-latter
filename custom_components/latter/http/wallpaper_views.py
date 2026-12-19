@@ -32,11 +32,11 @@ from ..hub_registry import (
     notify_studio_subscribers,
 )
 from ..media_cache import (
-    _THUMB_LRU_CACHE,
     MAX_MULTIPART_PARTS,
     MAX_MULTIPART_TEXT_BYTES,
     MAX_THUMB_CACHE_ENTRIES,
     THUMB_CACHE_MAX_DIM,
+    THUMB_LRU_CACHE,
     TRANSCODE_SEMAPHORE,
     ImageCacheKey,
     cache_for_dims,
@@ -59,7 +59,7 @@ from ..wallpapers.models import (
 )
 from ..wallpapers.pools import list_photo_collections, list_wallpaper_catalog
 from ..wallpapers.store import get_photo_crop, save_uploaded_photo_bytes
-from .proxy_views import _parse_dimensions_and_shape, build_cached_jpeg_response
+from .proxy_views import build_cached_jpeg_response, parse_dimensions_and_shape
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -369,7 +369,7 @@ def _validate_media_preview_params(
         return None, web.Response(
             status=HTTPStatus.NOT_FOUND, text="Latter System not initialized"
         )
-    width, height, _is_circle, _shape_str = _parse_dimensions_and_shape(
+    width, height, _is_circle, _shape_str = parse_dimensions_and_shape(
         request,
         _PREVIEW_DEFAULT_DIM,
         _PREVIEW_DEFAULT_DIM,
@@ -420,7 +420,7 @@ async def _async_serve_media_preview(
         False,
         1.0,
     )
-    cached_m = cache_get(_THUMB_LRU_CACHE, m_key)
+    cached_m = cache_get(THUMB_LRU_CACHE, m_key)
     if cached_m is not None:
         return build_cached_jpeg_response(request, cached_m, hit=True)
 
@@ -442,7 +442,7 @@ async def _async_serve_media_preview(
         return web.Response(
             status=HTTPStatus.UNPROCESSABLE_ENTITY, text="Media preview error"
         )
-    cache_put(_THUMB_LRU_CACHE, m_key, jpeg_bytes, MAX_THUMB_CACHE_ENTRIES)
+    cache_put(THUMB_LRU_CACHE, m_key, jpeg_bytes, MAX_THUMB_CACHE_ENTRIES)
     return build_cached_jpeg_response(request, jpeg_bytes, hit=False)
 
 
@@ -466,7 +466,7 @@ def _resolve_wallpaper_target(
                 status=HTTPStatus.NOT_FOUND, text="No wallpaper configured"
             )
         def_w, def_h = coordinator.wallpaper_dimensions
-        width, height, is_circle, shape_str = _parse_dimensions_and_shape(
+        width, height, is_circle, shape_str = parse_dimensions_and_shape(
             request,
             def_w,
             def_h,
@@ -487,7 +487,7 @@ def _resolve_wallpaper_target(
             return None, web.Response(
                 status=HTTPStatus.NOT_FOUND, text="No wallpaper specified"
             )
-        width, height, is_circle, shape_str = _parse_dimensions_and_shape(
+        width, height, is_circle, shape_str = parse_dimensions_and_shape(
             request, DEFAULT_ART_SIZE, DEFAULT_ART_SIZE, default_circle=False
         )
         verified = sys_obj.url_signer.verify_resource(

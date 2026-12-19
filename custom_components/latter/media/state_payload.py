@@ -17,7 +17,7 @@ from homeassistant.const import (
 from homeassistant.core import HomeAssistant, State
 from homeassistant.util import dt as dt_util
 
-from ..hub_registry import peek_domain_data
+from ..hub_registry import peek_domain_data, resolve_entity_display_name
 from ..protocol_codec import pack_active_media_fields
 from .linking import resolve_ma_counterpart_entity, safe_float
 from .playback import (
@@ -404,7 +404,12 @@ def build_active_media_payload(
     speaker_name = (
         coordinator.device_title
         if snap.is_local_flag
-        else str(snap.attrs.get("friendly_name") or fallback_spk_name)
+        else resolve_entity_display_name(
+            coordinator.hass,
+            snap.state_obj.entity_id,
+            snap.state_obj,
+            fallback=fallback_spk_name,
+        )
     )
     pos_updated_at = _parse_position_updated_at(snap.attrs, snap.m_attrs)
 

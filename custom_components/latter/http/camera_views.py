@@ -48,9 +48,9 @@ from ..coordinator import LatterCoordinator, resolve_coordinator
 from ..hub_registry import get_latter_system
 from ..media_cache import clear_http_caches
 from .proxy_views import (
-    _is_private_or_loopback_client,
-    _parse_dimensions_and_shape,
-    _parse_render_params,
+    is_private_or_loopback_client,
+    parse_dimensions_and_shape,
+    parse_render_params,
 )
 from .signing import camera_allowlist_hash
 
@@ -149,7 +149,7 @@ def _resolve_device_snapshot_target(
         return None, web.Response(
             status=HTTPStatus.NOT_FOUND, text="No camera entity specified"
         )
-    width, height, is_circle, shape_str = _parse_render_params(
+    width, height, is_circle, shape_str = parse_render_params(
         request,
         coordinator,
         default_circle=(coordinator.display_shape == "circle"),
@@ -197,7 +197,7 @@ def _resolve_system_snapshot_target(
         return None, web.Response(
             status=HTTPStatus.NOT_FOUND, text="No camera entity specified"
         )
-    width, height, is_circle, shape_str = _parse_dimensions_and_shape(
+    width, height, is_circle, shape_str = parse_dimensions_and_shape(
         request, _SYSTEM_PREVIEW_W, _SYSTEM_PREVIEW_H, default_circle=False
     )
     if not sys_obj.url_signer.verify_resource(
@@ -237,7 +237,7 @@ class LatterCameraSnapshotView(HomeAssistantView):
         """Handle GET /api/latter/camera/{target_device}?entity_id=camera.front_door&w=466&h=466&shape=circle&fit=contain"""
         if (
             normalize_device_slug(target_device) != "system"
-            and not _is_private_or_loopback_client(request)
+            and not is_private_or_loopback_client(request)
         ):
             return web.Response(
                 status=HTTPStatus.FORBIDDEN,
@@ -304,7 +304,7 @@ def _validate_video_stream_coord(
     hass: HomeAssistant, request: web.Request, target_device: str
 ) -> tuple[LatterCoordinator | None, web.Response | None]:
     """Validate LAN client, coordinator, HMAC `camera_stream:` signature, and video capability."""
-    if not _is_private_or_loopback_client(request):
+    if not is_private_or_loopback_client(request):
         return None, web.Response(
             status=HTTPStatus.FORBIDDEN,
             text="Camera streams require local LAN client",
@@ -559,7 +559,7 @@ def _validate_camera_audio_request(
     hass: HomeAssistant, request: web.Request, target_device: str
 ) -> tuple[_AudioStreamConfig | None, web.Response | None]:
     """Validate LAN client, signature (`camera_audio:...`), allow-list, and device audio traits."""
-    if not _is_private_or_loopback_client(request):
+    if not is_private_or_loopback_client(request):
         return None, web.Response(
             status=HTTPStatus.FORBIDDEN,
             text="Camera audio streams require local LAN client",

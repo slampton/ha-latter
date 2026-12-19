@@ -26,8 +26,8 @@ type ImageCacheKey = tuple[str, int, int, bool, float]
 _IMAGE_CACHE_LOCK: Final = threading.Lock()
 TRANSCODE_SEMAPHORE: Final = threading.BoundedSemaphore(4)
 
-_ARTWORK_LRU_CACHE: OrderedDict[ImageCacheKey, bytes] = OrderedDict()
-_THUMB_LRU_CACHE: OrderedDict[ImageCacheKey, bytes] = OrderedDict()
+ARTWORK_LRU_CACHE: OrderedDict[ImageCacheKey, bytes] = OrderedDict()
+THUMB_LRU_CACHE: OrderedDict[ImageCacheKey, bytes] = OrderedDict()
 _CIRCULAR_MASK_CACHE: OrderedDict[tuple[int, int], tuple[Image.Image, Image.Image]] = (
     OrderedDict()
 )
@@ -79,8 +79,8 @@ def validate_pil_image_dimensions(img: Image.Image) -> None:
 def clear_http_caches() -> None:
     """Clear in-memory LRU caches for artwork, thumbnails, and circular masks under `_IMAGE_CACHE_LOCK`."""
     with _IMAGE_CACHE_LOCK:
-        _ARTWORK_LRU_CACHE.clear()
-        _THUMB_LRU_CACHE.clear()
+        ARTWORK_LRU_CACHE.clear()
+        THUMB_LRU_CACHE.clear()
         _CIRCULAR_MASK_CACHE.clear()
 
 
@@ -149,8 +149,8 @@ def cache_for_dims(
 ) -> tuple[OrderedDict[ImageCacheKey, bytes], int]:
     """Select the 128-entry thumbnail cache (`<= 240 px`) or 24-entry full-size art cache."""
     if max(int(width), int(height)) <= THUMB_CACHE_MAX_DIM:
-        return _THUMB_LRU_CACHE, MAX_THUMB_CACHE_ENTRIES
-    return _ARTWORK_LRU_CACHE, MAX_ART_CACHE_ENTRIES
+        return THUMB_LRU_CACHE, MAX_THUMB_CACHE_ENTRIES
+    return ARTWORK_LRU_CACHE, MAX_ART_CACHE_ENTRIES
 
 
 def cache_get(
@@ -182,7 +182,7 @@ def evict_wallpaper_lru_cache(source_id: str) -> None:
     """Thread-safely evict all cached full-size and thumbnail entries for a deleted or recropped photo."""
     prefix = f"wp:{source_id}"
     with _IMAGE_CACHE_LOCK:
-        for cache in (_ARTWORK_LRU_CACHE, _THUMB_LRU_CACHE):
+        for cache in (ARTWORK_LRU_CACHE, THUMB_LRU_CACHE):
             stale_keys = [
                 k for k in cache if k[0] == prefix or k[0].startswith(f"{prefix}:")
             ]

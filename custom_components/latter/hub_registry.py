@@ -146,7 +146,43 @@ def is_media_position_only_tick(
     )
 
 
-def _is_irrelevant_registry_update(event_type: str, data: object) -> bool:
+def resolve_entity_display_name(
+    hass: HomeAssistant | None,
+    entity_id: str,
+    state: State | Any | None = None,
+    reg_entry: er.RegistryEntry | None = None,
+    *,
+    fallback: str | None = None,
+) -> str:
+    """Resolve a human-readable display name for an entity using HA 2026.12 state + registry conventions.
+
+    Checks explicit `friendly_name` / non-entity-id `state.name` first, then falls back to
+    `EntityRegistry` (`name` / `original_name`) before falling back to `fallback` or `entity_id`.
+    """
+    st_obj = state if state is not None else (hass.states.get(entity_id) if hass is not None else None)
+    if st_obj is not None:
+        attrs = getattr(st_obj, "attributes", None)
+        if isinstance(attrs, Mapping):
+            raw_fn = attrs.get("friendly_name")
+            if isinstance(raw_fn, str) and raw_fn.strip():
+                return raw_fn.strip()
+        raw_name = getattr(st_obj, "name", None)
+        if isinstance(raw_name, str) and raw_name.strip() and raw_name.strip() != entity_id:
+            return raw_name.strip()
+    entry = reg_entry
+    if entry is None and hass is not None:
+        try:
+            entry = er.async_get(hass).async_get(entity_id)
+        except (KeyError, AttributeError, TypeError):
+            entry = None
+    if entry is not None:
+        reg_lbl = str(entry.name or entry.original_name or "").strip()
+        if reg_lbl:
+            return reg_lbl
+    return fallback if fallback is not None else entity_id
+
+
+def is_irrelevant_registry_update(event_type: str, data: object) -> bool:
     if not isinstance(data, Mapping) or data.get("action") != "update":
         return False
     changes = data.get("changes")
@@ -341,7 +377,7 @@ class AreaStateIndex:
         """Mark index dirty, invalidate bound-device cache, and coalesce rebuild/notifications."""
         data = getattr(event, "data", None)
         event_type = str(getattr(event, "event_type", "") or "")
-        if _is_irrelevant_registry_update(event_type, data):
+        if is_irrelevant_registry_update(event_type, data):
             return
         self._registry_rev += 1
         domain_data = peek_domain_data(self.hass)

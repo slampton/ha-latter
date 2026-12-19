@@ -13,7 +13,7 @@ from homeassistant.const import ATTR_ENTITY_ID, STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
-from .hub_registry import get_area_state_index
+from .hub_registry import get_area_state_index, resolve_entity_display_name
 from .media.playback import (
     VOLUME_MUTE_FLAG,
     VOLUME_SET_FLAG,
@@ -359,13 +359,13 @@ def resolve_remote_slot_pair(hass: HomeAssistant, configured_entity_id: str | No
     dev_name = ""
     if entry and entry.device_id and (dev := dev_reg.async_get(entry.device_id)) is not None:
         dev_name = str(dev.name_by_user or dev.name or "")
-    friendly = str(
-        (primary_state.attributes.get("friendly_name") if primary_state else None)
-        or (state_obj.attributes.get("friendly_name") if state_obj else None)
-        or (entry.name if entry else None)
-        or (entry.original_name if entry else None)
-        or dev_name
-        or ent_id
+    primary_name = (
+        resolve_entity_display_name(hass, mp_ent, primary_state, fallback="")
+        if primary_state is not None and mp_ent
+        else ""
+    )
+    friendly = primary_name or resolve_entity_display_name(
+        hass, ent_id, state_obj, entry, fallback=dev_name or ent_id
     )
     area_id = get_area_state_index(hass).resolve_entity_area_id(ent_id) or ""
     return {
@@ -483,15 +483,12 @@ def _resolve_slot_volume_target(coord: Any, slot_info: Mapping[str, str]) -> tup
 
 
 def _resolve_remote_volume_override_name(hass: HomeAssistant, entity_id: str) -> str:
-    st = hass.states.get(entity_id)
-    friendly = st.attributes.get("friendly_name") if st is not None else None
-    if not friendly:
-        entry = er.async_get(hass).async_get(entity_id)
-        if entry is not None:
-            friendly = entry.name or entry.original_name
-    if not friendly:
-        friendly = entity_id.split(".", 1)[-1].replace("_", " ").title()
-    return str(friendly)[:_REMOTE_LABEL_MAX]
+    friendly = resolve_entity_display_name(
+        hass,
+        entity_id,
+        fallback=entity_id.split(".", 1)[-1].replace("_", " ").title(),
+    )
+    return friendly[:_REMOTE_LABEL_MAX]
 
 
 def _remote_fallback_caps(hass: HomeAssistant, slot_info: Mapping[str, str]) -> int:
