@@ -55,37 +55,13 @@ _NETWORK_KEYWORDS: Final[tuple[str, ...]] = (
     "safe_mode",
 )
 
-UNIVERSAL_SECTION_META: Final[tuple[tuple[str, str, str], ...]] = (
-    (
-        "voice",
-        "Voice assistant",
-        "Wake word models, microphone mute, and voice detection sensitivity.",
-    ),
-    (
-        "music",
-        "Music & media",
-        "Media player entity and library, artist, album, and podcast sorting options.",
-    ),
-    (
-        "battery",
-        "Battery & power",
-        "Battery charge level, charging status, PMIC voltage, and internal temperature.",
-    ),
-    (
-        "network",
-        "Network & diagnostics",
-        "Wi-Fi signal strength, IP/MAC address, status sensors, and firmware updates.",
-    ),
-    (
-        "actions",
-        "Device actions",
-        "One-tap restart, hibernate, refresh, and maintenance triggers.",
-    ),
-    (
-        "other",
-        "General & custom entities",
-        "Additional sensors, switches, and custom project entities.",
-    ),
+UNIVERSAL_SECTION_META: Final[tuple[tuple[str, str], ...]] = (
+    ("voice", "Voice assistant"),
+    ("music", "Music & media"),
+    ("battery", "Battery & power"),
+    ("network", "Network & diagnostics"),
+    ("actions", "Device actions"),
+    ("other", "General & custom entities"),
 )
 
 _DOMAIN_SORT_ORDER: Final[dict[str, int]] = {
@@ -155,17 +131,6 @@ def classify_esphome_entity_section(
         friendly_name.strip().lower(),
         ent_suffix,
     )
-
-
-def present_section_ids(sections: object) -> set[str]:
-    """Return the IDs of the Device's entity sections that hold at least one entity."""
-    if not isinstance(sections, (list, tuple)):
-        return set()
-    return {
-        str(sec.get("id"))
-        for sec in sections
-        if isinstance(sec, dict) and sec.get("id") and sec.get("items")
-    }
 
 
 def _build_esphome_device_meta(
@@ -265,7 +230,7 @@ def get_esphome_device_entities(
     dev_meta = _build_esphome_device_meta(hass, target_device_id, device_slug)
 
     sections_map: dict[str, list[dict[str, Any]]] = {
-        sec_id: [] for sec_id, _title, _desc in UNIVERSAL_SECTION_META
+        sec_id: [] for sec_id, _title in UNIVERSAL_SECTION_META
     }
     dev_prefix = dev_meta["name"].strip()
     slug_words = device_slug.strip().replace("_", " ").replace("-", " ")
@@ -284,27 +249,12 @@ def get_esphome_device_entities(
         sections_map.setdefault(sec_id, []).append(item)
 
     sections_list: list[dict[str, Any]] = []
-    for sec_id, sec_title, sec_desc in UNIVERSAL_SECTION_META:
-        if sec_id == "other":
-            continue
+    for sec_id, sec_title in UNIVERSAL_SECTION_META:
         sec_items = sections_map.get(sec_id, [])
         if not sec_items:
             continue
         sec_items.sort(key=lambda x: x["_sort"])
         for it in sec_items:
             it.pop("_sort", None)
-        sections_list.append({"id": sec_id, "title": sec_title, "description": sec_desc, "items": sec_items})
-
-    if other_items := sections_map.get("other", []):
-        other_items.sort(key=lambda x: x["_sort"])
-        for it in other_items:
-            it.pop("_sort", None)
-        sections_list.append(
-            {
-                "id": "other",
-                "title": "General & custom entities",
-                "description": "Additional sensors, switches, and custom project entities (spillover).",
-                "items": other_items,
-            }
-        )
+        sections_list.append({"id": sec_id, "title": sec_title, "items": sec_items})
     return {"device": dev_meta, "sections": sections_list}

@@ -74,6 +74,16 @@ export const WALLPAPER_ROTATION_OPTIONS: ReadonlyArray<{ value: number; label: s
   { value: 1440, label: "Once a day" },
 ];
 
+export function localizedRotationLabel(
+  translate: (key: StudioTranslationKey) => string,
+  minutes: number,
+  fallback: string,
+): string {
+  const key = `dev_display.rot_${minutes}` as StudioTranslationKey;
+  const translated = translate(key);
+  return translated === key ? fallback : translated;
+}
+
 type HassI18nCapable = HomeAssistant & {
   localize?: (key: string, placeholders?: Record<string, string | number>) => string;
   formatEntityState?: (stateObj: HassEntityState, state?: string) => string;

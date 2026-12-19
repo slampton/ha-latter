@@ -143,6 +143,7 @@ Presence modes, set per Area in Studio (**System → BLE & Area Presence → Are
 | `any_or` | Occupied if BLE **or** any selected sensor is active |
 | `ble_only` | BLE presence only |
 | `ble_and_sensor` | Requires BLE **and** an active physical sensor (where the Area has sensors; fails closed to `off` if configured physical sensors are `unavailable` or `unknown`) |
+| `sensor_only` | Physical presence/motion sensors only (ignores BLE; ideal for Areas without Bluetooth proxies or for non-BLE occupancy tracking) |
 
 > The weighted score is a transparent additive rule—not an opaque Bayesian network—so every transition can be inspected directly from entity attributes.
 

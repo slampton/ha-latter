@@ -83,17 +83,17 @@ class CuratedSensorAndPlatformTests(unittest.TestCase):
         )
         self.assertTrue(hasattr(light, "LatterScreenLight"))
         self.assertTrue(hasattr(switch, "LatterScreensaverSwitch"))
-        self.assertTrue(hasattr(switch, "LatterDoNotDisturbSwitch"))
+        self.assertTrue(hasattr(switch, "LatterPrefSwitch"))
         self.assertTrue(hasattr(button, "LatterDismissAlertButton"))
         self.assertFalse(hasattr(button, "LatterActivateScreensaverButton"))
         # Gold entity-category: screen light, device switches, config selects/number, and identify button are CONFIG
         for cfg_cls in (
             light.LatterScreenLight,
-            switch.LatterBedtimeModeSwitch,
-            switch.LatterDoNotDisturbSwitch,
+            switch.LatterPrefSwitch,
+            switch.LatterOptionSwitch,
             switch.LatterScreensaverSwitch,
             select.LatterDeviceGroupSelect,
-            select.LatterWakeWordModeSelect,
+            select.LatterPrefSelect,
             number.LatterAlertVolumeNumber,
             button.LatterFindMyDeviceButton,
         ):
@@ -145,12 +145,12 @@ class ServiceSourceTests(unittest.TestCase):
         self.assertEqual(self.SRC.count("target_kind("), 2, "notify and intercom_broadcast both classify targets")
 
     def test_intercom_device_target_must_resolve(self) -> None:
-        helper_body = self.SRC.split("def _resolve_occupied_area_ids(", 1)[1].split("\nasync def ", 1)[0]
+        helper_body = self.SRC.split("def resolve_occupied_area_ids(", 1)[1].split("\nasync def ", 1)[0]
         self.assertIn("resolve_person_area_and_distance(hass, target_low)", helper_body)
-        body = self.SRC.split("async def _async_execute_intercom_broadcast", 1)[1].split("\ndef ", 1)[0]
+        body = self.SRC.split("async def async_execute_intercom_broadcast", 1)[1].split("\ndef ", 1)[0]
         self.assertIn("resolve_coordinator_by_target(hass, raw_target)", body)
         self.assertIn('scoped_mode = kind in ("occupied_areas", "person")', body)
-        self.assertIn("_resolve_occupied_area_ids(", body)
+        self.assertIn("resolve_occupied_area_ids(", body)
 
     def test_target_speakers_schema_is_media_player_entities(self) -> None:
         self.assertRegex(

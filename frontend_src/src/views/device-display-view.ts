@@ -18,7 +18,7 @@ import {
   renderSwitchRow,
 } from "../components/controls.js";
 import {
-  type StudioTranslationKey,
+  localizedRotationLabel,
   WALLPAPER_ROTATION_OPTIONS,
 } from "../i18n/index.js";
 import { html, live, nothing, type TemplateResult } from "../lib/lit.js";
@@ -34,21 +34,8 @@ import {
   fmtNumber,
   formatCatalogEntityLabel,
   isValidHexColor,
+  parseBoolPref,
 } from "../utils/format.js";
-
-function rotationLabel(store: StudioStore, minutes: number, fallback: string): string {
-  const key = `dev_display.rot_${minutes}` as StudioTranslationKey;
-  const translated = store.t(key);
-  return translated === key ? fallback : translated;
-}
-
-function parseBoolPref(raw: unknown, fallback: boolean): boolean {
-  if (raw === undefined || raw === null) return fallback;
-  if (typeof raw === "string") {
-    return !["", "0", "false", "off", "disabled"].includes(raw.trim().toLowerCase());
-  }
-  return Boolean(raw);
-}
 
 function describePoolSummary(
   store: StudioStore,
@@ -519,7 +506,7 @@ export function renderDeviceDisplayView(store: StudioStore): TemplateResult {
                                 value=${String(opt.value)}
                                 .selected=${live(opt.value === ssCycle)}
                               >
-                                ${rotationLabel(store, opt.value, opt.label)}
+                                ${localizedRotationLabel((k) => store.t(k), opt.value, opt.label)}
                               </option>`,
                             )}
                           </select>`,
@@ -969,7 +956,7 @@ export function renderDeviceDisplayView(store: StudioStore): TemplateResult {
                           value=${String(opt.value)}
                           .selected=${live(opt.value === wpCycle)}
                         >
-                          ${rotationLabel(store, opt.value, opt.label)}
+                          ${localizedRotationLabel((k) => store.t(k), opt.value, opt.label)}
                         </option>`,
                       )}
                     </select>`,

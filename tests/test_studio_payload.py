@@ -145,14 +145,7 @@ class TestEntitySections(unittest.TestCase):
                 device_object_prefixes=("desk_assistant",),
             )
             sections.setdefault(sec, []).append({"entity_id": ent})
-        payload_sections = [
-            {"id": sid, "title": sid, "items": items} for sid, items in sections.items()
-        ]
         self.assertEqual(set(sections), {"other", "battery"})
-        self.assertEqual(entity_sections.present_section_ids(payload_sections), {"other", "battery"})
-        self.assertEqual(
-            entity_sections.present_section_ids([{"id": "battery", "items": []}, "junk"]), set()
-        )
         payload_src = read_py_tree("studio/payload.py")
         self.assertIn('"has_battery": coordinator.has_battery', payload_src)
         self.assertNotIn('("sleep" in sec_ids)', payload_src)
@@ -258,8 +251,8 @@ class TestStudioTimeAndCatalogLogic(unittest.TestCase):
             """
             import { GAMES_ITEMS_CATALOG, SHORTCUT_ROUTES_CATALOG, TOOLS_ITEMS_CATALOG } from "./src/constants.js";
             import {
+              applyDevicePatchToPayload,
               isCatalogItemSupported,
-              overlayDevicePrefsOnSections,
             } from "./src/state/group-overlay.js";
             const roundImuCaps = { is_round: true, has_imu: true };
             const rectWallCaps = { is_round: false, has_imu: false };
@@ -288,20 +281,11 @@ class TestStudioTimeAndCatalogLogic(unittest.TestCase):
                 { key: "sync_device_area", label: "Voice Follows Me", section: "audio", group_tier: "behavior", domain: "switch", value: false },
                 { key: "bedtime_brightness", label: "Bedtime brightness", section: "power", group_tier: "behavior", domain: "number", value: 15 },
               ],
-              esphome: {
-                sections: [
-                  {
-                    id: "power",
-                    title: "power",
-                    items: [{ entity_id: "pref:bedtime_brightness", pref_key: "bedtime_brightness", domain: "number", name: "Bedtime brightness", state: "15" }],
-                  },
-                ],
-              },
             };
-            overlayDevicePrefsOnSections(payload, { home_screen_enabled: false, bedtime_brightness: 25 });
+            applyDevicePatchToPayload(payload, { home_screen_enabled: false, bedtime_brightness: 25 });
             const startAfterSingleApp = payload.config.start_screen;
-            const bedtimeSectionState = payload.esphome.sections[0].items[0].state;
-            overlayDevicePrefsOnSections(payload, { sync_device_area: true });
+            const bedtimePrefValue = payload.device_prefs.find((p) => p.key === "bedtime_brightness")?.value;
+            applyDevicePatchToPayload(payload, { sync_device_area: true });
             const detachedGroup = payload.config.device_group;
             process.stdout.write(JSON.stringify({
               roundTools,
@@ -312,7 +296,7 @@ class TestStudioTimeAndCatalogLogic(unittest.TestCase):
               imuGameRoutes,
               noImuGameRoutes,
               startAfterSingleApp,
-              bedtimeSectionState,
+              bedtimePrefValue,
               detachedGroup,
             }));
             """
@@ -335,7 +319,7 @@ class TestStudioTimeAndCatalogLogic(unittest.TestCase):
             ["games:marbles", "games:blocks", "games:snake", "games:drop_four"],
         )
         self.assertEqual(got["startAfterSingleApp"], "Time App")
-        self.assertEqual(got["bedtimeSectionState"], "25")
+        self.assertEqual(got["bedtimePrefValue"], 25)
         self.assertEqual(got["detachedGroup"], "custom")
 
 

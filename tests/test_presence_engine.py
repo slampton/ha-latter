@@ -1388,12 +1388,14 @@ async def test_ble_tracker_targets_matching_rpa_pruning_and_entity_fallbacks(
         payload = IBEACON_PREFIX + bytes.fromhex(sample_hex) + (42).to_bytes(2, "big") + (999).to_bytes(2, "big")
         assert trk_pool._matches_ibeacon_payload(payload) is True
 
-        # Bad ref_power string, set_area_signatures, set_ref_power
+        # Bad ref_power string, area_signatures, ref_power_dbm
         trk_pool.configure_spatial_engine(ref_power_dbm="invalid-ref", re_evaluate=False)
         assert trk_pool._configured_ref_power_dbm is None
-        trk_pool.set_area_signatures({"kitchen": {"scanners": {"AA:BB:CC:00:00:22": {"mean": -60.0, "std": 3.5, "n": 3}}}})
+        trk_pool.configure_spatial_engine(
+            area_signatures={"kitchen": {"scanners": {"AA:BB:CC:00:00:22": {"mean": -60.0, "std": 3.5, "n": 3}}}}
+        )
         assert "kitchen" in trk_pool._area_signatures
-        trk_pool.set_ref_power(-62.0)
+        trk_pool.configure_spatial_engine(ref_power_dbm=-62.0)
         assert trk_pool._configured_ref_power_dbm == -62.0
 
         # note_ble_radio_active & reset_for_device_wake (recent packet) while is_away=True notify occupancy listeners
@@ -1512,8 +1514,8 @@ async def test_ble_tracker_scoring_calibration_and_commit_edge_cases(
 
         # Early MAC discovery when _target_mac_ints was empty on first packet
         tracker._target_mac_ints.clear()
-        tracker.set_area_signatures(
-            {
+        tracker.configure_spatial_engine(
+            area_signatures={
                 "patio": {"scanners": {"99:88:77:66:55:44": {"mean": -62.0, "std": 3.5, "n": 5}}},
                 "garage": {"scanners": {"77:77:77:77:77:77": {"mean": -60.0, "std": 3.5, "n": 5}}},
             }
@@ -1561,7 +1563,7 @@ async def test_ble_tracker_scoring_calibration_and_commit_edge_cases(
         assert tracker.closest_scanner == "AA:BB:CC:00:00:33"
 
         # Weak decayed score (< MIN_WINNING_RSSI_DBM = -88.0) -> decide_area returns None -> survey delta emitted
-        tracker.set_area_signatures({})
+        tracker.configure_spatial_engine(area_signatures={})
         tracker._scanner_states.clear()
         tracker.current_area_id = None
         survey_events.clear()

@@ -71,14 +71,6 @@ class BrowseSlotOptions(TypedDict, total=False):
     items_offset: int
 
 
-class CalendarWindowOptions(TypedDict, total=False):
-    """Keyword options for `async_push_calendar_window`."""
-
-    days: int
-    start_date_raw: str
-    end_date_raw: str
-
-
 class IntercomBroadcastResult(TypedDict):
     """Return payload for `async_execute_intercom_broadcast`."""
 
@@ -455,7 +447,7 @@ def _filter_broadcast_speakers(
     return filtered
 
 
-def _resolve_occupied_area_ids(
+def resolve_occupied_area_ids(
     hass: HomeAssistant, kind: str, target_low: str
 ) -> set[str]:
     """Return the set of occupied area_ids for 'occupied_areas' or a 'person.*' target."""
@@ -529,7 +521,7 @@ async def async_push_active_area_entities(
     )
 
 
-async def _async_execute_intercom_broadcast(
+async def async_execute_intercom_broadcast(
     hass: HomeAssistant,
     data: Mapping[str, object],
     *,
@@ -580,7 +572,7 @@ async def _async_execute_intercom_broadcast(
                 translation_domain=DOMAIN,
                 translation_key="no_broadcast_speakers",
             )
-        occupied_areas = _resolve_occupied_area_ids(hass, kind, target_low)
+        occupied_areas = resolve_occupied_area_ids(hass, kind, target_low)
         matched_speakers = _match_occupied_area_speakers(
             hass, configured_pool, occupied_areas
         )
@@ -620,26 +612,6 @@ def is_coord_in_quiet_mode(coord: LatterCoordinator) -> bool:
     if bool(coord.get_device_pref("bedtime_active")):
         return True
     return bool(coord.do_not_disturb)
-
-
-async def async_push_calendar_window(
-    hass: HomeAssistant,
-    coord: LatterCoordinator,
-    *,
-    req_id: int = 0,
-    **opts: Unpack[CalendarWindowOptions],
-) -> None:
-    """Delegate calendar window fetch & chunk push directly to `coord.async_push_calendar_window`."""
-    _ = hass
-    start_raw = str(opts.get("start_date_raw", "") or "")
-    end_raw = str(opts.get("end_date_raw", "") or "")
-    days = int(opts.get("days", _DEFAULT_CALENDAR_WINDOW_DAYS) or _DEFAULT_CALENDAR_WINDOW_DAYS)
-    await coord.async_push_calendar_window(
-        req_id=req_id,
-        start_date_raw=start_raw,
-        end_date_raw=end_raw,
-        days=days,
-    )
 
 
 _RRULE_RE = re.compile(
@@ -820,9 +792,7 @@ async def async_execute_calendar_create_event(
     win_start_raw, win_end_raw = _resolve_post_create_window(
         coord.last_cal_window, dtstart_val, dtend_val
     )
-    await async_push_calendar_window(
-        hass,
-        coord,
+    await coord.async_push_calendar_window(
         start_date_raw=win_start_raw,
         end_date_raw=win_end_raw,
     )
@@ -878,13 +848,7 @@ async def async_execute_calendar_delete_event(
         exclude_subentry_id=coord.subentry_id
     )
     prev_win = coord.last_cal_window
-    await async_push_calendar_window(
-        hass,
-        coord,
+    await coord.async_push_calendar_window(
         start_date_raw=prev_win[0].isoformat() if prev_win else "",
         end_date_raw=prev_win[1].isoformat() if prev_win else "",
     )
-
-
-resolve_occupied_area_ids = _resolve_occupied_area_ids
-async_execute_intercom_broadcast = _async_execute_intercom_broadcast

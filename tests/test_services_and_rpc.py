@@ -72,7 +72,6 @@ from custom_components.latter.services.rpc_slots import (
     async_execute_calendar_delete_event,
     async_execute_intercom_broadcast,
     async_push_browse_slots,
-    async_push_calendar_window,
     parse_bool,
     parse_int,
     parse_opt_float,
@@ -389,19 +388,19 @@ async def test_rpc_slots_calendar_window_and_crud_edge_cases(
         "pocket_assistant_latter_set_calendar_view",
         lambda call: cal_view_calls.append(dict(call.data)),
     )
-    await async_push_calendar_window(hass, coord, req_id=1)
+    await coord.async_push_calendar_window(req_id=1)
     assert coord.last_cal_window is not None
     assert coord.last_cal_window[0] == today - timedelta(days=35)
     assert coord.last_cal_window[1] == today + timedelta(days=62)
 
     far_start = today + timedelta(days=200)
-    await async_push_calendar_window(
-        hass, coord, req_id=2, start_date_raw=far_start.isoformat(), end_date_raw=""
+    await coord.async_push_calendar_window(
+        req_id=2, start_date_raw=far_start.isoformat(), end_date_raw=""
     )
     assert coord.last_cal_window == (far_start, far_start + timedelta(days=62))
 
-    await async_push_calendar_window(
-        hass, coord, req_id=3, start_date_raw="2026-01-01", end_date_raw="2027-01-01"
+    await coord.async_push_calendar_window(
+        req_id=3, start_date_raw="2026-01-01", end_date_raw="2027-01-01"
     )
     assert coord.last_cal_window == (
         date(2026, 1, 1),
@@ -414,11 +413,11 @@ async def test_rpc_slots_calendar_window_and_crud_edge_cases(
         raise RuntimeError("calendar view push failed")
 
     mock_service(hass, "esphome", "pocket_assistant_latter_set_calendar_view", _fail_cal_view)
-    await async_push_calendar_window(hass, coord, req_id=4)
+    await coord.async_push_calendar_window(req_id=4)
 
     # 3. Missing calendar view service returns early cleanly
     hass.services.async_remove("esphome", "pocket_assistant_latter_set_calendar_view")
-    await async_push_calendar_window(hass, coord, req_id=5)
+    await coord.async_push_calendar_window(req_id=5)
     mock_service(hass, "esphome", "pocket_assistant_latter_set_calendar_view")
 
     # 4. Calendar CRUD: read-only rejection and no-writable-calendar early return

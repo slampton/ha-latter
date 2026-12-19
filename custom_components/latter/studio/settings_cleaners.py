@@ -8,87 +8,42 @@ import re
 from typing import Any, Final, TypedDict
 import uuid
 
-from ..presence.ble_math import extract_signature_spots
+from ..presence.ble_math import (
+    BLE_ATTEN_MAX as BLE_ATTENUATION_MAX,
+    BLE_ATTEN_MIN as BLE_ATTENUATION_MIN,
+    BLE_AWAY_MAX_S as BLE_AWAY_TIMEOUT_MAX_S,
+    BLE_AWAY_MIN_S as BLE_AWAY_TIMEOUT_MIN_S,
+    BLE_OFFSET_MAX_DB,
+    BLE_OFFSET_ZERO_EPS,
+    BLE_RADIUS_MAX_M as BLE_MAX_RADIUS_MAX_M,
+    BLE_RADIUS_MIN_M as BLE_MAX_RADIUS_MIN_M,
+    BLE_REF_MAX_DBM as BLE_REF_POWER_MAX_DBM,
+    BLE_REF_MIN_DBM as BLE_REF_POWER_MIN_DBM,
+    BLE_VEL_MAX_MPS as BLE_MAX_VELOCITY_MAX_MPS,
+    BLE_VEL_MIN_MPS as BLE_MAX_VELOCITY_MIN_MPS,
+    DWELL_MAX_S,
+    DWELL_MIN_S,
+    extract_signature_spots,
+)
 from ..protocol_specs import (
-    ACTIVITY_SOURCE_KEYS as ACTIVITY_SOURCE_KEYS,
-    ACTIVITY_SOURCES_CATALOG as ACTIVITY_SOURCES_CATALOG,
-    AREA_CATEGORIES_CATALOG as AREA_CATEGORIES_CATALOG,
-    AREA_CATEGORY_TOKENS as AREA_CATEGORY_TOKENS,
-    DEFAULT_ACTIVITY_SOURCES as DEFAULT_ACTIVITY_SOURCES,
-    DEFAULT_ALARMS_SUMMARY as DEFAULT_ALARMS_SUMMARY,
-    DEFAULT_AREA_CATEGORIES as DEFAULT_AREA_CATEGORIES,
-    DEFAULT_DOCK_ROUTES as DEFAULT_DOCK_ROUTES,
-    DEFAULT_GAMES_ITEMS as DEFAULT_GAMES_ITEMS,
-    DEFAULT_HOME_CATEGORIES as DEFAULT_HOME_CATEGORIES,
-    DEFAULT_TOOLS_ITEMS as DEFAULT_TOOLS_ITEMS,
-    DEVICE_PREF_KEYS as DEVICE_PREF_KEYS,
-    DEVICE_PREF_SPEC_MAP as DEVICE_PREF_SPEC_MAP,
-    DEVICE_PREF_SPECS as DEVICE_PREF_SPECS,
-    GAMES_ITEM_TOKENS as GAMES_ITEM_TOKENS,
-    GAMES_ITEMS_CATALOG as GAMES_ITEMS_CATALOG,
-    GLASS_STYLE_OPTIONS as GLASS_STYLE_OPTIONS,
-    HOME_CATEGORIES_CATALOG as HOME_CATEGORIES_CATALOG,
-    HOME_CATEGORY_TOKENS as HOME_CATEGORY_TOKENS,
-    MAX_DOCK_ITEMS as MAX_DOCK_ITEMS,
-    MAX_GRID_COLS as MAX_GRID_COLS,
-    MAX_GRID_PAGES as MAX_GRID_PAGES,
-    MAX_GRID_ROWS as MAX_GRID_ROWS,
-    MAX_PINNED_ITEMS as MAX_PINNED_ITEMS,
-    MAX_PINNED_PAGE_TITLES as MAX_PINNED_PAGE_TITLES,
-    MAX_WORLD_CLOCKS as MAX_WORLD_CLOCKS,
-    PINNED_PAGE_TITLE_MAX as PINNED_PAGE_TITLE_MAX,
-    RETURN_TO_HOME_TIMEOUT_OPTIONS as RETURN_TO_HOME_TIMEOUT_OPTIONS,
-    SHORTCUT_ACCENT_TOKENS as SHORTCUT_ACCENT_TOKENS,
-    SHORTCUT_ACCENTS_CATALOG as SHORTCUT_ACCENTS_CATALOG,
-    SHORTCUT_BADGE_STYLE_TOKENS as SHORTCUT_BADGE_STYLE_TOKENS,
-    SHORTCUT_BADGE_STYLES_CATALOG as SHORTCUT_BADGE_STYLES_CATALOG,
-    SHORTCUT_DOMAIN_ACTION_SETS as SHORTCUT_DOMAIN_ACTION_SETS,
-    SHORTCUT_DOMAIN_ACTIONS as SHORTCUT_DOMAIN_ACTIONS,
-    SHORTCUT_LABEL_MAX as SHORTCUT_LABEL_MAX,
-    SHORTCUT_ROUTE_MAP as SHORTCUT_ROUTE_MAP,
-    SHORTCUT_ROUTE_TOKENS as SHORTCUT_ROUTE_TOKENS,
-    SHORTCUT_ROUTES_CATALOG as SHORTCUT_ROUTES_CATALOG,
-    SHORTCUT_SUPPORTED_DOMAINS as SHORTCUT_SUPPORTED_DOMAINS,
-    START_SCREEN_OPTIONS as START_SCREEN_OPTIONS,
-    TOOLS_ITEM_TOKENS as TOOLS_ITEM_TOKENS,
-    TOOLS_ITEMS_CATALOG as TOOLS_ITEMS_CATALOG,
-    WAKE_WORD_MODE_OPTIONS as WAKE_WORD_MODE_OPTIONS,
-    WORLD_CLOCK_CATALOG as WORLD_CLOCK_CATALOG,
-    WORLD_CLOCK_CATALOG_MAP as WORLD_CLOCK_CATALOG_MAP,
-    WORLD_CLOCK_ZONES as WORLD_CLOCK_ZONES,
-    DevicePrefSpec as DevicePrefSpec,
-    ShortcutItemDict as ShortcutItemDict,
-    default_city_for_iana as default_city_for_iana,
-    default_dock_items as default_dock_items,
-    get_cached_zoneinfo as get_cached_zoneinfo,
-    humanize_device_model_label as humanize_device_model_label,
-    is_valid_iana_zone as is_valid_iana_zone,
-    normalize_activity_sources as normalize_activity_sources,
-    normalize_alarms_summary as normalize_alarms_summary,
-    normalize_area_categories as normalize_area_categories,
-    normalize_dock_items as normalize_dock_items,
-    normalize_games_items as normalize_games_items,
-    normalize_home_categories as normalize_home_categories,
-    normalize_mdi_icon as normalize_mdi_icon,
-    normalize_pinned_items as normalize_pinned_items,
-    normalize_pinned_page_titles as normalize_pinned_page_titles,
-    normalize_screensaver_brightness as normalize_screensaver_brightness,
-    normalize_shortcut_accent as normalize_shortcut_accent,
-    normalize_shortcut_badge_style as normalize_shortcut_badge_style,
-    normalize_shortcut_item as normalize_shortcut_item,
-    normalize_tools_items as normalize_tools_items,
-    normalize_world_clocks_spec as normalize_world_clocks_spec,
-    parse_area_categories as parse_area_categories,
-    parse_games_items as parse_games_items,
-    parse_home_categories as parse_home_categories,
-    parse_tools_items as parse_tools_items,
-    parse_world_clocks_spec as parse_world_clocks_spec,
-    resolve_device_pref_value as resolve_device_pref_value,
-    sanitize_clock_label as sanitize_clock_label,
-    sanitize_shortcut_label as sanitize_shortcut_label,
-    snap_calendar_lookahead_days as snap_calendar_lookahead_days,
-    tile_grid_dims_for_screen as tile_grid_dims_for_screen,
-    warm_timezone_cache as warm_timezone_cache,
+    DEVICE_PREF_KEYS,
+    DEVICE_PREF_SPECS,
+    DevicePrefSpec,
+    ShortcutItemDict,
+    normalize_activity_sources,
+    normalize_alarms_summary,
+    normalize_area_categories,
+    normalize_dock_items,
+    normalize_games_items,
+    normalize_home_categories,
+    normalize_pinned_items,
+    normalize_pinned_page_titles,
+    normalize_screensaver_brightness,
+    normalize_tools_items,
+    normalize_world_clocks_spec,
+    resolve_device_pref_value,
+    sanitize_clock_label,
+    snap_calendar_lookahead_days,
 )
 
 # ---------------------------------------------------------------------------
@@ -259,22 +214,10 @@ MAX_CUSTOM_COLOR_NAME_LEN: Final = 48
 MAX_ANNOUNCE_TITLE_LEN: Final = 64
 MAX_ANNOUNCE_MESSAGE_LEN: Final = 500
 MAX_IGNORED_DISCOVERED: Final = 100
-DWELL_MIN_S: Final = 3
-DWELL_MAX_S: Final = 60
 DEFAULT_BLE_ATTENUATION: Final = 2.2
-BLE_ATTENUATION_MIN: Final = 1.5
-BLE_ATTENUATION_MAX: Final = 4.5
 DEFAULT_BLE_MAX_RADIUS_M: Final = 12.0
-BLE_MAX_RADIUS_MIN_M: Final = 2.0
-BLE_MAX_RADIUS_MAX_M: Final = 50.0
 DEFAULT_BLE_MAX_VELOCITY_MPS: Final = 3.5
-BLE_MAX_VELOCITY_MIN_MPS: Final = 0.5
-BLE_MAX_VELOCITY_MAX_MPS: Final = 15.0
 DEFAULT_BLE_AWAY_TIMEOUT_S: Final = 180
-BLE_AWAY_TIMEOUT_MIN_S: Final = 30
-BLE_AWAY_TIMEOUT_MAX_S: Final = 900
-BLE_REF_POWER_MIN_DBM: Final = -90
-BLE_REF_POWER_MAX_DBM: Final = -30
 NOISE_REDUCTION_LEVELS: Final[tuple[str, ...]] = ("strong", "light", "off")
 DEFAULT_NOISE_REDUCTION: Final = "strong"
 SECURITY_PIN_POLICIES: Final[tuple[str, ...]] = ("auto", "allow", "require_pin", "block")
@@ -922,7 +865,6 @@ def clean_system_settings(incoming: Mapping[str, object]) -> dict[str, SettingVa
 
 
 _MAX_SCANNER_OFFSETS: Final = 64
-_SCANNER_OFFSET_ABS_MAX: Final = 25.0
 _MAX_BACKUP_AREAS: Final = 128
 _MAX_BACKUP_DEVICE_GROUPS: Final = 32
 _GROUP_ID_RE: Final = re.compile(r"^[a-z0-9_-]{1,48}$")
@@ -944,8 +886,8 @@ def _clean_ble_scanner_offsets(raw: object) -> dict[str, float]:
             raise SettingsScopeError(f"ble_scanner_offsets[{src}] must be a number") from None
         if not math.isfinite(val):
             raise SettingsScopeError(f"ble_scanner_offsets[{src}] must be finite")
-        clamped = round(max(-_SCANNER_OFFSET_ABS_MAX, min(_SCANNER_OFFSET_ABS_MAX, val)), 1)
-        if abs(clamped) >= 0.1:
+        clamped = round(max(-BLE_OFFSET_MAX_DB, min(BLE_OFFSET_MAX_DB, val)), 1)
+        if abs(clamped) >= BLE_OFFSET_ZERO_EPS:
             out[src] = clamped
     return out
 

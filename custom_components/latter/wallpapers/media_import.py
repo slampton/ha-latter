@@ -161,7 +161,6 @@ def _scan_media_directory_entries(
                     {
                         "name": entry.name,
                         "relpath": rel_posix,
-                        "size_bytes": size_bytes,
                         "too_large": size_bytes > MAX_WALLPAPER_UPLOAD_BYTES,
                         "already_imported": f"{selected_root}/{rel_posix}" in imported_paths,
                     }

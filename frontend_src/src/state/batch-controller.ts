@@ -160,12 +160,11 @@ export class BatchController {
   private targetDeviceCaps(target: SharedControlTarget): DeviceCapabilities | undefined {
     const devs = this.store.state?.system_devices || [];
     const dev = devs.find(
-      (d) =>
-        (target.subentry_id && d.subentry_id === target.subentry_id) ||
-        (target.device_slug && d.device_slug === target.device_slug),
+      (d) => Boolean(target.device_slug && d.device_slug === target.device_slug),
     );
     if (!dev) return undefined;
     return {
+      is_round: dev.is_round,
       has_imu: dev.has_imu,
       has_battery: dev.has_battery,
       has_ble_beacon: dev.has_ble,
@@ -477,8 +476,7 @@ export class BatchController {
 
       const resolvedPerTarget: Array<{ subentryId: string; csv: string }> = [];
       for (const t of targets) {
-        const subId =
-          t.subentry_id || (t.device_slug ? subentryBySlug.get(t.device_slug) : "") || "";
+        const subId = (t.device_slug ? subentryBySlug.get(t.device_slug) : "") || "";
         const csv = this.applyTokenDeltasToCsv(t.state, deltas, order);
         if (subId) {
           resolvedPerTarget.push({ subentryId: subId, csv });

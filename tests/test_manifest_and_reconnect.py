@@ -573,7 +573,6 @@ def test_compute_hardware_defaults_stationary_and_portable_edges() -> None:
             "core_rev": MIN_FIRMWARE_CORE_REV,
         },
         esp_area_id="",
-        has_ble_beacon=True,
     )
     assert panel_no_area[CONF_DEVICE_GROUP] == "wall_panels"
     assert panel_no_area[CONF_NATIVE_BLE_TRACKING] is False
@@ -592,7 +591,6 @@ def test_compute_hardware_defaults_stationary_and_portable_edges() -> None:
             "core_rev": MIN_FIRMWARE_CORE_REV,
         },
         esp_area_id="office",
-        has_ble_beacon=True,
     )
     assert panel_with_area[CONF_DEVICE_GROUP] == "wall_panels"
     assert panel_with_area[CONF_NATIVE_BLE_TRACKING] is False
@@ -611,7 +609,6 @@ def test_compute_hardware_defaults_stationary_and_portable_edges() -> None:
             "core_rev": MIN_FIRMWARE_CORE_REV,
         },
         esp_area_id="",
-        has_ble_beacon=True,
     )
     assert portable_roaming[CONF_DEVICE_GROUP] == "pocket_carry"
     assert portable_roaming[CONF_NATIVE_BLE_TRACKING] is True

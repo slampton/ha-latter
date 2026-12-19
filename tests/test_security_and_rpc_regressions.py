@@ -341,13 +341,13 @@ def test_multithreaded_lru_cache_and_mask_concurrency_stress() -> None:
         try:
             barrier.wait(timeout=5.0)
             for i in range(250):
-                key = (f"upload:photo_{i % 48}.jpg", 240, 240, tid % 2 == 0, 1.0)
+                key = (f"photo:photo_{i % 48}", 240, 240, tid % 2 == 0, 1.0)
                 cache_put(_ARTWORK_LRU_CACHE, key, b"\xff\xd8\xff\xd9", limit=24)
                 cache_put(_THUMB_LRU_CACHE, key, b"\xff\xd8\xff\xd9", limit=32)
                 _ = cache_get(_ARTWORK_LRU_CACHE, key)
                 _ = cache_get(_THUMB_LRU_CACHE, key)
                 if i % 7 == 0:
-                    evict_wallpaper_lru_cache(f"upload:photo_{i % 48}.jpg")
+                    evict_wallpaper_lru_cache(f"photo:photo_{i % 48}")
                 if i % 19 == 0:
                     _ = get_circular_mask_surfaces(
                         64 + (tid % 3) * 16, 64 + (tid % 3) * 16

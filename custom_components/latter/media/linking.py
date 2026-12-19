@@ -23,10 +23,8 @@ from ..identity import device_entities, find_device_entity_by_suffix, get_bound_
 from ..repairs_keys import link_ma_player_issue_id
 from .ma_backend import (
     attr_or_key as _attr_or_key,
-    get_ma_mass_client as get_ma_mass_client,
-    is_ma_non_speaker_entity as is_ma_non_speaker_entity,
+    is_ma_non_speaker_entity,
     lookup_mass_player as _lookup_mass_player_by_hass,
-    resolve_ma_queue_id_sync as resolve_ma_queue_id_sync,
 )
 
 if TYPE_CHECKING:

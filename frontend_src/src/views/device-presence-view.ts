@@ -54,7 +54,7 @@ export function renderDevicePresenceView(store: StudioStore): TemplateResult {
   const bleBeaconPref = store.entity.getPref("ble_beacon_mode");
   const bleAreaItems = store.entity
     .getSectionItems("area")
-    .filter((it) => !it.pref_key && it.key !== "ble_beacon_mode");
+    .filter((it) => it.key !== "ble_beacon_mode");
 
   return html`<section id="view-presence">
     ${renderDeviceOfflineBanner(store)}

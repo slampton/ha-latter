@@ -12,12 +12,9 @@ from typing import TYPE_CHECKING, Any, Final
 
 from PIL import Image, ImageDraw, ImageOps
 
-from ..const import (
-    DAY_NIGHT_SKY_NATIVE_URL as DAY_NIGHT_SKY_NATIVE_URL,
-    DAY_NIGHT_SKY_PRESET_ID as DAY_NIGHT_SKY_PRESET_ID,
-)
+from ..const import DAY_NIGHT_SKY_PRESET_ID
 from ..media_cache import (
-    flatten_image_to_rgb as flatten_image_to_rgb,
+    flatten_image_to_rgb,
     validate_pil_image_dimensions,
 )
 

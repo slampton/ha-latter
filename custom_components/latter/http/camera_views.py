@@ -17,7 +17,6 @@ from homeassistant.helpers.http import HomeAssistantView
 
 from ..cameras.audio_streams import (
     AUDIO_SEM_ACQUIRE_TIMEOUT_S,
-    async_shutdown_doorbell_streams as async_shutdown_doorbell_streams,
     get_camera_audio_manager,
 )
 from ..cameras.stream_hub import (

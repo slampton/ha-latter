@@ -32,11 +32,9 @@ from custom_components.latter.media.linking import (
     _record_protocol_or_entity,
     async_heal_coordinator_ma_links,
     clear_ma_counterpart_cache,
-    get_ma_mass_client,
     interpolate_speaker_position,
     is_music_assistant_player,
     resolve_ma_counterpart_entity,
-    resolve_ma_queue_id_sync,
     safe_float,
     safe_opt_float,
     suggest_ma_player,
@@ -45,8 +43,10 @@ from custom_components.latter.media.linking import (
 from custom_components.latter.media.lyrics import clear_lyrics_cache
 from custom_components.latter.media.ma_backend import (
     _async_apply_mass_favorite,
+    get_ma_mass_client,
     is_ma_non_speaker_entity,
     lookup_mass_player,
+    resolve_ma_queue_id_sync,
 )
 from custom_components.latter.media.playback import (
     VOLUME_SET_FLAG,

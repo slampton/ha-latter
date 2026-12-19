@@ -205,7 +205,6 @@ function handleMockWsCall(hub: MockHubState, msg: Record<string, unknown>): unkn
           if (nextEnt === "disabled") {
             areaRow.illuminance_resolved_entity = "";
             areaRow.illuminance_resolved_name = "";
-            areaRow.illuminance_lux = null;
             areaRow.illuminance_lux_display = "";
             areaRow.illuminance_ambient_pct = null;
           } else if (nextEnt === "average") {
@@ -219,7 +218,6 @@ function handleMockWsCall(hub: MockHubState, msg: Record<string, unknown>): unkn
                 : null;
             areaRow.illuminance_resolved_entity = "average";
             areaRow.illuminance_resolved_name = `Average (${localChoices.length})`;
-            areaRow.illuminance_lux = avgLux;
             areaRow.illuminance_lux_display =
               avgLux !== null ? String(Math.round(avgLux * 10) / 10) : "";
             areaRow.illuminance_unit = localChoices[0]?.unit || areaRow.illuminance_unit || "lx";
@@ -227,7 +225,6 @@ function handleMockWsCall(hub: MockHubState, msg: Record<string, unknown>): unkn
             const firstLocal = areaRow.illuminance_sensor_choices?.[0];
             areaRow.illuminance_resolved_entity = firstLocal?.entity_id || "";
             areaRow.illuminance_resolved_name = firstLocal?.name || "";
-            areaRow.illuminance_lux = firstLocal?.lux ?? null;
             areaRow.illuminance_lux_display = firstLocal?.lux_display || "";
             areaRow.illuminance_unit = firstLocal?.unit || "lx";
           } else {
@@ -236,7 +233,6 @@ function handleMockWsCall(hub: MockHubState, msg: Record<string, unknown>): unkn
               hub.illuminanceSensors.find((s) => s.entity_id === nextEnt);
             areaRow.illuminance_resolved_entity = nextEnt;
             areaRow.illuminance_resolved_name = matched?.name || nextEnt;
-            areaRow.illuminance_lux = matched?.lux ?? null;
             areaRow.illuminance_lux_display = matched?.lux_display || "";
             areaRow.illuminance_unit = matched?.unit || "lx";
           }

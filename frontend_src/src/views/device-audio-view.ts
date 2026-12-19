@@ -34,7 +34,7 @@ export function renderDeviceAudioView(store: StudioStore): TemplateResult {
   const voiceItems = store.entity.getSectionItems("voice");
   const voicePrimary = voiceItems.filter((it) => {
     if (it.domain === "assist_satellite" || it.domain === "timer_list") return false;
-    const k = it.key || it.pref_key || (it.entity_id ? it.entity_id.split(".").pop() || "" : "");
+    const k = it.key || (it.entity_id ? it.entity_id.split(".").pop() || "" : "");
     if (k === "va_visual_profile" || k.endsWith("_visual_profile")) return false;
     if (k === "wake_word_mode" || k.endsWith("_wake_word_mode")) return false;
     if (k === "wake_screen_on_assist" || k.endsWith("_wake_screen_on_assist")) return false;
@@ -62,7 +62,7 @@ export function renderDeviceAudioView(store: StudioStore): TemplateResult {
     raw.trim().toLowerCase().replace(/[\s_-]+/g, "_");
   const activeWakeWords = new Set<string>();
   for (const it of voiceItems) {
-    const k = it.key || it.pref_key || (it.entity_id ? it.entity_id.split(".").pop() || "" : "");
+    const k = it.key || (it.entity_id ? it.entity_id.split(".").pop() || "" : "");
     if (
       it.key === "wake_word" ||
       it.key === "wake_word_n" ||
@@ -154,7 +154,7 @@ export function renderDeviceAudioView(store: StudioStore): TemplateResult {
     "volume_step_size",
     "game_sound_effects",
   ]);
-  const soundItems = store.entity.getSectionItems("sound").filter((it) => !it.pref_key);
+  const soundItems = store.entity.getSectionItems("sound");
 
   // Hide `Voice Follows Me` & dwell delay when `native_ble_tracking` is Off (Static mode)
   const showVoiceFollowsMe =

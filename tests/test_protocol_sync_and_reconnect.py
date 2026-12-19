@@ -1,4 +1,4 @@
-"""Regression tests for Wave 5 Pass B: Protocol v1 echo loops, coordinator/hub/BLE/Studio invariants."""
+"""Regression tests for Protocol v1 echo loops, coordinator/hub/BLE/Studio invariants."""
 
 from __future__ import annotations
 

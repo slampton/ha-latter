@@ -111,27 +111,20 @@ function getLocaleOverlay(store: StudioStore): Readonly<Record<string, string>> 
 
 export function renderNativeControlRow(store: StudioStore, item: EspHomeEntityItem): TemplateResult {
   const overlay = getLocaleOverlay(store);
-  const prefKey = item.pref_key || "";
-  const label = prefKey
-    ? tPrefLabel(prefKey, entityLabel(item.name || item.entity_id), overlay)
-    : entityLabel(item.name || item.entity_id);
+  const label = entityLabel(item.name || item.entity_id);
   const dom = item.domain;
   const st = String(item.state ?? "");
-  const unavailable = !prefKey && (st === "unavailable" || st === "unknown");
+  const unavailable = st === "unavailable" || st === "unknown";
 
   if (dom === "switch") {
     const isOn = st === "on";
     const onToggle = (ev: Event): void => {
       const checked = (ev.currentTarget as HTMLInputElement).checked;
-      if (prefKey) {
-        store.entity.stageDeviceSetting(prefKey, checked);
-      } else {
-        void store.entity.espAction(
-          item.entity_id,
-          checked ? "turn_on" : "turn_off",
-          checked ? "on" : "off",
-        );
-      }
+      void store.entity.espAction(
+        item.entity_id,
+        checked ? "turn_on" : "turn_off",
+        checked ? "on" : "off",
+      );
     };
     return renderSettingsRow({
       label,
@@ -151,11 +144,7 @@ export function renderNativeControlRow(store: StudioStore, item: EspHomeEntityIt
     const opts = item.options || [];
     const onChange = (ev: Event): void => {
       const nextVal = (ev.currentTarget as HTMLSelectElement).value;
-      if (prefKey) {
-        store.entity.stageDeviceSetting(prefKey, nextVal);
-      } else {
-        void store.entity.espSelect(item.entity_id, nextVal);
-      }
+      void store.entity.espSelect(item.entity_id, nextVal);
     };
     return renderSettingsRow({
       label,
@@ -163,7 +152,7 @@ export function renderNativeControlRow(store: StudioStore, item: EspHomeEntityIt
         ${opts.map(
           (opt) =>
             html`<option value=${opt} .selected=${live(opt === st)}>
-              ${tPrefOption(prefKey, opt, overlay)}
+              ${opt}
             </option>`,
         )}
       </select>`,
@@ -176,13 +165,9 @@ export function renderNativeControlRow(store: StudioStore, item: EspHomeEntityIt
     const step = item.step ?? 1;
     const numVal = Number.isFinite(Number(st)) ? Number(st) : min;
     const commitNumber = (raw: number): void => {
-      if (prefKey) {
-        store.entity.stageDeviceSetting(prefKey, raw);
-      } else {
-        void store.entity.espNumber(item.entity_id, raw);
-      }
+      void store.entity.espNumber(item.entity_id, raw);
     };
-    if (max - min <= 250 && item.mode !== "box") {
+    if (max - min <= 250) {
       return renderSettingsRow({
         label,
         control: renderRangeControl({

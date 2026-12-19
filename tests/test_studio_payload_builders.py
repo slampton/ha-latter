@@ -466,7 +466,7 @@ async def test_payload_device_system_catalog_online_and_edge_branches(
     ensure_area(hass, "Office", area_id="office")
     ensure_area(hass, "Kitchen", area_id="kitchen")
 
-    # Device 1: Square display with home_screen_enabled=False, start_screen=Home, clock_face=Modern Analog,
+    # Device 1: Square display with home_screen_enabled=False, start_screen=Home, clock_face=Chronograph,
     # and a Music Assistant counterpart configured as default_speaker
     wall_dev, wall_mac = make_esphome_device(
         hass,

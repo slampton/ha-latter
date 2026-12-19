@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
-from typing import TYPE_CHECKING, Any
+from typing import Any
 from urllib.parse import quote
 
-from ..const import normalize_device_slug
+from ..const import DEFAULT_DISPLAY_SHAPE, normalize_device_slug
 from .models import (
     BUILTIN_WALLPAPER_PRESETS,
     PRESET_BY_ID,
@@ -19,9 +19,6 @@ from .models import (
     PhotoRecord,
 )
 from .store import collection_counts, get_photo_library_snapshot
-
-if TYPE_CHECKING:
-    from homeassistant.core import HomeAssistant
 
 
 def ordered_wallpaper_ids(*, include_dynamic: bool = True) -> list[str]:
@@ -77,20 +74,17 @@ def _serialize_photo_item(
         "collections": list(rec.collections),
         "source_kind": rec.source_kind,
         "media_source_path": rec.media_source_path,
-        "added_at": rec.added_at,
     }
 
 
 def list_wallpaper_catalog(
-    hass: HomeAssistant,
     device_slug: str,
     active_source: str,
     *,
     sign_resource: Callable[[str], str] | None = None,
-    display_shape: str = "circle",
+    display_shape: str = DEFAULT_DISPLAY_SHAPE,
 ) -> list[dict[str, Any]]:
     """Return built-in default presets + shared custom photos with signed Studio URLs & metadata."""
-    _ = hass
     snap = get_photo_library_snapshot()
     items: list[dict[str, Any]] = []
     slug = normalize_device_slug(device_slug or "system")
@@ -135,7 +129,6 @@ def list_wallpaper_catalog(
                 "collections": list(snap.preset_collections.get(pid, ())),
                 "source_kind": preset["kind"],
                 "media_source_path": "",
-                "added_at": "",
             }
         )
 

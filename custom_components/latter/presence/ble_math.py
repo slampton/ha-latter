@@ -36,7 +36,20 @@ SIGNATURE_RING_MAX_SAMPLES: Final = 32
 WAKE_COALESCE_SECONDS: Final = 0.35
 KALMAN_MEASUREMENT_VAR: Final = 9.0
 EDDYSTONE_UUID_PREFIX: Final = "0000feaa"
-BTHOME_UUID_PREFIX: Final = "0000fcd2"
+BLE_OFFSET_MAX_DB: Final = 25.0
+BLE_OFFSET_ZERO_EPS: Final = 0.1
+BLE_REF_MIN_DBM: Final = -90
+BLE_REF_MAX_DBM: Final = -30
+BLE_ATTEN_MIN: Final = 1.5
+BLE_ATTEN_MAX: Final = 4.5
+BLE_RADIUS_MIN_M: Final = 2.0
+BLE_RADIUS_MAX_M: Final = 50.0
+BLE_VEL_MIN_MPS: Final = 0.5
+BLE_VEL_MAX_MPS: Final = 15.0
+BLE_AWAY_MIN_S: Final = 30
+BLE_AWAY_MAX_S: Final = 900
+DWELL_MIN_S: Final = 3
+DWELL_MAX_S: Final = 60
 COMPANION_TX_POWER_1M_DBM: Final[dict[str, float]] = {
     "ultralow": -81.0,
     "low": -75.0,
@@ -59,6 +72,27 @@ _MAX_REPORTED_DIST_M: Final = 50.0
 _MIN_CONTINUOUS_DIST_M: Final = 0.05
 _MAX_CONTINUOUS_DIST_M: Final = 100.0
 _CLOCK_TOLERANCE_S: Final = 0.25
+
+
+def normalize_ble_scanner_offsets(raw: object) -> dict[str, float]:
+    """Sanitize per-scanner RSSI calibration offsets (`-25.0..+25.0 dB`, pruning `|val| < 0.1`)."""
+    if not isinstance(raw, Mapping):
+        return {}
+    out: dict[str, float] = {}
+    for key, val_raw in raw.items():
+        src_k = str(key or "").strip().upper()
+        if not src_k or isinstance(val_raw, bool):
+            continue
+        try:
+            parsed = float(val_raw)
+        except (TypeError, ValueError):
+            continue
+        if not math.isfinite(parsed):
+            continue
+        clamped = round(max(-BLE_OFFSET_MAX_DB, min(BLE_OFFSET_MAX_DB, parsed)), 1)
+        if abs(clamped) >= BLE_OFFSET_ZERO_EPS:
+            out[src_k] = clamped
+    return out
 
 
 def safe_rssi_int(val: object) -> int | None:

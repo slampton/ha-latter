@@ -100,28 +100,29 @@ class TestShortcutPolicy(unittest.TestCase):
                 settings.clean_device_settings({"pinned_items": bad_pinned})
 
     def test_one_default_and_route_catalog_in_both_repos(self) -> None:
+        from custom_components.latter import const as latter_const, protocol_specs
+
         protocol_json = json.loads((LATTER_DIR / "protocol_v1.json").read_text(encoding="utf-8"))
         default_routes = protocol_json["defaults"]["dock_routes"]
-        self.assertEqual(settings.DEFAULT_DOCK_ROUTES, default_routes)
-        const_src = (LATTER_DIR / "const.py").read_text(encoding="utf-8")
-        self.assertIn(f'DEFAULT_DOCK_ROUTES: Final = "{default_routes}"\n', const_src)
+        self.assertEqual(protocol_specs.DEFAULT_DOCK_ROUTES, default_routes)
+        self.assertEqual(latter_const.DEFAULT_DOCK_ROUTES, default_routes)
         protocol_ts = read_ts_tree("protocol-schema.ts")
         bundle_js = (LATTER_DIR / "frontend" / "latter-studio.js").read_text(encoding="utf-8")
         for route in protocol_json["catalogs"]["shortcut_routes"]:
             self.assertIn(f'token: "{route["token"]}"', protocol_ts)
             self.assertIn(f'"{route["token"]}"', bundle_js)
         for style_item in protocol_json["catalogs"]["shortcut_badge_styles"]:
-            self.assertIn(style_item["token"], settings.SHORTCUT_BADGE_STYLE_TOKENS)
+            self.assertIn(style_item["token"], protocol_specs.SHORTCUT_BADGE_STYLE_TOKENS)
             self.assertIn(f'token: "{style_item["token"]}"', protocol_ts)
         for accent_item in protocol_json["catalogs"]["shortcut_accents"]:
-            self.assertIn(accent_item["token"], settings.SHORTCUT_ACCENT_TOKENS)
+            self.assertIn(accent_item["token"], protocol_specs.SHORTCUT_ACCENT_TOKENS)
             self.assertIn(f'token: "{accent_item["token"]}"', protocol_ts)
         for music_tok, music_lbl in (
             ("music:album_tracks", "Album Tracks"),
             ("music:lyrics", "Music Lyrics"),
             ("music:info", "Track Info"),
         ):
-            self.assertEqual(settings.SHORTCUT_ROUTE_MAP[music_tok]["label"], music_lbl)
+            self.assertEqual(protocol_specs.SHORTCUT_ROUTE_MAP[music_tok]["label"], music_lbl)
             self.assertIn(f'token: "{music_tok}", label: "{music_lbl}"', protocol_ts)
             self.assertIn(f'"{music_tok}"', bundle_js)
         studio_contract = json.loads((LATTER_DIR / "studio_contract.json").read_text(encoding="utf-8"))

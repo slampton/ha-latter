@@ -5,18 +5,21 @@ from __future__ import annotations
 from collections.abc import Callable
 import logging
 import math
-from typing import TYPE_CHECKING, Any, Final
+from typing import TYPE_CHECKING, Any
 
 from homeassistant.const import STATE_PLAYING
 from homeassistant.helpers import area_registry as ar
 
-from ..areas.catalogs import find_area_media_entities
+from ..areas.curation import find_area_media_entities
 from ..areas.registry import match_area_by_name_or_id
 from ..areas.sync import sync_esphome_device_area
 from ..areas.telemetry import bind_coordinator_area_listeners
 from ..const import CONF_DEFAULT_AREA, EVENT_LATTER
 from ..identity import get_bound_esphome_device
-from ..presence.ble_math import TX_POWER_1M_DBM, extract_signature_spots
+from ..presence.ble_math import (
+    TX_POWER_1M_DBM,
+    extract_signature_spots,
+)
 from ..presence.ble_registry import resolve_floor_info
 from ..presence.ble_tracker import LatterNativeBleTracker
 
@@ -25,41 +28,6 @@ if TYPE_CHECKING:
     from .core import LatterCoordinator
 
 _LOGGER = logging.getLogger(__name__)
-
-BLE_REF_MIN_DBM: Final = -90
-BLE_REF_MAX_DBM: Final = -30
-BLE_OFFSET_MAX_DB: Final = 25.0
-BLE_ATTEN_MIN: Final = 1.5
-BLE_ATTEN_MAX: Final = 4.5
-BLE_RADIUS_MIN_M: Final = 2.0
-BLE_RADIUS_MAX_M: Final = 50.0
-BLE_VEL_MIN_MPS: Final = 0.5
-BLE_VEL_MAX_MPS: Final = 15.0
-BLE_AWAY_MIN_S: Final = 30
-BLE_AWAY_MAX_S: Final = 900
-DWELL_MIN_S: Final = 3
-DWELL_MAX_S: Final = 60
-
-
-def normalize_ble_scanner_offsets(raw: Any) -> dict[str, float]:
-    """Sanitize per-scanner RSSI calibration offsets (`-25.0..+25.0 dB`, omitting zero)."""
-    if not isinstance(raw, dict):
-        return {}
-    out: dict[str, float] = {}
-    for key, val_raw in raw.items():
-        src_k = str(key or "").strip().upper()
-        if not src_k:
-            continue
-        try:
-            val = round(
-                max(-BLE_OFFSET_MAX_DB, min(BLE_OFFSET_MAX_DB, float(val_raw))),
-                1,
-            )
-            if val != 0.0:
-                out[src_k] = val
-        except (ValueError, TypeError):
-            pass
-    return out
 
 
 def normalize_ble_area_signatures(raw: Any) -> dict[str, dict[str, Any]]:

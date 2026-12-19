@@ -5,6 +5,7 @@
 
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import { StudioWsClient } from "../../src/api/ws-client.js";
 import { renderFirmwareOutdatedBanner } from "../../src/components/controls/device-banners.js";
 import { buildOrderedPillItems } from "../../src/components/dialogs/app-config.js";
 import { scheduleShortcutIconSearchDebounce } from "../../src/components/dialogs/shortcut-modal.js";
@@ -15,13 +16,21 @@ import {
   STUDIO_REV,
 } from "../../src/protocol-schema.js";
 import {
+  applyDevicePatchToPayload,
   isCatalogItemSupported,
   mergePersistedWithBlankSlots,
-  overlayDevicePrefsOnSections,
   overlayPendingBlankListSlots,
   overlayPendingEntityStates,
 } from "../../src/state/group-overlay.js";
 import { addVolumeOverrideRowOp, getVolumeOverrideSourceChoices } from "../../src/state/lists-ops.js";
+import {
+  emptyMediaImportModalState,
+  emptyPhotoPickerModalState,
+  emptyPhotoUploadModalState,
+  openPhotoPickerModalOp,
+  requestDeletePhotoCollectionOp,
+  uploadAllStagedPhotosOp,
+} from "../../src/state/photo-ops.js";
 import { deviceHasView } from "../../src/state/routing.js";
 import {
   isProtectedNativeDockItem,
@@ -34,10 +43,12 @@ import { StudioStore } from "../../src/state/store.js";
 import type {
   DeviceGroup,
   HomeAssistant,
+  PhotoItem,
   SharedControlItem,
   StudioStatePayload,
   SystemDeviceEntry,
 } from "../../src/types.js";
+import { computeCropSourceRect, DEFAULT_PHOTO_CROP, normalizePhotoCrop } from "../../src/utils/crop-math.js";
 import { renderDeviceAudioView } from "../../src/views/device-audio-view.js";
 import { renderDeviceDisplayView } from "../../src/views/device-display-view.js";
 import { renderDeviceInterfaceView } from "../../src/views/device-interface-view.js";
@@ -442,21 +453,21 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
     const payload = structuredClone(store.state!);
 
     // 1. Toggling `do_not_disturb` (`group_tier: null`) keeps `device_group === "wall_panels"`
-    overlayDevicePrefsOnSections(payload, { do_not_disturb: true });
+    applyDevicePatchToPayload(payload, { do_not_disturb: true });
     assert.equal(payload.config.do_not_disturb, true);
     assert.equal(payload.config.device_group, "wall_panels");
 
     // 2. Toggling `bedtime_active` (`group_tier: null`) ALSO keeps `device_group === "wall_panels"`
-    overlayDevicePrefsOnSections(payload, { bedtime_active: true });
+    applyDevicePatchToPayload(payload, { bedtime_active: true });
     assert.equal(payload.config.bedtime_active, true);
     assert.equal(payload.config.device_group, "wall_panels");
 
     // 3. Editing `clock_face` (`group_tier: "interface"`) when `include_interface: false` keeps group
-    overlayDevicePrefsOnSections(payload, { clock_face: "Hybrid Digital" });
+    applyDevicePatchToPayload(payload, { clock_face: "Split-Flap" });
     assert.equal(payload.config.device_group, "wall_panels");
 
     // 4. Editing `wake_word_mode` (`group_tier: "behavior"`) away from baseline detaches to `"custom"`
-    overlayDevicePrefsOnSections(payload, { wake_word_mode: "Disabled" });
+    applyDevicePatchToPayload(payload, { wake_word_mode: "Disabled" });
     assert.equal(payload.config.device_group, "custom");
     assert.equal(
       payload.system_devices.find((d) => d.subentry_id === "sub_desk")?.device_group,
@@ -464,12 +475,12 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
     );
 
     // 5. Reassigning `device_group: "wall_panels"` overlays enforced baseline values back onto config
-    overlayDevicePrefsOnSections(payload, { device_group: "wall_panels" });
+    applyDevicePatchToPayload(payload, { device_group: "wall_panels" });
     assert.equal(payload.config.device_group, "wall_panels");
     assert.equal(payload.config.wake_word_mode, "Always On");
 
     // 6. Single-App Mode (`home_screen_enabled: false`) coerces `start_screen: "Home"` -> `"Time App"`
-    overlayDevicePrefsOnSections(payload, { home_screen_enabled: false });
+    applyDevicePatchToPayload(payload, { home_screen_enabled: false });
     assert.equal(payload.config.start_screen, "Time App");
   });
 
@@ -637,7 +648,6 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
       min: 1,
       targets: [
         {
-          subentry_id: "sub_desk",
           device_slug: "desk_assistant",
           device_group: "wall_panels",
           is_online: true,
@@ -646,7 +656,6 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
           state: "scene,light",
         },
         {
-          subentry_id: "sub_pocket",
           device_slug: "pocket_assistant",
           device_group: "pocket_carry",
           is_online: false,
@@ -954,7 +963,6 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
       min: 1,
       targets: [
         {
-          subentry_id: "sub_desk",
           device_slug: "desk_assistant",
           device_group: "wall_panels",
           is_online: true,
@@ -963,7 +971,6 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
           state: DEFAULT_GAMES_ITEMS,
         },
         {
-          subentry_id: "sub_pocket",
           device_slug: "pocket_assistant",
           device_group: "pocket_carry",
           is_online: false,
@@ -1296,7 +1303,6 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
       options: ["Auto", "Clear", "Dark"],
       targets: [
         {
-          subentry_id: "sub_desk",
           device_slug: "desk_assistant",
           device_group: "wall_panels",
           is_online: true,
@@ -1305,7 +1311,6 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
           state: "Auto",
         },
         {
-          subentry_id: "sub_pocket",
           device_slug: "pocket_assistant",
           device_group: "pocket_carry",
           is_online: false,
@@ -1368,9 +1373,9 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
     payloadWithDisplayGrp.device_groups = [displayGroup];
     payloadWithDisplayGrp.config.device_group = "custom_display";
     payloadWithDisplayGrp.config.glass_style = "Clear";
-    overlayDevicePrefsOnSections(payloadWithDisplayGrp, { glass_style: "Dark" });
+    applyDevicePatchToPayload(payloadWithDisplayGrp, { glass_style: "Dark" });
     assert.equal(payloadWithDisplayGrp.config.device_group, "custom");
-    overlayDevicePrefsOnSections(payloadWithDisplayGrp, { device_group: "custom_display" });
+    applyDevicePatchToPayload(payloadWithDisplayGrp, { device_group: "custom_display" });
     assert.equal(payloadWithDisplayGrp.config.glass_style, "Clear");
 
     // 3. BatchController detects Mixed `glass_style` values, stages `"Dark"`, and respects group tier flags
@@ -1649,7 +1654,7 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
     ]);
   });
 
-  it("always renders resolved_ma_player and ma_link_source on Device Audio without node_name guessing (B-7)", () => {
+  it("always renders resolved_ma_player and ma_link_source on Device Audio without node_name guessing", () => {
     const flattenTemplate = (node: unknown): string => {
       if (node == null || node === false || node === true || node === nothing) {
         return "";
@@ -1767,9 +1772,9 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
       ],
       system_devices: [{ subentry_id: "sub_desk", device_group: "handhelds" }],
     } as unknown as StudioStatePayload;
-    overlayDevicePrefsOnSections(payload, { day_brightness: 55, alert_volume: 60, screensaver_brightness: 25 });
+    applyDevicePatchToPayload(payload, { day_brightness: 55, alert_volume: 60, screensaver_brightness: 25 });
     assert.equal(payload.config?.device_group, "handhelds");
-    overlayDevicePrefsOnSections(payload, { tap_to_wake: "Double Tap" });
+    applyDevicePatchToPayload(payload, { tap_to_wake: "Double Tap" });
     assert.equal(payload.config?.device_group, "custom");
 
     // 3. Device System view renders settings_access_policy & missing-PIN warning alert
@@ -1866,7 +1871,7 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
 
     // Updating volume_step_size overlays payload.speaker_volume.step
     const stepPayload = structuredClone(store.state!);
-    overlayDevicePrefsOnSections(stepPayload, { volume_step_size: 2 });
+    applyDevicePatchToPayload(stepPayload, { volume_step_size: 2 });
     assert.equal(stepPayload.speaker_volume?.step, 2);
   });
 
@@ -2565,7 +2570,6 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
             illuminance_entity: "auto",
             illuminance_resolved_entity: "sensor.conservatory_lux",
             illuminance_resolved_name: "Shared Lux",
-            illuminance_lux: 120,
             illuminance_lux_display: "120",
             illuminance_unit: "fc",
             illuminance_ambient_pct: 75,
@@ -3198,5 +3202,198 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
     assert.equal(store.modalError, "Failed to save setting");
 
     store.dismissToast();
+  });
+
+  it("gates round-only tools_items pills in BatchController via SystemDeviceEntry.is_round", () => {
+    const { store } = createHeadlessStore();
+    const baseDevs = store.state!.system_devices;
+    const deskDev: SystemDeviceEntry = { ...baseDevs[0]!, device_slug: "desk_sq", is_round: false };
+    const pocketDev: SystemDeviceEntry = {
+      ...baseDevs[0]!,
+      subentry_id: "sub_pocket",
+      device_slug: "pocket_rd",
+      title: "Pocket",
+      is_round: true,
+    };
+    const toolsCtrl: SharedControlItem = {
+      key: "interface:pill_list:tools",
+      pref_key: "tools_items",
+      section: "interface",
+      section_title: "Interface",
+      name: "Tools",
+      domain: "pill_list",
+      options: ["stopwatch", "level", "flashlight"],
+      option_labels: { stopwatch: "Analog Chronograph", level: "Level", flashlight: "Flashlight" },
+      targets: [
+        { device_slug: "desk_sq", device_group: "wall_panels", is_online: true, is_roaming: false, state: "flashlight" },
+      ],
+    };
+    store.state = {
+      ...store.state!,
+      system_devices: [deskDev, pocketDev],
+      system_controls: [toolsCtrl],
+    };
+    store.batchTargetFilter = "all";
+
+    // Only square target -> round-only stopwatch pill is hidden
+    const sqPills = store.groups.getEffectiveBatchPillStates(toolsCtrl);
+    assert.equal(sqPills.some((p) => p.token === "stopwatch"), false);
+    assert.equal(sqPills.some((p) => p.token === "flashlight"), true);
+
+    // Adding a round target -> stopwatch pill is shown
+    toolsCtrl.targets.push({
+      device_slug: "pocket_rd",
+      device_group: "pocket_carry",
+      is_online: true,
+      is_roaming: true,
+      state: "stopwatch,flashlight",
+    });
+    const mixedPills = store.groups.getEffectiveBatchPillStates(toolsCtrl);
+    assert.equal(mixedPills.some((p) => p.token === "stopwatch"), true);
+  });
+
+  it("enforces System Photo Library upload contract, picker/collection pagination reset, crop bounds, and batch upload totalCount", async () => {
+    assert.equal(STUDIO_REV, 70);
+    const picker = emptyPhotoPickerModalState();
+    assert.equal(picker.page, 1);
+    assert.equal(picker.open, false);
+    const upload = emptyPhotoUploadModalState();
+    assert.equal(upload.open, false);
+    assert.deepEqual(upload.files, []);
+    assert.equal(upload.totalCount, 0);
+    const mediaImport = emptyMediaImportModalState();
+    assert.equal(mediaImport.open, false);
+    assert.deepEqual(mediaImport.selectedPaths, []);
+
+    // 1. Multipart upload sends only System Photo Library FormData fields (no scope/subentry_id/device_slug)
+    const sentForms: Array<Record<string, unknown>> = [];
+    const origXhr = (globalThis as Record<string, unknown>).XMLHttpRequest;
+    class StubXHR {
+      status = 200;
+      response: unknown = { ok: true, photo_id: "photo:new1" };
+      responseType = "";
+      upload: { onprogress?: (ev: { lengthComputable: boolean; loaded: number; total: number }) => void } = {};
+      onload?: () => void;
+      onerror?: () => void;
+      open(_method: string, _url: string): void {}
+      setRequestHeader(_k: string, _v: string): void {}
+      send(form: FormData): void {
+        const snapshot: Record<string, unknown> = {};
+        for (const [k, v] of form.entries()) {
+          snapshot[k] = typeof v === "string" ? v : `[File:${v.name}]`;
+        }
+        sentForms.push(snapshot);
+        this.onload?.();
+      }
+    }
+    (globalThis as Record<string, unknown>).XMLHttpRequest = StubXHR;
+    try {
+      const client = new StudioWsClient(() => {});
+      client.setHass({
+        auth: {
+          data: { access_token: "tok_ok" },
+          expired: false,
+          async refreshAccessToken() {},
+        },
+        async callWS() {
+          throw new Error("unexpected WS call");
+        },
+      } as unknown as HomeAssistant);
+      const file = new File([new Uint8Array([0xff, 0xd8, 0xff])], "beach.jpg", {
+        type: "image/jpeg",
+      });
+      const res = await client.uploadWallpaperMultipart({
+        file,
+        name: "Beach Day",
+        collectionId: "col_trips",
+        crop: { x: 0.25, y: 0.75, zoom: 1.5 },
+      });
+      assert.equal(res.ok, true);
+      assert.equal(sentForms.length, 1);
+      const form = sentForms[0]!;
+      assert.equal("scope" in form, false);
+      assert.equal("subentry_id" in form, false);
+      assert.equal("device_slug" in form, false);
+      assert.equal(form.name, "Beach Day");
+      assert.equal(form.collection_id, "col_trips");
+      assert.equal(form.crop_x, "0.25");
+      assert.equal(form.crop_y, "0.75");
+      assert.equal(form.crop_zoom, "1.5");
+    } finally {
+      (globalThis as Record<string, unknown>).XMLHttpRequest = origXhr;
+    }
+
+    // 2. Opening photo picker initializes page=1 and deleting active collection resets filter + page
+    const makePhoto = (id: string, name: string, collections: string[] = []): PhotoItem => ({
+      id,
+      name,
+      kind: "uploaded",
+      source_kind: "upload",
+      deletable: true,
+      collections,
+      width: 800,
+      height: 600,
+      crop: { x: 0.5, y: 0.5, zoom: 1 },
+      thumb_url: `/api/latter/wallpaper/system?src=${id}&w=240&h=240&mode=thumb&sig=ok`,
+      orig_url: `/api/latter/wallpaper/system?src=${id}&w=1200&h=1200&mode=original&sig=ok`,
+    });
+    const { store, wsLog } = createHeadlessStore({
+      system_wallpapers: [
+        makePhoto("photo:p1", "Sunset", ["col_trips"]),
+        makePhoto("photo:p2", "Mountains", ["col_trips"]),
+        makePhoto("photo:p3", "Ocean", []),
+      ],
+      photo_collections: [{ id: "col_trips", name: "Trips", count: 2 }],
+    });
+    openPhotoPickerModalOp(store, "wallpaper");
+    assert.equal(store.photoPickerModal.open, true);
+    assert.equal(store.photoPickerModal.page, 1);
+
+    store.photosFilterCollection = "col_trips";
+    store.photosPage = 3;
+    requestDeletePhotoCollectionOp(store, "col_trips", "Trips");
+    assert.equal(store.confirmModal.open, true);
+    await store.tools.runConfirmedAction();
+    assert.equal(store.photosFilterCollection, "__all__");
+    assert.equal(store.photosPage, 1);
+    assert.equal(wsLog.some((c) => c.command === "delete_photo_collection"), true);
+
+    // 3. Crop math clamps focal point & zoom inside source bounds
+    const crop = normalizePhotoCrop({ x: 5, y: -2, zoom: 99 });
+    assert.deepEqual(crop, { x: 1, y: 0, zoom: 3 });
+    const rect = computeCropSourceRect(1600, 900, 466, 466, DEFAULT_PHOTO_CROP);
+    assert.equal(rect.sh, 900);
+    assert.equal(rect.sw, 900);
+    assert.equal(rect.sx, 350);
+    assert.equal(rect.sy, 0);
+
+    // 4. Multi-file upload preserves initial batch totalCount
+    const observedTotals: number[] = [];
+    store.ws.uploadWallpaperMultipart = async (opts) => {
+      observedTotals.push(store.photoUploadModal.totalCount);
+      return {
+        ok: true,
+        photo_id: `photo:${opts.name}`,
+        system_wallpapers: store.state!.system_wallpapers,
+      };
+    };
+    const mkFile = (name: string) => ({
+      id: `f_${name}`,
+      file: new Blob(["img"], { type: "image/jpeg" }) as unknown as File,
+      objectUrl: "",
+      name,
+      width: 800,
+      height: 600,
+      crop: { ...DEFAULT_PHOTO_CROP },
+    });
+    store.photoUploadModal = {
+      ...emptyPhotoUploadModalState(),
+      open: true,
+      files: [mkFile("One"), mkFile("Two")],
+    };
+    await uploadAllStagedPhotosOp(store);
+    assert.deepEqual(observedTotals, [2, 2]);
+    assert.equal(store.photoUploadModal.open, false);
+    assert.equal(store.photoUploadModal.totalCount, 0);
   });
 });

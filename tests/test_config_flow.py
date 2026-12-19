@@ -616,3 +616,125 @@ async def test_config_flow_edge_cases_and_guards(
     assert dup_reconf["type"] == FlowResultType.ABORT
     assert dup_reconf["reason"] == "already_configured"
     assert await hass.config_entries.async_unload(entry.entry_id) is True
+
+
+async def test_fresh_auto_adoption_resolves_desk_wrist_pocket_on_hello(
+    hass: Any, setup_latter_hub: Any, make_esphome_device: Any
+) -> None:
+    """Verify fresh `auto` adoption peeks live outbox manifests and resolves deferred hardware defaults on first `device_hello`."""
+    import json
+
+    from custom_components.latter.config_flow import _seed_global_defaults
+    from custom_components.latter.const import (
+        CONF_AUTO_BLE_PENDING,
+        CONF_AUTO_GROUP_PENDING,
+        DEFAULT_DEVICE_GROUP,
+        MIN_FIRMWARE_CORE_REV,
+    )
+    from custom_components.latter.hub_registry import DOMAIN_DATA_KEY
+    from custom_components.latter.identity import peek_outbox_hello_manifest
+
+    # Empty domain data early return in _seed_global_defaults
+    saved_dd = hass.data.pop(DOMAIN_DATA_KEY, None)
+    try:
+        assert _seed_global_defaults(hass) == {}
+    finally:
+        if saved_dd is not None:
+            hass.data[DOMAIN_DATA_KEY] = saved_dd
+
+    entry, _sys_obj, _coord = await setup_latter_hub(hass)
+
+    # 1) Live compact single-part `device_hello` (<=255 chars HA state limit) is peeked directly on fresh adoption
+    desk_live, _ = make_esphome_device(
+        hass,
+        slug="desk_live",
+        mac="aa:bb:cc:22:00:01",
+        name="Desk Live",
+        area_id="office",
+        stationary=1,
+        shape="square",
+        w=720,
+        h=720,
+    )
+    compact_manifest = {
+        "core_rev": MIN_FIRMWARE_CORE_REV,
+        "w": 720,
+        "h": 720,
+        "shape": "square",
+        "stationary": 1,
+    }
+    hello_env = json.dumps(
+        {"method": "device_hello", "params": {"manifest": compact_manifest}},
+        separators=(",", ":"),
+    )
+    hass.states.async_set(
+        "sensor.desk_live_system_rpc_outbox",
+        f"deadbeef:1:1/1|{hello_env}",
+        {},
+    )
+    assert peek_outbox_hello_manifest(hass, desk_live.id) == compact_manifest
+    merged_live = _apply_onboarding_profile_and_defaults(
+        hass,
+        desk_live,
+        {CONF_ESPHOME_DEVICE_ID: desk_live.id, CONF_DEVICE_GROUP: "auto"},
+    )
+    assert merged_live[CONF_DEVICE_GROUP] == "wall_panels"
+    assert merged_live[CONF_NATIVE_BLE_TRACKING] is False
+    assert merged_live[CONF_DEFAULT_AREA] == "office"
+    assert CONF_AUTO_GROUP_PENDING not in merged_live
+    assert CONF_AUTO_BLE_PENDING not in merged_live
+
+    # Explicit "custom" / unknown group selection falls back to DEFAULT_DEVICE_GROUP
+    merged_custom = _apply_onboarding_profile_and_defaults(
+        hass,
+        desk_live,
+        {CONF_ESPHOME_DEVICE_ID: desk_live.id, CONF_DEVICE_GROUP: "custom"},
+    )
+    assert merged_custom[CONF_DEVICE_GROUP] == DEFAULT_DEVICE_GROUP
+
+    # 2) Deferred first `device_hello` resolves Desk (stationary), Wrist (wearable), and Pocket (round battery)
+    cases = (
+        ("desk_defer", "aa:bb:cc:22:00:02", "office", {"stationary": 1, "shape": "square", "w": 720, "h": 720}, "wall_panels", False, "office"),
+        ("wrist_defer", "aa:bb:cc:22:00:03", "bedroom", {"stationary": 0, "wearable": 1, "shape": "rect", "w": 410, "h": 502}, "wearables", True, ""),
+        ("pocket_defer", "aa:bb:cc:22:00:04", "kitchen", {"stationary": 0, "wearable": 0, "shape": "circle", "w": 466, "h": 466}, "pocket_carry", True, ""),
+    )
+    for slug, mac, area_id, hw_kw, want_group, want_ble, want_area in cases:
+        dev, _ = make_esphome_device(
+            hass,
+            slug=slug,
+            mac=mac,
+            name=slug.title(),
+            area_id=area_id,
+            **hw_kw,
+        )
+        res = await hass.config_entries.subentries.async_init(
+            (entry.entry_id, SUBENTRY_DEVICE),
+            context={"source": SOURCE_USER},
+            data={CONF_ESPHOME_DEVICE_ID: dev.id, CONF_DEVICE_GROUP: "auto"},
+        )
+        await hass.async_block_till_done()
+        assert res["type"] == FlowResultType.CREATE_ENTRY
+        sub_coord = next(
+            c for c in entry.runtime_data.coordinators.values() if c.esphome_device_id == dev.id
+        )
+        assert sub_coord.device_data.get(CONF_AUTO_GROUP_PENDING) is True
+        assert sub_coord.device_data.get(CONF_AUTO_BLE_PENDING) is True
+
+        manifest_json = json.dumps(get_test_manifest(hass, dev.id))
+        await sub_coord.async_handle_device_hello(
+            boot_id=f"boot_{slug}",
+            manifest_raw=manifest_json,
+            prefs_seq=0,
+            dirty_prefs="",
+            client_seq=0,
+        )
+        assert sub_coord.device_group == want_group
+        assert sub_coord.native_ble_tracking_enabled is want_ble
+        assert str(sub_coord.get_opt(CONF_DEFAULT_AREA) or "") == want_area
+        if not want_ble:
+            assert sub_coord.active_area_id == want_area
+        assert CONF_AUTO_GROUP_PENDING not in sub_coord.device_data
+        assert CONF_AUTO_BLE_PENDING not in sub_coord.device_data
+        await hass.async_block_till_done()
+
+    assert await hass.config_entries.async_unload(entry.entry_id) is True

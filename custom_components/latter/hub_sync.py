@@ -554,13 +554,3 @@ async def async_broadcast_global_config(
             )
         )
     notify_studio_subscribers(hass)
-
-
-async def async_save_and_broadcast_global_config(
-    hass: HomeAssistant, updates: dict[str, Any]
-) -> dict[str, Any]:
-    """Persist updates to `.storage/latter.site` and broadcast to all loaded device coordinators."""
-    global_cfg, changed_keys = await async_save_global_config(hass, updates)
-    if changed_keys:
-        await async_broadcast_global_config(hass, changed_keys)
-    return global_cfg

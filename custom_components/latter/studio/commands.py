@@ -868,7 +868,7 @@ async def ws_handle_subscribe(
             lookups_by_sub=lookups_by_sub,
         )
         section_gate.filter_sections(payload, keys=HASH_GATED_SECTIONS)
-        token_gate.commit(snap, skip, payload_keys=payload.keys())
+        token_gate.commit(snap, skip)
         connection.send_message(event_message(msg["id"], payload))
 
     @callback
@@ -930,10 +930,11 @@ async def ws_handle_subscribe(
 def _resolve_post_command_target(
     hass: HomeAssistant,
     selected: LatterCoordinator | None,
-    extra: Mapping[str, Any],
+    extra: dict[str, Any],
 ) -> LatterCoordinator | None:
     """Resolve the post-command selected coordinator after device removal or adoption."""
-    if selected is not None and extra.get("removed_subentry_id") == selected.subentry_id:
+    removed_id = extra.pop("removed_subentry_id", None)
+    if selected is not None and removed_id == selected.subentry_id:
         return None
     if selected is None and extra.get("adopted_subentry_id"):
         return resolve_target_coordinator(hass, str(extra["adopted_subentry_id"]))

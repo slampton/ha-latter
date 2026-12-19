@@ -33,8 +33,8 @@ import {
 } from "../../constants.js";
 import {
   CALENDAR_LOOKAHEAD_OPTIONS,
+  localizedRotationLabel,
   SECURITY_PIN_POLICY_OPTIONS,
-  type StudioTranslationKey,
   WALLPAPER_ROTATION_OPTIONS,
 } from "../../i18n/index.js";
 import { html, live, nothing, type TemplateResult } from "../../lib/lit.js";
@@ -52,6 +52,7 @@ import {
   formatWakeWordCutoff,
   formatWakeWordPresetOption,
   isValidHexColor,
+  snapCalendarLookaheadDays,
 } from "../../utils/format.js";
 
 interface BaselineSectionHelpers {
@@ -151,6 +152,9 @@ export function deriveGroupCapabilities(
   }
   if (members.length > 0) {
     return {
+      is_round: members.some((m) => typeof m.is_round === "boolean")
+        ? members.some((m) => m.is_round === true)
+        : undefined,
       has_imu: deriveMembersHasImu(members),
       has_battery: members.some((m) => m.has_battery !== false),
       has_ble_beacon: members.some((m) => m.has_ble !== false),
@@ -441,12 +445,6 @@ function encodePoolSelectValue(modeVal: unknown, sourceVal: unknown, colVal: unk
   return "off";
 }
 
-function localizedRotationLabel(store: StudioStore, minutes: number, fallback: string): string {
-  const key = `dev_display.rot_${minutes}` as StudioTranslationKey;
-  const translated = store.t(key);
-  return translated === key ? fallback : translated;
-}
-
 function renderBaselineBehaviorSection(
   store: StudioStore,
   group: DeviceGroup,
@@ -673,7 +671,7 @@ function renderBaselineDisplaySection(
     cfg.screensaver_photo_collection,
   );
   const rotationOptions: Array<{ value: string; label: string }> = WALLPAPER_ROTATION_OPTIONS.map(
-    (o) => ({ value: String(o.value), label: localizedRotationLabel(store, o.value, o.label) }),
+    (o) => ({ value: String(o.value), label: localizedRotationLabel((k) => store.t(k), o.value, o.label) }),
   );
 
   return html`<details class="sub-collapsible" open>
@@ -1034,7 +1032,6 @@ function renderBaselineInterfaceSection(
   const homeScreenEnabled = cfg.home_screen_enabled !== false;
   const weatherBgOn = cfg.weather_background !== false;
   const activityCardOn = cfg.activity_card !== false;
-  const clockFaceExclude = h.caps.is_round === false ? ["Modern Analog"] : undefined;
 
   const sysCameras = store.state?.system_config?.camera_entities || [];
   const camConfigs = store.state?.system_config?.camera_configs || {};
@@ -1074,7 +1071,7 @@ function renderBaselineInterfaceSection(
               ? h.renderSpecSelect("home_clock_tap_action", cfg.home_clock_tap_action)
               : nothing}`
         : nothing}
-      ${h.renderSpecSelect("clock_face", cfg.clock_face, clockFaceExclude)}
+      ${h.renderSpecSelect("clock_face", cfg.clock_face)}
       ${h.renderSpecSwitch("show_clock_seconds", cfg.show_clock_seconds)}
       ${h.renderSpecSwitch("clock_show_weather", cfg.clock_show_weather)}
       ${h.renderSpecSwitch("clock_show_alarm", cfg.clock_show_alarm)}
@@ -1156,7 +1153,7 @@ function renderBaselineInterfaceSection(
       ${h.renderSpecSelect("calendar_default_tab", cfg.calendar_default_tab)}
       ${h.renderLabeledSelect(
         "calendar_lookahead_days",
-        cfg.calendar_lookahead_days ?? 30,
+        snapCalendarLookaheadDays(cfg.calendar_lookahead_days ?? 30),
         lookaheadOptions,
         "30",
         true,

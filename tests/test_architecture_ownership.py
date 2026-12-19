@@ -1,4 +1,4 @@
-"""Wave 3 regression matrix and static AST single-owner guardrails for `ha-latter`."""
+"""Architecture ownership regression matrix and static AST single-owner guardrails for `ha-latter`."""
 
 from __future__ import annotations
 
@@ -74,7 +74,7 @@ def _assert_media_caches_cleared(coord: Any, *, check_transfer_hold: bool = True
         assert coord._last_pushed_lyrics_key == ""
 
 
-async def test_wave3_action_dispatch_water_heater_humidifier_number(
+async def test_action_dispatch_water_heater_humidifier_number(
     hass: Any, setup_latter_hub: Any
 ) -> None:
     """Verify water_heater toggle/level/step, humidifier level/step, and number fractional step."""
@@ -197,7 +197,7 @@ async def test_wave3_action_dispatch_water_heater_humidifier_number(
         await hass.config_entries.async_unload(entry.entry_id)
 
 
-async def test_wave3_studio_verbs_select_option_media_step_and_security(
+async def test_studio_verbs_select_option_media_step_and_security(
     hass: Any, setup_latter_hub: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Verify Studio float level, set_value, turn_on+level, empty option guard, blocking step, and security."""
@@ -340,7 +340,7 @@ async def test_wave3_studio_verbs_select_option_media_step_and_security(
         await hass.config_entries.async_unload(entry.entry_id)
 
 
-async def test_wave3_active_speaker_single_owner_invalidation(
+async def test_active_speaker_single_owner_invalidation(
     hass: Any, setup_latter_hub: Any
 ) -> None:
     """Every active_speaker transition atomically invalidates stale caches, holds, and lyrics."""
@@ -377,7 +377,7 @@ async def test_wave3_active_speaker_single_owner_invalidation(
 
         # 3) enforce_local_speaker_if_remote_idle clears all stale state
         _seed_stale_media_caches(coord)
-        enforce_local_speaker_if_remote_idle(coord, "wave3_test")
+        enforce_local_speaker_if_remote_idle(coord, "ownership_test")
         assert coord.active_speaker == local_spk
         _assert_media_caches_cleared(coord, check_transfer_hold=True)
 
@@ -406,7 +406,7 @@ async def test_wave3_active_speaker_single_owner_invalidation(
         await hass.config_entries.async_unload(entry.entry_id)
 
 
-async def test_wave3_config_lock_and_no_double_apply(
+async def test_config_lock_and_no_double_apply(
     hass: Any, setup_latter_hub: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Verify select Custom runs async_apply_options once and backup/reset/RPC serialize under config_lock."""
@@ -491,7 +491,7 @@ async def test_wave3_config_lock_and_no_double_apply(
     assert coord._notify_debouncer._timer_task is None
 
 
-async def test_wave3_rpc_area_action_reactive_and_doorbell_lock(
+async def test_rpc_area_action_reactive_and_doorbell_lock(
     hass: Any, setup_latter_hub: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Verify _rpc_area_action wakes immediately on state_changed and doorbell restore honors lock."""
@@ -707,7 +707,7 @@ def _inspect_ast_module(
     _inspect(tree, "<module>")
 
 
-def test_wave3_ast_single_owner_guardrails() -> None:
+def test_ast_single_owner_guardrails() -> None:
     """Enforce single-owner active_speaker, async_update_subentry, and locked async config writes."""
     speaker_violations: list[str] = []
     subentry_violations: list[str] = []
@@ -731,7 +731,7 @@ def test_wave3_ast_single_owner_guardrails() -> None:
     )
 
 
-def test_wave4_sync_ble_tracker_target_change_clears_matched_addresses() -> None:
+def test_sync_ble_tracker_target_change_clears_matched_addresses() -> None:
     """Reconfiguring a BLE target address or UUID clears old matched addresses so ghost MACs cannot match."""
     from custom_components.latter.coordinator.ble_presence import sync_ble_tracker
 
@@ -790,7 +790,7 @@ def test_wave4_sync_ble_tracker_target_change_clears_matched_addresses() -> None
 
 
 @pytest.mark.asyncio
-async def test_wave4_pinned_slots_task_uses_tracked_background_task() -> None:
+async def test_pinned_slots_task_uses_tracked_background_task() -> None:
     """`CONF_AREA_PINNED_ENTITIES` slot pushes use `create_background_task`, never untracked `hass.async_create_task`."""
     from custom_components.latter.const import CONF_AREA_PINNED_ENTITIES
     from custom_components.latter.coordinator.core import LatterCoordinator
@@ -833,7 +833,7 @@ async def test_wave4_pinned_slots_task_uses_tracked_background_task() -> None:
     fake_coord.hass.async_create_task.assert_not_called()
 
 
-def test_wave4_ble_fabric_stop_invalidates_fusion_index_and_distance_unrecorded_attrs() -> None:
+def test_ble_fabric_stop_invalidates_fusion_index_and_distance_unrecorded_attrs() -> None:
     """`_async_stop_fabric` clears `fusion_index` and diagnostic BLE distance sensors exclude churn attrs."""
     from homeassistant.const import EntityCategory
 

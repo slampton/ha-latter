@@ -24,14 +24,13 @@ from .groups.device_groups import (
 from .hub_registry import LatterSystemHub
 from .protocol_specs import (
     DEVICE_PREF_SPEC_MAP,
-    GLASS_STYLE_OPTIONS,
     START_SCREEN_OPTIONS,
-    WAKE_WORD_MODE_OPTIONS,
 )
 
 PARALLEL_UPDATES = 0
 
 _DISPLAY_TIER_A_SELECTS: tuple[str, ...] = (
+    "wake_word_mode",
     CONF_GLASS_STYLE,
     "screensaver_mode",
     "screensaver_style",
@@ -43,6 +42,7 @@ _DISPLAY_TIER_B_SELECTS: tuple[str, ...] = (
     "music_auto_open",
     "screensaver_clock_face",
     "screensaver_camera_layout",
+    "clock_face",
 )
 
 
@@ -59,7 +59,6 @@ async def async_setup_entry(
             continue
         dev_entities: list[SelectEntity] = [
             LatterDeviceGroupSelect(coordinator),
-            LatterWakeWordModeSelect(coordinator),
             *(
                 LatterPrefSelect(coordinator, key, enabled_default=True)
                 for key in _DISPLAY_TIER_A_SELECTS
@@ -69,7 +68,6 @@ async def async_setup_entry(
                 LatterPrefSelect(coordinator, key, enabled_default=False)
                 for key in _DISPLAY_TIER_B_SELECTS
             ),
-            LatterClockFaceSelect(coordinator),
             LatterPrefSelect(coordinator, "tap_to_wake", enabled_default=False),
         ]
         if coordinator.has_imu:
@@ -115,8 +113,8 @@ class _BaseLatterSelect(SelectEntity):
 
     @callback
     def async_entity_id_changed(self, old_entity_id: str) -> None:
-        """Accept in-place entity_id renames without tearing down subscriptions."""
-        super().async_entity_id_changed(old_entity_id)
+        """Opt into Home Assistant in-place entity_id rename without platform re-add."""
+        _ = old_entity_id
 
     @callback
     def _handle_coordinator_update(self) -> None:
@@ -159,8 +157,8 @@ class LatterDeviceGroupSelect(SelectEntity):
 
     @callback
     def async_entity_id_changed(self, old_entity_id: str) -> None:
-        """Accept in-place entity_id renames without tearing down subscriptions."""
-        super().async_entity_id_changed(old_entity_id)
+        """Opt into Home Assistant in-place entity_id rename without platform re-add."""
+        _ = old_entity_id
 
     @callback
     def _handle_coordinator_update(self) -> None:
@@ -212,22 +210,6 @@ class LatterDeviceGroupSelect(SelectEntity):
         )
 
 
-class LatterWakeWordModeSelect(_BaseLatterSelect):
-    """Exposes `select.<device_slug>_wake_word_mode`."""
-
-    def __init__(self, coordinator: LatterCoordinator) -> None:
-        """Initialize Wake Word Mode select."""
-        super().__init__(coordinator, "wake_word_mode", WAKE_WORD_MODE_OPTIONS)
-
-
-class LatterGlassStyleSelect(_BaseLatterSelect):
-    """Exposes `select.<device_slug>_glass_style`."""
-
-    def __init__(self, coordinator: LatterCoordinator) -> None:
-        """Initialize Glass Style select."""
-        super().__init__(coordinator, CONF_GLASS_STYLE, GLASS_STYLE_OPTIONS)
-
-
 class LatterPrefSelect(_BaseLatterSelect):
     """Exposes a sleep-safe `select.<device_slug>_<pref_key>` backed by Protocol v1 `device_prefs`."""
 
@@ -259,21 +241,3 @@ class LatterStartScreenSelect(_BaseLatterSelect):
         """Hide `'Home'` when Home screen is disabled on this Device."""
         home_on = bool(self.coordinator.get_device_pref("home_screen_enabled"))
         return [o for o in START_SCREEN_OPTIONS if home_on or o != "Home"]
-
-
-class LatterClockFaceSelect(_BaseLatterSelect):
-    """Exposes `select.<device_slug>_clock_face` across all panel shapes (D-090 lifted)."""
-
-    def __init__(self, coordinator: LatterCoordinator) -> None:
-        """Initialize Clock Face select (disabled by default)."""
-        super().__init__(
-            coordinator,
-            "clock_face",
-            DEVICE_PREF_SPEC_MAP["clock_face"].options,
-            enabled_default=False,
-        )
-
-    @property
-    def options(self) -> list[str]:
-        """Return all canonical Clock Face options for every display shape."""
-        return list(DEVICE_PREF_SPEC_MAP["clock_face"].options)

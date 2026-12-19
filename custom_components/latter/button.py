@@ -64,8 +64,8 @@ class _BaseLatterButton(ButtonEntity):
 
     @callback
     def async_entity_id_changed(self, old_entity_id: str) -> None:
-        """Accept in-place entity_id renames without tearing down subscriptions."""
-        super().async_entity_id_changed(old_entity_id)
+        """Opt into Home Assistant in-place entity_id rename without platform re-add."""
+        _ = old_entity_id
 
     @callback
     def _handle_coordinator_update(self) -> None:

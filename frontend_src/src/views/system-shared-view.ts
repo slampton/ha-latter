@@ -358,6 +358,7 @@ export function renderSystemSharedView(store: StudioStore): TemplateResult {
           subtitle: store.t("shared.calendars_subtitle"),
           headerActions: html`<button
             type="button"
+            ?disabled=${calendars.length >= 8}
             @click=${() => store.entity.addStringListRow("calendar_entities", "", 8)}
             class="btn btn-secondary btn-compact"
           >

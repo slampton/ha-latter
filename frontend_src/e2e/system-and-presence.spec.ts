@@ -245,7 +245,6 @@ test.describe("System Overview, Presence, Shared Entities & Photos E2E", () => {
             illuminance_entity: "auto",
             illuminance_resolved_entity: "sensor.conservatory_lux",
             illuminance_resolved_name: "Conservatory Lux",
-            illuminance_lux: 240,
             illuminance_lux_display: "240",
             illuminance_unit: "lx",
             illuminance_ambient_pct: 82,

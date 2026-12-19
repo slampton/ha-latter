@@ -18,9 +18,11 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.util.color import color_xy_to_RGB
 
 from ..const import DOMAIN
-from ..media.linking import is_ma_non_speaker_entity, is_music_assistant_player
+from ..hub_registry import get_area_state_index
+from ..media.linking import is_music_assistant_player
+from ..media.ma_backend import is_ma_non_speaker_entity
 from ..protocol_codec import ha_value
-from .registry import get_area_state_index, latter_bound_esphome_device_ids
+from .registry import latter_bound_esphome_device_ids
 
 AREA_CONTROL_DOMAINS: Final[tuple[str, ...]] = (
     "scene",

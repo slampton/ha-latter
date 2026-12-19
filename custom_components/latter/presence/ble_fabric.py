@@ -21,7 +21,6 @@ from homeassistant.helpers.event import (
 
 from ..areas.registry import (
     area_illuminance_sensor_choices,
-    latter_bound_esphome_device_ids,
     resolve_area_ambient_light,
     resolve_person_primary_coordinator,
 )
@@ -985,7 +984,6 @@ def get_all_areas_presence_summary(hass: HomeAssistant) -> list[dict[str, Any]]:
         for coord in iter_coordinators(hass)
         if coord.device_slug
     }
-    latter_dev_ids = latter_bound_esphome_device_ids(hass)
     raw_lux_cfg = peek_global_config(hass).get(CONF_AREA_ILLUMINANCE_CONFIG)
     explicit_lux_areas = (
         {str(aid) for aid in raw_lux_cfg}
@@ -1000,9 +998,7 @@ def get_all_areas_presence_summary(hass: HomeAssistant) -> list[dict[str, Any]]:
         has_sig = area_entry.id in sig_areas
         has_sensors = len(occ["available_sensors"]) > 0
         has_lux_cfg = area_entry.id in explicit_lux_areas
-        lux_choices = area_illuminance_sensor_choices(
-            hass, area_entry.id, latter_dev_ids=latter_dev_ids
-        )
+        lux_choices = area_illuminance_sensor_choices(hass, area_entry.id)
         if (
             not has_proxy
             and not has_sig
@@ -1021,7 +1017,6 @@ def get_all_areas_presence_summary(hass: HomeAssistant) -> list[dict[str, Any]]:
         ambient = resolve_area_ambient_light(
             hass,
             area_entry.id,
-            latter_dev_ids=latter_dev_ids,
             lux_choices=lux_choices,
         )
         rows.append(
@@ -1049,13 +1044,11 @@ def get_all_areas_presence_summary(hass: HomeAssistant) -> list[dict[str, Any]]:
                 "illuminance_entity": ambient["configured_entity"],
                 "illuminance_resolved_entity": ambient["resolved_entity"],
                 "illuminance_resolved_name": ambient["resolved_name"],
-                "illuminance_lux": ambient["lux"],
                 "illuminance_lux_display": ambient["lux_display"],
                 "illuminance_unit": ambient["unit"],
                 "illuminance_ambient_pct": ambient["ambient_pct"],
                 "illuminance_dark_lux": ambient["dark_lux"],
                 "illuminance_bright_lux": ambient["bright_lux"],
-                "illuminance_calibrated_entity_id": ambient["calibrated_entity_id"],
                 "illuminance_sensor_choices": lux_choices,
             }
         )

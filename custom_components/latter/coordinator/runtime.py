@@ -11,6 +11,7 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.storage import Store
 
 from ..const import STORAGE_KEY_PREFIX, STORAGE_VERSION
+from ..identity import is_valid_hardware_manifest, normalize_hardware_manifest
 
 if TYPE_CHECKING:
     from .core import LatterCoordinator
@@ -123,13 +124,9 @@ class LatterDeviceRuntime:
         if manifest_raw and manifest_raw.strip().startswith("{"):
             try:
                 parsed = json.loads(manifest_raw)
-                if isinstance(parsed, dict) and (
-                    ("w" in parsed and "h" in parsed)
-                    or "core_rev" in parsed
-                    or "display" in parsed
-                ):
-                    self.hello_manifest = parsed
-                    parsed_manifest = parsed
+                if is_valid_hardware_manifest(parsed):
+                    self.hello_manifest = dict(parsed)
+                    parsed_manifest = self.hello_manifest
             except (ValueError, TypeError):
                 pass
 
@@ -232,12 +229,9 @@ def apply_stored_runtime(
     coord.last_device_health = (
         saved_health if isinstance(saved_health, dict) else None
     )
-    saved_manifest = stored.get("hello_manifest")
-    if isinstance(saved_manifest, dict) and (
-        ("w" in saved_manifest and "h" in saved_manifest)
-        or "core_rev" in saved_manifest
-    ):
-        runtime.hello_manifest = dict(saved_manifest)
+    saved_manifest = normalize_hardware_manifest(stored.get("hello_manifest"))
+    if saved_manifest:
+        runtime.hello_manifest = saved_manifest
     if saved_boot_id := str(stored.get("last_boot_id") or "").strip():
         runtime.last_boot_id = saved_boot_id
     set_entered_hibernate(bool(stored.get("entered_hibernate")))

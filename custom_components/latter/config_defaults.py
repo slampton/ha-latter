@@ -167,11 +167,9 @@ def compute_hardware_defaults(
     manifest: Mapping[str, object] | None,
     *,
     esp_area_id: str = "",
-    has_ble_beacon: bool = False,
     dock_items: list[ShortcutItemDict] | None = None,
 ) -> dict[str, Any]:
     """Compute onboarding defaults purely from hardware manifest traits."""
-    _ = has_ble_beacon
     m = manifest or {}
     clean_area = str(esp_area_id or "").strip()
     is_stationary = _manifest_int(m, "stationary") == 1

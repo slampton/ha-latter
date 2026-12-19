@@ -78,15 +78,14 @@ from .hub_registry import (
     peek_domain_data,
     peek_global_config,
 )
+from .protocol_specs import DEVICE_PREF_SPECS, resolve_device_pref_value
 from .studio.settings_cleaners import (
     BACKUP_EXTRA_SYSTEM_KEYS,
-    DEVICE_PREF_SPECS,
     DEVICE_SETTING_KEYS,
     SYSTEM_SETTING_KEYS,
     SettingsScopeError,
     clean_device_settings,
     clean_system_backup_settings,
-    resolve_device_pref_value,
 )
 from .wallpapers.store import (
     export_photo_library_metadata,

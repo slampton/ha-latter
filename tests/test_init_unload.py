@@ -570,3 +570,50 @@ async def test_recorder_unrecorded_attributes_person_cleanup_studio_subs_and_own
     assert ent_reg.async_get_entity_id("sensor", DOMAIN, f"{DOMAIN}_person_sam_current_floor") is not None
 
     assert await hass.config_entries.async_unload(entry.entry_id) is True
+
+
+async def test_global_store_prunes_unrecognized_keys(hass: Any) -> None:
+    """Verify `.storage/latter.site` drops unrecognized keys on load and saves clean."""
+    from homeassistant.helpers.storage import Store
+
+    from custom_components.latter import _async_ensure_global_store
+    from custom_components.latter.const import (
+        CONF_WEATHER_ENTITY,
+        GLOBAL_STORAGE_KEY,
+        STORAGE_VERSION,
+    )
+    from custom_components.latter.hub_registry import get_domain_data
+
+    store: Store[dict[str, Any]] = Store(hass, STORAGE_VERSION, GLOBAL_STORAGE_KEY)
+    await store.async_save(
+        {
+            CONF_WEATHER_ENTITY: "weather.home",
+            "sip_server": "10.0.0.1",
+            "vpn_enabled": True,
+            "custom_palettes": [],
+            "vol_speaker_main": 50,
+            "doorbell_anc_mode": "strong",
+            "thermostat_entity": "climate.old",
+        }
+    )
+    domain_data = get_domain_data(hass)
+    domain_data.global_store = None
+    domain_data.global_config.clear()
+
+    loaded = await _async_ensure_global_store(hass)
+    assert loaded[CONF_WEATHER_ENTITY] == "weather.home"
+    assert "hmac_secret_hex" in loaded
+    for dead_key in (
+        "sip_server",
+        "vpn_enabled",
+        "custom_palettes",
+        "vol_speaker_main",
+        "doorbell_anc_mode",
+        "thermostat_entity",
+    ):
+        assert dead_key not in loaded
+
+    persisted = await store.async_load()
+    assert isinstance(persisted, dict)
+    assert "sip_server" not in persisted
+    assert persisted[CONF_WEATHER_ENTITY] == "weather.home"

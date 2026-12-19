@@ -17,7 +17,6 @@ from .coordinator import LatterCoordinator
 from .hub_registry import (
     LatterSystemHub,
     get_domain_data,
-    get_latter_system,
     get_system_device_info,
 )
 from .presence.area_fusion import get_sensor_presence_area_ids
@@ -28,16 +27,6 @@ from .presence.ble_registry import (
 )
 
 PARALLEL_UPDATES = 0
-
-
-def _entry_coordinators(
-    hass: HomeAssistant, entry: ConfigEntry[LatterSystemHub]
-) -> list[LatterCoordinator]:
-    runtime = getattr(entry, "runtime_data", None)
-    if isinstance(runtime, LatterSystemHub):
-        return list(runtime.coordinators.values())
-    sys_obj = get_latter_system(hass)
-    return list(sys_obj.coordinators.values()) if sys_obj else []
 
 
 @dataclass
@@ -104,7 +93,7 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up per-Device timer/alarm binary sensors and per-Area occupancy binary sensors."""
-    coordinators = _entry_coordinators(hass, entry)
+    coordinators = list(entry.runtime_data.coordinators.values())
 
     for coordinator in coordinators:
         if not coordinator.is_ble_tag:
@@ -249,8 +238,8 @@ class LatterAreaOccupancyBinarySensor(BinarySensorEntity):
 
     @callback
     def async_entity_id_changed(self, old_entity_id: str) -> None:
-        """Accept in-place entity_id renames without tearing down subscriptions."""
-        super().async_entity_id_changed(old_entity_id)
+        """Opt into Home Assistant in-place entity_id rename without platform re-add."""
+        _ = old_entity_id
 
     @callback
     def _handle_occupancy_update(self) -> None:
@@ -313,8 +302,8 @@ class _BaseLatterDeviceBinarySensor(BinarySensorEntity):
 
     @callback
     def async_entity_id_changed(self, old_entity_id: str) -> None:
-        """Accept in-place entity_id renames without tearing down subscriptions."""
-        super().async_entity_id_changed(old_entity_id)
+        """Opt into Home Assistant in-place entity_id rename without platform re-add."""
+        _ = old_entity_id
 
     @callback
     def _handle_coordinator_update(self) -> None:

@@ -10,11 +10,19 @@ from typing import TYPE_CHECKING, Any, Final
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.util import dt as dt_util
 
+from ..config_defaults import compute_hardware_defaults
 from ..const import (
+    CONF_AUTO_BLE_PENDING,
+    CONF_AUTO_GROUP_PENDING,
+    CONF_BLE_AUTO_SWITCH,
+    CONF_DEFAULT_AREA,
     CONF_DEVICE_CUSTOM_COLOR,
+    CONF_DEVICE_GROUP,
     CONF_GAMES_ITEMS,
     CONF_NATIVE_BLE_TRACKING,
+    CONF_SYNC_DEVICE_AREA,
     CONF_TOOLS_ITEMS,
+    DEFAULT_DEVICE_GROUP,
     DEFAULT_GAMES_ITEMS,
     DEFAULT_NATIVE_BLE_TRACKING,
     DEFAULT_TOOLS_ITEMS,
@@ -22,6 +30,8 @@ from ..const import (
     MIN_FIRMWARE_CORE_REV,
 )
 from ..doorbell import async_reset_doorbell_session
+from ..groups.device_groups import active_group_keys, get_device_groups
+from ..identity import get_bound_esphome_device
 from ..presence.ble_fabric import get_ble_fabric
 from ..protocol_codec import parse_dirty_prefs_records
 from ..protocol_specs import (
@@ -206,8 +216,8 @@ def apply_device_telemetry_update(
         "psram_min_kb": parse_kb(payload.get("psram_min_kb")),
         "ble_active": ble_active,
         "profiler_on": bool(parse_opt_bool(payload.get("profiler_on"))),
-        "updated_at": dt_util.now().isoformat(timespec="seconds"),
     }
+    coord.has_device_telemetry = True
     coord.async_update_listeners()
 
 
@@ -387,6 +397,74 @@ async def async_apply_hello_manifest(
         coord.hass.config_entries.async_schedule_reload(coord.entry.entry_id)
 
 
+def _apply_pending_hardware_autodetect(
+    coord: LatterCoordinator,
+    parsed: Mapping[str, Any],
+    incoming_prefs: Mapping[str, Any],
+) -> bool:
+    """Resolve deferred `auto` Device Group / BLE defaults on the first `device_hello` manifest."""
+    cur_data = coord.device_data
+    auto_group_pending = bool(cur_data.get(CONF_AUTO_GROUP_PENDING))
+    auto_ble_pending = bool(cur_data.get(CONF_AUTO_BLE_PENDING))
+    if not auto_group_pending and not auto_ble_pending:
+        return False
+
+    esp_dev = get_bound_esphome_device(coord.hass, coord.esphome_device_id)
+    esp_area = str(esp_dev.area_id or "").strip() if esp_dev is not None else ""
+    hw_defs = compute_hardware_defaults(parsed, esp_area_id=esp_area)
+    next_data: dict[str, Any] = dict(cur_data)
+    next_data.pop(CONF_AUTO_GROUP_PENDING, None)
+    next_data.pop(CONF_AUTO_BLE_PENDING, None)
+
+    if auto_group_pending:
+        grp_id = str(hw_defs.get(CONF_DEVICE_GROUP) or DEFAULT_DEVICE_GROUP)
+        matched_grp = next(
+            (g for g in get_device_groups(coord.hass) if g.get("id") == grp_id),
+            None,
+        )
+        next_data[CONF_DEVICE_GROUP] = (
+            str(matched_grp["id"]) if matched_grp is not None else DEFAULT_DEVICE_GROUP
+        )
+        if matched_grp is not None and isinstance(
+            grp_cfg := matched_grp.get("device_config"), Mapping
+        ):
+            for key in active_group_keys(matched_grp):
+                if key in incoming_prefs:
+                    continue
+                if not auto_ble_pending and key in (
+                    CONF_NATIVE_BLE_TRACKING,
+                    CONF_BLE_AUTO_SWITCH,
+                    CONF_SYNC_DEVICE_AREA,
+                ):
+                    continue
+                if key in grp_cfg and grp_cfg[key] is not None:
+                    next_data[key] = grp_cfg[key]
+            if not auto_ble_pending and bool(
+                next_data.get(CONF_NATIVE_BLE_TRACKING)
+            ) != bool(grp_cfg.get(CONF_NATIVE_BLE_TRACKING)):
+                next_data[CONF_DEVICE_GROUP] = DEFAULT_DEVICE_GROUP
+
+    if auto_ble_pending:
+        has_beacon = "beacon" not in parsed or isinstance(parsed.get("beacon"), Mapping)
+        is_roaming = bool(hw_defs.get(CONF_NATIVE_BLE_TRACKING, False)) and has_beacon
+        next_data[CONF_NATIVE_BLE_TRACKING] = is_roaming
+        next_data[CONF_BLE_AUTO_SWITCH] = is_roaming
+        next_data[CONF_SYNC_DEVICE_AREA] = bool(
+            hw_defs.get(CONF_SYNC_DEVICE_AREA, False) and has_beacon
+        )
+        if not next_data.get(CONF_DEFAULT_AREA) and not is_roaming:
+            next_data[CONF_DEFAULT_AREA] = esp_area
+
+    coord.update_device_config(
+        next_data,
+        preserve_group=True,
+        bump_prefs_seq=False,
+        mark_applied=False,
+        defer_apply=True,
+    )
+    return True
+
+
 async def async_handle_device_hello(
     coord: LatterCoordinator,
     *,
@@ -427,7 +505,17 @@ async def async_handle_device_hello(
 
         dev_seq = max(0, int(prefs_seq or 0))
         incoming_prefs = parse_dirty_prefs_records(dirty_prefs)
-        if merge_prefs(dev_seq, incoming_prefs):
+        autodetect_applied = (
+            _apply_pending_hardware_autodetect(coord, parsed, incoming_prefs)
+            if parsed is not None
+            else False
+        )
+        prefs_merged = merge_prefs(dev_seq, incoming_prefs)
+        if autodetect_applied:
+            await coord.async_apply_options()
+            if prefs_merged:
+                get_ble_fabric(coord.hass).notify_occupancy_listeners()
+        elif prefs_merged:
             coord.sync_ble_tracker()
             mark_options_applied()
             get_ble_fabric(coord.hass).notify_occupancy_listeners()

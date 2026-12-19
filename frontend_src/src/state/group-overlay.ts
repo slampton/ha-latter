@@ -206,7 +206,7 @@ export function overlayPendingDeviceSummariesOnSystemDevices(
   }
 }
 
-export function overlayDevicePrefsOnSections(
+export function applyDevicePatchToPayload(
   payload: StudioStatePayload,
   rawPatch: Record<string, unknown>,
   skipGroupExpansion = false,
@@ -247,33 +247,6 @@ export function overlayDevicePrefsOnSections(
     if (Number.isFinite(stepNum) && stepNum > 0) {
       payload.speaker_volume = { ...payload.speaker_volume, step: stepNum };
     }
-  }
-  const sections = payload?.esphome?.sections;
-  if (!sections) return expanded;
-  let anySectionChanged = false;
-  const nextSections = sections.map((sec) => {
-    const items = sec.items || [];
-    let secChanged = false;
-    const nextItems = items.map((item) => {
-      if (item.pref_key && item.pref_key in expanded) {
-        const val = expanded[item.pref_key];
-        const nextState = item.domain === "switch" ? (val ? "on" : "off") : String(val ?? "");
-        if (item.state !== nextState) {
-          secChanged = true;
-          return { ...item, state: nextState };
-        }
-      }
-      return item;
-    });
-    if (!secChanged) return sec;
-    anySectionChanged = true;
-    return { ...sec, items: nextItems };
-  });
-  if (anySectionChanged) {
-    payload.esphome = {
-      ...payload.esphome,
-      sections: nextSections,
-    };
   }
   return expanded;
 }

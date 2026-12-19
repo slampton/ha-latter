@@ -711,3 +711,17 @@ export function formatWakeWordPresetOption(
   if (cutoff === undefined) return baseLabel;
   return `${baseLabel} (${(cutoff / 255).toFixed(3)} · ${cutoff})`;
 }
+
+export function parseBoolPref(raw: unknown, fallback: boolean): boolean {
+  if (raw === undefined || raw === null) return fallback;
+  if (typeof raw === "string") {
+    return !["", "0", "false", "off", "disabled"].includes(raw.trim().toLowerCase());
+  }
+  return Boolean(raw);
+}
+
+export function snapCalendarLookaheadDays(raw: unknown): number {
+  const n = Number(raw);
+  if (!Number.isFinite(n)) return 30;
+  return n <= 10 ? 7 : n <= 21 ? 14 : n <= 45 ? 30 : 60;
+}

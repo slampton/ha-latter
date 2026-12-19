@@ -1,4 +1,4 @@
-"""Wave 6 regression tests: camera pipeline, doorbell lifecycle, photo store, /media import, and backup/restore."""
+"""Camera pipeline, doorbell lifecycle, photo store, /media import, and backup/restore tests."""
 
 from __future__ import annotations
 
@@ -175,7 +175,7 @@ class _FakeSubproc:
 async def test_p0_1_configured_unlock_entity_requires_pin_on_rpc(
     hass: Any, setup_latter_hub: Any
 ) -> None:
-    """P0-1: Configured garage_entities & camera_configs[*].unlock_entity require perimeter PIN."""
+    """Configured garage_entities & camera_configs[*].unlock_entity require perimeter PIN."""
     assert STUDIO_REV == 70
     assert MIN_FIRMWARE_CORE_REV == 2026121801
     assert (
@@ -257,7 +257,7 @@ async def test_p0_1_configured_unlock_entity_requires_pin_on_rpc(
 async def test_p0_2_p0_4_p1_1_p1_2_stream_hub_grid_cap_and_downscale(
     hass: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """P0-2/P0-4/P1-1/P1-2: Grid slot rollback, 4-grid producer cap + lock eviction, downscale restart."""
+    """Grid slot rollback, 4-grid producer cap + lock eviction, and downscale restart."""
     install_camera_mocks(
         monkeypatch,
         images={
@@ -270,7 +270,7 @@ async def test_p0_2_p0_4_p1_1_p1_2_stream_hub_grid_cap_and_downscale(
 
     hub = LatterCameraStreamHub(hass, max_concurrent_ingests=4, idle_timeout_s=5.0)
     try:
-        # P0-2: rollback already-subscribed slots when a later slot raises BaseException
+        # Rollback already-subscribed slots when a later slot raises BaseException
         subscribed_calls = 0
         orig_sub = hub._subscribe
 
@@ -292,7 +292,7 @@ async def test_p0_2_p0_4_p1_1_p1_2_stream_hub_grid_cap_and_downscale(
         ing_c1 = hub._ingests.get("camera.c1")
         assert ing_c1 is None or len(ing_c1.subscribers) == 0
 
-        # P1-2: downscale restart when a larger subscriber leaves and only a smaller remains
+        # Downscale restart when a larger subscriber leaves and only a smaller remains
         ing_s, sub_large = await hub._subscribe("camera.c1", 640, 360, 10, fit="contain")
         _, sub_small = await hub._subscribe("camera.c1", 320, 192, 5, fit="contain")
         ing_s.restart_event.clear()
@@ -301,7 +301,7 @@ async def test_p0_2_p0_4_p1_1_p1_2_stream_hub_grid_cap_and_downscale(
         hub._unsubscribe(ing_s, sub_small)
         await hub._async_stop_ingest(ing_s)
 
-        # P0-4: grid producer cap = 4 + _grid_locks eviction
+        # Grid producer cap = 4 + _grid_locks eviction
         assert _MAX_CONCURRENT_GRID_PRODUCERS == 4
         try:
             for idx in range(_MAX_CONCURRENT_GRID_PRODUCERS):
@@ -349,7 +349,7 @@ async def test_p0_3_p1_4_p1_5_p1_8_p1_9_p1_10_p1_11_f10_cameras_and_doorbell(
         hass.states.async_set("camera.front_door", "idle", {"friendly_name": "Front Door"})
         hass.states.async_set("camera.secret_cam", "idle", {"friendly_name": "Secret"})
 
-        # P1-9: Non-LAN remote rejected on LatterArtworkTranscoderView and device LatterCameraSnapshotView
+        # Non-LAN remote rejected on LatterArtworkTranscoderView and device LatterCameraSnapshotView
         art_view = LatterArtworkTranscoderView(hass)
         r_art_wan = await art_view.get(
             _make_get_request(
@@ -371,7 +371,7 @@ async def test_p0_3_p1_4_p1_5_p1_8_p1_9_p1_10_p1_11_f10_cameras_and_doorbell(
         )
         assert r_snap_wan.status == 403
 
-        # P1-10: Device snapshot enforces _allowed_camera_entities_for_device even with a valid signature
+        # Device snapshot enforces _allowed_camera_entities_for_device even with a valid signature
         valid_sig_secret = coord.sign_payload_resource("camera:camera.secret_cam|320|240|contain|0")
         r_snap_unauth = await snap_view.get(
             _make_get_request(
@@ -398,7 +398,7 @@ async def test_p0_3_p1_4_p1_5_p1_8_p1_9_p1_10_p1_11_f10_cameras_and_doorbell(
             assert grid_im.size == (464, 288)
             assert grid_im.info.get("progressive", 0) == 0
 
-        # P1-4: CameraAudioStreamManager on_ended resets doorbell_talk_state on natural audio finish
+        # CameraAudioStreamManager on_ended resets doorbell_talk_state on natural audio finish
         coord.doorbell_talk_state = "listening"
         audio_view = LatterCameraAudioStreamView(hass)
         audio_sig = coord.sign_on_demand_resource("camera_audio:camera.front_door|off|flac")
@@ -429,7 +429,7 @@ async def test_p0_3_p1_4_p1_5_p1_8_p1_9_p1_10_p1_11_f10_cameras_and_doorbell(
         assert r_aud.status == 200
         assert coord.doorbell_talk_state == "idle"
 
-        # P1-4 + P1-5: reset_doorbell_session stops active audio proc; intercom allowlist + resume_listen
+        # reset_doorbell_session stops active audio proc; intercom allowlist + resume_listen
         audio_mgr = get_camera_audio_manager(hass)
         fake_proc = _FakeSubproc()
         await audio_mgr.async_register_process(coord.subentry_id, fake_proc)  # type: ignore[arg-type]
@@ -471,7 +471,7 @@ async def test_p0_3_p1_4_p1_5_p1_8_p1_9_p1_10_p1_11_f10_cameras_and_doorbell(
             assert len(intercom_calls) == 1
             assert intercom_calls[0]["resume_listen"] is True
 
-        # P1-8: Stateless async_speak_to_doorbell_speaker boosts quiet door speaker + sends TTS without mutating intercom state
+        # Stateless async_speak_to_doorbell_speaker boosts quiet door speaker + sends TTS without mutating intercom state
         coord.doorbell_talk_state = "idle"
         calls = get_service_calls(hass)
         calls.clear()
@@ -487,7 +487,7 @@ async def test_p0_3_p1_4_p1_5_p1_8_p1_9_p1_10_p1_11_f10_cameras_and_doorbell(
         )
         assert any(c.domain == "tts" and c.service == "speak" for c in calls)
 
-        # P1-11: Bedtime breakthrough chime_flag depends on do_not_disturb, not bedtime_active
+        # Bedtime breakthrough chime_flag depends on do_not_disturb, not bedtime_active
         db_dev = register_device(
             hass,
             config_entry_id=entry.entry_id,
@@ -535,7 +535,7 @@ async def test_p0_3_p1_4_p1_5_p1_8_p1_9_p1_10_p1_11_f10_cameras_and_doorbell(
         assert len(dispatched) == 1
         assert dispatched[0]["chime"] is True
 
-        # P0-3: EVENT_HOMEASSISTANT_STOP shuts down both video stream hub and audio manager
+        # EVENT_HOMEASSISTANT_STOP shuts down both video stream hub and audio manager
         hub_instance = get_camera_stream_hub(hass)
         stop_proc = _FakeSubproc()
         await get_camera_audio_manager(hass).async_register_process(coord.subentry_id, stop_proc)  # type: ignore[arg-type]
@@ -553,11 +553,11 @@ async def test_p0_3_p1_4_p1_5_p1_8_p1_9_p1_10_p1_11_f10_cameras_and_doorbell(
 async def test_p1_3_l1_wallpapers_singleflight_crop_cache_and_media_import(
     hass: Any, setup_latter_hub: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Cover P1-3 singleflight, L1-1 crop cache bust, L1-2 tmp sweep, L1-3 0-dim repair, L1-5/L1-6/L1-7."""
+    """Cover photo singleflight, crop cache bust, tmp sweep, 0-dim repair, media import, and pool fallbacks."""
     entry, _sys_obj, coord = await setup_latter_hub(hass)
     created_ids: list[str] = []
     try:
-        # L1-2: leftover dot-prefixed .tmp and .staged_*.jpg files are swept on cold load
+        # Leftover dot-prefixed .tmp and .staged_*.jpg files are swept on cold load
         wp_root = get_wallpaper_root(hass)
         orig_dir = originals_dir(wp_root)
         orig_dir.mkdir(parents=True, exist_ok=True)
@@ -569,7 +569,7 @@ async def test_p1_3_l1_wallpapers_singleflight_crop_cache_and_media_import(
         assert not stray_tmp.exists()
         assert not stray_staged.exists()
 
-        # Upload an RGBA PNG (alpha flattening) and verify crop cache bust (L1-1) + singleflight (P1-3)
+        # Upload an RGBA PNG (alpha flattening) and verify crop cache bust + singleflight
         png_rgba = _make_png_bytes(400, 300, mode="RGBA", color=(20, 180, 220, 128))
         rec = save_uploaded_photo_bytes(hass, "sky.png", png_rgba, name="Sky")
         pid = rec["id"]
@@ -596,13 +596,13 @@ async def test_p1_3_l1_wallpapers_singleflight_crop_cache_and_media_import(
             assert r1.status == 200 and r2.status == 200
             assert transcode_calls == 1
 
-        # L1-1: editing crop immediately busts the cached JPEG (X-Latter-Cache == MISS)
+        # Editing crop immediately busts the cached JPEG (X-Latter-Cache == MISS)
         update_photo_metadata(hass, pid, crop={"x": 0.2, "y": 0.8, "zoom": 2.0})
         r_after_crop = await wp_view.get(_make_get_request(req_url), coord.device_slug)
         assert r_after_crop.status == 200
         assert r_after_crop.headers["X-Latter-Cache"] == "MISS"
 
-        # L1-3: 0-dimension metadata entry in index.json is repaired from the real JPEG on disk
+        # 0-dimension metadata entry in index.json is repaired from the real JPEG on disk
         idx_path = wp_root / "index.json"
         idx_raw = json.loads(idx_path.read_text(encoding="utf-8"))
         idx_raw["photos"][pid]["width"] = 0
@@ -613,7 +613,7 @@ async def test_p1_3_l1_wallpapers_singleflight_crop_cache_and_media_import(
         assert repaired is not None
         assert repaired.width == 400 and repaired.height == 300
 
-        # L1-6 & L1-7: /media import pre-validates paths before creating collection & reports tagged_duplicates
+        # /media import pre-validates paths before creating collection & reports tagged_duplicates
         media_dir = Path(hass.config.config_dir) / "media_w6"
         media_dir.mkdir(parents=True, exist_ok=True)
         (media_dir / "lake.jpg").write_bytes(make_jpeg_bytes(320, 240))
@@ -657,7 +657,7 @@ async def test_p1_3_l1_wallpapers_singleflight_crop_cache_and_media_import(
         lake_rec = get_photo_library_snapshot().photos.get(lake_id)
         assert lake_rec is not None and col_b["id"] in lake_rec.collections
 
-        # L1-5: deleting a photo resets wallpaper_cycle_minutes=0 when single-photo device falls back,
+        # Deleting a photo resets wallpaper_cycle_minutes=0 when single-photo device falls back,
         # and prunes orphaned device_groups baseline references
         coord.update_device_config(
             {
@@ -713,7 +713,7 @@ async def test_p1_3_l1_wallpapers_singleflight_crop_cache_and_media_import(
 async def test_l3_backup_full_roundtrip_pruning_and_atomic_rejection(
     hass: Any, setup_latter_hub: Any
 ) -> None:
-    """L3-1..L3-6: Full backup export/restore preserves extra System + BLE Device keys, prunes orphans, and stays atomic."""
+    """Full backup export/restore preserves extra System + BLE Device keys, prunes orphans, and stays atomic."""
     assert {
         CONF_BLE_DEVICE_ATTENUATION,
         CONF_BLE_DEVICE_MAX_RADIUS_M,
@@ -722,7 +722,7 @@ async def test_l3_backup_full_roundtrip_pruning_and_atomic_rejection(
     assert CONF_BLE_SCANNER_OFFSETS in BACKUP_EXTRA_SYSTEM_KEYS
     assert CONF_DEVICE_GROUPS in BACKUP_EXTRA_SYSTEM_KEYS
 
-    # L3-6: clean_system_settings prunes orphaned camera_configs keys not in camera_entities
+    # clean_system_settings prunes orphaned camera_configs keys not in camera_entities
     cleaned = clean_system_settings(
         {
             CONF_CAMERA_ENTITIES: ["camera.front"],
@@ -805,7 +805,7 @@ async def test_l3_backup_full_roundtrip_pruning_and_atomic_rejection(
             await async_restore_backup_bundle(hass, bad_bundle, [coord])
         assert get_global_config(hass)[CONF_BLE_SCANNER_OFFSETS] == {"AA:BB:CC:DD:EE:01": -3.5}
 
-        # L3-3 + active_area_id validation: omit p2 from photo_metadata & remove col_drop;
+        # Backup prune + active_area_id validation: omit p2 from photo_metadata & remove col_drop;
         # restore must prune col_drop from p2 and ignore non-existent active_area_id / bool slot
         restore_bundle = json.loads(json.dumps(bundle))
         restore_bundle["photo_collections"] = [

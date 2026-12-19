@@ -27,30 +27,6 @@ export interface ConfirmDialogOptions {
   overlay?: Readonly<Record<string, string>> | null;
 }
 
-export function syncDialogElement(
-  dlg: HTMLDialogElement | null | undefined,
-  wantOpen: boolean,
-): void {
-  if (!dlg) return;
-  if (!wantOpen) {
-    if (dlg.open) {
-      try {
-        dlg.close();
-      } catch {
-        dlg.removeAttribute("open");
-      }
-    }
-    return;
-  }
-  if (!dlg.open) {
-    try {
-      dlg.showModal();
-    } catch {
-      dlg.setAttribute("open", "");
-    }
-  }
-}
-
 export function renderConfirmDialog(opts: ConfirmDialogOptions): TemplateResult {
   const titleId = `${opts.id}-title`;
   const descId = `${opts.id}-desc`;

@@ -45,7 +45,7 @@ class CameraAudioStreamManager:
         try:
             on_ended()
         except Exception:
-            _LOGGER.debug("Camera audio on_ended callback failed", exc_info=True)
+            _LOGGER.warning("Camera audio on_ended callback failed", exc_info=True)
 
     async def async_stop_device(
         self,
@@ -129,7 +129,7 @@ class CameraAudioStreamManager:
         entries = list(self._active.items())
         self._active.clear()
         for _sub_id, (proc, on_ended) in entries:
-            with contextlib.suppress(Exception):
+            with contextlib.suppress(OSError, ProcessLookupError, TimeoutError):
                 await async_terminate_ffmpeg_process(proc, timeout_s)
             self._invoke_on_ended(on_ended)
         self._device_locks.clear()

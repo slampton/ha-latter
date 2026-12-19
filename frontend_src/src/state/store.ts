@@ -34,9 +34,9 @@ import type {
 import { navigateHaPath } from "../utils/format.js";
 import { EntityController } from "./entity-actions-controller.js";
 import {
+  applyDevicePatchToPayload,
   computeExpandedDevicePatch,
   isCatalogItemSupported,
-  overlayDevicePrefsOnSections,
   overlayPendingDeviceSummariesOnSystemDevices,
   overlayPendingEntityStates,
   patchEntityItemState,
@@ -114,7 +114,7 @@ export {
   shortcutBadgeClass,
   type MediaImportModalState,
   type OpenConfirmOptions,
-  overlayDevicePrefsOnSections,
+  applyDevicePatchToPayload,
   overlayPendingDeviceSummariesOnSystemDevices,
   overlayPendingEntityStates,
   patchEntityItemState,

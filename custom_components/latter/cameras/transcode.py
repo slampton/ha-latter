@@ -60,7 +60,6 @@ CAMERA_CAP_PINNED: Final[int] = 64
 FFMPEG_PROTOCOL_WHITELIST: Final[str] = (
     "file,crypto,data,http,https,tcp,tls,rtp,rtsp,udp"
 )
-_FFMPEG_PROTOCOL_WHITELIST: Final[str] = FFMPEG_PROTOCOL_WHITELIST
 _ALLOWED_STREAM_SCHEMES: Final[tuple[str, ...]] = (
     "rtsp://",
     "rtsps://",
@@ -721,7 +720,7 @@ def build_ffmpeg_video_cmd(
         "-loglevel",
         "error",
         "-protocol_whitelist",
-        _FFMPEG_PROTOCOL_WHITELIST,
+        FFMPEG_PROTOCOL_WHITELIST,
     ]
     if clean_url.lower().startswith(("rtsp://", "rtsps://")):
         cmd.extend(["-rtsp_transport", "tcp"])

@@ -1,4 +1,4 @@
-"""Tests for Site Broadcast speakers, phrases, caller exclusion, and Bedtime Mode quietness (D-074)."""
+"""Tests for Site Broadcast speakers, phrases, caller exclusion, and Bedtime Mode quietness."""
 
 from __future__ import annotations
 

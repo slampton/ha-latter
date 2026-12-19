@@ -41,7 +41,7 @@ class TestResetPolicy(unittest.TestCase):
         "ma_player_entity": "media_player.desk_assistant",
         "dock_items": [{"kind": "route", "target": "app:music", "action": "", "label": "", "icon": "", "confirm": False}],
         "pinned_items": [{"kind": "entity", "target": "script.baby_help", "action": "turn_on", "label": "Baby Help", "icon": "mdi:baby-face-outline", "confirm": False}],
-        "wallpaper_source": "upload:desk/beach.jpg",
+        "wallpaper_source": "photo:desk_beach_1234",
         "wallpaper_favorites": ["a", "b"],
         "device_custom_color": "#FF0000",
         "default_area": "kitchen",
@@ -56,7 +56,7 @@ class TestResetPolicy(unittest.TestCase):
         "sync_device_area": False,
         "area_handoff": False,
         "default_area": "office",
-        "dock_items": studio_scope.default_dock_items(),
+        "dock_items": protocol_specs.default_dock_items(),
         "pinned_items": [],
         "default_speaker": "media_player.desk_assistant_music",
         "esphome_device_id": "must_not_win",
@@ -215,45 +215,45 @@ class TestDevicePrefsProtocol(unittest.TestCase):
                 studio_scope.clean_device_settings({retired_key: "1"})
         self.assertEqual(len(studio_scope.DEVICE_PREF_SPECS), 91)
         self.assertEqual(
-            studio_scope.DEVICE_PREF_SPEC_MAP["home_clock_tap_action"].options,
+            protocol_specs.DEVICE_PREF_SPEC_MAP["home_clock_tap_action"].options,
             ("Time App", "Clock Face", "None"),
         )
         self.assertEqual(
-            studio_scope.DEVICE_PREF_SPEC_MAP["home_date_tap_action"].options,
+            protocol_specs.DEVICE_PREF_SPEC_MAP["home_date_tap_action"].options,
             ("Day View", "Overview", "None"),
         )
-        wt_spec = studio_scope.DEVICE_PREF_SPEC_MAP["home_weather_tap_action"]
+        wt_spec = protocol_specs.DEVICE_PREF_SPEC_MAP["home_weather_tap_action"]
         self.assertEqual(
             (wt_spec.domain, wt_spec.section, wt_spec.group_tier, wt_spec.default, wt_spec.options),
             ("select", "interface", "interface", "Current Weather", ("Current Weather", "5-Day Forecast", "None")),
         )
-        batt_spec = studio_scope.DEVICE_PREF_SPEC_MAP["home_show_battery"]
+        batt_spec = protocol_specs.DEVICE_PREF_SPEC_MAP["home_show_battery"]
         self.assertEqual(
             (batt_spec.domain, batt_spec.section, batt_spec.group_tier, batt_spec.default, batt_spec.capability),
             ("switch", "interface", "interface", True, "battery"),
         )
         for show_key in ("home_show_date", "home_show_time", "home_show_weather"):
-            sp = studio_scope.DEVICE_PREF_SPEC_MAP[show_key]
+            sp = protocol_specs.DEVICE_PREF_SPEC_MAP[show_key]
             self.assertEqual((sp.domain, sp.section, sp.group_tier, sp.default, sp.capability),
                              ("switch", "interface", "interface", True, "always"))
-        dnd_spec = studio_scope.DEVICE_PREF_SPEC_MAP["do_not_disturb"]
+        dnd_spec = protocol_specs.DEVICE_PREF_SPEC_MAP["do_not_disturb"]
         self.assertEqual(
             (dnd_spec.domain, dnd_spec.section, dnd_spec.group_tier, dnd_spec.capability),
             ("switch", "power", None, "always"),
         )
-        glass_spec = studio_scope.DEVICE_PREF_SPEC_MAP["glass_style"]
+        glass_spec = protocol_specs.DEVICE_PREF_SPEC_MAP["glass_style"]
         self.assertEqual(
             (glass_spec.domain, glass_spec.section, glass_spec.group_tier, glass_spec.default, glass_spec.options),
             ("select", "display", "display", "Auto", ("Auto", "Clear", "Dark")),
         )
-        mao_spec = studio_scope.DEVICE_PREF_SPEC_MAP["music_auto_open"]
+        mao_spec = protocol_specs.DEVICE_PREF_SPEC_MAP["music_auto_open"]
         self.assertEqual(
             (mao_spec.domain, mao_spec.section, mao_spec.group_tier, mao_spec.default),
             ("select", "interface", "interface", "Now Playing"),
         )
         raw_schema = json.loads(HA_PROTO_JSON.read_text(encoding="utf-8"))
         self.assertTrue(all("esphome_section" not in s for s in raw_schema["device_pref_specs"]))
-        self.assertEqual(studio_scope.MAX_DOCK_ITEMS, 24)
+        self.assertEqual(protocol_specs.MAX_DOCK_ITEMS, 24)
 
         expected_cutoffs = {
             "okay_nabu": 230,
@@ -263,13 +263,13 @@ class TestDevicePrefsProtocol(unittest.TestCase):
             "alexa": 247,
         }
         for model_key, default_cutoff in expected_cutoffs.items():
-            sens_spec = studio_scope.DEVICE_PREF_SPEC_MAP[f"ww_sens_{model_key}"]
+            sens_spec = protocol_specs.DEVICE_PREF_SPEC_MAP[f"ww_sens_{model_key}"]
             self.assertEqual(sens_spec.default, "Slightly sensitive")
             self.assertEqual(
                 sens_spec.options,
                 ("Slightly sensitive", "Moderately sensitive", "Very sensitive", "Custom"),
             )
-            cutoff_spec = studio_scope.DEVICE_PREF_SPEC_MAP[f"ww_cutoff_{model_key}"]
+            cutoff_spec = protocol_specs.DEVICE_PREF_SPEC_MAP[f"ww_cutoff_{model_key}"]
             self.assertEqual(
                 (
                     cutoff_spec.domain,
@@ -333,7 +333,7 @@ class TestDevicePrefsProtocol(unittest.TestCase):
             ("night_brightness", 35),
             ("bedtime_brightness", 15),
         ):
-            spec = studio_scope.DEVICE_PREF_SPEC_MAP[key]
+            spec = protocol_specs.DEVICE_PREF_SPEC_MAP[key]
             self.assertEqual(spec.domain, "number")
             self.assertEqual(spec.default, default_val)
             self.assertEqual(spec.min_val, 1)
@@ -632,12 +632,12 @@ class TestShortcutsProtocolAndPolicy(unittest.TestCase):
             protocol_specs.SHORTCUT_ACCENT_TOKENS,
             tuple(item["token"] for item in spec["catalogs"]["shortcut_accents"]),
         )
-        for d_item in studio_scope.default_dock_items():
+        for d_item in protocol_specs.default_dock_items():
             self.assertEqual(d_item["badge_style"], "")
             self.assertEqual(d_item["accent"], "")
 
         # Entity on App Dock defaults confirm=True; entity in Pinned defaults confirm=False
-        dock_ent = studio_scope.normalize_shortcut_item(
+        dock_ent = protocol_specs.normalize_shortcut_item(
             {
                 "kind": "entity",
                 "target": "Script.Baby_Help",
@@ -657,7 +657,7 @@ class TestShortcutsProtocolAndPolicy(unittest.TestCase):
         self.assertEqual(dock_ent["badge_style"], "inverted")
         self.assertEqual(dock_ent["accent"], "gold")
 
-        pinned_ent = studio_scope.normalize_shortcut_item(
+        pinned_ent = protocol_specs.normalize_shortcut_item(
             {
                 "kind": "entity",
                 "target": "light.nursery_lamp",
@@ -672,7 +672,7 @@ class TestShortcutsProtocolAndPolicy(unittest.TestCase):
         self.assertEqual(pinned_ent["badge_style"], "")
         self.assertEqual(pinned_ent["accent"], "")
 
-        styled_route = studio_scope.normalize_shortcut_item(
+        styled_route = protocol_specs.normalize_shortcut_item(
             {
                 "kind": "route",
                 "target": "weather:moon",
@@ -694,8 +694,8 @@ class TestShortcutsProtocolAndPolicy(unittest.TestCase):
             {"kind": "entity", "target": "light.desk", "action": "toggle", "accent": "teal"},
         ):
             with self.assertRaises(ValueError):
-                studio_scope.normalize_shortcut_item(bad_item, is_dock=False, strict=True)
-            lenient = studio_scope.normalize_shortcut_item(bad_item, is_dock=False, strict=False)
+                protocol_specs.normalize_shortcut_item(bad_item, is_dock=False, strict=True)
+            lenient = protocol_specs.normalize_shortcut_item(bad_item, is_dock=False, strict=False)
             assert lenient is not None
             self.assertEqual(lenient["badge_style"], "")
             self.assertEqual(lenient["accent"], "")
@@ -703,11 +703,11 @@ class TestShortcutsProtocolAndPolicy(unittest.TestCase):
         # Legacy settings:root / app:settings routes are rejected on dock (strict=True) or dropped (strict=False)
         for bad_settings in ("settings:root", "app:settings"):
             with self.assertRaises(ValueError):
-                studio_scope.normalize_shortcut_item(
+                protocol_specs.normalize_shortcut_item(
                     {"kind": "route", "target": bad_settings}, is_dock=True
                 )
             self.assertIsNone(
-                studio_scope.normalize_shortcut_item(
+                protocol_specs.normalize_shortcut_item(
                     {"kind": "route", "target": bad_settings},
                     is_dock=True,
                     strict=False,
@@ -715,12 +715,12 @@ class TestShortcutsProtocolAndPolicy(unittest.TestCase):
             )
         # app:pinned is dock_only — rejected inside Pinned App
         with self.assertRaises(ValueError):
-            studio_scope.normalize_shortcut_item({"kind": "route", "target": "app:pinned"}, is_dock=False)
+            protocol_specs.normalize_shortcut_item({"kind": "route", "target": "app:pinned"}, is_dock=False)
 
         # lock and alarm_control_panel NEVER allow toggle
         for bad_target in ("lock.front_door", "alarm_control_panel.home_alarm"):
             with self.assertRaises(ValueError):
-                studio_scope.normalize_shortcut_item(
+                protocol_specs.normalize_shortcut_item(
                     {"kind": "entity", "target": bad_target, "action": "toggle"},
                     is_dock=False,
                 )
@@ -760,7 +760,7 @@ class TestShortcutsProtocolAndPolicy(unittest.TestCase):
                     "accent": "gold",
                 },
             ],
-            max_records=studio_scope.MAX_DOCK_ITEMS,
+            max_records=protocol_specs.MAX_DOCK_ITEMS,
         )
         pinned_items = [
             {
@@ -777,7 +777,7 @@ class TestShortcutsProtocolAndPolicy(unittest.TestCase):
             }
             for idx in range(25)
         ]
-        pinned_recs = _PAYLOADS_MOD.shortcut_records(pinned_items, max_records=studio_scope.MAX_PINNED_ITEMS)
+        pinned_recs = _PAYLOADS_MOD.shortcut_records(pinned_items, max_records=protocol_specs.MAX_PINNED_ITEMS)
         title_recs = _PAYLOADS_MOD.pinned_page_title_records({"2": "Office", "0": "Favorites"})
         rev1, frames1 = packer.pack_shortcuts(dock_recs, pinned_recs, pinned_page_titles=title_recs)
         self.assertEqual(rev1, 1)
@@ -819,7 +819,7 @@ class TestShortcutsProtocolAndPolicy(unittest.TestCase):
         pinned_items[0]["state"] = 1
         rev2, frames2 = packer.pack_shortcuts(
             dock_recs,
-            _PAYLOADS_MOD.shortcut_records(pinned_items, max_records=studio_scope.MAX_PINNED_ITEMS),
+            _PAYLOADS_MOD.shortcut_records(pinned_items, max_records=protocol_specs.MAX_PINNED_ITEMS),
             pinned_page_titles=title_recs,
         )
         self.assertEqual(rev2, 2)
@@ -828,7 +828,7 @@ class TestShortcutsProtocolAndPolicy(unittest.TestCase):
         pinned_items[0]["accent"] = "green"
         rev3, frames3 = packer.pack_shortcuts(
             dock_recs,
-            _PAYLOADS_MOD.shortcut_records(pinned_items, max_records=studio_scope.MAX_PINNED_ITEMS),
+            _PAYLOADS_MOD.shortcut_records(pinned_items, max_records=protocol_specs.MAX_PINNED_ITEMS),
             pinned_page_titles=title_recs,
         )
         self.assertEqual(rev3, 3)
@@ -836,14 +836,14 @@ class TestShortcutsProtocolAndPolicy(unittest.TestCase):
 
         rev4, frames4 = packer.pack_shortcuts(
             dock_recs,
-            _PAYLOADS_MOD.shortcut_records(pinned_items, max_records=studio_scope.MAX_PINNED_ITEMS),
+            _PAYLOADS_MOD.shortcut_records(pinned_items, max_records=protocol_specs.MAX_PINNED_ITEMS),
             pinned_page_titles=_PAYLOADS_MOD.pinned_page_title_records({"0": "Media Wall"}),
         )
         self.assertEqual(rev4, 4)
         self.assertEqual(frames4[0].split("\x1f")[8], "0|Media Wall")
         self.assertEqual(frames4[1].split("\x1f")[8], "")
 
-    def test_wave6_post_dec1_prefs_and_doorbell_reply_wire_roundtrip(self) -> None:
+    def test_extended_prefs_and_doorbell_reply_wire_roundtrip(self) -> None:
         """0/6 alarms, nav_bar_overflow, screensaver clock toggles, ww_cutoff_*, and doorbell_reply_phrases pack cleanly."""
         schema = json.loads(HA_PROTO_JSON.read_text(encoding="utf-8"))
         idx_by_name = {f["name"]: i for i, f in enumerate(schema["domains"]["device_prefs"]["fields"])}

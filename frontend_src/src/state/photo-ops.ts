@@ -1,6 +1,6 @@
 /**
  * Photo Library, Collections, Non-Destructive Crop, HA Media Import, & Device Photo Pool
- * operations (`D-072`, `STUDIO_REV = 58`).
+ * operations (`D-072`).
  */
 
 import { formatWsError } from "../api/ws-client.js";

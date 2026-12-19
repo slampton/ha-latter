@@ -82,7 +82,8 @@ from ..identity import (
     esphome_service,
     find_device_entity_by_suffix,
     get_bound_esphome_device,
-    read_device_hardware_manifest,
+    normalize_hardware_manifest,
+    peek_outbox_hello_manifest,
 )
 from ..media.linking import discover_ma_player_for_device
 from ..protocol_specs import (
@@ -626,10 +627,6 @@ def resolve_effective_device_group(
     raw_grp = str(dev_data.get("device_group") or DEFAULT_DEVICE_GROUP).strip()
     if not raw_grp or raw_grp == DEFAULT_DEVICE_GROUP:
         return DEFAULT_DEVICE_GROUP
-    if raw_grp in ("pocket_carry", "handhelds", "wearables", "wall_panels") and not bool(
-        getattr(coordinator, "has_display", True)
-    ):
-        return DEFAULT_DEVICE_GROUP
     group_list = groups if groups is not None else _get_device_groups_readonly(hass)
     if not device_matches_group_baseline(
         hass, coordinator, group_list, group_id=raw_grp, candidate_data=dev_data
@@ -792,13 +789,15 @@ def detect_hardware_defaults(
 ) -> dict[str, Any]:
     """Auto-detect group, area, and roaming BLE capability from the device's hardware manifest."""
     dev_id = dev.id if dev is not None else None
-    eff_manifest = manifest if manifest is not None else read_device_hardware_manifest(hass, dev_id)
-    has_ble_beacon = isinstance(eff_manifest.get("beacon"), dict)
+    eff_manifest = (
+        normalize_hardware_manifest(manifest)
+        if manifest is not None
+        else peek_outbox_hello_manifest(hass, dev_id)
+    )
     esp_area = str(dev.area_id or "").strip() if dev is not None else ""
     return compute_hardware_defaults(
         eff_manifest,
         esp_area_id=esp_area,
-        has_ble_beacon=has_ble_beacon,
     )
 
 

@@ -163,7 +163,7 @@ actions:
 Because Latter's `EntityCategory.CONFIG` entities (`switch.<slug>_do_not_disturb`, `switch.<slug>_bedtime_mode`, `switch.<slug>_home_screen`, `select.<slug>_start_screen`, `select.<slug>_screensaver_mode`, `select.<slug>_screensaver_style`, `select.<slug>_auto_brightness_mode`, `select.<slug>_accent_color`, `select.<slug>_device_group`, `select.<slug>_wake_word_mode`, and `number.<slug>_alert_volume`) write to the Device's sleep-safe subentry (`device_prefs`), automations succeed even if a battery handheld is currently hibernating (while live `light.<slug>_screen`, `switch.<slug>_screensaver`, and `button.<slug>_dismiss_alert` control awake displays directly):
 
 ```yaml
-alias: Quiet bedside alert volume and switch to Ambient Clock at night
+alias: Quiet bedside alert volume and switch to Clock Face screensaver at night
 triggers:
   - trigger: time
     at: "22:30:00"
@@ -175,7 +175,7 @@ actions:
     target:
       entity_id: select.pocket_assistant_screensaver_style
     data:
-      option: Ambient Clock
+      option: Clock Face
   - action: number.set_value
     target:
       entity_id: number.pocket_assistant_alert_volume

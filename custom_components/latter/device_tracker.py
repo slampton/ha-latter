@@ -71,6 +71,11 @@ class LatterBleDeviceTracker(TrackerEntity):
         """Attach to the canonical Latter `DeviceEntry` for this subentry."""
         return self.coordinator.get_device_info()
 
+    @callback
+    def async_entity_id_changed(self, old_entity_id: str) -> None:
+        """Opt into Home Assistant in-place entity_id rename without platform re-add."""
+        _ = old_entity_id
+
     @property
     def source_type(self) -> SourceType:
         """Return Bluetooth LE as the tracker source type."""
@@ -132,11 +137,6 @@ class LatterBleDeviceTracker(TrackerEntity):
                 self._handle_tracker_update
             )
         )
-
-    @callback
-    def async_entity_id_changed(self, old_entity_id: str) -> None:
-        """Accept in-place entity_id renames without tearing down subscriptions."""
-        super().async_entity_id_changed(old_entity_id)
 
     def _build_state_snapshot(self) -> tuple[Any, ...]:
         """Return a comparable snapshot of tracker zones and attributes to skip no-op writes."""

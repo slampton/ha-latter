@@ -134,17 +134,19 @@ class TestOnePath(unittest.TestCase):
         self.assertIn("choose_browse_entity(preferred, ma_players)", src)
 
     def test_bounded_64_entry_lru_cache(self) -> None:
+        from custom_components.latter.media import lyrics as media_lyrics
+
         ma_browse.clear_browse_cache()
         for i in range(80):
-            ma_browse.cache_put(f"key_{i}", {"slots": [f"line_{i}"]})
-        self.assertEqual(len(ma_browse.BROWSE_LYRICS_BIO_CACHE), 64)
-        self.assertIsNone(ma_browse.cache_get("key_0"))
-        self.assertIsNotNone(ma_browse.cache_get("key_16"))
-        ma_browse.cache_put("key_80", {"slots": ["line_80"]})
-        self.assertIsNotNone(ma_browse.cache_get("key_16"))
-        self.assertIsNone(ma_browse.cache_get("key_17"))
+            media_lyrics.cache_put(f"key_{i}", {"slots": [f"line_{i}"]})
+        self.assertEqual(len(media_lyrics.BROWSE_LYRICS_BIO_CACHE), 64)
+        self.assertIsNone(media_lyrics.cache_get("key_0"))
+        self.assertIsNotNone(media_lyrics.cache_get("key_16"))
+        media_lyrics.cache_put("key_80", {"slots": ["line_80"]})
+        self.assertIsNotNone(media_lyrics.cache_get("key_16"))
+        self.assertIsNone(media_lyrics.cache_get("key_17"))
         ma_browse.clear_browse_cache()
-        self.assertEqual(len(ma_browse.BROWSE_LYRICS_BIO_CACHE), 0)
+        self.assertEqual(len(media_lyrics.BROWSE_LYRICS_BIO_CACHE), 0)
 
 
 if __name__ == "__main__":

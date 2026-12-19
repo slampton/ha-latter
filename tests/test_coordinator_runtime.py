@@ -82,13 +82,21 @@ from custom_components.latter.coordinator.core import (
     match_coordinator_target,
 )
 from custom_components.latter.coordinator.hello_prefs import (
+    apply_device_health_update,
     parse_bool_flag,
     parse_kb,
+)
+from custom_components.latter.coordinator.protocol_transport import (
+    async_push_shortcuts_frames,
+    resolve_shortcut_wire_items,
 )
 from custom_components.latter.coordinator.runtime import LatterDeviceRuntime
 from custom_components.latter.groups.device_groups import get_device_groups
 from custom_components.latter.hub_registry import get_area_state_index, get_global_config
-from custom_components.latter.hub_sync import async_save_and_broadcast_global_config
+from custom_components.latter.hub_sync import (
+    async_broadcast_global_config,
+    async_save_global_config,
+)
 from custom_components.latter.identity import _esphome_entry_for_device
 from custom_components.latter.repairs_keys import (
     ISSUE_CRASHED,
@@ -675,17 +683,20 @@ async def test_area_ble_registry_sync_rename_and_reconnect_flows(
     assert ble_coord.async_on_ha_entity_renamed("media_player.a", "media_player.b") is False
     assert coord.async_on_ha_entity_renamed("media_player.same", "media_player.same") is False
 
+    from custom_components.latter.repairs import async_audit_coordinator_health
+
     _update_subentry_fields(
         hass, entry, coord, {CONF_MA_PLAYER_ENTITY: "media_player.ma_old"}
     )
     with patch(
         "custom_components.latter.coordinator.device_sync.async_audit_coordinator_health",
-        side_effect=RuntimeError("audit boom"),
-    ):
+        wraps=async_audit_coordinator_health,
+    ) as rename_audit_spy:
         migrated = coord.async_on_ha_entity_renamed(
             "media_player.ma_old", "media_player.ma_new"
         )
     assert migrated is True
+    assert rename_audit_spy.called
     assert coord.get_opt(CONF_MA_PLAYER_ENTITY) == "media_player.ma_new"
 
     # Separate Area speaker rename exercises `active_speaker` runtime migration (2539-2541)
@@ -732,9 +743,10 @@ async def test_area_ble_registry_sync_rename_and_reconnect_flows(
         ble_coord._rpc_receiver = orig_ble_recv
         coord._rpc_receiver = orig_dev_recv
 
-    # 7) `_apply_device_health` creates crash/rollback issues then clears them on clean boot
+    # 7) `apply_device_health_update` creates crash/rollback issues then clears them on clean boot
     iss_reg = ir.async_get(hass)
-    coord._apply_device_health(
+    apply_device_health_update(
+        coord,
         {
             "w": 466,
             "h": 466,
@@ -750,7 +762,8 @@ async def test_area_ble_registry_sync_rename_and_reconnect_flows(
     assert iss_reg.async_get_issue(DOMAIN, crash_id) is not None
     assert iss_reg.async_get_issue(DOMAIN, rollback_id) is not None
 
-    coord._apply_device_health(
+    apply_device_health_update(
+        coord,
         {
             "w": 466,
             "h": 466,
@@ -964,7 +977,7 @@ async def test_telemetry_prefs_timer_commands_proto_transport_and_target_matchin
     await coord.async_push_beacon_uuid()
     mock_service(hass, "esphome", f"{slug}_latter_set_beacon_uuid")
 
-    # 10) `async_push_dirty_proto_domains` & `_async_push_shortcuts_frames` disconnect abort paths
+    # 10) `async_push_dirty_proto_domains` & `async_push_shortcuts_frames` disconnect abort paths
     push_svc = f"{slug}_latter_push_v1"
 
     # Case A: outbox flips unavailable mid-domain loop (lines 3461-3462)
@@ -988,16 +1001,16 @@ async def test_telemetry_prefs_timer_commands_proto_transport_and_target_matchin
     await coord.async_push_dirty_proto_domains()
     assert coord._last_pushed_proto == {}
 
-    # Case C: shortcuts frames abort when outbox flips unavailable before 2nd frame (lines 3434-3435)
+    # Case C: shortcuts frames abort when outbox flips unavailable before 2nd frame
     mock_service(hass, "esphome", push_svc, handler=_disconnect_after_first)
     hass.states.async_set(outbox_eid, "")
     coord.clear_last_pushed_proto()
-    assert await coord._async_push_shortcuts_frames(push_svc, ("frame_1", "frame_2")) is False
+    assert await async_push_shortcuts_frames(coord, push_svc, ("frame_1", "frame_2"), coord._last_pushed_proto) is False
     assert coord._last_pushed_proto == {}
     mock_service(hass, "esphome", push_svc, handler=_disconnect_and_raise)
     hass.states.async_set(outbox_eid, "")
     coord.clear_last_pushed_proto()
-    assert await coord._async_push_shortcuts_frames(push_svc, ("frame_1",)) is False
+    assert await async_push_shortcuts_frames(coord, push_svc, ("frame_1",), coord._last_pushed_proto) is False
     assert coord._last_pushed_proto == {}
     hass.states.async_set(outbox_eid, "")
     mock_service(hass, "esphome", push_svc)
@@ -1008,9 +1021,10 @@ async def test_telemetry_prefs_timer_commands_proto_transport_and_target_matchin
     second_sc = coord.get_shortcuts_payload()
     assert second_sc is first_sc
 
-    # 11b) `_resolve_shortcut_wire_items` keeps automation trigger stateless (-1) and toggle stateful (1)
+    # 11b) `resolve_shortcut_wire_items` keeps automation trigger stateless (-1) and toggle stateful (1)
     hass.states.async_set("automation.bear", "on", {"friendly_name": "Bear"})
-    resolved_auto = coord._resolve_shortcut_wire_items(
+    resolved_auto = resolve_shortcut_wire_items(
+        hass,
         [
             {
                 "kind": "entity",
@@ -1098,12 +1112,15 @@ async def test_telemetry_prefs_timer_commands_proto_transport_and_target_matchin
     await hass.async_block_till_done()
     assert reply_task.cancelled()
 
+    from custom_components.latter.repairs import async_audit_coordinator_health
+
     coord._rpc_receiver = None
     with patch(
         "custom_components.latter.coordinator.core.async_audit_coordinator_health",
-        side_effect=RuntimeError("setup audit boom"),
-    ):
+        wraps=async_audit_coordinator_health,
+    ) as setup_audit_spy:
         await coord.async_setup()
+    assert setup_audit_spy.called
     assert coord.rpc_receiver is not None
 
     await flush_debouncers(hass)
@@ -1179,16 +1196,19 @@ async def test_coordinator_runtime_write_gating_options_race_and_caches(
         assert found_entry.domain == "esphome"
         assert dr_spy.call_count == 0
 
-    # 6) `async_save_and_broadcast_global_config` short-circuits when values are unchanged
-    await async_save_and_broadcast_global_config(
+    # 6) `async_save_global_config` returns empty changed_keys when values are unchanged
+    _, changed_first = await async_save_global_config(
         hass, {CONF_BROADCAST_PHRASES: ["Dinner is ready"]}
     )
+    if changed_first:
+        await async_broadcast_global_config(hass, changed_first)
     with patch.object(
         coord, "async_on_global_config_updated", new_callable=AsyncMock
     ) as broadcast_spy:
-        await async_save_and_broadcast_global_config(
+        _, changed_repeat = await async_save_global_config(
             hass, {CONF_BROADCAST_PHRASES: ["Dinner is ready"]}
         )
+        assert changed_repeat == set()
         assert broadcast_spy.await_count == 0
 
     # 7) `get_device_groups` caches normalized groups, isolates caller mutations, and tracks updates
@@ -1206,9 +1226,11 @@ async def test_coordinator_runtime_write_gating_options_race_and_caches(
         "icon": "mdi:desktop-classic",
         "device_config": {},
     }
-    await async_save_and_broadcast_global_config(
+    _, changed_groups = await async_save_global_config(
         hass, {CONF_DEVICE_GROUPS: [*groups_b, custom_group]}
     )
+    if changed_groups:
+        await async_broadcast_global_config(hass, changed_groups)
     groups_c = get_device_groups(hass)
     assert any(g["id"] == "custom_bench" for g in groups_c)
 

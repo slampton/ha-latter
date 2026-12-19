@@ -1,4 +1,4 @@
-"""Unit and integration tests for D-075 Area-Aware Ambient Light Brightness."""
+"""Unit and integration tests for Area-Aware Ambient Light Brightness."""
 
 from __future__ import annotations
 

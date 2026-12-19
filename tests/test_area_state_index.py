@@ -18,6 +18,7 @@ from custom_components.latter.areas.registry import (
     infer_area_icon_from_name,
     resolve_area_icon,
 )
+from custom_components.latter.cameras.audio_streams import async_shutdown_doorbell_streams
 from custom_components.latter.const import (
     CONF_CAMERA_ENTITIES,
     CONF_DEFAULT_AREA,
@@ -35,7 +36,6 @@ from custom_components.latter.feeds import (
 from custom_components.latter.http.camera_views import (
     LatterCameraAudioStreamView,
     _build_silence_wav,
-    async_shutdown_doorbell_streams,
     build_noise_reduction_filter,
 )
 from custom_components.latter.hub_registry import (

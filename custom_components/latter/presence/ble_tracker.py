@@ -26,7 +26,7 @@ from ..const import (
     DEFAULT_BLE_MAX_VELOCITY_MPS,
 )
 from ..hub_registry import peek_domain_data
-from ..identity import get_bound_esphome_device
+from ..identity import get_bound_esphome_device, iter_devices
 from .ble_math import (
     CORROBORATION_BONUS_DB,
     CORROBORATION_MIN_DBM,
@@ -52,6 +52,7 @@ from .ble_math import (
     decide_area,
     distance_m_to_norm_dbm,
     extract_signature_spots,
+    normalize_ble_scanner_offsets,
     resolve_companion_tx_ref_power_dbm,
     rssi_to_distance_m,
     safe_rssi_int,
@@ -69,7 +70,6 @@ from .ble_registry import (
     extract_ibeacon_entity_identity,
     get_ble_proxy_area_ids,
     int_to_mac,
-    iter_devices,
     mac_to_int,
     normalize_uuid_hex,
     parse_ibeacon_identity,
@@ -87,7 +87,6 @@ _IBEACON_FULL_BYTES: Final = 22
 _EDDYSTONE_MIN_SVC_BYTES: Final = 12
 _EDDYSTONE_UID_MIN_BYTES: Final = 18
 _EDDYSTONE_FRAME_MASK: Final = 0xF0
-_MAX_OFFSET_DB: Final = 25.0
 _MIN_REF_DBM: Final = -90.0
 _MAX_REF_DBM: Final = -30.0
 _MIN_ATTENUATION: Final = 1.5
@@ -461,14 +460,7 @@ def score_signature_area(
 
 
 def _clean_scanner_offsets(offsets: Mapping[str, float]) -> dict[str, float]:
-    cleaned: dict[str, float] = {}
-    for k, v in offsets.items():
-        if src_key := str(k or "").strip().upper():
-            try:
-                cleaned[src_key] = max(-_MAX_OFFSET_DB, min(_MAX_OFFSET_DB, float(v)))
-            except (TypeError, ValueError):
-                continue
-    return cleaned
+    return normalize_ble_scanner_offsets(offsets)
 
 
 def _clean_area_signatures_map(
@@ -1142,35 +1134,6 @@ class LatterNativeBleTracker:
             setattr(self, param, _clamp_float_param(*val))
         if re_evaluate and self._scanner_states:
             self._evaluate_best_area(time.monotonic())
-
-    def _reconfigure_with(self, **overrides: Any) -> None:
-        params: dict[str, Any] = {
-            "scanner_offsets": self._scanner_offsets,
-            "area_signatures": self._area_signatures,
-            "ref_power_dbm": self._configured_ref_power_dbm,
-            "attenuation": self._attenuation,
-            "max_radius_m": self._max_radius_m,
-            "max_velocity_mps": self._max_velocity_mps,
-            "away_timeout_s": self._away_timeout_s,
-            "re_evaluate": True,
-        }
-        params.update(overrides)
-        self.configure_spatial_engine(**params)
-
-    @callback
-    def set_scanner_offsets(self, offsets: Mapping[str, float] | None) -> None:
-        """Update per-scanner RSSI calibration offsets (dB bias) in real time and re-evaluate."""
-        self._reconfigure_with(scanner_offsets=offsets or {})
-
-    @callback
-    def set_area_signatures(self, signatures: Mapping[str, Mapping[str, Any]] | None) -> None:
-        """Update multi-scanner Area signatures in real time and re-evaluate."""
-        self._reconfigure_with(area_signatures=signatures or {})
-
-    @callback
-    def set_ref_power(self, ref_power_dbm: float | None) -> None:
-        """Update configured 1 m reference power (`None` = auto-detect) and re-evaluate."""
-        self._reconfigure_with(ref_power_dbm=ref_power_dbm)
 
     @callback
     def _cancel_wake_coalesce_timer(self) -> None:

@@ -19,13 +19,10 @@ from .linking import (
     safe_opt_float,
 )
 from .lyrics import (
-    BROWSE_LYRICS_BIO_CACHE as BROWSE_LYRICS_BIO_CACHE,
     browse_track_bio,
-    cache_get as cache_get,
-    cache_put as cache_put,
     clear_lyrics_cache,
     extract_artist_name,
-    extract_item_dict as extract_item_dict,
+    extract_item_dict,
     get_ma_config_entry_id,
     resolve_speaker_playing_metadata,
 )

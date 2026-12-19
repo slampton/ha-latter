@@ -99,7 +99,7 @@ export type StringListKey = (typeof STRING_LIST_KEYS)[number];
 export const STRING_LIST_MAX_ITEMS: Readonly<Record<StringListKey, number>> = {
   camera_entities: 10,
   remotes_list: 10,
-  calendar_entities: 50,
+  calendar_entities: 8,
   thermostat_entities: 8,
   lock_entities: 8,
   garage_entities: 6,

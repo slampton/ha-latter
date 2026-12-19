@@ -346,7 +346,6 @@ export function renderDeviceSystemView(store: StudioStore): TemplateResult {
   const devControlItems = developerItems.filter(
     (it) =>
       INTERACTIVE_ENTITY_DOMAINS.has(it.domain) &&
-      !it.pref_key &&
       it.key !== "weather_sim_condition",
   );
   const devSensorItems = developerItems.filter(

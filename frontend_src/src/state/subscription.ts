@@ -16,7 +16,7 @@ import type {
   SystemConfig,
 } from "../types.js";
 import {
-  overlayDevicePrefsOnSections,
+  applyDevicePatchToPayload,
   overlayPendingBlankListSlots,
   overlayPendingDeviceSummariesOnSystemDevices,
   overlayPendingEntityStates,
@@ -438,7 +438,7 @@ export class SubscriptionController {
     if (includeDeviceOverlays && payload.subentry_id) {
       const effDevPatch = this.store.entity.getEffectiveDevicePatch(payload.subentry_id);
       if (Object.keys(effDevPatch).length > 0 && payload.config) {
-        overlayDevicePrefsOnSections(payload, effDevPatch);
+        applyDevicePatchToPayload(payload, effDevPatch);
       }
       overlayPendingEntityStates(payload, this.store.pendingEntityStates);
     }

@@ -13,12 +13,6 @@ from homeassistant.util import dt as dt_util
 from ..const import DOMAIN
 from ..hub_registry import get_domain_data
 from ..presence.ble_registry import get_ble_proxy_area_ids, get_ble_signature_area_ids
-from .telemetry import bind_coordinator_area_listeners as bind_coordinator_area_listeners
-
-__all__ = [
-    "bind_coordinator_area_listeners",
-    "sync_esphome_device_area",
-]
 
 _LOGGER = logging.getLogger(__name__)
 

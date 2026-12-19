@@ -435,12 +435,6 @@ class LatterRpcReceiver:
             f"latter_rpc_{self.coordinator.device_slug}_{svc_name}",
         )
 
-    @callback
-    def _ingest_raw_state(self, raw: str) -> None:
-        decoded = self._reassembler.feed(raw)
-        if decoded is not None:
-            self._dispatch_decoded(decoded)
-
     async def _async_safe_dispatch(
         self,
         svc_name: str,

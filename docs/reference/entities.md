@@ -38,12 +38,12 @@ Latter spans **8 Home Assistant platforms** ([`sensor.py`](../../custom_componen
 
 ### Additional Sleep-Safe Automation Config Entities (`EntityCategory.CONFIG`, 0 Hz Recorder)
 
-To support Home Assistant scripts and automations without polluting Area dashboards or Recorder history, Latter exposes 17 sleep-safe `EntityCategory.CONFIG` preference entities—split into **8 Tier A entities enabled by default** and **9 Tier B opt-in entities disabled by default** (enable any Tier B entity in Home Assistant's entity settings). Capability-specific entities (`pickup_to_wake`, `ble_auto_switch`, `voice_follows_me`) gate strictly on Hardware Manifest v1 traits and are pruned automatically by `reconcile_capability_entities()`.
+To support Home Assistant scripts and automations without polluting Area dashboards or Recorder history, Latter exposes 18 sleep-safe `EntityCategory.CONFIG` preference entities—split into **8 Tier A entities enabled by default** and **10 Tier B opt-in entities disabled by default** (enable any Tier B entity in Home Assistant's entity settings). Capability-specific entities (`pickup_to_wake`, `ble_auto_switch`, `voice_follows_me`) gate strictly on Hardware Manifest v1 traits and are pruned automatically by `reconcile_capability_entities()`.
 
 | Tier | Entity | Platform | Hardware Gate | Options / Range & Behavior |
 | :--- | :--- | :--- | :--- | :--- |
 | **Tier A** *(enabled)* | `select.<slug>_screensaver_mode` | `select` | All Latter Devices | *Docked Only* · *Always* · *Never* |
-| **Tier A** *(enabled)* | `select.<slug>_screensaver_style` | `select` | All Latter Devices | *Clock Face* · *Photo Frame* · *Aurora* · *Starfield* · *Digital Rain* · *Fireworks* · *Bioluminescent Reef* · *Orbital Orrery* · *Prism Silk* · *Rain on Glass* |
+| **Tier A** *(enabled)* | `select.<slug>_screensaver_style` | `select` | All Latter Devices | *Clock Face* · *Photo Frame* · *Camera View* · *Aurora* · *Starfield* · *Digital Rain* · *Fireworks* · *Bioluminescent Reef* · *Orbital Orrery* · *Prism Silk* · *Rain on Glass* |
 | **Tier A** *(enabled)* | `select.<slug>_auto_brightness_mode` | `select` | All Latter Devices | *Manual* · *Time Schedule* · *Sun Synchronized* · *Ambient Light* |
 | **Tier A** *(enabled)* | `select.<slug>_accent_color` | `select` | All Latter Devices | *Steel Blue* · *Pink* · *Blue* · *Green* · *Custom* |
 | **Tier A** *(enabled)* | `select.<slug>_start_screen` | `select` | All Latter Devices | Active launch/kiosk screen; dynamically hides *Home* when `switch.<slug>_home_screen` is `off` |
@@ -53,6 +53,7 @@ To support Home Assistant scripts and automations without polluting Area dashboa
 | **Tier B** *(opt-in)* | `select.<slug>_bedtime_display` | `select` | All Latter Devices | *Screen Off* · *Ambient Clock* (idle behavior during Bedtime Mode) |
 | **Tier B** *(opt-in)* | `select.<slug>_music_auto_open` | `select` | All Latter Devices | *Now Playing* · *Lyrics* · *Off* |
 | **Tier B** *(opt-in)* | `select.<slug>_screensaver_clock_face` | `select` | All Latter Devices | *Match Clock Face* · *Minimal Digital* · *Split-Flap* · *Hybrid Ring* · *Chronograph* · *Poster Stack* · *Nixie Tube* · *Word Clock* · *Live Weather* |
+| **Tier B** *(opt-in)* | `select.<slug>_screensaver_camera_layout` | `select` | All Latter Devices | *Grid* · *Single* (layout when *Camera View* screensaver is active) |
 | **Tier B** *(opt-in)* | `select.<slug>_clock_face` | `select` | All Latter Devices | *Minimal Digital* · *Split-Flap* · *Hybrid Ring* · *Chronograph* · *Poster Stack* · *Nixie Tube* · *Word Clock* · *Live Weather* |
 | **Tier B** *(opt-in)* | `select.<slug>_tap_to_wake` | `select` | All Latter Devices | *Single Tap* · *Double Tap* · *Docked Only* · *Disabled* |
 | **Tier B** *(opt-in)* | `select.<slug>_pickup_to_wake` | `select` | IMU | *Always On* · *Docked Only* · *Disabled* |

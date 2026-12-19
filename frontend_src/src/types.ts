@@ -1,5 +1,5 @@
 /**
- * TypeScript domain & Home Assistant panel types for Latter Studio (`STUDIO_REV = 69`).
+ * TypeScript domain & Home Assistant panel types for Latter Studio.
  */
 
 import type {
@@ -88,11 +88,6 @@ export interface HomeAssistant {
   language?: string;
   dockedSidebar?: "docked" | "auto" | "always_hidden";
   localize?: (key: string, ...args: unknown[]) => string;
-  loadBackendTranslation?: (
-    category: string,
-    integration?: string | string[],
-    configFlow?: boolean,
-  ) => Promise<(key: string, ...args: unknown[]) => string>;
   formatEntityState?: (stateObj: HassEntityState, state?: string) => string;
   locale?: {
     language?: string;
@@ -247,6 +242,7 @@ export interface SystemDeviceEntry {
   ble_category?: "phone" | "ble_tag" | "" | string;
   has_battery: boolean;
   has_imu?: boolean;
+  is_round?: boolean;
   hw_jpeg?: boolean;
   is_roaming: boolean;
   device_group: string;
@@ -439,7 +435,6 @@ export interface EspHomeEntityItem {
   name: string;
   state: string;
   key?: string;
-  pref_key?: string;
   device_command?: string;
   unit?: string;
   device_class?: string;
@@ -448,7 +443,6 @@ export interface EspHomeEntityItem {
   min?: number;
   max?: number;
   step?: number;
-  mode?: string;
 }
 
 interface EspHomeSection {
@@ -491,7 +485,6 @@ export interface PhotoItem {
   collections?: string[];
   source_kind?: "preset" | "dynamic_preset" | "upload" | "media_import" | string;
   media_source_path?: string;
-  added_at?: string;
 }
 
 export interface MediaBrowseRoot {
@@ -507,7 +500,6 @@ export interface MediaBrowseFolder {
 export interface MediaBrowseImage {
   name: string;
   relpath: string;
-  size_bytes: number;
   too_large: boolean;
   already_imported: boolean;
   thumb_url: string;
@@ -576,30 +568,25 @@ export interface AreaPresenceRow {
   illuminance_entity?: string;
   illuminance_resolved_entity?: string;
   illuminance_resolved_name?: string;
-  illuminance_lux?: number | null;
   illuminance_lux_display?: string;
   illuminance_unit?: string;
   illuminance_ambient_pct?: number | null;
   illuminance_dark_lux?: number;
   illuminance_bright_lux?: number;
-  illuminance_calibrated_entity_id?: string;
   illuminance_sensor_choices?: AreaIlluminanceSensorChoice[];
 }
 
 export interface SharedControlTarget {
-  subentry_id?: string;
   device_slug?: string;
   device_group?: string;
   is_online?: boolean;
   is_roaming?: boolean;
   pref_key?: string;
-  entity_id?: string;
   state: string;
 }
 
 export interface SharedControlItem {
   key?: string;
-  canonical_key?: string;
   pref_key?: string;
   section: string;
   section_title: string;
@@ -661,7 +648,6 @@ export interface DeviceRuntimeTelemetry {
   psram_min_kb?: number | null;
   ble_active?: boolean | null;
   profiler_on?: boolean;
-  updated_at?: string | null;
 }
 
 export interface LiveDeviceTelemetry {

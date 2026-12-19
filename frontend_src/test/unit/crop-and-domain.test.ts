@@ -259,7 +259,7 @@ describe("crop-math, alarms, world-clocks, MDI catalog & combobox ranking", () =
     assert.equal(ROUTE_PREVIEW_ICONS["home_hub:cameras"], undefined);
     assert.equal(ROUTE_PREVIEW_ICONS["app:cameras"], "mdi:cctv");
 
-    // Item 1: 1:1 solid route preview parity with firmware `draw_route_icon()` (zero `-outline`)
+    // 1:1 solid route preview parity with firmware `draw_route_icon()` (zero `-outline`)
     assert.equal(ROUTE_PREVIEW_ICONS["music:library"], "mdi:music-box");
     assert.equal(ROUTE_PREVIEW_ICONS["music:info"], "mdi:information");
     assert.equal(ROUTE_PREVIEW_ICONS["cameras:settings"], undefined);

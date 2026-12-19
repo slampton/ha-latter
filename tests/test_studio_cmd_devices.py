@@ -500,3 +500,82 @@ async def test_save_device_config_group_change_plus_explicit_writes_once(
         assert omitted not in payload
 
     assert await hass.config_entries.async_unload(entry.entry_id) is True
+
+
+async def test_studio_command_validation_normalization_and_memo_invalidation(
+    hass: Any, setup_latter_hub: Any
+) -> None:
+    """Verify Studio commands raise on invalid targets and normalize errors & memo invalidation."""
+    import pytest
+
+    from custom_components.latter.const import CONF_WEATHER_ENTITY
+    from custom_components.latter.studio.commands import (
+        _get_shared_memo,
+        async_execute_studio_command,
+    )
+    from custom_components.latter.studio.payload import StudioCommandError
+
+    _entry, _sys_obj, coord = await setup_latter_hub(hass)
+
+    with pytest.raises(StudioCommandError) as exc_empty_grp:
+        await async_execute_studio_command(
+            hass, "delete_device_group", {"group_id": ""}, scope="system"
+        )
+    assert exc_empty_grp.value.code == "invalid_format"
+
+    with pytest.raises(StudioCommandError) as exc_bad_grp:
+        await async_execute_studio_command(
+            hass, "delete_device_group", {"group_id": "nonexistent_grp"}, scope="system"
+        )
+    assert exc_bad_grp.value.code == "not_found"
+
+    with pytest.raises(StudioCommandError) as exc_bad_tgt:
+        await async_execute_studio_command(
+            hass,
+            "apply_batch_device_setting",
+            {"target": "group:does_not_exist", "config": {"day_brightness": 80}},
+            scope="system",
+        )
+    assert exc_bad_tgt.value.code == "not_found"
+
+    with pytest.raises(StudioCommandError) as exc_bad_area:
+        await async_execute_studio_command(
+            hass,
+            "clear_ble_area_signature",
+            {"area_id": "nonexistent_area"},
+            scope="system",
+        )
+    assert exc_bad_area.value.code == "not_found"
+
+    with pytest.raises(StudioCommandError) as exc_scope:
+        await async_execute_studio_command(
+            hass,
+            "save_device_config",
+            {"config": {"bogus_unknown_key": 1}},
+            scope="device",
+            coordinator=coord,
+        )
+    assert exc_scope.value.code == "invalid_format"
+
+    with pytest.raises(StudioCommandError) as exc_target:
+        await async_execute_studio_command(
+            hass,
+            "esphome_entity_action",
+            {"entity_id": "switch.not_bound_to_device", "action": "turn_on"},
+            scope="device",
+            coordinator=coord,
+        )
+    assert exc_target.value.code == "not_allowed"
+
+    memo = _get_shared_memo(hass)
+    gen_before = memo.generation
+    memo.system_cache[("probe",)] = (0.0, {"stale": True})
+    assert ("probe",) in memo.system_cache
+    await async_execute_studio_command(
+        hass,
+        "save_system_config",
+        {"config": {CONF_WEATHER_ENTITY: ""}},
+        scope="system",
+    )
+    assert ("probe",) not in memo.system_cache
+    assert memo.generation > gen_before

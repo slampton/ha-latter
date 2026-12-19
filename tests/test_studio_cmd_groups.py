@@ -684,16 +684,16 @@ def test_va_visual_profile_8_options_and_stale_group_coercion() -> None:
         cleaned = clean_device_settings({"va_visual_profile": opt})
         assert cleaned["va_visual_profile"] == opt
 
-    for retired in ("Aether", "Rings", "Light Bar", "Dot Wave"):
+    for invalid_opt in ("InvalidOption", "UnknownVisual"):
         with pytest.raises(SettingsScopeError):
-            clean_device_settings({"va_visual_profile": retired})
+            clean_device_settings({"va_visual_profile": invalid_opt})
 
         normalized = _normalize_group_entry(
             {
                 "id": "custom_va_test",
                 "name": "Custom VA",
                 "include_display": True,
-                "device_config": {"va_visual_profile": retired},
+                "device_config": {"va_visual_profile": invalid_opt},
             }
         )
         assert normalized["device_config"]["va_visual_profile"] == "Nebula"

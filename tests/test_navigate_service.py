@@ -209,7 +209,6 @@ async def test_navigate_single_device_fallback_and_headless_rejection(
         name="Desk Panel",
         area_id="office",
         stationary=1,
-        display=1,
     )
     sub_desk = make_subentry_dict(
         {
@@ -303,7 +302,6 @@ async def test_navigate_multi_target_all_occupied_person_and_offline_skip(
         name="Desk Panel",
         area_id="office",
         stationary=1,
-        display=1,
     )
     bed_dev, bed_mac = seed_esphome_device(
         hass,
@@ -312,7 +310,6 @@ async def test_navigate_multi_target_all_occupied_person_and_offline_skip(
         name="Bedroom Panel",
         area_id="bedroom",
         stationary=1,
-        display=1,
     )
     pocket_dev, pocket_mac = seed_esphome_device(
         hass,
@@ -321,7 +318,6 @@ async def test_navigate_multi_target_all_occupied_person_and_offline_skip(
         name="Pocket Handheld",
         area_id="living_room",
         stationary=0,
-        display=1,
     )
 
     subentries = [

@@ -25,6 +25,7 @@ from custom_components.latter.const import (
     CONF_ESPHOME_DEVICE_ID,
     CONF_NATIVE_BLE_TRACKING,
     CONF_SYNC_DEVICE_AREA,
+    DEFAULT_BLE_AWAY_TIMEOUT_S as AWAY_TIMEOUT_SECONDS,
     DOMAIN,
     STORAGE_KEY_PREFIX,
     STORAGE_VERSION,
@@ -44,7 +45,6 @@ from custom_components.latter.presence.ble_fabric import (
     get_ble_fabric,
 )
 from custom_components.latter.presence.ble_registry import (
-    AWAY_TIMEOUT_SECONDS,
     has_configured_floors,
 )
 from custom_components.latter.protocol_specs import DEVICE_PREF_SPEC_MAP

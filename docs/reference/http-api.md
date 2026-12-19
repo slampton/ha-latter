@@ -43,7 +43,7 @@ Serves active speaker album art locally via Home Assistant's `media_player` imag
 
 ### 2. `GET /api/latter/wallpaper/{target_device}`
 Serves a wallpaper or *Photo frame* screensaver image for a Device subentry or `"system"` preview.
-- **Query params:** `sig` (**required**), `src` (`preset:<name>` across the **6 bundled `720p` presets**—`forest_mountains`, `wheat_field`, `ocean_waves`, `sahara_dunes`, `andromeda_galaxy`, `mars_crater`—or `upload:<file>` from `.storage/latter/wallpapers/`), optional `w`, `h`, `shape`, `mode` (`wallpaper` \| `screensaver` \| `preview`).
+- **Query params:** `sig` (**required**), `src` (`preset:<name>` across the **6 bundled `720p` presets**—`forest_mountains`, `wheat_field`, `ocean_waves`, `sahara_dunes`, `andromeda_galaxy`, `mars_crater`—or `photo:<id>` from `.storage/latter/wallpapers/`), optional `w`, `h`, `shape`, `mode` (`wallpaper` \| `screensaver` \| `preview`).
 
 ### 3. `POST /api/latter/wallpaper/upload`
 Accepts a `multipart/form-data` photo upload up to **15 MB** from Latter Studio (`XMLHttpRequest` with `Authorization: Bearer <token>`), validates image dimensions, stores the master photo + normalized `(crop_x, crop_y, crop_zoom)` metadata and collection membership in `.storage/latter/wallpapers/` without hitting Home Assistant's 4 MB WebSocket frame limit, and returns the updated photo catalog.

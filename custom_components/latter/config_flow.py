@@ -24,13 +24,12 @@ from homeassistant.helpers import (
 )
 import probatio as vol
 
-from .config_defaults import (
-    ble_tag_option_defaults,
-    build_ble_tag_data,
-)
+from .config_defaults import build_ble_tag_data
 from .const import (
     CONF_ALARM_ENTITY,
     CONF_ASSIGNED_PERSON,
+    CONF_AUTO_BLE_PENDING,
+    CONF_AUTO_GROUP_PENDING,
     CONF_BLE_AUTO_SWITCH,
     CONF_BLE_CATEGORY,
     CONF_BLE_TARGET_ADDRESS,
@@ -52,7 +51,6 @@ from .const import (
 from .groups.device_groups import (
     active_group_keys,
     detect_hardware_defaults,
-    device_option_defaults,
     get_device_groups,
 )
 from .hub_registry import (
@@ -72,10 +70,10 @@ from .identity import (
     find_device_entity_by_suffix,
     get_bound_esphome_device,
     get_discovered_latter_devices,
-    get_ignored_discovered_device_ids,
     is_esphome_device,
     is_latter_compatible_esphome_device,
-    read_device_hardware_manifest,
+    normalize_hardware_manifest,
+    peek_outbox_hello_manifest,
 )
 from .media.linking import discover_ma_player_for_device
 from .repairs import async_delete_device_issues
@@ -204,16 +202,25 @@ def _apply_onboarding_profile_and_defaults(
     manifest: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Merge auto-detected hardware defaults, the device binding, roaming flag, optional Group, and global defaults."""
-    hw_manifest = read_device_hardware_manifest(
-        hass,
-        dev.id,
-        cached_manifest=manifest
+    hw_manifest = (
+        normalize_hardware_manifest(manifest)
         if manifest is not None
-        else _cached_manifest_for_device(hass, dev.id),
+        else (
+            _cached_manifest_for_device(hass, dev.id)
+            or peek_outbox_hello_manifest(hass, dev.id)
+        )
     )
     is_stationary_hw = int(hw_manifest.get("stationary") or 0) == 1
     hw_defaults = detect_hardware_defaults(hass, dev, hw_manifest)
     merged: dict[str, Any] = {**hw_defaults, **(existing or {})}
+    raw_grp_id = str(user_input.get(CONF_DEVICE_GROUP) or "auto").strip()
+    if not existing and raw_grp_id == "auto" and not hw_manifest:
+        merged[CONF_AUTO_GROUP_PENDING] = True
+        if bool(user_input.get(CONF_NATIVE_BLE_TRACKING, True)):
+            merged[CONF_AUTO_BLE_PENDING] = True
+    else:
+        merged.pop(CONF_AUTO_GROUP_PENDING, None)
+        merged.pop(CONF_AUTO_BLE_PENDING, None)
     merged[CONF_DEVICE_SLUG] = esphome_node_name(hass, dev)
     if rebind_hardware or not merged.get(CONF_ESPHOME_DEVICE_ID):
         merged[CONF_ESPHOME_DEVICE_ID] = dev.id
@@ -309,10 +316,9 @@ def _build_schema(
     )
     default_dev = get_bound_esphome_device(hass, default_dev_id)
     default_id = default_dev.id if default_dev else None
-    hw_manifest = read_device_hardware_manifest(
-        hass,
-        default_id,
-        cached_manifest=_cached_manifest_for_device(hass, default_id),
+    hw_manifest = (
+        _cached_manifest_for_device(hass, default_id)
+        or peek_outbox_hello_manifest(hass, default_id)
     )
     hw_defs = detect_hardware_defaults(hass, default_dev, hw_manifest)
     is_roaming_default = bool(
@@ -752,8 +758,4 @@ __all__ = [
     "LatterBleTagSubentryFlow",
     "LatterConfigFlow",
     "LatterDeviceSubentryFlow",
-    "ble_tag_option_defaults",
-    "device_option_defaults",
-    "get_discovered_latter_devices",
-    "get_ignored_discovered_device_ids",
 ]

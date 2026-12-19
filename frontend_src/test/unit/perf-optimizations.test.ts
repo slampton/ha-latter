@@ -1,5 +1,5 @@
 /**
- * Pure Node TypeScript unit tests for Phase 3 Latter Studio frontend performance optimizations:
+ * Pure Node TypeScript unit tests for Latter Studio frontend performance optimizations:
  * - `subscription.ts` gated section retention & compact 4 Hz `ble_survey_delta`
  * - `photo-upload-modal.ts` / `photo-ops.ts` / `store.ts` bounded downscaling & bitmap eviction
  * - `pinned-grid-editor.ts` discrete drag-update guard
@@ -335,7 +335,7 @@ function createHarness(initialPayload?: Partial<StudioStatePayload>): {
   };
 }
 
-describe("Phase 3 Latter Studio frontend performance optimizations", () => {
+describe("Latter Studio frontend performance optimizations", () => {
   it("retains backend-gated sections across incremental state frames and handles compact 4 Hz ble_survey_delta", () => {
     const { store, updateCount, resetUpdates } = createHarness();
 

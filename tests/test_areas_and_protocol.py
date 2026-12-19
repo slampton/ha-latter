@@ -325,7 +325,7 @@ def test_protocol_specs_lookahead_tz_cache_and_humanize() -> None:
         protocol_specs._ZONEINFO_CACHE.clear()
         with patch(
             "custom_components.latter.protocol_specs.available_timezones",
-            side_effect=RuntimeError("tzdb unavailable"),
+            side_effect=OSError("tzdb unavailable"),
         ):
             protocol_specs.warm_timezone_cache(extra_zones=("America/Boise", ""))
         assert protocol_specs._AVAILABLE_IANA_ZONES is not None

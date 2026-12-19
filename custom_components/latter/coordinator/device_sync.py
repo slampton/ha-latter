@@ -272,10 +272,7 @@ def on_ha_entity_renamed(
         coord.invalidate_bound_entity_cache()
         coord.cached_media_payload = None
         bind_coordinator_speaker_listener(coord)
-        try:
-            async_audit_coordinator_health(coord.hass, coord)
-        except Exception as err:  # noqa: BLE001
-            _LOGGER.debug("Repairs audit after rename skipped: %s", err)
+        async_audit_coordinator_health(coord.hass, coord)
         coord.async_notify_listeners()
     return changed or is_own_device
 

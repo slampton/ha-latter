@@ -3,7 +3,7 @@
  * Wire format: 0..6 semicolon-separated `HH:MM|<enabled 0|1>|<recurrence 0..3>` records.
  */
 
-import { DEFAULT_ALARMS_SUMMARY, MAX_ALARM_SLOTS } from "../constants.js";
+import { MAX_ALARM_SLOTS } from "../constants.js";
 
 export interface AlarmSlotView {
   time: string;
@@ -59,10 +59,6 @@ export function serializeAlarmsSummary(slots: ReadonlyArray<AlarmSlotView>): str
     .slice(0, MAX_ALARM_SLOTS)
     .map((s) => `${s.time}|${s.enabled ? 1 : 0}|${s.recurrence}`)
     .join(";");
-}
-
-export function defaultAlarmsSummary(): string {
-  return DEFAULT_ALARMS_SUMMARY;
 }
 
 export function formatClockDuration(rawSec: unknown): string {

@@ -97,7 +97,13 @@ from ..identity import (
 )
 from ..presence.area_fusion import area_fusion_sensor_choices
 from ..presence.ble_fabric import get_ble_fabric
-from ..presence.ble_math import MAX_SIGNATURE_SPOTS, extract_signature_spots
+from ..presence.ble_math import (
+    BLE_OFFSET_MAX_DB,
+    BLE_OFFSET_ZERO_EPS,
+    MAX_SIGNATURE_SPOTS,
+    extract_signature_spots,
+    normalize_ble_scanner_offsets,
+)
 from ..protocol_policy import hash_security_pin
 from ..wallpapers.media_import import (
     import_media_photos_sync,
@@ -149,8 +155,6 @@ _GROUP_ID_MAX_LEN: Final = 48
 _GROUP_PREFIX_LEN: Final = 6
 _MEDIA_THUMB_DIM: Final = 160
 _CAMERA_PREVIEW_TTL_S: Final = 600
-_SCANNER_OFFSET_ABS_MAX: Final = 25.0
-_SCANNER_OFFSET_ZERO_EPS: Final = 0.1
 _DARK_LUX_MAX: Final = 500.0
 _BRIGHT_LUX_MAX: Final = 100000.0
 _BRIGHT_LUX_MIN_DELTA: Final = 5.0
@@ -1139,7 +1143,6 @@ async def _cmd_delete_photo_collection(
         raise StudioCommandError("not_found", f"Unknown collection '{col_id}'")
     await _prune_deleted_collection_from_device_groups(hass, col_id)
     await _prune_deleted_collection_from_coordinators(hass, col_id)
-    extra["deleted_collection_id"] = col_id
     notify_studio_subscribers(hass)
 
 
@@ -1249,7 +1252,6 @@ async def _cmd_delete_photo(
         )
     await _prune_deleted_photos_from_device_groups(hass, {photo_id})
     await _prune_deleted_photos_from_coordinators(hass, {photo_id})
-    extra["deleted_photo_id"] = photo_id
     notify_studio_subscribers(hass)
 
 
@@ -1411,22 +1413,11 @@ async def _cmd_set_ble_scanner_offset(
 
     async with get_system_config_lock(hass):
         live_cfg = get_global_config(hass)
-        raw_offsets = live_cfg.get(CONF_BLE_SCANNER_OFFSETS)
-        offsets: dict[str, float] = {}
-        if isinstance(raw_offsets, dict):
-            for k, v in raw_offsets.items():
-                norm_k = str(k or "").strip().upper()
-                if not norm_k:
-                    continue
-                try:
-                    clamped = max(-_SCANNER_OFFSET_ABS_MAX, min(_SCANNER_OFFSET_ABS_MAX, float(v)))
-                    offsets[norm_k] = round(clamped, 1)
-                except (TypeError, ValueError) as err:
-                    _LOGGER.debug("Ignoring malformed scanner offset %s: %s", norm_k, err)
-        if abs(offset_val) < _SCANNER_OFFSET_ZERO_EPS:
+        offsets = normalize_ble_scanner_offsets(live_cfg.get(CONF_BLE_SCANNER_OFFSETS))
+        if abs(offset_val) < BLE_OFFSET_ZERO_EPS:
             offsets.pop(scanner_source, None)
         else:
-            clamped_new = max(-_SCANNER_OFFSET_ABS_MAX, min(_SCANNER_OFFSET_ABS_MAX, offset_val))
+            clamped_new = max(-BLE_OFFSET_MAX_DB, min(BLE_OFFSET_MAX_DB, offset_val))
             offsets[scanner_source] = round(clamped_new, 1)
         _, changed_keys = await async_save_global_config(
             hass, {CONF_BLE_SCANNER_OFFSETS: offsets}
@@ -2157,7 +2148,6 @@ async def _cmd_add_latter_device(
     adopted_coord = next(
         (c for c in iter_coordinators(hass) if c.esphome_device_id == dev.id), None
     )
-    extra["adopted_esphome_device_id"] = dev.id
     matched_sub = (
         adopted_coord.subentry_id
         if adopted_coord is not None

@@ -7,7 +7,11 @@ from typing import Final, Literal
 import uuid
 
 from .protocol_specs import (
+    DEFAULT_ACTIVITY_SOURCES as DEFAULT_ACTIVITY_SOURCES,
+    DEFAULT_AREA_CATEGORIES as DEFAULT_AREA_CATEGORIES,
+    DEFAULT_DOCK_ROUTES as DEFAULT_DOCK_ROUTES,
     DEFAULT_GAMES_ITEMS as DEFAULT_GAMES_ITEMS,
+    DEFAULT_HOME_CATEGORIES as DEFAULT_HOME_CATEGORIES,
     DEFAULT_TOOLS_ITEMS as DEFAULT_TOOLS_ITEMS,
     PROTOCOL_V1_DATA,
     STUDIO_CONTRACT,
@@ -132,9 +136,12 @@ CONF_SECURITY_PIN: Final = "security_pin"
 CONF_SYSTEM_BLE_UUID: Final = "system_ble_uuid"
 CONF_IGNORED_DISCOVERED_DEVICES: Final = "ignored_discovered_devices"
 CONF_SYSTEM_CONFIG_REV: Final = "system_config_rev"
+# Internal transient onboarding markers resolved on the first `device_hello`
+CONF_AUTO_GROUP_PENDING: Final = "auto_group_pending"
+CONF_AUTO_BLE_PENDING: Final = "auto_ble_pending"
 
 # Active Device Preference Keys imported directly by integration modules
-# (full 91-key catalog lives canonically in `protocol_specs.DEVICE_PREF_KEYS`)
+# (full preference catalog lives canonically in `protocol_specs.DEVICE_PREF_KEYS`)
 CONF_DO_NOT_DISTURB: Final = "do_not_disturb"
 CONF_WORLD_CLOCKS: Final = "world_clocks"
 CONF_MUSIC_AUTO_OPEN: Final = "music_auto_open"
@@ -145,7 +152,7 @@ DEFAULT_SECURITY_PIN_POLICY: Final = "auto"
 DEFAULT_DOORBELL_NOISE_REDUCTION: Final = "strong"
 DOORBELL_NOISE_REDUCTION_LEVELS: Final[tuple[str, ...]] = ("strong", "light", "off")
 # Used only until the Device reports its hardware manifest (screen shape and size live there)
-DEFAULT_DISPLAY_SHAPE: Final = "circle"
+DEFAULT_DISPLAY_SHAPE: Final = "square"
 DEFAULT_LIST_SLOT_COUNT: Final = 12
 DEFAULT_CARD_SLOT_COUNT: Final = 4
 DEFAULT_NATIVE_BLE_TRACKING: Final = True
@@ -158,12 +165,8 @@ DEFAULT_BLE_AUTO_SWITCH: Final = True
 DEFAULT_SYNC_DEVICE_AREA: Final = True
 DEFAULT_AREA_FOLLOW_DWELL_S: Final = 10
 DEFAULT_AREA_HANDOFF: Final = False
-DEFAULT_DOCK_ROUTES: Final = "app:pinned,app:music,app:home_hub,app:cameras,app:area,app:remote,app:games,app:tools"
-DEFAULT_AREA_CATEGORIES: Final = "pinned,scene,light,cover,fan,switch,climate,media"
-DEFAULT_HOME_CATEGORIES: Final = "alarm,intercom,thermostat,entry,vacuum"
 # Home Activity Card: protocol_v1.json defaults.activity_card / defaults.activity_sources (checked by the tests)
 DEFAULT_ACTIVITY_CARD: Final = True
-DEFAULT_ACTIVITY_SOURCES: Final = "calendar,music_queue,stopwatch,alarms,timers"
 DEFAULT_WALLPAPER_MODE: Final = "off"
 DEFAULT_WALLPAPER_COLLECTION: Final = ""
 DEFAULT_WALLPAPER_CYCLE_MINUTES: Final = 0
@@ -171,7 +174,7 @@ DEFAULT_SCREENSAVER_PHOTO_MODE: Final = "collection"
 DEFAULT_SCREENSAVER_PHOTO_COLLECTION: Final = "__all__"
 DEFAULT_SCREENSAVER_CYCLE_MINUTES: Final = 5
 DEFAULT_SCREENSAVER_SHUFFLE: Final = False
-DEFAULT_ART_SIZE: Final = 466  # artwork edge until the Device reports its hardware manifest
+DEFAULT_ART_SIZE: Final = 480  # artwork edge until the Device reports its hardware manifest
 WALLPAPER_MAX_DIM: Final = 1280  # native wallpaper ceiling for 1280x800 / 1024x600 high-resolution displays
 DAY_NIGHT_SKY_PRESET_ID: Final = "preset:day_night_sky"
 DAY_NIGHT_SKY_NATIVE_URL: Final = "latter://day_night_sky"

@@ -189,7 +189,7 @@ from ..identity import (
     manifest_is_wearable,
     manifest_supports_hw_jpeg,
     manifest_video_caps,
-    read_device_hardware_manifest,
+    normalize_hardware_manifest,
     resolve_bound_esphome_device_id,
 )
 from ..media.linking import resolve_esphome_local_speaker, resolve_ma_counterpart_entity
@@ -202,6 +202,21 @@ from ..media.playback import (
 from ..media.state_payload import build_active_media_payload
 from ..presence.ble_discovery import classify_ble_target_category
 from ..presence.ble_fabric import get_ble_fabric
+from ..presence.ble_math import (
+    BLE_ATTEN_MAX,
+    BLE_ATTEN_MIN,
+    BLE_AWAY_MAX_S,
+    BLE_AWAY_MIN_S,
+    BLE_RADIUS_MAX_M,
+    BLE_RADIUS_MIN_M,
+    BLE_REF_MAX_DBM,
+    BLE_REF_MIN_DBM,
+    BLE_VEL_MAX_MPS,
+    BLE_VEL_MIN_MPS,
+    DWELL_MAX_S,
+    DWELL_MIN_S,
+    normalize_ble_scanner_offsets,
+)
 from ..presence.ble_registry import (
     get_ble_proxy_area_ids,
     get_ble_signature_area_ids,
@@ -241,23 +256,10 @@ from ..repairs_keys import (
 )
 from .area_follow import LatterAreaFollowController
 from .ble_presence import (
-    BLE_ATTEN_MAX,
-    BLE_ATTEN_MIN,
-    BLE_AWAY_MAX_S,
-    BLE_AWAY_MIN_S,
-    BLE_RADIUS_MAX_M,
-    BLE_RADIUS_MIN_M,
-    BLE_REF_MAX_DBM,
-    BLE_REF_MIN_DBM,
-    BLE_VEL_MAX_MPS,
-    BLE_VEL_MIN_MPS,
-    DWELL_MAX_S,
-    DWELL_MIN_S,
     apply_ble_and_area_option_changes as apply_coordinator_ble_and_area_options,
     clear_active_area as clear_coordinator_active_area,
     get_current_area_and_distance as get_coordinator_area_and_distance,
     normalize_ble_area_signatures,
-    normalize_ble_scanner_offsets,
     on_native_ble_area_detected as on_coordinator_ble_area_detected,
     parse_bounded_float,
     parse_bounded_int,
@@ -278,7 +280,6 @@ from .device_sync import (
     sync_ha_device_areas,
 )
 from .hello_prefs import (
-    apply_device_health_update,
     apply_device_telemetry_update,
     apply_display_state_update,
     async_handle_device_hello as async_handle_coordinator_device_hello,
@@ -292,11 +293,9 @@ from .protocol_transport import (
     async_push_beacon_uuid as async_push_coordinator_beacon_uuid,
     async_push_calendar_window as async_push_coordinator_calendar_window,
     async_push_dirty_proto_domains as async_push_coordinator_dirty_proto_domains,
-    async_push_shortcuts_frames as async_push_coordinator_shortcuts_frames,
     build_device_prefs_payload,
     build_shortcuts_payload,
     repack_cached_weather_domain,
-    resolve_shortcut_wire_items,
 )
 from .runtime import (
     LatterDeviceRuntime,
@@ -511,6 +510,7 @@ class LatterCoordinator:
         self.pin_lockout = PinLockoutTracker()
         self.display_power_state: int = 0
         self.display_brightness_pct: int = self._initial_brightness_pct()
+        self.has_device_telemetry: bool = False
         self.device_telemetry: dict[str, Any] = {
             "link": {},
             "int_ram_free_kb": None,
@@ -519,7 +519,6 @@ class LatterCoordinator:
             "psram_min_kb": None,
             "ble_active": None,
             "profiler_on": False,
-            "updated_at": None,
         }
         self._matched_ble_addresses: list[str] = []
         self._doorbell_ring_map: dict[str, str] = {}
@@ -1321,11 +1320,7 @@ class LatterCoordinator:
 
     @property
     def hardware_manifest(self) -> dict[str, Any]:
-        return read_device_hardware_manifest(
-            self.hass,
-            self.esphome_device_id,
-            cached_manifest=self._runtime.hello_manifest,
-        )
+        return normalize_hardware_manifest(self._runtime.hello_manifest)
 
     @property
     def is_ble_tag(self) -> bool:
@@ -2540,10 +2535,7 @@ class LatterCoordinator:
                 return True
         if saw_conn_sensor or self._entered_hibernate:
             return False
-        if (
-            self.device_telemetry.get("updated_at") is not None
-            or bool(self._runtime.last_boot_id)
-        ):
+        if self.has_device_telemetry or bool(self._runtime.last_boot_id):
             outbox_id = self._resolve_rpc_outbox_entity_id()
             if outbox_id:
                 st = self.hass.states.get(outbox_id)
@@ -2573,12 +2565,6 @@ class LatterCoordinator:
         if not self.is_device_online():
             return not self.is_ble_sleep_expected()
         return self.device_telemetry.get("ble_active") is True
-
-    @callback
-    def _apply_device_health(
-        self, manifest: dict[str, Any], boot_id: str
-    ) -> None:
-        apply_device_health_update(self, manifest, boot_id)
 
     async def _async_finish_reconnect_post_delay(self) -> None:
         enforce_local_speaker_if_remote_idle(self, "device_reconnect_post_delay")
@@ -2746,11 +2732,6 @@ class LatterCoordinator:
     def lyrics_push_lock(self) -> asyncio.Lock:
         """Lock serializing `latter_set_music_lyrics` chunked pushes for this Device."""
         return self._lyrics_push_lock
-
-    @property
-    def cal_view_push_lock(self) -> asyncio.Lock:
-        """Lock serializing `latter_set_calendar_view` chunked pushes for this Device."""
-        return self._cal_view_push_lock
 
     @property
     def slots_push_seq(self) -> int:
@@ -3126,13 +3107,6 @@ class LatterCoordinator:
         """Push the configured System/Device BLE Beacon UUID to ESPHome."""
         await async_push_coordinator_beacon_uuid(self)
 
-    async def _async_push_shortcuts_frames(
-        self, svc: str, shortcuts_frames: tuple[str, ...]
-    ) -> bool:
-        return await async_push_coordinator_shortcuts_frames(
-            self, svc, shortcuts_frames, self._last_pushed_proto
-        )
-
     async def async_push_dirty_proto_domains(
         self, *, force_domains: set[str] | None = None
     ) -> None:
@@ -3208,11 +3182,6 @@ class LatterCoordinator:
         self._cached_shortcuts_payload = None
         self.schedule_persist_runtime_state()
         self.schedule_debounced_notify()
-
-    def _resolve_shortcut_wire_items(
-        self, items: list[dict[str, Any]], *, max_len: int
-    ) -> list[dict[str, Any]]:
-        return resolve_shortcut_wire_items(self.hass, items, max_len=max_len)
 
     def get_shortcuts_payload(self) -> tuple[int, tuple[str, ...]]:
         if self._cached_shortcuts_payload is not None:
@@ -3474,10 +3443,7 @@ class LatterCoordinator:
             await self.async_push_beacon_uuid()
             await self._async_sync_startup_feeds()
         self._applied_options_snapshot = self._capture_options_snapshot()
-        try:
-            async_audit_coordinator_health(self.hass, self)
-        except Exception as err:  # noqa: BLE001
-            _LOGGER.debug("Repairs audit skipped: %s", err)
+        async_audit_coordinator_health(self.hass, self)
 
     def _apply_ble_and_area_option_changes(self) -> None:
         self._configured_ble_tracking, self._configured_default_area = (

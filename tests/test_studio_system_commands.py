@@ -860,7 +860,7 @@ async def test_commands_subscribe_survey_flush_stopping_and_remove_device(
     )
     assert not conn.errors
     assert res_rm and res_rm["result"]["removed"] is True
-    assert res_rm["result"]["removed_subentry_id"] == "sub_tag"
+    assert "removed_subentry_id" not in res_rm["result"]
 
     # Trigger Area registry mutation after reload so _sync_subscribed_coordinators prunes old coordinator handles (290-293)
     tmp_area = ensure_area(hass, "Temp Zone", area_id="temp_zone")
@@ -1735,7 +1735,7 @@ async def test_system_commands_presence_illuminance_updates_and_onboarding(
     res_adopt = await _sys("add_latter_device", {"esphome_device_id": new_dev.id})
     assert res_adopt and res_adopt["success"] is True
     assert new_dev.id not in get_global_config(hass)[CONF_IGNORED_DISCOVERED_DEVICES]
-    assert res_adopt["result"]["adopted_esphome_device_id"] == new_dev.id
+    assert res_adopt["result"]["adopted_subentry_id"]
 
     # 7) add_ble_device validation, duplicate checks, non-create_entry abort, and happy path (1660-1671, 1690-1721)
     for bad_ble, expected_code in (

@@ -829,12 +829,9 @@ def get_latter_system(hass: HomeAssistant) -> LatterSystemHub | None:
 
 def _is_coordinator_instance(val: object) -> bool:
     return bool(
-        getattr(val, "_is_latter_coordinator", False)
-        or (
-            hasattr(val, "device_slug")
-            and hasattr(val, "subentry_id")
-            and callable(getattr(val, "get_opt", None))
-        )
+        hasattr(val, "device_slug")
+        and hasattr(val, "subentry_id")
+        and callable(getattr(val, "get_opt", None))
     )
 
 
@@ -967,4 +964,4 @@ def notify_studio_subscribers(hass: HomeAssistant) -> None:
         try:
             cb()
         except Exception:
-            _LOGGER.debug("Studio subscriber callback failed", exc_info=True)
+            _LOGGER.warning("Studio subscriber callback failed", exc_info=True)

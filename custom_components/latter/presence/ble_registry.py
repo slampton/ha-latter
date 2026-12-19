@@ -17,6 +17,7 @@ from homeassistant.helpers import (
 
 from ..const import CONF_BLE_AREA_SIGNATURES
 from ..hub_registry import get_domain_data, peek_domain_data, peek_global_config
+from ..identity import iter_devices
 from .ble_math import (
     EDDYSTONE_UUID_PREFIX,
     MAX_SIGNATURE_SPOTS,
@@ -35,7 +36,6 @@ IBEACON_PREFIX: Final = b"\x02\x15"
 SURVEY_RETENTION_SECONDS: Final = 180.0
 WAKE_GAP_SECONDS: Final = 18.0
 AWAY_CHECK_INTERVAL_SECONDS: Final = 15.0
-AWAY_TIMEOUT_SECONDS: Final = 180.0
 MATCHED_BLE_ADDRESS_TTL_SECONDS: Final = 900.0
 
 _UNMAPPED: Final = "__unmapped__"
@@ -71,16 +71,6 @@ _IBEACON_ENTITY_PREFIX_RE: Final = re.compile(
     re.IGNORECASE,
 )
 TRAILING_ROTATING_HEX4_RE: Final = re.compile(r"\s+[0-9A-Fa-f]{4}$")
-
-
-def iter_devices(dev_reg: dr.DeviceRegistry) -> list[dr.DeviceEntry]:
-    """Return active `DeviceEntry` objects in the Home Assistant `DeviceRegistry`."""
-    return list(dev_reg.devices)
-
-
-def iter_entities(ent_reg: er.EntityRegistry) -> list[er.RegistryEntry]:
-    """Return active `RegistryEntry` objects in the Home Assistant `EntityRegistry`."""
-    return list(ent_reg.entities.values())
 
 
 def normalize_uuid_hex(uuid_str: str) -> str:
@@ -549,7 +539,7 @@ def _resolve_scanner_area_id_uncached(
     scanner_name, src_int = _lookup_scanner_metadata(
         hass, scanner_source, src_low, mac_to_int(src_low)
     )
-    all_devices = iter_devices(dev_reg)
+    all_devices = list(iter_devices(dev_reg))
     areas_sorted = sorted(
         area_reg.async_list_areas(),
         key=lambda a: len(a.name),

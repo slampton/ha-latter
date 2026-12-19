@@ -211,7 +211,7 @@ def warm_timezone_cache(extra_zones: Iterable[str] = ()) -> None:
     global _AVAILABLE_IANA_ZONES
     try:
         zones = frozenset(available_timezones())
-    except Exception:  # noqa: BLE001
+    except (OSError, ValueError):
         zones = frozenset()
     _AVAILABLE_IANA_ZONES = zones
     for item in WORLD_CLOCK_CATALOG:
@@ -1208,35 +1208,11 @@ DEVICE_PREF_SPEC_MAP: Final[dict[str, DevicePrefSpec]] = {
 }
 DEVICE_PREF_KEYS: Final[tuple[str, ...]] = tuple(s.key for s in DEVICE_PREF_SPECS)
 
-WAKE_WORD_MODE_OPTIONS: Final[tuple[str, ...]] = tuple(
-    DEVICE_PREF_SPEC_MAP["wake_word_mode"].options
-)
 START_SCREEN_OPTIONS: Final[tuple[str, ...]] = tuple(
     DEVICE_PREF_SPEC_MAP["start_screen"].options
 )
-RETURN_TO_HOME_TIMEOUT_OPTIONS: Final[tuple[str, ...]] = tuple(
-    DEVICE_PREF_SPEC_MAP["return_to_home_timeout"].options
-)
 GLASS_STYLE_OPTIONS: Final[tuple[str, ...]] = tuple(
     DEVICE_PREF_SPEC_MAP["glass_style"].options
-)
-SETTINGS_ACCESS_POLICY_OPTIONS: Final[tuple[str, ...]] = tuple(
-    DEVICE_PREF_SPEC_MAP["settings_access_policy"].options
-)
-NOTIFY_WAKE_POLICY_OPTIONS: Final[tuple[str, ...]] = tuple(
-    DEVICE_PREF_SPEC_MAP["notify_wake_policy"].options
-)
-WALLPAPER_SCRIM_OPTIONS: Final[tuple[str, ...]] = tuple(
-    DEVICE_PREF_SPEC_MAP["wallpaper_scrim"].options
-)
-CALENDAR_DEFAULT_TAB_OPTIONS: Final[tuple[str, ...]] = tuple(
-    DEVICE_PREF_SPEC_MAP["calendar_default_tab"].options
-)
-MUSIC_DEFAULT_TAB_OPTIONS: Final[tuple[str, ...]] = tuple(
-    DEVICE_PREF_SPEC_MAP["music_default_tab"].options
-)
-CAMERA_HUD_TIMEOUT_OPTIONS: Final[tuple[str, ...]] = tuple(
-    DEVICE_PREF_SPEC_MAP["camera_hud_timeout"].options
 )
 
 

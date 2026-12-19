@@ -28,12 +28,8 @@ from ..const import (
     SUBENTRY_DEVICE,
 )
 from ..hub_registry import (
-    INDEXED_DOMAINS as INDEXED_DOMAINS,
-    AreaStateIndex as AreaStateIndex,
-    async_stop_area_state_index as async_stop_area_state_index,
-    get_area_state_index as get_area_state_index,
+    get_area_state_index,
     get_domain_data,
-    is_media_position_only_tick as is_media_position_only_tick,
     iter_coordinators,
     peek_global_config,
 )
@@ -367,11 +363,8 @@ def _build_lux_choice_item(
 def area_illuminance_sensor_choices(
     hass: HomeAssistant,
     area_id: str | None,
-    *,
-    latter_dev_ids: set[str] | frozenset[str] | None = None,
 ) -> list[dict[str, Any]]:
     """Return illuminance (`lx`/`fc`) sensor choices assigned to `area_id` (plus any explicit cross-Area sensor)."""
-    _ = latter_dev_ids
     if not area_id:
         return []
     idx = get_area_state_index(hass)
@@ -600,7 +593,6 @@ def resolve_area_ambient_light(
     hass: HomeAssistant,
     area_id: str | None,
     *,
-    latter_dev_ids: set[str] | frozenset[str] | None = None,
     lux_choices: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Resolve active Area illuminance reading and calibrated Protocol v1 `area_ambient_light` payload."""
@@ -627,9 +619,7 @@ def resolve_area_ambient_light(
         choices = (
             lux_choices
             if lux_choices is not None
-            else area_illuminance_sensor_choices(
-                hass, area_id, latter_dev_ids=latter_dev_ids
-            )
+            else area_illuminance_sensor_choices(hass, area_id)
         )
         if configured_ent == "average":
             return _resolve_average_ambient_light(out, cfg, choices)

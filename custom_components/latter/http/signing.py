@@ -11,7 +11,8 @@ from urllib.parse import quote, urlparse
 
 from homeassistant.components import network as ha_network
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers.network import get_url
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers.network import NoURLAvailableError, get_url
 
 from ..const import (
     DAY_NIGHT_SKY_NATIVE_URL,
@@ -115,7 +116,7 @@ class UrlSigner:
         if not domain_data.probed_lan_ip:
             try:
                 probed = await ha_network.async_get_source_ip(self.hass)
-            except Exception:  # noqa: BLE001
+            except (HomeAssistantError, OSError, RuntimeError, ValueError):
                 probed = ""
             if probed:
                 domain_data.probed_lan_ip = str(probed)
@@ -155,7 +156,7 @@ class UrlSigner:
         active_port = getattr(getattr(self.hass, "http", None), "server_port", None)
         try:
             raw_url = get_url(self.hass, allow_internal=True, prefer_external=False)
-        except Exception:  # noqa: BLE001
+        except (NoURLAvailableError, HomeAssistantError, ValueError):
             raw_url = ""
 
         parsed = urlparse(raw_url) if raw_url else None

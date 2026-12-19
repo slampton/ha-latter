@@ -644,9 +644,11 @@ class TestActivityCard(unittest.TestCase):
         protocol = json.loads((LATTER_DIR / "protocol_v1.json").read_text(encoding="utf-8"))
         self.assertEqual(protocol["defaults"]["activity_card"], "1")
         self.assertEqual(protocol["defaults"]["activity_sources"], ",".join(self.policy.ACTIVITY_SOURCE_KEYS))
+        from custom_components.latter import const as latter_const
+
         const_src = (LATTER_DIR / "const.py").read_text(encoding="utf-8")
         self.assertIn("DEFAULT_ACTIVITY_CARD: Final = True\n", const_src)
-        self.assertIn(f'DEFAULT_ACTIVITY_SOURCES: Final = "{protocol["defaults"]["activity_sources"]}"\n', const_src)
+        self.assertEqual(latter_const.DEFAULT_ACTIVITY_SOURCES, protocol["defaults"]["activity_sources"])
         fields = {f["name"]: f for f in protocol["domains"]["area_context"]["fields"]}
         self.assertEqual((fields["activity_card"]["index"], fields["activity_card"]["type"]), (31, "bool"))
         self.assertEqual((fields["activity_sources"]["index"], fields["activity_sources"]["type"]), (32, "csv"))
@@ -752,7 +754,7 @@ class TestSectionTokenGateAndMemo(unittest.TestCase):
         self.assertIn("wallpapers", lang_skip)
 
         # Commit records newly built sections so subsequent identical push skips them again
-        gate.commit(self._make_snap(language="es"), lang_skip, payload_keys=("locale_strings",))
+        gate.commit(self._make_snap(language="es"), lang_skip)
         self.assertIn("locale_strings", gate.compute_skip_sections(self._make_snap(language="es")))
 
         # mark_dirty clears selective and all tokens

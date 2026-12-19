@@ -10,7 +10,7 @@
           "native_ble_tracking": "Track area with BLE proxies"
         },
         "data_description": {
-          "esphome_device_id": "Optional. Pick an ESPHome device running Latter firmware (or a Latter Core build) to bind now, or leave blank for hub-only BLE presence setup.",
+          "esphome_device_id": "Optional. Pick an ESPHome device running Latter firmware to bind now, or leave blank for hub-only BLE presence setup.",
           "device_group": "Auto-detect the Device Group and baseline settings from hardware, or assign a Device Group directly.",
           "native_ble_tracking": "Use your Bluetooth proxies to work out which Area this device is in. Turn off to pin it to its assigned Home Assistant Area."
         }
@@ -24,7 +24,7 @@
       "wrong_device": "The selected ESPHome device does not match this configuration entry."
     },
     "error": {
-      "not_latter_device": "This ESPHome device doesn't run Latter firmware. Latter supports Latter devices and custom builds on Latter Core (they expose the Latter actions, such as latter_ping)."
+      "not_latter_device": "This ESPHome device doesn't run Latter firmware. Flash Latter firmware first so it exposes the Latter actions (such as latter_push_v1)."
     }
   },
   "config_subentries": {
@@ -37,14 +37,14 @@
       "step": {
         "user": {
           "title": "Add ESPHome device to Latter",
-          "description": "Connect an ESPHome device running Latter firmware, with or without a screen, to the Latter System.",
+          "description": "Connect an ESPHome display running Latter firmware to the Latter System.",
           "data": {
             "esphome_device_id": "ESPHome device",
             "device_group": "Device group",
             "native_ble_tracking": "Track area with BLE proxies"
           },
           "data_description": {
-            "esphome_device_id": "The ESPHome device running Latter firmware (or a Latter Core build). Latter binds to this device and its MAC address.",
+            "esphome_device_id": "The ESPHome device running Latter firmware. Latter binds to this device and its MAC address.",
             "device_group": "Auto-detect the Device Group and baseline settings from hardware, or assign a Device Group directly.",
             "native_ble_tracking": "Use your Bluetooth proxies to work out which Area this device is in. Turn off to pin it to its assigned Home Assistant Area."
           }
@@ -69,7 +69,7 @@
         "reconfigure_successful": "Device configuration updated."
       },
       "error": {
-        "not_latter_device": "This ESPHome device doesn't run Latter firmware. Latter supports Latter devices and custom builds on Latter Core (they expose the Latter actions, such as latter_ping)."
+        "not_latter_device": "This ESPHome device doesn't run Latter firmware. Flash Latter firmware first so it exposes the Latter actions (such as latter_push_v1)."
       }
     },
     "ble_tag": {

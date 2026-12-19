@@ -50,7 +50,8 @@ from ..groups.device_groups import (
 )
 from ..hub_registry import get_latter_system
 from ..identity import device_entities
-from ..media.linking import async_refresh_ma_link, is_ma_non_speaker_entity
+from ..media.linking import async_refresh_ma_link
+from ..media.ma_backend import is_ma_non_speaker_entity
 from ..presence.ble_registry import normalize_uuid_hex
 from ..protocol_specs import normalize_activity_sources
 from ..wallpapers.models import VIRTUAL_COLLECTION_IDS

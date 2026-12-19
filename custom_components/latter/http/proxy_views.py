@@ -10,9 +10,10 @@ from typing import TypedDict, Unpack
 
 from aiohttp import ClientTimeout, web
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.http import HomeAssistantView
-from homeassistant.helpers.network import get_url
+from homeassistant.helpers.network import NoURLAvailableError, get_url
 
 from ..const import API_ARTWORK_PROXY_PATH
 from ..coordinator import LatterCoordinator, resolve_coordinator
@@ -293,7 +294,7 @@ async def _async_fetch_local_ha_artwork(
         )
     try:
         base_url = get_url(hass, allow_internal=True, prefer_external=False)
-    except Exception:  # noqa: BLE001
+    except (NoURLAvailableError, HomeAssistantError, ValueError):
         base_url = "http://127.0.0.1:8123"
     width, height, circular = dims
     pic_url = f"{base_url.rstrip('/')}{raw_pic}"

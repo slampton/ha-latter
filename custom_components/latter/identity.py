@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
+import json
 from typing import Any, Final
 
 from homeassistant.config_entries import ConfigEntry
@@ -19,15 +20,20 @@ from .const import (
     CONF_ESPHOME_DEVICE_ID,
     CONF_IGNORED_DISCOVERED_DEVICES,
     DEFAULT_DEVICE_GROUP,
+    DEFAULT_DISPLAY_SHAPE,
     DOMAIN,
+    OUTBOX_ENTITY_NAME,
+    OUTBOX_ENTITY_SUFFIX,
+    OUTBOX_UNIQUE_ID_MARKER,
+    RPC_DEVICE_HELLO,
     SUBENTRY_DEVICE,
     normalize_device_slug,
 )
 from .hub_registry import peek_global_config
 from .protocol_specs import humanize_device_model_label
 
-_DEFAULT_DISPLAY_DIM: Final = 466
-_DEFAULT_ALIGNED_DIM: Final = 464
+_DEFAULT_DISPLAY_DIM: Final = 480
+_DEFAULT_ALIGNED_DIM: Final = 480
 _MIN_VIDEO_DIM: Final = 64
 _MACROBLOCK_ALIGN: Final = 16
 _MAX_VIDEO_FPS_CAP: Final = 15
@@ -139,7 +145,7 @@ def manifest_has_battery(manifest: Mapping[str, Any]) -> bool:
 
 def manifest_is_round(manifest: Mapping[str, Any]) -> bool:
     """Return True when the hardware display shape is circular."""
-    return str(manifest.get("shape") or "circle").strip().lower() == "circle"
+    return str(manifest.get("shape") or DEFAULT_DISPLAY_SHAPE).strip().lower() == "circle"
 
 
 def manifest_video_caps(manifest: Mapping[str, Any]) -> dict[str, Any]:
@@ -356,19 +362,57 @@ def esphome_service(
     return svc if hass.services.has_service("esphome", svc) else None
 
 
-def read_device_hardware_manifest(
+def is_valid_hardware_manifest(manifest: Any) -> bool:
+    """Return True when `manifest` is a mapping carrying display dimensions or `core_rev`."""
+    return isinstance(manifest, Mapping) and (
+        ("w" in manifest and "h" in manifest) or "core_rev" in manifest
+    )
+
+
+def normalize_hardware_manifest(manifest: Any) -> dict[str, Any]:
+    """Return a shallow dict copy of `manifest` when valid, else `{}`."""
+    return dict(manifest) if is_valid_hardware_manifest(manifest) else {}
+
+
+def peek_outbox_hello_manifest(
     hass: HomeAssistant,
     device_or_id: dr.DeviceEntry | str | None,
-    cached_manifest: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Return the validated hardware manifest received via `device_hello`."""
-    _ = hass, device_or_id
-    if isinstance(cached_manifest, dict) and (
-        ("w" in cached_manifest and "h" in cached_manifest)
-        or "core_rev" in cached_manifest
-    ):
-        return dict(cached_manifest)
-    return {}
+    """Inspect a live single-part `device_hello` frame in `latter_rpc_outbox`, if available."""
+    outbox_eid = find_device_entity_by_suffix(
+        hass,
+        device_or_id,
+        "sensor",
+        (OUTBOX_ENTITY_SUFFIX,),
+        original_names=(OUTBOX_ENTITY_NAME,),
+        unique_id_suffixes=(OUTBOX_UNIQUE_ID_MARKER,),
+    )
+    if not outbox_eid:
+        return {}
+    state_obj = hass.states.get(outbox_eid)
+    raw = str(getattr(state_obj, "state", "") or "").strip() if state_obj is not None else ""
+    if "|" not in raw:
+        return {}
+    header, body = raw.split("|", 1)
+    parts = header.split(":")
+    if len(parts) != 3 or parts[2] != "1/1" or not body.startswith("{"):
+        return {}
+    try:
+        envelope = json.loads(body)
+    except (TypeError, ValueError):
+        return {}
+    if not isinstance(envelope, Mapping) or envelope.get("method") != RPC_DEVICE_HELLO:
+        return {}
+    params = envelope.get("params")
+    if not isinstance(params, Mapping):
+        return {}
+    raw_manifest = params.get("manifest")
+    if isinstance(raw_manifest, str) and raw_manifest.strip().startswith("{"):
+        try:
+            raw_manifest = json.loads(raw_manifest)
+        except (TypeError, ValueError):
+            return {}
+    return normalize_hardware_manifest(raw_manifest)
 
 
 # ---------------------------------------------------------------------------
@@ -415,12 +459,11 @@ def get_discovered_latter_devices(
 
     out: list[dict[str, Any]] = []
     for dev in candidates:
-        manifest = read_device_hardware_manifest(hass, dev.id)
+        manifest = peek_outbox_hello_manifest(hass, dev.id)
         esp_area_id = str(dev.area_id or "").strip()
         hw_defs = compute_hardware_defaults(
             manifest,
             esp_area_id=esp_area_id,
-            has_ble_beacon=isinstance(manifest.get("beacon"), Mapping),
         )
         raw_model = str(dev.model or "").strip()
         model_label = humanize_device_model_label(

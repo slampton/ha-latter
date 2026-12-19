@@ -95,7 +95,7 @@ def read_sun_and_moon_fields(hass: HomeAssistant) -> dict[str, Any]:
     }
 
 
-def _discover_calendars(hass: HomeAssistant, configured: list[str]) -> list[str]:
+def discover_calendars(hass: HomeAssistant, configured: list[str]) -> list[str]:
     """Return configured calendar entity_ids or auto-discover indexed calendars."""
     if configured:
         valid = [c for c in configured if hass.states.get(c) is not None]
@@ -108,16 +108,13 @@ def _discover_calendars(hass: HomeAssistant, configured: list[str]) -> list[str]
     ]
 
 
-discover_calendars = _discover_calendars
-
-
 def build_calendar_sources_and_locations(
     hass: HomeAssistant,
     calendar_entities: list[str],
     recent_locations: Iterable[str] = (),
 ) -> tuple[ProtoRecords, ProtoRecords]:
     """Build Protocol v1 `calendars_meta` and `locations_catalog` records for `calendar_agenda`."""
-    targets = _discover_calendars(hass, calendar_entities)[:CALENDAR_SOURCES_MAX]
+    targets = discover_calendars(hass, calendar_entities)[:CALENDAR_SOURCES_MAX]
     has_create_svc = hass.services.has_service("calendar", "create_event")
     sources: list[dict[str, Any]] = []
     for idx, cal_id in enumerate(targets):
@@ -286,7 +283,7 @@ async def async_fetch_raw_calendar_events(
     max_events: int = MAX_AGENDA_EVENTS,
 ) -> tuple[ProtoRecords, list[dict[str, Any]]]:
     """Fetch and deduplicate upcoming events once across calendars for the entire Site."""
-    targets = _discover_calendars(hass, calendar_entities)[:CALENDAR_SOURCES_MAX]
+    targets = discover_calendars(hass, calendar_entities)[:CALENDAR_SOURCES_MAX]
     if not targets:
         return ProtoRecords(), []
 
@@ -522,7 +519,7 @@ async def async_fetch_calendar_window(
     max_events: int = CALENDAR_WINDOW_MAX_EVENTS,
 ) -> list[dict[str, Any]]:
     """Fetch structured calendar events across `[start_date .. end_date]` for `latter_set_calendar_view`."""
-    targets = _discover_calendars(hass, calendar_entities)[:CALENDAR_SOURCES_MAX]
+    targets = discover_calendars(hass, calendar_entities)[:CALENDAR_SOURCES_MAX]
     if not targets:
         return []
 

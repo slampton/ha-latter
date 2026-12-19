@@ -27,6 +27,7 @@ import {
   formatWakeWordCutoff,
   formatWakeWordPresetOption,
   isValidHexColor,
+  snapCalendarLookaheadDays,
 } from "../../utils/format.js";
 
 const BATCH_CATEGORY_META: ReadonlyArray<{
@@ -85,7 +86,6 @@ function shouldShowBatchCutoffControl(
 function renderBatchControlRow(
   store: StudioStore,
   fc: SharedControlItem,
-  hasRoundTarget: boolean,
   systemControls: readonly SharedControlItem[],
 ): TemplateResult | typeof nothing {
   const targets = store.groups.filteredControlTargets(fc);
@@ -129,7 +129,6 @@ function renderBatchControlRow(
   let control: TemplateResult;
   if (fc.domain === "select" && fc.options && fc.options.length) {
     const filteredOptions = fc.options.filter((opt) => {
-      if (prefKey === "clock_face" && !hasRoundTarget && opt === "Modern Analog") return false;
       if (prefKey === "camera_default_view" && opt === "Pinned") return false;
       return true;
     });
@@ -182,16 +181,7 @@ function renderBatchControlRow(
         class="switch"
       />`;
   } else if (fc.domain === "number" && prefKey === "calendar_lookahead_days") {
-    const rawNum = Number(curState);
-    const snapped = Number.isFinite(rawNum)
-      ? rawNum <= 10
-        ? "7"
-        : rawNum <= 21
-          ? "14"
-          : rawNum <= 45
-            ? "30"
-            : "60"
-      : "30";
+    const snapped = String(snapCalendarLookaheadDays(curState));
     const selectValue = mixed && !staged ? "__mixed__" : snapped;
     control = html`${statusBadge}
       <select
@@ -314,14 +304,13 @@ function renderBatchControlRow(
 function renderGroupedBatchControls(
   store: StudioStore,
   controls: readonly SharedControlItem[],
-  hasRoundTarget: boolean,
   systemControls: readonly SharedControlItem[],
 ): TemplateResult[] {
   const buckets: Array<{ subgroup: string; rows: TemplateResult[] }> = [];
   const bySubgroup = new Map<string, { subgroup: string; rows: TemplateResult[] }>();
 
   for (const fc of controls) {
-    const row = renderBatchControlRow(store, fc, hasRoundTarget, systemControls);
+    const row = renderBatchControlRow(store, fc, systemControls);
     if (row === nothing) continue;
     const subId = String(fc.subgroup || "").trim();
     let bucket = bySubgroup.get(subId);
@@ -410,12 +399,6 @@ export function renderBatchControlsCard(
                 activeFilter.replace(/^group:/, "");
 
   const matchingDevs = store.groups.matchingBatchDevices();
-  const hasRoundTarget = matchingDevs.some((d) => {
-    const explicitRound = (d as SystemDeviceEntry & { is_round?: boolean }).is_round;
-    return typeof explicitRound === "boolean"
-      ? explicitRound
-      : d.device_group === "pocket_carry";
-  });
   const batchCopySrc =
     store.batchCopySourceSubentryId ||
     store.activeSubentryId ||
@@ -633,7 +616,6 @@ export function renderBatchControlsCard(
                           const grouped = renderGroupedBatchControls(
                             store,
                             catControls,
-                            hasRoundTarget,
                             systemControls,
                           );
                           const copyBlock =
@@ -651,7 +633,6 @@ export function renderBatchControlsCard(
                   const grouped = renderGroupedBatchControls(
                     store,
                     catControls,
-                    hasRoundTarget,
                     systemControls,
                   );
                   const copyBlock =

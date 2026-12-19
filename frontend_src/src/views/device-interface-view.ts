@@ -52,6 +52,8 @@ import {
   fmtNumber,
   formatCatalogEntityLabel,
   hassFirstWeekday,
+  parseBoolPref,
+  snapCalendarLookaheadDays,
 } from "../utils/format.js";
 import { resolveDeviceGridDims, resolveTileGridLayout } from "../utils/tile-grid.js";
 
@@ -215,13 +217,12 @@ export function renderDeviceInterfaceView(store: StudioStore): TemplateResult {
     clockFacePref?.options && clockFacePref.options.length > 0
       ? clockFacePref.options
       : clockFaceSpec?.options || [];
-  const filteredClockFaceOpts = rawClockFaceOpts;
   const clockFaceRaw = String(clockFacePref?.value ?? cfg.clock_face ?? "Minimal Digital");
   const resolvedClockFaceValue =
-    (filteredClockFaceOpts.length > 0 && !filteredClockFaceOpts.includes(clockFaceRaw)
-      ? filteredClockFaceOpts[0]
+    (rawClockFaceOpts.length > 0 && !rawClockFaceOpts.includes(clockFaceRaw)
+      ? rawClockFaceOpts[0]
       : undefined) ?? clockFaceRaw;
-  const clockFaceOptions = filteredClockFaceOpts.map((opt) => ({
+  const clockFaceOptions = rawClockFaceOpts.map((opt) => ({
     value: opt,
     label: store.tPrefOption("clock_face", opt),
   }));
@@ -256,18 +257,13 @@ export function renderDeviceInterfaceView(store: StudioStore): TemplateResult {
   // Home screen appearance & element visibility controls consolidated into Home screen (`D-069`, `D-085`)
   const resolveBoolPref = (key: string, defaultVal = true): boolean => {
     const pref = store.entity.getPref(key);
-    const raw = pref?.value ?? cfg[key];
-    if (raw === undefined || raw === null) return defaultVal;
-    if (typeof raw === "string") {
-      return !["", "0", "false", "off", "disabled"].includes(raw.trim().toLowerCase());
-    }
-    return Boolean(raw);
+    return parseBoolPref(pref?.value ?? cfg[key], defaultVal);
   };
   const homeShowTimeOn = resolveBoolPref("home_show_time", true);
   const homeShowDateOn = resolveBoolPref("home_show_date", true);
   const homeShowWeatherOn = resolveBoolPref("home_show_weather", true);
   const homeShowBatterySpec = store.entity.getPrefSpec("home_show_battery") || {
-    capability: "display_battery",
+    capability: "battery",
   };
   const homeShowBatterySupported = isCatalogItemSupported(homeShowBatterySpec, caps);
   const homeShowBatteryOn = resolveBoolPref("home_show_battery", true);
@@ -300,9 +296,9 @@ export function renderDeviceInterfaceView(store: StudioStore): TemplateResult {
   const calDefaultTabRaw = String(calDefaultTabPref?.value ?? cfg.calendar_default_tab ?? "Overview");
   const calDefaultTab = store.tPrefOption("calendar_default_tab", calDefaultTabRaw);
   const calLookaheadPref = store.entity.getPref("calendar_lookahead_days");
-  const rawLookahead = Number(calLookaheadPref?.value ?? cfg.calendar_lookahead_days ?? 30);
-  const calLookaheadDays =
-    rawLookahead <= 10 ? 7 : rawLookahead <= 21 ? 14 : rawLookahead <= 45 ? 30 : 60;
+  const calLookaheadDays = snapCalendarLookaheadDays(
+    calLookaheadPref?.value ?? cfg.calendar_lookahead_days ?? 30,
+  );
   const calWeekStartPref = store.entity.getPref("calendar_week_start");
   const rawWeekStartVal = calWeekStartPref?.value ?? cfg.calendar_week_start;
   const effectiveWeekStart =

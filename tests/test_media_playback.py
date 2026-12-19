@@ -756,3 +756,45 @@ async def test_default_speaker_auto_open_persistence_listener_and_lyrics_push(
     assert coord.lyrics_watch_active is False
 
     assert await hass.config_entries.async_unload(entry.entry_id) is True
+
+
+async def test_optimistic_favorite_double_tap_pops_override(
+    hass: Any, setup_latter_hub: Any
+) -> None:
+    """Rapid unfavorite -> re-favorite before MA confirms clears the override instead of pinning it."""
+    from custom_components.latter.media.linking import clear_ma_counterpart_cache
+
+    _entry, _sys_obj, coord = await setup_latter_hub(hass)
+    ma_entry = add_mock_entry(hass, domain="music_assistant", entry_id="ma_fav_dbl")
+    register_entity(
+        hass,
+        "media_player.ma_fav_spk",
+        platform="music_assistant",
+        unique_id="up_fav_spk",
+        config_entry=ma_entry,
+    )
+    hass.states.async_set(
+        "media_player.ma_fav_spk",
+        "playing",
+        {
+            "media_title": "Blue in Green",
+            "media_artist": "Miles Davis",
+            "media_content_id": "library://track/77",
+            "favorite": True,
+        },
+    )
+    coord.apply_active_speaker_change("media_player.ma_fav_spk", persist=False)
+    mock_service(hass, "button", "press")
+
+    try:
+        await coord.async_execute_media_command(
+            "favorite_toggle", speaker="media_player.ma_fav_spk"
+        )
+        assert coord.media_favorite_overrides["library://track/77"] == (False, True)
+
+        await coord.async_execute_media_command(
+            "favorite_toggle", speaker="media_player.ma_fav_spk"
+        )
+        assert "library://track/77" not in coord.media_favorite_overrides
+    finally:
+        clear_ma_counterpart_cache(hass)

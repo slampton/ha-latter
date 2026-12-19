@@ -17,7 +17,7 @@ from homeassistant.core import HomeAssistant, State
 from homeassistant.helpers import area_registry as ar, entity_registry as er
 
 from ..const import CONF_AREA_PINNED_ENTITIES, DOMAIN
-from ..hub_registry import peek_global_config
+from ..hub_registry import get_area_state_index, peek_global_config
 from ..protocol_specs import DEFAULT_AREA_CATEGORIES, parse_area_categories
 from .curation import (
     AREA_CONTROL_DOMAINS,
@@ -25,7 +25,6 @@ from .curation import (
     base_entity_display_name,
     compute_entity_caps,
     extract_climate_temps,
-    find_area_media_entities as find_area_media_entities,
     format_entity_slot_name,
     get_entity_level,
     get_home_alarm_summary,
@@ -34,13 +33,11 @@ from .curation import (
 )
 from .registry import (
     apply_ha_display_precision,
-    get_area_state_index,
     latter_bound_esphome_device_ids,
     resolve_area_icon,
 )
 
 __all__ = [
-    "find_area_media_entities",
     "get_area_available_domains",
     "get_area_entities",
     "get_area_pinned_entity_ids",

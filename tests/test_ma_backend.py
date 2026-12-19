@@ -556,3 +556,96 @@ async def test_ma_dashboard_tv_entities_excluded_and_non_ma_shuffle_fallback(
         }
     finally:
         clear_ma_counterpart_cache(hass)
+
+
+async def test_ma_non_speaker_guards_across_linking_repairs_curation_and_studio(
+    hass: Any, setup_latter_hub: Any
+) -> None:
+    """Verify MA 2.11+ dashboard/display non-speaker players are rejected across all 5 surfaces."""
+    from homeassistant.helpers import area_registry as ar
+    import pytest
+
+    from custom_components.latter.areas.curation import find_area_media_entities
+    from custom_components.latter.const import CONF_MA_PLAYER_ENTITY
+    from custom_components.latter.media.linking import (
+        _collect_tracked_ma_linking_entities,
+        resolve_ma_counterpart_with_source,
+    )
+    from custom_components.latter.repairs import LinkMaPlayerRepairFlow
+    from custom_components.latter.studio.commands import async_execute_studio_command
+    from custom_components.latter.studio.payload import (
+        StudioCommandError,
+        build_base_entity_catalog,
+    )
+
+    _entry, _sys_obj, coord = await setup_latter_hub(hass)
+    area_reg = ar.async_get(hass)
+    kit = area_reg.async_get_area_by_name("Kitchen") or area_reg.async_create("Kitchen")
+    ma_entry = add_mock_entry(hass, domain="music_assistant", entry_id="ma_hygiene_1")
+
+    register_entity(
+        hass,
+        "media_player.ma_real_spk",
+        platform="music_assistant",
+        unique_id="up_real_spk",
+        config_entry=ma_entry,
+        area_id=kit.id,
+    )
+    hass.states.async_set(
+        "media_player.ma_real_spk", "idle", {"friendly_name": "Kitchen Speaker"}
+    )
+    register_entity(
+        hass,
+        "media_player.ma_tablet_dash",
+        platform="music_assistant",
+        unique_id="dashboard:kitchen_tablet",
+        config_entry=ma_entry,
+        area_id=kit.id,
+        original_device_class="tv",
+    )
+    hass.states.async_set(
+        "media_player.ma_tablet_dash",
+        "idle",
+        {"friendly_name": "Kitchen Dashboard", "device_class": "tv"},
+    )
+    await hass.async_block_till_done()
+
+    try:
+        assert resolve_ma_counterpart_with_source(
+            hass, "media_player.ma_tablet_dash"
+        ) == (None, "unmatched")
+        assert resolve_ma_counterpart_with_source(
+            hass, "media_player.ma_real_spk"
+        ) == ("media_player.ma_real_spk", "direct")
+
+        tracked = _collect_tracked_ma_linking_entities(hass)
+        assert "media_player.ma_real_spk" in tracked
+        assert "media_player.ma_tablet_dash" not in tracked
+
+        flow = LinkMaPlayerRepairFlow(coord.subentry_id)
+        flow.hass = hass
+        form = await flow.async_step_pick()
+        assert form["type"] == "form"
+        schema_vals = list(form["data_schema"].schema.values())
+        assert schema_vals[0].config.get("include_entities") == ["media_player.ma_real_spk"]
+
+        area_media = find_area_media_entities(hass, kit.id, "")
+        assert area_media["speaker"] == "media_player.ma_real_spk"
+        assert area_media["remote"] == ""
+
+        cat = build_base_entity_catalog(hass)
+        assert all(item["id"] != "media_player.ma_tablet_dash" for item in cat["remotes"])
+        assert all(
+            item["id"] != "media_player.ma_tablet_dash" for item in cat["volume_targets"]
+        )
+        with pytest.raises(StudioCommandError) as exc_ma:
+            await async_execute_studio_command(
+                hass,
+                "save_device_config",
+                {"config": {CONF_MA_PLAYER_ENTITY: "media_player.ma_tablet_dash"}},
+                scope="device",
+                coordinator=coord,
+            )
+        assert exc_ma.value.code == "invalid_format"
+    finally:
+        clear_ma_counterpart_cache(hass)

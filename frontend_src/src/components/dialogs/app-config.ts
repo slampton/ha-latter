@@ -31,6 +31,7 @@ import {
   fmtNumber,
   formatCatalogEntityLabel,
   hassFirstWeekday,
+  snapCalendarLookaheadDays,
 } from "../../utils/format.js";
 import {
   type PillListItem,
@@ -587,9 +588,9 @@ export function renderAppConfigModalBody(store: StudioStore): TemplateResult | t
     </div>`;
   } else if (app === "calendar") {
     const lookaheadPref = store.entity.getPref("calendar_lookahead_days");
-    const rawLookahead = Number(lookaheadPref?.value ?? cfg.calendar_lookahead_days ?? 30);
-    const lookaheadDays =
-      rawLookahead <= 10 ? 7 : rawLookahead <= 21 ? 14 : rawLookahead <= 45 ? 30 : 60;
+    const lookaheadDays = snapCalendarLookaheadDays(
+      lookaheadPref?.value ?? cfg.calendar_lookahead_days ?? 30,
+    );
 
     const weekStartOpts = resolvePrefOptions(store, "calendar_week_start", caps);
     const resolvedWeekOpts = weekStartOpts.length > 0 ? weekStartOpts : CALENDAR_WEEK_START_OPTIONS;

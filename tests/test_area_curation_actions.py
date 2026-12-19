@@ -10,7 +10,6 @@ import pytest
 
 from custom_components.latter.areas.actions import async_execute_area_action
 from custom_components.latter.areas.catalogs import (
-    find_area_media_entities,
     get_area_available_domains,
     get_area_entities,
     get_areas_summary,
@@ -25,6 +24,7 @@ from custom_components.latter.areas.curation import (
     LIGHT_CAP_COLOR_TEMP,
     LIGHT_CAP_MODE_COLOR,
     compute_entity_caps,
+    find_area_media_entities,
     get_entity_level,
     get_light_color_state,
 )

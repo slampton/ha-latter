@@ -81,15 +81,14 @@ export function renderFirmwareOutdatedBanner(
 }
 
 /**
- * Formats non-pref Home Assistant entity `select` options and sensor states via `formatHaEntityState`,
- * while delegating preference-backed, switch, number, button, and update controls to `renderNativeControlRow`.
+ * Formats Home Assistant entity `select` options and sensor states via `formatHaEntityState`,
+ * while delegating switch, number, button, and update controls to `renderNativeControlRow`.
  */
 export function renderDeviceEntityRow(
   store: StudioStore,
   item: EspHomeEntityItem,
 ): TemplateResult {
   if (
-    item.pref_key ||
     item.domain === "switch" ||
     item.domain === "number" ||
     item.domain === "button" ||

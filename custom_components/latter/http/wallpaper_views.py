@@ -850,7 +850,6 @@ class LatterWallpaperUploadView(HomeAssistantView):
             else None
         )
         system_wallpapers = list_wallpaper_catalog(
-            self.hass,
             "system",
             "",
             sign_resource=sys_signer,

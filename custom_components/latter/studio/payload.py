@@ -113,11 +113,11 @@ from ..hub_registry import (
 )
 from ..identity import esphome_service, get_discovered_latter_devices
 from ..media.linking import (
-    is_ma_non_speaker_entity,
     is_music_assistant_player,
     ma_player_entities,
     resolve_ma_counterpart_with_source,
 )
+from ..media.ma_backend import is_ma_non_speaker_entity
 from ..presence.ble_discovery import (
     classify_ble_target_category,
     describe_ble_target_model,
@@ -220,7 +220,7 @@ _SHARED_CONTROL_FALLBACK_LAYOUT: Final[tuple[str, int]] = ("", 999)
 # Canonical logical sub-group and intra-section ordering for Batch Controls across all 6 categories,
 # mirroring each Device tab 1:1 (D-096).
 _SHARED_CONTROL_LAYOUT: Final[dict[str, tuple[str, int]]] = {
-    # Display (21)
+    # Display
     "auto_brightness_mode": ("brightness", 10),
     "manual_brightness": ("brightness", 20),
     "day_brightness": ("brightness", 30),
@@ -245,7 +245,7 @@ _SHARED_CONTROL_LAYOUT: Final[dict[str, tuple[str, int]]] = {
     "wallpaper_cycle_minutes": ("colors_wallpapers", 260),
     "wallpaper_scrim": ("colors_wallpapers", 270),
     "va_visual_profile": ("voice_visuals", 310),
-    # Interface (42)
+    # Interface
     "home_screen_enabled": ("home_screen", 10),
     "start_screen": ("home_screen", 20),
     "return_to_home_timeout": ("home_screen", 30),
@@ -291,7 +291,7 @@ _SHARED_CONTROL_LAYOUT: Final[dict[str, tuple[str, int]]] = {
     "device_remote_group": ("apps_launchers", 730),
     "tools_items": ("apps_launchers", 740),
     "games_items": ("apps_launchers", 750),
-    # Audio (18)
+    # Audio
     "wake_word_mode": ("voice_assistant", 10),
     "wake_screen_on_assist": ("voice_assistant", 20),
     "sync_device_area": ("voice_assistant", 30),
@@ -1070,12 +1070,10 @@ def _append_behavior_shared_controls(
         )
 
 
-def _build_wallpaper_option_pairs(
-    hass: HomeAssistant,
-) -> tuple[list[str], dict[str, str]]:
+def _build_wallpaper_option_pairs() -> tuple[list[str], dict[str, str]]:
     """Build `(options, option_labels)` for the shared System Wallpaper select."""
     sys_wps = list_wallpaper_catalog(
-        hass, "system", "", sign_resource=None, display_shape="square"
+        "system", "", sign_resource=None, display_shape="square"
     )
     wp_opts: list[str] = [""]
     wp_labels: dict[str, str] = {"": "None (Weather / Solid)"}
@@ -1130,7 +1128,7 @@ def _append_display_shared_controls(
         coord_meta, CONF_WALLPAPER_SOURCE, lambda c: c.wallpaper_source
     )
     if wp_targets:
-        wp_opts, wp_labels = _build_wallpaper_option_pairs(hass)
+        wp_opts, wp_labels = _build_wallpaper_option_pairs()
         controls.append(
             _make_shared_control(
                 (CONF_WALLPAPER_SOURCE, "display", "display", "select"),
@@ -1983,6 +1981,7 @@ def _build_system_device_item(
         "kind": "ble_tag" if coord.is_ble_tag else "device",
         "ble_category": c_ble_cat,
         "has_battery": coord.has_battery,
+        "is_round": False if coord.is_ble_tag else coord.is_round_display,
         "has_imu": coord.has_imu,
         "is_roaming": coord.is_roaming_device,
         "hw_jpeg": coord.supports_hw_jpeg,
@@ -2066,7 +2065,6 @@ def _populate_optional_system_sections(
             sys_obj.url_signer.sign_payload_resource if sys_obj is not None else None
         )
         section["system_wallpapers"] = list_wallpaper_catalog(
-            hass,
             "system",
             "",
             sign_resource=sign_fn,
@@ -2494,7 +2492,6 @@ def _resolve_device_wallpapers_and_pools(
         valid_ss_ids = known_wallpaper_ids(include_dynamic=False)
     else:
         wallpapers_catalog = list_wallpaper_catalog(
-            hass,
             coordinator.device_slug,
             coordinator.wallpaper_source,
             sign_resource=coordinator.sign_payload_resource,

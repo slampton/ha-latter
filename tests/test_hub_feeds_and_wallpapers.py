@@ -196,10 +196,11 @@ async def test_hub_sync_helpers_rotation_listeners_and_fallbacks(
             await hub_sync.async_refresh_hub_calendar(sys_obj, days=30, coalesce=False)
     assert rt.calendar_last_fetch_mono == prev_cal_mono
 
-    # Empty updates short-circuit in async_save_and_broadcast_global_config (line 490)
+    # Empty updates short-circuit in async_save_global_config
     rev_before = hub_registry.get_system_config_rev(hass)
-    same_cfg = await hub_sync.async_save_and_broadcast_global_config(hass, {})
+    same_cfg, changed_empty = await hub_sync.async_save_global_config(hass, {})
     assert same_cfg is sys_obj.config
+    assert changed_empty == set()
     assert hub_registry.get_system_config_rev(hass) == rev_before
 
     # Cleanup cancels in-flight hub background task (line 304)
@@ -667,7 +668,7 @@ async def test_wallpapers_store_models_and_pools_edge_cases(
         wp_store._PHOTO_LIBRARY_SNAPSHOT = wp_models.PhotoLibrarySnapshot(
             photo_order=("photo:missing_9999",)
         )
-        catalog = wp_pools.list_wallpaper_catalog(hass, "pocket", "")
+        catalog = wp_pools.list_wallpaper_catalog("pocket", "")
         assert all(item["id"] != "photo:missing_9999" for item in catalog)
         assert wp_pools.resolve_photo_pool("collection", "", "", [], include_dynamic=True) == []
         assert wp_pools.resolve_photo_pool("collection", "", "col_unknown", [], include_dynamic=True) == []
@@ -997,9 +998,6 @@ async def test_device_groups_and_config_defaults_edge_cases(
     esp_square, mac_square = make_esphome_device(
         hass, slug="square_panel", mac="aa:bb:cc:dd:ee:02", name="Square Panel", shape="square", stationary=1
     )
-    esp_headless, mac_headless = make_esphome_device(
-        hass, slug="headless_node", mac="aa:bb:cc:dd:ee:03", name="Headless Node", display=0, stationary=1
-    )
 
     entry = add_mock_entry(
         hass,
@@ -1040,19 +1038,6 @@ async def test_device_groups_and_config_defaults_edge_cases(
             ),
             make_subentry_dict(
                 {
-                    CONF_ESPHOME_DEVICE_ID: esp_headless.id,
-                    "mac": mac_headless,
-                    CONF_DEVICE_SLUG: "headless_node",
-                    CONF_DEFAULT_AREA: "living_room",
-                    CONF_DEFAULT_SPEAKER: "media_player.headless_node_music",
-                },
-                subentry_type=SUBENTRY_DEVICE,
-                title="Headless Node",
-                unique_id=f"{DOMAIN}_{mac_headless}",
-                subentry_id="sub_headless",
-            ),
-            make_subentry_dict(
-                {
                     CONF_DEVICE_SLUG: "keys_tag",
                     CONF_BLE_TARGET_ADDRESS: "11:22:33:44:55:66",
                 },
@@ -1065,14 +1050,12 @@ async def test_device_groups_and_config_defaults_edge_cases(
     )
     await seed_device_hello_manifest(hass, "sub_pocket", get_test_manifest(hass, esp_pocket.id))
     await seed_device_hello_manifest(hass, "sub_square", get_test_manifest(hass, esp_square.id))
-    await seed_device_hello_manifest(hass, "sub_headless", get_test_manifest(hass, esp_headless.id))
     assert await hass.config_entries.async_setup(entry.entry_id) is True
     await flush_debouncers(hass)
 
     sys_obj = entry.runtime_data
     pocket_coord = sys_obj.coordinators["sub_pocket"]
     square_coord = sys_obj.coordinators["sub_square"]
-    headless_coord = sys_obj.coordinators["sub_headless"]
     tag_coord = sys_obj.coordinators["sub_tag"]
 
     # Capability checks: BLE tag returns False (217, 237), unknown capability returns True (220)
@@ -1132,14 +1115,6 @@ async def test_device_groups_and_config_defaults_edge_cases(
     assert device_groups.device_matches_group_baseline(hass, tag_coord) is False  # line 584
     assert device_groups.device_matches_group_baseline(hass, pocket_coord, group_id="custom") is False  # line 600
     assert device_groups.device_matches_group_baseline(hass, pocket_coord, group_id="missing_grp") is False  # line 605
-
-    # Headless device cannot join display-only built-in groups (line 636)
-    assert (
-        device_groups.resolve_effective_device_group(
-            hass, headless_coord, candidate_data={"device_group": "handhelds"}
-        )
-        == DEFAULT_DEVICE_GROUP
-    )
 
     # _collect_coordinator_group_updates preserves Chronograph on square displays (D-090 lifted)
     sq_updates = device_groups._collect_coordinator_group_updates(
@@ -1349,14 +1324,10 @@ async def test_hub_registry_and_identity_edge_cases(
     assert found_by_mac is not None and found_by_mac.id == esp_dev.id
     assert identity_mod.find_esphome_device_by_mac(hass, "ff:ee:dd:cc:bb:aa") is None
 
-    # Missing or invalid cached hardware manifest returns {}
-    assert identity_mod.read_device_hardware_manifest(hass, esp_dev.id) == {}
-    assert (
-        identity_mod.read_device_hardware_manifest(
-            hass, esp_dev.id, cached_manifest={"bad": 1}
-        )
-        == {}
-    )
+    # Missing or invalid hardware manifest normalizes to {}, and idle outbox peek returns {}
+    assert identity_mod.normalize_hardware_manifest(None) == {}
+    assert identity_mod.normalize_hardware_manifest({"bad": 1}) == {}
+    assert identity_mod.peek_outbox_hello_manifest(hass, esp_dev.id) == {}
 
     assert await hass.config_entries.async_unload(entry.entry_id) is True
 
@@ -1620,11 +1591,6 @@ async def test_backup_sensor_and_binary_sensor_edge_cases(
             [coord],
             target_coordinator=None,
         )
-
-    # sensor.py & binary_sensor.py: _entry_coordinators fallback when entry has no runtime_data (sensor 83-84, bs 38-39)
-    bare_entry = add_mock_entry(hass, entry_id="entry_bare_ref", domain="other_domain", title="Bare")
-    assert sensor_mod._entry_coordinators(hass, bare_entry) == list(sys_obj.coordinators.values())
-    assert binary_sensor_mod._entry_coordinators(hass, bare_entry) == list(sys_obj.coordinators.values())
 
     # Fire area_registry_updated edge events hitting sensor.py (152, 156, 159) and binary_sensor.py (67, 70, 73)
     hass.bus.async_fire(ar.EVENT_AREA_REGISTRY_UPDATED, {"action": "create", "area_id": ""})

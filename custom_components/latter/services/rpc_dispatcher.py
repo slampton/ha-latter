@@ -90,7 +90,6 @@ from .rpc_slots import (
     async_execute_intercom_broadcast,
     async_push_active_area_entities,
     async_push_browse_slots,
-    async_push_calendar_window,
     parse_bool,
     parse_int,
     parse_opt_float,
@@ -107,7 +106,6 @@ _MAX_CUSTOM_COLOR_ENTRIES = 24
 _MAX_CALENDAR_FETCH_DAYS = 60
 _DEFAULT_CALENDAR_FETCH_DAYS = 30
 _AREA_ACTION_STATE_WAIT_S = 0.15
-_ALARM_VERBS = ("arm_home", "arm_away", "arm_night", "arm_vacation", "disarm")
 
 _ALARM_ARM_VERBS: frozenset[str] = frozenset(
     {"arm_home", "arm_away", "arm_night", "arm_vacation"}
@@ -878,7 +876,7 @@ class LatterRpcDispatcher:
 
         entity_id = raw_entity_id
         if entity_id == "home_hub.alarm" or (
-            not entity_id and action in _ALARM_VERBS
+            not entity_id and action in _ALL_ALARM_VERBS
         ):
             entity_id = coord.alarm_entity or ""
         if not entity_id:
@@ -945,9 +943,7 @@ class LatterRpcDispatcher:
                 exclude_subentry_id=coord.subentry_id,
             )
 
-        await async_push_calendar_window(
-            self.hass,
-            coord,
+        await coord.async_push_calendar_window(
             req_id=req_id,
             days=days,
             start_date_raw=str(data.get("start_date") or "").strip(),

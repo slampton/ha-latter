@@ -26,7 +26,11 @@ from ..const import (
     DEFAULT_DOORBELL_REPLY_PHRASES,
     DOMAIN,
 )
-from ..hub_registry import peek_global_config
+from ..hub_registry import (
+    get_area_state_index,
+    is_media_position_only_tick,
+    peek_global_config,
+)
 from ..protocol_codec import (
     AREA_CLIMATES_MAX_RECORDS,
     CAMERAS_MAX_RECORDS,
@@ -61,8 +65,6 @@ from .registry import (
     apply_ha_display_precision,
     area_illuminance_sensor_choices,
     area_illuminance_settings,
-    get_area_state_index,
-    is_media_position_only_tick,
     latter_bound_esphome_device_ids,
     resolve_active_area_entry,
     resolve_area_ambient_light,

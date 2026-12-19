@@ -9,10 +9,10 @@
 import { formatWsError, isConflictError } from "../api/ws-client.js";
 import type { DeviceConfig, StudioStatePayload, SystemConfig } from "../types.js";
 import {
+  applyDevicePatchToPayload,
   cleanPersistedStringList,
   computeExpandedDevicePatch,
   isStringListKey,
-  overlayDevicePrefsOnSections,
   overlayPendingBlankListSlots,
   STRING_LIST_MAX_ITEMS,
 } from "./group-overlay.js";
@@ -225,7 +225,7 @@ export class SettingsSaveController {
           ...this.store.state,
           config: { ...this.store.state.config },
         };
-        overlayDevicePrefsOnSections(nextPayload, { [key]: value });
+        applyDevicePatchToPayload(nextPayload, { [key]: value });
         this.store.state = nextPayload;
       } else if (key === "device_remote_group" && Array.isArray(this.store.state.system_devices)) {
         this.store.state = {
@@ -418,11 +418,11 @@ export class SettingsSaveController {
               config: restoredConfig as DeviceConfig,
             };
             if (Object.keys(restoredPrefs).length > 0) {
-              overlayDevicePrefsOnSections(nextPayload, restoredPrefs, true);
+              applyDevicePatchToPayload(nextPayload, restoredPrefs, true);
             }
             const newerPatch = this.getEffectiveDevicePatch(targetSubentryId);
             if (Object.keys(newerPatch).length > 0) {
-              overlayDevicePrefsOnSections(nextPayload, newerPatch);
+              applyDevicePatchToPayload(nextPayload, newerPatch);
             }
             this.store.state = nextPayload;
           } else if (nextSystemDevices !== this.store.state.system_devices) {

@@ -25,7 +25,6 @@ from .coordinator import LatterCoordinator
 from .hub_registry import (
     LatterSystemHub,
     get_domain_data,
-    get_latter_system,
     get_system_device_info,
     iter_coordinators,
 )
@@ -88,16 +87,6 @@ class _EntrySensorTracking:
         self.floor_entities.clear()
         self.last_person_assignments.clear()
         self.last_floors_enabled = None
-
-
-def _entry_coordinators(
-    hass: HomeAssistant, entry: ConfigEntry[LatterSystemHub]
-) -> list[LatterCoordinator]:
-    runtime = getattr(entry, "runtime_data", None)
-    if isinstance(runtime, LatterSystemHub):
-        return list(runtime.coordinators.values())
-    sys_obj = get_latter_system(hass)
-    return list(sys_obj.coordinators.values()) if sys_obj else []
 
 
 def _setup_device_sensors(
@@ -286,7 +275,7 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up Latter sensors for all device subentries and System-level Area/Person entities."""
-    coordinators = _entry_coordinators(hass, entry)
+    coordinators = list(entry.runtime_data.coordinators.values())
     domain_data = get_domain_data(hass)
     tracking = _EntrySensorTracking(
         registered_persons=domain_data.registered_person_sensors,
@@ -406,8 +395,8 @@ class _BaseLatterSensor(SensorEntity):
 
     @callback
     def async_entity_id_changed(self, old_entity_id: str) -> None:
-        """Accept in-place entity_id renames without tearing down subscriptions."""
-        super().async_entity_id_changed(old_entity_id)
+        """Opt into Home Assistant in-place entity_id rename without platform re-add."""
+        _ = old_entity_id
 
     @callback
     def _handle_coordinator_update(self) -> None:
@@ -542,6 +531,11 @@ class _BaseLatterPersonSensor(SensorEntity):
         self._fabric_unsub: Callable[[], None] | None = None
 
     @callback
+    def async_entity_id_changed(self, old_entity_id: str) -> None:
+        """Opt into Home Assistant in-place entity_id rename without platform re-add."""
+        _ = old_entity_id
+
+    @callback
     def detach_listeners(self) -> None:
         """Unsubscribe from BLE fabric and all coordinator listeners."""
         if self._fabric_unsub is not None:
@@ -611,11 +605,6 @@ class _BaseLatterPersonSensor(SensorEntity):
         self._fabric_unsub = fabric.register_occupancy_listener(self._handle_person_update)
         self.async_on_remove(self.detach_listeners)
         self.sync_coordinator_listeners(iter_coordinators(self.hass), notify=False)
-
-    @callback
-    def async_entity_id_changed(self, old_entity_id: str) -> None:
-        """Accept in-place entity_id renames without tearing down subscriptions."""
-        super().async_entity_id_changed(old_entity_id)
 
     @callback
     def _handle_person_update(self) -> None:
@@ -778,6 +767,11 @@ class LatterAreaOccupantsSensor(SensorEntity):
         """Attach Area occupancy sensors to the System-level Latter service device."""
         return get_system_device_info()
 
+    @callback
+    def async_entity_id_changed(self, old_entity_id: str) -> None:
+        """Opt into Home Assistant in-place entity_id rename without platform re-add."""
+        _ = old_entity_id
+
     async def async_added_to_hass(self) -> None:
         """Subscribe to real-time updates from the shared Latter BLE Fabric."""
         await super().async_added_to_hass()
@@ -786,11 +780,6 @@ class LatterAreaOccupantsSensor(SensorEntity):
         self.async_on_remove(
             fabric.register_occupancy_listener(self._handle_occupancy_update)
         )
-
-    @callback
-    def async_entity_id_changed(self, old_entity_id: str) -> None:
-        """Accept in-place entity_id renames without tearing down subscriptions."""
-        super().async_entity_id_changed(old_entity_id)
 
     @callback
     def _handle_occupancy_update(self) -> None:

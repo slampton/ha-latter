@@ -15,6 +15,7 @@ from custom_components.latter.const import (
     CONF_ESPHOME_DEVICE_ID,
     CONF_NATIVE_BLE_TRACKING,
     CONF_SYSTEM_BLE_UUID,
+    DEFAULT_BLE_AWAY_TIMEOUT_S as AWAY_TIMEOUT_SECONDS,
     DEFAULT_BLE_BEACON_UUID,
     DOMAIN,
     MIN_FIRMWARE_CORE_REV,
@@ -31,7 +32,6 @@ from custom_components.latter.presence.ble_math import (
     RSSI_HYSTERESIS_DEADBAND_DBM,
 )
 from custom_components.latter.presence.ble_registry import (
-    AWAY_TIMEOUT_SECONDS,
     SURVEY_RETENTION_SECONDS,
     WAKE_GAP_SECONDS,
     count_area_ble_proxies,
@@ -172,7 +172,7 @@ async def test_ble_passive_matcher_rssi_hysteresis_and_cross_floor_penalty(
     assert tracker.current_area_id == "kitchen"
 
     # Per-scanner calibration offset application & telemetry snapshot
-    tracker.set_scanner_offsets({"aa:bb:cc:00:00:11": 8.0})
+    tracker.configure_spatial_engine(scanner_offsets={"aa:bb:cc:00:00:11": 8.0})
     cal_rows = tracker.get_scanner_calibration_telemetry()
     lr_cal = next(r for r in cal_rows if r["scanner_source"] == "AA:BB:CC:00:00:11")
     assert lr_cal["offset_db"] == 8.0

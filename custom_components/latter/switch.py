@@ -34,7 +34,12 @@ async def async_setup_entry(
         if coordinator.is_ble_tag:
             continue
         dev_entities: list[SwitchEntity] = [
-            LatterBedtimeModeSwitch(coordinator),
+            LatterPrefSwitch(
+                coordinator,
+                "bedtime_mode",
+                "bedtime_active",
+                enabled_default=True,
+            ),
             LatterScreensaverSwitch(coordinator),
             LatterPrefSwitch(
                 coordinator,
@@ -48,7 +53,12 @@ async def async_setup_entry(
                 "wake_screen_on_assist",
                 enabled_default=True,
             ),
-            LatterDoNotDisturbSwitch(coordinator),
+            LatterPrefSwitch(
+                coordinator,
+                "do_not_disturb",
+                "do_not_disturb",
+                enabled_default=True,
+            ),
             LatterOptionSwitch(
                 coordinator,
                 "media_handoff",
@@ -116,69 +126,13 @@ class _BaseLatterSwitch(SwitchEntity):
 
     @callback
     def async_entity_id_changed(self, old_entity_id: str) -> None:
-        """Accept in-place entity_id renames without tearing down subscriptions."""
-        super().async_entity_id_changed(old_entity_id)
+        """Opt into Home Assistant in-place entity_id rename without platform re-add."""
+        _ = old_entity_id
 
     @callback
     def _handle_coordinator_update(self) -> None:
         """Write updated switch state to Home Assistant."""
         self.async_write_ha_state()
-
-
-class LatterBedtimeModeSwitch(_BaseLatterSwitch):
-    """Exposes sleep-safe `switch.<device_slug>_bedtime_mode` backed by the Device subentry."""
-
-    def __init__(self, coordinator: LatterCoordinator) -> None:
-        """Initialize Bedtime Mode switch control."""
-        super().__init__(coordinator, "bedtime_mode")
-
-    @property
-    def available(self) -> bool:
-        """Remain available across deep sleep so preference changes queue cleanly."""
-        return True
-
-    @property
-    def is_on(self) -> bool:
-        """Return True when Bedtime Mode is active for this Device."""
-        return bool(self.coordinator.get_device_pref("bedtime_active"))
-
-    async def async_turn_on(self, **kwargs: Any) -> None:
-        """Enable Bedtime Mode on the Device subentry (pushes immediately when online)."""
-        _ = kwargs
-        await self.coordinator.async_update_device_prefs({"bedtime_active": True})
-
-    async def async_turn_off(self, **kwargs: Any) -> None:
-        """Disable Bedtime Mode on the Device subentry (pushes immediately when online)."""
-        _ = kwargs
-        await self.coordinator.async_update_device_prefs({"bedtime_active": False})
-
-
-class LatterDoNotDisturbSwitch(_BaseLatterSwitch):
-    """Exposes sleep-safe `switch.<device_slug>_do_not_disturb` backed by the Device subentry."""
-
-    def __init__(self, coordinator: LatterCoordinator) -> None:
-        """Initialize Do Not Disturb switch control."""
-        super().__init__(coordinator, "do_not_disturb")
-
-    @property
-    def available(self) -> bool:
-        """Remain available across deep sleep so preference changes queue cleanly."""
-        return True
-
-    @property
-    def is_on(self) -> bool:
-        """Return True when Do Not Disturb is active for this Device."""
-        return self.coordinator.do_not_disturb
-
-    async def async_turn_on(self, **kwargs: Any) -> None:
-        """Enable Do Not Disturb on the Device subentry."""
-        _ = kwargs
-        await self.coordinator.async_update_device_prefs({"do_not_disturb": True})
-
-    async def async_turn_off(self, **kwargs: Any) -> None:
-        """Disable Do Not Disturb on the Device subentry."""
-        _ = kwargs
-        await self.coordinator.async_update_device_prefs({"do_not_disturb": False})
 
 
 class LatterScreensaverSwitch(_BaseLatterSwitch):

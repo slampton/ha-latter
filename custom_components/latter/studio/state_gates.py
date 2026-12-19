@@ -151,10 +151,8 @@ class SectionTokenGate:
         self,
         snap: SubscriptionTokenSnapshot,
         skipped: Collection[str],
-        payload_keys: Collection[str] | None = None,
     ) -> None:
         """Record tokens for sections built on this push (including hash-filtered unchanged sections)."""
-        _ = payload_keys
         for key, token in self.section_tokens(snap).items():
             if key in skipped:
                 continue
