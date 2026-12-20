@@ -73,7 +73,7 @@ export const TOKEN_STYLES = css`
     --studio-hover: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.06);
 
     /* WCAG 2.2 AA (>= 4.5:1) tonal fill/text pairs for buttons, active nav, & semantic chips */
-    --studio-btn-accent-bg: var(--ha-color-fill-primary-loud-resting, var(--primary-color, #007da3));
+    --studio-btn-accent-bg: var(--ha-color-fill-primary-loud-resting, #007299);
     --studio-btn-accent-bg-hover: var(--ha-color-fill-primary-loud-hover, var(--studio-btn-accent-bg));
     --studio-btn-accent-text: var(--ha-color-on-primary-loud, var(--text-primary-color, #ffffff));
     --studio-btn-tonal-bg: var(--ha-color-fill-primary-normal-resting, #d8eff7);
@@ -174,8 +174,8 @@ export const TOKEN_STYLES = css`
     --studio-grid-dialog-width: min(740px, calc(100vw - 32px));
     --studio-grid-canvas-max-w: 580px;
     --studio-grid-cell-min-h: 92px;
-    --studio-grid-tile-action-size: 28px;
-    --studio-grid-resize-size: 24px;
+    --studio-grid-tile-action-size: 32px;
+    --studio-grid-resize-size: 32px;
     --studio-grid-resize-grip: 10px;
     --studio-grid-border-w: 1px;
     --studio-grid-border-strong-w: 2px;
@@ -185,8 +185,28 @@ export const TOKEN_STYLES = css`
     --studio-grid-ghost-invalid-border: var(--studio-error);
     --studio-grid-round-ring: color-mix(in srgb, var(--studio-text-secondary) 28%, transparent);
     --studio-grid-empty-hover-bg: color-mix(in srgb, var(--studio-primary) 8%, var(--studio-input-bg));
-    --studio-span-cell-size: 28px;
+    --studio-span-cell-size: 32px;
     --studio-span-cell-radius: 6px;
+    --studio-icon-size-sm: 14px;
+    --studio-icon-size-md: 16px;
+    --studio-icon-size-lg: 18px;
+    --studio-icon-size-xl: 20px;
+    --studio-chip-min-height: 22px;
+    --studio-combobox-max-h: 280px;
+    --studio-field-width: 260px;
+    --studio-field-width-compact: 140px;
+    --studio-range-width: 140px;
+    --studio-lux-input-width: 76px;
+    --studio-content-max-width: 1140px;
+    --studio-log-max-height: 380px;
+    --studio-cam-preview-max-w: 360px;
+    --studio-photo-pool-thumb-size: 48px;
+    --studio-photo-picker-thumb-size: 88px;
+    --studio-filmstrip-thumb-size: 56px;
+    --studio-media-scroll-max-h: 360px;
+    --studio-photo-picker-max-h: 320px;
+    --studio-mdi-grid-max-h: 168px;
+    --studio-color-hex-width: 120px;
     --studio-nav-scroll-mask-dir: to right;
     --studio-nav-scroll-mask: linear-gradient(
       var(--studio-nav-scroll-mask-dir),
@@ -197,7 +217,7 @@ export const TOKEN_STYLES = css`
     );
 
     display: block;
-    min-height: calc(100dvh - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
+    min-block-size: calc(100dvh - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
     background: var(--studio-bg);
     color: var(--studio-text);
     font-family: var(--studio-font-family);
@@ -319,7 +339,7 @@ export const TOKEN_STYLES = css`
   * { box-sizing: border-box; }
   .hidden { display: none !important; }
   .studio-root {
-    min-height: calc(100dvh - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
+    min-block-size: calc(100dvh - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
     display: flex;
     flex-direction: column;
     background: var(--studio-bg);
@@ -329,7 +349,7 @@ export const TOKEN_STYLES = css`
     font-family: var(--studio-font-code);
     font-size:var(--studio-font-secondary);
   }
-  a { color: var(--studio-primary); }
+  a { color: var(--studio-btn-tonal-text); }
 
   /* Upgrade & offline / sleeping Device banners */
   .studio-rev-banner {
@@ -480,6 +500,15 @@ export const FORCED_COLORS_STYLES = css`
     dialog.studio-dialog,
     .toast {
       border: 2px solid CanvasText;
+    }
+    .btn,
+    .btn-icon {
+      border: 1px solid ButtonText;
+    }
+    .btn:disabled,
+    .btn-icon:disabled {
+      border-color: GrayText;
+      color: GrayText;
     }
   }
 `;

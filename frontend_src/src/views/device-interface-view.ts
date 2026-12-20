@@ -497,7 +497,7 @@ export function renderDeviceInterfaceView(store: StudioStore): TemplateResult {
 
     const ent = shortcutEntityMap.get(item.target);
     const dom = item.target.split(".", 1)[0] || "";
-    const actLbl = shortcutActionLabel(dom, item.action);
+    const actLbl = shortcutActionLabel(dom, item.action, (k) => store.t(k));
     const title = item.label || ent?.name || item.target;
     const meta = item.confirm
       ? store.t("dev_interface.custom_entity_confirm_meta", {

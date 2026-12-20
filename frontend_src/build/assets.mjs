@@ -83,6 +83,9 @@ export function verifyCompressedAssets(jsPath, expectedBuf, label) {
   if (gzBuf.readUInt32LE(4) !== 0) {
     throw new Error(`${label}.gz must have deterministic mtime=0 in RFC 1952 header`);
   }
+  if (gzBuf[9] !== 0x03) {
+    throw new Error(`${label}.gz must have deterministic OS=0x03 (Unix) in RFC 1952 header`);
+  }
   if (!zlib.gunzipSync(gzBuf).equals(expectedBuf)) {
     throw new Error(
       `${label}.gz is out of sync with ${label} — run \`node ha-latter/frontend_src/build.mjs\``,

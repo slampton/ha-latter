@@ -300,6 +300,7 @@ function applyPendingToEntityItem(
     pendingMap.delete(pendingKey);
     return item;
   }
+  pending.serverState = curState;
   return { ...item, state: pending.state };
 }
 

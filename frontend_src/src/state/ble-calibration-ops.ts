@@ -97,10 +97,11 @@ export async function setBleScannerOffsetOp(
 ): Promise<void> {
   const source = String(scannerSource || "").trim();
   if (!source) {
-    store.showToast("Missing BLE scanner source", true);
+    store.showToast(store.t("presence_sys.missing_scanner_source"), true);
     return;
   }
   try {
+    await store.entity.flushSystemSettings();
     const res = await store.ws.runSystemCommand(
       "set_ble_scanner_offset",
       { scanner_source: source, offset_db: offsetDb },
@@ -133,7 +134,7 @@ export async function setBleScannerOffsetOp(
     }
     store.showSavedToast();
   } catch (err) {
-    store.showToast(formatWsError(err, "Could not update BLE scanner offset"), true);
+    store.showToast(formatWsError(err, store.t("presence_sys.scanner_offset_failed")), true);
   }
 }
 
@@ -149,10 +150,11 @@ export async function captureBleAreaSignatureOp(
     ? activeDev?.subentry_id || ""
     : store.bleSurveySubentryId;
   if (!surveySubentryId) {
-    store.showToast("Select a calibration Device first", true);
+    store.showToast(store.t("presence_sys.select_calibration_device_first"), true);
     return;
   }
   try {
+    await store.entity.flushSystemSettings();
     const res = await store.ws.runSystemCommand(
       "capture_ble_area_signature",
       { area_id: areaId, survey_subentry_id: surveySubentryId },
@@ -161,9 +163,9 @@ export async function captureBleAreaSignatureOp(
     store.bleCalibrateHandoffActive = false;
     if (res) store.ingestPayload(res, false);
     else store.host?.requestUpdate?.();
-    store.showToast("Captured Area signature");
+    store.showToast(store.t("presence_sys.signature_captured"));
   } catch (err) {
-    store.showToast(formatWsError(err, "Signature capture failed"), true);
+    store.showToast(formatWsError(err, store.t("presence_sys.signature_capture_failed")), true);
   }
 }
 
@@ -174,15 +176,16 @@ export async function clearBleAreaSignatureOp(
   const cleanId = String(areaId || "").trim();
   if (!cleanId) return;
   try {
+    await store.entity.flushSystemSettings();
     const res = await store.ws.runSystemCommand(
       "clear_ble_area_signature",
       { area_id: cleanId },
       store.activeSubentryId || null,
     );
     if (res) store.ingestPayload(res, false);
-    store.showToast("Cleared Area signature");
+    store.showToast(store.t("presence_sys.signature_cleared"));
   } catch (err) {
-    store.showToast(formatWsError(err, "Could not clear Area signature"), true);
+    store.showToast(formatWsError(err, store.t("presence_sys.signature_clear_failed")), true);
   }
 }
 
@@ -212,6 +215,7 @@ export async function setAreaFusionOp(
   update: { mode?: string; threshold_pct?: number; sensors?: string[] },
 ): Promise<void> {
   try {
+    await store.entity.flushSystemSettings();
     const res = await store.ws.runSystemCommand(
       "set_area_fusion",
       { area_id: areaId, ...update },
@@ -220,7 +224,7 @@ export async function setAreaFusionOp(
     if (res) store.ingestPayload(res, false);
     store.showSavedToast();
   } catch (err) {
-    store.showToast(formatWsError(err, "Could not update Area fusion"), true);
+    store.showToast(formatWsError(err, store.t("presence_sys.area_fusion_failed")), true);
   }
 }
 
@@ -230,6 +234,7 @@ export async function setAreaIlluminanceOp(
   update: { entity_id?: string; dark_lux?: number; bright_lux?: number },
 ): Promise<void> {
   try {
+    await store.entity.flushSystemSettings();
     const res = await store.ws.runSystemCommand(
       "set_area_illuminance",
       { area_id: areaId, ...update },
@@ -238,7 +243,7 @@ export async function setAreaIlluminanceOp(
     if (res) store.ingestPayload(res, false);
     store.showSavedToast();
   } catch (err) {
-    store.showToast(formatWsError(err, "Could not update Area ambient light"), true);
+    store.showToast(formatWsError(err, store.t("presence_sys.area_lux_failed")), true);
   }
 }
 
@@ -255,6 +260,7 @@ export async function calibrateAreaIlluminanceOp(
   }
   store.host.requestUpdate();
   try {
+    await store.entity.flushSystemSettings();
     const payload: Record<string, unknown> = {};
     if (areaId) payload.area_id = areaId;
     const res = await store.ws.runSystemCommand(
@@ -320,7 +326,7 @@ export async function calibrateAreaIlluminanceOp(
       }
     }
   } catch (err) {
-    store.showToast(formatWsError(err, "Could not calibrate Area ambient light"), true);
+    store.showToast(formatWsError(err, store.t("presence_sys.calibrate_lux_failed")), true);
   } finally {
     if (areaId) {
       calState.calibratingIlluminanceAreas.delete(areaId);

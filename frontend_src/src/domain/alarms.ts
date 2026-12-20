@@ -42,7 +42,14 @@ export function parseAlarmsSummary(raw: unknown): AlarmSlotView[] {
   if (!text) {
     return [];
   }
-  const parts = text.split(";").slice(0, MAX_ALARM_SLOTS);
+  const parts = text
+    .split(";")
+    .map((p) => p.trim())
+    .filter((p) => p.length > 0)
+    .slice(0, MAX_ALARM_SLOTS);
+  if (parts.length === 0) {
+    return [];
+  }
   const parsed: AlarmSlotView[] = [];
   for (const part of parts) {
     const slot = parseSingleAlarmSlot(part);

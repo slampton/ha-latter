@@ -4,6 +4,7 @@
  */
 
 
+import { EN_STRINGS, type StudioTranslationKey } from "./i18n/en.js";
 import {
   MDI_SEARCH_SYNONYMS,
   MDI_TOTAL_ICON_COUNT,
@@ -12,141 +13,210 @@ import {
 
 export { MDI_TOTAL_ICON_COUNT };
 export type MdiIconStyleFilter = "all" | "solid" | "outline";
+export interface ShortcutDomainActionSpec {
+  readonly action: string;
+  readonly label: string;
+  readonly labelKey: StudioTranslationKey;
+}
 export const SHORTCUT_DOMAIN_ACTIONS: Readonly<
-  Record<string, ReadonlyArray<{ action: string; label: string }>>
+  Record<string, ReadonlyArray<ShortcutDomainActionSpec>>
 > = {
   light: [
-    { action: "toggle", label: "Toggle" },
-    { action: "turn_on", label: "Turn on" },
-    { action: "turn_off", label: "Turn off" },
+    { action: "toggle", label: EN_STRINGS["sc_action.toggle"], labelKey: "sc_action.toggle" },
+    { action: "turn_on", label: EN_STRINGS["sc_action.turn_on"], labelKey: "sc_action.turn_on" },
+    { action: "turn_off", label: EN_STRINGS["sc_action.turn_off"], labelKey: "sc_action.turn_off" },
   ],
   switch: [
-    { action: "toggle", label: "Toggle" },
-    { action: "turn_on", label: "Turn on" },
-    { action: "turn_off", label: "Turn off" },
+    { action: "toggle", label: EN_STRINGS["sc_action.toggle"], labelKey: "sc_action.toggle" },
+    { action: "turn_on", label: EN_STRINGS["sc_action.turn_on"], labelKey: "sc_action.turn_on" },
+    { action: "turn_off", label: EN_STRINGS["sc_action.turn_off"], labelKey: "sc_action.turn_off" },
   ],
   input_boolean: [
-    { action: "toggle", label: "Toggle" },
-    { action: "turn_on", label: "Turn on" },
-    { action: "turn_off", label: "Turn off" },
+    { action: "toggle", label: EN_STRINGS["sc_action.toggle"], labelKey: "sc_action.toggle" },
+    { action: "turn_on", label: EN_STRINGS["sc_action.turn_on"], labelKey: "sc_action.turn_on" },
+    { action: "turn_off", label: EN_STRINGS["sc_action.turn_off"], labelKey: "sc_action.turn_off" },
   ],
   fan: [
-    { action: "toggle", label: "Toggle" },
-    { action: "turn_on", label: "Turn on" },
-    { action: "turn_off", label: "Turn off" },
+    { action: "toggle", label: EN_STRINGS["sc_action.toggle"], labelKey: "sc_action.toggle" },
+    { action: "turn_on", label: EN_STRINGS["sc_action.turn_on"], labelKey: "sc_action.turn_on" },
+    { action: "turn_off", label: EN_STRINGS["sc_action.turn_off"], labelKey: "sc_action.turn_off" },
   ],
   cover: [
-    { action: "toggle", label: "Toggle" },
-    { action: "open_cover", label: "Open" },
-    { action: "close_cover", label: "Close" },
-    { action: "stop_cover", label: "Stop" },
+    { action: "toggle", label: EN_STRINGS["sc_action.toggle"], labelKey: "sc_action.toggle" },
+    { action: "open_cover", label: EN_STRINGS["sc_action.open"], labelKey: "sc_action.open" },
+    { action: "close_cover", label: EN_STRINGS["sc_action.close"], labelKey: "sc_action.close" },
+    { action: "stop_cover", label: EN_STRINGS["sc_action.stop"], labelKey: "sc_action.stop" },
   ],
   valve: [
-    { action: "toggle", label: "Toggle" },
-    { action: "open_valve", label: "Open" },
-    { action: "close_valve", label: "Close" },
-    { action: "stop_valve", label: "Stop" },
+    { action: "toggle", label: EN_STRINGS["sc_action.toggle"], labelKey: "sc_action.toggle" },
+    { action: "open_valve", label: EN_STRINGS["sc_action.open"], labelKey: "sc_action.open" },
+    { action: "close_valve", label: EN_STRINGS["sc_action.close"], labelKey: "sc_action.close" },
+    { action: "stop_valve", label: EN_STRINGS["sc_action.stop"], labelKey: "sc_action.stop" },
   ],
-  scene: [{ action: "turn_on", label: "Activate" }],
+  scene: [
+    { action: "turn_on", label: EN_STRINGS["sc_action.activate"], labelKey: "sc_action.activate" },
+  ],
   script: [
-    { action: "turn_on", label: "Run" },
-    { action: "turn_off", label: "Stop" },
+    { action: "turn_on", label: EN_STRINGS["sc_action.run"], labelKey: "sc_action.run" },
+    { action: "turn_off", label: EN_STRINGS["sc_action.stop"], labelKey: "sc_action.stop" },
   ],
   automation: [
-    { action: "trigger", label: "Trigger" },
-    { action: "toggle", label: "Toggle enable" },
-    { action: "turn_on", label: "Enable" },
-    { action: "turn_off", label: "Disable" },
+    { action: "trigger", label: EN_STRINGS["sc_action.trigger"], labelKey: "sc_action.trigger" },
+    {
+      action: "toggle",
+      label: EN_STRINGS["sc_action.toggle_enable"],
+      labelKey: "sc_action.toggle_enable",
+    },
+    { action: "turn_on", label: EN_STRINGS["sc_action.enable"], labelKey: "sc_action.enable" },
+    { action: "turn_off", label: EN_STRINGS["sc_action.disable"], labelKey: "sc_action.disable" },
   ],
-  button: [{ action: "press", label: "Press" }],
-  input_button: [{ action: "press", label: "Press" }],
+  button: [{ action: "press", label: EN_STRINGS["sc_action.press"], labelKey: "sc_action.press" }],
+  input_button: [
+    { action: "press", label: EN_STRINGS["sc_action.press"], labelKey: "sc_action.press" },
+  ],
   lock: [
-    { action: "lock", label: "Lock" },
-    { action: "unlock", label: "Unlock" },
-    { action: "open", label: "Unlatch" },
+    { action: "lock", label: EN_STRINGS["sc_action.lock"], labelKey: "sc_action.lock" },
+    { action: "unlock", label: EN_STRINGS["sc_action.unlock"], labelKey: "sc_action.unlock" },
+    { action: "open", label: EN_STRINGS["sc_action.unlatch"], labelKey: "sc_action.unlatch" },
   ],
   alarm_control_panel: [
-    { action: "disarm", label: "Disarm" },
-    { action: "arm_home", label: "Arm home" },
-    { action: "arm_away", label: "Arm away" },
-    { action: "arm_night", label: "Arm night" },
-    { action: "arm_vacation", label: "Arm vacation" },
+    { action: "disarm", label: EN_STRINGS["sc_action.disarm"], labelKey: "sc_action.disarm" },
+    { action: "arm_home", label: EN_STRINGS["sc_action.arm_home"], labelKey: "sc_action.arm_home" },
+    { action: "arm_away", label: EN_STRINGS["sc_action.arm_away"], labelKey: "sc_action.arm_away" },
+    {
+      action: "arm_night",
+      label: EN_STRINGS["sc_action.arm_night"],
+      labelKey: "sc_action.arm_night",
+    },
+    {
+      action: "arm_vacation",
+      label: EN_STRINGS["sc_action.arm_vacation"],
+      labelKey: "sc_action.arm_vacation",
+    },
   ],
   vacuum: [
-    { action: "start", label: "Start" },
-    { action: "pause", label: "Pause" },
-    { action: "return_to_base", label: "Return to base" },
-    { action: "stop", label: "Stop" },
-    { action: "clean_spot", label: "Spot clean" },
-    { action: "locate", label: "Locate" },
+    { action: "start", label: EN_STRINGS["sc_action.start"], labelKey: "sc_action.start" },
+    { action: "pause", label: EN_STRINGS["sc_action.pause"], labelKey: "sc_action.pause" },
+    {
+      action: "return_to_base",
+      label: EN_STRINGS["sc_action.return_to_base"],
+      labelKey: "sc_action.return_to_base",
+    },
+    { action: "stop", label: EN_STRINGS["sc_action.stop"], labelKey: "sc_action.stop" },
+    {
+      action: "clean_spot",
+      label: EN_STRINGS["sc_action.spot_clean"],
+      labelKey: "sc_action.spot_clean",
+    },
+    { action: "locate", label: EN_STRINGS["sc_action.locate"], labelKey: "sc_action.locate" },
   ],
   lawn_mower: [
-    { action: "start_mowing", label: "Start mowing" },
-    { action: "pause", label: "Pause" },
-    { action: "dock", label: "Dock" },
+    {
+      action: "start_mowing",
+      label: EN_STRINGS["sc_action.start_mowing"],
+      labelKey: "sc_action.start_mowing",
+    },
+    { action: "pause", label: EN_STRINGS["sc_action.pause"], labelKey: "sc_action.pause" },
+    { action: "dock", label: EN_STRINGS["sc_action.dock"], labelKey: "sc_action.dock" },
   ],
   media_player: [
-    { action: "media_play_pause", label: "Play / pause" },
-    { action: "turn_on", label: "Turn on" },
-    { action: "turn_off", label: "Turn off" },
-    { action: "media_next_track", label: "Next track" },
+    {
+      action: "media_play_pause",
+      label: EN_STRINGS["sc_action.play_pause"],
+      labelKey: "sc_action.play_pause",
+    },
+    { action: "turn_on", label: EN_STRINGS["sc_action.turn_on"], labelKey: "sc_action.turn_on" },
+    { action: "turn_off", label: EN_STRINGS["sc_action.turn_off"], labelKey: "sc_action.turn_off" },
+    {
+      action: "media_next_track",
+      label: EN_STRINGS["sc_action.next_track"],
+      labelKey: "sc_action.next_track",
+    },
   ],
   climate: [
-    { action: "turn_on", label: "Turn on" },
-    { action: "turn_off", label: "Turn off" },
+    { action: "turn_on", label: EN_STRINGS["sc_action.turn_on"], labelKey: "sc_action.turn_on" },
+    { action: "turn_off", label: EN_STRINGS["sc_action.turn_off"], labelKey: "sc_action.turn_off" },
   ],
   humidifier: [
-    { action: "toggle", label: "Toggle" },
-    { action: "turn_on", label: "Turn on" },
-    { action: "turn_off", label: "Turn off" },
+    { action: "toggle", label: EN_STRINGS["sc_action.toggle"], labelKey: "sc_action.toggle" },
+    { action: "turn_on", label: EN_STRINGS["sc_action.turn_on"], labelKey: "sc_action.turn_on" },
+    { action: "turn_off", label: EN_STRINGS["sc_action.turn_off"], labelKey: "sc_action.turn_off" },
   ],
   siren: [
-    { action: "turn_on", label: "Turn on" },
-    { action: "turn_off", label: "Turn off" },
+    { action: "turn_on", label: EN_STRINGS["sc_action.turn_on"], labelKey: "sc_action.turn_on" },
+    { action: "turn_off", label: EN_STRINGS["sc_action.turn_off"], labelKey: "sc_action.turn_off" },
   ],
   water_heater: [
-    { action: "turn_on", label: "Turn on" },
-    { action: "turn_off", label: "Turn off" },
+    { action: "turn_on", label: EN_STRINGS["sc_action.turn_on"], labelKey: "sc_action.turn_on" },
+    { action: "turn_off", label: EN_STRINGS["sc_action.turn_off"], labelKey: "sc_action.turn_off" },
   ],
   select: [
-    { action: "select_next", label: "Next option" },
-    { action: "select_previous", label: "Previous option" },
+    {
+      action: "select_next",
+      label: EN_STRINGS["sc_action.next_option"],
+      labelKey: "sc_action.next_option",
+    },
+    {
+      action: "select_previous",
+      label: EN_STRINGS["sc_action.previous_option"],
+      labelKey: "sc_action.previous_option",
+    },
   ],
   input_select: [
-    { action: "select_next", label: "Next option" },
-    { action: "select_previous", label: "Previous option" },
+    {
+      action: "select_next",
+      label: EN_STRINGS["sc_action.next_option"],
+      labelKey: "sc_action.next_option",
+    },
+    {
+      action: "select_previous",
+      label: EN_STRINGS["sc_action.previous_option"],
+      labelKey: "sc_action.previous_option",
+    },
   ],
 };
 
-export const SHORTCUT_DOMAIN_LABELS: Readonly<Record<string, string>> = {
-  alarm_control_panel: "Security alarm",
-  automation: "Automations",
-  button: "Buttons",
-  climate: "Climate",
-  cover: "Covers & blinds",
-  fan: "Fans",
-  humidifier: "Humidifiers",
-  input_boolean: "Input booleans",
-  input_button: "Input buttons",
-  input_select: "Input selects",
-  lawn_mower: "Lawn mowers",
-  light: "Lights",
-  lock: "Locks",
-  media_player: "Media players",
-  scene: "Scenes",
-  script: "Scripts",
-  select: "Selects",
-  siren: "Sirens",
-  switch: "Switches",
-  vacuum: "Vacuums",
-  valve: "Valves",
-  water_heater: "Water heaters",
+export const SHORTCUT_DOMAIN_LABEL_KEYS: Readonly<Record<string, StudioTranslationKey>> = {
+  alarm_control_panel: "sc_domain.alarm_control_panel",
+  automation: "sc_domain.automation",
+  button: "sc_domain.button",
+  climate: "sc_domain.climate",
+  cover: "sc_domain.cover",
+  fan: "sc_domain.fan",
+  humidifier: "sc_domain.humidifier",
+  input_boolean: "sc_domain.input_boolean",
+  input_button: "sc_domain.input_button",
+  input_select: "sc_domain.input_select",
+  lawn_mower: "sc_domain.lawn_mower",
+  light: "sc_domain.light",
+  lock: "sc_domain.lock",
+  media_player: "sc_domain.media_player",
+  scene: "sc_domain.scene",
+  script: "sc_domain.script",
+  select: "sc_domain.select",
+  siren: "sc_domain.siren",
+  switch: "sc_domain.switch",
+  vacuum: "sc_domain.vacuum",
+  valve: "sc_domain.valve",
+  water_heater: "sc_domain.water_heater",
 };
 
-export function shortcutActionLabel(domain: string, action: string): string {
+export function shortcutDomainLabel(
+  domain: string,
+  translate: (key: StudioTranslationKey) => string = (k) => EN_STRINGS[k],
+): string {
+  const key = SHORTCUT_DOMAIN_LABEL_KEYS[domain];
+  return key ? translate(key) : domain;
+}
+
+export function shortcutActionLabel(
+  domain: string,
+  action: string,
+  translate: (key: StudioTranslationKey) => string = (k) => EN_STRINGS[k],
+): string {
   const list = SHORTCUT_DOMAIN_ACTIONS[domain] || [];
   const found = list.find((it) => it.action === action);
-  return found ? found.label : action;
+  return found ? translate(found.labelKey) : action;
 }
 
 export const ROUTE_PREVIEW_ICONS: Readonly<Record<string, string>> = {

@@ -369,7 +369,6 @@ export class SettingsSaveController {
         ) {
           this.deviceOwnRevRanges.delete(targetSubentryId);
         }
-        if (this.isHostDisconnected()) return;
 
         const controlRevert: Record<string, string | boolean> = {};
         for (const [k, v] of Object.entries(previousValues)) {
@@ -432,6 +431,7 @@ export class SettingsSaveController {
             };
           }
         }
+        if (this.isHostDisconnected()) return;
         if (
           this.store.activeSubentryId === targetSubentryId &&
           Object.keys(controlRevert).length > 0
@@ -632,7 +632,6 @@ export class SettingsSaveController {
         ) {
           this.systemOwnRevRange = null;
         }
-        if (this.isHostDisconnected()) return;
 
         const controlRevert: Record<string, string | boolean> = {};
         if (this.store.state?.system_config) {
@@ -660,6 +659,7 @@ export class SettingsSaveController {
           overlayPendingBlankListSlots(this.store, nextPayload, prevUiSys);
           this.store.state = nextPayload;
         }
+        if (this.isHostDisconnected()) return;
         if (Object.keys(controlRevert).length > 0) {
           this.store.mergeDomRevert(controlRevert);
         }

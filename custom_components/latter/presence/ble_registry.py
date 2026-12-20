@@ -591,7 +591,14 @@ def resolve_scanner_area_id(hass: HomeAssistant, scanner_source: str) -> str | N
     if not scanner_source:
         return None
     domain_data = peek_domain_data(hass)
-    if domain_data is not None and domain_data.ble_scanner_cache_active:
+    cache_enabled = domain_data is not None and (
+        domain_data.ble_scanner_cache_active
+        or (
+            domain_data.area_state_index is not None
+            and domain_data.area_state_index.started
+        )
+    )
+    if cache_enabled and domain_data is not None:
         cache = domain_data.ble_scanner_cache
         cached = cache.get(scanner_source)
         if cached is not None:

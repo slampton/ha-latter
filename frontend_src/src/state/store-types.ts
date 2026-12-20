@@ -200,6 +200,7 @@ export interface PendingEntityEntry {
   subentryId: string;
   state: string;
   previousValue: string;
+  serverState?: string;
   seq: number;
   inFlightCount: number;
   expires: number;
@@ -241,6 +242,7 @@ export interface PhotoUploadModalState {
   currentPercent: number;
   draggingFiles: boolean;
   onComplete: ((uploadedIds: string[]) => void) | null;
+  onCancel?: (() => void) | null;
 }
 
 export interface PhotoEditModalState {
@@ -593,7 +595,6 @@ export interface StudioStoreContext {
     kind: "route" | "entity";
     routeTarget: string;
     entityDomainFilter: string;
-    entitySearch: string;
     entityTarget: string;
     action: string;
     label: string;

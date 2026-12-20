@@ -87,11 +87,11 @@ export function buildDevicePrefsForRecord(rec: MockDeviceRecord): DevicePrefItem
       group_tier: spec.group_tier,
       domain: spec.domain,
       value: val,
-      options: spec.options ? [...spec.options] : undefined,
-      min: spec.min ?? undefined,
-      max: spec.max ?? undefined,
-      step: spec.step ?? undefined,
-      unit: spec.unit || undefined,
+      ...(spec.options ? { options: [...spec.options] } : {}),
+      ...(spec.min !== undefined && spec.min !== null ? { min: spec.min } : {}),
+      ...(spec.max !== undefined && spec.max !== null ? { max: spec.max } : {}),
+      ...(spec.step !== undefined && spec.step !== null ? { step: spec.step } : {}),
+      ...(spec.unit ? { unit: spec.unit } : {}),
     });
   }
   return out;

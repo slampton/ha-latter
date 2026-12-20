@@ -74,6 +74,17 @@ export const WALLPAPER_ROTATION_OPTIONS: ReadonlyArray<{ value: number; label: s
   { value: 1440, label: "Once a day" },
 ];
 
+export const SCREENSAVER_ROTATION_OPTIONS: ReadonlyArray<{ value: number; label: string }> = [
+  { value: 0, label: "Do not rotate" },
+  { value: 1, label: "Every minute" },
+  { value: 5, label: "Every 5 minutes" },
+  { value: 15, label: "Every 15 minutes" },
+  { value: 30, label: "Every 30 minutes" },
+  { value: 60, label: "Every hour" },
+  { value: 360, label: "Every 6 hours" },
+  { value: 1440, label: "Once a day" },
+];
+
 export function localizedRotationLabel(
   translate: (key: StudioTranslationKey) => string,
   minutes: number,
@@ -166,7 +177,7 @@ export function localizeRepairIssue(
     }
   }
   if (fallback) return fallback;
-  if (!cleanKey) return t("issue.generic", { label: "issue" });
+  if (!cleanKey) return t("issue.generic", { label: t("common.noun_issue") });
   const detail = placeholders?.detail !== undefined ? String(placeholders.detail) : "";
   if (cleanKey === "missing_mapped_entity") {
     return detail

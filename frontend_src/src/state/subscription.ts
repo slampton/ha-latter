@@ -5,8 +5,6 @@
 
 import { formatWsError, isStudioRevMismatchError } from "../api/ws-client.js";
 import type {
-  AreaPresenceRow,
-  BleAreaSignatureSummary,
   BleSurveyDeltaEvent,
   BleSurveyRow,
   DeviceViewId,
@@ -166,11 +164,11 @@ export class SubscriptionController {
       if (!this.store.state) {
         this.store.loading = false;
         this.store.deviceLoading = false;
-        this.store.loadError = formatWsError(err, "Latter Studio could not connect.");
+        this.store.loadError = formatWsError(err, this.store.t("shell.connect_failed"));
         this.store.host.requestUpdate();
       } else if (this.store.deviceLoading) {
         this.store.deviceLoading = false;
-        this.store.loadError = formatWsError(err, "Latter Studio could not connect.");
+        this.store.loadError = formatWsError(err, this.store.t("shell.connect_failed"));
         this.store.host.requestUpdate();
       }
       const delay =
@@ -224,7 +222,7 @@ export class SubscriptionController {
       if (reqSeq < this.lastAppliedReqSeq) return;
       this.store.loading = false;
       this.store.deviceLoading = false;
-      this.store.loadError = formatWsError(err, "Latter Studio could not load.");
+      this.store.loadError = formatWsError(err, this.store.t("shell.load_failed"));
       this.store.host.requestUpdate();
     }
   }
@@ -245,31 +243,7 @@ export class SubscriptionController {
   }
 
   applyBleSurveyDelta(delta: BleSurveyDeltaEvent): void {
-    if (!this.store.state) return;
-    if (!this.store.bleLiveStreamActive) {
-      let updated = false;
-      if (Array.isArray(delta.ble_area_signatures)) {
-        this.store.state = {
-          ...this.store.state,
-          ble_area_signatures: delta.ble_area_signatures as BleAreaSignatureSummary[],
-        };
-        updated = true;
-      }
-      if (Array.isArray(delta.area_presence_grid) && this.store.state.live) {
-        this.store.state = {
-          ...this.store.state,
-          live: {
-            ...this.store.state.live,
-            area_presence_grid: delta.area_presence_grid as AreaPresenceRow[],
-          },
-        };
-        updated = true;
-      }
-      if (updated) {
-        this.store.host.requestUpdate();
-      }
-      return;
-    }
+    if (!this.store.state || !this.store.bleLiveStreamActive) return;
 
     const targetId = String(
       delta.subentry_id || this.store.bleSurveySubentryId || this.store.state.subentry_id || "",
@@ -278,7 +252,6 @@ export class SubscriptionController {
     let nextLive = this.store.state.live;
     let hasRowUpdate = false;
     let hasLiveUpdate = false;
-    const hasSigUpdate = Array.isArray(delta.ble_area_signatures);
 
     if (Array.isArray(delta.ble_survey_rows)) {
       const nextRows: BleSurveyRow[] = delta.ble_survey_rows;
@@ -288,9 +261,19 @@ export class SubscriptionController {
         nextDevices = nextDevices.map((dev) => {
           if (dev.subentry_id !== targetId) return dev;
           deviceMatched = true;
+          const nextWinRssi =
+            winRow && typeof winRow.effective_rssi === "number"
+              ? Math.round(winRow.effective_rssi)
+              : dev.ble_winning_rssi;
+          const nextWinDist =
+            winRow && typeof winRow.distance_m === "number"
+              ? winRow.distance_m
+              : dev.ble_winning_distance_m;
           return {
             ...dev,
             ble_survey_rows: nextRows,
+            ...(nextWinRssi !== undefined ? { ble_winning_rssi: nextWinRssi } : {}),
+            ...(nextWinDist !== undefined ? { ble_winning_distance_m: nextWinDist } : {}),
             ble_packets_seen:
               typeof delta.ble_packets_seen === "number"
                 ? delta.ble_packets_seen
@@ -312,22 +295,12 @@ export class SubscriptionController {
         hasLiveUpdate = true;
       }
     }
-    if (Array.isArray(delta.area_presence_grid) && nextLive) {
-      nextLive = {
-        ...nextLive,
-        area_presence_grid: delta.area_presence_grid as AreaPresenceRow[],
-      };
-      hasLiveUpdate = true;
-    }
-    if (!hasRowUpdate && !hasLiveUpdate && !hasSigUpdate) {
+    if (!hasRowUpdate && !hasLiveUpdate) {
       return;
     }
     this.store.state = {
       ...this.store.state,
       system_devices: nextDevices,
-      ble_area_signatures: hasSigUpdate
-        ? (delta.ble_area_signatures as BleAreaSignatureSummary[])
-        : this.store.state.ble_area_signatures,
       live: nextLive,
     };
     this.store.host.requestUpdate();
@@ -386,11 +359,17 @@ export class SubscriptionController {
     | "catalog"
     | "internal_logs"
   > {
+    const studioRev = incoming.studio_rev ?? prev?.studio_rev;
+    const systemInfo = incoming.system_info ?? prev?.system_info;
+    const localeStrings = incoming.locale_strings ?? prev?.locale_strings;
+    const hasSecurityPin = incoming.has_security_pin ?? prev?.has_security_pin;
+    const bleAreaSignatures = incoming.ble_area_signatures ?? prev?.ble_area_signatures;
+    const catalog = incoming.catalog ?? prev?.catalog;
     return {
-      studio_rev: incoming.studio_rev ?? prev?.studio_rev,
-      system_info: incoming.system_info ?? prev?.system_info,
-      locale_strings: incoming.locale_strings ?? prev?.locale_strings,
-      has_security_pin: incoming.has_security_pin ?? prev?.has_security_pin,
+      ...(studioRev !== undefined ? { studio_rev: studioRev } : {}),
+      ...(systemInfo !== undefined ? { system_info: systemInfo } : {}),
+      ...(localeStrings !== undefined ? { locale_strings: localeStrings } : {}),
+      ...(hasSecurityPin !== undefined ? { has_security_pin: hasSecurityPin } : {}),
       system_devices: this.mergeFrozenBleRows(incoming.system_devices),
       discovered_latter_devices:
         incoming.discovered_latter_devices ?? prev?.discovered_latter_devices ?? [],
@@ -406,8 +385,8 @@ export class SubscriptionController {
       wallpapers:
         incoming.wallpapers ??
         (prev && prev.subentry_id === incoming.subentry_id ? (prev.wallpapers ?? []) : []),
-      ble_area_signatures: incoming.ble_area_signatures ?? prev?.ble_area_signatures,
-      catalog: incoming.catalog ?? prev?.catalog,
+      ...(bleAreaSignatures !== undefined ? { ble_area_signatures: bleAreaSignatures } : {}),
+      ...(catalog !== undefined ? { catalog } : {}),
       internal_logs:
         logsWereRequested ||
         (Array.isArray(incoming.internal_logs) && incoming.internal_logs.length > 0)
@@ -450,11 +429,17 @@ export class SubscriptionController {
   ): void {
     if (Array.isArray(systemFields.system_devices)) {
       const validDevIds = new Set<string>();
+      const validDisplayIds = new Set<string>();
+      const validSlugs = new Set<string>();
       const validScanners = new Set<string>();
       let hasSurveyRows = false;
       for (const d of systemFields.system_devices) {
-        if (d.subentry_id) validDevIds.add(d.subentry_id);
-        if (Array.isArray(d.ble_survey_rows)) {
+        if (d.subentry_id) {
+          validDevIds.add(d.subentry_id);
+          if (d.kind !== "ble_tag") validDisplayIds.add(d.subentry_id);
+        }
+        if (d.device_slug) validSlugs.add(d.device_slug);
+        if (Array.isArray(d.ble_survey_rows) && d.ble_survey_rows.length > 0) {
           hasSurveyRows = true;
           for (const row of d.ble_survey_rows) {
             const src = String(row.scanner_source || "").trim();
@@ -463,6 +448,49 @@ export class SubscriptionController {
         }
       }
       this.store.pruneKnownDeviceConfigRevs(validDevIds);
+      if (
+        this.store.batchCopySourceSubentryId &&
+        !validDisplayIds.has(this.store.batchCopySourceSubentryId)
+      ) {
+        this.store.batchCopySourceSubentryId = "";
+      }
+      if (
+        this.store.newGroupSourceSubentryId &&
+        !validDisplayIds.has(this.store.newGroupSourceSubentryId)
+      ) {
+        this.store.newGroupSourceSubentryId = "";
+      }
+      if (
+        this.store.backupRestoreSubentryId &&
+        !validDevIds.has(this.store.backupRestoreSubentryId)
+      ) {
+        this.store.backupRestoreSubentryId = "";
+      }
+      if (
+        this.store.backupExportScope.startsWith("device:") &&
+        !validDevIds.has(this.store.backupExportScope.slice(7))
+      ) {
+        this.store.backupExportScope = "system";
+      }
+      if (
+        this.store.logFilter.startsWith("device:") &&
+        !validSlugs.has(this.store.logFilter.slice(7))
+      ) {
+        this.store.logFilter = "all";
+      }
+      if (
+        this.store.announceTarget &&
+        this.store.announceTarget !== "all" &&
+        this.store.announceTarget !== "occupied_areas" &&
+        !validSlugs.has(this.store.announceTarget)
+      ) {
+        this.store.announceTarget = "all";
+      }
+      for (const [gid, srcId] of Array.from(this.store.groupCopySourceDrafts.entries())) {
+        if (srcId && !validDisplayIds.has(srcId)) {
+          this.store.groupCopySourceDrafts.delete(gid);
+        }
+      }
       for (const id of Array.from(this.store.bleSurveyFrozen.keys())) {
         if (!validDevIds.has(id)) this.store.bleSurveyFrozen.delete(id);
       }
@@ -542,6 +570,17 @@ export class SubscriptionController {
     const prevSysConfig = prev?.system_config;
     const systemFields = this.buildMergedSystemFields(incoming, prev, logsWereRequested);
 
+    if (Array.isArray(systemFields.system_devices)) {
+      for (const d of systemFields.system_devices) {
+        if (
+          d.subentry_id &&
+          typeof d.device_config_rev === "number" &&
+          d.device_config_rev > 0
+        ) {
+          this.store.recordKnownDeviceConfigRev(d.subentry_id, d.device_config_rev);
+        }
+      }
+    }
     if (incoming.subentry_id && incoming.device_config_rev > 0) {
       this.store.recordKnownDeviceConfigRev(incoming.subentry_id, incoming.device_config_rev);
     }
@@ -585,18 +624,24 @@ export class SubscriptionController {
         capabilities: keepPrevDevice ? prev.capabilities : {},
         config: keepPrevDevice ? prev.config : {},
         device_prefs: keepPrevDevice ? prev.device_prefs : [],
-        quick_actions: keepPrevDevice ? prev.quick_actions : [],
-        speaker_volume: keepPrevDevice ? prev.speaker_volume : null,
+        quick_actions: keepPrevDevice ? (prev.quick_actions ?? []) : [],
+        speaker_volume: keepPrevDevice ? (prev.speaker_volume ?? null) : null,
         esphome: keepPrevDevice ? prev.esphome : { device: {}, sections: [] },
         wallpapers: keepPrevDevice ? prev.wallpapers : [],
-        links: keepPrevDevice ? prev.links : undefined,
-        live: keepPrevDevice
-          ? {
-              ...prev.live,
-              area_presence_grid:
-                incoming.live?.area_presence_grid ?? prev.live.area_presence_grid,
-            }
-          : { area_presence_grid: incoming.live?.area_presence_grid },
+        ...(keepPrevDevice && prev.links !== undefined ? { links: prev.links } : {}),
+        live: (() => {
+          const nextAreaGrid =
+            incoming.live?.area_presence_grid ??
+            (keepPrevDevice ? prev.live.area_presence_grid : undefined);
+          return keepPrevDevice
+            ? {
+                ...prev.live,
+                ...(nextAreaGrid !== undefined ? { area_presence_grid: nextAreaGrid } : {}),
+              }
+            : {
+                ...(nextAreaGrid !== undefined ? { area_presence_grid: nextAreaGrid } : {}),
+              };
+        })(),
       };
 
       this.applyPendingOverlays(sysMerged, prevSysConfig, false);
@@ -615,14 +660,26 @@ export class SubscriptionController {
         !this.store.studioRevMismatch
       ) {
         void this.store.ensureSubscription(false);
+      } else {
+        this.reconcileDesiredSubscription();
       }
       return;
     }
 
     this.store.deviceLoading = false;
+    const mergedLive =
+      incoming.live?.area_presence_grid !== undefined
+        ? incoming.live
+        : {
+            ...incoming.live,
+            ...(prev?.live?.area_presence_grid !== undefined
+              ? { area_presence_grid: prev.live.area_presence_grid }
+              : {}),
+          };
     const merged: StudioStatePayload = {
       ...incoming,
       ...systemFields,
+      live: mergedLive,
       device_prefs: incoming.device_prefs || [],
     };
 
@@ -648,6 +705,19 @@ export class SubscriptionController {
     this.store.ensureValidBatchTargetFilter();
     this.store.syncLiveClockTimer();
     this.store.host.requestUpdate();
+    this.reconcileDesiredSubscription();
+  }
+
+  private reconcileDesiredSubscription(): void {
+    if (
+      this.store.host.isConnected &&
+      this.store.ws.hass?.connection &&
+      !this.store.studioRevMismatch &&
+      (this.wsUnsub !== null || this.inFlightSubKey !== null) &&
+      this.subscribedKey !== this.store.desiredSubscriptionKey()
+    ) {
+      void this.store.ensureSubscription(false);
+    }
   }
 
   private stabilizeDiscoveredBle(

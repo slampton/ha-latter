@@ -140,7 +140,7 @@ export const CARD_STYLES = css`
     justify-content: space-between;
     flex-wrap: wrap;
     gap: var(--studio-space-2);
-    min-height: var(--studio-control-height-compact);
+    min-block-size: var(--studio-control-height-compact);
   }
   .hub-domain-title {
     display: inline-flex;
@@ -150,8 +150,8 @@ export const CARD_STYLES = css`
     font-weight: var(--studio-weight-medium);
   }
   .hub-domain-title svg {
-    width: 18px;
-    height: 18px;
+    inline-size: var(--studio-icon-size-lg);
+    block-size: var(--studio-icon-size-lg);
     fill: var(--studio-primary);
     flex-shrink: 0;
   }
@@ -234,7 +234,7 @@ export const CARD_STYLES = css`
     font-size:var(--studio-font-secondary);
   }
   .area-presence-box > .settings-row {
-    min-height: var(--studio-control-height);
+    min-block-size: var(--studio-control-height);
     padding-block: var(--studio-space-2) 0;
     padding-inline: 0;
     border-block-start: 1px solid var(--studio-divider);
@@ -273,7 +273,7 @@ export const CARD_STYLES = css`
     font-size:var(--studio-font-secondary);
   }
   .lux-number-input {
-    inline-size: 76px;
+    inline-size: var(--studio-lux-input-width);
     min-block-size: var(--studio-control-height-compact);
     padding-block: var(--studio-space-1);
     padding-inline: var(--studio-space-2);

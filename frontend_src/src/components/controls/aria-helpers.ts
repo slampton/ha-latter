@@ -3,6 +3,7 @@
  * table sort header, & Device 12/24h time helper (`components/controls/aria-helpers.ts`).
  */
 
+import { t } from "../../i18n/index.js";
 import {
   Directive,
   directive,
@@ -147,16 +148,22 @@ export const autoWireDescribedBy = directive(AutoDescribeDirective);
 export function renderSelectOptions(
   choices: readonly CatalogChoice[] | undefined,
   selectedId: string | null | undefined,
-  emptyOptionLabel = "None",
+  emptyOptionLabel?: string,
+  overlay?: Readonly<Record<string, string>> | null,
 ): TemplateResult[] {
   const cur = String(selectedId || "");
   const list = choices || [];
   const hasSelected = !cur || list.some((c) => c.id === cur);
+  const emptyLabel = emptyOptionLabel ?? t("common.none_option", undefined, overlay);
   const out: TemplateResult[] = [
-    html`<option value="" .selected=${live(cur === "")}>${emptyOptionLabel}</option>`,
+    html`<option value="" .selected=${live(cur === "")}>${emptyLabel}</option>`,
   ];
   if (cur && !hasSelected) {
-    out.push(html`<option value=${cur} .selected=${live(true)}>${cur} (missing)</option>`);
+    out.push(
+      html`<option value=${cur} .selected=${live(true)}>
+        ${t("common.missing_suffix", { id: cur }, overlay)}
+      </option>`,
+    );
   }
   for (const item of list) {
     out.push(

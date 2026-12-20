@@ -19,6 +19,7 @@ import {
 } from "../components/controls.js";
 import {
   localizedRotationLabel,
+  SCREENSAVER_ROTATION_OPTIONS,
   WALLPAPER_ROTATION_OPTIONS,
 } from "../i18n/index.js";
 import { html, live, nothing, type TemplateResult } from "../lib/lit.js";
@@ -175,7 +176,7 @@ export function renderDeviceDisplayView(store: StudioStore): TemplateResult {
   const ssSingleSource = String(cfg.screensaver_photo_source || "");
   const ssCollection = String(cfg.screensaver_photo_collection || "");
   const ssCustomIds = Array.isArray(cfg.screensaver_photo_ids) ? cfg.screensaver_photo_ids : [];
-  const ssCycle = Number(cfg.screensaver_cycle_minutes ?? 15);
+  const ssCycle = Number(cfg.screensaver_cycle_minutes ?? 5);
   const ssShuffle = Boolean(cfg.screensaver_shuffle);
 
   const ssPoolPhotos = resolvePoolPhotos(
@@ -323,7 +324,6 @@ export function renderDeviceDisplayView(store: StudioStore): TemplateResult {
   );
   const wpActiveItem =
     allPhotos.find((w) => w.id === liveData.active_wallpaper_id) ||
-    allPhotos.find((w) => Boolean(w.active)) ||
     wpPoolPhotos[0] ||
     null;
   const wpIsActive = wpMode !== "off" && (Boolean(wpActiveItem) || wpPoolPhotos.length > 0);
@@ -501,7 +501,18 @@ export function renderDeviceDisplayView(store: StudioStore): TemplateResult {
                                 Number((ev.currentTarget as HTMLSelectElement).value) || 0,
                               )}
                           >
-                            ${WALLPAPER_ROTATION_OPTIONS.map(
+                            ${!SCREENSAVER_ROTATION_OPTIONS.some((opt) => opt.value === ssCycle)
+                              ? html`<option value=${String(ssCycle)} .selected=${live(true)} disabled>
+                                  ${localizedRotationLabel(
+                                    (k) => store.t(k),
+                                    ssCycle,
+                                    store.t("dev_display.rot_custom_minutes", {
+                                      minutes: fmtNumber(ssCycle, store.hass, 0),
+                                    }),
+                                  )}
+                                </option>`
+                              : nothing}
+                            ${SCREENSAVER_ROTATION_OPTIONS.map(
                               (opt) => html`<option
                                 value=${String(opt.value)}
                                 .selected=${live(opt.value === ssCycle)}
@@ -951,6 +962,17 @@ export function renderDeviceDisplayView(store: StudioStore): TemplateResult {
                           Number((ev.currentTarget as HTMLSelectElement).value) || 0,
                         )}
                     >
+                      ${!WALLPAPER_ROTATION_OPTIONS.some((opt) => opt.value === wpCycle)
+                        ? html`<option value=${String(wpCycle)} .selected=${live(true)} disabled>
+                            ${localizedRotationLabel(
+                              (k) => store.t(k),
+                              wpCycle,
+                              store.t("dev_display.rot_custom_minutes", {
+                                minutes: fmtNumber(wpCycle, store.hass, 0),
+                              }),
+                            )}
+                          </option>`
+                        : nothing}
                       ${WALLPAPER_ROTATION_OPTIONS.map(
                         (opt) => html`<option
                           value=${String(opt.value)}

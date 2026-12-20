@@ -305,6 +305,50 @@ export class EntityController implements EntityControllerContract {
     return confirmedPrev;
   }
 
+  private scheduleOptimisticEntityExpiry(): void {
+    let earliest = Infinity;
+    for (const entry of this.store.pendingEntityStates.values()) {
+      if (entry.inFlightCount === 0 && entry.expires < earliest) {
+        earliest = entry.expires;
+      }
+    }
+    if (!Number.isFinite(earliest)) {
+      this.store.cancelTransientTimer("entity_optimistic_ttl");
+      return;
+    }
+    const delayMs = Math.max(20, earliest - Date.now());
+    const timer = setTimeout(() => {
+      this.expireStaleOptimisticEntities();
+    }, delayMs);
+    this.store.registerTransientTimer("entity_optimistic_ttl", () => {
+      clearTimeout(timer);
+    });
+  }
+
+  private expireStaleOptimisticEntities(): void {
+    const now = Date.now();
+    let curState = this.store.state;
+    let changed = false;
+    for (const [key, entry] of Array.from(this.store.pendingEntityStates.entries())) {
+      if (entry.inFlightCount !== 0 || entry.expires > now) continue;
+      this.store.pendingEntityStates.delete(key);
+      const restoreVal = entry.serverState ?? entry.previousValue;
+      const entityId = key.slice(entry.subentryId.length + 1);
+      if (curState && curState.subentry_id === entry.subentryId && entityId) {
+        const patched = patchEntityItemState(curState, entityId, restoreVal);
+        if (patched !== curState) {
+          curState = patched;
+          changed = true;
+        }
+      }
+    }
+    if (changed && curState) {
+      this.store.state = curState;
+      this.store.host.requestUpdate();
+    }
+    this.scheduleOptimisticEntityExpiry();
+  }
+
   private rollbackOptimisticEntity(
     targetSubentryId: string,
     entityId: string,
@@ -465,6 +509,7 @@ export class EntityController implements EntityControllerContract {
           ) {
             this.store.ingestPayload(res, false);
           }
+          this.scheduleOptimisticEntityExpiry();
           for (const r of current.resolvers) r(true);
           break;
         } catch (err) {
@@ -554,7 +599,10 @@ export class EntityController implements EntityControllerContract {
     const cleanAction = String(action || "").trim().toLowerCase();
     if (!targetSubentryId || !cleanAction) return false;
     if (!ALLOWED_DEVICE_ACTION_SET.has(cleanAction)) {
-      this.store.showToast(`Unsupported Device action: ${cleanAction}`, true);
+      this.store.showToast(
+        this.store.t("dev_actions.unsupported_action", { action: cleanAction }),
+        true,
+      );
       return false;
     }
     const pendingKey = `${targetSubentryId}:${cleanAction}`;
@@ -573,7 +621,7 @@ export class EntityController implements EntityControllerContract {
       }
       return true;
     } catch (err) {
-      this.store.showToast(formatWsError(err, "Device action failed"), true);
+      this.store.showToast(formatWsError(err, this.store.t("dev_actions.action_failed")), true);
       return false;
     } finally {
       this.pendingDeviceActions.delete(pendingKey);
@@ -585,7 +633,7 @@ export class EntityController implements EntityControllerContract {
     const updEntity = this.store.state?.live?.fw_update_entity || "";
     if (!updEntity) return;
     if (await this.espAction(updEntity, "install")) {
-      this.store.showToast("Firmware update started");
+      this.store.showToast(this.store.t("dev_actions.firmware_update_started"));
     }
   }
 
@@ -809,7 +857,7 @@ export class EntityController implements EntityControllerContract {
 
   resetDockItemsToDefault(): void {
     this.stageDeviceSetting("dock_items", defaultDockShortcutItems());
-    this.store.showToast("Restored default App Dock");
+    this.store.showToast(this.store.t("dev_interface.dock_restored"));
   }
 
   requestResetDockItems(): void {
@@ -839,7 +887,10 @@ export class EntityController implements EntityControllerContract {
       return;
     }
     if (current.length >= MAX_DOCK_ITEMS) {
-      this.store.showToast(`App Dock supports up to ${MAX_DOCK_ITEMS} shortcuts`, true);
+      this.store.showToast(
+        this.store.t("dev_interface.dock_max_shortcuts", { max: MAX_DOCK_ITEMS }),
+        true,
+      );
       return;
     }
     current.push({
@@ -871,6 +922,7 @@ export class EntityController implements EntityControllerContract {
 
   closeAppConfigModal(): void {
     this.store.modalError = "";
+    this.store.cancelTransientTimer("pinned_grid_drag");
     this.store.appConfigModal = { open: false, app: null };
     this.store.pinnedExtraPages = 0;
     this.store.host.requestUpdate();
@@ -1111,7 +1163,7 @@ export class EntityController implements EntityControllerContract {
         : minted.preview_url;
       this.store.host.requestUpdate();
     } catch (err) {
-      this.store.showToast(formatWsError(err, "Could not load camera preview"), true);
+      this.store.showToast(formatWsError(err, this.store.t("cameras.preview_load_failed")), true);
     }
   }
 
@@ -1127,11 +1179,11 @@ export class EntityController implements EntityControllerContract {
       .filter(Boolean);
     const firstCam = cams[0];
     if (!firstCam) {
-      this.store.showToast("Add a camera in Shared entities first", true);
+      this.store.showToast(this.store.t("tools.doorbell_add_camera_first"), true);
       return;
     }
     if (!this.store.doorbellTestSubentryId) {
-      this.store.showToast("Choose a Device to test from", true);
+      this.store.showToast(this.store.t("tools.doorbell_choose_device"), true);
       return;
     }
     const message = this.store.doorbellTestReply.trim() || "Testing Latter doorbell audio.";
@@ -1147,9 +1199,9 @@ export class EntityController implements EntityControllerContract {
         this.store.activeSubentryId || null,
       );
       if (res) this.store.ingestPayload(res, false);
-      this.store.showToast("Played test message on door speaker");
+      this.store.showToast(this.store.t("tools.doorbell_test_played"));
     } catch (err) {
-      this.store.showToast(formatWsError(err, "Door speaker test failed"), true);
+      this.store.showToast(formatWsError(err, this.store.t("tools.doorbell_test_failed")), true);
     }
   }
 }

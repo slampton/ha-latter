@@ -175,7 +175,7 @@ async def test_companion_app_ble_transmitter_discovery_dedupe_and_major_minor_is
     assert "100:1" in cand["kind"]
     assert cand["rssi"] == -53
     assert cand["area_name"] == "Kitchen"
-    assert cand["scanner"] == "Kitchen Proxy (AA:BB:CC:00:00:22)"
+    assert "scanner" not in cand
 
     # Also verify standalone 3x2 rotating-MAC `ibeacon` dedupe when NOT covered by a Companion App phone
     tag_uuid = "e2c56db5-dffb-48d2-b060-d0f5a71096e1"

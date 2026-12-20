@@ -21,10 +21,12 @@ import {
   NATIVE_DOCK_APP_TOKENS,
   PINNED_GRID_MAX_COLS,
   PINNED_GRID_MAX_ROWS,
+  SHORTCUT_ACCENTS_CATALOG,
   SHORTCUT_LABEL_MAX,
   SHORTCUT_ROUTES_CATALOG,
   TOOLS_ITEMS_CATALOG,
 } from "../constants.js";
+import type { StudioTranslationKey } from "../i18n/index.js";
 import {
   ensureMdiCatalogLoaded,
   isKnownMdiIcon,
@@ -53,7 +55,7 @@ export interface TokenListSpec {
   readonly catalog: ReadonlyArray<CatalogItem>;
   readonly defaultTokens: ReadonlyArray<string>;
   readonly minRequired: number;
-  readonly noun: string;
+  readonly nounKey: StudioTranslationKey;
   readonly allowEmpty: boolean;
   readonly checkPrefFallback: boolean;
 }
@@ -64,7 +66,7 @@ export const TOKEN_LIST_SPECS: Readonly<Record<TokenListKey, TokenListSpec>> = {
     catalog: AREA_CATEGORIES_CATALOG,
     defaultTokens: DEFAULT_AREA_CATEGORIES_TOKENS,
     minRequired: 1,
-    noun: "Area category",
+    nounKey: "common.noun_area_category",
     allowEmpty: false,
     checkPrefFallback: false,
   },
@@ -73,7 +75,7 @@ export const TOKEN_LIST_SPECS: Readonly<Record<TokenListKey, TokenListSpec>> = {
     catalog: HOME_CATEGORIES_CATALOG,
     defaultTokens: DEFAULT_HOME_CATEGORIES_TOKENS,
     minRequired: 1,
-    noun: "Home category",
+    nounKey: "common.noun_home_category",
     allowEmpty: false,
     checkPrefFallback: false,
   },
@@ -82,7 +84,7 @@ export const TOKEN_LIST_SPECS: Readonly<Record<TokenListKey, TokenListSpec>> = {
     catalog: TOOLS_ITEMS_CATALOG,
     defaultTokens: DEFAULT_TOOLS_ITEMS_TOKENS,
     minRequired: 1,
-    noun: "tool",
+    nounKey: "common.noun_tool",
     allowEmpty: false,
     checkPrefFallback: true,
   },
@@ -91,7 +93,7 @@ export const TOKEN_LIST_SPECS: Readonly<Record<TokenListKey, TokenListSpec>> = {
     catalog: GAMES_ITEMS_CATALOG,
     defaultTokens: DEFAULT_GAMES_ITEMS_TOKENS,
     minRequired: 1,
-    noun: "game",
+    nounKey: "common.noun_game",
     allowEmpty: false,
     checkPrefFallback: true,
   },
@@ -100,7 +102,7 @@ export const TOKEN_LIST_SPECS: Readonly<Record<TokenListKey, TokenListSpec>> = {
     catalog: ACTIVITY_SOURCES_CATALOG,
     defaultTokens: DEFAULT_ACTIVITY_SOURCES_TOKENS,
     minRequired: 0,
-    noun: "source",
+    nounKey: "common.noun_source",
     allowEmpty: true,
     checkPrefFallback: false,
   },
@@ -151,7 +153,10 @@ export function createTokenListOps(store: StudioStoreContext, spec: TokenListSpe
           current.length <= spec.minRequired ||
           (isTokenSupportedOnActive(token) && visibleEnabled.length <= spec.minRequired)
         ) {
-          store.showToast(store.t("common.keep_one_enabled", { noun: spec.noun }), true);
+          store.showToast(
+            store.t("common.keep_one_enabled", { noun: store.t(spec.nounKey) }),
+            true,
+          );
           return;
         }
       }
@@ -253,13 +258,9 @@ export function sanitizeShortcutLabel(raw: unknown): string {
     : trimmed;
 }
 
-const VALID_SHORTCUT_ACCENTS = new Set<ShortcutAccent>([
-  "primary",
-  "gold",
-  "green",
-  "red",
-  "orange",
-]);
+const VALID_SHORTCUT_ACCENTS = new Set<ShortcutAccent>(
+  SHORTCUT_ACCENTS_CATALOG.map((item) => item.token as ShortcutAccent),
+);
 
 export function normalizeShortcutBadgeStyle(raw: unknown): ShortcutBadgeStyle {
   const clean = String(raw ?? "").trim().toLowerCase();
@@ -559,7 +560,6 @@ export function openShortcutModalOp(
         kind: "entity",
         routeTarget: firstRoute,
         entityDomainFilter: "all",
-        entitySearch: "",
         entityTarget: existing.target,
         action: existing.action || SHORTCUT_DOMAIN_ACTIONS[dom]?.[0]?.action || "toggle",
         label: existing.label,
@@ -583,7 +583,6 @@ export function openShortcutModalOp(
         kind: "route",
         routeTarget: existing.target,
         entityDomainFilter: "all",
-        entitySearch: "",
         entityTarget: firstEnt?.id || "",
         action: firstAction,
         label: existing.label,
@@ -616,7 +615,6 @@ export function openShortcutModalOp(
       kind: isDock ? "route" : entities.length > 0 ? "entity" : "route",
       routeTarget: firstRoute,
       entityDomainFilter: "all",
-      entitySearch: "",
       entityTarget: firstEnt?.id || "",
       action: firstAction,
       label: "",
@@ -655,7 +653,9 @@ export function saveShortcutModalOp(store: StudioStoreContext): void {
 
   if (modal.editIndex === null && current.length >= maxItems) {
     store.showToast(
-      `${isDock ? "App Dock" : "Pinned app"} supports up to ${maxItems} shortcuts`,
+      store.t(isDock ? "shortcuts.max_dock_error" : "shortcuts.max_pinned_error", {
+        max: maxItems,
+      }),
       true,
     );
     return;
@@ -667,7 +667,7 @@ export function saveShortcutModalOp(store: StudioStoreContext): void {
   if (rawSelectedIcon) {
     const candidate = normalizeMdiIconSlug(rawSelectedIcon);
     if (!candidate || !isKnownMdiIcon(candidate)) {
-      store.showToast("Select a supported Material Design Icon", true);
+      store.showToast(store.t("shortcuts.select_supported_icon"), true);
       return;
     }
     cleanIcon = candidate;
@@ -676,7 +676,7 @@ export function saveShortcutModalOp(store: StudioStoreContext): void {
     if (candidate && isKnownMdiIcon(candidate)) {
       cleanIcon = candidate;
     } else {
-      store.showToast("Click one of the matching icons below (or clear the icon search)", true);
+      store.showToast(store.t("shortcuts.pick_matching_icon"), true);
       return;
     }
   }
@@ -694,7 +694,7 @@ export function saveShortcutModalOp(store: StudioStoreContext): void {
       (isDock && NATIVE_DOCK_APP_TOKENS.includes(routeTok)) ||
       !isCatalogItemSupported(spec, store.state?.capabilities)
     ) {
-      store.showToast("Select an app or page to pin", true);
+      store.showToast(store.t("shortcuts.select_app_or_page"), true);
       return;
     }
     built = {
@@ -711,7 +711,7 @@ export function saveShortcutModalOp(store: StudioStoreContext): void {
     const entId = modal.entityTarget.trim().toLowerCase();
     const dotIdx = entId.indexOf(".");
     if (dotIdx <= 0) {
-      store.showToast("Select a Home Assistant entity", true);
+      store.showToast(store.t("shortcuts.select_ha_entity"), true);
       return;
     }
     const dom = entId.slice(0, dotIdx);
@@ -720,7 +720,7 @@ export function saveShortcutModalOp(store: StudioStoreContext): void {
       ? modal.action
       : validActs[0]?.action || "";
     if (!act) {
-      store.showToast(`Unsupported entity domain '${dom}'`, true);
+      store.showToast(store.t("shortcuts.unsupported_domain", { domain: dom }), true);
       return;
     }
     built = {
@@ -743,7 +743,7 @@ export function saveShortcutModalOp(store: StudioStoreContext): void {
       it.action === built.action,
   );
   if (dupIdx >= 0) {
-    store.showToast("That shortcut is already in this list", true);
+    store.showToast(store.t("shortcuts.duplicate_error"), true);
     return;
   }
 

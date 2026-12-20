@@ -316,6 +316,7 @@ class AreaStateIndex:
         domain_data = peek_domain_data(self.hass)
         if domain_data is not None:
             domain_data.bound_esphome_ids_cache = None
+            domain_data.ble_scanner_cache.clear()
 
     def _ensure_ready(self) -> None:
         if self._dirty_registry:
@@ -402,6 +403,7 @@ class AreaStateIndex:
         domain_data = peek_domain_data(self.hass)
         if domain_data is not None:
             domain_data.bound_esphome_ids_cache = None
+            domain_data.ble_scanner_cache.clear()
         if self._pending_prev_area_entities is None:
             self._pending_prev_area_entities = {
                 k: set(v) for k, v in self._area_entities.items()

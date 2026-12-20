@@ -59,11 +59,16 @@ export function renderMediaImportDialog(store: StudioStore): TemplateResult {
   );
 
   const crumbs = modal.subpath ? modal.subpath.split("/").filter(Boolean) : [];
-  const currentFolderName = (crumbs.length > 0 ? crumbs[crumbs.length - 1] : undefined) ?? (modal.root || "Media");
+  const currentFolderName =
+    (crumbs.length > 0 ? crumbs[crumbs.length - 1] : undefined) ??
+    (modal.root || store.t("media_import.default_root"));
 
   const toggleImagePath = (relpath: string): void => {
     if (!selectedSet.has(relpath) && modal.selectedPaths.length >= MAX_MEDIA_IMPORT_BATCH) {
-      store.showToast(`At most ${MAX_MEDIA_IMPORT_BATCH} photos can be imported per batch`, true);
+      store.showToast(
+        store.t("media_import.batch_limit_error", { max: MAX_MEDIA_IMPORT_BATCH }),
+        true,
+      );
       return;
     }
     const next = selectedSet.has(relpath)
@@ -83,7 +88,7 @@ export function renderMediaImportDialog(store: StudioStore): TemplateResult {
     store.mediaImportModal = { ...store.mediaImportModal, selectedPaths: next };
     if (selectableImages.length > MAX_MEDIA_IMPORT_BATCH) {
       store.showToast(
-        `Selected the first ${MAX_MEDIA_IMPORT_BATCH} photos (batch limit)`,
+        store.t("media_import.batch_limit_selected", { max: MAX_MEDIA_IMPORT_BATCH }),
       );
     }
     store.host.requestUpdate();

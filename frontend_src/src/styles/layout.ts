@@ -61,7 +61,7 @@ export const LAYOUT_STYLES = css`
   .app-shell {
     display: grid;
     grid-template-columns: var(--studio-sidebar-width) minmax(0, 1fr);
-    min-height: calc(100dvh - var(--studio-header-height) - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
+    min-block-size: calc(100dvh - var(--studio-header-height) - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
   }
   aside.sidebar {
     min-inline-size: 0;
@@ -74,7 +74,7 @@ export const LAYOUT_STYLES = css`
     padding-inline: var(--studio-space-3);
     position: sticky;
     inset-block-start: var(--studio-header-height);
-    height: calc(100dvh - var(--studio-header-height) - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
+    block-size: calc(100dvh - var(--studio-header-height) - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
     overflow-y: auto;
     scrollbar-gutter: stable;
   }
@@ -91,7 +91,7 @@ export const LAYOUT_STYLES = css`
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    min-height: var(--studio-control-height-compact);
+    min-block-size: var(--studio-control-height-compact);
     border: none;
     border-radius: var(--studio-radius-control);
     background: transparent;
@@ -115,8 +115,8 @@ export const LAYOUT_STYLES = css`
     align-items: center;
     justify-content: space-between;
     gap: var(--studio-space-2);
-    width: 100%;
-    min-height: var(--studio-control-height);
+    inline-size: 100%;
+    min-block-size: var(--studio-control-height);
     padding-block: 0;
     padding-inline: var(--studio-space-3);
     border: none;
@@ -162,7 +162,7 @@ export const LAYOUT_STYLES = css`
   }
   .main-area { min-inline-size: 0; }
   .content-wrap {
-    max-inline-size: 1140px;
+    max-inline-size: var(--studio-content-max-width);
     margin-block: 0;
     margin-inline: auto;
     padding: var(--studio-space-5);

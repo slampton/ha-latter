@@ -164,12 +164,12 @@ export class BatchController {
     );
     if (!dev) return undefined;
     return {
-      is_round: dev.is_round,
-      has_imu: dev.has_imu,
+      ...(dev.is_round !== undefined ? { is_round: dev.is_round } : {}),
+      ...(dev.has_imu !== undefined ? { has_imu: dev.has_imu } : {}),
       has_battery: dev.has_battery,
       has_ble_beacon: dev.has_ble,
       is_roaming_device: dev.is_roaming,
-      hw_jpeg: dev.hw_jpeg,
+      ...(dev.hw_jpeg !== undefined ? { hw_jpeg: dev.hw_jpeg } : {}),
     };
   }
 
@@ -516,6 +516,17 @@ export class BatchController {
           this.store.activeSubentryId || null,
         );
         anyApplied = true;
+        if (lastRes && Array.isArray(lastRes.system_devices)) {
+          for (const d of lastRes.system_devices) {
+            if (
+              d.subentry_id &&
+              typeof d.device_config_rev === "number" &&
+              d.device_config_rev > 0
+            ) {
+              this.store.recordKnownDeviceConfigRev(d.subentry_id, d.device_config_rev);
+            }
+          }
+        }
         for (const k of Object.keys(uniformPatch)) {
           this.store.batchDraft.delete(k);
         }
@@ -604,7 +615,7 @@ export class BatchController {
       if (isConflictError(err)) {
         this.store.showToast(this.store.t("sync.conflict_reloaded"), true);
       } else {
-        this.store.showToast(formatWsError(err, "Could not apply staged batch settings"), true);
+        this.store.showToast(formatWsError(err, this.store.t("batch.apply_failed")), true);
       }
     } finally {
       this.batchBusy = false;
@@ -614,10 +625,11 @@ export class BatchController {
 
   async applyBatchCopyFromDevice(sourceSubentryId: string, copyKeys: string[]): Promise<void> {
     if (!sourceSubentryId || !copyKeys.length) {
-      this.store.showToast("Choose a template Device first", true);
+      this.store.showToast(this.store.t("batch.choose_template_first"), true);
       return;
     }
     try {
+      await this.store.entity.flushAllPendingSettings();
       const res = await this.store.ws.runSystemCommand(
         "apply_batch_device_setting",
         {
@@ -628,9 +640,9 @@ export class BatchController {
         this.store.activeSubentryId || null,
       );
       if (res) this.store.ingestPayload(res, false);
-      this.store.showToast("Pushed list from template Device");
+      this.store.showToast(this.store.t("batch.copy_pushed"));
     } catch (err) {
-      this.store.showToast(formatWsError(err, "Could not copy list across target Devices"), true);
+      this.store.showToast(formatWsError(err, this.store.t("batch.copy_failed")), true);
     }
   }
 }

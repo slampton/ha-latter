@@ -38,6 +38,7 @@ const FRONTEND_OUT_DIR = path.resolve(
 );
 const OUT_FILE = path.join(FRONTEND_OUT_DIR, "latter-studio.js");
 const OUT_MDI_FILE = path.join(FRONTEND_OUT_DIR, "latter-studio-mdi.js");
+const OUT_ICONS_FILE = path.join(FRONTEND_OUT_DIR, "latter-icons.js");
 const OUT_EN_JSON_FILE = path.resolve(
   FRONTEND_DIR,
   "..",
@@ -852,6 +853,7 @@ if (isMainCli) {
       );
       verifyCompressedAssets(OUT_FILE, bundleBuf, "latter-studio.js");
       verifyCompressedAssets(OUT_MDI_FILE, mdiBuf, "latter-studio-mdi.js");
+      verifyCompressedAssets(OUT_ICONS_FILE, fs.readFileSync(OUT_ICONS_FILE), "latter-icons.js");
       runStaticGuardrails(FRONTEND_DIR, metafile, bundle, mdiBundle, enStrings);
       process.stdout.write(
         `Studio check PASSED (${srcModuleCount} src modules, ${bundleBuf.length} B core + ${mdiBuf.length} B lazy MDI [v=${mdiDigest}], .gz/.br + locales/en.json in sync, 0 DAG/UI guardrail issues).\n`,
@@ -866,6 +868,7 @@ if (isMainCli) {
     fs.writeFileSync(OUT_EN_JSON_FILE, Buffer.from(enLocaleJson, "utf8"));
     writeCompressedAssets(OUT_FILE, bundleBuf);
     writeCompressedAssets(OUT_MDI_FILE, mdiBuf);
+    writeCompressedAssets(OUT_ICONS_FILE, fs.readFileSync(OUT_ICONS_FILE));
     runStaticGuardrails(FRONTEND_DIR, metafile, bundle, mdiBundle, enStrings);
     process.stdout.write(
       `Built Latter Studio (${srcModuleCount} src modules: ${bundleBuf.length} B core + ${mdiBuf.length} B lazy MDI [v=${mdiDigest}], .gz/.br + studio/locales/en.json synced).\n`,

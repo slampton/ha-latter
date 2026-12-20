@@ -1,6 +1,6 @@
 // AUTO-GENERATED FROM protocol_v1.json + studio_contract.json BY tools/gen_studio_schema.py — DO NOT EDIT MANUALLY.
 
-export const STUDIO_REV = 72;
+export const STUDIO_REV = 73;
 
 export const ALLOWED_DEVICE_ACTIONS: ReadonlyArray<string> = [
   "restart",
@@ -66,6 +66,12 @@ export const DEVICE_WS_COMMAND_LIST = [
 export type DeviceWsCommand = (typeof DEVICE_WS_COMMAND_LIST)[number];
 
 export const DEVICE_WS_COMMANDS: ReadonlySet<string> = new Set(DEVICE_WS_COMMAND_LIST);
+
+export const ADMIN_UI_ONLY_COMMANDS: ReadonlySet<string> = new Set([
+  "set_security_pin",
+  "rotate_signing_key",
+  "remove_device",
+]);
 
 export const GROUP_DRIFT_EXEMPT_KEYS: ReadonlySet<string> = new Set([
   "manual_brightness",

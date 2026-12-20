@@ -8,7 +8,7 @@
 import { focusSafe, html, live, nothing, type TemplateResult } from "../../lib/lit.js";
 import type { StudioStore } from "../../state/store.js";
 import type { CameraConfig, CatalogChoice } from "../../types.js";
-import { entityLabel, formatCatalogEntityLabel } from "../../utils/format.js";
+import { formatCatalogEntityLabel } from "../../utils/format.js";
 import { renderSettingsRow, renderSwitchRow } from "../controls.js";
 import { createDialogBackdropHandlers, isDialogSuspended } from "../controls/aria-helpers.js";
 
@@ -44,6 +44,7 @@ export function resolveEffectiveCameraConfig(
 export function openCameraConfigModal(store: StudioStore, cameraId: string): void {
   const cleanId = String(cameraId || "").trim();
   if (!cleanId) return;
+  store.modalError = "";
   const eff = resolveEffectiveCameraConfig(store, cleanId);
   store.cameraConfigModal = {
     open: true,
@@ -58,6 +59,7 @@ export function openCameraConfigModal(store: StudioStore, cameraId: string): voi
 }
 
 export function closeCameraConfigModal(store: StudioStore): void {
+  store.modalError = "";
   if (!store.cameraConfigModal.open) return;
   store.cameraConfigModal = { ...store.cameraConfigModal, open: false };
   store.host.requestUpdate();
@@ -235,7 +237,7 @@ export function renderCameraConfigDialog(store: StudioStore): TemplateResult {
               ? html`<optgroup label=${store.t("shared.door_locks")}>
                   ${locks.map(
                     (l) => html`<option value=${l.id} .selected=${live(m.unlockEntity === l.id)}>
-                      ${entityLabel(l.name)}
+                      ${formatCatalogEntityLabel(l.name, l.id)}
                     </option>`,
                   )}
                 </optgroup>`
@@ -244,7 +246,7 @@ export function renderCameraConfigDialog(store: StudioStore): TemplateResult {
               ? html`<optgroup label=${store.t("shared.garage_doors")}>
                   ${garages.map(
                     (g) => html`<option value=${g.id} .selected=${live(m.unlockEntity === g.id)}>
-                      ${entityLabel(g.name)}
+                      ${formatCatalogEntityLabel(g.name, g.id)}
                     </option>`,
                   )}
                 </optgroup>`

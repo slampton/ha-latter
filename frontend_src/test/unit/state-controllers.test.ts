@@ -491,11 +491,11 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
     assert.equal(isCatalogItemSupported({ capability: "round" }, undefined), true);
     assert.equal(isCatalogItemSupported({ capability: "imu" }, { has_imu: true }), true);
     assert.equal(isCatalogItemSupported({ capability: "imu" }, { has_imu: false }), false);
-    assert.equal(isCatalogItemSupported({ capability: "imu" }, { has_imu: undefined }), true);
+    assert.equal(isCatalogItemSupported({ capability: "imu" }, {}), true);
     assert.equal(isCatalogItemSupported({ capability: "imu" }, undefined), true);
     assert.equal(isCatalogItemSupported({ capability: "no_imu" }, { has_imu: true }), false);
     assert.equal(isCatalogItemSupported({ capability: "no_imu" }, { has_imu: false }), true);
-    assert.equal(isCatalogItemSupported({ capability: "no_imu" }, { has_imu: undefined }), true);
+    assert.equal(isCatalogItemSupported({ capability: "no_imu" }, {}), true);
     assert.equal(isCatalogItemSupported({ capability: "no_imu" }, undefined), true);
 
     const merged = mergePersistedWithBlankSlots(
@@ -584,7 +584,7 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
     assert.equal(store.currentViewId, "photos");
   });
 
-  it("constructs STUDIO_REV=72 WS payloads with snapshot-isolated saves and expected_config_rev", async () => {
+  it("constructs STUDIO_REV=73 WS payloads with snapshot-isolated saves and expected_config_rev", async () => {
     const { store, wsLog } = createHeadlessStore();
     store.applyRoute({ prefix: "/latter", path: "devices/sub_desk/overview" });
 
@@ -602,10 +602,10 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
         config: { do_not_disturb: true },
         expected_config_rev: 7,
       },
-      studio_rev: 72,
+      studio_rev: 73,
     });
 
-    // System setting save on System scope sends `subentry_id: null` + `expected_config_rev` + `studio_rev: 72`
+    // System setting save on System scope sends `subentry_id: null` + `expected_config_rev` + `studio_rev: 73`
     wsLog.length = 0;
     store.applyRoute({ prefix: "/latter", path: "system/presence" });
     store.entity.stageSystemSetting("ble_away_timeout_s", 240, undefined, 60_000);
@@ -619,7 +619,7 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
         config: { ble_away_timeout_s: 240 },
         expected_config_rev: 3,
       },
-      studio_rev: 72,
+      studio_rev: 73,
     });
     store.dismissToast();
 
@@ -855,7 +855,7 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
       ["marbles", "archery", "bricks", "chomp"],
     );
     assert.deepEqual(
-      buildOrderedPillItems(GAMES_ITEMS_CATALOG, defaultTokens, { has_imu: undefined }).map((p) => p.token),
+      buildOrderedPillItems(GAMES_ITEMS_CATALOG, defaultTokens, {}).map((p) => p.token),
       ["blocks", "snake", "drop_four", "marbles", "archery", "bricks", "chomp"],
     );
 
@@ -920,7 +920,8 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
       include_display: false,
       include_interface: true,
     });
-    const unknownMember: SystemDeviceEntry = { ...noImuMember, has_imu: undefined };
+    const { has_imu: _omitImu, ...unknownMemberRest } = noImuMember;
+    const unknownMember: SystemDeviceEntry = unknownMemberRest;
 
     assert.equal(deriveGroupCapabilities(makeGroup("pocket_carry"), []).has_imu, true);
     assert.equal(deriveGroupCapabilities(makeGroup("pocket_carry"), []).grid_cols, 2);
@@ -1514,7 +1515,6 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
                 state: "-58",
                 unit: "dBm",
                 device_class: "signal_strength",
-                category: "diagnostic",
               },
               {
                 entity_id: "sensor.mobile_assistant_uptime",
@@ -1524,7 +1524,6 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
                 state: "420",
                 unit: "s",
                 device_class: "duration",
-                category: "diagnostic",
               },
             ],
           },
@@ -3253,7 +3252,7 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
   });
 
   it("enforces System Photo Library upload contract, picker/collection pagination reset, crop bounds, and batch upload totalCount", async () => {
-    assert.equal(STUDIO_REV, 72);
+    assert.equal(STUDIO_REV, 73);
     const picker = emptyPhotoPickerModalState();
     assert.equal(picker.page, 1);
     assert.equal(picker.open, false);

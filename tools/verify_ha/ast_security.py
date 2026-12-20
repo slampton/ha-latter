@@ -966,6 +966,63 @@ def _check_ble_hotpath_and_yaml_rev(
             )
 
 
+_STUDIO_ENTITY_CLEANER_RELS: Final[tuple[str, ...]] = (
+    "custom_components/latter/studio/settings_cleaners.py",
+    "custom_components/latter/studio/system_commands.py",
+    "custom_components/latter/studio/device_commands.py",
+)
+
+_BANNED_ENTITY_DOMAIN_PREFIXES: Final[frozenset[str]] = frozenset(
+    {
+        "camera.",
+        "person.",
+        "media_player.",
+        "remote.",
+        "sensor.",
+        "lock.",
+        "cover.",
+        "weather.",
+        "alarm_control_panel.",
+        "climate.",
+        "vacuum.",
+        "calendar.",
+        "light.",
+        "switch.",
+        "fan.",
+        "scene.",
+        "input_boolean.",
+    }
+)
+
+
+def _check_studio_entity_cleaners(
+    parsed_trees: dict[str, ast.Module],
+    failures: list[str],
+) -> None:
+    """Ban raw `.startswith('<domain>.')` entity checks in Studio cleaners/commands."""
+    for rel in _STUDIO_ENTITY_CLEANER_RELS:
+        tree = parsed_trees.get(rel)
+        if tree is None:
+            continue
+        for node in ast.walk(tree):
+            if (
+                not isinstance(node, ast.Call)
+                or not isinstance(node.func, ast.Attribute)
+                or node.func.attr != "startswith"
+            ):
+                continue
+            for arg in node.args:
+                failures.extend(
+                    f"[STUDIO ENTITY CLEANERS] {rel}:{node.lineno} calls "
+                    f".startswith({sub.value!r}) — route entity-ID validation "
+                    "through clean_entity_id()"
+                    for sub in ast.walk(arg)
+                    if isinstance(sub, ast.Constant)
+                    and isinstance(sub.value, str)
+                    and sub.value in _BANNED_ENTITY_DOMAIN_PREFIXES
+                )
+
+
 def check_ast_and_runtime_invariants(
     root: Path,
     parsed_trees: dict[str, ast.Module],
@@ -1006,6 +1063,7 @@ def check_ast_and_runtime_invariants(
     _check_area_sync_and_verbs(latter_dir, parsed_trees, failures)
     _check_diagnostics_redaction(parsed_trees, failures)
     _check_backup_system_key_parity(parsed_trees, failures)
+    _check_studio_entity_cleaners(parsed_trees, failures)
     _check_services_and_rpc_split(latter_dir, parsed_trees, failures)
     _check_rpc_field_parity(latter_dir, parsed_trees, failures)
     _check_outbound_device_action_payloads(latter_dir, parsed_trees, failures)

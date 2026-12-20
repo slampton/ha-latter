@@ -112,7 +112,6 @@ class SystemSettingsViewDict(TypedDict):
     ble_max_radius_m: float
     ble_max_velocity_mps: float
     ble_away_timeout_s: int
-    ignored_discovered_devices: list[str]
     area_pinned_entities: dict[str, list[str]]
 
 
@@ -140,7 +139,7 @@ SYSTEM_SETTING_KEYS: Final[tuple[str, ...]] = (
     "camera_entities", "camera_configs",
     "remotes_list", "remote_groups", "volume_overrides", "calendar_entities",
     "custom_colors", "doorbell_noise_reduction", "ble_attenuation",
-    "ble_max_radius_m", "ble_max_velocity_mps", "ble_away_timeout_s", "ignored_discovered_devices",
+    "ble_max_radius_m", "ble_max_velocity_mps", "ble_away_timeout_s",
     "area_pinned_entities",
 )
 BACKUP_EXTRA_SYSTEM_KEYS: Final[tuple[str, ...]] = (
@@ -150,6 +149,7 @@ BACKUP_EXTRA_SYSTEM_KEYS: Final[tuple[str, ...]] = (
     "area_fusion_config",
     "area_illuminance_config",
     "system_ble_uuid",
+    "ignored_discovered_devices",
 )
 
 DEVICE_TEXT_KEYS: Final[tuple[str, ...]] = (
@@ -187,15 +187,15 @@ MAX_VACUUMS: Final = 6
 MAX_BROADCAST_SPEAKERS: Final = 32
 MAX_BROADCAST_PHRASES: Final = 12
 MAX_AREA_PINNED_ENTITIES: Final = 24
-_AREA_PINNED_PREFIXES: Final[tuple[str, ...]] = (
-    "scene.",
-    "light.",
-    "cover.",
-    "fan.",
-    "switch.",
-    "input_boolean.",
-    "climate.",
-    "media_player.",
+_AREA_PINNED_DOMAINS: Final[tuple[str, ...]] = (
+    "scene",
+    "light",
+    "cover",
+    "fan",
+    "switch",
+    "input_boolean",
+    "climate",
+    "media_player",
 )
 MAX_BROADCAST_PHRASE_LEN: Final = 64
 DEFAULT_STUDIO_BROADCAST_PHRASES: Final[tuple[str, ...]] = (
@@ -236,6 +236,7 @@ NOTIFY_SPECIAL_TARGETS: Final[tuple[str, ...]] = ("all", "occupied_areas")
 BROADCAST_TARGETS: Final[tuple[str, ...]] = ("all", "occupied_areas")
 
 _HEX_COLOR: Final = re.compile(r"^#[0-9A-F]{6}$")
+_ENTITY_ID_RE: Final = re.compile(r"^[a-z0-9_]+\.[a-z0-9_]+$")
 _REMOTE_GROUP_ID_RE: Final = re.compile(r"^[A-Za-z0-9_-]{1,48}$")
 _REMOTE_GROUP_REF: Final = re.compile(r"^group:[A-Za-z0-9_-]{1,48}$")
 _MAX_ENTITY_ID_LEN: Final = 128
@@ -264,12 +265,50 @@ def _coerce_bool(val: object) -> bool:
     return bool(val)
 
 
-def _entity_list(val: object, limit: int = MAX_LIST_ITEMS) -> list[str]:
+def clean_entity_id(
+    raw: object,
+    allowed_domains: tuple[str, ...],
+    *,
+    strict: bool,
+    label: str,
+    allow_empty: bool = False,
+) -> str:
+    """Validate and normalize a single Home Assistant entity_id against grammar, length, and domain."""
+    ent = _text(raw)
+    if not ent:
+        if allow_empty or not strict:
+            return ""
+        raise SettingsScopeError(f"Empty entity_id for {label}")
+    if len(ent) > _MAX_ENTITY_ID_LEN or not _ENTITY_ID_RE.fullmatch(ent):
+        if strict:
+            raise SettingsScopeError(f"Invalid entity_id for {label}: {ent[:64]}")
+        return ""
+    domain = ent.partition(".")[0]
+    if allowed_domains and domain not in allowed_domains:
+        if strict:
+            expected = " or ".join(f"{d}.*" for d in allowed_domains)
+            raise SettingsScopeError(f"Expected a {expected} entity for {label}, got {ent}")
+        return ""
+    return ent
+
+
+def _clean_entity_id_list(
+    val: object,
+    allowed_domains: tuple[str, ...],
+    limit: int,
+    *,
+    strict: bool,
+    label: str,
+) -> list[str]:
     if not isinstance(val, (list, tuple)):
+        if strict:
+            raise SettingsScopeError(f"{label} must be a list of entity IDs")
         return []
     out: list[str] = []
     for item in val:
-        ent = _text(item)
+        if not _text(item):
+            continue
+        ent = clean_entity_id(item, allowed_domains, strict=strict, label=label)
         if ent and ent not in out:
             out.append(ent)
     return out[:limit]
@@ -313,13 +352,13 @@ def _clean_single_camera_config(
         .replace("|", " ").replace("\x1e", " ").replace("\x1f", " ").replace("\r", " ").replace("\n", " ")
         .strip()[:_MAX_CAM_LABEL_LEN]
     )
-    unlock_ent = _text(raw_entry.get("unlock_entity"))[:_MAX_ENTITY_ID_LEN]
-    if unlock_ent and not unlock_ent.startswith(("lock.", "cover.")):
-        if strict:
-            raise SettingsScopeError(
-                f"Expected a lock.* or cover.* entity for camera_configs[{cam_id}].unlock_entity, got {unlock_ent}"
-            )
-        unlock_ent = ""
+    unlock_ent = clean_entity_id(
+        raw_entry.get("unlock_entity"),
+        ("lock", "cover"),
+        strict=strict,
+        label=f"camera_configs[{cam_id}].unlock_entity",
+        allow_empty=True,
+    )
     entry: CameraConfigEntryDict = {}
     if clean_label:
         entry["label"] = clean_label
@@ -349,10 +388,8 @@ def _camera_configs(val: object, *, strict: bool = False) -> dict[str, CameraCon
         return {}
     out: dict[str, CameraConfigEntryDict] = {}
     for raw_key, raw_entry in list(val.items())[:MAX_LIST_ITEMS]:
-        cam_id = _text(raw_key)[:_MAX_ENTITY_ID_LEN]
-        if not cam_id.startswith("camera."):
-            if strict:
-                raise SettingsScopeError(f"Expected a camera.* key in camera_configs, got {cam_id}")
+        cam_id = clean_entity_id(raw_key, ("camera",), strict=strict, label="camera_configs")
+        if not cam_id:
             continue
         if not isinstance(raw_entry, Mapping):
             if strict:
@@ -364,24 +401,13 @@ def _camera_configs(val: object, *, strict: bool = False) -> dict[str, CameraCon
 
 
 def _remotes_list(val: object, *, strict: bool = False) -> list[str]:
-    if not isinstance(val, (list, tuple)):
-        if strict:
-            raise SettingsScopeError("remotes_list must be a list of entity IDs")
-        return []
-    out: list[str] = []
-    for item in val:
-        ent = _text(item)[:_MAX_ENTITY_ID_LEN]
-        if not ent:
-            continue
-        if not ent.startswith(("media_player.", "remote.")):
-            if strict:
-                raise SettingsScopeError(
-                    f"Expected a media_player.* or remote.* entity for remotes_list, got {ent}"
-                )
-            continue
-        if ent not in out:
-            out.append(ent)
-    return out[:MAX_LIST_ITEMS]
+    return _clean_entity_id_list(
+        val,
+        ("media_player", "remote"),
+        MAX_LIST_ITEMS,
+        strict=strict,
+        label="remotes_list",
+    )
 
 
 def _volume_overrides(val: object, *, strict: bool = False) -> list[VolumeOverrideDict]:
@@ -392,8 +418,20 @@ def _volume_overrides(val: object, *, strict: bool = False) -> list[VolumeOverri
     out: list[VolumeOverrideDict] = []
     for item in val:
         if isinstance(item, Mapping):
-            spk = _text(item.get("speaker"))[:_MAX_ENTITY_ID_LEN]
-            tgt = _text(item.get("target"))[:_MAX_ENTITY_ID_LEN]
+            spk = clean_entity_id(
+                item.get("speaker"),
+                ("media_player",),
+                strict=strict,
+                label="volume_overrides.speaker",
+                allow_empty=True,
+            )
+            tgt = clean_entity_id(
+                item.get("target"),
+                ("media_player", "remote", "number", "input_number"),
+                strict=strict,
+                label="volume_overrides.target",
+                allow_empty=True,
+            )
             if spk and tgt:
                 out.append({"speaker": spk, "target": tgt})
     return out[:MAX_LIST_ITEMS]
@@ -432,7 +470,13 @@ def _remote_groups(val: object, *, strict: bool = False) -> list[RemoteGroupDict
                 "id": gid,
                 "name": _text(item.get("name"))[:MAX_REMOTE_GROUP_NAME_LEN] or gid,
                 "area_id": _text(item.get("area_id"))[:_MAX_AREA_ID_LEN],
-                "remotes": _entity_list(item.get("remotes")),
+                "remotes": _clean_entity_id_list(
+                    item.get("remotes") if "remotes" in item else [],
+                    ("media_player", "remote"),
+                    MAX_LIST_ITEMS,
+                    strict=strict,
+                    label=f"remote_groups[{gid}].remotes",
+                ),
             }
         )
         if len(out) >= MAX_REMOTE_GROUPS:
@@ -597,8 +641,8 @@ def _seed_sensor_bounds(raw: object) -> dict[str, dict[str, float]]:
         return {}
     bounds: dict[str, dict[str, float]] = {}
     for raw_eid, raw_pair in raw.items():
-        eid = _text(raw_eid)[:_MAX_ENTITY_ID_LEN]
-        if not eid.startswith("sensor.") or not isinstance(raw_pair, Mapping):
+        eid = clean_entity_id(raw_eid, ("sensor",), strict=False, label="sensor_bounds")
+        if not eid or not isinstance(raw_pair, Mapping):
             continue
         d_val = _seed_existing_lux(
             raw_pair.get("dark_lux"), ILLUMINANCE_DARK_LUX_MIN, ILLUMINANCE_DARK_LUX_MAX
@@ -628,8 +672,13 @@ def _seed_area_illuminance_current(
     if (cur_b := _seed_existing_lux(current.get("bright_lux"), ILLUMINANCE_BRIGHT_LUX_MIN, ILLUMINANCE_BRIGHT_LUX_MAX)) is not None:
         out["bright_lux"] = cur_b
     if isinstance(current.get("calibrated_entity_id"), str):
-        cal_eid = _text(current["calibrated_entity_id"])[:_MAX_ENTITY_ID_LEN]
-        if cal_eid.startswith("sensor."):
+        cal_eid = clean_entity_id(
+            current["calibrated_entity_id"],
+            ("sensor",),
+            strict=False,
+            label="calibrated_entity_id",
+        )
+        if cal_eid:
             out["calibrated_entity_id"] = cal_eid
     sensor_bounds = _seed_sensor_bounds(current.get("sensor_bounds"))
     if sensor_bounds:
@@ -655,7 +704,7 @@ def clean_area_illuminance(
         new_ent = out["entity_id"]
         if (
             not has_manual_bounds
-            and new_ent.startswith("sensor.")
+            and bool(clean_entity_id(new_ent, ("sensor",), strict=False, label="entity_id"))
             and new_ent != prev_ent
         ):
             if new_ent in sensor_bounds:
@@ -694,16 +743,22 @@ def clean_area_illuminance(
 
     eff_ent = str(out.get("entity_id") or "")
     if has_manual_bounds:
+        eff_sensor = clean_entity_id(eff_ent, ("sensor",), strict=False, label="entity_id")
         target_bound_eid = (
-            eff_ent
-            if eff_ent.startswith("sensor.")
+            eff_sensor
+            if eff_sensor
             else (
-                str(out.get("calibrated_entity_id") or "")
+                clean_entity_id(
+                    out.get("calibrated_entity_id"),
+                    ("sensor",),
+                    strict=False,
+                    label="calibrated_entity_id",
+                )
                 if eff_ent in ("", "auto")
                 else ""
             )
         )
-        if target_bound_eid.startswith("sensor."):
+        if target_bound_eid:
             sensor_bounds[target_bound_eid] = {
                 "dark_lux": round(dark_eff, 2),
                 "bright_lux": round(bright_eff, 1),
@@ -713,40 +768,22 @@ def clean_area_illuminance(
     return out
 
 
-def _domain_entity_list(val: object, prefix: str, limit: int, label: str) -> list[str]:
-    if not isinstance(val, (list, tuple)):
-        raise SettingsScopeError(f"{label} must be a list of entity IDs")
-    out: list[str] = []
-    for item in val:
-        ent = _text(item)
-        if not ent:
-            continue
-        if not ent.startswith(prefix):
-            raise SettingsScopeError(f"Expected a {prefix}* entity for {label}, got {ent}")
-        if ent not in out:
-            out.append(ent)
-    return out[:limit]
+def _domain_entity_list(val: object, domain: str, limit: int, label: str) -> list[str]:
+    return _clean_entity_id_list(val, (domain,), limit, strict=True, label=label)
 
 
-def _safe_domain_entity_list(val: object, prefix: str, limit: int) -> list[str]:
-    if not isinstance(val, (list, tuple)):
-        return []
-    out: list[str] = []
-    for item in val:
-        ent = _text(item)
-        if ent and ent.startswith(prefix) and ent not in out:
-            out.append(ent)
-    return out[:limit]
+def _safe_domain_entity_list(val: object, domain: str, limit: int) -> list[str]:
+    return _clean_entity_id_list(val, (domain,), limit, strict=False, label=domain)
 
 
 _SYSTEM_DOMAIN_LIST_SPECS: Final[tuple[tuple[str, str, int], ...]] = (
-    ("thermostat_entities", "climate.", MAX_THERMOSTATS),
-    ("lock_entities", "lock.", MAX_LOCKS),
-    ("garage_entities", "cover.", MAX_GARAGES),
-    ("vacuum_entities", "vacuum.", MAX_VACUUMS),
-    ("broadcast_speakers", "media_player.", MAX_BROADCAST_SPEAKERS),
-    ("camera_entities", "camera.", MAX_LIST_ITEMS),
-    ("calendar_entities", "calendar.", MAX_CALENDARS),
+    ("thermostat_entities", "climate", MAX_THERMOSTATS),
+    ("lock_entities", "lock", MAX_LOCKS),
+    ("garage_entities", "cover", MAX_GARAGES),
+    ("vacuum_entities", "vacuum", MAX_VACUUMS),
+    ("broadcast_speakers", "media_player", MAX_BROADCAST_SPEAKERS),
+    ("camera_entities", "camera", MAX_LIST_ITEMS),
+    ("calendar_entities", "calendar", MAX_CALENDARS),
 )
 
 _SYSTEM_BLE_FLOAT_SPECS: Final[tuple[tuple[str, float, float, float, int], ...]] = (
@@ -760,12 +797,14 @@ def _clean_system_single_entities(incoming: Mapping[str, object], out: dict[str,
     for key in SYSTEM_ENTITY_KEYS:
         if key not in incoming:
             continue
-        ent = _text(incoming[key])[:_MAX_ENTITY_ID_LEN]
-        if ent:
-            expected = "weather." if key == "weather_entity" else "alarm_control_panel."
-            if not ent.startswith(expected):
-                raise SettingsScopeError(f"Expected a {expected}* entity for {key}, got {ent}")
-        out[key] = ent
+        expected_domain = "weather" if key == "weather_entity" else "alarm_control_panel"
+        out[key] = clean_entity_id(
+            incoming[key],
+            (expected_domain,),
+            strict=True,
+            label=key,
+            allow_empty=True,
+        )
 
 
 def _clean_area_pinned_entities(
@@ -780,27 +819,13 @@ def _clean_area_pinned_entities(
         area_id = _text(raw_area)[:_MAX_AREA_ID_LEN]
         if not area_id:
             continue
-        if not isinstance(raw_ents, (list, tuple)):
-            if strict:
-                raise SettingsScopeError(
-                    f"area_pinned_entities[{area_id}] must be a list of entity IDs"
-                )
-            continue
-        cleaned: list[str] = []
-        for item in raw_ents:
-            ent = _text(item)[:_MAX_ENTITY_ID_LEN]
-            if not ent:
-                continue
-            if not ent.startswith(_AREA_PINNED_PREFIXES):
-                if strict:
-                    raise SettingsScopeError(
-                        f"Unsupported entity domain for area_pinned_entities[{area_id}]: {ent}"
-                    )
-                continue
-            if ent not in cleaned:
-                cleaned.append(ent)
-            if len(cleaned) >= MAX_AREA_PINNED_ENTITIES:
-                break
+        cleaned = _clean_entity_id_list(
+            raw_ents,
+            _AREA_PINNED_DOMAINS,
+            MAX_AREA_PINNED_ENTITIES,
+            strict=strict,
+            label=f"area_pinned_entities[{area_id}]",
+        )
         if cleaned:
             out[area_id] = cleaned
     return out
@@ -818,8 +843,6 @@ def _clean_system_ble_and_misc(incoming: Mapping[str, object], out: dict[str, Se
             BLE_AWAY_TIMEOUT_MAX_S,
             strict=True,
         )
-    if "ignored_discovered_devices" in incoming:
-        out["ignored_discovered_devices"] = _ignored_device_ids(incoming["ignored_discovered_devices"], strict=True)
     if "area_pinned_entities" in incoming:
         out["area_pinned_entities"] = _clean_area_pinned_entities(
             incoming["area_pinned_entities"], strict=True
@@ -1036,6 +1059,10 @@ def clean_system_backup_settings(incoming: Mapping[str, object]) -> dict[str, An
         clean_uuid = _clean_system_ble_uuid(incoming["system_ble_uuid"])
         if clean_uuid:
             out["system_ble_uuid"] = clean_uuid
+    if "ignored_discovered_devices" in incoming:
+        out["ignored_discovered_devices"] = _ignored_device_ids(
+            incoming["ignored_discovered_devices"], strict=True
+        )
     return out
 
 
@@ -1187,22 +1214,23 @@ def _clean_device_lists_and_shortcuts(incoming: Mapping[str, object], out: dict[
     except ValueError as err:
         raise SettingsScopeError(str(err)) from None
 
-    for key, prefix, limit in (
-        ("broadcast_speaker_entities", "media_player.", MAX_BROADCAST_SPEAKERS),
-        ("camera_visible_entities", "camera.", MAX_LIST_ITEMS),
-        ("camera_carousel_entities", "camera.", MAX_LIST_ITEMS),
-        ("screensaver_camera_grid_entities", "camera.", 4),
+    for key, domain, limit in (
+        ("broadcast_speaker_entities", "media_player", MAX_BROADCAST_SPEAKERS),
+        ("camera_visible_entities", "camera", MAX_LIST_ITEMS),
+        ("camera_carousel_entities", "camera", MAX_LIST_ITEMS),
+        ("screensaver_camera_grid_entities", "camera", 4),
     ):
         if key in incoming:
-            out[key] = _domain_entity_list(incoming[key], prefix, limit, key)
+            out[key] = _domain_entity_list(incoming[key], domain, limit, key)
     for cam_key in ("camera_pinned_entity", "screensaver_camera_entity"):
         if cam_key in incoming:
-            cam_ent = _text(incoming[cam_key])[:_MAX_ENTITY_ID_LEN]
-            if cam_ent and not cam_ent.startswith("camera."):
-                raise SettingsScopeError(
-                    f"Expected a camera.* entity for {cam_key}, got {cam_ent}"
-                )
-            out[cam_key] = cam_ent
+            out[cam_key] = clean_entity_id(
+                incoming[cam_key],
+                ("camera",),
+                strict=True,
+                label=cam_key,
+                allow_empty=True,
+            )
 
 
 def _clean_text_pref_spec(key: str, raw_v: object) -> str:
@@ -1248,17 +1276,20 @@ def _validate_device_identity_fields(out: dict[str, SettingValue]) -> None:
                 out["ble_beacon_uuid"] = str(uuid.UUID(raw_uuid)).upper()
             except ValueError as err:
                 raise SettingsScopeError(f"Invalid ble_beacon_uuid: {err}") from None
-    for key, prefix in (
-        ("default_speaker", "media_player."),
-        ("ma_player_entity", "media_player."),
-        ("assigned_person", "person."),
+    for key, domain in (
+        ("default_speaker", "media_player"),
+        ("ma_player_entity", "media_player"),
+        ("assigned_person", "person"),
     ):
         if key not in out:
             continue
-        ent = str(out[key] or "").strip()[:_MAX_ENTITY_ID_LEN]
-        if ent and not ent.startswith(prefix):
-            raise SettingsScopeError(f"Expected a {prefix}* entity for {key}, got {ent}")
-        out[key] = ent
+        out[key] = clean_entity_id(
+            out[key],
+            (domain,),
+            strict=True,
+            label=key,
+            allow_empty=True,
+        )
 
 
 def _validate_device_enum_strings(incoming: Mapping[str, object], out: dict[str, SettingValue]) -> None:
@@ -1351,13 +1382,13 @@ def clean_device_settings(
 def system_settings_view(global_cfg: Mapping[str, object]) -> SystemSettingsViewDict:
     """Return the System settings as Studio shows them, read straight from `.storage/latter.site`."""
     return {
-        "weather_entity": _text(global_cfg.get("weather_entity")),
-        "alarm_entity": _text(global_cfg.get("alarm_entity")),
-        "thermostat_entities": _safe_domain_entity_list(global_cfg.get("thermostat_entities"), "climate.", MAX_THERMOSTATS),
-        "lock_entities": _safe_domain_entity_list(global_cfg.get("lock_entities"), "lock.", MAX_LOCKS),
-        "garage_entities": _safe_domain_entity_list(global_cfg.get("garage_entities"), "cover.", MAX_GARAGES),
-        "vacuum_entities": _safe_domain_entity_list(global_cfg.get("vacuum_entities"), "vacuum.", MAX_VACUUMS),
-        "broadcast_speakers": _safe_domain_entity_list(global_cfg.get("broadcast_speakers"), "media_player.", MAX_BROADCAST_SPEAKERS),
+        "weather_entity": clean_entity_id(global_cfg.get("weather_entity"), ("weather",), strict=False, label="weather_entity", allow_empty=True),
+        "alarm_entity": clean_entity_id(global_cfg.get("alarm_entity"), ("alarm_control_panel",), strict=False, label="alarm_entity", allow_empty=True),
+        "thermostat_entities": _safe_domain_entity_list(global_cfg.get("thermostat_entities"), "climate", MAX_THERMOSTATS),
+        "lock_entities": _safe_domain_entity_list(global_cfg.get("lock_entities"), "lock", MAX_LOCKS),
+        "garage_entities": _safe_domain_entity_list(global_cfg.get("garage_entities"), "cover", MAX_GARAGES),
+        "vacuum_entities": _safe_domain_entity_list(global_cfg.get("vacuum_entities"), "vacuum", MAX_VACUUMS),
+        "broadcast_speakers": _safe_domain_entity_list(global_cfg.get("broadcast_speakers"), "media_player", MAX_BROADCAST_SPEAKERS),
         "broadcast_phrases": (
             _broadcast_phrases(global_cfg.get("broadcast_phrases"))
             if "broadcast_phrases" in global_cfg
@@ -1368,19 +1399,18 @@ def system_settings_view(global_cfg: Mapping[str, object]) -> SystemSettingsView
             if "doorbell_reply_phrases" in global_cfg
             else list(DEFAULT_STUDIO_DOORBELL_REPLY_PHRASES)
         ),
-        "camera_entities": _safe_domain_entity_list(global_cfg.get("camera_entities"), "camera.", MAX_LIST_ITEMS),
+        "camera_entities": _safe_domain_entity_list(global_cfg.get("camera_entities"), "camera", MAX_LIST_ITEMS),
         "camera_configs": _camera_configs(global_cfg.get("camera_configs")),
         "remotes_list": _remotes_list(global_cfg.get("remotes_list")),
         "remote_groups": _remote_groups(global_cfg.get("remote_groups")),
         "volume_overrides": _volume_overrides(global_cfg.get("volume_overrides")),
-        "calendar_entities": _safe_domain_entity_list(global_cfg.get("calendar_entities"), "calendar.", MAX_CALENDARS),
+        "calendar_entities": _safe_domain_entity_list(global_cfg.get("calendar_entities"), "calendar", MAX_CALENDARS),
         "custom_colors": _custom_colors(global_cfg.get("custom_colors")),
         "doorbell_noise_reduction": _noise_reduction(global_cfg.get("doorbell_noise_reduction")),
         "ble_attenuation": _ble_float(global_cfg.get("ble_attenuation"), DEFAULT_BLE_ATTENUATION, BLE_ATTENUATION_MIN, BLE_ATTENUATION_MAX, 2),
         "ble_max_radius_m": _ble_float(global_cfg.get("ble_max_radius_m"), DEFAULT_BLE_MAX_RADIUS_M, BLE_MAX_RADIUS_MIN_M, BLE_MAX_RADIUS_MAX_M, 1),
         "ble_max_velocity_mps": _ble_float(global_cfg.get("ble_max_velocity_mps"), DEFAULT_BLE_MAX_VELOCITY_MPS, BLE_MAX_VELOCITY_MIN_MPS, BLE_MAX_VELOCITY_MAX_MPS, 1),
         "ble_away_timeout_s": _ble_int(global_cfg.get("ble_away_timeout_s"), DEFAULT_BLE_AWAY_TIMEOUT_S, BLE_AWAY_TIMEOUT_MIN_S, BLE_AWAY_TIMEOUT_MAX_S),
-        "ignored_discovered_devices": _ignored_device_ids(global_cfg.get("ignored_discovered_devices")),
         "area_pinned_entities": _clean_area_pinned_entities(global_cfg.get("area_pinned_entities")),
     }
 

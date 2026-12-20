@@ -12,7 +12,7 @@ export const DATA_STYLES = css`
     align-items: center;
     justify-content: space-between;
     gap: var(--studio-space-3);
-    min-height: var(--studio-control-height);
+    min-block-size: var(--studio-control-height);
     padding-block: var(--studio-space-1);
     padding-inline: 0;
   }
@@ -107,9 +107,9 @@ export const DATA_STYLES = css`
     text-decoration: underline;
   }
   td.col-open { color: var(--studio-text-secondary); text-align: end; }
-  :host(:dir(rtl)) td.col-open {
+  :host(:dir(rtl)) .col-open-chevron {
+    display: inline-block;
     transform: scaleX(-1);
-    text-align: start;
   }
 
   /* WCAG 2.2 AA >= 4.5:1 semantic chips */
@@ -117,7 +117,7 @@ export const DATA_STYLES = css`
     display: inline-flex;
     align-items: center;
     gap: var(--studio-space-1);
-    min-height: 22px;
+    min-block-size: var(--studio-chip-min-height);
     padding-block: 0;
     padding-inline: var(--studio-space-2);
     border-radius: var(--studio-radius-pill);
@@ -199,8 +199,8 @@ export const DATA_STYLES = css`
     line-height: var(--studio-line-height-condensed);
   }
   .status-tile-head svg {
-    inline-size: 16px;
-    block-size: 16px;
+    inline-size: var(--studio-icon-size-md);
+    block-size: var(--studio-icon-size-md);
     fill: currentColor;
     flex-shrink: 0;
   }
@@ -276,8 +276,8 @@ export const DATA_STYLES = css`
     line-height: var(--studio-line-height-condensed);
   }
   .overview-box-title svg {
-    inline-size: 18px;
-    block-size: 18px;
+    inline-size: var(--studio-icon-size-lg);
+    block-size: var(--studio-icon-size-lg);
     fill: currentColor;
     color: var(--studio-text-secondary);
     flex-shrink: 0;
@@ -312,7 +312,7 @@ export const DATA_STYLES = css`
     display: inline-flex;
     align-items: center;
     gap: 2px;
-    min-height: var(--studio-control-height-compact);
+    min-block-size: var(--studio-control-height-compact);
     padding-block: 0;
     padding-inline: var(--studio-space-1);
     border: 1px solid var(--studio-divider);
@@ -373,8 +373,8 @@ export const DATA_STYLES = css`
 
   .swatch {
     display: inline-block;
-    inline-size: 20px;
-    block-size: 20px;
+    inline-size: var(--studio-icon-size-xl);
+    block-size: var(--studio-icon-size-xl);
     border-radius: 50%;
     border: 1px solid var(--studio-divider);
     background: var(--swatch-color, var(--studio-primary));
@@ -476,7 +476,7 @@ export const DATA_STYLES = css`
   }
   @media (prefers-reduced-motion: no-preference) {
     .signal-fill {
-      transition: inline-size 0.25s ease, width 0.25s ease;
+      transition: inline-size 0.25s ease;
     }
   }
   .signal-fill.low { background: var(--studio-error); }
@@ -518,7 +518,7 @@ export const DATA_STYLES = css`
     display: inline-flex;
     align-items: center;
     gap: var(--studio-space-1);
-    min-height: var(--studio-control-height-compact);
+    min-block-size: var(--studio-control-height-compact);
     padding-block: 0;
     padding-inline: var(--studio-space-1);
     border: 1px solid var(--studio-divider);
@@ -535,7 +535,7 @@ export const DATA_STYLES = css`
     display: inline-flex;
     align-items: center;
     gap: var(--studio-space-1);
-    min-height: var(--studio-control-height-compact);
+    min-block-size: var(--studio-control-height-compact);
     padding-block: 0;
     padding-inline: var(--studio-space-2);
     border: none;
@@ -551,8 +551,8 @@ export const DATA_STYLES = css`
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    min-inline-size: 28px;
-    min-block-size: 28px;
+    min-inline-size: var(--studio-control-height-compact);
+    min-block-size: var(--studio-control-height-compact);
     padding: 0;
     border: none;
     border-radius: var(--studio-radius-pill);
@@ -564,8 +564,8 @@ export const DATA_STYLES = css`
     background: var(--studio-hover);
   }
   .collection-chip-action svg {
-    inline-size: 14px;
-    block-size: 14px;
+    inline-size: var(--studio-icon-size-sm);
+    block-size: var(--studio-icon-size-sm);
     fill: currentColor;
   }
   .photo-bulk-bar {
@@ -657,8 +657,8 @@ export const DATA_STYLES = css`
     color: var(--studio-btn-accent-text);
   }
   .photo-tile-check-badge svg {
-    inline-size: 16px;
-    block-size: 16px;
+    inline-size: var(--studio-icon-size-md);
+    block-size: var(--studio-icon-size-md);
     fill: currentColor;
   }
   .photo-tile-badge {
@@ -721,8 +721,8 @@ export const DATA_STYLES = css`
     flex-shrink: 0;
   }
   .photo-pool-thumb {
-    inline-size: 48px;
-    block-size: 48px;
+    inline-size: var(--studio-photo-pool-thumb-size);
+    block-size: var(--studio-photo-pool-thumb-size);
     object-fit: cover;
     border-radius: var(--studio-radius-control);
     border: 1px solid var(--studio-divider);
@@ -766,14 +766,14 @@ export const DATA_STYLES = css`
   }
   .cam-preview img {
     inline-size: 100%;
-    max-inline-size: 360px;
+    max-inline-size: var(--studio-cam-preview-max-w);
     aspect-ratio: 16 / 9;
     object-fit: cover;
     border-radius: var(--studio-radius-control);
     background: var(--studio-media-bg);
   }
   .log-output {
-    max-block-size: 380px;
+    max-block-size: var(--studio-log-max-height);
     margin: 0;
     padding: var(--studio-space-3);
     overflow: auto;
@@ -800,8 +800,8 @@ export const DATA_STYLES = css`
   }
   .loading-state::before {
     content: "";
-    inline-size: 20px;
-    block-size: 20px;
+    inline-size: var(--studio-icon-size-xl);
+    block-size: var(--studio-icon-size-xl);
     border: 2px solid var(--studio-divider);
     border-block-start-color: var(--studio-primary);
     border-radius: 50%;

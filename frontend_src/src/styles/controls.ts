@@ -15,7 +15,7 @@ export const CONTROL_STYLES = css`
     grid-template-columns: minmax(0, 1fr) auto;
     align-items: center;
     gap: var(--studio-space-4);
-    min-height: var(--studio-row-min-height);
+    min-block-size: var(--studio-row-min-height);
     padding-block: var(--studio-space-2);
     padding-inline: 0;
   }
@@ -47,12 +47,12 @@ export const CONTROL_STYLES = css`
   .settings-row-control input[type="number"],
   .settings-row-control input[type="time"],
   .settings-row-control input[type="password"] {
-    inline-size: 260px;
+    inline-size: var(--studio-field-width);
     max-inline-size: 100%;
   }
   .settings-row-control input[type="number"],
   .settings-row-control input[type="time"],
-  .settings-row-control input[type="password"] { inline-size: 140px; }
+  .settings-row-control input[type="password"] { inline-size: var(--studio-field-width-compact); }
   .settings-row.stacked { grid-template-columns: minmax(0, 1fr); }
   .settings-row.stacked .settings-row-control { justify-content: stretch; }
   .settings-row.stacked .settings-row-control > * { flex: 1 1 200px; inline-size: auto; }
@@ -64,7 +64,7 @@ export const CONTROL_STYLES = css`
   input[type="time"],
   input[type="password"],
   textarea {
-    min-height: var(--studio-control-height);
+    min-block-size: var(--studio-control-height);
     padding-block: 0;
     padding-inline: var(--studio-space-3);
     border: none;
@@ -101,7 +101,7 @@ export const CONTROL_STYLES = css`
   input[readonly] { color: var(--studio-text-secondary); }
   input:user-invalid { border-block-end-color: var(--studio-danger-loud-bg); }
   input[type="file"] { color: var(--studio-text-secondary); font: inherit; }
-  input[type="range"] { inline-size: 140px; accent-color: var(--studio-primary); }
+  input[type="range"] { inline-size: var(--studio-range-width); accent-color: var(--studio-primary); }
 
   select:focus-visible,
   input:focus-visible,
@@ -191,7 +191,7 @@ export const CONTROL_STYLES = css`
     border-radius: var(--studio-radius-pill);
   }
   .segmented button {
-    min-height: var(--studio-control-height-compact);
+    min-block-size: var(--studio-control-height-compact);
     padding-block: 0;
     padding-inline: var(--studio-space-3);
     border: none;
@@ -266,7 +266,7 @@ export const CONTROL_STYLES = css`
     align-items: center;
     justify-content: center;
     gap: var(--studio-space-1);
-    min-height: var(--studio-control-height);
+    min-block-size: var(--studio-control-height);
     padding-block: 0;
     padding-inline: var(--studio-space-4);
     border: none;
@@ -281,7 +281,7 @@ export const CONTROL_STYLES = css`
   }
   .btn:disabled { opacity: 0.5; cursor: not-allowed; }
   .btn-compact {
-    min-height: var(--studio-control-height-compact);
+    min-block-size: var(--studio-control-height-compact);
     padding-block: 0;
     padding-inline: var(--studio-space-3);
   }
@@ -317,10 +317,10 @@ export const CONTROL_STYLES = css`
   .btn-icon:disabled { opacity: 0.4; cursor: not-allowed; }
   .btn-icon:hover:not(:disabled) { background: var(--studio-hover); }
   .btn-icon.danger { color: var(--studio-error); }
-  .btn-icon svg { inline-size: 20px; block-size: 20px; fill: currentColor; }
+  .btn-icon svg { inline-size: var(--studio-icon-size-xl); block-size: var(--studio-icon-size-xl); fill: currentColor; }
   .external-link-icon {
-    inline-size: 14px;
-    block-size: 14px;
+    inline-size: var(--studio-icon-size-sm);
+    block-size: var(--studio-icon-size-sm);
     fill: currentColor;
     flex-shrink: 0;
   }
@@ -343,7 +343,7 @@ export const CONTROL_STYLES = css`
   .quick-action-btn {
     justify-content: flex-start;
     gap: var(--studio-space-2);
-    min-height: var(--studio-control-height);
+    min-block-size: var(--studio-control-height);
     padding-block: var(--studio-space-2);
     padding-inline: var(--studio-space-3);
     border-radius: var(--studio-radius-control);
@@ -352,8 +352,8 @@ export const CONTROL_STYLES = css`
     line-height: var(--studio-line-height-condensed);
   }
   .quick-action-btn svg {
-    inline-size: 18px;
-    block-size: 18px;
+    inline-size: var(--studio-icon-size-lg);
+    block-size: var(--studio-icon-size-lg);
     fill: currentColor;
     flex-shrink: 0;
   }
@@ -396,18 +396,23 @@ export const CONTROL_STYLES = css`
     color: var(--studio-text);
   }
   .combobox-listbox {
-    position: absolute;
-    inset-block-start: calc(100% + var(--studio-space-1));
-    inset-inline: 0;
+    position: fixed;
+    inset: auto;
+    top: var(--combobox-top, 0px);
+    left: var(--combobox-left, 0px);
+    inline-size: var(--combobox-width, var(--studio-field-width));
+    max-inline-size: calc(100vw - var(--studio-space-4));
+    max-block-size: var(--combobox-max-h, var(--studio-combobox-max-h));
     z-index: 45;
-    max-height: 280px;
     margin: 0;
     padding: var(--studio-space-1);
     list-style: none;
     overflow-y: auto;
+    overscroll-behavior: contain;
     border: 1px solid var(--studio-divider);
     border-radius: var(--studio-radius-control);
     background: var(--studio-popup-bg);
+    color: var(--studio-text);
     box-shadow: var(--studio-overlay-shadow);
   }
   .combobox-option {
@@ -415,7 +420,7 @@ export const CONTROL_STYLES = css`
     align-items: center;
     justify-content: space-between;
     gap: var(--studio-space-2);
-    min-height: var(--studio-control-height);
+    min-block-size: var(--studio-control-height);
     padding-block: var(--studio-space-1);
     padding-inline: var(--studio-space-2);
     border-radius: var(--studio-radius-field);

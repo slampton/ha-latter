@@ -549,6 +549,80 @@ export function runStaticGuardrails(
         `[STUDIO DIALOGS] ${item.label} uses target === currentTarget for dialog dismissal; use createDialogBackdropHandlers()`,
       );
     }
+
+    // [STUDIO FOCUS-SAFE & GLOBAL LISTENERS]
+    if (
+      item.relFromFrontend.startsWith("src/views/") ||
+      item.relFromFrontend.startsWith("src/components/")
+    ) {
+      if (
+        /<(?:input[^>]*type="(?:text|search|time|number|password)"|textarea\b)[^>]*\.value=\$\{\s*live\s*\(/.test(
+          item.text,
+        )
+      ) {
+        errors.push(
+          `[STUDIO FOCUS-SAFE] ${item.label} binds text/time/number input .value with live(...); use focusSafe(...)`,
+        );
+      }
+      if (
+        item.relFromFrontend !== "src/lib/lit.ts" &&
+        /\bseenKeys\b/.test(item.text) &&
+        /\brepeat\s*\(/.test(item.text)
+      ) {
+        errors.push(
+          `[STUDIO REPEAT] ${item.label} duplicates seenKeys repeat() deduplication outside src/lib/lit.ts`,
+        );
+      }
+      if (
+        /\b(?:globalThis|window|document)\.addEventListener\s*\(/.test(item.text) &&
+        !/\b(?:registerTransientTimer|registerUiControlHooks|clearComboboxState|cancelActiveSortableDrag)\b/.test(
+          item.text,
+        )
+      ) {
+        errors.push(
+          `[STUDIO GLOBAL LISTENERS] ${item.label} attaches a global event listener without registering disconnect cleanup`,
+        );
+      }
+    }
+
+    // [STUDIO I18N TOASTS] Ban hardcoded English string literals in showToast / formatWsError
+    if (
+      !item.relFromFrontend.startsWith("src/i18n/") &&
+      /\bshowToast\s*\(\s*["'`]/.test(item.text)
+    ) {
+      errors.push(
+        `[STUDIO I18N TOASTS] ${item.label} passes a raw string literal to showToast(); use store.t(...)`,
+      );
+    }
+    if (
+      !item.relFromFrontend.startsWith("src/i18n/") &&
+      /\bformatWsError\s*\([^,]+,\s*["'`]/.test(item.text)
+    ) {
+      errors.push(
+        `[STUDIO I18N TOASTS] ${item.label} passes a raw string literal fallback to formatWsError(); use store.t(...)`,
+      );
+    }
+  }
+
+  // [STUDIO MODAL ERRORS] Every modal dialog file in src/components/dialogs/ and confirm-dialog.ts must render modalError / errorMessage
+  for (const modalRel of [
+    "src/components/controls/confirm-dialog.ts",
+    "src/components/dialogs/color-wheel.ts",
+    "src/components/dialogs/photo-picker-modal.ts",
+    "src/components/dialogs/camera-config-modal.ts",
+    "src/components/dialogs/app-config.ts",
+    "src/components/dialogs/device-modals.ts",
+    "src/components/dialogs/media-import-modal.ts",
+    "src/components/dialogs/photo-edit-modal.ts",
+    "src/components/dialogs/photo-upload-modal.ts",
+    "src/components/dialogs/shortcut-modal.ts",
+  ]) {
+    const entry = sourceEntries.find((e) => e.relFromFrontend === modalRel);
+    if (entry && !/\b(?:modalError|errorMessage)\b/.test(entry.text)) {
+      errors.push(
+        `[STUDIO MODAL ERRORS] ${entry.label} omits modalError/errorMessage rendering (errors would be swallowed while modal is open)`,
+      );
+    }
   }
 
   // Minified-safe runtime checks on built bundles

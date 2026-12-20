@@ -453,18 +453,17 @@ export class StudioWsClient {
       options.onProgress?.(100);
       return {
         ok: true,
-        photo_id: body?.photo_id ? String(body.photo_id) : undefined,
-        filename: body?.filename ? String(body.filename) : undefined,
-        photo:
-          body?.photo && typeof body.photo === "object"
-            ? (body.photo as PhotoItem)
-            : undefined,
-        photo_collections: Array.isArray(body?.photo_collections)
-          ? (body.photo_collections as PhotoCollection[])
-          : undefined,
-        system_wallpapers: Array.isArray(body?.system_wallpapers)
-          ? (body.system_wallpapers as PhotoItem[])
-          : undefined,
+        ...(body?.photo_id ? { photo_id: String(body.photo_id) } : {}),
+        ...(body?.filename ? { filename: String(body.filename) } : {}),
+        ...(body?.photo && typeof body.photo === "object"
+          ? { photo: body.photo as PhotoItem }
+          : {}),
+        ...(Array.isArray(body?.photo_collections)
+          ? { photo_collections: body.photo_collections as PhotoCollection[] }
+          : {}),
+        ...(Array.isArray(body?.system_wallpapers)
+          ? { system_wallpapers: body.system_wallpapers as PhotoItem[] }
+          : {}),
       };
     }
     const errMsg = body?.error

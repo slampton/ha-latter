@@ -452,7 +452,10 @@ def normalize_alarms_summary(val: object, *, strict: bool = False) -> str:
     text = str(val).strip()
     if not text:
         return ""
-    parts = [p.strip() for p in text.split(";")]
+    raw_parts = [p.strip() for p in text.split(";")]
+    parts = [p for p in raw_parts if p] if not strict else raw_parts
+    if not parts:
+        return ""
     if len(parts) > _MAX_ALARM_SLOTS:
         if strict:
             raise ValueError(

@@ -537,7 +537,7 @@ def _format_candidate_item(
     kind_lbl: str,
     telemetry: tuple[bool, int | None, str, str],
 ) -> dict[str, Any]:
-    is_tracker, rssi_int, area_name, scanner = telemetry
+    is_tracker, rssi_int, area_name, _scanner = telemetry
     rssi_str = f" ({rssi_int} dBm)" if rssi_int is not None else ""
     area_str = f" • {area_name}" if area_name else ""
     return {
@@ -548,7 +548,6 @@ def _format_candidate_item(
         "is_tracker": is_tracker,
         "rssi": rssi_int,
         "area_name": area_name,
-        "scanner": scanner,
         "label": f"{title} [{kind_lbl}]{rssi_str}{area_str}",
     }
 

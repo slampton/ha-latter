@@ -3,17 +3,30 @@
  */
 
 import { t } from "../../i18n/index.js";
-import { focusSafe, html, live, nothing, repeat, type TemplateResult } from "../../lib/lit.js";
+import {
+  Directive,
+  directive,
+  focusSafe,
+  html,
+  live,
+  noChange,
+  nothing,
+  PartType,
+  repeat,
+  type ElementPart,
+  type PartInfo,
+  type TemplateResult,
+} from "../../lib/lit.js";
 import { compareLocaleText } from "../../utils/format.js";
 
 export interface ComboboxOptionItem {
   id: string;
-  name?: string;
-  domain?: string;
-  area_name?: string;
-  state_label?: string;
-  state_tone?: string;
-  icon?: string;
+  name?: string | undefined;
+  domain?: string | undefined;
+  area_name?: string | undefined;
+  state_label?: string | undefined;
+  state_tone?: string | undefined;
+  icon?: string | undefined;
 }
 
 export interface EntityComboboxOptions {
@@ -21,16 +34,16 @@ export interface EntityComboboxOptions {
   value: string | null | undefined;
   options: ReadonlyArray<ComboboxOptionItem> | undefined;
   onChange: (entityId: string) => void;
-  onUiChange?: () => void;
-  host?: { requestUpdate(): void } | null;
-  ariaLabel?: string;
-  ariaDescribedBy?: string;
-  placeholder?: string;
-  emptyOptionLabel?: string;
-  allowClear?: boolean;
-  disabled?: boolean;
-  maxResults?: number;
-  overlay?: Readonly<Record<string, string>> | null;
+  onUiChange?: (() => void) | undefined;
+  host?: { requestUpdate(): void } | null | undefined;
+  ariaLabel?: string | undefined;
+  ariaDescribedBy?: string | undefined;
+  placeholder?: string | undefined;
+  emptyOptionLabel?: string | undefined;
+  allowClear?: boolean | undefined;
+  disabled?: boolean | undefined;
+  maxResults?: number | undefined;
+  overlay?: Readonly<Record<string, string>> | null | undefined;
 }
 
 interface ComboboxUiState {
@@ -39,12 +52,153 @@ interface ComboboxUiState {
   activeIndex: number;
 }
 
+interface ComboboxPopoverBinding {
+  listbox: HTMLElement;
+  onReposition: () => void;
+}
+
 const COMBOBOX_STATE = new Map<string, ComboboxUiState>();
+const ACTIVE_POPOVERS = new Map<string, ComboboxPopoverBinding>();
+
+function hidePopoverSafe(el: HTMLElement): void {
+  const popEl = el as HTMLElement & { hidePopover?: () => void };
+  if (typeof popEl.hidePopover === "function") {
+    try {
+      if (!el.matches || el.matches(":popover-open")) {
+        popEl.hidePopover();
+      }
+    } catch {
+      // Ignore environments without Popover API or already-hidden popovers.
+    }
+  }
+}
+
+function showPopoverSafe(el: HTMLElement): void {
+  const popEl = el as HTMLElement & { showPopover?: () => void };
+  if (typeof popEl.showPopover === "function") {
+    try {
+      if (!el.matches || !el.matches(":popover-open")) {
+        popEl.showPopover();
+      }
+    } catch {
+      // Ignore environments without Popover API or disconnected elements.
+    }
+  }
+}
+
+function detachComboboxPopover(id: string): void {
+  const binding = ACTIVE_POPOVERS.get(id);
+  if (!binding) return;
+  ACTIVE_POPOVERS.delete(id);
+  if (typeof globalThis.removeEventListener === "function") {
+    globalThis.removeEventListener("scroll", binding.onReposition, true);
+    globalThis.removeEventListener("resize", binding.onReposition, true);
+  }
+  hidePopoverSafe(binding.listbox);
+}
+
+function positionComboboxPopover(id: string, listbox: HTMLElement): void {
+  if (!listbox.isConnected) {
+    detachComboboxPopover(id);
+    return;
+  }
+  const inputWrap = listbox
+    .closest(".combobox")
+    ?.querySelector(".combobox-input-wrap") as HTMLElement | null;
+  if (!inputWrap || typeof inputWrap.getBoundingClientRect !== "function") {
+    return;
+  }
+  const rect = inputWrap.getBoundingClientRect();
+  const gap = 4;
+  const margin = 8;
+  const vw =
+    typeof globalThis.innerWidth === "number" && globalThis.innerWidth > 0
+      ? globalThis.innerWidth
+      : 1024;
+  const vh =
+    typeof globalThis.innerHeight === "number" && globalThis.innerHeight > 0
+      ? globalThis.innerHeight
+      : 768;
+  const width = Math.min(Math.max(rect.width, 160), Math.max(160, vw - margin * 2));
+  const left = Math.max(margin, Math.min(rect.left, vw - width - margin));
+  const spaceBelow = Math.max(0, vh - rect.bottom - gap - margin);
+  const spaceAbove = Math.max(0, rect.top - gap - margin);
+  const openAbove = spaceBelow < 180 && spaceAbove > spaceBelow;
+  const maxH = Math.max(96, Math.min(280, Math.floor(openAbove ? spaceAbove : spaceBelow)));
+  const estHeight = Math.min(maxH, listbox.scrollHeight > 0 ? listbox.scrollHeight : maxH);
+  const top = openAbove
+    ? Math.max(margin, rect.top - gap - estHeight)
+    : Math.min(Math.max(margin, vh - margin - 48), rect.bottom + gap);
+  listbox.style.setProperty("--combobox-top", `${Math.round(top)}px`);
+  listbox.style.setProperty("--combobox-left", `${Math.round(left)}px`);
+  listbox.style.setProperty("--combobox-width", `${Math.round(width)}px`);
+  listbox.style.setProperty("--combobox-max-h", `${Math.round(maxH)}px`);
+}
+
+class SyncComboboxPopoverDirective extends Directive {
+  private boundId = "";
+
+  constructor(partInfo: PartInfo) {
+    super(partInfo);
+    if (partInfo.type !== PartType.ELEMENT) {
+      throw new Error("syncComboboxPopover() must be used as an element directive");
+    }
+  }
+
+  render(_id: string, _open: boolean): typeof nothing {
+    return nothing;
+  }
+
+  override update(part: ElementPart, [id, open]: [string, boolean]): typeof noChange {
+    const listbox = part.element as HTMLElement | null;
+    if (this.boundId && this.boundId !== id) {
+      detachComboboxPopover(this.boundId);
+    }
+    this.boundId = id;
+    if (!listbox || !open) {
+      detachComboboxPopover(id);
+      if (listbox) {
+        hidePopoverSafe(listbox);
+      }
+      return noChange;
+    }
+
+    const existing = ACTIVE_POPOVERS.get(id);
+    if (!existing || existing.listbox !== listbox) {
+      detachComboboxPopover(id);
+      const onReposition = (): void => {
+        positionComboboxPopover(id, listbox);
+      };
+      ACTIVE_POPOVERS.set(id, { listbox, onReposition });
+      if (typeof globalThis.addEventListener === "function") {
+        globalThis.addEventListener("scroll", onReposition, true);
+        globalThis.addEventListener("resize", onReposition, true);
+      }
+    }
+
+    showPopoverSafe(listbox);
+    positionComboboxPopover(id, listbox);
+    if (typeof queueMicrotask === "function") {
+      queueMicrotask(() => {
+        if (ACTIVE_POPOVERS.get(id)?.listbox === listbox && COMBOBOX_STATE.get(id)?.open) {
+          positionComboboxPopover(id, listbox);
+        }
+      });
+    }
+    return noChange;
+  }
+}
+
+const syncComboboxPopover = directive(SyncComboboxPopoverDirective);
 
 export function clearComboboxState(id?: string): void {
   if (id !== undefined) {
+    detachComboboxPopover(id);
     COMBOBOX_STATE.delete(id);
   } else {
+    for (const activeId of [...ACTIVE_POPOVERS.keys()]) {
+      detachComboboxPopover(activeId);
+    }
     COMBOBOX_STATE.clear();
   }
 }
@@ -202,10 +356,37 @@ export function renderEntityCombobox(opts: EntityComboboxOptions): TemplateResul
     });
   };
 
+  const closeMenu = (
+    sourceEl?: Element | null,
+    options?: { restoreFocus?: boolean; selectText?: boolean },
+  ): void => {
+    if (!ui.open) return;
+    ui.open = false;
+    ui.query = "";
+    detachComboboxPopover(opts.id);
+    const wrap = sourceEl?.closest(".combobox") as HTMLElement | null;
+    const inp = (
+      sourceEl instanceof HTMLInputElement
+        ? sourceEl
+        : wrap?.querySelector("input[role='combobox']")
+    ) as HTMLInputElement | null;
+    if (inp) {
+      inp.value = closedDisplayValue;
+      if (options?.restoreFocus) {
+        inp.focus?.();
+      }
+      if (options?.selectText && closedDisplayValue && typeof inp.select === "function") {
+        inp.select();
+      }
+    }
+    notifyUi(sourceEl ?? wrap);
+  };
+
   const commitSelection = (nextId: string, sourceEl?: Element | null): void => {
     ui.open = false;
     ui.query = "";
     ui.activeIndex = 0;
+    detachComboboxPopover(opts.id);
     if (nextId !== curVal) {
       opts.onChange(nextId);
     }
@@ -295,18 +476,24 @@ export function renderEntityCombobox(opts: EntityComboboxOptions): TemplateResul
       }
       return;
     }
+    if (ev.key === "Tab" && ui.open) {
+      closeMenu(inp);
+      return;
+    }
     if (ev.key === "Escape") {
       if (ui.open) {
         ev.preventDefault();
         ev.stopPropagation();
-        ui.open = false;
-        ui.query = "";
-        inp.value = closedDisplayValue;
-        if (closedDisplayValue && typeof inp.select === "function") {
-          inp.select();
-        }
-        notifyUi(inp);
+        closeMenu(inp, { selectText: true });
       }
+    }
+  };
+
+  const onWrapperKeyDown = (ev: KeyboardEvent): void => {
+    if (ev.key === "Escape" && ui.open) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      closeMenu(ev.currentTarget as Element, { restoreFocus: true });
     }
   };
 
@@ -314,16 +501,13 @@ export function renderEntityCombobox(opts: EntityComboboxOptions): TemplateResul
     const wrap = ev.currentTarget as HTMLElement;
     const rel = ev.relatedTarget as Node | null;
     if (rel && wrap.contains(rel)) {
+      if (rel instanceof Element && rel.classList.contains("combobox-clear") && ui.open) {
+        closeMenu(wrap);
+      }
       return;
     }
     if (ui.open) {
-      ui.open = false;
-      ui.query = "";
-      const inp = wrap.querySelector("input[role='combobox']") as HTMLInputElement | null;
-      if (inp) {
-        inp.value = closedDisplayValue;
-      }
-      notifyUi(wrap);
+      closeMenu(wrap);
     }
   };
 
@@ -334,7 +518,7 @@ export function renderEntityCombobox(opts: EntityComboboxOptions): TemplateResul
       ? closedDisplayValue
       : opts.emptyOptionLabel || t("combobox.placeholder", undefined, opts.overlay));
 
-  return html`<div @focusout=${onFocusOut} class="combobox">
+  return html`<div @focusout=${onFocusOut} @keydown=${onWrapperKeyDown} class="combobox">
     <div class="combobox-input-wrap">
       <input
         type="text"
@@ -360,6 +544,7 @@ export function renderEntityCombobox(opts: EntityComboboxOptions): TemplateResul
         ? html`<button
             type="button"
             aria-label=${t("combobox.clear", undefined, opts.overlay)}
+            @focus=${(ev: Event) => closeMenu(ev.currentTarget as Element)}
             @mousedown=${(ev: MouseEvent) => ev.preventDefault()}
             @click=${(ev: Event) => commitSelection("", ev.currentTarget as Element)}
             class="combobox-clear"
@@ -371,7 +556,9 @@ export function renderEntityCombobox(opts: EntityComboboxOptions): TemplateResul
     <ul
       id=${listboxId}
       role="listbox"
+      popover="manual"
       aria-label=${opts.ariaLabel || t("combobox.placeholder", undefined, opts.overlay)}
+      ${syncComboboxPopover(opts.id, ui.open)}
       class="combobox-listbox${ui.open ? "" : " hidden"}"
     >
       ${ui.open
@@ -426,5 +613,10 @@ export function renderEntityCombobox(opts: EntityComboboxOptions): TemplateResul
               : nothing}`
         : nothing}
     </ul>
+    <span role="status" aria-live="polite" class="sr-only">
+      ${ui.open && matchedItems.length === 0
+        ? t("combobox.no_matches", undefined, opts.overlay)
+        : ""}
+    </span>
   </div>`;
 }

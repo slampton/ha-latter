@@ -136,27 +136,24 @@ def classify_esphome_entity_section(
 
 def _build_esphome_device_meta(
     hass: HomeAssistant, target_device_id: str | None, device_slug: str
-) -> dict[str, str]:
+) -> tuple[dict[str, str], str]:
     dev_meta: dict[str, str] = {
-        "device_id": target_device_id or "",
-        "name": device_slug,
         "node_name": esphome_node_name(hass, target_device_id) or device_slug,
         "model": "ESPHome Node",
-        "manufacturer": "ESPHome",
         "sw_version": "",
         "mac": "",
     }
+    dev_name = device_slug
     if target_device_id and isinstance(
         dev := dr.async_get(hass).async_get(target_device_id), dr.DeviceEntry
     ):
-        dev_meta["name"] = str(dev.name_by_user or dev.name or device_slug)
+        dev_name = str(dev.name_by_user or dev.name or device_slug)
         dev_meta["model"] = str(dev.model or "ESPHome Node")
-        dev_meta["manufacturer"] = str(dev.manufacturer or "ESPHome")
         dev_meta["sw_version"] = str(dev.sw_version or "")
         for _ctype, cval in dev.connections:
             dev_meta["mac"] = str(cval)
             break
-    return dev_meta
+    return dev_meta, dev_name
 
 
 def _format_entity_item(
@@ -211,7 +208,6 @@ def _format_entity_item(
         "state": state_val,
         "unit": str(attrs.get("unit_of_measurement") or ""),
         "device_class": dev_class,
-        "category": str(cat.value if cat else "primary"),
         "options": list(attrs.get("options") or []),
         "min": attrs.get("min"),
         "max": attrs.get("max"),
@@ -228,12 +224,12 @@ def get_esphome_device_entities(
     """Inspect and semantically group all enabled entities of the bound ESPHome device."""
     bound_dev = get_bound_esphome_device(hass, esphome_device_id)
     target_device_id = bound_dev.id if bound_dev is not None else None
-    dev_meta = _build_esphome_device_meta(hass, target_device_id, device_slug)
+    dev_meta, dev_name = _build_esphome_device_meta(hass, target_device_id, device_slug)
 
     sections_map: dict[str, list[dict[str, Any]]] = {
         sec_id: [] for sec_id, _title in UNIVERSAL_SECTION_META
     }
-    dev_prefix = dev_meta["name"].strip()
+    dev_prefix = dev_name.strip()
     slug_words = device_slug.strip().replace("_", " ").replace("-", " ")
     object_prefixes = tuple(
         sorted({p for p in (slugify(dev_prefix), slugify(device_slug)) if p}, key=len, reverse=True)

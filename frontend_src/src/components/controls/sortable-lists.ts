@@ -28,6 +28,7 @@ function detachDragKeyCancel(session: ActiveDragSession | null): void {
 }
 
 export function cancelActiveSortableDrag(): void {
+  SORTABLE_LIVE_STATUS.clear();
   if (!activeDrag) return;
   const session = activeDrag;
   activeDrag = null;
@@ -95,7 +96,7 @@ function attachDragHandleHandlers(opts: {
   idx: number;
   total: number;
   itemLabel: string;
-  overlay?: Readonly<Record<string, string>> | null;
+  overlay?: Readonly<Record<string, string>> | null | undefined;
   onReorder: (fromIndex: number, toIndex: number) => void;
 }) {
   const cancelSession = (handleEl: HTMLElement | null, pointerId: number): void => {
@@ -263,7 +264,7 @@ function triggerKeyboardMoveWithFocusRestore(opts: {
   fromIndex: number;
   toIndex: number;
   total: number;
-  overlay?: Readonly<Record<string, string>> | null;
+  overlay?: Readonly<Record<string, string>> | null | undefined;
   onReorder: (fromIndex: number, toIndex: number) => void;
 }): void {
   const root =
@@ -300,15 +301,15 @@ export interface SortableListOptions<T> {
   items: readonly T[];
   getKey: (item: T, index: number) => string;
   getLabel: (item: T, index: number) => string;
-  renderHeader?: (item: T, index: number) => unknown;
+  renderHeader?: ((item: T, index: number) => unknown) | undefined;
   renderContent: (item: T, index: number) => unknown;
-  renderActions?: (item: T, index: number) => unknown;
+  renderActions?: ((item: T, index: number) => unknown) | undefined;
   onReorder: (fromIndex: number, toIndex: number) => void;
-  ariaLabel?: string;
-  rowClass?: string | ((item: T, index: number) => string);
-  canMoveItem?: (item: T, index: number) => boolean;
-  emptyState?: TemplateResult | string;
-  overlay?: Readonly<Record<string, string>> | null;
+  ariaLabel?: string | undefined;
+  rowClass?: string | ((item: T, index: number) => string) | undefined;
+  canMoveItem?: ((item: T, index: number) => boolean) | undefined;
+  emptyState?: TemplateResult | string | undefined;
+  overlay?: Readonly<Record<string, string>> | null | undefined;
 }
 
 export function renderSortableList<T>(opts: SortableListOptions<T>): TemplateResult {
@@ -330,14 +331,6 @@ export function renderSortableList<T>(opts: SortableListOptions<T>): TemplateRes
     </div>`;
   }
 
-  const seenKeys = new Map<string, number>();
-  const uniqueKeys = opts.items.map((item, idx) => {
-    const raw = String(opts.getKey(item, idx));
-    const prevCount = seenKeys.get(raw) ?? 0;
-    seenKeys.set(raw, prevCount + 1);
-    return prevCount === 0 ? raw : `${raw}__dup_${prevCount}`;
-  });
-
   return html`<div
     id=${opts.id}
     data-sortable-list=${opts.id}
@@ -347,9 +340,9 @@ export function renderSortableList<T>(opts: SortableListOptions<T>): TemplateRes
   >
     ${repeat(
       opts.items,
-      (_item, idx) => uniqueKeys[idx] ?? String(idx),
+      (item, idx) => String(opts.getKey(item, idx)),
       (item, idx) => {
-        const key = uniqueKeys[idx] ?? String(idx);
+        const key = String(opts.getKey(item, idx));
         const label = opts.getLabel(item, idx);
         const movable = opts.canMoveItem ? opts.canMoveItem(item, idx) : true;
         const extraCls =
@@ -478,11 +471,11 @@ export interface PillListItem {
 
 export interface PillListOptions {
   id: string;
-  ariaLabel?: string;
+  ariaLabel?: string | undefined;
   items: readonly PillListItem[];
   onToggle: (token: string, nextEnabled: boolean) => void;
-  onReorder?: (fromEnabledIndex: number, toEnabledIndex: number) => void;
-  overlay?: Readonly<Record<string, string>> | null;
+  onReorder?: ((fromEnabledIndex: number, toEnabledIndex: number) => void) | undefined;
+  overlay?: Readonly<Record<string, string>> | null | undefined;
 }
 
 export function renderPillList(opts: PillListOptions): TemplateResult {

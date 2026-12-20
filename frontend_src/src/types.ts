@@ -229,6 +229,7 @@ export interface BleAreaSignatureSummary {
 
 export interface SystemDeviceEntry {
   subentry_id: string;
+  device_config_rev?: number;
   device_slug: string;
   title: string;
   model_label: string;
@@ -258,6 +259,8 @@ export interface SystemDeviceEntry {
   ip_address: string;
   has_ble: boolean;
   ble_tracked: boolean;
+  ble_winning_rssi?: number | null;
+  ble_winning_distance_m?: number | null;
   ble_beacon_mode?: string;
   display_power_state?: number | null;
   ble_transmitter_state?: string;
@@ -338,7 +341,6 @@ export interface SystemConfig {
   calendar_entities: string[];
   custom_colors: CustomColor[];
   doorbell_noise_reduction: "strong" | "light" | "off" | string;
-  ignored_discovered_devices?: string[];
   area_pinned_entities?: Record<string, string[]>;
   ble_attenuation?: number;
   ble_max_radius_m?: number;
@@ -438,7 +440,6 @@ export interface EspHomeEntityItem {
   device_command?: string;
   unit?: string;
   device_class?: string;
-  category?: string;
   options?: string[];
   min?: number;
   max?: number;
@@ -453,8 +454,6 @@ interface EspHomeSection {
 
 interface EspHomeInspector {
   device?: {
-    id?: string;
-    name?: string;
     node_name?: string;
     model?: string;
     sw_version?: string;
@@ -472,13 +471,10 @@ export interface PhotoCollection {
 export interface PhotoItem {
   id: string;
   name: string;
-  filename?: string;
   thumb_url?: string;
   orig_url?: string;
-  active?: boolean;
   deletable?: boolean;
   kind?: "preset" | "dynamic_preset" | "uploaded" | string;
-  scope?: "device" | "system" | string;
   width?: number;
   height?: number;
   crop?: PhotoCrop;
@@ -531,7 +527,6 @@ interface AreaFusionSensorChoice {
   name: string;
   state?: string;
   device_class?: string;
-  opt_in_only?: boolean;
 }
 
 export interface AreaIlluminanceSensorChoice {
@@ -541,7 +536,6 @@ export interface AreaIlluminanceSensorChoice {
   lux_display?: string;
   available?: boolean;
   unit?: string;
-  has_statistics?: boolean;
   area_id?: string;
   area_name?: string;
 }
@@ -744,15 +738,10 @@ export interface StudioStatePayload {
   live: LiveDeviceTelemetry;
   update_check?: { checked: number; available: number };
   collection?: { id: string; name: string };
-  deleted_collection_id?: string;
   photo?: PhotoItem;
   bulk_result?: BulkPhotoUpdateResult;
-  deleted_photo_id?: string;
   import_result?: MediaImportResult;
-  removed?: boolean;
-  removed_subentry_id?: string;
   adopted_subentry_id?: string;
-  adopted_esphome_device_id?: string;
 }
 
 export interface BleSurveyDeltaEvent {
@@ -761,6 +750,4 @@ export interface BleSurveyDeltaEvent {
   ble_packets_seen?: number;
   ble_closest_proxy?: string;
   ble_survey_rows?: BleSurveyRow[];
-  ble_area_signatures?: BleAreaSignatureSummary[];
-  area_presence_grid?: AreaPresenceRow[];
 }

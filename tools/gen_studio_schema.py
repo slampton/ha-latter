@@ -166,10 +166,26 @@ def validate_contracts(
     studio_contract = studio_data["studio_contract"]
     if not isinstance(studio_contract, dict) or not isinstance(studio_contract.get("studio_rev"), int):
         raise ValueError("studio_contract.json['studio_contract']['studio_rev'] must be an integer")
-    for list_key in ("allowed_device_actions", "system_commands", "device_commands", "group_drift_exempt_keys"):
+    for list_key in (
+        "allowed_device_actions",
+        "system_commands",
+        "device_commands",
+        "admin_ui_only_commands",
+        "group_drift_exempt_keys",
+    ):
         vals = studio_contract.get(list_key)
         if not isinstance(vals, list) or not vals or not all(isinstance(v, str) and v for v in vals):
             raise ValueError(f"studio_contract.json['studio_contract'][{list_key!r}] must be a non-empty string list")
+    all_cmds = set(studio_contract["system_commands"]) | set(studio_contract["device_commands"])
+    admin_only = studio_contract["admin_ui_only_commands"]
+    if len(set(admin_only)) != len(admin_only):
+        raise ValueError("studio_contract.json['studio_contract']['admin_ui_only_commands'] contains duplicates")
+    unknown_admin_only = sorted(set(admin_only) - all_cmds)
+    if unknown_admin_only:
+        raise ValueError(
+            "studio_contract.json['studio_contract']['admin_ui_only_commands'] contains unknown commands: "
+            f"{unknown_admin_only}"
+        )
 
     if not isinstance(studio_data["ha_services"], dict) or not studio_data["ha_services"]:
         raise ValueError("studio_contract.json['ha_services'] must be a non-empty object")
@@ -338,6 +354,10 @@ def build_typescript_schema(
         "export type DeviceWsCommand = (typeof DEVICE_WS_COMMAND_LIST)[number];",
         "",
         "export const DEVICE_WS_COMMANDS: ReadonlySet<string> = new Set(DEVICE_WS_COMMAND_LIST);",
+        "",
+        "export const ADMIN_UI_ONLY_COMMANDS: ReadonlySet<string> = new Set([",
+        *(f"  {_ts_json(str(cmd))}," for cmd in studio_contract["admin_ui_only_commands"]),
+        "]);",
         "",
         "export const GROUP_DRIFT_EXEMPT_KEYS: ReadonlySet<string> = new Set([",
         *(f"  {_ts_json(str(key))}," for key in studio_contract["group_drift_exempt_keys"]),

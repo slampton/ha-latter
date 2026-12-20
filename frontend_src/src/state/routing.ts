@@ -313,10 +313,18 @@ export function onActiveDeviceChangedOp(
     store.worldClockRowKeys = [];
     store.overviewAlarmsOpen = false;
     store.appConfigModal = { open: false, app: null };
+    store.cancelTransientTimer("pinned_grid_drag");
     store.pinnedActivePage = 0;
     store.pinnedExtraPages = 0;
     store.cameraConfigModal = { ...store.cameraConfigModal, open: false };
     store.photoPickerModal = emptyPhotoPickerModalState();
+    if (store.photoUploadModal.onComplete || store.photoUploadModal.onCancel) {
+      store.photoUploadModal = {
+        ...store.photoUploadModal,
+        onComplete: null,
+        onCancel: null,
+      };
+    }
     store.shortcutModal = { ...store.shortcutModal, open: false };
     store.cancelTransientTimer("shortcut_icon_search");
     store.saveGroupModal = { ...store.saveGroupModal, open: false, busy: false };

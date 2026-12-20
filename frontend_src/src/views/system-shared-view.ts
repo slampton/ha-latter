@@ -57,23 +57,23 @@ function findCatalogChoice(
   return choices.find((c) => c.id === clean);
 }
 
-function formatAreaDomainBadge(domain: string): string {
+function formatAreaDomainBadge(store: StudioStore, domain: string): string {
   switch (domain) {
     case "scene":
-      return "Scene";
+      return store.t("shared.area_domain_scene");
     case "light":
-      return "Light";
+      return store.t("shared.area_domain_light");
     case "cover":
-      return "Blind";
+      return store.t("shared.area_domain_cover");
     case "fan":
-      return "Fan";
+      return store.t("shared.area_domain_fan");
     case "switch":
     case "input_boolean":
-      return "Switch";
+      return store.t("shared.area_domain_switch");
     case "climate":
-      return "Climate";
+      return store.t("shared.area_domain_climate");
     case "media_player":
-      return "Speaker";
+      return store.t("shared.area_domain_media_player");
     default:
       return domain;
   }
@@ -389,6 +389,7 @@ export function renderSystemSharedView(store: StudioStore): TemplateResult {
           subtitle: store.t("shared.cameras_subtitle"),
           headerActions: html`<button
             type="button"
+            ?disabled=${cameras.length >= 10}
             @click=${() => store.entity.addStringListRow("camera_entities", "", 10)}
             class="btn btn-secondary btn-compact"
           >
@@ -688,7 +689,7 @@ export function renderSystemSharedView(store: StudioStore): TemplateResult {
                             <span>${meta?.name || eid}</span>
                             ${dom
                               ? html`<span class="hub-slot-meta">
-                                  <span class="chip">${formatAreaDomainBadge(dom)}</span>
+                                  <span class="chip">${formatAreaDomainBadge(store, dom)}</span>
                                 </span>`
                               : nothing}
                           </div>`;
@@ -723,7 +724,7 @@ export function renderSystemSharedView(store: StudioStore): TemplateResult {
                               value=${e.id}
                               .selected=${live(e.id === pendingEntId)}
                             >
-                              ${`${e.name} (${formatAreaDomainBadge(e.domain)})`}
+                              ${`${e.name} (${formatAreaDomainBadge(store, e.domain)})`}
                             </option>`,
                           )}
                         </select>

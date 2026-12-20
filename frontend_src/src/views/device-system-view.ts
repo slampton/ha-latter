@@ -283,6 +283,12 @@ export function renderDeviceSystemView(store: StudioStore): TemplateResult {
   const findBatteryState = (key: string): string => findSectionState(batteryItems, key);
 
   const winRow = (curDevEntry?.ble_survey_rows || []).find((r) => r.is_winner);
+  const bleWinningRssi =
+    curDevEntry?.ble_winning_rssi !== null && curDevEntry?.ble_winning_rssi !== undefined
+      ? Number(curDevEntry.ble_winning_rssi)
+      : winRow && winRow.effective_rssi !== null && winRow.effective_rssi !== undefined
+        ? Number(winRow.effective_rssi)
+        : null;
   let signalText = store.t("common.unknown");
   if (!isBleOnly) {
     if (curDevEntry?.wifi_rssi !== null && curDevEntry?.wifi_rssi !== undefined) {
@@ -297,8 +303,8 @@ export function renderDeviceSystemView(store: StudioStore): TemplateResult {
           : rawWifi;
       }
     }
-  } else if (winRow && winRow.effective_rssi !== null) {
-    signalText = `${fmtNumber(winRow.effective_rssi, store.hass, 0)} dBm`;
+  } else if (bleWinningRssi !== null && Number.isFinite(bleWinningRssi)) {
+    signalText = `${fmtNumber(bleWinningRssi, store.hass, 0)} dBm`;
   }
 
   const hasBattery = Boolean(

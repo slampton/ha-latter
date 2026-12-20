@@ -214,9 +214,17 @@ export function abortActivePhotoUploadOp(): void {
   }
 }
 
+export function bumpMediaBrowseSeqOp(): void {
+  mediaBrowseSeq += 1;
+}
+
 export function openPhotoUploadModalOp(
   store: StudioStoreContext,
-  options?: { defaultCollectionId?: string; onComplete?: (uploadedIds: string[]) => void },
+  options?: {
+    defaultCollectionId?: string;
+    onComplete?: (uploadedIds: string[]) => void;
+    onCancel?: () => void;
+  },
 ): void {
   store.modalError = "";
   revokeStagedUrls(store.photoUploadModal.files);
@@ -228,15 +236,20 @@ export function openPhotoUploadModalOp(
     open: true,
     collectionId: defaultCol,
     onComplete: options?.onComplete ?? null,
+    onCancel: options?.onCancel ?? null,
   };
   store.host.requestUpdate();
 }
 
 export function closePhotoUploadModalOp(store: StudioStoreContext): void {
   if (store.photoUploadModal.uploading || store.photoUploadModal.creatingCollection) return;
+  const onCancel = store.photoUploadModal.onCancel;
   store.modalError = "";
   revokeStagedUrls(store.photoUploadModal.files);
   store.photoUploadModal = emptyPhotoUploadModalState();
+  if (onCancel) {
+    onCancel();
+  }
   store.host.requestUpdate();
 }
 
@@ -341,8 +354,8 @@ export async function uploadAllStagedPhotosOp(store: StudioStoreContext): Promis
         file: item.file,
         name: item.name.trim() || derivePhotoBaseName(item.file.name),
         crop: normalizePhotoCrop(item.crop),
-        collectionId: colId || undefined,
-        signal: controller?.signal,
+        ...(colId ? { collectionId: colId } : {}),
+        ...(controller?.signal ? { signal: controller.signal } : {}),
         onProgress: (pct) => {
           store.photoUploadModal = {
             ...store.photoUploadModal,
@@ -362,10 +375,11 @@ export async function uploadAllStagedPhotosOp(store: StudioStoreContext): Promis
         activeIndex: Math.min(store.photoUploadModal.activeIndex, Math.max(0, remaining.length - 1)),
       };
       if (store.state && res.system_wallpapers) {
+        const nextCollections = res.photo_collections ?? store.state.photo_collections;
         store.state = {
           ...store.state,
           system_wallpapers: res.system_wallpapers,
-          photo_collections: res.photo_collections ?? store.state.photo_collections,
+          ...(nextCollections !== undefined ? { photo_collections: nextCollections } : {}),
         };
       }
     }
@@ -390,7 +404,7 @@ export async function uploadAllStagedPhotosOp(store: StudioStoreContext): Promis
       uploading: false,
     };
     store.host.requestUpdate();
-    store.showToast(formatWsError(err, "Photo upload failed"), true);
+    store.showToast(formatWsError(err, store.t("photo_upload.upload_failed")), true);
   } finally {
     if (activeUploadAbortController === controller) {
       activeUploadAbortController = null;
@@ -464,7 +478,7 @@ export async function savePhotoEditModalOp(store: StudioStoreContext): Promise<v
   } catch (err) {
     store.photoEditModal = { ...store.photoEditModal, busy: false };
     store.host.requestUpdate();
-    store.showToast(formatWsError(err, "Could not update photo"), true);
+    store.showToast(formatWsError(err, store.t("photos.update_photo_failed")), true);
   }
 }
 
@@ -489,7 +503,7 @@ export async function createPhotoCollectionOp(
     const createdId = String(res?.collection?.id || "").trim();
     return createdId || null;
   } catch (err) {
-    store.showToast(formatWsError(err, "Could not create collection"), true);
+    store.showToast(formatWsError(err, store.t("photos.create_collection_failed")), true);
     return null;
   }
 }
@@ -538,7 +552,7 @@ export async function renamePhotoCollectionOp(
     if (res) store.ingestPayload(res, false);
     store.showToast(store.t("photos.renamed_collection_toast", { name }));
   } catch (err) {
-    store.showToast(formatWsError(err, "Could not rename collection"), true);
+    store.showToast(formatWsError(err, store.t("photos.rename_collection_failed")), true);
   }
 }
 
@@ -572,7 +586,7 @@ export function requestDeletePhotoCollectionOp(
         if (res) store.ingestPayload(res, false);
         store.showToast(store.t("photos.deleted_collection_toast"));
       } catch (err) {
-        store.showToast(formatWsError(err, "Could not delete collection"), true);
+        store.showToast(formatWsError(err, store.t("photos.delete_collection_failed")), true);
       }
     },
   });
@@ -604,7 +618,7 @@ export async function deletePhotoOp(store: StudioStoreContext, photoId: string):
     if (res) store.ingestPayload(res, false);
     store.showToast(store.t("photos.deleted_photo_toast"));
   } catch (err) {
-    store.showToast(formatWsError(err, "Could not delete photo"), true);
+    store.showToast(formatWsError(err, store.t("photos.delete_photo_failed")), true);
   }
 }
 
@@ -656,7 +670,7 @@ export async function bulkUpdatePhotosOp(
         : store.t("photos.bulk_updated_toast", { count: updatedCount }),
     );
   } catch (err) {
-    store.showToast(formatWsError(err, "Could not update selected photos"), true);
+    store.showToast(formatWsError(err, store.t("photos.bulk_update_failed")), true);
   }
 }
 
@@ -726,7 +740,7 @@ export async function browseMediaFolderOp(
     store.mediaImportModal = {
       ...store.mediaImportModal,
       loading: false,
-      error: formatWsError(err, "Could not browse Home Assistant Media"),
+      error: formatWsError(err, store.t("media_import.browse_failed")),
     };
   }
   store.host.requestUpdate();
@@ -796,7 +810,7 @@ export async function importSelectedMediaOp(store: StudioStoreContext): Promise<
   } catch (err) {
     store.mediaImportModal = { ...store.mediaImportModal, importing: false };
     store.host.requestUpdate();
-    store.showToast(formatWsError(err, "Media import failed"), true);
+    store.showToast(formatWsError(err, store.t("media_import.import_failed")), true);
   }
 }
 
@@ -828,6 +842,11 @@ export async function setDevicePhotoPoolOp(
   if (options.shuffle !== undefined) payload.shuffle = options.shuffle;
 
   try {
+    await store.entity.flushDeviceBucket(targetSubentryId);
+    const expectedRev = store.getKnownDeviceConfigRev(targetSubentryId);
+    if (expectedRev > 0) {
+      payload.expected_config_rev = expectedRev;
+    }
     const res = await store.ws.runDeviceCommand(
       targetSubentryId,
       "set_device_photo_pool",
@@ -843,7 +862,7 @@ export async function setDevicePhotoPoolOp(
     }
     return true;
   } catch (err) {
-    store.showToast(formatWsError(err, "Could not update photo pool"), true);
+    store.showToast(formatWsError(err, store.t("photos.pool_update_failed")), true);
     return false;
   }
 }
@@ -924,7 +943,7 @@ export async function applyPhotoPickerModalOp(store: StudioStoreContext): Promis
 
   const cfg = store.state?.config || {};
   const currentCycle = Number(
-    isScreensaver ? cfg.screensaver_cycle_minutes ?? 15 : cfg.wallpaper_cycle_minutes ?? 0,
+    isScreensaver ? cfg.screensaver_cycle_minutes ?? 5 : cfg.wallpaper_cycle_minutes ?? 0,
   );
   const wireMode: Exclude<PhotoPoolMode, "off"> =
     modal.mode === "collection"
@@ -932,22 +951,26 @@ export async function applyPhotoPickerModalOp(store: StudioStoreContext): Promis
       : cleanSelectedIds.length === 1
         ? "single"
         : "custom";
-  // Picking 1 photo sets a static image (0 min); picking a Collection or 2+ photos defaults to 15 min if off.
+  // Picking 1 photo sets a static image (0 min); picking a Collection or 2+ photos defaults to 5 min (screensaver) / 15 min (wallpaper) if off.
   const nextCycle =
     wireMode === "single"
       ? 0
       : currentCycle > 0
         ? currentCycle
-        : 15;
+        : isScreensaver
+          ? 5
+          : 15;
 
   const ok = await setDevicePhotoPoolOp(store, {
     target: modal.target,
     mode: wireMode,
-    sourceId: wireMode === "single" ? cleanSelectedIds[0] : undefined,
-    collectionId: wireMode === "collection" ? modal.collectionId : undefined,
-    photoIds: wireMode === "custom" ? cleanSelectedIds : undefined,
+    ...(wireMode === "single" && cleanSelectedIds[0] !== undefined
+      ? { sourceId: cleanSelectedIds[0] }
+      : {}),
+    ...(wireMode === "collection" ? { collectionId: modal.collectionId } : {}),
+    ...(wireMode === "custom" ? { photoIds: cleanSelectedIds } : {}),
     cycleMinutes: nextCycle,
-    shuffle: isScreensaver ? Boolean(cfg.screensaver_shuffle) : undefined,
+    ...(isScreensaver ? { shuffle: Boolean(cfg.screensaver_shuffle) } : {}),
   });
 
   if (ok) {

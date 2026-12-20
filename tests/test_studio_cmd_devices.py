@@ -25,7 +25,7 @@ async def test_studio_rev_mismatch_on_all_read_and_mutation_endpoints(
     hass: Any, setup_latter_hub: Any
 ) -> None:
     """Verify mandatory studio_rev schema validation, non-admin rejection, and studio_rev_mismatch on all 9 WS endpoints."""
-    assert STUDIO_REV == 72
+    assert STUDIO_REV == 73
     entry, _sys_obj, coord = await setup_latter_hub(hass)
     ensure_area(hass, "Living Room", area_id="living_room")
 
@@ -148,7 +148,7 @@ async def test_discovered_latter_devices_and_add_latter_device_command(
     assert [d["esphome_device_id"] for d in st_ignored["ignored_latter_devices"]] == [
         unbound_dev.id
     ]
-    assert unbound_dev.id in st_ignored["system_config"]["ignored_discovered_devices"]
+    assert "ignored_discovered_devices" not in st_ignored["system_config"]
 
     await call_ws(
         hass,

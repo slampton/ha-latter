@@ -16,7 +16,6 @@ import {
   canPlaceTile,
   deletePageAndShift,
   findFirstOpenSlot,
-  maxSpanAt,
   moveOrSwapTile,
   normalizePinnedPageTitles,
   packLayoutToGrid,
@@ -296,10 +295,6 @@ describe("2D Pinned Tile-Grid Solver (utils/tile-grid.ts)", () => {
     assert.equal(canPlaceTile(resolved, 0, 0, 0, 0, 2, 2, 3, 3), true); // excluding A
     assert.equal(canPlaceTile(resolved, 0, 0, 0, 0, 3, 1, 3, 3), false); // hits B
     assert.equal(canPlaceTile(resolved, -1, 0, 2, 2, 2, 1, 3, 3), false); // OOB
-
-    assert.deepEqual(maxSpanAt(resolved, 0, 0, 0, 0, 3, 3), { maxColSpan: 2, maxRowSpan: 2 });
-    assert.deepEqual(maxSpanAt(resolved, -1, 0, 0, 0, 3, 3), { maxColSpan: 0, maxRowSpan: 0 });
-    assert.deepEqual(maxSpanAt(resolved, -1, 0, 1, 1, 3, 3), { maxColSpan: 2, maxRowSpan: 2 });
   });
 
   it("moves tiles to open slots, swaps cleanly with single blockers, and rejects multi-blocker or overlapping swaps", () => {

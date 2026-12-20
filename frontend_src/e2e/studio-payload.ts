@@ -1,5 +1,5 @@
 /**
- * `STUDIO_REV = 59` `StudioStatePayload` Builder for Playwright E2E.
+ * `STUDIO_REV = 73` `StudioStatePayload` Builder for Playwright E2E.
  *
  * Separated from `studio-fixtures.ts` to keep fixture definitions and payload assembly modular.
  */
@@ -24,7 +24,6 @@ function buildSystemControls(hub: MockHubState): SharedControlItem[] {
       const raw = d.config[prefKey];
       const state = typeof raw === "boolean" ? (raw ? "on" : "off") : String(raw ?? "");
       return {
-        subentry_id: d.entry.subentry_id,
         device_slug: d.entry.device_slug,
         device_group: d.entry.device_group,
         is_online: d.entry.is_online,
@@ -40,6 +39,7 @@ function buildSystemControls(hub: MockHubState): SharedControlItem[] {
       pref_key: "do_not_disturb",
       section: "power",
       section_title: "Power",
+      subgroup: "notifications",
       name: "Do not disturb",
       domain: "switch",
       state: "off",
@@ -50,6 +50,7 @@ function buildSystemControls(hub: MockHubState): SharedControlItem[] {
       pref_key: "wake_word_mode",
       section: "audio",
       section_title: "Audio",
+      subgroup: "voice",
       name: "Wake word mode",
       domain: "select",
       options: ["Always On", "Docked Only", "Disabled"],
@@ -60,6 +61,7 @@ function buildSystemControls(hub: MockHubState): SharedControlItem[] {
       pref_key: "auto_brightness_mode",
       section: "display",
       section_title: "Display",
+      subgroup: "brightness",
       name: "Auto brightness mode",
       domain: "select",
       options: ["Disabled", "Sun Synchronized", "Time Schedule", "Ambient Light"],
@@ -70,7 +72,8 @@ function buildSystemControls(hub: MockHubState): SharedControlItem[] {
       pref_key: "glass_style",
       section: "display",
       section_title: "Display",
-      name: "Glass Style",
+      subgroup: "colors",
+      name: "Glass style",
       domain: "select",
       options: ["Auto", "Clear", "Dark"],
       targets: makeTargets("glass_style"),
@@ -80,6 +83,7 @@ function buildSystemControls(hub: MockHubState): SharedControlItem[] {
       pref_key: "area_categories",
       section: "interface",
       section_title: "Interface",
+      subgroup: "interface",
       name: "Area control categories",
       domain: "pills",
       min: 1,
@@ -105,28 +109,38 @@ export function buildPayloadFromHub(
   const activeId =
     requestedSubentryId && hub.devices[requestedSubentryId]
       ? requestedSubentryId
-      : hub.deviceOrder[0] || "sub_desk";
-  const rec = hub.devices[activeId]!;
+      : hub.deviceOrder[0] || "";
+  const rec = activeId ? hub.devices[activeId] : undefined;
   const systemDevices = hub.deviceOrder
     .map((id) => hub.devices[id])
     .filter((d): d is MockDeviceRecord => Boolean(d))
-    .map((d) => ({
-      ...structuredClone(d.entry),
-      is_current: d.entry.subentry_id === activeId,
-    }));
+    .map((d) => {
+      const winRow = (d.entry.ble_survey_rows || []).find((r) => r.is_winner);
+      return {
+        ...structuredClone(d.entry),
+        device_config_rev: d.deviceConfigRev,
+        ble_winning_rssi:
+          winRow && typeof winRow.effective_rssi === "number"
+            ? Math.round(winRow.effective_rssi)
+            : null,
+        ble_winning_distance_m:
+          winRow && typeof winRow.distance_m === "number" ? winRow.distance_m : null,
+        is_current: d.entry.subentry_id === activeId,
+      };
+    });
 
   return {
     type: "state",
-    subentry_id: activeId,
-    title: rec.entry.title,
+    subentry_id: rec ? activeId : "",
+    title: rec ? rec.entry.title : "",
     version: "0.9.0",
     studio_rev: hub.studioRev,
     system_config_rev: hub.systemConfigRev,
-    device_config_rev: rec.deviceConfigRev,
+    device_config_rev: rec ? rec.deviceConfigRev : 0,
     system_info: {
-      ha_version: "2026.11.2",
+      ha_version: "2026.12.2",
       integration_version: "0.9.0",
-      min_firmware_core_rev: 2026112402,
+      min_firmware_core_rev: 2026121901,
       studio_rev: hub.studioRev,
     },
     internal_logs: includeLogs
@@ -294,11 +308,11 @@ export function buildPayloadFromHub(
         ],
       },
     },
-    capabilities: structuredClone(rec.capabilities),
-    config: structuredClone(rec.config),
-    device_prefs: buildDevicePrefsForRecord(rec),
+    capabilities: rec ? structuredClone(rec.capabilities) : {},
+    config: rec ? structuredClone(rec.config) : {},
+    device_prefs: rec ? buildDevicePrefsForRecord(rec) : [],
     quick_actions:
-      rec.entry.kind === "ble_tag"
+      !rec || rec.entry.kind === "ble_tag"
         ? []
         : [
             {
@@ -316,9 +330,11 @@ export function buildPayloadFromHub(
               state: rec.entry.is_online ? "unknown" : "unavailable",
             },
             {
-              key: "activate_screensaver",
-              device_command: "activate_screensaver",
-              label: "Activate screensaver",
+              key: rec.live.screensaver_active ? "deactivate_screensaver" : "activate_screensaver",
+              device_command: rec.live.screensaver_active
+                ? "deactivate_screensaver"
+                : "activate_screensaver",
+              label: rec.live.screensaver_active ? "Exit screensaver" : "Activate screensaver",
               domain: "button",
               state: rec.entry.is_online ? "unknown" : "unavailable",
             },
@@ -332,11 +348,11 @@ export function buildPayloadFromHub(
             },
           ],
     speaker_volume:
-      rec.entry.kind === "ble_tag"
+      !rec || rec.entry.kind === "ble_tag"
         ? null
         : {
-            entity_id: `number.${rec.entry.device_slug}_speaker_volume`,
-            domain: "number",
+            entity_id: `media_player.${rec.nodeName}_media_player`,
+            domain: "media_player",
             name: "Speaker volume",
             state: rec.entry.is_online ? "65" : "unavailable",
             min: 0,
@@ -344,56 +360,66 @@ export function buildPayloadFromHub(
             step: 5,
             unit: "%",
           },
-    esphome: {
-      device: {
-        id: `esp_${rec.nodeName}`,
-        name: rec.entry.title,
-        node_name: rec.nodeName,
-        model: rec.entry.model_label,
-        sw_version: rec.swVersion,
-        mac: rec.mac,
-      },
-      sections:
-        rec.entry.kind === "ble_tag"
-          ? []
-          : [
-              {
-                id: "network",
-                title: "Network",
-                items: [
+    esphome: rec
+      ? {
+          device: {
+            node_name: rec.nodeName,
+            model: rec.entry.model_label,
+            sw_version: rec.swVersion,
+            mac: rec.mac,
+          },
+          sections:
+            rec.entry.kind === "ble_tag"
+              ? []
+              : [
                   {
-                    entity_id: `update.${rec.nodeName}_firmware`,
-                    domain: "update",
-                    name: "Firmware",
-                    state: "off",
+                    id: "network",
+                    title: "Network",
+                    items: [
+                      {
+                        entity_id: `update.${rec.nodeName}_firmware`,
+                        domain: "update",
+                        name: "Firmware",
+                        state: "off",
+                      },
+                    ],
+                  },
+                  {
+                    id: "voice",
+                    title: "Voice",
+                    items: [
+                      {
+                        entity_id: `select.${rec.nodeName}_wake_word`,
+                        domain: "select",
+                        key: "wake_word",
+                        name: "Wake word",
+                        state: "Okay Nabu",
+                        options: ["Okay Nabu", "Hey Jarvis"],
+                      },
+                    ],
                   },
                 ],
-              },
-              {
-                id: "voice",
-                title: "Voice",
-                items: [
-                  {
-                    entity_id: `select.${rec.nodeName}_wake_word`,
-                    domain: "select",
-                    key: "wake_word",
-                    name: "Wake word",
-                    state: "Okay Nabu",
-                    options: ["Okay Nabu", "Hey Jarvis"],
-                  },
-                ],
-              },
-            ],
-    },
-    wallpapers: structuredClone(hub.photos),
-    links: {
-      entry_id: "entry_latter_hub",
-      esphome_device_id: `esp_${rec.nodeName}`,
-      latter_device_id: `latter_${rec.nodeName}`,
-    },
-    live: {
-      ...structuredClone(rec.live),
-      area_presence_grid: structuredClone(hub.areaPresence),
-    },
+        }
+      : { device: {}, sections: [] },
+    wallpapers: rec ? structuredClone(hub.photos) : [],
+    links: rec
+      ? {
+          entry_id: "entry_latter_hub",
+          esphome_device_id: `esp_${rec.nodeName}`,
+          latter_device_id: `latter_${rec.nodeName}`,
+        }
+      : {
+          entry_id: "entry_latter_hub",
+          esphome_device_id: "",
+          latter_device_id: "",
+        },
+    live: rec
+      ? {
+          ...structuredClone(rec.live),
+          area_presence_grid: structuredClone(hub.areaPresence),
+        }
+      : {
+          area_presence_grid: structuredClone(hub.areaPresence),
+        },
   };
 }

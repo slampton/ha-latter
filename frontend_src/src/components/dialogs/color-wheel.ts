@@ -75,12 +75,14 @@ function getColorWheelRafState(store: StudioStore): ColorWheelRafState {
 
 export function cancelColorWheelRaf(store: StudioStore): void {
   const st = colorWheelRafByStore.get(store);
-  if (!st) return;
-  if (st.rafId !== null && typeof cancelAnimationFrame === "function") {
-    cancelAnimationFrame(st.rafId);
+  if (st) {
+    if (st.rafId !== null && typeof cancelAnimationFrame === "function") {
+      cancelAnimationFrame(st.rafId);
+    }
+    st.rafId = null;
+    st.pendingHex = null;
   }
-  st.rafId = null;
-  st.pendingHex = null;
+  store.cancelTransientTimer("color_wheel_raf");
 }
 
 function flushColorWheelHex(store: StudioStore, st: ColorWheelRafState): void {
@@ -117,6 +119,7 @@ export function renderColorWheelDialog(store: StudioStore): TemplateResult {
 
   const close = (): void => {
     if (store.colorWheelModal.open && !store.colorWheelModal.busy) {
+      cancelColorWheelRaf(store);
       store.tools.closeColorWheelModal();
     }
   };
@@ -165,9 +168,11 @@ export function renderColorWheelDialog(store: StudioStore): TemplateResult {
     st.pendingHex = hex;
     if (st.rafId === null) {
       if (typeof requestAnimationFrame === "function") {
+        store.registerTransientTimer("color_wheel_raf", () => cancelColorWheelRaf(store));
         st.rafId = requestAnimationFrame(() => {
           st.rafId = null;
           flushColorWheelHex(store, st);
+          store.cancelTransientTimer("color_wheel_raf");
         });
       } else {
         flushColorWheelHex(store, st);
@@ -188,6 +193,7 @@ export function renderColorWheelDialog(store: StudioStore): TemplateResult {
       }
       st.rafId = null;
       flushColorWheelHex(store, st);
+      store.cancelTransientTimer("color_wheel_raf");
     }
   };
 
@@ -218,6 +224,9 @@ export function renderColorWheelDialog(store: StudioStore): TemplateResult {
   >
     <div class="dialog-body">
       <h1 id="latter-cw-title" class="dialog-title">${store.t("dialogs.cw_title")}</h1>
+      ${store.modalError
+        ? html`<div role="alert" class="alert alert-error">${store.modalError}</div>`
+        : nothing}
       <div class="color-wheel" aria-hidden="true">
         <canvas
           id="latter-cw-canvas"
@@ -265,7 +274,7 @@ export function renderColorWheelDialog(store: StudioStore): TemplateResult {
         <button
           type="button"
           ?disabled=${modal.busy}
-          @click=${() => store.tools.closeColorWheelModal()}
+          @click=${close}
           class="btn btn-secondary"
         >
           ${store.t("action.cancel")}

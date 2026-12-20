@@ -55,16 +55,13 @@ def list_photo_collections(
 def _serialize_photo_item(
     rec: PhotoRecord,
     *,
-    active: bool,
     thumb_url: str,
     orig_url: str,
 ) -> dict[str, Any]:
     return {
         "id": rec.id,
         "name": rec.name,
-        "filename": rec.filename,
         "kind": "uploaded",
-        "active": active,
         "deletable": True,
         "thumb_url": thumb_url,
         "orig_url": orig_url,
@@ -119,7 +116,6 @@ def list_wallpaper_catalog(
                 "id": pid,
                 "name": preset["name"],
                 "kind": preset["kind"],
-                "active": pid == active_source,
                 "deletable": False,
                 "thumb_url": _build_thumb_url(pid, mode=thumb_mode),
                 "orig_url": "",
@@ -138,7 +134,6 @@ def list_wallpaper_catalog(
         items.append(
             _serialize_photo_item(
                 rec,
-                active=(pid == active_source),
                 thumb_url=_build_thumb_url(pid, mode="screensaver", crop_tag=rec.crop.crop_hash()),
                 orig_url=_build_orig_url(pid),
             )

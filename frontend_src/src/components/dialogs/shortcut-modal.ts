@@ -27,7 +27,7 @@ import {
   ROUTE_PREVIEW_ICONS,
   searchMdiIcons,
   SHORTCUT_DOMAIN_ACTIONS,
-  SHORTCUT_DOMAIN_LABELS,
+  shortcutDomainLabel,
 } from "../../mdi-catalog.js";
 import {
   isCatalogItemSupported,
@@ -539,7 +539,7 @@ export function renderShortcutDialog(store: StudioStore): TemplateResult {
                       value=${dom}
                       .selected=${live(dom === scModal.entityDomainFilter)}
                     >
-                      ${SHORTCUT_DOMAIN_LABELS[dom] || dom}
+                      ${shortcutDomainLabel(dom, (k) => store.t(k))}
                     </option>`,
                   )}
                 </select>
@@ -592,7 +592,7 @@ export function renderShortcutDialog(store: StudioStore): TemplateResult {
                       value=${act.action}
                       .selected=${live(act.action === scModal.action)}
                     >
-                      ${act.label}
+                      ${store.t(act.labelKey)}
                     </option>`,
                   )}
                 </select>

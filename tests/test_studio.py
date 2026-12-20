@@ -228,7 +228,7 @@ class TestViewLayout(unittest.TestCase):
         self.assertNotIn("TRACKER_KIND_TOKENS", ts_src)
         self.assertIn("ignoreDiscoveredDevice", discovered_view)
         self.assertIn("unignoreDiscoveredDevice", discovered_view)
-        self.assertEqual(latter_const.STUDIO_REV, 72)
+        self.assertEqual(latter_const.STUDIO_REV, 73)
         self.assertNotIn("hold_crown_power_off", ts_src)
         self.assertIn(f"const STUDIO_REV = {latter_const.STUDIO_REV};", ts_src)
         self.assertIn(".card.handoff-active", ts_src)
@@ -739,14 +739,17 @@ class TestSectionTokenGateAndMemo(unittest.TestCase):
         for clean in ("discovered_ble_devices", "ble_area_signatures", "locale_strings"):
             self.assertIn(clean, wp_skip)
 
-        # Selected subentry / device rev / active wallpaper / shape changes invalidate wallpapers
+        # Selected subentry / shape changes invalidate wallpapers, while device rev / active wallpaper keep it skipped
         for changed in (
             self._make_snap(subentry_id="sub_b"),
-            self._make_snap(device_config_rev=6),
-            self._make_snap(active_wallpaper_id="preset:mars_crater"),
             self._make_snap(display_shape="square"),
         ):
             self.assertNotIn("wallpapers", gate.compute_skip_sections(changed))
+        for unchanged_wp in (
+            self._make_snap(device_config_rev=6),
+            self._make_snap(active_wallpaper_id="preset:mars_crater"),
+        ):
+            self.assertIn("wallpapers", gate.compute_skip_sections(unchanged_wp))
 
         # Language or locale load flip invalidates locale_strings only
         lang_skip = gate.compute_skip_sections(self._make_snap(language="es"))

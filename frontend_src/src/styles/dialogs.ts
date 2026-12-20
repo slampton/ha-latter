@@ -183,8 +183,8 @@ export const DIALOG_STYLES = css`
     outline-offset: 2px;
   }
   .crop-filmstrip-thumb {
-    inline-size: 56px;
-    block-size: 56px;
+    inline-size: var(--studio-filmstrip-thumb-size);
+    block-size: var(--studio-filmstrip-thumb-size);
     object-fit: cover;
     border-radius: var(--studio-radius-field);
     background: var(--studio-media-bg);
@@ -194,8 +194,8 @@ export const DIALOG_STYLES = css`
     position: absolute;
     inset-block-start: -6px;
     inset-inline-end: -6px;
-    min-inline-size: 24px;
-    min-block-size: 24px;
+    min-inline-size: var(--studio-control-height-compact);
+    min-block-size: var(--studio-control-height-compact);
     border-radius: var(--studio-radius-pill);
     border: 1px solid var(--studio-divider);
     background: var(--studio-surface);
@@ -249,7 +249,7 @@ export const DIALOG_STYLES = css`
     white-space: nowrap;
   }
   .media-scroll-area {
-    max-block-size: 360px;
+    max-block-size: var(--studio-media-scroll-max-h);
     overflow-y: auto;
     overscroll-behavior: contain;
     padding: var(--studio-space-1);
@@ -261,7 +261,7 @@ export const DIALOG_STYLES = css`
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(128px, 1fr));
     gap: var(--studio-space-2);
-    max-block-size: 320px;
+    max-block-size: var(--studio-photo-picker-max-h);
     overflow-y: auto;
     overscroll-behavior: contain;
     padding: var(--studio-space-1);
@@ -290,8 +290,8 @@ export const DIALOG_STYLES = css`
     box-shadow: var(--studio-photo-ring-selected);
   }
   .photo-picker-thumb {
-    inline-size: 88px;
-    block-size: 88px;
+    inline-size: var(--studio-photo-picker-thumb-size);
+    block-size: var(--studio-photo-picker-thumb-size);
     object-fit: cover;
     border-radius: var(--studio-radius-control);
     border: 1px solid var(--studio-divider);
@@ -431,7 +431,7 @@ export const DIALOG_STYLES = css`
     display: inline-flex;
     align-items: center;
     gap: var(--studio-space-1);
-    min-height: var(--studio-control-height-compact);
+    min-block-size: var(--studio-control-height-compact);
     padding-block: 0;
     padding-inline: var(--studio-space-2);
     border: 1px solid var(--studio-divider);
@@ -519,7 +519,7 @@ export const DIALOG_STYLES = css`
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(40px, 1fr));
     gap: var(--studio-space-1);
-    max-block-size: 168px;
+    max-block-size: var(--studio-mdi-grid-max-h);
     overflow-y: auto;
     overscroll-behavior: contain;
     padding: var(--studio-space-2);
@@ -553,7 +553,7 @@ export const DIALOG_STYLES = css`
     gap: var(--studio-space-2);
   }
   .color-hex-row input[type="text"] {
-    inline-size: 120px;
+    inline-size: var(--studio-color-hex-width);
     font-family: var(--studio-font-code);
     text-align: center;
   }
@@ -864,10 +864,13 @@ export const DIALOG_STYLES = css`
   .pinned-tile-sub {
     max-inline-size: 100%;
     font-size:var(--studio-font-caption);
-    opacity: 0.78;
+    color: var(--studio-text-secondary);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+  .pinned-grid-tile.tile-inverted .pinned-tile-sub {
+    color: inherit;
   }
   .pinned-tile-resize-handle {
     position: absolute;

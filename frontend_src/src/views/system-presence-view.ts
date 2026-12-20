@@ -237,8 +237,8 @@ export function renderSystemPresenceView(store: StudioStore): TemplateResult {
     interface AreaPresenceEntry {
       areaId: string;
       areaName: string;
-      row?: AreaPresenceRow;
-      sig?: BleAreaSignatureSummary;
+      row?: AreaPresenceRow | undefined;
+      sig?: BleAreaSignatureSummary | undefined;
     }
     const activeAreas: AreaPresenceEntry[] = [];
     const otherAreas: AreaPresenceEntry[] = [];

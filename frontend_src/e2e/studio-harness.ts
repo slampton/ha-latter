@@ -410,7 +410,7 @@ function buildHostHtml(opts: Required<Pick<MountStudioOptions, "darkMode" | "dir
       customElements.define("ha-icon", MockHaIcon);
     }
 
-    await import("http://studio.local/latter_ui_0.9.0/latter-studio.js");
+    await import("http://studio.local/latter_ui_0_9_0/latter-studio.js?v=73");
     const el = document.querySelector("latter-studio");
 
     let activeSubCallback = null;
@@ -560,7 +560,7 @@ export async function mountStudio(
   await page.route("http://studio.local/**", async (route) => {
     const req = route.request();
     const url = new URL(req.url());
-    if (url.pathname === "/latter_ui_0.9.0/latter-studio.js") {
+    if (url.pathname === "/latter_ui_0_9_0/latter-studio.js") {
       await route.fulfill({
         status: 200,
         contentType: "application/javascript; charset=utf-8",
@@ -568,7 +568,7 @@ export async function mountStudio(
       });
       return;
     }
-    if (url.pathname === "/latter_ui_0.9.0/latter-studio-mdi.js") {
+    if (url.pathname === "/latter_ui_0_9_0/latter-studio-mdi.js") {
       await route.fulfill({
         status: 200,
         contentType: "application/javascript; charset=utf-8",

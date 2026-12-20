@@ -636,8 +636,17 @@ async def _cmd_set_device_photo_pool(
         )
     cycle_minutes = body.get("cycle_minutes")
     shuffle = body.get("shuffle")
+    expected_rev = body.get("expected_config_rev")
 
     async with coordinator.config_lock:
+        if (
+            expected_rev is not None
+            and int(expected_rev) != coordinator.device_config_rev
+        ):
+            raise StudioCommandError(
+                "conflict",
+                "Settings changed in another session; refreshed latest state.",
+            )
         selection = _validate_photo_pool_selection(body, target=target, mode=mode)
         merged = dict(coordinator.device_data)
         if target == "wallpaper":
@@ -658,7 +667,7 @@ DEVICE_COMMAND_SCHEMAS: dict[str, vol.Schema] = {
         vol.Optional("config"): dict,
         vol.Optional("expected_config_rev"): vol.Any(_non_bool_int, None),
     }),
-    "device_action": _schema({vol.Optional("action"): _str_cap(64)}),
+    "device_action": _schema({vol.Required("action"): _str_cap(64)}),
     "esphome_entity_action": _schema({
         vol.Optional("entity_id"): vol.Any(_str_cap(128), None),
         vol.Optional("action"): _str_cap(64),
@@ -666,13 +675,14 @@ DEVICE_COMMAND_SCHEMAS: dict[str, vol.Schema] = {
         vol.Optional("option"): vol.Any(_str_cap(128), None),
     }),
     "set_device_photo_pool": _schema({
-        vol.Optional("target"): _str_cap(32),
-        vol.Optional("mode"): _str_cap(32),
+        vol.Required("target"): _str_cap(32),
+        vol.Required("mode"): _str_cap(32),
         vol.Optional("source_id"): vol.Any(_str_cap(128), None),
         vol.Optional("collection_id"): vol.Any(_str_cap(64), None),
         vol.Optional("photo_ids"): [_str_cap(128)],
         vol.Optional("cycle_minutes"): vol.Any(_non_bool_int, None),
         vol.Optional("shuffle"): vol.Any(bool, None),
+        vol.Optional("expected_config_rev"): vol.Any(_non_bool_int, None),
     }),
 }
 

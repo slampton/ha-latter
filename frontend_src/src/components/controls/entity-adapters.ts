@@ -142,6 +142,7 @@ export function renderNativeControlRow(store: StudioStore, item: EspHomeEntityIt
 
   if (dom === "select") {
     const opts = item.options || [];
+    const hasCurrentOpt = opts.includes(st);
     const onChange = (ev: Event): void => {
       const nextVal = (ev.currentTarget as HTMLSelectElement).value;
       void store.entity.espSelect(item.entity_id, nextVal);
@@ -149,6 +150,11 @@ export function renderNativeControlRow(store: StudioStore, item: EspHomeEntityIt
     return renderSettingsRow({
       label,
       control: html`<select aria-label=${label} ?disabled=${unavailable} .value=${live(st)} @change=${onChange}>
+        ${!hasCurrentOpt && (unavailable || st !== "")
+          ? html`<option value=${st} .selected=${live(true)} disabled>
+              ${unavailable ? t("common.unknown", undefined, overlay) : st}
+            </option>`
+          : nothing}
         ${opts.map(
           (opt) =>
             html`<option value=${opt} .selected=${live(opt === st)}>
@@ -229,13 +235,23 @@ export function renderNativeControlRow(store: StudioStore, item: EspHomeEntityIt
   }
 
   if (dom === "update") {
-    const hasUpdate = st === "on";
+    const hasUpdate = !unavailable && st === "on";
+    const curDevEntry =
+      (store.state?.system_devices || []).find((d) => d.subentry_id === store.activeSubentryId) ||
+      (store.state?.system_devices || []).find((d) => d.is_current);
+    const isDeviceOffline = curDevEntry?.is_online === false;
+    const statusText = unavailable
+      ? t("common.unknown", undefined, overlay)
+      : hasUpdate
+        ? t("status.update", undefined, overlay)
+        : t("status.up_to_date", undefined, overlay);
     return renderSettingsRow({
       label,
-      control: html`<span class="chip ${hasUpdate ? "chip-warning" : ""}">${hasUpdate ? t("status.update", undefined, overlay) : t("status.up_to_date", undefined, overlay)}</span>
+      control: html`<span class="chip ${hasUpdate ? "chip-warning" : ""}">${statusText}</span>
         ${hasUpdate
           ? html`<button
               type="button"
+              ?disabled=${isDeviceOffline}
               @click=${() => void store.entity.espAction(item.entity_id, "install")}
               class="btn btn-primary btn-compact"
             >
@@ -290,6 +306,7 @@ export function renderPrefControlRow(
   if (dom === "select") {
     const opts = pref.options || [];
     const st = String(val ?? "");
+    const hasCurrentOpt = opts.includes(st);
     const onChange = (ev: Event): void => {
       const nextVal = (ev.currentTarget as HTMLSelectElement).value;
       store.entity.stageDeviceSetting(pref.key, nextVal);
@@ -297,6 +314,11 @@ export function renderPrefControlRow(
     return renderSettingsRow({
       label,
       control: html`<select aria-label=${label} .value=${live(st)} @change=${onChange}>
+        ${!hasCurrentOpt && st !== ""
+          ? html`<option value=${st} .selected=${live(true)} disabled>
+              ${formatWakeWordPresetOption(pref.key, st, tPrefOption(pref.key, st, overlay))}
+            </option>`
+          : nothing}
         ${opts.map(
           (opt) =>
             html`<option value=${opt} .selected=${live(opt === st)}>

@@ -288,7 +288,8 @@ async def test_context_builder_curated_entities_and_area_actions(
     esp_grouped = get_esphome_device_entities(
         hass, coord.esphome_device_id, coord.device_slug
     )
-    assert esp_grouped["device"]["device_id"] == coord.esphome_device_id
+    assert esp_grouped["device"]["node_name"] == coord.device_slug
+    assert "device_id" not in esp_grouped["device"]
 
     rem_empty_state, rem_empty_attrs = build_remote_config_payload(coord)
     assert rem_empty_state is None and "payload" in rem_empty_attrs

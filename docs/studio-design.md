@@ -271,7 +271,7 @@ Standing decisions stay in force until a new entry supersedes them. Changing one
 | D-060 | Standalone | Studio works standalone with 0 displays for BLE presence; HA integration `Configure` opens Studio directly (`config_panel_domain`); subentry `Reconfigure` handles hardware rebind. | Active |
 | D-061 | i18n & RTL | Hybrid typed `src/i18n/` catalog, HA **Sentence case** (supersedes D-011/D-013), locale formatting, and logical RTL CSS everywhere. | Active |
 | D-064 | Controls | Shared `renderConfirmDialog`, pointer + keyboard (`↑`/`↓`) `renderSortableList` / `renderPillList`, WAI-ARIA `renderEntityCombobox`, bottom-of-screen top-layer `Saved` popover. | Active (D-093, D-098) |
-| D-065 | Subscriptions | Event-first `latter/system/subscribe`, on-demand `600 s` camera preview signing, `4 Hz` scoped `ble_survey_delta`, 11-section `SectionTokenGate` / `SectionHashGate`. | Active (D-087) |
+| D-065 | Subscriptions | Event-first `latter/system/subscribe`, on-demand `600 s` camera preview signing, `4 Hz` scoped `ble_survey_delta`, 9-section `SectionTokenGate` / `SectionHashGate`. | Active (D-087) |
 | D-068 | Bedtime | End-to-end `Bedtime mode` card (`Device → Power`), 24-hour `<select>` schedule pickers, `1–100%` brightness & `bedtime_brightness` sliders. | Active (D-070) |
 | D-071 | Cameras | Dedicated `Cameras` native app (`app:cameras`), `hw_jpeg`-gated video prefs, per-camera labels/action/unlock bindings, Pinned camera, zero-resize shared 2×2 `stream_hub`. | Active (D-073, D-091) |
 | D-072 | Photos | Dedicated `System → Photos` library & collections, interactive cropper, async HA `/media` import, `Photo Frame` & `Camera View` screensaver controls. | Active (D-099, D-104) |

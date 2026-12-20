@@ -12,7 +12,11 @@ import {
   renderSettingsRow,
 } from "../../components/controls.js";
 import { WAKE_WORD_BY_CUTOFF_KEY } from "../../constants.js";
-import { CALENDAR_LOOKAHEAD_OPTIONS, type StudioTranslationKey } from "../../i18n/index.js";
+import {
+  CALENDAR_LOOKAHEAD_OPTIONS,
+  localizedRotationLabel,
+  type StudioTranslationKey,
+} from "../../i18n/index.js";
 import { html, live, nothing, type TemplateResult } from "../../lib/lit.js";
 import type { StudioStore } from "../../state/store.js";
 import type {
@@ -83,6 +87,41 @@ function shouldShowBatchCutoffControl(
     .some((target) => String(target.state) === "Custom");
 }
 
+function formatBatchSelectOptionLabel(
+  store: StudioStore,
+  prefKey: string,
+  opt: string,
+  optLabels: Readonly<Record<string, string>>,
+): string {
+  if (prefKey === "wallpaper_cycle_minutes" || prefKey === "screensaver_cycle_minutes") {
+    const mins = Number(opt);
+    if (Number.isFinite(mins)) {
+      return localizedRotationLabel(
+        (k) => store.t(k),
+        mins,
+        optLabels[opt] ||
+          store.t("dev_display.rot_custom_minutes", {
+            minutes: fmtNumber(mins, store.hass, 0),
+          }),
+      );
+    }
+  }
+  if (prefKey === "device_remote_group") {
+    if (opt === "area_auto" || opt === "") return store.t("groups.remote_match_area");
+    if (opt === "all") return store.t("groups.remote_all_system");
+    if (opt.startsWith("group:")) {
+      const rgId = opt.slice(6);
+      const rg = (store.state?.system_config?.remote_groups || []).find((g) => g.id === rgId);
+      return rg
+        ? store.t("groups.remote_group_prefix", { name: rg.name })
+        : optLabels[opt] || store.t("dialogs.remote_missing_group", { id: rgId });
+    }
+  }
+  const translated = prefKey ? store.tPrefOption(prefKey, opt) : opt;
+  const baseText = translated !== opt ? translated : optLabels[opt] || translated;
+  return prefKey ? formatWakeWordPresetOption(prefKey, opt, baseText) : baseText;
+}
+
 function renderBatchControlRow(
   store: StudioStore,
   fc: SharedControlItem,
@@ -134,6 +173,8 @@ function renderBatchControlRow(
     });
     if (!filteredOptions.length) return nothing;
     const selectValue = mixed && !staged ? "__mixed__" : curState;
+    const needsFallbackOpt =
+      !(mixed && !staged) && Boolean(selectValue) && !filteredOptions.includes(selectValue);
     control = html`${statusBadge}
       <select
         aria-label=${label}
@@ -150,10 +191,13 @@ function renderBatchControlRow(
               ${store.t("batch.mixed_badge")}
             </option>`
           : nothing}
+        ${needsFallbackOpt
+          ? html`<option value=${selectValue} .selected=${live(true)} disabled>
+              ${formatBatchSelectOptionLabel(store, prefKey, selectValue, optLabels)}
+            </option>`
+          : nothing}
         ${filteredOptions.map((opt) => {
-          const baseText =
-            optLabels[opt] || (prefKey ? store.tPrefOption(prefKey, opt) : opt);
-          const optText = prefKey ? formatWakeWordPresetOption(prefKey, opt, baseText) : baseText;
+          const optText = formatBatchSelectOptionLabel(store, prefKey, opt, optLabels);
           return html`<option
             value=${opt}
             .selected=${live(!(mixed && !staged) && opt === curState)}
@@ -399,11 +443,12 @@ export function renderBatchControlsCard(
                 activeFilter.replace(/^group:/, "");
 
   const matchingDevs = store.groups.matchingBatchDevices();
-  const batchCopySrc =
-    store.batchCopySourceSubentryId ||
-    store.activeSubentryId ||
-    latterDevices[0]?.subentry_id ||
-    "";
+  const validCopyIds = new Set(latterDevices.map((d) => d.subentry_id));
+  const batchCopySrc = validCopyIds.has(store.batchCopySourceSubentryId)
+    ? store.batchCopySourceSubentryId
+    : validCopyIds.has(store.activeSubentryId)
+      ? store.activeSubentryId
+      : latterDevices[0]?.subentry_id || "";
 
   const draftCount = store.groups.batchDraftCount;
   const hasDraft = store.groups.hasBatchDraft;

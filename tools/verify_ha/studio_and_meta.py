@@ -603,10 +603,48 @@ def _check_brotli_sibling(
                 )
 
 
+_GZIP_HEADER_LEN: Final = 10
+_GZIP_OS_UNIX: Final = 0x03
+
+
+def _check_gzip_sibling(
+    root: Path,
+    js_bundle: Path,
+    raw_bytes: bytes,
+    failures: list[str],
+) -> None:
+    gz_sibling = js_bundle.with_name(f"{js_bundle.name}.gz")
+    rel_gz = gz_sibling.relative_to(root).as_posix()
+    if not gz_sibling.is_file():
+        failures.append(f"[STUDIO GZIP] {rel_gz} is missing")
+        return
+    gz_bytes = gz_sibling.read_bytes()
+    if len(gz_bytes) < _GZIP_HEADER_LEN:
+        failures.append(f"[STUDIO GZIP] {rel_gz} has truncated gzip header")
+        return
+    if gz_bytes[4:8] != b"\x00\x00\x00\x00":
+        failures.append(f"[STUDIO GZIP] {rel_gz} must use deterministic mtime == 0")
+    if gz_bytes[9] != _GZIP_OS_UNIX:
+        failures.append(
+            f"[STUDIO GZIP] {rel_gz} must use deterministic OS byte 0x03 "
+            f"(got 0x{gz_bytes[9]:02x})"
+        )
+    try:
+        decompressed = gzip.decompress(gz_bytes)
+    except OSError as exc:
+        failures.append(f"[STUDIO GZIP] {rel_gz} invalid gzip archive: {exc}")
+    else:
+        if decompressed != raw_bytes:
+            failures.append(
+                f"[STUDIO GZIP] {rel_gz} does not match {js_bundle.name} byte-for-byte"
+            )
+
+
 def _check_studio_bundles_and_gzip(
     root: Path,
     studio_js: Path,
     studio_mdi_js: Path,
+    studio_icons_js: Path,
     studio_en_json: Path,
     failures: list[str],
 ) -> None:
@@ -616,6 +654,10 @@ def _check_studio_bundles_and_gzip(
         failures.append(
             "[STUDIO] custom_components/latter/frontend/latter-studio-mdi.js missing or empty"
         )
+    if not studio_icons_js.is_file() or studio_icons_js.stat().st_size == 0:
+        failures.append(
+            "[STUDIO] custom_components/latter/frontend/latter-icons.js missing or empty"
+        )
     if not studio_en_json.is_file():
         failures.append("[STUDIO I18N] studio/locales/en.json is missing")
     else:
@@ -623,24 +665,11 @@ def _check_studio_bundles_and_gzip(
         if not isinstance(en_locale, dict) or not en_locale:
             failures.append("[STUDIO I18N] studio/locales/en.json must be a non-empty object")
 
-    for js_bundle in (studio_js, studio_mdi_js):
+    for js_bundle in (studio_js, studio_mdi_js, studio_icons_js):
         if not js_bundle.is_file():
             continue
         raw_bytes = js_bundle.read_bytes()
-        gz_sibling = js_bundle.with_name(f"{js_bundle.name}.gz")
-        rel_gz = gz_sibling.relative_to(root).as_posix()
-        if not gz_sibling.is_file():
-            failures.append(f"[STUDIO GZIP] {rel_gz} is missing")
-        else:
-            try:
-                decompressed = gzip.decompress(gz_sibling.read_bytes())
-            except OSError as exc:
-                failures.append(f"[STUDIO GZIP] {rel_gz} invalid gzip archive: {exc}")
-            else:
-                if decompressed != raw_bytes:
-                    failures.append(
-                        f"[STUDIO GZIP] {rel_gz} does not match {js_bundle.name} byte-for-byte"
-                    )
+        _check_gzip_sibling(root, js_bundle, raw_bytes, failures)
         _check_brotli_sibling(root, js_bundle, raw_bytes, failures)
 
 
@@ -650,6 +679,7 @@ def _check_studio_artifacts(root: Path, failures: list[str]) -> None:
     studio_doc = root / "docs" / "studio-design.md"
     studio_js = latter_dir / "frontend" / "latter-studio.js"
     studio_mdi_js = latter_dir / "frontend" / "latter-studio-mdi.js"
+    studio_icons_js = latter_dir / "frontend" / "latter-icons.js"
     studio_en_json = studio_dir / "locales" / "en.json"
 
     if not studio_doc.is_file():
@@ -684,7 +714,9 @@ def _check_studio_artifacts(root: Path, failures: list[str]) -> None:
                 "static prefix (/latter_ui_<ver>)"
             )
 
-    _check_studio_bundles_and_gzip(root, studio_js, studio_mdi_js, studio_en_json, failures)
+    _check_studio_bundles_and_gzip(
+        root, studio_js, studio_mdi_js, studio_icons_js, studio_en_json, failures
+    )
 
     studio_sources = [p for p in (studio_js, studio_mdi_js) if p.is_file()]
     frontend_src_dir = root / "frontend_src" / "src"
@@ -827,12 +859,178 @@ def _extract_ts_string_array(ts_text: str, export_name: str) -> list[str] | None
     return re.findall(r"""["']([^"']+)["']""", m.group(1))
 
 
-def _check_group_non_pref_keys_parity(root: Path, failures: list[str]) -> None:
+def _extract_ast_dict_str_keys(py_path: Path, var_name: str) -> set[str] | None:
+    tree = ast.parse(py_path.read_text(encoding="utf-8"), filename=str(py_path))
+    for node in tree.body:
+        target_name: str | None = None
+        val_node: ast.expr | None = None
+        if isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+            target_name = node.target.id
+            val_node = node.value
+        elif (
+            isinstance(node, ast.Assign)
+            and len(node.targets) == 1
+            and isinstance(node.targets[0], ast.Name)
+        ):
+            target_name = node.targets[0].id
+            val_node = node.value
+        if target_name != var_name:
+            continue
+        if not isinstance(val_node, ast.Dict):
+            return None
+        return {
+            k.value
+            for k in val_node.keys
+            if isinstance(k, ast.Constant) and isinstance(k.value, str)
+        }
+    return None
+
+
+def _check_command_table_parity(
+    py_path: Path,
+    table_names: tuple[str, str],
+    expected: set[str],
+    contract_label: str,
+    failures: list[str],
+) -> None:
+    if not py_path.is_file():
+        failures.append(f"[STUDIO COMMANDS] Missing {py_path.name}")
+        return
+    for var_name in table_names:
+        found = _extract_ast_dict_str_keys(py_path, var_name)
+        if found is None:
+            failures.append(f"[STUDIO COMMANDS] {py_path.name} missing dict {var_name}")
+            continue
+        if found != expected:
+            failures.append(
+                f"[STUDIO COMMANDS] {py_path.name}:{var_name} keys != "
+                f"studio_contract[{contract_label!r}] "
+                f"(missing={sorted(expected - found)}, extra={sorted(found - expected)})"
+            )
+
+
+def _check_studio_commands(root: Path, failures: list[str]) -> None:
+    latter_dir = root / "custom_components" / "latter"
+    contract_path = latter_dir / "studio_contract.json"
+    if not contract_path.is_file():
+        failures.append("[STUDIO COMMANDS] studio_contract.json is missing")
+        return
+    contract_data = json.loads(contract_path.read_text(encoding="utf-8"))
+    sc = contract_data.get("studio_contract")
+    if not isinstance(sc, dict):
+        failures.append("[STUDIO COMMANDS] studio_contract.json missing studio_contract object")
+        return
+    sys_cmds = {str(c) for c in sc.get("system_commands", ())}
+    dev_cmds = {str(c) for c in sc.get("device_commands", ())}
+    allowed_actions = [str(a) for a in sc.get("allowed_device_actions", ())]
+
+    _check_command_table_parity(
+        latter_dir / "studio" / "system_commands.py",
+        ("SYSTEM_COMMAND_HANDLERS", "SYSTEM_COMMAND_SCHEMAS"),
+        sys_cmds,
+        "system_commands",
+        failures,
+    )
+    _check_command_table_parity(
+        latter_dir / "studio" / "device_commands.py",
+        ("DEVICE_COMMAND_HANDLERS", "DEVICE_COMMAND_SCHEMAS"),
+        dev_cmds,
+        "device_commands",
+        failures,
+    )
+
+    frontend_src_dir = root / "frontend_src" / "src"
+    if frontend_src_dir.is_dir():
+        ts_sources = "\n".join(
+            p.read_text(encoding="utf-8")
+            for p in iter_repo_files(frontend_src_dir)
+            if p.suffix == ".ts"
+            and not p.name.endswith(".d.ts")
+            and p.name != "protocol-schema.ts"
+        )
+        missing_ts = [
+            cmd
+            for cmd in sorted(sys_cmds | dev_cmds)
+            if f'"{cmd}"' not in ts_sources and f"'{cmd}'" not in ts_sources
+        ]
+        if missing_ts:
+            failures.append(
+                "[STUDIO COMMANDS] WS commands missing from frontend_src/src/**/*.ts: "
+                f"{missing_ts}"
+            )
+
+    sync_cpp = (
+        root.parent
+        / "esphome-latter-core"
+        / "components"
+        / "latter_core"
+        / "device_sync_controllers.cpp"
+    )
+    if sync_cpp.is_file():
+        cpp_txt = sync_cpp.read_text(encoding="utf-8")
+        missing_verbs = [v for v in allowed_actions if f'"{v}"' not in cpp_txt]
+        if missing_verbs:
+            failures.append(
+                "[STUDIO COMMANDS] allowed_device_actions verbs missing from "
+                f"esphome-latter-core device_sync_controllers.cpp: {missing_verbs}"
+            )
+
+
+def _extract_ts_wake_word_keys(ts_text: str) -> tuple[list[str], list[str]] | None:
+    m = re.search(
+        r"export\s+const\s+WAKE_WORD_MODELS\b[^=]*=\s*\[([\s\S]*?)\]\s*;",
+        ts_text,
+    )
+    if not m:
+        return None
+    block = m.group(1)
+    sens_keys = re.findall(r"""\bsensKey\s*:\s*["']([^"']+)["']""", block)
+    cutoff_keys = re.findall(r"""\bcutoffKey\s*:\s*["']([^"']+)["']""", block)
+    return sens_keys, cutoff_keys
+
+
+def _check_wake_word_models_parity(
+    root: Path, ts_text: str, failures: list[str]
+) -> None:
+    proto_path = root / "custom_components" / "latter" / "protocol_v1.json"
+    if not proto_path.is_file():
+        failures.append("[STUDIO PARITY] protocol_v1.json is missing")
+        return
+    extracted = _extract_ts_wake_word_keys(ts_text)
+    if extracted is None:
+        failures.append("[STUDIO PARITY] constants.ts missing WAKE_WORD_MODELS")
+        return
+    ts_sens, ts_cutoffs = extracted
+    proto_data = json.loads(proto_path.read_text(encoding="utf-8"))
+    specs = proto_data.get("device_pref_specs", ())
+    proto_sens = [
+        str(s["key"])
+        for s in specs
+        if isinstance(s, dict) and str(s.get("key", "")).startswith("ww_sens_")
+    ]
+    proto_cutoffs = [
+        str(s["key"])
+        for s in specs
+        if isinstance(s, dict) and str(s.get("key", "")).startswith("ww_cutoff_")
+    ]
+    if ts_sens != proto_sens:
+        failures.append(
+            f"[STUDIO PARITY] WAKE_WORD_MODELS sensKey ({ts_sens}) != "
+            f"protocol_v1.json ww_sens_* ({proto_sens})"
+        )
+    if ts_cutoffs != proto_cutoffs:
+        failures.append(
+            f"[STUDIO PARITY] WAKE_WORD_MODELS cutoffKey ({ts_cutoffs}) != "
+            f"protocol_v1.json ww_cutoff_* ({proto_cutoffs})"
+        )
+
+
+def _check_studio_parity(root: Path, failures: list[str]) -> None:
     const_py = root / "custom_components" / "latter" / "const.py"
     groups_py = root / "custom_components" / "latter" / "groups" / "device_groups.py"
     constants_ts = root / "frontend_src" / "src" / "constants.ts"
     if not (const_py.is_file() and groups_py.is_file() and constants_ts.is_file()):
-        failures.append("[STUDIO GROUP KEYS] Missing const.py, device_groups.py, or constants.ts")
+        failures.append("[STUDIO PARITY] Missing const.py, device_groups.py, or constants.ts")
         return
 
     const_map = _extract_py_str_constants(const_py)
@@ -849,14 +1047,15 @@ def _check_group_non_pref_keys_parity(root: Path, failures: list[str]) -> None:
         ts_keys = _extract_ts_string_array(ts_text, ts_name)
         if py_keys is None or ts_keys is None:
             failures.append(
-                f"[STUDIO GROUP KEYS] Missing {py_name} or {ts_name} for parity check"
+                f"[STUDIO PARITY] Missing {py_name} or {ts_name} for parity check"
             )
             continue
         if py_keys != ts_keys:
             failures.append(
-                f"[STUDIO GROUP KEYS] Parity mismatch between device_groups.py:{py_name} "
+                f"[STUDIO PARITY] Parity mismatch between device_groups.py:{py_name} "
                 f"({py_keys}) and constants.ts:{ts_name} ({ts_keys})"
             )
+    _check_wake_word_models_parity(root, ts_text, failures)
 
 
 def _check_studio_schema_generator(root: Path, failures: list[str]) -> None:
@@ -882,7 +1081,8 @@ def check_repo_meta_and_studio(
     """Run lockstep, workflow gate, Studio, test-clock, and frontend build checks."""
     _check_version_and_core_rev_lockstep(root, manifest, failures)
     _check_studio_schema_generator(root, failures)
-    _check_group_non_pref_keys_parity(root, failures)
+    _check_studio_commands(root, failures)
+    _check_studio_parity(root, failures)
     val_yml_path = root / ".github" / "workflows" / "validate.yml"
     val_yml = val_yml_path.read_text(encoding="utf-8") if val_yml_path.is_file() else ""
     if "\n  promote:" not in val_yml or "refs/heads/main" not in val_yml:

@@ -124,34 +124,47 @@ def test_settings_cleaners_system_and_view_edge_cases() -> None:
     # Strict remote_groups errors (type, max count, non-mapping item, invalid id, duplicate id) and exact cap
     for bad_rg in (
         "not_a_list",
-        [{"id": f"g{i}"} for i in range(cleaners.MAX_REMOTE_GROUPS + 1)],
+        [{"id": f"g{i}", "remotes": []} for i in range(cleaners.MAX_REMOTE_GROUPS + 1)],
         ["not_a_dict"],
-        [{"id": "invalid id!"}],
-        [{"id": "dup_1"}, {"id": "dup_1"}],
+        [{"id": "invalid id!", "remotes": []}],
+        [{"id": "dup_1", "remotes": []}, {"id": "dup_1", "remotes": []}],
     ):
         with pytest.raises(cleaners.SettingsScopeError):
             cleaners.clean_system_settings({"remote_groups": bad_rg})
     capped_rgs = cleaners.clean_system_settings(
-        {"remote_groups": [{"id": f"g{i}"} for i in range(cleaners.MAX_REMOTE_GROUPS)]}
+        {
+            "remote_groups": [
+                {"id": f"g{i}", "remotes": []}
+                for i in range(cleaners.MAX_REMOTE_GROUPS)
+            ]
+        }
     )
     assert len(capped_rgs["remote_groups"]) == cleaners.MAX_REMOTE_GROUPS
 
-    # Non-mapping custom color entry skipped, remotes_list normalized, ignored_discovered_devices strict + cap
+    # Non-mapping custom color entry skipped, remotes_list normalized; ignored_discovered_devices lives in backup scope
     sys_misc = cleaners.clean_system_settings(
         {
             "custom_colors": ["bad_item", {"name": "Ocean", "hex": "#112233"}],
             "remotes_list": ["remote.den_tv", "media_player.avr", "remote.den_tv"],
-            "ignored_discovered_devices": [
-                f"dev_{i}" for i in range(cleaners.MAX_IGNORED_DISCOVERED + 5)
-            ],
         }
     )
     assert sys_misc["custom_colors"] == [{"name": "Ocean", "hex": "#112233"}]
     assert sys_misc["remotes_list"] == ["remote.den_tv", "media_player.avr"]
-    assert len(sys_misc["ignored_discovered_devices"]) == cleaners.MAX_IGNORED_DISCOVERED
+
+    with pytest.raises(cleaners.SettingsScopeError):
+        cleaners.clean_system_settings({"ignored_discovered_devices": ["dev_1"]})
+
+    backup_ignored = cleaners.clean_system_backup_settings(
+        {
+            "ignored_discovered_devices": [
+                f"dev_{i}" for i in range(cleaners.MAX_IGNORED_DISCOVERED + 5)
+            ]
+        }
+    )
+    assert len(backup_ignored["ignored_discovered_devices"]) == cleaners.MAX_IGNORED_DISCOVERED
 
     with pytest.raises(cleaners.SettingsScopeError, match="ignored_discovered_devices must be a list"):
-        cleaners.clean_system_settings({"ignored_discovered_devices": "dev_1"})
+        cleaners.clean_system_backup_settings({"ignored_discovered_devices": "dev_1"})
 
     # Strict BLE float/int bool, non-numeric type, and non-finite rejections
     for bad_ble in (

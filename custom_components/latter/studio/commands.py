@@ -44,6 +44,7 @@ import probatio as vol
 from ..areas.registry import format_ambient_lux, get_tracked_illuminance_entity_ids
 from ..backup import async_restore_backup_bundle, build_backup_bundle
 from ..const import (
+    ADMIN_UI_ONLY_STUDIO_COMMANDS,
     DOMAIN,
     INTEGRATION_VERSION,
     STUDIO_REV,
@@ -67,6 +68,7 @@ from ..presence.ble_fabric import (
     get_all_areas_presence_summary,
     get_ble_fabric,
 )
+from ..presence.ble_registry import get_ble_proxy_area_ids
 from ..wallpapers.store import wallpaper_snapshot_token
 from .device_commands import (
     DEVICE_COMMAND_HANDLERS,
@@ -213,6 +215,7 @@ class _SharedSystemMemo:
     catalog_cache: dict[tuple[Any, ...], tuple[float, dict[str, Any]]] = field(
         default_factory=dict
     )
+    lookup_cache: dict[tuple[int, str], Any] = field(default_factory=dict)
 
     def invalidate_if_populated(self) -> None:
         if self.system_cache or self.presence_cache or self.catalog_cache:
@@ -228,6 +231,7 @@ class _SharedSystemMemo:
         if event is not self.last_registry_event:
             self.last_registry_event = event
             self.registry_rev += 1
+            self.lookup_cache.clear()
             self.invalidate()
 
 
@@ -313,6 +317,7 @@ async def async_execute_studio_command(
     scope: Scope | None = None,
     subentry_id: str | None = None,
     coordinator: LatterCoordinator | None = None,
+    allow_sensitive: bool = True,
 ) -> dict[str, Any]:
     """Validate scope, target, and schema and execute a transport-agnostic Studio command."""
     cmd = str(command or "").strip()
@@ -325,6 +330,11 @@ async def async_execute_studio_command(
     if scope is not None and cmd_scope != scope:
         raise StudioCommandError(
             "wrong_scope", f"'{cmd}' is a {cmd_scope} command, not a {scope} command"
+        )
+    if not allow_sensitive and cmd in ADMIN_UI_ONLY_STUDIO_COMMANDS:
+        raise StudioCommandError(
+            "not_allowed",
+            f"Studio command '{cmd}' is restricted to interactive admin sessions",
         )
     target = coordinator
     if cmd_scope == "device" and target is None:
@@ -347,6 +357,9 @@ async def async_execute_studio_command(
         raise StudioCommandError("invalid_format", str(err)) from err
     if cmd not in _READ_ONLY_STUDIO_COMMANDS:
         _get_shared_memo(hass).invalidate()
+        extra.setdefault("system_config_rev", get_system_config_rev(hass))
+        if target is not None:
+            extra.setdefault("device_config_rev", target.device_config_rev)
     return extra
 
 
@@ -475,7 +488,12 @@ def _capture_token_snapshot(
     cur_sys = get_latter_system(hass)
     domain_data = peek_domain_data(hass)
     ble_dirty_rev = domain_data.studio_ble_dirty_rev if domain_data is not None else 0
-    controls_sig, online_by_sub, lookups = compute_controls_signature(hass, all_coords)
+    controls_sig, online_by_sub, lookups = compute_controls_signature(
+        hass,
+        all_coords,
+        lookup_cache=memo.lookup_cache,
+        registry_rev=memo.registry_rev,
+    )
     snap = SubscriptionTokenSnapshot(
         wallpaper_token=wallpaper_snapshot_token(),
         hmac_secret=cur_sys.hmac_secret if cur_sys is not None else b"",
@@ -493,6 +511,7 @@ def _capture_token_snapshot(
         controls_signature=controls_sig,
         ble_discovery_bucket=int(time.monotonic() // _BLE_DISCOVERY_BUCKET_S),
         volume_overrides_sig=_volume_overrides_signature(hass),
+        ble_proxy_areas=frozenset(get_ble_proxy_area_ids(hass)),
     )
     return snap, online_by_sub, lookups
 
@@ -509,6 +528,7 @@ def _build_shared_subscribe_payload(
     skip_sections: Collection[str],
     online_by_sub: Mapping[str, bool],
     lookups_by_sub: Mapping[str, Any],
+    survey_subentry_id: str = "",
 ) -> dict[str, Any]:
     """Build a subscription state payload sharing System/Catalog sections across concurrent tabs."""
     now = time.monotonic()
@@ -529,6 +549,7 @@ def _build_shared_subscribe_payload(
         snap.locales_loaded,
         include_logs,
         sys_skip,
+        survey_subentry_id,
     )
     sys_section = _memo_get(memo.system_cache, sys_key, now)
     if sys_section is None:
@@ -540,6 +561,7 @@ def _build_shared_subscribe_payload(
             skip_sections=skip_sections,
             online_by_sub=online_by_sub,
             lookups_by_sub=lookups_by_sub,
+            survey_subentry_id=survey_subentry_id,
         )
         now = time.monotonic()
         sys_section = _memo_put(memo.system_cache, sys_key, now, built_sys)
@@ -826,9 +848,11 @@ async def ws_handle_subscribe(
         include_logs=include_logs,
         online_by_sub=init_online,
         lookups_by_sub=init_lookups,
+        survey_subentry_id=survey_sub_id,
     )
     token_gate.record_initial(init_snap, initial_payload)
     section_gate.record_initial(initial_payload, keys=HASH_GATED_SECTIONS)
+    section_gate.record_initial_live_key(initial_payload, "area_presence_grid")
     last_vol_ov_sig: list[tuple[tuple[str, str], ...]] = [
         init_snap.volume_overrides_sig
     ]
@@ -862,8 +886,10 @@ async def ws_handle_subscribe(
             skip_sections=skip,
             online_by_sub=online_by_sub,
             lookups_by_sub=lookups_by_sub,
+            survey_subentry_id=survey_sub_id,
         )
         section_gate.filter_sections(payload, keys=HASH_GATED_SECTIONS)
+        section_gate.filter_live_key(payload, "area_presence_grid")
         token_gate.commit(snap, skip)
         connection.send_message(event_message(msg["id"], payload))
 

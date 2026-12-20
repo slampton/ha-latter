@@ -8,23 +8,24 @@ import { createDialogBackdropHandlers } from "./aria-helpers.js";
 
 export interface ConfirmDialogOptions {
   id: string;
-  open?: boolean;
+  open?: boolean | undefined;
   title: string;
   consequence: string | TemplateResult;
-  blastRadiusCount?: number | null;
-  blastRadiusLabel?: string;
-  extraBody?: TemplateResult | typeof nothing;
+  blastRadiusCount?: number | null | undefined;
+  blastRadiusLabel?: string | undefined;
+  errorMessage?: string | undefined;
+  extraBody?: TemplateResult | typeof nothing | undefined;
   confirmLabel: string;
-  cancelLabel?: string;
-  danger?: boolean;
-  busy?: boolean;
-  confirmDisabled?: boolean;
-  confirmButtonId?: string;
+  cancelLabel?: string | undefined;
+  danger?: boolean | undefined;
+  busy?: boolean | undefined;
+  confirmDisabled?: boolean | undefined;
+  confirmButtonId?: string | undefined;
   onConfirm: () => void;
   onCancel: () => void;
-  onDownloadBackupFirst?: (() => void) | null;
-  downloadBackupLabel?: string;
-  overlay?: Readonly<Record<string, string>> | null;
+  onDownloadBackupFirst?: (() => void) | null | undefined;
+  downloadBackupLabel?: string | undefined;
+  overlay?: Readonly<Record<string, string>> | null | undefined;
 }
 
 export function renderConfirmDialog(opts: ConfirmDialogOptions): TemplateResult {
@@ -85,6 +86,9 @@ export function renderConfirmDialog(opts: ConfirmDialogOptions): TemplateResult 
             </span>`
           : nothing}
       </div>
+      ${opts.errorMessage
+        ? html`<div role="alert" class="alert alert-error">${opts.errorMessage}</div>`
+        : nothing}
       ${opts.extraBody && opts.extraBody !== nothing ? opts.extraBody : nothing}
       <p id=${descId} class="dialog-text">${opts.consequence}</p>
       <div class="dialog-actions${opts.onDownloadBackupFirst ? " with-secondary" : ""}">

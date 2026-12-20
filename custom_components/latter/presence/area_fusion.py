@@ -293,7 +293,6 @@ def area_fusion_sensor_choices(
                 "name": friendly,
                 "device_class": "",
                 "state": state_str,
-                "opt_in_only": True,
             }
         )
     return choices

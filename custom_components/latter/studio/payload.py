@@ -393,14 +393,29 @@ def build_device_entity_lookups(
     hass: HomeAssistant,
     coords: list[LatterCoordinator],
     ent_reg: er.EntityRegistry | None = None,
+    *,
+    lookup_cache: dict[tuple[int, str], _DeviceEntityLookup] | None = None,
+    registry_rev: int = -1,
 ) -> dict[str, _DeviceEntityLookup]:
     """Build per-coordinator `_DeviceEntityLookup` maps with at most one registry scan per device."""
     reg = ent_reg if ent_reg is not None else er.async_get(hass)
-    return {
-        c.subentry_id: _DeviceEntityLookup.for_device(reg, c.esphome_device_id)
-        for c in coords
-        if not c.is_ble_tag
-    }
+    out: dict[str, _DeviceEntityLookup] = {}
+    for c in coords:
+        if c.is_ble_tag:
+            continue
+        dev_id = c.esphome_device_id or ""
+        if lookup_cache is not None and registry_rev >= 0 and dev_id:
+            cache_key = (registry_rev, dev_id)
+            cached = lookup_cache.get(cache_key)
+            if cached is None:
+                if len(lookup_cache) >= 128:
+                    lookup_cache.clear()
+                cached = _DeviceEntityLookup.for_device(reg, dev_id)
+                lookup_cache[cache_key] = cached
+            out[c.subentry_id] = cached
+        else:
+            out[c.subentry_id] = _DeviceEntityLookup.for_device(reg, c.esphome_device_id)
+    return out
 
 
 class StudioCommandError(Exception):
@@ -691,6 +706,8 @@ def compute_controls_signature(
     coords: list[LatterCoordinator],
     *,
     lookups_by_sub: dict[str, _DeviceEntityLookup] | None = None,
+    lookup_cache: dict[tuple[int, str], _DeviceEntityLookup] | None = None,
+    registry_rev: int = -1,
 ) -> tuple[
     tuple[tuple[Any, ...], ...],
     dict[str, bool],
@@ -700,7 +717,9 @@ def compute_controls_signature(
     lookups = (
         lookups_by_sub
         if lookups_by_sub is not None
-        else build_device_entity_lookups(hass, coords)
+        else build_device_entity_lookups(
+            hass, coords, lookup_cache=lookup_cache, registry_rev=registry_rev
+        )
     )
     online_by_sub: dict[str, bool] = {}
     sig_rows: list[tuple[Any, ...]] = []
@@ -1149,13 +1168,13 @@ def _append_display_shared_controls(
                 state="0",
                 options=["0", "5", "15", "30", "60", "360", "1440"],
                 option_labels={
-                    "0": "Off (Static)",
-                    "5": "Every 5 min",
-                    "15": "Every 15 min",
-                    "30": "Every 30 min",
-                    "60": "Every 1 hr",
-                    "360": "Every 6 hr",
-                    "1440": "Every 24 hr",
+                    "0": "Off (static)",
+                    "5": "Every 5 minutes",
+                    "15": "Every 15 minutes",
+                    "30": "Every 30 minutes",
+                    "60": "Every hour",
+                    "360": "Every 6 hours",
+                    "1440": "Every 24 hours",
                 },
             )
         )
@@ -1205,14 +1224,16 @@ def _append_display_shared_controls(
                 "Photo Frame rotation",
                 ss_rot_targets,
                 state="5",
-                options=["0", "1", "5", "15", "30", "60"],
+                options=["0", "1", "5", "15", "30", "60", "360", "1440"],
                 option_labels={
-                    "0": "Off (Static)",
-                    "1": "Every 1 min",
-                    "5": "Every 5 min",
-                    "15": "Every 15 min",
-                    "30": "Every 30 min",
-                    "60": "Every 1 hr",
+                    "0": "Off (static)",
+                    "1": "Every minute",
+                    "5": "Every 5 minutes",
+                    "15": "Every 15 minutes",
+                    "30": "Every 30 minutes",
+                    "60": "Every hour",
+                    "360": "Every 6 hours",
+                    "1440": "Every 24 hours",
                 },
             )
         )
@@ -1297,13 +1318,13 @@ def _append_interface_shared_controls(
         raw_global_cfg = peek_global_config(hass)
         rem_groups = system_settings_view(raw_global_cfg).get("remote_groups") or []
         rem_opts: list[str] = ["area_auto"]
-        rem_labels: dict[str, str] = {"area_auto": "Match Active Area"}
+        rem_labels: dict[str, str] = {"area_auto": "Follow the active Area"}
         for rg in rem_groups:
             rg_id = f"group:{rg['id']}"
             rem_opts.append(rg_id)
             rem_labels[rg_id] = f"Group: {rg['name']}"
         rem_opts.append("all")
-        rem_labels["all"] = "All System Remotes"
+        rem_labels["all"] = "All System remotes"
         controls.append(
             _make_shared_control(
                 (CONF_DEVICE_REMOTE_GROUP, "interface", "interface", "select"),
@@ -1894,6 +1915,7 @@ def _build_system_device_item(
     is_online: bool | None = None,
     device_group: str | None = None,
     lookup: _DeviceEntityLookup | None = None,
+    survey_subentry_id: str | None = None,
 ) -> dict[str, Any]:
     """Build one Device/BLE-tag summary dict for `system_devices`."""
     area_reg, dev_reg, ent_reg = registries
@@ -1907,10 +1929,27 @@ def _build_system_device_item(
         or c_manifest
     )
     tracker = coord.ble_tracker
+    build_survey = survey_subentry_id is None or (
+        bool(survey_subentry_id) and coord.subentry_id == survey_subentry_id
+    )
     c_survey_rows = (
         tracker.get_scanner_calibration_telemetry()
-        if tracker is not None and hasattr(tracker, "get_scanner_calibration_telemetry")
+        if build_survey
+        and tracker is not None
+        and hasattr(tracker, "get_scanner_calibration_telemetry")
         else []
+    )
+    raw_win_rssi = (
+        getattr(tracker, "winning_rssi", None) if tracker is not None else None
+    )
+    c_win_rssi = (
+        round(raw_win_rssi) if isinstance(raw_win_rssi, (int, float)) else None
+    )
+    raw_win_dist = (
+        getattr(tracker, "winning_distance_m", None) if tracker is not None else None
+    )
+    c_win_dist = (
+        round(float(raw_win_dist), 2) if raw_win_dist is not None else None
     )
     got_dev = dev_reg.async_get(c_dev_id) if c_dev_id else None
     c_dev_entry = got_dev if isinstance(got_dev, dr.DeviceEntry) else None
@@ -1969,6 +2008,7 @@ def _build_system_device_item(
 
     return {
         "subentry_id": coord.subentry_id,
+        "device_config_rev": coord.device_config_rev,
         "device_slug": coord.device_slug,
         "title": coord.device_title,
         "model_label": c_model_label,
@@ -2008,6 +2048,8 @@ def _build_system_device_item(
         "ip_address": c_ip_val,
         "has_ble": c_has_ble,
         "ble_tracked": bool(coord.is_ble_tag or coord.native_ble_tracking_enabled),
+        "ble_winning_rssi": c_win_rssi,
+        "ble_winning_distance_m": c_win_dist,
         "ble_survey_rows": c_survey_rows,
         "ble_packets_seen": tracker.packets_seen if tracker is not None else 0,
         "is_current": coord.subentry_id == current_subentry_id,
@@ -2082,6 +2124,7 @@ def build_system_section(
     online_by_sub: Mapping[str, bool] | None = None,
     lookups_by_sub: Mapping[str, _DeviceEntityLookup] | None = None,
     registries: tuple[ar.AreaRegistry, dr.DeviceRegistry, er.EntityRegistry] | None = None,
+    survey_subentry_id: str | None = None,
 ) -> dict[str, Any]:
     """Build the System-scoped part of the Studio payload (no Device needed)."""
     device_groups = get_device_groups(hass)
@@ -2127,6 +2170,7 @@ def build_system_section(
                 is_online=is_online,
                 device_group=dev_grp,
                 lookup=lookup,
+                survey_subentry_id=survey_subentry_id,
             )
         )
     raw_global_cfg = peek_global_config(hass)
@@ -2502,22 +2546,28 @@ def _resolve_device_wallpapers_and_pools(
     else:
         sys_obj = get_latter_system(hass)
         use_sys_scope = sys_obj is not None and sys_obj.url_signer is not None
-        wallpapers_catalog = list_wallpaper_catalog(
-            "system" if use_sys_scope else coordinator.device_slug,
-            coordinator.wallpaper_source,
-            sign_resource=(
-                sys_obj.url_signer.sign_payload_resource
-                if use_sys_scope and sys_obj is not None
-                else coordinator.sign_payload_resource
-            ),
-            display_shape=coordinator.display_shape,
-        )
-        valid_wp_ids = {str(item.get("id") or "") for item in wallpapers_catalog}
-        valid_ss_ids = {
-            str(item.get("id") or "")
-            for item in wallpapers_catalog
-            if item.get("kind") != "dynamic_preset"
-        }
+        if use_sys_scope and coordinator.display_shape == "square":
+            # Square displays share the exact same signed square URLs already shipped in `system_wallpapers`.
+            wallpapers_catalog = []
+            valid_wp_ids = known_wallpaper_ids(include_dynamic=True)
+            valid_ss_ids = known_wallpaper_ids(include_dynamic=False)
+        else:
+            wallpapers_catalog = list_wallpaper_catalog(
+                "system" if use_sys_scope else coordinator.device_slug,
+                coordinator.wallpaper_source,
+                sign_resource=(
+                    sys_obj.url_signer.sign_payload_resource
+                    if use_sys_scope and sys_obj is not None
+                    else coordinator.sign_payload_resource
+                ),
+                display_shape=coordinator.display_shape,
+            )
+            valid_wp_ids = {str(item.get("id") or "") for item in wallpapers_catalog}
+            valid_ss_ids = {
+                str(item.get("id") or "")
+                for item in wallpapers_catalog
+                if item.get("kind") != "dynamic_preset"
+            }
     clean_wallpaper_favorites = list(
         dict.fromkeys(
             pid for pid in coordinator.wallpaper_favorites if pid in valid_wp_ids
@@ -2562,6 +2612,7 @@ def build_studio_state_payload(
     system_section_override: Mapping[str, Any] | None = None,
     presence_grid_override: list[dict[str, Any]] | None = None,
     catalog_override: Mapping[str, Any] | None = None,
+    survey_subentry_id: str | None = None,
 ) -> dict[str, Any]:
     """Build the Studio payload: the System part always, plus the Device part when a Device is targeted."""
     all_coords = list(iter_coordinators(hass))
@@ -2594,6 +2645,7 @@ def build_studio_state_payload(
             online_by_sub=online_by_sub,
             lookups_by_sub=lookups,
             registries=(ar.async_get(hass), dev_reg, ent_reg),
+            survey_subentry_id=survey_subentry_id,
         )
     base: dict[str, Any] = {
         "type": "state",

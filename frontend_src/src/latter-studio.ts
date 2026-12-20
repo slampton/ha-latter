@@ -95,6 +95,11 @@ export class LatterStudio extends LitElement {
     if (!this._routeInitialized) {
       this._routeInitialized = true;
       this._applyRoute({ subscribe: false });
+    } else if (
+      typeof globalThis.location?.pathname === "string" &&
+      globalThis.location.pathname.startsWith("/latter")
+    ) {
+      this._applyRoute({ subscribe: false });
     }
     super.connectedCallback();
   }
@@ -353,6 +358,7 @@ export class LatterStudio extends LitElement {
 
   private _renderSidebar(): TemplateResult {
     const isDeviceScope = this.store.currentScope === "device";
+    const isSystemScope = this.store.currentScope === "system";
     const deviceCount = (this.store.state?.system_devices || []).length;
     const discoveredLatterCount = (this.store.state?.discovered_latter_devices || []).length;
     const isDeviceListScope =
@@ -368,7 +374,7 @@ export class LatterStudio extends LitElement {
         <a
           id="tab-scope-device"
           href="/latter/devices"
-          aria-current=${isDeviceScope ? "true" : nothing}
+          aria-current=${isDeviceScope ? "page" : nothing}
           @click=${(ev: MouseEvent) =>
             this._onNavLinkClick(ev, () => this.store.openDevicesLanding())}
           class="scope-tab ${isDeviceScope ? "active" : ""}"
@@ -378,16 +384,16 @@ export class LatterStudio extends LitElement {
         <a
           id="tab-scope-system"
           href="/latter/system/overview"
-          aria-current=${!isDeviceScope ? "true" : nothing}
+          aria-current=${isSystemScope ? "page" : nothing}
           @click=${(ev: MouseEvent) =>
             this._onNavLinkClick(ev, () => this.store.setScope("system"))}
-          class="scope-tab ${!isDeviceScope ? "active" : ""}"
+          class="scope-tab ${isSystemScope ? "active" : ""}"
         >
           ${this.store.t("nav.system")}
         </a>
       </nav>
 
-      ${!isDeviceScope
+      ${isSystemScope
         ? html`<nav
             id="nav-scope-system"
             aria-label=${this.store.t("nav.system_pages_label")}
@@ -456,12 +462,16 @@ export class LatterStudio extends LitElement {
       this.store.currentScope === "device" &&
       this.store.deviceSelected &&
       this.store.deviceLoading;
+    const curDevEntry = (data?.system_devices || []).find(
+      (d) => d.subentry_id === this.store.activeSubentryId,
+    );
     const showHeaderUpdate =
       this.store.currentScope === "device" &&
       this.store.deviceSelected &&
       !this.store.deviceLoading &&
       this.store.currentViewId !== "select_device_prompt" &&
       this.store.currentViewId !== "discovered_devices" &&
+      curDevEntry?.is_online !== false &&
       Boolean(data?.live?.fw_update_available && data?.live?.fw_update_entity);
 
     const subtitle = this.store.pageSubtitle;
@@ -603,6 +613,7 @@ export class LatterStudio extends LitElement {
         cancelLabel: cm.cancelLabel || this.store.t("action.cancel"),
         danger: cm.danger,
         busy: cm.busy,
+        errorMessage: this.store.modalError || undefined,
         confirmButtonId: "btn-confirm-modal-accept",
         onConfirm: () => void this.store.runConfirmedAction(),
         onCancel: () => this.store.closeConfirm(),

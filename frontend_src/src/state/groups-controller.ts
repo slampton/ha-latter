@@ -116,10 +116,11 @@ export class GroupsController implements GroupsControllerContract, IlluminanceCa
     const description = this.store.newGroupDesc.trim();
     const sourceSubentryId = this.store.newGroupSourceSubentryId.trim();
     if (!name) {
-      this.store.showToast("Enter a Device group name", true);
+      this.store.showToast(this.store.t("groups.enter_name_error"), true);
       return;
     }
     try {
+      await this.store.entity.flushAllPendingSettings();
       const payload: Record<string, unknown> = { name, description };
       if (sourceSubentryId) {
         payload.source_subentry_id = sourceSubentryId;
@@ -144,9 +145,9 @@ export class GroupsController implements GroupsControllerContract, IlluminanceCa
       this.store.newGroupIncludeInterface = false;
       this.store.openGroupIds.add(createdId);
       if (res) this.store.ingestPayload(res, false);
-      this.store.showToast(`Created group "${name}"`);
+      this.store.showToast(this.store.t("groups.created_toast", { name }));
     } catch (err) {
-      this.store.showToast(formatWsError(err, "Could not create Device group"), true);
+      this.store.showToast(formatWsError(err, this.store.t("groups.create_failed")), true);
     }
   }
 
@@ -179,16 +180,17 @@ export class GroupsController implements GroupsControllerContract, IlluminanceCa
     const includeDisplay = Boolean(this.store.saveGroupModal.includeDisplay);
     const includeInterface = Boolean(this.store.saveGroupModal.includeInterface);
     if (!name) {
-      this.store.showToast("Enter a Device group name", true);
+      this.store.showToast(this.store.t("groups.enter_name_error"), true);
       return;
     }
     if (!sourceSubentryId) {
-      this.store.showToast("Choose a Device first", true);
+      this.store.showToast(this.store.t("groups.choose_device_first"), true);
       return;
     }
     this.store.saveGroupModal = { ...this.store.saveGroupModal, busy: true };
     this.store.host.requestUpdate();
     try {
+      await this.store.entity.flushAllPendingSettings();
       const payload: Record<string, unknown> = {
         name,
         description,
@@ -214,11 +216,11 @@ export class GroupsController implements GroupsControllerContract, IlluminanceCa
       };
       if (res) this.store.ingestPayload(res, false);
       else this.store.host.requestUpdate();
-      this.store.showToast(`Saved custom group "${name}"`);
+      this.store.showToast(this.store.t("groups.saved_custom_toast", { name }));
     } catch (err) {
       this.store.saveGroupModal = { ...this.store.saveGroupModal, busy: false };
       this.store.host.requestUpdate();
-      this.store.showToast(formatWsError(err, "Could not save custom Device group"), true);
+      this.store.showToast(formatWsError(err, this.store.t("groups.save_custom_failed")), true);
     }
   }
 
@@ -226,6 +228,7 @@ export class GroupsController implements GroupsControllerContract, IlluminanceCa
     const cleanId = String(groupId || "").trim();
     if (!cleanId) return;
     try {
+      await this.store.entity.flushAllPendingSettings();
       const res = await this.store.ws.runSystemCommand(
         "delete_device_group",
         { group_id: cleanId },
@@ -238,9 +241,9 @@ export class GroupsController implements GroupsControllerContract, IlluminanceCa
         this.resetBatchDraft();
       }
       if (res) this.store.ingestPayload(res, false);
-      this.store.showToast("Deleted Device group");
+      this.store.showToast(this.store.t("groups.deleted_toast"));
     } catch (err) {
-      this.store.showToast(formatWsError(err, "Could not delete Device group"), true);
+      this.store.showToast(formatWsError(err, this.store.t("groups.delete_failed")), true);
     }
   }
 
@@ -273,6 +276,7 @@ export class GroupsController implements GroupsControllerContract, IlluminanceCa
     const grp = this.store.state?.device_groups?.find((g) => g.id === cleanId);
     const name = groupName || grp?.name || cleanId;
     try {
+      await this.store.entity.flushAllPendingSettings();
       const res = await this.store.ws.runSystemCommand(
         "update_group_baseline",
         {
@@ -284,7 +288,7 @@ export class GroupsController implements GroupsControllerContract, IlluminanceCa
       if (res) this.store.ingestPayload(res, false);
       this.store.showToast(this.store.t("groups.reset_preset_toast", { name }));
     } catch (err) {
-      this.store.showToast(formatWsError(err, "Could not reset group preset"), true);
+      this.store.showToast(formatWsError(err, this.store.t("groups.reset_preset_failed")), true);
     }
   }
 
@@ -314,6 +318,7 @@ export class GroupsController implements GroupsControllerContract, IlluminanceCa
   async updateGroupBaseline(groupId: string, patch: Record<string, unknown>): Promise<void> {
     if (!groupId) return;
     try {
+      await this.store.entity.flushAllPendingSettings();
       const res = await this.store.ws.runSystemCommand(
         "update_group_baseline",
         {
@@ -325,7 +330,7 @@ export class GroupsController implements GroupsControllerContract, IlluminanceCa
       if (res) this.store.ingestPayload(res, false);
       this.store.showSavedToast();
     } catch (err) {
-      this.store.showToast(formatWsError(err, "Could not update group baseline"), true);
+      this.store.showToast(formatWsError(err, this.store.t("groups.update_baseline_failed")), true);
     }
   }
 
@@ -335,6 +340,7 @@ export class GroupsController implements GroupsControllerContract, IlluminanceCa
   ): Promise<void> {
     if (!groupId) return;
     try {
+      await this.store.entity.flushAllPendingSettings();
       const res = await this.store.ws.runSystemCommand(
         "update_group_baseline",
         {
@@ -346,7 +352,7 @@ export class GroupsController implements GroupsControllerContract, IlluminanceCa
       if (res) this.store.ingestPayload(res, false);
       this.store.showSavedToast();
     } catch (err) {
-      this.store.showToast(formatWsError(err, "Could not update group scope"), true);
+      this.store.showToast(formatWsError(err, this.store.t("groups.update_scope_failed")), true);
     }
   }
 
@@ -356,10 +362,11 @@ export class GroupsController implements GroupsControllerContract, IlluminanceCa
     copyKeys?: string[],
   ): Promise<void> {
     if (!groupId || !sourceSubentryId) {
-      this.store.showToast("Choose a Device to copy settings from", true);
+      this.store.showToast(this.store.t("groups.choose_copy_source"), true);
       return;
     }
     try {
+      await this.store.entity.flushAllPendingSettings();
       const payload: Record<string, unknown> = {
         group_id: groupId,
         source_subentry_id: sourceSubentryId,
@@ -373,9 +380,9 @@ export class GroupsController implements GroupsControllerContract, IlluminanceCa
         this.store.activeSubentryId || null,
       );
       if (res) this.store.ingestPayload(res, false);
-      this.store.showToast("Copied Device settings into group baseline");
+      this.store.showToast(this.store.t("groups.copied_to_baseline"));
     } catch (err) {
-      this.store.showToast(formatWsError(err, "Could not copy Device settings"), true);
+      this.store.showToast(formatWsError(err, this.store.t("groups.copy_to_baseline_failed")), true);
     }
   }
 

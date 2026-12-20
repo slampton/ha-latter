@@ -105,7 +105,7 @@ _PRESET_FILE_BY_ID: Final[dict[str, str]] = {
 _MIN_RENDER_DIM: Final[int] = 64
 _MAX_RENDER_DIM: Final[int] = 1920
 _MIN_CROP_DIM: Final[int] = 16
-_MAX_CROP_ZOOM: Final[float] = 4.0
+_MAX_CROP_ZOOM: Final[float] = 3.0
 _MIN_STAR_RADIUS_DIM: Final[int] = 160
 _STAR_COUNT: Final[int] = 64
 

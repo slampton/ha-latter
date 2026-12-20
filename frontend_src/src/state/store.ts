@@ -44,6 +44,7 @@ import {
 import { GroupsController } from "./groups-controller.js";
 import {
   abortActivePhotoUploadOp,
+  bumpMediaBrowseSeqOp,
   clearPhotoImageCache,
   revokeAllStagedPhotoUploads,
 } from "./photo-ops.js";
@@ -304,7 +305,6 @@ export class StudioStore implements ReactiveController, StudioStoreContext {
     kind: "route" as "route" | "entity",
     routeTarget: "weather:moon",
     entityDomainFilter: "all",
-    entitySearch: "",
     entityTarget: "",
     action: "",
     label: "",
@@ -399,10 +399,11 @@ export class StudioStore implements ReactiveController, StudioStoreContext {
   }
 
   getKnownDeviceConfigRev(subentryId: string): number {
+    const tracked = this.deviceConfigRevs.get(subentryId) ?? 0;
     if (this.state?.subentry_id === subentryId && this.state.device_config_rev > 0) {
-      return this.state.device_config_rev;
+      return Math.max(tracked, this.state.device_config_rev);
     }
-    return this.deviceConfigRevs.get(subentryId) ?? 0;
+    return tracked;
   }
 
   recordKnownDeviceConfigRev(subentryId: string, rev: number): void {
@@ -464,25 +465,42 @@ export class StudioStore implements ReactiveController, StudioStoreContext {
     return Math.max(0, Math.round(Number(live.stopwatch_elapsed_sec || 0)));
   }
 
-  syncLiveClockTimer(): void {
+  private hasActiveLiveCountdown(nowMs: number): boolean {
     const live = this.state?.live;
+    if (!live?.timer_running || !live.timer_ends_at) return false;
+    const endsMs = Date.parse(live.timer_ends_at);
+    return Number.isFinite(endsMs) && endsMs > nowMs;
+  }
+
+  private hasActiveLiveStopwatch(): boolean {
+    const live = this.state?.live;
+    return Boolean(live?.stopwatch_running && live.stopwatch_started_at);
+  }
+
+  syncLiveClockTimer(): void {
+    const nowMs = Date.now();
     const shouldTick =
       this.host.isConnected &&
       this.currentScope === "device" &&
       this.deviceSelected &&
       !this.deviceLoading &&
       this.currentViewId === "dashboard" &&
-      Boolean(
-        (live?.timer_running && live.timer_ends_at) ||
-          (live?.stopwatch_running && live.stopwatch_started_at),
-      );
+      (this.hasActiveLiveCountdown(nowMs) || this.hasActiveLiveStopwatch());
 
     if (shouldTick) {
-      this.liveClockNowMs = Date.now();
+      this.liveClockNowMs = nowMs;
       if (this.liveClockTimer === null) {
         this.liveClockTimer = setInterval(() => {
           this.liveClockNowMs = Date.now();
           this.host.requestUpdate();
+          if (
+            !this.hasActiveLiveCountdown(this.liveClockNowMs) &&
+            !this.hasActiveLiveStopwatch() &&
+            this.liveClockTimer !== null
+          ) {
+            clearInterval(this.liveClockTimer);
+            this.liveClockTimer = null;
+          }
         }, 1000);
       }
     } else if (this.liveClockTimer !== null) {
@@ -523,6 +541,19 @@ export class StudioStore implements ReactiveController, StudioStoreContext {
       revokeAllStagedPhotoUploads(this.photoUploadModal.files);
       this.photoUploadModal = emptyPhotoUploadModalState();
     }
+    this.confirmModal = emptyConfirmModalState();
+    this.resetModal = { ...this.resetModal, open: false, busy: false };
+    this.addBleModal = { ...this.addBleModal, open: false, busy: false };
+    this.colorWheelModal = { ...this.colorWheelModal, open: false, busy: false, painted: false };
+    this.saveGroupModal = { ...this.saveGroupModal, open: false, busy: false };
+    this.appConfigModal = { open: false, app: null };
+    this.cameraConfigModal = { ...this.cameraConfigModal, open: false };
+    this.shortcutModal = { ...this.shortcutModal, open: false };
+    this.photoEditModal = emptyPhotoEditModalState();
+    this.mediaImportModal = emptyMediaImportModalState();
+    this.photoPickerModal = emptyPhotoPickerModalState();
+    this.returnToPinnedModal = false;
+    bumpMediaBrowseSeqOp();
     clearPhotoImageCache();
     this.sub.detachConnectionListener();
     this.entity.clearPendingEntityStates();

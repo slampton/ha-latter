@@ -933,7 +933,7 @@ export function renderPhotoUploadDialog(store: StudioStore): TemplateResult {
                   min="1"
                   max="3"
                   step="0.05"
-                  aria-valuetext=${live(`${fmtNumber(active?.crop.zoom ?? 1, store.hass, 2)}×`)}
+                  aria-valuetext=${live(`${fmtNumber(active?.crop.zoom ?? 1, store.hass, 2, 2)}×`)}
                   ?disabled=${modal.uploading}
                   .value=${live(String(active?.crop.zoom ?? 1))}
                   @input=${(ev: Event) => {
@@ -948,11 +948,11 @@ export function renderPhotoUploadDialog(store: StudioStore): TemplateResult {
                     });
                     inputEl.setAttribute(
                       "aria-valuetext",
-                      `${fmtNumber(nextCrop.zoom, store.hass, 2)}×`,
+                      `${fmtNumber(nextCrop.zoom, store.hass, 2, 2)}×`,
                     );
                     const readout = inputEl.parentElement?.querySelector(".kv-value");
                     if (readout) {
-                      readout.textContent = `${nextCrop.zoom.toFixed(2)}×`;
+                      readout.textContent = `${fmtNumber(nextCrop.zoom, store.hass, 2, 2)}×`;
                     }
                     updateActiveCropLive(nextCrop, inputEl);
                   }}
@@ -960,7 +960,7 @@ export function renderPhotoUploadDialog(store: StudioStore): TemplateResult {
                 />
                 <span
                   class="kv-value"
-                  .textContent=${live(`${(active?.crop.zoom ?? 1).toFixed(2)}×`)}
+                  .textContent=${live(`${fmtNumber(active?.crop.zoom ?? 1, store.hass, 2, 2)}×`)}
                 ></span>
               </div>
               <button
@@ -1352,7 +1352,7 @@ export function renderPhotoEditDialog(store: StudioStore): TemplateResult {
                     min="1"
                     max="3"
                     step="0.05"
-                    aria-valuetext=${live(`${fmtNumber(modal.crop.zoom, store.hass, 2)}×`)}
+                    aria-valuetext=${live(`${fmtNumber(modal.crop.zoom, store.hass, 2, 2)}×`)}
                     ?disabled=${modal.busy}
                     .value=${live(String(modal.crop.zoom))}
                     @input=${(ev: Event) => {
@@ -1361,11 +1361,11 @@ export function renderPhotoEditDialog(store: StudioStore): TemplateResult {
                       const nextCrop = normalizePhotoCrop({ ...store.photoEditModal.crop, zoom: z });
                       inputEl.setAttribute(
                         "aria-valuetext",
-                        `${fmtNumber(nextCrop.zoom, store.hass, 2)}×`,
+                        `${fmtNumber(nextCrop.zoom, store.hass, 2, 2)}×`,
                       );
                       const readout = inputEl.parentElement?.querySelector(".kv-value");
                       if (readout) {
-                        readout.textContent = `${nextCrop.zoom.toFixed(2)}×`;
+                        readout.textContent = `${fmtNumber(nextCrop.zoom, store.hass, 2, 2)}×`;
                       }
                       updateEditCropLive(nextCrop, inputEl);
                     }}
@@ -1373,7 +1373,7 @@ export function renderPhotoEditDialog(store: StudioStore): TemplateResult {
                   />
                   <span
                     class="kv-value"
-                    .textContent=${live(`${modal.crop.zoom.toFixed(2)}×`)}
+                    .textContent=${live(`${fmtNumber(modal.crop.zoom, store.hass, 2, 2)}×`)}
                   ></span>
                 </div>
                 <button

@@ -377,8 +377,8 @@ class TestSaveScopes(unittest.TestCase):
             {
                 "camera_entities": cams,
                 "volume_overrides": [
-                    {"speaker": "media_player.a", "target": "number.b"},
-                    {"speaker": "x"},
+                    {"speaker": "media_player.a", "target": "media_player.avr"},
+                    {"speaker": ""},
                     "junk",
                 ],
                 "doorbell_noise_reduction": "loud",
@@ -396,7 +396,8 @@ class TestSaveScopes(unittest.TestCase):
         self.assertEqual(out["camera_entities"], [f"camera.c{i}" for i in range(10)])
         self.assertNotIn("camera_entity", out)
         self.assertEqual(
-            out["volume_overrides"], [{"speaker": "media_player.a", "target": "number.b"}]
+            out["volume_overrides"],
+            [{"speaker": "media_player.a", "target": "media_player.avr"}],
         )
         self.assertEqual(out["doorbell_noise_reduction"], "strong")
         self.assertEqual(out["custom_colors"], [{"name": "#00FF88", "hex": "#00FF88"}])

@@ -386,41 +386,6 @@ export function canPlaceTile(
   return (occ & candMask) === 0;
 }
 
-/**
- * Return the largest contiguous horizontal (`maxColSpan`) and vertical (`maxRowSpan`)
- * spans available from `(col, row)` on `page` excluding `excludeIdx`.
- */
-export function maxSpanAt(
-  resolved: ResolvedTileGridLayout,
-  excludeIdx: number,
-  page: number,
-  col: number,
-  row: number,
-  cols: number,
-  rows: number,
-): { maxColSpan: number; maxRowSpan: number } {
-  if (!canPlaceTile(resolved, excludeIdx, page, col, row, 1, 1, cols, rows)) {
-    return { maxColSpan: 0, maxRowSpan: 0 };
-  }
-  let maxColSpan = 1;
-  for (let w = 2; w <= cols - col; w += 1) {
-    if (canPlaceTile(resolved, excludeIdx, page, col, row, w, 1, cols, rows)) {
-      maxColSpan = w;
-    } else {
-      break;
-    }
-  }
-  let maxRowSpan = 1;
-  for (let h = 2; h <= rows - row; h += 1) {
-    if (canPlaceTile(resolved, excludeIdx, page, col, row, 1, h, cols, rows)) {
-      maxRowSpan = h;
-    } else {
-      break;
-    }
-  }
-  return { maxColSpan, maxRowSpan };
-}
-
 function materializeResolvedItems(
   items: readonly ShortcutItem[],
   resolved: ResolvedTileGridLayout,

@@ -52,7 +52,7 @@ const NUMERIC_PART_TYPES = new Set([
 ]);
 
 function setBoundedCache<V>(cache: Map<string, V>, key: string, val: V): V {
-  if (cache.size >= MAX_FORMATTER_CACHE) {
+  if (!cache.has(key) && cache.size >= MAX_FORMATTER_CACHE) {
     const oldest = cache.keys().next().value;
     if (oldest !== undefined) {
       cache.delete(oldest);
@@ -115,7 +115,7 @@ function getNumberFormatter(
   locale: string | undefined,
   opts: Intl.NumberFormatOptions,
 ): Intl.NumberFormat {
-  const key = `${locale || "sys"}|${opts.style || "decimal"}|${opts.unit || ""}|${opts.maximumFractionDigits ?? ""}|${String(opts.useGrouping ?? "")}`;
+  const key = `${locale || "sys"}|${opts.style || "decimal"}|${opts.unit || ""}|${opts.minimumFractionDigits ?? ""}|${opts.maximumFractionDigits ?? ""}|${String(opts.useGrouping ?? "")}`;
   const cached = NUMBER_FMT_CACHE.get(key);
   if (cached) return cached;
   return setBoundedCache(NUMBER_FMT_CACHE, key, new Intl.NumberFormat(locale, opts));
@@ -282,13 +282,18 @@ export function fmtNumber(
   value: number | string | null | undefined,
   hass?: HomeAssistant | null,
   maximumFractionDigits = 1,
+  minimumFractionDigits?: number,
 ): string {
   if (value === null || value === undefined || value === "") return "—";
   const num = Number(value);
   if (!Number.isFinite(num)) return String(value);
   try {
     const { locale, useGrouping } = resolveNumberLocaleAndGrouping(hass);
-    return getNumberFormatter(locale, { maximumFractionDigits, useGrouping }).format(num);
+    return getNumberFormatter(locale, {
+      ...(minimumFractionDigits !== undefined ? { minimumFractionDigits } : {}),
+      maximumFractionDigits,
+      useGrouping,
+    }).format(num);
   } catch {
     return String(num);
   }

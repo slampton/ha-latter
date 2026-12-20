@@ -1138,7 +1138,10 @@ def get_all_areas_presence_summary(hass: HomeAssistant) -> list[dict[str, Any]]:
                 "illuminance_ambient_pct": ambient["ambient_pct"],
                 "illuminance_dark_lux": ambient["dark_lux"],
                 "illuminance_bright_lux": ambient["bright_lux"],
-                "illuminance_sensor_choices": lux_choices,
+                "illuminance_sensor_choices": [
+                    {k: v for k, v in item.items() if k != "has_statistics"}
+                    for item in lux_choices
+                ],
             }
         )
     return rows

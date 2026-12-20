@@ -78,8 +78,12 @@ export function shouldRequestGridDragUpdate(
 
 function clearDragSession(store: StudioStore): PinnedGridDragSession | null {
   const session = activeDragSessions.get(store) ?? null;
-  if (!session) return null;
+  if (!session) {
+    store.cancelTransientTimer("pinned_grid_drag");
+    return null;
+  }
   activeDragSessions.delete(store);
+  store.cancelTransientTimer("pinned_grid_drag");
   if (session.onEscapeKey && typeof globalThis.removeEventListener === "function") {
     globalThis.removeEventListener("keydown", session.onEscapeKey, true);
   }
@@ -88,12 +92,29 @@ function clearDragSession(store: StudioStore): PinnedGridDragSession | null {
     cancelAnimationFrame(session.rafId);
   }
   session.rafId = null;
-  if (session.dragEl?.style) {
-    session.dragEl.style.setProperty("--drag-x", "0px");
-    session.dragEl.style.setProperty("--drag-y", "0px");
+  const el = session.dragEl;
+  if (el) {
+    try {
+      if (
+        typeof el.hasPointerCapture === "function" &&
+        el.hasPointerCapture(session.pointerId)
+      ) {
+        el.releasePointerCapture(session.pointerId);
+      }
+    } catch {
+      // Ignore release errors.
+    }
+    if (el.style) {
+      el.style.setProperty("--drag-x", "0px");
+      el.style.setProperty("--drag-y", "0px");
+    }
   }
   session.dragEl = null;
   return session;
+}
+
+export function cancelActivePinnedGridDrag(store: StudioStore): void {
+  clearDragSession(store);
 }
 
 function startDragSession(store: StudioStore, session: PinnedGridDragSession): void {
@@ -104,25 +125,16 @@ function startDragSession(store: StudioStore, session: PinnedGridDragSession): v
       if (!activeDragSessions.has(store)) return;
       ev.preventDefault();
       ev.stopPropagation();
-      const activeSession = clearDragSession(store);
-      if (activeSession?.dragEl) {
-        try {
-          if (
-            typeof activeSession.dragEl.hasPointerCapture === "function" &&
-            activeSession.dragEl.hasPointerCapture(activeSession.pointerId)
-          ) {
-            activeSession.dragEl.releasePointerCapture(activeSession.pointerId);
-          }
-        } catch {
-          // Ignore release errors.
-        }
-      }
+      clearDragSession(store);
       store.host.requestUpdate();
     };
     session.onEscapeKey = onEscape;
     globalThis.addEventListener("keydown", onEscape, true);
   }
   activeDragSessions.set(store, session);
+  store.registerTransientTimer("pinned_grid_drag", () => {
+    clearDragSession(store);
+  });
 }
 
 function clampInt(val: number, lo: number, hi: number): number {

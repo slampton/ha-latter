@@ -79,6 +79,9 @@ export function renderOverviewQuickActionsCard(
   const sectionButtons = sectionActionItems.filter((it) => it.domain === "button");
   const synthesizedButtons: EspHomeEntityItem[] = (data?.quick_actions || []).map((qa) => {
     const cmd = qa.device_command || qa.key;
+    const deviceClass =
+      qa.device_class ||
+      (cmd === "find_my" ? "identify" : cmd === "restart" ? "restart" : undefined);
     return {
       entity_id: `cmd:${qa.key}`,
       domain: "button",
@@ -86,9 +89,7 @@ export function renderOverviewQuickActionsCard(
       state: qa.state,
       key: qa.key,
       device_command: qa.device_command,
-      device_class:
-        qa.device_class ||
-        (cmd === "find_my" ? "identify" : cmd === "restart" ? "restart" : undefined),
+      ...(deviceClass !== undefined ? { device_class: deviceClass } : {}),
     };
   });
   const synthesizedCmdSet = new Set(
@@ -158,15 +159,28 @@ export function renderOverviewQuickActionsCard(
               })
             : nothing}`
       : html`<p class="empty-state">${store.t("dev_overview.empty_quick_actions")}</p>`,
-    footerActions: hasOpenInHa
-      ? html`<button
-          type="button"
-          id="btn-open-in-ha"
-          @click=${() => store.openDeviceInHa()}
-          class="btn btn-text"
-        >
-          ${store.t("action.open_in_ha")}
-        </button>`
-      : nothing,
+    footerActions:
+      hasOpenInHa || store.activeSubentryId
+        ? html`${store.activeSubentryId
+              ? html`<button
+                  type="button"
+                  id="btn-overview-download-backup"
+                  @click=${() => void store.tools.exportBackup(store.activeSubentryId)}
+                  class="btn btn-text"
+                >
+                  ${store.t("action.download_backup")}
+                </button>`
+              : nothing}
+            ${hasOpenInHa
+              ? html`<button
+                  type="button"
+                  id="btn-open-in-ha"
+                  @click=${() => store.openDeviceInHa()}
+                  class="btn btn-text"
+                >
+                  ${store.t("action.open_in_ha")}
+                </button>`
+              : nothing}`
+        : nothing,
   });
 }

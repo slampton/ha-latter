@@ -110,6 +110,7 @@ export function isActivelyFocusedTextControl(el: Element | null | undefined): bo
 
 class FocusSafeDirective extends Directive {
   private _initialized = false;
+  private _blurPending = false;
 
   constructor(partInfo: PartInfo) {
     super(partInfo);
@@ -125,9 +126,35 @@ class FocusSafeDirective extends Directive {
   override update(part: Part, [value]: [unknown]): unknown {
     const normalized = value === nothing || value === null || value === undefined ? "" : value;
     if (this._initialized && "element" in part && isActivelyFocusedTextControl(part.element)) {
+      if (!this._blurPending && typeof part.element.addEventListener === "function") {
+        this._blurPending = true;
+        const el = part.element;
+        el.addEventListener(
+          "blur",
+          () => {
+            this._blurPending = false;
+            if (!el.isConnected) return;
+            const root = typeof el.getRootNode === "function" ? el.getRootNode() : null;
+            const host =
+              root && typeof root === "object" && "host" in root
+                ? (root as ShadowRoot).host
+                : null;
+            if (
+              host &&
+              typeof host === "object" &&
+              "requestUpdate" in host &&
+              typeof (host as { requestUpdate?: unknown }).requestUpdate === "function"
+            ) {
+              (host as { requestUpdate(): void }).requestUpdate();
+            }
+          },
+          { once: true },
+        );
+      }
       return noChange;
     }
     this._initialized = true;
+    this._blurPending = false;
     if ("element" in part && part.type === PartType.PROPERTY) {
       const target = part.element as unknown as Record<string, unknown>;
       if (target[part.name] !== normalized) {
@@ -164,18 +191,27 @@ export function repeat<T>(
     return litRepeat(items, keyFnOrTemplate as ItemTemplate<T>);
   }
   const keyFn = keyFnOrTemplate as KeyFn<T>;
-  const seenKeys = new Map<unknown, number>();
+  const seenKeys = new Set<unknown>();
+  const dupCounters = new Map<unknown, number>();
   const safeKeyFn: KeyFn<T> = (item, index) => {
     if (index === 0) {
       seenKeys.clear();
+      dupCounters.clear();
     }
     const rawKey = keyFn(item, index);
-    const prevCount = seenKeys.get(rawKey) ?? 0;
-    seenKeys.set(rawKey, prevCount + 1);
-    if (prevCount === 0) {
+    if (!seenKeys.has(rawKey)) {
+      seenKeys.add(rawKey);
       return rawKey;
     }
-    return `${String(rawKey)}__dup_${prevCount}`;
+    let count = (dupCounters.get(rawKey) ?? 0) + 1;
+    let candidate = `${String(rawKey)}__dup_${count}`;
+    while (seenKeys.has(candidate)) {
+      count += 1;
+      candidate = `${String(rawKey)}__dup_${count}`;
+    }
+    dupCounters.set(rawKey, count);
+    seenKeys.add(candidate);
+    return candidate;
   };
   return litRepeat(items, safeKeyFn, template);
 }

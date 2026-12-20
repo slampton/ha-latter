@@ -188,6 +188,12 @@ export function renderAddBleDialog(store: StudioStore): TemplateResult {
           <option value="" .selected=${live(!modal.candidateAddr)}>
             ${store.t("dialogs.ble_enter_manually")}
           </option>
+          ${modal.candidateAddr &&
+          !candidates.some((c) => (c.target_address || "") === modal.candidateAddr)
+            ? html`<option value=${modal.candidateAddr} .selected=${live(true)} disabled>
+                ${modal.candidateAddr}
+              </option>`
+            : nothing}
           ${candidates.map((c) => {
             const addr = c.target_address || "";
             const lbl =

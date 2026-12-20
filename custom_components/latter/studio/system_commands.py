@@ -142,6 +142,7 @@ from .settings_cleaners import (
     clean_area_fusion,
     clean_area_illuminance,
     clean_device_settings,
+    clean_entity_id,
     clean_system_settings,
     system_settings_view,
 )
@@ -1381,8 +1382,13 @@ async def _cmd_mint_camera_preview_url(
     _global_cfg: dict[str, Any],
     extra: dict[str, Any],
 ) -> None:
-    cam_ent = str(body.get("camera_entity") or "").strip()
-    if not cam_ent or not cam_ent.startswith("camera."):
+    cam_ent = clean_entity_id(
+        body.get("camera_entity"),
+        ("camera",),
+        strict=False,
+        label="camera_entity",
+    )
+    if not cam_ent:
         raise StudioCommandError(
             "invalid_format", "camera_entity must be a valid camera.* entity ID"
         )
@@ -1622,8 +1628,11 @@ def _collect_illuminance_targets(
             if not primary_eid and sensor_eids:
                 primary_eid = sensor_eids[0]
         else:
-            eff = primary_eid or (
-                configured_ent if configured_ent.startswith("sensor.") else ""
+            eff = primary_eid or clean_entity_id(
+                configured_ent,
+                ("sensor",),
+                strict=False,
+                label="entity_id",
             )
             sensor_eids = [eff] if eff else []
             primary_eid = eff
@@ -2081,7 +2090,6 @@ async def _cmd_remove_device(
     removed_slug = target_coord.device_slug
     hass.config_entries.async_remove_subentry(target_coord.entry, target_coord.subentry_id)
     log_studio_event(hass, "INFO", "studio", f"Removed device '{removed_slug}' from Latter")
-    extra["removed"] = True
     extra["removed_subentry_id"] = target_coord.subentry_id
 
 
@@ -2109,15 +2117,20 @@ def _validate_add_latter_device_request(
         g.get("id") == raw_group for g in get_device_groups(hass)
     ):
         raise StudioCommandError("not_found", f"Unknown Device Group '{raw_group}'")
-    assigned_person = str(body.get("assigned_person") or "").strip()
-    if assigned_person and (
-        not assigned_person.startswith("person.")
+    raw_person = str(body.get("assigned_person") or "").strip()
+    assigned_person = (
+        clean_entity_id(raw_person, ("person",), strict=False, label="assigned_person")
+        if raw_person
+        else ""
+    )
+    if raw_person and (
+        not assigned_person
         or (
             hass.states.get(assigned_person) is None
             and er.async_get(hass).async_get(assigned_person) is None
         )
     ):
-        raise StudioCommandError("not_found", f"Unknown person entity '{assigned_person}'")
+        raise StudioCommandError("not_found", f"Unknown person entity '{raw_person}'")
     init_data: dict[str, Any] = {CONF_ESPHOME_DEVICE_ID: dev.id, CONF_DEVICE_GROUP: raw_group}
     if assigned_person:
         init_data[CONF_ASSIGNED_PERSON] = assigned_person
@@ -2227,11 +2240,25 @@ async def _cmd_add_ble_device(
         raise StudioCommandError("not_found", "Latter System entry is not set up")
     raw_name = str(body.get("name") or "").strip()
     target_addr = str(body.get("target_address") or "").strip()
-    assigned_person = str(body.get("assigned_person") or "").strip()
-    if assigned_person and not assigned_person.startswith("person."):
+    raw_person = str(body.get("assigned_person") or "").strip()
+    assigned_person = (
+        clean_entity_id(raw_person, ("person",), strict=False, label="assigned_person")
+        if raw_person
+        else ""
+    )
+    if raw_person and not assigned_person:
         raise StudioCommandError(
             "invalid_format",
-            f"Expected a person.* entity for assigned_person, got '{assigned_person}'",
+            f"Expected a person.* entity for assigned_person, got '{raw_person}'",
+        )
+    if (
+        assigned_person
+        and hass.states.get(assigned_person) is None
+        and er.async_get(hass).async_get(assigned_person) is None
+    ):
+        raise StudioCommandError(
+            "invalid_format",
+            f"Unknown person entity '{assigned_person}'",
         )
     raw_cat = str(body.get(CONF_BLE_CATEGORY) or DEFAULT_BLE_CATEGORY).strip().lower()
     if raw_cat not in ("auto", "phone", "ble_tag"):
@@ -2285,41 +2312,41 @@ async def _cmd_add_ble_device(
 
 SYSTEM_COMMAND_SCHEMAS: dict[str, vol.Schema] = {
     "set_ble_scanner_offset": _schema({
-        vol.Optional("scanner_source"): _str_cap(128),
+        vol.Required("scanner_source"): _str_cap(128),
         vol.Optional("offset_db"): vol.Any(_non_bool_number, None),
     }),
     "set_area_fusion": _schema({
-        vol.Optional("area_id"): _str_cap(128),
+        vol.Required("area_id"): _str_cap(128),
         vol.Optional("mode"): _str_cap(32),
         vol.Optional("threshold_pct"): vol.Any(_non_bool_number, str),
         vol.Optional("sensors"): [_str_cap(128)],
     }),
     "set_area_illuminance": _schema({
-        vol.Optional("area_id"): _str_cap(128),
+        vol.Required("area_id"): _str_cap(128),
         vol.Optional("entity_id"): _str_cap(128),
         vol.Optional("dark_lux"): vol.Any(_non_bool_number, str),
         vol.Optional("bright_lux"): vol.Any(_non_bool_number, str),
     }),
     "calibrate_area_illuminance": _schema({vol.Optional("area_id"): _str_cap(128)}),
     "capture_ble_area_signature": _schema({
-        vol.Optional("area_id"): _str_cap(128),
+        vol.Required("area_id"): _str_cap(128),
         vol.Optional("survey_subentry_id"): _str_cap(128),
         vol.Optional("mode"): _str_cap(16),
     }),
-    "clear_ble_area_signature": _schema({vol.Optional("area_id"): _str_cap(128)}),
+    "clear_ble_area_signature": _schema({vol.Required("area_id"): _str_cap(128)}),
     "check_system_updates": _schema({}),
     "clear_internal_logs": _schema({}),
-    "ignore_discovered_device": _schema({vol.Optional("esphome_device_id"): _str_cap(128)}),
-    "unignore_discovered_device": _schema({vol.Optional("esphome_device_id"): _str_cap(128)}),
+    "ignore_discovered_device": _schema({vol.Required("esphome_device_id"): _str_cap(128)}),
+    "unignore_discovered_device": _schema({vol.Required("esphome_device_id"): _str_cap(128)}),
     "remove_device": _schema({vol.Optional("subentry_id"): _str_cap(128)}),
     "add_latter_device": _schema({
-        vol.Optional("esphome_device_id"): _str_cap(128),
+        vol.Required("esphome_device_id"): _str_cap(128),
         vol.Optional("device_group"): _str_cap(64),
         vol.Optional("assigned_person"): _str_cap(128),
     }),
     "add_ble_device": _schema({
-        vol.Optional("name"): _str_cap(64),
-        vol.Optional("target_address"): _str_cap(128),
+        vol.Required("name"): _str_cap(64),
+        vol.Required("target_address"): _str_cap(128),
         vol.Optional("assigned_person"): _str_cap(128),
         vol.Optional(CONF_BLE_CATEGORY): _str_cap(32),
     }),
@@ -2336,25 +2363,25 @@ SYSTEM_COMMAND_SCHEMAS: dict[str, vol.Schema] = {
         vol.Optional("priority"): _str_cap(32),
         vol.Optional("include_camera"): bool,
     }),
-    "create_photo_collection": _schema({vol.Optional("name"): _str_cap(64)}),
+    "create_photo_collection": _schema({vol.Required("name"): _str_cap(64)}),
     "rename_photo_collection": _schema({
-        vol.Optional("collection_id"): _str_cap(64),
-        vol.Optional("name"): _str_cap(64),
+        vol.Required("collection_id"): _str_cap(64),
+        vol.Required("name"): _str_cap(64),
     }),
-    "delete_photo_collection": _schema({vol.Optional("collection_id"): _str_cap(64)}),
+    "delete_photo_collection": _schema({vol.Required("collection_id"): _str_cap(64)}),
     "update_photo_metadata": _schema({
-        vol.Optional("photo_id"): _str_cap(128),
+        vol.Required("photo_id"): _str_cap(128),
         vol.Optional("name"): _str_cap(96),
         vol.Optional("crop"): dict,
         vol.Optional("collections"): [_str_cap(64)],
     }),
     "bulk_update_photos": _schema({
-        vol.Optional("photo_ids"): [_str_cap(128)],
+        vol.Required("photo_ids"): [_str_cap(128)],
         vol.Optional("add_collection"): vol.Any(_str_cap(64), None),
         vol.Optional("remove_collection"): vol.Any(_str_cap(64), None),
         vol.Optional("delete"): bool,
     }),
-    "delete_photo": _schema({vol.Optional("photo_id"): _str_cap(128)}),
+    "delete_photo": _schema({vol.Required("photo_id"): _str_cap(128)}),
     "browse_media_folder": _schema({
         vol.Optional("root"): _str_cap(64),
         vol.Optional("subpath"): _str_cap(512),
@@ -2366,7 +2393,7 @@ SYSTEM_COMMAND_SCHEMAS: dict[str, vol.Schema] = {
         vol.Optional("new_collection_name"): vol.Any(_str_cap(64), None),
         vol.Optional("deduplicate"): bool,
     }),
-    "mint_camera_preview_url": _schema({vol.Optional("camera_entity"): _str_cap(128)}),
+    "mint_camera_preview_url": _schema({vol.Required("camera_entity"): _str_cap(128)}),
     "save_system_config": _schema({
         vol.Optional("config"): dict,
         vol.Optional("expected_config_rev"): vol.Any(_non_bool_int, None),
@@ -2379,9 +2406,9 @@ SYSTEM_COMMAND_SCHEMAS: dict[str, vol.Schema] = {
         vol.Optional("include_display"): bool,
         vol.Optional("include_interface"): bool,
     }),
-    "delete_device_group": _schema({vol.Optional("group_id"): _str_cap(64)}),
+    "delete_device_group": _schema({vol.Required("group_id"): _str_cap(64)}),
     "update_group_baseline": _schema({
-        vol.Optional("group_id"): _str_cap(64),
+        vol.Required("group_id"): _str_cap(64),
         vol.Optional("include_display"): bool,
         vol.Optional("include_interface"): bool,
         vol.Optional("source_subentry_id"): _str_cap(128),

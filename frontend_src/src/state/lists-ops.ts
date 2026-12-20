@@ -105,7 +105,7 @@ export function addStringListRowOp(
   const cap = Math.min(maxLen, STRING_LIST_MAX_ITEMS[key]);
   const list = [...(store.state?.system_config?.[key] || [])];
   if (list.length >= cap) {
-    store.showToast(`Maximum of ${cap} entries reached`, true);
+    store.showToast(store.t("lists.max_entries_reached", { cap }), true);
     return;
   }
   const cleanDefault = String(defaultEntity || "").trim();
@@ -223,7 +223,7 @@ export function getVolumeOverrideSourceChoices(catalog?: {
 export function addVolumeOverrideRowOp(store: StudioStoreContext): void {
   const list: VolumeOverride[] = [...(store.state?.system_config?.volume_overrides || [])];
   if (list.length >= 10) {
-    store.showToast("Maximum of 10 volume overrides reached", true);
+    store.showToast(store.t("lists.max_volume_overrides"), true);
     return;
   }
   const speakers = getVolumeOverrideSourceChoices(store.state?.catalog);
@@ -346,7 +346,10 @@ export function toggleBroadcastSpeakerOp(
   let next: string[];
   if (!wantOn) {
     if (current.length <= 1) {
-      store.showToast(store.t("common.keep_one_enabled", { noun: "speaker" }), true);
+      store.showToast(
+        store.t("common.keep_one_enabled", { noun: store.t("common.noun_speaker") }),
+        true,
+      );
       return;
     }
     next = current.filter((id) => id !== cleanId);
@@ -426,7 +429,10 @@ export function toggleVisibleCameraOp(
   let next: string[];
   if (!wantOn) {
     if (current.length <= 1) {
-      store.showToast(store.t("common.keep_one_enabled", { noun: "camera" }), true);
+      store.showToast(
+        store.t("common.keep_one_enabled", { noun: store.t("common.noun_camera") }),
+        true,
+      );
       return;
     }
     next = current.filter((id) => id !== cleanId);
@@ -528,7 +534,10 @@ export function toggleCarouselCameraOp(
   let next: string[];
   if (!wantOn) {
     if (current.length <= 1) {
-      store.showToast(store.t("common.keep_one_enabled", { noun: "camera" }), true);
+      store.showToast(
+        store.t("common.keep_one_enabled", { noun: store.t("common.noun_camera") }),
+        true,
+      );
       return;
     }
     next = current.filter((id) => id !== cleanId);

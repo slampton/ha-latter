@@ -1,6 +1,11 @@
 {
   "studio_contract": {
-    "studio_rev": 72,
+    "studio_rev": 73,
+    "admin_ui_only_commands": [
+      "set_security_pin",
+      "rotate_signing_key",
+      "remove_device"
+    ],
     "group_drift_exempt_keys": [
       "manual_brightness",
       "day_brightness",

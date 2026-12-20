@@ -75,16 +75,31 @@ export function renderOverviewStatusCard(
         ? store.t("status.on_battery")
         : store.t("dev_overview.waiting_for_reading");
 
+  const surveyWinner =
+    winRow || (curDevEntry?.ble_survey_rows || []).find((r) => r.is_winner);
+  const bleWinningRssi =
+    curDevEntry?.ble_winning_rssi !== null && curDevEntry?.ble_winning_rssi !== undefined
+      ? Number(curDevEntry.ble_winning_rssi)
+      : surveyWinner &&
+          surveyWinner.effective_rssi !== null &&
+          surveyWinner.effective_rssi !== undefined
+        ? Number(surveyWinner.effective_rssi)
+        : null;
+  const bleWinningDistM =
+    curDevEntry?.ble_winning_distance_m !== null &&
+    curDevEntry?.ble_winning_distance_m !== undefined
+      ? Number(curDevEntry.ble_winning_distance_m)
+      : surveyWinner &&
+          surveyWinner.distance_m !== null &&
+          surveyWinner.distance_m !== undefined
+        ? Number(surveyWinner.distance_m)
+        : null;
+
   let rssiVal: number | null = null;
   if (!isBleOnly && curDevEntry?.wifi_rssi !== null && curDevEntry?.wifi_rssi !== undefined) {
     rssiVal = Number(curDevEntry.wifi_rssi);
-  } else if (
-    isBleOnly &&
-    winRow &&
-    winRow.effective_rssi !== null &&
-    winRow.effective_rssi !== undefined
-  ) {
-    rssiVal = Number(winRow.effective_rssi);
+  } else if (isBleOnly && bleWinningRssi !== null && Number.isFinite(bleWinningRssi)) {
+    rssiVal = bleWinningRssi;
   }
   const hasRssi = rssiVal !== null && Number.isFinite(rssiVal);
   const rssiText = hasRssi
@@ -100,11 +115,8 @@ export function renderOverviewStatusCard(
 
   const effBleCat = String(cfg.effective_ble_category || curDevEntry?.ble_category || "ble_tag");
   const distSuffix =
-    live.ble_closest_proxy &&
-    winRow &&
-    winRow.distance_m !== null &&
-    winRow.distance_m !== undefined
-      ? ` (~${fmtDistance(winRow.distance_m, store.hass)})`
+    live.ble_closest_proxy && bleWinningDistM !== null && Number.isFinite(bleWinningDistM)
+      ? ` (~${fmtDistance(bleWinningDistM, store.hass)})`
       : "";
   const showProxyMeta = Boolean(
     (isBleOnly || (caps.has_ble_beacon && cfg.native_ble_tracking)) && live.ble_closest_proxy,
@@ -140,11 +152,12 @@ export function renderOverviewStatusCard(
   const hasAvailableUpdateEntity = Boolean(
     fwEntityId && fwEntityState && fwEntityState !== "unavailable" && fwEntityState !== "unknown",
   );
+  const isOnline = curDevEntry?.is_online !== false;
   const fwMeta = live.firmware_outdated
     ? store.t("status.firmware_update_required")
-    : live.fw_update_available
+    : isOnline && live.fw_update_available
       ? store.t("status.update")
-      : hasAvailableUpdateEntity
+      : isOnline && hasAvailableUpdateEntity
         ? store.t("status.up_to_date")
         : store.t("common.unknown");
 
@@ -155,7 +168,8 @@ export function renderOverviewStatusCard(
     if (
       curDevEntry?.status_code === "online" ||
       Boolean(curDevEntry?.is_online) ||
-      Boolean(winRow)
+      Boolean(surveyWinner) ||
+      bleWinningRssi !== null
     ) {
       statusChipClass = "chip chip-success";
       statusDotClass = "status-dot online";
@@ -252,8 +266,8 @@ export function renderOverviewStatusCard(
               ${live.ble_closest_proxy || store.t("common.unknown")}
             </strong>
             <span class="status-tile-meta">
-              ${winRow && winRow.distance_m !== null && winRow.distance_m !== undefined
-                ? `~${fmtDistance(winRow.distance_m, store.hass)}`
+              ${bleWinningDistM !== null && Number.isFinite(bleWinningDistM)
+                ? `~${fmtDistance(bleWinningDistM, store.hass)}`
                 : store.t("dev_overview.ble_presence_meta")}
             </span>
           </button>`

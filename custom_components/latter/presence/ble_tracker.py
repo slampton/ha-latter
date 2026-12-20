@@ -569,6 +569,7 @@ class LatterNativeBleTracker:
         self._scanner_states: dict[str, ScannerObservationState] = {}
         self._unmapped_rssi: dict[str, tuple[int, float]] = {}
         self._scanner_area_cache: dict[str, str] = {}
+        self._scanner_name_cache: dict[str, tuple[int, str]] = {}
         self._last_adv_ts_by_scanner: dict[str, float] = {}
         self._target_mac_ints: set[int] = set()
         self._dynamic_target_mac_int: int | None = None
@@ -1304,6 +1305,7 @@ class LatterNativeBleTracker:
         self._scanner_states.clear()
         self._unmapped_rssi.clear()
         self._scanner_area_cache.clear()
+        self._scanner_name_cache.clear()
         self._last_adv_ts_by_scanner.clear()
 
     def _resolve_scanner_display_name(
@@ -1315,6 +1317,16 @@ class LatterNativeBleTracker:
         st = self._scanner_states.get(norm)
         if st is not None and st.scanner_name and st.scanner_name.upper() != norm:
             return st.scanner_name
+        domain_data = peek_domain_data(self.hass)
+        idx = domain_data.area_state_index if domain_data is not None else None
+        reg_rev = idx.registry_rev if idx is not None and idx.started else -1
+        if (
+            reg_rev >= 0
+            and (cached := self._scanner_name_cache.get(norm)) is not None
+            and cached[0] == reg_rev
+        ):
+            return cached[1]
+        resolved = norm
         if (src_int := mac_to_int(norm)) is not None:
             for dev in iter_devices(dr.async_get(self.hass)):
                 for _ct, cv in dev.connections:
@@ -1324,8 +1336,15 @@ class LatterNativeBleTracker:
                         and abs(src_int - c_int) <= _ESP_ADJACENT_MAC_DELTA
                         and (lbl := str(dev.name_by_user or dev.name or "").strip())
                     ):
-                        return lbl
-        return norm
+                        resolved = lbl
+                        break
+                if resolved != norm:
+                    break
+        if reg_rev >= 0:
+            if len(self._scanner_name_cache) >= 64:
+                self._scanner_name_cache.clear()
+            self._scanner_name_cache[norm] = (reg_rev, resolved)
+        return resolved
 
     def _build_scanner_calibration_row(
         self, src: str, now: float, registered_names: Mapping[str, str], area_reg: ar.AreaRegistry

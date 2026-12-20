@@ -862,8 +862,10 @@ async def test_commands_subscribe_survey_flush_stopping_and_remove_device(
         studio_rev=STUDIO_REV,
     )
     assert not conn.errors
-    assert res_rm and res_rm["result"]["removed"] is True
+    assert res_rm and "removed" not in res_rm["result"]
     assert "removed_subentry_id" not in res_rm["result"]
+    assert "sub_tag" not in entry.subentries
+    assert res_rm["result"]["subentry_id"] != "sub_tag"
 
     # Trigger Area registry mutation after reload so _sync_subscribed_coordinators prunes old coordinator handles (290-293)
     tmp_area = ensure_area(hass, "Temp Zone", area_id="temp_zone")

@@ -34,6 +34,7 @@ import {
 import {
   CALENDAR_LOOKAHEAD_OPTIONS,
   localizedRotationLabel,
+  SCREENSAVER_ROTATION_OPTIONS,
   SECURITY_PIN_POLICY_OPTIONS,
   WALLPAPER_ROTATION_OPTIONS,
 } from "../../i18n/index.js";
@@ -115,9 +116,10 @@ export function deriveGroupCapabilities(
     };
   }
   if (group.id === "handhelds") {
+    const imu = deriveMembersHasImu(members);
     return {
       is_round: false,
-      has_imu: deriveMembersHasImu(members),
+      ...(imu !== undefined ? { has_imu: imu } : {}),
       has_battery: true,
       has_ble_beacon: true,
       is_roaming_device: true,
@@ -151,11 +153,13 @@ export function deriveGroupCapabilities(
     };
   }
   if (members.length > 0) {
+    const isRound = members.some((m) => typeof m.is_round === "boolean")
+      ? members.some((m) => m.is_round === true)
+      : undefined;
+    const imu = deriveMembersHasImu(members);
     return {
-      is_round: members.some((m) => typeof m.is_round === "boolean")
-        ? members.some((m) => m.is_round === true)
-        : undefined,
-      has_imu: deriveMembersHasImu(members),
+      ...(isRound !== undefined ? { is_round: isRound } : {}),
+      ...(imu !== undefined ? { has_imu: imu } : {}),
       has_battery: members.some((m) => m.has_battery !== false),
       has_ble_beacon: members.some((m) => m.has_ble !== false),
       is_roaming_device: members.some((m) => m.is_roaming !== false),
@@ -305,7 +309,20 @@ function renderBaselineLabeledSelect(
 ): TemplateResult {
   const curStr =
     currentVal !== undefined && currentVal !== null ? String(currentVal) : defaultVal;
-  const cur = options.some((o) => o.value === curStr) ? curStr : defaultVal;
+  const hasOption = options.some((o) => o.value === curStr);
+  const isOutOfBand =
+    !hasOption && currentVal !== undefined && currentVal !== null && curStr !== "";
+  const cur = hasOption || isOutOfBand ? curStr : defaultVal;
+  const fallbackLabel =
+    isOutOfBand && key.endsWith("_cycle_minutes") && Number.isFinite(Number(cur))
+      ? localizedRotationLabel(
+          (k) => store.t(k),
+          Number(cur),
+          store.t("dev_display.rot_custom_minutes", {
+            minutes: fmtNumber(Number(cur), store.hass, 0),
+          }),
+        )
+      : cur;
   const label = store.tPrefLabel(key);
   return renderSettingsRow({
     label,
@@ -318,6 +335,9 @@ function renderBaselineLabeledSelect(
         void store.groups.updateGroupBaseline(group.id, { [key]: val });
       }}
     >
+      ${isOutOfBand
+        ? html`<option value=${cur} .selected=${live(true)} disabled>${fallbackLabel}</option>`
+        : nothing}
       ${options.map(
         (opt) =>
           html`<option value=${opt.value} .selected=${live(opt.value === cur)}>
@@ -359,13 +379,13 @@ function renderBaselinePills(
         next.size <= minRequired ||
         (supportedTokens.has(tok) && visibleActiveCount <= minRequired)
       ) {
-        const noun =
+        const msgKey =
           key === "tools_items"
-            ? "tool"
+            ? "common.keep_one_tool_enabled"
             : key === "games_items"
-              ? "game"
-              : "category";
-        store.showToast(store.t("common.keep_one_enabled", { noun }), true);
+              ? "common.keep_one_game_enabled"
+              : "common.keep_one_category_enabled";
+        store.showToast(store.t(msgKey), true);
         return;
       }
       next.delete(tok);
@@ -673,6 +693,11 @@ function renderBaselineDisplaySection(
   const rotationOptions: Array<{ value: string; label: string }> = WALLPAPER_ROTATION_OPTIONS.map(
     (o) => ({ value: String(o.value), label: localizedRotationLabel((k) => store.t(k), o.value, o.label) }),
   );
+  const ssRotationOptions: Array<{ value: string; label: string }> =
+    SCREENSAVER_ROTATION_OPTIONS.map((o) => ({
+      value: String(o.value),
+      label: localizedRotationLabel((k) => store.t(k), o.value, o.label),
+    }));
 
   return html`<details class="sub-collapsible" open>
     <summary>${store.t("groups.section_display")}</summary>
@@ -823,8 +848,8 @@ function renderBaselineDisplaySection(
             ${h.renderLabeledSelect(
               "screensaver_cycle_minutes",
               cfg.screensaver_cycle_minutes,
-              rotationOptions,
-              "15",
+              ssRotationOptions,
+              "5",
               true,
             )}
             ${renderSwitchRow({

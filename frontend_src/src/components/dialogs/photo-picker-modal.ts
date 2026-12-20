@@ -112,25 +112,47 @@ export function renderPhotoPickerDialog(store: StudioStore): TemplateResult {
   ];
 
   const onQuickUpload = (): void => {
+    const resumeSubentryId = store.activeSubentryId;
     const resumeTarget = modal.target;
     const resumeMode = modal.mode;
     const resumeSelected = [...validSelectedIds];
     const resumeCollection = modal.collectionId;
+    const resumeSearch = modal.search;
+    const resumeFilterCollection = modal.filterCollection;
+    const resumePage = modal.page;
+    const restorePicker = (uploadedIds: readonly string[]): void => {
+      if (store.activeSubentryId !== resumeSubentryId || store.currentScope !== "device") {
+        return;
+      }
+      store.entity.openPhotoPickerModal(resumeTarget);
+      const nextSelected =
+        uploadedIds.length > 0 && resumeMode === "photos"
+          ? Array.from(new Set([...resumeSelected, ...uploadedIds]))
+          : resumeSelected;
+      store.photoPickerModal = {
+        ...store.photoPickerModal,
+        mode: resumeMode,
+        collectionId: resumeCollection,
+        selectedIds: nextSelected,
+        search: resumeSearch,
+        filterCollection: resumeFilterCollection,
+        page: resumePage,
+      };
+      store.host.requestUpdate();
+    };
     close();
     store.entity.openPhotoUploadModal({
       defaultCollectionId: resumeCollection.startsWith("col_") ? resumeCollection : "",
       onComplete: (uploadedIds) => {
-        store.entity.openPhotoPickerModal(resumeTarget);
-        if (uploadedIds.length > 0 && resumeMode === "photos") {
-          store.photoPickerModal = {
-            ...store.photoPickerModal,
-            mode: "photos",
-            selectedIds: Array.from(new Set([...resumeSelected, ...uploadedIds])),
-          };
-          store.host.requestUpdate();
-        }
+        restorePicker(uploadedIds);
       },
     });
+    store.photoUploadModal = {
+      ...store.photoUploadModal,
+      onCancel: () => {
+        restorePicker([]);
+      },
+    };
   };
 
   return html`<dialog
@@ -156,6 +178,10 @@ export function renderPhotoPickerDialog(store: StudioStore): TemplateResult {
           ${store.t("photos.upload_btn")}
         </button>
       </div>
+
+      ${store.modalError
+        ? html`<div role="alert" class="alert alert-error">${store.modalError}</div>`
+        : nothing}
 
       <div
         role="radiogroup"

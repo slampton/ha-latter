@@ -739,7 +739,7 @@ async def test_sensor_only_area_ha_entities_sensor_only_mode_and_opt_in_binary_s
     assert hass.states.get("sensor.latter_system_pantry_occupants") is not None
     assert hass.states.get("binary_sensor.latter_system_pantry_occupancy").state == "off"
 
-    # 2) Untyped binary_sensor is NOT auto-counted, but appears in fusion choices with opt_in_only=True
+    # 2) Untyped binary_sensor is NOT auto-counted, but appears in fusion choices
     occ_on, _off, mot_on, _door, auto_avail = discover_area_fusion_sensors(
         hass, "pantry"
     )
@@ -750,7 +750,7 @@ async def test_sensor_only_area_ha_entities_sensor_only_mode_and_opt_in_binary_s
     by_id = {c["entity_id"]: c for c in choices}
     assert "binary_sensor.pantry_pir" in by_id
     assert "binary_sensor.pantry_pressure_mat" in by_id
-    assert by_id["binary_sensor.pantry_pressure_mat"]["opt_in_only"] is True
+    assert "opt_in_only" not in by_id["binary_sensor.pantry_pressure_mat"]
     assert "binary_sensor.pantry_diag" not in by_id
     assert "binary_sensor.pantry_online" not in by_id
 
@@ -759,7 +759,7 @@ async def test_sensor_only_area_ha_entities_sensor_only_mode_and_opt_in_binary_s
     assert pantry_row["has_ble_proxy"] is False
     assert any(
         c["entity_id"] == "binary_sensor.pantry_pressure_mat"
-        and c.get("opt_in_only") is True
+        and "opt_in_only" not in c
         for c in pantry_row["fusion_sensor_choices"]
     )
 

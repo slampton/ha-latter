@@ -72,6 +72,7 @@ class SubscriptionTokenSnapshot:
     controls_signature: tuple[tuple[Any, ...], ...]
     ble_discovery_bucket: int = 0
     volume_overrides_sig: tuple[tuple[str, str], ...] = ()
+    ble_proxy_areas: frozenset[str] = frozenset()
 
 
 class SectionTokenGate:
@@ -94,8 +95,6 @@ class SectionTokenGate:
                 snap.wallpaper_token,
                 snap.hmac_secret,
                 snap.utc_day,
-                snap.device_config_rev,
-                snap.active_wallpaper_id,
                 snap.display_shape,
             ),
             "discovered_latter_devices": reg_sys_tok,
@@ -107,8 +106,8 @@ class SectionTokenGate:
             ),
             "ble_area_signatures": (
                 snap.system_config_rev,
-                snap.ble_dirty_rev,
                 snap.registry_rev,
+                snap.ble_proxy_areas,
             ),
             "system_controls": (
                 snap.system_config_rev,
@@ -204,6 +203,27 @@ class SectionHashGate:
                 payload.pop(k, None)
             else:
                 self._digests[k] = digest
+        return payload
+
+    def record_initial_live_key(self, payload: Mapping[str, Any], key: str) -> None:
+        """Record baseline digest for a nested `payload['live'][key]` section."""
+        live = payload.get("live")
+        if isinstance(live, Mapping) and key in live:
+            raw = json.dumps(live[key], sort_keys=True, separators=(",", ":"))
+            self._digests[f"live.{key}"] = hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
+
+    def filter_live_key(self, payload: dict[str, Any], key: str) -> dict[str, Any]:
+        """Strip `payload['live'][key]` when its content digest matches the previous push."""
+        live = payload.get("live")
+        if not isinstance(live, dict) or key not in live:
+            return payload
+        digest_key = f"live.{key}"
+        raw = json.dumps(live[key], sort_keys=True, separators=(",", ":"))
+        digest = hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
+        if self._digests.get(digest_key) == digest:
+            live.pop(key, None)
+        else:
+            self._digests[digest_key] = digest
         return payload
 
 

@@ -51,10 +51,10 @@ export function computeCropSourceRect(
   dstH: number,
   crop: PhotoCrop,
 ): CropSourceRect {
-  const safeSrcW = Math.max(1, srcW);
-  const safeSrcH = Math.max(1, srcH);
-  const safeDstW = Math.max(1, dstW);
-  const safeDstH = Math.max(1, dstH);
+  const safeSrcW = Number.isFinite(srcW) && srcW >= 1 ? srcW : 1;
+  const safeSrcH = Number.isFinite(srcH) && srcH >= 1 ? srcH : 1;
+  const safeDstW = Number.isFinite(dstW) && dstW >= 1 ? dstW : 1;
+  const safeDstH = Number.isFinite(dstH) && dstH >= 1 ? dstH : 1;
   const zoom = clampNum(crop.zoom, 1, 3);
 
   const srcAspect = safeSrcW / safeSrcH;

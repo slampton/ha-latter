@@ -103,12 +103,18 @@ export function renderDeviceEntityRow(
 
   if (item.domain === "select") {
     const opts = item.options || [];
+    const hasCurrentOpt = opts.includes(st);
     const onChange = (ev: Event): void => {
       void store.entity.espSelect(item.entity_id, (ev.currentTarget as HTMLSelectElement).value);
     };
     return renderSettingsRow({
       label,
       control: html`<select aria-label=${label} ?disabled=${unavailable} .value=${live(st)} @change=${onChange}>
+        ${!hasCurrentOpt && (unavailable || st !== "")
+          ? html`<option value=${st} .selected=${live(true)} disabled>
+              ${unavailable ? store.t("common.unknown") : formatHaEntityState(store.hass, item.entity_id, st)}
+            </option>`
+          : nothing}
         ${opts.map(
           (opt) =>
             html`<option value=${opt} .selected=${live(opt === st)}>
