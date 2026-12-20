@@ -36,10 +36,15 @@ async def test_diagnostics_redacts_secrets_pins_ble_uuids_macs_and_signed_urls(
     ble_uuid = global_cfg[CONF_SYSTEM_BLE_UUID]
     global_cfg[CONF_SECURITY_PIN_HASH] = pin_hash
     global_cfg["leaked_preview"] = "http://192.168.1.50:8123/api/latter/art?src=abc&sig=deadbeefcafebabe&exp=999"
+    global_cfg["alert_title"] = "Private Alert Heading"
+    global_cfg["alert_message"] = "Sensitive door unlock details"
+    global_cfg["ble_scanner_offsets"] = {"Proxy [AABBCCDDEEFF]": 1.5}
+    global_cfg["closest_proxy"] = "AABBCCDDEEFF"
+    global_cfg["scanner_note"] = "Heard on Proxy [AABBCCDDEEFF]"
 
-    # Seed calendar PII on coordinator to confirm calendar records/descriptions never leak
+    # Seed calendar PII (valid 4-tuple) on coordinator to confirm summaries/locations never leak
     coord.calendar_events = [{"summary": "Private Doctor Visit", "location": "123 Secret St"}]
-    coord.calendar_records = [("Private Doctor Visit", "10:00", "123 Secret St")]
+    coord.calendar_records = [("10:00", "Private Doctor Visit", "123 Secret St", "0")]
 
     entry_diag = await async_get_config_entry_diagnostics(hass, entry)
     serialized = json.dumps(entry_diag)
@@ -52,6 +57,11 @@ async def test_diagnostics_redacts_secrets_pins_ble_uuids_macs_and_signed_urls(
     assert "11:22:33:44:55:66" not in serialized
     assert "aa:bb:cc:dd:ee:01" not in serialized
     assert "deadbeefcafebabe" not in serialized
+    assert "Private Doctor Visit" not in serialized
+    assert "123 Secret St" not in serialized
+    assert "Private Alert Heading" not in serialized
+    assert "Sensitive door unlock details" not in serialized
+    assert "AABBCCDDEEFF" not in serialized
 
     # Verify per-device diagnostics for both bound display device and System service device
     dev_reg = dr.async_get(hass)

@@ -339,11 +339,11 @@ def _build_schema(
     group_options = [
         selector.SelectOptionDict(
             value="auto",
-            label=f"Auto-Detect from Device Hardware ({hw_shape_lbl})",
+            label=f"Auto-detect from Device hardware ({hw_shape_lbl})",
         ),
         selector.SelectOptionDict(
             value=DEFAULT_DEVICE_GROUP,
-            label="Custom (Individual Settings)",
+            label="Custom (individual settings)",
         ),
         *(
             selector.SelectOptionDict(

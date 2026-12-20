@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Security vulnerability (private disclosure)
+    url: https://github.com/slampton/ha-latter/security/advisories/new
+    about: Report security issues privately instead of opening a public issue.
+  - name: Firmware & display hardware issues (esphome-latter-core)
+    url: https://github.com/slampton/esphome-latter-core/issues
+    about: Report ESP32-P4/S3 display, audio, Wi-Fi, sleep, or board-porting issues on the firmware repo.
+  - name: Documentation & Troubleshooting
+    url: https://github.com/slampton/ha-latter/tree/main/docs
+    about: Check setup, Studio, BLE presence, automations, and troubleshooting guides first.

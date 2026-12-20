@@ -1,0 +1,42 @@
+name: Feature request
+description: Suggest a new capability or enhancement for ha-latter or Latter Studio
+labels: ["enhancement"]
+body:
+  - type: dropdown
+    id: scope
+    attributes:
+      label: Area of ha-latter
+      options:
+        - Latter Studio UI
+        - BLE Area presence & sensor fusion
+        - Media / Music Assistant / Remotes
+        - Cameras & doorbell popups
+        - Services, entities & automations
+        - Documentation
+        - Other
+    validations:
+      required: true
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or use case
+      description: What workflow or Home Assistant setup are you trying to solve?
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: Describe how you envision this working in Home Assistant or Latter Studio.
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: Any workarounds or alternative designs you considered.
+    validations:
+      required: false

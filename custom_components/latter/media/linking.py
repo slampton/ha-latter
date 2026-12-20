@@ -491,9 +491,16 @@ def _update_ma_link_issue(hass: HomeAssistant, coordinator: Any, speaker_entity_
         "device_slug": str(getattr(coordinator, "device_slug", "") or ""),
         "speaker_entity": speaker_entity_id,
     }
+    entry_id = getattr(getattr(coordinator, "entry", None), "entry_id", None)
     ir.async_create_issue(
-        hass, DOMAIN, issue_id, is_fixable=True, severity=ir.IssueSeverity.WARNING,
-        translation_key="link_ma_player", translation_placeholders=placeholders,
+        hass,
+        DOMAIN,
+        issue_id,
+        config_entry_id=entry_id if isinstance(entry_id, str) and entry_id else None,
+        is_fixable=True,
+        severity=ir.IssueSeverity.WARNING,
+        translation_key="link_ma_player",
+        translation_placeholders=placeholders,
         data={"subentry_id": str(getattr(coordinator, "subentry_id", ""))},
     )
 

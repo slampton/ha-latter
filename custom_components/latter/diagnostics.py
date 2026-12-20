@@ -20,6 +20,8 @@ REDACTED = "**REDACTED**"
 REDACTED_FIELD_KEYS: frozenset[str] = frozenset(
     {
         "alert_camera_url",
+        "alert_message",
+        "alert_title",
         "art_url",
         "ble_beacon_uuid",
         "ble_target_address",
@@ -40,8 +42,18 @@ TO_REDACT: set[str] = set(REDACTED_FIELD_KEYS)
 
 _MAC_KEY_RE = re.compile(r"^(?:[0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}$")
 _MAC_HEX12_RE = re.compile(r"^[0-9A-Fa-f]{12}$")
+_MAC_BRACKET_HEX12_RE = re.compile(r"\[([0-9A-Fa-f]{12})\]")
 _MAC_INLINE_RE = re.compile(
     r"(?<![0-9A-Fa-f])(?:[0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}(?![0-9A-Fa-f])"
+)
+_HEX12_PARENT_KEYS: frozenset[str] = frozenset(
+    {
+        "closest_proxy",
+        "ble_closest_proxy",
+        "ble_scanner_offsets",
+        "scanners",
+        "ble_scanners",
+    }
 )
 _SIG_QUERY_RE = re.compile(r"([?&])sig=[^&#\s\"']+")
 _MIN_CALENDAR_RECORD_FIELDS = 4
@@ -55,11 +67,17 @@ def _mac_digest_token(raw_mac: str) -> str:
     return f"mac_{digest}"
 
 
-def _redact_string(val: str) -> str:
+def _redact_string(val: str, *, parent_key: str = "") -> str:
     """Strip resource HMAC signatures and inline MAC addresses from diagnostic strings."""
+    if parent_key in _HEX12_PARENT_KEYS and _MAC_HEX12_RE.match(val):
+        return _mac_digest_token(val)
     out = _SIG_QUERY_RE.sub(rf"\1sig={REDACTED}", val) if "sig=" in val else val
     if ":" in out or "-" in out:
         out = _MAC_INLINE_RE.sub(lambda m: _mac_digest_token(m.group(0)), out)
+    if "[" in out:
+        out = _MAC_BRACKET_HEX12_RE.sub(
+            lambda m: f"[{_mac_digest_token(m.group(1))}]", out
+        )
     return out
 
 
@@ -69,9 +87,16 @@ def _redact_mac_dict_key(key: str, *, parent_key: str = "") -> str:
         return _mac_digest_token(key)
     if parent_key in ("ble_scanner_offsets", "scanners", "ble_scanners") and _MAC_HEX12_RE.match(key):
         return _mac_digest_token(key)
-    if ":" in key or "-" in key:
-        return _MAC_INLINE_RE.sub(lambda m: _mac_digest_token(m.group(0)), key)
-    return key
+    out = (
+        _MAC_INLINE_RE.sub(lambda m: _mac_digest_token(m.group(0)), key)
+        if (":" in key or "-" in key)
+        else key
+    )
+    if "[" in out:
+        out = _MAC_BRACKET_HEX12_RE.sub(
+            lambda m: f"[{_mac_digest_token(m.group(1))}]", out
+        )
+    return out
 
 
 def sanitize_diagnostics_payload(obj: Any, *, parent_key: str = "") -> Any:
@@ -102,7 +127,7 @@ def sanitize_diagnostics_payload(obj: Any, *, parent_key: str = "") -> Any:
     if isinstance(obj, (list, tuple)):
         return [sanitize_diagnostics_payload(item, parent_key=parent_key) for item in obj]
     if isinstance(obj, str):
-        return _redact_string(obj)
+        return _redact_string(obj, parent_key=parent_key)
     return obj
 
 

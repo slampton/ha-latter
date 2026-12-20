@@ -250,11 +250,14 @@ def apply_device_health_update(
             DOMAIN,
             device_health_issue_id(kind, coord.subentry_id),
         )
+    entry_id = getattr(getattr(coord, "entry", None), "entry_id", None)
+    config_entry_id = entry_id if isinstance(entry_id, str) and entry_id else None
     for kind, extra in actions.raise_issues.items():
         ir.async_create_issue(
             coord.hass,
             DOMAIN,
             device_health_issue_id(kind, coord.subentry_id),
+            config_entry_id=config_entry_id,
             is_fixable=True,
             severity=(
                 ir.IssueSeverity.ERROR
@@ -277,10 +280,12 @@ def sync_outdated_firmware_issue(coord: LatterCoordinator) -> None:
     issue_id = outdated_firmware_issue_id(coord.subentry_id)
     rev = parse_firmware_core_rev(coord.hardware_manifest)
     if rev is not None and 0 < rev < MIN_FIRMWARE_CORE_REV:
+        entry_id = getattr(getattr(coord, "entry", None), "entry_id", None)
         ir.async_create_issue(
             coord.hass,
             DOMAIN,
             issue_id,
+            config_entry_id=entry_id if isinstance(entry_id, str) and entry_id else None,
             is_fixable=False,
             severity=ir.IssueSeverity.WARNING,
             translation_key=ISSUE_OUTDATED_FIRMWARE,

@@ -226,18 +226,15 @@ async def _async_handle_intercom_broadcast(call: ServiceCall) -> ServiceResponse
 async def _async_handle_set_active_area(call: ServiceCall) -> None:
     """Execute `latter.set_active_area`."""
     coord = resolve_coordinator_from_call(call.hass, call)
-    area_val = str(call.data.get("area_id") or "").strip()
-    if area_val:
-        coord.async_set_active_area(area_val, sync_device_registry=True)
+    coord.async_set_active_area(str(call.data["area_id"]), sync_device_registry=True)
 
 
 async def _async_handle_set_active_speaker(call: ServiceCall) -> None:
     """Execute `latter.set_active_speaker`."""
-    speaker = str(call.data.get("entity_id") or "").strip()
+    speaker = str(call.data["entity_id"])
     transfer_queue = parse_bool(call.data.get("transfer_queue"), default=True)
     coord = resolve_coordinator_from_call(call.hass, call)
-    if speaker:
-        coord.async_set_active_speaker(speaker, transfer_queue=transfer_queue)
+    coord.async_set_active_speaker(speaker, transfer_queue=transfer_queue)
 
 
 async def _async_handle_reset_device(call: ServiceCall) -> None:
@@ -471,7 +468,9 @@ async def async_setup_services(hass: HomeAssistant) -> None:
         schema=vol.Schema(
             {
                 **BASE_TARGET_FIELDS,
-                vol.Required("area_id"): cv.string,
+                vol.Required("area_id"): vol.All(
+                    cv.string, vol.Strip, vol.Length(min=1)
+                ),
             }
         ),
     )
@@ -482,7 +481,9 @@ async def async_setup_services(hass: HomeAssistant) -> None:
         schema=vol.Schema(
             {
                 **BASE_TARGET_FIELDS,
-                vol.Required("entity_id"): cv.string,
+                vol.Required("entity_id"): vol.All(
+                    cv.string, vol.Strip, cv.entity_domain("media_player")
+                ),
                 vol.Optional("transfer_queue", default=True): vol.Any(bool, cv.string),
             }
         ),

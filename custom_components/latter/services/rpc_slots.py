@@ -279,10 +279,12 @@ def _record_slot_push_failure(
             err,
         )
     if count >= _SLOT_PUSH_REPAIR_THRESHOLD:
+        entry_id = getattr(getattr(coord, "entry", None), "entry_id", None)
         ir.async_create_issue(
             hass,
             DOMAIN,
             slot_push_failing_issue_id(fail_key),
+            config_entry_id=entry_id if isinstance(entry_id, str) and entry_id else None,
             is_fixable=True,
             severity=ir.IssueSeverity.WARNING,
             translation_key="slot_push_failing",

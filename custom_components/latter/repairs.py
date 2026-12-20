@@ -111,10 +111,12 @@ def async_audit_coordinator_health(
     def _create_scoped_issue(
         issue_id: str, translation_key: str, placeholders: dict[str, str]
     ) -> None:
+        entry_id = getattr(getattr(coordinator, "entry", None), "entry_id", None)
         ir.async_create_issue(
             hass,
             DOMAIN,
             issue_id,
+            config_entry_id=entry_id if isinstance(entry_id, str) and entry_id else None,
             is_fixable=True,
             severity=ir.IssueSeverity.WARNING,
             translation_key=translation_key,

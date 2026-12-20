@@ -91,7 +91,7 @@ actions:
       area_id: office
 ```
 
-The `area_changed` event carries `device_slug`, `previous_area_id`, `area_id`, and `assigned_person`. Payloads for all three event types are listed in the [entities reference](reference/entities.md#latter_event).
+The `area_changed` event carries `device_slug`, `previous_area_id`, `area_id`, and `assigned_person`. Payloads for both event types are listed in the [entities reference](reference/entities.md#latter_event).
 
 ## Occupancy-driven automations
 

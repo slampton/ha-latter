@@ -1018,10 +1018,10 @@ def _append_behavior_shared_controls(
 ) -> None:
     """Append presence, audio handoff, dwell, and perimeter security controls."""
     for conf_key, label, sec_id, roaming_only in (
-        (CONF_NATIVE_BLE_TRACKING, "Track the Area with BLE proxies", "presence", False),
+        (CONF_NATIVE_BLE_TRACKING, "BLE Area tracking", "presence", False),
         (CONF_BLE_AUTO_SWITCH, "Auto-switch active Area", "presence", False),
         (CONF_SYNC_DEVICE_AREA, "Voice Follows Me", "audio", True),
-        (CONF_AREA_HANDOFF, "Media follows Device to new Area", "audio", False),
+        (CONF_AREA_HANDOFF, "Media Area handoff", "audio", False),
     ):
         def _switch_val(
             coord: LatterCoordinator, ck: str = conf_key

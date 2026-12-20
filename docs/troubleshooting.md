@@ -20,7 +20,7 @@ Latter communicates over Zero-Privilege RPC—you do **not** need *"Allow the de
 
 **Studio shows "Device is offline or hibernating" and Quick actions are disabled**
 
-Battery handhelds and wearables enter deep-sleep hibernation after their **Battery hibernate timeout** to conserve power. While offline or hibernating, Studio disables live **Quick actions** (such as Find My Device or Restart Device), **but every setting you edit in Studio saves immediately in Home Assistant and pushes automatically the moment the Device wakes or reconnects**. To inspect the underlying Home Assistant device entry or raw ESPHome entities, click **Open in Home Assistant** in the **Overview → Quick actions** or **Tools → Diagnostics** footer.
+Battery handhelds and wearables enter deep-sleep hibernation after their **Battery hibernate timeout** to conserve power. While offline or hibernating, Studio disables live **Quick actions** (such as Find My Device or Restart Device), **but every setting you edit in Studio saves immediately in Home Assistant and pushes automatically the moment the Device wakes or reconnects**. To inspect the underlying Home Assistant device entry or raw ESPHome entities, click **Open in Home Assistant** in the **Overview → Quick actions** or **System → Diagnostics** footer.
 
 **I renamed the device or replaced physical hardware**
 
@@ -52,7 +52,8 @@ Calibrate it. Stand in the Area that should win, open **Studio → System → BL
 
 **A phone isn't tracked**
 
-The phone has to be set up in Home Assistant's [Private BLE Device](https://www.home-assistant.io/integrations/private_ble_device/) integration first. Latter doesn't resolve IRKs itself. Then adopt the `private_ble_device` entity in Studio.
+- **Android (Home Assistant Companion App):** enable the **BLE Transmitter** sensor in the Companion App, then adopt the phone with 1-click auto-discovery in **Studio → Devices → Discovered** (Latter reads the Companion App's iBeacon UUID automatically).
+- **iOS, Apple Watch, or non-Companion-App Android:** set the device up in Home Assistant's [Private BLE Device](https://www.home-assistant.io/integrations/private_ble_device/) integration first (Latter doesn't resolve IRKs itself), then adopt the `private_ble_device` entity in **Studio → Devices → Discovered**.
 
 ---
 

@@ -12,7 +12,9 @@ rules:
   config-flow-test-coverage:
     status: done
     comment: 100% statement coverage of config_flow.py (hub onboarding, discovery, single-instance guards, Device and BLE Tag subentry add/reconfigure/hardware replacement) verified on real Home Assistant 2026.12 Core.
-  dependency-transparency: done
+  dependency-transparency:
+    status: done
+    comment: "No external PyPI dependencies (requirements: [])."
   docs-actions: done
   docs-conditions:
     status: exempt
@@ -28,7 +30,7 @@ rules:
   has-entity-name: done
   runtime-data:
     status: done
-    comment: Hub and coordinator runtime state stored on typed ConfigEntry.runtime_data (LatterConfigEntry = ConfigEntry[LatterSystemHub]); domain-level setup state stored under typed HassKey[LatterDomainData] with zero untyped hass.data[DOMAIN] accesses.
+    comment: Hub and coordinator runtime state stored on typed ConfigEntry.runtime_data (LatterConfigEntry = ConfigEntry[LatterRuntimeData], where LatterRuntimeData aliases LatterSystemHub); domain-level setup state stored under typed HassKey[LatterDomainData] with zero untyped hass.data[DOMAIN] accesses.
   test-before-configure: done
   test-before-setup:
     status: exempt
@@ -49,13 +51,15 @@ rules:
     comment: Local push ESPHome middleware; authentication is managed by the ESPHome integration and signed local resource signatures.
   test-coverage:
     status: done
-    comment: Real Home Assistant 2026.12 Core pytest suite exceeds 99% statement coverage across custom_components/latter with a hard --cov-fail-under=95 CI gate in validate.yml and pyproject.toml.
+    comment: Real Home Assistant 2026.12 Core pytest suite enforces a hard --cov-fail-under=95 CI gate across custom_components/latter in validate.yml and pyproject.toml.
 
   # Gold
   devices: done
   diagnostics: done
   discovery: done
-  discovery-update-info: done
+  discovery-update-info:
+    status: exempt
+    comment: ESPHome manages transport and IP discovery; Latter binds strictly by esphome_device_id or BLE MAC without persisting network addresses in its config entry.
   docs-data-update: done
   docs-examples: done
   docs-known-limitations: done
@@ -66,11 +70,11 @@ rules:
   dynamic-devices: done
   entity-category:
     status: done
-    comment: Screen backlight light, device behavior switches (bedtime_mode, do_not_disturb, screensaver), config selects/number, and identify button use EntityCategory.CONFIG (excluded from Area/Lights dashboards, Assist exposure, and Area turn-off); BLE distance telemetry sensors use EntityCategory.DIAGNOSTIC.
+    comment: Screen backlight light, all 8 EntityCategory.CONFIG switches (bedtime_mode, do_not_disturb, screensaver, home_screen, wake_screen_on_assist, media_handoff, ble_auto_switch, voice_follows_me), 15 config selects, 2 config numbers, and identify button use EntityCategory.CONFIG (excluded from Area/Lights dashboards, Assist exposure, and Area turn-off); BLE distance telemetry sensors use EntityCategory.DIAGNOSTIC.
   entity-device-class: done
   entity-disabled-by-default:
     status: done
-    comment: High-churn BLE distance telemetry sensors (ble_distance, person_ble_distance) default to _attr_entity_registry_enabled_default = False to avoid recorder jitter.
+    comment: High-churn BLE distance telemetry sensors (ble_distance, person_ble_distance) and 10 Tier B opt-in config entities default to _attr_entity_registry_enabled_default = False to avoid recorder jitter and dashboard clutter.
   entity-translations: done
   exception-translations: done
   icon-translations:

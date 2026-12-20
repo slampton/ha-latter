@@ -1,6 +1,6 @@
 // AUTO-GENERATED FROM protocol_v1.json + studio_contract.json BY tools/gen_studio_schema.py — DO NOT EDIT MANUALLY.
 
-export const STUDIO_REV = 73;
+export const STUDIO_REV = 74;
 
 export const ALLOWED_DEVICE_ACTIONS: ReadonlyArray<string> = [
   "restart",
@@ -71,6 +71,7 @@ export const ADMIN_UI_ONLY_COMMANDS: ReadonlySet<string> = new Set([
   "set_security_pin",
   "rotate_signing_key",
   "remove_device",
+  "mint_camera_preview_url",
 ]);
 
 export const GROUP_DRIFT_EXEMPT_KEYS: ReadonlySet<string> = new Set([

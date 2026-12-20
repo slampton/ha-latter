@@ -1,0 +1,61 @@
+name: Bug report
+description: Report a bug in the ha-latter Home Assistant integration or Latter Studio
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a bug in **ha-latter**!
+        - For **firmware, display, audio, or board-porting** issues, please open an issue in [esphome-latter-core](https://github.com/slampton/esphome-latter-core/issues).
+        - For **security vulnerabilities**, please report privately via [GitHub Security Advisories](https://github.com/slampton/ha-latter/security/advisories/new).
+
+  - type: textarea
+    id: version_summary
+    attributes:
+      label: Studio version summary
+      description: Open **Latter Studio → System → Tools → Support & diagnostics** and click **Copy version summary**, then paste it here.
+      placeholder: |
+        Home Assistant: 2026.12.x
+        Latter integration: 0.9.x
+        Minimum firmware core: ...
+        Studio contract: ...
+    validations:
+      required: true
+
+  - type: input
+    id: ecosystem_versions
+    attributes:
+      label: Home Assistant, ESPHome, and Music Assistant versions
+      description: Include your Home Assistant Core, ESPHome (if applicable), and Music Assistant (if installed) versions.
+      placeholder: "HA 2026.12.2, ESPHome 2026.12.1, Music Assistant 2.11.1 (or N/A)"
+    validations:
+      required: true
+
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: A concise description of the bug and what you expected to happen instead.
+    validations:
+      required: true
+
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps to reproduce
+      description: Exact steps to reproduce the behavior (including affected Device model, Area setup, or Studio view).
+      placeholder: |
+        1. Open Latter Studio → ...
+        2. Click ...
+        3. Observe ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Redacted diagnostics & logs
+      description: Attach redacted diagnostics from **Latter Studio → System → Tools → Download System diagnostics** (or per-Device **System → Diagnostics → Download diagnostics**) and any relevant Home Assistant logs.
+      render: text
+    validations:
+      required: false

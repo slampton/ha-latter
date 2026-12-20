@@ -74,7 +74,7 @@ With **Track the Area with BLE Proxies** enabled and one Area-assigned ESPHome B
 
 ## Performance & System Requirements
 
-`ha-latter` is local-push (`iot_class: local_push`) with zero polling loops, zero 1 Hz background timers (`sensor.<slug>_timer_ends` uses `TIMESTAMP`), targeted O(1) Bluetooth matchers (unrelated neighborhood BLE traffic never enters Python), `_unrecorded_attributes` on volatile presence fields, 45 s debounced `.storage` writes, bounded image/camera concurrency, and a ~155 KB Brotli Latter Studio UI with hash-gated WebSocket updates.
+`ha-latter` is local-push (`iot_class: local_push`) with zero polling loops, zero 1 Hz background timers (`sensor.<slug>_timer_ends` uses `TIMESTAMP`), targeted O(1) Bluetooth matchers (unrelated neighborhood BLE traffic never enters Python), `_unrecorded_attributes` on volatile presence fields, 45 s debounced `.storage` writes, bounded image/camera concurrency, and a ~160 KB Brotli Latter Studio UI with hash-gated WebSocket updates.
 
 | Tier | Target Hardware | Recommended Scale | Camera Streaming Guidance |
 | :--- | :--- | :--- | :--- |

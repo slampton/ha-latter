@@ -19,9 +19,7 @@
     "abort": {
       "already_configured": "This ESPHome device is already configured in Latter.",
       "not_supported": "This device is not an ESPHome device that announces Latter companion actions.",
-      "single_instance_allowed": "Latter System is already configured. Open Latter Studio or use Add device on the Latter integration page.",
-      "unique_id_mismatch": "The selected ESPHome device does not match the existing configuration entry.",
-      "wrong_device": "The selected ESPHome device does not match this configuration entry."
+      "single_instance_allowed": "Latter System is already configured. Open Latter Studio or use Add device on the Latter integration page."
     },
     "error": {
       "not_latter_device": "This ESPHome device doesn't run Latter firmware. Flash Latter firmware first so it exposes the Latter actions (such as latter_push_v1)."
@@ -273,7 +271,7 @@
         "step": {
           "confirm": {
             "title": "Assign Bluetooth proxies to Home Assistant Areas",
-            "description": "Built-in BLE Area Tracking is enabled for **{device_slug}**, but no Bluetooth scanner proxies assigned to a Home Assistant Area were detected. Assign your ESPHome BLE proxies to their corresponding Areas in Home Assistant, or disable BLE tracking if stationary."
+            "description": "Built-in BLE Area tracking is enabled for **{device_slug}**, but no Bluetooth scanner proxies assigned to a Home Assistant Area were detected. Assign your ESPHome BLE proxies to their corresponding Areas in Home Assistant, or disable BLE tracking if stationary."
           }
         }
       }
@@ -428,7 +426,7 @@
       "fields": {
         "target_device": {
           "name": "Target device or routing mode",
-          "description": "ESPHome device slug, occupied_areas, all, or a person entity ID."
+          "description": "ESPHome device slug, Home Assistant device ID, occupied_areas, all, or a person entity ID."
         },
         "title": {
           "name": "Alert title",
@@ -448,11 +446,11 @@
         },
         "chime": {
           "name": "Play chime",
-          "description": "Play an alert chime on the device speaker when the notification arrives."
+          "description": "Play an alert chime on the Device speaker when the notification arrives."
         },
         "announce": {
           "name": "Speak message",
-          "description": "Also speak the message with TTS on the device."
+          "description": "Also speak the message with TTS on the Device."
         },
         "camera_entity": {
           "name": "Camera entity",
@@ -466,7 +464,7 @@
       "fields": {
         "target_device": {
           "name": "Calling device or routing mode",
-          "description": "Optional calling Latter device slug, occupied_areas, all, or a person entity ID."
+          "description": "Optional calling Latter Device slug, Home Assistant device ID, occupied_areas, all, or a person entity ID."
         },
         "message": {
           "name": "Announcement message (TTS)",
@@ -487,16 +485,16 @@
       }
     },
     "set_active_area": {
-      "name": "Set active area",
-      "description": "Switch the active Area context by area_id or Area name.",
+      "name": "Set active Area",
+      "description": "Switch the active Area context by area_id or Area name. The Device's speaker follows when Media Area handoff is enabled, and roaming Devices with Voice Follows Me update their Home Assistant Area.",
       "fields": {
         "area_id": {
-          "name": "Area ID or area name",
+          "name": "Area ID or Area name",
           "description": "Target Home Assistant area_id or friendly Area name."
         },
         "target_device": {
           "name": "Target device",
-          "description": "Optional Latter device."
+          "description": "Optional Latter Device."
         }
       }
     },
@@ -514,7 +512,7 @@
         },
         "target_device": {
           "name": "Target device",
-          "description": "Optional Latter device when running multiple devices."
+          "description": "Optional Latter Device when running multiple Devices."
         }
       }
     },
@@ -524,21 +522,21 @@
       "fields": {
         "target_device": {
           "name": "Target device",
-          "description": "The Latter device to reset."
+          "description": "The Latter Device to reset."
         },
         "device_settings": {
           "name": "Device settings",
-          "description": "Erase settings saved on the device and restart it."
+          "description": "Erase settings saved on the Device and restart it."
         },
         "latter_options": {
           "name": "Latter options",
-          "description": "Reset this device's Latter Studio options to their defaults."
+          "description": "Reset this Device's Latter Studio options to their defaults."
         }
       }
     },
     "navigate": {
       "name": "Navigate display",
-      "description": "Navigate one or more Latter displays to a canonical UI page or subpage, optionally keeping sleeping displays dark. Always switches silently during Bedtime Mode.",
+      "description": "Navigate one or more Latter displays to a canonical UI page or subpage, optionally keeping sleeping displays dark. Always switches silently during Bedtime mode.",
       "fields": {
         "target_device": {
           "name": "Target device or routing mode",
@@ -550,7 +548,7 @@
         },
         "wake": {
           "name": "Wake sleeping display",
-          "description": "Wake a sleeping or screensaver display when switching pages. Bedtime Mode always forces silent navigation."
+          "description": "Wake a sleeping or screensaver display when switching pages. Bedtime mode always forces silent navigation."
         }
       }
     },
@@ -560,7 +558,7 @@
       "fields": {
         "target_device": {
           "name": "Target device",
-          "description": "Optional Latter device to inspect. Leave blank to include all tracked Devices."
+          "description": "Optional Latter Device to inspect. Leave blank to include all tracked Devices."
         },
         "include_untracked_scanners": {
           "name": "Include unassigned scanners",

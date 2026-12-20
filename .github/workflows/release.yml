@@ -18,16 +18,54 @@ jobs:
         with:
           ref: ${{ github.event.release.tag_name }}
 
-      - name: Verify release tag matches manifest.json version
+      - name: Verify release tag matches repository version lockstep
         shell: bash
+        env:
+          TAG: ${{ github.event.release.tag_name }}
         run: |
-          TAG="${{ github.event.release.tag_name }}"
-          TAG_VER="${TAG#v}"
-          MANIFEST_VER=$(python3 -c 'import json; print(json.load(open("custom_components/latter/manifest.json", encoding="utf-8"))["version"])')
-          if [[ "${TAG_VER}" != "${MANIFEST_VER}" ]]; then
-            echo "::error::Release tag ${TAG} (${TAG_VER}) does not match custom_components/latter/manifest.json (${MANIFEST_VER})"
-            exit 1
-          fi
+          python3 - <<'PY'
+          import json
+          import os
+          import re
+          import sys
+          import tomllib
+          from pathlib import Path
+
+          tag = os.environ["TAG"]
+          tag_ver = tag.removeprefix("v")
+
+          manifest_ver = json.loads(
+              Path("custom_components/latter/manifest.json").read_text(encoding="utf-8")
+          )["version"]
+          const_txt = Path("custom_components/latter/const.py").read_text(encoding="utf-8")
+          m_const = re.search(
+              r'INTEGRATION_VERSION(?:\s*:\s*[^=]+)?\s*=\s*"([^"]+)"', const_txt
+          )
+          const_ver = m_const.group(1) if m_const else ""
+          pyproject_ver = tomllib.loads(
+              Path("pyproject.toml").read_text(encoding="utf-8")
+          )["project"]["version"]
+          pkg_ver = json.loads(
+              Path("frontend_src/package.json").read_text(encoding="utf-8")
+          )["version"]
+
+          checks = {
+              "custom_components/latter/manifest.json": manifest_ver,
+              "custom_components/latter/const.py (INTEGRATION_VERSION)": const_ver,
+              "pyproject.toml": pyproject_ver,
+              "frontend_src/package.json": pkg_ver,
+          }
+          mismatches = [
+              f"{name}={ver!r}" for name, ver in checks.items() if ver != tag_ver
+          ]
+          if mismatches:
+              print(
+                  f"::error::Release tag {tag} ({tag_ver}) version mismatch: "
+                  + ", ".join(mismatches)
+              )
+              sys.exit(1)
+          print(f"Verified release tag {tag} matches all 4 version manifests ({tag_ver}).")
+          PY
 
       - name: Build latter.zip from custom_components/latter
         run: |
@@ -37,6 +75,6 @@ jobs:
       - name: Attach latter.zip to GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.event.release.tag_name }}
         run: |
-          TAG="${{ github.event.release.tag_name }}"
           gh release upload "$TAG" latter.zip --clobber

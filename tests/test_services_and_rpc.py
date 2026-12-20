@@ -13,6 +13,7 @@ from homeassistant.core import Context, Event, SupportsResponse
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import device_registry as dr, entity_registry as er, issue_registry as ir
 from homeassistant.util import dt as dt_util
+import probatio as vol
 import pytest
 
 from custom_components.latter.const import (
@@ -708,7 +709,7 @@ async def test_intercom_broadcast_speaker_matching_and_public_actions_edge_cases
     assert coord.alert_title == "Alert"
     assert coord.alert_message == "Door open"
 
-    # public_actions: set_active_area updates active_area_id and ignores whitespace-only area_id
+    # public_actions: set_active_area updates active_area_id and rejects whitespace-only area_id
     await hass.services.async_call(
         DOMAIN,
         SERVICE_SET_ACTIVE_AREA,
@@ -716,12 +717,13 @@ async def test_intercom_broadcast_speaker_matching_and_public_actions_edge_cases
         blocking=True,
     )
     assert coord.active_area_id == "kitchen"
-    await hass.services.async_call(
-        DOMAIN,
-        SERVICE_SET_ACTIVE_AREA,
-        {"target_device": coord.device_slug, "area_id": "   "},
-        blocking=True,
-    )
+    with pytest.raises(vol.Invalid):
+        await hass.services.async_call(
+            DOMAIN,
+            SERVICE_SET_ACTIVE_AREA,
+            {"target_device": coord.device_slug, "area_id": "   "},
+            blocking=True,
+        )
     assert coord.active_area_id == "kitchen"
 
     # require_admin_if_user_call with no user_id (internal/automation Context) succeeds cleanly

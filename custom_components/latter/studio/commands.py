@@ -309,6 +309,46 @@ _READ_ONLY_STUDIO_COMMANDS: Final[frozenset[str]] = frozenset(
 )
 
 
+_SENSITIVE_PERIMETER_CONFIG_KEYS: Final[frozenset[str]] = frozenset(
+    {
+        "security_pin_policy",
+        "settings_access_policy",
+        "security_pin",
+        "security_pin_hash",
+    }
+)
+_PERIMETER_MUTATION_COMMANDS: Final[frozenset[str]] = frozenset(
+    {
+        "save_device_config",
+        "apply_batch_device_setting",
+        "update_group_baseline",
+        "create_device_group",
+    }
+)
+
+
+def _check_sensitive_command_policy(
+    cmd: str, payload: Mapping[str, Any] | None
+) -> None:
+    """Reject admin-UI-only commands and perimeter-policy mutations when allow_sensitive=False."""
+    if cmd in ADMIN_UI_ONLY_STUDIO_COMMANDS:
+        raise StudioCommandError(
+            "not_allowed",
+            f"Studio command '{cmd}' is restricted to interactive admin sessions",
+        )
+    if cmd not in _PERIMETER_MUTATION_COMMANDS or not isinstance(payload, Mapping):
+        return
+    for container_key in ("config", "baseline", "settings"):
+        sub = payload.get(container_key)
+        if isinstance(sub, Mapping) and (
+            _SENSITIVE_PERIMETER_CONFIG_KEYS & sub.keys()
+        ):
+            raise StudioCommandError(
+                "not_allowed",
+                "Perimeter security policy cannot be modified by automated sessions",
+            )
+
+
 async def async_execute_studio_command(
     hass: HomeAssistant,
     command: str,
@@ -331,11 +371,8 @@ async def async_execute_studio_command(
         raise StudioCommandError(
             "wrong_scope", f"'{cmd}' is a {cmd_scope} command, not a {scope} command"
         )
-    if not allow_sensitive and cmd in ADMIN_UI_ONLY_STUDIO_COMMANDS:
-        raise StudioCommandError(
-            "not_allowed",
-            f"Studio command '{cmd}' is restricted to interactive admin sessions",
-        )
+    if not allow_sensitive:
+        _check_sensitive_command_policy(cmd, payload)
     target = coordinator
     if cmd_scope == "device" and target is None:
         target = resolve_target_coordinator(hass, subentry_id)

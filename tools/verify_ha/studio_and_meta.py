@@ -11,6 +11,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import tomllib
@@ -227,9 +228,169 @@ def _check_icons_json(
             )
 
 
+_BRAND_PNG_SPECS: Final[tuple[tuple[str, int, int], ...]] = (
+    ("icon.png", 256, 256),
+    ("icon@2x.png", 512, 512),
+    ("dark_icon.png", 256, 256),
+    ("dark_icon@2x.png", 512, 512),
+)
+_PNG_MAGIC: Final = b"\x89PNG\r\n\x1a\n"
+_PNG_MIN_HEADER_BYTES: Final = 24
+_CANONICAL_EXTRA_ISSUE_KEYS: Final[frozenset[str]] = frozenset(
+    {
+        "link_ma_player",
+        "slot_push_failing",
+        "missing_mapped_entity",
+        "ble_no_proxies",
+        "outdated_firmware",
+    }
+)
+
+
+def _check_brand_pngs(latter_dir: Path, failures: list[str]) -> None:
+    """Verify brand PNG assets exist, have valid PNG/IHDR headers, and exact dimensions."""
+    brand_dir = latter_dir / "brand"
+    for fname, exp_w, exp_h in _BRAND_PNG_SPECS:
+        fpath = brand_dir / fname
+        if not fpath.is_file():
+            failures.append(f"[HA BRAND] custom_components/latter/brand/{fname} is missing")
+            continue
+        raw = fpath.read_bytes()
+        if (
+            len(raw) < _PNG_MIN_HEADER_BYTES
+            or raw[:8] != _PNG_MAGIC
+            or raw[12:16] != b"IHDR"
+        ):
+            failures.append(
+                f"[HA BRAND] brand/{fname} is not a valid PNG with IHDR header"
+            )
+            continue
+        width, height = struct.unpack(">II", raw[16:24])
+        if (width, height) != (exp_w, exp_h):
+            failures.append(
+                f"[HA BRAND] brand/{fname} dimensions ({width}x{height}) != "
+                f"expected {exp_w}x{exp_h}"
+            )
+
+
+def _parse_services_yaml_fields(
+    services_path: Path, failures: list[str]
+) -> dict[str, set[str]]:
+    """Parse `{service: {field, ...}}` from `services.yaml` and reject duplicate prose keys."""
+    svc_fields: dict[str, set[str]] = {}
+    cur_svc = ""
+    in_fields = False
+    for lineno, line in enumerate(
+        services_path.read_text(encoding="utf-8").splitlines(), start=1
+    ):
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        if re.match(r"^(?:  |      )(name|description):", line):
+            failures.append(
+                f"[SERVICES SINGLE-OWNER] services.yaml:{lineno} must not duplicate "
+                "name/description prose (owned by strings.json)"
+            )
+            continue
+        m_svc = re.match(r"^([a-z_][a-z0-9_]*):\s*$", line)
+        if m_svc:
+            cur_svc, in_fields = m_svc.group(1), False
+            svc_fields[cur_svc] = set()
+            continue
+        if re.match(r"^  fields:\s*$", line):
+            in_fields = True
+            continue
+        if re.match(r"^  \S", line):
+            in_fields = False
+            continue
+        m_fld = re.match(r"^    ([a-z_][a-z0-9_]*):", line)
+        if in_fields and m_fld and cur_svc:
+            svc_fields[cur_svc].add(m_fld.group(1))
+    return svc_fields
+
+
+def _check_services_yaml_parity(
+    latter_dir: Path, strings_data: dict[str, object], failures: list[str]
+) -> None:
+    """Verify `services.yaml` has no duplicate prose and matches `strings.json['services']` 1:1."""
+    services_path = latter_dir / "services.yaml"
+    if not services_path.is_file():
+        return
+    yaml_fields = _parse_services_yaml_fields(services_path, failures)
+    strings_svcs = strings_data.get("services")
+    if not isinstance(strings_svcs, dict):
+        failures.append("[SERVICES PARITY] strings.json missing 'services' object")
+        return
+    yaml_names = set(yaml_fields.keys())
+    str_names = set(strings_svcs.keys())
+    if yaml_names != str_names:
+        failures.append(
+            "[SERVICES PARITY] services.yaml top-level services mismatch strings.json: "
+            f"missing_in_strings={sorted(yaml_names - str_names)}, "
+            f"extra_in_strings={sorted(str_names - yaml_names)}"
+        )
+    for svc in sorted(yaml_names & str_names):
+        s_entry = strings_svcs[svc]
+        s_fields_obj = s_entry.get("fields") if isinstance(s_entry, dict) else None
+        s_fields = set(s_fields_obj.keys()) if isinstance(s_fields_obj, dict) else set()
+        if yaml_fields[svc] != s_fields:
+            failures.append(
+                f"[SERVICES PARITY] services.yaml[{svc!r}] fields mismatch strings.json: "
+                f"missing_in_strings={sorted(yaml_fields[svc] - s_fields)}, "
+                f"extra_in_strings={sorted(s_fields - yaml_fields[svc])}"
+            )
+
+
+def _check_repair_issues_parity(
+    latter_dir: Path, strings_data: dict[str, object], failures: list[str]
+) -> None:
+    """Verify `strings.json['issues']` matches canonical repair issue keys 1:1."""
+    repairs_keys_path = latter_dir / "repairs_keys.py"
+    if not repairs_keys_path.is_file():
+        failures.append("[REPAIRS PARITY] custom_components/latter/repairs_keys.py is missing")
+        return
+    consts = _extract_py_str_constants(repairs_keys_path)
+    expected = {
+        val for name, val in consts.items() if name.startswith("ISSUE_")
+    } | set(_CANONICAL_EXTRA_ISSUE_KEYS)
+    issues_obj = strings_data.get("issues")
+    if not isinstance(issues_obj, dict):
+        failures.append("[REPAIRS PARITY] strings.json missing 'issues' object")
+        return
+    actual = set(issues_obj.keys())
+    if actual != expected:
+        failures.append(
+            "[REPAIRS PARITY] strings.json['issues'] mismatch canonical repair keys: "
+            f"missing={sorted(expected - actual)}, extra={sorted(actual - expected)}"
+        )
+
+
+def _check_config_flow_translations(
+    latter_dir: Path, strings_data: dict[str, object], failures: list[str]
+) -> None:
+    """Verify every `config.abort` and `config.error` translation key is referenced in `config_flow.py`."""
+    cf_path = latter_dir / "config_flow.py"
+    if not cf_path.is_file():
+        return
+    cf_txt = cf_path.read_text(encoding="utf-8")
+    cfg_obj = strings_data.get("config")
+    if not isinstance(cfg_obj, dict):
+        return
+    for section in ("abort", "error"):
+        sec_obj = cfg_obj.get(section)
+        if not isinstance(sec_obj, dict):
+            continue
+        failures.extend(
+            f"[CONFIG FLOW I18N] strings.json['config'][{section!r}][{key!r}] "
+            "is not referenced in config_flow.py"
+            for key in sorted(sec_obj.keys())
+            if f'"{key}"' not in cf_txt and f"'{key}'" not in cf_txt
+        )
+
+
 def _check_strings_and_icons(latter_dir: Path, failures: list[str]) -> set[str]:
     exception_keys: set[str] = set()
     strings_entity: object = None
+    strings_data: dict[str, object] | None = None
     strings_path = latter_dir / "strings.json"
     en_path = latter_dir / "translations" / "en.json"
     if not strings_path.is_file() or not en_path.is_file():
@@ -248,10 +409,11 @@ def _check_strings_and_icons(latter_dir: Path, failures: list[str]) -> set[str]:
                 f"[HA QUALITY] strings.json contains single-quoted placeholder {m_sq.group(0)}"
             )
         try:
-            strings_data = json.loads(s_txt)
+            parsed_strings = json.loads(s_txt)
         except ValueError:
-            strings_data = None
-        if isinstance(strings_data, dict):
+            parsed_strings = None
+        if isinstance(parsed_strings, dict):
+            strings_data = parsed_strings
             strings_entity = strings_data.get("entity")
             exc_dict = strings_data.get("exceptions")
             if isinstance(exc_dict, dict):
@@ -261,6 +423,11 @@ def _check_strings_and_icons(latter_dir: Path, failures: list[str]) -> set[str]:
             )
 
     _check_icons_json(latter_dir / "icons.json", strings_entity, failures)
+    _check_brand_pngs(latter_dir, failures)
+    if strings_data is not None:
+        _check_services_yaml_parity(latter_dir, strings_data, failures)
+        _check_repair_issues_parity(latter_dir, strings_data, failures)
+        _check_config_flow_translations(latter_dir, strings_data, failures)
     return exception_keys
 
 
