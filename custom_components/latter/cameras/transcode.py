@@ -922,6 +922,9 @@ class CameraIngest:
     stream_rot: int = 0
     stream_is_baseline_420: bool = True
     source_tier: str = ""
+    active_profile: tuple[int, int, int, str, int] | None = None
+    cached_stream_url: str | None = None
+    cached_stream_url_ts: float = 0.0
     latest_frame: bytes | None = None
     latest_frame_ts: float = 0.0
     latest_seq: int = 0

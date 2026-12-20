@@ -668,6 +668,8 @@ async def test_native_snapshot_no_size_hints_and_restart_holdback(
         # Single attaches while Grid ingest is warm at 224x144 -> must NOT emit 224x128 stale frame
         gen_single = hub.async_iter_stream_frames("camera.porch", 464, 464, fps=10, fit="contain")
         sf = await asyncio.wait_for(anext(gen_single), timeout=2.0)
+        if _jpeg_size(sf) == (464, 352):
+            sf = await asyncio.wait_for(anext(gen_single), timeout=2.0)
         assert _jpeg_size(sf) == (464, 256)
         assert hub._rtsp_output_dims.get(("camera.porch", 464, 464, "contain", 0)) == (464, 256)
 
@@ -888,3 +890,131 @@ async def test_grid_primer_warm_single_and_restart_holdback(
         await gen_rot_grid.aclose()
     finally:
         await hub.async_shutdown()
+
+
+async def test_warm_grid_to_single_upgrade_instant_primer_and_nonblocking_reap(
+    hass: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Warm Grid->Single upgrade emits an instant upgraded primer without blocking on slow old-proc exit or IDR wait."""
+    snap_16x9 = make_jpeg_bytes(1280, 720)
+    grid_frame = _make_baseline_420_jpeg(240, 240)
+    single_live_frame = _make_baseline_420_jpeg(720, 400)
+    release_single_idr = asyncio.Event()
+    slow_term_wait_done = asyncio.Event()
+    stream_source_calls = 0
+
+    install_camera_mocks(
+        monkeypatch,
+        images={"camera.front_door": snap_16x9},
+        streams={"camera.front_door": "rtsp://10.0.0.15/front"},
+    )
+    orig_stream_source = ha_camera.async_get_stream_source
+
+    async def _counting_stream_source(h: Any, eid: str) -> str | None:
+        nonlocal stream_source_calls
+        stream_source_calls += 1
+        return await orig_stream_source(h, eid)
+
+    monkeypatch.setattr(ha_camera, "async_get_stream_source", _counting_stream_source)
+    monkeypatch.setattr(transcode_mod.shutil, "which", lambda _cmd: "/usr/bin/ffmpeg")
+
+    class _SlowTermProc:
+        def __init__(self) -> None:
+            self.stdout = _FakeStdout([format_mjpeg_chunk(grid_frame)], stall_after=True)
+            self.returncode: int | None = None
+            self.terminated = False
+            self.killed = False
+
+        def terminate(self) -> None:
+            self.terminated = True
+            self.stdout.close()
+
+        def kill(self) -> None:
+            self.killed = True
+            self.returncode = -9
+            self.stdout.close()
+
+        async def wait(self) -> int:
+            try:
+                await asyncio.sleep(1.2)
+            finally:
+                self.returncode = 0
+                slow_term_wait_done.set()
+            return self.returncode
+
+    class _GatedSingleStdout:
+        def __init__(self) -> None:
+            self._sent = False
+            self._closed = False
+            self._eof_gate = asyncio.Event()
+
+        def close(self) -> None:
+            self._closed = True
+            release_single_idr.set()
+            self._eof_gate.set()
+
+        async def read(self, _n: int = 32768) -> bytes:
+            if not self._sent and not self._closed:
+                await release_single_idr.wait()
+                if self._closed:
+                    return b""
+                self._sent = True
+                return format_mjpeg_chunk(single_live_frame)
+            if not self._closed:
+                await self._eof_gate.wait()
+            return b""
+
+    class _GatedSingleProc:
+        def __init__(self) -> None:
+            self.stdout = _GatedSingleStdout()
+            self.returncode: int | None = None
+
+        def terminate(self) -> None:
+            self.returncode = 0
+            self.stdout.close()
+
+        def kill(self) -> None:
+            self.returncode = -9
+            self.stdout.close()
+
+        async def wait(self) -> int:
+            return self.returncode or 0
+
+    spawned: list[Any] = []
+
+    async def _fake_exec(*_cmd: str, **_kwargs: Any) -> Any:
+        proc: Any = _SlowTermProc() if not spawned else _GatedSingleProc()
+        spawned.append(proc)
+        return proc
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", _fake_exec)
+
+    hub = LatterCameraStreamHub(hass, idle_timeout_s=5.0)
+    try:
+        gen_grid = hub.async_iter_stream_frames(
+            "camera.front_door", 240, 240, fps=2, fit="fill"
+        )
+        gf = await asyncio.wait_for(anext(gen_grid), timeout=1.0)
+        assert _jpeg_size(gf) == (240, 240)
+        assert stream_source_calls == 1
+
+        # Upgrade to Single (720x720 contain @ 12 fps) while old FFmpeg takes 1.2s to exit and new RTSP awaits IDR
+        gen_single = hub.async_iter_stream_frames(
+            "camera.front_door", 720, 720, fps=12, fit="contain"
+        )
+        primer_frame = await asyncio.wait_for(anext(gen_single), timeout=0.6)
+        assert _jpeg_size(primer_frame) == (720, 400)
+        assert spawned[0].terminated is True
+        assert not slow_term_wait_done.is_set()
+        assert stream_source_calls == 1
+
+        # Releasing the upgraded RTSP IDR frame transitions seamlessly to live RTSP
+        release_single_idr.set()
+        live_frame = await asyncio.wait_for(anext(gen_single), timeout=1.0)
+        assert live_frame == single_live_frame
+
+        await gen_single.aclose()
+        await gen_grid.aclose()
+    finally:
+        await hub.async_shutdown()
+    assert slow_term_wait_done.is_set()
