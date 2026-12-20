@@ -144,7 +144,7 @@ export function renderDeviceInterfaceView(store: StudioStore): TemplateResult {
     label: store.tPrefOption("return_to_home_timeout", opt),
   }));
   const returnTimeoutValue = String(
-    returnTimeoutPref?.value ?? cfg.return_to_home_timeout ?? "2 min",
+    returnTimeoutPref?.value ?? cfg.return_to_home_timeout ?? "30s",
   );
 
   const activityCardOn = cfg.activity_card !== false;
