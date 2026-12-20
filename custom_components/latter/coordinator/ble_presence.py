@@ -8,10 +8,12 @@ import math
 from typing import TYPE_CHECKING, Any
 
 from homeassistant.const import STATE_PLAYING
+from homeassistant.core import callback
 from homeassistant.helpers import area_registry as ar
+from homeassistant.helpers.event import async_call_later
 
 from ..areas.curation import find_area_media_entities
-from ..areas.registry import match_area_by_name_or_id
+from ..areas.registry import match_area_by_name_or_id, resolve_active_area_entry
 from ..areas.sync import sync_esphome_device_area
 from ..areas.telemetry import bind_coordinator_area_listeners
 from ..const import CONF_DEFAULT_AREA, EVENT_LATTER
@@ -87,30 +89,12 @@ def resolve_effective_area_state(
     coord: LatterCoordinator, *, away: bool
 ) -> tuple[str, str, ar.AreaEntry | None]:
     """Resolve the Device's effective `(area_id, area_name, AreaEntry)` for presence views."""
-    explicit_default = str(coord.get_opt(CONF_DEFAULT_AREA) or "").strip()
-    esp_default = ""
-    if not coord.is_ble_tag and coord.esphome_device_id:
-        esp_dev = get_bound_esphome_device(coord.hass, coord.esphome_device_id)
-        esp_default = str(esp_dev.area_id or "").strip() if esp_dev else ""
     if away:
         return "", "Away", None
-    bt = coord.ble_tracker
-    ble_candidate = (
-        bt.current_area_id
-        if (coord.native_ble_tracking_enabled and bt is not None)
-        else None
-    )
-    if coord.is_ble_tag:
-        eff_area_id = ble_candidate or coord.active_area_id or explicit_default
-    else:
-        ble_fallback = ble_candidate if coord.ble_auto_switch_enabled else None
-        eff_area_id = (
-            coord.active_area_id or ble_fallback or explicit_default or esp_default
-        )
-    area_reg = ar.async_get(coord.hass)
-    area_entry = area_reg.async_get_area(eff_area_id) if eff_area_id else None
-    area_state = area_entry.name if area_entry is not None else "Unassigned"
-    return eff_area_id or "", area_state, area_entry
+    area_entry = resolve_active_area_entry(coord)
+    if area_entry is None:
+        return "", "Unassigned", None
+    return area_entry.id, area_entry.name, area_entry
 
 
 def get_current_area_and_distance(
@@ -184,6 +168,7 @@ def on_native_ble_area_detected(
     """Handle a BLE proxy Area transition from `LatterNativeBleTracker`."""
     if area_id == "away":
         area_follow.cancel()
+        coord.cancel_media_handoff_dwell()
         coord.async_notify_listeners()
         return
     if not coord.ble_auto_switch_enabled:
@@ -213,6 +198,7 @@ def clear_active_area(
 ) -> None:
     """Clear the active Area, rebind Area listeners, and emit `area_changed` if changed."""
     area_follow.cancel()
+    coord.cancel_media_handoff_dwell()
     prev_area = coord.active_area_id
     coord.active_area_id = None
     if prev_area is not None:
@@ -301,12 +287,14 @@ def set_active_area(
     bind_coordinator_area_listeners(coord)
     coord.schedule_persist_runtime_state()
 
+    coord.cancel_media_handoff_dwell()
     do_handoff = (
         coord.area_handoff_enabled
         if handoff_media is None
         else bool(handoff_media)
     )
     if do_handoff and media_map["speaker"]:
+        target_speaker = media_map["speaker"]
         prev_state = coord.hass.states.get(coord.active_speaker)
         auto_transfer = bool(
             sync_device_registry
@@ -314,9 +302,40 @@ def set_active_area(
             and prev_state.state == STATE_PLAYING
             and coord.active_speaker != coord.local_speaker
         )
-        coord.async_set_active_speaker(
-            media_map["speaker"], transfer_queue=auto_transfer
-        )
+        if (
+            ble_driven
+            and auto_transfer
+            and target_speaker != coord.active_speaker
+            and coord.area_follow_dwell_s > 0
+        ):
+            coord.async_notify_listeners()
+
+            @callback
+            def _commit_media_handoff(_now: Any) -> None:
+                coord.clear_media_handoff_dwell_ref()
+                if coord.active_area_id != matched_id or coord.is_device_away():
+                    return
+                cur_state = coord.hass.states.get(coord.active_speaker)
+                still_playing = bool(
+                    cur_state
+                    and cur_state.state == STATE_PLAYING
+                    and coord.active_speaker != coord.local_speaker
+                )
+                coord.async_set_active_speaker(
+                    target_speaker, transfer_queue=still_playing
+                )
+
+            coord.schedule_media_handoff_dwell(
+                async_call_later(
+                    coord.hass,
+                    float(coord.area_follow_dwell_s),
+                    _commit_media_handoff,
+                )
+            )
+        else:
+            coord.async_set_active_speaker(
+                target_speaker, transfer_queue=auto_transfer
+            )
     else:
         coord.async_notify_listeners()
 
@@ -347,6 +366,7 @@ def apply_ble_and_area_option_changes(
     esp_area = str(esp_dev.area_id or "").strip() if esp_dev else ""
     if not new_ble:
         area_follow.cancel()
+        coord.cancel_media_handoff_dwell()
         if ble_changed and not area_changed and not new_def_area:
             pinned = str(coord.active_area_id or esp_area or "").strip()
             if pinned:

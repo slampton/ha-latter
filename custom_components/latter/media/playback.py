@@ -707,6 +707,8 @@ def _start_active_speaker_queue_transfer(
         p_attrs.get("media_content_type") or coordinator.last_media_type or "music"
     )
 
+    gen = coordinator.next_queue_transfer_gen()
+
     async def _do_transfer() -> None:
         await async_execute_ma_queue_transfer(
             coordinator.hass,
@@ -718,11 +720,13 @@ def _start_active_speaker_queue_transfer(
             media_cid,
             media_ctype,
         )
-        coordinator.async_notify_listeners()
+        if coordinator.queue_transfer_gen == gen:
+            coordinator.async_notify_listeners()
 
-    coordinator.create_background_task(
+    task = coordinator.create_background_task(
         _do_transfer(), f"latter_queue_transfer_{coordinator.device_slug}"
     )
+    coordinator.track_queue_transfer_task(task)
 
 
 @callback
@@ -748,6 +752,7 @@ def set_coordinator_active_speaker(
                 persist=True,
             )
         else:
+            coordinator.next_queue_transfer_gen()
             coordinator.apply_active_speaker_change(
                 speaker_entity_id,
                 update_last_speaker=True,
@@ -863,23 +868,35 @@ async def _async_execute_favorite_toggle(
     matches_source = (raw_source_fav is not None and target_fav == raw_source_fav) or (
         raw_source_fav is None and not target_fav
     )
-    for k in (item_uri, f"{title.lower()}|{artist.lower()}" if title else ""):
-        if k:
-            overrides.pop(k, None)
-            if not matches_source:
-                overrides[k] = (target_fav, raw_source_fav)
+    fav_keys = [
+        k for k in (item_uri, f"{title.lower()}|{artist.lower()}" if title else "") if k
+    ]
+    prev_overrides: dict[str, Any] = {
+        k: overrides[k] for k in fav_keys if k in overrides
+    }
+    for k in fav_keys:
+        overrides.pop(k, None)
+        if not matches_source:
+            overrides[k] = (target_fav, raw_source_fav)
     while len(overrides) > _MAX_FAVORITE_OVERRIDES:
         overrides.pop(next(iter(overrides)), None)
 
     is_current_track = not bool(raw_explicit) or (bool(live_q_uri) and item_uri == live_q_uri)
-    await async_set_favorite(
+    fav_ok = await async_set_favorite(
         hass,
         ma_target,
         item_uri,
         target_fav=target_fav,
         is_current_track=is_current_track,
     )
-    invalidate_browse_cache(hass, "favorites")
+    if not fav_ok:
+        for k in fav_keys:
+            if k in prev_overrides:
+                overrides[k] = prev_overrides[k]
+            else:
+                overrides.pop(k, None)
+    else:
+        invalidate_browse_cache(hass, "favorites")
     coordinator.async_notify_listeners()
 
 

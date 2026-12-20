@@ -382,7 +382,7 @@ async def test_active_queue_graceful_fallback_and_offset_pagination(
             "page_size": 5,
         },
     )
-    assert fetch_log == [("media_player.ma_pocket", 50, 50)]
+    assert fetch_log == [("media_player.ma_pocket", 50, 55)]
     assert pushed_p12[0]["page"] == 12
     assert pushed_p12[0]["total_pages"] == 15
     p12_names = [

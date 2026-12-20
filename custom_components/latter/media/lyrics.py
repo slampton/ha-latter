@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections import OrderedDict
 from collections.abc import Iterable, Sequence
 import logging
@@ -43,6 +44,7 @@ _SEARCH_ALBUM_IDX: Final[int] = 3
 _FRAC_TWO_DIGITS: Final[int] = 2
 
 BROWSE_LYRICS_BIO_CACHE: OrderedDict[str, dict[str, Any]] = OrderedDict()
+_INFLIGHT_LYRICS: dict[str, asyncio.Task[tuple[bool, list[dict[str, Any]]]]] = {}
 _LRC_TAG_RE: Final = re.compile(r"\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?\]")
 _LRC_WORD_TAG_RE: Final = re.compile(r"<\d{1,3}:\d{2}(?:[.:]\d{1,3})?>")
 _LRC_META_TAG_RE: Final = re.compile(
@@ -56,6 +58,7 @@ _UNSAFE_CTRL_RE: Final = re.compile(r"[\x00-\x1f\x7f\u2028\u2029]+")
 def clear_lyrics_cache() -> None:
     """Clear the bounded 64-entry LRU lyrics and artist/album metadata cache."""
     BROWSE_LYRICS_BIO_CACHE.clear()
+    _INFLIGHT_LYRICS.clear()
 
 
 def cache_get(cache_key: str) -> dict[str, Any] | None:
@@ -461,32 +464,13 @@ def build_lyrics_track_key(title: str, artist: str) -> str:
     return f"{escape_proto_subfield(clean_title)}|{escape_proto_subfield(clean_artist)}"
 
 
-async def async_fetch_track_lyrics(
+async def _async_fetch_track_lyrics_uncached(
     hass: HomeAssistant,
     speaker: str,
-    search: str = "",
-    *,
-    fallback_title: str = "",
-    fallback_artist: str = "",
-    fallback_album: str = "",
-    max_lines: int = MAX_LYRIC_LINES,
-) -> tuple[str, bool, list[dict[str, Any]]]:
-    """Fetch full-track LRC or plain lyrics strictly from local Music Assistant."""
-    title, artist, _album, clean_title, _clean_album, cache_key = _normalize_search_metadata(
-        hass, speaker, search, (fallback_title, fallback_artist, fallback_album)
-    )
-    track_key = build_lyrics_track_key(title, artist)
-    if not clean_title:
-        return track_key, False, []
-
-    cap = max(1, int(max_lines))
-    now_m = time.monotonic()
-    if (cached := cache_get(cache_key)) is not None:
-        if isinstance(payload := cached.get("lyrics_payload"), dict):
-            return track_key, bool(payload.get("synced")), list(payload.get("lines") or [])[:cap]
-        if now_m < float(cached.get("lyrics_miss_until") or 0.0):
-            return track_key, False, []
-
+    clean_title: str,
+    artist: str,
+    cache_key: str,
+) -> tuple[bool, list[dict[str, Any]]]:
     raw_lyrics = ""
     raw_album_bio = ""
     release_year: int | None = None
@@ -533,14 +517,58 @@ async def async_fetch_track_lyrics(
         cache_entry["lyrics_payload"] = {"synced": synced, "lines": parsed_lines}
         if raw_album_bio and "bio" not in cache_entry:
             bio_seed = [
-                *( [f"Release: {release_year}"] if release_year else [] ),
+                *([f"Release: {release_year}"] if release_year else []),
                 *_unwrap_logical_lines(raw_album_bio),
             ]
             cache_entry["bio"] = bio_seed
     else:
         cache_entry["lyrics_miss_until"] = time.monotonic() + NEGATIVE_CACHE_TTL_SECONDS
+    return synced, parsed_lines
 
-    return track_key, synced, parsed_lines[:cap]
+
+async def async_fetch_track_lyrics(
+    hass: HomeAssistant,
+    speaker: str,
+    search: str = "",
+    *,
+    fallback_title: str = "",
+    fallback_artist: str = "",
+    fallback_album: str = "",
+    max_lines: int = MAX_LYRIC_LINES,
+) -> tuple[str, bool, list[dict[str, Any]]]:
+    """Fetch full-track LRC or plain lyrics strictly from local Music Assistant (singleflight per track)."""
+    title, artist, _album, clean_title, _clean_album, cache_key = _normalize_search_metadata(
+        hass, speaker, search, (fallback_title, fallback_artist, fallback_album)
+    )
+    track_key = build_lyrics_track_key(title, artist)
+    if not clean_title:
+        return track_key, False, []
+
+    cap = max(1, int(max_lines))
+    now_m = time.monotonic()
+    if (cached := cache_get(cache_key)) is not None:
+        if isinstance(payload := cached.get("lyrics_payload"), dict):
+            return track_key, bool(payload.get("synced")), list(payload.get("lines") or [])[:cap]
+        if now_m < float(cached.get("lyrics_miss_until") or 0.0):
+            return track_key, False, []
+
+    inflight = _INFLIGHT_LYRICS.get(cache_key)
+    if inflight is None or inflight.done():
+        inflight = hass.async_create_task(
+            _async_fetch_track_lyrics_uncached(
+                hass, speaker, clean_title, artist, cache_key
+            ),
+            f"latter_lyrics_fetch_{cache_key}",
+        )
+        _INFLIGHT_LYRICS[cache_key] = inflight
+        try:
+            synced, parsed_lines = await asyncio.shield(inflight)
+        finally:
+            if _INFLIGHT_LYRICS.get(cache_key) is inflight:
+                _INFLIGHT_LYRICS.pop(cache_key, None)
+    else:
+        synced, parsed_lines = await asyncio.shield(inflight)
+    return track_key, synced, list(parsed_lines)[:cap]
 
 
 async def _fetch_library_artist_album_bio(
@@ -602,15 +630,22 @@ def _text_rows(lines: Sequence[str]) -> list[dict[str, Any]]:
     return [{"name": ln, "id": "", "type": "text", "active": False} for ln in lines]
 
 
+def _inject_audio_format_line(lines: Sequence[str], audio_format: str) -> list[str]:
+    out = [ln for ln in lines if not ln.startswith("Format: ")]
+    if audio_format:
+        insert_at = 1 if out and out[0].startswith("Release: ") else 0
+        out.insert(insert_at, f"Format: {audio_format}")
+    return out
+
+
 def _format_and_cache_bio_lines(
     cache_key: str,
     bio_data: tuple[str, str, int | None, str, str],
 ) -> list[str]:
-    """Build deduplicated Track Info lines (`Release`, `Format`, album & artist bio)."""
+    """Build codec-agnostic cached Track Info lines and inject live `Format:` dynamically."""
     raw_artist_bio, raw_album_bio, release_year, raw_lyrics, audio_format = bio_data
-    bio_lines = [
+    base_lines = [
         *([f"Release: {release_year}"] if release_year is not None else []),
-        *([f"Format: {audio_format}"] if audio_format else []),
     ]
     rich_paragraphs = [
         *(_unwrap_logical_lines(raw_album_bio) if raw_album_bio else []),
@@ -620,22 +655,22 @@ def _format_and_cache_bio_lines(
             else []
         ),
     ]
-    bio_lines.extend(rich_paragraphs)
+    base_lines.extend(rich_paragraphs)
 
     cache_entry = cache_put(cache_key)
-    if rich_paragraphs or release_year is not None or audio_format:
+    if rich_paragraphs or release_year is not None:
         cache_entry.pop("bio_miss_until", None)
         cache_entry.pop("bio_fallback", None)
-        cache_entry["bio"] = bio_lines
+        cache_entry["bio"] = list(base_lines)
     else:
-        cache_entry["bio_fallback"] = bio_lines
+        cache_entry["bio_fallback"] = list(base_lines)
         cache_entry["bio_miss_until"] = time.monotonic() + NEGATIVE_CACHE_TTL_SECONDS
     if raw_lyrics and "lyrics_payload" not in cache_entry:
         synced, parsed_lines = parse_lrc_lyrics(raw_lyrics, max_lines=MAX_LYRIC_LINES)
         if parsed_lines:
             cache_entry.pop("lyrics_miss_until", None)
             cache_entry["lyrics_payload"] = {"synced": synced, "lines": parsed_lines}
-    return bio_lines
+    return _inject_audio_format_line(base_lines, audio_format)
 
 
 async def browse_track_bio(
@@ -657,15 +692,13 @@ async def browse_track_bio(
     now_m = time.monotonic()
     if (cached := cache_get(cache_key)) is not None:
         if cached.get("bio"):
-            lines = list(cached["bio"])
-            if audio_format and not any(ln.startswith("Format: ") for ln in lines):
-                insert_at = 1 if lines and lines[0].startswith("Release: ") else 0
-                lines.insert(insert_at, f"Format: {audio_format}")
-            return _text_rows(lines)
+            return _text_rows(_inject_audio_format_line(cached["bio"], audio_format))
         if now_m < float(cached.get("bio_miss_until") or 0.0) and isinstance(
             cached.get("bio_fallback"), list
         ):
-            return _text_rows(cached["bio_fallback"])
+            return _text_rows(
+                _inject_audio_format_line(cached["bio_fallback"], audio_format)
+            )
 
     raw_lyrics = ""
     raw_album_bio = ""

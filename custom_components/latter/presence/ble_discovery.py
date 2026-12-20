@@ -6,11 +6,12 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Any, Final
 
+from homeassistant.components import bluetooth
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import area_registry as ar, device_registry as dr, entity_registry as er
 
 from ..const import normalize_device_slug
-from ..identity import iter_entities
+from ..hub_registry import iter_registry_entities
 from .ble_math import safe_rssi_int
 from .ble_registry import (
     APPLE_COMPANY_ID,
@@ -268,6 +269,85 @@ def _describe_bthome_entity(hass: HomeAssistant, dev_entry: dr.DeviceEntry | Non
     return "Shelly BLU Tag (BTHome v2)" if "shelly" in dev_text else "BTHome v2 Tag"
 
 
+def _lookup_live_adv_by_mac(
+    hass: HomeAssistant, mac_upper: str
+) -> dict[str, Any] | None:
+    """Resolve a single MAC's latest Bluetooth advertisement in O(Scanners) without scanning all proxies."""
+    if not mac_upper:
+        return None
+    by_mac: dict[str, dict[str, Any]] = {}
+    for scanner in current_ble_scanners(hass):
+        dev_adv_map: dict[str, tuple[Any, Any]] = (
+            getattr(scanner, "discovered_devices_and_advertisement_data", None) or {}
+        )
+        pair = dev_adv_map.get(mac_upper)
+        if not isinstance(pair, tuple) or len(pair) != _PAIR_TUPLE_LEN:
+            continue
+        ble_dev, adv_data = pair
+        local_name = str(
+            getattr(adv_data, "local_name", "") or getattr(ble_dev, "name", "") or ""
+        ).strip()
+        if local_name and (
+            local_name.replace(":", "").replace("-", "").upper()
+            == mac_upper.replace(":", "").replace("-", "")
+        ):
+            local_name = ""
+        mfg_map = normalize_mfg_map(getattr(adv_data, "manufacturer_data", None) or {})
+        raw_svc = getattr(adv_data, "service_data", None) or {}
+        svc_data = {
+            str(k): bytes(v)
+            for k, v in raw_svc.items()
+            if isinstance(v, (bytes, bytearray))
+        }
+        svc_uuids = tuple(
+            str(u) for u in (getattr(adv_data, "service_uuids", None) or ()) if u
+        )
+        rssi_raw = getattr(adv_data, "rssi", None)
+        rssi_int = safe_rssi_int(
+            rssi_raw if rssi_raw is not None else getattr(ble_dev, "rssi", None)
+        )
+        _record_mac_adv(
+            by_mac,
+            mac_upper,
+            {
+                "local_name": local_name,
+                "mfg_data": mfg_map,
+                "service_data": svc_data,
+                "service_uuids": svc_uuids,
+                "rssi": rssi_int,
+                "area_name": "",
+                "scanner": "",
+                "source": "",
+            },
+        )
+    if (found := by_mac.get(mac_upper)) is not None:
+        return found
+    try:
+        svc = bluetooth.async_last_service_info(
+            hass, mac_upper, connectable=False
+        ) or bluetooth.async_last_service_info(hass, mac_upper, connectable=True)
+    except Exception:  # noqa: BLE001
+        svc = None
+    if svc is None:
+        return None
+    local_name = str(getattr(svc, "name", "") or "").strip()
+    if local_name and (
+        local_name.replace(":", "").replace("-", "").upper()
+        == mac_upper.replace(":", "")
+    ):
+        local_name = ""
+    return {
+        "mac": mac_upper,
+        "local_name": local_name,
+        "mfg_data": normalize_mfg_map(getattr(svc, "manufacturer_data", None)),
+        "service_data": dict(getattr(svc, "service_data", None) or {}),
+        "service_uuids": tuple(
+            str(u).lower() for u in (getattr(svc, "service_uuids", None) or ()) if u
+        ),
+        "rssi": safe_rssi_int(getattr(svc, "rssi", None)),
+    }
+
+
 def _describe_entity_ble_target(hass: HomeAssistant, addr: str) -> str:
     ent_entry = er.async_get(hass).async_get(addr)
     got_dev = (
@@ -292,7 +372,7 @@ def _describe_entity_ble_target(hass: HomeAssistant, addr: str) -> str:
         or (st is not None and st.attributes.get("current_address"))
     ):
         cur_mac = str((st.attributes.get("current_address") if st else "") or "").strip().upper()
-        live_adv = _index_live_ble_advertisements(hass).by_mac.get(cur_mac) if cur_mac else None
+        live_adv = _lookup_live_adv_by_mac(hass, cur_mac) if cur_mac else None
         if live_adv is not None and (
             classified := _classify_live_adv(live_adv, is_private_ble=True)
         ) != "Phone or Watch (Private BLE / IRK)":
@@ -314,7 +394,7 @@ def _describe_entity_ble_target(hass: HomeAssistant, addr: str) -> str:
 
 
 def _describe_mac_ble_target(hass: HomeAssistant, m_int: int) -> str:
-    live_adv = _index_live_ble_advertisements(hass).by_mac.get(int_to_mac(m_int))
+    live_adv = _lookup_live_adv_by_mac(hass, int_to_mac(m_int))
     if live_adv is None:
         return "BLE beacon or tag"
     if (classified := _classify_live_adv(live_adv)) in _SPECIFIC_LOCAL_TAG_LABELS:
@@ -858,7 +938,7 @@ def get_discovered_ble_candidates(
         onboarded_ibeacons=onboarded_ibeacons,
         onboarded_uuid_only=onboarded_uuid_only,
     )
-    all_entities = list(iter_entities(ent_reg))
+    all_entities = list(iter_registry_entities(ent_reg))
     candidates = _discover_companion_candidates(ctx, all_entities)
     final_entity_items = _consolidate_ibeacon_entities(
         ctx, _filter_and_dedupe_ble_entities(ctx, all_entities)

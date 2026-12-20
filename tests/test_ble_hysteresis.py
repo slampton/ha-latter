@@ -136,18 +136,24 @@ async def test_ble_passive_matcher_rssi_hysteresis_and_cross_floor_penalty(
     assert occupancy_fires == []
     assert len(survey_deltas) == 2  # Survey listeners still receive live telemetry
 
-    # >= 3.0 dBm shift in same area updates metrics
-    for step in range(4):
-        inject_ble_adv(
-            hass,
-            make_ibeacon_service_info(
-                tracker.beacon_uuid,
-                rssi=-42,
-                source="AA:BB:CC:00:00:11",
-                obs_time=t0 + 1.5 + step * 0.3,
-            ),
-        )
-    assert len(occupancy_fires) >= 1
+    # >= 3.0 dBm shift in same area updates distance metrics without waking occupancy sensors ([A-4])
+    distance_fires: list[int] = []
+    unsub_dist = fabric.register_distance_listener(lambda: distance_fires.append(1))
+    try:
+        for step in range(4):
+            inject_ble_adv(
+                hass,
+                make_ibeacon_service_info(
+                    tracker.beacon_uuid,
+                    rssi=-42,
+                    source="AA:BB:CC:00:00:11",
+                    obs_time=t0 + 1.5 + step * 0.3,
+                ),
+            )
+    finally:
+        unsub_dist()
+    assert len(distance_fires) >= 1
+    assert occupancy_fires == []
 
     # 3) Cross-floor 6.0 dB vertical attenuation penalty:
     # Bedroom is on floor_2. Even at -41 dBm raw, the -6.0 dB cross-floor penalty drops its score below living_room!
@@ -330,12 +336,18 @@ async def test_static_ibeacon_roaming_wake_sticky_hot_swap_and_ble_sleep_hold(
     assert tracker.is_away is False
     assert coord.get_current_area_and_distance()[0] == "Bedroom"
 
-    # Whereas actively advertising unseen (ble_active == True via device_telemetry) marks Away cleanly
+    # Actively advertising unseen while still on Wi-Fi marks tracker away & Area Unassigned (staying Home, [B-3])
     hass.states.async_set("sensor.pocket_assistant_wi_fi_signal", "-60")
     coord.apply_device_telemetry({"link_json": '{"state":"ok"}', "ble_active": True, "int_ram_free_kb": 120})
     await hass.async_block_till_done()
     tracker.check_away_timeout(t_hold + 120.0)
     assert tracker.is_away is True
+    assert coord.is_device_away() is False
+    assert coord.get_current_area_and_distance()[0] == "Unassigned"
+    # Once Wi-Fi disconnects too (not hibernating), the display transitions to Away
+    from tests.helpers import set_esphome_available
+
+    set_esphome_available(hass, "pocket_assistant", False)
     assert coord.is_device_away() is True
     assert coord.get_current_area_and_distance()[0] == "Away"
 

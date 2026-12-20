@@ -289,8 +289,48 @@ _MAX_BACKOFF_EXP: Final[int] = 20
 _LOWER_HEX_RE: Final = re.compile(r"^[0-9a-f]+$")
 _GARAGE_COVER_CLASSES: Final[frozenset[str]] = frozenset({"garage", "gate", "door"})
 _OPENING_COVER_ACTIONS: Final[frozenset[str]] = frozenset(
-    {"turn_on", "open", "open_cover", "toggle", "set_level"}
+    {"turn_on", "open", "open_cover", "toggle", "set_level", "step_up"}
 )
+_LEVEL_CAPABLE_DOMAINS: Final[frozenset[str]] = frozenset(
+    {
+        "light",
+        "fan",
+        "cover",
+        "climate",
+        "humidifier",
+        "water_heater",
+        "number",
+        "input_number",
+        "media_player",
+    }
+)
+
+
+def normalize_effective_area_action(
+    domain: str,
+    action: str,
+    *,
+    has_level: bool = False,
+) -> str:
+    """Canonical action normalizer shared by perimeter policy and Area action execution."""
+    dom = str(domain or "").strip().lower()
+    norm = str(action or "").strip().lower()
+    if not norm:
+        if dom in ("alarm_control_panel", "lock"):
+            return ""
+        if has_level:
+            return "set_level"
+        return "press" if dom in ("button", "input_button") else "toggle"
+    if has_level:
+        if norm == "set_value" and dom in _LEVEL_CAPABLE_DOMAINS:
+            return "set_level"
+        if norm == "set_volume" and dom == "media_player":
+            return "set_level"
+        if norm == "set_temperature" and dom == "water_heater":
+            return "set_level"
+        if norm in ("turn_on", "open", "open_cover") and dom in ("light", "fan", "cover"):
+            return "set_level"
+    return norm
 
 
 class PinWrapError(ValueError):
@@ -606,12 +646,12 @@ def is_sensitive_perimeter_action(
     *,
     device_class: str = "",
     entity_id: str = "",
-    level: int | None = None,
+    level: int | float | None = None,
     is_configured_unlock_entity: bool = False,
 ) -> bool:
     """Return True only for perimeter-opening actions; closing/arming actions are always allowed."""
     dom = str(domain or "").strip().lower()
-    act = str(action or "").strip().lower()
+    act = normalize_effective_area_action(dom, action, has_level=(level is not None))
     if dom == "lock":
         return act in ("unlock", "open")
     if dom == "alarm_control_panel":
@@ -626,10 +666,11 @@ def is_sensitive_perimeter_action(
         )
         if not is_perimeter_cover or act not in _OPENING_COVER_ACTIONS:
             return False
-        return not (act == "set_level" and level is not None and int(level) <= 0)
+        return not (act == "set_level" and level is not None and round(float(level)) <= 0)
     if is_configured_unlock_entity and dom in (
         "switch",
         "button",
+        "input_button",
         "input_boolean",
         "script",
     ):

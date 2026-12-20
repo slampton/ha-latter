@@ -12,6 +12,7 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
+from .const import PRESENCE_UNRECORDED_ATTRS
 from .coordinator import LatterCoordinator
 from .hub_registry import LatterSystemHub
 from .presence.ble_fabric import get_ble_fabric
@@ -41,19 +42,7 @@ class LatterBleDeviceTracker(TrackerEntity):
     _attr_name = None
     _attr_should_poll = False
     _attr_translation_key = "ble_tracker"
-    _unrecorded_attributes = frozenset(
-        {
-            "distance_m",
-            "rssi",
-            "raw_rssi",
-            "winning_rssi",
-            "closest_distance_m",
-            "confidence_pct",
-            "ref_power_dbm",
-            "last_seen",
-            "area_last_seen",
-        }
-    )
+    _unrecorded_attributes = PRESENCE_UNRECORDED_ATTRS
 
     def __init__(self, coordinator: LatterCoordinator) -> None:
         """Initialize the BLE device tracker under its Latter `DeviceEntry`."""
@@ -86,6 +75,8 @@ class LatterBleDeviceTracker(TrackerEntity):
         """Return `['zone.home']` when home, `[]` when away, or `None` when disabled/awaiting initial fix."""
         if not self.coordinator.native_ble_tracking_enabled:
             return None
+        if not self.coordinator.is_ble_tag and self.coordinator.is_device_online():
+            return ["zone.home"]
         if self.coordinator.is_device_away():
             return []
         tracker = self.coordinator.ble_tracker
@@ -139,7 +130,7 @@ class LatterBleDeviceTracker(TrackerEntity):
         )
 
     def _build_state_snapshot(self) -> tuple[Any, ...]:
-        """Return a comparable snapshot of tracker zones and attributes to skip no-op writes."""
+        """Return a semantic snapshot of recorded tracker zones and attributes to skip volatile churn."""
         zones = self.in_zones
         _, attrs = self.coordinator.get_current_area_and_distance()
         return (
@@ -148,13 +139,7 @@ class LatterBleDeviceTracker(TrackerEntity):
             attrs["area_name"],
             attrs["floor_id"],
             attrs["floor_name"],
-            attrs["closest_proxy"],
-            attrs["distance_m"],
-            attrs["rssi"],
-            attrs["match_method"],
             attrs["assigned_person"],
-            attrs["last_seen"],
-            attrs["area_last_seen"],
         )
 
     @callback

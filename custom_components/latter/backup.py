@@ -149,17 +149,12 @@ DEVICE_CONFIG_EXPORT_KEYS: Final[tuple[str, ...]] = (
 
 
 async def async_pre_backup(hass: HomeAssistant) -> None:
-    """Flush in-memory Site configuration and per-device runtime stores to disk before HA creates a backup."""
-    domain_data = peek_domain_data(hass)
-    if domain_data is None:
+    """Flush dirty per-device runtime stores to disk before HA creates a backup."""
+    if peek_domain_data(hass) is None:
         return
 
-    async with get_system_config_lock(hass):
-        if domain_data.global_store is not None:
-            await domain_data.global_store.async_save(domain_data.global_config)
-
     for coord in iter_coordinators(hass):
-        await coord.async_flush_runtime_state()
+        await coord.async_flush_runtime_state_if_dirty()
 
 
 async def async_post_backup(hass: HomeAssistant) -> None:

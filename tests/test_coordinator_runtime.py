@@ -801,12 +801,14 @@ async def test_area_ble_registry_sync_rename_and_reconnect_flows(
         side_effect=_capture_reconnect_later,
     ):
         await coord._async_handle_reconnect()
-    assert coord.active_area_id == "kitchen"
+    # Roaming wake burst holds previous Area until fresh post-delay BLE lock arrives ([A-10])
+    assert coord.active_area_id == "living_room"
     assert len(post_delay_cbs) == 1
 
     push_slots_spy = AsyncMock()
     coord.on_area_changed_push_slots = push_slots_spy
     coord.ble_tracker.current_area_id = "bedroom"
+    coord.ble_tracker._awaiting_fresh_wake_lock = False
     post_delay_cbs[0](dt_util.utcnow())
     await hass.async_block_till_done()
     assert coord.active_area_id == "bedroom"

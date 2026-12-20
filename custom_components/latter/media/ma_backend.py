@@ -410,6 +410,53 @@ def find_ma_favorite_button_entity(
     return None
 
 
+async def _async_resolve_library_item_for_unfav(
+    music_ctrl: Any, item_uri: str
+) -> tuple[str, str | int] | None:
+    mtype = parse_media_uri_type(item_uri) or "track"
+    if item_uri.startswith("library://") and "/" in item_uri[_LIBRARY_URI_PREFIX_LEN:]:
+        return mtype, item_uri.rsplit("/", 1)[-1]
+    item_id: str | int = ""
+    if hasattr(music_ctrl, "get_item_by_uri"):
+        item_d = extract_item_dict(await music_ctrl.get_item_by_uri(item_uri))
+        if item_d.get("media_type"):
+            mtype = str(item_d["media_type"])
+        raw_prov = str(item_d.get("provider") or "").strip().lower()
+        if item_d.get("item_id") is not None:
+            item_id = item_d["item_id"]
+        if raw_prov and raw_prov != "library":
+            resolved_lib = await _async_lookup_library_item_id(
+                music_ctrl, mtype, item_d, raw_prov
+            )
+            if resolved_lib is not None:
+                return mtype, resolved_lib
+            if hasattr(music_ctrl, "get_library_item_by_prov_id") or hasattr(
+                music_ctrl, "get_library_item_by_prov_mappings"
+            ):
+                return None
+    if not item_id and "://" in item_uri:
+        item_id = item_uri.rsplit("/", 1)[-1]
+    return (mtype, item_id or item_uri)
+
+
+async def _async_lookup_library_item_id(
+    music_ctrl: Any, mtype: str, item_d: dict[str, Any], raw_prov: str
+) -> str | int | None:
+    by_prov = getattr(music_ctrl, "get_library_item_by_prov_id", None)
+    if callable(by_prov) and item_d.get("item_id") is not None:
+        lib_d = extract_item_dict(await by_prov(mtype, item_d["item_id"], raw_prov))
+        lib_id = lib_d.get("item_id")
+        if lib_id is not None:
+            return lib_id if isinstance(lib_id, (str, int)) else str(lib_id)
+    by_maps = getattr(music_ctrl, "get_library_item_by_prov_mappings", None)
+    if callable(by_maps) and item_d.get("provider_mappings"):
+        lib_d = extract_item_dict(await by_maps(item_d["provider_mappings"], mtype))
+        lib_id = lib_d.get("item_id")
+        if lib_id is not None:
+            return lib_id if isinstance(lib_id, (str, int)) else str(lib_id)
+    return None
+
+
 async def _async_apply_mass_favorite(
     music_ctrl: Any, item_uri: str, *, target_fav: bool
 ) -> bool:
@@ -420,20 +467,10 @@ async def _async_apply_mass_favorite(
             await music_ctrl.add_item_to_favorites(item_uri)
             return True
         if not target_fav and hasattr(music_ctrl, "remove_item_from_favorites"):
-            rem_fn = music_ctrl.remove_item_from_favorites
-            mtype = parse_media_uri_type(item_uri) or "track"
-            item_id: str | int = ""
-            if item_uri.startswith("library://") and "/" in item_uri[_LIBRARY_URI_PREFIX_LEN:]:
-                item_id = item_uri.rsplit("/", 1)[-1]
-            elif hasattr(music_ctrl, "get_item_by_uri"):
-                item_d = extract_item_dict(await music_ctrl.get_item_by_uri(item_uri))
-                if item_d.get("item_id") is not None:
-                    item_id = item_d["item_id"]
-                if item_d.get("media_type"):
-                    mtype = str(item_d["media_type"])
-            if not item_id and "://" in item_uri:
-                item_id = item_uri.rsplit("/", 1)[-1]
-            await rem_fn(mtype, item_id or item_uri)
+            resolved = await _async_resolve_library_item_for_unfav(music_ctrl, item_uri)
+            if resolved is None:
+                return False
+            await music_ctrl.remove_item_from_favorites(resolved[0], resolved[1])
             return True
     except Exception as err:  # noqa: BLE001
         _LOGGER.debug("mass.music favorite toggle for '%s' failed: %s", item_uri, err)
@@ -681,6 +718,7 @@ async def async_get_track_lyrics_raw(
             return await get_lyr(track_item)
         except Exception as err:  # noqa: BLE001
             _LOGGER.debug("mass.metadata.get_track_lyrics skipped: %s", err)
+        return None
     send_cmd = getattr(mass, "send_command", None)
     if callable(send_cmd):
         try:

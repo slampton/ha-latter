@@ -78,8 +78,16 @@ class LatterDeviceRuntime:
             return
         self._last_persisted_snapshot = dict(snap)
         self._dirty = True
+
+        @callback
+        def _build_for_store() -> dict[str, Any]:
+            latest = snapshot_builder()
+            self._last_persisted_snapshot = dict(latest)
+            self._dirty = False
+            return latest
+
         self.store.async_delay_save(
-            snapshot_builder, delay=RUNTIME_SAVE_DELAY_SECONDS
+            _build_for_store, delay=RUNTIME_SAVE_DELAY_SECONDS
         )
 
     async def async_flush(self, snapshot: dict[str, Any]) -> None:
@@ -111,6 +119,11 @@ class LatterDeviceRuntime:
             if callable(cancel_fn):
                 cancel_fn()
         self.store.make_read_only()
+
+    async def async_remove(self) -> None:
+        """Close the runtime store and delete `.storage/latter.runtime.<entry_id>` from disk."""
+        self.close()
+        await self.store.async_remove()
 
     def seed_snapshot(self, snapshot: dict[str, Any]) -> None:
         """Record the baseline snapshot after initial load."""
@@ -148,6 +161,7 @@ def build_persisted_snapshot(
 ) -> dict[str, Any]:
     """Serialize `coord`'s semantic runtime state for `.storage/latter.runtime.<subentry_id>`."""
     return {
+        "esphome_device_id": str(coord.esphome_device_id or ""),
         "alert_id": coord.alert_id,
         "active_speaker": coord.active_speaker,
         "last_speaker": coord.last_speaker,
@@ -226,25 +240,29 @@ def apply_stored_runtime(
         stored,
         set_persisted_media_position=set_persisted_media_position,
     )
-    saved_health = stored.get("last_device_health")
-    coord.last_device_health = (
-        saved_health if isinstance(saved_health, dict) else None
-    )
-    saved_manifest = normalize_hardware_manifest(stored.get("hello_manifest"))
-    if saved_manifest:
-        runtime.hello_manifest = saved_manifest
-    if saved_boot_id := str(stored.get("last_boot_id") or "").strip():
-        runtime.last_boot_id = saved_boot_id
-    set_entered_hibernate(bool(stored.get("entered_hibernate")))
-    raw_matched = stored.get("matched_ble_addresses")
-    if isinstance(raw_matched, list):
-        set_matched_ble_addresses(
-            [
-                norm
-                for item in raw_matched[:8]
-                if (norm := str(item or "").strip().upper())
-            ]
+    saved_esp_id = str(stored.get("esphome_device_id") or "").strip()
+    cur_esp_id = str(coord.esphome_device_id or "").strip()
+    hardware_replaced = bool(saved_esp_id and cur_esp_id and saved_esp_id != cur_esp_id)
+    if not hardware_replaced:
+        saved_health = stored.get("last_device_health")
+        coord.last_device_health = (
+            saved_health if isinstance(saved_health, dict) else None
         )
+        saved_manifest = normalize_hardware_manifest(stored.get("hello_manifest"))
+        if saved_manifest:
+            runtime.hello_manifest = saved_manifest
+        if saved_boot_id := str(stored.get("last_boot_id") or "").strip():
+            runtime.last_boot_id = saved_boot_id
+        set_entered_hibernate(bool(stored.get("entered_hibernate")))
+        raw_matched = stored.get("matched_ble_addresses")
+        if isinstance(raw_matched, list):
+            set_matched_ble_addresses(
+                [
+                    norm
+                    for item in raw_matched[:8]
+                    if (norm := str(item or "").strip().upper())
+                ]
+            )
     coord.prefs_seq = max(0, int(stored.get("prefs_seq") or 0))
     coord.device_config_rev = max(1, int(stored.get("device_config_rev") or 1))
     raw_key_seq = stored.get("prefs_key_seq")

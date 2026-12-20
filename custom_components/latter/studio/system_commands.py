@@ -812,16 +812,18 @@ async def _cmd_test_doorbell_speaker(
             "not_supported",
             f"No door speaker is linked to '{cam_ent}'",
         )
-    try:
-        prev_vol = await async_speak_to_doorbell_speaker(
-            hass,
-            door_spk,
-            msg,
-            tts_lead_in=bool(target_info.get("tts_lead_in")),
-        )
-    except (HomeAssistantError, ServiceValidationError) as err:
-        raise StudioCommandError("command_failed", str(err)) from err
-    async_schedule_door_speaker_restore(hass, speaker_coord, door_spk, msg, prev_vol)
+    async with speaker_coord.doorbell_talk_lock:
+        try:
+            prev_vol = await async_speak_to_doorbell_speaker(
+                hass,
+                door_spk,
+                msg,
+                tts_lead_in=bool(target_info.get("tts_lead_in")),
+                reraise=True,
+            )
+        except (HomeAssistantError, ServiceValidationError) as err:
+            raise StudioCommandError("command_failed", str(err)) from err
+        async_schedule_door_speaker_restore(hass, speaker_coord, door_spk, msg, prev_vol)
 
 
 async def _cmd_send_announcement(

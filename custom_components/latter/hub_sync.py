@@ -29,6 +29,7 @@ from .const import (
     FORECAST_REFRESH_INTERVAL_MINUTES,
 )
 from .feeds import (
+    CalendarTransientError,
     async_fetch_raw_calendar_events,
     async_fetch_weather_snapshot,
     read_sun_and_moon_fields,
@@ -58,6 +59,7 @@ _DEFAULT_BEDTIME_END_HOUR = 7
 _BEDTIME_CHECK_INTERVAL_SECONDS = 60
 _DEFAULT_CALENDAR_DAYS = 30
 _COALESCE_WINDOW_SECONDS = 0.5
+_WEATHER_FORECAST_THROTTLE_S = 900.0
 
 
 def _safe_hour(val: Any, default: int) -> int:
@@ -96,6 +98,8 @@ class _HubFeedRuntime:
         self.tracked_weather_entity: str | None = None
         self.weather_last_entity: str | None = None
         self.weather_last_fetch_mono: float = 0.0
+        self.weather_last_forecast_mono: float = 0.0
+        self.weather_cached_forecasts: tuple[ProtoRecords, float | None, float | None] | None = None
         self.calendar_last_fetch_mono: float = 0.0
         self.calendar_last_entities: tuple[str, ...] = ()
         self.background_tasks: set[asyncio.Task[Any]] = set()
@@ -216,7 +220,7 @@ def _rebind_weather_listener(sys_obj: LatterSystemHub, rt: _HubFeedRuntime) -> N
         def _on_weather_state_change(_event: Event[EventStateChangedData]) -> None:
             _spawn_hub_task(
                 sys_obj,
-                async_refresh_hub_weather(sys_obj),
+                async_refresh_hub_weather(sys_obj, state_tick_only=True),
                 "latter_system_weather_refresh",
             )
 
@@ -351,7 +355,10 @@ async def async_evaluate_hub_bedtime_schedules(
 
 
 async def async_refresh_hub_weather(
-    sys_obj: LatterSystemHub, *, coalesce: bool = False
+    sys_obj: LatterSystemHub,
+    *,
+    coalesce: bool = False,
+    state_tick_only: bool = False,
 ) -> None:
     """Fetch the daily forecast once for the Site and fan out to all display coordinators."""
     rt = _get_feed_runtime(sys_obj)
@@ -359,6 +366,9 @@ async def async_refresh_hub_weather(
     now_m = time.monotonic()
     weather_ent = sys_obj.weather_entity
     entity_changed = weather_ent != rt.weather_last_entity
+    if entity_changed:
+        rt.weather_cached_forecasts = None
+        rt.weather_last_forecast_mono = 0.0
     if (
         coalesce
         and not entity_changed
@@ -368,7 +378,18 @@ async def async_refresh_hub_weather(
         return
     rt.weather_last_fetch_mono = now_m
     rt.weather_last_entity = weather_ent
-    snap = await async_fetch_weather_snapshot(sys_obj.hass, weather_ent)
+    fetch_forecasts = not (
+        state_tick_only
+        and not entity_changed
+        and rt.weather_cached_forecasts is not None
+        and (now_m - rt.weather_last_forecast_mono) < _WEATHER_FORECAST_THROTTLE_S
+    )
+    snap = await async_fetch_weather_snapshot(
+        sys_obj.hass,
+        weather_ent,
+        fetch_forecasts=fetch_forecasts,
+        prev_forecasts=rt.weather_cached_forecasts,
+    )
     if snap is None:
         sky_only = (
             ProtoRecords(),
@@ -393,6 +414,13 @@ async def async_refresh_hub_weather(
                 coord.apply_weather_snapshot(None, sky_only)
         return
 
+    if fetch_forecasts and snap[0]:
+        rt.weather_last_forecast_mono = now_m
+        rt.weather_cached_forecasts = (
+            snap[0],
+            snap[1].get("high"),
+            snap[1].get("low"),
+        )
     sys_obj.weather_snapshot = snap
     sys_obj.weather_loaded = True
     for coord in list(sys_obj.coordinators.values()):
@@ -428,12 +456,22 @@ async def async_refresh_hub_calendar(
     if days == _DEFAULT_CALENDAR_DAYS:
         rt.calendar_last_fetch_mono = now_m
         rt.calendar_last_entities = cur_entities
+    preserve_last_good = (
+        days == _DEFAULT_CALENDAR_DAYS
+        and sys_obj.calendar_loaded
+        and not entities_changed
+    )
     try:
         records, raw_rows = await async_fetch_raw_calendar_events(
             sys_obj.hass,
             list(cur_entities),
             days=days,
+            raise_on_all_failed=preserve_last_good,
         )
+    except CalendarTransientError:
+        rt.calendar_last_fetch_mono = prev_mono
+        rt.calendar_last_entities = prev_entities
+        return sys_obj.calendar_records, sys_obj.calendar_raw_rows
     except Exception:
         if days == _DEFAULT_CALENDAR_DAYS:
             rt.calendar_last_fetch_mono = prev_mono
@@ -443,13 +481,15 @@ async def async_refresh_hub_calendar(
         sys_obj.calendar_records = records
         sys_obj.calendar_raw_rows = raw_rows
         sys_obj.calendar_loaded = True
-        for coord in list(sys_obj.coordinators.values()):
-            if (
-                coord.is_ble_tag
-                or getattr(coord, "is_cleaned_up", False)
-            ):
-                continue
+        live_coords = [
+            coord
+            for coord in list(sys_obj.coordinators.values())
+            if not coord.is_ble_tag and not getattr(coord, "is_cleaned_up", False)
+        ]
+        for coord in live_coords:
             coord.apply_calendar_snapshot(records, raw_rows)
+        push_coros = []
+        for coord in live_coords:
             if (
                 exclude_subentry_id is not None
                 and coord.subentry_id == exclude_subentry_id
@@ -462,10 +502,14 @@ async def async_refresh_hub_calendar(
                 and callable(push_win)
                 and not coord.is_transport_unavailable()
             ):
-                await push_win(
-                    start_date_raw=win[0].isoformat(),
-                    end_date_raw=win[1].isoformat(),
+                push_coros.append(
+                    push_win(
+                        start_date_raw=win[0].isoformat(),
+                        end_date_raw=win[1].isoformat(),
+                    )
                 )
+        if push_coros:
+            await asyncio.gather(*push_coros, return_exceptions=True)
     return records, raw_rows
 
 

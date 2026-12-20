@@ -7,7 +7,7 @@ import io
 import time
 from types import SimpleNamespace
 from typing import Any
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import STATE_IDLE, STATE_PAUSED, STATE_PLAYING, STATE_UNAVAILABLE
@@ -498,7 +498,11 @@ async def test_playback_queue_state_listeners_and_coordinator_commands(
             },
         )
         coord.active_speaker = "media_player.pocket_assistant_music"
-        await execute_coordinator_media_command(coord, "favorite_toggle")
+        with patch(
+            "custom_components.latter.media.playback.async_set_favorite",
+            AsyncMock(return_value=True),
+        ):
+            await execute_coordinator_media_command(coord, "favorite_toggle")
         assert len(coord.media_favorite_overrides) <= 32
         assert "library://track/old_0" not in coord.media_favorite_overrides
         assert "library://track/cap_new" in coord.media_favorite_overrides

@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from typing import Any, Final
+from urllib.parse import urlencode
 
 from homeassistant.const import (
     ATTR_ENTITY_ID,
@@ -24,6 +25,7 @@ from ..const import DOMAIN
 from ..hub_registry import get_area_state_index, iter_coordinators, peek_domain_data
 from .browse import async_lookup_ma_track_uri
 from .linking import (
+    interpolate_speaker_position,
     is_music_assistant_player,
     resolve_ma_counterpart_entity,
     safe_float,
@@ -342,7 +344,7 @@ async def _async_verify_transfer_position_and_state(
                 except Exception as err:  # noqa: BLE001
                     _LOGGER.debug("Queue transfer media_play on %s skipped: %s", cmd_target, err)
 
-            tgt_pos = safe_float(updated_tgt.attributes.get("media_position"), 0.0)
+            tgt_pos = interpolate_speaker_position(updated_tgt)
             if (
                 handoff_position > _MIN_SEEK_RESUME_POS_S
                 and abs(tgt_pos - handoff_position) > _SEEK_DRIFT_TOLERANCE_S
@@ -489,10 +491,10 @@ async def async_resume_idle_speaker_queue(
     ):
         return True
 
-    cur_state = hass.states.get(speaker_entity_id)
     live_q = read_live_ma_queue_state_sync(hass, ma_entity) if ma_entity else None
     if (
-        ma_entity
+        immediate
+        and ma_entity
         and live_q is not None
         and live_q.item_count is not None
         and live_q.item_count > 0
@@ -530,6 +532,7 @@ async def async_resume_idle_speaker_queue(
         else ("track" if len(resume_uris) > 1 else (last_media_type or "music"))
     )
     play_target = ma_entity or speaker_entity_id
+    cur_state = hass.states.get(speaker_entity_id)
     try:
         if hass.services.has_service("music_assistant", "play_media") and (
             ma_entity or (is_music_assistant_player(hass, cur_state) if cur_state else False)
@@ -716,6 +719,9 @@ async def _async_announce_media_url_on_fallbacks(
         )
 
 
+_SAT_ANNOUNCE_TIMEOUT_S: Final[float] = 5.0
+
+
 async def _async_speak_tts_on_fallbacks(
     hass: HomeAssistant,
     fallback_speakers: list[str],
@@ -729,17 +735,80 @@ async def _async_speak_tts_on_fallbacks(
         tts_states = get_area_state_index(hass).states_for_domain("tts")
         if tts_states:
             eff_tts = tts_states[0].entity_id
-    if eff_tts and hass.services.has_service("tts", "speak"):
+    if not eff_tts:
+        return
+    ma_speakers = [
+        s
+        for s in fallback_speakers
+        if (st := hass.states.get(s)) is not None and is_music_assistant_player(hass, st)
+    ]
+    other_speakers = [s for s in fallback_speakers if s not in ma_speakers]
+    if ma_speakers and hass.services.has_service("music_assistant", "play_announcement"):
+        tts_url = f"media-source://tts/{eff_tts}?{urlencode({'message': message, 'cache': 'true'})}"
+        await hass.services.async_call(
+            "music_assistant",
+            "play_announcement",
+            {ATTR_ENTITY_ID: ma_speakers, "url": tts_url},
+            blocking=blocking,
+        )
+    else:
+        other_speakers = fallback_speakers
+    if other_speakers and hass.services.has_service("tts", "speak"):
         await hass.services.async_call(
             "tts",
             "speak",
             {
                 ATTR_ENTITY_ID: eff_tts,
-                "media_player_entity_id": fallback_speakers,
+                "media_player_entity_id": other_speakers,
                 "message": message,
                 "cache": True,
             },
             blocking=blocking,
+        )
+
+
+async def _async_execute_announce_with_fallback(
+    hass: HomeAssistant,
+    speakers: list[str],
+    satellites: list[str],
+    fallback_speakers: list[str],
+    *,
+    message: str,
+    media_url: str,
+    tts_entity: str,
+    blocking: bool,
+) -> None:
+    if satellites and hass.services.has_service("assist_satellite", "announce"):
+        sat_payload: dict[str, Any] = {
+            ATTR_ENTITY_ID: satellites,
+            **({"media_id": media_url} if media_url else {"message": message}),
+        }
+        try:
+            async with asyncio.timeout(_SAT_ANNOUNCE_TIMEOUT_S):
+                await hass.services.async_call(
+                    "assist_satellite", "announce", sat_payload, blocking=True
+                )
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.debug(
+                "assist_satellite.announce failed on %s, falling back: %s", satellites, err
+            )
+            fallback_speakers.extend(
+                spk
+                for spk in speakers
+                if spk
+                and not spk.startswith("assist_satellite.")
+                and spk not in fallback_speakers
+            )
+
+    if not fallback_speakers:
+        return
+    if media_url:
+        await _async_announce_media_url_on_fallbacks(
+            hass, fallback_speakers, media_url, blocking=blocking
+        )
+    elif message:
+        await _async_speak_tts_on_fallbacks(
+            hass, fallback_speakers, message, tts_entity, blocking=blocking
         )
 
 
@@ -759,33 +828,17 @@ async def async_announce_on_targets(
     satellites, fallback_speakers = _partition_announce_targets(
         hass, speakers, has_sat_announce=has_sat_announce
     )
-
-    if satellites and has_sat_announce:
-        sat_payload: dict[str, Any] = {
-            ATTR_ENTITY_ID: satellites,
-            **({"media_id": media_url} if media_url else {"message": message}),
-        }
-        try:
-            await hass.services.async_call(
-                "assist_satellite", "announce", sat_payload, blocking=blocking
-            )
-        except Exception as err:  # noqa: BLE001
-            _LOGGER.debug(
-                "assist_satellite.announce failed on %s, falling back: %s", satellites, err
-            )
-            fallback_speakers.extend(
-                spk
-                for spk in speakers
-                if spk and not spk.startswith("assist_satellite.") and spk not in fallback_speakers
-            )
-
-    if not fallback_speakers:
+    coro = _async_execute_announce_with_fallback(
+        hass,
+        speakers,
+        satellites,
+        fallback_speakers,
+        message=message,
+        media_url=media_url,
+        tts_entity=tts_entity,
+        blocking=blocking,
+    )
+    if not blocking and satellites and has_sat_announce:
+        hass.async_create_background_task(coro, "latter_announce_with_fallback")
         return
-    if media_url:
-        await _async_announce_media_url_on_fallbacks(
-            hass, fallback_speakers, media_url, blocking=blocking
-        )
-    elif message:
-        await _async_speak_tts_on_fallbacks(
-            hass, fallback_speakers, message, tts_entity, blocking=blocking
-        )
+    await coro

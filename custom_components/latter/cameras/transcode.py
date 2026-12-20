@@ -168,7 +168,7 @@ async def async_terminate_ffmpeg_process(
     *,
     kill_wait_s: float = _DEFAULT_PROC_KILL_WAIT_S,
 ) -> None:
-    """Gracefully terminate an FFmpeg subprocess, escalating to `kill()` on timeout."""
+    """Gracefully terminate an FFmpeg subprocess, escalating to `kill()` on timeout or cancellation."""
     if proc is None or proc.returncode is not None:
         return
     try:
@@ -179,6 +179,12 @@ async def async_terminate_ffmpeg_process(
             proc.kill()
         with contextlib.suppress(TimeoutError, ProcessLookupError, OSError):
             await asyncio.wait_for(proc.wait(), timeout=kill_wait_s)
+    except asyncio.CancelledError:
+        with contextlib.suppress(ProcessLookupError, OSError):
+            proc.kill()
+        with contextlib.suppress(BaseException):
+            await asyncio.shield(asyncio.wait_for(proc.wait(), timeout=kill_wait_s))
+        raise
     except (ProcessLookupError, OSError):
         return
 
@@ -716,6 +722,7 @@ def build_ffmpeg_video_cmd(
     q_val = 6 if (target_w * target_h > _LARGE_FRAME_PIXELS) else 5
     cmd = [
         ffmpeg_bin,
+        "-nostdin",
         "-hide_banner",
         "-loglevel",
         "error",
@@ -723,11 +730,11 @@ def build_ffmpeg_video_cmd(
         FFMPEG_PROTOCOL_WHITELIST,
     ]
     if clean_url.lower().startswith(("rtsp://", "rtsps://")):
-        cmd.extend(["-rtsp_transport", "tcp"])
+        cmd.extend(["-rtsp_transport", "tcp", "-timeout", "5000000"])
+    else:
+        cmd.extend(["-rw_timeout", "5000000"])
     cmd.extend(
         [
-            "-rw_timeout",
-            "5000000",
             "-fflags",
             "+nobuffer+discardcorrupt",
             "-flags",

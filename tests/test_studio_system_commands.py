@@ -1190,6 +1190,7 @@ async def test_system_commands_groups_batch_pin_doorbell_and_announcements(
         "media_player.front_door_speaker",
         "Please leave it by the gate",
         tts_lead_in=True,
+        reraise=True,
     )
 
     calls = get_service_calls(hass)

@@ -2098,7 +2098,7 @@ async def test_lyrics_schema_fallback_send_command_and_artist_disambiguation(
             ),
         )
 
-        # Direct `mass.music` hydration + `send_command` fallback for `metadata/get_track_lyrics`
+        # Direct `mass.music` hydration without double-invoking `send_command` when `metadata.get_track_lyrics` exists ([A-20])
         assert (
             await ma_lyrics._fetch_local_ma_controller_lyrics(
                 hass, {"uri": "library://track/77", "name": "Track Seventy Seven"}
@@ -2106,7 +2106,7 @@ async def test_lyrics_schema_fallback_send_command_and_artist_disambiguation(
             == "[00:08.00]From music/tracks/get"
         )
         assert music_calls == ["get_item_by_uri", "get_track"]
-        assert [c[0] for c in send_calls] == ["metadata/get_track_lyrics"]
+        assert send_calls == []
 
         # Artist disambiguation in `mass.music.get_library_tracks`
         lyr, matched = await ma_lyrics._search_library_track_lyrics(

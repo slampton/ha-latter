@@ -117,10 +117,8 @@ async def _async_deliver_notify_to_coord(
         and coord.do_not_disturb
     )
     dnd_allow_crit = bool(coord.get_device_pref("dnd_allow_critical"))
-    if in_dnd and (
-        env.priority in ("normal", "warning")
-        or (env.priority == "critical" and not dnd_allow_crit and not env.cam_ent)
-    ):
+    prio = env.priority if env.priority in ("normal", "warning", "critical") else "normal"
+    if in_dnd and not (prio == "critical" and (dnd_allow_crit or env.cam_ent)):
         return
 
     suppress_quiet = (in_bedtime and env.priority != "critical") or (
@@ -164,11 +162,11 @@ async def _async_deliver_notify_to_coord(
 
     if is_reachable and env.is_announce and env.message and not suppress_quiet and not in_dnd:
         sat_ent = resolve_assist_satellite_entity(hass, coord.local_speaker, coord)
-        target_list = (
-            [sat_ent]
-            if sat_ent
-            else ([coord.local_speaker] if coord.local_speaker else [])
-        )
+        target_list = [
+            ent
+            for ent in dict.fromkeys((sat_ent, coord.local_speaker))
+            if ent
+        ]
         if target_list:
             await async_announce_on_targets(
                 hass,
@@ -188,10 +186,12 @@ async def _async_handle_notify(call: ServiceCall) -> None:
     data = call.data
     chime = parse_bool(data.get("chime"), default=True)
     is_announce = parse_bool(data.get("announce"), default=False)
+    raw_prio = str(data.get("priority") or "normal").strip().lower()
+    priority = raw_prio if raw_prio in ("normal", "warning", "critical") else "normal"
     env = _NotifyEnvelope(
         title=str(data.get("title") or "Notification").strip() or "Notification",
         message=str(data.get("message") or "").strip(),
-        priority=str(data.get("priority") or "normal").strip().lower(),
+        priority=priority,
         duration=max(
             _MIN_NOTIFY_DURATION_S,
             min(
@@ -437,7 +437,9 @@ async def async_setup_services(hass: HomeAssistant) -> None:
                 **BASE_TARGET_FIELDS,
                 vol.Optional("title", default="Notification"): cv.string,
                 vol.Required("message"): cv.string,
-                vol.Optional("priority", default="normal"): cv.string,
+                vol.Optional("priority", default="normal"): vol.All(
+                    cv.string, vol.Lower, vol.In(("normal", "warning", "critical"))
+                ),
                 vol.Optional("duration", default=8): vol.Coerce(int),
                 vol.Optional("chime", default=True): vol.Any(bool, cv.string),
                 vol.Optional("announce", default=False): vol.Any(bool, cv.string),

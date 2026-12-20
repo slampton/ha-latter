@@ -5,7 +5,9 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Awaitable, Callable, Iterable
 import logging
+from pathlib import Path
 import secrets
+import shutil
 from typing import Any
 import uuid
 
@@ -20,6 +22,7 @@ from homeassistant.const import (
 )
 from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.helpers import (
+    area_registry as ar,
     config_validation as cv,
     device_registry as dr,
     discovery_flow,
@@ -31,6 +34,10 @@ from homeassistant.helpers.typing import ConfigType
 
 from .cameras.audio_streams import async_shutdown_doorbell_streams
 from .const import (
+    CONF_AREA_FUSION_CONFIG,
+    CONF_AREA_ILLUMINANCE_CONFIG,
+    CONF_AREA_PINNED_ENTITIES,
+    CONF_BLE_AREA_SIGNATURES,
     CONF_ESPHOME_DEVICE_ID,
     CONF_SYSTEM_BLE_UUID,
     DEFAULT_BLE_BEACON_UUID,
@@ -39,6 +46,7 @@ from .const import (
     GLOBAL_STORAGE_KEY,
     INTEGRATION_VERSION,
     PLATFORMS,
+    STORAGE_KEY_PREFIX,
     STORAGE_VERSION,
     STORED_GLOBAL_CONFIG_KEYS,
 )
@@ -80,6 +88,8 @@ from .identity import (
 )
 from .media.browse import clear_browse_cache
 from .media.linking import async_heal_coordinator_ma_links, clear_ma_counterpart_cache
+from .media_cache import clear_http_caches
+from .presence.ble_fabric import async_stop_ble_fabric
 from .protocol_specs import warm_timezone_cache
 from .repairs import async_delete_device_issues
 from .services.public_actions import async_setup_services, async_unload_services
@@ -96,6 +106,7 @@ from .studio.panel import (
     async_register_studio_panel,
     async_unregister_studio_panel,
 )
+from .wallpapers.models import PRIVATE_DIR_PARTS
 from .wallpapers.store import async_refresh_wallpaper_cache, get_photo_crop_hash
 
 _LOGGER = logging.getLogger(__name__)
@@ -298,6 +309,27 @@ def _handle_device_registry_update_for_coordinators(
 
 
 @callback
+def _handle_entity_registry_updated(hass: HomeAssistant, event: Event[Any]) -> None:
+    action = event.data.get("action")
+    new_entity_id = str(event.data.get("entity_id") or "").strip()
+    if action == "update":
+        old_entity_id = str(event.data.get("old_entity_id") or "").strip()
+        if old_entity_id and new_entity_id and old_entity_id != new_entity_id:
+            ent_entry = er.async_get(hass).async_get(new_entity_id)
+            ent_dev_id = ent_entry.device_id if ent_entry is not None else None
+            for coord in iter_coordinators(hass):
+                coord.async_on_ha_entity_renamed(
+                    old_entity_id, new_entity_id, ent_dev_id
+                )
+    if action in ("create", "update", "remove") and new_entity_id.startswith(
+        ("binary_sensor.", "event.", "camera.")
+    ):
+        for coord in iter_coordinators(hass):
+            if not coord.is_ble_tag:
+                bind_coordinator_doorbell_listener(coord)
+
+
+@callback
 def _register_domain_bus_listeners(
     hass: HomeAssistant,
     domain_data: LatterDomainData,
@@ -328,23 +360,7 @@ def _register_domain_bus_listeners(
 
     @callback
     def _on_entity_registry_updated(event: Event[Any]) -> None:
-        action = event.data.get("action")
-        new_entity_id = str(event.data.get("entity_id") or "").strip()
-        if action == "update":
-            old_entity_id = str(event.data.get("old_entity_id") or "").strip()
-            if old_entity_id and new_entity_id and old_entity_id != new_entity_id:
-                ent_entry = er.async_get(hass).async_get(new_entity_id)
-                ent_dev_id = ent_entry.device_id if ent_entry is not None else None
-                for coord in iter_coordinators(hass):
-                    coord.async_on_ha_entity_renamed(
-                        old_entity_id, new_entity_id, ent_dev_id
-                    )
-        if action in ("create", "update", "remove") and new_entity_id.startswith(
-            ("binary_sensor.", "event.", "camera.")
-        ):
-            for coord in iter_coordinators(hass):
-                if not coord.is_ble_tag:
-                    bind_coordinator_doorbell_listener(coord)
+        _handle_entity_registry_updated(hass, event)
 
     @callback
     def _on_service_registered(event: Event[Any]) -> None:
@@ -354,6 +370,18 @@ def _register_domain_bus_listeners(
         if any(svc.endswith(sfx) for sfx in LATTER_CONTRACT_ACTION_SUFFIXES):
             schedule_scan(1.0)
 
+    @callback
+    def _on_area_registry_removed(event: Event[Any]) -> None:
+        if event.data.get("action") != "remove":
+            return
+        removed_area = str(event.data.get("area_id") or "").strip()
+        if not removed_area:
+            return
+        hass.async_create_task(
+            _async_prune_deleted_area_from_site_config(hass, removed_area),
+            f"latter_prune_area_{removed_area}",
+        )
+
     domain_data.discovery_unsubs = (
         hass.bus.async_listen(
             dr.EVENT_DEVICE_REGISTRY_UPDATED, _on_device_registry_updated
@@ -362,7 +390,34 @@ def _register_domain_bus_listeners(
             er.EVENT_ENTITY_REGISTRY_UPDATED, _on_entity_registry_updated
         ),
         hass.bus.async_listen(EVENT_SERVICE_REGISTERED, _on_service_registered),
+        hass.bus.async_listen(
+            ar.EVENT_AREA_REGISTRY_UPDATED, _on_area_registry_removed
+        ),
     )
+
+
+async def _async_prune_deleted_area_from_site_config(
+    hass: HomeAssistant, area_id: str
+) -> None:
+    """Prune deleted Home Assistant `area_id` keys from `.storage/latter.site`."""
+    domain_data = peek_domain_data(hass)
+    if domain_data is None or domain_data.global_store is None:
+        return
+    async with get_system_config_lock(hass):
+        cfg = domain_data.global_config
+        changed = False
+        for map_key in (
+            CONF_AREA_FUSION_CONFIG,
+            CONF_AREA_ILLUMINANCE_CONFIG,
+            CONF_AREA_PINNED_ENTITIES,
+            CONF_BLE_AREA_SIGNATURES,
+        ):
+            mapping = cfg.get(map_key)
+            if isinstance(mapping, dict) and area_id in mapping:
+                mapping.pop(area_id, None)
+                changed = True
+        if changed and domain_data.global_store is not None:
+            await domain_data.global_store.async_save(cfg)
 
 
 @callback
@@ -424,8 +479,11 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
                     unsub()
             await async_shutdown_camera_feeds(hass)
             await async_shutdown_doorbell_streams(hass)
+            clear_browse_cache()
             clear_ma_counterpart_cache(hass)
+            clear_http_caches()
             async_stop_rpc_event_router(hass)
+            async_stop_ble_fabric(hass)
             async_stop_area_state_index(hass)
 
         domain_data.unsub_stop_cleanup = hass.bus.async_listen_once(
@@ -533,27 +591,40 @@ async def async_setup_entry(hass: HomeAssistant, entry: LatterConfigEntry) -> bo
     )
 
     entry.runtime_data = sys_obj
-    sys_obj.bind_feed_listeners()
+    try:
+        sys_obj.bind_feed_listeners()
 
-    await _async_init_entry_coordinators(
-        hass, entry, sys_obj, domain_data.hmac_secret
-    )
-    seed_bedtime_schedule_trackers(sys_obj)
+        await _async_init_entry_coordinators(
+            hass, entry, sys_obj, domain_data.hmac_secret
+        )
+        seed_bedtime_schedule_trackers(sys_obj)
 
-    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+        await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
-    async_heal_coordinator_ma_links(hass)
-    for coordinator in list(sys_obj.coordinators.values()):
-        coordinator.async_sync_ha_device_name()
-        coordinator.async_sync_ha_device_areas()
-        coordinator.async_notify_listeners()
-    notify_studio_subscribers(hass)
+        async_heal_coordinator_ma_links(hass)
+        for coordinator in list(sys_obj.coordinators.values()):
+            coordinator.async_sync_ha_device_name()
+            coordinator.async_sync_ha_device_areas()
+            coordinator.async_notify_listeners()
+        notify_studio_subscribers(hass)
 
-    entry.async_create_background_task(
-        hass, _async_ping_bound_devices(hass, sys_obj), name="latter_ping_bound_devices"
-    )
+        entry.async_create_background_task(
+            hass,
+            _async_ping_bound_devices(hass, sys_obj),
+            name="latter_ping_bound_devices",
+        )
 
-    entry.async_on_unload(entry.add_update_listener(_async_update_listener))
+        entry.async_on_unload(entry.add_update_listener(_async_update_listener))
+    except Exception:
+        sys_obj.async_cleanup_feeds()
+        for sub_id, coord in list(sys_obj.coordinators.items()):
+            if coord.entry.entry_id == entry.entry_id:
+                sys_obj.coordinators.pop(sub_id, None)
+                coord.async_cleanup()
+        if domain_data.system_hub is sys_obj:
+            domain_data.system_hub = None
+        async_unregister_studio_panel(hass)
+        raise
     return True
 
 
@@ -587,6 +658,12 @@ async def _async_update_listener(hass: HomeAssistant, entry: LatterConfigEntry) 
     if current_sub_ids != loaded_sub_ids:
         for removed_id in loaded_sub_ids - current_sub_ids:
             async_delete_device_issues(hass, removed_id)
+            if (removed_coord := sys_obj.coordinators.get(removed_id)) is not None:
+                await removed_coord.async_remove_runtime_store()
+            else:
+                await Store[dict[str, Any]](
+                    hass, STORAGE_VERSION, f"{STORAGE_KEY_PREFIX}.{removed_id}"
+                ).async_remove()
         hass.config_entries.async_schedule_reload(entry.entry_id)
         return
 
@@ -610,10 +687,6 @@ async def async_unload_entry(hass: HomeAssistant, entry: LatterConfigEntry) -> b
     """Unload the Latter System hub entry and all its device subentry coordinators."""
     unload_ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     if unload_ok:
-        await async_shutdown_camera_feeds(hass)
-        await async_shutdown_doorbell_streams(hass)
-        clear_browse_cache()
-        clear_ma_counterpart_cache(hass)
         domain_data = peek_domain_data(hass)
         if domain_data is not None:
             _cancel_delayed_discovery_scan(domain_data)
@@ -638,31 +711,49 @@ async def async_unload_entry(hass: HomeAssistant, entry: LatterConfigEntry) -> b
             for sub_id, coord in entry_coords:
                 sys_obj.coordinators.pop(sub_id, None)
                 coord.async_cleanup()
-        async_stop_area_state_index(hass)
-        async_unregister_studio_panel(hass)
         other_loaded = any(
             other.entry_id != entry.entry_id
             and isinstance(getattr(other, "runtime_data", None), LatterSystemHub)
             for other in hass.config_entries.async_entries(DOMAIN)
         )
         if not other_loaded:
+            await async_shutdown_camera_feeds(hass)
+            await async_shutdown_doorbell_streams(hass)
+            clear_browse_cache()
+            clear_ma_counterpart_cache(hass)
+            clear_http_caches()
+            async_stop_area_state_index(hass)
+            async_stop_ble_fabric(hass)
+            async_unregister_studio_panel(hass)
             async_stop_rpc_event_router(hass)
             if domain_data is not None:
                 domain_data.system_hub = None
                 domain_data.own_area_writes.clear()
-            await async_unload_services(hass)
         elif domain_data is not None and domain_data.system_hub is sys_obj:
             domain_data.system_hub = None
     return bool(unload_ok)
 
 
 async def async_remove_entry(hass: HomeAssistant, entry: LatterConfigEntry) -> None:
-    """Unregister Studio panel, icon module, repairs, and services when the Latter System entry is removed."""
+    """Clean up runtime stores, Site config, Photo Library, Studio panel, repairs, and services on uninstall."""
     for sub_id in entry.subentries:
         async_delete_device_issues(hass, sub_id)
+        await Store[dict[str, Any]](
+            hass, STORAGE_VERSION, f"{STORAGE_KEY_PREFIX}.{sub_id}"
+        ).async_remove()
     async_unregister_studio_panel(hass, remove_icon_module=True)
     if not hass.config_entries.async_entries(DOMAIN):
         await async_unload_services(hass)
+        domain_data = peek_domain_data(hass)
+        async with get_system_config_lock(hass):
+            await Store[dict[str, Any]](
+                hass, STORAGE_VERSION, GLOBAL_STORAGE_KEY
+            ).async_remove()
+            if domain_data is not None:
+                domain_data.global_store = None
+                domain_data.global_config.clear()
+        wallpaper_root = Path(hass.config.path(*PRIVATE_DIR_PARTS))
+        await hass.async_add_executor_job(shutil.rmtree, wallpaper_root, True)
     _async_scan_all_esphome_devices_for_discovery(hass)
 
 

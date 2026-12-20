@@ -203,7 +203,8 @@ _MAX_SLOTS: Final = 10
 _REMOTE_LABEL_MAX: Final = 32
 _MAX_REMOTE_TEXT_LEN: Final = 120
 _PAYLOAD_CACHE_TTL_S: Final = 0.15
-_MP_PLAY_PAUSE_MASK: Final = 1 | 4096 | 16384
+_MP_PLAY_PAUSE_MASK: Final = 1 | 16384
+_MP_POWER_MASK: Final = 128 | 256
 _UNAVAILABLE_STATES: Final[tuple[str, str]] = (STATE_UNAVAILABLE, STATE_UNKNOWN)
 
 
@@ -859,6 +860,23 @@ async def _async_dispatch_remote_text(
     return True
 
 
+def _select_power_toggle_target(
+    hass: HomeAssistant, mp_ent: str, remote_ent: str
+) -> str:
+    if mp_ent:
+        mp_st = hass.states.get(mp_ent)
+        if mp_st is not None and "supported_features" in mp_st.attributes:
+            raw_sf = mp_st.attributes.get("supported_features")
+            if raw_sf is not None and not isinstance(raw_sf, bool):
+                try:
+                    if (int(raw_sf) & _MP_POWER_MASK) == 0 and remote_ent:
+                        return remote_ent
+                except (TypeError, ValueError):
+                    pass
+        return mp_ent
+    return remote_ent
+
+
 async def async_execute_remote_action(
     hass: HomeAssistant,
     coord: LatterCoordinator,
@@ -891,7 +909,7 @@ async def async_execute_remote_action(
     mp_ent = slot_info["media_player_entity"]
 
     if norm_action == "toggle" or cmd_low in ("toggle", "power"):
-        if target := (mp_ent or remote_ent):
+        if target := _select_power_toggle_target(hass, mp_ent, remote_ent):
             await hass.services.async_call(
                 target.split(".")[0], "toggle", {ATTR_ENTITY_ID: target}, blocking=False
             )

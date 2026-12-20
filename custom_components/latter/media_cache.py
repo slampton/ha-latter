@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections import OrderedDict
 import io
 import threading
-from typing import Final
+from typing import Any, Final
+from weakref import WeakKeyDictionary
 
 from PIL import Image, ImageDraw, ImageEnhance, ImageOps
 
@@ -25,6 +27,40 @@ type ImageCacheKey = tuple[str, int, int, bool, float]
 
 _IMAGE_CACHE_LOCK: Final = threading.Lock()
 TRANSCODE_SEMAPHORE: Final = threading.BoundedSemaphore(4)
+_ASYNC_TRANSCODE_SEMS: WeakKeyDictionary[
+    asyncio.AbstractEventLoop, asyncio.Semaphore
+] = WeakKeyDictionary()
+
+
+def get_async_transcode_semaphore() -> asyncio.Semaphore:
+    """Return the per-event-loop `asyncio.Semaphore(4)` gating executor artwork transcodes."""
+    loop = asyncio.get_running_loop()
+    sem = _ASYNC_TRANSCODE_SEMS.get(loop)
+    if sem is None:
+        sem = asyncio.Semaphore(4)
+        _ASYNC_TRANSCODE_SEMS[loop] = sem
+    return sem
+
+
+async def async_transcode_to_baseline_jpeg(
+    hass: Any,
+    raw_bytes: bytes,
+    width: int,
+    height: int,
+    circular_mask: bool = False,
+    darken: float = 1.0,
+) -> bytes:
+    """Acquire the loop-level transcode semaphore before dispatching Pillow work to the executor."""
+    async with get_async_transcode_semaphore():
+        out: bytes = await hass.async_add_executor_job(
+            transcode_to_baseline_jpeg,
+            raw_bytes,
+            width,
+            height,
+            circular_mask,
+            darken,
+        )
+        return out
 
 ARTWORK_LRU_CACHE: OrderedDict[ImageCacheKey, bytes] = OrderedDict()
 THUMB_LRU_CACHE: OrderedDict[ImageCacheKey, bytes] = OrderedDict()
@@ -174,6 +210,7 @@ def cache_put(
     """Thread-safely insert `value` under `key` in `bucket`, evicting oldest items past `limit`."""
     with _IMAGE_CACHE_LOCK:
         bucket[key] = value
+        bucket.move_to_end(key)
         while len(bucket) > limit:
             bucket.popitem(last=False)
 

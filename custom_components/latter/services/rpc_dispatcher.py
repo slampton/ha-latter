@@ -429,7 +429,7 @@ async def async_enforce_perimeter_security_policy(
         act,
         device_class=dclass,
         entity_id=resolved_ent,
-        level=int(level) if level is not None else None,
+        level=round(float(level)) if level is not None else None,
         is_configured_unlock_entity=(resolved_ent in configured_unlocks),
     ):
         return
@@ -685,6 +685,8 @@ class LatterRpcDispatcher:
         data: dict[str, object],
         mode: str,
         offset: int,
+        *,
+        limit: int = _QUEUE_PAGE_STRIDE,
     ) -> list[dict[str, object]]:
         local_speaker = coord.local_speaker
         speaker = str(data.get("speaker") or coord.active_speaker or local_speaker)
@@ -704,10 +706,11 @@ class LatterRpcDispatcher:
             fallback_artist=coord.last_media_artist,
             fallback_album=coord.last_media_album,
             offset=offset,
+            limit=limit,
         )
 
     def _resolve_active_queue_total(
-        self, speaker: str, items: list[dict[str, object]]
+        self, speaker: str, items: list[dict[str, object]], *, offset: int = 0
     ) -> int | None:
         ma_target = (
             resolve_ma_counterpart_entity(self.hass, speaker) if speaker else None
@@ -723,7 +726,11 @@ class LatterRpcDispatcher:
         if (
             isinstance(raw_q_total, int)
             and raw_q_total > 0
-            and (len(items) > _MIN_QUEUE_OVERRIDE_ITEMS or raw_q_total <= len(items))
+            and (
+                offset > 0
+                or len(items) > _MIN_QUEUE_OVERRIDE_ITEMS
+                or raw_q_total <= len(items)
+            )
         ):
             return raw_q_total
         return None
@@ -791,18 +798,21 @@ class LatterRpcDispatcher:
             return
 
         eff_ps = max(1, min(coord.list_slot_capacity, page_size))
-        queue_offset = (
-            (((page - 1) * eff_ps) // _QUEUE_PAGE_STRIDE) * _QUEUE_PAGE_STRIDE
-            if mode_norm == "active_queue"
-            else 0
+        queue_offset = (page - 1) * eff_ps if mode_norm == "active_queue" else 0
+        queue_limit = max(eff_ps, _QUEUE_PAGE_STRIDE)
+        items = await self._fetch_music_browse_items(
+            coord, data, mode, queue_offset, limit=queue_limit
         )
-        items = await self._fetch_music_browse_items(coord, data, mode, queue_offset)
         total_items_override: int | None = None
         if mode_norm == "active_queue":
             if queue_offset > 0 and not items:
                 queue_offset = 0
-                items = await self._fetch_music_browse_items(coord, data, mode, 0)
-            total_items_override = self._resolve_active_queue_total(speaker, items)
+                items = await self._fetch_music_browse_items(
+                    coord, data, mode, 0, limit=queue_limit
+                )
+            total_items_override = self._resolve_active_queue_total(
+                speaker, items, offset=queue_offset
+            )
         self._sync_browsed_container(coord, mode_norm, search, items)
         if not items and mode != "speakers":
             queue_offset = 0

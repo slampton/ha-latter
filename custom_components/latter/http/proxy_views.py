@@ -26,9 +26,9 @@ from ..media_cache import (
     ARTWORK_LRU_CACHE,
     MAX_ART_CACHE_ENTRIES,
     MAX_UPSTREAM_IMAGE_BYTES,
+    async_transcode_to_baseline_jpeg,
     cache_get,
     cache_put,
-    transcode_to_baseline_jpeg,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -37,8 +37,6 @@ _DEFAULT_MIN_DIM = 32
 _DEFAULT_MAX_DIM = 1920
 _LOCAL_FETCH_CHUNK_BYTES = 65536
 _UPSTREAM_TIMEOUT_S = 3.0
-_DIGEST_PREFIX_BYTES = 4096
-_DIGEST_HEX_LEN = 16
 
 
 class _RenderDimOpts(TypedDict, total=False):
@@ -227,17 +225,10 @@ async def _async_try_entity_media_image(
                     ),
                 )
             raw_bytes = bytes(img_data)
-            digest_tok = (
-                tok
-                or hashlib.sha256(raw_bytes[:_DIGEST_PREFIX_BYTES]).hexdigest()[
-                    :_DIGEST_HEX_LEN
-                ]
+            cache_key = (
+                (f"ent:{spk}:{tok}", width, height, circular, 1.0) if tok else None
             )
-            return (
-                raw_bytes,
-                (f"ent:{spk}:{digest_tok}", width, height, circular, 1.0),
-                None,
-            )
+            return raw_bytes, cache_key, None
     return None, None, None
 
 
@@ -345,8 +336,8 @@ async def _async_serve_speaker_artwork(
             )
 
     try:
-        jpeg_bytes = await hass.async_add_executor_job(
-            transcode_to_baseline_jpeg,
+        jpeg_bytes = await async_transcode_to_baseline_jpeg(
+            hass,
             raw_bytes,
             width,
             height,

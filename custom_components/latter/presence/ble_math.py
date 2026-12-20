@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import deque
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from enum import Enum
@@ -234,12 +235,16 @@ class ScannerObservationState:
     source: str
     scanner_name: str = ""
     raw_rssi: int = -100
-    recent_raw: list[tuple[float, float]] = field(default_factory=list)
+    recent_raw: deque[tuple[float, float]] = field(
+        default_factory=lambda: deque(maxlen=3)
+    )
     x_dbm: float = -100.0
     p_var: float = KALMAN_MEASUREMENT_VAR
     last_obs_time: float = 0.0
     packet_count: int = 0
-    ring_buffer: list[tuple[float, float]] = field(default_factory=list)
+    ring_buffer: deque[tuple[float, float]] = field(
+        default_factory=lambda: deque(maxlen=SIGNATURE_RING_MAX_SAMPLES)
+    )
 
 
 def is_area_id(value: str | None) -> bool:

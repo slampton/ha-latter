@@ -921,9 +921,12 @@ async def test_areas_actions_alarm_climate_vacuum_and_light_edges(hass: Any) -> 
     await area_actions.async_execute_area_action(hass, "climate.empty_off", "toggle")
     assert calls[-1].service == "turn_on"
 
+    # Climate toggle uses turn_off/turn_on when ClimateEntityFeature.TURN_ON|TURN_OFF are supported,
+    # otherwise falls back to set_hvac_mode ([A-19]).
     mock_service(hass, "climate", "toggle")
     await area_actions.async_execute_area_action(hass, "climate.mode_on", "toggle")
-    assert calls[-1].service == "toggle"
+    assert calls[-1].service == "set_hvac_mode"
+    assert calls[-1].data["hvac_mode"] == "off"
 
     # Unhandled climate verb falls through _try_climate_action returning False -> ignored in generic
     calls.clear()

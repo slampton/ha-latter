@@ -7,6 +7,7 @@ import logging
 import re
 from typing import Any, Final
 
+from homeassistant.components import bluetooth
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import (
     area_registry as ar,
@@ -393,8 +394,6 @@ def extract_adv_ref_power_dbm(
 def current_ble_scanners(hass: HomeAssistant) -> list[Any]:
     """Return active Home Assistant Bluetooth scanners, or `[]` when `bluetooth` is unavailable."""
     try:
-        from homeassistant.components import bluetooth
-
         return list(bluetooth.async_current_scanners(hass))
     except Exception as err:  # noqa: BLE001
         _LOGGER.debug("Bluetooth scanner enumeration unavailable: %s", err)
@@ -406,16 +405,19 @@ def _lookup_scanner_metadata(
 ) -> tuple[str, int | None]:
     scanner_name = ""
     try:
-        from homeassistant.components import bluetooth
-
         scanner = bluetooth.async_scanner_by_source(
             hass, scanner_source
         ) or bluetooth.async_scanner_by_source(hass, scanner_source.upper())
         if scanner is not None:
             scanner_name = str(getattr(scanner, "name", "") or "").strip().lower()
             details = getattr(scanner, "details", None)
-            if isinstance(details, dict) and details.get("source"):
-                alt_src = str(details["source"]).lower()
+            detail_src = (
+                details.get("source")
+                if isinstance(details, Mapping)
+                else getattr(details, "source", None)
+            )
+            if detail_src:
+                alt_src = str(detail_src).lower()
                 if alt_src != src_low and src_int is None:
                     src_int = mac_to_int(alt_src)
     except Exception as err:  # noqa: BLE001
@@ -535,16 +537,29 @@ def _resolve_scanner_area_id_uncached(
     dev_reg = dr.async_get(hass)
     ent_reg = er.async_get(hass)
     area_reg = ar.async_get(hass)
-    src_low = scanner_source.strip().lower()
-    scanner_name, src_int = _lookup_scanner_metadata(
-        hass, scanner_source, src_low, mac_to_int(src_low)
-    )
-    all_devices = list(iter_devices(dev_reg))
     areas_sorted = sorted(
         area_reg.async_list_areas(),
         key=lambda a: len(a.name),
         reverse=True,
     )
+    entries_mgr = getattr(hass, "config_entries", None)
+    by_uid = getattr(entries_mgr, "async_entry_for_domain_unique_id", None)
+    if callable(by_uid):
+        for cand_uid in (scanner_source, scanner_source.upper(), scanner_source.lower()):
+            bt_entry = by_uid("bluetooth", cand_uid)
+            if bt_entry is None:
+                continue
+            src_dev_id = str(getattr(bt_entry, "data", {}).get("source_device_id") or "").strip()
+            if src_dev_id and isinstance(src_dev := dev_reg.async_get(src_dev_id), dr.DeviceEntry):
+                resolved = _resolve_device_area_or_entity_area(src_dev, ent_reg, areas_sorted)
+                if resolved:
+                    return resolved
+            break
+    src_low = scanner_source.strip().lower()
+    scanner_name, src_int = _lookup_scanner_metadata(
+        hass, scanner_source, src_low, mac_to_int(src_low)
+    )
+    all_devices = list(iter_devices(dev_reg))
 
     by_mac = _match_device_by_exact_or_adjacent_mac(
         all_devices, src_low, src_int, ent_reg, areas_sorted

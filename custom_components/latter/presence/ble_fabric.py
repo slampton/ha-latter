@@ -8,6 +8,7 @@ import logging
 import time
 from typing import Any, Final
 
+from homeassistant.components import bluetooth
 from homeassistant.core import Event, EventStateChangedData, HomeAssistant, callback
 from homeassistant.helpers import (
     area_registry as ar,
@@ -32,6 +33,7 @@ from ..hub_registry import (
     is_own_area_write_event,
     iter_coordinators,
     mark_studio_ble_dirty,
+    peek_domain_data,
     peek_global_config,
     resolve_entity_display_name,
 )
@@ -43,7 +45,7 @@ from .area_fusion import (
     get_tracked_fusion_entity_ids,
     invalidate_area_fusion_index,
 )
-from .ble_math import EDDYSTONE_UUID_PREFIX, STALE_PROXY_SECONDS, safe_rssi_int
+from .ble_math import EDDYSTONE_UUID_PREFIX, safe_rssi_int
 from .ble_registry import (
     APPLE_COMPANY_ID,
     AWAY_CHECK_INTERVAL_SECONDS,
@@ -240,6 +242,7 @@ class LatterBleFabric:
         self._trackers_by_eddystone: dict[str, list[LatterNativeBleTracker]] = {}
         self._fallback_trackers: list[LatterNativeBleTracker] = []
         self._occupancy_listeners: list[Callable[[], None]] = []
+        self._distance_listeners: list[Callable[[], None]] = []
         self._area_discovery_listeners: list[Callable[[set[str]], None]] = []
         self._survey_listeners: list[tuple[Callable[[Any], None], str | None]] = []
         self._unsub_ble: Callable[[], None] | None = None
@@ -289,6 +292,7 @@ class LatterBleFabric:
         if (
             not self._trackers
             and not self._occupancy_listeners
+            and not self._distance_listeners
             and not self._area_discovery_listeners
             and self._unsub_registry_events is not None
         ):
@@ -388,6 +392,30 @@ class LatterBleFabric:
 
         unsub: Callable[[], None] = _unsub
         return unsub
+
+    @callback
+    def register_distance_listener(
+        self, listener: Callable[[], None]
+    ) -> Callable[[], None]:
+        """Register a listener for diagnostic RSSI/distance updates without waking occupancy entities."""
+        if listener not in self._distance_listeners:
+            self._distance_listeners.append(listener)
+
+        @callback
+        def _unsub() -> None:
+            if listener in self._distance_listeners:
+                self._distance_listeners.remove(listener)
+            self._maybe_stop_registry_listeners()
+
+        unsub: Callable[[], None] = _unsub
+        return unsub
+
+    @callback
+    def notify_distance_listeners(self) -> None:
+        """Notify diagnostic distance listeners on same-Area RSSI changes."""
+        mark_studio_ble_dirty(self.hass)
+        for listener in list(self._distance_listeners):
+            listener()
 
     @callback
     def register_survey_listener(
@@ -577,17 +605,20 @@ class LatterBleFabric:
         if self._unsub_eddystone is not None:
             return
         try:
-            from homeassistant.components import bluetooth
-
             ed_matcher = bluetooth.BluetoothCallbackMatcher(
                 service_data_uuid=EDDYSTONE_SERVICE_DATA_UUID,
                 connectable=False,
+            )
+            replay_cls = getattr(bluetooth, "BluetoothCallbackReplay", None)
+            reg_kwargs: dict[str, Any] = (
+                {"replay": replay_cls.DISABLED} if replay_cls is not None else {}
             )
             self._unsub_eddystone = bluetooth.async_register_callback(
                 self.hass,
                 self._async_on_shared_ble_advertisement,
                 ed_matcher,
                 bluetooth.BluetoothScanningMode.PASSIVE,
+                **reg_kwargs,
             )
         except Exception as err:  # noqa: BLE001
             _LOGGER.debug("Eddystone Bluetooth callback registration skipped: %s", err)
@@ -595,8 +626,6 @@ class LatterBleFabric:
     @callback
     def _subscribe_missing_macs(self, missing: list[str]) -> None:
         try:
-            from homeassistant.components import bluetooth
-
             for addr in missing:
                 self._adv_unsubs[addr] = bluetooth.async_register_advertisement_callback(
                     self.hass,
@@ -633,7 +662,7 @@ class LatterBleFabric:
         """Register a BLE tracker and start the shared passive callback fabric if needed."""
         if tracker not in self._trackers:
             self._trackers.append(tracker)
-        if len(self._trackers) == 1 and self._unsub_ble is None:
+        if self._unsub_ble is None:
             self._async_start_fabric()
         self.sync_tracker_addresses()
         self.seed_tracker_from_scanners_once(tracker)
@@ -657,12 +686,14 @@ class LatterBleFabric:
         set_scanner_area_cache_active(self.hass, True)
         unsubs: list[Callable[[], None]] = []
         try:
-            from homeassistant.components import bluetooth
-
             matcher = bluetooth.BluetoothCallbackMatcher(
                 manufacturer_id=APPLE_COMPANY_ID,
                 manufacturer_data_start=[0x02, 0x15],
                 connectable=False,
+            )
+            replay_cls = getattr(bluetooth, "BluetoothCallbackReplay", None)
+            reg_kwargs: dict[str, Any] = (
+                {"replay": replay_cls.DISABLED} if replay_cls is not None else {}
             )
             unsubs.append(
                 bluetooth.async_register_callback(
@@ -670,6 +701,7 @@ class LatterBleFabric:
                     self._async_on_shared_ble_advertisement,
                     matcher,
                     bluetooth.BluetoothScanningMode.PASSIVE,
+                    **reg_kwargs,
                 )
             )
         except Exception as err:  # noqa: BLE001
@@ -775,15 +807,9 @@ class LatterBleFabric:
     def _async_on_shared_ble_advertisement(
         self, service_info: object, change: object
     ) -> None:
-        try:
-            from homeassistant.components import bluetooth
-
-            restored_fn = getattr(bluetooth, "async_advertisement_restored", None)
-            if callable(restored_fn) and restored_fn(self.hass, service_info):
-                return
-        except (KeyError, AttributeError, TypeError, ValueError):
-            pass
         adv_addr = str(getattr(service_info, "address", "") or "").strip().upper()
+        if change is not None and adv_addr in self._adv_unsubs:
+            return
         mfg_data: Mapping[int, bytes] = getattr(service_info, "manufacturer_data", {}) or {}
         svc_data: Mapping[str, bytes] = getattr(service_info, "service_data", {}) or {}
         adv_int, ib_uuid, ed_uid, ed_ns = _extract_adv_keys(adv_addr, mfg_data, svc_data)
@@ -810,8 +836,7 @@ class LatterBleFabric:
         silent_trackers = [
             tracker
             for tracker in trackers
-            if tracker.packets_seen == 0
-            or (now_mono - tracker.last_packet_monotonic) > STALE_PROXY_SECONDS
+            if tracker.packets_seen == 0 and not tracker.is_away
         ]
         if silent_trackers:
             self._poll_missed_advertisements(silent_trackers, now_mono)
@@ -872,6 +897,58 @@ class LatterBleFabric:
             )
 
     @callback
+    def _poll_single_address_o1(
+        self,
+        only_norm: str,
+        silent_ids: set[int],
+        unregistered: list[LatterNativeBleTracker],
+        now_mono: float,
+    ) -> bool:
+        """Seed a single MAC via HA Bluetooth's O(1) per-address scanner index when available."""
+        by_addr_fn = getattr(bluetooth, "async_scanner_devices_by_address", None)
+        if not callable(by_addr_fn):
+            return False
+        try:
+            scanner_devs = by_addr_fn(self.hass, only_norm, connectable=False)
+        except Exception:  # noqa: BLE001
+            return False
+        if not scanner_devs:
+            return False
+        for sd in scanner_devs:
+            sc = getattr(sd, "scanner", None)
+            source = str(getattr(sc, "source", "") or "")
+            ble_dev = getattr(sd, "ble_device", None)
+            adv_data = getattr(sd, "advertisement", None)
+            if not source or ble_dev is None or adv_data is None:
+                continue
+            scanner_name = str(getattr(sc, "name", "") or source)
+            mfg_data = getattr(adv_data, "manufacturer_data", {}) or {}
+            svc_data = getattr(adv_data, "service_data", {}) or {}
+            adv_int, ib_uuid, ed_uid, ed_ns = _extract_adv_keys(
+                only_norm, mfg_data, svc_data
+            )
+            candidates = [
+                t
+                for t in self._candidate_trackers_for_keys(
+                    adv_int, ib_uuid, ed_uid, ed_ns
+                )
+                if id(t) in silent_ids
+            ]
+            if unregistered:
+                candidates.extend(t for t in unregistered if t not in candidates)
+            if not candidates:
+                continue
+            ts_map = getattr(sc, "discovered_device_timestamps", None) or {}
+            self._ingest_scanner_pair_for_candidates(
+                candidates,
+                only_norm,
+                adv_int,
+                (ble_dev, adv_data),
+                (source, scanner_name, ts_map.get(only_norm), now_mono),
+            )
+        return True
+
+    @callback
     def _poll_missed_advertisements(
         self,
         silent_trackers: list[LatterNativeBleTracker],
@@ -885,6 +962,10 @@ class LatterBleFabric:
         only_norm = only_address.strip().upper()
         silent_ids = {id(t) for t in silent_trackers}
         unregistered = [t for t in silent_trackers if not self.has_tracker(t)]
+        if only_norm and self._poll_single_address_o1(
+            only_norm, silent_ids, unregistered, now_mono
+        ):
+            return
         for scanner in current_ble_scanners(self.hass):
             source = str(getattr(scanner, "source", "") or "")
             if not source:
@@ -936,6 +1017,35 @@ class LatterBleFabric:
         self._poll_missed_advertisements(
             [tracker], time.monotonic(), only_address=only_address
         )
+
+
+    @callback
+    def async_shutdown(self) -> None:
+        """Unconditionally tear down all BLE callbacks, listeners, and timers on integration unload/stop."""
+        self._trackers.clear()
+        self._occupancy_listeners.clear()
+        self._distance_listeners.clear()
+        self._area_discovery_listeners.clear()
+        self._survey_listeners.clear()
+        self._async_stop_fabric()
+        if self._unsub_sensor_events is not None:
+            self._unsub_sensor_events()
+            self._unsub_sensor_events = None
+        if self._unsub_registry_events is not None:
+            self._unsub_registry_events()
+            self._unsub_registry_events = None
+        set_scanner_area_cache_active(self.hass, False)
+
+
+def async_stop_ble_fabric(hass: HomeAssistant) -> None:
+    """Stop and release the singleton `LatterBleFabric` when Latter unloads or HA stops."""
+    domain_data = peek_domain_data(hass)
+    if domain_data is None:
+        return
+    fabric = domain_data.ble_fabric
+    if isinstance(fabric, LatterBleFabric):
+        fabric.async_shutdown()
+    domain_data.ble_fabric = None
 
 
 def get_ble_fabric(hass: HomeAssistant) -> LatterBleFabric:

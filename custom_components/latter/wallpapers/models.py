@@ -29,6 +29,7 @@ IMAGE_SUFFIXES: Final[tuple[str, ...]] = (".jpg", ".jpeg", ".png", ".webp")
 MAX_WALLPAPER_UPLOAD_BYTES: Final[int] = 15 * 1024 * 1024
 MAX_ORIGINAL_LONG_EDGE: Final[int] = 1600
 MAX_MEDIA_IMPORT_BATCH: Final[int] = 100
+MAX_LIBRARY_PHOTOS: Final[int] = 500
 MAX_COLLECTIONS: Final[int] = 64
 MAX_COLLECTION_NAME_LEN: Final[int] = 48
 MAX_PHOTO_NAME_LEN: Final[int] = 64

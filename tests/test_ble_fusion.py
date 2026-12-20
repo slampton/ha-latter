@@ -657,7 +657,7 @@ async def test_first_class_floor_entities_gated_on_configured_floors(
     assert watch_dt.attributes["floor_id"] == f2.floor_id
     assert watch_dt.attributes["floor_name"] == "Upper Level"
 
-    # 4) Both devices transition to `Away` -> `current_floor` sensors report `Away`!
+    # 4) BLE away while Wi-Fi online -> display stays Home/Unassigned; BLE tag & radio-offline display report Away
     pocket_coord = entry.runtime_data.coordinators["sub_pocket"]
     pocket_coord.apply_device_telemetry({"link": {"state": "ok"}, "ble_active": True})
     assert pocket_coord.ble_tracker is not None
@@ -665,8 +665,14 @@ async def test_first_class_floor_entities_gated_on_configured_floors(
     watch_coord.ble_tracker.check_away_timeout(t0 + AWAY_TIMEOUT_SECONDS + 30.0)
     await flush_debouncers(hass)
 
-    assert hass.states.get(pocket_floor_eid).state == "Away"
+    from tests.helpers import set_esphome_available
+
+    assert hass.states.get(pocket_floor_eid).state == "Unassigned"
     assert hass.states.get(watch_floor_eid).state == "Away"
+    set_esphome_available(hass, "pocket_assistant", False)
+    pocket_coord.async_notify_listeners()
+    await flush_debouncers(hass)
+    assert hass.states.get(pocket_floor_eid).state == "Away"
     assert hass.states.get(person_floor_eid).state == "Away"
 
     assert await hass.config_entries.async_unload(entry.entry_id) is True

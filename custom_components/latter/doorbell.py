@@ -12,12 +12,18 @@ from typing import Any, Final
 
 from homeassistant.const import ATTR_ENTITY_ID, STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.core import Event, EventStateChangedData, HomeAssistant, callback
-from homeassistant.exceptions import ServiceValidationError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
-from homeassistant.helpers.event import async_track_state_change_event
+from homeassistant.helpers.event import (
+    async_call_later,
+    async_track_state_change_event,
+)
 from homeassistant.util import dt as dt_util
 
-from .cameras.audio_streams import async_stop_device_audio
+from .cameras.audio_streams import (
+    async_stop_device_audio,
+    get_camera_audio_manager,
+)
 from .const import DOMAIN, DOORBELL_NOISE_REDUCTION_LEVELS, normalize_noise_reduction
 from .hub_registry import get_area_state_index, resolve_entity_display_name
 from .identity import esphome_service
@@ -283,6 +289,7 @@ async def async_speak_to_doorbell_speaker(
     message: str,
     *,
     tts_lead_in: bool = False,
+    reraise: bool = False,
 ) -> float | None:
     """Statelessly boost a quiet door speaker, play TTS, and return prior volume if boosted."""
     clean_spk = str(door_spk or "").strip()
@@ -301,6 +308,12 @@ async def async_speak_to_doorbell_speaker(
             tts_entity=tts_ent,
             blocking=True,
         )
+    except (HomeAssistantError, ServiceValidationError) as err:
+        _LOGGER.debug("Doorbell TTS announce to %s failed: %s", clean_spk, err)
+        await _async_restore_door_speaker_volume(hass, clean_spk, prev_vol)
+        if reraise:
+            raise
+        return None
     except Exception as err:  # noqa: BLE001
         _LOGGER.debug("Doorbell TTS announce to %s failed: %s", clean_spk, err)
         await _async_restore_door_speaker_volume(hass, clean_spk, prev_vol)
@@ -376,6 +389,7 @@ async def _async_wait_door_speaker_done(
 async def async_reset_doorbell_session(hass: HomeAssistant, coordinator: Any) -> None:
     """Reset doorbell intercom talk/listen state and reap any active FFmpeg audio stream."""
     async with coordinator.doorbell_talk_lock:
+        coordinator.cancel_doorbell_listen_watchdog()
         _cancel_pending_reply(coordinator)
         await _async_restore_saved_door_speaker_vol(hass, coordinator)
         prev_state = coordinator.doorbell_talk_state
@@ -456,16 +470,36 @@ async def _async_handle_doorbell_talk_locked(
     return target_info
 
 
+_LISTEN_CONNECT_WATCHDOG_S: Final[float] = 10.0
+
+
 async def _async_start_camera_audio_listen(
     hass: HomeAssistant, coordinator: Any, local_spk: str, cam_ent: str
 ) -> None:
     if not local_spk or not cam_ent:
         return
+    coordinator.cancel_doorbell_listen_watchdog()
     _cancel_pending_reply(coordinator)
+    await _async_restore_saved_door_speaker_vol(hass, coordinator)
     coordinator.doorbell_talk_state = "listening"
     coordinator.async_notify_listeners()
     nr_norm = normalize_noise_reduction(coordinator.doorbell_noise_reduction)
     stream_url = coordinator.build_camera_audio_url(cam_ent, nr_norm, "flac")
+
+    @callback
+    def _on_listen_connect_timeout(_now: Any) -> None:
+        if (
+            coordinator.doorbell_talk_state == "listening"
+            and not get_camera_audio_manager(hass).has_active_stream(
+                coordinator.subentry_id
+            )
+        ):
+            coordinator.doorbell_talk_state = "idle"
+            coordinator.async_notify_listeners()
+
+    coordinator.schedule_doorbell_listen_watchdog(
+        async_call_later(hass, _LISTEN_CONNECT_WATCHDOG_S, _on_listen_connect_timeout)
+    )
     try:
         await hass.services.async_call(
             "media_player",
@@ -480,6 +514,10 @@ async def _async_start_camera_audio_listen(
         )
     except Exception as err:  # noqa: BLE001
         _LOGGER.debug("Failed starting camera audio listen on %s: %s", local_spk, err)
+        coordinator.cancel_doorbell_listen_watchdog()
+        if coordinator.doorbell_talk_state == "listening":
+            coordinator.doorbell_talk_state = "idle"
+            coordinator.async_notify_listeners()
 
 
 async def async_execute_doorbell_intercom(
@@ -518,7 +556,9 @@ async def async_execute_doorbell_intercom(
             )
 
         if act == "listen_stop":
+            coordinator.cancel_doorbell_listen_watchdog()
             _cancel_pending_reply(coordinator)
+            await _async_restore_saved_door_speaker_vol(hass, coordinator)
             coordinator.doorbell_talk_state = "idle"
             coordinator.async_notify_listeners()
             await async_stop_device_audio(hass, coordinator.subentry_id)

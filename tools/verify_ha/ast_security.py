@@ -862,6 +862,110 @@ def _check_backup_system_key_parity(
         )
 
 
+_CORE_REV_LITERAL_RE: Final = re.compile(r"\b2026\d{6}\b")
+_PRESENCE_ENTITY_MODULES: Final[tuple[str, ...]] = (
+    "custom_components/latter/sensor.py",
+    "custom_components/latter/binary_sensor.py",
+    "custom_components/latter/device_tracker.py",
+)
+
+
+def _check_presence_unrecorded_attrs(
+    parsed_trees: dict[str, ast.Module],
+    failures: list[str],
+) -> None:
+    """Require presence entity modules to import `PRESENCE_UNRECORDED_ATTRS` from `.const`."""
+    for rel in _PRESENCE_ENTITY_MODULES:
+        tree = parsed_trees.get(rel)
+        if tree is None:
+            continue
+        imported = any(
+            isinstance(node, ast.ImportFrom)
+            and node.module == "const"
+            and any(alias.name == "PRESENCE_UNRECORDED_ATTRS" for alias in node.names)
+            for node in tree.body
+        )
+        if not imported:
+            failures.append(
+                f"[RECORDER HYGIENE] {rel} must import PRESENCE_UNRECORDED_ATTRS from .const"
+            )
+
+
+def _check_bus_fire_and_subprocess_calls(
+    rel: str,
+    tree: ast.Module,
+    failures: list[str],
+) -> None:
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        chain = call_attr_chain(node.func)
+        tail = chain.rsplit(".", 1)[-1]
+        if tail == "async_fire" and chain.endswith("bus.async_fire"):
+            payload = node.args[1] if len(node.args) >= MIN_SERVICE_CALL_ARGS else None
+            if isinstance(payload, ast.Dict) and any(
+                isinstance(k, ast.Constant) and k.value == "camera_url"
+                for k in payload.keys
+            ):
+                failures.append(
+                    f"[EVENT HYGIENE] {rel}:{node.lineno} fires signed 'camera_url' "
+                    "in hass.bus.async_fire payload"
+                )
+        elif tail == "create_subprocess_exec":
+            stdin_kw = next((kw for kw in node.keywords if kw.arg == "stdin"), None)
+            if stdin_kw is None or "DEVNULL" not in call_attr_chain(stdin_kw.value):
+                failures.append(
+                    f"[FFMPEG STDIN] {rel}:{node.lineno} calls create_subprocess_exec "
+                    "without stdin=asyncio.subprocess.DEVNULL"
+                )
+
+
+def _check_ble_hotpath_and_yaml_rev(
+    latter_dir: Path,
+    parsed_trees: dict[str, ast.Module],
+    failures: list[str],
+) -> None:
+    for rel, tree in sorted(parsed_trees.items()):
+        _check_bus_fire_and_subprocess_calls(rel, tree, failures)
+        for node in ast.walk(tree):
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                failures.extend(
+                    f"[BLE HOTPATH] {rel}:{sub.lineno} imports bluetooth inside "
+                    f"function {node.name}() (use top-level import)"
+                    for sub in ast.walk(node)
+                    if isinstance(sub, ast.ImportFrom)
+                    and sub.module == "homeassistant.components"
+                    and any(a.name == "bluetooth" for a in sub.names)
+                )
+        is_hot_ble_module = (
+            rel.startswith(
+                ("custom_components/latter/areas/", "custom_components/latter/coordinator/")
+            )
+            or rel == "custom_components/latter/presence/ble_fabric.py"
+        )
+        if is_hot_ble_module and any(
+            (isinstance(n, ast.Name) and n.id == "_index_live_ble_advertisements")
+            or (
+                isinstance(n, ast.Attribute)
+                and n.attr == "_index_live_ble_advertisements"
+            )
+            for n in ast.walk(tree)
+        ):
+            failures.append(
+                f"[BLE HOTPATH] {rel} references _index_live_ble_advertisements "
+                "(must use O(1) async_last_service_info lookup)"
+            )
+    for fname in ("services.yaml", "strings.json"):
+        fpath = latter_dir / fname
+        if fpath.is_file() and _CORE_REV_LITERAL_RE.search(
+            fpath.read_text(encoding="utf-8")
+        ):
+            failures.append(
+                f"[NO STALE REV] custom_components/latter/{fname} contains hardcoded "
+                "core_rev literal (2026xxxxxx)"
+            )
+
+
 def check_ast_and_runtime_invariants(
     root: Path,
     parsed_trees: dict[str, ast.Module],
@@ -906,4 +1010,6 @@ def check_ast_and_runtime_invariants(
     _check_rpc_field_parity(latter_dir, parsed_trees, failures)
     _check_outbound_device_action_payloads(latter_dir, parsed_trees, failures)
     _check_ffmpeg_whitelist_and_unauth_views(parsed_trees, failures)
+    _check_presence_unrecorded_attrs(parsed_trees, failures)
+    _check_ble_hotpath_and_yaml_rev(latter_dir, parsed_trees, failures)
     _check_http_and_runtime_sources(root, latter_dir, all_latter_py, failures)

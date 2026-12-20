@@ -650,6 +650,7 @@ def _build_camera_audio_ffmpeg_cmd(
     out_fmt = "flac" if cfg.fmt == "flac" else "wav"
     cmd = [
         ffmpeg_bin,
+        "-nostdin",
         "-hide_banner",
         "-loglevel",
         "error",
@@ -657,7 +658,9 @@ def _build_camera_audio_ffmpeg_cmd(
         FFMPEG_PROTOCOL_WHITELIST,
     ]
     if clean_stream_url.lower().startswith(("rtsp://", "rtsps://")):
-        cmd.extend(["-rtsp_transport", "tcp"])
+        cmd.extend(["-rtsp_transport", "tcp", "-timeout", "5000000"])
+    else:
+        cmd.extend(["-rw_timeout", "5000000"])
     cmd.extend(
         [
             "-fflags",
@@ -668,8 +671,6 @@ def _build_camera_audio_ffmpeg_cmd(
             "250000",
             "-probesize",
             "200000",
-            "-rw_timeout",
-            "5000000",
             "-i",
             clean_stream_url,
             "-t",
@@ -714,13 +715,13 @@ async def _async_pipe_ffmpeg_audio(
             "Cache-Control": "no-store, no-cache, must-revalidate",
         },
     )
-    await resp.prepare(request)
-
     proc: asyncio.subprocess.Process | None = None
     registered = False
     try:
+        await resp.prepare(request)
         proc = await asyncio.create_subprocess_exec(
             *cmd,
+            stdin=asyncio.subprocess.DEVNULL,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.DEVNULL,
         )
@@ -772,6 +773,7 @@ class LatterCameraAudioStreamView(HomeAssistantView):
         if err_resp is not None or cfg is None:
             return err_resp or web.Response(status=HTTPStatus.NOT_FOUND)
 
+        cfg.coord.cancel_doorbell_listen_watchdog()
         mgr = get_camera_audio_manager(self.hass)
 
         def _on_audio_ended() -> None:

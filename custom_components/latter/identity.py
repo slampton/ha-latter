@@ -43,11 +43,6 @@ def iter_devices(dev_reg: dr.DeviceRegistry) -> Iterable[dr.DeviceEntry]:
     return dev_reg.devices
 
 
-def iter_entities(ent_reg: er.EntityRegistry) -> Iterable[er.RegistryEntry]:
-    """Iterate active `RegistryEntry` objects in the Home Assistant `EntityRegistry`."""
-    return ent_reg.entities.values()
-
-
 def device_mac(dev: dr.DeviceEntry) -> str:
     """Return the ESPHome device's network MAC connection, formatted, or `''`."""
     for ctype, cval in dev.connections:

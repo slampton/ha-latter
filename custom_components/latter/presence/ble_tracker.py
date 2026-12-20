@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import deque
 from collections.abc import Callable, Iterable, Mapping
 import logging
 import math
@@ -69,6 +70,7 @@ from .ble_registry import (
     extract_adv_ref_power_dbm,
     extract_ibeacon_entity_identity,
     get_ble_proxy_area_ids,
+    get_ble_signature_area_ids,
     int_to_mac,
     mac_to_int,
     normalize_uuid_hex,
@@ -143,6 +145,9 @@ class BleFabricPort(Protocol):
     def notify_occupancy_listeners(self) -> None:
         """Notify subscribed Area and person occupancy entities."""
 
+    def notify_distance_listeners(self) -> None:
+        """Notify subscribed diagnostic distance sensors on same-Area RSSI changes."""
+
     def emit_survey_delta(self, tracker: Any) -> None:
         """Push live survey telemetry for `tracker` to active Studio subscribers."""
 
@@ -193,12 +198,18 @@ def discover_target_device_macs(
     return mac_ints
 
 
-def _median_of_recent(vals: list[float]) -> float:
-    if len(vals) == 1:
-        return vals[0]
-    if len(vals) == 2:
-        return 0.5 * (vals[0] + vals[1])
-    return sorted(vals)[1]
+def _median_of_recent_samples(samples: deque[tuple[float, float]]) -> float:
+    n = len(samples)
+    if n == 1:
+        return samples[0][1]
+    if n == 2:
+        return 0.5 * (samples[0][1] + samples[1][1])
+    a, b, c = samples[0][1], samples[1][1], samples[2][1]
+    if a > b:
+        a, b = b, a
+    if b > c:
+        b, c = c, b
+    return a if a > b else b
 
 
 def _apply_symmetric_velocity_gate(
@@ -247,12 +258,12 @@ def update_scanner_kalman_state(
             source=norm_source,
             scanner_name=scanner_name or norm_source,
             raw_rssi=int(raw_rssi),
-            recent_raw=[(obs_time, raw_f)],
+            recent_raw=deque(((obs_time, raw_f),), maxlen=_MEDIAN_WINDOW_LEN),
             x_dbm=raw_f,
             p_var=_INITIAL_KALMAN_VAR,
             last_obs_time=obs_time,
             packet_count=1,
-            ring_buffer=[(obs_time, raw_f)],
+            ring_buffer=deque(((obs_time, raw_f),), maxlen=SIGNATURE_RING_MAX_SAMPLES),
         )
         scanner_states[norm_source] = st
         return st
@@ -263,23 +274,19 @@ def update_scanner_kalman_state(
     dt_raw = obs_time - st.last_obs_time
 
     if st.packet_count <= 0 or dt_raw > STALE_PROXY_SECONDS or dt_raw < _CLOCK_SKEW_RESET_S:
-        st.recent_raw = [(obs_time, raw_f)]
+        st.recent_raw.clear()
+        st.recent_raw.append((obs_time, raw_f))
         st.x_dbm = raw_f
         st.p_var = _INITIAL_KALMAN_VAR
         st.last_obs_time = obs_time
         st.packet_count = 1
     else:
         dt = max(_MIN_OBS_DT_S, dt_raw)
-        st.recent_raw = [
-            (ts, val)
-            for ts, val in st.recent_raw
-            if (obs_time - ts) <= STALE_PROXY_SECONDS
-        ]
+        while st.recent_raw and (obs_time - st.recent_raw[0][0]) > STALE_PROXY_SECONDS:
+            st.recent_raw.popleft()
         st.recent_raw.append((obs_time, raw_f))
-        if len(st.recent_raw) > _MEDIAN_WINDOW_LEN:
-            st.recent_raw = st.recent_raw[-_MEDIAN_WINDOW_LEN:]
 
-        pre_dbm = _median_of_recent([val for _ts, val in st.recent_raw])
+        pre_dbm = _median_of_recent_samples(st.recent_raw)
         gated_dbm = _apply_symmetric_velocity_gate(
             prev_x_dbm=st.x_dbm,
             pre_dbm=pre_dbm,
@@ -300,28 +307,22 @@ def update_scanner_kalman_state(
         st.last_obs_time = max(st.last_obs_time, obs_time)
         st.packet_count += 1
 
-    st.ring_buffer = [
-        (ts, filt)
-        for ts, filt in st.ring_buffer
-        if (obs_time - ts) <= SIGNATURE_CAPTURE_WINDOW_SECONDS
-    ]
+    while st.ring_buffer and (obs_time - st.ring_buffer[0][0]) > SIGNATURE_CAPTURE_WINDOW_SECONDS:
+        st.ring_buffer.popleft()
     st.ring_buffer.append((obs_time, st.x_dbm))
-    if len(st.ring_buffer) > SIGNATURE_RING_MAX_SAMPLES:
-        st.ring_buffer = st.ring_buffer[-SIGNATURE_RING_MAX_SAMPLES:]
     return st
 
 
 def _compute_pairwise_diff_rmse(
-    src_meta: list[tuple[str, float, float, float]],
-    fresh_norm: Mapping[str, float],
+    src_meta: list[tuple[str, float, float, float, float]],
     fallback_rmse: float,
 ) -> float:
     pair_sq_err = 0.0
     pair_weight = 0.0
-    for idx_a, (src_a, mu_a, sig_a, w_a) in enumerate(src_meta):
-        for src_b, mu_b, sig_b, w_b in src_meta[idx_a + 1 :]:
+    for idx_a, (_src_a, mu_a, sig_a, w_a, eff_a) in enumerate(src_meta):
+        for _src_b, mu_b, sig_b, w_b, eff_b in src_meta[idx_a + 1 :]:
             pw = math.sqrt(w_a * w_b)
-            obs_delta = fresh_norm[src_a] - fresh_norm[src_b]
+            obs_delta = eff_a - eff_b
             sig_delta = mu_a - mu_b
             sigma_pair = math.hypot(sig_a, sig_b)
             p_err = abs(obs_delta - sig_delta) * (4.24264 / sigma_pair)
@@ -351,7 +352,7 @@ def score_signature_vector(
     weighted_sq_err = 0.0
     total_weight = 0.0
     missing_penalty = 0.0
-    src_meta: list[tuple[str, float, float, float]] = []
+    src_meta: list[tuple[str, float, float, float, float]] = []
 
     for src, stats in sig_scanners.items():
         if not isinstance(stats, Mapping):
@@ -366,7 +367,7 @@ def score_signature_vector(
             eff_err = abs(diff) * (3.0 / sigma)
             weighted_sq_err += w * (eff_err**2)
             total_weight += w
-            src_meta.append((src, mu, sigma, w))
+            src_meta.append((src, mu, sigma, w, mu + diff))
         elif mu >= _SIG_MISSING_MIN_MU_DBM:
             missing_penalty += 6.0 + 0.65 * (mu - _SIG_MISSING_MIN_MU_DBM)
 
@@ -381,7 +382,7 @@ def score_signature_vector(
     abs_rmse_db = math.sqrt(weighted_sq_err / total_weight)
 
     if len(src_meta) >= _MIN_PAIR_SCANNERS:
-        diff_rmse_db = _compute_pairwise_diff_rmse(src_meta, fresh_norm, abs_rmse_db)
+        diff_rmse_db = _compute_pairwise_diff_rmse(src_meta, abs_rmse_db)
         combined_err_db = (
             0.45 * abs_rmse_db
             + 0.55 * diff_rmse_db
@@ -701,7 +702,11 @@ class LatterNativeBleTracker:
         is_new = norm not in self._matched_ble_addresses
         now_mono = time.monotonic()
         self._matched_ble_addresses[norm] = now_mono
-        evicted = self._prune_expired_matched_ble_addresses(now_mono)
+        evicted = (
+            self._prune_expired_matched_ble_addresses(now_mono)
+            if (is_new or len(self._matched_ble_addresses) > _MAX_MATCHED_ADDRESSES)
+            else False
+        )
         if len(self._matched_ble_addresses) > _MAX_MATCHED_ADDRESSES:
             oldest = min(
                 self._matched_ble_addresses,
@@ -1167,8 +1172,19 @@ class LatterNativeBleTracker:
         self._wake_coalesce_until = 0.0
         self._evaluate_best_area(max(time.monotonic(), self.last_packet_monotonic))
 
+    @property
+    def awaiting_fresh_wake_lock(self) -> bool:
+        """Return True while waiting for the first post-wake BLE Area fix."""
+        return self._awaiting_fresh_wake_lock
+
     def _area_has_registered_scanner(self, area_id: str | None) -> bool:
-        return bool(area_id and area_id in get_ble_proxy_area_ids(self.hass))
+        return bool(
+            area_id
+            and (
+                area_id in get_ble_proxy_area_ids(self.hass)
+                or area_id in get_ble_signature_area_ids(self.hass)
+            )
+        )
 
     @callback
     def check_away_timeout(self, now_mono: float) -> None:
@@ -1184,6 +1200,7 @@ class LatterNativeBleTracker:
         ]:
             self._scanner_states.pop(stale_src, None)
             self._last_adv_ts_by_scanner.pop(stale_src, None)
+            self._scanner_area_cache.pop(stale_src, None)
         for stale_unmapped in [
             src
             for src, (_rssi, ts) in self._unmapped_rssi.items()
@@ -1479,7 +1496,7 @@ class LatterNativeBleTracker:
             if from_poll and obs_time <= (prev_adv_ts + _POLL_DEDUPE_EPS_S):
                 self._evaluate_best_area(eval_now, "")
                 return
-            if not from_poll and abs(obs_time - prev_adv_ts) < _ADV_DEDUPE_EPS_S:
+            if not from_poll and obs_time <= (prev_adv_ts + _ADV_DEDUPE_EPS_S):
                 return
 
         self._last_adv_ts_by_scanner[norm_source] = obs_time
@@ -1503,7 +1520,7 @@ class LatterNativeBleTracker:
             self._scanner_states.clear()
             self._last_switch_monotonic = 0.0
             self._awaiting_fresh_wake_lock = True
-            self._wake_coalesce_until = obs_time + WAKE_COALESCE_SECONDS if self.current_area_id else 0.0
+            self._wake_coalesce_until = eval_now + WAKE_COALESCE_SECONDS if self.current_area_id else 0.0
 
         update_scanner_kalman_state(
             self._scanner_states,
@@ -1576,13 +1593,19 @@ class LatterNativeBleTracker:
             if sig_res is None:
                 continue
             sig_score, sig_best_src, sig_scanners = sig_res
-            if (
-                sig_area_id in scores
-                and len(fresh_norm) < _MIN_CORROBORATED_SCANNERS
-                and len(sig_scanners) >= _MIN_CORROBORATED_SCANNERS
-                and sig_score < scores[sig_area_id]
-            ):
-                continue
+            if sig_area_id in scores and sig_score < scores[sig_area_id]:
+                has_strong_own_proxy = any(
+                    src in fresh_norm
+                    and self._resolve_cached_scanner_area(src) == sig_area_id
+                    and isinstance(st_cfg, Mapping)
+                    and fresh_norm[src] > float(st_cfg.get("mean", -75.0))
+                    for src, st_cfg in sig_scanners.items()
+                )
+                if has_strong_own_proxy or (
+                    len(fresh_norm) < _MIN_CORROBORATED_SCANNERS
+                    and len(sig_scanners) >= _MIN_CORROBORATED_SCANNERS
+                ):
+                    continue
             sig_st = self._scanner_states.get(sig_best_src)
             sig_norm = fresh_norm.get(sig_best_src, sig_score)
             scores[sig_area_id] = sig_score
@@ -1634,7 +1657,7 @@ class LatterNativeBleTracker:
             if fabric is not None:
                 fabric.emit_survey_delta(self)
                 if self.winning_rssi != prev_rssi:
-                    fabric.notify_occupancy_listeners()
+                    fabric.notify_distance_listeners()
             return
 
         _LOGGER.debug(

@@ -31,6 +31,7 @@ from .models import (
     INDEX_FILENAME,
     MAX_COLLECTION_NAME_LEN,
     MAX_COLLECTIONS,
+    MAX_LIBRARY_PHOTOS,
     MAX_ORIGINAL_LONG_EDGE,
     MAX_PHOTO_NAME_LEN,
     MAX_WALLPAPER_UPLOAD_BYTES,
@@ -768,6 +769,10 @@ def save_uploaded_photo_bytes(
 
     with LIBRARY_LOCK:
         snap = ensure_loaded_locked(root)
+        if len(snap.photos) >= MAX_LIBRARY_PHOTOS:
+            raise ValueError(
+                f"Photo library is full (maximum {MAX_LIBRARY_PHOTOS} photos)"
+            )
         cid = str(collection_id or "").strip()
         if cid and cid not in {c.id for c in snap.collections}:
             raise ValueError(f"Unknown collection '{cid}'")

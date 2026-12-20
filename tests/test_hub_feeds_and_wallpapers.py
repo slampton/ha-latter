@@ -1213,7 +1213,7 @@ async def test_hub_registry_and_identity_edge_cases(
     idx._dirty_registry = True
     idx.start()
     assert idx._dirty_registry is False
-    affected = idx._affected_areas_for_event(ar.EVENT_AREA_REGISTRY_UPDATED, {}, {"living_room": set()})
+    affected = idx._affected_areas_for_metadata_event(ar.EVENT_AREA_REGISTRY_UPDATED, {}, {"living_room": set()})
     assert "living_room" in affected
     idx._on_state_changed(SimpleNamespace(data="not-a-mapping"))
     idx._on_state_changed(SimpleNamespace(data={"entity_id": "missing_dot"}))
@@ -1249,9 +1249,9 @@ async def test_hub_registry_and_identity_edge_cases(
         hub_registry._HUB_HOOKS.cleanup_feeds = orig_cleanup_hook
         hub_registry._HUB_HOOKS.refresh_calendar = orig_cal_hook
 
-    # identity.py registry & discovery helpers (lines 52, 303-304, 317, 357, 361, 380, 393-399, 447-448, 476)
+    # hub_registry & identity.py registry/discovery helpers
     ent_reg = er.async_get(hass)
-    assert list(identity_mod.iter_entities(ent_reg))
+    assert list(hub_registry.iter_registry_entities(ent_reg))
 
     esp_dev = dr.async_get(hass).async_get(coord.esphome_device_id)
     assert esp_dev is not None

@@ -66,7 +66,6 @@ from custom_components.latter.presence.ble_tracker import (
     _clamp_float_param,
     _clean_area_signatures_map,
     _clean_scanner_offsets,
-    _median_of_recent,
     discover_target_device_macs,
     score_signature_vector,
     update_scanner_kalman_state,
@@ -1046,7 +1045,6 @@ async def test_ble_fabric_ibeacon_events_matcher_fallbacks_and_away_tick(
 async def test_ble_tracker_pure_math_cleaning_and_signature_edge_cases(hass: Any) -> None:
     """Cover tracker helper guards: empty device MACs, 1-sample median, ring trim, signature/param cleaners."""
     assert discover_target_device_macs(hass, "nonexistent_device_id") == set()
-    assert _median_of_recent([-60.0]) == -60.0
 
     # Ring buffer trim beyond SIGNATURE_RING_MAX_SAMPLES (32)
     states: dict[str, Any] = {}

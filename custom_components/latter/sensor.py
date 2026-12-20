@@ -24,7 +24,7 @@ from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .areas.registry import resolve_person_area_and_distance
-from .const import DOMAIN, normalize_device_slug
+from .const import DOMAIN, PRESENCE_UNRECORDED_ATTRS, normalize_device_slug
 from .coordinator import LatterCoordinator
 from .hub_registry import (
     LatterSystemHub,
@@ -44,18 +44,9 @@ from .presence.ble_registry import (
 PARALLEL_UPDATES = 0
 EVENT_FLOOR_REGISTRY_UPDATED = fr.EVENT_FLOOR_REGISTRY_UPDATED
 MAX_OCCUPANTS_STATE_CHARS = 250
-_PRESENCE_UNRECORDED_ATTRS: Final[frozenset[str]] = frozenset(
-    {
-        "distance_m",
-        "rssi",
-        "raw_rssi",
-        "winning_rssi",
-        "closest_distance_m",
-        "confidence_pct",
-        "ref_power_dbm",
-        "last_seen",
-        "area_last_seen",
-    }
+_PRESENCE_UNRECORDED_ATTRS: Final[frozenset[str]] = PRESENCE_UNRECORDED_ATTRS
+_FLOOR_UNRECORDED_ATTRS: Final[frozenset[str]] = PRESENCE_UNRECORDED_ATTRS | frozenset(
+    {"area_id", "area_name", "source_device"}
 )
 
 
@@ -159,6 +150,13 @@ def _handle_area_occupants_registry_change(
     action = event.data.get("action")
     if action == "create":
         if area_id in tracking.created_area_occupants:
+            return
+        active_areas = (
+            get_ble_proxy_area_ids(hass)
+            | get_ble_signature_area_ids(hass)
+            | get_sensor_presence_area_ids(hass)
+        )
+        if active_areas and area_id not in active_areas:
             return
         area_entry = ar.async_get(hass).async_get_area(area_id)
         if area_entry is None:
@@ -320,7 +318,7 @@ async def async_setup_entry(
         for f_ent in tracking.floor_entities:
             if isinstance(f_ent, _BaseLatterPersonSensor):
                 f_ent.invalidate_person_cache()
-            if f_ent.hass is not None:
+            if getattr(f_ent, "_added_to_hass", False) and f_ent.enabled:
                 f_ent.async_write_ha_state()
 
     @callback
@@ -386,6 +384,7 @@ class _BaseLatterSensor(SensorEntity):
         self.coordinator = coordinator
         self._attr_translation_key = suffix
         self._attr_unique_id = f"{coordinator.subentry_id}_{suffix}"
+        self._added_to_hass: bool = False
 
     @property
     def device_info(self) -> DeviceInfo:
@@ -394,9 +393,21 @@ class _BaseLatterSensor(SensorEntity):
 
     async def async_added_to_hass(self) -> None:
         """Subscribe to coordinator updates."""
+        self._added_to_hass = True
+
+        @callback
+        def _mark_removed() -> None:
+            self._added_to_hass = False
+
+        self.async_on_remove(_mark_removed)
         self.async_on_remove(
             self.coordinator.async_add_listener(self._handle_coordinator_update)
         )
+        self._on_added_to_hass()
+
+    @callback
+    def _on_added_to_hass(self) -> None:
+        """Subclass hook invoked after registration without overriding `async_added_to_hass`."""
 
     @callback
     def async_entity_id_changed(self, old_entity_id: str) -> None:
@@ -439,11 +450,43 @@ class LatterTimerEndsSensor(_BaseLatterSensor):
 class LatterCurrentAreaSensor(_BaseLatterSensor):
     """Exposes `sensor.<device_slug>_current_area` with live Area name or `'Away'`."""
 
-    _unrecorded_attributes = _PRESENCE_UNRECORDED_ATTRS
+    _unrecorded_attributes = PRESENCE_UNRECORDED_ATTRS
 
     def __init__(self, coordinator: LatterCoordinator) -> None:
         """Initialize current area sensor."""
         super().__init__(coordinator, "current_area")
+        self._last_semantic_snapshot: tuple[Any, ...] | None = None
+
+    def _build_semantic_snapshot(self) -> tuple[Any, ...]:
+        state, attrs = self.coordinator.get_current_area_and_distance()
+        return (
+            state,
+            attrs.get("area_id"),
+            attrs.get("area_name"),
+            attrs.get("floor_id"),
+            attrs.get("floor_name"),
+            attrs.get("is_home"),
+            attrs.get("assigned_person"),
+        )
+
+    @callback
+    def _on_added_to_hass(self) -> None:
+        """Seed initial semantic snapshot on registration."""
+        self._last_semantic_snapshot = self._build_semantic_snapshot()
+
+    @callback
+    def _handle_coordinator_update(self) -> None:
+        """Write state only when semantic Area/Floor/assignment values change."""
+        snap = self._build_semantic_snapshot()
+        cur_st = self.hass.states.get(self.entity_id) if self.entity_id else None
+        if (
+            snap == self._last_semantic_snapshot
+            and cur_st is not None
+            and cur_st.state == snap[0]
+        ):
+            return
+        self._last_semantic_snapshot = snap
+        self.async_write_ha_state()
 
     @property
     def native_value(self) -> str:
@@ -461,9 +504,40 @@ class LatterCurrentAreaSensor(_BaseLatterSensor):
 class LatterCurrentFloorSensor(_BaseLatterSensor):
     """Exposes `sensor.<device_slug>_current_floor` with live Floor name, `'Unassigned'`, or `'Away'`."""
 
+    _unrecorded_attributes = _FLOOR_UNRECORDED_ATTRS
+
     def __init__(self, coordinator: LatterCoordinator) -> None:
         """Initialize current floor sensor."""
         super().__init__(coordinator, "current_floor")
+        self._last_semantic_snapshot: tuple[Any, ...] | None = None
+
+    def _build_semantic_snapshot(self) -> tuple[Any, ...]:
+        _, attrs = self.coordinator.get_current_area_and_distance()
+        return (
+            str(attrs["floor_name"]),
+            attrs.get("floor_id"),
+            attrs.get("is_home"),
+            attrs.get("assigned_person"),
+        )
+
+    @callback
+    def _on_added_to_hass(self) -> None:
+        """Seed initial semantic snapshot on registration."""
+        self._last_semantic_snapshot = self._build_semantic_snapshot()
+
+    @callback
+    def _handle_coordinator_update(self) -> None:
+        """Write state only when recorded Floor attributes change."""
+        snap = self._build_semantic_snapshot()
+        cur_st = self.hass.states.get(self.entity_id) if self.entity_id else None
+        if (
+            snap == self._last_semantic_snapshot
+            and cur_st is not None
+            and cur_st.state == snap[0]
+        ):
+            return
+        self._last_semantic_snapshot = snap
+        self.async_write_ha_state()
 
     @property
     def native_value(self) -> str:
@@ -493,11 +567,20 @@ class LatterBleDistanceSensor(_BaseLatterSensor):
     _attr_device_class = SensorDeviceClass.DISTANCE
     _attr_state_class = SensorStateClass.MEASUREMENT
     _attr_suggested_display_precision = 1
-    _unrecorded_attributes = _PRESENCE_UNRECORDED_ATTRS
+    _unrecorded_attributes = PRESENCE_UNRECORDED_ATTRS
 
     def __init__(self, coordinator: LatterCoordinator) -> None:
         """Initialize BLE distance sensor."""
         super().__init__(coordinator, "ble_distance")
+
+    @callback
+    def _on_added_to_hass(self) -> None:
+        """Subscribe to dedicated RSSI/distance updates when enabled."""
+        self.async_on_remove(
+            get_ble_fabric(self.hass).register_distance_listener(
+                self._handle_coordinator_update
+            )
+        )
 
     @property
     def native_value(self) -> float | None:
@@ -535,6 +618,22 @@ class _BaseLatterPersonSensor(SensorEntity):
         self._cached_person: tuple[str, dict[str, Any]] | None = None
         self._coord_unsubs: dict[str, Callable[[], None]] = {}
         self._fabric_unsub: Callable[[], None] | None = None
+        self._distance_unsub: Callable[[], None] | None = None
+        self._added_to_hass: bool = False
+        self._last_semantic_snapshot: tuple[Any, ...] | None = None
+
+    def _build_person_semantic_snapshot(
+        self, area_name: str, attrs: dict[str, Any]
+    ) -> tuple[Any, ...] | None:
+        return (
+            area_name,
+            attrs.get("area_id"),
+            attrs.get("area_name"),
+            attrs.get("floor_id"),
+            attrs.get("floor_name"),
+            attrs.get("is_home"),
+            attrs.get("source_device"),
+        )
 
     @callback
     def async_entity_id_changed(self, old_entity_id: str) -> None:
@@ -544,9 +643,13 @@ class _BaseLatterPersonSensor(SensorEntity):
     @callback
     def detach_listeners(self) -> None:
         """Unsubscribe from BLE fabric and all coordinator listeners."""
+        self._added_to_hass = False
         if self._fabric_unsub is not None:
             self._fabric_unsub()
             self._fabric_unsub = None
+        if self._distance_unsub is not None:
+            self._distance_unsub()
+            self._distance_unsub = None
         for unsub in list(self._coord_unsubs.values()):
             unsub()
         self._coord_unsubs.clear()
@@ -559,7 +662,7 @@ class _BaseLatterPersonSensor(SensorEntity):
         notify: bool = True,
     ) -> None:
         """Keep coordinator subscriptions aligned to devices currently assigned to this person."""
-        if self.hass is None:
+        if not self._added_to_hass or not self.enabled:
             return
         target_low = self._person_entity.lower()
         desired = {
@@ -604,20 +707,38 @@ class _BaseLatterPersonSensor(SensorEntity):
     async def async_added_to_hass(self) -> None:
         """Subscribe to real-time updates from the shared BLE Fabric and assigned coordinators."""
         await super().async_added_to_hass()
+        self._added_to_hass = True
         fabric = get_ble_fabric(self.hass)
         self._cached_person = resolve_person_area_and_distance(
             self.hass, self._person_entity
         )
+        self._last_semantic_snapshot = self._build_person_semantic_snapshot(
+            self._cached_person[0], self._cached_person[1]
+        )
         self._fabric_unsub = fabric.register_occupancy_listener(self._handle_person_update)
         self.async_on_remove(self.detach_listeners)
         self.sync_coordinator_listeners(iter_coordinators(self.hass), notify=False)
+        self._on_added_to_hass()
+
+    @callback
+    def _on_added_to_hass(self) -> None:
+        """Subclass hook invoked after registration without overriding `async_added_to_hass`."""
 
     @callback
     def _handle_person_update(self) -> None:
-        """Write updated person location/distance state to Home Assistant."""
-        self._cached_person = resolve_person_area_and_distance(
-            self.hass, self._person_entity
-        )
+        """Write updated person location/distance state to Home Assistant when semantic fields change."""
+        res = resolve_person_area_and_distance(self.hass, self._person_entity)
+        self._cached_person = res
+        snap = self._build_person_semantic_snapshot(res[0], res[1])
+        cur_st = self.hass.states.get(self.entity_id) if self.entity_id else None
+        if (
+            snap is not None
+            and snap == self._last_semantic_snapshot
+            and cur_st is not None
+            and cur_st.state == snap[0]
+        ):
+            return
+        self._last_semantic_snapshot = snap
         self.async_write_ha_state()
 
 
@@ -625,7 +746,7 @@ class LatterPersonCurrentAreaSensor(_BaseLatterPersonSensor):
     """Exposes `sensor.latter_system_<person>_current_area` under the Latter System service device."""
 
     _attr_translation_key = "person_current_area"
-    _unrecorded_attributes = _PRESENCE_UNRECORDED_ATTRS
+    _unrecorded_attributes = PRESENCE_UNRECORDED_ATTRS
 
     def __init__(self, hass: HomeAssistant, person_entity: str) -> None:
         """Initialize person current area sensor."""
@@ -649,12 +770,21 @@ class LatterPersonCurrentFloorSensor(_BaseLatterPersonSensor):
     """Exposes `sensor.latter_system_<person>_current_floor` under the Latter System service device."""
 
     _attr_translation_key = "person_current_floor"
-    _unrecorded_attributes = _PRESENCE_UNRECORDED_ATTRS
+    _unrecorded_attributes = _FLOOR_UNRECORDED_ATTRS
 
     def __init__(self, hass: HomeAssistant, person_entity: str) -> None:
         """Initialize person current floor sensor."""
         super().__init__(hass, person_entity)
         self._attr_unique_id = f"{DOMAIN}_person_{self._person_slug}_current_floor"
+
+    def _build_person_semantic_snapshot(
+        self, _area_name: str, attrs: dict[str, Any]
+    ) -> tuple[Any, ...] | None:
+        return (
+            str(attrs["floor_name"]),
+            attrs.get("floor_id"),
+            attrs.get("is_home"),
+        )
 
     @property
     def native_value(self) -> str:
@@ -679,12 +809,24 @@ class LatterPersonBleDistanceSensor(_BaseLatterPersonSensor):
     _attr_device_class = SensorDeviceClass.DISTANCE
     _attr_state_class = SensorStateClass.MEASUREMENT
     _attr_suggested_display_precision = 1
-    _unrecorded_attributes = _PRESENCE_UNRECORDED_ATTRS
+    _unrecorded_attributes = PRESENCE_UNRECORDED_ATTRS
 
     def __init__(self, hass: HomeAssistant, person_entity: str) -> None:
         """Initialize person BLE distance sensor."""
         super().__init__(hass, person_entity)
         self._attr_unique_id = f"{DOMAIN}_person_{self._person_slug}_ble_distance"
+
+    def _build_person_semantic_snapshot(
+        self, _area_name: str, _attrs: dict[str, Any]
+    ) -> tuple[Any, ...] | None:
+        return None
+
+    @callback
+    def _on_added_to_hass(self) -> None:
+        """Subscribe to dedicated RSSI/distance updates when enabled."""
+        self._distance_unsub = get_ble_fabric(self.hass).register_distance_listener(
+            self._handle_person_update
+        )
 
     @property
     def native_value(self) -> float | None:
@@ -734,7 +876,7 @@ class LatterAreaOccupantsSensor(SensorEntity):
     _attr_has_entity_name = True
     _attr_should_poll = False
     _attr_translation_key = "area_occupants"
-    _unrecorded_attributes = _PRESENCE_UNRECORDED_ATTRS
+    _unrecorded_attributes = PRESENCE_UNRECORDED_ATTRS
 
     def __init__(
         self,
@@ -750,6 +892,18 @@ class LatterAreaOccupantsSensor(SensorEntity):
         self._attr_suggested_area = area_name
         self._attr_translation_placeholders = {"area_name": area_name}
         self._cached_occ: dict[str, Any] | None = None
+        self._added_to_hass: bool = False
+        self._last_semantic_snapshot: tuple[Any, ...] | None = None
+
+    def _build_semantic_snapshot(self, occ: dict[str, Any]) -> tuple[Any, ...]:
+        return (
+            bool(occ.get("is_occupied")),
+            self._area_name,
+            occ.get("floor_id"),
+            tuple(occ.get("occupant_names") or ()),
+            tuple(occ.get("occupied_by") or ()),
+            tuple(occ.get("persons") or ()),
+        )
 
     @callback
     def update_area_metadata(self, area_name: str) -> None:
@@ -757,7 +911,8 @@ class LatterAreaOccupantsSensor(SensorEntity):
         self._area_name = area_name
         self._attr_suggested_area = area_name
         self._attr_translation_placeholders = {"area_name": area_name}
-        if self.hass is not None:
+        if self._added_to_hass and self.enabled:
+            self._last_semantic_snapshot = self._build_semantic_snapshot(self._get_occ())
             self.async_write_ha_state()
 
     def _get_occ(self) -> dict[str, Any]:
@@ -781,16 +936,34 @@ class LatterAreaOccupantsSensor(SensorEntity):
     async def async_added_to_hass(self) -> None:
         """Subscribe to real-time updates from the shared Latter BLE Fabric."""
         await super().async_added_to_hass()
+        self._added_to_hass = True
+
+        @callback
+        def _mark_removed() -> None:
+            self._added_to_hass = False
+
+        self.async_on_remove(_mark_removed)
         fabric = get_ble_fabric(self.hass)
         self._cached_occ = fabric.get_area_occupancy(self._area_id)
+        self._last_semantic_snapshot = self._build_semantic_snapshot(self._cached_occ)
         self.async_on_remove(
             fabric.register_occupancy_listener(self._handle_occupancy_update)
         )
 
     @callback
     def _handle_occupancy_update(self) -> None:
-        """Push updated occupant state to Home Assistant."""
-        self._cached_occ = get_ble_fabric(self.hass).get_area_occupancy(self._area_id)
+        """Push updated occupant state to Home Assistant when recorded semantic fields change."""
+        occ = get_ble_fabric(self.hass).get_area_occupancy(self._area_id)
+        self._cached_occ = occ
+        snap = self._build_semantic_snapshot(occ)
+        cur_st = self.hass.states.get(self.entity_id) if self.entity_id else None
+        if (
+            snap == self._last_semantic_snapshot
+            and cur_st is not None
+            and cur_st.state == self.native_value
+        ):
+            return
+        self._last_semantic_snapshot = snap
         self.async_write_ha_state()
 
     @property

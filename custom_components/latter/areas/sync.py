@@ -54,7 +54,10 @@ def sync_esphome_device_area(
         if dev.area_id != norm_area:
             prev_area = str(dev.area_id or "")
             own_writes[esphome_device_id] = (norm_area or "", now_mono)
-            dev_reg.async_update_device(esphome_device_id, area_id=norm_area)
+            try:
+                dev_reg.async_update_device(esphome_device_id, area_id=norm_area)
+            finally:
+                own_writes.pop(esphome_device_id, None)
             record = {
                 "timestamp": dt_util.now().isoformat(timespec="seconds"),
                 "from_area": prev_area,
@@ -77,7 +80,10 @@ def sync_esphome_device_area(
             ) and child.area_id != norm_area:
                 prev_child = str(child.area_id or "")
                 own_writes[child.id] = (norm_area or "", now_mono)
-                dev_reg.async_update_device(child.id, area_id=norm_area)
+                try:
+                    dev_reg.async_update_device(child.id, area_id=norm_area)
+                finally:
+                    own_writes.pop(child.id, None)
                 if record is None:
                     record = {
                         "timestamp": dt_util.now().isoformat(timespec="seconds"),

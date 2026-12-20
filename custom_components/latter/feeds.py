@@ -258,13 +258,21 @@ def _parse_event_dict(
     }
 
 
+_WEATHER_FORECAST_DAILY_BIT: Final = 1
+_WEATHER_FORECAST_TWICE_DAILY_BIT: Final = 4
+
+
+class CalendarTransientError(Exception):
+    """Raised when every configured calendar source fails during a refresh."""
+
+
 async def _gather_calendar_events(
     hass: HomeAssistant,
     targets: list[str],
     start_iso: str,
     end_iso: str,
     now_local: datetime,
-) -> list[dict[str, Any]]:
+) -> tuple[list[dict[str, Any]], bool]:
     responses = await asyncio.gather(
         *(
             hass.services.async_call(
@@ -279,8 +287,10 @@ async def _gather_calendar_events(
         return_exceptions=True,
     )
     raw_events: list[dict[str, Any]] = []
+    failed_count = 0
     for cal_idx, (cal_id, resp) in enumerate(zip(targets, responses, strict=False)):
         if isinstance(resp, BaseException):
+            failed_count += 1
             _LOGGER.debug("calendar.get_events failed for %s: %s", cal_id, resp)
             continue
         cal_data = resp.get(cal_id) if isinstance(resp, dict) else None
@@ -292,7 +302,7 @@ async def _gather_calendar_events(
             if isinstance(ev, dict)
             and (parsed := _parse_event_dict(ev, cal_id, now_local, cal_idx=cal_idx)) is not None
         )
-    return raw_events
+    return raw_events, bool(targets) and failed_count == len(targets)
 
 
 async def async_fetch_raw_calendar_events(
@@ -300,6 +310,8 @@ async def async_fetch_raw_calendar_events(
     calendar_entities: list[str],
     days: int = _DEFAULT_AGENDA_DAYS,
     max_events: int = MAX_AGENDA_EVENTS,
+    *,
+    raise_on_all_failed: bool = False,
 ) -> tuple[ProtoRecords, list[dict[str, Any]]]:
     """Fetch and deduplicate upcoming events once across calendars for the entire Site."""
     targets = discover_calendars(hass, calendar_entities)[:CALENDAR_SOURCES_MAX]
@@ -311,9 +323,11 @@ async def async_fetch_raw_calendar_events(
     lookahead_days = max(1, min(int(days or _DEFAULT_AGENDA_DAYS), _MAX_LOOKAHEAD_DAYS))
     end_utc = now_utc + timedelta(days=lookahead_days)
 
-    raw_events = await _gather_calendar_events(
+    raw_events, all_failed = await _gather_calendar_events(
         hass, targets, now_utc.isoformat(), end_utc.isoformat(), now_local
     )
+    if all_failed and raise_on_all_failed:
+        raise CalendarTransientError("All configured calendar sources failed")
     raw_events.sort(key=lambda x: (x["start_dt"], x["summary"].lower(), x["calendar_id"]))
 
     seen: set[tuple[str, str]] = set()
@@ -416,10 +430,101 @@ def _parse_forecast_days(forecasts: list[dict[str, Any]]) -> list[dict[str, Any]
     return days
 
 
+def _parse_twice_daily_forecast_days(
+    forecasts: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    by_date: dict[str, dict[str, Any]] = {}
+    for item in forecasts:
+        raw_dt = str(item.get("datetime") or "").strip()
+        if (parsed := dt_util.parse_datetime(raw_dt)) is not None:
+            local_d = dt_util.as_local(parsed).date()
+        elif (parsed_d := dt_util.parse_date(raw_dt)) is not None:
+            local_d = parsed_d
+        else:
+            continue
+        key = local_d.isoformat()
+        bucket = by_date.setdefault(
+            key,
+            {
+                "day": DAY_ABBR[local_d.weekday()],
+                "condition": "",
+                "high": None,
+                "low": None,
+            },
+        )
+        is_daytime = item.get("is_daytime")
+        temp = _opt_float(item.get("temperature"))
+        templow = _opt_float(item.get("templow"))
+        cond = str(item.get("condition") or "")
+        if is_daytime is False:
+            if bucket["low"] is None:
+                bucket["low"] = temp if temp is not None else templow
+            if not bucket["condition"] and cond:
+                bucket["condition"] = cond
+        else:
+            if bucket["high"] is None and temp is not None:
+                bucket["high"] = temp
+            if bucket["low"] is None and templow is not None:
+                bucket["low"] = templow
+            if cond:
+                bucket["condition"] = cond
+    return list(by_date.values())
+
+
+def _weather_forecast_types_for_state(state_obj: Any) -> tuple[str, ...]:
+    raw_sf = state_obj.attributes.get("supported_features")
+    if raw_sf is None or isinstance(raw_sf, bool):
+        return ("daily", "twice_daily")
+    try:
+        sf = int(raw_sf)
+    except (TypeError, ValueError):
+        return ("daily", "twice_daily")
+    types: list[str] = []
+    if sf & _WEATHER_FORECAST_DAILY_BIT:
+        types.append("daily")
+    if sf & _WEATHER_FORECAST_TWICE_DAILY_BIT:
+        types.append("twice_daily")
+    return tuple(types) if types else ("daily",)
+
+
+async def _async_query_weather_forecasts(
+    hass: HomeAssistant, weather_entity: str, state_obj: Any
+) -> tuple[str, list[dict[str, Any]]]:
+    for fc_type in _weather_forecast_types_for_state(state_obj):
+        try:
+            resp = await hass.services.async_call(
+                "weather",
+                "get_forecasts",
+                {"entity_id": weather_entity, "type": fc_type},
+                blocking=True,
+                return_response=True,
+            )
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.debug(
+                "weather.get_forecasts(%s) failed for %s: %s",
+                fc_type,
+                weather_entity,
+                err,
+            )
+            continue
+        if isinstance(resp, dict):
+            entry_data = resp.get(weather_entity)
+            raw_fc = entry_data.get("forecast") if isinstance(entry_data, dict) else None
+            if isinstance(raw_fc, list):
+                items = [f for f in raw_fc if isinstance(f, dict)]
+                if items:
+                    return fc_type, items
+    return "daily", []
+
+
 async def async_fetch_weather_snapshot(
-    hass: HomeAssistant, weather_entity: str | None
+    hass: HomeAssistant,
+    weather_entity: str | None,
+    *,
+    fetch_forecasts: bool = True,
+    prev_forecasts: tuple[ProtoRecords, float | None, float | None] | None = None,
 ) -> tuple[ProtoRecords, dict[str, Any]] | None:
-    """Fetch the daily forecast with `weather.get_forecasts`; return `(forecast_5d, weather + sky)`."""
+    """Fetch the daily/twice-daily forecast with `weather.get_forecasts`; return `(forecast_5d, weather + sky)`."""
     sky = read_sun_and_moon_fields(hass)
     if not weather_entity:
         return ProtoRecords(), {
@@ -440,34 +545,39 @@ async def async_fetch_weather_snapshot(
 
     attrs = state_obj.attributes
     temp_unit = _resolve_hass_temp_unit(hass, attrs.get("temperature_unit"))
-    forecasts: list[dict[str, Any]] = []
-    try:
-        resp = await hass.services.async_call(
-            "weather",
-            "get_forecasts",
-            {"entity_id": weather_entity, "type": "daily"},
-            blocking=True,
-            return_response=True,
-        )
-    except Exception as err:  # noqa: BLE001
-        _LOGGER.debug("weather.get_forecasts failed for %s: %s", weather_entity, err)
+    fc_recs: ProtoRecords
+    today_high: float | None
+    today_low: float | None
+    if not fetch_forecasts and prev_forecasts is not None:
+        fc_recs, today_high, today_low = prev_forecasts
     else:
-        if isinstance(resp, dict):
-            entry_data = resp.get(weather_entity)
-            raw_fc = entry_data.get("forecast") if isinstance(entry_data, dict) else None
-            if isinstance(raw_fc, list):
-                forecasts = [f for f in raw_fc if isinstance(f, dict)]
+        fc_type, forecasts = await _async_query_weather_forecasts(
+            hass, weather_entity, state_obj
+        )
+        days = (
+            _parse_twice_daily_forecast_days(forecasts)
+            if fc_type == "twice_daily"
+            else _parse_forecast_days(forecasts)
+        )
+        if days:
+            fc_recs = forecast_records(days)
+            today_high = days[0].get("high")
+            today_low = days[0].get("low")
+        elif prev_forecasts is not None and prev_forecasts[0]:
+            fc_recs, today_high, today_low = prev_forecasts
+        else:
+            fc_recs = ProtoRecords()
+            today_high = None
+            today_low = None
 
-    days = _parse_forecast_days(forecasts)
-    today = days[0] if days else {}
-    return forecast_records(days), {
+    return fc_recs, {
         "condition": ha_value(state_obj.state),
         "temperature": _opt_float(attrs.get("temperature")),
         "humidity": _opt_float(attrs.get("humidity")),
         "wind_speed": _opt_float(attrs.get("wind_speed")),
         "wind_bearing": _opt_float(attrs.get("wind_bearing")),
-        "high": today.get("high"),
-        "low": today.get("low"),
+        "high": today_high,
+        "low": today_low,
         "temp_unit": temp_unit,
         **sky,
     }
@@ -547,7 +657,7 @@ async def async_fetch_calendar_window(
     start_local = datetime.combine(start_date, datetime.min.time(), tzinfo=tz)
     end_local = datetime.combine(max(start_date, end_date) + timedelta(days=1), datetime.min.time(), tzinfo=tz)
 
-    raw_events = await _gather_calendar_events(
+    raw_events, _all_failed = await _gather_calendar_events(
         hass,
         targets,
         start_local.astimezone(UTC).isoformat(),

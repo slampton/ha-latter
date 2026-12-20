@@ -281,14 +281,14 @@ async def test_outdated_firmware_repair_non_blocking_and_auto_clearing(
     assert coord.firmware_outdated is False
     assert iss_reg.async_get_issue(DOMAIN, issue_id) is None
 
-    # Re-trigger outdated issue, then verify unload auto-deletes it
+    # Re-trigger outdated issue, then verify unload preserves it across config-entry reloads ([B-4])
     await coord.async_handle_device_hello(
         boot_id="boot_downgraded",
         manifest_raw=json.dumps({"v": 2, "w": 466, "h": 466, "display": 1, "core_rev": old_rev}),
     )
     assert iss_reg.async_get_issue(DOMAIN, issue_id) is not None
     assert await hass.config_entries.async_unload(entry.entry_id) is True
-    assert iss_reg.async_get_issue(DOMAIN, issue_id) is None
+    assert iss_reg.async_get_issue(DOMAIN, issue_id) is not None
 
 
 async def test_reconnect_storm_deduplicated_across_rpc_receiver_and_device_hello(

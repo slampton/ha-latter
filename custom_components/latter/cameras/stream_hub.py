@@ -137,6 +137,7 @@ class LatterCameraStreamHub:
         self._ingests: dict[str, _CameraIngest] = {}
         self._subscribe_locks: dict[str, asyncio.Lock] = {}
         self._grid_producers: dict[_GridProducerKey, _GridProducer] = {}
+        self._grid_reservations: int = 0
         self._grid_locks: dict[_GridProducerKey, asyncio.Lock] = {}
         self._rtsp_output_dims: dict[tuple[str, int, int, str, int], tuple[int, int]] = {}
         self._device_stream_handles: dict[str, list[asyncio.Event]] = {}
@@ -511,44 +512,55 @@ class LatterCameraStreamHub:
         frame_profile: tuple[int, int, str, int],
     ) -> bool:
         recorded_dims = False
-        while not ingest.closed:
-            if ingest.restart_event.is_set():
-                return True
-            read_task = asyncio.create_task(stdout.read(FFMPEG_READ_CHUNK_BYTES))
-            restart_task = asyncio.create_task(ingest.restart_event.wait())
-            try:
-                done, _pending = await asyncio.wait(
-                    {read_task, restart_task},
-                    timeout=FFMPEG_READ_TIMEOUT_SECONDS,
-                    return_when=asyncio.FIRST_COMPLETED,
-                )
-            finally:
-                for p in (read_task, restart_task):
-                    if not p.done():
-                        p.cancel()
+        restart_task = asyncio.create_task(ingest.restart_event.wait())
+        try:
+            while not ingest.closed:
+                if ingest.restart_event.is_set():
+                    return True
+                read_task = asyncio.create_task(stdout.read(FFMPEG_READ_CHUNK_BYTES))
+                try:
+                    done, _pending = await asyncio.wait(
+                        {read_task, restart_task},
+                        timeout=FFMPEG_READ_TIMEOUT_SECONDS,
+                        return_when=asyncio.FIRST_COMPLETED,
+                    )
+                finally:
+                    if not read_task.done():
+                        read_task.cancel()
                         with contextlib.suppress(asyncio.CancelledError, Exception):
-                            await p
-            if not done:
-                _LOGGER.debug("RTSP FFmpeg read timeout for %s", ingest.entity_id)
-                return False
-            if restart_task in done and ingest.restart_event.is_set():
-                return True
-            chunk = (
-                read_task.result()
-                if read_task in done and not read_task.cancelled()
-                else b""
-            )
-            if not chunk:
-                return False
-            for frame in parser.feed(chunk):
-                if ingest.prime_task is not None and not ingest.prime_task.done():
-                    ingest.prime_task.cancel()
-                    ingest.prime_task = None
-                if not recorded_dims:
-                    self._record_rtsp_output_dims(ingest.entity_id, frame_profile, frame)
-                    recorded_dims = True
-                ingest.publish(frame, frame_profile, is_baseline_420=True)
-        return False
+                            await read_task
+                    elif not read_task.cancelled():
+                        read_task.exception()
+                if not done:
+                    _LOGGER.debug("RTSP FFmpeg read timeout for %s", ingest.entity_id)
+                    return False
+                if restart_task in done and ingest.restart_event.is_set():
+                    return True
+                chunk = (
+                    read_task.result()
+                    if read_task in done and not read_task.cancelled()
+                    else b""
+                )
+                if not chunk:
+                    return False
+                for frame in parser.feed(chunk):
+                    if ingest.prime_task is not None and not ingest.prime_task.done():
+                        ingest.prime_task.cancel()
+                        ingest.prime_task = None
+                    if not recorded_dims:
+                        self._record_rtsp_output_dims(
+                            ingest.entity_id, frame_profile, frame
+                        )
+                        recorded_dims = True
+                    ingest.publish(frame, frame_profile, is_baseline_420=True)
+            return False
+        finally:
+            if not restart_task.done():
+                restart_task.cancel()
+                with contextlib.suppress(asyncio.CancelledError, Exception):
+                    await restart_task
+            elif not restart_task.cancelled():
+                restart_task.exception()
 
     async def _async_run_rtsp_tier(
         self,
@@ -564,6 +576,7 @@ class LatterCameraStreamHub:
         try:
             proc = await asyncio.create_subprocess_exec(
                 *cmd,
+                stdin=asyncio.subprocess.DEVNULL,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.DEVNULL,
             )
@@ -886,6 +899,7 @@ class LatterCameraStreamHub:
         sub: _CameraSubscriber,
         wait_timeout_s: float,
         revoke_ev: asyncio.Event | None = None,
+        rev_task: asyncio.Task[bool] | None = None,
     ) -> bytes | None:
         ev = ingest.next_frame_event
         if revoke_ev is None:
@@ -902,19 +916,25 @@ class LatterCameraStreamHub:
                 return None
         else:
             ev_task = asyncio.create_task(ev.wait())
-            rev_task = asyncio.create_task(revoke_ev.wait())
+            owns_rev = rev_task is None
+            active_rev = rev_task if rev_task is not None else asyncio.create_task(revoke_ev.wait())
             try:
                 done, _pending = await asyncio.wait(
-                    {ev_task, rev_task},
+                    {ev_task, active_rev},
                     timeout=wait_timeout_s,
                     return_when=asyncio.FIRST_COMPLETED,
                 )
             finally:
-                for p in (ev_task, rev_task):
-                    if not p.done():
-                        p.cancel()
-                        with contextlib.suppress(asyncio.CancelledError, Exception):
-                            await p
+                if not ev_task.done():
+                    ev_task.cancel()
+                    with contextlib.suppress(asyncio.CancelledError, Exception):
+                        await ev_task
+                elif not ev_task.cancelled():
+                    ev_task.exception()
+                if owns_rev and not active_rev.done():
+                    active_rev.cancel()
+                    with contextlib.suppress(asyncio.CancelledError, Exception):
+                        await active_rev
             if revoke_ev.is_set():
                 return None
             if not done:
@@ -955,6 +975,7 @@ class LatterCameraStreamHub:
         min_interval = 1.0 / float(sub.fps)
         last_seq = 0
         last_emit = 0.0
+        rev_task = asyncio.create_task(revoke_ev.wait())
         try:
             while not ingest.closed and not revoke_ev.is_set():
                 if (
@@ -979,12 +1000,16 @@ class LatterCameraStreamHub:
                     raise CameraFetchError(str(ingest.latest_error)) from ingest.latest_error
 
                 keepalive = await self._async_wait_next_ingest_frame(
-                    ingest, sub, wait_timeout_s, revoke_ev=revoke_ev
+                    ingest, sub, wait_timeout_s, revoke_ev=revoke_ev, rev_task=rev_task
                 )
                 if keepalive is not None and not revoke_ev.is_set():
                     last_emit = time.monotonic()
                     yield keepalive
         finally:
+            if not rev_task.done():
+                rev_task.cancel()
+                with contextlib.suppress(asyncio.CancelledError, Exception):
+                    await rev_task
             self._unsubscribe(ingest, sub)
             self._unregister_stream_handle(device_id, revoke_ev)
 
@@ -1232,32 +1257,38 @@ class LatterCameraStreamHub:
                     producer.subscribers.add(token)
                     return producer, token
 
-                if len(self._grid_producers) >= _MAX_CONCURRENT_GRID_PRODUCERS:
+                if (
+                    len(self._grid_producers) + self._grid_reservations
+                ) >= _MAX_CONCURRENT_GRID_PRODUCERS:
                     raise CameraIngestLimitError(
                         f"Maximum concurrent grid streams ({_MAX_CONCURRENT_GRID_PRODUCERS}) reached"
                     )
 
-                quad_w, quad_h = compute_grid_ingest_size(out_w, out_h, fit_mode)
-                attached, limit_err = await self._async_subscribe_grid_slots(
-                    list(cams), (quad_w, quad_h, target_fps), fit_mode
-                )
-                active_ingests = [pair[0] for pair in attached if pair is not None]
-                if not active_ingests and limit_err is not None:
-                    raise limit_err
+                self._grid_reservations += 1
+                try:
+                    quad_w, quad_h = compute_grid_ingest_size(out_w, out_h, fit_mode)
+                    attached, limit_err = await self._async_subscribe_grid_slots(
+                        list(cams), (quad_w, quad_h, target_fps), fit_mode
+                    )
+                    active_ingests = [pair[0] for pair in attached if pair is not None]
+                    if not active_ingests and limit_err is not None:
+                        raise limit_err
 
-                producer = _GridProducer(
-                    key=key,
-                    cams=cams,
-                    labels=labels,
-                    out_w=out_w,
-                    out_h=out_h,
-                    fps=target_fps,
-                    fit_mode=fit_mode,
-                    stale_after_s=stale_after_s,
-                    attached=attached,
-                )
-                producer.subscribers.add(token)
-                self._grid_producers[key] = producer
+                    producer = _GridProducer(
+                        key=key,
+                        cams=cams,
+                        labels=labels,
+                        out_w=out_w,
+                        out_h=out_h,
+                        fps=target_fps,
+                        fit_mode=fit_mode,
+                        stale_after_s=stale_after_s,
+                        attached=attached,
+                    )
+                    producer.subscribers.add(token)
+                    self._grid_producers[key] = producer
+                finally:
+                    self._grid_reservations -= 1
                 producer.task = self.hass.async_create_background_task(
                     self._async_run_grid_producer(producer),
                     name=f"latter_camera_grid_{out_w}x{out_h}_{len(cams)}",
@@ -1372,6 +1403,7 @@ class LatterCameraStreamHub:
         producer: _GridProducer,
         wait_timeout_s: float,
         revoke_ev: asyncio.Event | None = None,
+        rev_task: asyncio.Task[bool] | None = None,
     ) -> bytes | None:
         ev = producer.next_frame_event
         if revoke_ev is None:
@@ -1385,19 +1417,25 @@ class LatterCameraStreamHub:
                 return None
         else:
             ev_task = asyncio.create_task(ev.wait())
-            rev_task = asyncio.create_task(revoke_ev.wait())
+            owns_rev = rev_task is None
+            active_rev = rev_task if rev_task is not None else asyncio.create_task(revoke_ev.wait())
             try:
                 done, _pending = await asyncio.wait(
-                    {ev_task, rev_task},
+                    {ev_task, active_rev},
                     timeout=wait_timeout_s,
                     return_when=asyncio.FIRST_COMPLETED,
                 )
             finally:
-                for p in (ev_task, rev_task):
-                    if not p.done():
-                        p.cancel()
-                        with contextlib.suppress(asyncio.CancelledError, Exception):
-                            await p
+                if not ev_task.done():
+                    ev_task.cancel()
+                    with contextlib.suppress(asyncio.CancelledError, Exception):
+                        await ev_task
+                elif not ev_task.cancelled():
+                    ev_task.exception()
+                if owns_rev and not active_rev.done():
+                    active_rev.cancel()
+                    with contextlib.suppress(asyncio.CancelledError, Exception):
+                        await active_rev
             if revoke_ev.is_set():
                 return None
             if not done:
@@ -1439,6 +1477,7 @@ class LatterCameraStreamHub:
             self._unregister_stream_handle(device_id, revoke_ev)
             raise
         last_seq = 0
+        rev_task = asyncio.create_task(revoke_ev.wait())
         try:
             while not producer.closed and not revoke_ev.is_set():
                 if producer.latest_seq > last_seq and producer.latest_frame is not None:
@@ -1450,11 +1489,15 @@ class LatterCameraStreamHub:
                         str(producer.latest_error)
                     ) from producer.latest_error
                 keepalive = await self._async_wait_next_grid_frame(
-                    producer, wait_timeout_s, revoke_ev=revoke_ev
+                    producer, wait_timeout_s, revoke_ev=revoke_ev, rev_task=rev_task
                 )
                 if keepalive is not None and not revoke_ev.is_set():
                     yield keepalive
         finally:
+            if not rev_task.done():
+                rev_task.cancel()
+                with contextlib.suppress(asyncio.CancelledError, Exception):
+                    await rev_task
             await self._async_unsubscribe_grid(producer, token)
             self._unregister_stream_handle(device_id, revoke_ev)
 

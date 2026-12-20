@@ -362,7 +362,8 @@ async def test_doorbell_intercom_talk_reply_restore_and_task_fallbacks(
             await async_execute_doorbell_intercom(
                 hass, coord, action="listen_start", camera_entity="camera.front_door"
             )
-            assert coord.doorbell_talk_state == "listening"
+            # Failed play_media rolls doorbell_talk_state back to idle instead of stranding listening ([A-18])
+            assert coord.doorbell_talk_state == "idle"
         finally:
             mock_service(
                 hass,
@@ -400,7 +401,11 @@ async def test_doorbell_intercom_talk_reply_restore_and_task_fallbacks(
         with monkeypatch.context() as mp:
             mp.setattr(doorbell_mod.asyncio, "sleep", _gated_sleep)
 
-            # Talk while listening -> boosts door speaker, speaks with `... ` lead-in
+            # Start listening cleanly with play_media restored, then talk while listening -> boosts door speaker, speaks with `... ` lead-in
+            await async_execute_doorbell_intercom(
+                hass, coord, action="listen_start", camera_entity="camera.front_door"
+            )
+            assert coord.doorbell_talk_state == "listening"
             await async_execute_doorbell_intercom(
                 hass,
                 coord,

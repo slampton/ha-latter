@@ -684,6 +684,14 @@ def resolve_active_area_entry(coordinator: Any) -> ar.AreaEntry | None:
         )
         esp_default = str(esp_dev.area_id or "").strip() if esp_dev else ""
     ble_tracker = coordinator.ble_tracker
+    if (
+        not coordinator.is_ble_tag
+        and coordinator.native_ble_tracking_enabled
+        and coordinator.ble_auto_switch_enabled
+        and ble_tracker is not None
+        and ble_tracker.is_away
+    ):
+        return None
     ble_area_id = (
         ble_tracker.current_area_id
         if (coordinator.native_ble_tracking_enabled and ble_tracker is not None)
@@ -703,13 +711,37 @@ def resolve_active_area_entry(coordinator: Any) -> ar.AreaEntry | None:
 
 
 _FRESH_PERSON_BLE_WINDOW_S: Final = 30.0
+_RECENT_PHONE_SWITCH_WINDOW_S: Final = 60.0
+_STALE_WEARABLE_SWITCH_WINDOW_S: Final = 300.0
 _PERSON_CARRY_RANK_FALLBACK: Final = 2
+_CARRY_RANK_PHONE: Final = 4
+_CARRY_RANK_WEARABLE: Final = 5
 _RSSI_BUCKET_STEP_DB: Final = 3.0
 _MISSING_RSSI_BUCKET: Final = -40
 
 
+def _effective_person_carry_rank(
+    coord: Any,
+    now_mono: float,
+    *,
+    last_switch: float,
+    has_recent_phone_switch: bool,
+) -> int:
+    carry_rank = int(getattr(coord, "person_carry_rank", _PERSON_CARRY_RANK_FALLBACK))
+    if (
+        carry_rank >= _CARRY_RANK_WEARABLE
+        and has_recent_phone_switch
+        and (last_switch <= 0.0 or (now_mono - last_switch) > _STALE_WEARABLE_SWITCH_WINDOW_S)
+    ):
+        return _CARRY_RANK_PHONE - 1
+    return carry_rank
+
+
 def _person_coordinator_sort_key(
-    coord: Any, now_mono: float
+    coord: Any,
+    now_mono: float,
+    *,
+    has_recent_phone_switch: bool = False,
 ) -> tuple[bool, bool, int, float, float, int, str]:
     """Build deterministic carry-priority sort key preventing multi-device 1 Hz ping-pong."""
     bt = getattr(coord, "ble_tracker", None)
@@ -725,11 +757,16 @@ def _person_coordinator_sort_key(
         and (now_mono - last_pkt) <= _FRESH_PERSON_BLE_WINDOW_S
     )
     has_area = bool(coord.get_current_area_and_distance()[1].get("area_id"))
-    carry_rank = int(getattr(coord, "person_carry_rank", _PERSON_CARRY_RANK_FALLBACK))
     last_switch = (
         float(getattr(bt, "last_switch_monotonic", 0.0) or 0.0)
         if bt is not None
         else 0.0
+    )
+    carry_rank = _effective_person_carry_rank(
+        coord,
+        now_mono,
+        last_switch=last_switch,
+        has_recent_phone_switch=has_recent_phone_switch,
     )
     win_rssi = getattr(bt, "winning_rssi", None) if bt is not None else None
     rssi_bucket = (
@@ -767,12 +804,34 @@ def resolve_person_primary_coordinator(
     ]
     if not p_coords:
         return None
-    home_coords = [c for c in p_coords if not c.is_device_away()]
-    pool = home_coords if home_coords else p_coords
+    carried_coords = [
+        c
+        for c in p_coords
+        if not bool(getattr(c, "is_stationary", False))
+        and not bool(getattr(c, "is_usb_docked", False))
+    ]
+    if carried_coords and all(c.is_device_away() for c in carried_coords):
+        pool = carried_coords
+    else:
+        home_coords = [c for c in p_coords if not c.is_device_away()]
+        pool = home_coords if home_coords else p_coords
     if len(pool) == 1:
         return pool[0]
     now_mono = time.monotonic()
-    return max(pool, key=lambda c: _person_coordinator_sort_key(c, now_mono))
+    has_recent_phone_switch = any(
+        int(getattr(c, "person_carry_rank", 0)) == _CARRY_RANK_PHONE
+        and (bt := getattr(c, "ble_tracker", None)) is not None
+        and float(getattr(bt, "last_switch_monotonic", 0.0) or 0.0) > 0.0
+        and (now_mono - float(getattr(bt, "last_switch_monotonic", 0.0) or 0.0))
+        <= _RECENT_PHONE_SWITCH_WINDOW_S
+        for c in pool
+    )
+    return max(
+        pool,
+        key=lambda c: _person_coordinator_sort_key(
+            c, now_mono, has_recent_phone_switch=has_recent_phone_switch
+        ),
+    )
 
 
 def resolve_person_area_and_distance(

@@ -13,6 +13,7 @@ from homeassistant.helpers import area_registry as ar, entity_registry as er
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
+from .const import PRESENCE_UNRECORDED_ATTRS
 from .coordinator import LatterCoordinator
 from .hub_registry import (
     LatterSystemHub,
@@ -57,6 +58,13 @@ def _handle_area_occupancy_registry_change(
         return
     if action == "create":
         if area_id in tracking.created_areas:
+            return
+        active_areas = (
+            get_ble_proxy_area_ids(hass)
+            | get_ble_signature_area_ids(hass)
+            | get_sensor_presence_area_ids(hass)
+        )
+        if active_areas and area_id not in active_areas:
             return
         area_entry = ar.async_get(hass).async_get_area(area_id)
         if area_entry is None:
@@ -178,17 +186,7 @@ class LatterAreaOccupancyBinarySensor(BinarySensorEntity):
     _attr_should_poll = False
     _attr_device_class = BinarySensorDeviceClass.OCCUPANCY
     _attr_translation_key = "area_occupancy"
-    _unrecorded_attributes = frozenset(
-        {
-            "distance_m",
-            "rssi",
-            "raw_rssi",
-            "winning_rssi",
-            "closest_distance_m",
-            "confidence_pct",
-            "ref_power_dbm",
-        }
-    )
+    _unrecorded_attributes = PRESENCE_UNRECORDED_ATTRS
 
     def __init__(
         self,
@@ -204,6 +202,19 @@ class LatterAreaOccupancyBinarySensor(BinarySensorEntity):
         self._attr_suggested_area = area_name
         self._attr_translation_placeholders = {"area_name": area_name}
         self._cached_occ: dict[str, Any] | None = None
+        self._added_to_hass: bool = False
+        self._last_semantic_snapshot: tuple[Any, ...] | None = None
+
+    def _build_semantic_snapshot(self, occ: dict[str, Any]) -> tuple[Any, ...]:
+        return (
+            bool(occ.get("is_occupied")),
+            self._area_name,
+            occ.get("floor_id"),
+            int(occ.get("tracker_count") or 0),
+            tuple(occ.get("occupied_by") or ()),
+            tuple(occ.get("occupant_names") or ()),
+            tuple(occ.get("persons") or ()),
+        )
 
     @callback
     def update_area_metadata(self, area_name: str) -> None:
@@ -211,7 +222,8 @@ class LatterAreaOccupancyBinarySensor(BinarySensorEntity):
         self._area_name = area_name
         self._attr_suggested_area = area_name
         self._attr_translation_placeholders = {"area_name": area_name}
-        if self.hass is not None:
+        if self._added_to_hass and self.enabled:
+            self._last_semantic_snapshot = self._build_semantic_snapshot(self._get_occ())
             self.async_write_ha_state()
 
     def _get_occ(self) -> dict[str, Any]:
@@ -230,8 +242,16 @@ class LatterAreaOccupancyBinarySensor(BinarySensorEntity):
     async def async_added_to_hass(self) -> None:
         """Subscribe to real-time updates from the shared Latter BLE Fabric."""
         await super().async_added_to_hass()
+        self._added_to_hass = True
+
+        @callback
+        def _mark_removed() -> None:
+            self._added_to_hass = False
+
+        self.async_on_remove(_mark_removed)
         fabric = get_ble_fabric(self.hass)
         self._cached_occ = fabric.get_area_occupancy(self._area_id)
+        self._last_semantic_snapshot = self._build_semantic_snapshot(self._cached_occ)
         self.async_on_remove(
             fabric.register_occupancy_listener(self._handle_occupancy_update)
         )
@@ -243,8 +263,19 @@ class LatterAreaOccupancyBinarySensor(BinarySensorEntity):
 
     @callback
     def _handle_occupancy_update(self) -> None:
-        """Push updated occupancy state to Home Assistant."""
-        self._cached_occ = get_ble_fabric(self.hass).get_area_occupancy(self._area_id)
+        """Push updated occupancy state to Home Assistant when recorded semantic fields change."""
+        occ = get_ble_fabric(self.hass).get_area_occupancy(self._area_id)
+        self._cached_occ = occ
+        snap = self._build_semantic_snapshot(occ)
+        expected_state = "on" if occ.get("is_occupied") else "off"
+        cur_st = self.hass.states.get(self.entity_id) if self.entity_id else None
+        if (
+            snap == self._last_semantic_snapshot
+            and cur_st is not None
+            and cur_st.state == expected_state
+        ):
+            return
+        self._last_semantic_snapshot = snap
         self.async_write_ha_state()
 
     @property

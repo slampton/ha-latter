@@ -786,15 +786,20 @@ async def test_optimistic_favorite_double_tap_pops_override(
     coord.apply_active_speaker_change("media_player.ma_fav_spk", persist=False)
     mock_service(hass, "button", "press")
 
-    try:
-        await coord.async_execute_media_command(
-            "favorite_toggle", speaker="media_player.ma_fav_spk"
-        )
-        assert coord.media_favorite_overrides["library://track/77"] == (False, True)
+    from unittest.mock import AsyncMock, patch
 
-        await coord.async_execute_media_command(
-            "favorite_toggle", speaker="media_player.ma_fav_spk"
-        )
-        assert "library://track/77" not in coord.media_favorite_overrides
+    from custom_components.latter.media import playback as playback_mod
+
+    try:
+        with patch.object(playback_mod, "async_set_favorite", AsyncMock(return_value=True)):
+            await coord.async_execute_media_command(
+                "favorite_toggle", speaker="media_player.ma_fav_spk"
+            )
+            assert coord.media_favorite_overrides["library://track/77"] == (False, True)
+
+            await coord.async_execute_media_command(
+                "favorite_toggle", speaker="media_player.ma_fav_spk"
+            )
+            assert "library://track/77" not in coord.media_favorite_overrides
     finally:
         clear_ma_counterpart_cache(hass)

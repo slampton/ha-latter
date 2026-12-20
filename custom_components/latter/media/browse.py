@@ -851,6 +851,7 @@ async def async_browse_media_items(
     fallback_album: str = "",
     *,
     offset: int = 0,
+    limit: int = 50,
 ) -> list[dict[str, Any]]:
     """Execute the requested browse mode and return a flat list of slot dicts."""
     mode = mode.strip().lower()
@@ -864,7 +865,11 @@ async def async_browse_media_items(
 
     if mode == "active_queue":
         return await _browse_active_queue(
-            hass, speaker, current_title, limit=50, offset=max(0, safe_int(offset, 0))
+            hass,
+            speaker,
+            current_title,
+            limit=max(1, safe_int(limit, 50)),
+            offset=max(0, safe_int(offset, 0)),
         )
 
     config_entry_id = get_ma_config_entry_id(hass)

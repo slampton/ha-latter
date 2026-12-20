@@ -6,6 +6,7 @@ import logging
 import math
 from typing import Any, Final
 
+from homeassistant.components.climate.const import ClimateEntityFeature
 from homeassistant.components.lock.const import LockEntityFeature
 from homeassistant.const import (
     ATTR_ENTITY_ID,
@@ -19,7 +20,7 @@ from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from ..const import CONF_ALARM_ENTITY, DOMAIN
 from ..hub_registry import peek_global_config
 from ..media.playback import async_execute_volume_action
-from ..protocol_policy import is_valid_pin_digits
+from ..protocol_policy import is_valid_pin_digits, normalize_effective_area_action
 from .curation import get_entity_level, get_home_alarm_summary
 
 _LOGGER = logging.getLogger(__name__)
@@ -34,20 +35,6 @@ _MAX_WATER_HEATER_TEMP: Final = 80.0
 _DEFAULT_HUMIDIFIER_BASE: Final = 50
 _HUMIDIFIER_STEP: Final = 5
 _LEVEL_STEP: Final = 10
-
-_LEVEL_CAPABLE_DOMAINS: Final[frozenset[str]] = frozenset(
-    {
-        "light",
-        "cover",
-        "fan",
-        "media_player",
-        "humidifier",
-        "water_heater",
-        "climate",
-        "number",
-        "input_number",
-    }
-)
 
 _STEP_LEVEL_DOMAINS: Final[frozenset[str]] = frozenset(
     {
@@ -372,11 +359,13 @@ async def _execute_climate_toggle(
     blocking: bool,
 ) -> None:
     entity_id = state_obj.entity_id
-    if hass.services.has_service("climate", "toggle"):
-        await hass.services.async_call(
-            "climate", "toggle", {ATTR_ENTITY_ID: entity_id}, blocking=blocking
-        )
-    elif state_obj.state == "off":
+    feats = int(state_obj.attributes.get("supported_features") or 0)
+    if state_obj.state == "off":
+        if feats & int(ClimateEntityFeature.TURN_ON):
+            await hass.services.async_call(
+                "climate", "turn_on", {ATTR_ENTITY_ID: entity_id}, blocking=blocking
+            )
+            return
         active_modes = [m for m in hvac_modes_low if m != "off"]
         if active_modes:
             await hass.services.async_call(
@@ -389,6 +378,10 @@ async def _execute_climate_toggle(
             await hass.services.async_call(
                 "climate", "turn_on", {ATTR_ENTITY_ID: entity_id}, blocking=blocking
             )
+    elif feats & int(ClimateEntityFeature.TURN_OFF):
+        await hass.services.async_call(
+            "climate", "turn_off", {ATTR_ENTITY_ID: entity_id}, blocking=blocking
+        )
     elif "off" in hvac_modes_low:
         await hass.services.async_call(
             "climate",
@@ -445,8 +438,9 @@ async def _try_climate_action(
             )
         return True
     if action == "turn_on":
+        feats = int(state_obj.attributes.get("supported_features") or 0)
         active_modes = [m for m in hvac_modes_low if m != "off"]
-        if active_modes and not hass.services.has_service("climate", "turn_on"):
+        if active_modes and not (feats & int(ClimateEntityFeature.TURN_ON)):
             await hass.services.async_call(
                 "climate",
                 "set_hvac_mode",
@@ -729,24 +723,9 @@ async def _execute_generic_domain_action(
 def _normalize_effective_action(
     domain: str, norm_action: str, level: float | None
 ) -> str:
-    if not norm_action:
-        if domain in ("alarm_control_panel", "lock"):
-            return ""
-        return "set_level" if level is not None else "toggle"
-    if level is not None:
-        if norm_action == "set_value" and domain in _LEVEL_CAPABLE_DOMAINS:
-            return "set_level"
-        if norm_action == "set_volume" and domain == "media_player":
-            return "set_level"
-        if norm_action == "set_temperature" and domain == "water_heater":
-            return "set_level"
-        if norm_action in ("turn_on", "open", "open_cover") and domain in (
-            "light",
-            "fan",
-            "cover",
-        ):
-            return "set_level"
-    return norm_action
+    return normalize_effective_area_action(
+        domain, norm_action, has_level=(level is not None)
+    )
 
 
 _MEDIA_TRANSPORT_ACTIONS: Final[frozenset[str]] = frozenset(

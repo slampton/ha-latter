@@ -58,7 +58,7 @@ _HA_FEATURE_PAUSE: Final[int] = 1
 _HA_FEATURE_SEEK: Final[int] = 2
 _HA_FEATURE_PREVIOUS_TRACK: Final[int] = 16
 _HA_FEATURE_NEXT_TRACK: Final[int] = 32
-_HA_FEATURE_SHUFFLE_SET: Final[int] = 16384
+_HA_FEATURE_SHUFFLE_SET: Final[int] = 32768
 _HA_FEATURE_REPEAT_SET: Final[int] = 262144
 _HA_FEATURE_GROUPING: Final[int] = 524288
 _CACHE_TTL_S: Final[float] = 0.15
@@ -265,6 +265,10 @@ def _apply_transfer_and_idle_fallbacks(
             STATE_OFF,
         ):
             snap.state = STATE_PLAYING
+            if hasattr(coordinator, "schedule_transfer_spinup_refresh"):
+                coordinator.schedule_transfer_spinup_refresh(
+                    (coordinator.transfer_hold_spinup_until - now_m) + 0.05
+                )
 
     in_transfer_window = bool(now_m < float(coordinator.transfer_hold_until))
     if in_transfer_window:

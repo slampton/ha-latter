@@ -23,7 +23,7 @@ STUDIO_REV: Final[int] = 72
 if int(STUDIO_CONTRACT["studio_rev"]) != STUDIO_REV:
     raise RuntimeError("const.py STUDIO_REV is out of sync with studio_contract.json")
 
-MIN_FIRMWARE_CORE_REV: Final = 2026121803
+MIN_FIRMWARE_CORE_REV: Final = 2026121901
 LATTER_RPC_EVENT_TYPE: Final = "esphome.latter_rpc"
 LATTER_RPC_PAYLOAD_KEY: Final = "p"
 PLATFORMS: Final[tuple[str, ...]] = (
@@ -39,6 +39,29 @@ PLATFORMS: Final[tuple[str, ...]] = (
 
 STORAGE_VERSION: Final = 1
 STORAGE_KEY_PREFIX: Final = "latter.runtime"
+
+# Single-owner set of volatile RF and sensor-fusion attributes excluded from SQLite Recorder
+PRESENCE_UNRECORDED_ATTRS: Final[frozenset[str]] = frozenset(
+    {
+        "distance_m",
+        "rssi",
+        "raw_rssi",
+        "winning_rssi",
+        "closest_distance_m",
+        "confidence_pct",
+        "ref_power_dbm",
+        "last_seen",
+        "area_last_seen",
+        "closest_proxy",
+        "match_method",
+        "active_sensors",
+        "unavailable_sensors",
+        "closest_device",
+        "ble_occupied",
+        "sensor_occupied",
+        "fusion_mode",
+    }
+)
 
 # Config subentry types: an ESPHome Latter device, or a Studio-adopted BLE tag (phone, watch, tag)
 SUBENTRY_DEVICE: Final = "device"

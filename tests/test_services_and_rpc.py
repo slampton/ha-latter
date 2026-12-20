@@ -451,8 +451,8 @@ async def test_rpc_slots_calendar_window_and_crud_edge_cases(
     )
     assert len(created_svc_calls) == 1
     assert created_svc_calls[0]["entity_id"] == "calendar.site_schedule"
-    assert created_svc_calls[0]["start_date_time"] == "2026-11-22 10:00:00"
-    assert created_svc_calls[0]["end_date_time"] == "2026-11-22 11:00:00"
+    assert str(created_svc_calls[0]["start_date_time"]).startswith("2026-11-22T10:00:00")
+    assert str(created_svc_calls[0]["end_date_time"]).startswith("2026-11-22T11:00:00")
     assert created_svc_calls[0]["location"] == "Main Hall"
 
     # Invalid rrule raises ServiceValidationError

@@ -17,6 +17,7 @@ from .models import (
     IMAGE_SUFFIXES,
     MAX_COLLECTION_NAME_LEN,
     MAX_COLLECTIONS,
+    MAX_LIBRARY_PHOTOS,
     MAX_MEDIA_IMPORT_BATCH,
     MAX_WALLPAPER_UPLOAD_BYTES,
     PhotoCollectionRecord,
@@ -411,6 +412,14 @@ def _commit_media_pass_locked(
             continue
         if opt_staged is None:
             unstaged_retry.append(item)
+            continue
+        if len(new_photos) >= MAX_LIBRARY_PHOTOS:
+            commit_failures.append(
+                {
+                    "path": relpath,
+                    "error": f"Photo library is full (maximum {MAX_LIBRARY_PHOTOS} photos)",
+                }
+            )
             continue
 
         photo_id, out_name = mint_unique_photo_id(resolved.stem, new_photos)

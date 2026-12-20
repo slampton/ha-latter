@@ -190,7 +190,8 @@ async def test_navigate_single_device_wake_bedtime_and_validation(
     assert exc_off.value.translation_key == "device_offline_or_sleeping"
 
     assert await hass.config_entries.async_unload(entry.entry_id) is True
-    assert not hass.services.has_service(DOMAIN, SERVICE_NAVIGATE)
+    # Integration-level services stay registered across config-entry reloads ([B-4])
+    assert hass.services.has_service(DOMAIN, SERVICE_NAVIGATE) is True
 
 
 @pytest.mark.asyncio

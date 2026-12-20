@@ -148,21 +148,32 @@ def get_tracked_fusion_entity_ids(hass: HomeAssistant) -> set[str]:
 
     global_cfg = peek_global_config(hass)
     fusion_map = global_cfg.get(CONF_AREA_FUSION_CONFIG, {})
+    ble_only_areas: set[str] = set()
+    explicit_areas: set[str] = set()
 
     if isinstance(fusion_map, dict):
-        for cfg in fusion_map.values():
-            if not isinstance(cfg, dict) or not isinstance(cfg.get("sensors"), list):
+        for aid, cfg in fusion_map.items():
+            if not isinstance(cfg, dict):
                 continue
-            for raw_s in cfg["sensors"]:
-                eid = str(raw_s or "").strip()
-                if not eid.startswith("binary_sensor."):
-                    continue
-                entry = ent_reg.async_get(eid)
-                st = hass.states.get(eid)
-                if not _is_latter_own_area_sensor(entry, st):
-                    tracked.add(eid)
+            mode = str(cfg.get("mode") or "").strip().lower()
+            if mode == "ble_only":
+                ble_only_areas.add(str(aid))
+                continue
+            raw_sensors = cfg.get("sensors")
+            if isinstance(raw_sensors, list) and raw_sensors:
+                explicit_areas.add(str(aid))
+                for raw_s in raw_sensors:
+                    eid = str(raw_s or "").strip()
+                    if not eid.startswith("binary_sensor."):
+                        continue
+                    entry = ent_reg.async_get(eid)
+                    st = hass.states.get(eid)
+                    if not _is_latter_own_area_sensor(entry, st):
+                        tracked.add(eid)
 
     for area in area_reg.async_list_areas():
+        if area.id in ble_only_areas or area.id in explicit_areas:
+            continue
         for eid in _area_candidate_binary_sensors(hass, area.id):
             entry = ent_reg.async_get(eid)
             st = hass.states.get(eid)

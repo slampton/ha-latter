@@ -513,15 +513,19 @@ async def async_handle_device_hello(
             if parsed is not None
             else False
         )
-        prefs_merged = merge_prefs(dev_seq, incoming_prefs)
-        if autodetect_applied:
-            await coord.async_apply_options()
-            if prefs_merged:
+        try:
+            prefs_merged = merge_prefs(dev_seq, incoming_prefs)
+            if autodetect_applied:
+                await coord.async_apply_options()
+                if prefs_merged:
+                    get_ble_fabric(coord.hass).notify_occupancy_listeners()
+            elif prefs_merged:
+                coord.sync_ble_tracker()
+                mark_options_applied()
                 get_ble_fabric(coord.hass).notify_occupancy_listeners()
-        elif prefs_merged:
-            coord.sync_ble_tracker()
-            mark_options_applied()
-            get_ble_fabric(coord.hass).notify_occupancy_listeners()
+        finally:
+            if autodetect_applied:
+                coord.clear_update_listener_suppression()
 
         invalidate_prefs_cache()
         coord.schedule_persist_runtime_state()
@@ -578,6 +582,7 @@ async def async_update_device_prefs(
         if not cleaned and not force_bump and not ack_echo:
             return {}
         prev_seq = coord.prefs_seq
+        needs_apply = False
         if cleaned:
             needs_apply = CONF_NATIVE_BLE_TRACKING in cleaned
             coord.update_device_config(
@@ -586,30 +591,34 @@ async def async_update_device_prefs(
                 mark_applied=not needs_apply,
                 defer_apply=needs_apply,
             )
-        if (force_bump and coord.prefs_seq == prev_seq) or (
-            min_next_seq is not None and coord.prefs_seq < min_next_seq
-        ):
-            target_seq = max(
-                coord.prefs_seq + (1 if coord.prefs_seq == prev_seq else 0),
-                min_next_seq or 1,
-            )
-            coord.prefs_seq = max(1, target_seq)
-            for key in cleaned:
-                coord.prefs_key_seq[key] = coord.prefs_seq
+        try:
+            if (force_bump and coord.prefs_seq == prev_seq) or (
+                min_next_seq is not None and coord.prefs_seq < min_next_seq
+            ):
+                target_seq = max(
+                    coord.prefs_seq + (1 if coord.prefs_seq == prev_seq else 0),
+                    min_next_seq or 1,
+                )
+                coord.prefs_seq = max(1, target_seq)
+                for key in cleaned:
+                    coord.prefs_key_seq[key] = coord.prefs_seq
+                invalidate_prefs_cache()
+                coord.schedule_persist_runtime_state()
             invalidate_prefs_cache()
-            coord.schedule_persist_runtime_state()
-        invalidate_prefs_cache()
-        if ack_echo:
-            on_ack_echo()
-        if "screensaver_mode" in cleaned or "screensaver_style" in cleaned:
-            coord.bind_screensaver_cycle_timer()
-        if CONF_NATIVE_BLE_TRACKING in cleaned:
-            await coord.async_apply_options()
-            coord.async_update_listeners()
-        else:
-            mark_options_applied()
-            coord.async_update_listeners()
-            coord.async_notify_listeners()
+            if ack_echo:
+                on_ack_echo()
+            if "screensaver_mode" in cleaned or "screensaver_style" in cleaned:
+                coord.bind_screensaver_cycle_timer()
+            if needs_apply:
+                await coord.async_apply_options()
+                coord.async_update_listeners()
+            else:
+                mark_options_applied()
+                coord.async_update_listeners()
+                coord.async_notify_listeners()
+        finally:
+            if needs_apply:
+                coord.clear_update_listener_suppression()
         return cleaned
 
 

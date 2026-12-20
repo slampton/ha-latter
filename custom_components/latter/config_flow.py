@@ -10,6 +10,7 @@ from __future__ import annotations
 from typing import Any
 
 from homeassistant.config_entries import (
+    SOURCE_INTEGRATION_DISCOVERY,
     ConfigEntry,
     ConfigFlow,
     ConfigFlowResult,
@@ -398,16 +399,23 @@ def _build_schema(
 
 
 def _abort_competing_flows(
-    hass: HomeAssistant, target_uid: str, keep_flow_id: str | None = None
+    hass: HomeAssistant,
+    target_uid: str,
+    keep_flow_id: str | None = None,
+    *,
+    abort_all_discovery: bool = False,
 ) -> None:
-    """Abort background discovery flows for the same device when the user submits a setup flow."""
+    """Abort background discovery flows when the user submits a setup flow."""
     for flow in list(hass.config_entries.flow.async_progress_by_handler(DOMAIN)):
         fid = flow.get("flow_id")
         if not fid or fid == keep_flow_id:
             continue
         ctx = flow.get("context") or {}
-        if flow.get("step_id") is None or (
-            ctx.get("unique_id") == target_uid and ctx.get("source") != "user"
+        is_discovery = ctx.get("source") == SOURCE_INTEGRATION_DISCOVERY
+        if (
+            flow.get("step_id") is None
+            or (abort_all_discovery and is_discovery)
+            or (ctx.get("unique_id") == target_uid and ctx.get("source") != "user")
         ):
             hass.config_entries.flow.async_abort(fid)
 
@@ -494,7 +502,9 @@ class LatterConfigFlow(ConfigFlow, domain=DOMAIN):
             raw_dev_id = str(user_input.get(CONF_ESPHOME_DEVICE_ID) or "").strip()
             if not raw_dev_id:
                 await _async_persist_seeded_global_defaults(self.hass)
-                _abort_competing_flows(self.hass, "", keep_flow_id=self.flow_id)
+                _abort_competing_flows(
+                    self.hass, "", keep_flow_id=self.flow_id, abort_all_discovery=True
+                )
                 await self.async_set_unique_id(DOMAIN)
                 self._abort_if_unique_id_configured()
                 return self.async_create_entry(
@@ -517,7 +527,12 @@ class LatterConfigFlow(ConfigFlow, domain=DOMAIN):
             )
             await _async_persist_seeded_global_defaults(self.hass)
             target_uid = device_unique_id(dev)
-            _abort_competing_flows(self.hass, target_uid, keep_flow_id=self.flow_id)
+            _abort_competing_flows(
+                self.hass,
+                target_uid,
+                keep_flow_id=self.flow_id,
+                abort_all_discovery=True,
+            )
             await self.async_set_unique_id(DOMAIN)
             self._abort_if_unique_id_configured()
             return self.async_create_entry(
@@ -654,12 +669,13 @@ class LatterBleTagSubentryFlow(ConfigSubentryFlow):
                 errors["base"] = "ble_tag_incomplete"
             else:
                 target_uid = ble_unique_id(data[CONF_DEVICE_SLUG])
+                target_addr_low = str(data[CONF_BLE_TARGET_ADDRESS] or "").strip().lower()
                 for sub in entry.subentries.values():
+                    sub_addr_low = str(sub.data.get(CONF_BLE_TARGET_ADDRESS) or "").strip().lower()
                     if (
                         sub.unique_id == target_uid
                         or sub.data.get(CONF_DEVICE_SLUG) == data[CONF_DEVICE_SLUG]
-                        or sub.data.get(CONF_BLE_TARGET_ADDRESS)
-                        == data[CONF_BLE_TARGET_ADDRESS]
+                        or (target_addr_low and sub_addr_low == target_addr_low)
                     ):
                         return self.async_abort(reason="already_configured")
                 return self.async_create_entry(
@@ -706,13 +722,12 @@ class LatterBleTagSubentryFlow(ConfigSubentryFlow):
                 data[CONF_DEVICE_SLUG] = str(
                     current.get(CONF_DEVICE_SLUG) or data[CONF_DEVICE_SLUG]
                 )
+                target_addr_low = str(data[CONF_BLE_TARGET_ADDRESS] or "").strip().lower()
                 for sub in entry.subentries.values():
                     if sub.subentry_id == subentry.subentry_id:
                         continue
-                    if (
-                        sub.data.get(CONF_BLE_TARGET_ADDRESS)
-                        == data[CONF_BLE_TARGET_ADDRESS]
-                    ):
+                    sub_addr_low = str(sub.data.get(CONF_BLE_TARGET_ADDRESS) or "").strip().lower()
+                    if target_addr_low and sub_addr_low == target_addr_low:
                         return self.async_abort(reason="already_configured")
                 updated_data = {**current, **data}
                 new_title = str(user_input.get("name") or subentry.title).strip()

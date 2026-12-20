@@ -20,7 +20,6 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import (
     device_registry as dr,
     entity_registry as er,
-    issue_registry as ir,
 )
 from homeassistant.helpers.debounce import Debouncer
 from homeassistant.helpers.device_registry import DeviceInfo
@@ -249,10 +248,7 @@ from ..remotes import (
     resolve_remote_slot_pair,
 )
 from ..repairs import async_audit_coordinator_health
-from ..repairs_keys import (
-    outdated_firmware_issue_id,
-    parse_firmware_core_rev,
-)
+from ..repairs_keys import parse_firmware_core_rev
 from .area_follow import LatterAreaFollowController
 from .ble_presence import (
     apply_ble_and_area_option_changes as apply_coordinator_ble_and_area_options,
@@ -500,6 +496,12 @@ class LatterCoordinator:
         self._unsub_screensaver_timer: Callable[[], None] | None = None
         self._unsub_doorbell_ring_state: Callable[[], None] | None = None
         self._unsub_reconnect_post_delay: Callable[[], None] | None = None
+        self._unsub_media_handoff_dwell: Callable[[], None] | None = None
+        self._unsub_transfer_spinup_refresh: Callable[[], None] | None = None
+        self._unsub_doorbell_listen_watchdog: Callable[[], None] | None = None
+        self._queue_transfer_task: asyncio.Task[Any] | None = None
+        self._queue_transfer_gen: int = 0
+        self._cached_effective_ble_category: str | None = None
         self._transport_reconnect_sync_mono: float = 0.0
         self._last_reconnect_snapshot: tuple[str | None, str] | None = None
         self._browse_tasks: dict[str, asyncio.Task[Any]] = {}
@@ -1180,9 +1182,84 @@ class LatterCoordinator:
             != merged_data.get(CONF_PINNED_PAGE_TITLES)
         ):
             self._cached_shortcuts_payload = None
+        self._cached_effective_ble_category = None
         self._live_subentry()
         self.device_config_rev = max(1, self.device_config_rev + 1)
         self.schedule_persist_runtime_state()
+
+    @callback
+    def clear_update_listener_suppression(self) -> None:
+        """Reset deferred update-listener suppression latch defensively."""
+        self._suppress_update_listener_apply = False
+
+    @callback
+    def cancel_media_handoff_dwell(self) -> None:
+        """Cancel any pending BLE-driven automatic media handoff dwell timer."""
+        if self._unsub_media_handoff_dwell is not None:
+            self._unsub_media_handoff_dwell()
+            self._unsub_media_handoff_dwell = None
+
+    @callback
+    def clear_media_handoff_dwell_ref(self) -> None:
+        """Clear fired media handoff dwell handle without invoking it."""
+        self._unsub_media_handoff_dwell = None
+
+    @callback
+    def schedule_media_handoff_dwell(self, unsub: Callable[[], None]) -> None:
+        """Store a new BLE-driven media handoff dwell timer handle."""
+        self.cancel_media_handoff_dwell()
+        self._unsub_media_handoff_dwell = unsub
+
+    @callback
+    def cancel_doorbell_listen_watchdog(self) -> None:
+        """Cancel any pending doorbell listen-connect watchdog timer."""
+        if self._unsub_doorbell_listen_watchdog is not None:
+            self._unsub_doorbell_listen_watchdog()
+            self._unsub_doorbell_listen_watchdog = None
+
+    @callback
+    def schedule_doorbell_listen_watchdog(self, unsub: Callable[[], None]) -> None:
+        """Arm a doorbell listen-connect watchdog timer."""
+        self.cancel_doorbell_listen_watchdog()
+        self._unsub_doorbell_listen_watchdog = unsub
+
+    @callback
+    def next_queue_transfer_gen(self) -> int:
+        """Advance the monotonic queue-transfer generation and cancel any prior transfer task."""
+        self._queue_transfer_gen += 1
+        if self._queue_transfer_task is not None and not self._queue_transfer_task.done():
+            self._queue_transfer_task.cancel()
+        self._queue_transfer_task = None
+        return self._queue_transfer_gen
+
+    @property
+    def queue_transfer_gen(self) -> int:
+        """Return the current queue-transfer generation token."""
+        return self._queue_transfer_gen
+
+    @callback
+    def track_queue_transfer_task(self, task: asyncio.Task[Any]) -> None:
+        """Track the active queue-transfer task for cancellation on superseding handoff."""
+        self._queue_transfer_task = task
+
+    @callback
+    def schedule_transfer_spinup_refresh(self, delay_s: float) -> None:
+        """Schedule a single listener refresh when synthetic playing spinup expires."""
+        if self._unsub_transfer_spinup_refresh is not None:
+            self._unsub_transfer_spinup_refresh()
+            self._unsub_transfer_spinup_refresh = None
+        if self._cleaned_up or delay_s <= 0.0:
+            return
+
+        @callback
+        def _on_spinup_expired(_now: datetime) -> None:
+            self._unsub_transfer_spinup_refresh = None
+            if not self._cleaned_up:
+                self.async_notify_listeners()
+
+        self._unsub_transfer_spinup_refresh = async_call_later(
+            self.hass, delay_s, _on_spinup_expired
+        )
 
     async def async_mutate_device_config(
         self,
@@ -1206,7 +1283,10 @@ class LatterCoordinator:
                 defer_apply=apply_options,
             )
             if apply_options:
-                await self.async_apply_options()
+                try:
+                    await self.async_apply_options()
+                finally:
+                    self._suppress_update_listener_apply = False
             return True
 
     @callback
@@ -2304,9 +2384,11 @@ class LatterCoordinator:
     def effective_ble_category(self) -> str:
         if not self.is_ble_tag:
             return ""
-        return classify_ble_target_category(
-            self.hass, self.ble_target_address, self.configured_ble_category
-        )
+        if self._cached_effective_ble_category is None:
+            self._cached_effective_ble_category = classify_ble_target_category(
+                self.hass, self.ble_target_address, self.configured_ble_category
+            )
+        return self._cached_effective_ble_category
 
     @property
     def ble_scanner_offsets(self) -> dict[str, float]:
@@ -2671,9 +2753,9 @@ class LatterCoordinator:
             return False
         if self.is_ble_tag:
             return True
-        if not self.is_device_online():
-            return not self.is_ble_sleep_expected()
-        return self.device_telemetry.get("ble_active") is True
+        if self.is_device_online():
+            return False
+        return not self.is_ble_sleep_expected()
 
     async def _async_finish_reconnect_post_delay(self) -> None:
         if self._cleaned_up or self.is_transport_unavailable() or self._entered_hibernate:
@@ -2684,6 +2766,7 @@ class LatterCoordinator:
         if (
             self.ble_auto_switch_enabled
             and self._ble_tracker is not None
+            and not self._ble_tracker.awaiting_fresh_wake_lock
             and self._ble_tracker.current_area_id
             and self._ble_tracker.current_area_id != self.active_area_id
         ):
@@ -2709,19 +2792,11 @@ class LatterCoordinator:
         enforce_local_speaker_if_remote_idle(self, "device_reconnect")
         if self._ble_tracker is not None:
             self._ble_tracker.reset_for_device_wake()
-            if (
-                self.ble_auto_switch_enabled
-                and self._ble_tracker.current_area_id
-                and self._ble_tracker.current_area_id != self.active_area_id
-            ):
-                self.async_set_active_area(
-                    self._ble_tracker.current_area_id,
-                    handoff_media=False,
-                    sync_device_registry=True,
-                    ble_driven=True,
-                )
         self._last_reconnect_snapshot = (self.active_area_id, self.active_speaker)
         self.async_update_listeners()
+        if self._ble_tracker is None:
+            await self._async_finish_reconnect_post_delay()
+            return
 
         @callback
         def _on_post_delay(_now: datetime) -> None:
@@ -3230,7 +3305,6 @@ class LatterCoordinator:
                 "title": self.alert_title,
                 "message": self.alert_message,
                 "priority": self.alert_priority,
-                "camera_url": self.alert_camera_url,
                 "camera_entity": self.alert_camera_entity,
             },
         )
@@ -3615,6 +3689,7 @@ class LatterCoordinator:
             new_snap = self._capture_options_snapshot()
             self._applied_options_snapshot = new_snap
             self._suppress_update_listener_apply = False
+            self._cached_effective_ble_category = None
             presence_changed = _presence_options_changed(prev_snap, new_snap)
             self.invalidate_bound_entity_cache()
             self._configured_wallpaper_source = reconcile_visuals_on_options_change(
@@ -3752,6 +3827,10 @@ class LatterCoordinator:
         )
 
     @callback
+    async def async_remove_runtime_store(self) -> None:
+        """Close and delete `.storage/latter.runtime.<subentry_id>` when this subentry is removed."""
+        await self._runtime.async_remove()
+
     def async_cleanup(self) -> None:
         """Cancel all debouncers, background tasks, BLE trackers, and state listeners."""
         self._cleaned_up = True
@@ -3762,30 +3841,29 @@ class LatterCoordinator:
         self._area_follow.cancel()
         self.invalidate_bound_entity_cache()
         self._pin_key_delivered = False
-        if not self.is_ble_tag:
-            if (dd := peek_domain_data(self.hass)) is not None:
-                cam_hub = dd.camera_hub
-                revoke_dev = getattr(cam_hub, "revoke_device_streams", None)
-                if callable(revoke_dev):
-                    revoke_dev(self.subentry_id)
-                aud_mgr = dd.camera_audio_manager
-                if (
-                    aud_mgr is not None
-                    and hasattr(aud_mgr, "has_active_stream")
-                    and aud_mgr.has_active_stream(self.subentry_id)
-                ):
-                    self.hass.async_create_task(
-                        aud_mgr.async_stop_device(self.subentry_id),
-                        f"latter_cleanup_audio_{self.device_slug}",
-                    )
-            ir.async_delete_issue(
-                self.hass, DOMAIN, outdated_firmware_issue_id(self.subentry_id)
-            )
+        if not self.is_ble_tag and (dd := peek_domain_data(self.hass)) is not None:
+            cam_hub = dd.camera_hub
+            revoke_dev = getattr(cam_hub, "revoke_device_streams", None)
+            if callable(revoke_dev):
+                revoke_dev(self.subentry_id)
+            aud_mgr = dd.camera_audio_manager
+            if (
+                aud_mgr is not None
+                and hasattr(aud_mgr, "has_active_stream")
+                and aud_mgr.has_active_stream(self.subentry_id)
+            ):
+                self.hass.async_create_task(
+                    aud_mgr.async_stop_device(self.subentry_id),
+                    f"latter_cleanup_audio_{self.device_slug}",
+                )
         if self._rpc_receiver is not None:
             self._rpc_receiver.stop()
         if self._doorbell_reply_task is not None and not self._doorbell_reply_task.done():
             self._doorbell_reply_task.cancel()
         self._doorbell_reply_task = None
+        if self._queue_transfer_task is not None and not self._queue_transfer_task.done():
+            self._queue_transfer_task.cancel()
+        self._queue_transfer_task = None
         if self._ble_tracker is not None:
             self._ble_tracker.async_stop()
             self._ble_tracker = None
@@ -3800,6 +3878,9 @@ class LatterCoordinator:
             "_unsub_screensaver_timer",
             "_unsub_doorbell_ring_state",
             "_unsub_reconnect_post_delay",
+            "_unsub_media_handoff_dwell",
+            "_unsub_transfer_spinup_refresh",
+            "_unsub_doorbell_listen_watchdog",
         ):
             if (unsub := getattr(self, attr, None)) is not None:
                 unsub()

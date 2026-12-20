@@ -321,35 +321,46 @@ class AreaStateIndex:
         if self._dirty_registry:
             self.rebuild()
 
-    def _affected_areas_for_event(
+    def _affected_areas_for_metadata_event(
         self,
         event_type: str,
         data: object,
-        prev_area_entities: dict[str, set[str]],
+        prev_entity_area: Mapping[str, str],
     ) -> set[str]:
+        if not isinstance(data, Mapping):
+            return set()
         if event_type == ar.EVENT_AREA_REGISTRY_UPDATED:
-            changed_area = (
-                str(data.get("area_id") or "")
-                if isinstance(data, Mapping)
-                else ""
-            )
+            changed_area = str(data.get("area_id") or "")
             if changed_area:
                 return {changed_area}
             return (
-                set(prev_area_entities.keys())
-                | set(self._area_entities.keys())
+                set(self._area_entities.keys())
                 | set(self._area_listeners.keys())
             )
-        all_areas = set(prev_area_entities.keys()) | set(self._area_entities.keys())
-        return {
-            aid
-            for aid in all_areas
-            if prev_area_entities.get(aid) != self._area_entities.get(aid)
-        }
+        if event_type == er.EVENT_ENTITY_REGISTRY_UPDATED:
+            eid = str(data.get("entity_id") or "").strip()
+            old_eid = str(data.get("old_entity_id") or "").strip()
+            out: set[str] = set()
+            for cand in (eid, old_eid):
+                if not cand:
+                    continue
+                if prev_aid := prev_entity_area.get(cand):
+                    out.add(prev_aid)
+                if cur_aid := self._entity_area.get(cand):
+                    out.add(cur_aid)
+            return out
+        if event_type == dr.EVENT_DEVICE_REGISTRY_UPDATED:
+            dev_id = str(data.get("device_id") or "").strip()
+            if not dev_id:
+                return set()
+            dev = dr.async_get(self.hass).async_get(dev_id)
+            if dev is not None and dev.area_id:
+                return {str(dev.area_id)}
+        return set()
 
     @callback
     def _flush_registry_rebuild(self) -> None:
-        """Execute a single coalesced rebuild and notify Areas whose membership changed."""
+        """Execute a single coalesced rebuild and notify Areas whose membership or metadata changed."""
         self._pending_rebuild_handle = None
         pending_events = list(self._pending_registry_events)
         self._pending_registry_events.clear()
@@ -359,14 +370,22 @@ class AreaStateIndex:
             else {k: set(v) for k, v in self._area_entities.items()}
         )
         self._pending_prev_area_entities = None
+        prev_entity_area = dict(self._entity_area)
         if not pending_events:
             return
         if self._dirty_registry:
             self.rebuild()
-        affected: set[str] = set()
+        all_areas = set(prev_area_entities.keys()) | set(self._area_entities.keys())
+        affected: set[str] = {
+            aid
+            for aid in all_areas
+            if prev_area_entities.get(aid) != self._area_entities.get(aid)
+        }
         for event_type, data in pending_events:
             affected.update(
-                self._affected_areas_for_event(event_type, data, prev_area_entities)
+                self._affected_areas_for_metadata_event(
+                    event_type, data, prev_entity_area
+                )
             )
         for area_id in affected:
             for cb in list(self._area_listeners.get(area_id, ())):
@@ -699,13 +718,18 @@ class LatterSystemHub:
         shutdown_audio = getattr(aud_mgr, "async_shutdown", None)
         if callable(shutdown_audio):
             await shutdown_audio()
-        for coord in list(self.coordinators.values()):
+        coords_snapshot = list(self.coordinators.values())
+        for coord in coords_snapshot:
             coord.update_hmac_secret(new_secret)
             coord.force_republish_all_domains()
-            if not getattr(coord, "is_ble_tag", False) and hasattr(
-                coord, "async_provision_pin_session_key"
-            ):
-                await coord.async_provision_pin_session_key()
+        pin_tasks = [
+            coord.async_provision_pin_session_key()
+            for coord in coords_snapshot
+            if not getattr(coord, "is_ble_tag", False)
+            and hasattr(coord, "async_provision_pin_session_key")
+        ]
+        if pin_tasks:
+            await asyncio.gather(*pin_tasks, return_exceptions=True)
         notify_studio_subscribers(self.hass)
 
     @callback

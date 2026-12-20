@@ -788,6 +788,7 @@ def _build_shortcuts_listener(coordinator: Any) -> Callable[[], None] | None:
             == resolve_entity_display_name(None, new_st.entity_id, new_st)
         ):
             return
+        coordinator.invalidate_domains("shortcuts")
         coordinator.async_notify_listeners()
 
     unsub: Callable[[], None] = async_track_state_change_event(
@@ -836,11 +837,16 @@ def bind_coordinator_area_listeners(coordinator: Any) -> None:
     ):
         if cand and cand not in tracked_hub:
             tracked_hub.append(cand)
+    @callback
+    def _on_hub_entity_event(_event: Event[EventStateChangedData]) -> None:
+        coordinator.invalidate_domains("area_context")
+        coordinator.async_notify_listeners()
+
     alarm_unsub: Callable[[], None] | None = (
         async_track_state_change_event(
             coordinator.hass,
             tracked_hub,
-            lambda _ev: coordinator.async_notify_listeners(),
+            _on_hub_entity_event,
         )
         if tracked_hub
         else None

@@ -15,7 +15,11 @@ from homeassistant.components.calendar.const import (
 )
 from homeassistant.const import ATTR_ENTITY_ID
 from homeassistant.core import Context, HomeAssistant, ServiceCall
-from homeassistant.exceptions import ServiceValidationError, Unauthorized
+from homeassistant.exceptions import (
+    HomeAssistantError,
+    ServiceValidationError,
+    Unauthorized,
+)
 from homeassistant.helpers import (
     area_registry as ar,
     config_validation as cv,
@@ -23,6 +27,7 @@ from homeassistant.helpers import (
     entity_registry as er,
     issue_registry as ir,
 )
+from homeassistant.helpers.network import NoURLAvailableError, get_url
 from homeassistant.util import dt as dt_util
 import probatio as vol
 
@@ -581,6 +586,12 @@ async def async_execute_intercom_broadcast(
             translation_domain=DOMAIN,
             translation_key="invalid_intercom_media_url",
         )
+    if media_url.startswith("/api/latter/"):
+        try:
+            base_url = get_url(hass, allow_internal=True, prefer_external=False)
+        except (NoURLAvailableError, HomeAssistantError, ValueError):
+            base_url = "http://127.0.0.1:8123"
+        media_url = f"{base_url.rstrip('/')}{media_url}"
     explicit_speakers = _parse_speaker_list(data.get("target_speakers"))
     tts_entity = str(data.get("tts_entity") or "").strip()
     raw_target = str(data.get("target_device") or "").strip()
@@ -818,8 +829,8 @@ async def async_execute_calendar_create_event(
             payload["start_date"] = dtstart_val.isoformat()
             payload["end_date"] = dtend_val.isoformat()
         elif isinstance(dtstart_val, datetime) and isinstance(dtend_val, datetime):
-            payload["start_date_time"] = dtstart_val.strftime("%Y-%m-%d %H:%M:%S")
-            payload["end_date_time"] = dtend_val.strftime("%Y-%m-%d %H:%M:%S")
+            payload["start_date_time"] = dtstart_val.isoformat()
+            payload["end_date_time"] = dtend_val.isoformat()
         if location:
             payload["location"] = location
         await hass.services.async_call(

@@ -28,7 +28,7 @@ Latter spans **8 Home Assistant platforms** ([`sensor.py`](../../custom_componen
 | `switch.<slug>_bedtime_mode` | `switch` (`config`) | Sleep-safe | `on` / `off` *(display devices)* | Overnight Bedtime Mode toggle (`Screen Off` or `Ambient Clock` idle display, `18%` night-wake brightness, silenced non-critical alerts, without detaching from the Device Group); syncs via `device_prefs` (`EntityCategory.CONFIG`) |
 | `button.<slug>_dismiss_alert` | `button` | Live (`radio_connected`) | Press *(display devices)* | Dismisses any active notification takeover or ringing timer/alarm alert (`dismiss_ringing` / `cancel_timer`) |
 | `button.<slug>_find_my_device` | `button` (`identify`, `config`) | Live (`radio_connected`) | Press *(speaker devices)* | Plays the Find My Device locator chime via `latter_device_command(command="find_my")` |
-| `binary_sensor.<slug>_timer_active` | `binary_sensor` (`running`) | Sleep-safe | `on` / `off` *(display devices)* | `paused`, `remaining_seconds` — event-driven via `timer_alarm_state` RPC |
+| `binary_sensor.<slug>_timer_active` | `binary_sensor` (`running`) | Sleep-safe | `on` / `off` *(display devices)* | Event-driven via `timer_alarm_state` RPC (see `sensor.<slug>_timer_ends` for `state` and `paused_remaining_s`) |
 | `sensor.<slug>_timer_ends` | `sensor` (`timestamp`) | Sleep-safe | UTC finish timestamp (`unknown` when idle/paused) *(display devices)* | `state` (`running` / `paused` / `idle`), `paused_remaining_s` — event-driven via `timer_alarm_state` RPC; Home Assistant dashboards render a live 1-second browser countdown with zero 1 Hz server or Recorder churn |
 | `binary_sensor.<slug>_alarm_ringing` | `binary_sensor` (`sound`) | Sleep-safe | `on` / `off` *(display devices)* | Asserts while an on-device alarm or timer chime is ringing (`timer_alarm_state` RPC) |
 | `select.<slug>_device_group` | `select` (`config`) | Sleep-safe | *Pocket Carry* · *Handhelds* · *Wearables* · *Wall & Desk Panels* · custom groups · *Custom* | Subentry Device Group preset selector; syncs active group baseline via `device_prefs` |
@@ -86,8 +86,7 @@ Latter fires **`latter_event`** on the Home Assistant event bus:
 | `type` | Event Data Fields |
 | :--- | :--- |
 | `area_changed` | `device_slug`, `previous_area_id`, `area_id`, `assigned_person` |
-| `notification_dispatched` | `device_slug`, `title`, `message`, `priority`, `camera_url` |
-| `doorbell_ring` | `camera_entity`, `ring_entity` |
+| `notification_dispatched` | `device_slug`, `title`, `message`, `priority`, `camera_entity` |
 
 **Device Registry Area Boundary (`areas/sync.py:sync_esphome_device_area`):** Latter never mutates entities or devices owned by other integrations, with one documented exception—updating `area_id` on the Device's own bound ESPHome device (and mirroring it onto the child `via_device` Latter device):
 1. **BLE Roaming (`Track the Area with BLE Proxies` on):** on roaming hardware (`stationary == 0`) with **Voice Follows Me** enabled, after the device remains in the new Area for its dwell delay (3–60 s, default 10 s), so area-less Assist commands target where you stand.
