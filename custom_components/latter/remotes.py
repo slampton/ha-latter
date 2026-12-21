@@ -640,6 +640,7 @@ def build_remote_config_payload(
         remote_caps = _resolve_active_remote_caps(hass, active_info)
     else:
         vol_target_name, vol_pct, vol_muted, vol_caps, remote_caps = "", None, False, 0, 0
+    session_active = bool(getattr(coordinator, "remote_session_active", False))
     rem_rev, rem_payload = coordinator.pack_domain_payload(
         "remote_config",
         active_slot,
@@ -650,6 +651,7 @@ def build_remote_config_payload(
         vol_muted,
         vol_caps,
         remote_caps,
+        session_active,
     )
     attrs: dict[str, Any] = {
         "active_slot": active_slot,
@@ -660,6 +662,7 @@ def build_remote_config_payload(
         "vol_muted": vol_muted,
         "vol_caps": vol_caps,
         "remote_caps": remote_caps,
+        "session_active": session_active,
         "rev": rem_rev,
         "payload": rem_payload,
     }

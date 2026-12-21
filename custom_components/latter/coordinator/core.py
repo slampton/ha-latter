@@ -540,6 +540,9 @@ class LatterCoordinator:
         self.last_speaker: str = self.active_speaker
         self.active_area_id: str | None = self.get_opt(CONF_DEFAULT_AREA)
         self.active_remote_slot: int = 1
+        self._remote_session_active: bool = False
+        self._remote_session_area_id: str = ""
+        self._last_populated_remote_area_id: str = ""
         self.last_area_filter: str = "scene"
         self.last_area_page: int = 1
         self.on_area_changed_push_slots: Callable[[Any], Any] | None = None
@@ -2874,10 +2877,15 @@ class LatterCoordinator:
         power_state: Any,
         brightness_pct: Any,
         screensaver_active: Any = None,
+        remote_active: Any = None,
     ) -> None:
         """Apply live `display_state` RPC telemetry (`0`=awake, `1`=screensaver, `2`=off)."""
         apply_display_state_update(
-            self, power_state, brightness_pct, screensaver_active
+            self,
+            power_state,
+            brightness_pct,
+            screensaver_active,
+            remote_active,
         )
 
     @callback
@@ -3427,16 +3435,112 @@ class LatterCoordinator:
         self._cached_prefs_payload = res
         return res
 
-    def get_effective_remote_entities_for_device(self) -> list[str]:
-        return resolve_effective_remote_entities(
-            self.hass,
-            all_inventory=self.get_remote_entities_list(),
-            groups=self.remote_groups,
-            mode=self.device_remote_group,
-            cur_area=(
-                self.active_area_id or str(self.get_opt(CONF_DEFAULT_AREA) or "")
-            ).strip(),
+    @property
+    def remote_session_active(self) -> bool:
+        """Return True while the Device's on-screen Remote app (`PageId::REMOTE`) is active."""
+        return self._remote_session_active
+
+    @property
+    def remote_session_area_id(self) -> str:
+        """Return the Area ID pinned for the active Remote session (or `""` when unpinned)."""
+        return self._remote_session_area_id
+
+    @callback
+    def restore_remote_session_state(self, active: bool, area_id: str) -> None:
+        """Restore persisted active Remote session pinning from `.storage/latter.runtime.*`."""
+        self._remote_session_active = bool(active)
+        clean_area = str(area_id or "").strip()
+        self._remote_session_area_id = clean_area if self._remote_session_active else ""
+        if clean_area:
+            self._last_populated_remote_area_id = clean_area
+
+    @callback
+    def set_remote_session_active(
+        self, active: bool, *, notify: bool = True
+    ) -> bool:
+        """Update active Remote app session state and pin/unpin the last populated Remote Area."""
+        next_active = bool(active)
+        prev_active = self._remote_session_active
+        prev_pin = self._remote_session_area_id
+        prev_entities = (
+            [] if self.is_ble_tag else self.get_effective_remote_entities_for_device()
         )
+        if next_active:
+            cur_area = (
+                self.active_area_id or str(self.get_opt(CONF_DEFAULT_AREA) or "")
+            ).strip()
+            direct = resolve_effective_remote_entities(
+                self.hass,
+                all_inventory=self.get_remote_entities_list(),
+                groups=self.remote_groups,
+                mode=self.device_remote_group,
+                cur_area=cur_area,
+            )
+            self._remote_session_active = True
+            if direct and cur_area:
+                self._last_populated_remote_area_id = cur_area
+                self._remote_session_area_id = cur_area
+            elif not self._remote_session_area_id and self._last_populated_remote_area_id:
+                self._remote_session_area_id = self._last_populated_remote_area_id
+        else:
+            self._remote_session_active = False
+            self._remote_session_area_id = ""
+        new_entities = (
+            [] if self.is_ble_tag else self.get_effective_remote_entities_for_device()
+        )
+        changed = (
+            self._remote_session_active != prev_active
+            or self._remote_session_area_id != prev_pin
+            or new_entities != prev_entities
+        )
+        if changed:
+            self._cached_remote_payload = None
+            if new_entities != prev_entities and not self.is_ble_tag:
+                bind_coordinator_area_listeners(self)
+            self.schedule_persist_runtime_state()
+            if notify:
+                self.async_notify_listeners()
+        return changed
+
+    def get_effective_remote_entities_for_device(self) -> list[str]:
+        all_inv = self.get_remote_entities_list()
+        groups = self.remote_groups
+        mode = self.device_remote_group
+        cur_area = (
+            self.active_area_id or str(self.get_opt(CONF_DEFAULT_AREA) or "")
+        ).strip()
+        direct = resolve_effective_remote_entities(
+            self.hass,
+            all_inventory=all_inv,
+            groups=groups,
+            mode=mode,
+            cur_area=cur_area,
+        )
+        if direct:
+            if cur_area:
+                self._last_populated_remote_area_id = cur_area
+                if self._remote_session_active:
+                    self._remote_session_area_id = cur_area
+            return direct
+        if (
+            self._remote_session_active
+            and self._remote_session_area_id
+            and mode != "all"
+            and not mode.startswith("group:")
+        ):
+            pinned = resolve_effective_remote_entities(
+                self.hass,
+                all_inventory=all_inv,
+                groups=groups,
+                mode=mode,
+                cur_area=self._remote_session_area_id,
+            )
+            if pinned:
+                return pinned
+            if self._last_populated_remote_area_id == self._remote_session_area_id:
+                self._last_populated_remote_area_id = ""
+            self._remote_session_area_id = ""
+        return direct
 
     def get_remote_slots(self) -> list[dict[str, str]]:
         return [

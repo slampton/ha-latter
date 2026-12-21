@@ -177,7 +177,7 @@ async def test_p0_1_configured_unlock_entity_requires_pin_on_rpc(
 ) -> None:
     """Configured garage_entities & camera_configs[*].unlock_entity require perimeter PIN."""
     assert STUDIO_REV == 74
-    assert MIN_FIRMWARE_CORE_REV == 2026121901
+    assert MIN_FIRMWARE_CORE_REV == 2026122001
     assert (
         is_sensitive_perimeter_action(
             "switch",

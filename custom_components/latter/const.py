@@ -26,7 +26,7 @@ ADMIN_UI_ONLY_STUDIO_COMMANDS: Final[frozenset[str]] = frozenset(
     str(c) for c in STUDIO_CONTRACT.get("admin_ui_only_commands", ())
 )
 
-MIN_FIRMWARE_CORE_REV: Final = 2026121901
+MIN_FIRMWARE_CORE_REV: Final = 2026122001
 LATTER_RPC_EVENT_TYPE: Final = "esphome.latter_rpc"
 LATTER_RPC_PAYLOAD_KEY: Final = "p"
 PLATFORMS: Final[tuple[str, ...]] = (

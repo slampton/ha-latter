@@ -521,6 +521,7 @@ class LatterRpcDispatcher:
             data.get("power_state"),
             data.get("brightness_pct"),
             data.get("screensaver_active"),
+            data.get("remote_active"),
         )
 
     async def _rpc_set_active_speaker(

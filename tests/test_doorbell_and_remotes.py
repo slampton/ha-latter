@@ -9,7 +9,7 @@ from typing import Any
 from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.core import Event, State
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
-from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import area_registry as ar, entity_registry as er
 from homeassistant.util import dt as dt_util
 import pytest
 
@@ -17,9 +17,14 @@ from custom_components.latter import doorbell as doorbell_mod
 from custom_components.latter.const import (
     CONF_CAMERA_ENTITIES,
     CONF_DEVICE_REMOTE_GROUP,
+    CONF_REMOTE_GROUPS,
     CONF_REMOTES_LIST,
     CONF_VOLUME_OVERRIDES,
     DOMAIN,
+)
+from custom_components.latter.coordinator.runtime import (
+    apply_stored_runtime,
+    build_persisted_snapshot,
 )
 from custom_components.latter.doorbell import (
     _async_boost_door_speaker_if_quiet,
@@ -1016,5 +1021,175 @@ async def test_remotes_dispatch_media_volume_denon_webos_and_guards(
                 {"entity_id": "remote.state_only", "command": "up"},
             ),
         ]
+    finally:
+        assert await hass.config_entries.async_unload(entry.entry_id) is True
+
+
+async def test_active_remote_session_pins_area_across_screen_off_drift_and_wake(
+    hass: Any, setup_latter_hub: Any
+) -> None:
+    """Active `PageId::REMOTE` pins its Area's Remote Group across screen-off BLE drift & wake."""
+    area_reg = ar.async_get(hass)
+    living = area_reg.async_get_or_create("Living Room")
+    office = area_reg.async_get_or_create("Office")
+    garage = area_reg.async_get_or_create("Garage")
+    bedroom = area_reg.async_get_or_create("Bedroom")
+
+    entry, _sys_obj, coord = await setup_latter_hub(
+        hass, extra_device_data={CONF_DEVICE_REMOTE_GROUP: "auto"}
+    )
+    try:
+        calls_log: list[tuple[str, str, dict[str, Any]]] = []
+        for dom, svc in (("remote", "send_command"), ("webostv", "button")):
+            mock_service(
+                hass,
+                dom,
+                svc,
+                lambda call, d=dom, s=svc: calls_log.append((d, s, dict(call.data))),
+            )
+
+        register_entity(
+            hass, "remote.shield_tv", platform="androidtv_remote", area_id=living.id
+        )
+        register_entity(
+            hass, "media_player.lg_tv", platform="webostv", area_id=living.id
+        )
+        register_entity(
+            hass, "remote.bedroom_tv", platform="apple_tv", area_id=bedroom.id
+        )
+        hass.states.async_set("remote.shield_tv", "on", {"friendly_name": "Shield TV"})
+        hass.states.async_set("media_player.lg_tv", "on", {"friendly_name": "LG TV"})
+        hass.states.async_set("remote.bedroom_tv", "on", {"friendly_name": "Bedroom TV"})
+
+        global_cfg = get_global_config(hass)
+        global_cfg[CONF_REMOTES_LIST] = [
+            "remote.shield_tv",
+            "media_player.lg_tv",
+            "remote.bedroom_tv",
+        ]
+        global_cfg[CONF_REMOTE_GROUPS] = [
+            {
+                "id": "grp_living",
+                "name": "Living Room",
+                "area_id": living.id,
+                "remotes": ["remote.shield_tv", "media_player.lg_tv"],
+            },
+            {
+                "id": "grp_bed",
+                "name": "Bedroom",
+                "area_id": bedroom.id,
+                "remotes": ["remote.bedroom_tv"],
+            },
+        ]
+
+        # 1. User in Living Room selects slot 2 (LG TV) and opens PageId::REMOTE
+        coord.async_set_active_area(living.id, sync_device_registry=False)
+        coord.active_remote_slot = 2
+        coord.apply_display_state(0, 80, False, remote_active="1")
+        assert coord.remote_session_active is True
+        assert coord.remote_session_area_id == living.id
+
+        # 2. Screen turns off -> BLE standby burst drifts to Office (no Remote Group) -> tap to wake
+        coord.apply_display_state(2, 80, False, remote_active="1")
+        coord.async_set_active_area(office.id, sync_device_registry=False, ble_driven=True)
+        coord.apply_display_state(0, 80, False, remote_active="1")
+        await hass.async_block_till_done()
+
+        assert coord.active_area_id == office.id
+        assert coord.get_effective_remote_entities_for_device() == [
+            "remote.shield_tv",
+            "media_player.lg_tv",
+        ]
+        assert coord.active_remote_slot == 2
+        coord.cached_remote_payload = None
+        _, wake_attrs = build_remote_config_payload(coord)
+        assert wake_attrs["configured_count"] == 2
+        assert wake_attrs["session_active"] is True
+        assert wake_attrs["payload"].split("\x1f")[11] == "1"
+
+        # Remote commands still execute against pinned slot 2 while BLE active Area is Office
+        await async_execute_remote_action(hass, coord, slot=2, action="command", command="select")
+        await hass.async_block_till_done()
+        assert calls_log == [
+            ("webostv", "button", {"entity_id": "media_player.lg_tv", "button": "ENTER"}),
+        ]
+
+        # 3. Manual Area switch from Garage -> Living Room -> Remote -> snapback to Garage stays pinned
+        coord.apply_display_state(0, 80, False, remote_active="0")
+        coord.async_set_active_area(garage.id, sync_device_registry=False)
+        assert coord.get_effective_remote_entities_for_device() == []
+        coord.async_set_active_area(living.id, sync_device_registry=False)
+        coord.apply_display_state(0, 80, False, remote_active="1")
+        coord.async_set_active_area(garage.id, sync_device_registry=False, ble_driven=True)
+        assert coord.get_effective_remote_entities_for_device() == [
+            "remote.shield_tv",
+            "media_player.lg_tv",
+        ]
+
+        # 4. Walking into Bedroom (which has its own Remote Group) switches live & advances pin
+        coord.async_set_active_area(bedroom.id, sync_device_registry=False, ble_driven=True)
+        assert coord.get_effective_remote_entities_for_device() == ["remote.bedroom_tv"]
+        assert coord.remote_session_area_id == bedroom.id
+        assert coord.active_remote_slot == 1
+
+        # 5. Runtime store persistence round-trip preserves active session across HA restart
+        snap = build_persisted_snapshot(
+            coord,
+            runtime=coord._runtime,
+            persisted_media_position=0.0,
+            entered_hibernate=False,
+            matched_ble_addresses=[],
+        )
+        assert snap["remote_session_active"] is True
+        assert snap["remote_session_area_id"] == bedroom.id
+        coord.restore_remote_session_state(False, "")
+        apply_stored_runtime(
+            coord,
+            snap,
+            runtime=coord._runtime,
+            set_persisted_media_position=lambda _v: None,
+            set_entered_hibernate=lambda _v: None,
+            set_matched_ble_addresses=lambda _v: None,
+        )
+        assert coord.remote_session_active is True
+        assert coord.remote_session_area_id == bedroom.id
+
+        # 6. Studio deletes Bedroom group while on PageId::REMOTE -> empty payload + session_active=True
+        global_cfg[CONF_REMOTE_GROUPS] = [
+            {
+                "id": "grp_living",
+                "name": "Living Room",
+                "area_id": living.id,
+                "remotes": ["remote.shield_tv", "media_player.lg_tv"],
+            }
+        ]
+        coord.cached_remote_payload = None
+        _, deleted_attrs = build_remote_config_payload(coord)
+        assert deleted_attrs["configured_count"] == 0
+        assert deleted_attrs["slots_summary"] == ()
+        assert deleted_attrs["session_active"] is True
+        assert deleted_attrs["payload"].split("\x1f")[11] == "1"
+
+        # 7. Leaving PageId::REMOTE in Office clears pin -> Home Dock hides Remote
+        coord.async_set_active_area(living.id, sync_device_registry=False)
+        coord.apply_display_state(0, 80, False, remote_active="1")
+        coord.async_set_active_area(office.id, sync_device_registry=False, ble_driven=True)
+        assert len(coord.get_effective_remote_entities_for_device()) == 2
+        coord.apply_display_state(0, 80, False, remote_active="0")
+        assert coord.remote_session_active is False
+        assert coord.remote_session_area_id == ""
+        assert coord.get_effective_remote_entities_for_device() == []
+        coord.cached_remote_payload = None
+        _, exit_attrs = build_remote_config_payload(coord)
+        assert exit_attrs["configured_count"] == 0
+        assert exit_attrs["session_active"] is False
+
+        # 8. Device reboot (`device_hello` with new boot_id) clears active remote session
+        coord.async_set_active_area(living.id, sync_device_registry=False)
+        coord.apply_display_state(0, 80, False, remote_active="1")
+        assert coord.remote_session_active is True
+        await coord.async_handle_device_hello(boot_id="999888777", manifest_raw="")
+        assert coord.remote_session_active is False
+        assert coord.remote_session_area_id == ""
     finally:
         assert await hass.config_entries.async_unload(entry.entry_id) is True

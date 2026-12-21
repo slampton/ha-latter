@@ -147,6 +147,7 @@ def apply_display_state_update(
     power_state: Any,
     brightness_pct: Any,
     screensaver_active: Any = None,
+    remote_active: Any = None,
 ) -> None:
     """Apply live `display_state` RPC telemetry (`0`=awake, `1`=screensaver, `2`=off)."""
     next_power = resolve_next_display_power(
@@ -166,8 +167,15 @@ def apply_display_state_update(
     if next_power != 0:
         coord.lyrics_watch_active = False
     coord.display_brightness_pct = next_bri
+    will_wake_flush = prev_power == 2 and next_power in (0, 1) and not coord.is_ble_tag
+    parsed_remote_active = parse_opt_bool(remote_active)
+    if parsed_remote_active is not None:
+        coord.set_remote_session_active(
+            parsed_remote_active,
+            notify=not will_wake_flush,
+        )
     coord.async_update_listeners()
-    if prev_power == 2 and next_power in (0, 1) and not coord.is_ble_tag:
+    if will_wake_flush:
         coord.create_background_task(
             coord.async_flush_deferred_display_off_state(),
             f"latter_display_wake_flush_{coord.device_slug}",
@@ -507,6 +515,7 @@ async def async_handle_device_hello(
             )
         if is_new_boot:
             coord.local_needs_cold_resume = True
+            coord.set_remote_session_active(False, notify=False)
             coord.handle_timer_alarm_state(False, False, 0, False)
         if is_new_boot or coord.doorbell_talk_state != "idle":
             await async_reset_doorbell_session(coord.hass, coord)

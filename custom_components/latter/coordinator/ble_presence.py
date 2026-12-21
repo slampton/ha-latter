@@ -225,6 +225,25 @@ def clear_active_area(
         coord.async_notify_listeners()
 
 
+def _reconcile_remote_slot_on_area_change(
+    coord: LatterCoordinator,
+    matched_id: str,
+    prev_remote_entities: list[str],
+) -> None:
+    """Update `active_remote_slot` only when the effective remote list actually changes."""
+    new_remote_entities = coord.get_effective_remote_entities_for_device()
+    if new_remote_entities != prev_remote_entities:
+        coord.active_remote_slot = 1
+        for slot_idx, slot_info in enumerate(coord.get_remote_slots(), start=1):
+            if slot_info["area_id"] == matched_id:
+                coord.active_remote_slot = slot_idx
+                break
+    elif new_remote_entities:
+        coord.active_remote_slot = max(
+            1, min(coord.active_remote_slot, len(new_remote_entities))
+        )
+
+
 def set_active_area(
     coord: LatterCoordinator,
     area_id_or_name: str,
@@ -238,6 +257,9 @@ def set_active_area(
     matched_id = match_area_by_name_or_id(coord.hass, area_id_or_name)
     if not matched_id:
         return
+    prev_remote_entities = (
+        [] if coord.is_ble_tag else coord.get_effective_remote_entities_for_device()
+    )
     prev_area = coord.active_area_id
     coord.active_area_id = matched_id
     if prev_area != matched_id:
@@ -279,11 +301,7 @@ def set_active_area(
     media_map = find_area_media_entities(
         coord.hass, matched_id, coord.local_speaker
     )
-    coord.active_remote_slot = 1
-    for slot_idx, slot_info in enumerate(coord.get_remote_slots(), start=1):
-        if slot_info["area_id"] == matched_id:
-            coord.active_remote_slot = slot_idx
-            break
+    _reconcile_remote_slot_on_area_change(coord, matched_id, prev_remote_entities)
     bind_coordinator_area_listeners(coord)
     coord.schedule_persist_runtime_state()
 

@@ -167,6 +167,8 @@ def build_persisted_snapshot(
         "last_speaker": coord.last_speaker,
         "active_area_id": coord.active_area_id or "",
         "active_remote_slot": coord.active_remote_slot,
+        "remote_session_active": coord.remote_session_active,
+        "remote_session_area_id": coord.remote_session_area_id,
         "current_wallpaper": coord.current_wallpaper,
         "current_screensaver_photo": coord.current_screensaver_photo,
         "last_media_uri": coord.last_media_uri,
@@ -254,6 +256,10 @@ def apply_stored_runtime(
         if saved_boot_id := str(stored.get("last_boot_id") or "").strip():
             runtime.last_boot_id = saved_boot_id
         set_entered_hibernate(bool(stored.get("entered_hibernate")))
+        coord.restore_remote_session_state(
+            bool(stored.get("remote_session_active")),
+            str(stored.get("remote_session_area_id") or "").strip(),
+        )
         raw_matched = stored.get("matched_ble_addresses")
         if isinstance(raw_matched, list):
             set_matched_ble_addresses(
