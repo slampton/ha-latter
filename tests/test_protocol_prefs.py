@@ -468,7 +468,7 @@ class TestDevicePrefsProtocol(unittest.TestCase):
         self.assertEqual(_PAYLOADS_MOD.parse_games_items(None), [])
         self.assertEqual(
             _PAYLOADS_MOD.parse_games_items(_PAYLOADS_MOD.DEFAULT_GAMES_ITEMS),
-            ["blocks", "snake", "drop_four", "marbles", "archery", "bricks", "chomp"],
+            ["blocks", "drop_four", "marbles", "archery", "bricks", "chomp"],
         )
         self.assertEqual(
             _PAYLOADS_MOD.normalize_games_items(" blocks , chomp , blocks , DROP_FOUR "),

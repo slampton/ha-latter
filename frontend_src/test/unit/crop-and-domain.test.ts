@@ -174,8 +174,8 @@ describe("crop-math, alarms, world-clocks, MDI catalog & combobox ranking", () =
     );
   });
 
-  it("maintains 7,447-icon MDI firmware parity, solid route preview icons, style filters, synonyms, and STUDIO_REV = 74", () => {
-    assert.equal(STUDIO_REV, 74);
+  it("maintains 7,447-icon MDI firmware parity, solid route preview icons, style filters, synonyms, and STUDIO_REV = 75", () => {
+    assert.equal(STUDIO_REV, 75);
     assert.deepEqual(DEVICE_PREF_SPECS_MAP.home_clock_tap_action?.options, [
       "Time App",
       "Clock Face",
@@ -201,22 +201,22 @@ describe("crop-math, alarms, world-clocks, MDI catalog & combobox ranking", () =
     assert.equal(glassSpec.group_tier, "display");
     assert.equal(glassSpec.capability, "always");
     assert.equal(DEVICE_PREF_SPECS_MAP.do_not_disturb?.capability, "always");
-    assert.equal(DEFAULT_GAMES_ITEMS, "blocks,snake,drop_four,marbles,archery,bricks,chomp");
+    assert.equal(DEFAULT_GAMES_ITEMS, "blocks,drop_four,marbles,archery,bricks,chomp");
     assert.deepEqual(
       GAMES_ITEMS_CATALOG.map((g) => [g.token, g.capability ?? null]),
       [
         ["blocks", "no_imu"],
-        ["snake", "no_imu"],
         ["drop_four", "no_imu"],
         ["marbles", null],
         ["archery", "imu"],
-        ["bricks", "imu"],
+        ["bricks", null],
         ["chomp", "imu"],
       ],
     );
     assert.equal(ROUTE_PREVIEW_ICONS["games:blocks"], "mdi:toy-brick");
-    assert.equal(ROUTE_PREVIEW_ICONS["games:snake"], "mdi:snake");
+    assert.equal(ROUTE_PREVIEW_ICONS["games:bricks"], "mdi:wall");
     assert.equal(ROUTE_PREVIEW_ICONS["games:drop_four"], "mdi:dots-grid");
+    assert.equal(ROUTE_PREVIEW_ICONS["games:snake"], undefined);
     assert.equal(ROUTE_PREVIEW_ICONS["games:2048"], undefined);
     assert.equal(ROUTE_PREVIEW_ICONS["games:memory"], undefined);
     assert.equal(SYSTEM_VIEW_SLUGS.photos, "photos");

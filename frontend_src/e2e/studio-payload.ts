@@ -1,5 +1,5 @@
 /**
- * `STUDIO_REV = 74` `StudioStatePayload` Builder for Playwright E2E.
+ * `STUDIO_REV = 75` `StudioStatePayload` Builder for Playwright E2E.
  *
  * Separated from `studio-fixtures.ts` to keep fixture definitions and payload assembly modular.
  */

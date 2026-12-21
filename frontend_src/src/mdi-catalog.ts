@@ -282,7 +282,6 @@ export const ROUTE_PREVIEW_ICONS: Readonly<Record<string, string>> = {
   "games:bricks": "mdi:wall",
   "games:chomp": "mdi:pac-man",
   "games:blocks": "mdi:toy-brick",
-  "games:snake": "mdi:snake",
   "games:drop_four": "mdi:dots-grid",
   "settings:display": "mdi:brightness-6",
   "settings:interface": "mdi:apps",

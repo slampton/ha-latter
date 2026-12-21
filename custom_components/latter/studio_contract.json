@@ -1,6 +1,6 @@
 {
   "studio_contract": {
-    "studio_rev": 74,
+    "studio_rev": 75,
     "admin_ui_only_commands": [
       "set_security_pin",
       "rotate_signing_key",
@@ -197,7 +197,6 @@
       "games:bricks": "Games",
       "games:chomp": "Games",
       "games:blocks": "Games",
-      "games:snake": "Games",
       "games:drop_four": "Games",
       "settings:display": "Settings",
       "settings:interface": "Settings",
@@ -243,7 +242,6 @@
       },
       "games_items": {
         "blocks": "Blocks",
-        "snake": "Snake",
         "drop_four": "Drop Four",
         "marbles": "Marbles",
         "archery": "Archery",

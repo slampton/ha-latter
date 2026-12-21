@@ -1,6 +1,6 @@
 // AUTO-GENERATED FROM protocol_v1.json + studio_contract.json BY tools/gen_studio_schema.py — DO NOT EDIT MANUALLY.
 
-export const STUDIO_REV = 74;
+export const STUDIO_REV = 75;
 
 export const ALLOWED_DEVICE_ACTIONS: ReadonlyArray<string> = [
   "restart",
@@ -151,10 +151,9 @@ export const SHORTCUT_ROUTES_CATALOG: ReadonlyArray<CatalogItem> = [
   {token: "tools:coin_flip", label: "Coin Flip", group: "Tools"},
   {token: "games:marbles", label: "Marbles", group: "Games"},
   {token: "games:archery", label: "Archery", group: "Games", capability: "imu"},
-  {token: "games:bricks", label: "Bricks", group: "Games", capability: "imu"},
+  {token: "games:bricks", label: "Bricks", group: "Games"},
   {token: "games:chomp", label: "Chomp", group: "Games", capability: "imu"},
   {token: "games:blocks", label: "Blocks", group: "Games", capability: "no_imu"},
-  {token: "games:snake", label: "Snake", group: "Games", capability: "no_imu"},
   {token: "games:drop_four", label: "Drop Four", group: "Games", capability: "no_imu"},
   {token: "settings:display", label: "Display", group: "Settings"},
   {token: "settings:interface", label: "Interface", group: "Settings"},
@@ -204,11 +203,10 @@ export const TOOLS_ITEMS_CATALOG: ReadonlyArray<CatalogItem> = [
 
 export const GAMES_ITEMS_CATALOG: ReadonlyArray<CatalogItem> = [
   {token: "blocks", label: "Blocks", capability: "no_imu"},
-  {token: "snake", label: "Snake", capability: "no_imu"},
   {token: "drop_four", label: "Drop Four", capability: "no_imu"},
   {token: "marbles", label: "Marbles"},
   {token: "archery", label: "Archery", capability: "imu"},
-  {token: "bricks", label: "Bricks", capability: "imu"},
+  {token: "bricks", label: "Bricks"},
   {token: "chomp", label: "Chomp", capability: "imu"},
 ];
 
@@ -445,10 +443,9 @@ export const DEFAULT_TOOLS_ITEMS_TOKENS: ReadonlyArray<string> = [
   "coin_flip",
 ];
 
-export const DEFAULT_GAMES_ITEMS = "blocks,snake,drop_four,marbles,archery,bricks,chomp";
+export const DEFAULT_GAMES_ITEMS = "blocks,drop_four,marbles,archery,bricks,chomp";
 export const DEFAULT_GAMES_ITEMS_TOKENS: ReadonlyArray<string> = [
   "blocks",
-  "snake",
   "drop_four",
   "marbles",
   "archery",

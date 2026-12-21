@@ -701,14 +701,14 @@ async def test_tools_games_prefs_and_stopwatch_live_device_actions(
         payload={
             "config": {
                 "tools_items": "dice,flashlight,coin_flip",
-                "games_items": "blocks,snake",
+                "games_items": "blocks,bricks",
             }
         },
     )
     assert conn.errors == []
     st_after_save = conn.results[-1][1]
     assert st_after_save["config"]["tools_items"] == "dice,flashlight,coin_flip"
-    assert st_after_save["config"]["games_items"] == "blocks,snake"
+    assert st_after_save["config"]["games_items"] == "blocks,bricks"
     sys_dev_by_id = {d["subentry_id"]: d for d in st_after_save["system_devices"]}
     assert sys_dev_by_id[coord.subentry_id]["has_imu"] is coord.has_imu
     assert sys_dev_by_id[ble_coord.subentry_id]["has_imu"] is False
@@ -716,7 +716,7 @@ async def test_tools_games_prefs_and_stopwatch_live_device_actions(
     _eff_seq, prefs_payload = coord.get_device_prefs_payload()
     wire_tokens = prefs_payload["payload"].split("\x1f")
     assert wire_tokens[95] == "dice,flashlight,coin_flip"
-    assert wire_tokens[96] == "blocks,snake"
+    assert wire_tokens[96] == "blocks,bricks"
 
     # Reject empty tools_items or games_items
     await call_ws(
