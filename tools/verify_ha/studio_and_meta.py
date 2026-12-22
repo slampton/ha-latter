@@ -69,14 +69,40 @@ def iter_repo_files(base: Path) -> list[Path]:
     return files
 
 
-def _run_trusted_cmd(cmd: list[str], cwd: Path) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(  # noqa: S603, RUF100
-        cmd,
-        cwd=cwd,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+DEFAULT_CMD_TIMEOUT_S: Final[float] = 180.0
+WORKFLOW_JOB_TIMEOUT_MAX_MIN: Final[int] = 60
+
+
+def _run_trusted_cmd(
+    cmd: list[str],
+    cwd: Path,
+    *,
+    timeout: float | None = DEFAULT_CMD_TIMEOUT_S,
+) -> subprocess.CompletedProcess[str]:
+    try:
+        return subprocess.run(  # noqa: S603, RUF100
+            cmd,
+            cwd=cwd,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            check=False,
+        )
+    except subprocess.TimeoutExpired as exc:
+        out = (
+            exc.stdout.decode("utf-8", errors="replace")
+            if isinstance(exc.stdout, bytes)
+            else (exc.stdout or "")
+        )
+        err = (
+            exc.stderr.decode("utf-8", errors="replace")
+            if isinstance(exc.stderr, bytes)
+            else (exc.stderr or "")
+        )
+        msg = f"Command timed out after {timeout}s: {' '.join(cmd)}"
+        err = f"{err}\n{msg}".strip() if err else msg
+        return subprocess.CompletedProcess(args=cmd, returncode=124, stdout=out, stderr=err)
 
 
 def _check_hassfest_keys(
@@ -1240,6 +1266,49 @@ def _check_studio_schema_generator(root: Path, failures: list[str]) -> None:
         )
 
 
+def _scan_workflow_job_timeouts(wf_rel: str, wf_txt: str, failures: list[str]) -> None:
+    in_jobs = False
+    cur_job: str | None = None
+    cur_ok = False
+
+    def _flush() -> None:
+        if cur_job is not None and not cur_ok:
+            failures.append(
+                f"[CI TIMEOUT] {wf_rel} job {cur_job!r} must declare timeout-minutes (1..{WORKFLOW_JOB_TIMEOUT_MAX_MIN})"
+            )
+
+    for raw_line in wf_txt.splitlines():
+        line = raw_line.split(" #", 1)[0] if " #" in raw_line else raw_line
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        indent = len(line) - len(line.lstrip(" "))
+        if indent == 0:
+            _flush()
+            cur_job, cur_ok, in_jobs = None, False, (stripped == "jobs:")
+            continue
+        if not in_jobs:
+            continue
+        if indent == 2 and (m_job := re.match(r"^  ([A-Za-z0-9_-]+):\s*$", line)):
+            _flush()
+            cur_job, cur_ok = m_job.group(1), False
+        elif indent == 4 and cur_job is not None and (m_to := re.match(r"^    timeout-minutes:\s*([1-9]\d*)\s*$", line)):
+            cur_ok = cur_ok or (1 <= int(m_to.group(1)) <= WORKFLOW_JOB_TIMEOUT_MAX_MIN)
+    _flush()
+
+
+def _check_workflow_job_timeouts(root: Path, failures: list[str]) -> None:
+    wf_dir = root / ".github" / "workflows"
+    if not wf_dir.is_dir():
+        return
+    for wf_path in sorted(wf_dir.glob("*.yml")):
+        _scan_workflow_job_timeouts(
+            wf_path.relative_to(root).as_posix(),
+            wf_path.read_text(encoding="utf-8"),
+            failures,
+        )
+
+
 def check_repo_meta_and_studio(
     root: Path,
     manifest: dict[str, object],
@@ -1256,5 +1325,6 @@ def check_repo_meta_and_studio(
         failures.append(
             "[DEV GATE] .github/workflows/validate.yml must fast-forward main from promote job"
         )
+    _check_workflow_job_timeouts(root, failures)
     _check_studio_artifacts(root, failures)
     _check_tests_and_frontend_build(root, failures)
