@@ -740,12 +740,12 @@ async def test_tools_games_prefs_and_stopwatch_live_device_actions(
         {
             "base_seq": coord.prefs_seq,
             "changes": "\x1e".join(
-                ["tools_items=stopwatch,calculator", "games_items=marbles,chomp"]
+                ["tools_items=stopwatch,calculator", "games_items=marbles,bricks"]
             ),
         },
     )
     assert coord.tools_items_csv == "stopwatch,calculator"
-    assert coord.games_items_csv == "marbles,chomp"
+    assert coord.games_items_csv == "marbles,bricks"
 
     # Device Group with `include_interface: True` enforces `tools_items` & `games_items`
     await call_ws(

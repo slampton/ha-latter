@@ -188,7 +188,7 @@ export function createDefaultMockHubState(): MockHubState {
         area_categories: "scene,light,climate",
         home_categories: "alarm,intercom,thermostat,entry,vacuum",
         tools_items: "flashlight,calculator,dice,coin_flip",
-        games_items: "blocks,drop_four,marbles,archery,bricks,chomp",
+        games_items: "blocks,drop_four,marbles,archery,bricks",
         activity_card: true,
         activity_sources: "media,timer,weather,calendar",
         camera_default_view: "Grid",

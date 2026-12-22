@@ -1,6 +1,6 @@
 {
   "studio_contract": {
-    "studio_rev": 75,
+    "studio_rev": 76,
     "admin_ui_only_commands": [
       "set_security_pin",
       "rotate_signing_key",
@@ -195,7 +195,6 @@
       "games:marbles": "Games",
       "games:archery": "Games",
       "games:bricks": "Games",
-      "games:chomp": "Games",
       "games:blocks": "Games",
       "games:drop_four": "Games",
       "settings:display": "Settings",
@@ -245,8 +244,7 @@
         "drop_four": "Drop Four",
         "marbles": "Marbles",
         "archery": "Archery",
-        "bricks": "Bricks",
-        "chomp": "Chomp"
+        "bricks": "Bricks"
       },
       "shortcut_badge_styles": {
         "glass": "Frosted glass",

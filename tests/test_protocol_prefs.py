@@ -174,7 +174,7 @@ class TestDevicePrefsProtocol(unittest.TestCase):
                 "world_clocks=London|Europe/London;Kyoto|Asia/Tokyo",
                 "alarms_summary=06:47|1|1;08:30|0|2;09:15|1|3",
                 "tools_items=dice,flashlight,dice",
-                "games_items=blocks,chomp",
+                "games_items=blocks,bricks",
                 "invalid_empty_tools=",
             ]
         )
@@ -195,7 +195,7 @@ class TestDevicePrefsProtocol(unittest.TestCase):
                 "world_clocks": "London|Europe/London;Kyoto|Asia/Tokyo",
                 "alarms_summary": "06:47|1|1;08:30|0|2;09:15|1|3",
                 "tools_items": "dice,flashlight",
-                "games_items": "blocks,chomp",
+                "games_items": "blocks,bricks",
             },
         )
         bad_raw = "\x1e".join(["tools_items=", "games_items=not_a_game"])
@@ -468,14 +468,16 @@ class TestDevicePrefsProtocol(unittest.TestCase):
         self.assertEqual(_PAYLOADS_MOD.parse_games_items(None), [])
         self.assertEqual(
             _PAYLOADS_MOD.parse_games_items(_PAYLOADS_MOD.DEFAULT_GAMES_ITEMS),
-            ["blocks", "drop_four", "marbles", "archery", "bricks", "chomp"],
+            ["blocks", "drop_four", "marbles", "archery", "bricks"],
         )
         self.assertEqual(
-            _PAYLOADS_MOD.normalize_games_items(" blocks , chomp , blocks , DROP_FOUR "),
-            "blocks,chomp,drop_four",
+            _PAYLOADS_MOD.normalize_games_items(" blocks , archery , blocks , DROP_FOUR "),
+            "blocks,archery,drop_four",
         )
         with self.assertRaisesRegex(ValueError, "Keep at least one Game enabled"):
             _PAYLOADS_MOD.normalize_games_items("")
+        with self.assertRaisesRegex(ValueError, "Unknown Game: chomp"):
+            _PAYLOADS_MOD.normalize_games_items("chomp")
         with self.assertRaisesRegex(ValueError, "Unknown Game: tetris"):
             _PAYLOADS_MOD.normalize_games_items("blocks,tetris")
         with self.assertRaisesRegex(ValueError, "Unknown Game: 2048"):

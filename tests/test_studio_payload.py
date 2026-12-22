@@ -304,19 +304,19 @@ class TestStudioTimeAndCatalogLogic(unittest.TestCase):
         self.assertIn("level", got["roundTools"])
         self.assertNotIn("level", got["rectTools"])
         self.assertIn("flashlight", got["rectTools"])
-        self.assertEqual(got["imuGames"], ["marbles", "archery", "bricks", "chomp"])
-        self.assertEqual(got["noImuGames"], ["blocks", "drop_four", "marbles", "bricks"])
+        self.assertEqual(got["imuGames"], ["marbles", "archery", "bricks"])
+        self.assertEqual(got["noImuGames"], ["blocks", "drop_four", "bricks"])
         self.assertEqual(
             got["unknownGames"],
-            ["blocks", "drop_four", "marbles", "archery", "bricks", "chomp"],
+            ["blocks", "drop_four", "marbles", "archery", "bricks"],
         )
         self.assertEqual(
             got["imuGameRoutes"],
-            ["games:marbles", "games:archery", "games:bricks", "games:chomp"],
+            ["games:marbles", "games:archery", "games:bricks"],
         )
         self.assertEqual(
             got["noImuGameRoutes"],
-            ["games:marbles", "games:bricks", "games:blocks", "games:drop_four"],
+            ["games:bricks", "games:blocks", "games:drop_four"],
         )
         self.assertEqual(got["startAfterSingleApp"], "Time App")
         self.assertEqual(got["bedtimePrefValue"], 25)

@@ -584,7 +584,7 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
     assert.equal(store.currentViewId, "photos");
   });
 
-  it("constructs STUDIO_REV=75 WS payloads with snapshot-isolated saves and expected_config_rev", async () => {
+  it("constructs STUDIO_REV=76 WS payloads with snapshot-isolated saves and expected_config_rev", async () => {
     const { store, wsLog } = createHeadlessStore();
     store.applyRoute({ prefix: "/latter", path: "devices/sub_desk/overview" });
 
@@ -602,10 +602,10 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
         config: { do_not_disturb: true },
         expected_config_rev: 7,
       },
-      studio_rev: 75,
+      studio_rev: 76,
     });
 
-    // System setting save on System scope sends `subentry_id: null` + `expected_config_rev` + `studio_rev: 75`
+    // System setting save on System scope sends `subentry_id: null` + `expected_config_rev` + `studio_rev: 76`
     wsLog.length = 0;
     store.applyRoute({ prefix: "/latter", path: "system/presence" });
     store.entity.stageSystemSetting("ble_away_timeout_s", 240, undefined, 60_000);
@@ -619,7 +619,7 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
         config: { ble_away_timeout_s: 240 },
         expected_config_rev: 3,
       },
-      studio_rev: 75,
+      studio_rev: 76,
     });
     store.dismissToast();
 
@@ -848,18 +848,18 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
     const defaultTokens = DEFAULT_GAMES_ITEMS.split(",");
     assert.deepEqual(
       buildOrderedPillItems(GAMES_ITEMS_CATALOG, defaultTokens, { has_imu: false }).map((p) => p.token),
-      ["blocks", "drop_four", "marbles", "bricks"],
+      ["blocks", "drop_four", "bricks"],
     );
     assert.deepEqual(
       buildOrderedPillItems(GAMES_ITEMS_CATALOG, defaultTokens, { has_imu: true }).map((p) => p.token),
-      ["marbles", "archery", "bricks", "chomp"],
+      ["marbles", "archery", "bricks"],
     );
     assert.deepEqual(
       buildOrderedPillItems(GAMES_ITEMS_CATALOG, defaultTokens, {}).map((p) => p.token),
-      ["blocks", "drop_four", "marbles", "archery", "bricks", "chomp"],
+      ["blocks", "drop_four", "marbles", "archery", "bricks"],
     );
 
-    // On a non-IMU device with all 6 default games stored, turning off the 4th visible game is blocked
+    // On a non-IMU device with all 5 default games stored, turning off the 3rd visible game is blocked
     const { store: noImuStore } = createHeadlessStore({
       subentry_id: "sub_desk",
       capabilities: { has_imu: false, is_round: false },
@@ -872,15 +872,14 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
     noImuStore.applyRoute({ prefix: "/latter", path: "devices/sub_desk/interface" });
     noImuStore.entity.toggleGameItemToken("blocks", false);
     noImuStore.entity.toggleGameItemToken("drop_four", false);
-    noImuStore.entity.toggleGameItemToken("bricks", false);
     assert.deepEqual(noImuStore.entity.getEnabledGamesItems(), [
       "marbles",
       "archery",
-      "chomp",
+      "bricks",
     ]);
-    noImuStore.entity.toggleGameItemToken("marbles", false);
+    noImuStore.entity.toggleGameItemToken("bricks", false);
     assert.equal(noImuStore.toastIsError, true);
-    assert.ok(noImuStore.entity.getEnabledGamesItems().includes("marbles"));
+    assert.ok(noImuStore.entity.getEnabledGamesItems().includes("bricks"));
     noImuStore.entity.discardDeviceBucket("sub_desk");
 
     // Symmetric guard on an IMU device: turning off the last IMU-supported game is blocked
@@ -896,7 +895,6 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
     imuStore.applyRoute({ prefix: "/latter", path: "devices/sub_pocket/interface" });
     imuStore.entity.toggleGameItemToken("archery", false);
     imuStore.entity.toggleGameItemToken("bricks", false);
-    imuStore.entity.toggleGameItemToken("chomp", false);
     assert.deepEqual(imuStore.entity.getEnabledGamesItems(), [
       "blocks",
       "drop_four",
@@ -981,20 +979,19 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
     };
     const { store: batchStore } = createHeadlessStore({ system_controls: [gamesCtrl] });
 
-    // Mixed target ("all") exposes all 6 games
+    // Mixed target ("all") exposes all 5 games
     assert.deepEqual(
       batchStore.groups.getEffectiveBatchPillStates(gamesCtrl).map((p) => p.token),
-      ["blocks", "drop_four", "marbles", "archery", "bricks", "chomp"],
+      ["blocks", "drop_four", "marbles", "archery", "bricks"],
     );
-    // Toggling off blocks/drop_four/bricks is allowed, then toggling off marbles is blocked to protect non-IMU sub_desk
+    // Toggling off blocks/drop_four is allowed, then toggling off bricks is blocked to protect non-IMU sub_desk
     batchStore.groups.stageBatchPillToggle(gamesCtrl, "blocks", false);
     batchStore.groups.stageBatchPillToggle(gamesCtrl, "drop_four", false);
-    batchStore.groups.stageBatchPillToggle(gamesCtrl, "bricks", false);
     batchStore.toastIsError = false;
-    batchStore.groups.stageBatchPillToggle(gamesCtrl, "marbles", false);
+    batchStore.groups.stageBatchPillToggle(gamesCtrl, "bricks", false);
     assert.equal(batchStore.toastIsError, true);
     assert.equal(
-      batchStore.groups.getEffectiveBatchPillStates(gamesCtrl).find((p) => p.token === "marbles")
+      batchStore.groups.getEffectiveBatchPillStates(gamesCtrl).find((p) => p.token === "bricks")
         ?.state,
       "on",
     );
@@ -1003,14 +1000,14 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
     batchStore.groups.setBatchTargetFilter("group:wall_panels");
     assert.deepEqual(
       batchStore.groups.getEffectiveBatchPillStates(gamesCtrl).map((p) => p.token),
-      ["blocks", "drop_four", "marbles", "bricks"],
+      ["blocks", "drop_four", "bricks"],
     );
 
     // Homogeneous IMU target ("group:pocket_carry") shows only IMU + universal games
     batchStore.groups.setBatchTargetFilter("group:pocket_carry");
     assert.deepEqual(
       batchStore.groups.getEffectiveBatchPillStates(gamesCtrl).map((p) => p.token),
-      ["marbles", "archery", "bricks", "chomp"],
+      ["marbles", "archery", "bricks"],
     );
   });
 
@@ -3250,7 +3247,7 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
   });
 
   it("enforces System Photo Library upload contract, picker/collection pagination reset, crop bounds, and batch upload totalCount", async () => {
-    assert.equal(STUDIO_REV, 75);
+    assert.equal(STUDIO_REV, 76);
     const picker = emptyPhotoPickerModalState();
     assert.equal(picker.page, 1);
     assert.equal(picker.open, false);
