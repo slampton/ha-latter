@@ -584,7 +584,7 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
     assert.equal(store.currentViewId, "photos");
   });
 
-  it("constructs STUDIO_REV=76 WS payloads with snapshot-isolated saves and expected_config_rev", async () => {
+  it("constructs STUDIO_REV=77 WS payloads with snapshot-isolated saves and expected_config_rev", async () => {
     const { store, wsLog } = createHeadlessStore();
     store.applyRoute({ prefix: "/latter", path: "devices/sub_desk/overview" });
 
@@ -602,10 +602,10 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
         config: { do_not_disturb: true },
         expected_config_rev: 7,
       },
-      studio_rev: 76,
+      studio_rev: 77,
     });
 
-    // System setting save on System scope sends `subentry_id: null` + `expected_config_rev` + `studio_rev: 76`
+    // System setting save on System scope sends `subentry_id: null` + `expected_config_rev` + `studio_rev: 77`
     wsLog.length = 0;
     store.applyRoute({ prefix: "/latter", path: "system/presence" });
     store.entity.stageSystemSetting("ble_away_timeout_s", 240, undefined, 60_000);
@@ -619,7 +619,7 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
         config: { ble_away_timeout_s: 240 },
         expected_config_rev: 3,
       },
-      studio_rev: 76,
+      studio_rev: 77,
     });
     store.dismissToast();
 
@@ -2936,6 +2936,38 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
     );
     assert.ok(batchHtmlStaged.includes("Okay Nabu custom cutoff"));
     assert.ok(batchHtmlStaged.includes("230 (0.902)"));
+
+    // Display batch screensaver_brightness formats 0 cleanly as "Auto" with proportional hint
+    store.batchCategoryFilter = "display";
+    const ssBriControls: SharedControlItem[] = [
+      {
+        key: "screensaver_brightness",
+        pref_key: "screensaver_brightness",
+        name: "Screensaver brightness",
+        section: "display",
+        section_title: "Display",
+        domain: "number",
+        min: 0,
+        max: 100,
+        step: 1,
+        unit: "%",
+        targets: [
+          { device_slug: "desk_assistant", device_group: "wall_panels", is_online: true, is_roaming: false, pref_key: "screensaver_brightness", state: "0" },
+          { device_slug: "pocket_assistant", device_group: "pocket_carry", is_online: true, is_roaming: true, pref_key: "screensaver_brightness", state: "0" },
+        ],
+      },
+    ];
+    const batchHtmlDisplay = flattenWithDirectives(
+      renderBatchControlsCard(
+        store,
+        store.state!.device_groups || [],
+        store.state!.system_devices || [],
+        ssBriControls,
+      ),
+    );
+    assert.ok(batchHtmlDisplay.includes("Auto dims proportionally from active brightness"));
+    assert.ok(batchHtmlDisplay.includes("aria-valuetext=Auto"));
+    assert.equal(batchHtmlDisplay.includes("aria-valuetext=0%"), false);
   });
 
   it("D-098: diagnoses all Walk-around BLE calibration quiet-signal conditions accurately", () => {
@@ -3247,7 +3279,7 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
   });
 
   it("enforces System Photo Library upload contract, picker/collection pagination reset, crop bounds, and batch upload totalCount", async () => {
-    assert.equal(STUDIO_REV, 76);
+    assert.equal(STUDIO_REV, 77);
     const picker = emptyPhotoPickerModalState();
     assert.equal(picker.page, 1);
     assert.equal(picker.open, false);

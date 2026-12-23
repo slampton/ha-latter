@@ -559,7 +559,7 @@ export const EN_STRINGS = {
   "batch.mixed_pill_suffix": "{label} (mixed)",
   "batch.mixed_hint":
     "Target Devices currently have different values — choose a value to stage across all targets.",
-  "batch.screensaver_brightness_match_hint": "0% matches active brightness",
+  "batch.screensaver_auto_brightness_hint": "Auto dims proportionally from active brightness",
   "batch.row_meta_one": "{section} • 1 Device",
   "batch.row_meta_many": "{section} • {count} Devices",
   "batch.detachment_note_one":
@@ -1452,9 +1452,9 @@ export const EN_STRINGS = {
   "dev_display.screensaver_camera_slot_2": "Bottom-left",
   "dev_display.screensaver_camera_slot_3": "Bottom-right",
   "dev_display.screensaver_camera_slot_empty": "Empty",
-  "dev_display.screensaver_match_active_label": "Match active brightness",
-  "dev_display.screensaver_match_active_desc":
-    "Uses the current screen brightness while the screensaver is active. Turn off to set a dedicated dim level.",
+  "dev_display.screensaver_auto_brightness_label": "Automatic screensaver brightness",
+  "dev_display.screensaver_auto_brightness_desc":
+    "Dims proportionally from current screen brightness while the screensaver is active. Turn off to set a fixed brightness level.",
   "dev_display.wallpaper_scrim_desc":
     "Darkens the backdrop overlay over wallpapers to keep foreground text and controls readable.",
   "dev_display.screensaver_pool_label": "Photo frame photos",

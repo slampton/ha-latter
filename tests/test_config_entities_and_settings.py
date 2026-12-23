@@ -67,8 +67,8 @@ def test_normalize_screensaver_brightness_and_doorbell_phrases_cleaners() -> Non
     """Verify screensaver_brightness clamping and doorbell_reply_phrases max-6 cleaning."""
     assert normalize_screensaver_brightness(0) == 0
     assert normalize_screensaver_brightness(-5) == 0
-    assert normalize_screensaver_brightness(1) == 5
-    assert normalize_screensaver_brightness(4) == 5
+    assert normalize_screensaver_brightness(1) == 1
+    assert normalize_screensaver_brightness(4) == 4
     assert normalize_screensaver_brightness(12) == 12
     assert normalize_screensaver_brightness(140) == 100
 
@@ -189,6 +189,22 @@ async def test_sixteen_new_config_entities_gating_options_and_pruning(
         blocking=True,
     )
     assert reloaded_coord.get_device_pref("screensaver_style") == "Aurora"
+
+    await hass.services.async_call(
+        "number",
+        "set_value",
+        {"entity_id": f"number.{slug}_bedtime_brightness", "value": 1},
+        blocking=True,
+    )
+    assert reloaded_coord.get_device_pref("bedtime_brightness") == 1
+
+    await hass.services.async_call(
+        "number",
+        "set_value",
+        {"entity_id": f"number.{slug}_bedtime_brightness", "value": 75},
+        blocking=True,
+    )
+    assert reloaded_coord.get_device_pref("bedtime_brightness") == 75
 
     await hass.services.async_call(
         "number",

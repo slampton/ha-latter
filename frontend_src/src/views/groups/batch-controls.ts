@@ -152,7 +152,7 @@ function renderBatchControlRow(
         });
   const extraHint =
     prefKey === "screensaver_brightness"
-      ? ` • ${store.t("batch.screensaver_brightness_match_hint")}`
+      ? ` • ${store.t("batch.screensaver_auto_brightness_hint")}`
       : "";
   const desc = mixed
     ? `${baseDesc}${extraHint} • ${store.t("batch.mixed_hint")}`
@@ -258,7 +258,13 @@ function renderBatchControlRow(
     const max = fc.max ?? 100;
     const step = fc.step ?? 1;
     const numVal = Number.isFinite(Number(curState)) ? Number(curState) : min;
-    const showMatchActiveChip = prefKey === "screensaver_brightness" && !mixed && numVal === 0;
+    const formatRangeValue =
+      prefKey in WAKE_WORD_BY_CUTOFF_KEY
+        ? formatWakeWordCutoff
+        : prefKey === "screensaver_brightness"
+          ? (v: number) =>
+              v <= 0 ? store.t("common.auto") : `${fmtNumber(v, store.hass, 0)}%`
+          : undefined;
     control =
       fc.unit === ":00"
         ? html`${statusBadge}
@@ -274,9 +280,6 @@ function renderBatchControlRow(
               },
             })}`
         : html`${statusBadge}
-            ${showMatchActiveChip
-              ? html`<span class="chip">${store.t("dev_display.screensaver_match_active_label")}</span>`
-              : nothing}
             ${renderRangeControl({
               ariaLabel: label,
               value: numVal,
@@ -285,7 +288,7 @@ function renderBatchControlRow(
               step,
               unit: fc.unit,
               is24h: defaultLocaleTimeFormat(store.hass).startsWith("24"),
-              formatValue: prefKey in WAKE_WORD_BY_CUTOFF_KEY ? formatWakeWordCutoff : undefined,
+              formatValue: formatRangeValue,
               hass: store.hass,
               onCommit: (raw) => {
                 if (prefKey) store.groups.stageBatchSetting(prefKey, raw);

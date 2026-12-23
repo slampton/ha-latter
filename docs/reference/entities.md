@@ -59,7 +59,7 @@ To support Home Assistant scripts and automations without polluting Area dashboa
 | **Tier B** *(opt-in)* | `select.<slug>_pickup_to_wake` | `select` | IMU | *Always On* · *Docked Only* · *Disabled* |
 | **Tier B** *(opt-in)* | `switch.<slug>_ble_auto_switch` | `switch` | Roaming BLE | Enables automatic Area switching from BLE proxy tracking (`ble_auto_switch`) |
 | **Tier B** *(opt-in)* | `switch.<slug>_voice_follows_me` | `switch` | Roaming | Syncs bound ESPHome Device Area to the active Area (`sync_device_area`) |
-| **Tier B** *(opt-in)* | `number.<slug>_bedtime_brightness` | `number` | All Latter Devices | `5–50%` (step `5%`) night-wake brightness cap during Bedtime Mode (exempt from Device Group drift) |
+| **Tier B** *(opt-in)* | `number.<slug>_bedtime_brightness` | `number` | All Latter Devices | `1–100%` (step `1%`) night-wake brightness cap during Bedtime Mode (exempt from Device Group drift) |
 
 ---
 

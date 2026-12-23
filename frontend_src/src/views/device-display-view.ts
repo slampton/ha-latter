@@ -163,10 +163,10 @@ export function renderDeviceDisplayView(store: StudioStore): TemplateResult {
     true,
   );
   const rawSsBright = Number(ssBrightPref?.value ?? cfg.screensaver_brightness ?? 0);
-  const ssBrightVal = Number.isFinite(rawSsBright) && rawSsBright >= 5
-    ? Math.min(100, Math.max(5, Math.round(rawSsBright / 5) * 5))
+  const ssBrightVal = Number.isFinite(rawSsBright) && rawSsBright >= 1
+    ? Math.min(100, Math.max(1, Math.round(rawSsBright)))
     : 0;
-  const ssBrightMatchActive = ssBrightVal === 0;
+  const ssAutoBrightness = ssBrightVal === 0;
   const ssPhotoClockOn = parseBoolPref(
     ssPhotoClockPref?.value ?? cfg.screensaver_photo_clock,
     false,
@@ -218,7 +218,7 @@ export function renderDeviceDisplayView(store: StudioStore): TemplateResult {
   // Brightness card
   const autoBrtPref = store.entity.getPref("auto_brightness_mode");
   const autoBrtState = String(autoBrtPref?.value ?? "").trim();
-  const autoBrtOff = autoBrtState === "Disabled" || autoBrtState === "off";
+  const autoBrtOff = autoBrtState === "Disabled";
   const autoBrtTimeSchedule = autoBrtState === "Time Schedule";
   const autoBrtAmbient = autoBrtState === "Ambient Light";
   const activeAreaId = String(liveData.active_area_id || "").trim();
@@ -416,25 +416,25 @@ export function renderDeviceDisplayView(store: StudioStore): TemplateResult {
                     : nothing}
                   ${!ssNever
                     ? html`${renderSwitchRow({
-                          id: "cfg-screensaver_brightness_match",
-                          label: store.t("dev_display.screensaver_match_active_label"),
-                          description: store.t("dev_display.screensaver_match_active_desc"),
-                          checked: ssBrightMatchActive,
+                          id: "cfg-screensaver_auto_brightness",
+                          label: store.t("dev_display.screensaver_auto_brightness_label"),
+                          description: store.t("dev_display.screensaver_auto_brightness_desc"),
+                          checked: ssAutoBrightness,
                           onChange: (checked) =>
                             store.entity.stageDeviceSetting(
                               "screensaver_brightness",
                               checked ? 0 : 20,
-                              "cfg-screensaver_brightness_match",
+                              "cfg-screensaver_auto_brightness",
                             ),
                         })}
-                        ${!ssBrightMatchActive
+                        ${!ssAutoBrightness
                           ? renderRangeRow({
                               id: "cfg-screensaver_brightness",
                               label: store.tPrefLabel("screensaver_brightness"),
                               value: ssBrightVal,
-                              min: 5,
+                              min: 1,
                               max: 100,
-                              step: 5,
+                              step: 1,
                               unit: "%",
                               is24h: defaultLocaleTimeFormat(store.hass).startsWith("24"),
                               hass: store.hass,

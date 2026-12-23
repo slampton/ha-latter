@@ -760,23 +760,23 @@ function renderBaselineDisplaySection(
         : nothing}
       ${(() => {
         const rawSsBri = Number(cfg.screensaver_brightness ?? 0);
-        const ssBriVal = Number.isFinite(rawSsBri) && rawSsBri >= 5
-          ? Math.min(100, Math.max(5, Math.round(rawSsBri / 5) * 5))
+        const ssBriVal = Number.isFinite(rawSsBri) && rawSsBri >= 1
+          ? Math.min(100, Math.max(1, Math.round(rawSsBri)))
           : 0;
-        const ssMatch = ssBriVal === 0;
+        const ssAutoBrightness = ssBriVal === 0;
         return html`${renderSwitchRow({
-            label: store.t("dev_display.screensaver_match_active_label"),
+            label: store.t("dev_display.screensaver_auto_brightness_label"),
             ariaLabel: store.t("groups.for_group_aria", {
-              label: store.t("dev_display.screensaver_match_active_label"),
+              label: store.t("dev_display.screensaver_auto_brightness_label"),
               group: group.name,
             }),
-            checked: ssMatch,
+            checked: ssAutoBrightness,
             onChange: (checked) =>
               void store.groups.updateGroupBaseline(gid, {
                 screensaver_brightness: checked ? 0 : 20,
               }),
           })}
-          ${!ssMatch
+          ${!ssAutoBrightness
             ? renderRangeRow({
                 label: store.tPrefLabel("screensaver_brightness"),
                 ariaLabel: store.t("groups.for_group_aria", {
@@ -784,9 +784,9 @@ function renderBaselineDisplaySection(
                   group: group.name,
                 }),
                 value: ssBriVal,
-                min: 5,
+                min: 1,
                 max: 100,
-                step: 5,
+                step: 1,
                 unit: "%",
                 is24h: defaultLocaleTimeFormat(store.hass).startsWith("24"),
                 hass: store.hass,

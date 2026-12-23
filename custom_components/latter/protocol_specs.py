@@ -139,12 +139,12 @@ def snap_calendar_lookahead_days(val: object) -> int:
     return 60
 
 
-_SCREENSAVER_BRI_MIN_PCT: Final = 5
+_SCREENSAVER_BRI_MIN_PCT: Final = 1
 _SCREENSAVER_BRI_MAX_PCT: Final = 100
 
 
 def normalize_screensaver_brightness(val: object) -> int:
-    """Normalize `screensaver_brightness`: 0 = Match Active, otherwise 5..100% (1..4 -> 5)."""
+    """Normalize `screensaver_brightness`: 0 = Automatic proportional dimming, otherwise 1..100%."""
     if isinstance(val, bool) or not isinstance(val, (int, float, str)):
         return 0
     try:
