@@ -1417,6 +1417,9 @@ export const EN_STRINGS = {
   "dev_display.card_voice_assistant": "Voice assistant",
   "dev_display.bedtime_brightness_override_note":
     "Bedtime mode is currently active and overriding screen brightness.",
+  "dev_display.bedtime_screensaver_override_note":
+    "Bedtime mode is currently active and controlling automatic idle display. Preview still tests this screensaver.",
+  "dev_display.configure_bedtime_mode": "Configure bedtime mode",
   "dev_display.bright_brightness_label": "Bright brightness",
   "dev_display.dark_brightness_label": "Dark brightness",
   "dev_display.ambient_live_status": "{area} · {lux} {unit} ({level}% ambient)",

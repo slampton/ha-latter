@@ -19,7 +19,7 @@ from .protocol_specs import (
 
 DOMAIN: Final = "latter"
 INTEGRATION_VERSION: Final = "0.9.0"
-STUDIO_REV: Final[int] = 78
+STUDIO_REV: Final[int] = 79
 if int(STUDIO_CONTRACT["studio_rev"]) != STUDIO_REV:
     raise RuntimeError("const.py STUDIO_REV is out of sync with studio_contract.json")
 ADMIN_UI_ONLY_STUDIO_COMMANDS: Final[frozenset[str]] = frozenset(

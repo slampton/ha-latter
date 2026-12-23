@@ -23,8 +23,9 @@ import {
   type ReactiveController,
   type ReactiveControllerHost,
 } from "../../src/lib/lit.js";
-import { STUDIO_REV } from "../../src/protocol-schema.js";
+import { DEVICE_PREF_SPECS_CATALOG, STUDIO_REV } from "../../src/protocol-schema.js";
 import { StudioStore } from "../../src/state/store.js";
+import { renderDeviceDisplayView } from "../../src/views/device-display-view.js";
 import type {
   HomeAssistant,
   SharedControlItem,
@@ -476,5 +477,96 @@ describe("Wave 7 Studio unit tests", () => {
     readoutInst.update(readoutPart, ["80%"]);
     assert.equal(fakeInput.value, "80");
     assert.equal(fakeReadout.textContent, "80%");
+  });
+
+  it("defaults bedtime_display to Ambient Clock and renders Bedtime override note + jump action on #card-screensaver", () => {
+    const btSpec = DEVICE_PREF_SPECS_CATALOG.find((s) => s.key === "bedtime_display");
+    assert.equal(btSpec?.default, "Ambient Clock");
+
+    const collectTemplate = (
+      node: unknown,
+      out: { strings: string[]; values: unknown[]; clickHandlers: Array<() => void> },
+    ): void => {
+      if (!node || typeof node !== "object") return;
+      if (Array.isArray(node)) {
+        for (const item of node) collectTemplate(item, out);
+        return;
+      }
+      const tpl = node as { strings?: readonly string[]; values?: readonly unknown[] };
+      if (Array.isArray(tpl.strings) && Array.isArray(tpl.values)) {
+        for (let i = 0; i < tpl.strings.length; i += 1) {
+          const s = tpl.strings[i] ?? "";
+          out.strings.push(s);
+          if (i < tpl.values.length) {
+            const v = tpl.values[i];
+            out.values.push(v);
+            if (s.includes('id="btn-open-bedtime-mode"') && typeof v === "function") {
+              out.clickHandlers.push(v as () => void);
+            }
+            collectTemplate(v, out);
+          }
+        }
+      }
+    };
+
+    const renderWithBedtime = (bedtimeActive: boolean) => {
+      const store = new StudioStore(makeHost());
+      const opened: Array<[string, string | undefined]> = [];
+      store.openDeviceSection = (section: string, focusId?: string) => {
+        opened.push([section, focusId]);
+      };
+      store.ingestPayload(
+        makePayload({
+          subentry_id: "sub-desk",
+          config: { bedtime_active: bedtimeActive, screensaver_mode: "Always" },
+          device_prefs: [
+            {
+              key: "screensaver_mode",
+              label: "Screensaver mode",
+              domain: "select",
+              section: "display",
+              value: "Always",
+              options: ["Docked Only", "Always", "Never"],
+              group_tier: "behavior",
+            },
+            {
+              key: "bedtime_active",
+              label: "Bedtime mode",
+              domain: "switch",
+              section: "power",
+              value: bedtimeActive,
+              group_tier: null,
+            },
+          ],
+          system_devices: [makeDevice("sub-desk", "office_assistant", "Office Assistant", 1)],
+        }),
+        false,
+      );
+      const out = { strings: [] as string[], values: [] as unknown[], clickHandlers: [] as Array<() => void> };
+      collectTemplate(renderDeviceDisplayView(store), out);
+      store.hostDisconnected();
+      return { out, opened };
+    };
+
+    const offRes = renderWithBedtime(false);
+    assert.equal(offRes.out.strings.some((s) => s.includes('id="btn-open-bedtime-mode"')), false);
+    assert.equal(
+      offRes.out.values.some(
+        (v) => typeof v === "string" && v.includes("controlling automatic idle display"),
+      ),
+      false,
+    );
+
+    const onRes = renderWithBedtime(true);
+    assert.equal(onRes.out.strings.some((s) => s.includes('id="btn-open-bedtime-mode"')), true);
+    assert.equal(
+      onRes.out.values.some(
+        (v) => typeof v === "string" && v.includes("controlling automatic idle display"),
+      ),
+      true,
+    );
+    assert.equal(onRes.out.clickHandlers.length, 1);
+    onRes.out.clickHandlers[0]?.();
+    assert.deepEqual(onRes.opened, [["power", "card-bedtime-mode"]]);
   });
 });

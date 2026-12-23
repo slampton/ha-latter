@@ -1,6 +1,6 @@
 {
   "studio_contract": {
-    "studio_rev": 78,
+    "studio_rev": 79,
     "admin_ui_only_commands": [
       "set_security_pin",
       "rotate_signing_key",

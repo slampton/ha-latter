@@ -1,6 +1,6 @@
 // AUTO-GENERATED FROM protocol_v1.json + studio_contract.json BY tools/gen_studio_schema.py — DO NOT EDIT MANUALLY.
 
-export const STUDIO_REV = 78;
+export const STUDIO_REV = 79;
 
 export const ALLOWED_DEVICE_ACTIONS: ReadonlyArray<string> = [
   "restart",
@@ -345,7 +345,7 @@ export const DEVICE_PREF_SPECS_CATALOG: ReadonlyArray<DevicePrefSpecItem> = [
   {key: "calendar_lookahead_days", label: "Overview lookahead", domain: "number", default: 30, section: "interface", group_tier: "interface", options: [], min: 7, max: 60, step: 1, unit: "d", capability: "always" },
   {key: "calendar_week_start", label: "Start week on", domain: "select", default: "Sunday", section: "interface", group_tier: "interface", options: ["Sunday", "Monday"], min: null, max: null, step: null, unit: "", capability: "always" },
   {key: "bedtime_active", label: "Bedtime mode", domain: "switch", default: false, section: "power", group_tier: null, options: [], min: null, max: null, step: null, unit: "", capability: "always" },
-  {key: "bedtime_display", label: "Idle display in bedtime", domain: "select", default: "Screen Off", section: "power", group_tier: "behavior", options: ["Screen Off", "Ambient Clock"], min: null, max: null, step: null, unit: "", capability: "always" },
+  {key: "bedtime_display", label: "Idle display in bedtime", domain: "select", default: "Ambient Clock", section: "power", group_tier: "behavior", options: ["Screen Off", "Ambient Clock"], min: null, max: null, step: null, unit: "", capability: "always" },
   {key: "bedtime_schedule", label: "Bedtime schedule", domain: "switch", default: false, section: "power", group_tier: "behavior", options: [], min: null, max: null, step: null, unit: "", capability: "always" },
   {key: "bedtime_start_hour", label: "Bedtime starts", domain: "number", default: 22, section: "power", group_tier: "behavior", options: [], min: 0, max: 23, step: 1, unit: ":00", capability: "always" },
   {key: "bedtime_end_hour", label: "Bedtime ends", domain: "number", default: 7, section: "power", group_tier: "behavior", options: [], min: 0, max: 23, step: 1, unit: ":00", capability: "always" },

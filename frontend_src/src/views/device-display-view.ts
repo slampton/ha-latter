@@ -381,6 +381,19 @@ export function renderDeviceDisplayView(store: StudioStore): TemplateResult {
           ? renderCard({
               id: "card-screensaver",
               heading: html`<h2 class="card-title">${store.t("card.screensaver")}</h2>`,
+              subtitle: bedtimeActive
+                ? store.t("dev_display.bedtime_screensaver_override_note")
+                : undefined,
+              headerActions: bedtimeActive
+                ? html`<button
+                    type="button"
+                    id="btn-open-bedtime-mode"
+                    class="btn btn-secondary btn-compact"
+                    @click=${() => store.openDeviceSection("power", "card-bedtime-mode")}
+                  >
+                    ${store.t("dev_display.configure_bedtime_mode")}
+                  </button>`
+                : nothing,
               contentClass: "stack",
               body: html`<div class="settings-list">
                   ${ssModePref ? renderPrefControlRow(store, ssModePref) : nothing}
