@@ -523,12 +523,12 @@ async def test_builtin_group_reset_preset_and_reload_normalization(
     assert (
         reloaded_groups["handhelds"]["device_config"]["wake_word_mode"] == "Docked Only"
     )
-    assert reloaded_groups["handhelds"]["device_config"]["day_brightness"] == 90
-    assert reloaded_groups["handhelds"]["device_config"]["night_brightness"] == 35
-    assert reloaded_groups["handhelds"]["device_config"]["bedtime_brightness"] == 15
-    assert reloaded_groups["wearables"]["device_config"]["day_brightness"] == 80
-    assert reloaded_groups["wearables"]["device_config"]["night_brightness"] == 25
-    assert reloaded_groups["wearables"]["device_config"]["bedtime_brightness"] == 15
+    assert reloaded_groups["handhelds"]["device_config"]["day_brightness"] == 80
+    assert reloaded_groups["handhelds"]["device_config"]["night_brightness"] == 20
+    assert reloaded_groups["handhelds"]["device_config"]["bedtime_brightness"] == 5
+    assert reloaded_groups["wearables"]["device_config"]["day_brightness"] == 70
+    assert reloaded_groups["wearables"]["device_config"]["night_brightness"] == 15
+    assert reloaded_groups["wearables"]["device_config"]["bedtime_brightness"] == 5
     assert (
         reloaded_groups["nightstands"]["device_config"]["wake_word_mode"] == "Disabled"
     )

@@ -326,10 +326,10 @@ class TestDevicePrefsProtocol(unittest.TestCase):
         )
 
         for key, default_val in (
-            ("manual_brightness", 80),
-            ("day_brightness", 90),
-            ("night_brightness", 35),
-            ("bedtime_brightness", 15),
+            ("manual_brightness", 70),
+            ("day_brightness", 80),
+            ("night_brightness", 20),
+            ("bedtime_brightness", 5),
         ):
             spec = protocol_specs.DEVICE_PREF_SPEC_MAP[key]
             self.assertEqual(spec.domain, "number")

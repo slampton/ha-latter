@@ -1,6 +1,6 @@
 // AUTO-GENERATED FROM protocol_v1.json + studio_contract.json BY tools/gen_studio_schema.py — DO NOT EDIT MANUALLY.
 
-export const STUDIO_REV = 77;
+export const STUDIO_REV = 78;
 
 export const ALLOWED_DEVICE_ACTIONS: ReadonlyArray<string> = [
   "restart",
@@ -305,9 +305,9 @@ export const DEVICE_PREF_SPECS_CATALOG: ReadonlyArray<DevicePrefSpecItem> = [
   {key: "screensaver_mode", label: "Screensaver mode", domain: "select", default: "Docked Only", section: "display", group_tier: "behavior", options: ["Docked Only", "Always", "Never"], min: null, max: null, step: null, unit: "", capability: "always" },
   {key: "screensaver_style", label: "Screensaver style", domain: "select", default: "Clock Face", section: "display", group_tier: "display", options: ["Clock Face", "Photo Frame", "Camera View", "Aurora", "Starfield", "Digital Rain", "Fireworks", "Bioluminescent Reef", "Orbital Orrery", "Prism Silk", "Rain on Glass"], min: null, max: null, step: null, unit: "", capability: "always" },
   {key: "auto_brightness_mode", label: "Auto brightness mode", domain: "select", default: "Sun Synchronized", section: "display", group_tier: "behavior", options: ["Disabled", "Sun Synchronized", "Time Schedule", "Ambient Light"], min: null, max: null, step: null, unit: "", capability: "always" },
-  {key: "manual_brightness", label: "Manual brightness", domain: "number", default: 80, section: "display", group_tier: "behavior", options: [], min: 1, max: 100, step: 1, unit: "%", capability: "always" },
-  {key: "day_brightness", label: "Day brightness", domain: "number", default: 90, section: "display", group_tier: "behavior", options: [], min: 1, max: 100, step: 1, unit: "%", capability: "always" },
-  {key: "night_brightness", label: "Night brightness", domain: "number", default: 35, section: "display", group_tier: "behavior", options: [], min: 1, max: 100, step: 1, unit: "%", capability: "always" },
+  {key: "manual_brightness", label: "Manual brightness", domain: "number", default: 70, section: "display", group_tier: "behavior", options: [], min: 1, max: 100, step: 1, unit: "%", capability: "always" },
+  {key: "day_brightness", label: "Day brightness", domain: "number", default: 80, section: "display", group_tier: "behavior", options: [], min: 1, max: 100, step: 1, unit: "%", capability: "always" },
+  {key: "night_brightness", label: "Night brightness", domain: "number", default: 20, section: "display", group_tier: "behavior", options: [], min: 1, max: 100, step: 1, unit: "%", capability: "always" },
   {key: "day_start_hour", label: "Day start hour", domain: "number", default: 7, section: "display", group_tier: "behavior", options: [], min: 0, max: 23, step: 1, unit: ":00", capability: "always" },
   {key: "night_start_hour", label: "Night start hour", domain: "number", default: 20, section: "display", group_tier: "behavior", options: [], min: 0, max: 23, step: 1, unit: ":00", capability: "always" },
   {key: "accent_color", label: "Accent color", domain: "select", default: "Steel Blue", section: "display", group_tier: "display", options: ["Steel Blue", "Pink", "Blue", "Green", "Custom"], min: null, max: null, step: null, unit: "", capability: "always" },
@@ -349,7 +349,7 @@ export const DEVICE_PREF_SPECS_CATALOG: ReadonlyArray<DevicePrefSpecItem> = [
   {key: "bedtime_schedule", label: "Bedtime schedule", domain: "switch", default: false, section: "power", group_tier: "behavior", options: [], min: null, max: null, step: null, unit: "", capability: "always" },
   {key: "bedtime_start_hour", label: "Bedtime starts", domain: "number", default: 22, section: "power", group_tier: "behavior", options: [], min: 0, max: 23, step: 1, unit: ":00", capability: "always" },
   {key: "bedtime_end_hour", label: "Bedtime ends", domain: "number", default: 7, section: "power", group_tier: "behavior", options: [], min: 0, max: 23, step: 1, unit: ":00", capability: "always" },
-  {key: "bedtime_brightness", label: "Bedtime brightness", domain: "number", default: 15, section: "power", group_tier: "behavior", options: [], min: 1, max: 100, step: 1, unit: "%", capability: "always" },
+  {key: "bedtime_brightness", label: "Bedtime brightness", domain: "number", default: 5, section: "power", group_tier: "behavior", options: [], min: 1, max: 100, step: 1, unit: "%", capability: "always" },
   {key: "camera_default_view", label: "Default view", domain: "select", default: "Grid", section: "interface", group_tier: "interface", options: ["Grid", "Single", "Carousel", "Pinned"], min: null, max: null, step: null, unit: "", capability: "always" },
   {key: "camera_carousel_interval", label: "Carousel interval", domain: "select", default: "15s", section: "interface", group_tier: "interface", options: ["10s", "15s", "30s", "60s"], min: null, max: null, step: null, unit: "", capability: "always" },
   {key: "camera_framing", label: "Video framing", domain: "select", default: "Uncropped", section: "interface", group_tier: "interface", options: ["Uncropped", "Fill"], min: null, max: null, step: null, unit: "", capability: "always" },
