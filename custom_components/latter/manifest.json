@@ -17,6 +17,7 @@
     "recorder",
     "system_log",
     "tile_ble",
+    "timer_list",
     "tts"
   ],
   "categories": [

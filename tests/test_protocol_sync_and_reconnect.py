@@ -76,7 +76,7 @@ async def test_protocol_v1_device_prefs_cumulative_ack_and_save_custom_color(
     """Verify cumulative (acked_boot_id, acked_client_seq) across hello, set_device_prefs, and save_custom_color."""
     _entry, _sys_obj, coord = await setup_latter_hub(hass)
     assert STUDIO_REV == 80
-    assert MIN_FIRMWARE_CORE_REV == 2026122201
+    assert MIN_FIRMWARE_CORE_REV == 2026122301
 
     manifest_json = json.dumps(
         {

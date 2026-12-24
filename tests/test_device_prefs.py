@@ -569,6 +569,217 @@ async def test_timer_alarm_state_event_driven_and_boot_reset(
     assert await hass.config_entries.async_unload(entry.entry_id) is True
 
 
+async def test_timer_action_rpc_and_cancel_timer_two_way_sync(
+    hass: Any, setup_latter_hub: Any
+) -> None:
+    """Verify `timer_action` RPC and Studio `cancel_timer` sync two-way with bound `timer_list`."""
+    from homeassistant.core import ServiceCall, SupportsResponse
+    from homeassistant.exceptions import ServiceValidationError
+    from homeassistant.helpers import entity_registry as er
+
+    entry, _sys_obj, coord = await setup_latter_hub(hass, with_device=True)
+    slug = coord.device_slug
+
+    # 1. Clean no-op when no bound `timer_list` entity exists
+    await async_dispatch_bound_rpc(
+        hass,
+        coord,
+        "timer_action",
+        {
+            "action": "start",
+            "slot": 0,
+            "timer_id": "",
+            "duration_sec": 300,
+            "delta_sec": 0,
+            "name": "Pasta",
+        },
+    )
+    assert coord.slot_timer_ids == {}
+
+    # 2. Register bound `timer_list.<slug>_timers` entity and mock HA 2026.12 `timer_list.*` services
+    ent_reg = er.async_get(hass)
+    tl_entry = ent_reg.async_get_or_create(
+        "timer_list",
+        "esphome",
+        "aa:bb:cc:dd:ee:ff-timer_list",
+        suggested_object_id=f"{slug}_timers",
+        device_id=coord.esphome_device_id,
+    )
+    tl_entity = tl_entry.entity_id
+
+    calls: list[tuple[str, dict[str, Any]]] = []
+    raise_not_found = False
+
+    async def _handle_create(call: ServiceCall) -> dict[str, Any]:
+        calls.append(("create_timer", dict(call.data)))
+        return {tl_entity: {"timer_id": "01J_TIMER_1"}}
+
+    async def _handle_get(call: ServiceCall) -> dict[str, Any]:
+        calls.append(("get_timers", dict(call.data)))
+        return {
+            tl_entity: {
+                "timers": [
+                    {"timer_id": "01J_TIMER_1", "status": "active"},
+                    {"timer_id": "01J_TIMER_2", "status": "paused"},
+                ]
+            }
+        }
+
+    def _make_mutator(svc_name: str) -> Any:
+        async def _handler(call: ServiceCall) -> None:
+            calls.append((svc_name, dict(call.data)))
+            if raise_not_found:
+                raise ServiceValidationError(
+                    translation_domain="timer_list",
+                    translation_key="timer_not_found",
+                    translation_placeholders={"timer_id": str(call.data.get("timer_id"))},
+                )
+
+        return _handler
+
+    hass.services.async_register(
+        "timer_list",
+        "create_timer",
+        _handle_create,
+        supports_response=SupportsResponse.OPTIONAL,
+    )
+    hass.services.async_register(
+        "timer_list",
+        "get_timers",
+        _handle_get,
+        supports_response=SupportsResponse.ONLY,
+    )
+    for svc in ("pause_timer", "unpause_timer", "cancel_timer", "add_time", "subtract_time"):
+        hass.services.async_register("timer_list", svc, _make_mutator(svc))
+
+    # Start -> creates timer and records slot -> timer_id mapping
+    await async_dispatch_bound_rpc(
+        hass,
+        coord,
+        "timer_action",
+        {
+            "action": "start",
+            "slot": 0,
+            "timer_id": "",
+            "duration_sec": 300,
+            "delta_sec": 0,
+            "name": "Pasta",
+        },
+    )
+    assert coord.slot_timer_ids[0] == "01J_TIMER_1"
+    assert calls[-1] == (
+        "create_timer",
+        {"entity_id": tl_entity, "duration": 300, "name": "Pasta"},
+    )
+
+    # Rapid pause with empty timer_id falls back to slot_timer_ids[0]
+    await async_dispatch_bound_rpc(
+        hass,
+        coord,
+        "timer_action",
+        {
+            "action": "pause",
+            "slot": 0,
+            "timer_id": "",
+            "duration_sec": 300,
+            "delta_sec": 0,
+            "name": "Pasta",
+        },
+    )
+    assert calls[-1] == (
+        "pause_timer",
+        {"entity_id": tl_entity, "timer_id": "01J_TIMER_1"},
+    )
+
+    # Resume and +1m with explicit timer_id
+    await async_dispatch_bound_rpc(
+        hass,
+        coord,
+        "timer_action",
+        {
+            "action": "resume",
+            "slot": 0,
+            "timer_id": "01J_TIMER_1",
+            "duration_sec": 300,
+            "delta_sec": 0,
+            "name": "Pasta",
+        },
+    )
+    assert calls[-1] == (
+        "unpause_timer",
+        {"entity_id": tl_entity, "timer_id": "01J_TIMER_1"},
+    )
+
+    await async_dispatch_bound_rpc(
+        hass,
+        coord,
+        "timer_action",
+        {
+            "action": "add_time",
+            "slot": 0,
+            "timer_id": "01J_TIMER_1",
+            "duration_sec": 360,
+            "delta_sec": 60,
+            "name": "Pasta",
+        },
+    )
+    assert calls[-1] == (
+        "add_time",
+        {"entity_id": tl_entity, "timer_id": "01J_TIMER_1", "duration": 60},
+    )
+
+    # Missing timer after HA restart is caught cleanly and evicts stale slot mapping
+    raise_not_found = True
+    await async_dispatch_bound_rpc(
+        hass,
+        coord,
+        "timer_action",
+        {
+            "action": "pause",
+            "slot": 0,
+            "timer_id": "01J_TIMER_1",
+            "duration_sec": 360,
+            "delta_sec": 0,
+            "name": "Pasta",
+        },
+    )
+    assert 0 not in coord.slot_timer_ids
+    raise_not_found = False
+
+    # Explicit cancel
+    coord.slot_timer_ids[0] = "01J_TIMER_1"
+    await async_dispatch_bound_rpc(
+        hass,
+        coord,
+        "timer_action",
+        {
+            "action": "cancel",
+            "slot": 0,
+            "timer_id": "01J_TIMER_1",
+            "duration_sec": 360,
+            "delta_sec": 0,
+            "name": "Pasta",
+        },
+    )
+    assert 0 not in coord.slot_timer_ids
+    assert calls[-1] == (
+        "cancel_timer",
+        {"entity_id": tl_entity, "timer_id": "01J_TIMER_1"},
+    )
+
+    # Studio `cancel_timer` device command cancels all active/paused timers in HA `timer_list`
+    calls.clear()
+    coord.slot_timer_ids[1] = "01J_TIMER_3"
+    assert await coord.async_send_device_command("cancel_timer") is True
+    assert coord.slot_timer_ids == {}
+    cancelled_ids = [
+        c[1]["timer_id"] for c in calls if c[0] == "cancel_timer"
+    ]
+    assert cancelled_ids == ["01J_TIMER_1", "01J_TIMER_2", "01J_TIMER_3"]
+
+    assert await hass.config_entries.async_unload(entry.entry_id) is True
+
+
 async def test_tier2_select_number_sleep_safe_and_buttons_online_vs_offline(
     hass: Any, setup_latter_hub: Any
 ) -> None:

@@ -516,6 +516,7 @@ async def async_handle_device_hello(
         if is_new_boot:
             coord.local_needs_cold_resume = True
             coord.set_remote_session_active(False, notify=False)
+            coord.slot_timer_ids.clear()
             coord.handle_timer_alarm_state(False, False, 0, False)
         if is_new_boot or coord.doorbell_talk_state != "idle":
             await async_reset_doorbell_session(coord.hass, coord)

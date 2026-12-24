@@ -26,7 +26,7 @@ ADMIN_UI_ONLY_STUDIO_COMMANDS: Final[frozenset[str]] = frozenset(
     str(c) for c in STUDIO_CONTRACT.get("admin_ui_only_commands", ())
 )
 
-MIN_FIRMWARE_CORE_REV: Final = 2026122201
+MIN_FIRMWARE_CORE_REV: Final = 2026122301
 LATTER_RPC_EVENT_TYPE: Final = "esphome.latter_rpc"
 LATTER_RPC_PAYLOAD_KEY: Final = "p"
 PLATFORMS: Final[tuple[str, ...]] = (
@@ -243,6 +243,7 @@ RPC_SAVE_CUSTOM_COLOR: Final = "save_custom_color"
 RPC_SHORTCUT_ACTION: Final = "shortcut_action"
 RPC_SET_DEVICE_PREFS: Final = "set_device_prefs"
 RPC_TIMER_ALARM_STATE: Final = "timer_alarm_state"
+RPC_TIMER_ACTION: Final = "timer_action"
 RPC_VERIFY_SETTINGS_PIN: Final = "verify_settings_pin"
 
 ALL_RPC_METHODS: Final[tuple[str, ...]] = (
@@ -266,6 +267,7 @@ ALL_RPC_METHODS: Final[tuple[str, ...]] = (
     RPC_SHORTCUT_ACTION,
     RPC_SET_DEVICE_PREFS,
     RPC_TIMER_ALARM_STATE,
+    RPC_TIMER_ACTION,
     RPC_VERIFY_SETTINGS_PIN,
 )
 if set(ALL_RPC_METHODS) != set(PROTOCOL_V1_DATA["rpc_methods"].keys()):

@@ -52,6 +52,7 @@ from ..const import (
     RPC_SET_ACTIVE_SPEAKER,
     RPC_SET_DEVICE_PREFS,
     RPC_SHORTCUT_ACTION,
+    RPC_TIMER_ACTION,
     RPC_TIMER_ALARM_STATE,
     RPC_VERIFY_SETTINGS_PIN,
 )
@@ -484,6 +485,7 @@ class LatterRpcDispatcher:
             (method == RPC_SHORTCUT_ACTION, self._rpc_shortcut_action),
             (method == RPC_SET_DEVICE_PREFS, self._rpc_set_device_prefs),
             (method == RPC_TIMER_ALARM_STATE, self._rpc_timer_alarm_state),
+            (method == RPC_TIMER_ACTION, self._rpc_timer_action),
             (method == RPC_VERIFY_SETTINGS_PIN, self._rpc_verify_settings_pin),
         ):
             if matched:
@@ -597,6 +599,18 @@ class LatterRpcDispatcher:
             stopwatch_elapsed_sec=max(
                 0, parse_int(data.get("stopwatch_elapsed_sec"), 0)
             ),
+        )
+
+    async def _rpc_timer_action(
+        self, coord: LatterCoordinator, data: dict[str, object]
+    ) -> None:
+        await coord.async_handle_timer_action(
+            action=str(data.get("action") or "").strip().lower(),
+            slot=max(0, min(5, parse_int(data.get("slot"), 0))),
+            timer_id=str(data.get("timer_id") or "").strip(),
+            duration_sec=max(0, min(359999, parse_int(data.get("duration_sec"), 0))),
+            delta_sec=max(-36000, min(36000, parse_int(data.get("delta_sec"), 0))),
+            name=str(data.get("name") or "").strip(),
         )
 
     async def _rpc_verify_settings_pin(

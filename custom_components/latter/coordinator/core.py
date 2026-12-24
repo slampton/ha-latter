@@ -298,6 +298,10 @@ from .runtime import (
     build_persisted_snapshot,
     get_rpc_receiver_factory,
 )
+from .timer_sync import (
+    async_cancel_all_bound_timers,
+    async_execute_timer_action,
+)
 from .visuals import (
     bind_screensaver_cycle_timer as bind_coordinator_screensaver_timer,
     bind_wallpaper_cycle_timer as bind_coordinator_wallpaper_timer,
@@ -479,6 +483,8 @@ class LatterCoordinator:
         self._timer_anchor_mono: float = 0.0
         self.timer_ends_at_dt: datetime | None = None
         self.timer_ends_at_utc: str = ""
+        self.timer_sync_lock: asyncio.Lock = asyncio.Lock()
+        self.slot_timer_ids: dict[int, str] = {}
         self.stopwatch_running: bool = False
         self.stopwatch_paused: bool = False
         self.stopwatch_elapsed_sec: int = 0
@@ -3127,6 +3133,27 @@ class LatterCoordinator:
 
         self.async_update_listeners()
 
+    async def async_handle_timer_action(
+        self,
+        *,
+        action: str,
+        slot: int,
+        timer_id: str,
+        duration_sec: int,
+        delta_sec: int,
+        name: str,
+    ) -> None:
+        """Mirror a touchscreen timer mutation onto the bound HA `timer_list` entity."""
+        await async_execute_timer_action(
+            self,
+            action=action,
+            slot=slot,
+            timer_id=timer_id,
+            duration_sec=duration_sec,
+            delta_sec=delta_sec,
+            name=name,
+        )
+
     async def async_set_screen_light(
         self, *, turn_on: bool, brightness_pct: int | None = None
     ) -> None:
@@ -3208,6 +3235,8 @@ class LatterCoordinator:
                         "esphome", svc, {"command": cmd}, blocking=True
                     )
                     self._apply_device_command_side_effects(cmd)
+                    if cmd == "cancel_timer":
+                        await async_cancel_all_bound_timers(self)
                     return True
                 except Exception as err:
                     if raise_if_offline:

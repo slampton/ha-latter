@@ -1,7 +1,7 @@
 """Protocol v1 usage: ha-latter's side of the device <-> Home Assistant contract matches protocol_v1.json.
 
 - `SCHEMA["ha_services"]` (7 public user actions) matches `services.yaml`, `PUBLIC_SERVICES`, and `hass.services`.
-- `SCHEMA["rpc_methods"]` (21 private bound-device RPC methods) matches `ALL_RPC_METHODS` and `LatterRpcDispatcher`.
+- `SCHEMA["rpc_methods"]` (22 private bound-device RPC methods) matches `ALL_RPC_METHODS` and `LatterRpcDispatcher`.
 - Every esphome device-action call built from a literal dict sends exactly the protocol's variables
   (Home Assistant's ESPHome integration requires all of a user-defined action's arguments).
 The firmware side is checked by esphome-latter-core/tools/check_protocol_usage.py.
@@ -229,13 +229,13 @@ class TestProtocolUsage(unittest.TestCase):
         all_rpc_tuple = _const_tuple_values("ALL_RPC_METHODS", rpc_consts)
         dispatched, read_strings = _rpc_dispatcher_dispatched_methods_and_fields()
 
-        self.assertEqual(len(SCHEMA["rpc_methods"]), 21)
+        self.assertEqual(len(SCHEMA["rpc_methods"]), 22)
         self.assertEqual(all_rpc_tuple, set(SCHEMA["rpc_methods"]))
         self.assertEqual(dispatched, set(SCHEMA["rpc_methods"]))
 
         # Internal-only RPC methods must NEVER leak onto public services.yaml or hass.services
         private_only = set(SCHEMA["rpc_methods"]) - EXPECTED_PUBLIC_SERVICES
-        self.assertEqual(len(private_only), 18)
+        self.assertEqual(len(private_only), 19)
         self.assertFalse(private_only & set(_services_yaml_fields()))
         self.assertFalse(private_only & set(_registered_schema_keys()))
 
@@ -256,14 +256,14 @@ class TestProtocolUsage(unittest.TestCase):
 async def test_live_hub_registers_only_seven_public_services_and_private_rpc_dispatcher(
     hass: Any, setup_latter_hub: Any
 ) -> None:
-    """Verify runtime `hass.services` exposes ONLY the 7 public actions while `hub.rpc_dispatcher` handles all 21 RPCs."""
+    """Verify runtime `hass.services` exposes ONLY the 7 public actions while `hub.rpc_dispatcher` handles all 22 RPCs."""
     from custom_components.latter.const import ALL_RPC_METHODS, DOMAIN, PUBLIC_SERVICES
     from custom_components.latter.services.rpc_dispatcher import LatterRpcDispatcher
 
     entry, sys_obj, coord = await setup_latter_hub(hass)
     live_services = set(hass.services.async_services_for_domain(DOMAIN))
     assert live_services == set(PUBLIC_SERVICES) == EXPECTED_PUBLIC_SERVICES
-    assert len(ALL_RPC_METHODS) == 21
+    assert len(ALL_RPC_METHODS) == 22
     assert isinstance(sys_obj.rpc_dispatcher, LatterRpcDispatcher)
     for internal_rpc in set(ALL_RPC_METHODS) - set(PUBLIC_SERVICES):
         assert not hass.services.has_service(DOMAIN, internal_rpc)
