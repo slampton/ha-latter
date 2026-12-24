@@ -387,6 +387,17 @@ def read_live_ma_queue_state_sync(
     )
 
 
+def is_radio_stream_song(
+    media_uri: str | None, title: str | None, artist: str | None
+) -> bool:
+    """Return True when a radio stream is reporting a recognized song (`title` and `artist`)."""
+    return (
+        parse_media_uri_type(media_uri) == "radio"
+        and bool(str(title or "").strip())
+        and bool(str(artist or "").strip())
+    )
+
+
 def find_ma_favorite_button_entity(
     hass: HomeAssistant, ma_target: str | None
 ) -> str | None:
@@ -484,10 +495,12 @@ async def async_set_favorite(
     *,
     target_fav: bool,
     is_current_track: bool,
+    allow_now_playing_button: bool = True,
 ) -> bool:
     """Set favorite state: native MA Favorite button for adding current song, `mass.music` fallback."""
     if (
-        target_fav
+        allow_now_playing_button
+        and target_fav
         and is_current_track
         and hass.services.has_service("button", "press")
         and (fav_btn := find_ma_favorite_button_entity(hass, ma_target)) is not None

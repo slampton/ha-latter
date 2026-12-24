@@ -258,7 +258,11 @@ async def _browse_ma_node(
 
 
 async def async_lookup_ma_track_uri(
-    hass: HomeAssistant, title: str, artist: str = ""
+    hass: HomeAssistant,
+    title: str,
+    artist: str = "",
+    *,
+    require_artist_match: bool = False,
 ) -> str:
     """Resolve a track URI from the Music Assistant library by exact case-insensitive title."""
     want_title = title.strip().lower()
@@ -282,7 +286,7 @@ async def async_lookup_ma_track_uri(
         cand_artist = extract_artist_name(item).strip().lower()
         if want_artist and cand_artist == want_artist:
             return uri
-        if not fallback_uri:
+        if not fallback_uri and not (require_artist_match and want_artist):
             fallback_uri = uri
     return fallback_uri
 

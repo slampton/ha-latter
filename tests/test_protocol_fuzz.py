@@ -417,10 +417,21 @@ class TestMaPlayerLink(unittest.TestCase):
 
         suggest = ma_link.suggest_ma_player
         self.assertEqual(suggest(("Latter", "desk-assistant-p4-86"), self.CANDIDATES), "media_player.desk_assistant")
+        self.assertEqual(suggest(("latter", "desk-assistant-p4-86"), self.CANDIDATES), "media_player.desk_assistant")
+        hw_candidates = [
+            ("media_player.desk_assistant", "Latter", "Desk Assistant"),
+            ("media_player.wrist_assist", "Latter", "Wrist Assist"),
+            ("media_player.office_amp", "Music Assistant", "Sendspin"),
+        ]
+        self.assertEqual(suggest(("latter", "desk-assistant-p4-86"), hw_candidates), "media_player.desk_assistant")
+        self.assertEqual(suggest(("latter", "wrist-assist-206"), hw_candidates), "media_player.wrist_assist")
         self.assertIsNone(suggest(("Latter", "remote-assistant-p4-35"), self.CANDIDATES))
+        self.assertIsNone(suggest(("Other", "desk-assistant-p4-86"), self.CANDIDATES))
+        self.assertIsNone(suggest(("", "Desk Assistant"), hw_candidates))
         twins = [*self.CANDIDATES, ("media_player.desk_assistant_2", "Latter", "desk-assistant-p4-86")]
         self.assertIsNone(suggest(("Latter", "desk-assistant-p4-86"), twins))
-        self.assertIsNone(suggest(("latter", "desk-assistant-p4-86"), self.CANDIDATES))
+        hw_twins = [*hw_candidates, ("media_player.desk_assistant_2", "Latter", "Desk Assistant")]
+        self.assertIsNone(suggest(("latter", "desk-assistant-p4-86"), hw_twins))
         self.assertFalse(hasattr(ma_link, "slug_matched_ma_player"))
 
 

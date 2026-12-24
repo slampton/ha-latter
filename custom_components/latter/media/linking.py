@@ -38,6 +38,7 @@ _MAC_TOKEN_RE: Final = re.compile(
 _STRICT_MAC_RE: Final = re.compile(
     r"^(?:bridge[-_])?((?:[0-9a-fA-F]{2}[:\-]){5}[0-9a-fA-F]{2}|[0-9a-fA-F]{12})$"
 )
+_MODEL_SKU_TOKEN_RE: Final = re.compile(r"^(?:esp32[a-z0-9]*|s3|p4|c6|\d+[a-z]?)$")
 _MA_RECONNECT_GRACE_SECONDS: Final[float] = 45.0
 _MA_OFFLINE_CACHE_TTL_SECONDS: Final[float] = 120.0
 _CACHE_TUPLE_LEN: Final[int] = 4
@@ -127,15 +128,36 @@ def configured_link(configured: str | None, ma_player_entities_iter: Iterable[st
     return target if (target and target in set(ma_player_entities_iter)) else None
 
 
+def _canonical_manufacturer_model(
+    manufacturer: str | None, model: str | None
+) -> tuple[str, str] | None:
+    """Normalize `(manufacturer, model)` case-insensitively and strip trailing Latter SKU tokens."""
+    norm_mfr = str(manufacturer or "").strip().casefold()
+    raw_mod = str(model or "").strip().casefold()
+    if not norm_mfr or not raw_mod:
+        return None
+    tokens = [tok for tok in re.split(r"[-_\s]+", raw_mod) if tok]
+    if not tokens:
+        return None
+    if norm_mfr == "latter":
+        while len(tokens) > 1 and _MODEL_SKU_TOKEN_RE.match(tokens[-1]):
+            tokens.pop()
+    return (norm_mfr, " ".join(tokens))
+
+
 def suggest_ma_player(
     device_identity: tuple[str | None, str | None],
     candidates: Iterable[tuple[str, str | None, str | None]],
 ) -> str | None:
-    """Suggest the MA player whose device has the exact same manufacturer AND model (unique match only)."""
-    manufacturer, model = device_identity
-    if not manufacturer or not model:
+    """Suggest the MA player whose device matches canonical manufacturer AND model (unique match only)."""
+    want = _canonical_manufacturer_model(*device_identity)
+    if want is None:
         return None
-    matches = [eid for eid, c_mfr, c_mod in candidates if c_mfr == manufacturer and c_mod == model]
+    matches = [
+        eid
+        for eid, c_mfr, c_mod in candidates
+        if _canonical_manufacturer_model(c_mfr, c_mod) == want
+    ]
     return matches[0] if len(matches) == 1 else None
 
 

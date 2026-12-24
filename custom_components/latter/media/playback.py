@@ -35,6 +35,8 @@ from .linking import (
 from .lyrics import async_fetch_and_push_music_lyrics, build_lyrics_track_key
 from .ma_backend import (
     async_set_favorite,
+    find_ma_favorite_button_entity,
+    is_radio_stream_song,
     normalize_repeat_mode as _ma_normalize_repeat_mode,
     parse_media_uri_type,
     read_live_ma_queue_state_sync,
@@ -822,17 +824,56 @@ def resolve_effective_favorite(
     return bool(raw_source_fav) if raw_source_fav is not None else False
 
 
-async def _async_execute_favorite_toggle(
+@dataclass(slots=True, frozen=True)
+class _FavoriteTogglePlan:
+    item_uri: str
+    raw_source_fav: bool | None
+    target_fav: bool
+    fav_keys: list[str]
+    is_current_track: bool
+    allow_now_playing_button: bool
+
+
+async def _async_build_radio_song_favorite_plan(
     coordinator: Any,
-    targets: tuple[str, str | None],
-    states: tuple[State | None, State | None],
-    explicit_media_id: str | None,
-) -> None:
-    _target_spk, ma_target = targets
-    state_obj, ma_state_obj = states
+    ma_target: str | None,
+    attrs: dict[str, Any],
+    m_attrs: dict[str, Any],
+    title: str,
+    artist: str,
+) -> _FavoriteTogglePlan | None:
     hass = coordinator.hass
-    attrs = dict(state_obj.attributes) if state_obj is not None else {}
-    m_attrs = dict(ma_state_obj.attributes) if ma_state_obj is not None else {}
+    raw_source_fav = resolve_raw_source_favorite(attrs, m_attrs, None)
+    target_fav = not resolve_effective_favorite(coordinator, title, artist, "", raw_source_fav)
+    needs_lookup = (not target_fav) or (find_ma_favorite_button_entity(hass, ma_target) is None)
+    track_uri = (
+        await async_lookup_ma_track_uri(hass, title, artist, require_artist_match=True)
+        if needs_lookup
+        else ""
+    )
+    if parse_media_uri_type(track_uri) == "radio":
+        track_uri = ""
+    if not target_fav and not track_uri:
+        return None
+    fav_keys = [k for k in (track_uri, f"{title.lower()}|{artist.lower()}") if k]
+    return _FavoriteTogglePlan(
+        item_uri=track_uri,
+        raw_source_fav=raw_source_fav,
+        target_fav=target_fav,
+        fav_keys=fav_keys,
+        is_current_track=target_fav,
+        allow_now_playing_button=True,
+    )
+
+
+async def _async_resolve_favorite_toggle_plan(
+    coordinator: Any,
+    ma_target: str | None,
+    attrs: dict[str, Any],
+    m_attrs: dict[str, Any],
+    explicit_media_id: str | None,
+) -> _FavoriteTogglePlan | None:
+    hass = coordinator.hass
     title = str(
         m_attrs.get("media_title") or attrs.get("media_title") or coordinator.last_media_title or ""
     ).strip()
@@ -842,11 +883,11 @@ async def _async_execute_favorite_toggle(
 
     _shuf, _rep, live_q_fav, _q_cnt, live_q_uri, _is_dyn = read_live_ma_queue_state(hass, ma_target)
     raw_explicit = str(explicit_media_id or "").strip()
-    item_uri = raw_explicit if "://" in raw_explicit else ""
-    if raw_explicit and not item_uri and not title:
+    candidate_uri = raw_explicit if "://" in raw_explicit else ""
+    if raw_explicit and not candidate_uri and not title:
         title = raw_explicit
-    if not item_uri:
-        item_uri = next(
+    if not candidate_uri:
+        candidate_uri = next(
             (
                 cand_uri
                 for cand_uri in (
@@ -859,38 +900,73 @@ async def _async_execute_favorite_toggle(
             ),
             "",
         )
+
+    if not raw_explicit and is_radio_stream_song(candidate_uri, title, artist):
+        return await _async_build_radio_song_favorite_plan(
+            coordinator, ma_target, attrs, m_attrs, title, artist
+        )
+
+    radio_uri = parse_media_uri_type(candidate_uri) == "radio"
+    item_uri = candidate_uri
     if not item_uri and title:
         item_uri = await async_lookup_ma_track_uri(hass, title, artist)
 
     raw_source_fav = resolve_raw_source_favorite(attrs, m_attrs, live_q_fav)
     target_fav = not resolve_effective_favorite(coordinator, title, artist, item_uri, raw_source_fav)
-    overrides = coordinator.media_favorite_overrides
-    matches_source = (raw_source_fav is not None and target_fav == raw_source_fav) or (
-        raw_source_fav is None and not target_fav
+    title_key = f"{title.lower()}|{artist.lower()}" if (title and not radio_uri) else ""
+    fav_keys = [k for k in (item_uri, title_key) if k]
+    is_current_track = not bool(raw_explicit) or (bool(live_q_uri) and item_uri == live_q_uri)
+    return _FavoriteTogglePlan(
+        item_uri=item_uri,
+        raw_source_fav=raw_source_fav,
+        target_fav=target_fav,
+        fav_keys=fav_keys,
+        is_current_track=is_current_track,
+        allow_now_playing_button=not radio_uri,
     )
-    fav_keys = [
-        k for k in (item_uri, f"{title.lower()}|{artist.lower()}" if title else "") if k
-    ]
+
+
+async def _async_execute_favorite_toggle(
+    coordinator: Any,
+    targets: tuple[str, str | None],
+    states: tuple[State | None, State | None],
+    explicit_media_id: str | None,
+) -> None:
+    _target_spk, ma_target = targets
+    state_obj, ma_state_obj = states
+    hass = coordinator.hass
+    attrs = dict(state_obj.attributes) if state_obj is not None else {}
+    m_attrs = dict(ma_state_obj.attributes) if ma_state_obj is not None else {}
+    plan = await _async_resolve_favorite_toggle_plan(
+        coordinator, ma_target, attrs, m_attrs, explicit_media_id
+    )
+    if plan is None:
+        return
+
+    overrides = coordinator.media_favorite_overrides
+    matches_source = (
+        plan.raw_source_fav is not None and plan.target_fav == plan.raw_source_fav
+    ) or (plan.raw_source_fav is None and not plan.target_fav)
     prev_overrides: dict[str, Any] = {
-        k: overrides[k] for k in fav_keys if k in overrides
+        k: overrides[k] for k in plan.fav_keys if k in overrides
     }
-    for k in fav_keys:
+    for k in plan.fav_keys:
         overrides.pop(k, None)
         if not matches_source:
-            overrides[k] = (target_fav, raw_source_fav)
+            overrides[k] = (plan.target_fav, plan.raw_source_fav)
     while len(overrides) > _MAX_FAVORITE_OVERRIDES:
         overrides.pop(next(iter(overrides)), None)
 
-    is_current_track = not bool(raw_explicit) or (bool(live_q_uri) and item_uri == live_q_uri)
     fav_ok = await async_set_favorite(
         hass,
         ma_target,
-        item_uri,
-        target_fav=target_fav,
-        is_current_track=is_current_track,
+        plan.item_uri,
+        target_fav=plan.target_fav,
+        is_current_track=plan.is_current_track,
+        allow_now_playing_button=plan.allow_now_playing_button,
     )
     if not fav_ok:
-        for k in fav_keys:
+        for k in plan.fav_keys:
             if k in prev_overrides:
                 overrides[k] = prev_overrides[k]
             else:

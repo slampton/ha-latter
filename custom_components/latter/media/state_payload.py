@@ -20,6 +20,7 @@ from homeassistant.util import dt as dt_util
 from ..hub_registry import peek_domain_data, resolve_entity_display_name
 from ..protocol_codec import pack_active_media_fields
 from .linking import resolve_ma_counterpart_entity, safe_float
+from .ma_backend import is_radio_stream_song
 from .playback import (
     VOLUME_MUTE_FLAG,
     VOLUME_SET_FLAG,
@@ -450,10 +451,14 @@ def build_active_media_payload(
         ),
         "",
     )
-    raw_source_fav = resolve_raw_source_favorite(snap.attrs, snap.m_attrs, live_fav)
+    radio_song = is_radio_stream_song(active_media_uri, snap.title, snap.artist)
+    raw_source_fav = resolve_raw_source_favorite(
+        snap.attrs, snap.m_attrs, None if radio_song else live_fav
+    )
+    fav_media_uri = "" if radio_song else active_media_uri
     favorite_flag = (
         resolve_effective_favorite(
-            coordinator, snap.title, snap.artist, active_media_uri, raw_source_fav
+            coordinator, snap.title, snap.artist, fav_media_uri, raw_source_fav
         )
         if snap.title
         else False

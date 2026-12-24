@@ -1483,3 +1483,171 @@ async def test_ma_211_non_speaker_filtering_and_nullable_favorite(hass: Any) -> 
     assert "library://track/100" in coord.media_favorite_overrides
     assert resolve_effective_favorite(coord, "New", "Artist", "library://track/100", True) is True
     assert "library://track/100" not in coord.media_favorite_overrides
+
+
+async def test_radio_stream_song_vs_station_favorite_lifecycle(
+    hass: Any, setup_latter_hub: Any
+) -> None:
+    """MA 2.11.2 (#9306/#9073): radio-song favorites stay separate from the radio station."""
+    entry, _sys_obj, coord = await setup_latter_hub(hass)
+    assert coord is not None
+    btn_press_calls = mock_service(hass, "button", "press")
+
+    added_uris: list[str] = []
+    removed_items: list[tuple[str, Any]] = []
+
+    async def _add_fav(uri: str) -> None:
+        added_uris.append(uri)
+
+    async def _remove_fav(media_type: str, item_id: Any) -> None:
+        removed_items.append((media_type, item_id))
+
+    radio_queue = SimpleNamespace(
+        queue_id="ma_queue_radio",
+        shuffle_enabled=False,
+        repeat_mode="off",
+        items=1,
+        is_dynamic=False,
+        current_item=SimpleNamespace(
+            media_item=SimpleNamespace(uri="library://radio/14", favorite=True)
+        ),
+    )
+    runtime_data = SimpleNamespace(
+        mass=SimpleNamespace(
+            player_queues=SimpleNamespace(get=lambda _qid: radio_queue),
+            music=SimpleNamespace(
+                add_item_to_favorites=_add_fav,
+                remove_item_from_favorites=_remove_fav,
+            ),
+        )
+    )
+    ma_entry = _seed_ma_player(
+        hass,
+        entry_id="entry_ma_radio",
+        ma_entity="media_player.ma_radio",
+        queue_id="ma_queue_radio",
+        mac="aa:bb:cc:dd:ee:44",
+        runtime_data=runtime_data,
+        state=STATE_PLAYING,
+        extra_attrs={
+            "media_title": "Midnight City",
+            "media_artist": "M83",
+            "media_album_name": "",
+            "media_content_id": "library://radio/14",
+            "media_content_type": "music",
+        },
+    )
+    ent_reg = er.async_get(hass)
+    ma_ent = ent_reg.async_get("media_player.ma_radio")
+    assert ma_ent is not None and ma_ent.device_id
+    register_entity(
+        hass,
+        "button.ma_radio_favorite_now_playing",
+        platform="music_assistant",
+        device_id=ma_ent.device_id,
+        config_entry=ma_entry,
+        unique_id="ma_queue_radio_favorite_now_playing",
+        translation_key="favorite_now_playing",
+    )
+    hass.states.async_set("button.ma_radio_favorite_now_playing", "2026-12-24T00:00:00+00:00")
+
+    async def _fake_get_library(call: Any) -> dict[str, Any]:
+        assert call.data["media_type"] == "track"
+        return {
+            "items": [
+                {
+                    "name": "Midnight City",
+                    "uri": "library://track/999",
+                    "artists": [{"name": "Wrong Artist"}],
+                },
+                {
+                    "name": "Midnight City",
+                    "uri": "library://track/777",
+                    "artists": [{"name": "M83"}],
+                },
+            ]
+        }
+
+    hass.services.async_register(
+        "music_assistant",
+        "get_library",
+        _fake_get_library,
+        supports_response=True,
+    )
+
+    try:
+        set_coordinator_active_speaker(coord, "media_player.ma_radio")
+
+        # 1. Favorite radio station playing a recognized song must NOT inherit station favorite=True
+        _st, payload = build_active_media_payload(coord)
+        assert payload["favorite"] is False
+
+        # Tap Heart -> presses native MA favorite_now_playing button (never unfavorites station)
+        await execute_coordinator_media_command(coord, "favorite_toggle")
+        await hass.async_block_till_done()
+        assert len(btn_press_calls) == 1
+        assert btn_press_calls[0].data == {"entity_id": "button.ma_radio_favorite_now_playing"}
+        assert removed_items == []
+        assert "library://radio/14" not in coord.media_favorite_overrides
+
+        _st, payload_liked = build_active_media_payload(coord)
+        assert payload_liked["favorite"] is True
+
+        # 2. Advancing to the next song on the same favorite station automatically resets Heart to False
+        hass.states.async_set(
+            "media_player.ma_radio",
+            STATE_PLAYING,
+            {
+                "friendly_name": "MA ma_queue_radio",
+                "active_queue": "ma_queue_radio",
+                "media_title": "Starlight",
+                "media_artist": "Muse",
+                "media_content_id": "library://radio/14",
+                "media_content_type": "music",
+            },
+        )
+        _st, payload_next = build_active_media_payload(coord)
+        assert payload_next["favorite"] is False
+
+        # 3. Second Heart tap on the already-liked song unfavorites the artist-matched track, never the station
+        hass.states.async_set(
+            "media_player.ma_radio",
+            STATE_PLAYING,
+            {
+                "friendly_name": "MA ma_queue_radio",
+                "active_queue": "ma_queue_radio",
+                "media_title": "Midnight City",
+                "media_artist": "M83",
+                "media_content_id": "library://radio/14",
+                "media_content_type": "music",
+            },
+        )
+        await execute_coordinator_media_command(coord, "favorite_toggle")
+        await hass.async_block_till_done()
+        assert removed_items == [("track", "777")]
+        _st, payload_unliked = build_active_media_payload(coord)
+        assert payload_unliked["favorite"] is False
+
+        # 4. Radio station break with no recognized song (empty artist) toggles the station via mass.music,
+        # skipping favorite_now_playing so MA does not raise "can not tell which track is playing".
+        radio_queue.current_item.media_item.favorite = False
+        hass.states.async_set(
+            "media_player.ma_radio",
+            STATE_PLAYING,
+            {
+                "friendly_name": "MA ma_queue_radio",
+                "active_queue": "ma_queue_radio",
+                "media_title": "KEXP 90.3 FM",
+                "media_artist": "",
+                "media_content_id": "library://radio/14",
+                "media_content_type": "music",
+            },
+        )
+        await execute_coordinator_media_command(coord, "favorite_toggle")
+        await hass.async_block_till_done()
+        assert len(btn_press_calls) == 1
+        assert added_uris == ["library://radio/14"]
+    finally:
+        clear_ma_counterpart_cache(hass)
+        await flush_debouncers(hass)
+        assert await hass.config_entries.async_unload(entry.entry_id) is True
