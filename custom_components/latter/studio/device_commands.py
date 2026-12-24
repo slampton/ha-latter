@@ -50,7 +50,7 @@ from ..groups.device_groups import (
 )
 from ..hub_registry import get_latter_system, peek_domain_data
 from ..identity import device_entities
-from ..media.linking import async_refresh_ma_link
+from ..media.linking import async_refresh_ma_link, compatible_ma_player_entries
 from ..media.ma_backend import is_ma_non_speaker_entity
 from ..presence.ble_registry import normalize_uuid_hex
 from ..protocol_specs import normalize_activity_sources
@@ -197,17 +197,28 @@ def _resolve_device_group_transition(
     return bool(new_grp_id != old_grp_id), new_grp_id, target_grp
 
 
-def _validate_ma_player_choice(hass: HomeAssistant, updates: dict[str, Any]) -> None:
-    """Reject non-speaker Music Assistant entities (displays, lights, controllers) as `ma_player_entity`."""
+def _validate_ma_player_choice(
+    hass: HomeAssistant, coordinator: LatterCoordinator, updates: dict[str, Any]
+) -> None:
+    """Reject non-speaker or hardware-conflicting Music Assistant entities as `ma_player_entity`."""
     ma_ent = str(updates.get(CONF_MA_PLAYER_ENTITY) or "").strip()
     if not ma_ent:
         return
     reg_ent = er.async_get(hass).async_get(ma_ent)
-    if reg_ent is not None and is_ma_non_speaker_entity(hass, reg_ent):
+    if reg_ent is None:
+        return
+    if is_ma_non_speaker_entity(hass, reg_ent):
         raise StudioCommandError(
             "invalid_format",
             "Selected Music Assistant entity is not a speaker player",
         )
+    if reg_ent.platform == "music_assistant" and coordinator.local_speaker:
+        allowed = {e.entity_id for e in compatible_ma_player_entries(hass, coordinator)}
+        if ma_ent not in allowed:
+            raise StudioCommandError(
+                "invalid_format",
+                "Selected Music Assistant player belongs to a different speaker or Device",
+            )
 
 
 def _prepare_device_config_updates(
@@ -224,7 +235,7 @@ def _prepare_device_config_updates(
         supports_hw_jpeg=coordinator.supports_hw_jpeg,
         strict_traits=True,
     )
-    _validate_ma_player_choice(hass, updates)
+    _validate_ma_player_choice(hass, coordinator, updates)
     validate_remote_group_choice(updates, global_cfg)
     validate_device_camera_lists(updates, global_cfg)
     _normalize_device_beacon_uuid_update(coordinator, updates)
@@ -343,6 +354,8 @@ async def _cmd_save_device_config(
                     preserve_group=not bool(explicit_other_updates),
                     defer_apply=True,
                 )
+                if ma_link_changed:
+                    async_refresh_ma_link(hass, coordinator)
                 await coordinator.async_apply_options()
                 did_save = True
         elif merged_device != current or group_changed:
@@ -353,10 +366,10 @@ async def _cmd_save_device_config(
                 ),
                 defer_apply=True,
             )
+            if ma_link_changed:
+                async_refresh_ma_link(hass, coordinator)
             await coordinator.async_apply_options()
             did_save = True
-        if did_save and ma_link_changed:
-            async_refresh_ma_link(hass, coordinator)
         if did_save and cam_allow_changed and (dd := peek_domain_data(hass)) is not None:
             revoke_dev = getattr(dd.camera_hub, "revoke_device_streams", None)
             if callable(revoke_dev):

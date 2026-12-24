@@ -347,6 +347,24 @@ export function renderDeviceSystemView(store: StudioStore): TemplateResult {
   const modelText = curDevEntry?.model_label || esp?.device?.model || store.t("common.unknown");
   const ipStr = curDevEntry?.ip_address || findNetworkState("ip_address") || "";
   const macStr = esp?.device?.mac || findNetworkState("mac_address") || "";
+  const resolvedMaPlayer = String(live.resolved_ma_player || "").trim();
+  const maLinkSource = String(live.ma_link_source || "").trim();
+  const maUnmatched = live.ma_link_matched === false;
+  const showMaDiagRow = !isBleOnly && (Boolean(resolvedMaPlayer) || maUnmatched);
+  const maSourceLabel =
+    maLinkSource === "sendspin"
+      ? store.t("dev_audio.ma_source_sendspin")
+      : maLinkSource === "device_registry"
+        ? store.t("dev_audio.ma_source_device_registry")
+        : maLinkSource === "mac"
+          ? store.t("dev_audio.ma_source_mac")
+          : maLinkSource === "model"
+            ? store.t("dev_audio.ma_source_model")
+            : maLinkSource === "direct"
+              ? store.t("dev_audio.ma_source_direct")
+              : maLinkSource === "manual"
+                ? store.t("dev_audio.ma_source_manual")
+                : store.t("dev_audio.ma_source_auto");
 
   const weatherSimPref = store.entity.getPref("weather_sim_condition");
   const devControlItems = developerItems.filter(
@@ -482,6 +500,18 @@ export function renderDeviceSystemView(store: StudioStore): TemplateResult {
                       ? html`<div id="diag-battery-row" class="kv-row">
                           <span>${store.t("dev_tools.battery")}</span>
                           <strong>${batterySummaryText}</strong>
+                        </div>`
+                      : nothing}
+                    ${showMaDiagRow
+                      ? html`<div id="diag-ma-player-row" class="kv-row">
+                          <span>${store.t("dev_tools.ma_builtin_link")}</span>
+                          ${resolvedMaPlayer
+                            ? html`<strong>
+                                <code>${resolvedMaPlayer}</code> (${maSourceLabel})
+                              </strong>`
+                            : html`<span class="chip chip-warning">
+                                ${store.t("dev_tools.ma_unmatched")}
+                              </span>`}
                         </div>`
                       : nothing}
                     ${extraNetworkSensorItems.map((it) => renderDeviceEntityRow(store, it))}`}

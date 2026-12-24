@@ -33,7 +33,7 @@ if TYPE_CHECKING:
 
 _LOGGER = logging.getLogger(__name__)
 _MAC_TOKEN_RE: Final = re.compile(
-    r"(?:^|[^0-9a-fA-F])((?:[0-9a-fA-F]{2}[:\-]){5}[0-9a-fA-F]{2}|[0-9a-fA-F]{12})(?:$|[^0-9a-fA-F])"
+    r"(?:^|[^0-9a-zA-Z])((?:[0-9a-fA-F]{2}[:\-]){5}[0-9a-fA-F]{2}|[0-9a-fA-F]{12})(?:$|[^0-9a-zA-Z])"
 )
 _STRICT_MAC_RE: Final = re.compile(
     r"^(?:bridge[-_])?((?:[0-9a-fA-F]{2}[:\-]){5}[0-9a-fA-F]{2}|[0-9a-fA-F]{12})$"
@@ -609,10 +609,9 @@ def _build_ma_candidates(hass: HomeAssistant) -> tuple[list[CandidateRow], list[
 def _conflicts_with_target(
     c_macs: set[str], c_protos: set[str], target_macs: set[str], target_protos: set[str]
 ) -> bool:
-    return bool(
-        (c_macs and target_macs and not (c_macs & target_macs))
-        or (c_protos and target_protos and not (c_protos & target_protos))
-    )
+    if c_protos and target_protos:
+        return not bool(c_protos & target_protos)
+    return bool(c_macs and target_macs and not (c_macs & target_macs))
 
 
 def _belongs_to_other_esphome(
@@ -621,6 +620,20 @@ def _belongs_to_other_esphome(
     return bool(
         (c_macs and target.macs and not (c_macs & target.macs) and (c_macs & other_macs))
         or (c_protos and target.protocol_ids and not (c_protos & target.protocol_ids) and (c_protos & other_protos))
+    )
+
+
+def _is_incompatible_ma_candidate(
+    c_macs: set[str],
+    c_protos: set[str],
+    target: _DeviceTargetIdentity,
+    other_macs: set[str],
+    other_protos: set[str],
+) -> bool:
+    return _conflicts_with_target(
+        c_macs, c_protos, target.macs, target.protocol_ids
+    ) or _belongs_to_other_esphome(
+        c_macs, c_protos, target, other_macs, other_protos
     )
 
 
@@ -820,11 +833,14 @@ def _heal_single_coordinator_ma_link(
     saved_macs, saved_protos = cand_ident_by_id.get(saved_ma, (set(), set())) if saved_ma else (set(), set())
     other_esp_macs, other_esp_protos = (
         _collect_other_esphome_identities(hass, target.dev_ids)
-        if (saved_macs and target.macs) or (saved_protos and target.protocol_ids)
+        if saved_ma and (saved_macs or saved_protos)
         else (set(), set())
     )
-    saved_cross_linked = _belongs_to_other_esphome(
-        saved_macs, saved_protos, target, other_esp_macs, other_esp_protos
+    saved_incompatible = bool(
+        saved_ma
+        and _is_incompatible_ma_candidate(
+            saved_macs, saved_protos, target, other_esp_macs, other_esp_protos
+        )
     )
     should_persist = bool(
         resolved_ma
@@ -833,10 +849,11 @@ def _heal_single_coordinator_ma_link(
             or (
                 saved_ma
                 and saved_ma != resolved_ma
-                and (_is_entity_live(hass, resolved_ma) or (saved_cross_linked and resolved_ma == exact_ma))
+                and (_is_entity_live(hass, resolved_ma) or saved_incompatible)
             )
         )
     )
+    should_clear_saved = bool(saved_incompatible and not resolved_ma)
     if should_persist and resolved_ma:
         _LOGGER.info("Updated Music Assistant player link for '%s': %s", getattr(coord, "device_slug", local_spk), resolved_ma)
         _persist_ma_link_config(
@@ -844,6 +861,18 @@ def _heal_single_coordinator_ma_link(
             resolved_ma,
             bump_prefs_seq=False,
             task_name=f"latter_heal_ma_link_{getattr(coord, 'subentry_id', 'device')}",
+        )
+    elif should_clear_saved:
+        _LOGGER.info(
+            "Cleared conflicting Music Assistant player link for '%s': %s",
+            getattr(coord, "device_slug", local_spk),
+            saved_ma,
+        )
+        _persist_ma_link_config(
+            coord,
+            "",
+            bump_prefs_seq=False,
+            task_name=f"latter_clear_ma_link_{getattr(coord, 'subentry_id', 'device')}",
         )
 
     active_spk = str(getattr(coord, "active_speaker", "") or "")
@@ -857,7 +886,7 @@ def _heal_single_coordinator_ma_link(
         _SPEAKER_REBIND_CALLBACK(coord)
         if hasattr(coord, "async_notify_listeners"):
             coord.async_notify_listeners()
-    elif should_persist and hasattr(coord, "async_notify_listeners"):
+    elif (should_persist or should_clear_saved) and hasattr(coord, "async_notify_listeners"):
         coord.async_notify_listeners()
 
 
@@ -903,15 +932,30 @@ def _lookup_counterpart_cache(
     return False, None, "unmatched"
 
 
+def _resolve_unique_model_match(ctx: _MaResolveCtx) -> str | None:
+    esp_dev = (
+        get_bound_esphome_device(ctx.hass, getattr(ctx.owner_coord, "esphome_device_id", None))
+        if ctx.owner_coord is not None
+        else (ctx.target.spk_dev if ctx.spk_entry is not None and ctx.spk_entry.platform == "esphome" else None)
+    )
+    all_ma_ids = {row[0].entity_id for row in [*ctx.live_candidates, *ctx.offline_candidates]}
+    peers = _collect_bound_peer_ma_links(
+        ctx.hass, esp_dev.id if esp_dev is not None else None, all_ma_ids, exclude_coord=ctx.owner_coord
+    )
+    return _match_unique_model_bijection(ctx.hass, esp_dev, ctx.target, ctx.live_candidates, peers)
+
+
 def _classify_configured_match_source(
-    matched: str, candidates: Sequence[CandidateRow], target: _DeviceTargetIdentity
+    ctx: _MaResolveCtx, matched: str, candidates: Sequence[CandidateRow]
 ) -> str:
-    """Return the real automatic identity source if `matched` matches automatically, else `'manual'`."""
+    """Return the real automatic identity/model source if `matched` matches automatically, else `'manual'`."""
     matching_rows = [r for r in candidates if r[0].entity_id == matched]
     if matching_rows:
-        ident_ent, ident_src = _match_ma_by_identity_with_source(matching_rows, target)
+        ident_ent, ident_src = _match_ma_by_identity_with_source(matching_rows, ctx.target)
         if ident_ent == matched:
             return ident_src
+    if ctx.live_candidates and _resolve_unique_model_match(ctx) == matched:
+        return "model"
     return "manual"
 
 
@@ -922,26 +966,19 @@ def _resolve_live_ma_match(ctx: _MaResolveCtx) -> tuple[str | None, str]:
             (
                 c_entry.entity_id
                 for c_entry, _c_dev, c_macs, _c_ha_ents, c_protos in ctx.live_candidates
-                if not _belongs_to_other_esphome(c_macs, c_protos, ctx.target, ctx.other_esp_macs, ctx.other_esp_protos)
+                if not _is_incompatible_ma_candidate(
+                    c_macs, c_protos, ctx.target, ctx.other_esp_macs, ctx.other_esp_protos
+                )
             ),
         )
     ):
-        return matched, _classify_configured_match_source(matched, ctx.live_candidates, ctx.target)
+        return matched, _classify_configured_match_source(ctx, matched, ctx.live_candidates)
     if not ctx.live_candidates:
         return None, "unmatched"
     ident_ent, ident_src = _match_ma_by_identity_with_source(ctx.live_candidates, ctx.target)
     if ident_ent is not None:
         return ident_ent, ident_src
-    esp_dev = (
-        get_bound_esphome_device(ctx.hass, getattr(ctx.owner_coord, "esphome_device_id", None))
-        if ctx.owner_coord is not None
-        else (ctx.target.spk_dev if ctx.spk_entry is not None and ctx.spk_entry.platform == "esphome" else None)
-    )
-    all_ma_ids = {row[0].entity_id for row in [*ctx.live_candidates, *ctx.offline_candidates]}
-    peers = _collect_bound_peer_ma_links(
-        ctx.hass, esp_dev.id if esp_dev is not None else None, all_ma_ids, exclude_coord=ctx.owner_coord
-    )
-    if bij := _match_unique_model_bijection(ctx.hass, esp_dev, ctx.target, ctx.live_candidates, peers):
+    if bij := _resolve_unique_model_match(ctx):
         return bij, "model"
     return None, "unmatched"
 
@@ -961,10 +998,12 @@ def _resolve_offline_ma_match(ctx: _MaResolveCtx) -> tuple[str | None, str]:
             (
                 c_entry.entity_id
                 for c_entry, _c_dev, c_macs, _c_ha_ents, c_protos in fallback_pool
-                if not _belongs_to_other_esphome(c_macs, c_protos, ctx.target, ctx.other_esp_macs, ctx.other_esp_protos)
+                if not _is_incompatible_ma_candidate(
+                    c_macs, c_protos, ctx.target, ctx.other_esp_macs, ctx.other_esp_protos
+                )
             ),
         ):
-            return matched, _classify_configured_match_source(matched, ctx.offline_candidates, ctx.target)
+            return matched, _classify_configured_match_source(ctx, matched, ctx.offline_candidates)
     return _match_ma_by_identity_with_source(ctx.offline_candidates, ctx.target)
 
 
@@ -1023,3 +1062,63 @@ def resolve_ma_counterpart_with_source(hass: HomeAssistant, speaker_entity_id: s
 def resolve_ma_counterpart_entity(hass: HomeAssistant, speaker_entity_id: str) -> str | None:
     """Find the Music Assistant `media_player` for a speaker by explicit link, `device_id`, Sendspin/MAC, or bijection."""
     return resolve_ma_counterpart_with_source(hass, speaker_entity_id)[0]
+
+
+def compatible_ma_player_entries(
+    hass: HomeAssistant, coordinator: Any | None
+) -> list[RegistryEntry]:
+    """Return Music Assistant players that do not conflict with `coordinator`'s built-in hardware identity."""
+    local_spk = str(getattr(coordinator, "local_speaker", "") or "") if coordinator is not None else ""
+    if coordinator is None or not local_spk:
+        return ma_player_entities(hass)
+
+    target = _collect_device_target_identity(
+        hass, speaker_entity_id=local_spk, owner_coord=coordinator
+    )
+    live_candidates, offline_candidates = _build_ma_candidates(hass)
+    all_candidates = [*live_candidates, *offline_candidates]
+    other_macs, other_protos = _collect_other_esphome_identities(hass, target.dev_ids)
+
+    peer_exact_ids: set[str] = set()
+    for peer in iter_coordinators(hass):
+        if peer is coordinator:
+            continue
+        peer_spk = str(getattr(peer, "local_speaker", "") or "")
+        if not peer_spk:
+            continue
+        peer_target = _collect_device_target_identity(
+            hass, speaker_entity_id=peer_spk, owner_coord=peer
+        )
+        if peer_match := _match_ma_by_identity(all_candidates, peer_target):
+            peer_exact_ids.add(peer_match)
+
+    return [
+        row[0]
+        for row in all_candidates
+        if row[0].entity_id not in peer_exact_ids
+        and not _is_incompatible_ma_candidate(
+            row[2], row[4], target, other_macs, other_protos
+        )
+    ]
+
+
+def resolve_local_ma_speaker_ids(
+    hass: HomeAssistant, local_speaker: str
+) -> set[str]:
+    """Return all Music Assistant entity IDs representing `local_speaker` (resolved link + deterministic identity)."""
+    if not local_speaker:
+        return set()
+    ids: set[str] = set()
+    if resolved := resolve_ma_counterpart_entity(hass, local_speaker):
+        ids.add(resolved)
+    owner_coord = next(
+        (coord for coord in iter_coordinators(hass) if getattr(coord, "local_speaker", None) == local_speaker),
+        None,
+    )
+    target = _collect_device_target_identity(
+        hass, speaker_entity_id=local_speaker, owner_coord=owner_coord
+    )
+    live_candidates, offline_candidates = _build_ma_candidates(hass)
+    if exact := _match_ma_by_identity([*live_candidates, *offline_candidates], target):
+        ids.add(exact)
+    return ids

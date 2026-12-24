@@ -7,7 +7,10 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { StudioWsClient } from "../../src/api/ws-client.js";
 import { renderFirmwareOutdatedBanner } from "../../src/components/controls/device-banners.js";
-import { buildOrderedPillItems } from "../../src/components/dialogs/app-config.js";
+import {
+  buildOrderedPillItems,
+  renderAppConfigModalBody,
+} from "../../src/components/dialogs/app-config.js";
 import { scheduleShortcutIconSearchDebounce } from "../../src/components/dialogs/shortcut-modal.js";
 import { DEVICE_PREF_SPECS_MAP, GAMES_ITEMS_CATALOG } from "../../src/constants.js";
 import { nothing, type ReactiveController, type ReactiveControllerHost } from "../../src/lib/lit.js";
@@ -584,7 +587,7 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
     assert.equal(store.currentViewId, "photos");
   });
 
-  it("constructs STUDIO_REV=80 WS payloads with snapshot-isolated saves and expected_config_rev", async () => {
+  it("constructs STUDIO_REV=81 WS payloads with snapshot-isolated saves and expected_config_rev", async () => {
     const { store, wsLog } = createHeadlessStore();
     store.applyRoute({ prefix: "/latter", path: "devices/sub_desk/overview" });
 
@@ -602,10 +605,10 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
         config: { do_not_disturb: true },
         expected_config_rev: 7,
       },
-      studio_rev: 80,
+      studio_rev: 81,
     });
 
-    // System setting save on System scope sends `subentry_id: null` + `expected_config_rev` + `studio_rev: 80`
+    // System setting save on System scope sends `subentry_id: null` + `expected_config_rev` + `studio_rev: 81`
     wsLog.length = 0;
     store.applyRoute({ prefix: "/latter", path: "system/presence" });
     store.entity.stageSystemSetting("ble_away_timeout_s", 240, undefined, 60_000);
@@ -619,7 +622,7 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
         config: { ble_away_timeout_s: 240 },
         expected_config_rev: 3,
       },
-      studio_rev: 80,
+      studio_rev: 81,
     });
     store.dismissToast();
 
@@ -1679,51 +1682,122 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
       { id: "media_player.office_sendspin", name: "Office Assistant (media_player.office_sendspin)" },
       { id: "media_player.kitchen", name: "Kitchen (media_player.kitchen)" },
     ];
+    const spkChoices = [
+      { id: "media_player.garage_hifi", name: "Garage HiFi (media_player.garage_hifi)" },
+      {
+        id: "media_player.desk_panel_music",
+        name: "Desk Panel — built-in speaker (media_player.desk_panel_music)",
+      },
+    ];
 
-    // 1. Auto-linked via Sendspin: row stays visible and shows backend resolved_ma_player + Sendspin source
+    // 1. Auto-linked via Sendspin (D-106): pairing picker hides on Device -> Audio,
+    //    read-only link renders in Device -> System -> Diagnostics, and speaker-equipped display
+    //    orders built-in speaker first with no duplicate "Automatic" option.
     const { store: autoStore } = createHeadlessStore({
-      config: { device_slug: "desk_panel", ma_player_entity: "" } as StudioStatePayload["config"],
+      config: { device_slug: "desk_panel", default_speaker: "", ma_player_entity: "" } as StudioStatePayload["config"],
       live: {
+        local_speaker: "media_player.desk_panel_music",
         ma_link_matched: true,
         resolved_ma_player: "media_player.office_sendspin",
         ma_link_source: "sendspin",
       },
-      catalog: { ma_players: maChoices, ma_speakers: maChoices },
+      catalog: { ma_players: maChoices, ma_speakers: spkChoices },
     });
     const autoHtml = flattenTemplate(renderDeviceAudioView(autoStore));
-    assert.ok(autoHtml.includes("row-ma-player-entity"));
-    assert.ok(autoHtml.includes("Auto-linked to media_player.office_sendspin (Sendspin)"));
-    assert.ok(!autoHtml.includes("media_player.desk_panel"));
+    assert.ok(autoHtml.includes("card-music-playback"));
+    assert.ok(!autoHtml.includes("row-ma-player-entity"));
+    assert.ok(!autoHtml.includes("Active Area speaker (automatic)"));
+    assert.ok(
+      autoHtml.indexOf("media_player.desk_panel_music") <
+        autoHtml.indexOf("media_player.garage_hifi"),
+    );
 
-    // 2. Manual override shows explicit manual description
+    const sysHtml = flattenTemplate(renderDeviceSystemView(autoStore));
+    assert.ok(sysHtml.includes("diag-ma-player-row"));
+    assert.ok(sysHtml.includes("media_player.office_sendspin"));
+    assert.ok(sysHtml.includes("Sendspin"));
+
+    // 2. Manual override still surfaces pairing row on Device -> Audio with manual description
     const { store: manualStore } = createHeadlessStore({
       config: {
         device_slug: "desk_panel",
         ma_player_entity: "media_player.kitchen",
       } as StudioStatePayload["config"],
       live: {
+        local_speaker: "media_player.desk_panel_music",
         ma_link_matched: true,
         resolved_ma_player: "media_player.kitchen",
         ma_link_source: "manual",
       },
-      catalog: { ma_players: maChoices, ma_speakers: maChoices },
+      catalog: { ma_players: maChoices, ma_speakers: spkChoices },
     });
     const manualHtml = flattenTemplate(renderDeviceAudioView(manualStore));
-    assert.ok(manualHtml.includes("Manual override: media_player.kitchen"));
+    assert.ok(manualHtml.includes("row-ma-player-entity"));
+    assert.ok(manualHtml.includes("Manual pairing override: media_player.kitchen"));
 
-    // 3. Unmatched renders warning without fabricating node_name entity ID
+    // 3. Unmatched renders pairing picker on Audio + warning chip in System Diagnostics
     const { store: unmatchedStore } = createHeadlessStore({
       config: { device_slug: "desk_panel", ma_player_entity: "" } as StudioStatePayload["config"],
       live: {
+        local_speaker: "",
         ma_link_matched: false,
         resolved_ma_player: "",
         ma_link_source: "unmatched",
       },
-      catalog: { ma_players: maChoices, ma_speakers: maChoices },
+      catalog: { ma_players: maChoices, ma_speakers: spkChoices.slice(0, 1) },
     });
     const unmatchedHtml = flattenTemplate(renderDeviceAudioView(unmatchedStore));
-    assert.ok(unmatchedHtml.includes("No Music Assistant player matched automatically"));
+    assert.ok(unmatchedHtml.includes("row-ma-player-entity"));
+    assert.ok(unmatchedHtml.includes("Active Area speaker (automatic)"));
+    assert.ok(
+      unmatchedHtml.includes(
+        "No Music Assistant player matched this Device's built-in speaker automatically",
+      ),
+    );
     assert.ok(!unmatchedHtml.includes("media_player.desk_panel"));
+    const unmatchedSysHtml = flattenTemplate(renderDeviceSystemView(unmatchedStore));
+    assert.ok(unmatchedSysHtml.includes("diag-ma-player-row"));
+    assert.ok(unmatchedSysHtml.includes("Unmatched"));
+
+    // 4. Music app config modal exposes Configure music speaker jump button targeting card-music-playback
+    autoStore.appConfigModal = { open: true, app: "music" };
+    const modalTpl = renderAppConfigModalBody(autoStore);
+    const modalHtml = flattenTemplate(modalTpl);
+    assert.ok(modalHtml.includes("btn-music-open-audio"));
+    assert.ok(modalHtml.includes("Configure music speaker"));
+
+    const findClickHandler = (tpl: unknown): (() => void) | null => {
+      if (!tpl || typeof tpl !== "object") return null;
+      const t = tpl as { strings?: readonly string[]; values?: readonly unknown[] };
+      if (Array.isArray(t.strings) && Array.isArray(t.values)) {
+        for (let i = 0; i < t.strings.length; i++) {
+          if (t.strings[i]?.includes("btn-music-open-audio") && typeof t.values[i] === "function") {
+            return t.values[i] as () => void;
+          }
+        }
+        for (const v of t.values) {
+          if (Array.isArray(v)) {
+            for (const item of v) {
+              const hit = findClickHandler(item);
+              if (hit) return hit;
+            }
+          } else {
+            const hit = findClickHandler(v);
+            if (hit) return hit;
+          }
+        }
+      }
+      return null;
+    };
+    const openCalls: Array<[string, string | undefined]> = [];
+    autoStore.openDeviceSection = (viewId, cardId) => {
+      openCalls.push([viewId, cardId]);
+    };
+    const clickFn = findClickHandler(modalTpl);
+    assert.ok(clickFn, "Expected @click handler on #btn-music-open-audio");
+    clickFn();
+    assert.deepEqual(openCalls, [["audio_voice", "card-music-playback"]]);
+    assert.equal(autoStore.appConfigModal.open, false);
   });
 
   it("supports Device System routing, group drift-exempt keys, and PIN missing alert (D-090/D-091)", () => {
@@ -3291,7 +3365,7 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
   });
 
   it("enforces System Photo Library upload contract, picker/collection pagination reset, crop bounds, and batch upload totalCount", async () => {
-    assert.equal(STUDIO_REV, 80);
+    assert.equal(STUDIO_REV, 81);
     const picker = emptyPhotoPickerModalState();
     assert.equal(picker.page, 1);
     assert.equal(picker.open, false);

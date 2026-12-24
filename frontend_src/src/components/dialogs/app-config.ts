@@ -442,6 +442,17 @@ export function renderAppConfigModalBody(store: StudioStore): TemplateResult | t
         ),
       )}
     </div>`;
+    extraAction = html`<button
+      type="button"
+      id="btn-music-open-audio"
+      @click=${() => {
+        store.entity.closeAppConfigModal();
+        store.openDeviceSection("audio_voice", "card-music-playback");
+      }}
+      class="btn btn-text"
+    >
+      ${store.t("dialogs.configure_music_speaker")}
+    </button>`;
   } else if (app === "remote") {
     const remoteGroups = data?.system_config?.remote_groups || [];
     const curDevEntry = (data?.system_devices || []).find(

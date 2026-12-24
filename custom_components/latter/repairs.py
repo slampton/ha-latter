@@ -21,7 +21,7 @@ from .const import (
 from .hub_registry import get_latter_system, iter_coordinators, peek_domain_data
 from .media.linking import (
     async_set_ma_player_link,
-    ma_player_entities,
+    compatible_ma_player_entries,
     suggest_ma_player_for,
 )
 from .presence.ble_registry import (
@@ -207,7 +207,7 @@ class LinkMaPlayerRepairFlow(RepairsFlow):
         if coordinator is None:
             return self.async_abort(reason="device_removed")
 
-        valid = {e.entity_id for e in ma_player_entities(self.hass)}
+        valid = {e.entity_id for e in compatible_ma_player_entries(self.hass, coordinator)}
         errors: dict[str, str] = {}
         if user_input is not None:
             choice = str(user_input.get(CONF_MA_PLAYER_ENTITY) or "").strip()

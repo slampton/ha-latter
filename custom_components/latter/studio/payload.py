@@ -114,8 +114,10 @@ from ..hub_registry import (
 )
 from ..identity import esphome_service, get_discovered_latter_devices
 from ..media.linking import (
+    compatible_ma_player_entries,
     is_music_assistant_player,
     ma_player_entities,
+    resolve_local_ma_speaker_ids,
     resolve_ma_counterpart_with_source,
 )
 from ..media.ma_backend import is_ma_non_speaker_entity
@@ -1657,14 +1659,11 @@ def tailor_catalog_for_coordinator(
     base_catalog: Mapping[str, Any],
     coordinator: LatterCoordinator | None,
 ) -> dict[str, Any]:
-    """Customize `ma_speakers` in `base_catalog` for `coordinator`'s built-in speaker/MA pair."""
+    """Customize `ma_speakers` and `ma_players` in `base_catalog` for `coordinator`'s built-in speaker."""
     local_spk_id = coordinator.local_speaker if coordinator is not None else ""
     if not local_spk_id:
         return dict(base_catalog)
-    local_ma_id = coordinator.local_ma_speaker if coordinator is not None else ""
-    excluded = {local_spk_id}
-    if local_ma_id and local_ma_id != local_spk_id:
-        excluded.add(local_ma_id)
+    excluded = {local_spk_id} | resolve_local_ma_speaker_ids(hass, local_spk_id)
     tailored = [
         entry
         for entry in base_catalog.get("ma_speakers", ())
@@ -1678,7 +1677,13 @@ def tailor_catalog_for_coordinator(
             )
         )
         tailored.sort(key=lambda item: str(item.get("id") or ""))
-    return {**base_catalog, "ma_speakers": tailored}
+    allowed_ma = {e.entity_id for e in compatible_ma_player_entries(hass, coordinator)}
+    tailored_ma_players = [
+        entry
+        for entry in base_catalog.get("ma_players", ())
+        if entry.get("id") in allowed_ma
+    ]
+    return {**base_catalog, "ma_speakers": tailored, "ma_players": tailored_ma_players}
 
 
 def build_entity_catalog(
@@ -2485,6 +2490,7 @@ def _build_device_live_payload(
         "active_area_illuminance_unit": active_ambient["unit"],
         "active_area_illuminance_name": active_ambient["resolved_name"],
         "active_area_ambient_pct": active_ambient["ambient_pct"],
+        "local_speaker": local_spk_id,
         "ma_link_matched": bool(resolved_ma_id or not local_spk_id or not has_ma),
         "resolved_ma_player": resolved_ma_id,
         "ma_link_source": ma_link_source,

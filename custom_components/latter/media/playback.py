@@ -399,9 +399,15 @@ _SPEECH_MEDIA_TYPES: Final[frozenset[str]] = frozenset(
 
 
 def resolve_default_speaker_entity(coordinator: Any) -> str:
-    """Return the Device's configured default speaker, falling back to `local_speaker`."""
+    """Return the Device's configured default speaker, falling back to `local_speaker` or active Area speaker."""
     raw = str(coordinator.get_opt(CONF_DEFAULT_SPEAKER) or "").strip()
-    return raw or str(coordinator.local_speaker or "").strip()
+    if raw:
+        return raw
+    local = str(coordinator.local_speaker or "").strip()
+    if local:
+        return local
+    area_fb = getattr(coordinator, "resolve_area_fallback_speaker", None)
+    return str(area_fb() or "").strip() if callable(area_fb) else ""
 
 
 def is_default_speaker_entity(coordinator: Any, entity_id: str | None) -> bool:
@@ -477,8 +483,6 @@ def _maybe_auto_switch_to_default_speaker(
     if new_state is None or new_state.state != STATE_PLAYING:
         return False
     if old_state is not None and old_state.state == STATE_PLAYING:
-        return False
-    if str(coordinator.get_device_pref(CONF_MUSIC_AUTO_OPEN) or "") == "Off":
         return False
     if is_ephemeral_announcement_uri(
         str(new_state.attributes.get("media_content_id") or "")

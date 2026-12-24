@@ -652,6 +652,7 @@ export interface LiveDeviceTelemetry {
   active_area_illuminance_unit?: string;
   active_area_illuminance_name?: string;
   active_area_ambient_pct?: number | null;
+  local_speaker?: string;
   ma_link_matched?: boolean;
   resolved_ma_player?: string;
   ma_link_source?: string;

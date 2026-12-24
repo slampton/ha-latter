@@ -673,8 +673,10 @@ async def test_default_speaker_auto_open_persistence_listener_and_lyrics_push(
     await hass.async_block_till_done()
     assert coord.active_speaker == other_spk
 
-    # Unrelated device pref updates preserve active_speaker, and music_auto_open == "Off"
-    # prevents idle other_spk from switching when default_speaker starts playing.
+    # Unrelated device pref updates preserve active_speaker; when music_auto_open == "Off",
+    # default_speaker starting still switches idle active_speaker back without pushing lyrics
+    # (firmware gates screen auto-open on music_auto_open != Off).
+    cnt_before_off = len(pushed_lyrics)
     await coord.async_update_device_prefs({CONF_MUSIC_AUTO_OPEN: "Off"})
     await hass.async_block_till_done()
     assert coord.active_speaker == other_spk
@@ -686,7 +688,8 @@ async def test_default_speaker_auto_open_persistence_listener_and_lyrics_push(
         {"friendly_name": "Office Sonos", "media_title": "Jazz 2", "media_artist": "Trio"},
     )
     await hass.async_block_till_done()
-    assert coord.active_speaker == other_spk
+    assert coord.active_speaker == desk_spk
+    assert len(pushed_lyrics) == cnt_before_off
 
     # 6. Passive lyrics_watch_active gating: skips podcasts, Bedtime, non-awake display,
     #    auto-clears on screensaver/screen-off, and auto-expires after 20 min without a fetch.
@@ -801,5 +804,47 @@ async def test_optimistic_favorite_double_tap_pops_override(
                 "favorite_toggle", speaker="media_player.ma_fav_spk"
             )
             assert "library://track/77" not in coord.media_favorite_overrides
+    finally:
+        clear_ma_counterpart_cache(hass)
+
+
+async def test_speakerless_default_speaker_falls_back_to_active_area_speaker(
+    hass: Any, setup_latter_hub: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Speakerless displays with blank `default_speaker` resolve to the active Area's MA speaker."""
+    from homeassistant.helpers import area_registry as ar
+
+    from custom_components.latter.const import CONF_DEFAULT_SPEAKER
+    from custom_components.latter.media.linking import clear_ma_counterpart_cache
+    from custom_components.latter.media.playback import resolve_default_speaker_entity
+
+    _entry, _sys_obj, coord = await setup_latter_hub(hass, stationary=1)
+    assert coord is not None
+    area_reg = ar.async_get(hass)
+    garage = area_reg.async_get_area_by_name("Garage") or area_reg.async_create("Garage")
+    ma_entry = add_mock_entry(hass, domain="music_assistant", entry_id="ma_area_fb_1")
+    register_entity(
+        hass,
+        "media_player.garage_hifi",
+        platform="music_assistant",
+        unique_id="up_garage_hifi",
+        config_entry=ma_entry,
+        area_id=garage.id,
+    )
+    hass.states.async_set(
+        "media_player.garage_hifi",
+        "idle",
+        {"friendly_name": "Garage HiFi", "mass_player_type": "player"},
+    )
+    coord.active_area_id = garage.id
+    coord.update_device_config(
+        {**coord.device_data, CONF_DEFAULT_SPEAKER: ""},
+        bump_prefs_seq=False,
+        mark_applied=True,
+    )
+    monkeypatch.setattr(type(coord), "local_speaker", property(lambda _self: ""))
+    try:
+        assert coord.resolve_area_fallback_speaker() == "media_player.garage_hifi"
+        assert resolve_default_speaker_entity(coord) == "media_player.garage_hifi"
     finally:
         clear_ma_counterpart_cache(hass)

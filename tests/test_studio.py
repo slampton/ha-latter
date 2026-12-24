@@ -228,7 +228,7 @@ class TestViewLayout(unittest.TestCase):
         self.assertNotIn("TRACKER_KIND_TOKENS", ts_src)
         self.assertIn("ignoreDiscoveredDevice", discovered_view)
         self.assertIn("unignoreDiscoveredDevice", discovered_view)
-        self.assertEqual(latter_const.STUDIO_REV, 80)
+        self.assertEqual(latter_const.STUDIO_REV, 81)
         self.assertNotIn("hold_crown_power_off", ts_src)
         self.assertIn(f"const STUDIO_REV = {latter_const.STUDIO_REV};", ts_src)
         self.assertIn(".card.handoff-active", ts_src)
@@ -392,7 +392,8 @@ class TestViewLayout(unittest.TestCase):
             self.assertNotIn(retired_music_pref, ts_src)
         self.assertIn('id: "cfg-device_remote_group"', ts_src)
         audio_view = section("audio_voice")
-        self.assertIn('store.t("dev_audio.card_sound_playback")', audio_view)
+        self.assertIn('store.t("dev_audio.card_music_playback")', audio_view)
+        self.assertIn('store.t("dev_audio.card_device_sound")', audio_view)
         for key in ("card.remote_controls", "card.volume_overrides", "card.remote_groups"):
             self.assertIn(f'store.t("{key}")', remotes_view)
         self.assertNotIn('id="device-remote-assignments-list"', remotes_view)

@@ -19,6 +19,7 @@ from ..hub_registry import (
     resolve_entity_display_name,
 )
 from .linking import (
+    resolve_local_ma_speaker_ids,
     resolve_ma_counterpart_entity,
     safe_int,
     safe_opt_float,
@@ -348,7 +349,8 @@ async def _browse_speakers(
     hass: HomeAssistant, active_speaker: str, last_speaker: str, local_speaker: str
 ) -> list[dict[str, Any]]:
     local_ma = resolve_ma_counterpart_entity(hass, local_speaker) if local_speaker else None
-    local_ids = {s for s in (local_speaker, local_ma) if s}
+    local_ma_ids = resolve_local_ma_speaker_ids(hass, local_speaker) if local_speaker else set()
+    local_ids = ({local_speaker} if local_speaker else set()) | local_ma_ids
     has_local_esphome = bool(
         local_speaker
         and (st_loc := hass.states.get(local_speaker)) is not None
@@ -362,7 +364,7 @@ async def _browse_speakers(
         if state_obj.state in ("unavailable", "unknown"):
             continue
         ent_id = state_obj.entity_id
-        if has_local_esphome and local_ma and ent_id == local_ma and local_ma != local_speaker:
+        if has_local_esphome and ent_id in local_ma_ids and ent_id != local_speaker:
             continue
         is_local = ent_id in local_ids
         if not is_local:

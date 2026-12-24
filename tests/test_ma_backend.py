@@ -649,3 +649,175 @@ async def test_ma_non_speaker_guards_across_linking_repairs_curation_and_studio(
         assert exc_ma.value.code == "invalid_format"
     finally:
         clear_ma_counterpart_cache(hass)
+
+
+async def test_conflicting_external_ma_player_rejected_healed_and_deduplicated(
+    hass: Any, setup_latter_hub: Any
+) -> None:
+    """Reject external Sendspin/MA speakers as built-in pairing, self-heal stale cross-links, and keep speaker picker deduplicated."""
+    from custom_components.latter.const import CONF_DEFAULT_SPEAKER, CONF_MA_PLAYER_ENTITY
+    from custom_components.latter.media.browse import async_browse_media_items
+    from custom_components.latter.media.linking import (
+        async_heal_coordinator_ma_links,
+        compatible_ma_player_entries,
+    )
+    from custom_components.latter.studio.commands import async_execute_studio_command
+    from custom_components.latter.studio.payload import (
+        StudioCommandError,
+        build_base_entity_catalog,
+        tailor_catalog_for_coordinator,
+    )
+
+    _entry, _sys_obj, coord = await setup_latter_hub(hass, stationary=1)
+    assert coord is not None
+    dev_reg = dr.async_get(hass)
+    esp_dev = dev_reg.async_get(coord.esphome_device_id)
+    assert esp_dev is not None
+    esp_cfg_id = esp_dev.config_entry_id
+    assert esp_cfg_id is not None
+    esp_entry = hass.config_entries.async_get_entry(esp_cfg_id)
+    assert esp_entry is not None
+    esp_entry.runtime_data = SimpleNamespace(
+        device_capabilities=SimpleNamespace(
+            sendspin=SimpleNamespace(client_id="pl7b4a378de4f3", feature_flags=1)
+        )
+    )
+
+    ma_entry = add_mock_entry(hass, domain="music_assistant", entry_id="ma_conflict_1")
+    ma_builtin_dev = register_device(
+        hass,
+        config_entry_id=ma_entry.entry_id,
+        identifiers={("music_assistant", "pl7b4a378de4f3")},
+        name="Garage Assistant",
+        manufacturer="Latter",
+        model="Garage Assistant",
+    )
+    register_entity(
+        hass,
+        "media_player.garage_assistant",
+        platform="music_assistant",
+        unique_id="pl7b4a378de4f3",
+        device_id=ma_builtin_dev.id,
+        config_entry=ma_entry,
+    )
+    hass.states.async_set(
+        "media_player.garage_assistant",
+        "idle",
+        {"friendly_name": "Garage Assistant", "mass_player_type": "player"},
+    )
+
+    ma_hifi_dev = register_device(
+        hass,
+        config_entry_id=ma_entry.entry_id,
+        identifiers={("music_assistant", "up98f5ba9b")},
+        name="Garage HiFi",
+        manufacturer="sendspin-cpp",
+        model="sendspin-client",
+    )
+    register_entity(
+        hass,
+        "media_player.garage_hifi",
+        platform="music_assistant",
+        unique_id="up98f5ba9b",
+        device_id=ma_hifi_dev.id,
+        config_entry=ma_entry,
+    )
+    hass.states.async_set(
+        "media_player.garage_hifi",
+        "idle",
+        {"friendly_name": "Garage HiFi", "mass_player_type": "player"},
+    )
+    ma_entry.runtime_data = SimpleNamespace(
+        mass=SimpleNamespace(
+            players={
+                "pl7b4a378de4f3": SimpleNamespace(
+                    player_id="pl7b4a378de4f3",
+                    provider="sendspin",
+                    device_info=None,
+                    protocols=(),
+                    output_protocols=(),
+                ),
+                "up98f5ba9b": SimpleNamespace(
+                    player_id="up98f5ba9b",
+                    provider="sendspin",
+                    device_info=None,
+                    protocols=(),
+                    output_protocols=(),
+                ),
+            }
+        )
+    )
+    await hass.async_block_till_done()
+
+    try:
+        clear_ma_counterpart_cache(hass)
+        # 1. Compatible MA candidates exclude conflicting external Sendspin player (`up98f5ba9b`)
+        compat_ids = [e.entity_id for e in compatible_ma_player_entries(hass, coord)]
+        assert "media_player.garage_assistant" in compat_ids
+        assert "media_player.garage_hifi" not in compat_ids
+
+        # 2. Studio save_device_config rejects assigning external Garage HiFi as built-in ma_player_entity
+        with pytest.raises(StudioCommandError) as exc_conflict:
+            await async_execute_studio_command(
+                hass,
+                "save_device_config",
+                {"config": {CONF_MA_PLAYER_ENTITY: "media_player.garage_hifi"}},
+                scope="device",
+                coordinator=coord,
+            )
+        assert exc_conflict.value.code == "invalid_format"
+
+        # 3. Pre-existing corrupted subentry data with conflicting ma_player_entity is ignored & self-healed
+        coord.update_device_config(
+            {**coord.device_data, CONF_MA_PLAYER_ENTITY: "media_player.garage_hifi"},
+            bump_prefs_seq=False,
+            mark_applied=True,
+        )
+        clear_ma_counterpart_cache(hass)
+        assert resolve_ma_counterpart_with_source(hass, coord.local_speaker) == (
+            "media_player.garage_assistant",
+            "sendspin",
+        )
+        async_heal_coordinator_ma_links(hass)
+        assert coord.get_opt(CONF_MA_PLAYER_ENTITY) == "media_player.garage_assistant"
+
+        # 4. Speaker picker shows built-in speaker once (never duplicate) and keeps Garage HiFi visible
+        slots = await async_browse_media_items(
+            hass,
+            "speakers",
+            coord.local_speaker,
+            coord.local_speaker,
+            coord.local_speaker,
+        )
+        slot_ids = [s["id"] for s in slots]
+        assert coord.local_speaker in slot_ids
+        assert "media_player.garage_hifi" in slot_ids
+        assert "media_player.garage_assistant" not in slot_ids
+
+        # 5. Tailored Studio catalog keeps Garage HiFi in ma_speakers (Default music speaker)
+        #    while filtering Garage HiFi out of ma_players (Built-in speaker pairing)
+        tailored = tailor_catalog_for_coordinator(hass, build_base_entity_catalog(hass), coord)
+        spk_ids = [item["id"] for item in tailored["ma_speakers"]]
+        ma_ids = [item["id"] for item in tailored["ma_players"]]
+        assert coord.local_speaker in spk_ids
+        assert "media_player.garage_hifi" in spk_ids
+        assert "media_player.garage_assistant" not in spk_ids
+        assert "media_player.garage_assistant" in ma_ids
+        assert "media_player.garage_hifi" not in ma_ids
+
+        # 6. Changing default_speaker + clearing ma_player_entity together updates active_speaker cleanly
+        await async_execute_studio_command(
+            hass,
+            "save_device_config",
+            {
+                "config": {
+                    CONF_DEFAULT_SPEAKER: "media_player.garage_hifi",
+                    CONF_MA_PLAYER_ENTITY: "",
+                }
+            },
+            scope="device",
+            coordinator=coord,
+        )
+        assert coord.active_speaker == "media_player.garage_hifi"
+    finally:
+        clear_ma_counterpart_cache(hass)

@@ -52,7 +52,7 @@ Click **Latter** in the Home Assistant sidebar—or click **Configure** on the *
 2. **System → Media & remotes:** add TVs, streaming boxes, or AV receivers as remote slots, and map any AV-receiver speaker volumes under **Speaker volume overrides**.
 3. **Devices → your Device → Overview:** set its **Device group** and **Assigned person** under **Assignments**, and configure recurring 2-way **Alarms** under **Timers & alarms**.
 4. **Devices → your Device → Display & Interface:** choose your **Screensaver**, **Brightness** (including per-Area *Ambient light*), **Colors**, and **Wallpapers** on **Display**, then reorder or toggle apps on the **App Dock** and click **Configure** on **Cameras**, **Time** (to add custom-labeled **World clocks**), **Music**, **Home hub**, or **Area control** on **Interface**.
-5. **Devices → your Device → Audio:** pick the Device's default speaker and Assist wake word.
+5. **Devices → your Device → Audio:** pick the Device's **Default music speaker** (under **Music playback**) and Assist wake word.
 6. **Devices → your Device → System → Perimeter security** *(optional)*: set the policy (`Auto`, `Allow`, `Require PIN`, or `Block`) and PIN for locks, garage covers, and code-less alarms (Home Assistant alarm panels with their own code prompt automatically).
 
 Every change reaches online Devices within a second or two—nothing needs to be reflashed, and edits made while a battery Device is sleeping queue automatically in Home Assistant until it wakes.

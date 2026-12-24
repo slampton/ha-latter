@@ -1,8 +1,9 @@
 /**
- * Device Audio View (`audio_voice`, `D-008`, `D-031`, `D-036`, `D-066`):
+ * Device Audio View (`audio_voice`, `D-008`, `D-031`, `D-036`, `D-066`, `D-106`):
  * - Column 1: Voice assistant & wake word (hides `Voice Follows Me` & delay when `native_ble_tracking` is Off).
- * - Column 2: Sound & playback (keeps `area_handoff` visible in both Static and BLE modes per `D-008`,
- *   using unified `store.tPrefLabel("area_handoff")` matching System Groups).
+ * - Column 2: Two separate cards — `Music playback` (`Default music speaker`, conditional built-in MA pairing
+ *   only when unmatched or manually overridden, and `Media Area handoff`) above `Built-in speaker & alerts`
+ *   (`Alert volume`, `Local volume step`, `Game sound effects`, and bound `sound` hardware entities).
  */
 
 import {
@@ -165,37 +166,33 @@ export function renderDeviceAudioView(store: StudioStore): TemplateResult {
   const resolvedMa = String(liveData.resolved_ma_player || "").trim();
   const maLinkSource = String(liveData.ma_link_source || "").trim();
   const maUnmatched = liveData.ma_link_matched === false;
+  const isManualMaOverride = maLinkSource === "manual";
   const maPlayersCatalog = data?.catalog?.ma_players;
   const showMaRow = Boolean(
-    (maPlayersCatalog && maPlayersCatalog.length > 0) ||
-      resolvedMa ||
-      savedMa ||
-      maUnmatched,
+    (maUnmatched || isManualMaOverride) &&
+      ((maPlayersCatalog && maPlayersCatalog.length > 0) ||
+        resolvedMa ||
+        savedMa ||
+        maUnmatched),
   );
-  const maSourceLabel =
-    maLinkSource === "sendspin"
-      ? store.t("dev_audio.ma_source_sendspin")
-      : maLinkSource === "device_registry"
-        ? store.t("dev_audio.ma_source_device_registry")
-        : maLinkSource === "mac"
-          ? store.t("dev_audio.ma_source_mac")
-          : maLinkSource === "model"
-            ? store.t("dev_audio.ma_source_model")
-            : maLinkSource === "direct"
-              ? store.t("dev_audio.ma_source_direct")
-              : store.t("dev_audio.ma_source_auto");
   const maDescription = maUnmatched
     ? store.t("dev_audio.ma_player_unmatched_desc")
-    : maLinkSource === "manual" || (Boolean(savedMa) && Boolean(resolvedMa) && savedMa !== resolvedMa)
-      ? store.t("dev_audio.ma_player_manual_desc", { entity: resolvedMa || savedMa })
-      : resolvedMa
-        ? store.t("dev_audio.ma_player_auto_linked_desc", {
-            entity: resolvedMa,
-            source: maSourceLabel,
-          })
-        : store.t("dev_audio.ma_player_unmatched_desc");
+    : store.t("dev_audio.ma_player_manual_desc", { entity: resolvedMa || savedMa });
 
-  const speakerChoices = data?.catalog?.ma_speakers;
+  const localSpkId = String(
+    liveData.local_speaker || data?.speaker_volume?.entity_id || "",
+  ).trim();
+  const rawSpeakerChoices = data?.catalog?.ma_speakers || [];
+  let speakerChoices = rawSpeakerChoices;
+  if (localSpkId) {
+    const localChoice = rawSpeakerChoices.find((c) => c.id === localSpkId);
+    const otherChoices = rawSpeakerChoices.filter((c) => c.id !== localSpkId);
+    speakerChoices = localChoice
+      ? [localChoice, ...otherChoices]
+      : [{ id: localSpkId, name: localSpkId }, ...otherChoices];
+  }
+  const defaultSpeakerValue = String(cfg.default_speaker || "").trim() || localSpkId;
+  const hasDeviceSoundCard = soundPrefs.length > 0 || soundItems.length > 0;
 
   return html`<section id="view-audio_voice">
     ${renderDeviceOfflineBanner(store)}
@@ -258,17 +255,21 @@ export function renderDeviceAudioView(store: StudioStore): TemplateResult {
 
       <div class="column">
         ${renderCard({
+          id: "card-music-playback",
+          handoffActive: store.isHandoffTarget("card-music-playback"),
           heading: html`<h2 class="card-title">
-            ${store.t("dev_audio.card_sound_playback")}
+            ${store.t("dev_audio.card_music_playback")}
           </h2>`,
           contentClass: "settings-list",
           body: html`${renderSelectRow({
               id: "cfg-default_speaker",
               label: store.t("dev_audio.default_speaker_label"),
               description: store.t("dev_audio.default_speaker_desc"),
-              value: cfg.default_speaker,
+              value: defaultSpeakerValue,
               choices: speakerChoices,
-              emptyOptionLabel: store.t("dev_audio.default_speaker_auto"),
+              emptyOptionLabel: localSpkId
+                ? undefined
+                : store.t("dev_audio.default_speaker_area_auto"),
               onChange: (val) =>
                 store.entity.stageDeviceSetting("default_speaker", val, "cfg-default_speaker"),
             })}
@@ -279,7 +280,7 @@ export function renderDeviceAudioView(store: StudioStore): TemplateResult {
                   label: store.t("dev_audio.ma_player_label"),
                   description: maDescription,
                   descId: "desc-ma-player-entity",
-                  value: savedMa,
+                  value: isManualMaOverride ? savedMa : "",
                   choices: maPlayersCatalog,
                   emptyOptionLabel: store.t("dev_audio.ma_player_auto"),
                   onChange: (val) =>
@@ -297,10 +298,19 @@ export function renderDeviceAudioView(store: StudioStore): TemplateResult {
               checked: Boolean(cfg.area_handoff),
               onChange: (checked) =>
                 store.entity.stageDeviceSetting("area_handoff", checked, "cfg-area_handoff"),
-            })}
-            ${soundPrefs.map((p) => renderPrefControlRow(store, p))}
-            ${soundItems.map((it) => renderDeviceEntityRow(store, it))}`,
+            })}`,
         })}
+        ${hasDeviceSoundCard
+          ? renderCard({
+              id: "card-device-sound",
+              heading: html`<h2 class="card-title">
+                ${store.t("dev_audio.card_device_sound")}
+              </h2>`,
+              contentClass: "settings-list",
+              body: html`${soundPrefs.map((p) => renderPrefControlRow(store, p))}
+                ${soundItems.map((it) => renderDeviceEntityRow(store, it))}`,
+            })
+          : nothing}
       </div>
     </div>
   </section>`;

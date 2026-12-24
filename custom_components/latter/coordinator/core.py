@@ -26,6 +26,7 @@ from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.event import async_call_later
 from homeassistant.util import dt as dt_util
 
+from ..areas.curation import find_area_media_entities
 from ..areas.registry import resolve_active_area_entry
 from ..areas.sync import sync_esphome_device_area
 from ..areas.telemetry import (
@@ -624,10 +625,23 @@ class LatterCoordinator:
         self.current_screensaver_photo: str = ""
         self._doorbell_talk_lock: asyncio.Lock = asyncio.Lock()
 
+    def resolve_area_fallback_speaker(self) -> str:
+        """Return the active Area's primary Music Assistant speaker for speakerless displays."""
+        if self.is_ble_tag or not self.active_area_id:
+            return ""
+        return str(
+            find_area_media_entities(
+                self.hass, self.active_area_id, self.local_speaker
+            ).get("speaker")
+            or ""
+        ).strip()
+
     def _resolved_configured_default_speaker(self) -> str:
         target = (
             str(self.get_opt(CONF_DEFAULT_SPEAKER) or "").strip() or self.local_speaker
         )
+        if not target:
+            target = self.resolve_area_fallback_speaker()
         if self.local_speaker and target and self.is_local_speaker_entity(target):
             return self.local_speaker
         return target

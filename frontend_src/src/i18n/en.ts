@@ -846,7 +846,8 @@ export const EN_STRINGS = {
   "dialogs.app_area": "Area control",
   "dialogs.app_music": "Music",
   "dialogs.music_auto_open_desc":
-    "Open Music when playback starts on this Device's default speaker. Wakes from screensaver outside Bedtime mode; stays silent when the screen is off.",
+    "Open Music when playback starts on this Device's default music speaker. Wakes from screensaver outside Bedtime mode; stays silent when the screen is off.",
+  "dialogs.configure_music_speaker": "Configure music speaker",
   "dialogs.app_remote": "Remote control",
   "dialogs.app_weather": "Sky & weather",
   "dialogs.app_time": "Time",
@@ -1624,7 +1625,8 @@ export const EN_STRINGS = {
 
   // Device -> Audio (D-008 / D-031 / D-066)
   "dev_audio.card_voice_wake": "Voice assistant & wake word",
-  "dev_audio.card_sound_playback": "Sound & playback",
+  "dev_audio.card_music_playback": "Music playback",
+  "dev_audio.card_device_sound": "Built-in speaker & alerts",
   "dev_audio.vfm_desc":
     "Updates this roaming Device's Home Assistant Area when BLE presence settles in a new Area, so Area-less voice commands target where you are.",
   "dev_audio.vfm_delay_label": "Voice Follows Me delay",
@@ -1636,22 +1638,21 @@ export const EN_STRINGS = {
     "Higher probability cutoffs require stronger confidence and reduce false wakes (254 / 0.996 is strictest). Presets match Home Assistant Voice PE and automatically relax for Okay Nabu, Hey Jarvis, and Hey Mycroft when Home Assistant's server-side wake word verification is active.",
   "dev_audio.ww_cutoff_desc":
     "Quantized probability cutoff (77 to 254; higher is less sensitive).",
-  "dev_audio.default_speaker_label": "Default speaker",
+  "dev_audio.default_speaker_label": "Default music speaker",
   "dev_audio.default_speaker_desc":
-    "Primary speaker controlled from Music and Home when this Device starts up.",
-  "dev_audio.default_speaker_auto": "— Automatic (built-in or Area) —",
-  "dev_audio.ma_player_label": "Music Assistant player",
-  "dev_audio.ma_player_auto_linked_desc":
-    "Auto-linked to {entity} ({source}). Select another player to override.",
+    "Speaker the Music app controls on startup and wake. Alarms, timers, chimes, and Assist replies always use the built-in speaker.",
+  "dev_audio.default_speaker_area_auto": "— Active Area speaker (automatic) —",
+  "dev_audio.ma_player_label": "Built-in speaker pairing",
   "dev_audio.ma_player_unmatched_desc":
-    "No Music Assistant player matched automatically. Choose this Device's player for library playback, queues, and lyrics.",
+    "No Music Assistant player matched this Device's built-in speaker automatically. Choose its player for local library playback, queues, and lyrics.",
   "dev_audio.ma_player_manual_desc":
-    "Manual override: {entity}. Select Automatic match to resume auto-detection.",
+    "Manual pairing override: {entity}. Select Automatic match to resume auto-detection.",
   "dev_audio.ma_source_sendspin": "Sendspin",
   "dev_audio.ma_source_device_registry": "Device Registry",
   "dev_audio.ma_source_mac": "MAC address",
   "dev_audio.ma_source_model": "Hardware model",
   "dev_audio.ma_source_direct": "Music Assistant",
+  "dev_audio.ma_source_manual": "Manual",
   "dev_audio.ma_source_auto": "Automatic",
   "dev_audio.ma_player_auto": "— Automatic match —",
   "dev_audio.area_handoff_desc":
@@ -1727,6 +1728,8 @@ export const EN_STRINGS = {
   "dev_tools.battery": "Battery",
   "dev_tools.ip_address": "IP address",
   "dev_tools.mac_address": "MAC address",
+  "dev_tools.ma_builtin_link": "Built-in speaker Music Assistant link",
+  "dev_tools.ma_unmatched": "Unmatched",
   "dev_tools.diagnostics_file_label": "Diagnostics file",
   "dev_tools.diagnostics_file_desc":
     "Downloads redacted Home Assistant diagnostics for troubleshooting.",
