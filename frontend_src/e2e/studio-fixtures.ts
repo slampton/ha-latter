@@ -208,6 +208,7 @@ export function createDefaultMockHubState(): MockHubState {
         active_area_name: "Harbor Studio",
         active_area_lux_display: "18.5",
         active_area_illuminance_unit: "lx",
+        active_area_illuminance_name: "Harbor Studio Illuminance",
         active_area_ambient_pct: 64,
         ma_link_matched: true,
         device_sw_version: "0.9.0",
@@ -559,6 +560,7 @@ export function createDefaultMockHubState(): MockHubState {
         illuminance_ambient_pct: 64,
         illuminance_dark_lux: 0.8,
         illuminance_bright_lux: 45,
+        illuminance_calibrated: true,
         illuminance_sensor_choices: [
           {
             entity_id: "sensor.harbor_studio_illuminance",
@@ -608,6 +610,7 @@ export function createDefaultMockHubState(): MockHubState {
         illuminance_ambient_pct: 91,
         illuminance_dark_lux: 1.0,
         illuminance_bright_lux: 140,
+        illuminance_calibrated: true,
         illuminance_sensor_choices: [
           {
             entity_id: "sensor.kitchen_illuminance",

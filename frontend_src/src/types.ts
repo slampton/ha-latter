@@ -567,6 +567,7 @@ export interface AreaPresenceRow {
   illuminance_ambient_pct?: number | null;
   illuminance_dark_lux?: number;
   illuminance_bright_lux?: number;
+  illuminance_calibrated?: boolean;
   illuminance_sensor_choices?: AreaIlluminanceSensorChoice[];
 }
 
@@ -649,6 +650,7 @@ export interface LiveDeviceTelemetry {
   active_area_name?: string;
   active_area_lux_display?: string;
   active_area_illuminance_unit?: string;
+  active_area_illuminance_name?: string;
   active_area_ambient_pct?: number | null;
   ma_link_matched?: boolean;
   resolved_ma_player?: string;

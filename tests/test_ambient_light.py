@@ -494,6 +494,9 @@ async def test_d094_illuminance_discovery_average_failover_cross_area_and_ws_str
     )
     failover_res = resolve_area_ambient_light(hass, "office")
     assert failover_res["resolved_entity"] == onboard_lux
+    assert failover_res["dark_lux"] == DEFAULT_AREA_DARK_LUX
+    assert failover_res["bright_lux"] == DEFAULT_AREA_BRIGHT_LUX
+    assert failover_res["is_calibrated"] is False
     assert failover_res["ambient_pct"] == normalize_ambient_lux(
         20.0, DEFAULT_AREA_DARK_LUX, DEFAULT_AREA_BRIGHT_LUX
     )
@@ -521,6 +524,7 @@ async def test_d094_illuminance_discovery_average_failover_cross_area_and_ws_str
         / 2
     )
     assert avg_res["mode_average_active"] is True
+    assert avg_res["is_calibrated"] is True
     assert avg_res["resolved_name"] == "Average (2 sensors)"
     assert avg_res["lux"] == 15.0
     assert avg_res["ambient_pct"] == expected_avg_pct
@@ -550,6 +554,13 @@ async def test_d094_illuminance_discovery_average_failover_cross_area_and_ws_str
     )
     assert studio_payload["live"]["active_area_id"] == "hallway"
     assert studio_payload["live"]["active_area_illuminance_unit"] == "lx"
+    assert studio_payload["live"]["active_area_illuminance_name"] == "Outdoor Lux"
+    hallway_row = next(
+        r
+        for r in studio_payload["live"]["area_presence_grid"]
+        if r["area_id"] == "hallway"
+    )
+    assert hallway_row["illuminance_calibrated"] is False
 
     # 6) WS subscription live lux streaming: ignores sub-display jitter, pushes on display change
     sub_conn = make_ws_connection(hass)

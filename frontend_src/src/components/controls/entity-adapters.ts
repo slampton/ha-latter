@@ -277,6 +277,7 @@ export function renderPrefControlRow(
   store: StudioStore,
   pref: DevicePrefItem,
   labelOverride?: string,
+  description?: string,
 ): TemplateResult | typeof nothing {
   const overlay = getLocaleOverlay(store);
   const label =
@@ -292,6 +293,7 @@ export function renderPrefControlRow(
     };
     return renderSettingsRow({
       label,
+      description,
       control: html`<input
         type="checkbox"
         role="switch"
@@ -313,6 +315,7 @@ export function renderPrefControlRow(
     };
     return renderSettingsRow({
       label,
+      description,
       control: html`<select aria-label=${label} .value=${live(st)} @change=${onChange}>
         ${!hasCurrentOpt && st !== ""
           ? html`<option value=${st} .selected=${live(true)} disabled>
@@ -338,6 +341,7 @@ export function renderPrefControlRow(
       return renderHourSelectRow({
         label,
         ariaLabel: label,
+        description,
         value: numVal,
         is24h: isDeviceTime24h(store),
         hass: store.hass,
@@ -347,6 +351,7 @@ export function renderPrefControlRow(
     if (max - min <= 250) {
       return renderSettingsRow({
         label,
+        description,
         control: renderRangeControl({
           ariaLabel: label,
           value: numVal,
@@ -363,6 +368,7 @@ export function renderPrefControlRow(
     }
     return renderSettingsRow({
       label,
+      description,
       control: html`<input
           type="number"
           aria-label=${label}

@@ -30,9 +30,11 @@ import {
 import { isCatalogItemSupported, type StudioStore } from "../state/store.js";
 import type { PhotoItem } from "../types.js";
 import {
+  computeAmbientScreenBrightnessPct,
   defaultLocaleTimeFormat,
   defaultThemeHex,
   fmtNumber,
+  formatAmbientLuxValue,
   formatCatalogEntityLabel,
   isValidHexColor,
   parseBoolPref,
@@ -221,10 +223,20 @@ export function renderDeviceDisplayView(store: StudioStore): TemplateResult {
   const autoBrtOff = autoBrtState === "Disabled";
   const autoBrtTimeSchedule = autoBrtState === "Time Schedule";
   const autoBrtAmbient = autoBrtState === "Ambient Light";
+  const dayBriVal = Number(store.entity.getPref("day_brightness")?.value ?? cfg.day_brightness ?? 80);
+  const nightBriVal = Number(
+    store.entity.getPref("night_brightness")?.value ?? cfg.night_brightness ?? 20,
+  );
   const activeAreaId = String(liveData.active_area_id || "").trim();
   const activeAreaName = String(liveData.active_area_name || "").trim();
   const activeAreaLux = String(liveData.active_area_lux_display || "").trim();
   const activeAreaLuxUnit = String(liveData.active_area_illuminance_unit || "lx").trim() || "lx";
+  const activeAreaRow = activeAreaId
+    ? (liveData.area_presence_grid || []).find((r) => r.area_id === activeAreaId)
+    : undefined;
+  const activeSensorName = String(
+    liveData.active_area_illuminance_name || activeAreaRow?.illuminance_resolved_name || "",
+  ).trim();
   const activeAreaAmbPct =
     liveData.active_area_ambient_pct !== null && liveData.active_area_ambient_pct !== undefined
       ? Number(liveData.active_area_ambient_pct)
@@ -232,12 +244,24 @@ export function renderDeviceDisplayView(store: StudioStore): TemplateResult {
   let ambientBrightnessSubtitle: string | undefined;
   if (autoBrtAmbient) {
     if (activeAreaLux && activeAreaAmbPct !== null && Number.isFinite(activeAreaAmbPct)) {
-      ambientBrightnessSubtitle = store.t("dev_display.ambient_live_status", {
+      const targetScreenPct = computeAmbientScreenBrightnessPct(
+        activeAreaAmbPct,
+        nightBriVal,
+        dayBriVal,
+      );
+      const liveParams = {
         area: activeAreaName || store.t("common.unknown"),
         lux: activeAreaLux,
         unit: activeAreaLuxUnit,
         level: fmtNumber(activeAreaAmbPct, store.hass, 0),
-      });
+        screen: fmtNumber(targetScreenPct, store.hass, 0),
+      };
+      ambientBrightnessSubtitle = activeSensorName
+        ? store.t("dev_display.ambient_live_status_sensor", {
+            ...liveParams,
+            sensor: activeSensorName,
+          })
+        : store.t("dev_display.ambient_live_status", liveParams);
     } else if (activeAreaName && activeAreaName !== "Unassigned") {
       ambientBrightnessSubtitle = store.t("dev_display.ambient_fallback_status", {
         area: activeAreaName,
@@ -246,6 +270,14 @@ export function renderDeviceDisplayView(store: StudioStore): TemplateResult {
       ambientBrightnessSubtitle = store.t("dev_display.ambient_unassigned_status");
     }
   }
+  const hasActiveAreaLuxBounds = Boolean(
+    activeAreaName &&
+      activeAreaName !== "Unassigned" &&
+      activeAreaRow &&
+      activeAreaRow.illuminance_entity !== "disabled" &&
+      ((activeAreaRow.illuminance_sensor_choices?.length || 0) > 0 ||
+        Boolean(activeAreaRow.illuminance_resolved_entity)),
+  );
 
   const brightnessPrefs = store.entity.getPrefs([
     "auto_brightness_mode",
@@ -825,7 +857,41 @@ export function renderDeviceDisplayView(store: StudioStore): TemplateResult {
                     : autoBrtAmbient && p.key === "night_brightness"
                       ? store.t("dev_display.dark_brightness_label")
                       : undefined;
-                return renderPrefControlRow(store, p, labelOverride);
+                let rowDesc: string | undefined;
+                if (p.key === "auto_brightness_mode") {
+                  if (autoBrtAmbient) {
+                    rowDesc = store.t("dev_display.auto_brightness_ambient_desc");
+                  } else if (autoBrtTimeSchedule) {
+                    rowDesc = store.t("dev_display.auto_brightness_schedule_desc");
+                  } else if (autoBrtOff) {
+                    rowDesc = store.t("dev_display.auto_brightness_disabled_desc");
+                  } else {
+                    rowDesc = store.t("dev_display.auto_brightness_sun_desc");
+                  }
+                } else if (autoBrtAmbient && p.key === "day_brightness") {
+                  rowDesc = hasActiveAreaLuxBounds
+                    ? store.t("dev_display.bright_brightness_area_desc", {
+                        lux: formatAmbientLuxValue(
+                          Number(activeAreaRow!.illuminance_bright_lux ?? 40),
+                          store.hass,
+                        ),
+                        unit: activeAreaLuxUnit,
+                        area: activeAreaName,
+                      })
+                    : store.t("dev_display.bright_brightness_desc");
+                } else if (autoBrtAmbient && p.key === "night_brightness") {
+                  rowDesc = hasActiveAreaLuxBounds
+                    ? store.t("dev_display.dark_brightness_area_desc", {
+                        lux: formatAmbientLuxValue(
+                          Number(activeAreaRow!.illuminance_dark_lux ?? 0.5),
+                          store.hass,
+                        ),
+                        unit: activeAreaLuxUnit,
+                        area: activeAreaName,
+                      })
+                    : store.t("dev_display.dark_brightness_desc");
+                }
+                return renderPrefControlRow(store, p, labelOverride, rowDesc);
               }),
             })
           : nothing}

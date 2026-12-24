@@ -738,3 +738,41 @@ export function snapCalendarLookaheadDays(raw: unknown): number {
   if (!Number.isFinite(n)) return 30;
   return n <= 10 ? 7 : n <= 21 ? 14 : n <= 45 ? 30 : 60;
 }
+
+/**
+ * Returns the lux reading that maps to 50% on Latter's logarithmic `normalize_ambient_lux` curve.
+ */
+export function computeAmbientMidpointLux(darkLux: number, brightLux: number): number {
+  const lo = Number.isFinite(darkLux) ? Math.max(0, darkLux) : 0.5;
+  const hi = Number.isFinite(brightLux) ? Math.max(lo + 1, brightLux) : Math.max(lo + 1, 40);
+  const span = Math.max(1, hi - lo);
+  return lo + Math.sqrt(1 + span) - 1;
+}
+
+/**
+ * Formats an ambient illuminance value with locale-aware grouping (`< 10` up to 1 decimal, `>= 10` rounded integer).
+ */
+export function formatAmbientLuxValue(lux: number, hass?: HomeAssistant | null): string {
+  if (!Number.isFinite(lux) || lux < 0.05) return fmtNumber(0, hass, 0);
+  const clamped = Math.min(100000, lux);
+  if (clamped < 10) {
+    return fmtNumber(clamped, hass, 1);
+  }
+  return fmtNumber(Math.round(clamped), hass, 0);
+}
+
+/**
+ * Computes the on-device target screen brightness (%) for `Ambient Light` mode, mirroring firmware `resolve_active_brightness_target`.
+ */
+export function computeAmbientScreenBrightnessPct(
+  ambientPct: number,
+  darkBrightnessPct: number,
+  brightBrightnessPct: number,
+): number {
+  const dark = Number.isFinite(darkBrightnessPct) ? darkBrightnessPct : 20;
+  const bright = Number.isFinite(brightBrightnessPct) ? brightBrightnessPct : 80;
+  const lo = Math.max(1, Math.min(100, Math.round(Math.min(dark, bright))));
+  const hi = Math.max(1, Math.min(100, Math.round(Math.max(dark, bright))));
+  const pct = Number.isFinite(ambientPct) ? Math.max(0, Math.min(100, Math.round(ambientPct))) : 0;
+  return Math.max(1, Math.min(100, lo + Math.floor((pct * (hi - lo) + 50) / 100)));
+}

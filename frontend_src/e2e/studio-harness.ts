@@ -237,8 +237,14 @@ function handleMockWsCall(hub: MockHubState, msg: Record<string, unknown>): unkn
             areaRow.illuminance_unit = matched?.unit || "lx";
           }
         }
-        if (payload.dark_lux !== undefined) areaRow.illuminance_dark_lux = Number(payload.dark_lux);
-        if (payload.bright_lux !== undefined) areaRow.illuminance_bright_lux = Number(payload.bright_lux);
+        if (payload.dark_lux !== undefined) {
+          areaRow.illuminance_dark_lux = Number(payload.dark_lux);
+          areaRow.illuminance_calibrated = true;
+        }
+        if (payload.bright_lux !== undefined) {
+          areaRow.illuminance_bright_lux = Number(payload.bright_lux);
+          areaRow.illuminance_calibrated = true;
+        }
       }
     } else if (cmd === "calibrate_area_illuminance") {
       const calibrated: Array<{
@@ -252,6 +258,7 @@ function handleMockWsCall(hub: MockHubState, msg: Record<string, unknown>): unkn
         if (!payload.area_id || row.area_id === payload.area_id) {
           row.illuminance_dark_lux = 0.6;
           row.illuminance_bright_lux = 52.4;
+          row.illuminance_calibrated = true;
           calibrated.push({
             area_id: row.area_id,
             area_name: row.area_name,

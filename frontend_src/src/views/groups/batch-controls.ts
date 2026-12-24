@@ -139,9 +139,22 @@ function renderBatchControlRow(
 
   const eff = store.groups.getEffectiveBatchValue(fc);
   const { value: curState, mixed, staged } = eff;
-  const label = prefKey
-    ? store.tPrefLabel(prefKey, entityLabel(fc.name))
-    : entityLabel(fc.name);
+  const autoBrtCtrl =
+    prefKey === "day_brightness" || prefKey === "night_brightness"
+      ? systemControls.find((c) => c.pref_key === "auto_brightness_mode")
+      : undefined;
+  const autoBrtEff = autoBrtCtrl ? store.groups.getEffectiveBatchValue(autoBrtCtrl) : null;
+  const isUnanimousAmbient = Boolean(
+    autoBrtEff && (autoBrtEff.staged || !autoBrtEff.mixed) && autoBrtEff.value === "Ambient Light",
+  );
+  const label =
+    isUnanimousAmbient && prefKey === "day_brightness"
+      ? store.t("dev_display.bright_brightness_label")
+      : isUnanimousAmbient && prefKey === "night_brightness"
+        ? store.t("dev_display.dark_brightness_label")
+        : prefKey
+          ? store.tPrefLabel(prefKey, entityLabel(fc.name))
+          : entityLabel(fc.name);
   const secTitle = entityLabel(fc.section_title || fc.section);
   const baseDesc =
     targets.length === 1

@@ -27,6 +27,8 @@ import type { HomeAssistant } from "../../src/types.js";
 import {
   catalogFriendlyName,
   compareLocaleText,
+  computeAmbientMidpointLux,
+  computeAmbientScreenBrightnessPct,
   defaultLocaleTimeFormat,
   entityLabel,
   fmtAgo,
@@ -34,6 +36,7 @@ import {
   fmtDistance,
   fmtNumber,
   fmtPercent,
+  formatAmbientLuxValue,
   formatCatalogEntityLabel,
   formatClockHhMm,
   formatHourSlot,
@@ -487,5 +490,21 @@ describe("i18n catalogs, UTF-8 byte bounds, locale formatters & telemetry parser
       formatWakeWordPresetOption("clock_face", "Slightly sensitive", "Slightly sensitive"),
       "Slightly sensitive",
     );
+  });
+
+  it("computes logarithmic ambient midpoint lux, formats lux values, and mirrors firmware target screen brightness", () => {
+    const enHass = { locale: { language: "en-US" } } as unknown as HomeAssistant;
+    const defaultMid = computeAmbientMidpointLux(0.5, 40);
+    assert.ok(Math.abs(defaultMid - 5.86396) < 0.01, `Expected ~5.86 lx, got ${defaultMid}`);
+    assert.equal(formatAmbientLuxValue(defaultMid, enHass), "5.9");
+    assert.equal(computeAmbientMidpointLux(1, 400), 20);
+    assert.equal(formatAmbientLuxValue(20, enHass), "20");
+    assert.equal(formatAmbientLuxValue(0.02, enHass), "0");
+    assert.equal(formatAmbientLuxValue(0.8, enHass), "0.8");
+
+    assert.equal(computeAmbientScreenBrightnessPct(64, 35, 90), 70);
+    assert.equal(computeAmbientScreenBrightnessPct(0, 20, 80), 20);
+    assert.equal(computeAmbientScreenBrightnessPct(100, 20, 80), 80);
+    assert.equal(computeAmbientScreenBrightnessPct(50, 80, 20), 50);
   });
 });

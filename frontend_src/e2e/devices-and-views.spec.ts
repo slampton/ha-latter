@@ -72,12 +72,15 @@ test.describe("Devices List & Per-Device Views E2E", () => {
   }) => {
     const ctrl = await mountStudio(page, { path: "/latter/devices/sub_desk/display" });
 
-    // D-075 Ambient Light subtitle + contextual Bright/Dark brightness slider labels
+    // D-075 Ambient Light subtitle + contextual Bright/Dark brightness slider labels & descriptions
     const brtCard = page.locator("#card-brightness");
     await expect(brtCard).toContainText("Harbor Studio");
-    await expect(brtCard).toContainText("18.5 lx (64% ambient)");
+    await expect(brtCard).toContainText("18.5 lx (64% ambient) → 70% screen");
+    await expect(brtCard).toContainText("Scales smoothly between Dark brightness and Bright brightness");
     await expect(brtCard).toContainText("Bright brightness");
     await expect(brtCard).toContainText("Dark brightness");
+    await expect(brtCard).toContainText("Reached at or above 45 lx (100% ambient) in Harbor Studio.");
+    await expect(brtCard).toContainText("Held at or below 0.8 lx (0% ambient) in Harbor Studio.");
 
     // Wallpaper Photo Picker includes `Day & Night Sky`; Screensaver Photo Frame picker excludes it
     await page.locator("#btn-choose-wallpaper").click();

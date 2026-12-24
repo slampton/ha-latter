@@ -15,11 +15,13 @@ import type {
 } from "../types.js";
 import {
   compareLocaleText,
+  computeAmbientMidpointLux,
   fmtAgo,
   fmtDateTime,
   fmtDistance,
   fmtNumber,
   fmtPercent,
+  formatAmbientLuxValue,
   rssiToPercent,
 } from "../utils/format.js";
 
@@ -394,6 +396,18 @@ export function renderSystemPresenceView(store: StudioStore): TemplateResult {
         !hasBleProxy &&
         !sig?.has_signature &&
         (curMode === "ble_only" || curMode === "ble_and_sensor");
+      const luxEntityOuter = String(row?.illuminance_entity || "auto");
+      const hasLuxDrawerControls =
+        (row?.illuminance_sensor_choices?.length || 0) > 0 ||
+        luxEntityOuter !== "auto" ||
+        systemLuxSensors.length > 0;
+      const hasPresenceDrawerControls = showPresenceMode || !hasLuxDrawerControls;
+      const drawerSummaryText =
+        hasPresenceDrawerControls && hasLuxDrawerControls
+          ? store.t("presence_sys.occupancy_and_ambient_drawer")
+          : hasLuxDrawerControls
+            ? store.t("presence_sys.ambient_only_drawer")
+            : store.t("presence_sys.sensor_threshold_drawer");
 
       return html`<div id=${areaBoxId} class="area-presence-box${isAreaHandoff ? " handoff-active" : ""}">
         <div class="area-box-head">
@@ -499,7 +513,7 @@ export function renderSystemPresenceView(store: StudioStore): TemplateResult {
           }}
           class="sub-collapsible"
         >
-          <summary>${store.t("presence_sys.sensor_threshold_drawer")}</summary>
+          <summary>${drawerSummaryText}</summary>
           ${isFusionOpen
             ? (() => {
                 const threshold = Number(row?.fusion_threshold_pct ?? 50);
@@ -532,16 +546,41 @@ export function renderSystemPresenceView(store: StudioStore): TemplateResult {
                         : "";
                   return `${prefix}${baseName}${dupSuffix}${readingSuffix}`;
                 };
-                const luxEntity = String(row?.illuminance_entity || "auto");
+                const luxEntity = luxEntityOuter;
                 const luxResolvedName = String(
                   row?.illuminance_resolved_name || row?.illuminance_resolved_entity || "",
                 );
                 const luxDark = Number(row?.illuminance_dark_lux ?? 0.5);
                 const luxBright = Number(row?.illuminance_bright_lux ?? 40);
+                const isLuxCalibrated =
+                  row?.illuminance_calibrated !== undefined
+                    ? Boolean(row.illuminance_calibrated)
+                    : luxDark !== 0.5 || luxBright !== 40;
+                const luxMid = computeAmbientMidpointLux(luxDark, luxBright);
+                const darkLuxLabel = store.t("presence_sys.ambient_dark_lux", { unit: luxUnit });
+                const brightLuxLabel = store.t("presence_sys.ambient_bright_lux", {
+                  unit: luxUnit,
+                });
+                const luxSensorDesc =
+                  luxEntity === "disabled"
+                    ? store.t("presence_sys.ambient_sensor_disabled_desc")
+                    : luxEntity === "average"
+                      ? store.t("presence_sys.ambient_sensor_average_desc")
+                      : store.t("presence_sys.ambient_sensor_desc");
+                const luxCurveSummary = store.t("presence_sys.ambient_curve_summary", {
+                  dark: formatAmbientLuxValue(luxDark, store.hass),
+                  mid: formatAmbientLuxValue(luxMid, store.hass),
+                  bright: formatAmbientLuxValue(luxBright, store.hass),
+                  unit: luxUnit,
+                });
+                const luxCalDesc = `${luxCurveSummary} ${store.t(
+                  luxEntity === "average"
+                    ? "presence_sys.ambient_calibration_average_desc"
+                    : "presence_sys.ambient_calibration_desc",
+                )}`;
                 const thresholdId = `fusion-threshold-${areaId}`;
-                const showLuxControls =
-                  luxChoices.length > 0 || luxEntity !== "auto" || systemLuxSensors.length > 0;
-                const showPresenceControls = showPresenceMode || !showLuxControls;
+                const showLuxControls = hasLuxDrawerControls;
+                const showPresenceControls = hasPresenceDrawerControls;
                 const isMissingCustomLux =
                   luxEntity !== "auto" &&
                   luxEntity !== "average" &&
@@ -549,6 +588,11 @@ export function renderSystemPresenceView(store: StudioStore): TemplateResult {
                   !allDisplayedLux.some((s) => s.entity_id === luxEntity);
 
                 return html`<div class="card-content settings-list">
+                  ${showPresenceControls && showLuxControls
+                    ? html`<h4 class="subsection-title">
+                        ${store.t("presence_sys.subsection_occupancy")}
+                      </h4>`
+                    : nothing}
                   ${showPresenceControls
                     ? html`${renderRangeRow({
                           id: thresholdId,
@@ -614,9 +658,16 @@ export function renderSystemPresenceView(store: StudioStore): TemplateResult {
                               </p>`,
                         })}`
                     : nothing}
+                  ${showPresenceControls && showLuxControls
+                    ? html`<h4 class="subsection-title">
+                        ${store.t("presence_sys.subsection_ambient_light")}
+                      </h4>`
+                    : nothing}
                   ${showLuxControls
                     ? html`${renderSettingsRow({
+                          descId: `area-${areaId}-lux-sensor-desc`,
                           label: store.t("presence_sys.ambient_sensor"),
+                          description: luxSensorDesc,
                           control: html`<select
                             aria-label=${store.t("presence_sys.ambient_sensor_aria", {
                               area: areaName,
@@ -683,19 +734,29 @@ export function renderSystemPresenceView(store: StudioStore): TemplateResult {
                         ${luxEntity !== "disabled"
                           ? renderSettingsRow({
                               descId: `area-${areaId}-lux-cal-desc`,
-                              label: store.t("presence_sys.calibrate_lux_btn"),
-                              description: store.t("presence_sys.ambient_calibration_desc"),
+                              label: store.t("presence_sys.ambient_range_label"),
+                              labelHtml: html`<span class="row-label row-label-inline">
+                                <span>${store.t("presence_sys.ambient_range_label")}</span>
+                                <span class="chip ${isLuxCalibrated ? "chip-primary" : ""}">
+                                  ${store.t(
+                                    isLuxCalibrated
+                                      ? "presence_sys.ambient_calibrated_chip"
+                                      : "presence_sys.ambient_default_range_chip",
+                                  )}
+                                </span>
+                              </span>`,
+                              description: luxCalDesc,
                               stacked: true,
                               control: html`<div class="lux-bounds-row">
                                 <label class="lux-bound-field">
-                                  <span>${store.t("presence_sys.ambient_dark_lux")}</span>
+                                  <span>${darkLuxLabel}</span>
                                   <input
                                     type="number"
                                     class="lux-number-input"
                                     min="0"
                                     max="500"
                                     step="0.1"
-                                    aria-label=${`${store.t("presence_sys.ambient_dark_lux")} (${areaName})`}
+                                    aria-label=${`${darkLuxLabel} (${areaName})`}
                                     .value=${focusSafe(String(luxDark))}
                                     @change=${(ev: Event) => {
                                       const el = ev.currentTarget as HTMLInputElement;
@@ -719,14 +780,14 @@ export function renderSystemPresenceView(store: StudioStore): TemplateResult {
                                   />
                                 </label>
                                 <label class="lux-bound-field">
-                                  <span>${store.t("presence_sys.ambient_bright_lux")}</span>
+                                  <span>${brightLuxLabel}</span>
                                   <input
                                     type="number"
                                     class="lux-number-input"
                                     min="0.5"
                                     max="100000"
                                     step="0.1"
-                                    aria-label=${`${store.t("presence_sys.ambient_bright_lux")} (${areaName})`}
+                                    aria-label=${`${brightLuxLabel} (${areaName})`}
                                     .value=${focusSafe(String(luxBright))}
                                     @change=${(ev: Event) => {
                                       const el = ev.currentTarget as HTMLInputElement;

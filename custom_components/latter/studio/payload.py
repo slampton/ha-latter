@@ -2447,6 +2447,7 @@ def _build_device_live_payload(
         resolve_area_ambient_light(hass, coordinator.active_area_id or None)
         if not coordinator.is_ble_tag
         else {
+            "resolved_name": "",
             "lux_display": "",
             "ambient_pct": None,
             "unit": "lx",
@@ -2482,6 +2483,7 @@ def _build_device_live_payload(
         "active_area_name": active_area_name,
         "active_area_lux_display": active_ambient["lux_display"],
         "active_area_illuminance_unit": active_ambient["unit"],
+        "active_area_illuminance_name": active_ambient["resolved_name"],
         "active_area_ambient_pct": active_ambient["ambient_pct"],
         "ma_link_matched": bool(resolved_ma_id or not local_spk_id or not has_ma),
         "resolved_ma_player": resolved_ma_id,

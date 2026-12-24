@@ -509,6 +509,27 @@ def _bounds_for_lux_sensor(
     return (float(DEFAULT_AREA_DARK_LUX), float(DEFAULT_AREA_BRIGHT_LUX))
 
 
+def _is_lux_sensor_calibrated(
+    eid: str,
+    cfg: Mapping[str, Any],
+    *,
+    allow_uncalibrated_top_level: bool,
+) -> bool:
+    """Return True when `eid` uses calibrated or customized bounds instead of default range."""
+    sensor_bounds = cfg.get("sensor_bounds")
+    if isinstance(sensor_bounds, Mapping) and eid in sensor_bounds:
+        return True
+    cal_eid = str(cfg.get("calibrated_entity_id") or "")
+    if cal_eid and eid == cal_eid:
+        return True
+    if allow_uncalibrated_top_level and not cal_eid:
+        return (
+            float(cfg["dark_lux"]) != float(DEFAULT_AREA_DARK_LUX)
+            or float(cfg["bright_lux"]) != float(DEFAULT_AREA_BRIGHT_LUX)
+        )
+    return False
+
+
 def _resolve_average_ambient_light(
     out: dict[str, Any],
     cfg: Mapping[str, Any],
@@ -517,9 +538,19 @@ def _resolve_average_ambient_light(
     avail = [
         c for c in choices if c.get("available") and c.get("lux") is not None
     ]
+    eval_choices = avail or choices
+    out["is_calibrated"] = any(
+        _is_lux_sensor_calibrated(
+            str(c["entity_id"]), cfg, allow_uncalibrated_top_level=False
+        )
+        for c in eval_choices
+    )
     if not avail:
         return out
     primary = _pick_primary_lux_choice(avail, str(cfg["calibrated_entity_id"] or ""))
+    p_lo, p_hi = _bounds_for_lux_sensor(
+        str(primary["entity_id"]), cfg, allow_uncalibrated_top_level=False
+    )
     pcts: list[int] = []
     lux_vals: list[float] = []
     for item in avail:
@@ -539,6 +570,8 @@ def _resolve_average_ambient_light(
             "lux_display": lux_disp,
             "unit": str(primary.get("unit") or "lx"),
             "ambient_pct": ambient_pct,
+            "dark_lux": p_lo,
+            "bright_lux": p_hi,
             "mode_average_active": True,
             "wire": f"{ambient_pct}|{lux_disp}",
         }
@@ -555,19 +588,40 @@ def _resolve_auto_ambient_light(
     avail = [c for c in choices if c.get("available")]
     if not avail:
         if choices:
-            out["resolved_entity"] = str(choices[0]["entity_id"])
+            fallback_eid = str(choices[0]["entity_id"])
+            out["resolved_entity"] = fallback_eid
             out["resolved_name"] = str(choices[0]["name"])
             out["unit"] = str(choices[0].get("unit") or "lx")
+            lo, hi = _bounds_for_lux_sensor(
+                fallback_eid, cfg, allow_uncalibrated_top_level=True
+            )
+            out["dark_lux"] = lo
+            out["bright_lux"] = hi
+            out["is_calibrated"] = _is_lux_sensor_calibrated(
+                fallback_eid, cfg, allow_uncalibrated_top_level=True
+            )
+        else:
+            out["is_calibrated"] = bool(
+                cfg.get("calibrated_entity_id")
+                or cfg.get("sensor_bounds")
+                or float(cfg["dark_lux"]) != float(DEFAULT_AREA_DARK_LUX)
+                or float(cfg["bright_lux"]) != float(DEFAULT_AREA_BRIGHT_LUX)
+            )
         return out
     primary = _pick_primary_lux_choice(avail, str(cfg["calibrated_entity_id"] or ""))
     chosen_eid = str(primary["entity_id"])
     out["resolved_entity"] = chosen_eid
     out["resolved_name"] = str(primary["name"])
     out["unit"] = str(primary.get("unit") or "lx")
+    lo, hi = _bounds_for_lux_sensor(chosen_eid, cfg, allow_uncalibrated_top_level=True)
+    out["dark_lux"] = lo
+    out["bright_lux"] = hi
+    out["is_calibrated"] = _is_lux_sensor_calibrated(
+        chosen_eid, cfg, allow_uncalibrated_top_level=True
+    )
     lux_val = _parse_illuminance_state(hass.states.get(chosen_eid))
     if lux_val is None:
         return out
-    lo, hi = _bounds_for_lux_sensor(chosen_eid, cfg, allow_uncalibrated_top_level=True)
     ambient_pct = normalize_ambient_lux(lux_val, lo, hi)
     lux_disp = format_ambient_lux(lux_val)
     out["lux"] = lux_val
@@ -583,6 +637,18 @@ def _resolve_explicit_ambient_light(
     cfg: Mapping[str, Any],
     configured_ent: str,
 ) -> dict[str, Any]:
+    sensor_bounds = cfg.get("sensor_bounds")
+    if isinstance(sensor_bounds, Mapping) and configured_ent in sensor_bounds:
+        lo = float(sensor_bounds[configured_ent]["dark_lux"])
+        hi = float(sensor_bounds[configured_ent]["bright_lux"])
+    else:
+        lo = float(cfg["dark_lux"])
+        hi = float(cfg["bright_lux"])
+    out["dark_lux"] = lo
+    out["bright_lux"] = hi
+    out["is_calibrated"] = _is_lux_sensor_calibrated(
+        configured_ent, cfg, allow_uncalibrated_top_level=True
+    )
     st = hass.states.get(configured_ent)
     if st is None:
         return out
@@ -592,13 +658,6 @@ def _resolve_explicit_ambient_light(
     lux_val = _parse_illuminance_state(st)
     if lux_val is None:
         return out
-    sensor_bounds = cfg.get("sensor_bounds")
-    if isinstance(sensor_bounds, Mapping) and configured_ent in sensor_bounds:
-        lo = float(sensor_bounds[configured_ent]["dark_lux"])
-        hi = float(sensor_bounds[configured_ent]["bright_lux"])
-    else:
-        lo = float(cfg["dark_lux"])
-        hi = float(cfg["bright_lux"])
     ambient_pct = normalize_ambient_lux(lux_val, lo, hi)
     lux_disp = format_ambient_lux(lux_val)
     out["lux"] = lux_val
@@ -628,6 +687,7 @@ def resolve_area_ambient_light(
         "dark_lux": float(cfg["dark_lux"]),
         "bright_lux": float(cfg["bright_lux"]),
         "calibrated_entity_id": str(cfg["calibrated_entity_id"]),
+        "is_calibrated": False,
         "mode_average_active": False,
         "wire": "",
     }

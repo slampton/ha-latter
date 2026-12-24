@@ -73,6 +73,7 @@ interface BaselineSectionHelpers {
     key: string,
     currentVal: unknown,
     fallbackBounds?: { min: number; max: number; step: number; unit: string; defaultVal: number },
+    labelOverride?: string,
   ): TemplateResult | typeof nothing;
   renderSpecHourSelect(key: string, currentVal: unknown): TemplateResult | typeof nothing;
   renderLabeledSelect(
@@ -243,6 +244,7 @@ function renderSpecRange(
   currentVal: unknown,
   caps: DeviceCapabilities,
   fallbackBounds?: { min: number; max: number; step: number; unit: string; defaultVal: number },
+  labelOverride?: string,
 ): TemplateResult | typeof nothing {
   const spec = store.entity.getPrefSpec(key);
   if (spec && !isCatalogItemSupported(spec, caps)) {
@@ -254,7 +256,7 @@ function renderSpecRange(
   const unit = spec?.unit ?? fallbackBounds?.unit ?? "";
   const defNum = Number(spec?.default ?? fallbackBounds?.defaultVal ?? min);
   const numVal = Number.isFinite(Number(currentVal)) ? Number(currentVal) : defNum;
-  const label = store.tPrefLabel(key, spec?.label);
+  const label = labelOverride || store.tPrefLabel(key, spec?.label);
 
   return renderRangeRow({
     label,
@@ -493,8 +495,22 @@ function renderBaselineBehaviorSection(
         ${h.renderSpecSelect("auto_brightness_mode", cfg.auto_brightness_mode)}
         ${autoBrt === "Disabled"
           ? h.renderSpecRange("manual_brightness", cfg.manual_brightness)
-          : html`${h.renderSpecRange("day_brightness", cfg.day_brightness)}
-              ${h.renderSpecRange("night_brightness", cfg.night_brightness)}`}
+          : html`${h.renderSpecRange(
+                "day_brightness",
+                cfg.day_brightness,
+                undefined,
+                autoBrt === "Ambient Light"
+                  ? store.t("dev_display.bright_brightness_label")
+                  : undefined,
+              )}
+              ${h.renderSpecRange(
+                "night_brightness",
+                cfg.night_brightness,
+                undefined,
+                autoBrt === "Ambient Light"
+                  ? store.t("dev_display.dark_brightness_label")
+                  : undefined,
+              )}`}
         ${autoBrt === "Time Schedule"
           ? html`${h.renderSpecHourSelect("day_start_hour", cfg.day_start_hour)}
               ${h.renderSpecHourSelect("night_start_hour", cfg.night_start_hour)}`
@@ -1404,7 +1420,8 @@ export function renderGroupBaselineDrawer(
                 unit: string;
                 defaultVal: number;
               },
-            ) => renderSpecRange(store, group, key, currentVal, caps, fallbackBounds),
+              labelOverride?: string,
+            ) => renderSpecRange(store, group, key, currentVal, caps, fallbackBounds, labelOverride),
             renderSpecHourSelect: (key: string, currentVal: unknown) =>
               renderSpecHourSelect(store, group, key, currentVal, caps),
             renderLabeledSelect: (

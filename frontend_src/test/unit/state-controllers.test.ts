@@ -584,7 +584,7 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
     assert.equal(store.currentViewId, "photos");
   });
 
-  it("constructs STUDIO_REV=79 WS payloads with snapshot-isolated saves and expected_config_rev", async () => {
+  it("constructs STUDIO_REV=80 WS payloads with snapshot-isolated saves and expected_config_rev", async () => {
     const { store, wsLog } = createHeadlessStore();
     store.applyRoute({ prefix: "/latter", path: "devices/sub_desk/overview" });
 
@@ -602,10 +602,10 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
         config: { do_not_disturb: true },
         expected_config_rev: 7,
       },
-      studio_rev: 79,
+      studio_rev: 80,
     });
 
-    // System setting save on System scope sends `subentry_id: null` + `expected_config_rev` + `studio_rev: 79`
+    // System setting save on System scope sends `subentry_id: null` + `expected_config_rev` + `studio_rev: 80`
     wsLog.length = 0;
     store.applyRoute({ prefix: "/latter", path: "system/presence" });
     store.entity.stageSystemSetting("ble_away_timeout_s", 240, undefined, 60_000);
@@ -619,7 +619,7 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
         config: { ble_away_timeout_s: 240 },
         expected_config_rev: 3,
       },
-      studio_rev: 79,
+      studio_rev: 80,
     });
     store.dismissToast();
 
@@ -2602,8 +2602,18 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
     // System -> BLE & Area presence: lux-only Conservatory has zero BLE warnings, Storage is in collapsed drawer,
     // and Hallway in ble_only mode without BLE proxy shows sensor_only_mode_warning
     store.openFusionAreas.add("conservatory");
+    store.openFusionAreas.add("hallway");
     const presenceHtml = flattenWithDirectives(renderSystemPresenceView(store));
     assert.ok(presenceHtml.includes("Ambient light sensor only"));
+    assert.ok(presenceHtml.includes("Ambient light settings"));
+    assert.ok(presenceHtml.includes("Occupancy & ambient light settings"));
+    assert.ok(presenceHtml.includes("Occupancy fusion"));
+    assert.ok(presenceHtml.includes("Ambient light range"));
+    assert.ok(presenceHtml.includes("Calibrated"));
+    assert.ok(presenceHtml.includes("Default range"));
+    assert.ok(presenceHtml.includes("50% midpoint at 14 fc"));
+    assert.ok(presenceHtml.includes("Dark floor (fc)"));
+    assert.ok(presenceHtml.includes("Bright ceiling (fc)"));
     assert.ok(presenceHtml.includes("120 fc (75%)"));
     assert.equal(presenceHtml.includes("No BLE proxy"), false);
     assert.ok(presenceHtml.includes('id="other-areas-presence-drawer"'));
@@ -2656,7 +2666,9 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
     store.openFusionAreas.clear();
     const displayTpl = renderDeviceDisplayView(store);
     const displayHtml = flattenTemplate(displayTpl);
-    assert.ok(displayHtml.includes("Conservatory · 120 fc (75% ambient)"));
+    assert.ok(displayHtml.includes("Conservatory · 120 fc (75% ambient) → 73% screen · Shared Lux"));
+    assert.ok(displayHtml.includes("Scales smoothly between Dark brightness and Bright brightness"));
+    assert.ok(displayHtml.includes("Reached at or above 200 fc (100% ambient) in Conservatory."));
     assert.ok(displayHtml.includes('id="btn-configure-ambient-light"'));
     const clickFn = findClickHandlerForId(displayTpl, "btn-configure-ambient-light");
     assert.ok(clickFn, "Configure ambient light button must expose click handler");
@@ -3279,7 +3291,7 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
   });
 
   it("enforces System Photo Library upload contract, picker/collection pagination reset, crop bounds, and batch upload totalCount", async () => {
-    assert.equal(STUDIO_REV, 79);
+    assert.equal(STUDIO_REV, 80);
     const picker = emptyPhotoPickerModalState();
     assert.equal(picker.page, 1);
     assert.equal(picker.open, false);

@@ -69,8 +69,13 @@ test.describe("System Overview, Presence, Shared Entities & Photos E2E", () => {
     await expect(studioBox).toBeVisible();
     await expect(studioBox).toContainText("18.5 lx (64%)");
 
-    // Open Sensor & threshold settings drawer while mode is `weighted` to test range slider live input + commit
+    // Open Occupancy & ambient light settings drawer while mode is `weighted` to test range slider + curve readout
+    await expect(studioBox.locator("details.sub-collapsible > summary")).toHaveText(
+      "Occupancy & ambient light settings",
+    );
     await studioBox.locator("details.sub-collapsible > summary").click();
+    await expect(studioBox).toContainText("Ambient light range");
+    await expect(studioBox).toContainText("50% midpoint at 6.5 lx");
     const threshSlider = studioBox.locator("#fusion-threshold-harbor_studio");
     await threshSlider.fill("65");
     await threshSlider.dispatchEvent("input");
@@ -175,7 +180,9 @@ test.describe("System Overview, Presence, Shared Entities & Photos E2E", () => {
 
     // 1. Device -> Display -> Brightness "Configure ambient light" jumps directly to #area-box-harbor_studio with drawer open
     await mountStudio(page, { path: "/latter/devices/sub_desk/display" });
-    await expect(page.locator("#card-brightness")).toContainText("Harbor Studio · 18.5 lx (64% ambient)");
+    await expect(page.locator("#card-brightness")).toContainText(
+      "Harbor Studio · 18.5 lx (64% ambient) → 70% screen · Harbor Studio Illuminance",
+    );
     const cfgLuxBtn = page.locator("#btn-configure-ambient-light");
     await expect(cfgLuxBtn).toBeVisible();
     await expect(cfgLuxBtn).toHaveText("Configure ambient light");
