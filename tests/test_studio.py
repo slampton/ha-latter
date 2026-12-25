@@ -327,7 +327,9 @@ class TestViewLayout(unittest.TestCase):
         self.assertIn('id="diag-core-rev"', tools)
         self.assertIn('store.t("card.developer_telemetry")', tools)
         self.assertIn('id="btn-tools-open-in-ha"', tools)
-        self.assertEqual(en_json["action.open_in_ha"], "Open in Home Assistant")
+        self.assertEqual(en_json["action.open_esphome_device"], "ESPHome device")
+        self.assertEqual(en_json["action.open_device_page"], "Device page")
+        self.assertNotIn("action.open_in_ha", en_json)
         self.assertNotIn("All Entities", ts_src)
         self.assertNotIn("entitySearchQuery", ts_src)
         for key in (
@@ -456,8 +458,8 @@ class TestViewLayout(unittest.TestCase):
             overview.index('id: "card-device-quick-actions"'),
         )
         self.assertLess(
-            overview.index('id: "card-device-quick-actions"'),
             overview.rindex('id="btn-open-in-ha"'),
+            overview.index('id: "card-device-quick-actions"'),
         )
 
         sys_overview = section("system_overview")

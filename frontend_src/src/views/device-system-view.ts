@@ -1,6 +1,6 @@
 /**
  * Device System View (`system`, `D-027`, `D-064`, `D-066`, `D-090`):
- * - Column 1: Diagnostics + collapsed Developer & telemetry drawer + `Open in Home Assistant`.
+ * - Column 1: Diagnostics + collapsed Developer & telemetry drawer + `ESPHome device` / `Device page`.
  * - Column 2: Perimeter security policy, on-device Settings access policy, & write-only PIN
  *   (`focusSafe` + `requestClearSecurityPin`), Replace hardware (lossless Home Assistant
  *   Reconfigure + `Download backup`), & Danger zone.
@@ -619,7 +619,9 @@ export function renderDeviceSystemView(store: StudioStore): TemplateResult {
                 @click=${() => store.openDeviceInHa(isBleOnly)}
                 class="btn btn-text"
               >
-                ${store.t("action.open_in_ha")}
+                ${!isBleOnly && links.esphome_device_id
+                  ? store.t("action.open_esphome_device")
+                  : store.t("action.open_device_page")}
               </button>`
             : nothing,
         })}

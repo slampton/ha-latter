@@ -20,7 +20,7 @@ Latter communicates over Zero-Privilege RPC—you do **not** need *"Allow the de
 
 **Studio shows "Device is offline or hibernating" and Quick actions are disabled**
 
-Battery handhelds and wearables enter deep-sleep hibernation after their **Battery hibernate timeout** to conserve power. While offline or hibernating, Studio disables live **Quick actions** (such as Find My Device or Restart Device), **but every setting you edit in Studio saves immediately in Home Assistant and pushes automatically the moment the Device wakes or reconnects**. To inspect the underlying Home Assistant device entry or raw ESPHome entities, click **Open in Home Assistant** in the **Overview → Quick actions** or **System → Diagnostics** footer.
+Battery handhelds and wearables enter deep-sleep hibernation after their **Battery hibernate timeout** to conserve power. While offline or hibernating, Studio disables live **Quick actions** (such as Find My Device or Restart Device), **but every setting you edit in Studio saves immediately in Home Assistant and pushes automatically the moment the Device wakes or reconnects**. To inspect the underlying Home Assistant device entry or raw ESPHome entities, click **ESPHome device** in the **System → Diagnostics** footer.
 
 **I renamed the device or replaced physical hardware**
 

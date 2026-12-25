@@ -98,7 +98,6 @@ export function renderDeviceOverviewView(store: StudioStore): TemplateResult {
         ${renderOverviewQuickActionsCard(store, {
           isBleOnly,
           isOffline,
-          hasOpenInHa,
         })}
       </div>
 

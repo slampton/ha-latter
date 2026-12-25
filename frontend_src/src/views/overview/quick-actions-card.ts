@@ -66,10 +66,9 @@ export function renderOverviewQuickActionsCard(
   opts: {
     isBleOnly: boolean;
     isOffline: boolean;
-    hasOpenInHa: boolean;
   },
 ): TemplateResult | typeof nothing {
-  const { isBleOnly, isOffline, hasOpenInHa } = opts;
+  const { isBleOnly, isOffline } = opts;
   if (isBleOnly) return nothing;
   const data = store.state;
 
@@ -159,28 +158,15 @@ export function renderOverviewQuickActionsCard(
               })
             : nothing}`
       : html`<p class="empty-state">${store.t("dev_overview.empty_quick_actions")}</p>`,
-    footerActions:
-      hasOpenInHa || store.activeSubentryId
-        ? html`${store.activeSubentryId
-              ? html`<button
-                  type="button"
-                  id="btn-overview-download-backup"
-                  @click=${() => void store.tools.exportBackup(store.activeSubentryId)}
-                  class="btn btn-text"
-                >
-                  ${store.t("action.download_backup")}
-                </button>`
-              : nothing}
-            ${hasOpenInHa
-              ? html`<button
-                  type="button"
-                  id="btn-open-in-ha"
-                  @click=${() => store.openDeviceInHa()}
-                  class="btn btn-text"
-                >
-                  ${store.t("action.open_in_ha")}
-                </button>`
-              : nothing}`
-        : nothing,
+    footerActions: store.activeSubentryId
+      ? html`<button
+          type="button"
+          id="btn-overview-download-backup"
+          @click=${() => void store.tools.exportBackup(store.activeSubentryId)}
+          class="btn btn-text"
+        >
+          ${store.t("action.download_backup")}
+        </button>`
+      : nothing,
   });
 }

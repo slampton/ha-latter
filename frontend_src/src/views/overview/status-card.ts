@@ -347,7 +347,7 @@ export function renderOverviewStatusCard(
             @click=${() => store.openDeviceInHa(true)}
             class="btn btn-text"
           >
-            ${store.t("action.open_in_ha")}
+            ${store.t("action.open_device_page")}
           </button>`
         : nothing,
   });
