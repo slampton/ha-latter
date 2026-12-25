@@ -1012,7 +1012,6 @@ def _extract_py_group_non_pref_keys(
 ) -> dict[str, list[str]]:
     tree = ast.parse(device_groups_py.read_text(encoding="utf-8"), filename=str(device_groups_py))
     wanted = {
-        "GROUP_BEHAVIOR_DEVICE_KEYS",
         "GROUP_DISPLAY_DEVICE_KEYS",
         "GROUP_INTERFACE_NON_PREF_KEYS",
     }
@@ -1231,7 +1230,6 @@ def _check_studio_parity(root: Path, failures: list[str]) -> None:
     ts_text = constants_ts.read_text(encoding="utf-8")
 
     pairs = (
-        ("GROUP_BEHAVIOR_DEVICE_KEYS", "GROUP_BEHAVIOR_NON_PREF_KEYS"),
         ("GROUP_DISPLAY_DEVICE_KEYS", "GROUP_DISPLAY_NON_PREF_KEYS"),
         ("GROUP_INTERFACE_NON_PREF_KEYS", "GROUP_INTERFACE_NON_PREF_KEYS"),
     )

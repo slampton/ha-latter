@@ -970,9 +970,9 @@ def _append_pref_spec_shared_controls(
     """Append native `DEVICE_PREF_SPECS` entries into `controls`."""
     for spec in DEVICE_PREF_SPECS:
         if (
-            spec.group_tier is None
-            and spec.key not in ("bedtime_active", "do_not_disturb")
-        ) or spec.domain not in STUDIO_BULK_CONTROL_DOMAINS:
+            spec.section == "developer"
+            or spec.domain not in STUDIO_BULK_CONTROL_DOMAINS
+        ):
             continue
         targets: list[dict[str, Any]] = []
         for coord, is_online, is_roaming, device_group in coord_meta:
@@ -1043,7 +1043,7 @@ def _append_behavior_shared_controls(
         if targets:
             controls.append(
                 _make_shared_control(
-                    (conf_key, "behavior", sec_id, "switch"),
+                    (conf_key, None, sec_id, "switch"),
                     label,
                     targets,
                     state="off",
@@ -1059,7 +1059,7 @@ def _append_behavior_shared_controls(
     if dwell_targets:
         controls.append(
             _make_shared_control(
-                (CONF_AREA_FOLLOW_DWELL_S, "behavior", "audio", "number"),
+                (CONF_AREA_FOLLOW_DWELL_S, None, "audio", "number"),
                 "Area follow dwell",
                 dwell_targets,
                 state="10",
@@ -1078,7 +1078,7 @@ def _append_behavior_shared_controls(
     if pin_targets:
         controls.append(
             _make_shared_control(
-                (CONF_SECURITY_PIN_POLICY, "behavior", "system", "select"),
+                (CONF_SECURITY_PIN_POLICY, "interface", "system", "select"),
                 "Perimeter security policy",
                 pin_targets,
                 state="auto",

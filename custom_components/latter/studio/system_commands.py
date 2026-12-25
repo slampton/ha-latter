@@ -65,6 +65,7 @@ from ..doorbell import (
     resolve_doorbell_targets,
 )
 from ..groups.device_groups import (
+    BATCH_ALL_DEVICE_KEYS,
     DEFAULT_DEVICE_GROUPS,
     GROUP_ALL_DEVICE_KEYS,
     async_apply_group_baseline_to_coordinators,
@@ -500,7 +501,7 @@ def _extract_batch_updates_payload(
     raw_updates = dict(body.get("config") or {})
     source_sub_id = str(body.get("source_subentry_id") or "").strip()
     raw_copy_keys = body.get("copy_keys")
-    allowed_keys = set(GROUP_ALL_DEVICE_KEYS) | {"bedtime_active", "do_not_disturb"}
+    allowed_keys = BATCH_ALL_DEVICE_KEYS
 
     if source_sub_id:
         source_coord = find_by_subentry_id(all_coords_full, source_sub_id)

@@ -220,19 +220,22 @@ async def test_studio_device_action_and_sleep_safe_device_groups(
         "latter/system/command",
         studio_rev=STUDIO_REV,
         command="update_group_baseline",
-        payload={"group_id": "handhelds", "config": {"alert_volume": 60}},
+        payload={"group_id": "handhelds", "config": {"docked_idle_timeout": "2 min"}},
     )
     assert conn.errors == []
-    assert coord.get_device_pref("alert_volume") == 60
+    assert coord.get_device_pref("docked_idle_timeout") == "2 min"
     assert resolve_effective_device_group(hass, coord) == "handhelds"
 
-    # Drift-exempt preference (`alert_volume`) keeps the Device in `handhelds`; enforced key detaches to `custom`
-    await coord.async_update_device_prefs({"alert_volume": 95})
+    # Per-device non-group preferences (`alert_volume`, `day_brightness`, `bedtime_schedule`) keep the Device in
+    # `handhelds`; enforced Power & Wake key (`tap_to_wake`) detaches to `custom`
+    await coord.async_update_device_prefs(
+        {"alert_volume": 95, "day_brightness": 65, "bedtime_schedule": True}
+    )
     assert resolve_effective_device_group(hass, coord) == "handhelds"
     await coord.async_update_device_prefs({"tap_to_wake": "Double Tap"})
     assert resolve_effective_device_group(hass, coord) == "custom"
 
-    # Update group baseline from sleeping Device -> captures all subentry preferences cleanly
+    # Update group baseline from sleeping Device -> captures Power & Wake preferences cleanly
     await call_ws(
         hass,
         conn,
@@ -251,7 +254,8 @@ async def test_studio_device_action_and_sleep_safe_device_groups(
         "wall_panels",
     ]
     handhelds = next(g for g in groups if g["id"] == "handhelds")
-    assert handhelds["device_config"]["alert_volume"] == 95
+    assert handhelds["device_config"]["tap_to_wake"] == "Double Tap"
+    assert "alert_volume" not in handhelds["device_config"]
     assert device_matches_group_baseline(hass, coord, groups, group_id="handhelds") is True
 
     # Re-assign `coord` back to `handhelds`, then opt `handhelds` into `include_display: True`

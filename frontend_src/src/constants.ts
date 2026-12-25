@@ -227,15 +227,6 @@ export const DEFAULT_DEVICE_GROUP_IDS = new Set([
   "wall_panels",
 ]);
 
-export const GROUP_BEHAVIOR_NON_PREF_KEYS: ReadonlyArray<string> = [
-  "native_ble_tracking",
-  "ble_auto_switch",
-  "sync_device_area",
-  "area_follow_dwell_s",
-  "area_handoff",
-  "security_pin_policy",
-];
-
 export const GROUP_DISPLAY_NON_PREF_KEYS: ReadonlyArray<string> = [
   "wallpaper_mode",
   "wallpaper_source",
@@ -266,6 +257,7 @@ export const GROUP_INTERFACE_NON_PREF_KEYS: ReadonlyArray<string> = [
   "activity_card",
   "activity_sources",
   "device_remote_group",
+  "security_pin_policy",
 ];
 
 export const LABEL_ACRONYMS: Record<string, string> = {

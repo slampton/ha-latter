@@ -433,7 +433,7 @@ export const EN_STRINGS = {
   // Device groups & staged Batch controls (D-050 / D-064)
   "groups.card_title": "Group presets & custom groups",
   "groups.card_subtitle":
-    "Built-in hardware presets and custom Device groups that keep assigned Devices aligned.",
+    "Built-in power and wake presets plus custom groups with optional display or interface scopes.",
   "groups.create_group": "Create group",
   "groups.group_name": "Group name",
   "groups.group_name_placeholder": "e.g. Guest suites",
@@ -457,13 +457,11 @@ export const EN_STRINGS = {
   "groups.empty_groups": "No Device groups configured.",
   "groups.custom_summary_title": "Custom (individual settings)",
   "groups.custom_summary_desc":
-    "Devices move to Custom automatically when individual settings diverge from a group baseline.",
+    "Devices move to Custom automatically when a power, wake, or opted-in group setting diverges from their group baseline.",
   "groups.detached_toast": "Detached \"{title}\" to Custom (individual settings)",
   "groups.detached_many_toast": "Applied changes ({count} Devices switched to Custom)",
   "groups.baseline_settings": "Baseline settings",
-  "groups.section_power_brightness": "Power & brightness",
-  "groups.section_audio_voice": "Audio & voice",
-  "groups.section_presence_security": "Presence & security",
+  "groups.section_power_wake": "Power & wake",
   "groups.section_display": "Display",
   "groups.section_interface": "Interface & shortcuts",
   "groups.for_group_aria": "{label} for {group}",
@@ -516,7 +514,7 @@ export const EN_STRINGS = {
     "Sync wallpapers, screensaver style, accent color, glass style, and visual profile.",
   "groups.include_interface": "Include interface & shortcuts",
   "groups.include_interface_desc":
-    "Sync start screen, App Dock, pinned shortcuts, and hub categories.",
+    "Sync start screen, App Dock, pinned shortcuts, hub categories, and access policies.",
 
   "batch.title": "Batch controls",
   "batch.subtitle":

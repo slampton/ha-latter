@@ -164,18 +164,7 @@ def _apply_group_selection(
     merged[CONF_DEVICE_GROUP] = str(matched_grp["id"])
     grp_cfg = matched_grp.get("device_config")
     if isinstance(grp_cfg, dict) and group_changed:
-        skip_auto_roaming = (
-            raw_grp_id == "auto"
-            and not existing
-            and CONF_NATIVE_BLE_TRACKING not in user_input
-        )
         for key in active_group_keys(matched_grp):
-            if skip_auto_roaming and key in (
-                CONF_NATIVE_BLE_TRACKING,
-                CONF_BLE_AUTO_SWITCH,
-                CONF_SYNC_DEVICE_AREA,
-            ):
-                continue
             if key in grp_cfg and grp_cfg[key] is not None:
                 merged[key] = grp_cfg[key]
     return matched_grp
@@ -241,7 +230,7 @@ def _apply_onboarding_profile_and_defaults(
         elif rebind_hardware:
             merged.pop(CONF_MA_PLAYER_ENTITY, None)
 
-    matched_grp = _apply_group_selection(
+    _apply_group_selection(
         hass, merged, hw_defaults, user_input, existing
     )
 
@@ -254,21 +243,6 @@ def _apply_onboarding_profile_and_defaults(
             merged[CONF_DEFAULT_AREA] = (
                 "" if is_roaming else str(dev.area_id or "").strip()
             )
-
-    if matched_grp and isinstance(matched_grp.get("device_config"), dict):
-        base_cfg = matched_grp["device_config"]
-        if (
-            bool(merged.get(CONF_NATIVE_BLE_TRACKING))
-            != bool(base_cfg.get(CONF_NATIVE_BLE_TRACKING))
-            or bool(merged.get(CONF_BLE_AUTO_SWITCH))
-            != bool(base_cfg.get(CONF_BLE_AUTO_SWITCH))
-            or (
-                not is_stationary_hw
-                and bool(merged.get(CONF_SYNC_DEVICE_AREA))
-                != bool(base_cfg.get(CONF_SYNC_DEVICE_AREA))
-            )
-        ):
-            merged[CONF_DEVICE_GROUP] = DEFAULT_DEVICE_GROUP
 
     if CONF_ASSIGNED_PERSON in user_input:
         merged[CONF_ASSIGNED_PERSON] = str(

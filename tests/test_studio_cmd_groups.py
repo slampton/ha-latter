@@ -85,10 +85,12 @@ async def test_studio_commands_device_groups_and_backup_restore(
         "update_group_baseline",
         {
             "group_id": "guest_suites",
-            "config": {"alert_volume": 65, "area_handoff": True},
+            "config": {"docked_idle_timeout": "2 min", "screensaver_mode": "Always"},
         },
     )
     assert coord.device_group == "guest_suites"
+    assert coord.get_device_pref("docked_idle_timeout") == "2 min"
+    assert coord.get_device_pref("screensaver_mode") == "Always"
     sys_ctrl_by_pref = {
         c["pref_key"]: c
         for c in baseline_state["system_controls"]
@@ -99,6 +101,9 @@ async def test_studio_commands_device_groups_and_backup_restore(
         "ble_auto_switch",
         "sync_device_area",
         "area_handoff",
+        "alert_volume",
+        "auto_brightness_mode",
+        "bedtime_schedule",
         "tools_items",
         "games_items",
         "do_not_disturb",
@@ -110,10 +115,6 @@ async def test_studio_commands_device_groups_and_backup_restore(
     assert sys_ctrl_by_pref["games_items"]["section"] == "interface"
     assert "tier" not in sys_ctrl_by_pref["games_items"]
     assert sys_ctrl_by_pref["games_items"]["domain"] == "pills"
-    assert any(
-        t["device_slug"] == coord.device_slug and t["state"] == "on"
-        for t in sys_ctrl_by_pref["area_handoff"]["targets"]
-    )
 
     # Appearance batch update preserves group assignment (including tools_items, games_items, & shortcut styling)
     await _sys_cmd(
@@ -151,12 +152,17 @@ async def test_studio_commands_device_groups_and_backup_restore(
     assert coord.pinned_page_titles == {"0": "Nightstand"}
     assert coord.device_group == "guest_suites"
 
-    # Drift-exempt batch tweak (`alert_volume`) pushes without detaching; enforced key (`tap_to_wake`) switches to 'custom'
+    # Non-group batch tweaks (`alert_volume`, `area_handoff`, `native_ble_tracking`) push without detaching;
+    # enforced Power & Wake key (`tap_to_wake`) switches to 'custom'
     await _sys_cmd(
         "apply_batch_device_setting",
-        {"target": "group:guest_suites", "config": {"alert_volume": 40}},
+        {
+            "target": "group:guest_suites",
+            "config": {"alert_volume": 40, "area_handoff": True},
+        },
     )
     assert coord.get_device_pref("alert_volume") == 40
+    assert coord.get_opt("area_handoff") is True
     assert coord.device_group == "guest_suites"
     await _sys_cmd(
         "apply_batch_device_setting",
@@ -179,7 +185,8 @@ async def test_studio_commands_device_groups_and_backup_restore(
     vip_grp = next(
         g for g in saved_grp_state["device_groups"] if g["id"] == "vip_suites"
     )
-    assert vip_grp["device_config"]["alert_volume"] == 40
+    assert vip_grp["device_config"]["tap_to_wake"] == "Double Tap"
+    assert "alert_volume" not in vip_grp["device_config"]
     assert vip_grp["device_config"]["pinned_items"][0]["badge_style"] == "inverted"
     assert vip_grp["device_config"]["pinned_items"][0]["accent"] == "gold"
     assert vip_grp["device_config"]["pinned_items"][0]["col_span"] == 2
@@ -523,12 +530,12 @@ async def test_builtin_group_reset_preset_and_reload_normalization(
     assert (
         reloaded_groups["handhelds"]["device_config"]["wake_word_mode"] == "Docked Only"
     )
-    assert reloaded_groups["handhelds"]["device_config"]["day_brightness"] == 80
-    assert reloaded_groups["handhelds"]["device_config"]["night_brightness"] == 20
-    assert reloaded_groups["handhelds"]["device_config"]["bedtime_brightness"] == 5
-    assert reloaded_groups["wearables"]["device_config"]["day_brightness"] == 70
-    assert reloaded_groups["wearables"]["device_config"]["night_brightness"] == 15
-    assert reloaded_groups["wearables"]["device_config"]["bedtime_brightness"] == 5
+    assert reloaded_groups["handhelds"]["device_config"]["tap_to_wake"] == "Single Tap"
+    assert reloaded_groups["handhelds"]["device_config"]["battery_hibernate_timeout"] == "30 min"
+    assert "day_brightness" not in reloaded_groups["handhelds"]["device_config"]
+    assert reloaded_groups["wearables"]["device_config"]["tap_to_wake"] == "Double Tap"
+    assert reloaded_groups["wearables"]["device_config"]["battery_screen_timeout"] == "15s"
+    assert "day_brightness" not in reloaded_groups["wearables"]["device_config"]
     assert (
         reloaded_groups["nightstands"]["device_config"]["wake_word_mode"] == "Disabled"
     )

@@ -1,6 +1,6 @@
 {
   "studio_contract": {
-    "studio_rev": 81,
+    "studio_rev": 82,
     "admin_ui_only_commands": [
       "set_security_pin",
       "rotate_signing_key",
@@ -8,12 +8,7 @@
       "mint_camera_preview_url"
     ],
     "group_drift_exempt_keys": [
-      "manual_brightness",
-      "day_brightness",
-      "night_brightness",
-      "bedtime_brightness",
-      "screensaver_brightness",
-      "alert_volume"
+      "screensaver_brightness"
     ],
     "allowed_device_actions": [
       "restart",
@@ -888,37 +883,37 @@
     "auto_brightness_mode": {
       "label": "Auto brightness mode",
       "section": "display",
-      "group_tier": "behavior",
+      "group_tier": null,
       "unit": ""
     },
     "manual_brightness": {
       "label": "Manual brightness",
       "section": "display",
-      "group_tier": "behavior",
+      "group_tier": null,
       "unit": "%"
     },
     "day_brightness": {
       "label": "Day brightness",
       "section": "display",
-      "group_tier": "behavior",
+      "group_tier": null,
       "unit": "%"
     },
     "night_brightness": {
       "label": "Night brightness",
       "section": "display",
-      "group_tier": "behavior",
+      "group_tier": null,
       "unit": "%"
     },
     "day_start_hour": {
       "label": "Day start hour",
       "section": "display",
-      "group_tier": "behavior",
+      "group_tier": null,
       "unit": ":00"
     },
     "night_start_hour": {
       "label": "Night start hour",
       "section": "display",
-      "group_tier": "behavior",
+      "group_tier": null,
       "unit": ":00"
     },
     "accent_color": {
@@ -1026,43 +1021,43 @@
     "ww_sens_okay_nabu": {
       "label": "Okay Nabu sensitivity",
       "section": "audio",
-      "group_tier": "behavior",
+      "group_tier": null,
       "unit": ""
     },
     "ww_sens_hey_jarvis": {
       "label": "Hey Jarvis sensitivity",
       "section": "audio",
-      "group_tier": "behavior",
+      "group_tier": null,
       "unit": ""
     },
     "ww_sens_hey_mycroft": {
       "label": "Hey Mycroft sensitivity",
       "section": "audio",
-      "group_tier": "behavior",
+      "group_tier": null,
       "unit": ""
     },
     "wake_screen_on_assist": {
       "label": "Wake screen on Assist",
       "section": "audio",
-      "group_tier": "behavior",
+      "group_tier": null,
       "unit": ""
     },
     "alert_volume": {
       "label": "Alert volume",
       "section": "audio",
-      "group_tier": "behavior",
+      "group_tier": null,
       "unit": "%"
     },
     "volume_step_size": {
       "label": "Local volume step",
       "section": "audio",
-      "group_tier": "behavior",
+      "group_tier": null,
       "unit": "%"
     },
     "game_sound_effects": {
       "label": "Game sound effects",
       "section": "audio",
-      "group_tier": "behavior",
+      "group_tier": null,
       "unit": ""
     },
     "ble_beacon_mode": {
@@ -1134,31 +1129,31 @@
     "bedtime_display": {
       "label": "Idle display in bedtime",
       "section": "power",
-      "group_tier": "behavior",
+      "group_tier": null,
       "unit": ""
     },
     "bedtime_schedule": {
       "label": "Bedtime schedule",
       "section": "power",
-      "group_tier": "behavior",
+      "group_tier": null,
       "unit": ""
     },
     "bedtime_start_hour": {
       "label": "Bedtime starts",
       "section": "power",
-      "group_tier": "behavior",
+      "group_tier": null,
       "unit": ":00"
     },
     "bedtime_end_hour": {
       "label": "Bedtime ends",
       "section": "power",
-      "group_tier": "behavior",
+      "group_tier": null,
       "unit": ":00"
     },
     "bedtime_brightness": {
       "label": "Bedtime brightness",
       "section": "power",
-      "group_tier": "behavior",
+      "group_tier": null,
       "unit": "%"
     },
     "camera_default_view": {
@@ -1248,25 +1243,25 @@
     "settings_access_policy": {
       "label": "On-device settings access",
       "section": "system",
-      "group_tier": "behavior",
+      "group_tier": "interface",
       "unit": ""
     },
     "bedtime_mute_wake_word": {
       "label": "Mute wake word in bedtime",
       "section": "power",
-      "group_tier": "behavior",
+      "group_tier": null,
       "unit": ""
     },
     "notify_wake_policy": {
       "label": "Wake screen on notifications",
       "section": "power",
-      "group_tier": "behavior",
+      "group_tier": null,
       "unit": ""
     },
     "dnd_allow_critical": {
       "label": "Allow critical alerts in Do not disturb",
       "section": "power",
-      "group_tier": "behavior",
+      "group_tier": null,
       "unit": ""
     },
     "screensaver_brightness": {
@@ -1308,19 +1303,19 @@
     "ww_cutoff_okay_nabu": {
       "label": "Okay Nabu custom cutoff",
       "section": "audio",
-      "group_tier": "behavior",
+      "group_tier": null,
       "unit": ""
     },
     "ww_cutoff_hey_jarvis": {
       "label": "Hey Jarvis custom cutoff",
       "section": "audio",
-      "group_tier": "behavior",
+      "group_tier": null,
       "unit": ""
     },
     "ww_cutoff_hey_mycroft": {
       "label": "Hey Mycroft custom cutoff",
       "section": "audio",
-      "group_tier": "behavior",
+      "group_tier": null,
       "unit": ""
     },
     "screensaver_clock_face": {

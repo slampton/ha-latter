@@ -140,8 +140,8 @@ async def test_hub_config_flow_user_discovery_and_single_instance(
     assert len(subs) == 1
     assert subs[0].data[CONF_ESPHOME_DEVICE_ID] == dev.id
     assert subs[0].data["mac"] == mac
-    # Pre-hello unbound device with explicit `native_ble_tracking=False` overrides default `handhelds` -> `custom`
-    assert subs[0].data[CONF_DEVICE_GROUP] == "custom"
+    # Pre-hello unbound device with explicit `native_ble_tracking=False` stays in `handhelds` (BLE tracking is independent of Power & Wake groups)
+    assert subs[0].data[CONF_DEVICE_GROUP] == "handhelds"
 
     # Once hub entry exists, second user flow and discovery flow abort
     second = await hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_USER})

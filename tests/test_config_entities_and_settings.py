@@ -278,14 +278,7 @@ async def test_group_drift_exempt_keys_push_without_detaching(
             "alert_volume": 65,
         }
     )
-    assert {
-        "manual_brightness",
-        "day_brightness",
-        "night_brightness",
-        "bedtime_brightness",
-        "screensaver_brightness",
-        "alert_volume",
-    } == set(GROUP_DRIFT_EXEMPT_KEYS)
+    assert {"screensaver_brightness"} == set(GROUP_DRIFT_EXEMPT_KEYS)
     assert resolve_effective_device_group(hass, coord) == "handhelds"
 
 

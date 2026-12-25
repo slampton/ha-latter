@@ -143,14 +143,8 @@ _CAPABILITY_ATTRS: Final[dict[str, tuple[tuple[str, bool], ...]]] = {
     "beacon_battery": (("has_ble_beacon", True), ("has_battery", True)),
 }
 
-GROUP_BEHAVIOR_DEVICE_KEYS: Final[tuple[str, ...]] = (
-    CONF_NATIVE_BLE_TRACKING,
-    CONF_BLE_AUTO_SWITCH,
-    CONF_SYNC_DEVICE_AREA,
-    CONF_AREA_FOLLOW_DWELL_S,
-    CONF_AREA_HANDOFF,
-    CONF_SECURITY_PIN_POLICY,
-    *tuple(s.key for s in DEVICE_PREF_SPECS if s.group_tier == "behavior"),
+GROUP_BEHAVIOR_DEVICE_KEYS: Final[tuple[str, ...]] = tuple(
+    s.key for s in DEVICE_PREF_SPECS if s.group_tier == "behavior"
 )
 
 GROUP_DISPLAY_DEVICE_KEYS: Final[tuple[str, ...]] = (
@@ -184,6 +178,7 @@ GROUP_INTERFACE_NON_PREF_KEYS: Final[tuple[str, ...]] = (
     CONF_ACTIVITY_CARD,
     CONF_ACTIVITY_SOURCES,
     CONF_DEVICE_REMOTE_GROUP,
+    CONF_SECURITY_PIN_POLICY,
 )
 
 GROUP_INTERFACE_DEVICE_KEYS: Final[tuple[str, ...]] = (
@@ -195,6 +190,23 @@ GROUP_ALL_DEVICE_KEYS: Final[tuple[str, ...]] = (
     *GROUP_BEHAVIOR_DEVICE_KEYS,
     *GROUP_DISPLAY_DEVICE_KEYS,
     *GROUP_INTERFACE_DEVICE_KEYS,
+)
+
+BATCH_ALL_DEVICE_KEYS: Final[frozenset[str]] = frozenset(
+    (
+        *GROUP_ALL_DEVICE_KEYS,
+        CONF_NATIVE_BLE_TRACKING,
+        CONF_BLE_AUTO_SWITCH,
+        CONF_SYNC_DEVICE_AREA,
+        CONF_AREA_FOLLOW_DWELL_S,
+        CONF_AREA_HANDOFF,
+        *(
+            s.key
+            for s in DEVICE_PREF_SPECS
+            if s.section != "developer"
+            and (s.domain != "text" or s.key == "world_clocks")
+        ),
+    )
 )
 
 _BUILTIN_GROUPS_BY_ID: Final[dict[str, dict[str, Any]]] = {
@@ -238,14 +250,7 @@ def default_group_baseline_config(
     *, include_display: bool = False, include_interface: bool = False
 ) -> dict[str, Any]:
     """Return the canonical baseline dictionary for a Device Group."""
-    base: dict[str, Any] = {
-        CONF_NATIVE_BLE_TRACKING: False,
-        CONF_BLE_AUTO_SWITCH: False,
-        CONF_SYNC_DEVICE_AREA: False,
-        CONF_AREA_FOLLOW_DWELL_S: 10,
-        CONF_AREA_HANDOFF: False,
-        CONF_SECURITY_PIN_POLICY: "auto",
-    }
+    base: dict[str, Any] = {}
     for spec in DEVICE_PREF_SPECS:
         if spec.group_tier == "behavior":
             base[spec.key] = spec.default
@@ -286,6 +291,7 @@ def default_group_baseline_config(
                 CONF_ACTIVITY_CARD: DEFAULT_ACTIVITY_CARD,
                 CONF_ACTIVITY_SOURCES: DEFAULT_ACTIVITY_SOURCES,
                 CONF_DEVICE_REMOTE_GROUP: DEFAULT_DEVICE_REMOTE_GROUP,
+                CONF_SECURITY_PIN_POLICY: "auto",
             }
         )
         for spec in DEVICE_PREF_SPECS:

@@ -979,7 +979,7 @@ async def test_system_commands_groups_batch_pin_doorbell_and_announcements(
         assert (
             _apply_group_config_updates(
                 {"id": "studio_group", "device_config": {}},
-                {"alert_volume": 60},
+                {"tap_to_wake": "Single Tap"},
                 {},
             )
             is False
@@ -991,7 +991,7 @@ async def test_system_commands_groups_batch_pin_doorbell_and_announcements(
         {
             "group_id": "studio_group",
             "source_subentry_id": coord.subentry_id,
-            "copy_keys": ["alert_volume"],
+            "copy_keys": ["tap_to_wake"],
         },
     )
     assert res_copy and res_copy["success"] is True

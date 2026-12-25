@@ -10,7 +10,6 @@ import { formatWsError, isConflictError } from "../api/ws-client.js";
 import {
   type CatalogItem,
   GAMES_ITEMS_CATALOG,
-  GROUP_BEHAVIOR_NON_PREF_KEYS,
   GROUP_DISPLAY_NON_PREF_KEYS,
   GROUP_DRIFT_EXEMPT_KEYS,
   GROUP_INTERFACE_NON_PREF_KEYS,
@@ -36,7 +35,6 @@ const PILL_CATALOG_BY_PREF: Readonly<Record<string, ReadonlyArray<CatalogItem>>>
   tools_items: TOOLS_ITEMS_CATALOG,
 };
 
-const BEHAVIOR_NON_PREF_KEY_SET = new Set<string>(GROUP_BEHAVIOR_NON_PREF_KEYS);
 const DISPLAY_NON_PREF_KEY_SET = new Set<string>(GROUP_DISPLAY_NON_PREF_KEYS);
 const INTERFACE_NON_PREF_KEY_SET = new Set<string>(GROUP_INTERFACE_NON_PREF_KEYS);
 
@@ -364,7 +362,6 @@ export class BatchController {
       }
       return null;
     }
-    if (BEHAVIOR_NON_PREF_KEY_SET.has(key)) return "behavior";
     if (DISPLAY_NON_PREF_KEY_SET.has(key)) return "display";
     if (INTERFACE_NON_PREF_KEY_SET.has(key)) return "interface";
     return null;

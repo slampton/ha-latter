@@ -5,7 +5,6 @@
  */
 
 import {
-  GROUP_BEHAVIOR_NON_PREF_KEYS,
   GROUP_DISPLAY_NON_PREF_KEYS,
   GROUP_DRIFT_EXEMPT_KEYS,
   GROUP_INTERFACE_NON_PREF_KEYS,
@@ -33,7 +32,6 @@ export {
   type StringListKey,
 };
 
-const BEHAVIOR_NON_PREF_KEY_SET = new Set<string>(GROUP_BEHAVIOR_NON_PREF_KEYS);
 const DISPLAY_NON_PREF_KEY_SET = new Set<string>(GROUP_DISPLAY_NON_PREF_KEYS);
 const INTERFACE_NON_PREF_KEY_SET = new Set<string>(GROUP_INTERFACE_NON_PREF_KEYS);
 
@@ -41,7 +39,7 @@ function activeGroupKeySet(
   grp: { include_display?: boolean; include_interface?: boolean },
   devicePrefs: ReadonlyArray<{ key: string; group_tier?: string | null }>,
 ): Set<string> {
-  const keys = new Set<string>(BEHAVIOR_NON_PREF_KEY_SET);
+  const keys = new Set<string>();
   for (const p of devicePrefs) {
     if (p.group_tier === "behavior") keys.add(p.key);
     else if (p.group_tier === "display" && grp.include_display) keys.add(p.key);
@@ -114,7 +112,6 @@ export function computeExpandedDevicePatch(
           if (!enforcedKeys.has(gk)) continue;
           if ((gk === "sync_device_area" || gk === "area_follow_dwell_s") && !isRoaming) continue;
           if (
-            BEHAVIOR_NON_PREF_KEY_SET.has(gk) ||
             DISPLAY_NON_PREF_KEY_SET.has(gk) ||
             INTERFACE_NON_PREF_KEY_SET.has(gk) ||
             supportedPrefKeys.has(gk)

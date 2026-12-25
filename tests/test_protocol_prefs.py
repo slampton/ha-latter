@@ -279,7 +279,7 @@ class TestDevicePrefsProtocol(unittest.TestCase):
                     cutoff_spec.step,
                     cutoff_spec.default,
                 ),
-                ("number", "audio", "behavior", "always", 77, 254, 1, default_cutoff),
+                ("number", "audio", None, "always", 77, 254, 1, default_cutoff),
             )
 
         cleaned = studio_scope.clean_device_settings(

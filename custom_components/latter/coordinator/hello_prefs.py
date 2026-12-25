@@ -447,18 +447,8 @@ def _apply_pending_hardware_autodetect(
             for key in active_group_keys(matched_grp):
                 if key in incoming_prefs:
                     continue
-                if not auto_ble_pending and key in (
-                    CONF_NATIVE_BLE_TRACKING,
-                    CONF_BLE_AUTO_SWITCH,
-                    CONF_SYNC_DEVICE_AREA,
-                ):
-                    continue
                 if key in grp_cfg and grp_cfg[key] is not None:
                     next_data[key] = grp_cfg[key]
-            if not auto_ble_pending and bool(
-                next_data.get(CONF_NATIVE_BLE_TRACKING)
-            ) != bool(grp_cfg.get(CONF_NATIVE_BLE_TRACKING)):
-                next_data[CONF_DEVICE_GROUP] = DEFAULT_DEVICE_GROUP
 
     if auto_ble_pending:
         has_beacon = "beacon" not in parsed or isinstance(parsed.get("beacon"), Mapping)

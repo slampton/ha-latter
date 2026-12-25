@@ -6,7 +6,6 @@
  */
 
 import {
-  renderHourSelectRow,
   renderRangeRow,
   renderSelectRow,
   renderSettingsRow,
@@ -28,8 +27,6 @@ import {
   VIRTUAL_COLLECTION_ALL,
   VIRTUAL_COLLECTION_DEFAULTS,
   VIRTUAL_COLLECTION_UPLOADS,
-  WAKE_WORD_BY_CUTOFF_KEY,
-  WAKE_WORD_MODELS,
 } from "../../constants.js";
 import {
   CALENDAR_LOOKAHEAD_OPTIONS,
@@ -50,7 +47,6 @@ import {
   defaultLocaleTimeFormat,
   fmtNumber,
   formatCatalogEntityLabel,
-  formatWakeWordCutoff,
   formatWakeWordPresetOption,
   isValidHexColor,
   snapCalendarLookaheadDays,
@@ -69,13 +65,6 @@ interface BaselineSectionHelpers {
     currentVal: unknown,
     extraGate?: boolean,
   ): TemplateResult | typeof nothing;
-  renderSpecRange(
-    key: string,
-    currentVal: unknown,
-    fallbackBounds?: { min: number; max: number; step: number; unit: string; defaultVal: number },
-    labelOverride?: string,
-  ): TemplateResult | typeof nothing;
-  renderSpecHourSelect(key: string, currentVal: unknown): TemplateResult | typeof nothing;
   renderLabeledSelect(
     key: string,
     currentVal: unknown,
@@ -234,69 +223,6 @@ function renderSpecSwitch(
     ariaLabel: store.t("groups.for_group_aria", { label, group: group.name }),
     checked,
     onChange: (next) => void store.groups.updateGroupBaseline(group.id, { [key]: next }),
-  });
-}
-
-function renderSpecRange(
-  store: StudioStore,
-  group: DeviceGroup,
-  key: string,
-  currentVal: unknown,
-  caps: DeviceCapabilities,
-  fallbackBounds?: { min: number; max: number; step: number; unit: string; defaultVal: number },
-  labelOverride?: string,
-): TemplateResult | typeof nothing {
-  const spec = store.entity.getPrefSpec(key);
-  if (spec && !isCatalogItemSupported(spec, caps)) {
-    return nothing;
-  }
-  const min = spec?.min ?? fallbackBounds?.min ?? 0;
-  const max = spec?.max ?? fallbackBounds?.max ?? 100;
-  const step = spec?.step ?? fallbackBounds?.step ?? 1;
-  const unit = spec?.unit ?? fallbackBounds?.unit ?? "";
-  const defNum = Number(spec?.default ?? fallbackBounds?.defaultVal ?? min);
-  const numVal = Number.isFinite(Number(currentVal)) ? Number(currentVal) : defNum;
-  const label = labelOverride || store.tPrefLabel(key, spec?.label);
-
-  return renderRangeRow({
-    label,
-    ariaLabel: store.t("groups.for_group_aria", { label, group: group.name }),
-    value: numVal,
-    min,
-    max,
-    step,
-    unit,
-    is24h: defaultLocaleTimeFormat(store.hass).startsWith("24"),
-    formatValue: key in WAKE_WORD_BY_CUTOFF_KEY ? formatWakeWordCutoff : undefined,
-    hass: store.hass,
-    onCommit: (nextVal) =>
-      void store.groups.updateGroupBaseline(group.id, { [key]: nextVal }),
-  });
-}
-
-function renderSpecHourSelect(
-  store: StudioStore,
-  group: DeviceGroup,
-  key: string,
-  currentVal: unknown,
-  caps: DeviceCapabilities,
-): TemplateResult | typeof nothing {
-  const spec = store.entity.getPrefSpec(key);
-  if (spec && !isCatalogItemSupported(spec, caps)) {
-    return nothing;
-  }
-  const defNum = Number(spec?.default ?? 0);
-  const numVal = Number.isFinite(Number(currentVal)) ? Number(currentVal) : defNum;
-  const label = store.tPrefLabel(key, spec?.label);
-
-  return renderHourSelectRow({
-    label,
-    ariaLabel: store.t("groups.for_group_aria", { label, group: group.name }),
-    value: numVal,
-    is24h: defaultLocaleTimeFormat(store.hass).startsWith("24"),
-    hass: store.hass,
-    onCommit: (nextHour) =>
-      void store.groups.updateGroupBaseline(group.id, { [key]: nextHour }),
   });
 }
 
@@ -472,154 +398,21 @@ function renderBaselineBehaviorSection(
   group: DeviceGroup,
   h: BaselineSectionHelpers,
 ): TemplateResult {
-  const gid = group.id;
   const cfg = group.device_config || {};
-  const { caps } = h;
-  const autoBrt = String(cfg.auto_brightness_mode || "Sun Synchronized");
-  const wwMode = String(cfg.wake_word_mode || "Docked Only");
-  const bleOn = Boolean(cfg.native_ble_tracking);
-  const autoSw = cfg.ble_auto_switch !== undefined ? Boolean(cfg.ble_auto_switch) : bleOn;
-  const vfm = Boolean(cfg.sync_device_area);
-  const handoff = Boolean(cfg.area_handoff);
-  const pinPolicy = String(cfg.security_pin_policy || "auto");
 
   return html`<details class="sub-collapsible" open>
-      <summary>${store.t("groups.section_power_brightness")}</summary>
-      <div class="card-content settings-list">
-        ${h.renderSpecSelect("tap_to_wake", cfg.tap_to_wake)}
-        ${h.renderSpecSelect("pickup_to_wake", cfg.pickup_to_wake)}
-        ${h.renderSpecSelect("battery_screen_timeout", cfg.battery_screen_timeout)}
-        ${h.renderSpecSelect("docked_idle_timeout", cfg.docked_idle_timeout)}
-        ${h.renderSpecSelect("battery_hibernate_timeout", cfg.battery_hibernate_timeout)}
-        ${h.renderSpecSelect("screensaver_mode", cfg.screensaver_mode)}
-        ${h.renderSpecSelect("auto_brightness_mode", cfg.auto_brightness_mode)}
-        ${autoBrt === "Disabled"
-          ? h.renderSpecRange("manual_brightness", cfg.manual_brightness)
-          : html`${h.renderSpecRange(
-                "day_brightness",
-                cfg.day_brightness,
-                undefined,
-                autoBrt === "Ambient Light"
-                  ? store.t("dev_display.bright_brightness_label")
-                  : undefined,
-              )}
-              ${h.renderSpecRange(
-                "night_brightness",
-                cfg.night_brightness,
-                undefined,
-                autoBrt === "Ambient Light"
-                  ? store.t("dev_display.dark_brightness_label")
-                  : undefined,
-              )}`}
-        ${autoBrt === "Time Schedule"
-          ? html`${h.renderSpecHourSelect("day_start_hour", cfg.day_start_hour)}
-              ${h.renderSpecHourSelect("night_start_hour", cfg.night_start_hour)}`
-          : nothing}
-        ${h.renderSpecSelect("notify_wake_policy", cfg.notify_wake_policy)}
-        ${h.renderSpecSwitch("dnd_allow_critical", cfg.dnd_allow_critical)}
-        ${h.renderSpecSelect("bedtime_display", cfg.bedtime_display)}
-        ${h.renderSpecRange("bedtime_brightness", cfg.bedtime_brightness)}
-        ${h.renderSpecSwitch("bedtime_mute_wake_word", cfg.bedtime_mute_wake_word)}
-        ${h.renderSpecSwitch("bedtime_schedule", cfg.bedtime_schedule)}
-        ${Boolean(cfg.bedtime_schedule)
-          ? html`${h.renderSpecHourSelect("bedtime_start_hour", cfg.bedtime_start_hour)}
-              ${h.renderSpecHourSelect("bedtime_end_hour", cfg.bedtime_end_hour)}`
-          : nothing}
-      </div>
-    </details>
-
-    <details class="sub-collapsible">
-      <summary>${store.t("groups.section_audio_voice")}</summary>
-      <div class="card-content settings-list">
-        ${h.renderSpecSelect("wake_word_mode", cfg.wake_word_mode)}
-        ${wwMode !== "Disabled"
-          ? WAKE_WORD_MODELS.map((meta) => {
-              const sensSpec = store.entity.getPrefSpec(meta.sensKey);
-              const sensVal = String(
-                cfg[meta.sensKey] ?? sensSpec?.default ?? "Slightly sensitive",
-              );
-              return html`${h.renderSpecSelect(meta.sensKey, cfg[meta.sensKey])}
-                ${sensVal === "Custom"
-                  ? h.renderSpecRange(meta.cutoffKey, cfg[meta.cutoffKey])
-                  : nothing}`;
-            })
-          : nothing}
-        ${h.renderSpecSwitch("wake_screen_on_assist", cfg.wake_screen_on_assist)}
-        ${h.renderSpecRange("alert_volume", cfg.alert_volume)}
-        ${h.renderSpecRange("volume_step_size", cfg.volume_step_size)}
-        ${h.renderSpecSwitch("game_sound_effects", cfg.game_sound_effects)}
-        ${bleOn && caps.is_roaming_device !== false
-          ? html`${renderSwitchRow({
-                label: store.tPrefLabel("sync_device_area"),
-                ariaLabel: store.t("groups.for_group_aria", {
-                  label: store.tPrefLabel("sync_device_area"),
-                  group: group.name,
-                }),
-                checked: vfm,
-                onChange: (checked) =>
-                  void store.groups.updateGroupBaseline(gid, { sync_device_area: checked }),
-              })}
-              ${vfm
-                ? h.renderSpecRange("area_follow_dwell_s", cfg.area_follow_dwell_s, {
-                    min: 3,
-                    max: 60,
-                    step: 1,
-                    unit: "s",
-                    defaultVal: 10,
-                  })
-                : nothing}`
-          : nothing}
-        ${renderSwitchRow({
-          label: store.tPrefLabel("area_handoff"),
-          ariaLabel: store.t("groups.for_group_aria", {
-            label: store.tPrefLabel("area_handoff"),
-            group: group.name,
-          }),
-          checked: handoff,
-          onChange: (checked) =>
-            void store.groups.updateGroupBaseline(gid, { area_handoff: checked }),
-        })}
-      </div>
-    </details>
-
-    <details class="sub-collapsible">
-      <summary>${store.t("groups.section_presence_security")}</summary>
-      <div class="card-content settings-list">
-        ${renderSwitchRow({
-          label: store.tPrefLabel("native_ble_tracking"),
-          ariaLabel: store.t("groups.for_group_aria", {
-            label: store.tPrefLabel("native_ble_tracking"),
-            group: group.name,
-          }),
-          checked: bleOn,
-          onChange: (checked) =>
-            void store.groups.updateGroupBaseline(gid, { native_ble_tracking: checked }),
-        })}
-        ${bleOn
-          ? html`${renderSwitchRow({
-                label: store.tPrefLabel("ble_auto_switch"),
-                ariaLabel: store.t("groups.for_group_aria", {
-                  label: store.tPrefLabel("ble_auto_switch"),
-                  group: group.name,
-                }),
-                checked: autoSw,
-                onChange: (checked) =>
-                  void store.groups.updateGroupBaseline(gid, { ble_auto_switch: checked }),
-              })}
-              ${h.renderSpecSelect("ble_beacon_mode", cfg.ble_beacon_mode)}`
-          : nothing}
-        ${h.renderLabeledSelect(
-          "security_pin_policy",
-          pinPolicy,
-          SECURITY_PIN_POLICY_OPTIONS.map((opt) => ({
-            value: opt.value,
-            label: store.tPrefOption("security_pin_policy", opt.value),
-          })),
-          "auto",
-        )}
-        ${h.renderSpecSelect("settings_access_policy", cfg.settings_access_policy)}
-      </div>
-    </details>`;
+    <summary>${store.t("groups.section_power_wake")}</summary>
+    <div class="card-content settings-list">
+      ${h.renderSpecSelect("tap_to_wake", cfg.tap_to_wake)}
+      ${h.renderSpecSelect("pickup_to_wake", cfg.pickup_to_wake)}
+      ${h.renderSpecSelect("battery_screen_timeout", cfg.battery_screen_timeout)}
+      ${h.renderSpecSelect("docked_idle_timeout", cfg.docked_idle_timeout)}
+      ${h.renderSpecSelect("battery_hibernate_timeout", cfg.battery_hibernate_timeout)}
+      ${h.renderSpecSelect("screensaver_mode", cfg.screensaver_mode)}
+      ${h.renderSpecSelect("wake_word_mode", cfg.wake_word_mode)}
+      ${h.renderSpecSelect("ble_beacon_mode", cfg.ble_beacon_mode)}
+    </div>
+  </details>`;
 }
 
 function renderBaselineDisplaySection(
@@ -1253,6 +1046,16 @@ function renderBaselineInterfaceSection(
       ${h.renderSpecSelect("camera_stream_mode", cfg.camera_stream_mode)}
       ${h.renderSpecSelect("camera_hud_timeout", cfg.camera_hud_timeout)}
       ${h.renderSpecSelect("camera_doorbell_popup", cfg.camera_doorbell_popup)}
+      ${h.renderLabeledSelect(
+        "security_pin_policy",
+        String(cfg.security_pin_policy || "auto"),
+        SECURITY_PIN_POLICY_OPTIONS.map((opt) => ({
+          value: opt.value,
+          label: store.tPrefOption("security_pin_policy", opt.value),
+        })),
+        "auto",
+      )}
+      ${h.renderSpecSelect("settings_access_policy", cfg.settings_access_policy)}
       ${h.hasLatterDevices
         ? html`${renderSettingsRow({
               descId: `grp-${gid}-dock-desc`,
@@ -1410,20 +1213,6 @@ export function renderGroupBaselineDrawer(
             ) => renderSpecSelect(store, group, key, currentVal, caps, excludeOptions),
             renderSpecSwitch: (key: string, currentVal: unknown, extraGate = true) =>
               renderSpecSwitch(store, group, key, currentVal, caps, extraGate),
-            renderSpecRange: (
-              key: string,
-              currentVal: unknown,
-              fallbackBounds?: {
-                min: number;
-                max: number;
-                step: number;
-                unit: string;
-                defaultVal: number;
-              },
-              labelOverride?: string,
-            ) => renderSpecRange(store, group, key, currentVal, caps, fallbackBounds, labelOverride),
-            renderSpecHourSelect: (key: string, currentVal: unknown) =>
-              renderSpecHourSelect(store, group, key, currentVal, caps),
             renderLabeledSelect: (
               key: string,
               currentVal: unknown,

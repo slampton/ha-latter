@@ -590,7 +590,7 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
     assert.equal(store.currentViewId, "photos");
   });
 
-  it("constructs STUDIO_REV=81 WS payloads with snapshot-isolated saves and expected_config_rev", async () => {
+  it("constructs STUDIO_REV=82 WS payloads with snapshot-isolated saves and expected_config_rev", async () => {
     const { store, wsLog } = createHeadlessStore();
     store.applyRoute({ prefix: "/latter", path: "devices/sub_desk/overview" });
 
@@ -608,10 +608,10 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
         config: { do_not_disturb: true },
         expected_config_rev: 7,
       },
-      studio_rev: 81,
+      studio_rev: 82,
     });
 
-    // System setting save on System scope sends `subentry_id: null` + `expected_config_rev` + `studio_rev: 81`
+    // System setting save on System scope sends `subentry_id: null` + `expected_config_rev` + `studio_rev: 82`
     wsLog.length = 0;
     store.applyRoute({ prefix: "/latter", path: "system/presence" });
     store.entity.stageSystemSetting("ble_away_timeout_s", 240, undefined, 60_000);
@@ -625,7 +625,7 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
         config: { ble_away_timeout_s: 240 },
         expected_config_rev: 3,
       },
-      studio_rev: 81,
+      studio_rev: 82,
     });
     store.dismissToast();
 
@@ -1836,14 +1836,19 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
         },
       ],
       device_prefs: [
-        { key: "day_brightness", group_tier: "behavior", value: 90 },
+        { key: "day_brightness", group_tier: null, value: 90 },
         { key: "screensaver_brightness", group_tier: "display", value: 0 },
-        { key: "alert_volume", group_tier: "behavior", value: 80 },
+        { key: "alert_volume", group_tier: null, value: 80 },
         { key: "tap_to_wake", group_tier: "behavior", value: "Single Tap" },
       ],
       system_devices: [{ subentry_id: "sub_desk", device_group: "handhelds" }],
     } as unknown as StudioStatePayload;
-    applyDevicePatchToPayload(payload, { day_brightness: 55, alert_volume: 60, screensaver_brightness: 25 });
+    applyDevicePatchToPayload(payload, {
+      day_brightness: 55,
+      alert_volume: 60,
+      screensaver_brightness: 25,
+      native_ble_tracking: false,
+    });
     assert.equal(payload.config?.device_group, "handhelds");
     applyDevicePatchToPayload(payload, { tap_to_wake: "Double Tap" });
     assert.equal(payload.config?.device_group, "custom");
@@ -2869,7 +2874,7 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
     assert.ok(audioHtml.includes("235 (0.922)"));
     assert.equal(audioHtml.includes("cfg-ww_cutoff_hey_jarvis"), false);
 
-    // 2. Group Baseline Drawer: formats preset weights and conditionally renders custom cutoff slider
+    // 2. Group Baseline Drawer: scopes default core to Power & wake (excludes per-device wake-word cutoffs)
     const customGroup: DeviceGroup = {
       id: "wall_panels",
       name: "Wall & Desk Panels",
@@ -2879,9 +2884,7 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
       include_interface: false,
       device_config: {
         wake_word_mode: "Always On",
-        ww_sens_okay_nabu: "Custom",
-        ww_cutoff_okay_nabu: 240,
-        ww_sens_hey_jarvis: "Slightly sensitive",
+        tap_to_wake: "Single Tap",
       },
     };
     store.openGroupIds.add("wall_panels");
@@ -2889,9 +2892,9 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
     const drawerHtml = flattenWithDirectives(
       renderGroupBaselineDrawer(store, customGroup, allDevs, allDevs),
     );
-    assert.ok(drawerHtml.includes("Slightly sensitive (0.851 · 217)"));
-    assert.ok(drawerHtml.includes("Okay Nabu custom cutoff"));
-    assert.ok(drawerHtml.includes("240 (0.941)"));
+    assert.ok(drawerHtml.includes("Power &amp; wake") || drawerHtml.includes("Power & wake"));
+    assert.ok(drawerHtml.includes("Wake word mode"));
+    assert.equal(drawerHtml.includes("Okay Nabu custom cutoff"), false);
     assert.equal(drawerHtml.includes("Hey Jarvis custom cutoff"), false);
 
     // 3. BatchController clears staged cutoff when switching sensitivity away from "Custom"
@@ -3368,7 +3371,7 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
   });
 
   it("enforces System Photo Library upload contract, picker/collection pagination reset, crop bounds, and batch upload totalCount", async () => {
-    assert.equal(STUDIO_REV, 81);
+    assert.equal(STUDIO_REV, 82);
     const picker = emptyPhotoPickerModalState();
     assert.equal(picker.page, 1);
     assert.equal(picker.open, false);

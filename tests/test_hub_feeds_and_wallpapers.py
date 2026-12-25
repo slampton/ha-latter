@@ -1143,7 +1143,7 @@ async def test_device_groups_and_config_defaults_edge_cases(
 
     with monkeypatch.context() as mp:
         mp.setattr(device_groups, "clean_device_settings", lambda *_a, **_kw: {})
-        bad_grp = {**seeded_pk, "device_config": {**seeded_pk["device_config"], "alert_volume": 45}}
+        bad_grp = {**seeded_pk, "device_config": {**seeded_pk["device_config"], "tap_to_wake": "Single Tap"}}
         with pytest.raises(ValueError, match="no valid device settings"):
             await device_groups.async_apply_group_baseline_to_coordinators(bad_grp, [pocket_coord])
 

@@ -344,7 +344,7 @@ class TestStudioInteractiveFlows(unittest.TestCase):
 
             store.groups.stageBatchSetting("bedtime_active", true);
             const detachBedtimeOnly = store.groups.previewBatchDetachmentCount();
-            store.groups.stageBatchSetting("bedtime_display", "Ambient Clock");
+            store.groups.stageBatchSetting("tap_to_wake", "Double Tap");
             const detachWithPolicy = store.groups.previewBatchDetachmentCount();
             store.groups.resetBatchDraft();
 
