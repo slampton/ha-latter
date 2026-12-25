@@ -586,6 +586,11 @@ test.describe("System Overview, Presence, Shared Entities & Photos E2E", () => {
     await blePicker.selectOption("sub_wrist");
     await expect(signalAlert).not.toHaveClass(/alert-warning/);
     await expect(signalAlert).toContainText("Live BLE signal active");
+
+    // Selected Carried Device persists across page reloads instead of resetting to the first BLE device
+    await page.reload();
+    await page.locator("latter-studio #studio-root:not(.is-loading)").waitFor({ state: "visible" });
+    await expect(page.locator("#ble-survey-device-picker")).toHaveValue("sub_wrist");
     expect(pageErrors).toEqual([]);
   });
 });

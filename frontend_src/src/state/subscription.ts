@@ -13,6 +13,7 @@ import type {
   StudioStatePayload,
   SystemConfig,
 } from "../types.js";
+import { readPersistedBleSurveyDeviceId } from "./ble-calibration-ops.js";
 import {
   applyDevicePatchToPayload,
   overlayPendingBlankListSlots,
@@ -784,12 +785,23 @@ export class SubscriptionController {
   }
 
   ensureDefaultSurveyDevice(): void {
-    const devs = this.store.state?.system_devices || [];
-    const bleDevs = devs.filter((d) => d.ble_tracked || d.kind === "ble_tag");
+    const rawDevs = this.store.state?.system_devices;
+    if (!Array.isArray(rawDevs)) {
+      if (!this.store.bleSurveySubentryId) {
+        this.store.bleSurveySubentryId = readPersistedBleSurveyDeviceId();
+      }
+      return;
+    }
+    const bleDevs = rawDevs.filter((d) => d.ble_tracked || d.kind === "ble_tag");
     if (
       this.store.bleSurveySubentryId &&
       bleDevs.some((d) => d.subentry_id === this.store.bleSurveySubentryId)
     ) {
+      return;
+    }
+    const persistedId = readPersistedBleSurveyDeviceId();
+    if (persistedId && bleDevs.some((d) => d.subentry_id === persistedId)) {
+      this.store.bleSurveySubentryId = persistedId;
       return;
     }
     const current = bleDevs.find((d) => d.subentry_id === this.store.activeSubentryId);

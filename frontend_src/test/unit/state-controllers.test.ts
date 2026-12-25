@@ -75,10 +75,13 @@ import {
 } from "../../src/views/system-presence-view.js";
 import { renderSystemRemotesView } from "../../src/views/system-remotes-view.js";
 import {
+  BLE_SURVEY_DEVICE_STORAGE_KEY,
   calibrateAreaIlluminanceOp,
+  readPersistedBleSurveyDeviceId,
   setAreaFusionOp,
   setAreaIlluminanceOp,
   setBleScannerOffsetOp,
+  writePersistedBleSurveyDeviceId,
 } from "../../src/state/ble-calibration-ops.js";
 import { setDevicePhotoPoolOp } from "../../src/state/photo-ops.js";
 
@@ -3507,5 +3510,142 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
     assert.deepEqual(observedTotals, [2, 2]);
     assert.equal(store.photoUploadModal.open, false);
     assert.equal(store.photoUploadModal.totalCount, 0);
+  });
+
+  it("persists selected BLE calibration Carried Device in localStorage and falls back cleanly", () => {
+    const origDesc = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+    const backing = new Map<string, string>();
+    const mockStorage = {
+      getItem: (key: string) => backing.get(key) ?? null,
+      setItem: (key: string, value: string) => {
+        backing.set(key, String(value));
+      },
+      removeItem: (key: string) => {
+        backing.delete(key);
+      },
+      clear: () => {
+        backing.clear();
+      },
+      key: (idx: number) => Array.from(backing.keys())[idx] ?? null,
+      get length() {
+        return backing.size;
+      },
+    };
+    const restoreLocalStorage = (): void => {
+      if (origDesc) {
+        Object.defineProperty(globalThis, "localStorage", origDesc);
+      } else {
+        delete (globalThis as { localStorage?: unknown }).localStorage;
+      }
+    };
+
+    Object.defineProperty(globalThis, "localStorage", {
+      value: mockStorage,
+      configurable: true,
+      writable: true,
+    });
+
+    try {
+      const makeBleDevice = (
+        subentryId: string,
+        title: string,
+        bleTracked = true,
+      ): SystemDeviceEntry => ({
+        subentry_id: subentryId,
+        device_slug: subentryId,
+        title,
+        model_label: title,
+        area_id: "kitchen",
+        has_assigned_area: false,
+        area_label: "Kitchen (Roaming)",
+        status_code: "online",
+        status_label: "Online",
+        is_online: true,
+        kind: "device",
+        has_battery: true,
+        has_imu: true,
+        hw_jpeg: false,
+        is_roaming: bleTracked,
+        device_group: "pocket_carry",
+        device_remote_group: "area_auto",
+        device_group_name: "Pocket Carry",
+        assigned_person: "person.alex",
+        active_area_name: "Kitchen",
+        is_latter_native: true,
+        battery_level: 85,
+        is_charging: false,
+        is_usb_connected: false,
+        wifi_rssi: -55,
+        ip_address: "192.168.10.32",
+        has_ble: true,
+        ble_tracked: bleTracked,
+        ble_survey_rows: [],
+        ble_packets_seen: 10,
+        is_current: false,
+      });
+
+      const twoBleDevices = [
+        makeBleDevice("sub_pocket", "Pocket Assistant", true),
+        makeBleDevice("sub_wrist", "Wrist Assist", true),
+      ];
+
+      // 1. With empty storage, defaults to first BLE-tracked device and leaves localStorage untouched
+      const first = createHeadlessStore({ system_devices: twoBleDevices });
+      assert.equal(first.store.bleSurveySubentryId, "sub_pocket");
+      assert.equal(backing.has(BLE_SURVEY_DEVICE_STORAGE_KEY), false);
+
+      // 2. Explicit selection updates store and persists under BLE_SURVEY_DEVICE_STORAGE_KEY
+      first.store.groups.selectBleSurveyDevice("sub_wrist");
+      assert.equal(first.store.bleSurveySubentryId, "sub_wrist");
+      assert.equal(backing.get(BLE_SURVEY_DEVICE_STORAGE_KEY), "sub_wrist");
+
+      // 3. Fresh StudioStore mounting directly on /latter/system/presence before payload arrives
+      //    preserves persisted selection instead of clobbering it to "" or resetting to sub_pocket
+      const controllers = new Set<ReactiveController>();
+      const host: ReactiveControllerHost = {
+        addController(c) {
+          controllers.add(c);
+        },
+        removeController(c) {
+          controllers.delete(c);
+        },
+        requestUpdate() {},
+        updateComplete: Promise.resolve(true),
+      };
+      const remounted = new StudioStore(host as ReactiveControllerHost & HTMLElement);
+      assert.equal(remounted.bleSurveySubentryId, "sub_wrist");
+      remounted.applyRoute({ prefix: "/latter", path: "system/presence" }, { subscribe: false });
+      assert.equal(remounted.bleSurveySubentryId, "sub_wrist");
+      remounted.ingestPayload(structuredClone(first.store.state!), false);
+      assert.equal(remounted.bleSurveySubentryId, "sub_wrist");
+
+      // 4. Removed or non-BLE-tracked persisted device falls back cleanly to first BLE device
+      const untrackedWrist = createHeadlessStore({
+        system_devices: [
+          makeBleDevice("sub_pocket", "Pocket Assistant", true),
+          makeBleDevice("sub_wrist", "Wrist Assist", false),
+        ],
+      });
+      assert.equal(untrackedWrist.store.bleSurveySubentryId, "sub_pocket");
+
+      const removedWrist = createHeadlessStore({
+        system_devices: [makeBleDevice("sub_pocket", "Pocket Assistant", true)],
+      });
+      assert.equal(removedWrist.store.bleSurveySubentryId, "sub_pocket");
+
+      // 5. Private-browsing / SecurityError storage failures never throw
+      Object.defineProperty(globalThis, "localStorage", {
+        configurable: true,
+        get() {
+          throw new DOMException("Storage disabled", "SecurityError");
+        },
+      });
+      assert.equal(readPersistedBleSurveyDeviceId(), "");
+      writePersistedBleSurveyDeviceId("sub_wrist");
+      first.store.groups.selectBleSurveyDevice("sub_pocket");
+      assert.equal(first.store.bleSurveySubentryId, "sub_pocket");
+    } finally {
+      restoreLocalStorage();
+    }
   });
 });

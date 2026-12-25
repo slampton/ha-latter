@@ -32,6 +32,7 @@ import type {
   SystemViewId,
 } from "../types.js";
 import { navigateHaPath } from "../utils/format.js";
+import { readPersistedBleSurveyDeviceId } from "./ble-calibration-ops.js";
 import { EntityController } from "./entity-actions-controller.js";
 import {
   applyDevicePatchToPayload,
@@ -241,7 +242,7 @@ export class StudioStore implements ReactiveController, StudioStoreContext {
   readonly batchDraft = new Map<string, unknown>();
 
   // System BLE & Area Presence UI state
-  bleSurveySubentryId = "";
+  bleSurveySubentryId = readPersistedBleSurveyDeviceId();
   bleCalibrateAreaId = "";
   bleCalibrateHandoffActive = false;
   bleLiveStreamActive = true;

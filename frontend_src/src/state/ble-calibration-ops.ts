@@ -20,8 +20,37 @@ export function isCalibratingIlluminanceOp(
   return Boolean(areaId && calState.calibratingIlluminanceAreas.has(String(areaId)));
 }
 
+export const BLE_SURVEY_DEVICE_STORAGE_KEY = "latter.studio.ble_survey_subentry_id";
+
+export function readPersistedBleSurveyDeviceId(): string {
+  try {
+    const storage = globalThis.localStorage;
+    if (!storage || typeof storage.getItem !== "function") return "";
+    return String(storage.getItem(BLE_SURVEY_DEVICE_STORAGE_KEY) || "").trim();
+  } catch {
+    return "";
+  }
+}
+
+export function writePersistedBleSurveyDeviceId(subentryId: string): void {
+  try {
+    const storage = globalThis.localStorage;
+    if (!storage) return;
+    const clean = String(subentryId || "").trim();
+    if (clean && typeof storage.setItem === "function") {
+      storage.setItem(BLE_SURVEY_DEVICE_STORAGE_KEY, clean);
+    } else if (!clean && typeof storage.removeItem === "function") {
+      storage.removeItem(BLE_SURVEY_DEVICE_STORAGE_KEY);
+    }
+  } catch {
+    // Ignore storage quota or sandboxed privacy-mode errors.
+  }
+}
+
 export function selectBleSurveyDeviceOp(store: StudioStoreContext, subentryId: string): void {
-  store.bleSurveySubentryId = subentryId;
+  const cleanId = String(subentryId || "").trim();
+  store.bleSurveySubentryId = cleanId;
+  writePersistedBleSurveyDeviceId(cleanId);
   store.host.requestUpdate();
   void store.ensureSubscription(false);
 }
