@@ -39,4 +39,4 @@ mypy custom_components/latter
 pytest tests --cov=custom_components.latter --cov-fail-under=95 -q
 ```
 
-When working in a dual-repo checkout alongside `esphome-latter-core`, run `python .agents/scripts/verify_workspace.py` (or `--linux-parity` on Windows to execute real Home Assistant `pytest` via WSL2 / Docker) from the workspace root.
+When working in a dual-repo checkout alongside `esphome-latter-core`, run `python .agents/scripts/verify_workspace.py` from the workspace root (GitHub Actions CI runs the Linux Home Assistant `pytest` suite on `ubuntu-latest`).
