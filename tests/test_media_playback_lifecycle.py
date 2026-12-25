@@ -49,6 +49,7 @@ from custom_components.latter.media.ma_backend import (
     resolve_ma_queue_id_sync,
 )
 from custom_components.latter.media.playback import (
+    VOLUME_MUTE_FLAG,
     VOLUME_SET_FLAG,
     VOLUME_STEP_FLAG,
     async_execute_volume_action,
@@ -65,6 +66,7 @@ from custom_components.latter.media.playback import (
 from custom_components.latter.media.state_payload import (
     MEDIA_CAP_DEFAULT_TRANSPORT,
     MEDIA_CAP_PAUSE,
+    MEDIA_CAP_VOLUME_MUTE,
     MEDIA_CAP_VOLUME_SET,
     _read_muted_from_targets,
     build_active_media_payload,
@@ -767,6 +769,35 @@ async def test_state_payload_caps_fallbacks_artwork_and_queue_count(
     pause_only_state = State("media_player.pause_only", STATE_PLAYING, {"supported_features": 1})
     assert compute_media_caps(hass, pause_only_state, None, None, "sensor.vol_dummy") == MEDIA_CAP_PAUSE
     assert compute_media_caps(hass, None, None, None, "number.vol_slider") == MEDIA_CAP_VOLUME_SET
+
+    # Volume overrides must replace speaker VOLUME_SET/VOLUME_MUTE bits with the override target's own caps
+    full_vol_spk = State(
+        "media_player.garage_hifi",
+        STATE_PLAYING,
+        {"supported_features": 1 | VOLUME_SET_FLAG | VOLUME_MUTE_FLAG},
+    )
+    hass.states.async_set(
+        "media_player.step_only_amp",
+        "on",
+        {"supported_features": VOLUME_STEP_FLAG},
+    )
+    hass.states.async_set(
+        "media_player.marantz_avr_cap",
+        "on",
+        {"supported_features": VOLUME_SET_FLAG | VOLUME_MUTE_FLAG | VOLUME_STEP_FLAG},
+    )
+    assert (
+        compute_media_caps(hass, full_vol_spk, None, None, "media_player.step_only_amp")
+        == MEDIA_CAP_PAUSE
+    )
+    assert (
+        compute_media_caps(hass, full_vol_spk, None, None, "number.vol_slider")
+        == (MEDIA_CAP_PAUSE | MEDIA_CAP_VOLUME_SET)
+    )
+    assert (
+        compute_media_caps(hass, full_vol_spk, None, None, "media_player.marantz_avr_cap")
+        == (MEDIA_CAP_PAUSE | MEDIA_CAP_VOLUME_SET | MEDIA_CAP_VOLUME_MUTE)
+    )
 
     assert _read_muted_from_targets(hass, "", {"is_volume_muted": True}, {}) is True
     assert _read_muted_from_targets(hass, "", {}, {"is_volume_muted": True}) is True

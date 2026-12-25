@@ -91,13 +91,19 @@ def _parse_int_features(state_obj: State | None) -> int | None:
         return None
 
 
-def _apply_volume_entity_caps(caps: int, vol_st: State | None) -> int:
+def _apply_volume_entity_caps(
+    caps: int, vol_st: State | None, *, is_override: bool = False
+) -> int:
     if vol_st is None or vol_st.state in (STATE_UNAVAILABLE, STATE_UNKNOWN):
         return caps
     if vol_st.domain in ("number", "input_number"):
+        if is_override:
+            caps &= ~(MEDIA_CAP_VOLUME_SET | MEDIA_CAP_VOLUME_MUTE)
         return caps | MEDIA_CAP_VOLUME_SET
     if vol_st.domain != "media_player":
         return caps
+    if is_override:
+        caps &= ~(MEDIA_CAP_VOLUME_SET | MEDIA_CAP_VOLUME_MUTE)
     sf_vol = _parse_int_features(vol_st)
     if sf_vol is None:
         return caps | MEDIA_CAP_VOLUME_SET | MEDIA_CAP_VOLUME_MUTE
@@ -136,7 +142,11 @@ def compute_media_caps(
             if sf & feat_bit:
                 caps |= cap_bit
 
-    caps = _apply_volume_entity_caps(caps, vol_st)
+    spk_eid = state_obj.entity_id if state_obj is not None else ""
+    is_vol_override = bool(
+        vol_target and vol_target not in {spk_eid, ma_counterpart or ""}
+    )
+    caps = _apply_volume_entity_caps(caps, vol_st, is_override=is_vol_override)
     if has_ma:
         caps |= MEDIA_CAP_MUSIC_ASSISTANT | MEDIA_CAP_FAVORITE
         if not dynamic_queue:
