@@ -89,8 +89,11 @@ import {
   createTokenListOps,
   defaultDockShortcutItems,
   deletePinnedPageOp,
+  duplicatePinnedTileOp,
+  movePinnedTileToPageOp,
   normalizeShortcutArray,
   openShortcutModalOp,
+  reorderPinnedPageOp,
   savePinnedGridStateOp,
   savePinnedPageTitlesOp,
   saveShortcutModalOp,
@@ -820,6 +823,53 @@ export class EntityController implements EntityControllerContract {
 
   deletePinnedPage(pageIdx: number): void {
     deletePinnedPageOp(this.store, pageIdx);
+  }
+
+  duplicatePinnedTile(tileIdx: number): void {
+    duplicatePinnedTileOp(this.store, tileIdx);
+  }
+
+  reorderPinnedPage(fromPage: number, toPage: number): void {
+    reorderPinnedPageOp(this.store, fromPage, toPage);
+  }
+
+  movePinnedTileToPage(tileIdx: number, targetPage: number): void {
+    movePinnedTileToPageOp(this.store, tileIdx, targetPage);
+  }
+
+  async copyPinnedFromDevice(sourceSubentryId: string): Promise<boolean> {
+    const targetSubentryId = this.store.activeSubentryId;
+    const cleanSource = String(sourceSubentryId || "").trim();
+    if (!targetSubentryId || !cleanSource || cleanSource === targetSubentryId) {
+      return false;
+    }
+    const sourceTitle =
+      this.store.state?.system_devices?.find((d) => d.subentry_id === cleanSource)?.title ||
+      cleanSource;
+    await this.flushDeviceBucket(targetSubentryId);
+    const expectedRev = this.store.getKnownDeviceConfigRev(targetSubentryId);
+    try {
+      const res = await this.store.ws.runDeviceCommand(
+        targetSubentryId,
+        "copy_pinned_from_device",
+        {
+          source_subentry_id: cleanSource,
+          ...(expectedRev > 0 ? { expected_config_rev: expectedRev } : {}),
+        },
+      );
+      this.store.pinnedActivePage = 0;
+      this.store.pinnedExtraPages = 0;
+      if (res && this.store.activeSubentryId === targetSubentryId) {
+        this.store.ingestPayload(res, false);
+      }
+      const msg = this.store.t("dialogs.pinned_copied_status", { device: sourceTitle });
+      this.store.announcePolite(msg);
+      this.store.showToast(msg);
+      return true;
+    } catch (err) {
+      this.store.showToast(formatWsError(err, this.store.t("dialogs.pinned_copy_failed")), true);
+      return false;
+    }
   }
 
   moveShortcutItem(listKey: "dock_items" | "pinned_items", idx: number, delta: -1 | 1): void {

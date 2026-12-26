@@ -838,6 +838,7 @@ SHORTCUT_DOMAIN_ACTION_SETS: Final[dict[str, frozenset[str]]] = {
 }
 _MDI_ICON_RE: Final = re.compile(r"^mdi:[a-z0-9]+(?:-[a-z0-9]+)*$")
 _ENTITY_ID_RE: Final = re.compile(r"^([a-z0-9_]+)\.([a-z0-9_]+)$")
+_SHORTCUT_HEX_ACCENT_RE: Final = re.compile(r"^#[0-9A-Fa-f]{6}$")
 
 
 def default_dock_items() -> list[ShortcutItemDict]:
@@ -916,14 +917,19 @@ def normalize_shortcut_badge_style(val: object, *, strict: bool = False) -> str:
 
 
 def normalize_shortcut_accent(val: object, *, strict: bool = False) -> str:
-    """Validate and normalize a shortcut semantic accent (`""` for default, or a catalog accent token)."""
+    """Validate and normalize a shortcut accent (`""` for default, a catalog token, or uppercase `#RRGGBB`)."""
     if val is None:
         return ""
-    raw = str(val).strip().lower()
-    if not raw or raw == "default":
+    raw = str(val).strip()
+    if not raw:
         return ""
-    if raw in SHORTCUT_ACCENT_TOKENS:
-        return raw
+    low = raw.lower()
+    if low == "default":
+        return ""
+    if low in SHORTCUT_ACCENT_TOKENS:
+        return low
+    if _SHORTCUT_HEX_ACCENT_RE.fullmatch(raw):
+        return raw.upper()
     if strict:
         raise ValueError(f"Unknown shortcut accent: {val!r}")
     return ""
@@ -1154,14 +1160,24 @@ def _normalize_shortcut_list(
             raise ValueError(f"{name} must be a list")
         return default_dock_items() if is_dock else []
     out: list[ShortcutItemDict] = []
-    seen: set[tuple[str, str, str]] = set()
+    seen: set[tuple[Any, ...]] = set()
     for raw in val:
         norm = normalize_shortcut_item(
             raw, is_dock=is_dock, strict=strict, allow_grid=allow_grid
         )
         if norm is None:
             continue
-        dedup_key = (norm["kind"], norm["target"], norm["action"])
+        if allow_grid:
+            dedup_key: tuple[Any, ...] = (
+                norm["kind"],
+                norm["target"],
+                norm["action"],
+                norm.get("page"),
+                norm.get("col"),
+                norm.get("row"),
+            )
+        else:
+            dedup_key = (norm["kind"], norm["target"], norm["action"])
         if dedup_key in seen:
             continue
         if len(out) >= max_items:

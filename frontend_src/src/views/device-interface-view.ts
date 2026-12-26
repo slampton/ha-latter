@@ -55,7 +55,11 @@ import {
   parseBoolPref,
   snapCalendarLookaheadDays,
 } from "../utils/format.js";
-import { resolveDeviceGridDims, resolveTileGridLayout } from "../utils/tile-grid.js";
+import {
+  resolveDeviceGridDims,
+  resolveTileGridLayout,
+  shortcutAccentStyle,
+} from "../utils/tile-grid.js";
 
 function isNativeDockRouteItem(item: ShortcutItem): boolean {
   return isProtectedNativeDockItem(item);
@@ -819,6 +823,7 @@ export function renderDeviceInterfaceView(store: StudioStore): TemplateResult {
                       return html`<div class="input-action-row">
                         <span
                           class=${shortcutBadgeClass(item.badge_style, item.accent)}
+                          style=${shortcutAccentStyle(item.accent) || nothing}
                           aria-hidden="true"
                         >
                           <ha-icon .icon=${info.icon}></ha-icon>

@@ -425,6 +425,10 @@ export interface EntityControllerContract {
   getPinnedPageTitles(): Record<string, string>;
   savePinnedPageTitles(nextTitles: Record<string, string>): void;
   savePinnedGridState(nextItems: ShortcutItem[], nextTitles?: Record<string, string>): void;
+  duplicatePinnedTile(tileIdx: number): void;
+  reorderPinnedPage(fromPage: number, toPage: number): void;
+  movePinnedTileToPage(tileIdx: number, targetPage: number): void;
+  copyPinnedFromDevice(sourceSubentryId: string): Promise<boolean>;
   applyDeviceCustomColor(hex: string, switchAccentColor?: boolean): void;
   clearCameraPreviewCache(): void;
   isDeviceActionPending(action: string): boolean;
@@ -614,6 +618,7 @@ export interface StudioStoreContext {
   appConfigModal: { open: boolean; app: ConfigurableAppId | null };
   pinnedActivePage: number;
   pinnedExtraPages: number;
+  pinnedCopySourceSubentryId: string;
   cameraConfigModal: {
     open: boolean;
     cameraId: string;

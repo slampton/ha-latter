@@ -10,11 +10,58 @@
 
 import {
   MAX_PINNED_GRID_PAGES,
+  MAX_PINNED_ITEMS,
   PINNED_GRID_MAX_COLS,
   PINNED_GRID_MAX_ROWS,
   PINNED_PAGE_TITLE_MAX,
 } from "../constants.js";
 import type { DeviceCapabilities, ShortcutItem } from "../types.js";
+
+const CUSTOM_HEX_ACCENT_RE = /^#[0-9A-Fa-f]{6}$/;
+
+/**
+ * Normalize an optional `#RRGGBB` custom shortcut accent color to uppercase (`""` when invalid).
+ */
+export function normalizeCustomHexAccent(raw: unknown): string {
+  const clean = String(raw ?? "").trim();
+  return CUSTOM_HEX_ACCENT_RE.test(clean) ? clean.toUpperCase() : "";
+}
+
+/**
+ * Return `true` when `accent` is a valid `#RRGGBB` custom hex shortcut color.
+ */
+export function isCustomHexAccent(accent: string | undefined | null): boolean {
+  return normalizeCustomHexAccent(accent) !== "";
+}
+
+/**
+ * Compute WCAG 2.1 relative luminance and return a high-contrast foreground (`#111827` or `#ffffff`)
+ * for custom-colored inverted tiles and badges.
+ */
+export function contrastForegroundForHex(hex: string): "#111827" | "#ffffff" {
+  const clean = normalizeCustomHexAccent(hex);
+  if (!clean) return "#ffffff";
+  const toLinear = (channel8: number): number => {
+    const s = channel8 / 255;
+    return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+  };
+  const r = toLinear(Number.parseInt(clean.slice(1, 3), 16));
+  const g = toLinear(Number.parseInt(clean.slice(3, 5), 16));
+  const b = toLinear(Number.parseInt(clean.slice(5, 7), 16));
+  const luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  return luminance > 0.179 ? "#111827" : "#ffffff";
+}
+
+/**
+ * Return `--tile-custom-accent` / `--tile-custom-accent-fg` inline CSS variables for a custom
+ * `#RRGGBB` shortcut accent, or `""` for default/semantic tokens.
+ */
+export function shortcutAccentStyle(accent: string | undefined | null): string {
+  const hex = normalizeCustomHexAccent(accent);
+  if (!hex) return "";
+  const fg = contrastForegroundForHex(hex);
+  return `--tile-custom-accent: ${hex}; --tile-custom-accent-fg: ${fg};`;
+}
 
 export interface DeviceGridDims {
   cols: number;
@@ -866,6 +913,102 @@ export function deletePageAndShift(
   }
 
   return { items: nextItems, pageTitles: nextTitles };
+}
+
+/**
+ * Move logical Pinned page `fromPage` to `toPage` (shifting intermediate pages cleanly),
+ * remapping every tile's `page`, every `pinned_page_titles` key, and every `kind === "page"`
+ * jump tile's `target` so subpage jumps keep pointing to the same destination page.
+ */
+export function reorderPinnedPages(
+  items: readonly ShortcutItem[],
+  pageTitles: Readonly<Record<string, string>> | undefined,
+  fromPage: number,
+  toPage: number,
+  cols: number,
+  rows: number,
+): { items: ShortcutItem[]; pageTitles: Record<string, string> } | null {
+  if (
+    !Number.isInteger(fromPage) ||
+    !Number.isInteger(toPage) ||
+    fromPage === toPage ||
+    fromPage < 0 ||
+    fromPage >= MAX_PINNED_GRID_PAGES ||
+    toPage < 0 ||
+    toPage >= MAX_PINNED_GRID_PAGES
+  ) {
+    return null;
+  }
+
+  const remapPage = (p: number): number => {
+    if (p === fromPage) return toPage;
+    if (fromPage < toPage && p > fromPage && p <= toPage) return p - 1;
+    if (fromPage > toPage && p >= toPage && p < fromPage) return p + 1;
+    return p;
+  };
+
+  const resolved = resolveTileGridLayout(items, cols, rows);
+  const nextItems: ShortcutItem[] = [];
+  for (const t of resolved.tiles) {
+    let nextItem = t.item;
+    if (t.item.kind === "page") {
+      const targetPage = Number(t.item.target);
+      if (
+        Number.isInteger(targetPage) &&
+        targetPage >= 0 &&
+        targetPage < MAX_PINNED_GRID_PAGES
+      ) {
+        nextItem = { ...t.item, target: String(remapPage(targetPage)) };
+      }
+    }
+    const nextPage = remapPage(t.page);
+    nextItems.push(withExplicitLayout(nextItem, nextPage, t.col, t.row, t.colSpan, t.rowSpan));
+  }
+
+  const normalizedTitles = normalizePinnedPageTitles(pageTitles);
+  const nextTitles: Record<string, string> = {};
+  for (const [k, v] of Object.entries(normalizedTitles)) {
+    const p = Number(k);
+    nextTitles[String(remapPage(p))] = v;
+  }
+
+  return { items: nextItems, pageTitles: nextTitles };
+}
+
+/**
+ * Clone tile `tileIdx` into the first open collision-free slot starting on the tile's own page,
+ * preserving its spans and visual styling. Returns `null` if out of bounds or at max tile cap.
+ */
+export function duplicateTileOnGrid(
+  items: readonly ShortcutItem[],
+  tileIdx: number,
+  cols: number,
+  rows: number,
+): { items: ShortcutItem[]; page: number; col: number; row: number } | null {
+  if (
+    !Number.isInteger(tileIdx) ||
+    tileIdx < 0 ||
+    tileIdx >= items.length ||
+    items.length >= MAX_PINNED_ITEMS
+  ) {
+    return null;
+  }
+  const resolved = resolveTileGridLayout(items, cols, rows);
+  const tile = resolved.tiles.find((t) => t.index === tileIdx);
+  if (!tile) return null;
+
+  const slot = findFirstOpenSlot(resolved, tile.page, tile.colSpan, tile.rowSpan, cols, rows);
+  const packed = materializeResolvedItems(items, resolved);
+  const clone = withExplicitLayout(
+    tile.item,
+    slot.page,
+    slot.col,
+    slot.row,
+    tile.colSpan,
+    tile.rowSpan,
+  );
+  packed.push(clone);
+  return { items: packed, page: slot.page, col: slot.col, row: slot.row };
 }
 
 /**

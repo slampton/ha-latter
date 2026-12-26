@@ -90,6 +90,7 @@ export const EN_STRINGS = {
   "action.move_later": "Move {item} later",
   "action.remove_item": "Remove {item}",
   "action.edit_item": "Edit {item}",
+  "action.duplicate_item": "Duplicate {item}",
   "action.configure_item": "Configure {item}",
   "action.show_pin": "Show PIN",
   "action.hide_pin": "Hide PIN",
@@ -879,8 +880,19 @@ export const EN_STRINGS = {
   "dialogs.pinned_tile_aria":
     "{title}, row {row} column {col}, {colSpan} by {rowSpan}. Arrow keys move, Shift and arrow keys resize, Enter edits, Delete removes.",
   "dialogs.pinned_moved_status": "Moved {item} to row {row}, column {col}",
+  "dialogs.pinned_moved_page_status": "Moved {item} to {page}",
   "dialogs.pinned_resized_status": "Resized {item} to {colSpan} by {rowSpan}",
   "dialogs.pinned_removed_status": "Removed {item}",
+  "dialogs.pinned_duplicated_status": "Duplicated {item}",
+  "dialogs.pinned_reorder_page_aria": "Reorder page",
+  "dialogs.pinned_move_page_prev": "Move page left",
+  "dialogs.pinned_move_page_next": "Move page right",
+  "dialogs.pinned_page_moved_status": "Moved {page} to position {position}",
+  "dialogs.pinned_copy_from_label": "Copy from Device",
+  "dialogs.pinned_copy_from_aria": "Source Device for pinned layout copy",
+  "dialogs.pinned_copy_layout_btn": "Copy layout",
+  "dialogs.pinned_copied_status": "Copied pinned layout from {device}",
+  "dialogs.pinned_copy_failed": "Could not copy pinned layout",
   "dialogs.pinned_add_tile": "Add tile",
   "dialogs.pinned_tile_count": "{count} of {max} tiles",
   "dialogs.pinned_confirm_badge_title": "Requires confirmation tap",
@@ -1024,6 +1036,9 @@ export const EN_STRINGS = {
   "dialogs.sc_accent_green": "Green",
   "dialogs.sc_accent_red": "Red",
   "dialogs.sc_accent_orange": "Orange",
+  "dialogs.sc_accent_custom_label": "Custom color",
+  "dialogs.sc_accent_custom_picker_aria": "Custom accent color picker",
+  "dialogs.sc_accent_custom_hex_aria": "Custom accent hex color",
   "dialogs.sc_tile_layout_label": "Tile layout",
   "dialogs.sc_tile_size_label": "Tile size",
   "dialogs.sc_tile_size_aria": "Choose tile size up to {cols} by {rows}",
@@ -1108,6 +1123,10 @@ export const EN_STRINGS = {
   "confirm.delete_pinned_page.body_many":
     "Removes {count} tiles on this page and shifts later pages up.",
   "confirm.delete_pinned_page.confirm": "Delete page",
+  "confirm.copy_pinned.title": "Copy pinned layout from {device}?",
+  "confirm.copy_pinned.body":
+    "Replaces this Device's {count} pinned tile(s) and page titles with the layout from {device}.",
+  "confirm.copy_pinned.confirm": "Copy layout",
 
   // System -> Photos library, upload cropper, & HA Media import (D-072)
   "photos.subtitle":

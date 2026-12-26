@@ -129,6 +129,7 @@ _COMMAND_KEEP_SECTIONS: Final[dict[str, frozenset[str]]] = {
     "save_device_config": frozenset({"system_controls"}),
     "device_action": frozenset({"system_controls"}),
     "set_device_photo_pool": frozenset({"wallpapers", "system_controls"}),
+    "copy_pinned_from_device": frozenset({"system_controls"}),
     "save_system_config": frozenset({"system_controls"}),
     "create_device_group": frozenset({"system_controls"}),
     "delete_device_group": frozenset({"system_controls"}),

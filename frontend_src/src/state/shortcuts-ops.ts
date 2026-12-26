@@ -37,8 +37,13 @@ import type { ShortcutAccent, ShortcutBadgeStyle, ShortcutItem } from "../types.
 import {
   canPlaceTile,
   deletePageAndShift,
+  duplicateTileOnGrid,
   findFirstOpenSlot,
+  isCustomHexAccent,
+  normalizeCustomHexAccent,
   normalizePinnedPageTitles,
+  packLayoutToGrid,
+  reorderPinnedPages,
   resolveDeviceGridDims,
   resolveTileGridLayout,
   withExplicitLayout,
@@ -268,11 +273,15 @@ export function normalizeShortcutBadgeStyle(raw: unknown): ShortcutBadgeStyle {
 }
 
 export function normalizeShortcutAccent(raw: unknown): ShortcutAccent {
-  const clean = String(raw ?? "").trim().toLowerCase();
-  if (!clean || clean === "default") return "";
-  return VALID_SHORTCUT_ACCENTS.has(clean as ShortcutAccent)
-    ? (clean as ShortcutAccent)
-    : "";
+  const trimmed = String(raw ?? "").trim();
+  if (!trimmed) return "";
+  const lower = trimmed.toLowerCase();
+  if (lower === "default") return "";
+  if (VALID_SHORTCUT_ACCENTS.has(lower as ShortcutAccent)) {
+    return lower as ShortcutAccent;
+  }
+  const customHex = normalizeCustomHexAccent(trimmed);
+  return customHex ? (customHex as ShortcutAccent) : "";
 }
 
 export function shortcutBadgeClass(
@@ -285,7 +294,7 @@ export function shortcutBadgeClass(
   }
   const cleanAccent = normalizeShortcutAccent(accent);
   if (cleanAccent) {
-    classes.push(`accent-${cleanAccent}`);
+    classes.push(isCustomHexAccent(cleanAccent) ? "accent-custom" : `accent-${cleanAccent}`);
   }
   return classes.join(" ");
 }
@@ -394,9 +403,6 @@ export function normalizeShortcutArray(raw: unknown, isDock: boolean): ShortcutI
       const target = String(rec.target || "").trim().toLowerCase();
       const spec = SHORTCUT_ROUTE_MAP.get(target);
       if (!spec || (!isDock && spec.dockOnly)) continue;
-      const dedupKey = `route|${target}|`;
-      if (seen.has(dedupKey)) continue;
-      seen.add(dedupKey);
       const isNativeDockApp = isDock && NATIVE_DOCK_APP_TOKENS.includes(target);
       const built: ShortcutItem = {
         kind: "route",
@@ -411,6 +417,11 @@ export function normalizeShortcutArray(raw: unknown, isDock: boolean): ShortcutI
       if (!isDock) {
         applyNormalizedPinnedLayout(rec, built);
       }
+      const gridSuffix =
+        !isDock && built.page !== undefined ? `|${built.page},${built.col},${built.row}` : "";
+      const dedupKey = `route|${target}|${gridSuffix}`;
+      if (seen.has(dedupKey)) continue;
+      seen.add(dedupKey);
       out.push(built);
     } else if (kind === "entity") {
       const target = String(rec.target || "").trim().toLowerCase();
@@ -424,9 +435,6 @@ export function normalizeShortcutArray(raw: unknown, isDock: boolean): ShortcutI
       const action = validActions.some((a) => a.action === rawAct)
         ? rawAct
         : defaultAct.action;
-      const dedupKey = `entity|${target}|${action}`;
-      if (seen.has(dedupKey)) continue;
-      seen.add(dedupKey);
       const built: ShortcutItem = {
         kind: "entity",
         target,
@@ -445,6 +453,11 @@ export function normalizeShortcutArray(raw: unknown, isDock: boolean): ShortcutI
       if (!isDock) {
         applyNormalizedPinnedLayout(rec, built);
       }
+      const gridSuffix =
+        !isDock && built.page !== undefined ? `|${built.page},${built.col},${built.row}` : "";
+      const dedupKey = `entity|${target}|${action}${gridSuffix}`;
+      if (seen.has(dedupKey)) continue;
+      seen.add(dedupKey);
       out.push(built);
     } else if (kind === "page" && !isDock) {
       const rawTarget = String(rec.target ?? "").trim();
@@ -458,9 +471,6 @@ export function normalizeShortcutArray(raw: unknown, isDock: boolean): ShortcutI
         continue;
       }
       const target = String(targetPage);
-      const dedupKey = `page|${target}|`;
-      if (seen.has(dedupKey)) continue;
-      seen.add(dedupKey);
       const built: ShortcutItem = {
         kind: "page",
         target,
@@ -472,6 +482,11 @@ export function normalizeShortcutArray(raw: unknown, isDock: boolean): ShortcutI
         accent: normalizeShortcutAccent(rec.accent),
       };
       applyNormalizedPinnedLayout(rec, built);
+      const gridSuffix =
+        built.page !== undefined ? `|${built.page},${built.col},${built.row}` : "";
+      const dedupKey = `page|${target}|${gridSuffix}`;
+      if (seen.has(dedupKey)) continue;
+      seen.add(dedupKey);
       out.push(built);
     }
     if (out.length >= maxItems) break;
@@ -530,6 +545,97 @@ export function deletePinnedPageOp(store: StudioStoreContext, pageIdx: number): 
     Math.min(store.pinnedActivePage, targetTotalPages - 1),
   );
   savePinnedGridStateOp(store, nextItems, nextTitles);
+}
+
+export function duplicatePinnedTileOp(store: StudioStoreContext, tileIdx: number): void {
+  const dims = resolveDeviceGridDims(store.state?.capabilities);
+  const pinnedItems = store.entity.getPinnedItems();
+  const pageTitles = store.entity.getPinnedPageTitles();
+  const prevBasePages = computePinnedTotalPages(pinnedItems, dims.cols, dims.rows, 0, pageTitles);
+  const res = duplicateTileOnGrid(pinnedItems, tileIdx, dims.cols, dims.rows);
+  if (!res) return;
+  const nextBasePages = computePinnedTotalPages(res.items, dims.cols, dims.rows, 0, pageTitles);
+  if (nextBasePages > prevBasePages) {
+    store.pinnedExtraPages = Math.max(0, store.pinnedExtraPages - (nextBasePages - prevBasePages));
+  }
+  store.pinnedActivePage = res.page;
+  savePinnedGridStateOp(store, res.items);
+}
+
+export function reorderPinnedPageOp(
+  store: StudioStoreContext,
+  fromPage: number,
+  toPage: number,
+): void {
+  const dims = resolveDeviceGridDims(store.state?.capabilities);
+  const pinnedItems = store.entity.getPinnedItems();
+  const pageTitles = store.entity.getPinnedPageTitles();
+  const prevTotalPages = computePinnedTotalPages(
+    pinnedItems,
+    dims.cols,
+    dims.rows,
+    store.pinnedExtraPages,
+    pageTitles,
+  );
+  if (
+    fromPage < 0 ||
+    toPage < 0 ||
+    fromPage >= prevTotalPages ||
+    toPage >= prevTotalPages ||
+    fromPage === toPage
+  ) {
+    return;
+  }
+  const res = reorderPinnedPages(pinnedItems, pageTitles, fromPage, toPage, dims.cols, dims.rows);
+  if (!res) return;
+  const nextBasePages = computePinnedTotalPages(res.items, dims.cols, dims.rows, 0, res.pageTitles);
+  store.pinnedExtraPages = Math.max(0, prevTotalPages - nextBasePages);
+  store.pinnedActivePage = toPage;
+  savePinnedGridStateOp(store, res.items, res.pageTitles);
+}
+
+export function movePinnedTileToPageOp(
+  store: StudioStoreContext,
+  tileIdx: number,
+  targetPage: number,
+): void {
+  const dims = resolveDeviceGridDims(store.state?.capabilities);
+  const pinnedItems = store.entity.getPinnedItems();
+  const pageTitles = store.entity.getPinnedPageTitles();
+  if (
+    !Number.isInteger(tileIdx) ||
+    tileIdx < 0 ||
+    tileIdx >= pinnedItems.length ||
+    !Number.isInteger(targetPage) ||
+    targetPage < 0 ||
+    targetPage >= MAX_PINNED_GRID_PAGES
+  ) {
+    return;
+  }
+  const prevBasePages = computePinnedTotalPages(pinnedItems, dims.cols, dims.rows, 0, pageTitles);
+  const resolved = resolveTileGridLayout(pinnedItems, dims.cols, dims.rows);
+  const tile = resolved.tiles.find((t) => t.index === tileIdx);
+  if (!tile || tile.page === targetPage) return;
+
+  const slot = findFirstOpenSlot(
+    resolved,
+    targetPage,
+    tile.colSpan,
+    tile.rowSpan,
+    dims.cols,
+    dims.rows,
+    tileIdx,
+  );
+  const next = packLayoutToGrid(pinnedItems, dims.cols, dims.rows);
+  const cur = next[tileIdx];
+  if (!cur) return;
+  next[tileIdx] = withExplicitLayout(cur, slot.page, slot.col, slot.row, tile.colSpan, tile.rowSpan);
+  const nextBasePages = computePinnedTotalPages(next, dims.cols, dims.rows, 0, pageTitles);
+  if (nextBasePages > prevBasePages) {
+    store.pinnedExtraPages = Math.max(0, store.pinnedExtraPages - (nextBasePages - prevBasePages));
+  }
+  store.pinnedActivePage = slot.page;
+  savePinnedGridStateOp(store, next);
 }
 
 export function openShortcutModalOp(
@@ -837,16 +943,18 @@ export function saveShortcutModalOp(store: StudioStoreContext): void {
     };
   }
 
-  const dupIdx = current.findIndex(
-    (it, idx) =>
-      idx !== modal.editIndex &&
-      it.kind === built.kind &&
-      it.target === built.target &&
-      it.action === built.action,
-  );
-  if (dupIdx >= 0) {
-    store.showToast(store.t("shortcuts.duplicate_error"), true);
-    return;
+  if (isDock) {
+    const dupIdx = current.findIndex(
+      (it, idx) =>
+        idx !== modal.editIndex &&
+        it.kind === built.kind &&
+        it.target === built.target &&
+        it.action === built.action,
+    );
+    if (dupIdx >= 0) {
+      store.showToast(store.t("shortcuts.duplicate_error"), true);
+      return;
+    }
   }
 
   if (!isDock) {

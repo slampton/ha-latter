@@ -777,3 +777,143 @@ async def test_proto_subscribe_diet_and_optimistic_concurrency(
     assert conn.results[-1][1]["device_config_rev"] == dev_rev + 1
 
     assert await hass.config_entries.async_unload(entry.entry_id) is True
+
+
+async def test_copy_pinned_from_device_and_custom_hex_accent(
+    hass: Any, setup_latter_hub: Any, make_esphome_device: Any
+) -> None:
+    """Verify #RRGGBB custom shortcut accent persistence and copy_pinned_from_device command."""
+    from custom_components.latter.const import (
+        CONF_DEVICE_SLUG,
+        CONF_ESPHOME_DEVICE_ID,
+        SUBENTRY_DEVICE,
+    )
+    from tests.helpers import make_subentry
+
+    entry, sys_obj, src = await setup_latter_hub(
+        hass, with_device=True, with_ble_tag=True
+    )
+    assert src is not None
+    esp_dev_2, mac_2 = make_esphome_device(
+        hass,
+        slug="desk_two",
+        mac="aa:bb:cc:dd:ee:22",
+        name="Desk Two",
+        area_id="kitchen",
+        stationary=1,
+    )
+    hass.config_entries.async_add_subentry(
+        entry,
+        make_subentry(
+            {
+                CONF_ESPHOME_DEVICE_ID: esp_dev_2.id,
+                "mac": mac_2,
+                CONF_DEVICE_SLUG: "desk_two",
+            },
+            subentry_type=SUBENTRY_DEVICE,
+            title="Desk Two",
+            unique_id=mac_2,
+            subentry_id="sub_desk_two",
+        ),
+    )
+    await hass.async_block_till_done()
+
+    dst = sys_obj.coordinators["sub_desk_two"]
+    tag = sys_obj.coordinators["sub_tag"]
+    conn = make_ws_connection(hass)
+
+    # Save custom #RRGGBB accent + page titles on source display
+    await call_ws(
+        hass,
+        conn,
+        1,
+        "latter/device/command",
+        subentry_id=src.subentry_id,
+        command="save_device_config",
+        payload={
+            "config": {
+                "pinned_items": [
+                    {
+                        "kind": "route",
+                        "target": "weather:moon",
+                        "label": "Sky Blue",
+                        "badge_style": "inverted",
+                        "accent": "#38bdf8",
+                        "page": 0,
+                        "col": 0,
+                        "row": 0,
+                    },
+                    {
+                        "kind": "page",
+                        "target": "1",
+                        "label": "Next",
+                        "accent": "#ff5500",
+                        "page": 0,
+                        "col": 1,
+                        "row": 0,
+                    },
+                ],
+                "pinned_page_titles": {"0": "Main", "1": "More"},
+            }
+        },
+        studio_rev=STUDIO_REV,
+    )
+    assert not conn.errors
+    assert src.pinned_items[0]["accent"] == "#38BDF8"
+    assert src.pinned_items[1]["accent"] == "#FF5500"
+
+    # Error guards: empty source, self, unknown, BLE tag source, BLE tag target, stale rev
+    for mid, sub_id, payload, expected_err in (
+        (2, dst.subentry_id, {"source_subentry_id": ""}, "invalid_target"),
+        (3, dst.subentry_id, {"source_subentry_id": dst.subentry_id}, "invalid_target"),
+        (4, dst.subentry_id, {"source_subentry_id": "unknown_sub"}, "invalid_target"),
+        (5, dst.subentry_id, {"source_subentry_id": tag.subentry_id}, "invalid_target"),
+        (6, tag.subentry_id, {"source_subentry_id": src.subentry_id}, "not_supported"),
+        (
+            7,
+            dst.subentry_id,
+            {
+                "source_subentry_id": src.subentry_id,
+                "expected_config_rev": dst.device_config_rev + 99,
+            },
+            "conflict",
+        ),
+    ):
+        conn.errors.clear()
+        await call_ws(
+            hass,
+            conn,
+            mid,
+            "latter/device/command",
+            subentry_id=sub_id,
+            command="copy_pinned_from_device",
+            payload=payload,
+            studio_rev=STUDIO_REV,
+        )
+        assert conn.errors and conn.errors[-1][1] == expected_err
+
+    # Success: deep-copy pinned_items + pinned_page_titles from src -> dst
+    conn.errors.clear()
+    prev_dst_rev = dst.device_config_rev
+    await call_ws(
+        hass,
+        conn,
+        8,
+        "latter/device/command",
+        subentry_id=dst.subentry_id,
+        command="copy_pinned_from_device",
+        payload={
+            "source_subentry_id": src.subentry_id,
+            "expected_config_rev": prev_dst_rev,
+        },
+        studio_rev=STUDIO_REV,
+    )
+    assert not conn.errors
+    res_payload = conn.results[-1][1]
+    assert res_payload["device_config_rev"] == prev_dst_rev + 1
+    assert dst.pinned_items == src.pinned_items
+    assert dst.pinned_page_titles == {"0": "Main", "1": "More"}
+    assert dst.pinned_items is not src.pinned_items
+    assert dst.pinned_items[0] is not src.pinned_items[0]
+
+    assert await hass.config_entries.async_unload(entry.entry_id) is True

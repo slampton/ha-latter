@@ -120,6 +120,22 @@ function handleMockWsCall(hub: MockHubState, msg: Record<string, unknown>): unkn
     if (rec) {
       if (cmd === "save_device_config" && payload.config && typeof payload.config === "object") {
         applyDeviceConfigMutation(hub, subId, payload.config as Record<string, unknown>);
+      } else if (cmd === "copy_pinned_from_device") {
+        const srcId = String(payload.source_subentry_id || "").trim();
+        const srcRec = hub.devices[srcId];
+        if (srcRec && srcId !== subId && srcRec.entry.kind === "device") {
+          const copiedItems = Array.isArray(srcRec.config.pinned_items)
+            ? srcRec.config.pinned_items.map((it) => ({ ...it }))
+            : [];
+          const copiedTitles =
+            srcRec.config.pinned_page_titles && typeof srcRec.config.pinned_page_titles === "object"
+              ? { ...srcRec.config.pinned_page_titles }
+              : {};
+          applyDeviceConfigMutation(hub, subId, {
+            pinned_items: copiedItems,
+            pinned_page_titles: copiedTitles,
+          });
+        }
       } else if (cmd === "device_action") {
         const act = String(payload.action || "");
         if (act === "set_profiler_on" && rec.live.telemetry) rec.live.telemetry.profiler_on = true;

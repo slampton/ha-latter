@@ -9,21 +9,31 @@ import { renderPinnedGridEditor } from "../../src/components/dialogs/pinned-grid
 import { renderShortcutDialog } from "../../src/components/dialogs/shortcut-modal.js";
 import type { ReactiveController, ReactiveControllerHost } from "../../src/lib/lit.js";
 import { STUDIO_REV } from "../../src/protocol-schema.js";
-import { normalizeShortcutArray } from "../../src/state/shortcuts-ops.js";
+import {
+  normalizeShortcutAccent,
+  normalizeShortcutArray,
+  shortcutBadgeClass,
+} from "../../src/state/shortcuts-ops.js";
 import { StudioStore } from "../../src/state/store.js";
 import type { HomeAssistant, ShortcutItem, StudioStatePayload } from "../../src/types.js";
 import {
   canPlaceTile,
+  contrastForegroundForHex,
   deletePageAndShift,
+  duplicateTileOnGrid,
   findFirstOpenSlot,
+  isCustomHexAccent,
   moveOrSwapTile,
+  normalizeCustomHexAccent,
   normalizePinnedPageTitles,
   packLayoutToGrid,
+  reorderPinnedPages,
   resizeTile,
   resolveDeviceGridDims,
   resolveDeviceScreenPreview,
   resolveTileGridLayout,
   sanitizePinnedPageTitle,
+  shortcutAccentStyle,
   withExplicitLayout,
 } from "../../src/utils/tile-grid.js";
 
@@ -715,5 +725,130 @@ describe("Studio Pinned Grid Controller Operations (shortcuts-ops.ts)", () => {
     assert.equal(withSensor.at(-1)?.action, "none");
     assert.equal(withSensor.at(-1)?.confirm, false);
     assert.ok(renderPinnedGridEditor(store));
+  });
+
+  it("supports custom #RRGGBB accents, WCAG contrast, page reorder with page-jump remapping, tile duplicate, cross-page move, and copyPinnedFromDevice", async () => {
+    // 1. Custom hex color helpers & WCAG 2.1 contrast threshold (> 0.179)
+    assert.equal(normalizeCustomHexAccent(" #38bdf8 "), "#38BDF8");
+    assert.equal(normalizeCustomHexAccent("#abc"), "");
+    assert.equal(normalizeCustomHexAccent("38bdf8"), "");
+    assert.equal(isCustomHexAccent("#38bdf8"), true);
+    assert.equal(isCustomHexAccent("gold"), false);
+    assert.equal(contrastForegroundForHex("#38BDF8"), "#111827");
+    assert.equal(contrastForegroundForHex("#FACC15"), "#111827");
+    assert.equal(contrastForegroundForHex("#1E3A8A"), "#ffffff");
+    assert.equal(contrastForegroundForHex("#111827"), "#ffffff");
+    assert.equal(
+      shortcutAccentStyle("#38bdf8"),
+      "--tile-custom-accent: #38BDF8; --tile-custom-accent-fg: #111827;",
+    );
+    assert.equal(shortcutAccentStyle("gold"), "");
+    assert.equal(normalizeShortcutAccent("#a1b2c3"), "#A1B2C3");
+    assert.equal(shortcutBadgeClass("inverted", "#38bdf8"), "shortcut-icon-badge badge-inverted accent-custom");
+    assert.equal(shortcutBadgeClass("", "#38bdf8"), "shortcut-icon-badge accent-custom");
+
+    // 2. reorderPinnedPages remaps tiles, titles, AND kind === "page" jump targets
+    const multiPageItems: ShortcutItem[] = [
+      makeTile("P0 Tile", { page: 0, col: 0, row: 0, accent: "#38BDF8" }),
+      {
+        kind: "page",
+        target: "2",
+        action: "",
+        label: "Jump P2",
+        icon: "mdi:folder-open",
+        confirm: false,
+        badge_style: "",
+        accent: "",
+        page: 0,
+        col: 1,
+        row: 0,
+      },
+      makeTile("P1 Tile", { page: 1, col: 0, row: 0 }),
+      {
+        kind: "page",
+        target: "0",
+        action: "",
+        label: "Back P0",
+        icon: "mdi:home",
+        confirm: false,
+        badge_style: "",
+        accent: "",
+        page: 2,
+        col: 0,
+        row: 0,
+      },
+    ];
+    const multiTitles = { "0": "Zero", "1": "One", "2": "Two" };
+    // Move page 0 -> 2: old [0, 1, 2] becomes [1, 2, 0] (0->2, 1->0, 2->1)
+    const reordered = reorderPinnedPages(multiPageItems, multiTitles, 0, 2, 3, 3);
+    assert.ok(reordered);
+    assert.deepEqual(reordered.pageTitles, { "0": "One", "1": "Two", "2": "Zero" });
+    assert.equal(reordered.items[0]?.page, 2);
+    assert.equal(reordered.items[1]?.page, 2);
+    assert.equal(reordered.items[1]?.target, "1"); // jumped to old page 2 -> now page 1!
+    assert.equal(reordered.items[2]?.page, 0);
+    assert.equal(reordered.items[3]?.page, 1);
+    assert.equal(reordered.items[3]?.target, "2"); // jumped to old page 0 -> now page 2!
+    assert.equal(reorderPinnedPages(multiPageItems, multiTitles, 1, 1, 3, 3), null);
+
+    // 3. duplicateTileOnGrid clones into first open slot preserving styling & spans
+    const dupRes = duplicateTileOnGrid(
+      [makeTile("Desk", { page: 0, col: 0, row: 0, col_span: 2, accent: "#38BDF8" })],
+      0,
+      3,
+      3,
+    );
+    assert.ok(dupRes);
+    assert.equal(dupRes.items.length, 2);
+    assert.equal(dupRes.page, 0);
+    assert.equal(dupRes.col, 0);
+    assert.equal(dupRes.row, 1);
+    assert.equal(dupRes.items[1]?.col_span, 2);
+    assert.equal(dupRes.items[1]?.accent, "#38BDF8");
+    assert.equal(duplicateTileOnGrid([], 0, 3, 3), null);
+
+    // 4. Controller ops: duplicatePinnedTile, reorderPinnedPage, movePinnedTileToPage, copyPinnedFromDevice
+    const { store, wsLog } = createPinnedStoreHarness();
+    store.entity.savePinnedGridState(
+      [
+        makeTile("Alpha", { page: 0, col: 0, row: 0, accent: "#38bdf8" }),
+        makeTile("Beta", { page: 1, col: 0, row: 0 }),
+      ],
+      { "0": "First", "1": "Second" },
+    );
+    await store.entity.flushDeviceBucket("sub_desk");
+    assert.equal(store.entity.getPinnedItems()[0]?.accent, "#38BDF8");
+
+    store.entity.duplicatePinnedTile(0);
+    await store.entity.flushDeviceBucket("sub_desk");
+    assert.equal(store.entity.getPinnedItems().length, 3);
+
+    store.entity.reorderPinnedPage(0, 1);
+    await store.entity.flushDeviceBucket("sub_desk");
+    assert.equal(store.pinnedActivePage, 1);
+    assert.deepEqual(store.entity.getPinnedPageTitles(), { "0": "Second", "1": "First" });
+
+    store.entity.movePinnedTileToPage(0, 0);
+    await store.entity.flushDeviceBucket("sub_desk");
+    assert.equal(store.pinnedActivePage, 0);
+    assert.equal(store.entity.getPinnedItems()[0]?.page, 0);
+
+    wsLog.length = 0;
+    store.pinnedActivePage = 2;
+    store.pinnedExtraPages = 1;
+    const copied = await store.entity.copyPinnedFromDevice("sub_pocket");
+    assert.equal(copied, true);
+    assert.equal(store.pinnedActivePage, 0);
+    assert.equal(store.pinnedExtraPages, 0);
+    assert.deepEqual(wsLog[0], {
+      type: "latter/device/command",
+      command: "copy_pinned_from_device",
+      subentry_id: "sub_desk",
+      payload: {
+        source_subentry_id: "sub_pocket",
+        expected_config_rev: 1,
+      },
+      studio_rev: STUDIO_REV,
+    });
   });
 });

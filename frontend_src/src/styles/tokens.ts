@@ -516,6 +516,13 @@ export const FORCED_COLORS_STYLES = css`
     .pinned-device-screen {
       border-color: CanvasText;
     }
+    .pinned-page-tab.drop-target {
+      outline: 2px dashed Highlight;
+      border-color: Highlight;
+    }
+    .pinned-grid-tile.tile-accent-custom {
+      border-color: CanvasText;
+    }
     .pinned-screen-pip.active {
       background: Highlight;
     }

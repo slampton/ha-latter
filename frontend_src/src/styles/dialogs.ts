@@ -374,6 +374,11 @@ export const DIALOG_STYLES = css`
     color: var(--studio-badge-glass-orange-fg);
     border-color: var(--studio-badge-glass-orange-border);
   }
+  .shortcut-icon-badge.accent-custom {
+    background: color-mix(in srgb, var(--tile-custom-accent) 18%, var(--studio-surface));
+    color: var(--studio-text);
+    border-color: color-mix(in srgb, var(--tile-custom-accent) 45%, transparent);
+  }
   .shortcut-icon-badge.badge-inverted {
     background: var(--studio-badge-inv-bg);
     color: var(--studio-badge-inv-fg);
@@ -402,6 +407,11 @@ export const DIALOG_STYLES = css`
   .shortcut-icon-badge.badge-inverted.accent-orange {
     background: var(--studio-badge-inv-orange-bg);
     color: var(--studio-badge-inv-orange-fg);
+    border-color: transparent;
+  }
+  .shortcut-icon-badge.badge-inverted.accent-custom {
+    background: var(--tile-custom-accent);
+    color: var(--tile-custom-accent-fg);
     border-color: transparent;
   }
   .shortcut-picker-bar {
@@ -479,6 +489,32 @@ export const DIALOG_STYLES = css`
   }
   .accent-swatch-dot.swatch-orange {
     background: var(--studio-accent-dot-orange);
+  }
+  .accent-swatch-dot.swatch-custom {
+    background: var(--swatch-color);
+    border-color: var(--studio-divider);
+  }
+  .shortcut-custom-accent-row {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: var(--studio-space-2);
+    margin-block-start: var(--studio-space-1);
+  }
+  .shortcut-custom-accent-row input[type="color"] {
+    inline-size: var(--studio-control-height-compact);
+    block-size: var(--studio-control-height-compact);
+    padding: 0;
+    border: var(--studio-grid-border-w) solid var(--studio-divider);
+    border-radius: var(--studio-radius-control);
+    background: none;
+    cursor: pointer;
+    flex-shrink: 0;
+  }
+  .shortcut-custom-accent-row input[type="text"] {
+    inline-size: var(--studio-color-hex-width);
+    font-family: var(--studio-font-code);
+    text-align: center;
   }
   .shortcut-item-info {
     display: flex;
@@ -613,6 +649,24 @@ export const DIALOG_STYLES = css`
     background: var(--studio-btn-tonal-bg);
     color: var(--studio-btn-tonal-text);
     border-color: var(--studio-primary);
+  }
+  .pinned-page-tab.drop-target {
+    background: var(--studio-primary-tint);
+    color: var(--studio-primary);
+    border-style: dashed;
+    border-color: var(--studio-primary);
+  }
+  .pinned-page-order-btns {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--studio-space-1);
+    flex-shrink: 0;
+  }
+  .pinned-page-order-btns button {
+    padding-inline: var(--studio-space-2);
+  }
+  :host(:dir(rtl)) .pinned-page-order-btns ha-icon {
+    transform: scaleX(-1);
   }
   .pinned-page-bar-end {
     display: inline-flex;
@@ -807,6 +861,13 @@ export const DIALOG_STYLES = css`
   .pinned-grid-tile.tile-accent-orange {
     border-color: var(--studio-badge-glass-orange-border);
   }
+  .pinned-grid-tile.tile-accent-custom {
+    background: color-mix(in srgb, var(--tile-custom-accent) 18%, var(--studio-surface));
+    border-color: color-mix(in srgb, var(--tile-custom-accent) 45%, transparent);
+  }
+  .pinned-grid-tile.tile-accent-custom .pinned-tile-sub {
+    color: var(--studio-text);
+  }
   .pinned-grid-tile.tile-inverted {
     background: var(--studio-badge-inv-bg);
     color: var(--studio-badge-inv-fg);
@@ -831,6 +892,14 @@ export const DIALOG_STYLES = css`
   .pinned-grid-tile.tile-inverted.tile-accent-orange {
     background: var(--studio-badge-inv-orange-bg);
     color: var(--studio-badge-inv-orange-fg);
+  }
+  .pinned-grid-tile.tile-inverted.tile-accent-custom {
+    background: var(--tile-custom-accent);
+    color: var(--tile-custom-accent-fg);
+    border-color: transparent;
+  }
+  .pinned-grid-tile.tile-inverted.tile-accent-custom .pinned-tile-sub {
+    color: inherit;
   }
   .pinned-tile-top-bar {
     position: absolute;
@@ -1023,6 +1092,23 @@ export const DIALOG_STYLES = css`
   .pinned-grid-ghost.invalid {
     border: var(--studio-grid-border-strong-w) dashed var(--studio-grid-ghost-invalid-border);
     background: var(--studio-grid-ghost-invalid-bg);
+  }
+  .pinned-copy-bar {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: var(--studio-space-2);
+    padding-block-start: var(--studio-space-2);
+    border-block-start: var(--studio-grid-border-w) solid var(--studio-divider);
+  }
+  .pinned-copy-label {
+    font-size:var(--studio-font-secondary);
+    font-weight: var(--studio-weight-medium);
+    color: var(--studio-text-secondary);
+  }
+  .pinned-copy-bar select {
+    flex: 1 1 auto;
+    min-inline-size: var(--studio-field-width-compact);
   }
   .pinned-grid-footer {
     display: flex;

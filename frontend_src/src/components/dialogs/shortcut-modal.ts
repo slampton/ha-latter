@@ -38,8 +38,11 @@ import type { ShortcutAccent, ShortcutBadgeStyle } from "../../types.js";
 import { fmtNumber } from "../../utils/format.js";
 import {
   canPlaceTile,
+  isCustomHexAccent,
+  normalizeCustomHexAccent,
   resolveDeviceGridDims,
   resolveTileGridLayout,
+  shortcutAccentStyle,
 } from "../../utils/tile-grid.js";
 import {
   createDialogBackdropHandlers,
@@ -401,8 +404,18 @@ export function renderShortcutDialog(store: StudioStore): TemplateResult {
   const iconStyleValues = ICON_STYLE_OPTIONS.map((o) => o.value);
   const badgeStyleTokens = SHORTCUT_BADGE_STYLES_CATALOG.map((o) => o.token);
   const activeBadgeStyleToken = scModal.badgeStyle === "inverted" ? "inverted" : "glass";
+  const systemCustomColors = store.state?.system_config?.custom_colors || [];
   const accentTokens = SHORTCUT_ACCENTS_CATALOG.map((o) => o.token);
+  const allAccentRadioValues = [
+    ...accentTokens,
+    ...systemCustomColors.map((c) => c.hex.toUpperCase()),
+  ];
   const activeAccentToken = scModal.accent || "default";
+  const activeAccentInRadios = allAccentRadioValues.includes(activeAccentToken);
+  const customHexValue = isCustomHexAccent(scModal.accent)
+    ? normalizeCustomHexAccent(scModal.accent)
+    : "";
+  const customPickerHex = customHexValue || "#38bdf8";
 
   const setIconStyleFilter = (nextFilter: MdiIconStyleFilter): void => {
     cancelShortcutIconSearchDebounce(store);
@@ -417,10 +430,23 @@ export function renderShortcutDialog(store: StudioStore): TemplateResult {
   };
 
   const setAccentToken = (token: string): void => {
+    const customHex = normalizeCustomHexAccent(token);
     const nextAccent: ShortcutAccent =
-      token === "default" ? "" : (token as ShortcutAccent);
+      token === "default"
+        ? ""
+        : customHex
+          ? (customHex as ShortcutAccent)
+          : (token as ShortcutAccent);
     store.shortcutModal = { ...store.shortcutModal, accent: nextAccent };
     store.host.requestUpdate();
+  };
+
+  const accentRadioSelector = (val: string): string => {
+    const customIdx = systemCustomColors.findIndex(
+      (c) => c.hex.toUpperCase() === val.toUpperCase(),
+    );
+    if (customIdx >= 0) return `#shortcut-accent-custom-${customIdx}`;
+    return `#shortcut-accent-${val || "default"}`;
   };
 
   const tabOrder: ReadonlyArray<"route" | "entity" | "page"> = scIsDock
@@ -744,7 +770,12 @@ export function renderShortcutDialog(store: StudioStore): TemplateResult {
       <div class="stacked-field">
         <label for="shortcut-icon-input">${store.t("dialogs.sc_icon_label")}</label>
         <div class="shortcut-icon-row">
-          <span id="shortcut-icon-preview" class=${previewBadgeClass} aria-hidden="true">
+          <span
+            id="shortcut-icon-preview"
+            class=${previewBadgeClass}
+            style=${shortcutAccentStyle(scModal.accent) || nothing}
+            aria-hidden="true"
+          >
             <ha-icon .icon=${previewIcon}></ha-icon>
           </span>
           <input
@@ -907,23 +938,24 @@ export function renderShortcutDialog(store: StudioStore): TemplateResult {
           aria-labelledby="shortcut-accent-label"
           class="shortcut-accent-pills"
         >
-          ${SHORTCUT_ACCENTS_CATALOG.map((item) => {
+          ${SHORTCUT_ACCENTS_CATALOG.map((item, idx) => {
             const checked = activeAccentToken === item.token;
+            const focusable = checked || (!activeAccentInRadios && idx === 0);
             const lblKey = ACCENT_LABEL_KEYS[item.token];
             return html`<button
               type="button"
               id=${`shortcut-accent-${item.token}`}
               role="radio"
               aria-checked=${checked ? "true" : "false"}
-              tabindex=${checked ? "0" : "-1"}
+              tabindex=${focusable ? "0" : "-1"}
               @click=${() => setAccentToken(item.token)}
               @keydown=${(ev: KeyboardEvent) =>
                 handleRadioGroupArrowKey(
                   ev,
-                  accentTokens,
-                  activeAccentToken,
+                  allAccentRadioValues,
+                  activeAccentInRadios ? activeAccentToken : "default",
                   setAccentToken,
-                  (v) => `#shortcut-accent-${v || "default"}`,
+                  accentRadioSelector,
                 )}
               class="accent-pill-btn"
             >
@@ -934,6 +966,83 @@ export function renderShortcutDialog(store: StudioStore): TemplateResult {
               <span>${lblKey ? store.t(lblKey) : item.label}</span>
             </button>`;
           })}
+          ${systemCustomColors.map((color, idx) => {
+            const hexUpper = color.hex.toUpperCase();
+            const checked = activeAccentToken === hexUpper;
+            return html`<button
+              type="button"
+              id=${`shortcut-accent-custom-${idx}`}
+              role="radio"
+              aria-checked=${checked ? "true" : "false"}
+              tabindex=${checked ? "0" : "-1"}
+              @click=${() => setAccentToken(hexUpper)}
+              @keydown=${(ev: KeyboardEvent) =>
+                handleRadioGroupArrowKey(
+                  ev,
+                  allAccentRadioValues,
+                  activeAccentInRadios ? activeAccentToken : "default",
+                  setAccentToken,
+                  accentRadioSelector,
+                )}
+              class="accent-pill-btn"
+            >
+              <span
+                class="accent-swatch-dot swatch-custom"
+                style="--swatch-color: ${hexUpper};"
+                aria-hidden="true"
+              ></span>
+              <span>${color.name}</span>
+            </button>`;
+          })}
+        </div>
+        <div class="shortcut-custom-accent-row">
+          <label for="shortcut-custom-color-hex" class="field-label">
+            ${store.t("dialogs.sc_accent_custom_label")}
+          </label>
+          <input
+            type="color"
+            id="shortcut-custom-color-input"
+            aria-label=${store.t("dialogs.sc_accent_custom_picker_aria")}
+            .value=${live(customPickerHex)}
+            @input=${(ev: Event) => {
+              const hex = normalizeCustomHexAccent((ev.currentTarget as HTMLInputElement).value);
+              if (hex) {
+                setAccentToken(hex);
+              }
+            }}
+            @change=${(ev: Event) => {
+              const hex = normalizeCustomHexAccent((ev.currentTarget as HTMLInputElement).value);
+              if (hex) {
+                setAccentToken(hex);
+              }
+            }}
+          />
+          <input
+            type="text"
+            id="shortcut-custom-color-hex"
+            maxlength="7"
+            placeholder="#38BDF8"
+            aria-label=${store.t("dialogs.sc_accent_custom_hex_aria")}
+            .value=${focusSafe(customHexValue)}
+            @input=${(ev: Event) => {
+              const raw = (ev.currentTarget as HTMLInputElement).value.trim();
+              const hex = normalizeCustomHexAccent(raw);
+              if (hex) {
+                setAccentToken(hex);
+              }
+            }}
+            @change=${(ev: Event) => {
+              const raw = (ev.currentTarget as HTMLInputElement).value.trim();
+              if (!raw && isCustomHexAccent(store.shortcutModal.accent)) {
+                setAccentToken("default");
+                return;
+              }
+              const hex = normalizeCustomHexAccent(raw);
+              if (hex) {
+                setAccentToken(hex);
+              }
+            }}
+          />
         </div>
       </div>
 

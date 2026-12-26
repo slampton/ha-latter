@@ -151,7 +151,14 @@ export interface AreaEntityChoice {
 }
 
 export type ShortcutBadgeStyle = "" | "inverted";
-export type ShortcutAccent = "" | "primary" | "gold" | "green" | "red" | "orange";
+export type ShortcutAccent =
+  | ""
+  | "primary"
+  | "gold"
+  | "green"
+  | "red"
+  | "orange"
+  | `#${string}`;
 
 export interface ShortcutItem {
   kind: "route" | "entity" | "page";

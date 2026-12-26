@@ -526,4 +526,112 @@ test.describe("Device Groups, Non-Detaching DND & WAI-ARIA Modals E2E", () => {
       .toBe(true);
     expect(pageErrors).toEqual([]);
   });
+
+  test("supports custom #RRGGBB tile colors (glass & inverted WCAG 2.2 AA), tile Duplicate, page reorder, and Copy layout from another Device", async ({
+    page,
+  }) => {
+    for (const darkMode of [false, true]) {
+      const themeLabel = darkMode ? "dark" : "light";
+      const ctrl = await mountStudio(page, {
+        path: "/latter/devices/sub_desk/interface",
+        darkMode,
+        customizeHub: (hub) => {
+          const pocket = hub.devices.sub_pocket;
+          if (pocket) {
+            pocket.config.pinned_items = [
+              {
+                kind: "route",
+                target: "weather:moon",
+                action: "",
+                label: "Pocket Moon",
+                icon: "mdi:weather-night",
+                confirm: false,
+                badge_style: "inverted",
+                accent: "#38BDF8",
+                page: 0,
+                col: 0,
+                row: 0,
+              },
+            ];
+            pocket.config.pinned_page_titles = { "0": "Pocket Page" };
+          }
+        },
+      });
+
+      const pinnedRow = page
+        .locator("#dock-shortcuts-container .dock-row")
+        .filter({ hasText: "Pinned" });
+      await pinnedRow.getByRole("button", { name: "Configure" }).click();
+      const appModal = page.locator("#latter-app-config-modal");
+      await expect(appModal).toBeVisible();
+
+      // 1. Add a custom #RRGGBB glass tile (#38BDF8) on cell (0,0)
+      await appModal.locator('.pinned-grid-empty-cell[data-grid-cell="0,0"]').click();
+      const scModal = page.locator("#latter-shortcut-modal");
+      await expect(scModal).toBeVisible();
+      await scModal.locator("#shortcut-tab-route").click();
+      await scModal.locator("#shortcut-label-input").fill("Glass Cyan");
+      await scModal.locator("#shortcut-custom-color-hex").fill("#38bdf8");
+      await expect(scModal.locator("#shortcut-icon-preview")).toHaveClass(/accent-custom/);
+      await scModal.locator("#shortcut-save-btn").click();
+      await expect(scModal).toBeHidden();
+
+      // 2. Add a custom #RRGGBB inverted tile (#1D4ED8) on cell (1,0)
+      await appModal.locator('.pinned-grid-empty-cell[data-grid-cell="1,0"]').click();
+      await expect(scModal).toBeVisible();
+      await scModal.locator("#shortcut-tab-route").click();
+      await scModal.locator("#shortcut-label-input").fill("Inverted Blue");
+      await scModal.locator("#shortcut-badge-style-inverted").click();
+      await scModal.locator("#shortcut-custom-color-hex").fill("#1d4ed8");
+      await scModal.locator("#shortcut-save-btn").click();
+      await expect(scModal).toBeHidden();
+
+      const glassTile = appModal.locator(".pinned-grid-tile").filter({ hasText: "Glass Cyan" });
+      const invTile = appModal.locator(".pinned-grid-tile").filter({ hasText: "Inverted Blue" });
+      await expect(glassTile).toHaveClass(/tile-accent-custom/);
+      await expect(invTile).toHaveClass(/tile-inverted/);
+      await expect(invTile).toHaveClass(/tile-accent-custom/);
+
+      // Audit custom glass & inverted tiles under axe-core WCAG 2.2 AA in light and dark themes
+      await expectZeroAxeViolations(
+        page,
+        `Pinned custom #RRGGBB tiles (${themeLabel})`,
+      );
+
+      // 3. Duplicate the Glass Cyan tile -> 3 tiles on page
+      await glassTile.getByRole("button", { name: "Duplicate Glass Cyan" }).click();
+      await expect(appModal.locator(".pinned-grid-tile")).toHaveCount(3);
+
+      // 4. Add Page 2, rename Page 1, reorder Page 1 -> Page 2 via #btn-pinned-move-page-next
+      const titleInput = appModal.locator("#pinned-page-title-input");
+      await titleInput.fill("Alpha");
+      await titleInput.press("Enter");
+      await appModal.locator("#btn-pinned-add-page").click();
+      await appModal.locator("#pinned-page-tab-0").click();
+      await appModal.locator("#btn-pinned-move-page-next").click();
+      await expect(appModal.locator("#pinned-page-tab-1")).toHaveAttribute("aria-selected", "true");
+      await expect(appModal.locator("#pinned-page-tab-1")).toContainText("Alpha");
+
+      // 5. Copy layout from sub_pocket -> opens confirm dialog because sub_desk already has tiles
+      await appModal.locator("#pinned-copy-source-select").selectOption("sub_pocket");
+      await appModal.locator("#btn-pinned-copy-from").click();
+      const confirmModal = page.locator("#latter-confirm-modal");
+      await expect(confirmModal).toBeVisible();
+      await confirmModal.locator("#btn-confirm-modal-accept").click();
+      await expect(confirmModal).toBeHidden();
+
+      await expect
+        .poll(() =>
+          ctrl.wsCalls.some(
+            (m) =>
+              m.command === "copy_pinned_from_device" &&
+              (m.payload as Record<string, unknown>)?.source_subentry_id === "sub_pocket",
+          ),
+        )
+        .toBe(true);
+      await expect(appModal.locator(".pinned-grid-tile")).toHaveCount(1);
+      await expect(appModal.locator(".pinned-grid-tile").first()).toContainText("Pocket Moon");
+      await expect(appModal.locator("#pinned-page-tab-0")).toContainText("Pocket Page");
+    }
+  });
 });

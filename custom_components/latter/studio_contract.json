@@ -1,6 +1,6 @@
 {
   "studio_contract": {
-    "studio_rev": 83,
+    "studio_rev": 84,
     "admin_ui_only_commands": [
       "set_security_pin",
       "rotate_signing_key",
@@ -62,7 +62,8 @@
       "esphome_entity_action",
       "device_action",
       "set_device_photo_pool",
-      "save_device_config"
+      "save_device_config",
+      "copy_pinned_from_device"
     ]
   },
   "ha_services": {

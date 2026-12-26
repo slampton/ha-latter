@@ -325,6 +325,7 @@ export class StudioStore implements ReactiveController, StudioStoreContext {
   appConfigModal: { open: boolean; app: ConfigurableAppId | null } = { open: false, app: null };
   pinnedActivePage = 0;
   pinnedExtraPages = 0;
+  pinnedCopySourceSubentryId = "";
   cameraConfigModal = {
     open: false,
     cameraId: "",

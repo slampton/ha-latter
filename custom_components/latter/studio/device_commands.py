@@ -22,6 +22,8 @@ from ..const import (
     CONF_DEVICE_GROUP,
     CONF_DEVICE_REMOTE_GROUP,
     CONF_MA_PLAYER_ENTITY,
+    CONF_PINNED_ITEMS,
+    CONF_PINNED_PAGE_TITLES,
     CONF_SCREENSAVER_CAMERA_ENTITY,
     CONF_SCREENSAVER_CAMERA_GRID_ENTITIES,
     CONF_SCREENSAVER_CYCLE_MINUTES,
@@ -53,10 +55,14 @@ from ..identity import device_entities
 from ..media.linking import async_refresh_ma_link, compatible_ma_player_entries
 from ..media.ma_backend import is_ma_non_speaker_entity
 from ..presence.ble_registry import normalize_uuid_hex
-from ..protocol_specs import normalize_activity_sources
+from ..protocol_specs import (
+    normalize_activity_sources,
+    normalize_pinned_items,
+    normalize_pinned_page_titles,
+)
 from ..wallpapers.models import VIRTUAL_COLLECTION_IDS
 from ..wallpapers.pools import known_collection_ids, known_wallpaper_ids
-from .payload import StudioCommandError, log_studio_event
+from .payload import StudioCommandError, log_studio_event, resolve_target_coordinator
 from .schema_helpers import (
     non_bool_int as _non_bool_int,
     non_bool_number as _non_bool_number,
@@ -675,6 +681,66 @@ async def _cmd_set_device_photo_pool(
             coordinator.async_notify_listeners()
 
 
+async def _cmd_copy_pinned_from_device(
+    hass: HomeAssistant,
+    coordinator: LatterCoordinator | None,
+    body: dict[str, Any],
+    _global_cfg: dict[str, Any],
+    _extra: dict[str, Any],
+) -> None:
+    if coordinator is None:
+        raise StudioCommandError("not_found", "Device required")
+    if coordinator.is_ble_tag:
+        raise StudioCommandError(
+            "not_supported",
+            f"{coordinator.device_title} is a BLE tag and does not support pinned shortcuts",
+        )
+    source_subentry_id = str(body.get("source_subentry_id") or "").strip()
+    if not source_subentry_id or source_subentry_id == coordinator.subentry_id:
+        raise StudioCommandError(
+            "invalid_target",
+            "Choose a different Latter display to copy pinned shortcuts from",
+        )
+    source_coord = resolve_target_coordinator(hass, source_subentry_id)
+    if source_coord is None or source_coord.is_ble_tag:
+        raise StudioCommandError(
+            "invalid_target",
+            f"Source Device '{source_subentry_id}' is not a valid Latter display",
+        )
+    expected_rev = body.get("expected_config_rev")
+    async with coordinator.config_lock:
+        if (
+            expected_rev is not None
+            and int(expected_rev) != coordinator.device_config_rev
+        ):
+            raise StudioCommandError(
+                "conflict",
+                "Settings changed in another session; refreshed latest state.",
+            )
+        copied_items = normalize_pinned_items(
+            source_coord.pinned_items, strict=False
+        )
+        copied_titles = normalize_pinned_page_titles(
+            source_coord.pinned_page_titles, strict=False
+        )
+        current = coordinator.device_data
+        merged: dict[str, Any] = {
+            **current,
+            CONF_PINNED_ITEMS: copied_items,
+            CONF_PINNED_PAGE_TITLES: copied_titles,
+        }
+        _strip_global_keys_from_device_cfg(merged)
+        if merged != current:
+            coordinator.update_device_config(merged, defer_apply=True)
+            await coordinator.async_apply_options()
+    log_studio_event(
+        hass,
+        "INFO",
+        coordinator.device_slug,
+        f"Copied Pinned layout ({len(copied_items)} tiles) from '{source_coord.device_slug}' to '{coordinator.device_slug}'",
+    )
+
+
 DEVICE_COMMAND_SCHEMAS: dict[str, vol.Schema] = {
     "save_device_config": _schema({
         vol.Optional("config"): dict,
@@ -697,6 +763,10 @@ DEVICE_COMMAND_SCHEMAS: dict[str, vol.Schema] = {
         vol.Optional("shuffle"): vol.Any(bool, None),
         vol.Optional("expected_config_rev"): vol.Any(_non_bool_int, None),
     }),
+    "copy_pinned_from_device": _schema({
+        vol.Optional("source_subentry_id"): vol.Any(_str_cap(128), None),
+        vol.Optional("expected_config_rev"): vol.Any(_non_bool_int, None),
+    }),
 }
 
 DEVICE_COMMAND_HANDLERS: dict[str, CommandHandler] = {
@@ -704,6 +774,7 @@ DEVICE_COMMAND_HANDLERS: dict[str, CommandHandler] = {
     "device_action": _cmd_device_action,
     "esphome_entity_action": _cmd_esphome_entity_action,
     "set_device_photo_pool": _cmd_set_device_photo_pool,
+    "copy_pinned_from_device": _cmd_copy_pinned_from_device,
 }
 
 __all__ = [
@@ -711,6 +782,7 @@ __all__ = [
     "DEVICE_COMMAND_SCHEMAS",
     "MAX_PHOTO_POOL_IDS",
     "CommandHandler",
+    "_cmd_copy_pinned_from_device",
     "_cmd_device_action",
     "_cmd_esphome_entity_action",
     "_cmd_save_device_config",

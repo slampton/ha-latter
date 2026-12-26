@@ -447,12 +447,14 @@ def test_protocol_specs_world_clocks_alarms_shortcuts_and_prefs() -> None:
             protocol_specs.normalize_shortcut_accent(f" {accent_tok.upper()} ")
             == accent_tok
         )
-    assert protocol_specs.normalize_shortcut_accent("purple", strict=False) == ""
-    assert protocol_specs.normalize_shortcut_accent(0, strict=False) == ""
-    with pytest.raises(ValueError, match="Unknown shortcut accent"):
-        protocol_specs.normalize_shortcut_accent("purple", strict=True)
-    with pytest.raises(ValueError, match="Unknown shortcut accent"):
-        protocol_specs.normalize_shortcut_accent(0, strict=True)
+    assert protocol_specs.normalize_shortcut_accent(" #38bdf8 ") == "#38BDF8"
+    assert protocol_specs.normalize_shortcut_accent("#a1b2c3") == "#A1B2C3"
+    for bad_accent in ("purple", 0, "#abc", "#GGGGGG", "38bdf8", "#1234567"):
+        assert (
+            protocol_specs.normalize_shortcut_accent(bad_accent, strict=False) == ""
+        )
+        with pytest.raises(ValueError, match="Unknown shortcut accent"):
+            protocol_specs.normalize_shortcut_accent(bad_accent, strict=True)
 
     # Non-strict & strict shortcut item normalization branches
     assert (
@@ -547,6 +549,15 @@ def test_protocol_specs_world_clocks_alarms_shortcuts_and_prefs() -> None:
 
     dup_item = {"kind": "entity", "target": "light.desk", "action": "toggle"}
     assert len(protocol_specs.normalize_pinned_items([dup_item, dup_item])) == 1
+    placed_dup = [
+        {**dup_item, "page": 0, "col": 0, "row": 0, "accent": "#38bdf8"},
+        {**dup_item, "page": 0, "col": 1, "row": 0, "accent": "#38BDF8"},
+    ]
+    norm_placed_dup = protocol_specs.normalize_pinned_items(placed_dup, strict=True)
+    assert len(norm_placed_dup) == 2
+    assert norm_placed_dup[0]["accent"] == "#38BDF8"
+    wire_recs = protocol_policy.shortcut_records(norm_placed_dup)
+    assert wire_recs[0][8] == "#38BDF8"
 
     many_dock = [
         {"kind": "entity", "target": f"switch.s{i}", "action": "toggle"}

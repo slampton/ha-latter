@@ -1,6 +1,6 @@
 // AUTO-GENERATED FROM protocol_v1.json + studio_contract.json BY tools/gen_studio_schema.py — DO NOT EDIT MANUALLY.
 
-export const STUDIO_REV = 83;
+export const STUDIO_REV = 84;
 
 export const ALLOWED_DEVICE_ACTIONS: ReadonlyArray<string> = [
   "restart",
@@ -61,6 +61,7 @@ export const DEVICE_WS_COMMAND_LIST = [
   "device_action",
   "set_device_photo_pool",
   "save_device_config",
+  "copy_pinned_from_device",
 ] as const;
 
 export type DeviceWsCommand = (typeof DEVICE_WS_COMMAND_LIST)[number];
