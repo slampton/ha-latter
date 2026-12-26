@@ -192,7 +192,6 @@ _SIMPLE_STATE_LABELS: Final[dict[str, dict[str, str]]] = {
     "media_player": {
         "playing": "Playing",
         "paused": "Paused",
-        "idle": "Idle",
         "off": "Off",
         "buffering": "Buffering",
     },

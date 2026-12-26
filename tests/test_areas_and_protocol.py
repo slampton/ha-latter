@@ -498,11 +498,11 @@ def test_protocol_specs_world_clocks_alarms_shortcuts_and_prefs() -> None:
     )
     with pytest.raises(ValueError, match="Unsupported shortcut entity domain"):
         protocol_specs.normalize_shortcut_item(
-            {"kind": "entity", "target": "sensor.temp"}, is_dock=False, strict=True
+            {"kind": "entity", "target": "zone.home"}, is_dock=False, strict=True
         )
     assert (
         protocol_specs.normalize_shortcut_item(
-            {"kind": "entity", "target": "sensor.temp"}, is_dock=False, strict=False
+            {"kind": "entity", "target": "zone.home"}, is_dock=False, strict=False
         )
         is None
     )
@@ -1652,23 +1652,47 @@ async def test_areas_telemetry_listeners_fallback_debounce_and_shortcuts(
         await hass.async_block_till_done()
         assert sc_spy.call_count == 0
 
-        # Non-visual attribute change (same state, icon, friendly_name) -> ignored at lines 714-722
+        # Non-visual attribute change (same state, icon, friendly_name, watched attrs) -> ignored
         hass.states.async_set(
             "light.shortcut_lamp",
             "on",
-            {"friendly_name": "Kitchen Lamp", "icon": "mdi:lamp", "brightness": 200},
+            {
+                "friendly_name": "Kitchen Lamp",
+                "icon": "mdi:lamp",
+                "brightness": 100,
+                "effect": "rainbow",
+            },
         )
         await hass.async_block_till_done()
         assert sc_spy.call_count == 0
 
-        # State change -> notifies coordinator at line 723
+        # Watched value_text attribute change (brightness %) -> notifies coordinator
         hass.states.async_set(
             "light.shortcut_lamp",
-            "off",
-            {"friendly_name": "Kitchen Lamp", "icon": "mdi:lamp", "brightness": 200},
+            "on",
+            {
+                "friendly_name": "Kitchen Lamp",
+                "icon": "mdi:lamp",
+                "brightness": 200,
+                "effect": "rainbow",
+            },
         )
         await hass.async_block_till_done()
         assert sc_spy.call_count == 1
+
+        # State change -> notifies coordinator
+        hass.states.async_set(
+            "light.shortcut_lamp",
+            "off",
+            {
+                "friendly_name": "Kitchen Lamp",
+                "icon": "mdi:lamp",
+                "brightness": 200,
+                "effect": "rainbow",
+            },
+        )
+        await hass.async_block_till_done()
+        assert sc_spy.call_count == 2
 
     # 4. Non-indexed Area listener fallback (lines 642-676, 686) & debounced slot push (lines 744-749)
     global_cfg[CONF_AREA_ILLUMINANCE_CONFIG] = {}
@@ -1969,8 +1993,11 @@ async def test_pinned_inspector_hydration_and_noop_shortcut_actions(
             )
             assert push_mock.await_count == 0
 
-        # 2) `shortcut_action` with `none` or `inspect` returns cleanly without calling HA services
-        with patch.object(hass.services, "async_call", new=AsyncMock()) as svc_mock:
+        # 2) `shortcut_action` with `none` or `inspect` returns cleanly without executing HA actions
+        with patch(
+            "custom_components.latter.services.rpc_dispatcher._async_execute_area_action_with_alarm_lockout",
+            new=AsyncMock(),
+        ) as exec_mock:
             await async_dispatch_bound_rpc(
                 hass,
                 coord,
@@ -1983,6 +2010,6 @@ async def test_pinned_inspector_hydration_and_noop_shortcut_actions(
                 "shortcut_action",
                 {"entity_id": "climate.main_zone", "action": "inspect"},
             )
-            assert svc_mock.await_count == 0
+            assert exec_mock.await_count == 0
     finally:
         assert await hass.config_entries.async_unload(entry.entry_id) is True

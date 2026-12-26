@@ -791,10 +791,10 @@ class TestShortcutsProtocolAndPolicy(unittest.TestCase):
         self.assertEqual(parts0[:5], ["v1", "777", "1", "0", "2"])
         self.assertEqual(parts1[:5], ["v1", "777", "1", "1", "2"])
         dock_wire_rows = parts0[5].split("\x1e")
-        self.assertEqual(dock_wire_rows[0], "route|app:pinned||||0|-1|||||||")
+        self.assertEqual(dock_wire_rows[0], "route|app:pinned||||0|-1||||||||")
         self.assertEqual(
             dock_wire_rows[1],
-            "entity|scene.movie_night|turn_on|Movie|mdi:movie-open|1|-1|inverted|gold|||||",
+            "entity|scene.movie_night|turn_on|Movie|mdi:movie-open|1|-1|inverted|gold||||||",
         )
         self.assertEqual(parts1[5], "")
         self.assertEqual(parts0[6], "25")
@@ -803,11 +803,11 @@ class TestShortcutsProtocolAndPolicy(unittest.TestCase):
         self.assertEqual(len(pinned_wire_rows0), 18)
         self.assertEqual(
             pinned_wire_rows0[0],
-            "entity|switch.zone_0|toggle|Zone 0|mdi:toggle-switch|0|0|inverted|red|||||",
+            "entity|switch.zone_0|toggle|Zone 0|mdi:toggle-switch|0|0|inverted|red||||||",
         )
         self.assertEqual(
             pinned_wire_rows0[1],
-            "entity|switch.zone_1|toggle|Zone 1|mdi:toggle-switch|0|1|||0|1|0|2|",
+            "entity|switch.zone_1|toggle|Zone 1|mdi:toggle-switch|0|1|||0|1|0|2||",
         )
         self.assertEqual(len(parts1[7].split("\x1e")), 7)
         self.assertEqual(parts0[8], "0|Favorites\x1e2|Office")

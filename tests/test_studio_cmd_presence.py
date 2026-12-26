@@ -818,6 +818,9 @@ async def test_copy_pinned_from_device_and_custom_hex_accent(
     )
     await hass.async_block_till_done()
 
+    # async_add_subentry reloads the config entry and replaces entry.runtime_data
+    sys_obj = entry.runtime_data
+    src = sys_obj.coordinators["sub_pocket"]
     dst = sys_obj.coordinators["sub_desk_two"]
     tag = sys_obj.coordinators["sub_tag"]
     conn = make_ws_connection(hass)

@@ -462,6 +462,7 @@ class TestRecordsFields(unittest.TestCase):
             "row",
             "col_span",
             "row_span",
+            "value_text",
         ]
         self.assertEqual(self.layout("shortcuts", "dock_items"), expected_layout)
         self.assertEqual(self.layout("shortcuts", "pinned_items"), expected_layout)
@@ -493,6 +494,7 @@ class TestRecordsFields(unittest.TestCase):
                     "row": 0,
                     "col_span": 2,
                     "row_span": 3,
+                    "value_text": "75%",
                 },
                 {
                     "kind": "route",
@@ -509,9 +511,9 @@ class TestRecordsFields(unittest.TestCase):
         self.assertEqual(
             list(recs),
             [
-                ("route", "weather:moon", "", "Moon", "mdi:moon-waning-crescent", "0", "-1", "inverted", "primary", "", "", "", "", ""),
-                ("entity", "light.desk", "toggle", "Desk", "mdi:lamp", "1", "1", "", "orange", "1", "2", "0", "2", "3"),
-                ("route", "app:music", "", "Music", "", "0", "-1", "", "", "", "", "", "", ""),
+                ("route", "weather:moon", "", "Moon", "mdi:moon-waning-crescent", "0", "-1", "inverted", "primary", "", "", "", "", "", ""),
+                ("entity", "light.desk", "toggle", "Desk", "mdi:lamp", "1", "1", "", "orange", "1", "2", "0", "2", "3", "75%"),
+                ("route", "app:music", "", "Music", "", "0", "-1", "", "", "", "", "", "", "", ""),
             ],
         )
         title_recs = protocol_policy.pinned_page_title_records(
@@ -600,7 +602,12 @@ class TestAbsentValues(unittest.TestCase):
         self.assertIn("empty string", spec["absent_value"])
         state = next(f for f in spec["domains"]["active_media"]["fields"] if f["name"] == "state")
         self.assertIn("buffering", state["description"])
-        self.assertNotRegex(json.dumps(spec["domains"]), r'\b(NONE|none)\b(?![,)])')
+        # Allow the explicit shortcut tap-action token ("action may be none") while still
+        # forbidding absent-value "none"/"NONE" placeholders anywhere else in domain specs.
+        domains_json = json.dumps(spec["domains"]).replace(
+            "action may be none", "action may be display-only"
+        )
+        self.assertNotRegex(domains_json, r'\b(NONE|none)\b(?![,)])')
 
     def test_no_placeholders_in_payload_sources(self) -> None:
         for name in self.SOURCES:
