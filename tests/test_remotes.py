@@ -88,6 +88,7 @@ def _make_fake_coord(
         schedule_persist_runtime_state=MagicMock(),
         async_notify_listeners=MagicMock(),
         schedule_debounced_notify=MagicMock(),
+        invalidate_domains=MagicMock(),
         replace_area_listener_unsubs=MagicMock(),
         replace_area_debounce_unsub=MagicMock(),
     )
@@ -766,13 +767,29 @@ async def test_telemetry_bind_remotes_tracks_volume_override_targets() -> None:
     assert coord.cached_remote_payload is not None
     coord.schedule_debounced_notify.assert_not_called()
 
-    # Volume change on override target invalidates cached_remote_payload and schedules debounced notify
+    # Volume change on override target invalidates remote_config and pushes immediately
     on_remote_event(
         Event(
             "state_changed",
             {
                 "entity_id": "media_player.marantz_avr",
                 "old_state": State("media_player.marantz_avr", "on", {"volume_level": 0.40}),
+                "new_state": State("media_player.marantz_avr", "on", {"volume_level": 0.55}),
+            },
+        )
+    )
+    coord.invalidate_domains.assert_called_once_with(
+        "remote_config", persist=False, immediate=True
+    )
+    coord.schedule_debounced_notify.assert_not_called()
+
+    # Non-volume state change still clears cache and schedules debounced notify
+    on_remote_event(
+        Event(
+            "state_changed",
+            {
+                "entity_id": "media_player.marantz_avr",
+                "old_state": State("media_player.marantz_avr", "off", {"volume_level": 0.55}),
                 "new_state": State("media_player.marantz_avr", "on", {"volume_level": 0.55}),
             },
         )

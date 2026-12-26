@@ -148,14 +148,18 @@ async def test_rpc_media_volume_parity_and_empty_speaker_guard() -> None:
             RPC_MEDIA_VOLUME,
             {"action": "set", "volume_level": 68},
         )
-        vol_mock.assert_awaited_with(hass, "media_player.avr", "set", volume_pct=68.0)
+        vol_mock.assert_awaited_with(
+            hass, "media_player.avr", "set", volume_pct=68.0, serialize=True
+        )
 
         await dispatcher.async_dispatch(
             _make_coord(active_speaker="media_player.tv"),
             RPC_MEDIA_VOLUME,
             {"action": "up", "volume_level": -10},
         )
-        vol_mock.assert_awaited_with(hass, "media_player.tv", "up", volume_pct=None)
+        vol_mock.assert_awaited_with(
+            hass, "media_player.tv", "up", volume_pct=None, serialize=True
+        )
 
 
 @pytest.mark.parametrize(
