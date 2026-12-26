@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 import logging
 from typing import Any, Final
-from urllib.parse import urlencode
 
 from homeassistant.const import (
     ATTR_ENTITY_ID,
@@ -23,12 +22,12 @@ from homeassistant.helpers.event import async_track_state_change_event
 
 from ..const import DOMAIN
 from ..hub_registry import get_area_state_index, iter_coordinators, peek_domain_data
+from ..protocol_codec import parse_float
 from .browse import async_lookup_ma_track_uri
 from .linking import (
     interpolate_speaker_position,
     is_music_assistant_player,
     resolve_ma_counterpart_entity,
-    safe_float,
 )
 from .ma_backend import (
     async_fetch_native_get_queue_dict,
@@ -114,7 +113,7 @@ async def _async_query_ma_queue_for_resume(
         else ""
     )
     album_ref = _extract_queue_entry_album_ref(cur_item)
-    pos = safe_float(q_data.get("elapsed_time"), safe_float(last_media_position, 0.0))
+    pos = parse_float(q_data.get("elapsed_time"), parse_float(last_media_position, 0.0))
     items_cand = q_data.get("queue_items")
     if isinstance(items_cand, list):
         list_uris = [u for u in (_extract_queue_entry_uri(x) for x in items_cand) if u]
@@ -744,11 +743,14 @@ async def _async_speak_tts_on_fallbacks(
     ]
     other_speakers = [s for s in fallback_speakers if s not in ma_speakers]
     if ma_speakers and hass.services.has_service("music_assistant", "play_announcement"):
-        tts_url = f"media-source://tts/{eff_tts}?{urlencode({'message': message, 'cache': 'true'})}"
         await hass.services.async_call(
             "music_assistant",
             "play_announcement",
-            {ATTR_ENTITY_ID: ma_speakers, "url": tts_url},
+            {
+                ATTR_ENTITY_ID: ma_speakers,
+                "message": message,
+                "tts_entity_id": eff_tts,
+            },
             blocking=blocking,
         )
     else:

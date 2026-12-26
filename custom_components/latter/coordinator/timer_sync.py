@@ -48,9 +48,6 @@ def resolve_bound_timer_list_entity(
 def _extract_created_timer_id(resp: Any, tl_entity: str) -> str:
     if not isinstance(resp, Mapping):
         return ""
-    direct = resp.get("timer_id")
-    if isinstance(direct, str) and direct.strip():
-        return direct.strip()
     scoped = resp.get(tl_entity)
     if isinstance(scoped, Mapping):
         nested = scoped.get("timer_id")
@@ -62,10 +59,8 @@ def _extract_created_timer_id(resp: Any, tl_entity: str) -> str:
 def _extract_timer_ids(resp: Any, tl_entity: str) -> list[str]:
     if not isinstance(resp, Mapping):
         return []
-    raw_timers: Any = resp.get("timers")
-    if not isinstance(raw_timers, list):
-        scoped = resp.get(tl_entity)
-        raw_timers = scoped.get("timers") if isinstance(scoped, Mapping) else None
+    scoped = resp.get(tl_entity)
+    raw_timers = scoped.get("timers") if isinstance(scoped, Mapping) else None
     if not isinstance(raw_timers, list):
         return []
     out: list[str] = []
@@ -104,6 +99,7 @@ async def _async_start_timer(
     clean_name = name.strip()
     if clean_name:
         payload["name"] = clean_name
+    start_boot_id = coord.last_boot_id
     try:
         resp = await coord.hass.services.async_call(
             TIMER_LIST_DOMAIN,
@@ -121,7 +117,7 @@ async def _async_start_timer(
         )
         return
     created_id = _extract_created_timer_id(resp, tl_entity)
-    if created_id:
+    if created_id and not coord.is_cleaned_up and coord.last_boot_id == start_boot_id:
         coord.slot_timer_ids[slot] = created_id
 
 
@@ -160,7 +156,7 @@ async def _async_mutate_timer(
             TIMER_LIST_DOMAIN, svc_name, payload, blocking=True
         )
     except ServiceValidationError as err:
-        if getattr(err, "translation_key", "") == "timer_not_found":
+        if err.translation_key == "timer_not_found":
             _evict_slot_timer_id(coord, slot, eff_id)
         _LOGGER.debug(
             "timer_list.%s ignored for %s (%s, id=%s): %s",

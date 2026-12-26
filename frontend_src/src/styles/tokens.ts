@@ -520,7 +520,8 @@ export const FORCED_COLORS_STYLES = css`
       outline: 2px dashed Highlight;
       border-color: Highlight;
     }
-    .pinned-grid-tile.tile-accent-custom {
+    .pinned-grid-tile.tile-accent-custom,
+    .shortcut-icon-badge.accent-custom {
       border-color: CanvasText;
     }
     .pinned-screen-pip.active {

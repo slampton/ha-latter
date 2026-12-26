@@ -30,11 +30,10 @@ from ..hub_registry import (
     get_area_state_index,
     is_media_position_only_tick,
     is_volume_or_mute_changed,
-    peek_domain_data,
     peek_global_config,
     resolve_entity_display_name,
 )
-from ..media.playback import resolve_volume_half_step_cap
+from ..media.playback import handle_volume_state_change
 from ..protocol_codec import (
     AREA_CLIMATES_MAX_RECORDS,
     CAMERAS_MAX_RECORDS,
@@ -67,8 +66,8 @@ from .curation import (
 from .registry import (
     apply_ambient_light_deadband,
     apply_ha_display_precision,
-    area_illuminance_sensor_choices,
     area_illuminance_settings,
+    is_illuminance_sensor,
     latter_bound_esphome_device_ids,
     resolve_active_area_entry,
     resolve_area_ambient_light,
@@ -89,9 +88,8 @@ __all__ = [
 _AREA_CACHE_TTL_S: Final = 0.15
 _AREA_DEBOUNCE_S: Final = 0.25
 _RELEVANT_AREA_SENSOR_CLASSES: Final[frozenset[str]] = frozenset(
-    {"temperature", "humidity", "illuminance", "battery"}
+    {"temperature", "humidity", "battery"}
 )
-_RELEVANT_AREA_SENSOR_UNITS: Final[frozenset[str]] = frozenset({"lx", "lux", "fc"})
 
 
 def _is_relevant_area_sensor(
@@ -106,12 +104,10 @@ def _is_relevant_area_sensor(
     st = hass.states.get(entity_id)
     if st is None:
         return False
-    attrs = st.attributes
-    dev_class = str(attrs.get("device_class") or "").strip().lower()
+    dev_class = str(st.attributes.get("device_class") or "").strip().lower()
     if dev_class in _RELEVANT_AREA_SENSOR_CLASSES:
         return True
-    unit = str(attrs.get("unit_of_measurement") or "").strip().lower()
-    return unit in _RELEVANT_AREA_SENSOR_UNITS
+    return is_illuminance_sensor(st, er.async_get(hass).async_get(entity_id))
 
 
 def _is_area_control_change(changed_eid: str) -> bool:
@@ -694,59 +690,25 @@ def _build_active_area_listener(
     lux_ent = str(
         area_illuminance_settings(coordinator.hass, listen_area_id)["entity_id"]
     )
-    if idx.started:
 
-        @callback
-        def _on_indexed_area_change(changed_eid: str) -> None:
-            if changed_eid.startswith("sensor."):
-                if _is_relevant_area_sensor(coordinator.hass, changed_eid, lux_ent):
-                    _invalidate_area_domain(coordinator)
-                return
-            if _is_area_control_change(changed_eid):
-                schedule_area_push()
-
-        unsubs_area.append(
-            idx.register_area_listener(listen_area_id, _on_indexed_area_change)
-        )
-    else:
-
-        @callback
-        def _on_area_entity_event(event: Event[EventStateChangedData]) -> None:
-            if is_media_position_only_tick(
-                event.data.get("old_state"), event.data.get("new_state")
-            ):
-                return
+    @callback
+    def _on_indexed_area_change(changed_eid: str) -> None:
+        if changed_eid.startswith("sensor."):
+            if _is_relevant_area_sensor(coordinator.hass, changed_eid, lux_ent):
+                _invalidate_area_domain(coordinator)
+            return
+        if _is_area_control_change(changed_eid):
             schedule_area_push()
 
-        area_items = get_area_entities(
-            coordinator.hass,
-            area_id=listen_area_id,
-            domain_filter="all",
-            local_speaker=coordinator.local_speaker,
-        )
-        tracked_ids = [str(it["id"]) for it in area_items if it.get("id")]
-        if tracked_ids:
-            unsubs_area.append(
-                async_track_state_change_event(
-                    coordinator.hass, tracked_ids, _on_area_entity_event
-                )
-            )
-        if lux_ent in ("auto", "average"):
-            fallback_lux = [
-                str(c["entity_id"])
-                for c in area_illuminance_sensor_choices(
-                    coordinator.hass, listen_area_id
-                )
-                if c.get("entity_id")
-            ]
-            if fallback_lux:
-                unsubs_area.append(
-                    async_track_state_change_event(
-                        coordinator.hass, fallback_lux, _on_lux_or_sensor_event
-                    )
-                )
+    unsubs_area.append(
+        idx.register_area_listener(listen_area_id, _on_indexed_area_change)
+    )
 
-    if lux_ent not in ("auto", "average", "disabled") and lux_ent.startswith("sensor."):
+    if (
+        lux_ent not in ("auto", "average", "disabled")
+        and lux_ent.startswith("sensor.")
+        and resolve_entity_area_id(coordinator.hass, lux_ent) != listen_area_id
+    ):
         unsubs_area.append(
             async_track_state_change_event(
                 coordinator.hass, [lux_ent], _on_lux_or_sensor_event
@@ -834,12 +796,7 @@ def bind_coordinator_area_listeners(coordinator: Any) -> None:
             if coordinator.on_area_changed_push_slots is not None:
                 coro = coordinator.on_area_changed_push_slots(coordinator)
                 task_name = f"latter_area_slots_{coordinator.device_slug}"
-                if hasattr(coordinator, "create_background_task"):
-                    coordinator.create_background_task(coro, task_name)
-                else:
-                    coordinator.entry.async_create_background_task(
-                        coordinator.hass, coro, task_name
-                    )
+                coordinator.create_background_task(coro, task_name)
 
         coordinator.replace_area_debounce_unsub(
             async_call_later(coordinator.hass, _AREA_DEBOUNCE_S, _push_area_update)
@@ -889,20 +846,7 @@ def bind_coordinator_area_listeners(coordinator: Any) -> None:
             return
         if is_volume_or_mute_changed(old_st, new_st):
             changed_eid = str(event.data.get("entity_id") or "")
-            domain_data = peek_domain_data(coordinator.hass)
-            was_known = bool(
-                domain_data is not None
-                and changed_eid in domain_data.half_step_volume_entities
-            )
-            learned_half = (
-                not was_known
-                and resolve_volume_half_step_cap(coordinator.hass, changed_eid)
-            )
-            coordinator.invalidate_domains(
-                "remote_config",
-                persist=learned_half,
-                immediate=True,
-            )
+            handle_volume_state_change(coordinator, changed_eid, "remote_config")
             return
         coordinator.cached_remote_payload = None
         coordinator.schedule_debounced_notify()

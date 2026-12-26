@@ -16,8 +16,10 @@ import {
   PINNED_PAGE_TITLE_MAX,
 } from "../constants.js";
 import type { DeviceCapabilities, ShortcutItem } from "../types.js";
+import { sanitizeWireLabel } from "./format.js";
 
 const CUSTOM_HEX_ACCENT_RE = /^#[0-9A-Fa-f]{6}$/;
+const WCAG_CONTRAST_THRESHOLD = Math.sqrt(1.05 * 0.05) - 0.05;
 
 /**
  * Normalize an optional `#RRGGBB` custom shortcut accent color to uppercase (`""` when invalid).
@@ -35,10 +37,10 @@ export function isCustomHexAccent(accent: string | undefined | null): boolean {
 }
 
 /**
- * Compute WCAG 2.1 relative luminance and return a high-contrast foreground (`#111827` or `#ffffff`)
- * for custom-colored inverted tiles and badges.
+ * Compute WCAG 2.2 relative luminance and return a high-contrast foreground (`#000000` or `#ffffff`)
+ * for custom-colored inverted tiles and badges (guaranteeing >= 4.58:1 everywhere).
  */
-export function contrastForegroundForHex(hex: string): "#111827" | "#ffffff" {
+export function contrastForegroundForHex(hex: string): "#000000" | "#ffffff" {
   const clean = normalizeCustomHexAccent(hex);
   if (!clean) return "#ffffff";
   const toLinear = (channel8: number): number => {
@@ -49,7 +51,7 @@ export function contrastForegroundForHex(hex: string): "#111827" | "#ffffff" {
   const g = toLinear(Number.parseInt(clean.slice(3, 5), 16));
   const b = toLinear(Number.parseInt(clean.slice(5, 7), 16));
   const luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-  return luminance > 0.179 ? "#111827" : "#ffffff";
+  return luminance > WCAG_CONTRAST_THRESHOLD ? "#000000" : "#ffffff";
 }
 
 /**
@@ -165,9 +167,57 @@ function rectsOverlap(
 }
 
 /**
+ * Compute UI scale factor in milli-units matching firmware `state_tile_grid.h:core_ui_scale_milli_for()`.
+ */
+export function coreUiScaleMilliFor(
+  width: number,
+  height: number,
+  ppi = 266,
+  viewScalePct = 0,
+  isStationary = false,
+): number {
+  const effPpi = ppi > 50 ? Math.trunc(ppi) : 266;
+  const effVs = viewScalePct > 0 ? Math.trunc(viewScalePct) : isStationary ? 145 : 100;
+  const sMin = isStationary || effVs >= 120 ? 900 : 760;
+  const rawS = Math.trunc((effPpi * effVs * 10 + 133) / 266);
+  const minDim = width > 120 && height > 120 ? Math.min(width, height) : 0;
+  const vpFloor =
+    isStationary && minDim > 0 ? Math.trunc((minDim * 1000 + 260) / 520) : 0;
+  return Math.max(rawS, sMin, vpFloor);
+}
+
+/**
+ * Compute fallback `(cols, rows)` from screen dimensions matching firmware `state_tile_grid.h`
+ * and backend `protocol_specs.py:tile_grid_dims_for_screen()`.
+ */
+export function tileGridDimsForScreen(
+  width: number,
+  height: number,
+  isRound: boolean,
+  ppi = 266,
+  viewScalePct = 0,
+  isStationary = false,
+): DeviceGridDims {
+  const s = coreUiScaleMilliFor(width, height, ppi, viewScalePct, isStationary);
+  const wDp = Math.trunc((width * 1000 + Math.trunc(s / 2)) / s);
+  const hDp = Math.trunc((height * 1000 + Math.trunc(s / 2)) / s);
+  if (isRound) {
+    return { cols: 2, rows: height < 400 || hDp < 400 ? 2 : 3 };
+  }
+  const cols =
+    wDp >= 800 || (width >= 800 && height >= 480)
+      ? 4
+      : width >= 600 && height >= 600
+        ? 3
+        : 2;
+  const rows = width >= 800 && height < 540 ? 2 : 3;
+  return { cols, rows };
+}
+
+/**
  * Resolve adaptive Pinned grid dimensions (`cols × rows`) from Device capabilities.
- * Prefers explicit `grid_cols`/`grid_rows`, else falls back on display shape & screen width,
- * defaulting to `2 × 3`.
+ * Prefers explicit `grid_cols`/`grid_rows`, else delegates to `tileGridDimsForScreen()`,
+ * defaulting to `480×480` (`2 × 3`).
  */
 export function resolveDeviceGridDims(caps?: DeviceCapabilities): DeviceGridDims {
   const explicitCols =
@@ -179,23 +229,30 @@ export function resolveDeviceGridDims(caps?: DeviceCapabilities): DeviceGridDims
     return { cols: explicitCols, rows: explicitRows };
   }
 
-  let fallbackCols = 2;
-  const fallbackRows = 3;
-  if (caps?.is_round === true) {
-    fallbackCols = 2;
-  } else if (typeof caps?.screen_w === "number" && Number.isFinite(caps.screen_w) && caps.screen_w > 0) {
-    if (caps.screen_w >= 1000) {
-      fallbackCols = 4;
-    } else if (caps.screen_w >= 640) {
-      fallbackCols = 3;
-    } else {
-      fallbackCols = 2;
-    }
-  }
+  const isRound = caps?.is_round === true;
+  const rawW =
+    typeof caps?.screen_w === "number" && Number.isFinite(caps.screen_w) && caps.screen_w > 0
+      ? Math.round(caps.screen_w)
+      : 0;
+  const rawH =
+    typeof caps?.screen_h === "number" && Number.isFinite(caps.screen_h) && caps.screen_h > 0
+      ? Math.round(caps.screen_h)
+      : 0;
+  const effW = rawW || rawH || 480;
+  const effH =
+    rawH || (isRound ? effW : effW >= 800 ? Math.round(effW * 0.6) : effW);
+  const ppi =
+    typeof caps?.ppi === "number" && Number.isFinite(caps.ppi) ? Math.trunc(caps.ppi) : 266;
+  const viewScalePct =
+    typeof caps?.view_scale_pct === "number" && Number.isFinite(caps.view_scale_pct)
+      ? Math.trunc(caps.view_scale_pct)
+      : 0;
+  const isStationary = caps?.is_stationary === true;
+  const fallback = tileGridDimsForScreen(effW, effH, isRound, ppi, viewScalePct, isStationary);
 
   return {
-    cols: explicitCols ?? fallbackCols,
-    rows: explicitRows ?? fallbackRows,
+    cols: explicitCols ?? fallback.cols,
+    rows: explicitRows ?? fallback.rows,
   };
 }
 
@@ -340,35 +397,10 @@ export function resolveDeviceScreenPreview(caps?: DeviceCapabilities): DeviceScr
  * Sanitize an optional per-page Pinned header title (`<= 24` chars, wire-delimiter-safe).
  */
 export function sanitizePinnedPageTitle(raw: unknown): string {
-  const str = String(raw ?? "");
-  let collapsed = "";
-  let prevSpace = true;
-  for (const ch of str) {
-    const code = ch.charCodeAt(0);
-    if (
-      code < 0x20 ||
-      code === 0x7f ||
-      ch === "|" ||
-      ch === "\x1e" ||
-      ch === "\x1f" ||
-      ch === " " ||
-      ch === "\t" ||
-      ch === "\r" ||
-      ch === "\n"
-    ) {
-      if (!prevSpace) {
-        collapsed += " ";
-        prevSpace = true;
-      }
-      continue;
-    }
-    collapsed += ch;
-    prevSpace = false;
-  }
-  const trimmed = collapsed.trim();
-  return trimmed.length > PINNED_PAGE_TITLE_MAX
-    ? trimmed.slice(0, PINNED_PAGE_TITLE_MAX).trimEnd()
-    : trimmed;
+  return sanitizeWireLabel(raw, {
+    maxLength: PINNED_PAGE_TITLE_MAX,
+    trimEdges: true,
+  });
 }
 
 /**

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import MagicMock, patch
 
@@ -664,8 +665,10 @@ async def test_payload_device_system_catalog_online_and_edge_branches(
     stat_coord = sys_obj.coordinators["sub_stationary"]
     probe_coord = sys_obj.coordinators["sub_probe"]
 
-    # 1. Online fallback checks on probe_coord: skip button/unavailable, connectivity off -> False, on -> True,
+    # 1. Online checks on probe_coord: unloaded runtime_data -> False (`HS-15`), then loaded -> connectivity off -> False, on -> True,
     #    then unavailable Wi-Fi sensor -> False on early conn-sensor return
+    assert payload_mod.is_coordinator_online_for_studio(hass, probe_coord) is False
+    probe_esp_entry.runtime_data = SimpleNamespace(available=True)
     assert payload_mod.is_coordinator_online_for_studio(hass, probe_coord) is False
     hass.states.async_set(
         "binary_sensor.probe_node_status", "on", {"device_class": "connectivity"}
@@ -813,5 +816,26 @@ async def test_payload_device_system_catalog_online_and_edge_branches(
     assert stat_row["area_id"] == ""
     assert stat_row["area_label"] == ""
     assert stat_row["has_assigned_area"] is False
+
+    # 9. PC-01: square display (`wallpapers == []` system dedup) still builds active thumb URLs
+    from custom_components.latter.const import DAY_NIGHT_SKY_PRESET_ID
+    from custom_components.latter.wallpapers.models import PRESET_BY_ID
+
+    ss_preset = next(
+        pid for pid, p in PRESET_BY_ID.items() if p["kind"] != "dynamic_preset"
+    )
+    wall_coord.update_device_config(
+        {
+            **wall_coord.device_data,
+            "wallpaper_source": DAY_NIGHT_SKY_PRESET_ID,
+            "screensaver_photo_source": ss_preset,
+        }
+    )
+    wall_payload = payload_mod.build_studio_state_payload(
+        hass, wall_coord, include_catalog=True
+    )
+    assert wall_payload["wallpapers"] == []
+    assert f"src={DAY_NIGHT_SKY_PRESET_ID}" in wall_payload["live"]["active_wallpaper_thumb_url"]
+    assert f"src={ss_preset}" in wall_payload["live"]["active_screensaver_photo_thumb_url"]
 
     assert await hass.config_entries.async_unload(entry.entry_id) is True

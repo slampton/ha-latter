@@ -524,8 +524,8 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
     snap.esphome = {
       sections: [
         {
-          id: "sound",
-          title: "Sound",
+          id: "actions",
+          title: "Actions",
           items: [{ entity_id: "number.desk_vol", domain: "number", name: "Vol", state: "50.0" }],
         },
       ],
@@ -590,7 +590,7 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
     assert.equal(store.currentViewId, "photos");
   });
 
-  it("constructs STUDIO_REV=84 WS payloads with snapshot-isolated saves and expected_config_rev", async () => {
+  it("constructs STUDIO_REV=85 WS payloads with snapshot-isolated saves and expected_config_rev", async () => {
     const { store, wsLog } = createHeadlessStore();
     store.applyRoute({ prefix: "/latter", path: "devices/sub_desk/overview" });
 
@@ -608,10 +608,10 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
         config: { do_not_disturb: true },
         expected_config_rev: 7,
       },
-      studio_rev: 84,
+      studio_rev: 85,
     });
 
-    // System setting save on System scope sends `subentry_id: null` + `expected_config_rev` + `studio_rev: 84`
+    // System setting save on System scope sends `subentry_id: null` + `expected_config_rev` + `studio_rev: 85`
     wsLog.length = 0;
     store.applyRoute({ prefix: "/latter", path: "system/presence" });
     store.entity.stageSystemSetting("ble_away_timeout_s", 240, undefined, 60_000);
@@ -625,7 +625,7 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
         config: { ble_away_timeout_s: 240 },
         expected_config_rev: 3,
       },
-      studio_rev: 84,
+      studio_rev: 85,
     });
     store.dismissToast();
 
@@ -2651,6 +2651,7 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
             illuminance_ambient_pct: 75,
             illuminance_dark_lux: 1,
             illuminance_bright_lux: 200,
+            illuminance_calibrated: true,
             illuminance_sensor_choices: [
               {
                 entity_id: "sensor.conservatory_lux",
@@ -3371,7 +3372,7 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
   });
 
   it("enforces System Photo Library upload contract, picker/collection pagination reset, crop bounds, and batch upload totalCount", async () => {
-    assert.equal(STUDIO_REV, 84);
+    assert.equal(STUDIO_REV, 85);
     const picker = emptyPhotoPickerModalState();
     assert.equal(picker.page, 1);
     assert.equal(picker.open, false);

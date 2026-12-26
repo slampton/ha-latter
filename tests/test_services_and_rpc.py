@@ -9,7 +9,7 @@ from typing import Any
 from unittest.mock import patch
 
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.core import Context, Event, SupportsResponse
+from homeassistant.core import Context, SupportsResponse
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import device_registry as dr, entity_registry as er, issue_registry as ir
 from homeassistant.util import dt as dt_util
@@ -1029,30 +1029,19 @@ async def test_rpc_receiver_registry_remove_state_remove_and_dispatch_error(
         await hass.async_block_till_done()
     assert "Bound RPC 'save_custom_color' from device 'pocket_assistant' failed:" in caplog.text
 
-    # 2. Fallback entity availability mode handles state removal, unknown registry action, and entity removal
+    # 2. Missing ESPHome runtime_data is treated as unavailable (HS-15; no fallback entity probes)
     esp_entry = hass.config_entries.async_get_entry(f"esp_entry_{coord.device_slug}")
     assert esp_entry is not None
     orig_rt = esp_entry.runtime_data
-    fallback_eid = f"button.{coord.device_slug}_actions_restart_device"
     try:
         esp_entry.runtime_data = None
         receiver.rebind()
-        assert receiver._tracked_avail_entity_id == fallback_eid
+        assert receiver.is_device_unavailable() is True
 
-        hass.states.async_remove(fallback_eid)
-        await hass.async_block_till_done()
-        assert receiver._tracked_avail_entity_id == fallback_eid
-
-        receiver._async_on_entity_registry_updated(
-            Event(er.EVENT_ENTITY_REGISTRY_UPDATED, {"action": "noop", "entity_id": fallback_eid})
-        )
-        assert receiver._tracked_avail_entity_id == fallback_eid
-
-        ent_reg = er.async_get(hass)
-        ent_reg.async_remove(fallback_eid)
-        await hass.async_block_till_done()
-        assert receiver._tracked_avail_entity_id is None
+        esp_entry.runtime_data = orig_rt
         assert receiver.is_device_unavailable() is False
+        fire_latter_rpc(hass, str(dev_id), "d00d", 2, "display_state", {"power_state": 0})
+        await hass.async_block_till_done()
     finally:
         esp_entry.runtime_data = orig_rt
 

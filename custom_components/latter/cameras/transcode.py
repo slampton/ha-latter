@@ -167,12 +167,14 @@ async def async_terminate_ffmpeg_process(
     timeout_s: float = _DEFAULT_PROC_TERM_TIMEOUT_S,
     *,
     kill_wait_s: float = _DEFAULT_PROC_KILL_WAIT_S,
+    already_terminated: bool = False,
 ) -> None:
     """Gracefully terminate an FFmpeg subprocess, escalating to `kill()` on timeout or cancellation."""
     if proc is None or proc.returncode is not None:
         return
     try:
-        proc.terminate()
+        if not already_terminated:
+            proc.terminate()
         await asyncio.wait_for(proc.wait(), timeout=timeout_s)
     except TimeoutError:
         with contextlib.suppress(ProcessLookupError, OSError):
@@ -934,7 +936,7 @@ class CameraIngest:
     restart_event: asyncio.Event = field(default_factory=asyncio.Event)
     _task: asyncio.Task[Any] | None = None
     idle_task: asyncio.Task[None] | None = None
-    prime_task: asyncio.Task[None] | None = None
+    prime_tasks: set[asyncio.Task[None]] = field(default_factory=set)
     idle_since: float = 0.0
     proc: asyncio.subprocess.Process | None = None
     sem_acquired: bool = False

@@ -10,7 +10,7 @@ from homeassistant.util import slugify
 
 from ..areas.registry import apply_ha_display_precision
 from ..hub_registry import resolve_entity_display_name
-from ..identity import device_entities, esphome_node_name, get_bound_esphome_device
+from ..identity import device_entities, device_mac, esphome_node_name, get_bound_esphome_device
 
 ASSIST_SATELLITE_TRANSLATION_KEYS: Final[frozenset[str]] = frozenset(
     {"pipeline", "pipeline_n", "vad_sensitivity", "wake_word", "wake_word_n"}
@@ -150,9 +150,7 @@ def _build_esphome_device_meta(
         dev_name = str(dev.name_by_user or dev.name or device_slug)
         dev_meta["model"] = str(dev.model or "ESPHome Node")
         dev_meta["sw_version"] = str(dev.sw_version or "")
-        for _ctype, cval in dev.connections:
-            dev_meta["mac"] = str(cval)
-            break
+        dev_meta["mac"] = device_mac(dev)
     return dev_meta, dev_name
 
 

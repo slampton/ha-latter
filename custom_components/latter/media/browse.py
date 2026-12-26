@@ -18,11 +18,10 @@ from ..hub_registry import (
     peek_domain_data,
     resolve_entity_display_name,
 )
+from ..protocol_codec import parse_opt_float, parse_round_int
 from .linking import (
     resolve_local_ma_speaker_ids,
     resolve_ma_counterpart_entity,
-    safe_int,
-    safe_opt_float,
 )
 from .lyrics import (
     browse_track_bio,
@@ -331,12 +330,12 @@ def _speaker_volume_and_grouping(
 ) -> tuple[int, bool]:
     """Return `(volume_pct_or_neg1, supports_grouping)` for a speaker row."""
     ma_st = hass.states.get(local_ma) if (is_local and local_ma and local_ma != state_obj.entity_id) else None
-    vol_val = safe_opt_float(state_obj.attributes.get("volume_level"))
+    vol_val = parse_opt_float(state_obj.attributes.get("volume_level"))
     if vol_val is None and ma_st is not None:
-        vol_val = safe_opt_float(ma_st.attributes.get("volume_level"))
+        vol_val = parse_opt_float(ma_st.attributes.get("volume_level"))
     vol_pct = max(0, min(100, round(vol_val * 100.0))) if vol_val is not None else -1
 
-    feats = safe_int(
+    feats = parse_round_int(
         (ma_st.attributes.get("supported_features") if ma_st is not None else None)
         or state_obj.attributes.get("supported_features"),
         0,
@@ -874,8 +873,8 @@ async def async_browse_media_items(
             hass,
             speaker,
             current_title,
-            limit=max(1, safe_int(limit, 50)),
-            offset=max(0, safe_int(offset, 0)),
+            limit=max(1, parse_round_int(limit, 50)),
+            offset=max(0, parse_round_int(offset, 0)),
         )
 
     config_entry_id = get_ma_config_entry_id(hass)

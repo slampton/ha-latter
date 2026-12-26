@@ -25,7 +25,7 @@ Latter spans **8 Home Assistant platforms** ([`sensor.py`](../../custom_componen
 | `light.<slug>_screen` | `light` (`brightness`, `config`) | Live (`radio_connected`) | `on` / `off`, `1–100%` *(display devices)* | Event-driven via `display_state` RPC; `light.turn_on` / `light.turn_off` wakes the screen, adjusts backlight brightness, or turns the panel off (`EntityCategory.CONFIG` keeps it out of Area/Lights dashboards, Assist, and Area `light.turn_off`) |
 | `switch.<slug>_screensaver` | `switch` (`config`) | Live (`radio_connected`) | `on` / `off` *(display devices)* | Reflects active ambient screensaver (`display_state` RPC); toggles `activate_screensaver` / `deactivate_screensaver` (`EntityCategory.CONFIG` keeps it out of Area `switch.turn_off`) |
 | `switch.<slug>_do_not_disturb` | `switch` (`config`) | Sleep-safe | `on` / `off` *(display or speaker devices)* | Silences non-critical notification chimes, banners, and voice announcements across sleep/wake (`do_not_disturb` in `device_prefs`; `EntityCategory.CONFIG`) |
-| `switch.<slug>_bedtime_mode` | `switch` (`config`) | Sleep-safe | `on` / `off` *(display devices)* | Overnight Bedtime Mode toggle (`Screen Off` or `Ambient Clock` idle display, `18%` night-wake brightness, silenced non-critical alerts, without detaching from the Device Group); syncs via `device_prefs` (`EntityCategory.CONFIG`) |
+| `switch.<slug>_bedtime_mode` | `switch` (`config`) | Sleep-safe | `on` / `off` *(display devices)* | Overnight Bedtime Mode toggle (`Screen Off` or `Ambient Clock` idle display, `5%` default night-wake brightness, silenced non-critical alerts, without detaching from the Device Group); syncs via `device_prefs` (`EntityCategory.CONFIG`) |
 | `button.<slug>_dismiss_alert` | `button` | Live (`radio_connected`) | Press *(display devices)* | Dismisses any active notification takeover or ringing timer/alarm alert (`dismiss_ringing` / `cancel_timer`) |
 | `button.<slug>_find_my_device` | `button` (`identify`, `config`) | Live (`radio_connected`) | Press *(speaker devices)* | Plays the Find My Device locator chime via `latter_device_command(command="find_my")` |
 | `binary_sensor.<slug>_timer_active` | `binary_sensor` (`running`) | Sleep-safe | `on` / `off` *(display devices)* | Event-driven via `timer_alarm_state` RPC (see `sensor.<slug>_timer_ends` for `state` and `paused_remaining_s`) |
@@ -34,7 +34,7 @@ Latter spans **8 Home Assistant platforms** ([`sensor.py`](../../custom_componen
 | `select.<slug>_device_group` | `select` (`config`) | Sleep-safe | *Pocket Carry* · *Handhelds* · *Wearables* · *Wall & Desk Panels* · custom groups · *Custom* | Subentry Device Group preset selector; syncs active group baseline via `device_prefs` |
 | `select.<slug>_wake_word_mode` | `select` (`config`) | Sleep-safe | *Docked Only* · *Always On* · *Disabled* | Subentry wake-word policy *(mic-equipped devices)*; syncs via `device_prefs` |
 | `select.<slug>_glass_style` | `select` (`config`) | Sleep-safe | *Auto* · *Clear* · *Dark* | Adaptive frosted-glass style *(display devices)*; syncs via `device_prefs` |
-| `number.<slug>_alert_volume` | `number` (`config`) | Sleep-safe | `20–100%` (step `5%`) | Chime and alarm volume *(speaker-equipped devices)*; syncs via `device_prefs` (exempt from Device Group drift) |
+| `number.<slug>_alert_volume` | `number` (`config`) | Sleep-safe | `20–100%` (step `5%`) | Chime and alarm volume *(speaker-equipped devices)*; syncs via `device_prefs` |
 
 ### Additional Sleep-Safe Automation Config Entities (`EntityCategory.CONFIG`, 0 Hz Recorder)
 
@@ -59,7 +59,7 @@ To support Home Assistant scripts and automations without polluting Area dashboa
 | **Tier B** *(opt-in)* | `select.<slug>_pickup_to_wake` | `select` | IMU | *Always On* · *Docked Only* · *Disabled* |
 | **Tier B** *(opt-in)* | `switch.<slug>_ble_auto_switch` | `switch` | Roaming BLE | Enables automatic Area switching from BLE proxy tracking (`ble_auto_switch`) |
 | **Tier B** *(opt-in)* | `switch.<slug>_voice_follows_me` | `switch` | Roaming | Syncs bound ESPHome Device Area to the active Area (`sync_device_area`) |
-| **Tier B** *(opt-in)* | `number.<slug>_bedtime_brightness` | `number` | All Latter Devices | `1–100%` (step `1%`) night-wake brightness cap during Bedtime Mode (exempt from Device Group drift) |
+| **Tier B** *(opt-in)* | `number.<slug>_bedtime_brightness` | `number` | All Latter Devices | `1–100%` (step `1%`) night-wake brightness cap during Bedtime Mode |
 
 ---
 

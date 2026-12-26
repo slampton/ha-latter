@@ -72,9 +72,7 @@ export function renderOverviewQuickActionsCard(
   if (isBleOnly) return nothing;
   const data = store.state;
 
-  const sectionActionItems = store.entity
-    .getSectionItems("actions")
-    .concat(store.entity.getSectionItems("overview"));
+  const sectionActionItems = store.entity.getSectionItems("actions");
   const sectionButtons = sectionActionItems.filter((it) => it.domain === "button");
   const synthesizedButtons: EspHomeEntityItem[] = (data?.quick_actions || []).map((qa) => {
     const cmd = qa.device_command || qa.key;

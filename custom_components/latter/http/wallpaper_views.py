@@ -10,7 +10,7 @@ import io
 import logging
 import math
 from pathlib import Path
-from typing import Final, TypedDict, Unpack
+from typing import TypedDict, Unpack
 
 from aiohttp import BodyPartReader, MultipartReader, web
 from homeassistant.core import HomeAssistant
@@ -28,7 +28,7 @@ from ..coordinator import resolve_coordinator
 from ..hub_registry import (
     get_domain_data,
     get_latter_system,
-    iter_coordinators,
+    get_wallpaper_transcode_sem,
     notify_studio_subscribers,
 )
 from ..media_cache import (
@@ -57,7 +57,11 @@ from ..wallpapers.models import (
     read_photo_bytes,
     render_builtin_preset_image,
 )
-from ..wallpapers.pools import list_photo_collections, list_wallpaper_catalog
+from ..wallpapers.pools import (
+    list_photo_collections,
+    list_wallpaper_catalog,
+    rebind_collection_pool_coordinators,
+)
 from ..wallpapers.store import get_photo_crop, save_uploaded_photo_bytes
 from .proxy_views import (
     build_cached_jpeg_response,
@@ -74,7 +78,6 @@ _PREVIEW_MIN_DIM = 32
 _ORIG_MIN_EDGE = 64
 _ORIG_MAX_EDGE = 1600
 _WALLPAPER_DARKEN_FACTOR = 0.78
-_MAX_CONCURRENT_HTTP_TRANSCODES: Final[int] = 2
 
 
 @dataclass(slots=True)
@@ -93,12 +96,7 @@ def _consume_unretrieved_exception(task: asyncio.Task[bytes]) -> None:
 def _get_wallpaper_transcode_state(
     hass: HomeAssistant,
 ) -> tuple[asyncio.Semaphore, dict[ImageCacheKey, _InflightTranscode]]:
-    domain_data = get_domain_data(hass)
-    sem = domain_data.wallpaper_transcode_sem
-    if sem is None:
-        sem = asyncio.Semaphore(_MAX_CONCURRENT_HTTP_TRANSCODES)
-        domain_data.wallpaper_transcode_sem = sem
-    return sem, domain_data.inflight_wallpaper_transcodes
+    return get_wallpaper_transcode_sem(hass), get_domain_data(hass).inflight_wallpaper_transcodes
 
 
 async def _async_coalesced_transcode(
@@ -782,18 +780,6 @@ async def _async_parse_upload_multipart(
     return form, None
 
 
-def _rebind_collection_pool_coordinators_on_upload(hass: HomeAssistant) -> None:
-    """Refresh collection-backed wallpaper/screensaver pools after adding a photo to a collection."""
-    for coord in iter_coordinators(hass):
-        if not coord.is_ble_tag and (
-            coord.wallpaper_mode == "collection"
-            or coord.screensaver_photo_mode == "collection"
-        ):
-            coord.bind_wallpaper_cycle_timer()
-            coord.bind_screensaver_cycle_timer()
-            coord.async_notify_listeners()
-
-
 class LatterWallpaperUploadView(HomeAssistantView):
     """Admin-authenticated multipart photo upload endpoint (`POST /api/latter/wallpaper/upload`, `<= 15 MB`)."""
 
@@ -863,13 +849,12 @@ class LatterWallpaperUploadView(HomeAssistantView):
         )
         system_wallpapers = list_wallpaper_catalog(
             "system",
-            "",
             sign_resource=sys_signer,
             display_shape="square",
         )
         photo_collections = list_photo_collections()
 
-        _rebind_collection_pool_coordinators_on_upload(self.hass)
+        rebind_collection_pool_coordinators(self.hass)
         notify_studio_subscribers(self.hass)
 
         photo_entry = next(

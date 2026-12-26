@@ -725,6 +725,51 @@ export function formatWakeWordPresetOption(
   return `${baseLabel} (${(cutoff / 255).toFixed(3)} · ${cutoff})`;
 }
 
+export interface SanitizeWireLabelOptions {
+  maxLength: number;
+  byteLimit?: boolean;
+  trimEdges?: boolean;
+  disallowSemicolon?: boolean;
+}
+
+export function sanitizeWireLabel(raw: unknown, opts: SanitizeWireLabelOptions): string {
+  const trimEdges = opts.trimEdges ?? true;
+  const disallowSemicolon = opts.disallowSemicolon ?? false;
+  const str = String(raw ?? "");
+  let collapsed = "";
+  let prevSpace = trimEdges;
+  for (const ch of str) {
+    const code = ch.charCodeAt(0);
+    if (
+      code < 0x20 ||
+      code === 0x7f ||
+      ch === "|" ||
+      (disallowSemicolon && ch === ";") ||
+      ch === "\x1e" ||
+      ch === "\x1f" ||
+      ch === " " ||
+      ch === "\t" ||
+      ch === "\r" ||
+      ch === "\n"
+    ) {
+      if (!prevSpace) {
+        collapsed += " ";
+        prevSpace = true;
+      }
+      continue;
+    }
+    collapsed += ch;
+    prevSpace = false;
+  }
+  const normalized = trimEdges ? collapsed.trim() : collapsed;
+  const capped = opts.byteLimit
+    ? truncateUtf8Bytes(normalized, opts.maxLength)
+    : normalized.length > opts.maxLength
+      ? normalized.slice(0, opts.maxLength)
+      : normalized;
+  return trimEdges ? capped.trimEnd() : capped;
+}
+
 export function parseBoolPref(raw: unknown, fallback: boolean): boolean {
   if (raw === undefined || raw === null) return fallback;
   if (typeof raw === "string") {

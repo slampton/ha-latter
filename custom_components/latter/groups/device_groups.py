@@ -91,6 +91,7 @@ from ..protocol_specs import (
     DEVICE_PREF_SPEC_MAP,
     DEVICE_PREF_SPECS,
     GROUP_DRIFT_EXEMPT_KEYS,
+    HEX_RGB_RE,
     DevicePrefSpec,
     default_dock_items,
     normalize_activity_sources,
@@ -131,7 +132,6 @@ _FLAG_ERRORS: Final[dict[str, str]] = {
 
 _DWELL_MIN_S: Final = 3
 _DWELL_MAX_S: Final = 60
-_HEX_COLOR_LEN: Final = 7
 _MAX_BROADCAST_SPKS: Final = 32
 _MAX_CAM_LIST: Final = 10
 _FLOAT_EPSILON: Final = 1e-4
@@ -363,7 +363,7 @@ def _resolve_display_key_value(data: Mapping[str, Any], key: str) -> tuple[bool,
         val = _dedup_prefixed_list(data.get(key), "camera.", MAX_SCREENSAVER_CAMERA_GRID)
     elif key == CONF_DEVICE_CUSTOM_COLOR:
         raw_c = str(data.get(key) or "").strip().upper()
-        val = raw_c if raw_c.startswith("#") and len(raw_c) == _HEX_COLOR_LEN else "#3898FF"
+        val = raw_c if HEX_RGB_RE.fullmatch(raw_c) else "#3898FF"
     else:
         matched = False
     return matched, val

@@ -6,7 +6,10 @@ from collections.abc import Callable, Sequence
 from typing import Any
 from urllib.parse import quote
 
+from homeassistant.core import HomeAssistant
+
 from ..const import DEFAULT_DISPLAY_SHAPE, normalize_device_slug
+from ..hub_registry import iter_coordinators
 from .models import (
     BUILTIN_WALLPAPER_PRESETS,
     PRESET_BY_ID,
@@ -74,9 +77,43 @@ def _serialize_photo_item(
     }
 
 
+def build_wallpaper_thumb_url(
+    slug: str,
+    source_id: str,
+    *,
+    display_shape: str = DEFAULT_DISPLAY_SHAPE,
+    mode: str = "screensaver",
+    sign_resource: Callable[[str], str] | None = None,
+    crop_tag: str = "",
+) -> str:
+    """Build a signed 240x240 thumbnail URL for a wallpaper preset or uploaded photo."""
+    if sign_resource is None or not source_id:
+        return ""
+    norm_slug = normalize_device_slug(slug or "system")
+    wp_shape = "square" if display_shape == "square" else "circle"
+    sig = sign_resource(f"wallpaper:{source_id}|240|240|{wp_shape}|{mode}")
+    v_q = f"&v={crop_tag}" if crop_tag else ""
+    return (
+        f"/api/latter/wallpaper/{norm_slug}"
+        f"?w=240&h=240&shape={wp_shape}&mode={mode}"
+        f"&src={quote(source_id, safe='')}&sig={sig}{v_q}"
+    )
+
+
+def rebind_collection_pool_coordinators(hass: HomeAssistant) -> None:
+    """Refresh cycle timers on coordinators currently using a collection pool."""
+    for coord in iter_coordinators(hass):
+        if not coord.is_ble_tag and (
+            coord.wallpaper_mode == "collection"
+            or coord.screensaver_photo_mode == "collection"
+        ):
+            coord.bind_wallpaper_cycle_timer()
+            coord.bind_screensaver_cycle_timer()
+            coord.async_notify_listeners()
+
+
 def list_wallpaper_catalog(
     device_slug: str,
-    active_source: str,
     *,
     sign_resource: Callable[[str], str] | None = None,
     display_shape: str = DEFAULT_DISPLAY_SHAPE,
@@ -85,18 +122,6 @@ def list_wallpaper_catalog(
     snap = get_photo_library_snapshot()
     items: list[dict[str, Any]] = []
     slug = normalize_device_slug(device_slug or "system")
-    wp_shape = "square" if display_shape == "square" else "circle"
-
-    def _build_thumb_url(src_id: str, *, mode: str, crop_tag: str = "") -> str:
-        if sign_resource is None:
-            return ""
-        sig = sign_resource(f"wallpaper:{src_id}|240|240|{wp_shape}|{mode}")
-        v_q = f"&v={crop_tag}" if crop_tag else ""
-        return (
-            f"/api/latter/wallpaper/{slug}"
-            f"?w=240&h=240&shape={wp_shape}&mode={mode}"
-            f"&src={quote(src_id, safe='')}&sig={sig}{v_q}"
-        )
 
     def _build_orig_url(src_id: str) -> str:
         if sign_resource is None:
@@ -117,7 +142,13 @@ def list_wallpaper_catalog(
                 "name": preset["name"],
                 "kind": preset["kind"],
                 "deletable": False,
-                "thumb_url": _build_thumb_url(pid, mode=thumb_mode),
+                "thumb_url": build_wallpaper_thumb_url(
+                    slug,
+                    pid,
+                    display_shape=display_shape,
+                    mode=thumb_mode,
+                    sign_resource=sign_resource,
+                ),
                 "orig_url": "",
                 "width": 720,
                 "height": 720,
@@ -134,7 +165,14 @@ def list_wallpaper_catalog(
         items.append(
             _serialize_photo_item(
                 rec,
-                thumb_url=_build_thumb_url(pid, mode="screensaver", crop_tag=rec.crop.crop_hash()),
+                thumb_url=build_wallpaper_thumb_url(
+                    slug,
+                    pid,
+                    display_shape=display_shape,
+                    mode="screensaver",
+                    sign_resource=sign_resource,
+                    crop_tag=rec.crop.crop_hash(),
+                ),
                 orig_url=_build_orig_url(pid),
             )
         )

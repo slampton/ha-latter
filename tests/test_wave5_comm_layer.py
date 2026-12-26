@@ -7,7 +7,6 @@ from types import SimpleNamespace
 from typing import Any
 from unittest.mock import patch
 
-from homeassistant.const import STATE_UNAVAILABLE
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.recorder import DATA_INSTANCE as RECORDER_DATA_INSTANCE
 import pytest
@@ -101,7 +100,7 @@ async def test_wave5_b1_rpc_event_keys_unbound_lru_and_fallback_availability(
     assert peek_unbound_hello_manifest(hass, "unbound_dev_00") == {}
     assert peek_unbound_hello_manifest(hass, "unbound_dev_35").get("w") == 466
 
-    # Fallback availability probe when `esphome_entry.runtime_data` is absent
+    # Unloaded/missing ESPHome `runtime_data` is treated as unavailable (`HS-15`, no entity suffix probe)
     esp_entry = hass.config_entries.async_get_entry(f"esp_entry_{coord.device_slug}")
     assert esp_entry is not None
     orig_rt = esp_entry.runtime_data
@@ -109,10 +108,8 @@ async def test_wave5_b1_rpc_event_keys_unbound_lru_and_fallback_availability(
         esp_entry.runtime_data = None
         assert coord.rpc_receiver is not None
         coord.rpc_receiver.rebind()
-        restart_eid = f"button.{coord.device_slug}_actions_restart_device"
-        hass.states.async_set(restart_eid, STATE_UNAVAILABLE)
         assert coord.is_transport_unavailable() is True
-        hass.states.async_set(restart_eid, "unknown")
+        esp_entry.runtime_data = SimpleNamespace(available=True)
         assert coord.is_transport_unavailable() is False
     finally:
         esp_entry.runtime_data = orig_rt

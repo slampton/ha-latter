@@ -228,7 +228,7 @@ class TestViewLayout(unittest.TestCase):
         self.assertNotIn("TRACKER_KIND_TOKENS", ts_src)
         self.assertIn("ignoreDiscoveredDevice", discovered_view)
         self.assertIn("unignoreDiscoveredDevice", discovered_view)
-        self.assertEqual(latter_const.STUDIO_REV, 84)
+        self.assertEqual(latter_const.STUDIO_REV, 85)
         self.assertNotIn("hold_crown_power_off", ts_src)
         self.assertIn(f"const STUDIO_REV = {latter_const.STUDIO_REV};", ts_src)
         self.assertIn(".card.handoff-active", ts_src)
@@ -700,8 +700,6 @@ class TestSectionTokenGateAndMemo(unittest.TestCase):
             "utc_day": 20000,
             "system_config_rev": 3,
             "subentry_id": "sub_a",
-            "device_config_rev": 5,
-            "active_wallpaper_id": "preset:ocean_waves",
             "display_shape": "circle",
             "language": "en",
             "locales_loaded": True,
@@ -742,17 +740,16 @@ class TestSectionTokenGateAndMemo(unittest.TestCase):
         for clean in ("discovered_ble_devices", "ble_area_signatures", "locale_strings"):
             self.assertIn(clean, wp_skip)
 
-        # Selected subentry / shape changes invalidate wallpapers, while device rev / active wallpaper keep it skipped
+        # Selected subentry / shape changes invalidate wallpapers, while unrelated token updates keep it skipped
         for changed in (
             self._make_snap(subentry_id="sub_b"),
             self._make_snap(display_shape="square"),
         ):
             self.assertNotIn("wallpapers", gate.compute_skip_sections(changed))
-        for unchanged_wp in (
-            self._make_snap(device_config_rev=6),
-            self._make_snap(active_wallpaper_id="preset:mars_crater"),
-        ):
-            self.assertIn("wallpapers", gate.compute_skip_sections(unchanged_wp))
+        self.assertIn(
+            "wallpapers",
+            gate.compute_skip_sections(self._make_snap(system_config_rev=4)),
+        )
 
         # Language or locale load flip invalidates locale_strings only
         lang_skip = gate.compute_skip_sections(self._make_snap(language="es"))

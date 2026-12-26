@@ -339,12 +339,7 @@ export function renderDeviceInterfaceView(store: StudioStore): TemplateResult {
 
   const weatherAppBgPref = store.entity.getPref("weather_app_background");
   const weatherAppBgRaw = weatherAppBgPref?.value ?? cfg.weather_app_background;
-  const weatherAppBgOn =
-    weatherAppBgRaw !== undefined && weatherAppBgRaw !== null
-      ? typeof weatherAppBgRaw === "string"
-        ? !["", "0", "false", "off", "disabled"].includes(weatherAppBgRaw.trim().toLowerCase())
-        : Boolean(weatherAppBgRaw)
-      : true;
+  const weatherAppBgOn = parseBoolPref(weatherAppBgRaw, true);
 
   const describeNativeDockApp = (routeToken: string): string => {
     switch (routeToken) {

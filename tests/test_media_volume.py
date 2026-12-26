@@ -579,5 +579,15 @@ async def test_half_step_volume_capability_persistence_serialization_and_immedia
         )
         assert completed == 4
         assert max_concurrent == 1
+
+        # HS-01: 0.5% step preserves round(..., 3) on media_player.volume_set and step-aware precision on number.set_value
+        vol_set_calls: list[Any] = []
+        num_set_calls: list[Any] = []
+        mock_service(hass, "media_player", "volume_set", vol_set_calls.append)
+        mock_service(hass, "number", "set_value", num_set_calls.append)
+        await async_execute_volume_action(hass, "media_player.avr_main", "set", level=61.5)
+        assert vol_set_calls[-1].data["volume_level"] == 0.615
+        await async_execute_volume_action(hass, "number.precision_vol", "set", level=61.5)
+        assert num_set_calls[-1].data["value"] == 61.5
     finally:
         assert await hass.config_entries.async_unload(entry.entry_id) is True

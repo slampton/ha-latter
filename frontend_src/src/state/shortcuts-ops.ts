@@ -34,6 +34,7 @@ import {
   SHORTCUT_DOMAIN_ACTIONS,
 } from "../mdi-catalog.js";
 import type { ShortcutAccent, ShortcutBadgeStyle, ShortcutItem } from "../types.js";
+import { sanitizeWireLabel } from "../utils/format.js";
 import {
   canPlaceTile,
   deletePageAndShift,
@@ -232,35 +233,10 @@ export function createTokenListOps(store: StudioStoreContext, spec: TokenListSpe
 }
 
 export function sanitizeShortcutLabel(raw: unknown): string {
-  const str = String(raw ?? "");
-  let collapsed = "";
-  let prevSpace = true;
-  for (const ch of str) {
-    const code = ch.charCodeAt(0);
-    if (
-      code < 0x20 ||
-      code === 0x7f ||
-      ch === "|" ||
-      ch === "\x1e" ||
-      ch === "\x1f" ||
-      ch === " " ||
-      ch === "\t" ||
-      ch === "\r" ||
-      ch === "\n"
-    ) {
-      if (!prevSpace) {
-        collapsed += " ";
-        prevSpace = true;
-      }
-      continue;
-    }
-    collapsed += ch;
-    prevSpace = false;
-  }
-  const trimmed = collapsed.trim();
-  return trimmed.length > SHORTCUT_LABEL_MAX
-    ? trimmed.slice(0, SHORTCUT_LABEL_MAX).trimEnd()
-    : trimmed;
+  return sanitizeWireLabel(raw, {
+    maxLength: SHORTCUT_LABEL_MAX,
+    trimEdges: true,
+  });
 }
 
 const VALID_SHORTCUT_ACCENTS = new Set<ShortcutAccent>(
@@ -498,7 +474,15 @@ export function savePinnedPageTitlesOp(
   store: StudioStoreContext,
   nextTitles: Record<string, string>,
 ): void {
+  const dims = resolveDeviceGridDims(store.state?.capabilities);
+  const pinnedItems = store.entity.getPinnedItems();
+  const prevTitles = store.entity.getPinnedPageTitles();
   const cleanTitles = normalizePinnedPageTitles(nextTitles);
+  const prevBasePages = computePinnedTotalPages(pinnedItems, dims.cols, dims.rows, 0, prevTitles);
+  const nextBasePages = computePinnedTotalPages(pinnedItems, dims.cols, dims.rows, 0, cleanTitles);
+  if (nextBasePages > prevBasePages) {
+    store.pinnedExtraPages = Math.max(0, store.pinnedExtraPages - (nextBasePages - prevBasePages));
+  }
   store.entity.stageDeviceSetting("pinned_page_titles", cleanTitles);
 }
 
@@ -598,7 +582,7 @@ export function movePinnedTileToPageOp(
   store: StudioStoreContext,
   tileIdx: number,
   targetPage: number,
-): void {
+): number | null {
   const dims = resolveDeviceGridDims(store.state?.capabilities);
   const pinnedItems = store.entity.getPinnedItems();
   const pageTitles = store.entity.getPinnedPageTitles();
@@ -610,12 +594,12 @@ export function movePinnedTileToPageOp(
     targetPage < 0 ||
     targetPage >= MAX_PINNED_GRID_PAGES
   ) {
-    return;
+    return null;
   }
   const prevBasePages = computePinnedTotalPages(pinnedItems, dims.cols, dims.rows, 0, pageTitles);
   const resolved = resolveTileGridLayout(pinnedItems, dims.cols, dims.rows);
   const tile = resolved.tiles.find((t) => t.index === tileIdx);
-  if (!tile || tile.page === targetPage) return;
+  if (!tile || tile.page === targetPage) return null;
 
   const slot = findFirstOpenSlot(
     resolved,
@@ -628,7 +612,7 @@ export function movePinnedTileToPageOp(
   );
   const next = packLayoutToGrid(pinnedItems, dims.cols, dims.rows);
   const cur = next[tileIdx];
-  if (!cur) return;
+  if (!cur) return null;
   next[tileIdx] = withExplicitLayout(cur, slot.page, slot.col, slot.row, tile.colSpan, tile.rowSpan);
   const nextBasePages = computePinnedTotalPages(next, dims.cols, dims.rows, 0, pageTitles);
   if (nextBasePages > prevBasePages) {
@@ -636,6 +620,7 @@ export function movePinnedTileToPageOp(
   }
   store.pinnedActivePage = slot.page;
   savePinnedGridStateOp(store, next);
+  return slot.page;
 }
 
 export function openShortcutModalOp(
@@ -959,8 +944,9 @@ export function saveShortcutModalOp(store: StudioStoreContext): void {
 
   if (!isDock) {
     const dims = resolveDeviceGridDims(store.state?.capabilities);
+    const pageTitles = store.entity.getPinnedPageTitles();
     const resolved = resolveTileGridLayout(current, dims.cols, dims.rows);
-    const prevBasePages = resolved.pageCount;
+    const prevBasePages = computePinnedTotalPages(current, dims.cols, dims.rows, 0, pageTitles);
     const wantCs = Math.max(1, Math.min(dims.cols, Math.trunc(modal.tileColSpan || 1)));
     const wantRs = Math.max(1, Math.min(dims.rows, Math.trunc(modal.tileRowSpan || 1)));
     const wantPage = Math.max(
@@ -1026,11 +1012,11 @@ export function saveShortcutModalOp(store: StudioStoreContext): void {
     }
 
     store.pinnedActivePage = placed.page;
-    const nextResolved = resolveTileGridLayout(current, dims.cols, dims.rows);
-    if (nextResolved.pageCount > prevBasePages) {
+    const nextBasePages = computePinnedTotalPages(current, dims.cols, dims.rows, 0, pageTitles);
+    if (nextBasePages > prevBasePages) {
       store.pinnedExtraPages = Math.max(
         0,
-        store.pinnedExtraPages - (nextResolved.pageCount - prevBasePages),
+        store.pinnedExtraPages - (nextBasePages - prevBasePages),
       );
     }
   } else if (modal.editIndex !== null && modal.editIndex >= 0 && modal.editIndex < current.length) {

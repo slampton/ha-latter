@@ -9,20 +9,15 @@ import json
 import logging
 from typing import Any, Final
 
-from homeassistant.const import STATE_UNAVAILABLE
-from homeassistant.core import Event, EventStateChangedData, HomeAssistant, callback
-from homeassistant.helpers import entity_registry as er
-from homeassistant.helpers.event import async_call_later, async_track_state_change_event
+from homeassistant.core import Event, HomeAssistant, callback
+from homeassistant.helpers.event import async_call_later
 from homeassistant.helpers.recorder import DATA_INSTANCE as RECORDER_DATA_INSTANCE
 
 from ..const import LATTER_RPC_EVENT_TYPE, LATTER_RPC_PAYLOAD_KEY, RPC_DEVICE_HELLO
 from ..coordinator import LatterCoordinator, register_rpc_receiver_factory
+from ..coordinator.core import esphome_runtime_entry_data
 from ..hub_registry import LatterDomainData, get_domain_data, peek_domain_data
-from ..identity import (
-    esphome_config_entry_for_device,
-    find_device_entity_by_suffix,
-    normalize_hardware_manifest,
-)
+from ..identity import normalize_hardware_manifest
 from .rpc_dispatcher import async_dispatch_bound_rpc
 
 _LOGGER = logging.getLogger(__name__)
@@ -37,11 +32,6 @@ _MAX_UNBOUND_HELLO_CACHE: Final[int] = 32
 _HEX_CHARS: Final[frozenset[str]] = frozenset("0123456789abcdefABCDEF")
 _ALLOWED_RPC_EVENT_KEYS: Final[frozenset[str]] = frozenset(
     {"device_id", LATTER_RPC_PAYLOAD_KEY}
-)
-_FALLBACK_AVAIL_PROBES: Final[tuple[tuple[str, tuple[str, ...]], ...]] = (
-    ("button", ("_actions_restart_device",)),
-    ("light", ("_display_screen_backlight",)),
-    ("sensor", ("_wi_fi_signal", "_ip_address")),
 )
 
 
@@ -221,35 +211,6 @@ def async_stop_rpc_event_router(hass: HomeAssistant) -> None:
     domain_data.rpc_recorder_excluded = False
 
 
-def _esphome_runtime_entry_data(
-    hass: HomeAssistant, esphome_device_id: str | None
-) -> tuple[bool | None, Any]:
-    """Return `(available, runtime_data)` from the bound ESPHome `ConfigEntry`, or `(None, None)`."""
-    if not esphome_device_id:
-        return None, None
-    ce = esphome_config_entry_for_device(hass, esphome_device_id)
-    rt = getattr(ce, "runtime_data", None) if ce is not None else None
-    avail = getattr(rt, "available", None) if rt is not None else None
-    if isinstance(avail, bool):
-        return avail, rt
-    return None, None
-
-
-def _find_fallback_availability_entity(
-    hass: HomeAssistant, esphome_device_id: str | None
-) -> str | None:
-    """Resolve one bound ESPHome entity for availability fallback when `runtime_data` is absent."""
-    if not esphome_device_id:
-        return None
-    for domain, suffixes in _FALLBACK_AVAIL_PROBES:
-        ent_id = find_device_entity_by_suffix(
-            hass, esphome_device_id, domain, suffixes
-        )
-        if ent_id:
-            return ent_id
-    return None
-
-
 class LatterRpcReceiver:
     """Routes bound `esphome.latter_rpc` events and tracks ESPHome transport availability."""
 
@@ -258,11 +219,8 @@ class LatterRpcReceiver:
         self.coordinator = coordinator
         self._dedup = RpcDeduplicator()
         self._bound_esphome_device_id: str | None = None
-        self._tracked_avail_entity_id: str | None = None
         self._was_unavailable: bool = False
         self._unsub_runtime_avail: Callable[[], None] | None = None
-        self._unsub_avail_state: Callable[[], None] | None = None
-        self._unsub_ent_reg: Callable[[], None] | None = None
         self._unsub_reconnect_timer: Callable[[], None] | None = None
         coordinator.attach_rpc_receiver(self)
 
@@ -279,35 +237,22 @@ class LatterRpcReceiver:
     def is_device_unavailable(self) -> bool:
         """Return True when the bound ESPHome transport reports unavailable."""
         dev_id = self._bound_esphome_device_id or self.coordinator.esphome_device_id
-        rt_avail, _rt = _esphome_runtime_entry_data(self.hass, dev_id)
+        rt_avail, _rt = esphome_runtime_entry_data(self.hass, dev_id)
         if rt_avail is not None:
             return not rt_avail
-        ent_id = self._tracked_avail_entity_id
-        if not ent_id:
-            return False
-        st = self.hass.states.get(ent_id)
-        return st is not None and st.state == STATE_UNAVAILABLE
+        return bool(dev_id)
 
     @callback
     def start(self) -> None:
         """Register with the `esphome.latter_rpc` router and subscribe to transport availability."""
         ensure_rpc_event_router(self.hass)
         self.rebind()
-        if self._unsub_ent_reg is None:
-            self._unsub_ent_reg = self.hass.bus.async_listen(
-                er.EVENT_ENTITY_REGISTRY_UPDATED,
-                self._async_on_entity_registry_updated,
-            )
 
     @callback
     def _clear_availability_subs(self) -> None:
         if self._unsub_runtime_avail is not None:
             self._unsub_runtime_avail()
             self._unsub_runtime_avail = None
-        if self._unsub_avail_state is not None:
-            self._unsub_avail_state()
-            self._unsub_avail_state = None
-        self._tracked_avail_entity_id = None
 
     @callback
     def _unregister_router_binding(self) -> None:
@@ -328,9 +273,6 @@ class LatterRpcReceiver:
         self._cancel_reconnect_timer()
         self._clear_availability_subs()
         self._unregister_router_binding()
-        if self._unsub_ent_reg is not None:
-            self._unsub_ent_reg()
-            self._unsub_ent_reg = None
         self._was_unavailable = False
 
     @callback
@@ -357,27 +299,18 @@ class LatterRpcReceiver:
 
     @callback
     def _bind_availability_watchers(self, dev_id: str) -> None:
-        rt_avail, rt = _esphome_runtime_entry_data(self.hass, dev_id)
+        rt_avail, rt = esphome_runtime_entry_data(self.hass, dev_id)
         if rt_avail is not None and rt is not None:
-            self._clear_availability_subs()
+            if self._unsub_runtime_avail is not None:
+                return
             self._was_unavailable = not rt_avail
             sub_fn = getattr(rt, "async_subscribe_device_updated", None)
             if callable(sub_fn):
                 self._unsub_runtime_avail = sub_fn(self._on_esphome_runtime_updated)
             return
 
-        ent_id = _find_fallback_availability_entity(self.hass, dev_id)
-        if ent_id == self._tracked_avail_entity_id and self._unsub_avail_state is not None:
-            return
         self._clear_availability_subs()
-        self._tracked_avail_entity_id = ent_id
-        if not ent_id:
-            return
-        self._unsub_avail_state = async_track_state_change_event(
-            self.hass, [ent_id], self._async_on_avail_entity_state_change
-        )
-        st = self.hass.states.get(ent_id)
-        self._was_unavailable = st is not None and st.state == STATE_UNAVAILABLE
+        self._was_unavailable = True
 
     @callback
     def rebind(self) -> None:
@@ -388,6 +321,7 @@ class LatterRpcReceiver:
         dev_id = self.coordinator.esphome_device_id
         if dev_id != self._bound_esphome_device_id:
             self._cancel_reconnect_timer()
+            self._clear_availability_subs()
             self._unregister_router_binding()
             self._bound_esphome_device_id = dev_id
             if dev_id:
@@ -399,24 +333,6 @@ class LatterRpcReceiver:
             return
         ensure_rpc_event_router(self.hass)
         self._bind_availability_watchers(dev_id)
-
-    @callback
-    def _async_on_entity_registry_updated(
-        self, event: Event[er.EventEntityRegistryUpdatedData]
-    ) -> None:
-        if self._unsub_runtime_avail is not None:
-            return
-        action = event.data.get("action")
-        if action not in ("create", "update", "remove"):
-            return
-        ent_id = str(event.data.get("entity_id") or "")
-        old_ent_id = str(event.data.get("old_entity_id") or "")
-        if (
-            self._tracked_avail_entity_id is None
-            or ent_id == self._tracked_avail_entity_id
-            or (old_ent_id and old_ent_id == self._tracked_avail_entity_id)
-        ):
-            self.rebind()
 
     @callback
     def _handle_availability_transition(self, is_available: bool) -> None:
@@ -442,18 +358,9 @@ class LatterRpcReceiver:
     @callback
     def _on_esphome_runtime_updated(self) -> None:
         dev_id = self._bound_esphome_device_id or self.coordinator.esphome_device_id
-        rt_avail, _rt = _esphome_runtime_entry_data(self.hass, dev_id)
+        rt_avail, _rt = esphome_runtime_entry_data(self.hass, dev_id)
         if rt_avail is not None:
             self._handle_availability_transition(rt_avail)
-
-    @callback
-    def _async_on_avail_entity_state_change(
-        self, event: Event[EventStateChangedData]
-    ) -> None:
-        new_state = event.data.get("new_state")
-        if new_state is None:
-            return
-        self._handle_availability_transition(new_state.state != STATE_UNAVAILABLE)
 
     @callback
     def handle_rpc_frame(self, raw_frame: str) -> None:
@@ -461,6 +368,9 @@ class LatterRpcReceiver:
         decoded = self._dedup.feed(raw_frame)
         if decoded is None:
             return
+        dev_id = self._bound_esphome_device_id or self.coordinator.esphome_device_id
+        if dev_id and self._unsub_runtime_avail is None:
+            self._bind_availability_watchers(dev_id)
         is_hello = decoded[0] == RPC_DEVICE_HELLO
         if self._was_unavailable:
             self._was_unavailable = False

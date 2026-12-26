@@ -41,14 +41,12 @@ from ..hub_registry import iter_coordinators, peek_global_config
 from ..identity import esphome_service
 from ..media.tts_queue import async_announce_on_targets, resolve_assist_satellite_entity
 from ..presence.ble_registry import current_ble_scanners, resolve_scanner_area_id
-from ..protocol_codec import utf8_safe_truncate
+from ..protocol_codec import parse_bool, parse_int, utf8_safe_truncate
 from ..protocol_specs import normalize_navigate_route
 from ..studio.settings_cleaners import system_settings_view
 from .rpc_slots import (
     BASE_TARGET_FIELDS,
     async_execute_intercom_broadcast,
-    parse_bool,
-    parse_int,
     require_admin_if_user_call,
     resolve_coordinator_from_call,
     resolve_occupied_area_ids,

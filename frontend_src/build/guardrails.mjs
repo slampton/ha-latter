@@ -444,6 +444,395 @@ function runForcedColorsOrderGuardrail(sourceEntries, errors) {
   }
 }
 
+const ALLOWED_TOKEN_STYLE_HELPERS = new Set(["shortcutAccentStyle"]);
+
+export const BANNED_INLINE_STYLE_RE =
+  /\bstyle\s*=\s*["'](?!\s*--|\s*\$\{)|\bstyle\s*=\s*["']\s*\$\{\s*["'`](?!\s*--)|\bstyle\s*=\s*\$\{\s*["'`](?!\s*--)|\.style\.(?!setProperty\(["']--)|\bstyle\.cssText\b/;
+
+function readBalancedBraces(src, openBraceIdx) {
+  const n = src.length;
+  let depth = 1;
+  let i = openBraceIdx + 1;
+  while (i < n && depth > 0) {
+    const ch = src[i];
+    if (ch === '"' || ch === "'") {
+      const lit = readJsStringLiteral(src, i);
+      i = lit ? lit.nextIdx : i + 1;
+      continue;
+    }
+    if (ch === "`") {
+      i += 1;
+      while (i < n) {
+        if (src[i] === "\\") {
+          i += 2;
+          continue;
+        }
+        if (src[i] === "$" && src[i + 1] === "{") {
+          i = readBalancedBraces(src, i + 1).nextIdx;
+          continue;
+        }
+        if (src[i] === "`") {
+          i += 1;
+          break;
+        }
+        i += 1;
+      }
+      continue;
+    }
+    if (ch === "{") depth += 1;
+    else if (ch === "}") depth -= 1;
+    i += 1;
+  }
+  return { inner: src.slice(openBraceIdx + 1, i - 1), nextIdx: i };
+}
+
+function readBalancedTemplateLiteral(src, openBacktickIdx) {
+  const n = src.length;
+  if (src[openBacktickIdx] !== "`") return null;
+  let i = openBacktickIdx + 1;
+  while (i < n) {
+    const ch = src[i];
+    if (ch === "\\") {
+      i += 2;
+      continue;
+    }
+    if (ch === "$" && src[i + 1] === "{") {
+      const { nextIdx } = readBalancedBraces(src, i + 1);
+      i = nextIdx;
+      continue;
+    }
+    if (ch === "`") {
+      return { value: src.slice(openBacktickIdx + 1, i), nextIdx: i + 1 };
+    }
+    i += 1;
+  }
+  return null;
+}
+
+function readBalancedParensEnd(src, openParenIdx) {
+  const n = src.length;
+  if (src[openParenIdx] !== "(") return -1;
+  let depth = 1;
+  let i = openParenIdx + 1;
+  while (i < n && depth > 0) {
+    const ch = src[i];
+    if (ch === '"' || ch === "'") {
+      const lit = readJsStringLiteral(src, i);
+      i = lit ? lit.nextIdx : i + 1;
+      continue;
+    }
+    if (ch === "`") {
+      const tpl = readBalancedTemplateLiteral(src, i);
+      i = tpl ? tpl.nextIdx : i + 1;
+      continue;
+    }
+    if (ch === "(") depth += 1;
+    else if (ch === ")") depth -= 1;
+    i += 1;
+  }
+  return depth === 0 ? i : -1;
+}
+
+function splitStyleDeclarations(cssBody, allowTemplateExprs) {
+  const n = cssBody.length;
+  const segments = [];
+  let cur = "";
+  let i = 0;
+  while (i < n) {
+    if (allowTemplateExprs && cssBody[i] === "$" && cssBody[i + 1] === "{") {
+      const { inner, nextIdx } = readBalancedBraces(cssBody, i + 1);
+      cur += `\${${inner}}`;
+      i = nextIdx;
+      continue;
+    }
+    if (cssBody[i] === ";") {
+      const trimmed = cur.trim();
+      if (trimmed) segments.push(trimmed);
+      cur = "";
+      i += 1;
+      continue;
+    }
+    cur += cssBody[i];
+    i += 1;
+  }
+  const tail = cur.trim();
+  if (tail) segments.push(tail);
+  return segments;
+}
+
+function isWholeTemplateExprSegment(seg) {
+  if (!seg.startsWith("${") || !seg.endsWith("}")) return false;
+  return readBalancedBraces(seg, 1).nextIdx === seg.length;
+}
+
+export function isValidTokenStyleCssString(
+  cssBody,
+  allowTemplateExprs = false,
+  sourceText = "",
+  visitedIdents = new Set(),
+) {
+  const segments = splitStyleDeclarations(cssBody, allowTemplateExprs);
+  for (const seg of segments) {
+    if (allowTemplateExprs && isWholeTemplateExprSegment(seg)) {
+      if (!isAllowedTokenStyleExpr(seg.slice(2, -1), sourceText, visitedIdents)) {
+        return false;
+      }
+      continue;
+    }
+    if (!/^--[A-Za-z0-9_-]+\s*:/.test(seg)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function readAssignmentRhs(src, rhsStartIdx) {
+  const n = src.length;
+  let i = skipWsAndComments(src, rhsStartIdx);
+  if (i >= n) return null;
+  if (src[i] === '"' || src[i] === "'") {
+    const lit = readJsStringLiteral(src, i);
+    if (!lit) return null;
+    const after = skipWsAndComments(src, lit.nextIdx);
+    const ch = src[after];
+    if (after < n && ch !== ";" && ch !== "," && ch !== ")" && ch !== "}") {
+      return null;
+    }
+    return { expr: src.slice(i, lit.nextIdx) };
+  }
+  if (src[i] === "`") {
+    const tpl = readBalancedTemplateLiteral(src, i);
+    if (!tpl) return null;
+    const after = skipWsAndComments(src, tpl.nextIdx);
+    const ch = src[after];
+    if (after < n && ch !== ";" && ch !== "," && ch !== ")" && ch !== "}") {
+      return null;
+    }
+    return { expr: src.slice(i, tpl.nextIdx) };
+  }
+  const start = i;
+  let parenDepth = 0;
+  let braceDepth = 0;
+  let bracketDepth = 0;
+  while (i < n) {
+    const ch = src[i];
+    if (ch === '"' || ch === "'") {
+      const lit = readJsStringLiteral(src, i);
+      i = lit ? lit.nextIdx : i + 1;
+      continue;
+    }
+    if (ch === "`") {
+      const tpl = readBalancedTemplateLiteral(src, i);
+      i = tpl ? tpl.nextIdx : i + 1;
+      continue;
+    }
+    if (
+      parenDepth === 0 &&
+      braceDepth === 0 &&
+      bracketDepth === 0 &&
+      (ch === ";" || ch === "\n" || ch === "\r" || ch === "," || ch === ")")
+    ) {
+      break;
+    }
+    if (ch === "(") parenDepth += 1;
+    else if (ch === ")") parenDepth = Math.max(0, parenDepth - 1);
+    else if (ch === "{") braceDepth += 1;
+    else if (ch === "}") braceDepth = Math.max(0, braceDepth - 1);
+    else if (ch === "[") bracketDepth += 1;
+    else if (ch === "]") bracketDepth = Math.max(0, bracketDepth - 1);
+    i += 1;
+  }
+  const expr = src.slice(start, i).trim();
+  return expr ? { expr } : null;
+}
+
+function isAllowedTokenStyleExpr(rawExpr, sourceText, visitedIdents = new Set()) {
+  let expr = rawExpr.trim();
+  const orNothing = expr.match(/^([\s\S]+?)\s*\|\|\s*nothing$/);
+  if (orNothing) {
+    expr = orNothing[1].trim();
+  }
+  if (expr === "nothing") return true;
+  if (expr.startsWith('"') || expr.startsWith("'")) {
+    const lit = readJsStringLiteral(expr, 0);
+    if (!lit || lit.nextIdx !== expr.length) return false;
+    return isValidTokenStyleCssString(lit.value, false, sourceText, visitedIdents);
+  }
+  if (expr.startsWith("`")) {
+    const tpl = readBalancedTemplateLiteral(expr, 0);
+    if (!tpl || tpl.nextIdx !== expr.length) return false;
+    return isValidTokenStyleCssString(tpl.value, true, sourceText, visitedIdents);
+  }
+  if (/^[A-Za-z_$][A-Za-z0-9_$]*$/.test(expr)) {
+    if (visitedIdents.has(expr)) return false;
+    const nextVisited = new Set(visitedIdents);
+    nextVisited.add(expr);
+    const assignRe = new RegExp(`\\b${expr}\\s*=(?![=>])`, "g");
+    let found = 0;
+    let m;
+    while ((m = assignRe.exec(sourceText)) !== null) {
+      found += 1;
+      const rhs = readAssignmentRhs(sourceText, m.index + m[0].length);
+      if (!rhs || !isAllowedTokenStyleExpr(rhs.expr, sourceText, nextVisited)) {
+        return false;
+      }
+    }
+    return found > 0;
+  }
+  const callMatch = expr.match(/^([A-Za-z_$][A-Za-z0-9_$]*)\s*\(/);
+  if (callMatch) {
+    const openParenIdx = expr.indexOf("(");
+    if (readBalancedParensEnd(expr, openParenIdx) !== expr.length) {
+      return false;
+    }
+    return ALLOWED_TOKEN_STYLE_HELPERS.has(callMatch[1]);
+  }
+  return false;
+}
+
+export function checkInlineStyles(
+  item,
+  errors,
+  bannedInlineStyleRe = BANNED_INLINE_STYLE_RE,
+) {
+  const text = item.text;
+  const mStyle = text.match(bannedInlineStyleRe);
+  if (mStyle) {
+    errors.push(`[STUDIO INLINE STYLES] ${item.label} uses non-token inline style: ${mStyle[0]}`);
+  }
+
+  for (const mExpr of text.matchAll(/\bstyle\s*=\s*\$\{/g)) {
+    const openBraceIdx = mExpr.index + mExpr[0].length - 1;
+    const { inner } = readBalancedBraces(text, openBraceIdx);
+    if (!isAllowedTokenStyleExpr(inner, text)) {
+      errors.push(
+        `[STUDIO INLINE STYLES] ${item.label} binds style=\${${inner.trim()}} without a verified \`--*\` custom property string or allowlisted helper`,
+      );
+    }
+  }
+
+  for (const mAttr of text.matchAll(/\bstyle\s*=\s*(["'])/g)) {
+    const quote = mAttr[1];
+    let i = mAttr.index + mAttr[0].length;
+    const n = text.length;
+    let attrBody = "";
+    while (i < n && text[i] !== quote) {
+      if (text[i] === "$" && text[i + 1] === "{") {
+        const { inner, nextIdx } = readBalancedBraces(text, i + 1);
+        attrBody += `\${${inner}}`;
+        i = nextIdx;
+        continue;
+      }
+      attrBody += text[i];
+      i += 1;
+    }
+
+    for (const seg of splitStyleDeclarations(attrBody, true)) {
+      if (isWholeTemplateExprSegment(seg)) {
+        const inner = seg.slice(2, -1);
+        if (!isAllowedTokenStyleExpr(inner, text)) {
+          errors.push(
+            `[STUDIO INLINE STYLES] ${item.label} interpolates unverified \${${inner.trim()}} inside style="..."`,
+          );
+        }
+        continue;
+      }
+      if (!/^--[A-Za-z0-9_-]+\s*:/.test(seg)) {
+        errors.push(
+          `[STUDIO INLINE STYLES] ${item.label} uses non-token property inside style="...": ${seg}`,
+        );
+      }
+    }
+  }
+}
+
+function splitCallArgs(src, openParenIdx) {
+  const n = src.length;
+  let i = openParenIdx + 1;
+  let parenDepth = 1;
+  let braceDepth = 0;
+  let bracketDepth = 0;
+  let argStart = i;
+  const args = [];
+  while (i < n && parenDepth > 0) {
+    const ch = src[i];
+    if (ch === '"' || ch === "'") {
+      const lit = readJsStringLiteral(src, i);
+      i = lit ? lit.nextIdx : i + 1;
+      continue;
+    }
+    if (ch === "`") {
+      i += 1;
+      while (i < n) {
+        if (src[i] === "\\") {
+          i += 2;
+          continue;
+        }
+        if (src[i] === "`") {
+          i += 1;
+          break;
+        }
+        i += 1;
+      }
+      continue;
+    }
+    if (ch === "(") parenDepth += 1;
+    else if (ch === ")") {
+      parenDepth -= 1;
+      if (parenDepth === 0) {
+        args.push(src.slice(argStart, i));
+        break;
+      }
+    } else if (ch === "{") braceDepth += 1;
+    else if (ch === "}") braceDepth = Math.max(0, braceDepth - 1);
+    else if (ch === "[") bracketDepth += 1;
+    else if (ch === "]") bracketDepth = Math.max(0, bracketDepth - 1);
+    else if (ch === "," && parenDepth === 1 && braceDepth === 0 && bracketDepth === 0) {
+      args.push(src.slice(argStart, i));
+      argStart = i + 1;
+    }
+    i += 1;
+  }
+  return args;
+}
+
+function runHandoffGuardrails(sourceEntries, allViewsText, errors) {
+  const jumpRe = /\b(?:openDeviceSection|openSystemSection)\s*\(/g;
+  for (const item of sourceEntries) {
+    if (
+      !item.relFromFrontend.startsWith("src/views/") &&
+      !item.relFromFrontend.startsWith("src/components/")
+    ) {
+      continue;
+    }
+    jumpRe.lastIndex = 0;
+    let m;
+    while ((m = jumpRe.exec(item.text)) !== null) {
+      const openParenIdx = m.index + m[0].length - 1;
+      const args = splitCallArgs(item.text, openParenIdx);
+      if (args.length < 2) continue;
+      const focusArg = args[1];
+      const literals = [];
+      for (const sm of focusArg.matchAll(/(["'])([^"']+)\1/g)) {
+        literals.push(sm[2]);
+      }
+      for (const tm of focusArg.matchAll(/`([^`$]+)`/g)) {
+        literals.push(tm[1]);
+      }
+      for (const cardId of literals) {
+        if (
+          !allViewsText.includes(`isHandoffTarget("${cardId}")`) &&
+          !allViewsText.includes(`isHandoffTarget('${cardId}')`)
+        ) {
+          errors.push(
+            `[STUDIO HANDOFF] ${item.label} jumps to "${cardId}" without a matching isHandoffTarget("${cardId}") hook in src/views/`,
+          );
+        }
+      }
+    }
+  }
+}
+
 export function runStaticGuardrails(
   frontendDir,
   metafile,
@@ -476,8 +865,7 @@ export function runStaticGuardrails(
   const bannedInlineHandlerRe = new RegExp(
     "\\bon" + "click\\s*=|\\bon(?:change|input|keydown|toggle)\\s*=\\s*[\"']",
   );
-  const bannedInlineStyleRe =
-    /\bstyle=["'](?!\s*--|\s*\$\{)|\bstyle=["']\s*\$\{\s*["'`](?!\s*--)|\bstyle=\$\{\s*["'`](?!\s*--)|\.style\.(?!setProperty\(["']--)|\bstyle\.cssText\b/;
+  const bannedInlineStyleRe = BANNED_INLINE_STYLE_RE;
   const STATE_ASSIGN_ALLOWED_FILES = new Set([
     "src/state/subscription.ts",
     "src/state/settings-save-controller.ts",
@@ -513,21 +901,7 @@ export function runStaticGuardrails(
       );
     }
 
-    const mStyle = item.text.match(bannedInlineStyleRe);
-    if (mStyle) {
-      errors.push(`[STUDIO INLINE STYLES] ${item.label} uses non-token inline style: ${mStyle[0]}`);
-    }
-
-    for (const mIdent of item.text.matchAll(/\bstyle=\$\{\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*\}/g)) {
-      const ident = mIdent[1];
-      if (ident === "nothing") continue;
-      const assignRe = new RegExp(`\\b${ident}\\s*=\\s*["'\`]\\s*--`);
-      if (!assignRe.test(item.text)) {
-        errors.push(
-          `[STUDIO INLINE STYLES] ${item.label} binds style=\${${ident}} without a local \`--*\` custom property string`,
-        );
-      }
-    }
+    checkInlineStyles(item, errors, bannedInlineStyleRe);
 
     if (/<h[3-6][^>]*class="[^"]*card-title/.test(item.text)) {
       errors.push(
@@ -604,21 +978,18 @@ export function runStaticGuardrails(
     }
   }
 
-  // [STUDIO MODAL ERRORS] Every modal dialog file in src/components/dialogs/ and confirm-dialog.ts must render modalError / errorMessage
-  for (const modalRel of [
-    "src/components/controls/confirm-dialog.ts",
-    "src/components/dialogs/color-wheel.ts",
-    "src/components/dialogs/photo-picker-modal.ts",
-    "src/components/dialogs/camera-config-modal.ts",
-    "src/components/dialogs/app-config.ts",
-    "src/components/dialogs/device-modals.ts",
-    "src/components/dialogs/media-import-modal.ts",
-    "src/components/dialogs/photo-edit-modal.ts",
-    "src/components/dialogs/photo-upload-modal.ts",
-    "src/components/dialogs/shortcut-modal.ts",
-  ]) {
-    const entry = sourceEntries.find((e) => e.relFromFrontend === modalRel);
-    if (entry && !/\b(?:modalError|errorMessage)\b/.test(entry.text)) {
+  // [STUDIO MODAL ERRORS] Dynamically discovered <dialog> files under src/components/dialogs/ + confirm-dialog.ts must render modalError / errorMessage
+  const modalEntries = sourceEntries.filter(
+    (e) =>
+      (e.relFromFrontend === "src/components/controls/confirm-dialog.ts" ||
+        e.relFromFrontend.startsWith("src/components/dialogs/")) &&
+      /<dialog\b/.test(e.text),
+  );
+  if (modalEntries.length === 0) {
+    errors.push("[STUDIO MODAL ERRORS] Dynamic dialog discovery found 0 <dialog> files");
+  }
+  for (const entry of modalEntries) {
+    if (!/\b(?:modalError|errorMessage)\b/.test(entry.text)) {
       errors.push(
         `[STUDIO MODAL ERRORS] ${entry.label} omits modalError/errorMessage rendering (errors would be swallowed while modal is open)`,
       );
@@ -715,6 +1086,8 @@ export function runStaticGuardrails(
       );
     }
   }
+
+  runHandoffGuardrails(sourceEntries, allViewsText, errors);
 
   // Forced-colors cascade order & i18n placeholder/unused key hygiene checks
   runForcedColorsOrderGuardrail(sourceEntries, errors);

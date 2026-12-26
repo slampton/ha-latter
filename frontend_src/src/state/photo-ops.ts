@@ -3,7 +3,7 @@
  * operations (`D-072`).
  */
 
-import { formatWsError } from "../api/ws-client.js";
+import { formatWsError, isConflictError } from "../api/ws-client.js";
 import {
   MAX_WALLPAPER_UPLOAD_BYTES,
   VIRTUAL_COLLECTION_ALL,
@@ -852,6 +852,7 @@ export async function setDevicePhotoPoolOp(
       "set_device_photo_pool",
       payload,
     );
+    if (store.host.isConnected === false) return true;
     if (res && store.activeSubentryId === targetSubentryId) {
       store.ingestPayload(res, false);
     }
@@ -862,6 +863,11 @@ export async function setDevicePhotoPoolOp(
     }
     return true;
   } catch (err) {
+    if (isConflictError(err)) {
+      await store.refreshState();
+      store.showToast(store.t("sync.conflict_reloaded"), true);
+      return false;
+    }
     store.showToast(formatWsError(err, store.t("photos.pool_update_failed")), true);
     return false;
   }

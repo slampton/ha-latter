@@ -45,7 +45,7 @@ from ..identity import esphome_service
 from ..media.linking import resolve_ma_counterpart_entity
 from ..media.tts_queue import async_announce_on_targets
 from ..presence.ble_fabric import get_ble_fabric
-from ..protocol_codec import utf8_safe_truncate
+from ..protocol_codec import parse_bool, parse_int, utf8_safe_truncate
 from ..repairs_keys import slot_push_failing_issue_id
 
 _LOGGER = logging.getLogger(__name__)
@@ -97,50 +97,6 @@ def _clean_slot_text(raw: object, max_chars: int, max_bytes: int | None = None) 
     cleaned = _SLOT_CONTROL_CHARS_RE.sub(" ", str(raw or ""))[:max_chars]
     byte_cap = max_bytes if max_bytes is not None else max(max_chars * 2, _DEFAULT_BYTE_CAP)
     return utf8_safe_truncate(cleaned, byte_cap)
-
-
-def parse_bool(val: object, default: bool = False) -> bool:
-    """Safely parse booleans or YAML string booleans ('true', 'false', '1', '0') from RPC/service calls."""
-    if val is None:
-        return default
-    if isinstance(val, bool):
-        return val
-    if isinstance(val, (int, float)):
-        return bool(val)
-    s = str(val).strip().lower()
-    if s in ("true", "1", "yes", "on"):
-        return True
-    if s in ("false", "0", "no", "off", ""):
-        return False
-    return default
-
-
-def parse_int(val: object, default: int = 0) -> int:
-    """Safely parse integer parameters without crashing on malformed strings."""
-    if val is None or isinstance(val, bool):
-        return default
-    s = str(val).strip()
-    if not s:
-        return default
-    try:
-        parsed = float(s)
-        return int(parsed) if math.isfinite(parsed) else default
-    except (TypeError, ValueError, OverflowError):
-        return default
-
-
-def parse_opt_float(val: object) -> float | None:
-    """Safely parse an optional finite float."""
-    if val is None or isinstance(val, bool):
-        return None
-    s = str(val).strip()
-    if not s:
-        return None
-    try:
-        parsed = float(s)
-    except (TypeError, ValueError):
-        return None
-    return parsed if math.isfinite(parsed) else None
 
 
 def resolve_coordinator_by_target(
@@ -197,7 +153,9 @@ def _pack_browse_slot_rows(
         raw_k = slot.get("kelvin")
         s_kelvin = (
             str(raw_k)
-            if isinstance(raw_k, int) and not isinstance(raw_k, bool) and raw_k > 0
+            if isinstance(raw_k, int)
+            and not isinstance(raw_k, bool)
+            and (s_type == "climate" or raw_k > 0)
             else ""
         )
         raw_caps = slot.get("caps")

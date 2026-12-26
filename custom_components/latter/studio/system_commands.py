@@ -82,6 +82,7 @@ from ..hub_registry import (
     get_latter_system,
     get_system_config_lock,
     get_system_config_rev,
+    get_wallpaper_transcode_sem,
     iter_coordinators,
     mark_studio_ble_dirty,
     notify_studio_subscribers,
@@ -112,6 +113,7 @@ from ..wallpapers.media_import import (
     resolve_media_path,
 )
 from ..wallpapers.models import MAX_MEDIA_IMPORT_BATCH
+from ..wallpapers.pools import rebind_collection_pool_coordinators
 from ..wallpapers.store import (
     bulk_update_photos,
     create_collection,
@@ -166,17 +168,6 @@ _SPARSE_POS_MEAN_CUTOFF: Final = 12
 _RECORDER_CALIBRATION_DAYS: Final = 7
 _UPDATE_ENTITY_TIMEOUT_S: Final = 30
 _IBEACON_PREFIX: Final = "ibeacon:"
-_MAX_CONCURRENT_IMPORT_TRANSCODES: Final = 2
-
-
-def _get_wallpaper_transcode_sem(hass: HomeAssistant) -> asyncio.Semaphore:
-    """Return the shared per-hass wallpaper/import transcode semaphore (`Semaphore(2)`)."""
-    domain_data = get_domain_data(hass)
-    sem = domain_data.wallpaper_transcode_sem
-    if sem is None:
-        sem = asyncio.Semaphore(_MAX_CONCURRENT_IMPORT_TRANSCODES)
-        domain_data.wallpaper_transcode_sem = sem
-    return sem
 
 
 # ---------------------------------------------------------------------------
@@ -1093,18 +1084,6 @@ async def _prune_deleted_collection_from_coordinators(
         )
 
 
-def _rebind_collection_pool_coordinators(hass: HomeAssistant) -> None:
-    """Refresh cycle timers on coordinators currently using a collection pool."""
-    for c in iter_coordinators(hass):
-        if not c.is_ble_tag and (
-            c.wallpaper_mode == "collection"
-            or c.screensaver_photo_mode == "collection"
-        ):
-            c.bind_wallpaper_cycle_timer()
-            c.bind_screensaver_cycle_timer()
-            c.async_notify_listeners()
-
-
 async def _cmd_create_photo_collection(
     hass: HomeAssistant,
     _coordinator: LatterCoordinator | None,
@@ -1249,7 +1228,7 @@ async def _cmd_bulk_update_photos(
         await _prune_deleted_photos_from_device_groups(hass, deleted_set)
         await _prune_deleted_photos_from_coordinators(hass, deleted_set)
     elif res["updated"] > 0:
-        _rebind_collection_pool_coordinators(hass)
+        rebind_collection_pool_coordinators(hass)
     extra["bulk_result"] = res
     notify_studio_subscribers(hass)
 
@@ -1348,7 +1327,7 @@ async def _cmd_import_media_photos(
         if not has_valid_file:
             raise StudioCommandError("invalid_format", "No valid media files selected")
 
-    sem = _get_wallpaper_transcode_sem(hass)
+    sem = get_wallpaper_transcode_sem(hass)
     try:
         async with sem:
             result = await hass.async_add_executor_job(
@@ -1372,7 +1351,7 @@ async def _cmd_import_media_photos(
         "collection_id": effective_col_id,
     }
     if result["imported"] > 0 or result.get("tagged_duplicates", 0) > 0:
-        _rebind_collection_pool_coordinators(hass)
+        rebind_collection_pool_coordinators(hass)
     notify_studio_subscribers(hass)
 
 
@@ -1923,7 +1902,6 @@ async def _cmd_capture_ble_area_signature(
         next_spots = [*existing_spots, new_spot][-MAX_SIGNATURE_SPOTS:]
         signatures[target_area_id] = {
             "spots": next_spots,
-            "scanners": scanners_sig,
             "captured_at": captured_at,
             "sample_count": sum(
                 int(sp["sample_count"])

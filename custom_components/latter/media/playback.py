@@ -11,6 +11,9 @@ import math
 import time
 from typing import Any, Final
 
+from homeassistant.components.media_player.const import (
+    DATA_COMPONENT as MEDIA_PLAYER_DATA_COMPONENT,
+)
 from homeassistant.const import (
     ATTR_ENTITY_ID,
     STATE_BUFFERING,
@@ -31,13 +34,12 @@ from ..hub_registry import (
     is_volume_or_mute_changed,
     peek_domain_data,
 )
+from ..protocol_codec import parse_float, parse_opt_float
 from .browse import async_lookup_ma_track_uri, invalidate_browse_cache
 from .linking import (
     interpolate_speaker_position,
     register_speaker_rebind_callback,
     resolve_ma_counterpart_entity,
-    safe_float,
-    safe_opt_float,
 )
 from .lyrics import async_fetch_and_push_music_lyrics, build_lyrics_track_key
 from .ma_backend import (
@@ -96,21 +98,13 @@ def _is_half_step_increment_pct(step_pct: float | None) -> bool:
 
 def _entity_component_volume_step(hass: HomeAssistant, vol_target: str) -> float | None:
     """Read `MediaPlayerEntity.volume_step` if exposed by HA's entity component."""
-    hass_data = getattr(hass, "data", None)
-    if not isinstance(hass_data, Mapping):
-        return None
-    comp = None
-    ent_comps = hass_data.get("entity_components")
-    if isinstance(ent_comps, Mapping):
-        comp = ent_comps.get("media_player")
-    if comp is None:
-        comp = hass_data.get("media_player")
+    comp = hass.data.get(MEDIA_PLAYER_DATA_COMPONENT)
     get_entity = getattr(comp, "get_entity", None)
     if not callable(get_entity):
         return None
     entity_obj = get_entity(vol_target)
     raw_step = getattr(entity_obj, "volume_step", None) if entity_obj is not None else None
-    step_val = safe_opt_float(raw_step)
+    step_val = parse_opt_float(raw_step)
     if step_val is None or step_val <= 0.0 or step_val >= 1.0:
         return None
     return step_val
@@ -127,9 +121,9 @@ def resolve_volume_half_step_cap(
     vol_state = hass.states.get(vol_target)
     if vol_state is not None and vol_state.state not in (STATE_UNAVAILABLE, STATE_UNKNOWN):
         if vol_state.domain in ("number", "input_number"):
-            min_v = safe_float(vol_state.attributes.get("min"), 0.0)
-            max_v = safe_float(vol_state.attributes.get("max"), _DEFAULT_NUMBER_MAX)
-            step = safe_opt_float(vol_state.attributes.get("step"))
+            min_v = parse_float(vol_state.attributes.get("min"), 0.0)
+            max_v = parse_float(vol_state.attributes.get("max"), _DEFAULT_NUMBER_MAX)
+            step = parse_opt_float(vol_state.attributes.get("step"))
             if (
                 step is not None
                 and max_v > min_v
@@ -148,7 +142,7 @@ def resolve_volume_half_step_cap(
         and vol_state.domain == "media_player"
         and vol_state.state not in (STATE_UNAVAILABLE, STATE_UNKNOWN)
     ):
-        obs_vol = safe_opt_float(vol_state.attributes.get("volume_level"))
+        obs_vol = parse_opt_float(vol_state.attributes.get("volume_level"))
 
     domain_data = peek_domain_data(hass)
     if is_half_step_volume_value(obs_vol):
@@ -187,17 +181,17 @@ def read_volume_from_target(
         STATE_UNKNOWN,
     ):
         if vol_state.domain in ("number", "input_number"):
-            val = safe_opt_float(vol_state.state)
-            min_v = safe_float(vol_state.attributes.get("min"), 0.0)
-            max_v = safe_float(vol_state.attributes.get("max"), _DEFAULT_NUMBER_MAX)
+            val = parse_opt_float(vol_state.state)
+            min_v = parse_float(vol_state.attributes.get("min"), 0.0)
+            max_v = parse_float(vol_state.attributes.get("max"), _DEFAULT_NUMBER_MAX)
             if val is not None and max_v > min_v:
                 return max(0.0, min(1.0, (val - min_v) / (max_v - min_v)))
         else:
-            parsed_lvl = safe_opt_float(vol_state.attributes.get("volume_level"))
+            parsed_lvl = parse_opt_float(vol_state.attributes.get("volume_level"))
             if parsed_lvl is not None:
                 return max(0.0, min(1.0, parsed_lvl))
 
-    fb_lvl = safe_opt_float(fallback_attrs.get("volume_level"))
+    fb_lvl = parse_opt_float(fallback_attrs.get("volume_level"))
     if fb_lvl is not None:
         return max(0.0, min(1.0, fb_lvl))
     return None
@@ -208,12 +202,12 @@ def resolve_canonical_volume(
 ) -> float | None:
     """Resolve explicit `volume_pct` (`0..100`) or canonical `volume_level` (`0.0..1.0`) without discontinuity."""
     if volume_pct is not None:
-        pct = safe_opt_float(volume_pct)
+        pct = parse_opt_float(volume_pct)
         if pct is None:
             return None
         return max(0.0, min(1.0, pct / 100.0))
     if volume_level is not None:
-        lvl = safe_opt_float(volume_level)
+        lvl = parse_opt_float(volume_level)
         if lvl is None:
             return None
         return max(0.0, min(1.0, lvl))
@@ -255,8 +249,13 @@ async def _async_dispatch_volume_service(
     lock = domain_data.volume_target_locks.get(vol_target)
     if lock is None:
         if len(domain_data.volume_target_locks) >= _MAX_HALF_STEP_ENTITIES:
-            domain_data.volume_target_locks.clear()
-            domain_data.volume_target_queued.clear()
+            for stale_target in [
+                tgt
+                for tgt, tgt_lock in domain_data.volume_target_locks.items()
+                if not tgt_lock.locked() and domain_data.volume_target_queued.get(tgt, 0) <= 0
+            ]:
+                domain_data.volume_target_locks.pop(stale_target, None)
+                domain_data.volume_target_queued.pop(stale_target, None)
         lock = asyncio.Lock()
         domain_data.volume_target_locks[vol_target] = lock
     domain_data.volume_target_queued[vol_target] = queued + 1
@@ -273,6 +272,8 @@ async def _async_dispatch_volume_service(
             domain_data.volume_target_queued[vol_target] = rem
         else:
             domain_data.volume_target_queued.pop(vol_target, None)
+            if not lock.locked():
+                domain_data.volume_target_locks.pop(vol_target, None)
 
 
 async def _async_execute_number_volume(
@@ -287,18 +288,18 @@ async def _async_execute_number_volume(
 ) -> bool:
     target_domain = state_obj.domain if state_obj else vol_target.split(".", 1)[0]
     cur_val = (
-        safe_float(state_obj.state, _DEFAULT_NUMBER_MIDPOINT)
+        parse_float(state_obj.state, _DEFAULT_NUMBER_MIDPOINT)
         if (state_obj and state_obj.state not in (STATE_UNAVAILABLE, STATE_UNKNOWN))
         else _DEFAULT_NUMBER_MIDPOINT
     )
-    min_v = safe_float(state_obj.attributes.get("min"), 0.0) if state_obj else 0.0
+    min_v = parse_float(state_obj.attributes.get("min"), 0.0) if state_obj else 0.0
     max_v = (
-        safe_float(state_obj.attributes.get("max"), _DEFAULT_NUMBER_MAX)
+        parse_float(state_obj.attributes.get("max"), _DEFAULT_NUMBER_MAX)
         if state_obj
         else _DEFAULT_NUMBER_MAX
     )
     native_step = (
-        safe_opt_float(state_obj.attributes.get("step")) if state_obj else None
+        parse_opt_float(state_obj.attributes.get("step")) if state_obj else None
     )
     step = (
         native_step
@@ -315,12 +316,17 @@ async def _async_execute_number_volume(
     else:
         return False
 
+    clamped_val = max(min_v, min(max_v, new_val))
+    if native_step is not None and native_step > 0:
+        steps = round((clamped_val - min_v) / native_step)
+        clamped_val = max(min_v, min(max_v, min_v + steps * native_step))
+
     await _async_dispatch_volume_service(
         hass,
         vol_target,
         target_domain,
         "set_value",
-        {ATTR_ENTITY_ID: vol_target, "value": round(new_val, 2)},
+        {ATTR_ENTITY_ID: vol_target, "value": round(clamped_val, 4)},
         blocking=blocking,
         serialize=serialize,
     )
@@ -356,7 +362,7 @@ async def _async_execute_media_player_volume(
 ) -> bool:
     can_set, can_mute, can_step = _parse_volume_feature_flags(state_obj)
     cur_lvl = (
-        safe_opt_float(state_obj.attributes.get("volume_level"))
+        parse_opt_float(state_obj.attributes.get("volume_level"))
         if state_obj is not None
         else None
     )
@@ -377,7 +383,7 @@ async def _async_execute_media_player_volume(
                 else max(0.0, min(1.0, cur_lvl + step_delta))
             )
             svc_name = "volume_set"
-            svc_data["volume_level"] = round(target_lvl, 2)
+            svc_data["volume_level"] = round(target_lvl, 3)
     elif norm_action == "mute":
         if can_mute:
             is_muted = bool(state_obj.attributes.get("is_volume_muted", False)) if state_obj else False
@@ -385,7 +391,7 @@ async def _async_execute_media_player_volume(
             svc_data["is_volume_muted"] = not is_muted
     elif resolved_lvl is not None and can_set:
         svc_name = "volume_set"
-        svc_data["volume_level"] = round(resolved_lvl, 2)
+        svc_data["volume_level"] = round(resolved_lvl, 3)
 
     if not svc_name:
         return False
@@ -502,7 +508,7 @@ def resolve_speaker_media_snapshot(
         attrs.get("media_artist") or attrs.get("media_series_title") or attrs.get("media_album_artist") or ""
     )
     album = str(attrs.get("media_album_name") or "")
-    duration = safe_float(attrs.get("media_duration"), 0.0)
+    duration = parse_float(attrs.get("media_duration"), 0.0)
     position = interpolate_speaker_position(state_obj)
 
     if not title and m_attrs.get("media_title"):
@@ -515,7 +521,7 @@ def resolve_speaker_media_snapshot(
         )
         album = str(m_attrs.get("media_album_name") or album)
     if duration <= 0 and m_attrs.get("media_duration"):
-        duration = safe_float(m_attrs.get("media_duration"), duration)
+        duration = parse_float(m_attrs.get("media_duration"), duration)
     if position <= 0 and ma_st is not None:
         position = interpolate_speaker_position(ma_st) or position
 
@@ -761,25 +767,33 @@ def bind_coordinator_speaker_listener(coordinator: Any) -> None:
             coordinator.sync_persisted_media_position()
         _maybe_schedule_proactive_lyrics_push(coordinator, prev_lyr_key, new_state)
         if is_volume_or_mute_changed(old_state, new_state):
-            domain_data = peek_domain_data(coordinator.hass)
-            was_known = bool(
-                domain_data is not None
-                and changed_eid in domain_data.half_step_volume_entities
-            )
-            learned_half = (
-                not was_known
-                and resolve_volume_half_step_cap(coordinator.hass, changed_eid)
-            )
-            coordinator.invalidate_domains(
-                "active_media",
-                persist=learned_half,
-                immediate=True,
-            )
+            handle_volume_state_change(coordinator, changed_eid, "active_media")
             return
         coordinator.async_notify_listeners()
 
     coordinator.replace_speaker_state_unsub(
         async_track_state_change_event(coordinator.hass, tracked, _on_speaker_state_change)
+    )
+
+
+@callback
+def handle_volume_state_change(
+    coordinator: Any, changed_eid: str, domain_name: str
+) -> None:
+    """Learn half-step volume capability if newly seen and push `domain_name` immediately."""
+    domain_data = peek_domain_data(coordinator.hass)
+    was_known = bool(
+        domain_data is not None
+        and changed_eid in domain_data.half_step_volume_entities
+    )
+    learned_half = (
+        not was_known
+        and resolve_volume_half_step_cap(coordinator.hass, changed_eid)
+    )
+    coordinator.invalidate_domains(
+        domain_name,
+        persist=learned_half,
+        immediate=True,
     )
 
 
@@ -855,7 +869,7 @@ def _populate_transfer_hold_state(
     coordinator.transfer_hold_album = str(
         p_attrs.get("media_album_name") or (coordinator.last_media_album if prev_is_local else "") or ""
     )
-    coordinator.transfer_hold_duration = safe_float(
+    coordinator.transfer_hold_duration = parse_float(
         p_attrs.get("media_duration"), coordinator.last_media_duration if prev_is_local else 0.0
     )
     coordinator.transfer_hold_track_key = (
@@ -1353,7 +1367,7 @@ async def _async_handle_group_or_transport_tail(
             domain_data.ma_queue_counts[ma_target] = 0
         await hass.services.async_call("media_player", "clear_playlist", {ATTR_ENTITY_ID: cmd_target}, blocking=False)
     elif cmd == "seek" and seek_position is not None:
-        safe_seek = safe_opt_float(seek_position)
+        safe_seek = parse_opt_float(seek_position)
         if safe_seek is not None and safe_seek >= 0.0:
             await hass.services.async_call(
                 "media_player", "media_seek", {ATTR_ENTITY_ID: cmd_target, "seek_position": round(safe_seek, 1)}, blocking=False

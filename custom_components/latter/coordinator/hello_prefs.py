@@ -33,7 +33,12 @@ from ..doorbell import async_reset_doorbell_session
 from ..groups.device_groups import active_group_keys, get_device_groups
 from ..identity import get_bound_esphome_device
 from ..presence.ble_fabric import get_ble_fabric
-from ..protocol_codec import parse_dirty_prefs_records
+from ..protocol_codec import (
+    parse_bool,
+    parse_dirty_prefs_records,
+    parse_opt_bool,
+    parse_opt_round_int,
+)
 from ..protocol_specs import (
     DEVICE_PREF_KEYS,
     normalize_games_items,
@@ -58,29 +63,9 @@ if TYPE_CHECKING:
 RECONNECT_SYNC_DEDUP_S: Final = 5.0
 
 
-def parse_bool_flag(val: Any) -> bool:
-    """Parse a flexible RPC boolean flag (`bool` or `'1'`/`'true'`/`'yes'`/`'on'`)."""
-    if isinstance(val, bool):
-        return val
-    return str(val).strip().lower() in ("1", "true", "yes", "on")
-
-
-def parse_opt_bool(val: Any) -> bool | None:
-    """Parse an optional RPC boolean flag, returning `None` for empty/missing values."""
-    if val is None or str(val).strip() == "":
-        return None
-    return parse_bool_flag(val)
-
-
-def parse_kb(val: Any) -> int | None:
-    """Parse a non-negative integer KB diagnostic metric, or `None` if invalid."""
-    if val is None or isinstance(val, bool) or str(val).strip() == "":
-        return None
-    try:
-        iv = round(float(val))
-        return iv if iv >= 0 else None
-    except (TypeError, ValueError):
-        return None
+def _parse_nonneg_kb(val: Any) -> int | None:
+    parsed = parse_opt_round_int(val)
+    return parsed if parsed is not None and parsed >= 0 else None
 
 
 def compute_changed_pref_keys(
@@ -132,11 +117,11 @@ def resolve_next_display_power(
         except (TypeError, ValueError):
             pass
     elif screensaver_active is not None:
-        next_power = 1 if parse_bool_flag(screensaver_active) else 0
+        next_power = 1 if parse_bool(screensaver_active) else 0
     if (
         screensaver_active is not None
         and next_power == 0
-        and parse_bool_flag(screensaver_active)
+        and parse_bool(screensaver_active)
     ):
         next_power = 1
     return next_power
@@ -219,10 +204,10 @@ def apply_device_telemetry_update(
 
     coord.device_telemetry = {
         "link": link_dict,
-        "int_ram_free_kb": parse_kb(payload.get("int_ram_free_kb")),
-        "int_ram_min_kb": parse_kb(payload.get("int_ram_min_kb")),
-        "int_ram_largest_kb": parse_kb(payload.get("int_ram_largest_kb")),
-        "psram_min_kb": parse_kb(payload.get("psram_min_kb")),
+        "int_ram_free_kb": _parse_nonneg_kb(payload.get("int_ram_free_kb")),
+        "int_ram_min_kb": _parse_nonneg_kb(payload.get("int_ram_min_kb")),
+        "int_ram_largest_kb": _parse_nonneg_kb(payload.get("int_ram_largest_kb")),
+        "psram_min_kb": _parse_nonneg_kb(payload.get("psram_min_kb")),
         "ble_active": ble_active,
         "profiler_on": bool(parse_opt_bool(payload.get("profiler_on"))),
     }
@@ -506,7 +491,8 @@ async def async_handle_device_hello(
         if is_new_boot:
             coord.local_needs_cold_resume = True
             coord.set_remote_session_active(False, notify=False)
-            coord.slot_timer_ids.clear()
+            async with coord.timer_sync_lock:
+                coord.slot_timer_ids.clear()
             coord.handle_timer_alarm_state(False, False, 0, False)
         if is_new_boot or coord.doorbell_talk_state != "idle":
             await async_reset_doorbell_session(coord.hass, coord)

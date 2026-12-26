@@ -438,7 +438,18 @@ export interface DeviceCapabilities {
   corner_r?: number;
   grid_cols?: number;
   grid_rows?: number;
+  ppi?: number;
+  view_scale_pct?: number;
+  is_stationary?: boolean;
 }
+
+export type EspHomeSectionId =
+  | "voice"
+  | "music"
+  | "battery"
+  | "network"
+  | "actions"
+  | "other";
 
 export interface EspHomeEntityItem {
   entity_id: string;

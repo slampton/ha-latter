@@ -3,7 +3,7 @@
 Latter separates its service surface cleanly into two layers ([`services/`](../../custom_components/latter/services/), [`services.yaml`](../../custom_components/latter/services.yaml)):
 
 1. **7 Public Home Assistant Actions (`hass.services` under `latter.*`):** `latter.notify`, `latter.intercom_broadcast`, `latter.set_active_area`, `latter.set_active_speaker`, `latter.reset_device`, `latter.navigate`, and `latter.dump_ble_diagnostics`—registered for Home Assistant automations, scripts, and Developer Tools.
-2. **21 Private Bound-Device Wire RPCs (`LatterRpcDispatcher`):** invoked strictly by bound ESPHome displays over native Zero-Privilege **`esphome.latter_rpc`** events (`LatterRpcReceiver` in `services/rpc_receiver.py` -> private `LatterRpcDispatcher` in `services/rpc_dispatcher.py`, authenticated by bound `esphome_device_id`, automatically excluded from Home Assistant's SQLite Recorder, so `allow_service_calls` is never required and internal wire RPCs never pollute `hass.services`).
+2. **Private Bound-Device Wire RPCs (`LatterRpcDispatcher`):** invoked strictly by bound ESPHome displays over native Zero-Privilege **`esphome.latter_rpc`** events (`LatterRpcReceiver` in `services/rpc_receiver.py` -> private `LatterRpcDispatcher` in `services/rpc_dispatcher.py`, authenticated by bound `esphome_device_id`, automatically excluded from Home Assistant's SQLite Recorder, so `allow_service_calls` is never required and internal wire RPCs never pollute `hass.services`).
 
 ---
 
@@ -77,6 +77,7 @@ Bound ESPHome displays emit atomic `<8hex_boot_id>:<seq>|<json>` frames (`<= 16 
 | | `device_telemetry` | Streams on-demand internal SRAM, PSRAM low-water, BLE radio state, profiler state, and `[PROF:LINK]` metrics into Studio's `live.telemetry`. |
 | | `display_state` | Reports live `power_state`, `brightness_pct`, and `screensaver_active` for `light.<slug>_screen` and `switch.<slug>_screensaver`. |
 | | `timer_alarm_state` | Reports `timer_running`, `timer_paused`, `remaining_sec`, `ringing`, and stopwatch state for Tier 2 timer/alarm entities and Studio Overview. |
+| | `timer_action` | Synchronizes interactive touchscreen timer mutations (`start`, `pause`, `resume`, `cancel`, `add_time` with `slot`, `timer_id`, `duration_sec`, `delta_sec`, `name`) two-way with Home Assistant's `timer_list.<device>_timers` entity. |
 | **Preferences & Appearance** | `set_device_prefs` | Reconciles on-device typed preference edits (`base_seq`, `changes`), detaching `device_group` to `custom` if an enforced non-exempt baseline diverges. |
 | | `save_custom_color` | Saves `#RRGGBB` into the 24-swatch System color library and switches the calling Device's `accent_color` to `Custom`. |
 | | `verify_settings_pin` | Verifies a session-key-wrapped `4–12` digit PIN for PIN-gated on-device Settings (`settings_access_policy: "Require PIN"`), emitting `settings_unlock:<ok\|denied\|locked\|no_pin>`. |

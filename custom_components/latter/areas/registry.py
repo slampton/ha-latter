@@ -35,6 +35,7 @@ from ..hub_registry import (
     resolve_entity_display_name,
 )
 from ..identity import resolve_bound_esphome_device_id
+from ..studio.settings_cleaners import sanitize_sensor_bounds
 
 DEFAULT_UNMATCHED_AREA_ICON: Final = "mdi:map-marker"
 
@@ -196,10 +197,10 @@ def resolve_area_icon(area_entry: ar.AreaEntry | None) -> str:
     """Return explicit Home Assistant `AreaEntry` icon or inferred archetype icon; empty when unassigned."""
     if area_entry is None:
         return ""
-    explicit_icon = getattr(area_entry, "icon", None)
+    explicit_icon = area_entry.icon
     if isinstance(explicit_icon, str) and explicit_icon.strip():
         return explicit_icon.strip()
-    return infer_area_icon_from_name(getattr(area_entry, "name", "") or "")
+    return infer_area_icon_from_name(area_entry.name or "")
 
 
 def normalize_ambient_lux(
@@ -243,25 +244,6 @@ def _coerce_finite_lux(raw: object) -> float | None:
     return parsed if math.isfinite(parsed) else None
 
 
-def _sanitize_sensor_bounds(raw: object) -> dict[str, dict[str, float]]:
-    """Sanitize a per-entity `{dark_lux, bright_lux}` calibration map."""
-    if not isinstance(raw, Mapping):
-        return {}
-    bounds: dict[str, dict[str, float]] = {}
-    for raw_eid, raw_pair in raw.items():
-        eid = str(raw_eid or "").strip()
-        if not eid.startswith("sensor.") or not isinstance(raw_pair, Mapping):
-            continue
-        cand_dark = _coerce_finite_lux(raw_pair.get("dark_lux"))
-        cand_bright = _coerce_finite_lux(raw_pair.get("bright_lux"))
-        if cand_dark is None or cand_bright is None:
-            continue
-        lo = max(0.0, min(_MAX_DARK_LUX, cand_dark))
-        hi = max(lo + 1.0, min(_MAX_BRIGHT_LUX, cand_bright))
-        bounds[eid] = {"dark_lux": round(lo, 2), "bright_lux": round(hi, 1)}
-    return bounds
-
-
 def area_illuminance_settings(
     hass: HomeAssistant, area_id: str | None
 ) -> dict[str, Any]:
@@ -292,7 +274,7 @@ def area_illuminance_settings(
             raw_cal = str(entry.get("calibrated_entity_id") or "").strip()
             if raw_cal.startswith("sensor."):
                 calibrated_entity_id = raw_cal
-            sensor_bounds = _sanitize_sensor_bounds(entry.get("sensor_bounds"))
+            sensor_bounds = sanitize_sensor_bounds(entry.get("sensor_bounds"))
     bright_lux = max(bright_lux, dark_lux + 1.0)
     return {
         "entity_id": entity_id,
@@ -313,7 +295,7 @@ def _parse_illuminance_state(state_obj: State | None) -> float | None:
     return val
 
 
-def _is_illuminance_sensor(
+def is_illuminance_sensor(
     state_obj: State, entry: er.RegistryEntry | None
 ) -> bool:
     """Return True when `state_obj` is an eligible illuminance sensor (including diagnostic & onboard sensors)."""
@@ -386,7 +368,7 @@ def area_illuminance_sensor_choices(
         idx.entities_in_area(area_id, ("sensor",)), key=lambda s: s.entity_id
     ):
         entry = ent_reg.async_get(state_obj.entity_id)
-        if not _is_illuminance_sensor(state_obj, entry):
+        if not is_illuminance_sensor(state_obj, entry):
             continue
         seen_eids.add(state_obj.entity_id)
         choices.append(
@@ -428,7 +410,7 @@ def all_illuminance_sensor_choices(hass: HomeAssistant) -> list[dict[str, Any]]:
     choices: list[dict[str, Any]] = []
     for state_obj in sorted(idx.states_for_domain("sensor"), key=lambda s: s.entity_id):
         reg_ent = ent_reg.async_get(state_obj.entity_id)
-        if not _is_illuminance_sensor(state_obj, reg_ent):
+        if not is_illuminance_sensor(state_obj, reg_ent):
             continue
         aid = idx.resolve_entity_area_id(state_obj.entity_id) or ""
         area_entry = area_reg.async_get_area(aid) if aid else None
@@ -471,7 +453,7 @@ def get_tracked_illuminance_entity_ids(hass: HomeAssistant) -> set[str]:
         if area.id in skip_auto_areas:
             continue
         for state_obj in idx.entities_in_area(area.id, ("sensor",)):
-            if _is_illuminance_sensor(state_obj, ent_reg.async_get(state_obj.entity_id)):
+            if is_illuminance_sensor(state_obj, ent_reg.async_get(state_obj.entity_id)):
                 tracked.add(state_obj.entity_id)
     return tracked
 

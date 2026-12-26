@@ -522,10 +522,30 @@ def check_translations_and_quality(
         else:
             ha_floor = str(hacs_meta.get("homeassistant") or "")
             m_ver = re.fullmatch(r"(\d+)\.(\d+)\.(\d+)", ha_floor)
-            if not m_ver or tuple(int(p) for p in m_ver.groups()) < (2026, 12, 2):
+            if not m_ver or tuple(int(p) for p in m_ver.groups()) < (2026, 12, 3):
                 failures.append(
-                    f"[MARKETPLACE] hacs.json homeassistant floor ({ha_floor!r}) must be >= 2026.12.2"
+                    f"[MARKETPLACE] hacs.json homeassistant floor ({ha_floor!r}) must be >= 2026.12.3"
                 )
+            pyproject_path = root / "pyproject.toml"
+            if pyproject_path.is_file():
+                try:
+                    py_data = tomllib.loads(pyproject_path.read_text(encoding="utf-8"))
+                    test_deps = py_data.get("dependency-groups", {}).get("test", [])
+                    ha_req = next(
+                        (
+                            str(dep)
+                            for dep in test_deps
+                            if isinstance(dep, str) and dep.startswith("homeassistant>=")
+                        ),
+                        "",
+                    )
+                    if ha_req and ha_req.removeprefix("homeassistant>=") != ha_floor:
+                        failures.append(
+                            f"[MARKETPLACE] hacs.json homeassistant floor ({ha_floor!r}) != "
+                            f"pyproject.toml ({ha_req!r})"
+                        )
+                except (ValueError, OSError) as exc:
+                    failures.append(f"[MARKETPLACE] pyproject.toml parse failed: {exc}")
     return exception_keys, manifest
 
 
@@ -1217,6 +1237,58 @@ def _check_wake_word_models_parity(
         )
 
 
+def _check_shortcut_domain_actions_parity(
+    root: Path, failures: list[str]
+) -> None:
+    contract_path = root / "custom_components" / "latter" / "studio_contract.json"
+    schema_ts_path = root / "frontend_src" / "src" / "protocol-schema.ts"
+    if not (contract_path.is_file() and schema_ts_path.is_file()):
+        return
+    contract_actions = json.loads(contract_path.read_text(encoding="utf-8")).get(
+        "shortcut_domain_actions"
+    )
+    ts_txt = schema_ts_path.read_text(encoding="utf-8")
+    m = re.search(
+        r"export\s+const\s+SHORTCUT_DOMAIN_ACTIONS\b[^=]*=\s*(\{[\s\S]*?\});",
+        ts_txt,
+    )
+    if not isinstance(contract_actions, dict) or not m:
+        failures.append(
+            "[STUDIO PARITY] Missing shortcut_domain_actions in studio_contract.json or protocol-schema.ts"
+        )
+        return
+    try:
+        ts_actions = json.loads(re.sub(r",(\s*[}\]])", r"\1", m.group(1)))
+    except ValueError as exc:
+        failures.append(
+            f"[STUDIO PARITY] Failed to parse SHORTCUT_DOMAIN_ACTIONS in protocol-schema.ts: {exc}"
+        )
+        return
+    if ts_actions != contract_actions:
+        failures.append(
+            "[STUDIO PARITY] SHORTCUT_DOMAIN_ACTIONS mismatch between "
+            "studio_contract.json and protocol-schema.ts"
+        )
+
+
+def _check_rpc_services_doc_parity(
+    root: Path, const_map: dict[str, str], failures: list[str]
+) -> None:
+    services_md = root / "docs" / "reference" / "services.md"
+    if not services_md.is_file():
+        failures.append("[RPC DOCS] docs/reference/services.md is missing")
+        return
+    doc_txt = services_md.read_text(encoding="utf-8")
+    rpc_methods = sorted(
+        val for name, val in const_map.items() if name.startswith("RPC_")
+    )
+    missing = [m for m in rpc_methods if f"`{m}`" not in doc_txt]
+    if missing:
+        failures.append(
+            f"[RPC DOCS] docs/reference/services.md missing ALL_RPC_METHODS: {missing}"
+        )
+
+
 def _check_studio_parity(root: Path, failures: list[str]) -> None:
     const_py = root / "custom_components" / "latter" / "const.py"
     groups_py = root / "custom_components" / "latter" / "groups" / "device_groups.py"
@@ -1247,6 +1319,8 @@ def _check_studio_parity(root: Path, failures: list[str]) -> None:
                 f"({py_keys}) and constants.ts:{ts_name} ({ts_keys})"
             )
     _check_wake_word_models_parity(root, ts_text, failures)
+    _check_shortcut_domain_actions_parity(root, failures)
+    _check_rpc_services_doc_parity(root, const_map, failures)
 
 
 def _check_studio_schema_generator(root: Path, failures: list[str]) -> None:
@@ -1295,16 +1369,36 @@ def _scan_workflow_job_timeouts(wf_rel: str, wf_txt: str, failures: list[str]) -
     _flush()
 
 
+def _check_workflow_security_and_timeouts(wf_rel: str, wf_txt: str, failures: list[str]) -> None:
+    if not re.search(r"(?m)^permissions:\s*\n\s+contents:\s*read\b", wf_txt):
+        failures.append(
+            f"[CI PERMISSIONS] {wf_rel} must set workflow-level `permissions: contents: read`"
+        )
+    for line_no, raw_ln in enumerate(wf_txt.splitlines(), 1):
+        m_uses = re.match(r"^\s*(?:-\s*)?uses:\s*([^\s#]+)", raw_ln)
+        if not m_uses:
+            continue
+        ref = m_uses.group(1)
+        if ref.startswith("docker://"):
+            if not re.search(r"@sha256:[0-9a-f]{64}$", ref):
+                failures.append(
+                    f"[CI SHA PIN] {wf_rel}:{line_no} unpinned docker image {ref!r}"
+                )
+        elif not re.search(r"@[0-9a-f]{40}$", ref):
+            failures.append(
+                f"[CI SHA PIN] {wf_rel}:{line_no} unpinned GitHub Action {ref!r}"
+            )
+
+
 def _check_workflow_job_timeouts(root: Path, failures: list[str]) -> None:
     wf_dir = root / ".github" / "workflows"
     if not wf_dir.is_dir():
         return
     for wf_path in sorted(wf_dir.glob("*.yml")):
-        _scan_workflow_job_timeouts(
-            wf_path.relative_to(root).as_posix(),
-            wf_path.read_text(encoding="utf-8"),
-            failures,
-        )
+        wf_rel = wf_path.relative_to(root).as_posix()
+        wf_txt = wf_path.read_text(encoding="utf-8")
+        _check_workflow_security_and_timeouts(wf_rel, wf_txt, failures)
+        _scan_workflow_job_timeouts(wf_rel, wf_txt, failures)
 
 
 def check_repo_meta_and_studio(

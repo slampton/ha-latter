@@ -4,7 +4,7 @@
  */
 
 import { MAX_WORLD_CLOCKS } from "../constants.js";
-import { truncateUtf8Bytes } from "../utils/format.js";
+import { sanitizeWireLabel } from "../utils/format.js";
 
 export interface WorldClockItemView {
   label: string;
@@ -33,35 +33,12 @@ export function sanitizeClockLabel(
   maxBytes = 32,
   trimEdges = true,
 ): string {
-  const str = String(raw ?? "");
-  let collapsed = "";
-  let prevSpace = trimEdges;
-  for (const ch of str) {
-    const code = ch.charCodeAt(0);
-    if (
-      code < 0x20 ||
-      code === 0x7f ||
-      ch === "|" ||
-      ch === ";" ||
-      ch === "\x1e" ||
-      ch === "\x1f" ||
-      ch === " " ||
-      ch === "\t" ||
-      ch === "\r" ||
-      ch === "\n"
-    ) {
-      if (!prevSpace) {
-        collapsed += " ";
-        prevSpace = true;
-      }
-      continue;
-    }
-    collapsed += ch;
-    prevSpace = false;
-  }
-  const normalized = trimEdges ? collapsed.trim() : collapsed;
-  const truncated = truncateUtf8Bytes(normalized, maxBytes);
-  return trimEdges ? truncated.trimEnd() : truncated;
+  return sanitizeWireLabel(raw, {
+    maxLength: maxBytes,
+    byteLimit: true,
+    trimEdges,
+    disallowSemicolon: true,
+  });
 }
 
 export function fallbackLabelForIana(iana: string): string {

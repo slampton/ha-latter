@@ -7,6 +7,13 @@ import colorsys
 import math
 from typing import Any, Final
 
+from homeassistant.components.alarm_control_panel.const import (
+    AlarmControlPanelEntityFeature,
+)
+from homeassistant.components.climate.const import ClimateEntityFeature
+from homeassistant.components.cover.const import CoverEntityFeature
+from homeassistant.components.fan.const import FanEntityFeature
+from homeassistant.components.vacuum.const import VacuumEntityFeature
 from homeassistant.const import (
     STATE_ON,
     STATE_OPEN,
@@ -205,9 +212,9 @@ def _compute_cover_caps(attrs: dict[str, Any]) -> int:
         return COVER_CAP_POSITION | COVER_CAP_STOP
     sf = int(attrs.get("supported_features") or 0)
     caps = 0
-    if bool(sf & 4) or attrs.get("current_position") is not None:
+    if bool(sf & CoverEntityFeature.SET_POSITION) or attrs.get("current_position") is not None:
         caps |= COVER_CAP_POSITION
-    if bool(sf & 8):
+    if bool(sf & CoverEntityFeature.STOP):
         caps |= COVER_CAP_STOP
     return caps
 
@@ -217,7 +224,7 @@ def _compute_fan_caps(attrs: dict[str, Any]) -> int:
     if "supported_features" not in attrs:
         return FAN_CAP_SPEED
     sf = int(attrs.get("supported_features") or 0)
-    if bool(sf & 1) or attrs.get("percentage") is not None:
+    if bool(sf & FanEntityFeature.SET_SPEED) or attrs.get("percentage") is not None:
         return FAN_CAP_SPEED
     return 0
 
@@ -404,13 +411,13 @@ def compute_alarm_caps(state_obj: State | None) -> int:
         if bool(attrs.get("code_arm_required", False)):
             caps |= 0x02
     sf = int(attrs.get("supported_features", 0) or 0)
-    if bool(sf & 1) or sf == 0:
+    if bool(sf & AlarmControlPanelEntityFeature.ARM_HOME) or sf == 0:
         caps |= 0x04
-    if bool(sf & 2) or sf == 0:
+    if bool(sf & AlarmControlPanelEntityFeature.ARM_AWAY) or sf == 0:
         caps |= 0x08
-    if bool(sf & 4):
+    if bool(sf & AlarmControlPanelEntityFeature.ARM_NIGHT):
         caps |= 0x10
-    if bool(sf & 32):
+    if bool(sf & AlarmControlPanelEntityFeature.ARM_VACATION):
         caps |= 0x20
     return caps
 
@@ -435,8 +442,8 @@ def compute_climate_caps(state_obj: State | None) -> int:
     if "heat_cool" in hvac_modes or "auto" in hvac_modes:
         caps |= 0x08
     if (
-        bool(sf & 1)
-        or bool(sf & 2)
+        bool(sf & ClimateEntityFeature.TARGET_TEMPERATURE)
+        or bool(sf & ClimateEntityFeature.TARGET_TEMPERATURE_RANGE)
         or attrs.get("temperature") is not None
         or attrs.get("target_temp_low") is not None
     ):
@@ -454,17 +461,17 @@ def compute_vacuum_caps(state_obj: State | None) -> int:
     if sf == 0:
         return 0x0B
     caps = 0
-    if bool(sf & 8192) or bool(sf & 1):
+    if bool(sf & VacuumEntityFeature.START) or bool(sf & VacuumEntityFeature.TURN_ON):
         caps |= 0x01
-    if bool(sf & 4):
+    if bool(sf & VacuumEntityFeature.PAUSE):
         caps |= 0x02
-    if bool(sf & 8) or bool(sf & 2):
+    if bool(sf & VacuumEntityFeature.STOP) or bool(sf & VacuumEntityFeature.TURN_OFF):
         caps |= 0x04
-    if bool(sf & 16):
+    if bool(sf & VacuumEntityFeature.RETURN_HOME):
         caps |= 0x08
-    if bool(sf & 1024):
+    if bool(sf & VacuumEntityFeature.CLEAN_SPOT):
         caps |= 0x10
-    if bool(sf & 512):
+    if bool(sf & VacuumEntityFeature.LOCATE):
         caps |= 0x20
     return caps
 

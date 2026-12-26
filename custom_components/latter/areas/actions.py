@@ -8,6 +8,7 @@ from typing import Any, Final
 
 from homeassistant.components.climate.const import ClimateEntityFeature
 from homeassistant.components.lock.const import LockEntityFeature
+from homeassistant.components.vacuum.const import VacuumEntityFeature
 from homeassistant.const import (
     ATTR_ENTITY_ID,
     STATE_ON,
@@ -467,7 +468,11 @@ async def _execute_vacuum_action(
     elif action == "pause":
         svc_v = "pause"
     elif action in ("stop", "turn_off"):
-        svc_v = "turn_off" if (not (sf & 8) and bool(sf & 2)) else "stop"
+        svc_v = (
+            "turn_off"
+            if (not (sf & VacuumEntityFeature.STOP) and bool(sf & VacuumEntityFeature.TURN_OFF))
+            else "stop"
+        )
     elif action in ("clean_spot", "spot"):
         svc_v = "clean_spot"
     elif action == "locate":
@@ -476,13 +481,25 @@ async def _execute_vacuum_action(
         if state_obj.state == "cleaning":
             svc_v = (
                 "pause"
-                if (sf == 0 or bool(sf & 4))
-                else ("turn_off" if (not (sf & 8) and bool(sf & 2)) else "stop")
+                if (sf == 0 or bool(sf & VacuumEntityFeature.PAUSE))
+                else (
+                    "turn_off"
+                    if (not (sf & VacuumEntityFeature.STOP) and bool(sf & VacuumEntityFeature.TURN_OFF))
+                    else "stop"
+                )
             )
         else:
-            svc_v = "turn_on" if (not (sf & 8192) and bool(sf & 1)) else "start"
+            svc_v = (
+                "turn_on"
+                if (not (sf & VacuumEntityFeature.START) and bool(sf & VacuumEntityFeature.TURN_ON))
+                else "start"
+            )
     else:
-        svc_v = "turn_on" if (not (sf & 8192) and bool(sf & 1)) else "start"
+        svc_v = (
+            "turn_on"
+            if (not (sf & VacuumEntityFeature.START) and bool(sf & VacuumEntityFeature.TURN_ON))
+            else "start"
+        )
     await hass.services.async_call(
         "vacuum", svc_v, {ATTR_ENTITY_ID: state_obj.entity_id}, blocking=blocking
     )

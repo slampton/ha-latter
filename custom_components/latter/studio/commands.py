@@ -538,8 +538,6 @@ def _capture_token_snapshot(
         utc_day=int(time.time() // _SECONDS_PER_DAY),
         system_config_rev=get_system_config_rev(hass),
         subentry_id=target.subentry_id if target is not None else "",
-        device_config_rev=target.device_config_rev if target is not None else 0,
-        active_wallpaper_id=target.wallpaper_source if target is not None else "",
         display_shape=target.display_shape if target is not None else "",
         language=studio_language(hass),
         locales_loaded=studio_locales_loaded(),

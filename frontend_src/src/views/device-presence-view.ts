@@ -5,7 +5,6 @@
 
 import {
   renderCard,
-  renderDeviceEntityRow,
   renderDeviceOfflineBanner,
   renderPrefControlRow,
   renderSelectRow,
@@ -52,9 +51,6 @@ export function renderDevicePresenceView(store: StudioStore): TemplateResult {
     (txPowerNorm === "ultralow" || txPowerNorm === "low" || advModeNorm === "lowpower");
 
   const bleBeaconPref = store.entity.getPref("ble_beacon_mode");
-  const bleAreaItems = store.entity
-    .getSectionItems("area")
-    .filter((it) => it.key !== "ble_beacon_mode");
 
   return html`<section id="view-presence">
     ${renderDeviceOfflineBanner(store)}
@@ -107,8 +103,7 @@ export function renderDevicePresenceView(store: StudioStore): TemplateResult {
                         "cfg-default_area",
                       ),
                   })}
-                  ${bleBeaconPref ? renderPrefControlRow(store, bleBeaconPref) : nothing}
-                  ${bleAreaItems.map((it) => renderDeviceEntityRow(store, it))}`
+                  ${bleBeaconPref ? renderPrefControlRow(store, bleBeaconPref) : nothing}`
               : renderSelectRow({
                   id: "cfg-default_area",
                   label: store.t("dev_presence.assigned_area_label"),

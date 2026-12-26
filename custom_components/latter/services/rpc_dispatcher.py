@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable, Mapping
+from collections.abc import Awaitable, Callable, Mapping
 import contextlib
 import logging
 import re
-from typing import NoReturn
+from typing import Final, NoReturn
 
 from homeassistant.core import (
     Event,
@@ -75,6 +75,7 @@ from ..media.browse import async_browse_media_items
 from ..media.linking import resolve_ma_counterpart_entity
 from ..media.lyrics import async_fetch_and_push_music_lyrics
 from ..media.playback import async_execute_volume_action
+from ..protocol_codec import parse_bool, parse_int, parse_opt_float
 from ..protocol_policy import (
     PinLockoutTracker,
     PinWrapError,
@@ -92,9 +93,6 @@ from .rpc_slots import (
     async_execute_intercom_broadcast,
     async_push_active_area_entities,
     async_push_browse_slots,
-    parse_bool,
-    parse_int,
-    parse_opt_float,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -442,7 +440,7 @@ async def async_enforce_perimeter_security_policy(
 
 
 class LatterRpcDispatcher:
-    """Private in-process dispatcher for all 21 authenticated bound-device RPC methods (`ALL_RPC_METHODS`)."""
+    """Private in-process dispatcher for all authenticated bound-device RPC methods (`ALL_RPC_METHODS`)."""
 
     def __init__(self, hass: HomeAssistant) -> None:
         """Initialize the private RPC dispatcher."""
@@ -456,7 +454,8 @@ class LatterRpcDispatcher:
     ) -> object:
         """Validate and execute a single bound-device RPC method directly against `caller_coord`."""
         method = str(rpc_method or "").strip().removeprefix("latter.")
-        if method not in ALL_RPC_METHODS:
+        handler = self._RPC_HANDLERS.get(method)
+        if handler is None or method not in ALL_RPC_METHODS:
             _LOGGER.warning(
                 "Rejected unsupported RPC '%s' from device '%s'",
                 method,
@@ -465,33 +464,7 @@ class LatterRpcDispatcher:
             return None
 
         data: dict[str, object] = dict(raw_data) if isinstance(raw_data, Mapping) else {}
-        for matched, handler in (
-            (method == RPC_DEVICE_HELLO, self._rpc_device_hello),
-            (method == RPC_DEVICE_TELEMETRY, self._rpc_device_telemetry),
-            (method == RPC_DISPLAY_STATE, self._rpc_display_state),
-            (method == RPC_MUSIC_BROWSE, self._rpc_music_browse),
-            (method == RPC_SET_ACTIVE_SPEAKER, self._rpc_set_active_speaker),
-            (method == RPC_MEDIA_COMMAND, self._rpc_media_command),
-            (method == RPC_MEDIA_VOLUME, self._rpc_media_volume),
-            (method == RPC_AREA_BROWSE, self._rpc_area_browse),
-            (method == RPC_AREA_ACTION, self._rpc_area_action),
-            (method == RPC_SET_ACTIVE_AREA, self._rpc_set_active_area),
-            (method == RPC_REMOTE_ACTION, self._rpc_remote_action),
-            (method == RPC_CALENDAR_FETCH, self._rpc_calendar_fetch),
-            (method == RPC_CALENDAR_CREATE_EVENT, self._rpc_calendar_create_event),
-            (method == RPC_CALENDAR_DELETE_EVENT, self._rpc_calendar_delete_event),
-            (method == RPC_INTERCOM_BROADCAST, self._rpc_intercom_broadcast),
-            (method == RPC_DOORBELL_INTERCOM, self._rpc_doorbell_intercom),
-            (method == RPC_SAVE_CUSTOM_COLOR, self._rpc_save_custom_color),
-            (method == RPC_SHORTCUT_ACTION, self._rpc_shortcut_action),
-            (method == RPC_SET_DEVICE_PREFS, self._rpc_set_device_prefs),
-            (method == RPC_TIMER_ALARM_STATE, self._rpc_timer_alarm_state),
-            (method == RPC_TIMER_ACTION, self._rpc_timer_action),
-            (method == RPC_VERIFY_SETTINGS_PIN, self._rpc_verify_settings_pin),
-        ):
-            if matched:
-                return await handler(caller_coord, data)
-        return None
+        return await handler(self, caller_coord, data)
 
     async def _rpc_device_hello(
         self, coord: LatterCoordinator, data: dict[str, object]
@@ -1187,6 +1160,39 @@ class LatterRpcDispatcher:
             action=action,
             code=code,
         )
+
+    _RPC_HANDLERS: Final[
+        dict[
+            str,
+            Callable[
+                [LatterRpcDispatcher, LatterCoordinator, dict[str, object]],
+                Awaitable[object],
+            ],
+        ]
+    ] = {
+        RPC_DEVICE_HELLO: _rpc_device_hello,
+        RPC_DEVICE_TELEMETRY: _rpc_device_telemetry,
+        RPC_DISPLAY_STATE: _rpc_display_state,
+        RPC_MUSIC_BROWSE: _rpc_music_browse,
+        RPC_SET_ACTIVE_SPEAKER: _rpc_set_active_speaker,
+        RPC_MEDIA_COMMAND: _rpc_media_command,
+        RPC_MEDIA_VOLUME: _rpc_media_volume,
+        RPC_AREA_BROWSE: _rpc_area_browse,
+        RPC_AREA_ACTION: _rpc_area_action,
+        RPC_SET_ACTIVE_AREA: _rpc_set_active_area,
+        RPC_REMOTE_ACTION: _rpc_remote_action,
+        RPC_CALENDAR_FETCH: _rpc_calendar_fetch,
+        RPC_CALENDAR_CREATE_EVENT: _rpc_calendar_create_event,
+        RPC_CALENDAR_DELETE_EVENT: _rpc_calendar_delete_event,
+        RPC_INTERCOM_BROADCAST: _rpc_intercom_broadcast,
+        RPC_DOORBELL_INTERCOM: _rpc_doorbell_intercom,
+        RPC_SAVE_CUSTOM_COLOR: _rpc_save_custom_color,
+        RPC_SHORTCUT_ACTION: _rpc_shortcut_action,
+        RPC_SET_DEVICE_PREFS: _rpc_set_device_prefs,
+        RPC_TIMER_ALARM_STATE: _rpc_timer_alarm_state,
+        RPC_TIMER_ACTION: _rpc_timer_action,
+        RPC_VERIFY_SETTINGS_PIN: _rpc_verify_settings_pin,
+    }
 
 
 def get_rpc_dispatcher(hass: HomeAssistant) -> LatterRpcDispatcher:

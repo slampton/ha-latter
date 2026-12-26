@@ -15,8 +15,10 @@ from .protocol_specs import (
     DEFAULT_GAMES_ITEMS,
     DEFAULT_TOOLS_ITEMS,
     DEVICE_PREF_SPEC_MAP,
+    HEX_RGB_RE,
     PROTOCOL_V1_DATA,
     PROTOCOL_V1_DOMAINS,
+    UTC_ZONE_ALIASES,
     WORLD_CLOCK_CATALOG_MAP,
     DevicePrefSpec,
     get_cached_zoneinfo,
@@ -39,7 +41,6 @@ SHORTCUTS_CHUNK_SIZE: Final = 18
 _CTRL_MAX_ORD: Final = 0x1F
 _DEL_ORD: Final = 0x7F
 _DAYS_PER_WEEK: Final = 7
-_DECEMBER_MONTH: Final = 12
 _MINUTES_PER_HOUR: Final = 60
 _MAX_CAL_CHUNK_SIZE: Final = 16
 _MAX_CAL_IDX: Final = 7
@@ -52,10 +53,6 @@ _EPOCH_BITS: Final = 31
 _PROTO_FIELD_UNSAFE_RE: Final = re.compile(r"[\x00-\x1f\x7f\u2028\u2029]")
 _SWITCH_TRUE_TOKENS: Final[frozenset[str]] = frozenset({"1", "true", "on", "yes"})
 _SWITCH_FALSE_TOKENS: Final[frozenset[str]] = frozenset({"0", "false", "off", "no"})
-_HEX_RGB_RE: Final = re.compile(r"^#[0-9A-Fa-f]{6}$")
-_UTC_ZONE_ALIASES: Final[frozenset[str]] = frozenset(
-    {"UTC", "Etc/UTC", "GMT", "Etc/GMT", "Etc/GMT+0", "Etc/GMT-0", "Etc/GMT0"}
-)
 
 CALENDAR_MAX_RECORDS: Final = 5
 CALENDAR_TIME_MAX: Final = 16
@@ -104,6 +101,76 @@ _DOMAIN_FIELD_COUNTS: Final[dict[str, int]] = {
     if isinstance(spec, Mapping)
 }
 _UNESCAPE_MAP: Final[dict[str, str]] = {"\\": "\\", "p": "|", "s": ";"}
+
+
+def parse_opt_bool(val: object) -> bool | None:
+    """Parse an optional boolean or string flag (`'1'`/`'true'`/`'yes'`/`'on'` vs `'0'`/`'false'`/`'no'`/`'off'`)."""
+    if val is None:
+        return None
+    if isinstance(val, bool):
+        return val
+    if isinstance(val, (int, float)):
+        return bool(val) if math.isfinite(val) else None
+    s = str(val).strip().lower()
+    if not s:
+        return None
+    if s in _SWITCH_TRUE_TOKENS:
+        return True
+    if s in _SWITCH_FALSE_TOKENS:
+        return False
+    return None
+
+
+def parse_bool(val: object, default: bool = False) -> bool:
+    """Safely parse booleans or YAML string booleans (`'true'`, `'false'`, `'1'`, `'0'`)."""
+    if val is None:
+        return default
+    if isinstance(val, str) and not val.strip():
+        return False
+    parsed = parse_opt_bool(val)
+    return default if parsed is None else parsed
+
+
+def parse_opt_float(val: object) -> float | None:
+    """Safely parse an optional finite float, rejecting booleans and non-finite values."""
+    if val is None or isinstance(val, bool):
+        return None
+    if isinstance(val, str):
+        val = val.strip()
+        if not val:
+            return None
+    elif not isinstance(val, (int, float)):
+        return None
+    try:
+        parsed = float(val)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return parsed if math.isfinite(parsed) else None
+
+
+def parse_float(val: object, default: float = 0.0) -> float:
+    """Safely parse a finite float, returning `default` when absent, boolean, or non-finite."""
+    return parsed if (parsed := parse_opt_float(val)) is not None else default
+
+
+def parse_int(val: object, default: int = 0) -> int:
+    """Safely parse a truncating integer, rejecting booleans and non-finite floats."""
+    return int(parsed) if (parsed := parse_opt_float(val)) is not None else default
+
+
+def parse_opt_int(val: object) -> int | None:
+    """Safely parse an optional truncating integer, rejecting booleans and non-finite floats."""
+    return int(parsed) if (parsed := parse_opt_float(val)) is not None else None
+
+
+def parse_round_int(val: object, default: int = 0) -> int:
+    """Safely parse a rounded integer, rejecting booleans and non-finite floats."""
+    return round(parsed) if (parsed := parse_opt_float(val)) is not None else default
+
+
+def parse_opt_round_int(val: object) -> int | None:
+    """Safely parse an optional rounded integer, rejecting booleans and non-finite floats."""
+    return round(parsed) if (parsed := parse_opt_float(val)) is not None else None
 
 
 def ha_value(val: Any) -> Any:
@@ -413,7 +480,7 @@ def pack_weather_forecast_fields(
     )
 
 
-_MEDIA_CAP_VOLUME_HALF_STEP: Final = 2048
+MEDIA_CAP_VOLUME_HALF_STEP: Final[int] = 2048
 
 
 def format_proto_volume_field(
@@ -433,12 +500,6 @@ def format_proto_volume_field(
         half_units = max(0, min(_MAX_PERCENT * 2, math.floor(clamped * 2.0 + 0.5)))
         return f"{half_units // 2}.{5 if (half_units & 1) else 0}"
     return max(0, min(_MAX_PERCENT, math.floor(clamped + 0.5)))
-
-
-def _clamp_volume_field(
-    volume: int | float | None, *, half_step: bool = False
-) -> int | str:
-    return format_proto_volume_field(volume, half_step=half_step)
 
 
 def pack_active_media_fields(
@@ -469,7 +530,7 @@ def pack_active_media_fields(
     return (
         ha_value(state), ha_value(title), ha_value(artist), ha_value(album),
         _finite_float_field(duration), _finite_float_field(position),
-        _clamp_volume_field(volume, half_step=bool(caps_int & _MEDIA_CAP_VOLUME_HALF_STEP)),
+        format_proto_volume_field(volume, half_step=bool(caps_int & MEDIA_CAP_VOLUME_HALF_STEP)),
         ha_value(media_type), ha_value(art_url), ha_value(active_speaker), ha_value(speaker_name),
         ha_value(last_speaker), ha_value(local_speaker), bool(is_local), bool(shuffle),
         ha_value(repeat), bool(muted), bool(favorite), max(0, int(queue_count or 0)), caps_int,
@@ -760,7 +821,7 @@ def pack_device_prefs_fields(
     """Return the ordered body fields (`indices 3..96`) for Protocol v1 `device_prefs`."""
     home_enabled = bool(resolve_device_pref_value(cfg, "home_screen_enabled"))
     clean_hex = str(custom_color_hex or "").strip().upper()
-    if clean_hex and not _HEX_RGB_RE.fullmatch(clean_hex):
+    if clean_hex and not HEX_RGB_RE.fullmatch(clean_hex):
         clean_hex = ""
     overrides: dict[str, bool | int | str] = {
         "prefs_seq": max(0, int(prefs_seq)),
@@ -797,7 +858,7 @@ def _parse_dirty_special_key(key: str, val: str, out: dict[str, Any]) -> bool:
             out["native_ble_tracking"] = sw_val
         return True
     if key == "theme_color_hex":
-        if _HEX_RGB_RE.fullmatch(val):
+        if HEX_RGB_RE.fullmatch(val):
             out["device_custom_color"] = val.upper()
         return True
     if key in ("tools_items", "games_items"):
@@ -876,50 +937,6 @@ def parse_dirty_prefs_records(raw: str | None) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 
-def _nth_weekday_of_month(year: int, month: int, weekday: int, nth: int) -> date:
-    """Return the `nth` (`1..4`) or last (`-1`) occurrence of `weekday` (`0=Mon..6=Sun`) in `year`-`month`."""
-    if nth > 0:
-        first = date(year, month, 1)
-        delta = (weekday - first.weekday()) % _DAYS_PER_WEEK
-        return first + timedelta(days=delta + (nth - 1) * _DAYS_PER_WEEK)
-    next_m = date(year + 1, 1, 1) if month == _DECEMBER_MONTH else date(year, month + 1, 1)
-    last = next_m - timedelta(days=1)
-    return last - timedelta(days=(last.weekday() - weekday) % _DAYS_PER_WEEK)
-
-
-def _dst_northern(yr: int, std_off_min: int, now_utc: datetime, rule: str) -> bool:
-    if rule == "us":
-        s_loc = datetime(yr, 3, _nth_weekday_of_month(yr, 3, 6, 2).day, 2, 0, tzinfo=UTC)
-        e_loc = datetime(yr, 11, _nth_weekday_of_month(yr, 11, 6, 1).day, 2, 0, tzinfo=UTC)
-        return (s_loc - timedelta(minutes=std_off_min)) <= now_utc < (e_loc - timedelta(minutes=std_off_min + _MINUTES_PER_HOUR))
-    if rule == "eu":
-        s_utc = datetime(yr, 3, _nth_weekday_of_month(yr, 3, 6, -1).day, 1, 0, tzinfo=UTC)
-        e_utc = datetime(yr, 10, _nth_weekday_of_month(yr, 10, 6, -1).day, 1, 0, tzinfo=UTC)
-        return s_utc <= now_utc < e_utc
-    s_loc = datetime(yr, 4, _nth_weekday_of_month(yr, 4, 4, -1).day, 0, 0, tzinfo=UTC)
-    e_loc = datetime(yr, 10, _nth_weekday_of_month(yr, 10, 3, -1).day, 23, 59, tzinfo=UTC)
-    return (s_loc - timedelta(minutes=std_off_min)) <= now_utc <= (e_loc - timedelta(minutes=std_off_min + _MINUTES_PER_HOUR))
-
-
-def _dst_southern(yr: int, std_off_min: int, now_utc: datetime, rule: str) -> bool:
-    if rule in ("au", "au30"):
-        end_hr = 3 if rule == "au" else 2
-        dst_shift = _MINUTES_PER_HOUR if rule == "au" else 30
-        e_loc = datetime(yr, 4, _nth_weekday_of_month(yr, 4, 6, 1).day, end_hr, 0, tzinfo=UTC)
-        s_loc = datetime(yr, 10, _nth_weekday_of_month(yr, 10, 6, 1).day, 2, 0, tzinfo=UTC)
-        return now_utc < (e_loc - timedelta(minutes=std_off_min + dst_shift)) or now_utc >= (s_loc - timedelta(minutes=std_off_min))
-    e_utc = datetime(yr, 4, _nth_weekday_of_month(yr, 4, 6, 1).day, 3, 0, tzinfo=UTC) - timedelta(hours=13)
-    s_utc = datetime(yr, 9, _nth_weekday_of_month(yr, 9, 6, -1).day, 2, 0, tzinfo=UTC) - timedelta(hours=12)
-    return now_utc < e_utc or now_utc >= s_utc
-
-
-def _catalog_dst_active(rule: str, std_off_min: int, now_utc: datetime) -> bool:
-    """Evaluate DST rule in UTC when host OS lacks `/usr/share/zoneinfo` (e.g. bare Windows Python)."""
-    if rule in ("us", "eu", "eg"):
-        return _dst_northern(now_utc.year, std_off_min, now_utc, rule)
-    return _dst_southern(now_utc.year, std_off_min, now_utc, rule) if rule in ("au", "au30", "nz") else False
-
-
 def _format_utc_offset_abbr(offset_min: int) -> str:
     if offset_min == 0:
         return "UTC"
@@ -936,7 +953,7 @@ def format_tz_record(
     if not clean_iana:
         return ""
     safe_iana = escape_proto_subfield(clean_iana)
-    if clean_iana in _UTC_ZONE_ALIASES:
+    if clean_iana in UTC_ZONE_ALIASES:
         return f"{safe_iana}|UTC|UTC|0|0"
 
     now = (now_utc or datetime.now(UTC)).astimezone(UTC)
@@ -954,22 +971,17 @@ def format_tz_record(
     safe_city = escape_proto_subfield(city)
 
     tz = get_cached_zoneinfo(clean_iana)
-    if tz is not None:
-        local_dt = now.astimezone(tz)
-        off_td = local_dt.utcoffset() or timedelta(0)
-        dst_td = local_dt.dst() or timedelta(0)
-        off_min = round(off_td.total_seconds() / _MINUTES_PER_HOUR)
-        is_dst = dst_td.total_seconds() != 0
-        raw_abbr = _PROTO_FIELD_UNSAFE_RE.sub("", local_dt.tzname() or "").replace("|", "").replace(";", "").strip()
-        if (not raw_abbr or raw_abbr[0] in "+-") and cat_entry is not None:
-            raw_abbr = str(cat_entry["dst_abbr" if is_dst else "std_abbr"])
-        abbr = escape_proto_subfield(raw_abbr or _format_utc_offset_abbr(off_min))
-        return f"{safe_iana}|{safe_city}|{abbr}|{off_min}|{'1' if is_dst else '0'}"
-    if cat_entry is None:
+    if tz is None:
         return ""
-    is_dst = _catalog_dst_active(str(cat_entry["rule"]), int(cat_entry["std_off"]), now)
-    off_min = int(cat_entry["dst_off" if is_dst else "std_off"])
-    abbr = escape_proto_subfield(str(cat_entry["dst_abbr" if is_dst else "std_abbr"]))
+    local_dt = now.astimezone(tz)
+    off_td = local_dt.utcoffset() or timedelta(0)
+    dst_td = local_dt.dst() or timedelta(0)
+    off_min = round(off_td.total_seconds() / _MINUTES_PER_HOUR)
+    is_dst = dst_td.total_seconds() != 0
+    raw_abbr = _PROTO_FIELD_UNSAFE_RE.sub("", local_dt.tzname() or "").replace("|", "").replace(";", "").strip()
+    if (not raw_abbr or raw_abbr[0] in "+-") and cat_entry is not None:
+        raw_abbr = str(cat_entry["dst_abbr" if is_dst else "std_abbr"])
+    abbr = escape_proto_subfield(raw_abbr or _format_utc_offset_abbr(off_min))
     return f"{safe_iana}|{safe_city}|{abbr}|{off_min}|{'1' if is_dst else '0'}"
 
 

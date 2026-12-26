@@ -198,12 +198,6 @@ def merge_device_option_defaults(
     raw_dev_cfg = matched_group.get("device_config") if matched_group else None
     if isinstance(raw_dev_cfg, Mapping):
         for k in enforced_keys:
-            if k in (
-                CONF_NATIVE_BLE_TRACKING,
-                CONF_BLE_AUTO_SWITCH,
-                CONF_SYNC_DEVICE_AREA,
-            ):
-                continue
             if k in raw_dev_cfg and raw_dev_cfg[k] is not None:
                 group_defs[k] = raw_dev_cfg[k]
     defaults: dict[str, Any] = {

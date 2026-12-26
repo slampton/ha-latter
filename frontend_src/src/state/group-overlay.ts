@@ -98,7 +98,6 @@ export function computeExpandedDevicePatch(
   const groups = payload.device_groups || [];
   const devicePrefs = payload.device_prefs || [];
   const supportedPrefKeys = new Set(devicePrefs.map((p) => p.key));
-  const isRoaming = curCfg.is_roaming !== false;
 
   if ("device_group" in rawPatch) {
     const targetGrpId = String(rawPatch.device_group || "custom").trim() || "custom";
@@ -110,7 +109,6 @@ export function computeExpandedDevicePatch(
         for (const [gk, gv] of Object.entries(grp.device_config)) {
           if (gk in rawPatch || gv === undefined || gv === null) continue;
           if (!enforcedKeys.has(gk)) continue;
-          if ((gk === "sync_device_area" || gk === "area_follow_dwell_s") && !isRoaming) continue;
           if (
             DISPLAY_NON_PREF_KEY_SET.has(gk) ||
             INTERFACE_NON_PREF_KEY_SET.has(gk) ||
@@ -129,7 +127,6 @@ export function computeExpandedDevicePatch(
         const enforcedKeys = activeGroupKeySet(grp, devicePrefs);
         for (const [ek, ev] of Object.entries(expanded)) {
           if (GROUP_DRIFT_EXEMPT_KEYS.has(ek)) continue;
-          if ((ek === "sync_device_area" || ek === "area_follow_dwell_s") && !isRoaming) continue;
           if (
             enforcedKeys.has(ek) &&
             grp.device_config[ek] !== undefined &&

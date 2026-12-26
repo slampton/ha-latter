@@ -34,6 +34,7 @@ from .protocol_policy import PinLockoutTracker
 
 _LOGGER = logging.getLogger(__name__)
 _OWN_AREA_WRITE_TTL_S: Final = 30.0
+_MAX_WALLPAPER_TRANSCODES: Final = 2
 
 # ---------------------------------------------------------------------------
 # Reactive O(1) Per-Area & Per-Domain Entity State Index
@@ -101,18 +102,6 @@ _RELEVANT_ENTITY_REG_FIELDS: Final[frozenset[str]] = frozenset(
 _RELEVANT_DEVICE_REG_FIELDS: Final[frozenset[str]] = frozenset(
     {"area_id", "disabled_by", "name", "name_by_user"}
 )
-
-
-def iter_registry_entities(ent_reg: er.EntityRegistry) -> Iterable[er.RegistryEntry]:
-    """Iterate `EntityRegistry` entries across Home Assistant versions and test doubles."""
-    entities = getattr(ent_reg, "entities", None)
-    if entities is None:
-        return ()
-    if hasattr(entities, "values"):
-        vals: Iterable[er.RegistryEntry] = entities.values()
-        return vals
-    items: Iterable[er.RegistryEntry] = entities
-    return items
 
 
 def is_media_position_only_tick(
@@ -313,7 +302,7 @@ class AreaStateIndex:
         area_domain_entities: dict[tuple[str, str], set[str]] = {}
         domain_entities: dict[str, set[str]] = {}
 
-        for entry in iter_registry_entities(ent_reg):
+        for entry in ent_reg.entities.values():
             eid = entry.entity_id
             domain = entry.domain or eid.split(".", 1)[0]
             if domain in INDEXED_DOMAINS:
@@ -326,12 +315,10 @@ class AreaStateIndex:
                 area_entities.setdefault(area_id, set()).add(eid)
                 area_domain_entities.setdefault((area_id, domain), set()).add(eid)
 
-        async_entity_ids = getattr(self.hass.states, "async_entity_ids", None)
-        if callable(async_entity_ids):
-            for eid in async_entity_ids():
-                domain = eid.split(".", 1)[0]
-                if domain in INDEXED_DOMAINS:
-                    domain_entities.setdefault(domain, set()).add(eid)
+        for eid in self.hass.states.async_entity_ids():
+            domain = eid.split(".", 1)[0]
+            if domain in INDEXED_DOMAINS:
+                domain_entities.setdefault(domain, set()).add(eid)
 
         self._entity_area = entity_area
         self._area_entities = area_entities
@@ -541,9 +528,7 @@ class AreaStateIndex:
         self._ensure_ready()
         known = set(self._domain_entities.get(domain, ()))
         if not self._started:
-            async_entity_ids = getattr(self.hass.states, "async_entity_ids", None)
-            if callable(async_entity_ids):
-                known.update(async_entity_ids(domain))
+            known.update(self.hass.states.async_entity_ids(domain))
         return known
 
     def states_for_domain(self, domain: str) -> list[State]:
@@ -892,6 +877,41 @@ def get_domain_data(hass: HomeAssistant) -> LatterDomainData:
 def peek_domain_data(hass: HomeAssistant) -> LatterDomainData | None:
     """Return `LatterDomainData` if initialized for `DOMAIN`, else `None`."""
     return hass.data.get(DOMAIN_DATA_KEY)
+
+
+def get_wallpaper_transcode_sem(hass: HomeAssistant) -> asyncio.Semaphore:
+    """Return the shared per-hass wallpaper/import transcode semaphore (`Semaphore(2)`)."""
+    domain_data = get_domain_data(hass)
+    sem = domain_data.wallpaper_transcode_sem
+    if sem is None:
+        sem = asyncio.Semaphore(_MAX_WALLPAPER_TRANSCODES)
+        domain_data.wallpaper_transcode_sem = sem
+    return sem
+
+
+def reset_domain_runtime_caches(hass: HomeAssistant) -> None:
+    """Reset all transient `LatterDomainData` caches and lock tables on full unload/HA stop."""
+    domain_data = peek_domain_data(hass)
+    if domain_data is None:
+        return
+    domain_data.own_area_writes.clear()
+    domain_data.ffmpeg_bin_checked = False
+    domain_data.cached_ffmpeg_bin = None
+    domain_data.wallpaper_transcode_sem = None
+    domain_data.inflight_wallpaper_transcodes.clear()
+    domain_data.probed_lan_ip = ""
+    domain_data.half_step_volume_entities.clear()
+    domain_data.volume_target_locks.clear()
+    domain_data.volume_target_queued.clear()
+    domain_data.bound_esphome_ids_cache = None
+    domain_data.bound_esphome_ids_cache_rev = -1
+    domain_data.device_groups_cache = None
+    domain_data.ma_queue_counts.clear()
+    domain_data.fusion_index.clear()
+    domain_data.ble_scanner_cache_active = False
+    domain_data.ble_scanner_cache.clear()
+    domain_data.slot_push_failures.clear()
+    domain_data.slot_push_last_warn.clear()
 
 
 def get_global_config(hass: HomeAssistant) -> dict[str, Any]:

@@ -144,7 +144,7 @@ class TestShortcutPolicy(unittest.TestCase):
         self.assertEqual(protocol_specs.tile_grid_dims_for_screen(800, 800, is_round=True), (2, 3))
         self.assertEqual(protocol_specs.tile_grid_dims_for_screen(1280, 800, is_round=False), (4, 3))
         self.assertEqual(protocol_specs.tile_grid_dims_for_screen(1024, 600, is_round=False), (4, 3))
-        self.assertEqual(protocol_specs.tile_grid_dims_for_screen(800, 520, is_round=False), (4, 3))
+        self.assertEqual(protocol_specs.tile_grid_dims_for_screen(800, 520, is_round=False), (4, 2))
         self.assertEqual(protocol_specs.tile_grid_dims_for_screen(720, 720, is_round=False), (3, 3))
         self.assertEqual(protocol_specs.tile_grid_dims_for_screen(600, 600, is_round=False), (3, 3))
         self.assertEqual(protocol_specs.tile_grid_dims_for_screen(410, 502, is_round=False), (2, 3))
@@ -727,8 +727,6 @@ class TestEntityActionRestrictions(unittest.TestCase):
             utc_day=100,
             system_config_rev=1,
             subentry_id="sub_1",
-            device_config_rev=1,
-            active_wallpaper_id="",
             display_shape="circle",
             language="en",
             locales_loaded=True,

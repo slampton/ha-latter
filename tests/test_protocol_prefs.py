@@ -450,12 +450,7 @@ class TestDevicePrefsProtocol(unittest.TestCase):
             with self.assertRaises(ValueError):
                 _PAYLOADS_MOD.normalize_home_categories(bad)
 
-        # Tools & Games CSV catalogs, parsers, normalizers, and Studio scope validation
-        self.assertEqual(_PAYLOADS_MOD.parse_tools_items(None), [])
-        self.assertEqual(
-            _PAYLOADS_MOD.parse_tools_items(_PAYLOADS_MOD.DEFAULT_TOOLS_ITEMS),
-            ["stopwatch", "level", "flashlight", "calculator", "dice", "coin_flip"],
-        )
+        # Tools & Games CSV catalogs, normalizers, and Studio scope validation
         self.assertEqual(
             _PAYLOADS_MOD.normalize_tools_items(" Dice , flashlight , dice , COIN_FLIP "),
             "dice,flashlight,coin_flip",
@@ -465,11 +460,6 @@ class TestDevicePrefsProtocol(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Unknown Tool: calendar"):
             _PAYLOADS_MOD.normalize_tools_items("flashlight,calendar")
 
-        self.assertEqual(_PAYLOADS_MOD.parse_games_items(None), [])
-        self.assertEqual(
-            _PAYLOADS_MOD.parse_games_items(_PAYLOADS_MOD.DEFAULT_GAMES_ITEMS),
-            ["blocks", "drop_four", "marbles", "archery", "bricks"],
-        )
         self.assertEqual(
             _PAYLOADS_MOD.normalize_games_items(" blocks , archery , blocks , DROP_FOUR "),
             "blocks,archery,drop_four",

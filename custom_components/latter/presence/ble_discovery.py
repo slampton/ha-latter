@@ -11,7 +11,6 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import area_registry as ar, device_registry as dr, entity_registry as er
 
 from ..const import normalize_device_slug
-from ..hub_registry import iter_registry_entities
 from .ble_math import safe_rssi_int
 from .ble_registry import (
     APPLE_COMPANY_ID,
@@ -937,7 +936,7 @@ def get_discovered_ble_candidates(
         onboarded_ibeacons=onboarded_ibeacons,
         onboarded_uuid_only=onboarded_uuid_only,
     )
-    all_entities = list(iter_registry_entities(ent_reg))
+    all_entities = list(ent_reg.entities.values())
     candidates = _discover_companion_candidates(ctx, all_entities)
     final_entity_items = _consolidate_ibeacon_entities(
         ctx, _filter_and_dedupe_ble_entities(ctx, all_entities)

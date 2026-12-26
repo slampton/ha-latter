@@ -16,12 +16,9 @@ class WorldClockZoneDict(TypedDict, total=False):
 
     iana: str
     city: str
-    region: str
+    label: str
     std_abbr: str
     dst_abbr: str
-    std_off: int
-    dst_off: int
-    rule: str
 
 
 class CatalogItemDict(TypedDict, total=False):
@@ -169,9 +166,10 @@ WORLD_CLOCK_CATALOG_MAP: Final[dict[str, WorldClockZoneDict]] = {
     str(item["iana"]): item for item in WORLD_CLOCK_CATALOG
 }
 _IANA_ZONE_RE: Final = re.compile(r"^[A-Za-z0-9_+-]+(?:/[A-Za-z0-9_+-]+)+$")
-_PINNED_UTC_ALIASES: Final[frozenset[str]] = frozenset(
+UTC_ZONE_ALIASES: Final[frozenset[str]] = frozenset(
     {"UTC", "Etc/UTC", "GMT", "Etc/GMT", "Etc/GMT+0", "Etc/GMT-0", "Etc/GMT0"}
 )
+HEX_RGB_RE: Final = re.compile(r"^#[0-9A-Fa-f]{6}$")
 _ALARM_RECORD_RE: Final = re.compile(r"^(\d{1,2}):(\d{2})\|([01])\|([0-3])$")
 _MODEL_UPPER_ACRONYMS: Final[frozenset[str]] = frozenset(
     {
@@ -244,7 +242,7 @@ def get_cached_zoneinfo(iana: str) -> ZoneInfo | None:
 def is_valid_iana_zone(iana: str) -> bool:
     """Return True when `iana` is a valid non-UTC IANA zone ID."""
     tok = str(iana or "").strip()
-    if not tok or len(tok) > _MAX_IANA_LEN or tok in _PINNED_UTC_ALIASES:
+    if not tok or len(tok) > _MAX_IANA_LEN or tok in UTC_ZONE_ALIASES:
         return False
     if not _IANA_ZONE_RE.match(tok):
         return False
@@ -367,7 +365,7 @@ def _extract_world_clock_raw_pair(
 def _validate_world_clock_pair(
     raw_lbl: str, iana: str, *, strict: bool
 ) -> tuple[str, str] | None:
-    if iana in _PINNED_UTC_ALIASES:
+    if iana in UTC_ZONE_ALIASES:
         if strict:
             raise ValueError(
                 "Use Show UTC Clock instead of adding UTC to World Clocks"
@@ -628,11 +626,6 @@ def normalize_home_categories(csv: str | None) -> str:
     )
 
 
-def parse_tools_items(csv: object) -> list[str]:
-    """Return the known Tools launcher tokens named in `csv`, in order, without duplicates."""
-    return _parse_token_csv(csv, TOOLS_ITEM_TOKENS)
-
-
 def normalize_tools_items(csv: object) -> str:
     """Return `csv` as canonical comma-separated Tools items; raise ValueError if empty or unknown."""
     return _normalize_token_csv(
@@ -641,11 +634,6 @@ def normalize_tools_items(csv: object) -> str:
         unknown_label="Tool",
         empty_message="Keep at least one Tool enabled",
     )
-
-
-def parse_games_items(csv: object) -> list[str]:
-    """Return the known Games launcher tokens named in `csv`, in order, without duplicates."""
-    return _parse_token_csv(csv, GAMES_ITEM_TOKENS)
 
 
 def normalize_games_items(csv: object) -> str:
@@ -716,129 +704,67 @@ MAX_GRID_COLS: Final = 4
 MAX_GRID_ROWS: Final = 3
 
 
-def tile_grid_dims_for_screen(
-    width: int, height: int, *, is_round: bool
-) -> tuple[int, int]:
-    """Return `(cols, rows)` for the adaptive tile grid from display traits."""
-    if is_round:
-        return (2, 3)
-    if width >= 800 and height >= 520:
-        return (4, 3)
-    if width >= 600 and height >= 600:
-        return (3, 3)
-    return (2, 3)
+def core_ui_scale_milli_for(
+    width: int,
+    height: int,
+    *,
+    ppi: int = 266,
+    view_scale_pct: int = 0,
+    is_stationary: bool = False,
+) -> int:
+    """Return UI scale factor in milli-units matching firmware `core_ui_scale_milli_for()`."""
+    eff_ppi = ppi if ppi > 50 else 266
+    eff_vs = view_scale_pct if view_scale_pct > 0 else (145 if is_stationary else 100)
+    s_min = 900 if (is_stationary or eff_vs >= 120) else 760
+    raw_s = (eff_ppi * eff_vs * 10 + 133) // 266
+    min_dim = min(width, height) if (width > 120 and height > 120) else 0
+    vp_floor = ((min_dim * 1000 + 260) // 520) if (is_stationary and min_dim > 0) else 0
+    return max(raw_s, s_min, vp_floor)
 
-SHORTCUT_DOMAIN_ACTIONS: Final[dict[str, tuple[tuple[str, str], ...]]] = {
-    "light": (
-        ("toggle", "Toggle"),
-        ("inspect", "Open Controls"),
-        ("turn_on", "Turn On"),
-        ("turn_off", "Turn Off"),
-    ),
-    "switch": (
-        ("toggle", "Toggle"),
-        ("inspect", "Open Controls"),
-        ("turn_on", "Turn On"),
-        ("turn_off", "Turn Off"),
-    ),
-    "input_boolean": (
-        ("toggle", "Toggle"),
-        ("inspect", "Open Controls"),
-        ("turn_on", "Turn On"),
-        ("turn_off", "Turn Off"),
-    ),
-    "fan": (
-        ("toggle", "Toggle"),
-        ("inspect", "Open Controls"),
-        ("turn_on", "Turn On"),
-        ("turn_off", "Turn Off"),
-    ),
-    "cover": (
-        ("toggle", "Toggle"),
-        ("inspect", "Open Controls"),
-        ("open_cover", "Open"),
-        ("close_cover", "Close"),
-        ("stop_cover", "Stop"),
-    ),
-    "valve": (
-        ("toggle", "Toggle"),
-        ("open_valve", "Open"),
-        ("close_valve", "Close"),
-        ("stop_valve", "Stop"),
-    ),
-    "scene": (("turn_on", "Activate"),),
-    "script": (("turn_on", "Run"), ("turn_off", "Stop")),
-    "automation": (
-        ("trigger", "Trigger"),
-        ("toggle", "Toggle Enable"),
-        ("turn_on", "Enable"),
-        ("turn_off", "Disable"),
-    ),
-    "button": (("press", "Press"),),
-    "input_button": (("press", "Press"),),
-    "lock": (("lock", "Lock"), ("unlock", "Unlock"), ("open", "Unlatch")),
-    "alarm_control_panel": (
-        ("disarm", "Disarm"),
-        ("arm_home", "Arm Home"),
-        ("arm_away", "Arm Away"),
-        ("arm_night", "Arm Night"),
-        ("arm_vacation", "Arm Vacation"),
-    ),
-    "vacuum": (
-        ("start", "Start"),
-        ("pause", "Pause"),
-        ("return_to_base", "Return To Base"),
-        ("stop", "Stop"),
-        ("clean_spot", "Spot Clean"),
-        ("locate", "Locate"),
-    ),
-    "lawn_mower": (
-        ("start_mowing", "Start Mowing"),
-        ("pause", "Pause"),
-        ("dock", "Dock"),
-    ),
-    "media_player": (
-        ("media_play_pause", "Play / Pause"),
-        ("turn_on", "Turn On"),
-        ("turn_off", "Turn Off"),
-        ("media_next_track", "Next Track"),
-    ),
-    "climate": (
-        ("inspect", "Open Controls"),
-        ("turn_on", "Turn On"),
-        ("turn_off", "Turn Off"),
-    ),
-    "humidifier": (
-        ("toggle", "Toggle"),
-        ("turn_on", "Turn On"),
-        ("turn_off", "Turn Off"),
-    ),
-    "siren": (("turn_on", "Turn On"), ("turn_off", "Turn Off")),
-    "water_heater": (("turn_on", "Turn On"), ("turn_off", "Turn Off")),
-    "select": (("select_next", "Next Option"), ("select_previous", "Previous Option")),
-    "input_select": (
-        ("select_next", "Next Option"),
-        ("select_previous", "Previous Option"),
-    ),
-    "sensor": (("none", "Display Only"),),
-    "binary_sensor": (("none", "Display Only"),),
-    "person": (("none", "Display Only"),),
-    "weather": (("none", "Display Only"),),
-    "device_tracker": (("none", "Display Only"),),
-    "counter": (("none", "Display Only"),),
-    "number": (("none", "Display Only"),),
-    "input_number": (("none", "Display Only"),),
+
+def tile_grid_dims_for_screen(
+    width: int,
+    height: int,
+    *,
+    is_round: bool,
+    ppi: int = 266,
+    view_scale_pct: int = 0,
+    is_stationary: bool = False,
+) -> tuple[int, int]:
+    """Return `(cols, rows)` for the adaptive tile grid matching firmware `state_tile_grid.h`."""
+    s = core_ui_scale_milli_for(
+        width,
+        height,
+        ppi=ppi,
+        view_scale_pct=view_scale_pct,
+        is_stationary=is_stationary,
+    )
+    w_dp = (width * 1000 + s // 2) // s
+    h_dp = (height * 1000 + s // 2) // s
+    if is_round:
+        return (2, 2 if (height < 400 or h_dp < 400) else 3)
+    if w_dp >= 800 or (width >= 800 and height >= 480):
+        cols = 4
+    elif width >= 600 and height >= 600:
+        cols = 3
+    else:
+        cols = 2
+    rows = 2 if (width >= 800 and height < 540) else 3
+    return (cols, rows)
+
+
+SHORTCUT_DOMAIN_ACTIONS: Final[dict[str, tuple[str, ...]]] = {
+    str(dom): tuple(str(act) for act in acts)
+    for dom, acts in STUDIO_CONTRACT_DATA["shortcut_domain_actions"].items()
 }
 SHORTCUT_SUPPORTED_DOMAINS: Final[frozenset[str]] = frozenset(
     SHORTCUT_DOMAIN_ACTIONS.keys()
 )
 SHORTCUT_DOMAIN_ACTION_SETS: Final[dict[str, frozenset[str]]] = {
-    dom: frozenset(act for act, _ in acts)
-    for dom, acts in SHORTCUT_DOMAIN_ACTIONS.items()
+    dom: frozenset(acts) for dom, acts in SHORTCUT_DOMAIN_ACTIONS.items()
 }
 _MDI_ICON_RE: Final = re.compile(r"^mdi:[a-z0-9]+(?:-[a-z0-9]+)*$")
 _ENTITY_ID_RE: Final = re.compile(r"^([a-z0-9_]+)\.([a-z0-9_]+)$")
-_SHORTCUT_HEX_ACCENT_RE: Final = re.compile(r"^#[0-9A-Fa-f]{6}$")
 
 
 def default_dock_items() -> list[ShortcutItemDict]:
@@ -928,7 +854,7 @@ def normalize_shortcut_accent(val: object, *, strict: bool = False) -> str:
         return ""
     if low in SHORTCUT_ACCENT_TOKENS:
         return low
-    if _SHORTCUT_HEX_ACCENT_RE.fullmatch(raw):
+    if HEX_RGB_RE.fullmatch(raw):
         return raw.upper()
     if strict:
         raise ValueError(f"Unknown shortcut accent: {val!r}")
@@ -987,7 +913,7 @@ def _normalize_entity_shortcut(
         return None
     action = str(raw.get("action") or "").strip().lower()
     if not action and not strict:
-        action = SHORTCUT_DOMAIN_ACTIONS[domain][0][0]
+        action = SHORTCUT_DOMAIN_ACTIONS[domain][0]
     if action not in allowed_actions:
         if strict:
             raise ValueError(

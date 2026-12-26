@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from collections.abc import Callable
 import logging
-import math
 from typing import TYPE_CHECKING, Any
 
 from homeassistant.const import STATE_PLAYING
@@ -24,6 +23,7 @@ from ..presence.ble_math import (
 )
 from ..presence.ble_registry import resolve_floor_info
 from ..presence.ble_tracker import LatterNativeBleTracker
+from ..protocol_codec import parse_opt_float, parse_opt_int, parse_opt_round_int
 
 if TYPE_CHECKING:
     from .area_follow import LatterAreaFollowController
@@ -45,44 +45,30 @@ def normalize_ble_area_signatures(raw: Any) -> dict[str, dict[str, Any]]:
 
 def parse_opt_bounded_int(raw: Any, lo: int, hi: int) -> int | None:
     """Parse an optional bounded integer from subentry option data."""
-    if raw is None or raw == "":
-        return None
-    try:
-        val = float(raw)
-    except (ValueError, TypeError):
-        return None
-    return max(lo, min(hi, round(val))) if math.isfinite(val) else None
+    val = parse_opt_round_int(raw)
+    return max(lo, min(hi, val)) if val is not None else None
 
 
 def parse_opt_bounded_float(
     raw: Any, lo: float, hi: float, digits: int
 ) -> float | None:
     """Parse an optional bounded finite float from subentry option data."""
-    if raw is None or raw == "":
-        return None
-    try:
-        val = float(raw)
-    except (ValueError, TypeError):
-        return None
-    return round(max(lo, min(hi, val)), digits) if math.isfinite(val) else None
+    val = parse_opt_float(raw)
+    return round(max(lo, min(hi, val)), digits) if val is not None else None
 
 
 def parse_bounded_float(
     raw: Any, default: float, lo: float, hi: float, digits: int
 ) -> float:
     """Parse a bounded float with fallback to `default`."""
-    try:
-        return round(max(lo, min(hi, float(raw))), digits)
-    except (ValueError, TypeError):
-        return default
+    val = parse_opt_float(raw)
+    return round(max(lo, min(hi, val)), digits) if val is not None else default
 
 
 def parse_bounded_int(raw: Any, default: int, lo: int, hi: int) -> int:
     """Parse a bounded integer with fallback to `default`."""
-    try:
-        return max(lo, min(hi, int(raw)))
-    except (ValueError, TypeError):
-        return default
+    val = parse_opt_int(raw)
+    return max(lo, min(hi, val)) if val is not None else default
 
 
 def resolve_effective_area_state(
@@ -173,6 +159,7 @@ def on_native_ble_area_detected(
         return
     if not coord.ble_auto_switch_enabled:
         coord.async_notify_listeners()
+        coord.maybe_finish_reconnect_post_delay_early()
         return
     if area_id and area_id != coord.active_area_id:
         _LOGGER.debug(
@@ -189,6 +176,7 @@ def on_native_ble_area_detected(
         )
     else:
         coord.async_notify_listeners()
+    coord.maybe_finish_reconnect_post_delay_early()
 
 
 def clear_active_area(
@@ -213,6 +201,7 @@ def clear_active_area(
             },
         )
         if not coord.is_ble_tag:
+            coord.refresh_remote_session_pinning()
             bind_coordinator_area_listeners(coord)
         coord.schedule_persist_runtime_state()
         coord.async_notify_listeners()
@@ -231,6 +220,7 @@ def _reconcile_remote_slot_on_area_change(
     prev_remote_entities: list[str],
 ) -> None:
     """Update `active_remote_slot` only when the effective remote list actually changes."""
+    coord.refresh_remote_session_pinning()
     new_remote_entities = coord.get_effective_remote_entities_for_device()
     if new_remote_entities != prev_remote_entities:
         coord.active_remote_slot = 1

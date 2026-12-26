@@ -130,6 +130,7 @@ export function renderDevicePowerView(store: StudioStore): TemplateResult {
         ${bedtimePrefs.length
           ? renderCard({
               id: "card-bedtime-mode",
+              handoffActive: store.isHandoffTarget("card-bedtime-mode"),
               title: store.t("dev_power.card_bedtime"),
               subtitle: store.t("dev_power.card_bedtime_subtitle"),
               contentClass: "settings-list",

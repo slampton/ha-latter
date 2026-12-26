@@ -117,27 +117,13 @@ def int_to_mac(mac_int: int) -> str:
     return ":".join(hex_str[i : i + 2] for i in range(0, _MAC_HEX_LEN, 2))
 
 
-def _get_floor_registry(hass: HomeAssistant) -> Any | None:
-    """Return Home Assistant's `FloorRegistry` when available."""
-    try:
-        return fr.async_get(hass)
-    except Exception as err:  # noqa: BLE001
-        _LOGGER.debug("FloorRegistry lookup unavailable: %s", err)
-        return None
-
-
 def has_configured_floors(hass: HomeAssistant) -> bool:
     """Return True if Home Assistant has any configured Floor entries or Area floor assignments."""
-    floor_reg = _get_floor_registry(hass)
-    if floor_reg is not None:
-        try:
-            if list(floor_reg.async_list_floors()):
-                return True
-        except Exception as err:  # noqa: BLE001
-            _LOGGER.debug("FloorRegistry.async_list_floors skipped: %s", err)
+    if list(fr.async_get(hass).async_list_floors()):
+        return True
     area_reg = ar.async_get(hass)
     return any(
-        bool(str(getattr(area, "floor_id", "") or "").strip())
+        bool(str(area.floor_id or "").strip())
         for area in area_reg.async_list_areas()
     )
 
@@ -147,16 +133,11 @@ def resolve_floor_info(hass: HomeAssistant, floor_id: str | None) -> tuple[str, 
     clean_id = str(floor_id or "").strip()
     if not clean_id:
         return "", ""
-    floor_reg = _get_floor_registry(hass)
-    if floor_reg is not None:
-        try:
-            floor_entry = floor_reg.async_get_floor(clean_id)
-            if floor_entry is not None:
-                fname = str(getattr(floor_entry, "name", "") or "").strip()
-                if fname:
-                    return clean_id, fname
-        except Exception as err:  # noqa: BLE001
-            _LOGGER.debug("FloorRegistry.async_get_floor skipped: %s", err)
+    floor_entry = fr.async_get(hass).async_get_floor(clean_id)
+    if floor_entry is not None:
+        fname = str(floor_entry.name or "").strip()
+        if fname:
+            return clean_id, fname
     humanized = clean_id.replace("_", " ").replace("-", " ").strip().title()
     return clean_id, humanized or clean_id
 

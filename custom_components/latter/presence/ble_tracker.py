@@ -52,7 +52,7 @@ from .ble_math import (
     continuous_distance_m,
     decide_area,
     distance_m_to_norm_dbm,
-    extract_signature_spots,
+    normalize_ble_area_signatures,
     normalize_ble_scanner_offsets,
     resolve_companion_tx_ref_power_dbm,
     rssi_to_distance_m,
@@ -434,13 +434,12 @@ def score_signature_area(
 ) -> tuple[float, str, Mapping[str, Any]] | None:
     """Evaluate all saved training spots for `area_id` and return the highest-scoring spot."""
     spots = sig.get("spots")
-    spot_list: list[Mapping[str, Any]] = (
-        [sp for sp in spots if isinstance(sp, Mapping)]
-        if isinstance(spots, list) and spots
-        else [sig]
-    )
+    if not isinstance(spots, list) or not spots:
+        return None
     best: tuple[float, str, Mapping[str, Any]] | None = None
-    for spot in spot_list:
+    for spot in spots:
+        if not isinstance(spot, Mapping):
+            continue
         res = score_signature_vector(
             area_id,
             spot,
@@ -458,36 +457,6 @@ def score_signature_area(
         if best is None or sp_score > best[0]:
             best = (sp_score, sp_best_src, sp_scanners)
     return best
-
-
-def _clean_scanner_offsets(offsets: Mapping[str, float]) -> dict[str, float]:
-    return normalize_ble_scanner_offsets(offsets)
-
-
-def _clean_area_signatures_map(
-    area_signatures: Mapping[str, Mapping[str, Any]]
-) -> dict[str, dict[str, Any]]:
-    cleaned: dict[str, dict[str, Any]] = {}
-    for area_id, sig in area_signatures.items():
-        if not area_id:
-            continue
-        spots = extract_signature_spots(sig)
-        if not spots:
-            continue
-        latest_scanners = spots[-1]["scanners"]
-        latest_captured = str(spots[-1].get("captured_at") or "")
-        total_samples = sum(
-            cnt
-            for sp in spots
-            if isinstance(cnt := sp.get("sample_count"), int)
-        )
-        cleaned[str(area_id)] = {
-            "spots": spots,
-            "scanners": latest_scanners,
-            "captured_at": latest_captured,
-            "sample_count": total_samples,
-        }
-    return cleaned
 
 
 def _clamp_float_param(val: object, low: float, high: float, default: float) -> float:
@@ -1138,9 +1107,9 @@ class LatterNativeBleTracker:
     ) -> None:
         """Update per-scanner offsets, vector signatures, reference power, and System RF parameters live."""
         if scanner_offsets is not None:
-            self._scanner_offsets = _clean_scanner_offsets(scanner_offsets)
+            self._scanner_offsets = normalize_ble_scanner_offsets(scanner_offsets)
         if area_signatures is not None:
-            self._area_signatures = _clean_area_signatures_map(area_signatures)
+            self._area_signatures = normalize_ble_area_signatures(area_signatures)
 
         self._configured_ref_power_dbm = None
         if ref_power_dbm is not None and ref_power_dbm != "" and not isinstance(ref_power_dbm, bool):
@@ -1712,13 +1681,13 @@ class LatterNativeBleTracker:
         prior_area_id = None if self._awaiting_fresh_wake_lock else self.current_area_id
         anchor_floor_area_id = self.current_area_id
         cur_area_entry = area_reg.async_get_area(anchor_floor_area_id) if anchor_floor_area_id else None
-        cur_floor_id = getattr(cur_area_entry, "floor_id", None) if cur_area_entry else None
+        cur_floor_id = cur_area_entry.floor_id if cur_area_entry else None
 
         def _is_cross_floor(area_id: str) -> bool:
             if not cur_floor_id or area_id == anchor_floor_area_id:
                 return False
             cand_entry = area_reg.async_get_area(area_id)
-            cand_floor_id = getattr(cand_entry, "floor_id", None) if cand_entry else None
+            cand_floor_id = cand_entry.floor_id if cand_entry else None
             return bool(cand_floor_id and cand_floor_id != cur_floor_id)
 
         scores, area_winner_meta, area_packet_counts = self._collect_area_scores(now, _is_cross_floor)

@@ -25,7 +25,7 @@ async def test_studio_rev_mismatch_on_all_read_and_mutation_endpoints(
     hass: Any, setup_latter_hub: Any
 ) -> None:
     """Verify mandatory studio_rev schema validation, non-admin rejection, and studio_rev_mismatch on all 9 WS endpoints."""
-    assert STUDIO_REV == 84
+    assert STUDIO_REV == 85
     entry, _sys_obj, coord = await setup_latter_hub(hass)
     ensure_area(hass, "Living Room", area_id="living_room")
 
@@ -318,8 +318,6 @@ async def test_device_actions_telemetry_and_dnd_entities(
 
     for verb in (
         "deactivate_screensaver",
-        "wake_screen",
-        "screen_off",
         "set_profiler_on",
         "set_profiler_off",
         "request_telemetry",

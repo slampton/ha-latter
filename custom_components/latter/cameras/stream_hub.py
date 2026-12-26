@@ -9,9 +9,12 @@ from dataclasses import dataclass, field
 from functools import partial
 import logging
 import time
-from typing import Any, Final
+from typing import TYPE_CHECKING, Any, Final, cast
 
 from homeassistant.core import HomeAssistant
+
+if TYPE_CHECKING:
+    from aiohttp import web
 
 from ..hub_registry import (
     get_domain_data,
@@ -145,6 +148,7 @@ class LatterCameraStreamHub:
         self._device_stream_handles: dict[str, list[asyncio.Event]] = {}
         self._all_stream_handles: set[asyncio.Event] = set()
         self._reap_tasks: set[asyncio.Task[None]] = set()
+        self._reap_procs_by_cam: dict[str, tuple[asyncio.subprocess.Process, asyncio.Task[None]]] = {}
 
     def _register_stream_handle(self, device_id: str) -> asyncio.Event:
         """Register an active stream handle enforcing per-device (evict oldest) and global caps."""
@@ -214,37 +218,37 @@ class LatterCameraStreamHub:
             proc, _PROC_TERM_TIMEOUT_S, kill_wait_s=_PROC_KILL_WAIT_S
         )
 
-    @staticmethod
-    async def _async_reap_terminated_proc(proc: asyncio.subprocess.Process) -> None:
-        try:
-            await asyncio.wait_for(proc.wait(), timeout=_PROC_TERM_TIMEOUT_S)
-        except TimeoutError:
-            with contextlib.suppress(ProcessLookupError, OSError):
-                proc.kill()
-            with contextlib.suppress(TimeoutError, ProcessLookupError, OSError):
-                await asyncio.wait_for(proc.wait(), timeout=_PROC_KILL_WAIT_S)
-        except asyncio.CancelledError:
-            with contextlib.suppress(ProcessLookupError, OSError):
-                proc.kill()
-            with contextlib.suppress(BaseException):
-                await asyncio.shield(asyncio.wait_for(proc.wait(), timeout=_PROC_KILL_WAIT_S))
-            raise
-        except (ProcessLookupError, OSError):
-            return
-
-    def _spawn_proc_reaper(self, proc: asyncio.subprocess.Process | None) -> None:
+    def _spawn_proc_reaper(self, entity_id: str, proc: asyncio.subprocess.Process | None) -> None:
         if proc is None or proc.returncode is not None:
             return
+        if (prev := self._reap_procs_by_cam.get(entity_id)) is not None:
+            prev_proc, prev_task = prev
+            if not prev_task.done() and prev_proc.returncode is None:
+                with contextlib.suppress(ProcessLookupError, OSError):
+                    prev_proc.kill()
         with contextlib.suppress(ProcessLookupError, OSError):
             proc.terminate()
         if proc.returncode is not None:
             return
         task = self.hass.async_create_background_task(
-            self._async_reap_terminated_proc(proc),
+            async_terminate_ffmpeg_process(
+                proc,
+                _PROC_TERM_TIMEOUT_S,
+                kill_wait_s=_PROC_KILL_WAIT_S,
+                already_terminated=True,
+            ),
             name="latter_camera_proc_reap",
         )
         self._reap_tasks.add(task)
-        task.add_done_callback(self._reap_tasks.discard)
+        self._reap_procs_by_cam[entity_id] = (proc, task)
+
+        def _cleanup_reap(done_task: asyncio.Task[None]) -> None:
+            self._reap_tasks.discard(done_task)
+            cur = self._reap_procs_by_cam.get(entity_id)
+            if cur is not None and cur[1] is done_task:
+                self._reap_procs_by_cam.pop(entity_id, None)
+
+        task.add_done_callback(_cleanup_reap)
 
     async def _async_resolve_ingest_stream_source(self, ingest: _CameraIngest) -> str | None:
         if (
@@ -363,18 +367,36 @@ class LatterCameraStreamHub:
         if not cam_lock.locked() and ingest.entity_id not in self._ingests:
             self._subscribe_locks.pop(ingest.entity_id, None)
 
+    @staticmethod
+    def _cancel_ingest_primes(ingest: _CameraIngest) -> list[asyncio.Task[None]]:
+        cur = asyncio.current_task()
+        to_await: list[asyncio.Task[None]] = []
+        for pt in list(ingest.prime_tasks):
+            if pt is cur:
+                continue
+            if not pt.done():
+                pt.cancel()
+            to_await.append(pt)
+        ingest.prime_tasks.clear()
+        return to_await
+
     async def _async_stop_ingest(self, ingest: _CameraIngest) -> None:
         ingest.closed = True
         if self._ingests.get(ingest.entity_id) is ingest:
             self._ingests.pop(ingest.entity_id, None)
 
-        for aux_task in (ingest.idle_task, ingest.prime_task):
-            if aux_task is not None and not aux_task.done() and aux_task is not asyncio.current_task():
-                aux_task.cancel()
-                with contextlib.suppress(asyncio.CancelledError, Exception):
-                    await aux_task
+        aux_to_await = self._cancel_ingest_primes(ingest)
+        if (
+            ingest.idle_task is not None
+            and not ingest.idle_task.done()
+            and ingest.idle_task is not asyncio.current_task()
+        ):
+            ingest.idle_task.cancel()
+            aux_to_await.append(ingest.idle_task)
         ingest.idle_task = None
-        ingest.prime_task = None
+        for aux_task in aux_to_await:
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await aux_task
 
         proc, ingest.proc = ingest.proc, None
         await self._async_terminate_proc(proc)
@@ -485,11 +507,8 @@ class LatterCameraStreamHub:
         try:
             from homeassistant.components import camera as ha_camera
 
-            get_img = getattr(ha_camera, "async_get_image", None)
-            if not callable(get_img):
-                return
-            image_obj = await get_img(
-                self.hass, ingest.entity_id, timeout=SNAPSHOT_PRIMER_TIMEOUT_SECONDS
+            image_obj = await ha_camera.async_get_image(
+                self.hass, ingest.entity_id, timeout=int(SNAPSHOT_PRIMER_TIMEOUT_SECONDS)
             )
             if not _still_needed() or not getattr(image_obj, "content", None):
                 return
@@ -508,7 +527,11 @@ class LatterCameraStreamHub:
                 )
             )
             if cached_dims is None and ingest.latest_seq > 0 and _still_needed():
-                await asyncio.sleep(_PRIMER_UNCACHED_GRACE_S)
+                with contextlib.suppress(TimeoutError):
+                    await asyncio.wait_for(
+                        ingest.next_frame_event.wait(),
+                        timeout=_PRIMER_UNCACHED_GRACE_S,
+                    )
             if _still_needed():
                 ingest.publish(encoded, profile, is_baseline_420=True, is_primer=True)
         except asyncio.CancelledError:
@@ -522,26 +545,32 @@ class LatterCameraStreamHub:
         """Attempt Tier 1 RTSP ingest; return `(continue_loop, updated_empty_attempts)`."""
         desired = ingest.desired_profile()
         target_w, target_h, target_fps, target_fit, target_rot = desired
-        ingest.active_profile = desired
-        ingest.stream_fps = target_fps
         stream_url = await self._async_resolve_ingest_stream_source(ingest)
         ffmpeg_bin = await self._async_resolve_ffmpeg_binary() if stream_url else None
         if not stream_url or not ffmpeg_bin:
             return False, rtsp_empty_attempts
 
+        ingest.active_profile = desired
+        ingest.stream_fps = target_fps
         frame_profile = (target_w, target_h, target_fit, target_rot)
         live_seq_before = ingest.live_seq
         if not self._ingest_has_frame_for_profile(ingest, frame_profile):
-            if ingest.prime_task is not None and not ingest.prime_task.done():
-                ingest.prime_task.cancel()
-            ingest.prime_task = self.hass.async_create_background_task(
+            for pt in list(ingest.prime_tasks):
+                if not pt.done():
+                    pt.cancel()
+            prime_task = self.hass.async_create_background_task(
                 self._async_prime_snapshot(ingest, frame_profile, live_seq_before),
                 name=f"latter_camera_prime_{ingest.entity_id}",
             )
+            ingest.prime_tasks.add(prime_task)
+            prime_task.add_done_callback(ingest.prime_tasks.discard)
         ingest.source_tier = "rtsp"
-        restarted = await self._async_run_rtsp_tier(
-            ingest, ffmpeg_bin, stream_url, (target_w, target_h, target_fps, target_fit, target_rot)
-        )
+        try:
+            restarted = await self._async_run_rtsp_tier(
+                ingest, ffmpeg_bin, stream_url, (target_w, target_h, target_fps, target_fit, target_rot)
+            )
+        finally:
+            ingest.active_profile = None
         if not restarted:
             ingest.cached_stream_url = None
             ingest.cached_stream_url_ts = 0.0
@@ -590,11 +619,15 @@ class LatterCameraStreamHub:
             ingest.publish_error(err)
         finally:
             ingest.closed = True
-            for aux_task in (ingest.idle_task, ingest.prime_task):
-                if aux_task is not None and not aux_task.done() and aux_task is not asyncio.current_task():
-                    aux_task.cancel()
+            ingest.active_profile = None
+            self._cancel_ingest_primes(ingest)
+            if (
+                ingest.idle_task is not None
+                and not ingest.idle_task.done()
+                and ingest.idle_task is not asyncio.current_task()
+            ):
+                ingest.idle_task.cancel()
             ingest.idle_task = None
-            ingest.prime_task = None
             proc, ingest.proc = ingest.proc, None
             await self._async_terminate_proc(proc)
             if self._ingests.get(ingest.entity_id) is ingest:
@@ -646,9 +679,7 @@ class LatterCameraStreamHub:
                 if not chunk:
                     return False
                 for frame in parser.feed(chunk):
-                    if ingest.prime_task is not None and not ingest.prime_task.done():
-                        ingest.prime_task.cancel()
-                        ingest.prime_task = None
+                    self._cancel_ingest_primes(ingest)
                     if not recorded_dims:
                         self._record_rtsp_output_dims(
                             ingest.entity_id, frame_profile, frame
@@ -699,7 +730,7 @@ class LatterCameraStreamHub:
             if ingest.proc is proc:
                 ingest.proc = None
             if restarted and not ingest.closed:
-                self._spawn_proc_reaper(proc)
+                self._spawn_proc_reaper(ingest.entity_id, proc)
             else:
                 await self._async_terminate_proc(proc)
 
@@ -824,25 +855,26 @@ class LatterCameraStreamHub:
             from homeassistant.components import camera as ha_camera
         except Exception:  # noqa: BLE001
             return False
-        mjpeg_fn = getattr(ha_camera, "async_get_mjpeg_stream", None)
-        if not callable(mjpeg_fn):
-            return False
 
         queue: asyncio.Queue[bytes | None] = asyncio.Queue(maxsize=MJPEG_QUEUE_MAXSIZE)
         transport = LoopbackMjpegTransport(queue)
         request = LoopbackMjpegRequest(transport)
         parser = MjpegStreamParser()
         got_any_frame = False
+        ingest.active_profile = ingest.desired_profile()
 
         async def _invoke_mjpeg() -> Any:
             try:
-                return await mjpeg_fn(self.hass, request, ingest.entity_id)
+                return await ha_camera.async_get_mjpeg_stream(
+                    self.hass, cast("web.Request", request), ingest.entity_id
+                )
             finally:
                 transport.close()
 
         producer = asyncio.create_task(_invoke_mjpeg())
         try:
             while not ingest.closed and not ingest.restart_event.is_set():
+                ingest.active_profile = ingest.desired_profile()
                 keep_going, step_got = await self._async_step_mjpeg_queue(
                     ingest, queue, producer, parser
                 )
@@ -856,6 +888,7 @@ class LatterCameraStreamHub:
             _LOGGER.debug("Native MJPEG ingest failed for %s: %s", ingest.entity_id, err)
             return got_any_frame
         finally:
+            ingest.active_profile = None
             transport.close()
             if not producer.done():
                 producer.cancel()
@@ -894,19 +927,24 @@ class LatterCameraStreamHub:
             return False
 
     async def _async_run_snapshot_tier(self, ingest: _CameraIngest) -> None:
-        while not ingest.closed:
-            ingest.restart_event.clear()
-            t0 = time.monotonic()
-            target_w, target_h, target_fps, target_fit, target_rot = ingest.desired_profile()
-            if not await self._async_poll_single_snapshot(
-                ingest, (target_w, target_h, target_fit, target_rot)
-            ):
-                await asyncio.sleep(1.0)
-                continue
-            sleep_for = (1.0 / float(max(MIN_VIDEO_FPS, target_fps))) - (time.monotonic() - t0)
-            if sleep_for > _MIN_SLEEP_THRESHOLD_S and not ingest.restart_event.is_set():
-                with contextlib.suppress(TimeoutError):
-                    await asyncio.wait_for(ingest.restart_event.wait(), timeout=sleep_for)
+        try:
+            while not ingest.closed:
+                ingest.restart_event.clear()
+                t0 = time.monotonic()
+                desired = ingest.desired_profile()
+                ingest.active_profile = desired
+                target_w, target_h, target_fps, target_fit, target_rot = desired
+                if not await self._async_poll_single_snapshot(
+                    ingest, (target_w, target_h, target_fit, target_rot)
+                ):
+                    await asyncio.sleep(1.0)
+                    continue
+                sleep_for = (1.0 / float(max(MIN_VIDEO_FPS, target_fps))) - (time.monotonic() - t0)
+                if sleep_for > _MIN_SLEEP_THRESHOLD_S and not ingest.restart_event.is_set():
+                    with contextlib.suppress(TimeoutError):
+                        await asyncio.wait_for(ingest.restart_event.wait(), timeout=sleep_for)
+        finally:
+            ingest.active_profile = None
 
     async def _async_format_for_subscriber(
         self, ingest: _CameraIngest, sub: _CameraSubscriber, frame: bytes

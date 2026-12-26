@@ -398,10 +398,7 @@ export class BatchController {
       const grpId = dev.device_group || "custom";
       if (!grpId || grpId === "custom") continue;
       const grp = groupsById.get(grpId);
-      const detaches = stagedWithTiers.some(({ key, tier }) => {
-        if ((key === "sync_device_area" || key === "area_follow_dwell_s") && !dev.is_roaming) {
-          return false;
-        }
+      const detaches = stagedWithTiers.some(({ tier }) => {
         if (tier === "behavior") return true;
         if (tier === "display") return Boolean(grp?.include_display);
         return Boolean(grp?.include_interface);

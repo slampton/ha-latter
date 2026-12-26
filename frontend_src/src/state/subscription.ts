@@ -462,6 +462,12 @@ export class SubscriptionController {
         this.store.newGroupSourceSubentryId = "";
       }
       if (
+        this.store.pinnedCopySourceSubentryId &&
+        !validDisplayIds.has(this.store.pinnedCopySourceSubentryId)
+      ) {
+        this.store.pinnedCopySourceSubentryId = "";
+      }
+      if (
         this.store.backupRestoreSubentryId &&
         !validDevIds.has(this.store.backupRestoreSubentryId)
       ) {

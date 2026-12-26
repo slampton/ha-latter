@@ -35,6 +35,7 @@ from custom_components.latter import (
     hub_registry,
     hub_sync,
     identity as identity_mod,
+    protocol_codec as protocol_codec_mod,
     sensor as sensor_mod,
 )
 from custom_components.latter.const import (
@@ -237,9 +238,9 @@ async def test_feeds_parsing_weather_calendar_and_coordinator_fallbacks(
     """Cover feeds.py parsing edge cases, weather forecasts, calendar dedup/caps, and standalone fallbacks."""
     monkeypatch.setattr(hass.config, "config_dir", str(tmp_path))
 
-    # _opt_float bad inputs (lines 62-63) & _resolve_hass_temp_unit None hass fallback (line 369)
-    assert feeds_mod._opt_float("not-a-float") is None
-    assert feeds_mod._opt_float(object()) is None
+    # parse_opt_float bad inputs & _resolve_hass_temp_unit None hass fallback
+    assert protocol_codec_mod.parse_opt_float("not-a-float") is None
+    assert protocol_codec_mod.parse_opt_float(object()) is None
     assert feeds_mod._resolve_hass_temp_unit(None, "unknown_unit") == ""
 
     # Moon phase sensor state path (lines 82-83)
@@ -668,7 +669,7 @@ async def test_wallpapers_store_models_and_pools_edge_cases(
         wp_store._PHOTO_LIBRARY_SNAPSHOT = wp_models.PhotoLibrarySnapshot(
             photo_order=("photo:missing_9999",)
         )
-        catalog = wp_pools.list_wallpaper_catalog("pocket", "")
+        catalog = wp_pools.list_wallpaper_catalog("pocket")
         assert all(item["id"] != "photo:missing_9999" for item in catalog)
         assert wp_pools.resolve_photo_pool("collection", "", "", [], include_dynamic=True) == []
         assert wp_pools.resolve_photo_pool("collection", "", "col_unknown", [], include_dynamic=True) == []
@@ -1187,8 +1188,7 @@ async def test_hub_registry_and_identity_edge_cases(
     hub_registry.async_stop_area_state_index(hass)
 
     # Pure helpers in hub_registry (lines 90, 94-95, 130, 464-469)
-    assert hub_registry.iter_registry_entities(cast(Any, SimpleNamespace(entities=None))) == ()
-    assert list(hub_registry.iter_registry_entities(cast(Any, SimpleNamespace(entities=["e1"])))) == ["e1"]
+    assert not hasattr(hub_registry, "iter_registry_entities")
     assert (
         hub_registry.is_irrelevant_registry_update(
             "unrelated_registry_event", {"action": "update", "changes": {"name": "X"}}
@@ -1251,7 +1251,7 @@ async def test_hub_registry_and_identity_edge_cases(
 
     # hub_registry & identity.py registry/discovery helpers
     ent_reg = er.async_get(hass)
-    assert list(hub_registry.iter_registry_entities(ent_reg))
+    assert list(ent_reg.entities.values())
 
     esp_dev = dr.async_get(hass).async_get(coord.esphome_device_id)
     assert esp_dev is not None

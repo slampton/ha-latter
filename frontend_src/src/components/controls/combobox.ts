@@ -4,7 +4,7 @@
 
 import { t } from "../../i18n/index.js";
 import {
-  Directive,
+  AsyncDirective,
   directive,
   focusSafe,
   html,
@@ -135,7 +135,7 @@ function positionComboboxPopover(id: string, listbox: HTMLElement): void {
   listbox.style.setProperty("--combobox-max-h", `${Math.round(maxH)}px`);
 }
 
-class SyncComboboxPopoverDirective extends Directive {
+class SyncComboboxPopoverDirective extends AsyncDirective {
   private boundId = "";
 
   constructor(partInfo: PartInfo) {
@@ -147,6 +147,12 @@ class SyncComboboxPopoverDirective extends Directive {
 
   render(_id: string, _open: boolean): typeof nothing {
     return nothing;
+  }
+
+  override disconnected(): void {
+    if (this.boundId) {
+      detachComboboxPopover(this.boundId);
+    }
   }
 
   override update(part: ElementPart, [id, open]: [string, boolean]): typeof noChange {

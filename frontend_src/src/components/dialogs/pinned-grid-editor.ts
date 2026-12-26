@@ -20,7 +20,7 @@ import { ROUTE_PREVIEW_ICONS, shortcutActionLabel } from "../../mdi-catalog.js";
 import { computePinnedTotalPages } from "../../state/shortcuts-ops.js";
 import { shortcutBadgeClass, type StudioStore } from "../../state/store.js";
 import type { ShortcutItem } from "../../types.js";
-import { fmtNumber } from "../../utils/format.js";
+import { fmtNumber, parseBoolPref } from "../../utils/format.js";
 import {
   canPlaceTile,
   isCustomHexAccent,
@@ -117,10 +117,6 @@ function clearDragSession(store: StudioStore): PinnedGridDragSession | null {
   return session;
 }
 
-export function cancelActivePinnedGridDrag(store: StudioStore): void {
-  clearDragSession(store);
-}
-
 function startDragSession(store: StudioStore, session: PinnedGridDragSession): void {
   clearDragSession(store);
   if (typeof globalThis.addEventListener === "function") {
@@ -208,8 +204,6 @@ function tileVisualClass(tile: ResolvedGridTile): string {
     classes.push("tile-layout-hero");
   } else if (tile.colSpan >= 2 && tile.rowSpan === 1) {
     classes.push("tile-layout-wide");
-  } else if (tile.colSpan === 1 && tile.rowSpan >= 2) {
-    classes.push("tile-layout-tall");
   }
   if (tile.item.badge_style === "inverted") {
     classes.push("tile-inverted");
@@ -283,25 +277,18 @@ export function renderPinnedGridEditor(store: StudioStore): TemplateResult {
   const { cols, rows, isRound } = preview;
   const homePrefRaw =
     store.entity.getPref("home_screen_enabled")?.value ?? data?.config?.home_screen_enabled;
-  const showHomeBar =
-    homePrefRaw === undefined || homePrefRaw === null
-      ? true
-      : typeof homePrefRaw === "string"
-        ? !["", "0", "false", "off", "disabled"].includes(homePrefRaw.trim().toLowerCase())
-        : Boolean(homePrefRaw);
+  const showHomeBar = parseBoolPref(homePrefRaw, true);
 
   const pinnedItems = store.entity.getPinnedItems();
   const pageTitles = store.entity.getPinnedPageTitles();
   const resolved: ResolvedTileGridLayout = resolveTileGridLayout(pinnedItems, cols, rows);
 
-  const titleKeys = Object.keys(pageTitles);
-  const maxTitlePage = titleKeys.reduce((m, k) => Math.max(m, Number(k) || 0), 0);
-  const totalPages = Math.min(
-    MAX_PINNED_GRID_PAGES,
-    Math.max(
-      computePinnedTotalPages(pinnedItems, cols, rows, store.pinnedExtraPages),
-      titleKeys.length > 0 ? maxTitlePage + 1 : 1,
-    ),
+  const totalPages = computePinnedTotalPages(
+    pinnedItems,
+    cols,
+    rows,
+    store.pinnedExtraPages,
+    pageTitles,
   );
   const activePage = clampInt(store.pinnedActivePage, 0, totalPages - 1);
   if (activePage !== store.pinnedActivePage) {
@@ -613,17 +600,6 @@ export function renderPinnedGridEditor(store: StudioStore): TemplateResult {
     if (!existing || existing.mode !== "move" || existing.pointerId !== ev.pointerId) return;
     const session = clearDragSession(store);
     if (!session) return;
-    const tileEl = ev.currentTarget as HTMLElement;
-    try {
-      if (
-        typeof tileEl.hasPointerCapture === "function" &&
-        tileEl.hasPointerCapture(ev.pointerId)
-      ) {
-        tileEl.releasePointerCapture(ev.pointerId);
-      }
-    } catch {
-      // Ignore release errors.
-    }
     if (!session.active) return;
     suppressClickUntil.set(store, Date.now() + 250);
     if (
@@ -632,15 +608,18 @@ export function renderPinnedGridEditor(store: StudioStore): TemplateResult {
       session.dropTargetPage !== session.page
     ) {
       const destPage = session.dropTargetPage;
-      const destLabel =
-        pageTitles[String(destPage)] || store.t("dialogs.pinned_page_slot", { page: destPage + 1 });
-      store.entity.movePinnedTileToPage(session.itemIndex, destPage);
-      store.announcePolite(
-        store.t("dialogs.pinned_moved_page_status", {
-          item: displayTitle,
-          page: destLabel,
-        }),
-      );
+      const landedPage = store.entity.movePinnedTileToPage(session.itemIndex, destPage);
+      if (landedPage !== null) {
+        const destLabel =
+          pageTitles[String(landedPage)] ||
+          store.t("dialogs.pinned_page_slot", { page: landedPage + 1 });
+        store.announcePolite(
+          store.t("dialogs.pinned_moved_page_status", {
+            item: displayTitle,
+            page: destLabel,
+          }),
+        );
+      }
       return;
     }
     if (
@@ -761,17 +740,6 @@ export function renderPinnedGridEditor(store: StudioStore): TemplateResult {
     if (!existing || existing.mode !== "resize" || existing.pointerId !== ev.pointerId) return;
     const session = clearDragSession(store);
     if (!session) return;
-    const handleEl = ev.currentTarget as HTMLElement;
-    try {
-      if (
-        typeof handleEl.hasPointerCapture === "function" &&
-        handleEl.hasPointerCapture(ev.pointerId)
-      ) {
-        handleEl.releasePointerCapture(ev.pointerId);
-      }
-    } catch {
-      // Ignore release errors.
-    }
     suppressClickUntil.set(store, Date.now() + 250);
     if (
       !cancelled &&
@@ -927,17 +895,7 @@ export function renderPinnedGridEditor(store: StudioStore): TemplateResult {
     }
   }
 
-  return html`<div
-    class="pinned-grid-editor"
-    @keydown=${(ev: KeyboardEvent) => {
-      if (ev.key === "Escape" && activeDragSessions.has(store)) {
-        ev.preventDefault();
-        ev.stopPropagation();
-        clearDragSession(store);
-        store.host.requestUpdate();
-      }
-    }}
-  >
+  return html`<div class="pinned-grid-editor">
     <p class="row-description">${store.t("dialogs.pinned_desc")}</p>
 
     <div class="pinned-page-bar">

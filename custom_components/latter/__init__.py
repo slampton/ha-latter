@@ -75,6 +75,7 @@ from .hub_registry import (
     notify_studio_subscribers,
     peek_domain_data,
     register_hub_hooks,
+    reset_domain_runtime_caches,
 )
 from .hub_sync import attach_hub_sync_methods, seed_bedtime_schedule_trackers
 from .identity import (
@@ -479,12 +480,13 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
                     unsub()
             await async_shutdown_camera_feeds(hass)
             await async_shutdown_doorbell_streams(hass)
-            clear_browse_cache()
+            clear_browse_cache(hass)
             clear_ma_counterpart_cache(hass)
             clear_http_caches()
             async_stop_rpc_event_router(hass)
             async_stop_ble_fabric(hass)
             async_stop_area_state_index(hass)
+            reset_domain_runtime_caches(hass)
 
         domain_data.unsub_stop_cleanup = hass.bus.async_listen_once(
             EVENT_HOMEASSISTANT_STOP, _on_ha_stop
@@ -719,16 +721,16 @@ async def async_unload_entry(hass: HomeAssistant, entry: LatterConfigEntry) -> b
         if not other_loaded:
             await async_shutdown_camera_feeds(hass)
             await async_shutdown_doorbell_streams(hass)
-            clear_browse_cache()
+            clear_browse_cache(hass)
             clear_ma_counterpart_cache(hass)
             clear_http_caches()
             async_stop_area_state_index(hass)
             async_stop_ble_fabric(hass)
             async_unregister_studio_panel(hass)
             async_stop_rpc_event_router(hass)
+            reset_domain_runtime_caches(hass)
             if domain_data is not None:
                 domain_data.system_hub = None
-                domain_data.own_area_writes.clear()
         elif domain_data is not None and domain_data.system_hub is sys_obj:
             domain_data.system_hub = None
     return bool(unload_ok)

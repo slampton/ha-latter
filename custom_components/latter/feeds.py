@@ -28,6 +28,8 @@ from .protocol_codec import (
     ha_value,
     normalize_temp_unit,
     pack_weather_forecast_fields,
+    parse_opt_float,
+    parse_opt_round_int,
     unescape_proto_subfield,
 )
 
@@ -58,24 +60,10 @@ _DEFAULT_AGENDA_DAYS: Final = 30
 _MAX_LOOKAHEAD_DAYS: Final = 60
 
 
-def _opt_float(val: Any) -> float | None:
-    """Parse an optional float value rounded to 1 decimal place."""
-    if val is None or isinstance(val, bool):
-        return None
-    try:
-        return round(float(val), 1)
-    except (ValueError, TypeError):
-        return None
-
-
-def _opt_int_deg(val: Any) -> int | None:
-    """Parse an optional solar angle rounded to whole degrees to suppress sub-degree wire chatter."""
-    if val is None or isinstance(val, bool):
-        return None
-    try:
-        return round(float(val))
-    except (ValueError, TypeError):
-        return None
+def _round_opt_float(val: Any) -> float | None:
+    """Parse an optional finite float rounded to 1 decimal place."""
+    parsed = parse_opt_float(val)
+    return round(parsed, 1) if parsed is not None else None
 
 
 def compute_moon_phase(utc_timestamp_s: float) -> str:
@@ -101,8 +89,8 @@ def read_sun_and_moon_fields(hass: HomeAssistant) -> dict[str, Any]:
 
     return {
         "sun_state": ha_value(sun_obj.state) if sun_obj is not None else "",
-        "sun_elevation": _opt_int_deg(sun_attrs.get("elevation")),
-        "sun_azimuth": _opt_int_deg(sun_attrs.get("azimuth")),
+        "sun_elevation": parse_opt_round_int(sun_attrs.get("elevation")),
+        "sun_azimuth": parse_opt_round_int(sun_attrs.get("azimuth")),
         "sun_next_rising": ha_value(sun_attrs.get("next_rising")),
         "sun_next_setting": ha_value(sun_attrs.get("next_setting")),
         "moon_phase": moon_val,
@@ -423,8 +411,8 @@ def _parse_forecast_days(forecasts: list[dict[str, Any]]) -> list[dict[str, Any]
             {
                 "day": DAY_ABBR[weekday_idx],
                 "condition": str(item.get("condition") or ""),
-                "high": _opt_float(item.get("temperature")),
-                "low": _opt_float(item.get("templow")),
+                "high": _round_opt_float(item.get("temperature")),
+                "low": _round_opt_float(item.get("templow")),
             }
         )
     return days
@@ -453,8 +441,8 @@ def _parse_twice_daily_forecast_days(
             },
         )
         is_daytime = item.get("is_daytime")
-        temp = _opt_float(item.get("temperature"))
-        templow = _opt_float(item.get("templow"))
+        temp = _round_opt_float(item.get("temperature"))
+        templow = _round_opt_float(item.get("templow"))
         cond = str(item.get("condition") or "")
         if is_daytime is False:
             if bucket["low"] is None:
@@ -572,10 +560,10 @@ async def async_fetch_weather_snapshot(
 
     return fc_recs, {
         "condition": ha_value(state_obj.state),
-        "temperature": _opt_float(attrs.get("temperature")),
-        "humidity": _opt_float(attrs.get("humidity")),
-        "wind_speed": _opt_float(attrs.get("wind_speed")),
-        "wind_bearing": _opt_float(attrs.get("wind_bearing")),
+        "temperature": _round_opt_float(attrs.get("temperature")),
+        "humidity": _round_opt_float(attrs.get("humidity")),
+        "wind_speed": _round_opt_float(attrs.get("wind_speed")),
+        "wind_bearing": _round_opt_float(attrs.get("wind_bearing")),
         "high": today_high,
         "low": today_low,
         "temp_unit": temp_unit,

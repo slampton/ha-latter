@@ -14,6 +14,7 @@ from homeassistant.util import dt as dt_util
 import pytest
 
 from custom_components.latter.const import (
+    ALL_RPC_METHODS,
     CONF_DEFAULT_AREA,
     CONF_DEVICE_SLUG,
     CONF_ESPHOME_DEVICE_ID,
@@ -31,7 +32,10 @@ from custom_components.latter.media.playback import (
     set_coordinator_active_speaker,
 )
 from custom_components.latter.media.state_payload import build_active_media_payload
-from custom_components.latter.services.rpc_dispatcher import async_dispatch_bound_rpc
+from custom_components.latter.services.rpc_dispatcher import (
+    LatterRpcDispatcher,
+    async_dispatch_bound_rpc,
+)
 from custom_components.latter.services.rpc_receiver import (
     MAX_RPC_BYTES,
     RpcDeduplicator,
@@ -737,5 +741,8 @@ async def test_cold_boot_resume_and_album_drilldown_preserve_remaining_tracks_an
     assert ma_play_calls[0]["media_type"] == "album"
     assert ma_play_calls[0]["start_item"] == "library://track/42"
     assert ma_play_calls[0]["enqueue"] == "replace"
+
+    # PC-20/HS-26: static handler dispatch table covers every method in ALL_RPC_METHODS
+    assert set(LatterRpcDispatcher._RPC_HANDLERS) == set(ALL_RPC_METHODS)
 
     assert await hass.config_entries.async_unload(entry.entry_id) is True

@@ -15,8 +15,13 @@ from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
 
 from ..identity import esphome_service
-from ..protocol_codec import escape_proto_subfield, unescape_proto_subfield, utf8_safe_truncate
-from .linking import resolve_ma_counterpart_entity, safe_int
+from ..protocol_codec import (
+    escape_proto_subfield,
+    parse_round_int,
+    unescape_proto_subfield,
+    utf8_safe_truncate,
+)
+from .linking import resolve_ma_counterpart_entity
 from .ma_backend import (
     async_fetch_native_get_queue_dict,
     async_fetch_provider_track,
@@ -218,7 +223,7 @@ def _extract_release_year(obj: Any) -> int | None:
     for cand in (d.get("year"), extract_item_dict(d.get("album") or {}).get("year")):
         if cand is None or isinstance(cand, bool):
             continue
-        yr = safe_int(cand, 0)
+        yr = parse_round_int(cand, 0)
         if _MIN_RELEASE_YEAR <= yr <= _MAX_RELEASE_YEAR:
             return yr
     return None
@@ -318,7 +323,7 @@ def _extract_provider_track_ref(item: dict[str, Any]) -> tuple[str, str] | None:
         item_id = str(md.get("item_id") or "").strip()
         if not prov_inst or prov_inst == "library" or not item_id:
             continue
-        candidates.append((safe_int(md.get("priority"), 0), prov_inst, item_id))
+        candidates.append((parse_round_int(md.get("priority"), 0), prov_inst, item_id))
     if not candidates:
         return None
     candidates.sort(key=lambda row: row[0], reverse=True)
@@ -736,7 +741,7 @@ async def async_push_music_lyrics(
     clean_key = _UNSAFE_CTRL_RE.sub(" ", str(track_key or "")).strip()
     encoded_rows: list[str] = []
     for row in list(lines)[:MAX_LYRIC_LINES]:
-        t_ms = safe_int(row.get("t_ms", -1), -1)
+        t_ms = parse_round_int(row.get("t_ms", -1), -1)
         txt = utf8_safe_truncate(
             _UNSAFE_CTRL_RE.sub(" ", str(row.get("text") or "")).strip(),
             _MAX_LYRIC_LINE_BYTES,
@@ -745,7 +750,7 @@ async def async_push_music_lyrics(
             encoded_rows.append(f"{t_ms}\x1f{txt}")
 
     chunk_count = max(1, math.ceil(len(encoded_rows) / LYRICS_CHUNK_SIZE))
-    safe_req_id = max(0, safe_int(req_id, 0))
+    safe_req_id = max(0, parse_round_int(req_id, 0))
     push_seq = coordinator.next_lyrics_push_seq()
     try:
         async with coordinator.lyrics_push_lock:

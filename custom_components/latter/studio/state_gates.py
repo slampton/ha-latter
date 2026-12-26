@@ -61,8 +61,6 @@ class SubscriptionTokenSnapshot:
     utc_day: int
     system_config_rev: int
     subentry_id: str
-    device_config_rev: int
-    active_wallpaper_id: str
     display_shape: str
     language: str
     locales_loaded: bool

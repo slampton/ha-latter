@@ -237,11 +237,7 @@ def test_protocol_codec_timezone_dst_fallback_and_offset_abbr() -> None:
     assert protocol_codec._format_utc_offset_abbr(330) == "UTC+5:30"
     assert protocol_codec._format_utc_offset_abbr(-210) == "UTC-3:30"
 
-    # Exercise December last-weekday branch in _nth_weekday_of_month
-    last_sun_dec = protocol_codec._nth_weekday_of_month(2026, 12, 6, -1)
-    assert last_sun_dec.month == 12
-    assert last_sun_dec.weekday() == 6
-
+    # Removed DST fallback: missing zoneinfo yields "" while real ZoneInfo resolves offsets & DST
     summer_utc = datetime(2026, 7, 15, 12, 0, tzinfo=UTC)
     winter_utc = datetime(2026, 1, 15, 12, 0, tzinfo=UTC)
 
@@ -250,58 +246,60 @@ def test_protocol_codec_timezone_dst_fallback_and_offset_abbr() -> None:
         return_value=None,
     ):
         assert protocol_codec.format_tz_record("Unknown/NoSuchZone", summer_utc) == ""
-        assert (
-            protocol_codec.format_tz_record("America/New_York", summer_utc)
-            == "America/New_York|New York|EDT|-240|1"
-        )
-        assert (
-            protocol_codec.format_tz_record("America/New_York", winter_utc)
-            == "America/New_York|New York|EST|-300|0"
-        )
-        assert (
-            protocol_codec.format_tz_record("Europe/London", summer_utc)
-            == "Europe/London|London|BST|60|1"
-        )
-        assert (
-            protocol_codec.format_tz_record("Europe/London", winter_utc)
-            == "Europe/London|London|GMT|0|0"
-        )
-        assert (
-            protocol_codec.format_tz_record("Africa/Cairo", summer_utc)
-            == "Africa/Cairo|Cairo|EEST|180|1"
-        )
-        assert (
-            protocol_codec.format_tz_record("Africa/Cairo", winter_utc)
-            == "Africa/Cairo|Cairo|EET|120|0"
-        )
-        assert (
-            protocol_codec.format_tz_record("Australia/Sydney", winter_utc)
-            == "Australia/Sydney|Sydney|AEDT|660|1"
-        )
-        assert (
-            protocol_codec.format_tz_record("Australia/Sydney", summer_utc)
-            == "Australia/Sydney|Sydney|AEST|600|0"
-        )
-        assert (
-            protocol_codec.format_tz_record("Australia/Lord_Howe", winter_utc)
-            == "Australia/Lord_Howe|Lord Howe|LHDT|660|1"
-        )
-        assert (
-            protocol_codec.format_tz_record("Australia/Lord_Howe", summer_utc)
-            == "Australia/Lord_Howe|Lord Howe|LHST|630|0"
-        )
-        assert (
-            protocol_codec.format_tz_record("Pacific/Auckland", winter_utc)
-            == "Pacific/Auckland|Auckland|NZDT|780|1"
-        )
-        assert (
-            protocol_codec.format_tz_record("Pacific/Auckland", summer_utc)
-            == "Pacific/Auckland|Auckland|NZST|720|0"
-        )
-        assert (
-            protocol_codec.format_tz_record("Asia/Tokyo", summer_utc)
-            == "Asia/Tokyo|Tokyo|JST|540|0"
-        )
+        assert protocol_codec.format_tz_record("America/New_York", summer_utc) == ""
+
+    assert (
+        protocol_codec.format_tz_record("America/New_York", summer_utc)
+        == "America/New_York|New York|EDT|-240|1"
+    )
+    assert (
+        protocol_codec.format_tz_record("America/New_York", winter_utc)
+        == "America/New_York|New York|EST|-300|0"
+    )
+    assert (
+        protocol_codec.format_tz_record("Europe/London", summer_utc)
+        == "Europe/London|London|BST|60|1"
+    )
+    assert (
+        protocol_codec.format_tz_record("Europe/London", winter_utc)
+        == "Europe/London|London|GMT|0|0"
+    )
+    assert (
+        protocol_codec.format_tz_record("Africa/Cairo", summer_utc)
+        == "Africa/Cairo|Cairo|EEST|180|1"
+    )
+    assert (
+        protocol_codec.format_tz_record("Africa/Cairo", winter_utc)
+        == "Africa/Cairo|Cairo|EET|120|0"
+    )
+    assert (
+        protocol_codec.format_tz_record("Australia/Sydney", winter_utc)
+        == "Australia/Sydney|Sydney|AEDT|660|1"
+    )
+    assert (
+        protocol_codec.format_tz_record("Australia/Sydney", summer_utc)
+        == "Australia/Sydney|Sydney|AEST|600|0"
+    )
+    assert (
+        protocol_codec.format_tz_record("Australia/Lord_Howe", winter_utc)
+        == "Australia/Lord_Howe|Lord Howe|LHDT|660|1"
+    )
+    assert (
+        protocol_codec.format_tz_record("Australia/Lord_Howe", summer_utc)
+        == "Australia/Lord_Howe|Lord Howe|LHST|630|0"
+    )
+    assert (
+        protocol_codec.format_tz_record("Pacific/Auckland", winter_utc)
+        == "Pacific/Auckland|Auckland|NZDT|780|1"
+    )
+    assert (
+        protocol_codec.format_tz_record("Pacific/Auckland", summer_utc)
+        == "Pacific/Auckland|Auckland|NZST|720|0"
+    )
+    assert (
+        protocol_codec.format_tz_record("Asia/Tokyo", summer_utc)
+        == "Asia/Tokyo|Tokyo|JST|540|0"
+    )
 
 
 def test_protocol_specs_lookahead_tz_cache_and_humanize() -> None:
@@ -772,7 +770,7 @@ def test_protocol_policy_icons_states_pin_wrap_lockout_and_verify() -> None:
     assert protocol_policy.resolve_shortcut_live_state("sensor", "unavailable") == 2
     assert protocol_policy.resolve_shortcut_live_state("weather", None) == 2
 
-    assert protocol_specs.SHORTCUT_DOMAIN_ACTIONS["climate"][0] == ("inspect", "Open Controls")
+    assert protocol_specs.SHORTCUT_DOMAIN_ACTIONS["climate"][0] == "inspect"
     assert protocol_specs.normalize_pinned_items(
         [
             {"kind": "page", "target": "2", "label": "Media", "page": 0, "col": 0, "row": 0},
@@ -1943,9 +1941,28 @@ async def test_pinned_inspector_hydration_and_noop_shortcut_actions(
     assert len(clim_slots) == 1
     assert clim_slots[0]["active"] is True
     assert clim_slots[0]["level"] == 71
-    assert clim_slots[0]["hue"] == 68
-    assert clim_slots[0]["sat"] == 1
+    assert clim_slots[0]["subtitle"] == "heat"
+    assert clim_slots[0]["kelvin"] == 68
     assert clim_slots[0]["caps"] > 0
+
+    # PC-02: freezing/negative climate current_temperature packs cleanly through browse slot rows
+    from custom_components.latter.services.rpc_slots import _pack_browse_slot_rows
+
+    hass.states.async_set(
+        "climate.cold_cellar",
+        "cool",
+        {
+            "friendly_name": "Cold Cellar",
+            "hvac_modes": ["off", "cool"],
+            "supported_features": 1,
+            "temperature": -2.0,
+            "current_temperature": -5.2,
+        },
+    )
+    cold_slots = get_single_entity_slot(hass, "climate.cold_cellar")
+    assert cold_slots[0]["kelvin"] == -5
+    cold_rows = _pack_browse_slot_rows(cold_slots, "climate", include_levels=True)
+    assert cold_rows[0].split("\x1f")[8] == "-5"
 
     light_slots = get_single_entity_slot(hass, "light.desk_lamp")
     assert len(light_slots) == 1

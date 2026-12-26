@@ -22,6 +22,7 @@ import {
   type SVGTemplateResult,
   type TemplateResult,
 } from "lit";
+import { AsyncDirective } from "lit/async-directive.js";
 import {
   Directive,
   directive,
@@ -45,6 +46,7 @@ import {
 } from "lit/directives/repeat.js";
 
 export {
+  AsyncDirective,
   css,
   Directive,
   directive,

@@ -5,8 +5,8 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
+import importlib.util
 import logging
-import math
 import re
 import time
 from typing import TYPE_CHECKING, Any, Final
@@ -16,10 +16,12 @@ from homeassistant.core import Event, EventStateChangedData, HomeAssistant, Stat
 from homeassistant.helpers import device_registry as dr, entity_registry as er, issue_registry as ir
 from homeassistant.helpers.event import async_call_later, async_track_state_change_event
 from homeassistant.util import dt as dt_util
+from homeassistant.util.hass_dict import HassKey
 
 from ..const import CONF_ESPHOME_DEVICE_ID, CONF_MA_PLAYER_ENTITY, DOMAIN, SUBENTRY_DEVICE
-from ..hub_registry import get_domain_data, iter_coordinators, iter_registry_entities, peek_domain_data
+from ..hub_registry import get_domain_data, iter_coordinators, peek_domain_data
 from ..identity import device_entities, find_device_entity_by_suffix, get_bound_esphome_device
+from ..protocol_codec import parse_float
 from ..repairs_keys import link_ma_player_issue_id
 from .ma_backend import (
     attr_or_key as _attr_or_key,
@@ -42,6 +44,7 @@ _MODEL_SKU_TOKEN_RE: Final = re.compile(r"^(?:esp32[a-z0-9]*|s3|p4|c6|\d+[a-z]?)
 _MA_RECONNECT_GRACE_SECONDS: Final[float] = 45.0
 _MA_OFFLINE_CACHE_TTL_SECONDS: Final[float] = 120.0
 _CACHE_TUPLE_LEN: Final[int] = 4
+_ESPHOME_DATA_KEY: Final[HassKey[Any]] = HassKey("esphome")
 type CandidateRow = tuple["RegistryEntry", "DeviceEntry | None", set[str], set[str], set[str]]
 _SPEAKER_REBIND_CALLBACK: Callable[[Any], None] | None = None
 
@@ -87,33 +90,12 @@ def is_music_assistant_player(hass: HomeAssistant, state_obj: State) -> bool:
     )
 
 
-def safe_opt_float(val: Any) -> float | None:
-    """Safely parse an optional finite float, returning `None` when absent or non-numeric."""
-    if val is None or isinstance(val, bool):
-        return None
-    try:
-        parsed = float(val)
-    except (TypeError, ValueError):
-        return None
-    return parsed if math.isfinite(parsed) else None
-
-
-def safe_float(val: Any, default: float = 0.0) -> float:
-    """Safely parse a finite float without raising on `'unavailable'`/`'unknown'`/boolean values."""
-    return parsed if (parsed := safe_opt_float(val)) is not None else default
-
-
-def safe_int(val: Any, default: int = 0) -> int:
-    """Safely parse an integer without raising on non-numeric strings, NaN/Inf, or booleans."""
-    return round(parsed) if (parsed := safe_opt_float(val)) is not None else default
-
-
 def interpolate_speaker_position(state_obj: Any) -> float:
     """Calculate the live interpolated playback position in seconds for a `media_player` state."""
     if state_obj is None:
         return 0.0
     attrs = state_obj.attributes
-    duration, pos = safe_float(attrs.get("media_duration"), 0.0), safe_float(attrs.get("media_position"), 0.0)
+    duration, pos = parse_float(attrs.get("media_duration"), 0.0), parse_float(attrs.get("media_position"), 0.0)
     updated_at = attrs.get("media_position_updated_at")
     if state_obj.state == STATE_PLAYING and isinstance(updated_at, datetime):
         elapsed = (dt_util.utcnow() - updated_at).total_seconds()
@@ -185,12 +167,20 @@ def _extract_macs_from_device_or_entry(dev: DeviceEntry | None, ent: RegistryEnt
     return macs
 
 
+def _get_esphome_domain_data(hass: HomeAssistant) -> Any:
+    if importlib.util.find_spec("aioesphomeapi") is not None:
+        from homeassistant.components.esphome.const import ESPHOME_DATA
+
+        return hass.data.get(ESPHOME_DATA)
+    return hass.data.get(_ESPHOME_DATA_KEY)
+
+
 def _collect_sendspin_from_config_entries(
     hass: HomeAssistant, cfg_entries: Iterable[Any]
 ) -> tuple[set[str], bool]:
     client_ids, entry_ids = set[str](), set[str]()
     pending_pairing = False
-    ss_domain_map = getattr(hass.data.get("esphome"), "sendspin_client_ids", None)
+    ss_domain_map = getattr(_get_esphome_domain_data(hass), "sendspin_client_ids", None)
     for cfg_entry in cfg_entries:
         if cfg_entry is None or getattr(cfg_entry, "domain", None) != "esphome":
             continue
@@ -217,7 +207,7 @@ def _extract_esphome_sendspin_info(hass: HomeAssistant, dev_ids: Iterable[str]) 
     for did in dev_ids:
         if (d_obj := dev_reg.async_get(did)) is None:
             continue
-        cfg_id = getattr(d_obj, "config_entry_id", None) or getattr(d_obj, "primary_config_entry", None)
+        cfg_id = d_obj.config_entry_id
         if cfg_id and cfg_id not in seen_entries:
             seen_entries.add(cfg_id)
             if (cfg_entry := hass.config_entries.async_get_entry(cfg_id)) is not None:
@@ -408,7 +398,7 @@ def _collect_tracked_ma_linking_entities(hass: HomeAssistant) -> frozenset[str]:
     ent_reg = er.async_get(hass)
     return frozenset(
         entry.entity_id
-        for entry in iter_registry_entities(ent_reg)
+        for entry in ent_reg.entities.values()
         if entry.domain == "media_player"
         and entry.platform in ("music_assistant", "esphome")
         and not entry.disabled_by
@@ -484,10 +474,27 @@ def _ensure_ma_cache_listeners(hass: HomeAssistant) -> None:
     def _on_device_registry_updated(_event: Event[Any]) -> None:
         domain_data.ma_counterpart_cache.clear()
 
-    domain_data.ma_cache_unsubs = (
+    @callback
+    def _on_sendspin_clients_changed(_client_ids: list[str]) -> None:
+        domain_data.ma_counterpart_cache.clear()
+        async_heal_coordinator_ma_links(hass)
+
+    unsubs: list[Callable[[], None]] = [
         hass.bus.async_listen(er.EVENT_ENTITY_REGISTRY_UPDATED, _on_entity_registry_updated),
         hass.bus.async_listen(dr.EVENT_DEVICE_REGISTRY_UPDATED, _on_device_registry_updated),
-    )
+    ]
+    esphome_data = _get_esphome_domain_data(hass)
+    if (
+        esphome_data is not None
+        and hasattr(esphome_data, "sendspin_subscribers")
+        and importlib.util.find_spec("aioesphomeapi") is not None
+    ):
+        from homeassistant.components.esphome.sendspin import (
+            async_subscribe_sendspin_clients,
+        )
+
+        unsubs.append(async_subscribe_sendspin_clients(hass, _on_sendspin_clients_changed))
+    domain_data.ma_cache_unsubs = tuple(unsubs)
     _rebind_ma_state_listener(hass, _on_ma_state_changed)
 
 
@@ -767,49 +774,10 @@ def async_refresh_ma_link(hass: HomeAssistant, coordinator: Any) -> str:
 
 
 @callback
-def _persist_ma_link_config(
-    coord: Any,
-    ma_entity_id: str,
-    *,
-    bump_prefs_seq: bool,
-    task_name: str,
-    on_applied: Callable[[], Any] | None = None,
-) -> None:
-    """Persist `CONF_MA_PLAYER_ENTITY` immediately when unlocked, or serialize behind `config_lock`."""
-    lock = getattr(coord, "config_lock", None)
-    if (
-        lock is not None
-        and lock.locked()
-        and hasattr(coord, "create_background_task")
-        and hasattr(coord, "async_mutate_device_config")
-    ):
-
-        async def _deferred() -> None:
-            await coord.async_mutate_device_config(
-                lambda cur: {**cur, CONF_MA_PLAYER_ENTITY: ma_entity_id},
-                bump_prefs_seq=bump_prefs_seq,
-                mark_applied=True,
-            )
-            if on_applied is not None:
-                on_applied()
-
-        coord.create_background_task(_deferred(), task_name)
-        return
-    coord.update_device_config(
-        {**coord.device_data, CONF_MA_PLAYER_ENTITY: ma_entity_id},
-        bump_prefs_seq=bump_prefs_seq,
-        mark_applied=True,
-    )
-    if on_applied is not None:
-        on_applied()
-
-
-@callback
 def async_set_ma_player_link(hass: HomeAssistant, coordinator: Any, ma_entity_id: str) -> None:
     """Save the Device's Music Assistant player link to its subentry and re-resolve."""
-    _persist_ma_link_config(
-        coordinator,
-        ma_entity_id,
+    coordinator.persist_device_config_fields(
+        {CONF_MA_PLAYER_ENTITY: ma_entity_id},
         bump_prefs_seq=True,
         task_name=f"latter_set_ma_link_{getattr(coordinator, 'subentry_id', 'device')}",
         on_applied=lambda: async_refresh_ma_link(hass, coordinator),
@@ -856,9 +824,8 @@ def _heal_single_coordinator_ma_link(
     should_clear_saved = bool(saved_incompatible and not resolved_ma)
     if should_persist and resolved_ma:
         _LOGGER.info("Updated Music Assistant player link for '%s': %s", getattr(coord, "device_slug", local_spk), resolved_ma)
-        _persist_ma_link_config(
-            coord,
-            resolved_ma,
+        coord.persist_device_config_fields(
+            {CONF_MA_PLAYER_ENTITY: resolved_ma},
             bump_prefs_seq=False,
             task_name=f"latter_heal_ma_link_{getattr(coord, 'subentry_id', 'device')}",
         )
@@ -868,9 +835,8 @@ def _heal_single_coordinator_ma_link(
             getattr(coord, "device_slug", local_spk),
             saved_ma,
         )
-        _persist_ma_link_config(
-            coord,
-            "",
+        coord.persist_device_config_fields(
+            {CONF_MA_PLAYER_ENTITY: ""},
             bump_prefs_seq=False,
             task_name=f"latter_clear_ma_link_{getattr(coord, 'subentry_id', 'device')}",
         )

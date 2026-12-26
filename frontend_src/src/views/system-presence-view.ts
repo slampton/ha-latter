@@ -552,10 +552,7 @@ export function renderSystemPresenceView(store: StudioStore): TemplateResult {
                 );
                 const luxDark = Number(row?.illuminance_dark_lux ?? 0.5);
                 const luxBright = Number(row?.illuminance_bright_lux ?? 40);
-                const isLuxCalibrated =
-                  row?.illuminance_calibrated !== undefined
-                    ? Boolean(row.illuminance_calibrated)
-                    : luxDark !== 0.5 || luxBright !== 40;
+                const isLuxCalibrated = Boolean(row?.illuminance_calibrated);
                 const luxMid = computeAmbientMidpointLux(luxDark, luxBright);
                 const darkLuxLabel = store.t("presence_sys.ambient_dark_lux", { unit: luxUnit });
                 const brightLuxLabel = store.t("presence_sys.ambient_bright_lux", {
@@ -834,6 +831,7 @@ export function renderSystemPresenceView(store: StudioStore): TemplateResult {
 
     return renderCard({
       id: "card-area-presence",
+      handoffActive: store.isHandoffTarget("card-area-presence"),
       title: store.t("card.area_presence_sensors"),
       subtitle: store.t("presence_sys.area_card_subtitle"),
       headerActions: hasAnyLuxSensor

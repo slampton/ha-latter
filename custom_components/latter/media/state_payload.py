@@ -18,8 +18,12 @@ from homeassistant.core import HomeAssistant, State
 from homeassistant.util import dt as dt_util
 
 from ..hub_registry import peek_domain_data, resolve_entity_display_name
-from ..protocol_codec import pack_active_media_fields
-from .linking import resolve_ma_counterpart_entity, safe_float
+from ..protocol_codec import (
+    MEDIA_CAP_VOLUME_HALF_STEP as MEDIA_CAP_VOLUME_HALF_STEP,
+    pack_active_media_fields,
+    parse_float,
+)
+from .linking import resolve_ma_counterpart_entity
 from .ma_backend import is_radio_stream_song
 from .playback import (
     VOLUME_MUTE_FLAG,
@@ -48,7 +52,6 @@ MEDIA_CAP_REPEAT_SET: Final[int] = 128
 MEDIA_CAP_GROUPING: Final[int] = 256
 MEDIA_CAP_MUSIC_ASSISTANT: Final[int] = 512
 MEDIA_CAP_FAVORITE: Final[int] = 1024
-MEDIA_CAP_VOLUME_HALF_STEP: Final[int] = 2048
 MEDIA_CAP_DEFAULT_TRANSPORT: Final[int] = (
     MEDIA_CAP_PAUSE
     | MEDIA_CAP_SEEK
@@ -510,7 +513,7 @@ def build_active_media_payload(
     raw_pos_val = snap.attrs.get("media_position")
     if raw_pos_val is None:
         raw_pos_val = snap.m_attrs.get("media_position")
-    raw_pos = safe_float(raw_pos_val, 0.0)
+    raw_pos = parse_float(raw_pos_val, 0.0)
     is_default_flag = is_default_speaker_entity(coordinator, coordinator.active_speaker)
     media_anchor = (
         snap.state,

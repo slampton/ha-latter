@@ -427,7 +427,7 @@ export interface EntityControllerContract {
   savePinnedGridState(nextItems: ShortcutItem[], nextTitles?: Record<string, string>): void;
   duplicatePinnedTile(tileIdx: number): void;
   reorderPinnedPage(fromPage: number, toPage: number): void;
-  movePinnedTileToPage(tileIdx: number, targetPage: number): void;
+  movePinnedTileToPage(tileIdx: number, targetPage: number): number | null;
   copyPinnedFromDevice(sourceSubentryId: string): Promise<boolean>;
   applyDeviceCustomColor(hex: string, switchAccentColor?: boolean): void;
   clearCameraPreviewCache(): void;

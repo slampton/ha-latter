@@ -13,7 +13,6 @@ import probatio as vol
 
 from ..areas.actions import async_execute_area_action
 from ..const import (
-    CONF_ACTIVITY_SOURCES,
     CONF_BLE_BEACON_UUID,
     CONF_BROADCAST_SPEAKER_ENTITIES,
     CONF_CAMERA_CAROUSEL_ENTITIES,
@@ -56,7 +55,6 @@ from ..media.linking import async_refresh_ma_link, compatible_ma_player_entries
 from ..media.ma_backend import is_ma_non_speaker_entity
 from ..presence.ble_registry import normalize_uuid_hex
 from ..protocol_specs import (
-    normalize_activity_sources,
     normalize_pinned_items,
     normalize_pinned_page_titles,
 )
@@ -71,7 +69,6 @@ from .schema_helpers import (
 )
 from .settings_cleaners import (
     MAX_PHOTO_POOL_IDS,
-    SettingsScopeError,
     clean_device_settings,
     system_settings_view,
 )
@@ -245,14 +242,6 @@ def _prepare_device_config_updates(
     validate_remote_group_choice(updates, global_cfg)
     validate_device_camera_lists(updates, global_cfg)
     _normalize_device_beacon_uuid_update(coordinator, updates)
-
-    try:
-        if CONF_ACTIVITY_SOURCES in updates:
-            updates[CONF_ACTIVITY_SOURCES] = normalize_activity_sources(
-                updates[CONF_ACTIVITY_SOURCES]
-            )
-    except ValueError as err:
-        raise SettingsScopeError(str(err)) from None
 
     if (
         CONF_WALLPAPER_CYCLE_MINUTES in updates

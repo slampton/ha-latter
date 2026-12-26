@@ -502,7 +502,7 @@ class LatterBleFabric:
 
         area_reg = ar.async_get(self.hass)
         area_obj = area_reg.async_get_area(area_id)
-        floor_id = getattr(area_obj, "floor_id", None) if area_obj else None
+        floor_id = area_obj.floor_id if area_obj else None
 
         resolved_coords: Mapping[str, Any]
         if coord_by_slug is not None:
@@ -592,6 +592,22 @@ class LatterBleFabric:
         self._fallback_trackers = fallback
 
     @callback
+    def _register_passive_ble_callback(
+        self, matcher: bluetooth.BluetoothCallbackMatcher
+    ) -> Callable[[], None] | None:
+        try:
+            return bluetooth.async_register_callback(
+                self.hass,
+                self._async_on_shared_ble_advertisement,
+                matcher,
+                bluetooth.BluetoothScanningMode.PASSIVE,
+                replay=bluetooth.BluetoothCallbackReplay.DISABLED,
+            )
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.debug("Passive Bluetooth callback registration skipped: %s", err)
+            return None
+
+    @callback
     def _sync_eddystone_matcher(self) -> None:
         """Register the Eddystone-UID service-data matcher ONLY while an Eddystone tracker is active."""
         want_eddystone = self._unsub_ble is not None and any(
@@ -604,24 +620,11 @@ class LatterBleFabric:
             return
         if self._unsub_eddystone is not None:
             return
-        try:
-            ed_matcher = bluetooth.BluetoothCallbackMatcher(
-                service_data_uuid=EDDYSTONE_SERVICE_DATA_UUID,
-                connectable=False,
-            )
-            replay_cls = getattr(bluetooth, "BluetoothCallbackReplay", None)
-            reg_kwargs: dict[str, Any] = (
-                {"replay": replay_cls.DISABLED} if replay_cls is not None else {}
-            )
-            self._unsub_eddystone = bluetooth.async_register_callback(
-                self.hass,
-                self._async_on_shared_ble_advertisement,
-                ed_matcher,
-                bluetooth.BluetoothScanningMode.PASSIVE,
-                **reg_kwargs,
-            )
-        except Exception as err:  # noqa: BLE001
-            _LOGGER.debug("Eddystone Bluetooth callback registration skipped: %s", err)
+        ed_matcher = bluetooth.BluetoothCallbackMatcher(
+            service_data_uuid=EDDYSTONE_SERVICE_DATA_UUID,
+            connectable=False,
+        )
+        self._unsub_eddystone = self._register_passive_ble_callback(ed_matcher)
 
     @callback
     def _subscribe_missing_macs(self, missing: list[str]) -> None:
@@ -685,27 +688,13 @@ class LatterBleFabric:
         self._ensure_registry_listeners()
         set_scanner_area_cache_active(self.hass, True)
         unsubs: list[Callable[[], None]] = []
-        try:
-            matcher = bluetooth.BluetoothCallbackMatcher(
-                manufacturer_id=APPLE_COMPANY_ID,
-                manufacturer_data_start=[0x02, 0x15],
-                connectable=False,
-            )
-            replay_cls = getattr(bluetooth, "BluetoothCallbackReplay", None)
-            reg_kwargs: dict[str, Any] = (
-                {"replay": replay_cls.DISABLED} if replay_cls is not None else {}
-            )
-            unsubs.append(
-                bluetooth.async_register_callback(
-                    self.hass,
-                    self._async_on_shared_ble_advertisement,
-                    matcher,
-                    bluetooth.BluetoothScanningMode.PASSIVE,
-                    **reg_kwargs,
-                )
-            )
-        except Exception as err:  # noqa: BLE001
-            _LOGGER.debug("Passive Bluetooth callback registration skipped: %s", err)
+        matcher = bluetooth.BluetoothCallbackMatcher(
+            manufacturer_id=APPLE_COMPANY_ID,
+            manufacturer_data_start=[0x02, 0x15],
+            connectable=False,
+        )
+        if (cb_unsub := self._register_passive_ble_callback(matcher)) is not None:
+            unsubs.append(cb_unsub)
 
         @callback
         def _unsub_combined() -> None:
@@ -905,11 +894,10 @@ class LatterBleFabric:
         now_mono: float,
     ) -> bool:
         """Seed a single MAC via HA Bluetooth's O(1) per-address scanner index when available."""
-        by_addr_fn = getattr(bluetooth, "async_scanner_devices_by_address", None)
-        if not callable(by_addr_fn):
-            return False
         try:
-            scanner_devs = by_addr_fn(self.hass, only_norm, connectable=False)
+            scanner_devs = bluetooth.async_scanner_devices_by_address(
+                self.hass, only_norm, connectable=False
+            )
         except Exception:  # noqa: BLE001
             return False
         if not scanner_devs:
@@ -1112,7 +1100,7 @@ def get_all_areas_presence_summary(hass: HomeAssistant) -> list[dict[str, Any]]:
             {
                 "area_id": area_entry.id,
                 "area_name": area_entry.name,
-                "floor_id": getattr(area_entry, "floor_id", None) or "",
+                "floor_id": area_entry.floor_id or "",
                 "floor_name": occ["floor_name"],
                 "has_ble_proxy": has_proxy,
                 "match_method": occ["match_method"],

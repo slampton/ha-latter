@@ -99,6 +99,7 @@ def test_clean_entity_id_and_settings_cleaners_reject_malformed_ids_and_scope_ig
         {"camera_visible_entities": ["camera.foo|bar"]},
         {"screensaver_camera_entity": long_id},
         {"broadcast_speaker_entities": ["light.not_speaker"]},
+        {"device_custom_color": "#ZZZZZZ"},
     ):
         with pytest.raises(SettingsScopeError):
             clean_device_settings(bad_dev)
@@ -114,15 +115,13 @@ def test_clean_entity_id_and_settings_cleaners_reject_malformed_ids_and_scope_ig
 
 
 def test_section_token_gate_ble_signatures_and_wallpapers_precision() -> None:
-    """SectionTokenGate skips ble_area_signatures on ble_dirty_rev and wallpapers on device rev/active wallpaper."""
+    """SectionTokenGate skips ble_area_signatures on ble_dirty_rev and wallpapers on unrelated fields."""
     base: dict[str, Any] = {
         "wallpaper_token": 1,
         "hmac_secret": b"secret_a",
         "utc_day": 20000,
         "system_config_rev": 1,
         "subentry_id": "sub_a",
-        "device_config_rev": 5,
-        "active_wallpaper_id": "preset:ocean_waves",
         "display_shape": "circle",
         "language": "en",
         "locales_loaded": True,
@@ -153,11 +152,8 @@ def test_section_token_gate_ble_signatures_and_wallpapers_precision() -> None:
     )
     assert "ble_area_signatures" not in skip_proxy_areas
 
-    # device_config_rev and active_wallpaper_id changes keep wallpapers skipped
-    assert "wallpapers" in gate.compute_skip_sections(_snap(device_config_rev=9))
-    assert "wallpapers" in gate.compute_skip_sections(
-        _snap(active_wallpaper_id="preset:mars_crater")
-    )
+    # subentry_id change keeps wallpapers skipped
+    assert "wallpapers" in gate.compute_skip_sections(_snap(subentry_id="sub_b"))
 
     # display_shape change still invalidates wallpapers
     assert "wallpapers" not in gate.compute_skip_sections(_snap(display_shape="square"))
@@ -198,7 +194,7 @@ def test_alarms_trailing_semicolon_and_crop_zoom_cap() -> None:
 
     assert _MAX_CROP_ZOOM == 3.0
     assert normalize_crop(0.5, 0.5, 5.0).zoom == 3.0
-    assert STUDIO_REV == 84
+    assert STUDIO_REV == 85
 
 
 async def test_wave7_command_guards_concurrency_and_square_wallpaper_dedup(

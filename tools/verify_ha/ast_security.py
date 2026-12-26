@@ -313,7 +313,7 @@ def _check_services_and_rpc_split(
     parsed_trees: dict[str, ast.Module],
     failures: list[str],
 ) -> None:
-    """Enforce exact 7 public services vs private 21-method LatterRpcDispatcher."""
+    """Enforce exact 7 public services vs private LatterRpcDispatcher."""
     _check_service_schema_parity(latter_dir, failures)
     pub_rel = "custom_components/latter/services/public_actions.py"
     disp_rel = "custom_components/latter/services/rpc_dispatcher.py"

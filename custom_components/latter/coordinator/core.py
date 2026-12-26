@@ -13,7 +13,6 @@ from homeassistant.config_entries import ConfigEntry, ConfigSubentry
 from homeassistant.const import (
     ATTR_ENTITY_ID,
     STATE_UNAVAILABLE,
-    STATE_UNKNOWN,
 )
 from homeassistant.core import HomeAssistant, State, callback
 from homeassistant.exceptions import HomeAssistantError
@@ -334,6 +333,20 @@ _DISPLAY_SHAPE_MAP: dict[str, str] = {
     "rect": "square",
     "rectangle": "square",
 }
+
+
+def esphome_runtime_entry_data(
+    hass: HomeAssistant, esphome_device_id: str | None
+) -> tuple[bool | None, Any]:
+    """Return `(available, runtime_data)` from the bound ESPHome `ConfigEntry`, or `(None, None)`."""
+    if not esphome_device_id:
+        return None, None
+    ce = esphome_config_entry_for_device(hass, esphome_device_id)
+    rt = getattr(ce, "runtime_data", None) if ce is not None else None
+    avail = getattr(rt, "available", None) if rt is not None else None
+    if isinstance(avail, bool):
+        return avail, rt
+    return None, None
 
 
 def _normalize_hmac_secret(raw: bytes | str) -> bytes:
@@ -1313,6 +1326,39 @@ class LatterCoordinator:
             return True
 
     @callback
+    def persist_device_config_fields(
+        self,
+        updates: Mapping[str, Any],
+        *,
+        task_name: str,
+        bump_prefs_seq: bool = False,
+        mark_applied: bool = True,
+        on_applied: Callable[[], None] | None = None,
+    ) -> None:
+        """Persist subentry fields immediately when unlocked, or serialize behind `config_lock`."""
+        if self.config_lock.locked():
+            patch = dict(updates)
+
+            async def _deferred() -> None:
+                await self.async_mutate_device_config(
+                    lambda cur: {**cur, **patch},
+                    bump_prefs_seq=bump_prefs_seq,
+                    mark_applied=mark_applied,
+                )
+                if on_applied is not None:
+                    on_applied()
+
+            self.create_background_task(_deferred(), task_name)
+            return
+        self.update_device_config(
+            {**self.device_data, **updates},
+            bump_prefs_seq=bump_prefs_seq,
+            mark_applied=mark_applied,
+        )
+        if on_applied is not None:
+            on_applied()
+
+    @callback
     def apply_active_speaker_change(
         self,
         new_speaker: str,
@@ -1582,8 +1628,6 @@ class LatterCoordinator:
             w, h = self.screen_width, self.screen_height
             min_dim = min(w, h) if (w > 0 and h > 0) else max(w, h)
             return min_dim // 2 if min_dim > 0 else 0
-        if manifest_is_wearable(hw):
-            return 116
         return 0
 
     def _resolved_grid_dims(self) -> tuple[int, int]:
@@ -2700,12 +2744,8 @@ class LatterCoordinator:
 
     def _esphome_runtime_available(self) -> bool | None:
         """Return `runtime_data.available` from the bound ESPHome ConfigEntry, or `None` if absent."""
-        if not self.esphome_device_id:
-            return None
-        ce = esphome_config_entry_for_device(self.hass, self.esphome_device_id)
-        rt = getattr(ce, "runtime_data", None) if ce is not None else None
-        avail = getattr(rt, "available", None) if rt is not None else None
-        return avail if isinstance(avail, bool) else None
+        rt_avail, _rt = esphome_runtime_entry_data(self.hass, self.esphome_device_id)
+        return rt_avail
 
     def is_transport_unavailable(self) -> bool:
         """Return True when the bound ESPHome API transport reports unavailable."""
@@ -2716,16 +2756,7 @@ class LatterCoordinator:
         rt_avail = self._esphome_runtime_available()
         if rt_avail is not None:
             return not rt_avail
-        for domain, suffixes in (
-            ("button", ("_actions_restart_device",)),
-            ("light", ("_display_screen_backlight",)),
-            ("sensor", ("_wi_fi_signal", "_ip_address")),
-        ):
-            ent_id = self.device_entity(domain, *suffixes)
-            if ent_id:
-                st = self.hass.states.get(ent_id)
-                return st is not None and st.state == STATE_UNAVAILABLE
-        return False
+        return bool(self.esphome_device_id)
 
     @property
     def is_online(self) -> bool:
@@ -2750,27 +2781,9 @@ class LatterCoordinator:
         rt_avail = self._esphome_runtime_available()
         if rt_avail is not None:
             return rt_avail and not self._entered_hibernate
-        saw_conn_sensor = False
-        for sfx in ("_wi_fi_signal", "_ip_address"):
-            ent_id = self.device_entity("sensor", sfx)
-            if not ent_id:
-                continue
-            saw_conn_sensor = True
-            st = self.hass.states.get(ent_id)
-            if st is not None and st.state not in (STATE_UNAVAILABLE, STATE_UNKNOWN, ""):
-                return True
-        if saw_conn_sensor or self._entered_hibernate:
-            return False
-        for domain, sfx in (
-            ("button", "_actions_restart_device"),
-            ("light", "_display_screen_backlight"),
-        ):
-            ent_id = self.device_entity(domain, sfx)
-            if ent_id:
-                st = self.hass.states.get(ent_id)
-                if st is not None:
-                    return st.state != STATE_UNAVAILABLE
-        return self.has_device_telemetry or bool(self._runtime.last_boot_id)
+        return not self._entered_hibernate and (
+            self.has_device_telemetry or bool(self._runtime.last_boot_id)
+        )
 
     def is_ble_sleep_expected(self) -> bool:
         """Pure query: return True when BLE silence is intentional (light sleep/docked pause or hibernate)."""
@@ -2848,6 +2861,19 @@ class LatterCoordinator:
         self._unsub_reconnect_post_delay = async_call_later(
             self.hass, 1.5, _on_post_delay
         )
+
+    @callback
+    def maybe_finish_reconnect_post_delay_early(self) -> bool:
+        """Cancel the 1.5s BLE reconnect grace timer and push fresh area/media state immediately."""
+        if self._unsub_reconnect_post_delay is None or self._cleaned_up:
+            return False
+        self._unsub_reconnect_post_delay()
+        self._unsub_reconnect_post_delay = None
+        self.create_background_task(
+            self._async_finish_reconnect_post_delay(),
+            f"latter_reconnect_post_delay_{self.device_slug}",
+        )
+        return True
 
     async def async_flush_deferred_display_off_state(self) -> None:
         """Flush domains and area slots deferred while a battery Device's display was off."""
@@ -3574,6 +3600,57 @@ class LatterCoordinator:
                 self.async_notify_listeners()
         return changed
 
+    @callback
+    def refresh_remote_session_pinning(self) -> bool:
+        """Re-evaluate Remote session pinning after Area, option, or inventory updates."""
+        if self.is_ble_tag:
+            return False
+        all_inv = self.get_remote_entities_list()
+        groups = self.remote_groups
+        mode = self.device_remote_group
+        cur_area = (
+            self.active_area_id or str(self.get_opt(CONF_DEFAULT_AREA) or "")
+        ).strip()
+        prev_last = self._last_populated_remote_area_id
+        prev_pin = self._remote_session_area_id
+        direct = resolve_effective_remote_entities(
+            self.hass,
+            all_inventory=all_inv,
+            groups=groups,
+            mode=mode,
+            cur_area=cur_area,
+        )
+        if direct:
+            if cur_area:
+                self._last_populated_remote_area_id = cur_area
+                if self._remote_session_active:
+                    self._remote_session_area_id = cur_area
+        elif (
+            self._remote_session_active
+            and self._remote_session_area_id
+            and mode != "all"
+            and not mode.startswith("group:")
+        ):
+            pinned = resolve_effective_remote_entities(
+                self.hass,
+                all_inventory=all_inv,
+                groups=groups,
+                mode=mode,
+                cur_area=self._remote_session_area_id,
+            )
+            if not pinned:
+                if self._last_populated_remote_area_id == self._remote_session_area_id:
+                    self._last_populated_remote_area_id = ""
+                self._remote_session_area_id = ""
+        changed = (
+            self._last_populated_remote_area_id != prev_last
+            or self._remote_session_area_id != prev_pin
+        )
+        if changed:
+            self._cached_remote_payload = None
+            self.schedule_persist_runtime_state()
+        return changed
+
     def get_effective_remote_entities_for_device(self) -> list[str]:
         all_inv = self.get_remote_entities_list()
         groups = self.remote_groups
@@ -3589,10 +3666,6 @@ class LatterCoordinator:
             cur_area=cur_area,
         )
         if direct:
-            if cur_area:
-                self._last_populated_remote_area_id = cur_area
-                if self._remote_session_active:
-                    self._remote_session_area_id = cur_area
             return direct
         if (
             self._remote_session_active
@@ -3609,9 +3682,6 @@ class LatterCoordinator:
             )
             if pinned:
                 return pinned
-            if self._last_populated_remote_area_id == self._remote_session_area_id:
-                self._last_populated_remote_area_id = ""
-            self._remote_session_area_id = ""
         return direct
 
     def get_remote_slots(self) -> list[dict[str, str]]:
@@ -3835,6 +3905,7 @@ class LatterCoordinator:
         self._runtime.seed_snapshot(self._build_persisted_snapshot())
         self._init_startup_speaker_and_area()
         self.async_sync_ha_device_areas()
+        self.refresh_remote_session_pinning()
         self._bind_all_listeners()
         self.sync_ble_tracker()
         if not self.is_ble_tag:
@@ -3878,6 +3949,7 @@ class LatterCoordinator:
             )
             self.sync_ble_tracker()
             self._apply_ble_and_area_option_changes()
+            self.refresh_remote_session_pinning()
             self._applied_options_snapshot = self._capture_options_snapshot()
 
             target_def_spk = self._resolved_configured_default_speaker()
@@ -3895,6 +3967,7 @@ class LatterCoordinator:
                     reset_lyrics=True,
                     persist=True,
                 )
+            self.refresh_remote_session_pinning()
             self._bind_all_listeners()
             if self._rpc_receiver is not None:
                 self._rpc_receiver.rebind()
@@ -3932,6 +4005,7 @@ class LatterCoordinator:
             )
         if changed_keys is None or CONF_BLE_AREA_SIGNATURES in changed_keys:
             get_ble_fabric(self.hass).notify_ble_areas_changed()
+        self.refresh_remote_session_pinning()
         self._bind_all_listeners()
         if not self.is_ble_tag:
             if changed_keys is None or CONF_SYSTEM_BLE_UUID in changed_keys:

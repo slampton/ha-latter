@@ -8,13 +8,22 @@ import re
 from typing import Any, Final, TypedDict
 import uuid
 
+from ..const import (
+    DEFAULT_AREA_BRIGHT_LUX,
+    DEFAULT_AREA_DARK_LUX,
+    DEFAULT_BLE_ATTENUATION,
+    DEFAULT_BLE_AWAY_TIMEOUT_S,
+    DEFAULT_BLE_MAX_RADIUS_M,
+    DEFAULT_BLE_MAX_VELOCITY_MPS,
+    DEFAULT_BROADCAST_PHRASES,
+    DEFAULT_DOORBELL_REPLY_PHRASES,
+    normalize_noise_reduction,
+)
 from ..presence.ble_math import (
     BLE_ATTEN_MAX as BLE_ATTENUATION_MAX,
     BLE_ATTEN_MIN as BLE_ATTENUATION_MIN,
     BLE_AWAY_MAX_S as BLE_AWAY_TIMEOUT_MAX_S,
     BLE_AWAY_MIN_S as BLE_AWAY_TIMEOUT_MIN_S,
-    BLE_OFFSET_MAX_DB,
-    BLE_OFFSET_ZERO_EPS,
     BLE_RADIUS_MAX_M as BLE_MAX_RADIUS_MAX_M,
     BLE_RADIUS_MIN_M as BLE_MAX_RADIUS_MIN_M,
     BLE_REF_MAX_DBM as BLE_REF_POWER_MAX_DBM,
@@ -23,11 +32,14 @@ from ..presence.ble_math import (
     BLE_VEL_MIN_MPS as BLE_MAX_VELOCITY_MIN_MPS,
     DWELL_MAX_S,
     DWELL_MIN_S,
-    extract_signature_spots,
+    normalize_ble_area_signatures,
+    normalize_ble_scanner_offsets,
 )
+from ..protocol_policy import SECURITY_PIN_POLICIES
 from ..protocol_specs import (
     DEVICE_PREF_KEYS,
     DEVICE_PREF_SPECS,
+    HEX_RGB_RE,
     DevicePrefSpec,
     ShortcutItemDict,
     normalize_activity_sources,
@@ -198,14 +210,8 @@ _AREA_PINNED_DOMAINS: Final[tuple[str, ...]] = (
     "media_player",
 )
 MAX_BROADCAST_PHRASE_LEN: Final = 64
-DEFAULT_STUDIO_BROADCAST_PHRASES: Final[tuple[str, ...]] = (
-    "Dinner is ready", "Come upstairs", "Leaving soon",
-)
 MAX_DOORBELL_REPLY_PHRASES: Final = 6
 MAX_DOORBELL_REPLY_PHRASE_LEN: Final = 64
-DEFAULT_STUDIO_DOORBELL_REPLY_PHRASES: Final[tuple[str, ...]] = (
-    "Be right there.", "Leave it at the door.", "Not interested, thanks.",
-)
 MAX_CALENDARS: Final = 8
 MAX_CUSTOM_COLORS: Final = 24
 MAX_REMOTE_GROUPS: Final = 20
@@ -214,19 +220,10 @@ MAX_CUSTOM_COLOR_NAME_LEN: Final = 48
 MAX_ANNOUNCE_TITLE_LEN: Final = 64
 MAX_ANNOUNCE_MESSAGE_LEN: Final = 500
 MAX_IGNORED_DISCOVERED: Final = 100
-DEFAULT_BLE_ATTENUATION: Final = 2.2
-DEFAULT_BLE_MAX_RADIUS_M: Final = 12.0
-DEFAULT_BLE_MAX_VELOCITY_MPS: Final = 3.5
-DEFAULT_BLE_AWAY_TIMEOUT_S: Final = 180
-NOISE_REDUCTION_LEVELS: Final[tuple[str, ...]] = ("strong", "light", "off")
-DEFAULT_NOISE_REDUCTION: Final = "strong"
-SECURITY_PIN_POLICIES: Final[tuple[str, ...]] = ("auto", "allow", "require_pin", "block")
 BLE_CATEGORIES: Final[tuple[str, ...]] = ("auto", "phone", "ble_tag")
 FUSION_MODES: Final[tuple[str, ...]] = ("weighted", "any_or", "ble_only", "ble_and_sensor", "sensor_only")
 FUSION_THRESHOLD_MIN: Final = 20
 FUSION_THRESHOLD_MAX: Final = 95
-DEFAULT_ILLUMINANCE_DARK_LUX: Final = 0.5
-DEFAULT_ILLUMINANCE_BRIGHT_LUX: Final = 40.0
 ILLUMINANCE_DARK_LUX_MIN: Final = 0.0
 ILLUMINANCE_DARK_LUX_MAX: Final = 500.0
 ILLUMINANCE_BRIGHT_LUX_MIN: Final = 1.0
@@ -235,7 +232,6 @@ ANNOUNCE_PRIORITIES: Final[tuple[str, ...]] = ("normal", "warning", "critical")
 NOTIFY_SPECIAL_TARGETS: Final[tuple[str, ...]] = ("all", "occupied_areas")
 BROADCAST_TARGETS: Final[tuple[str, ...]] = ("all", "occupied_areas")
 
-_HEX_COLOR: Final = re.compile(r"^#[0-9A-F]{6}$")
 _ENTITY_ID_RE: Final = re.compile(r"^[a-z0-9_]+\.[a-z0-9_]+$")
 _REMOTE_GROUP_ID_RE: Final = re.compile(r"^[A-Za-z0-9_-]{1,48}$")
 _REMOTE_GROUP_REF: Final = re.compile(r"^group:[A-Za-z0-9_-]{1,48}$")
@@ -492,7 +488,7 @@ def _custom_colors(val: object) -> list[CustomColorDict]:
         if not isinstance(item, Mapping):
             continue
         hex_val = _text(item.get("hex")).upper()
-        if _HEX_COLOR.match(hex_val) and all(p["hex"] != hex_val for p in out):
+        if HEX_RGB_RE.fullmatch(hex_val) and all(p["hex"] != hex_val for p in out):
             out.append({"name": _text(item.get("name"))[:MAX_CUSTOM_COLOR_NAME_LEN] or hex_val, "hex": hex_val})
     return out[:MAX_CUSTOM_COLORS]
 
@@ -512,11 +508,6 @@ def _ignored_device_ids(val: object, *, strict: bool = False) -> list[str]:
         if len(out) >= MAX_IGNORED_DISCOVERED:
             break
     return out
-
-
-def _noise_reduction(val: object) -> str:
-    level = _text(val).lower()
-    return level if level in NOISE_REDUCTION_LEVELS else DEFAULT_NOISE_REDUCTION
 
 
 def _ble_float(
@@ -636,7 +627,8 @@ def _parse_updated_lux(
     return round(val, ndigits)
 
 
-def _seed_sensor_bounds(raw: object) -> dict[str, dict[str, float]]:
+def sanitize_sensor_bounds(raw: object) -> dict[str, dict[str, float]]:
+    """Sanitize a per-entity `{dark_lux, bright_lux}` ambient light calibration map."""
     if not isinstance(raw, Mapping):
         return {}
     bounds: dict[str, dict[str, float]] = {}
@@ -680,7 +672,7 @@ def _seed_area_illuminance_current(
         )
         if cal_eid:
             out["calibrated_entity_id"] = cal_eid
-    sensor_bounds = _seed_sensor_bounds(current.get("sensor_bounds"))
+    sensor_bounds = sanitize_sensor_bounds(current.get("sensor_bounds"))
     if sensor_bounds:
         out["sensor_bounds"] = sensor_bounds
     return out, prev_ent, sensor_bounds
@@ -712,8 +704,8 @@ def clean_area_illuminance(
                 out["bright_lux"] = sensor_bounds[new_ent]["bright_lux"]
                 out["calibrated_entity_id"] = new_ent
             else:
-                out["dark_lux"] = DEFAULT_ILLUMINANCE_DARK_LUX
-                out["bright_lux"] = DEFAULT_ILLUMINANCE_BRIGHT_LUX
+                out["dark_lux"] = DEFAULT_AREA_DARK_LUX
+                out["bright_lux"] = DEFAULT_AREA_BRIGHT_LUX
                 out["calibrated_entity_id"] = ""
 
     if "dark_lux" in update:
@@ -733,8 +725,8 @@ def clean_area_illuminance(
             ndigits=1,
         )
 
-    dark_eff = float(out.get("dark_lux", DEFAULT_ILLUMINANCE_DARK_LUX))
-    bright_eff = float(out.get("bright_lux", DEFAULT_ILLUMINANCE_BRIGHT_LUX))
+    dark_eff = float(out.get("dark_lux", DEFAULT_AREA_DARK_LUX))
+    bright_eff = float(out.get("bright_lux", DEFAULT_AREA_BRIGHT_LUX))
     if has_manual_bounds and bright_eff <= dark_eff:
         raise SettingsScopeError("Bright lux must be greater than dark lux")
     if bright_eff < dark_eff + 1.0:
@@ -876,7 +868,9 @@ def clean_system_settings(incoming: Mapping[str, object]) -> dict[str, SettingVa
     if "custom_colors" in incoming:
         out["custom_colors"] = _custom_colors(incoming["custom_colors"])
     if "doorbell_noise_reduction" in incoming:
-        out["doorbell_noise_reduction"] = _noise_reduction(incoming["doorbell_noise_reduction"])
+        out["doorbell_noise_reduction"] = normalize_noise_reduction(
+            str(incoming["doorbell_noise_reduction"] or "")
+        )
     _clean_system_ble_and_misc(incoming, out)
     cam_entities = out.get("camera_entities")
     if isinstance(cam_entities, list) and cleaned_cam_configs is not None:
@@ -894,49 +888,25 @@ _GROUP_ID_RE: Final = re.compile(r"^[a-z0-9_-]{1,48}$")
 
 
 def _clean_ble_scanner_offsets(raw: object) -> dict[str, float]:
-    if not isinstance(raw, Mapping):
-        raise SettingsScopeError("ble_scanner_offsets must be a mapping")
-    out: dict[str, float] = {}
-    for raw_src, raw_off in list(raw.items())[:_MAX_SCANNER_OFFSETS]:
-        src = _text(raw_src).upper()[:_MAX_ENTITY_ID_LEN]
-        if not src:
-            continue
-        if isinstance(raw_off, bool) or not isinstance(raw_off, (int, float, str)):
-            raise SettingsScopeError(f"ble_scanner_offsets[{src}] must be a number")
-        try:
-            val = float(raw_off)
-        except (TypeError, ValueError):
-            raise SettingsScopeError(f"ble_scanner_offsets[{src}] must be a number") from None
-        if not math.isfinite(val):
-            raise SettingsScopeError(f"ble_scanner_offsets[{src}] must be finite")
-        clamped = round(max(-BLE_OFFSET_MAX_DB, min(BLE_OFFSET_MAX_DB, val)), 1)
-        if abs(clamped) >= BLE_OFFSET_ZERO_EPS:
-            out[src] = clamped
-    return out
+    try:
+        return normalize_ble_scanner_offsets(
+            raw,
+            max_entries=_MAX_SCANNER_OFFSETS,
+            max_key_len=_MAX_ENTITY_ID_LEN,
+            strict=True,
+        )
+    except ValueError as err:
+        raise SettingsScopeError(str(err)) from None
 
 
 def _clean_ble_area_signatures(raw: object) -> dict[str, dict[str, Any]]:
     if not isinstance(raw, Mapping):
         raise SettingsScopeError("ble_area_signatures must be a mapping")
-    out: dict[str, dict[str, Any]] = {}
-    for raw_area, raw_sig in list(raw.items())[:_MAX_BACKUP_AREAS]:
-        area_id = _text(raw_area)[:_MAX_AREA_ID_LEN]
-        if not area_id or not isinstance(raw_sig, Mapping):
-            continue
-        spots = extract_signature_spots(raw_sig)
-        if not spots:
-            continue
-        sample_total = sum(
-            cnt
-            for sp in spots
-            if isinstance((cnt := sp.get("sample_count")), int) and not isinstance(cnt, bool)
-        )
-        out[area_id] = {
-            "spots": spots,
-            "captured_at": _text(raw_sig.get("captured_at") or spots[-1].get("captured_at"))[:64],
-            "sample_count": sample_total,
-        }
-    return out
+    return normalize_ble_area_signatures(
+        raw,
+        max_areas=_MAX_BACKUP_AREAS,
+        max_area_id_len=_MAX_AREA_ID_LEN,
+    )
 
 
 def _clean_backup_device_groups(raw: object) -> list[dict[str, Any]]:
@@ -1296,7 +1266,7 @@ def _validate_device_enum_strings(incoming: Mapping[str, object], out: dict[str,
     _validate_device_identity_fields(out)
     if "device_custom_color" in incoming:
         color = _text(incoming["device_custom_color"]).upper()
-        if not _HEX_COLOR.match(color):
+        if not HEX_RGB_RE.fullmatch(color):
             raise SettingsScopeError(f"Not a #RRGGBB color: {color or '(empty)'}")
         out["device_custom_color"] = color
     if "security_pin_policy" in out:
@@ -1392,12 +1362,12 @@ def system_settings_view(global_cfg: Mapping[str, object]) -> SystemSettingsView
         "broadcast_phrases": (
             _broadcast_phrases(global_cfg.get("broadcast_phrases"))
             if "broadcast_phrases" in global_cfg
-            else list(DEFAULT_STUDIO_BROADCAST_PHRASES)
+            else list(DEFAULT_BROADCAST_PHRASES)
         ),
         "doorbell_reply_phrases": (
             _doorbell_reply_phrases(global_cfg.get("doorbell_reply_phrases"))
             if "doorbell_reply_phrases" in global_cfg
-            else list(DEFAULT_STUDIO_DOORBELL_REPLY_PHRASES)
+            else list(DEFAULT_DOORBELL_REPLY_PHRASES)
         ),
         "camera_entities": _safe_domain_entity_list(global_cfg.get("camera_entities"), "camera", MAX_LIST_ITEMS),
         "camera_configs": _camera_configs(global_cfg.get("camera_configs")),
@@ -1406,7 +1376,9 @@ def system_settings_view(global_cfg: Mapping[str, object]) -> SystemSettingsView
         "volume_overrides": _volume_overrides(global_cfg.get("volume_overrides")),
         "calendar_entities": _safe_domain_entity_list(global_cfg.get("calendar_entities"), "calendar", MAX_CALENDARS),
         "custom_colors": _custom_colors(global_cfg.get("custom_colors")),
-        "doorbell_noise_reduction": _noise_reduction(global_cfg.get("doorbell_noise_reduction")),
+        "doorbell_noise_reduction": normalize_noise_reduction(
+            str(global_cfg.get("doorbell_noise_reduction") or "")
+        ),
         "ble_attenuation": _ble_float(global_cfg.get("ble_attenuation"), DEFAULT_BLE_ATTENUATION, BLE_ATTENUATION_MIN, BLE_ATTENUATION_MAX, 2),
         "ble_max_radius_m": _ble_float(global_cfg.get("ble_max_radius_m"), DEFAULT_BLE_MAX_RADIUS_M, BLE_MAX_RADIUS_MIN_M, BLE_MAX_RADIUS_MAX_M, 1),
         "ble_max_velocity_mps": _ble_float(global_cfg.get("ble_max_velocity_mps"), DEFAULT_BLE_MAX_VELOCITY_MPS, BLE_MAX_VELOCITY_MIN_MPS, BLE_MAX_VELOCITY_MAX_MPS, 1),

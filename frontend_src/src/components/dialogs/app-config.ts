@@ -31,6 +31,7 @@ import {
   fmtNumber,
   formatCatalogEntityLabel,
   hassFirstWeekday,
+  parseBoolPref,
   snapCalendarLookaheadDays,
 } from "../../utils/format.js";
 import {
@@ -500,12 +501,7 @@ export function renderAppConfigModalBody(store: StudioStore): TemplateResult | t
   } else if (app === "weather") {
     const weatherAppBgPref = store.entity.getPref("weather_app_background");
     const weatherAppBgRaw = weatherAppBgPref?.value ?? cfg.weather_app_background;
-    const weatherAppBgOn =
-      weatherAppBgRaw !== undefined && weatherAppBgRaw !== null
-        ? typeof weatherAppBgRaw === "string"
-          ? !["", "0", "false", "off", "disabled"].includes(weatherAppBgRaw.trim().toLowerCase())
-          : Boolean(weatherAppBgRaw)
-        : true;
+    const weatherAppBgOn = parseBoolPref(weatherAppBgRaw, true);
     body = html`<div class="settings-list">
       ${renderSwitchRow({
         id: "cfg-weather_app_background",
@@ -537,26 +533,11 @@ export function renderAppConfigModalBody(store: StudioStore): TemplateResult | t
   } else if (app === "clock") {
     const showSecPref = store.entity.getPref("show_clock_seconds");
     const showSecRaw = showSecPref?.value ?? cfg.show_clock_seconds;
-    const showSecOn =
-      showSecRaw !== undefined && showSecRaw !== null
-        ? typeof showSecRaw === "string"
-          ? !["", "0", "false", "off", "disabled"].includes(showSecRaw.trim().toLowerCase())
-          : Boolean(showSecRaw)
-        : true;
+    const showSecOn = parseBoolPref(showSecRaw, true);
     const showWeatherRaw = store.entity.getPref("clock_show_weather")?.value ?? cfg.clock_show_weather;
-    const showWeatherOn =
-      showWeatherRaw !== undefined && showWeatherRaw !== null
-        ? typeof showWeatherRaw === "string"
-          ? !["", "0", "false", "off", "disabled"].includes(showWeatherRaw.trim().toLowerCase())
-          : Boolean(showWeatherRaw)
-        : true;
+    const showWeatherOn = parseBoolPref(showWeatherRaw, true);
     const showAlarmRaw = store.entity.getPref("clock_show_alarm")?.value ?? cfg.clock_show_alarm;
-    const showAlarmOn =
-      showAlarmRaw !== undefined && showAlarmRaw !== null
-        ? typeof showAlarmRaw === "string"
-          ? !["", "0", "false", "off", "disabled"].includes(showAlarmRaw.trim().toLowerCase())
-          : Boolean(showAlarmRaw)
-        : true;
+    const showAlarmOn = parseBoolPref(showAlarmRaw, true);
     body = html`<div class="settings-list">
       ${renderEditableSelectPref(store, "clock_face", "cfg-clock_face", caps)}
       ${renderEditableSelectPref(store, "time_format", "cfg-time_format", caps)}

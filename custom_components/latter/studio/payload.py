@@ -12,7 +12,6 @@ from pathlib import Path
 import re
 import time
 from typing import Any, Final, TypedDict, Unpack
-from urllib.parse import quote
 from weakref import WeakKeyDictionary
 
 from homeassistant.components.system_log.const import DOMAIN as SYSTEM_LOG_DOMAIN
@@ -89,7 +88,6 @@ from ..const import (
     INTEGRATION_VERSION,
     MIN_FIRMWARE_CORE_REV,
     STUDIO_REV,
-    normalize_device_slug,
 )
 from ..coordinator import LatterCoordinator
 from ..doorbell import resolve_doorbell_ring_entities
@@ -154,6 +152,7 @@ from ..wallpapers.models import (
     PhotoLibrarySnapshot,
 )
 from ..wallpapers.pools import (
+    build_wallpaper_thumb_url,
     known_wallpaper_ids,
     list_photo_collections,
     list_wallpaper_catalog,
@@ -911,13 +910,13 @@ def build_issues(
 
 
 def _make_shared_control(
-    ident: tuple[str, str | None, str, str],
+    ident: tuple[str, str, str],
     name: str,
     targets: list[dict[str, Any]],
     **opts: Unpack[_ControlExtraOpts],
 ) -> dict[str, Any]:
     """Construct a canonical shared control entry for `system_controls`."""
-    pref_key, _tier, section, domain = ident
+    pref_key, section, domain = ident
     subgroup, _order = _SHARED_CONTROL_LAYOUT.get(
         pref_key, _SHARED_CONTROL_FALLBACK_LAYOUT
     )
@@ -1002,7 +1001,7 @@ def _append_pref_spec_shared_controls(
             )
             controls.append(
                 _make_shared_control(
-                    (spec.key, spec.group_tier, spec.section, spec.domain),
+                    (spec.key, spec.section, spec.domain),
                     spec.label,
                     targets,
                     state=def_state,
@@ -1043,7 +1042,7 @@ def _append_behavior_shared_controls(
         if targets:
             controls.append(
                 _make_shared_control(
-                    (conf_key, None, sec_id, "switch"),
+                    (conf_key, sec_id, "switch"),
                     label,
                     targets,
                     state="off",
@@ -1059,7 +1058,7 @@ def _append_behavior_shared_controls(
     if dwell_targets:
         controls.append(
             _make_shared_control(
-                (CONF_AREA_FOLLOW_DWELL_S, None, "audio", "number"),
+                (CONF_AREA_FOLLOW_DWELL_S, "audio", "number"),
                 "Area follow dwell",
                 dwell_targets,
                 state="10",
@@ -1078,7 +1077,7 @@ def _append_behavior_shared_controls(
     if pin_targets:
         controls.append(
             _make_shared_control(
-                (CONF_SECURITY_PIN_POLICY, "interface", "system", "select"),
+                (CONF_SECURITY_PIN_POLICY, "system", "select"),
                 "Perimeter security policy",
                 pin_targets,
                 state="auto",
@@ -1090,7 +1089,7 @@ def _append_behavior_shared_controls(
 def _build_wallpaper_option_pairs() -> tuple[list[str], dict[str, str]]:
     """Build `(options, option_labels)` for the shared System Wallpaper select."""
     sys_wps = list_wallpaper_catalog(
-        "system", "", sign_resource=None, display_shape="square"
+        "system", sign_resource=None, display_shape="square"
     )
     wp_opts: list[str] = [""]
     wp_labels: dict[str, str] = {"": "None (Weather / Solid)"}
@@ -1134,7 +1133,7 @@ def _append_display_shared_controls(
     if color_targets:
         controls.append(
             _make_shared_control(
-                (CONF_DEVICE_CUSTOM_COLOR, "display", "display", "color"),
+                (CONF_DEVICE_CUSTOM_COLOR, "display", "color"),
                 "Custom accent color",
                 color_targets,
                 state="#3898FF",
@@ -1148,7 +1147,7 @@ def _append_display_shared_controls(
         wp_opts, wp_labels = _build_wallpaper_option_pairs()
         controls.append(
             _make_shared_control(
-                (CONF_WALLPAPER_SOURCE, "display", "display", "select"),
+                (CONF_WALLPAPER_SOURCE, "display", "select"),
                 "Wallpaper",
                 wp_targets,
                 options=wp_opts,
@@ -1164,7 +1163,7 @@ def _append_display_shared_controls(
     if wp_rot_targets:
         controls.append(
             _make_shared_control(
-                (CONF_WALLPAPER_CYCLE_MINUTES, "display", "display", "select"),
+                (CONF_WALLPAPER_CYCLE_MINUTES, "display", "select"),
                 "Wallpaper rotation",
                 wp_rot_targets,
                 state="0",
@@ -1189,7 +1188,7 @@ def _append_display_shared_controls(
     if wp_col_targets:
         controls.append(
             _make_shared_control(
-                (CONF_WALLPAPER_COLLECTION, "display", "display", "select"),
+                (CONF_WALLPAPER_COLLECTION, "display", "select"),
                 "Wallpaper collection",
                 wp_col_targets,
                 options=["", *col_opts],
@@ -1205,7 +1204,7 @@ def _append_display_shared_controls(
     if ss_col_targets:
         controls.append(
             _make_shared_control(
-                (CONF_SCREENSAVER_PHOTO_COLLECTION, "display", "display", "select"),
+                (CONF_SCREENSAVER_PHOTO_COLLECTION, "display", "select"),
                 "Photo Frame collection",
                 ss_col_targets,
                 state=VIRTUAL_COLLECTION_ALL,
@@ -1222,7 +1221,7 @@ def _append_display_shared_controls(
     if ss_rot_targets:
         controls.append(
             _make_shared_control(
-                (CONF_SCREENSAVER_CYCLE_MINUTES, "display", "display", "select"),
+                (CONF_SCREENSAVER_CYCLE_MINUTES, "display", "select"),
                 "Photo Frame rotation",
                 ss_rot_targets,
                 state="5",
@@ -1248,7 +1247,7 @@ def _append_display_shared_controls(
     if ss_shuf_targets:
         controls.append(
             _make_shared_control(
-                (CONF_SCREENSAVER_SHUFFLE, "display", "display", "switch"),
+                (CONF_SCREENSAVER_SHUFFLE, "display", "switch"),
                 "Shuffle Photo Frame photos",
                 ss_shuf_targets,
                 state="off",
@@ -1268,7 +1267,7 @@ def _append_interface_shared_controls(
     if act_card_targets:
         controls.append(
             _make_shared_control(
-                (CONF_ACTIVITY_CARD, "interface", "interface", "switch"),
+                (CONF_ACTIVITY_CARD, "interface", "switch"),
                 "Home activity card",
                 act_card_targets,
                 state="on",
@@ -1304,7 +1303,7 @@ def _append_interface_shared_controls(
         if targets:
             controls.append(
                 _make_shared_control(
-                    (conf_key, "interface", "interface", "pills"),
+                    (conf_key, "interface", "pills"),
                     label,
                     targets,
                     options=[str(c["token"]) for c in catalog],
@@ -1329,7 +1328,7 @@ def _append_interface_shared_controls(
         rem_labels["all"] = "All System remotes"
         controls.append(
             _make_shared_control(
-                (CONF_DEVICE_REMOTE_GROUP, "interface", "interface", "select"),
+                (CONF_DEVICE_REMOTE_GROUP, "interface", "select"),
                 "Remote control scope",
                 rem_targets,
                 state="area_auto",
@@ -2113,7 +2112,6 @@ def _populate_optional_system_sections(
         )
         section["system_wallpapers"] = list_wallpaper_catalog(
             "system",
-            "",
             sign_resource=sign_fn,
             display_shape="square",
         )
@@ -2359,14 +2357,9 @@ def _build_single_wallpaper_thumb_url(
     """Sign a single active photo thumbnail URL without building the full wallpaper catalog."""
     if not source_id:
         return ""
-    wp_shape = "square" if coordinator.display_shape == "square" else "circle"
     sys_obj = get_latter_system(coordinator.hass)
     use_sys_scope = sys_obj is not None and sys_obj.url_signer is not None
-    slug = (
-        "system"
-        if use_sys_scope
-        else normalize_device_slug(coordinator.device_slug or "system")
-    )
+    slug = "system" if use_sys_scope else (coordinator.device_slug or "system")
     preset = PRESET_BY_ID.get(source_id)
     if preset is not None:
         mode = "wallpaper" if preset["kind"] == "dynamic_preset" else "screensaver"
@@ -2381,12 +2374,13 @@ def _build_single_wallpaper_thumb_url(
         if use_sys_scope and sys_obj is not None
         else coordinator.sign_payload_resource
     )
-    sig = sign_fn(f"wallpaper:{source_id}|240|240|{wp_shape}|{mode}")
-    v_q = f"&v={crop_tag}" if crop_tag else ""
-    return (
-        f"/api/latter/wallpaper/{slug}"
-        f"?w=240&h=240&shape={wp_shape}&mode={mode}"
-        f"&src={quote(source_id, safe='')}&sig={sig}{v_q}"
+    return build_wallpaper_thumb_url(
+        slug,
+        source_id,
+        display_shape=coordinator.display_shape,
+        mode=mode,
+        sign_resource=sign_fn,
+        crop_tag=crop_tag,
     )
 
 
@@ -2397,7 +2391,7 @@ def _resolve_active_photo_thumb_urls(
     active_ss_id: str,
 ) -> tuple[str, str]:
     """Return `(active_wallpaper_thumb_url, active_screensaver_photo_thumb_url)`."""
-    if wallpapers_catalog is not None:
+    if wallpapers_catalog:
         wp_thumb_by_id = {
             str(item.get("id") or ""): str(item.get("thumb_url") or "")
             for item in wallpapers_catalog
@@ -2564,7 +2558,6 @@ def _resolve_device_wallpapers_and_pools(
         else:
             wallpapers_catalog = list_wallpaper_catalog(
                 "system" if use_sys_scope else coordinator.device_slug,
-                coordinator.wallpaper_source,
                 sign_resource=(
                     sys_obj.url_signer.sign_payload_resource
                     if use_sys_scope and sys_obj is not None

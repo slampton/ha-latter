@@ -129,7 +129,7 @@ export function parseDeviceRuntimeTelemetryRows(
 
   const link = telemetry.link;
   if (link && typeof link === "object" && !Array.isArray(link)) {
-    const upRaw = link.up_s ?? link.up;
+    const upRaw = link.up_s;
     if (upRaw !== undefined && upRaw !== null && Number.isFinite(Number(upRaw))) {
       rows.push({
         label: t("dev_tools.telem_uptime", undefined, overlay),
@@ -173,7 +173,7 @@ export function parseDeviceRuntimeTelemetryRows(
     }
     const haRaw = link.ha;
     if (haRaw !== undefined && haRaw !== null && Number.isFinite(Number(haRaw))) {
-      const gapNum = Number(link.gap_s ?? link.gap ?? 0);
+      const gapNum = Number(link.gap_s ?? 0);
       const gapSuffix =
         Number.isFinite(gapNum) && gapNum > 0
           ? t("dev_tools.telem_max_gap", { duration: formatTelemetryDuration(gapNum) }, overlay)
@@ -256,7 +256,6 @@ export function renderDeviceSystemView(store: StudioStore): TemplateResult {
   const isOffline = !isBleOnly && curDevEntry?.is_online === false;
 
   const networkItems = store.entity.getSectionItems("network");
-  const developerItems = store.entity.getSectionItems("developer");
   const batteryItems = store.entity.getSectionItems("battery");
 
   const networkControlItems = networkItems.filter((it) =>
@@ -367,14 +366,6 @@ export function renderDeviceSystemView(store: StudioStore): TemplateResult {
                 : store.t("dev_audio.ma_source_auto");
 
   const weatherSimPref = store.entity.getPref("weather_sim_condition");
-  const devControlItems = developerItems.filter(
-    (it) =>
-      INTERACTIVE_ENTITY_DOMAINS.has(it.domain) &&
-      it.key !== "weather_sim_condition",
-  );
-  const devSensorItems = developerItems.filter(
-    (it) => !INTERACTIVE_ENTITY_DOMAINS.has(it.domain),
-  );
   const runtimeRows = parseDeviceRuntimeTelemetryRows(
     live.telemetry,
     store.hass,
@@ -592,12 +583,10 @@ export function renderDeviceSystemView(store: StudioStore): TemplateResult {
                           ${store.t("action.refresh")}
                         </button>`,
                       })}
-                      ${devControlItems.map((it) => renderDeviceEntityRow(store, it))}
                       ${batteryControlItems.map((it) => renderDeviceEntityRow(store, it))}
                     </div>
-                    ${devSensorItems.length || batterySensorItems.length || runtimeRows.length
+                    ${batterySensorItems.length || runtimeRows.length
                       ? html`<div class="kv-list">
-                          ${devSensorItems.map((it) => renderDeviceEntityRow(store, it))}
                           ${batterySensorItems.map((it) => renderDeviceEntityRow(store, it))}
                           ${runtimeRows.map(
                             (row) => html`<div class="kv-row">

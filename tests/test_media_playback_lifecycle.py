@@ -35,8 +35,6 @@ from custom_components.latter.media.linking import (
     interpolate_speaker_position,
     is_music_assistant_player,
     resolve_ma_counterpart_entity,
-    safe_float,
-    safe_opt_float,
     suggest_ma_player,
     suggest_ma_player_for,
 )
@@ -72,6 +70,7 @@ from custom_components.latter.media.state_payload import (
     build_active_media_payload,
     compute_media_caps,
 )
+from custom_components.latter.protocol_codec import parse_float, parse_opt_float
 from tests.helpers import (
     add_mock_entry,
     flush_debouncers,
@@ -937,9 +936,9 @@ async def test_linking_helpers_sendspin_mass_identity_and_grace_timer(hass: Any)
     assert peek_domain_data(hass) is None
 
     # 2. Numeric & position interpolation & suggest_ma_player edge cases
-    assert safe_opt_float("not_a_float") is None
-    assert safe_opt_float(object()) is None
-    assert safe_float("bad", 3.5) == 3.5
+    assert parse_opt_float("not_a_float") is None
+    assert parse_opt_float(object()) is None
+    assert parse_float("bad", 3.5) == 3.5
 
     assert interpolate_speaker_position(None) == 0.0
     st_clamped = State(
@@ -980,7 +979,7 @@ async def test_linking_helpers_sendspin_mass_identity_and_grace_timer(hass: Any)
         assert lookup_mass_player(hass, "p2") == {"player_id": "p2", "name": "Found"}
         assert lookup_mass_player(hass, "missing") is None
 
-    # 4. get_ma_mass_client direct runtime_data (no .mass wrapper) & resolve_ma_queue_id_sync
+    # 4. get_ma_mass_client requires `.mass` wrapper (pre-2025 direct runtime dropped) & resolve_ma_queue_id_sync
     direct_runtime = SimpleNamespace(
         player_queues=SimpleNamespace(
             get=lambda qid: {"queue_id": qid} if qid == "grp_queue_9" else None
@@ -1001,6 +1000,8 @@ async def test_linking_helpers_sendspin_mass_identity_and_grace_timer(hass: Any)
     if hasattr(ma_entry, "mock_state"):
         ma_entry.mock_state(hass, ConfigEntryState.LOADED)
     ma_entry.runtime_data = direct_runtime
+    assert get_ma_mass_client(hass) is None
+    ma_entry.runtime_data = SimpleNamespace(mass=direct_runtime)
     assert get_ma_mass_client(hass) is direct_runtime
 
     assert resolve_ma_queue_id_sync(hass, "") == ""

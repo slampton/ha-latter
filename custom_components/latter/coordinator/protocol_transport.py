@@ -9,6 +9,7 @@ import logging
 from typing import TYPE_CHECKING, Any
 
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
 
 from ..feeds import async_fetch_calendar_window
@@ -47,6 +48,7 @@ def resolve_shortcut_wire_items(
 ) -> list[dict[str, Any]]:
     """Resolve live HA entity states, labels, and MDI icons for shortcut wire items."""
     grid_keys = ("page", "col", "row", "col_span", "row_span")
+    ent_reg = er.async_get(hass)
     resolved: list[dict[str, Any]] = []
     for item in items[:max_len]:
         grid_extras = {k: item[k] for k in grid_keys if k in item}
@@ -88,12 +90,29 @@ def resolve_shortcut_wire_items(
             ),
             state=str(raw_state or ""),
         )
+        display_precision: int | None = None
+        if st is not None and domain == "sensor":
+            reg_entry = ent_reg.async_get(target)
+            sensor_opts = (
+                reg_entry.options.get("sensor") if reg_entry is not None else None
+            )
+            if isinstance(sensor_opts, Mapping):
+                raw_prec = sensor_opts.get("display_precision")
+                if raw_prec is None:
+                    raw_prec = sensor_opts.get("suggested_display_precision")
+                if (
+                    isinstance(raw_prec, int)
+                    and not isinstance(raw_prec, bool)
+                    and raw_prec >= 0
+                ):
+                    display_precision = raw_prec
         value_text = (
             resolve_shortcut_value_text(
                 domain,
                 raw_state,
                 st.attributes,
                 unit=str(st.attributes.get("unit_of_measurement") or ""),
+                display_precision=display_precision,
             )
             if st is not None
             else ""

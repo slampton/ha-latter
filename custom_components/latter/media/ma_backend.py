@@ -270,8 +270,6 @@ def get_ma_mass_client(hass: HomeAssistant) -> Any | None:
             continue
         if (mass := getattr(runtime_data, "mass", None)) is not None:
             return mass
-        if hasattr(runtime_data, "player_queues") or hasattr(runtime_data, "music"):
-            return runtime_data
     return None
 
 

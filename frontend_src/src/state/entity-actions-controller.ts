@@ -4,7 +4,7 @@
  * - Optimistic ESPHome entity actions, unified `tokenListOps`, shortcuts, photos, & 600 s camera signing
  */
 
-import { formatWsError } from "../api/ws-client.js";
+import { formatWsError, isConflictError } from "../api/ws-client.js";
 import {
   ALLOWED_DEVICE_ACTIONS,
   DEVICE_PREF_SPECS_MAP,
@@ -18,6 +18,7 @@ import type {
   DeviceCapabilities,
   DevicePrefItem,
   EspHomeEntityItem,
+  EspHomeSectionId,
   PhotoItem,
   PhotoPoolMode,
   PhotoPoolTarget,
@@ -260,7 +261,7 @@ export class EntityController implements EntityControllerContract {
     return DEVICE_PREF_SPECS_MAP[key];
   }
 
-  getSectionItems(sectionId: string): EspHomeEntityItem[] {
+  getSectionItems(sectionId: EspHomeSectionId): EspHomeEntityItem[] {
     const sec = (this.store.state?.esphome?.sections || []).find((s) => s.id === sectionId);
     return sec?.items || [];
   }
@@ -833,8 +834,8 @@ export class EntityController implements EntityControllerContract {
     reorderPinnedPageOp(this.store, fromPage, toPage);
   }
 
-  movePinnedTileToPage(tileIdx: number, targetPage: number): void {
-    movePinnedTileToPageOp(this.store, tileIdx, targetPage);
+  movePinnedTileToPage(tileIdx: number, targetPage: number): number | null {
+    return movePinnedTileToPageOp(this.store, tileIdx, targetPage);
   }
 
   async copyPinnedFromDevice(sourceSubentryId: string): Promise<boolean> {
@@ -857,16 +858,24 @@ export class EntityController implements EntityControllerContract {
           ...(expectedRev > 0 ? { expected_config_rev: expectedRev } : {}),
         },
       );
-      this.store.pinnedActivePage = 0;
-      this.store.pinnedExtraPages = 0;
-      if (res && this.store.activeSubentryId === targetSubentryId) {
-        this.store.ingestPayload(res, false);
+      if (this.store.host.isConnected === false) return true;
+      if (this.store.activeSubentryId === targetSubentryId) {
+        this.store.pinnedActivePage = 0;
+        this.store.pinnedExtraPages = 0;
+        if (res) {
+          this.store.ingestPayload(res, false);
+        }
       }
       const msg = this.store.t("dialogs.pinned_copied_status", { device: sourceTitle });
       this.store.announcePolite(msg);
       this.store.showToast(msg);
       return true;
     } catch (err) {
+      if (isConflictError(err)) {
+        await this.store.refreshState();
+        this.store.showToast(this.store.t("sync.conflict_reloaded"), true);
+        return false;
+      }
       this.store.showToast(formatWsError(err, this.store.t("dialogs.pinned_copy_failed")), true);
       return false;
     }

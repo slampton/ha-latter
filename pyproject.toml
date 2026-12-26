@@ -23,6 +23,7 @@ test = [
     "pytest-xdist>=3.8",
     "ruff>=0.17",
     "serialx>=1.11",
+    "tzdata>=2025.1",
 ]
 
 [tool.pytest.ini_options]

@@ -97,7 +97,7 @@ flowchart LR
 | :--- | :--- | :--- |
 | **Home Assistant** | `2026.12.3` or newer | Built-in **Settings → Marketplace** |
 | **ESPHome** | `2026.12.2` or newer | Only needed when compiling firmware in ESPHome Device Builder |
-| **Music Assistant** | `2.11.1` or newer *(optional)* | Needed for library browsing, queue transfer, and default intercom speakers |
+| **Music Assistant** | `2.11.2` or newer *(optional)* | Needed for library browsing, queue transfer, and default intercom speakers |
 | **Bluetooth proxies** | 1 per Area *(optional)* | ESPHome active proxies verified; assign each proxy to its Home Assistant Area |
 | **`ffmpeg`** | Optional (bundled in HA OS) | Used for noise-reduced doorbell camera audio & video streaming |
 

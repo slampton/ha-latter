@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from enum import Enum
 import math
 import re
-from typing import Final
+from typing import Any, Final
 
 from ..const import DEFAULT_BLE_ATTENUATION
 
@@ -75,20 +75,39 @@ _MAX_CONTINUOUS_DIST_M: Final = 100.0
 _CLOCK_TOLERANCE_S: Final = 0.25
 
 
-def normalize_ble_scanner_offsets(raw: object) -> dict[str, float]:
+def normalize_ble_scanner_offsets(
+    raw: object,
+    *,
+    max_entries: int | None = None,
+    max_key_len: int | None = None,
+    strict: bool = False,
+) -> dict[str, float]:
     """Sanitize per-scanner RSSI calibration offsets (`-25.0..+25.0 dB`, pruning `|val| < 0.1`)."""
     if not isinstance(raw, Mapping):
+        if strict:
+            raise ValueError("ble_scanner_offsets must be a mapping")
         return {}
     out: dict[str, float] = {}
-    for key, val_raw in raw.items():
+    items = list(raw.items())[:max_entries] if max_entries is not None else raw.items()
+    for key, val_raw in items:
         src_k = str(key or "").strip().upper()
-        if not src_k or isinstance(val_raw, bool):
+        if max_key_len is not None:
+            src_k = src_k[:max_key_len]
+        if not src_k:
+            continue
+        if isinstance(val_raw, bool) or not isinstance(val_raw, (int, float, str)):
+            if strict:
+                raise ValueError(f"ble_scanner_offsets[{src_k}] must be a number")
             continue
         try:
             parsed = float(val_raw)
         except (TypeError, ValueError):
+            if strict:
+                raise ValueError(f"ble_scanner_offsets[{src_k}] must be a number") from None
             continue
         if not math.isfinite(parsed):
+            if strict:
+                raise ValueError(f"ble_scanner_offsets[{src_k}] must be finite")
             continue
         clamped = round(max(-BLE_OFFSET_MAX_DB, min(BLE_OFFSET_MAX_DB, parsed)), 1)
         if abs(clamped) >= BLE_OFFSET_ZERO_EPS:
@@ -332,13 +351,12 @@ def extract_signature_spots(sig: object) -> list[dict[str, object]]:
     if not isinstance(sig, Mapping):
         return []
     raw_spots = sig.get("spots")
-    candidates: list[Mapping[str, object]]
-    if isinstance(raw_spots, list) and raw_spots:
-        candidates = [sp for sp in raw_spots if isinstance(sp, Mapping)]
-    else:
-        candidates = [sig]
+    if not isinstance(raw_spots, list) or not raw_spots:
+        return []
     spots: list[dict[str, object]] = []
-    for cand in candidates:
+    for cand in raw_spots:
+        if not isinstance(cand, Mapping):
+            continue
         norm_sc = _normalize_spot_scanners(cand.get("scanners"))
         if not norm_sc:
             continue
@@ -361,3 +379,36 @@ def extract_signature_spots(sig: object) -> list[dict[str, object]]:
             }
         )
     return spots[-MAX_SIGNATURE_SPOTS:]
+
+
+def normalize_ble_area_signatures(
+    raw: object,
+    *,
+    max_areas: int = 128,
+    max_area_id_len: int = 64,
+) -> dict[str, dict[str, Any]]:
+    """Normalize `{area_id: signature}` into the canonical multi-spot schema (`spots`, `captured_at`, `sample_count`)."""
+    if not isinstance(raw, Mapping):
+        return {}
+    out: dict[str, dict[str, Any]] = {}
+    for raw_area, raw_sig in list(raw.items())[:max_areas]:
+        area_id = str(raw_area or "").strip()[:max_area_id_len]
+        if not area_id or not isinstance(raw_sig, Mapping):
+            continue
+        spots = extract_signature_spots(raw_sig)
+        if not spots:
+            continue
+        sample_total = sum(
+            cnt
+            for sp in spots
+            if isinstance((cnt := sp.get("sample_count")), int)
+            and not isinstance(cnt, bool)
+        )
+        out[area_id] = {
+            "spots": spots,
+            "captured_at": str(
+                raw_sig.get("captured_at") or spots[-1].get("captured_at") or ""
+            ).strip()[:64],
+            "sample_count": sample_total,
+        }
+    return out

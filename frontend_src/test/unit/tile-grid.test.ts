@@ -10,6 +10,7 @@ import { renderShortcutDialog } from "../../src/components/dialogs/shortcut-moda
 import type { ReactiveController, ReactiveControllerHost } from "../../src/lib/lit.js";
 import { STUDIO_REV } from "../../src/protocol-schema.js";
 import {
+  computePinnedTotalPages,
   normalizeShortcutAccent,
   normalizeShortcutArray,
   shortcutBadgeClass,
@@ -34,6 +35,7 @@ import {
   resolveTileGridLayout,
   sanitizePinnedPageTitle,
   shortcutAccentStyle,
+  tileGridDimsForScreen,
   withExplicitLayout,
 } from "../../src/utils/tile-grid.js";
 
@@ -182,11 +184,24 @@ describe("2D Pinned Tile-Grid Solver (utils/tile-grid.ts)", () => {
     assert.deepEqual(resolveDeviceGridDims({ grid_cols: 3, grid_rows: 3 }), { cols: 3, rows: 3 });
     assert.deepEqual(resolveDeviceGridDims({ grid_cols: 4, grid_rows: 3 }), { cols: 4, rows: 3 });
     assert.deepEqual(resolveDeviceGridDims({ grid_cols: 2, grid_rows: 3 }), { cols: 2, rows: 3 });
-    // Trait fallbacks when explicit grid_cols/grid_rows absent
+    // Trait fallbacks aligned with firmware `state_tile_grid.h` across all geometries
     assert.deepEqual(resolveDeviceGridDims({ is_round: true, screen_w: 720 }), { cols: 2, rows: 3 });
+    assert.deepEqual(resolveDeviceGridDims({ is_round: true, screen_w: 466, screen_h: 466 }), { cols: 2, rows: 3 });
+    assert.deepEqual(resolveDeviceGridDims({ is_round: true, screen_w: 360, screen_h: 360 }), { cols: 2, rows: 2 });
+    assert.deepEqual(resolveDeviceGridDims({ is_round: true, screen_w: 800, screen_h: 800 }), { cols: 2, rows: 3 });
     assert.deepEqual(resolveDeviceGridDims({ is_round: false, screen_w: 410 }), { cols: 2, rows: 3 });
+    assert.deepEqual(resolveDeviceGridDims({ is_round: false, screen_w: 410, screen_h: 502 }), { cols: 2, rows: 3 });
+    assert.deepEqual(resolveDeviceGridDims({ is_round: false, screen_w: 320, screen_h: 480 }), { cols: 2, rows: 3 });
+    assert.deepEqual(resolveDeviceGridDims({ is_round: false, screen_w: 480, screen_h: 480 }), { cols: 2, rows: 3 });
+    assert.deepEqual(resolveDeviceGridDims({ is_round: false, screen_w: 600, screen_h: 600 }), { cols: 3, rows: 3 });
     assert.deepEqual(resolveDeviceGridDims({ is_round: false, screen_w: 720 }), { cols: 3, rows: 3 });
+    assert.deepEqual(resolveDeviceGridDims({ is_round: false, screen_w: 800, screen_h: 480 }), { cols: 4, rows: 2 });
+    assert.deepEqual(resolveDeviceGridDims({ is_round: false, screen_w: 800, screen_h: 520 }), { cols: 4, rows: 2 });
+    assert.deepEqual(resolveDeviceGridDims({ is_round: false, screen_w: 1024, screen_h: 600 }), { cols: 4, rows: 3 });
     assert.deepEqual(resolveDeviceGridDims({ is_round: false, screen_w: 1280 }), { cols: 4, rows: 3 });
+    assert.deepEqual(resolveDeviceGridDims({ is_round: false, screen_w: 1280, screen_h: 800 }), { cols: 4, rows: 3 });
+    assert.deepEqual(tileGridDimsForScreen(800, 480, false), { cols: 4, rows: 2 });
+    assert.deepEqual(tileGridDimsForScreen(360, 360, true), { cols: 2, rows: 2 });
     // Out-of-range explicit values fall back cleanly
     assert.deepEqual(resolveDeviceGridDims({ grid_cols: 9, grid_rows: 0, screen_w: 720 }), {
       cols: 3,
@@ -660,8 +675,7 @@ describe("Studio Pinned Grid Controller Operations (shortcuts-ops.ts)", () => {
       "1": "Night Scenes",
     });
 
-    // Add a tile directly onto page 1
-    store.pinnedExtraPages = 1;
+    // Add a tile directly onto already-titled page 1 (without needing pinnedExtraPages)
     store.entity.openShortcutModal("pinned_items", null, { page: 1, col: 0, row: 0 });
     store.shortcutModal = {
       ...store.shortcutModal,
@@ -728,24 +742,42 @@ describe("Studio Pinned Grid Controller Operations (shortcuts-ops.ts)", () => {
   });
 
   it("supports custom #RRGGBB accents, WCAG contrast, page reorder with page-jump remapping, tile duplicate, cross-page move, and copyPinnedFromDevice", async () => {
-    // 1. Custom hex color helpers & WCAG 2.1 contrast threshold (> 0.179)
+    // 1. Custom hex color helpers & WCAG 2.2 AA contrast threshold (Math.sqrt(1.05 * 0.05) - 0.05)
     assert.equal(normalizeCustomHexAccent(" #38bdf8 "), "#38BDF8");
     assert.equal(normalizeCustomHexAccent("#abc"), "");
     assert.equal(normalizeCustomHexAccent("38bdf8"), "");
     assert.equal(isCustomHexAccent("#38bdf8"), true);
     assert.equal(isCustomHexAccent("gold"), false);
-    assert.equal(contrastForegroundForHex("#38BDF8"), "#111827");
-    assert.equal(contrastForegroundForHex("#FACC15"), "#111827");
+    assert.equal(contrastForegroundForHex("#38BDF8"), "#000000");
+    assert.equal(contrastForegroundForHex("#FACC15"), "#000000");
+    assert.equal(contrastForegroundForHex("#228B22"), "#000000");
+    assert.equal(contrastForegroundForHex("#008B8B"), "#000000");
+    assert.equal(contrastForegroundForHex("#0284C7"), "#000000");
     assert.equal(contrastForegroundForHex("#1E3A8A"), "#ffffff");
     assert.equal(contrastForegroundForHex("#111827"), "#ffffff");
     assert.equal(
       shortcutAccentStyle("#38bdf8"),
-      "--tile-custom-accent: #38BDF8; --tile-custom-accent-fg: #111827;",
+      "--tile-custom-accent: #38BDF8; --tile-custom-accent-fg: #000000;",
     );
     assert.equal(shortcutAccentStyle("gold"), "");
     assert.equal(normalizeShortcutAccent("#a1b2c3"), "#A1B2C3");
     assert.equal(shortcutBadgeClass("inverted", "#38bdf8"), "shortcut-icon-badge badge-inverted accent-custom");
     assert.equal(shortcutBadgeClass("", "#38bdf8"), "shortcut-icon-badge accent-custom");
+
+    // Verify >= 4.5:1 WCAG contrast across boundary hex samples
+    const relLum = (hex: string): number => {
+      const lin = (c: number) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+      const r = lin(Number.parseInt(hex.slice(1, 3), 16) / 255);
+      const g = lin(Number.parseInt(hex.slice(3, 5), 16) / 255);
+      const b = lin(Number.parseInt(hex.slice(5, 7), 16) / 255);
+      return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    };
+    for (const sample of ["#228B22", "#008B8B", "#0284C7", "#757575", "#767676", "#38BDF8", "#1E3A8A"]) {
+      const fg = contrastForegroundForHex(sample);
+      const l1 = Math.max(relLum(sample), relLum(fg));
+      const l2 = Math.min(relLum(sample), relLum(fg));
+      assert.ok((l1 + 0.05) / (l2 + 0.05) >= 4.5, `WCAG AA failed for ${sample} with ${fg}`);
+    }
 
     // 2. reorderPinnedPages remaps tiles, titles, AND kind === "page" jump targets
     const multiPageItems: ShortcutItem[] = [
@@ -828,10 +860,25 @@ describe("Studio Pinned Grid Controller Operations (shortcuts-ops.ts)", () => {
     assert.equal(store.pinnedActivePage, 1);
     assert.deepEqual(store.entity.getPinnedPageTitles(), { "0": "Second", "1": "First" });
 
-    store.entity.movePinnedTileToPage(0, 0);
+    const landed = store.entity.movePinnedTileToPage(0, 0);
+    assert.equal(landed, 0);
     await store.entity.flushDeviceBucket("sub_desk");
     assert.equal(store.pinnedActivePage, 0);
     assert.equal(store.entity.getPinnedItems()[0]?.page, 0);
+
+    // Titling an empty extra page absorbs pinnedExtraPages so totalPages stays consistent
+    store.pinnedExtraPages = 1;
+    assert.equal(
+      computePinnedTotalPages(store.entity.getPinnedItems(), 3, 3, store.pinnedExtraPages, store.entity.getPinnedPageTitles()),
+      3,
+    );
+    store.entity.savePinnedPageTitles({ ...store.entity.getPinnedPageTitles(), "2": "Overflow" });
+    await store.entity.flushDeviceBucket("sub_desk");
+    assert.equal(store.pinnedExtraPages, 0);
+    assert.equal(
+      computePinnedTotalPages(store.entity.getPinnedItems(), 3, 3, store.pinnedExtraPages, store.entity.getPinnedPageTitles()),
+      3,
+    );
 
     wsLog.length = 0;
     store.pinnedActivePage = 2;
@@ -850,5 +897,30 @@ describe("Studio Pinned Grid Controller Operations (shortcuts-ops.ts)", () => {
       },
       studio_rev: STUDIO_REV,
     });
+
+    // HS-06: conflict on copyPinnedFromDevice & setDevicePhotoPoolOp triggers refreshState + conflict toast
+    const conflictErr = Object.assign(new Error("Config changed"), { code: "conflict" });
+    let refreshes = 0;
+    const origCallWs = store.hass!.callWS;
+    store.refreshState = async () => {
+      refreshes += 1;
+    };
+    store.hass!.callWS = async () => {
+      throw conflictErr;
+    };
+    assert.equal(await store.entity.copyPinnedFromDevice("sub_pocket"), false);
+    assert.equal(refreshes, 1);
+    assert.equal(store.toastIsError, true);
+    assert.equal(store.toastMessage, store.t("sync.conflict_reloaded"));
+
+    store.dismissToast();
+    assert.equal(
+      await store.entity.setDevicePhotoPool({ target: "wallpaper", mode: "single" }),
+      false,
+    );
+    assert.equal(refreshes, 2);
+    assert.equal(store.toastIsError, true);
+    assert.equal(store.toastMessage, store.t("sync.conflict_reloaded"));
+    store.hass!.callWS = origCallWs;
   });
 });

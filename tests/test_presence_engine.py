@@ -35,6 +35,8 @@ from custom_components.latter.presence.ble_fabric import get_ble_fabric
 from custom_components.latter.presence.ble_math import (
     SILENCE_GRACE_SECONDS,
     AreaDecision,
+    normalize_ble_area_signatures,
+    normalize_ble_scanner_offsets,
     resolve_companion_tx_ref_power_dbm,
     safe_rssi_int,
 )
@@ -45,7 +47,6 @@ from custom_components.latter.presence.ble_registry import (
     MATCHED_BLE_ADDRESS_TTL_SECONDS,
     MICROSOFT_COMPANY_ID,
     SAMSUNG_COMPANY_ID,
-    _get_floor_registry,
     _resolve_scanner_area_id_uncached,
     classify_ble_advertisement_kind,
     coerce_uint16,
@@ -64,8 +65,6 @@ from custom_components.latter.presence.ble_registry import (
 from custom_components.latter.presence.ble_tracker import (
     LatterNativeBleTracker,
     _clamp_float_param,
-    _clean_area_signatures_map,
-    _clean_scanner_offsets,
     discover_target_device_macs,
     score_signature_vector,
     update_scanner_kalman_state,
@@ -344,14 +343,12 @@ async def test_ble_registry_parsing_classification_and_scanner_resolution(
 
     # Floor registry helpers & error resilience
     assert resolve_floor_info(hass, "basement_west") == ("basement_west", "Basement West")
-    with patch("homeassistant.helpers.floor_registry.async_get", side_effect=RuntimeError("boom")):
-        assert _get_floor_registry(hass) is None
 
     broken_floor_reg = MagicMock()
     broken_floor_reg.async_list_floors.side_effect = RuntimeError("list fail")
     broken_floor_reg.async_get_floor.side_effect = RuntimeError("get fail")
     with patch(
-        "custom_components.latter.presence.ble_registry._get_floor_registry",
+        "homeassistant.helpers.floor_registry.async_get",
         return_value=broken_floor_reg,
     ):
         assert has_configured_floors(hass) is False
@@ -1117,24 +1114,29 @@ async def test_ble_tracker_pure_math_cleaning_and_signature_edge_cases(hass: Any
     assert abs((same_floor[0] - cross_floor[0]) - 6.0) < 1e-6
 
     # Offsets, signatures, and float clamp cleaners
-    assert _clean_scanner_offsets(
-        {"aa:bb:cc:00:00:11": "bad", "aa:bb:cc:00:00:22": 4.0}  # type: ignore[dict-item]
+    assert normalize_ble_scanner_offsets(
+        {"aa:bb:cc:00:00:11": "bad", "aa:bb:cc:00:00:22": 4.0}
     ) == {"AA:BB:CC:00:00:22": 4.0}
-    cleaned_sigs = _clean_area_signatures_map(
+    cleaned_sigs = normalize_ble_area_signatures(
         {
-            "empty_area": {"scanners": {}},
+            "empty_area": {"spots": [{"scanners": {}}]},
+            "legacy_flat": {"scanners": {"AA:BB:CC:00:00:33": {"mean": -65.0, "std": 3.0, "n": 4}}},
             "kitchen": {
-                "scanners": {
-                    "": {"mean": -60.0},
-                    "AA:BB:CC:00:00:11": "bad-stats",
-                    "AA:BB:CC:00:00:22": {"mean": "not-a-float"},
-                    "AA:BB:CC:00:00:33": {"mean": -65.0, "std": 3.0, "n": 4},
-                }
+                "spots": [
+                    {
+                        "scanners": {
+                            "": {"mean": -60.0},
+                            "AA:BB:CC:00:00:11": "bad-stats",
+                            "AA:BB:CC:00:00:22": {"mean": "not-a-float"},
+                            "AA:BB:CC:00:00:33": {"mean": -65.0, "std": 3.0, "n": 4},
+                        }
+                    }
+                ]
             },
         }
     )
     assert list(cleaned_sigs) == ["kitchen"]
-    assert list(cleaned_sigs["kitchen"]["scanners"]) == ["AA:BB:CC:00:00:33"]
+    assert list(cleaned_sigs["kitchen"]["spots"][0]["scanners"]) == ["AA:BB:CC:00:00:33"]
 
     assert _clamp_float_param(True, 1.0, 5.0, 2.5) == 2.5
     assert _clamp_float_param(None, 1.0, 5.0, 2.5) == 2.5

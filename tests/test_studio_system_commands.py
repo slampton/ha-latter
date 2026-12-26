@@ -592,7 +592,7 @@ async def test_device_commands_and_ws_endpoint_errors(
             "latter/device/command",
             command="device_action",
             subentry_id=coord.subentry_id,
-            payload={"action": "wake_screen"},
+            payload={"action": "deactivate_screensaver"},
         )
     assert conn.errors[-1][1] == "command_failed"
     conn.errors.clear()

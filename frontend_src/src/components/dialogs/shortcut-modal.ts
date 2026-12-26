@@ -29,6 +29,7 @@ import {
   SHORTCUT_DOMAIN_ACTIONS,
   shortcutDomainLabel,
 } from "../../mdi-catalog.js";
+import { computePinnedTotalPages } from "../../state/shortcuts-ops.js";
 import {
   isCatalogItemSupported,
   shortcutBadgeClass,
@@ -315,23 +316,27 @@ export function renderShortcutDialog(store: StudioStore): TemplateResult {
     pinnedDims !== null
       ? resolveTileGridLayout(pinnedItemsList, pinnedDims.cols, pinnedDims.rows)
       : null;
-  const pinnedTitleKeys = Object.keys(pinnedPageTitles);
-  const pinnedMaxTitlePage = pinnedTitleKeys.reduce((m, k) => Math.max(m, Number(k) || 0), 0);
-  const pinnedBasePages = Math.max(
-    1,
-    pinnedResolved?.pageCount ?? 1,
-    pinnedTitleKeys.length > 0 ? pinnedMaxTitlePage + 1 : 1,
-  );
-  const pinnedTotalPages = !scIsDock
-    ? Math.min(
-        MAX_PINNED_GRID_PAGES,
-        Math.max(
-          pinnedBasePages + Math.max(0, store.pinnedExtraPages),
-          scModal.tilePage + 1,
-          scModal.pageTarget + 1,
-        ),
-      )
-    : 1;
+  const pinnedBasePages =
+    pinnedDims !== null
+      ? computePinnedTotalPages(pinnedItemsList, pinnedDims.cols, pinnedDims.rows, 0, pinnedPageTitles)
+      : 1;
+  const pinnedTotalPages =
+    pinnedDims !== null
+      ? Math.min(
+          MAX_PINNED_GRID_PAGES,
+          Math.max(
+            computePinnedTotalPages(
+              pinnedItemsList,
+              pinnedDims.cols,
+              pinnedDims.rows,
+              store.pinnedExtraPages,
+              pinnedPageTitles,
+            ),
+            scModal.tilePage + 1,
+            scModal.pageTarget + 1,
+          ),
+        )
+      : 1;
   const pinnedPageOptions = Array.from({ length: pinnedTotalPages }, (_, idx) => idx);
   const effectivePageTarget = Math.max(
     0,
@@ -476,6 +481,12 @@ export function renderShortcutDialog(store: StudioStore): TemplateResult {
       return;
     }
     ev.preventDefault();
+    const tablist = (ev.currentTarget as HTMLElement).parentElement;
+    const isRtl =
+      Boolean(tablist) &&
+      typeof getComputedStyle === "function" &&
+      getComputedStyle(tablist!).direction === "rtl";
+    const step = isRtl ? -1 : 1;
     const curIdx = Math.max(0, tabOrder.indexOf(scModal.kind));
     let nextIdx = curIdx;
     if (ev.key === "Home") {
@@ -483,13 +494,13 @@ export function renderShortcutDialog(store: StudioStore): TemplateResult {
     } else if (ev.key === "End") {
       nextIdx = tabOrder.length - 1;
     } else if (ev.key === "ArrowRight") {
-      nextIdx = (curIdx + 1) % tabOrder.length;
+      nextIdx = (curIdx + step + tabOrder.length) % tabOrder.length;
     } else {
-      nextIdx = (curIdx - 1 + tabOrder.length) % tabOrder.length;
+      nextIdx = (curIdx - step + tabOrder.length) % tabOrder.length;
     }
     const nextKind = tabOrder[nextIdx] ?? "route";
-    const tablist = (ev.currentTarget as HTMLElement).parentElement;
-    const targetBtn = tablist?.querySelector(`#shortcut-tab-${nextKind}`) as HTMLElement | null;
+    const tablistEl = tablist;
+    const targetBtn = tablistEl?.querySelector(`#shortcut-tab-${nextKind}`) as HTMLElement | null;
     setShortcutKind(nextKind, targetBtn);
   };
 
@@ -1032,7 +1043,8 @@ export function renderShortcutDialog(store: StudioStore): TemplateResult {
               }
             }}
             @change=${(ev: Event) => {
-              const raw = (ev.currentTarget as HTMLInputElement).value.trim();
+              const inputEl = ev.currentTarget as HTMLInputElement;
+              const raw = inputEl.value.trim();
               if (!raw && isCustomHexAccent(store.shortcutModal.accent)) {
                 setAccentToken("default");
                 return;
@@ -1040,6 +1052,8 @@ export function renderShortcutDialog(store: StudioStore): TemplateResult {
               const hex = normalizeCustomHexAccent(raw);
               if (hex) {
                 setAccentToken(hex);
+              } else {
+                inputEl.value = customHexValue;
               }
             }}
           />

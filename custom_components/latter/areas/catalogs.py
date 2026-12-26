@@ -50,15 +50,6 @@ __all__ = [
 _INSPECTABLE_SINGLE_DOMAINS: Final[frozenset[str]] = frozenset(
     {"light", "cover", "fan", "climate", "switch", "input_boolean"}
 )
-_CLIMATE_HVAC_MODE_CODES: Final[dict[str, int]] = {
-    "off": 0,
-    "heat": 1,
-    "cool": 2,
-    "heat_cool": 3,
-    "auto": 3,
-    "fan_only": 4,
-    "dry": 5,
-}
 
 _DOMAIN_PRIORITY: Final[dict[str, int]] = {
     "light": 1,
@@ -308,6 +299,26 @@ def get_area_available_domains(
     return ",".join(ordered)
 
 
+def _populate_control_entity_slot(
+    item: dict[str, Any], state_obj: State
+) -> None:
+    """Attach capability bitmasks, kelvin bounds, and live light color state to a slot dict."""
+    domain = state_obj.domain
+    if domain in ("light", "cover", "fan"):
+        caps, min_k, max_k = compute_entity_caps(state_obj)
+        if caps > 0:
+            item["caps"] = caps
+        if domain == "light" and (caps & LIGHT_CAP_COLOR_TEMP):
+            item["min_kelvin"] = min_k
+            item["max_kelvin"] = max_k
+    if domain == "light":
+        color_hex, kelvin = get_light_color_state(state_obj)
+        if color_hex:
+            item["color_hex"] = color_hex
+        if kelvin is not None:
+            item["kelvin"] = kelvin
+
+
 def get_area_entities(
     hass: HomeAssistant,
     area_id: str | None,
@@ -373,19 +384,7 @@ def get_area_entities(
             ),
             "_sort_name": base_entity_display_name(state_obj, area_name),
         }
-        if state_obj.domain in ("light", "cover", "fan"):
-            caps, min_k, max_k = compute_entity_caps(state_obj)
-            if caps > 0:
-                item["caps"] = caps
-            if state_obj.domain == "light" and (caps & LIGHT_CAP_COLOR_TEMP):
-                item["min_kelvin"] = min_k
-                item["max_kelvin"] = max_k
-        if state_obj.domain == "light":
-            color_hex, kelvin = get_light_color_state(state_obj)
-            if color_hex:
-                item["color_hex"] = color_hex
-            if kelvin is not None:
-                item["kelvin"] = kelvin
+        _populate_control_entity_slot(item, state_obj)
         items.append(item)
 
     items.sort(
@@ -421,7 +420,7 @@ def get_single_entity_slot(
         hvac_state = str(state_obj.state or "").strip().lower()
         tgt_val, cur_val = extract_climate_temps(state_obj)
         tgt_int = round(float(tgt_val)) if tgt_val is not None else -1
-        cur_int = round(float(cur_val)) if cur_val is not None else -1
+        cur_int = round(float(cur_val)) if cur_val is not None else None
         slot: dict[str, Any] = {
             "name": format_entity_slot_name(state_obj),
             "id": state_obj.entity_id,
@@ -429,11 +428,9 @@ def get_single_entity_slot(
             "active": hvac_state != "off",
             "caps": compute_climate_caps(state_obj),
             "level": tgt_int,
-            "hue": cur_int,
-            "sat": _CLIMATE_HVAC_MODE_CODES.get(hvac_state, 0),
             "subtitle": hvac_state,
         }
-        if cur_int > 0:
+        if cur_int is not None:
             slot["kelvin"] = cur_int
         return [slot]
 
@@ -444,17 +441,5 @@ def get_single_entity_slot(
         "active": state_obj.state in _ACTIVE_ENTITY_STATES,
         "level": get_entity_level(state_obj),
     }
-    if domain in ("light", "cover", "fan"):
-        caps, min_k, max_k = compute_entity_caps(state_obj)
-        if caps > 0:
-            item["caps"] = caps
-        if domain == "light" and (caps & LIGHT_CAP_COLOR_TEMP):
-            item["min_kelvin"] = min_k
-            item["max_kelvin"] = max_k
-    if domain == "light":
-        color_hex, kelvin = get_light_color_state(state_obj)
-        if color_hex:
-            item["color_hex"] = color_hex
-        if kelvin is not None:
-            item["kelvin"] = kelvin
+    _populate_control_entity_slot(item, state_obj)
     return [item]

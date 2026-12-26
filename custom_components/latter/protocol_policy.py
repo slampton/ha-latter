@@ -11,7 +11,7 @@ import secrets
 import time
 from typing import Any, Final
 
-from .protocol_codec import ProtoRecords, build_proto_records
+from .protocol_codec import ProtoRecords, build_proto_records, parse_opt_float
 from .protocol_specs import (
     MAX_GRID_COLS,
     MAX_GRID_PAGES,
@@ -256,27 +256,26 @@ def resolve_shortcut_entity_icon(
     return _STATIC_DOMAIN_ICONS.get(dom, "mdi:flash")
 
 
-def _parse_finite_float(val: object) -> float | None:
-    if val is None or isinstance(val, bool) or not isinstance(val, (int, float, str)):
-        return None
-    try:
-        parsed = float(val)
-    except (TypeError, ValueError, OverflowError):
-        return None
-    return parsed if math.isfinite(parsed) else None
-
-
 def _format_numeric_value_text(
-    raw_str: str, attrs: Mapping[str, Any], unit: str
+    raw_str: str,
+    attrs: Mapping[str, Any],
+    unit: str,
+    *,
+    display_precision: int | None = None,
 ) -> str:
     eff_unit = str(unit or attrs.get("unit_of_measurement") or "").strip()
-    num = _parse_finite_float(raw_str)
+    num = parse_opt_float(raw_str)
     val_str = raw_str
     if num is not None:
-        if num.is_integer() and "." in raw_str:
+        if display_precision is not None and not isinstance(display_precision, bool):
+            prec = max(0, int(display_precision))
+            if prec == 0:
+                val_str = str(round(num))
+            else:
+                rounded = round(num, prec) + 0.0
+                val_str = f"{rounded:.{prec}f}"
+        elif num.is_integer() and "." in raw_str:
             val_str = str(round(num))
-        elif "." not in raw_str and "e" not in raw_str.lower():
-            val_str = raw_str
     if not eff_unit:
         return val_str
     sep = "" if eff_unit in ("%", "°") else " "
@@ -287,15 +286,15 @@ def _format_climate_value_text(st_low: str, attrs: Mapping[str, Any]) -> str:
     if st_low == "off":
         return "Off"
     mode_lbl = _CLIMATE_MODE_LABELS.get(st_low, st_low.replace("_", " ").title())
-    tgt = _parse_finite_float(attrs.get("temperature"))
+    tgt = parse_opt_float(attrs.get("temperature"))
     if tgt is None:
-        low_f = _parse_finite_float(attrs.get("target_temp_low"))
-        high_f = _parse_finite_float(attrs.get("target_temp_high"))
+        low_f = parse_opt_float(attrs.get("target_temp_low"))
+        high_f = parse_opt_float(attrs.get("target_temp_high"))
         if low_f is not None and high_f is not None:
             tgt = (low_f + high_f) / 2.0
     if tgt is not None:
         return f"{mode_lbl} · {round(tgt)}°"
-    cur = _parse_finite_float(attrs.get("current_temperature"))
+    cur = parse_opt_float(attrs.get("current_temperature"))
     if cur is not None:
         return f"{round(cur)}°"
     return mode_lbl
@@ -305,7 +304,7 @@ def _format_weather_value_text(st_low: str, attrs: Mapping[str, Any]) -> str:
     cond = _WEATHER_CONDITION_LABELS.get(
         st_low, st_low.replace("-", " ").replace("_", " ").title()
     )
-    temp = _parse_finite_float(attrs.get("temperature"))
+    temp = parse_opt_float(attrs.get("temperature"))
     if temp is not None:
         return f"{cond} · {round(temp)}°"
     return cond
@@ -317,7 +316,7 @@ def _format_level_domain_value_text(
     if dom == "light":
         if st_low != "on":
             return ""
-        bri = _parse_finite_float(attrs.get("brightness"))
+        bri = parse_opt_float(attrs.get("brightness"))
         if bri is None or bri < 0 or bri > 255:
             return ""
         pct = max(1, min(100, round((bri / 255.0) * 100))) if bri > 0 else 0
@@ -325,13 +324,13 @@ def _format_level_domain_value_text(
     if dom == "fan":
         if st_low != "on":
             return ""
-        pct_f = _parse_finite_float(attrs.get("percentage"))
+        pct_f = parse_opt_float(attrs.get("percentage"))
         if pct_f is None:
             return ""
         pct_i = round(pct_f)
         return f"{pct_i}%" if 1 <= pct_i <= 100 else ""
     if dom == "cover":
-        pos_f = _parse_finite_float(attrs.get("current_position"))
+        pos_f = parse_opt_float(attrs.get("current_position"))
         if pos_f is not None:
             pos_i = round(pos_f)
             if 1 <= pos_i <= 99:
@@ -346,6 +345,7 @@ def resolve_shortcut_value_text(
     attributes: Mapping[str, Any] | None = None,
     *,
     unit: str = "",
+    display_precision: int | None = None,
 ) -> str:
     """Format a concise live value readout (`<= 24` chars) for a shortcut entity tile."""
     if raw_state is None:
@@ -358,7 +358,9 @@ def resolve_shortcut_value_text(
     attrs = attributes or {}
     text = ""
     if dom in ("sensor", "number", "input_number", "counter"):
-        text = _format_numeric_value_text(raw_str, attrs, unit)
+        text = _format_numeric_value_text(
+            raw_str, attrs, unit, display_precision=display_precision
+        )
     elif dom == "binary_sensor":
         if st_low in ("on", "off"):
             dclass = str(attrs.get("device_class") or "").strip().lower()

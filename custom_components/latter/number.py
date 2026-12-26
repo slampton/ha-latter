@@ -11,14 +11,9 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .coordinator import LatterCoordinator
 from .hub_registry import LatterSystemHub
+from .protocol_specs import DEVICE_PREF_SPEC_MAP
 
 PARALLEL_UPDATES = 0
-_MIN_ALERT_VOL = 20
-_MAX_ALERT_VOL = 100
-_STEP_ALERT_VOL = 5
-_MIN_BEDTIME_BRI = 1
-_MAX_BEDTIME_BRI = 100
-_STEP_BEDTIME_BRI = 1
 
 
 async def async_setup_entry(
@@ -55,23 +50,23 @@ class _BaseLatterPrefNumber(NumberEntity):
         self,
         coordinator: LatterCoordinator,
         pref_key: str,
-        min_val: int,
-        max_val: int,
-        step: int,
         *,
         enabled_default: bool = True,
     ) -> None:
         """Initialize the preference-backed number entity."""
+        spec = DEVICE_PREF_SPEC_MAP[pref_key]
+        if spec.min_val is None or spec.max_val is None or spec.step is None:
+            raise ValueError(f"Number pref {pref_key!r} is missing numeric bounds")
         self.coordinator = coordinator
         self._pref_key = pref_key
-        self._min_val = min_val
-        self._max_val = max_val
-        self._step = step
+        self._min_val = spec.min_val
+        self._max_val = spec.max_val
+        self._step = spec.step
         self._attr_translation_key = pref_key
         self._attr_unique_id = f"{coordinator.subentry_id}_{pref_key}"
-        self._attr_native_min_value = float(min_val)
-        self._attr_native_max_value = float(max_val)
-        self._attr_native_step = float(step)
+        self._attr_native_min_value = float(self._min_val)
+        self._attr_native_max_value = float(self._max_val)
+        self._attr_native_step = float(self._step)
         self._attr_entity_registry_enabled_default = enabled_default
 
     @property
@@ -114,14 +109,7 @@ class LatterAlertVolumeNumber(_BaseLatterPrefNumber):
 
     def __init__(self, coordinator: LatterCoordinator) -> None:
         """Initialize Alert Volume number control."""
-        super().__init__(
-            coordinator,
-            "alert_volume",
-            _MIN_ALERT_VOL,
-            _MAX_ALERT_VOL,
-            _STEP_ALERT_VOL,
-            enabled_default=True,
-        )
+        super().__init__(coordinator, "alert_volume", enabled_default=True)
 
 
 class LatterBedtimeBrightnessNumber(_BaseLatterPrefNumber):
@@ -129,11 +117,4 @@ class LatterBedtimeBrightnessNumber(_BaseLatterPrefNumber):
 
     def __init__(self, coordinator: LatterCoordinator) -> None:
         """Initialize Bedtime Brightness number control."""
-        super().__init__(
-            coordinator,
-            "bedtime_brightness",
-            _MIN_BEDTIME_BRI,
-            _MAX_BEDTIME_BRI,
-            _STEP_BEDTIME_BRI,
-            enabled_default=False,
-        )
+        super().__init__(coordinator, "bedtime_brightness", enabled_default=False)

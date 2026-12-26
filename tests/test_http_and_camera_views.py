@@ -1812,10 +1812,10 @@ async def test_stream_hub_rtsp_and_lifecycle_branches(
         )
         await trig
 
-        # Live frame cancels pending prime_task & exits loop via ingest.closed -> returns False
+        # Live frame cancels pending prime_tasks & exits loop via ingest.closed -> returns False
         ing_close = CameraIngest(entity_id="camera.rtsp4")
         prime_ref = asyncio.create_task(stall.wait())
-        ing_close.prime_task = prime_ref
+        ing_close.prime_tasks.add(prime_ref)
 
         def _mark_closed() -> None:
             ing_close.closed = True
@@ -1829,7 +1829,7 @@ async def test_stream_hub_rtsp_and_lifecycle_branches(
             )
             is False
         )
-        assert ing_close.prime_task is None
+        assert not ing_close.prime_tasks
         assert ing_close.live_seq == 1
         with contextlib.suppress(asyncio.CancelledError):
             await prime_ref

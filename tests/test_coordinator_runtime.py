@@ -16,6 +16,7 @@ from homeassistant.const import (
     EVENT_CORE_CONFIG_UPDATE,
     STATE_PLAYING,
 )
+from homeassistant.core import SupportsResponse
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import (
     device_registry as dr,
@@ -81,15 +82,15 @@ from custom_components.latter.coordinator.core import (
     match_coordinator_target,
 )
 from custom_components.latter.coordinator.hello_prefs import (
+    _parse_nonneg_kb,
     apply_device_health_update,
-    parse_bool_flag,
-    parse_kb,
 )
 from custom_components.latter.coordinator.protocol_transport import (
     async_push_shortcuts_frames,
     resolve_shortcut_wire_items,
 )
 from custom_components.latter.coordinator.runtime import LatterDeviceRuntime
+from custom_components.latter.coordinator.timer_sync import async_execute_timer_action
 from custom_components.latter.groups.device_groups import get_device_groups
 from custom_components.latter.hub_registry import get_area_state_index, get_global_config
 from custom_components.latter.hub_sync import (
@@ -97,6 +98,7 @@ from custom_components.latter.hub_sync import (
     async_save_global_config,
 )
 from custom_components.latter.identity import _esphome_entry_for_device
+from custom_components.latter.protocol_codec import parse_bool
 from custom_components.latter.repairs_keys import (
     ISSUE_CRASHED,
     ISSUE_ROLLED_BACK,
@@ -247,13 +249,13 @@ async def test_core_pure_helpers_and_option_fallbacks(
     assert _normalize_hmac_secret(b"\x01\x02") == b"\x01\x02"
     assert _normalize_hmac_secret("deadbeef") == b"\xde\xad\xbe\xef"
     assert _normalize_hmac_secret("not-valid-hex!") == b"not-valid-hex!"
-    assert parse_bool_flag(True) is True
-    assert parse_bool_flag("yes") is True
-    assert parse_bool_flag("on") is True
-    assert parse_bool_flag("0") is False
-    assert parse_kb("128.4") == 128
-    assert parse_kb(-10) is None
-    assert parse_kb("not_a_number") is None
+    assert parse_bool(True) is True
+    assert parse_bool("yes") is True
+    assert parse_bool("on") is True
+    assert parse_bool("0") is False
+    assert _parse_nonneg_kb("128.4") == 128
+    assert _parse_nonneg_kb(-10) is None
+    assert _parse_nonneg_kb("not_a_number") is None
 
     # `_compute_changed_pref_keys` invalid CSV fallbacks for tools_items & games_items
     changed_invalid = LatterCoordinator._compute_changed_pref_keys(
@@ -843,6 +845,8 @@ async def test_telemetry_prefs_timer_commands_proto_transport_and_target_matchin
         coord._runtime.hello_manifest = {"w": 466, "h": 466, "shape": "circle"}
         assert (coord.grid_cols, coord.grid_rows, coord.screen_corner_r) == (2, 3, 233)
         coord._runtime.hello_manifest = {"w": 410, "h": 502, "shape": "rect", "wearable": 1}
+        assert (coord.grid_cols, coord.grid_rows, coord.screen_corner_r) == (2, 3, 0)
+        coord._runtime.hello_manifest = {"w": 410, "h": 502, "shape": "rect", "wearable": 1, "corner_r": 116}
         assert (coord.grid_cols, coord.grid_rows, coord.screen_corner_r) == (2, 3, 116)
         coord._runtime.hello_manifest = {"w": 480, "h": 480, "shape": "square", "corner_r": 76}
         assert (coord.grid_cols, coord.grid_rows, coord.screen_corner_r) == (2, 3, 76)
@@ -1239,6 +1243,61 @@ async def test_coordinator_runtime_write_gating_options_race_and_caches(
         await async_broadcast_global_config(hass, changed_groups)
     groups_c = get_device_groups(hass)
     assert any(g["id"] == "custom_bench" for g in groups_c)
+
+    # 8) PC-10: `resolve_shortcut_wire_items` passes sensor EntityRegistry `display_precision`
+    register_entity(
+        hass,
+        "sensor.precise_temp",
+        platform="esphome",
+        original_name="Precise Temp",
+    )
+    er.async_get(hass).async_update_entity_options(
+        "sensor.precise_temp", "sensor", {"display_precision": 1}
+    )
+    hass.states.async_set(
+        "sensor.precise_temp", "72.345", {"unit_of_measurement": "°F"}
+    )
+    sc_items = resolve_shortcut_wire_items(
+        hass,
+        [{"kind": "entity", "target": "sensor.precise_temp"}],
+        max_len=4,
+    )
+    assert sc_items[0]["value_text"] == "72.3 °F"
+
+    # 9) HS-04: `timer_sync` discards stale `create_timer` writeback if `last_boot_id` rotates mid-await
+    tl_eid = f"timer_list.{slug}_timers"
+    register_entity(
+        hass,
+        tl_eid,
+        platform="esphome",
+        config_entry_id=f"esp_entry_{slug}",
+        device_id=coord.esphome_device_id,
+        unique_id=f"{slug}-timer_list",
+    )
+    coord._runtime.last_boot_id = "boot_a"
+    coord.slot_timer_ids.clear()
+
+    def _create_timer_rotated(_call: Any) -> dict[str, Any]:
+        coord._runtime.last_boot_id = "boot_b"
+        return {tl_eid: {"timer_id": "stale_t1"}}
+
+    mock_service(
+        hass,
+        "timer_list",
+        "create_timer",
+        _create_timer_rotated,
+        supports_response=SupportsResponse.OPTIONAL,
+    )
+    await async_execute_timer_action(
+        coord,
+        action="start",
+        slot=0,
+        timer_id="",
+        duration_sec=60,
+        delta_sec=0,
+        name="Pasta",
+    )
+    assert coord.slot_timer_ids == {}
 
     # Confirm `slug` sensor identity stayed intact through all checks
     assert hass.states.get(f"sensor.{slug}_timer_ends") is not None

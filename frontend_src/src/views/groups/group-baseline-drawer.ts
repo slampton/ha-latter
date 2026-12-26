@@ -47,7 +47,6 @@ import {
   defaultLocaleTimeFormat,
   fmtNumber,
   formatCatalogEntityLabel,
-  formatWakeWordPresetOption,
   isValidHexColor,
   snapCalendarLookaheadDays,
 } from "../../utils/format.js";
@@ -194,7 +193,7 @@ function renderSpecSelect(
     >
       ${options.map(
         (opt) => html`<option value=${opt} .selected=${live(opt === cur)}>
-          ${formatWakeWordPresetOption(key, opt, store.tPrefOption(key, opt))}
+          ${store.tPrefOption(key, opt)}
         </option>`,
       )}
     </select>`,

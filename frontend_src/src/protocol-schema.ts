@@ -1,14 +1,12 @@
 // AUTO-GENERATED FROM protocol_v1.json + studio_contract.json BY tools/gen_studio_schema.py — DO NOT EDIT MANUALLY.
 
-export const STUDIO_REV = 84;
+export const STUDIO_REV = 85;
 
 export const ALLOWED_DEVICE_ACTIONS: ReadonlyArray<string> = [
   "restart",
   "find_my",
   "activate_screensaver",
   "deactivate_screensaver",
-  "wake_screen",
-  "screen_off",
   "set_profiler_on",
   "set_profiler_off",
   "request_telemetry",
@@ -18,7 +16,7 @@ export const ALLOWED_DEVICE_ACTIONS: ReadonlyArray<string> = [
   "reset_stopwatch",
 ];
 
-export const SYSTEM_WS_COMMAND_LIST = [
+const SYSTEM_WS_COMMAND_LIST = [
   "set_ble_scanner_offset",
   "set_area_fusion",
   "set_area_illuminance",
@@ -56,7 +54,7 @@ export type SystemWsCommand = (typeof SYSTEM_WS_COMMAND_LIST)[number];
 
 export const SYSTEM_WS_COMMANDS: ReadonlySet<string> = new Set(SYSTEM_WS_COMMAND_LIST);
 
-export const DEVICE_WS_COMMAND_LIST = [
+const DEVICE_WS_COMMAND_LIST = [
   "esphome_entity_action",
   "device_action",
   "set_device_photo_pool",
@@ -67,13 +65,6 @@ export const DEVICE_WS_COMMAND_LIST = [
 export type DeviceWsCommand = (typeof DEVICE_WS_COMMAND_LIST)[number];
 
 export const DEVICE_WS_COMMANDS: ReadonlySet<string> = new Set(DEVICE_WS_COMMAND_LIST);
-
-export const ADMIN_UI_ONLY_COMMANDS: ReadonlySet<string> = new Set([
-  "set_security_pin",
-  "rotate_signing_key",
-  "remove_device",
-  "mint_camera_preview_url",
-]);
 
 export const GROUP_DRIFT_EXEMPT_KEYS: ReadonlySet<string> = new Set([
   "screensaver_brightness",
@@ -217,6 +208,39 @@ export const SHORTCUT_ACCENTS_CATALOG: ReadonlyArray<CatalogItem> = [
   {token: "red", label: "Red"},
   {token: "orange", label: "Orange"},
 ];
+
+export const SHORTCUT_DOMAIN_ACTIONS: Readonly<Record<string, ReadonlyArray<string>>> = {
+  "light": ["toggle", "inspect", "turn_on", "turn_off"],
+  "switch": ["toggle", "inspect", "turn_on", "turn_off"],
+  "input_boolean": ["toggle", "inspect", "turn_on", "turn_off"],
+  "fan": ["toggle", "inspect", "turn_on", "turn_off"],
+  "cover": ["toggle", "inspect", "open_cover", "close_cover", "stop_cover"],
+  "valve": ["toggle", "open_valve", "close_valve", "stop_valve"],
+  "scene": ["turn_on"],
+  "script": ["turn_on", "turn_off"],
+  "automation": ["trigger", "toggle", "turn_on", "turn_off"],
+  "button": ["press"],
+  "input_button": ["press"],
+  "lock": ["lock", "unlock", "open"],
+  "alarm_control_panel": ["disarm", "arm_home", "arm_away", "arm_night", "arm_vacation"],
+  "vacuum": ["start", "pause", "return_to_base", "stop", "clean_spot", "locate"],
+  "lawn_mower": ["start_mowing", "pause", "dock"],
+  "media_player": ["media_play_pause", "turn_on", "turn_off", "media_next_track"],
+  "climate": ["inspect", "turn_on", "turn_off"],
+  "humidifier": ["toggle", "turn_on", "turn_off"],
+  "siren": ["turn_on", "turn_off"],
+  "water_heater": ["turn_on", "turn_off"],
+  "select": ["select_next", "select_previous"],
+  "input_select": ["select_next", "select_previous"],
+  "sensor": ["none"],
+  "binary_sensor": ["none"],
+  "person": ["none"],
+  "weather": ["none"],
+  "device_tracker": ["none"],
+  "counter": ["none"],
+  "number": ["none"],
+  "input_number": ["none"],
+};
 
 export interface WorldClockZoneItem {
   iana: string;
@@ -394,8 +418,6 @@ export const DEFAULT_DOCK_ROUTES_TOKENS: ReadonlyArray<string> = [
   "app:games",
   "app:tools",
 ];
-
-export const DEFAULT_ACTIVITY_CARD = "1";
 
 export const DEFAULT_ACTIVITY_SOURCES = "calendar,music_queue,stopwatch,alarms,timers";
 export const DEFAULT_ACTIVITY_SOURCES_TOKENS: ReadonlyArray<string> = [

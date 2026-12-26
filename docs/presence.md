@@ -135,7 +135,7 @@ Latter creates one occupancy binary sensor and one occupants sensor per mapped A
 | Door or opening closed | `+0.08` |
 | Occupancy sensor explicitly off, no motion, weak BLE | `−0.18` |
 
-Presence modes, set per Area in Studio (**System → BLE & Area Presence → Area Presence & Sensors** via **Presence Mode**, with **Occupied At** threshold and **Sensors That Count** inside **Sensor & Threshold Settings**):
+Presence modes, set per Area in Studio (**System → BLE & Area Presence → Area Presence & Sensors** via **Presence Mode**, with **Occupied At** threshold and **Sensors That Count** inside **Occupancy & sensor settings**):
 
 | Mode | Behavior |
 | :--- | :--- |

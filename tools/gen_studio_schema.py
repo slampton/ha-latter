@@ -14,11 +14,13 @@ _REQUIRED_STUDIO_TOP_KEYS: Final[frozenset[str]] = frozenset(
         "studio_contract",
         "ha_services",
         "catalog_ui",
+        "shortcut_domain_actions",
         "world_clock_zones",
         "world_clock_aliases",
         "device_pref_ui",
     }
 )
+_UNUSED_TS_DEFAULTS: Final[frozenset[str]] = frozenset({"activity_card"})
 _REQUIRED_PREF_UI_KEYS: Final[frozenset[str]] = frozenset(
     {"label", "section", "group_tier", "unit"}
 )
@@ -147,6 +149,26 @@ def _validate_catalog_ui_coverage(
                 raise ValueError(f"catalog_ui.catalog_labels[{cat_name!r}][{tok!r}] must be a non-empty string")
 
 
+def _validate_shortcut_domain_actions(shortcut_domain_actions: Any) -> None:
+    if not isinstance(shortcut_domain_actions, dict) or not shortcut_domain_actions:
+        raise ValueError("studio_contract.json['shortcut_domain_actions'] must be a non-empty object")
+    for dom, acts in shortcut_domain_actions.items():
+        if not isinstance(dom, str) or not dom.strip():
+            raise ValueError("studio_contract.json['shortcut_domain_actions'] contains an empty domain key")
+        if (
+            not isinstance(acts, list)
+            or not acts
+            or not all(isinstance(a, str) and bool(a.strip()) for a in acts)
+        ):
+            raise ValueError(
+                f"studio_contract.json['shortcut_domain_actions'][{dom!r}] must be a non-empty string list"
+            )
+        if len(set(acts)) != len(acts):
+            raise ValueError(
+                f"studio_contract.json['shortcut_domain_actions'][{dom!r}] contains duplicate actions"
+            )
+
+
 def validate_contracts(
     protocol_schema: dict[str, Any],
     studio_data: dict[str, Any],
@@ -198,6 +220,7 @@ def validate_contracts(
         protocol_schema.get("catalogs", {}),
         studio_data["catalog_ui"],
     )
+    _validate_shortcut_domain_actions(studio_data["shortcut_domain_actions"])
     _validate_pref_ui_coverage(
         protocol_schema.get("device_pref_specs", []),
         studio_data["device_pref_ui"],
@@ -247,6 +270,19 @@ def _append_catalogs_ts(
                 f"  {{token: {_ts_json(tok)}, label: {_ts_json(label)}{extra_str}}},"
             )
         lines.extend(["];", ""])
+
+
+def _append_shortcut_domain_actions_ts(
+    lines: list[str],
+    shortcut_domain_actions: dict[str, list[str]],
+) -> None:
+    lines.append(
+        "export const SHORTCUT_DOMAIN_ACTIONS: Readonly<Record<string, ReadonlyArray<string>>> = {"
+    )
+    for dom, acts in shortcut_domain_actions.items():
+        acts_ts = "[" + ", ".join(_ts_json(str(a)) for a in acts) + "]"
+        lines.append(f"  {_ts_json(str(dom))}: {acts_ts},")
+    lines.extend(["};", ""])
 
 
 def _append_world_clocks_ts(lines: list[str], world_clock_zones: list[dict[str, Any]]) -> None:
@@ -339,7 +375,7 @@ def build_typescript_schema(
         *(f"  {_ts_json(str(act))}," for act in studio_contract["allowed_device_actions"]),
         "];",
         "",
-        "export const SYSTEM_WS_COMMAND_LIST = [",
+        "const SYSTEM_WS_COMMAND_LIST = [",
         *(f"  {_ts_json(str(cmd))}," for cmd in studio_contract["system_commands"]),
         "] as const;",
         "",
@@ -347,17 +383,13 @@ def build_typescript_schema(
         "",
         "export const SYSTEM_WS_COMMANDS: ReadonlySet<string> = new Set(SYSTEM_WS_COMMAND_LIST);",
         "",
-        "export const DEVICE_WS_COMMAND_LIST = [",
+        "const DEVICE_WS_COMMAND_LIST = [",
         *(f"  {_ts_json(str(cmd))}," for cmd in studio_contract["device_commands"]),
         "] as const;",
         "",
         "export type DeviceWsCommand = (typeof DEVICE_WS_COMMAND_LIST)[number];",
         "",
         "export const DEVICE_WS_COMMANDS: ReadonlySet<string> = new Set(DEVICE_WS_COMMAND_LIST);",
-        "",
-        "export const ADMIN_UI_ONLY_COMMANDS: ReadonlySet<string> = new Set([",
-        *(f"  {_ts_json(str(cmd))}," for cmd in studio_contract["admin_ui_only_commands"]),
-        "]);",
         "",
         "export const GROUP_DRIFT_EXEMPT_KEYS: ReadonlySet<string> = new Set([",
         *(f"  {_ts_json(str(key))}," for key in studio_contract["group_drift_exempt_keys"]),
@@ -366,10 +398,13 @@ def build_typescript_schema(
     ]
 
     _append_catalogs_ts(lines, catalogs, catalog_ui)
+    _append_shortcut_domain_actions_ts(lines, studio_data["shortcut_domain_actions"])
     _append_world_clocks_ts(lines, world_clock_zones)
     _append_device_pref_specs_ts(lines, device_pref_specs, device_pref_ui)
 
     for key, val in defaults.items():
+        if key in _UNUSED_TS_DEFAULTS:
+            continue
         const_name = f"DEFAULT_{key.upper()}"
         lines.append(f"export const {const_name} = {_ts_json(val)};")
         if key in _CSV_DEFAULT_KEYS:
