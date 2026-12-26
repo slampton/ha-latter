@@ -266,7 +266,10 @@ async def test_p0_2_p0_4_p1_1_p1_2_stream_hub_grid_cap_and_downscale(
         },
         streams={},
     )
-    monkeypatch.setattr(ha_camera, "async_get_mjpeg_stream", None, raising=False)
+    async def _no_mjpeg(*_a: Any, **_kw: Any) -> None:
+        return None
+
+    monkeypatch.setattr(ha_camera, "async_get_mjpeg_stream", _no_mjpeg)
 
     hub = LatterCameraStreamHub(hass, max_concurrent_ingests=4, idle_timeout_s=5.0)
     try:
@@ -340,7 +343,10 @@ async def test_p0_3_p1_4_p1_5_p1_8_p1_9_p1_10_p1_11_f10_cameras_and_doorbell(
         },
         streams={"camera.front_door": "rtsp://10.0.0.10/front"},
     )
-    monkeypatch.setattr(ha_camera, "async_get_mjpeg_stream", None, raising=False)
+    async def _no_mjpeg(*_a: Any, **_kw: Any) -> None:
+        return None
+
+    monkeypatch.setattr(ha_camera, "async_get_mjpeg_stream", _no_mjpeg)
 
     entry, _sys_obj, coord = await setup_latter_hub(hass)
     try:

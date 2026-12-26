@@ -341,15 +341,15 @@ async def test_ble_registry_parsing_classification_and_scanner_resolution(
         == -61.0
     )
 
-    # Floor registry helpers & error resilience
+    # Floor registry helpers & empty/missing floor resilience
     assert resolve_floor_info(hass, "basement_west") == ("basement_west", "Basement West")
 
-    broken_floor_reg = MagicMock()
-    broken_floor_reg.async_list_floors.side_effect = RuntimeError("list fail")
-    broken_floor_reg.async_get_floor.side_effect = RuntimeError("get fail")
+    empty_floor_reg = MagicMock()
+    empty_floor_reg.async_list_floors.return_value = []
+    empty_floor_reg.async_get_floor.return_value = None
     with patch(
         "homeassistant.helpers.floor_registry.async_get",
-        return_value=broken_floor_reg,
+        return_value=empty_floor_reg,
     ):
         assert has_configured_floors(hass) is False
         assert resolve_floor_info(hass, "upper_deck") == ("upper_deck", "Upper Deck")
@@ -1376,7 +1376,17 @@ async def test_ble_tracker_targets_matching_rpa_pruning_and_entity_fallbacks(
         trk_pool.configure_spatial_engine(ref_power_dbm="invalid-ref", re_evaluate=False)
         assert trk_pool._configured_ref_power_dbm is None
         trk_pool.configure_spatial_engine(
-            area_signatures={"kitchen": {"scanners": {"AA:BB:CC:00:00:22": {"mean": -60.0, "std": 3.5, "n": 3}}}}
+            area_signatures={
+                "kitchen": {
+                    "spots": [
+                        {
+                            "scanners": {
+                                "AA:BB:CC:00:00:22": {"mean": -60.0, "std": 3.5, "n": 3}
+                            }
+                        }
+                    ]
+                }
+            }
         )
         assert "kitchen" in trk_pool._area_signatures
         trk_pool.configure_spatial_engine(ref_power_dbm=-62.0)
@@ -1500,8 +1510,24 @@ async def test_ble_tracker_scoring_calibration_and_commit_edge_cases(
         tracker._target_mac_ints.clear()
         tracker.configure_spatial_engine(
             area_signatures={
-                "patio": {"scanners": {"99:88:77:66:55:44": {"mean": -62.0, "std": 3.5, "n": 5}}},
-                "garage": {"scanners": {"77:77:77:77:77:77": {"mean": -60.0, "std": 3.5, "n": 5}}},
+                "patio": {
+                    "spots": [
+                        {
+                            "scanners": {
+                                "99:88:77:66:55:44": {"mean": -62.0, "std": 3.5, "n": 5}
+                            }
+                        }
+                    ]
+                },
+                "garage": {
+                    "spots": [
+                        {
+                            "scanners": {
+                                "77:77:77:77:77:77": {"mean": -60.0, "std": 3.5, "n": 5}
+                            }
+                        }
+                    ]
+                },
             }
         )
         # Unmapped scanner observation triggers signature evaluation & early MAC discovery

@@ -665,14 +665,12 @@ async def test_payload_device_system_catalog_online_and_edge_branches(
     stat_coord = sys_obj.coordinators["sub_stationary"]
     probe_coord = sys_obj.coordinators["sub_probe"]
 
-    # 1. Online checks on probe_coord: unloaded runtime_data -> False (`HS-15`), then loaded -> connectivity off -> False, on -> True,
-    #    then unavailable Wi-Fi sensor -> False on early conn-sensor return
+    # 1. Online checks on probe_coord: unloaded runtime_data -> False (`HS-15`), available=False -> False,
+    #    available=True -> True, unavailable Wi-Fi sensor via lookup -> False, hibernating -> False
+    assert payload_mod.is_coordinator_online_for_studio(hass, probe_coord) is False
+    probe_esp_entry.runtime_data = SimpleNamespace(available=False)
     assert payload_mod.is_coordinator_online_for_studio(hass, probe_coord) is False
     probe_esp_entry.runtime_data = SimpleNamespace(available=True)
-    assert payload_mod.is_coordinator_online_for_studio(hass, probe_coord) is False
-    hass.states.async_set(
-        "binary_sensor.probe_node_status", "on", {"device_class": "connectivity"}
-    )
     assert payload_mod.is_coordinator_online_for_studio(hass, probe_coord) is True
     register_entity(
         hass,
@@ -683,7 +681,16 @@ async def test_payload_device_system_catalog_online_and_edge_branches(
         original_name="Wi-Fi Signal",
     )
     hass.states.async_set("sensor.probe_node_wi_fi_signal", STATE_UNAVAILABLE)
+    probe_lookup = payload_mod._DeviceEntityLookup(hass, probe_dev.id)
+    assert (
+        payload_mod.is_coordinator_online_for_studio(
+            hass, probe_coord, lookup=probe_lookup
+        )
+        is False
+    )
+    probe_coord._entered_hibernate = True
     assert payload_mod.is_coordinator_online_for_studio(hass, probe_coord) is False
+    probe_coord._entered_hibernate = False
 
     # 2. Repair issue filtering (non-Latter issue skipped, active Latter issue returned)
     ir.async_create_issue(

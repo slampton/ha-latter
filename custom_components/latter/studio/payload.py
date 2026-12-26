@@ -611,47 +611,6 @@ def resolve_target_coordinator(
     return find_by_subentry_id(iter_coordinators(hass), subentry_id)
 
 
-def _has_active_esphome_entity(
-    hass: HomeAssistant,
-    esphome_device_id: str,
-    *,
-    entries: list[er.RegistryEntry] | None = None,
-) -> bool:
-    """Fallback online check across non-restore ESPHome entities when Wi-Fi/IP sensors are absent."""
-    reg_entries = (
-        entries
-        if entries is not None
-        else er.async_entries_for_device(er.async_get(hass), esphome_device_id)
-    )
-    for e_reg in reg_entries:
-        if (
-            e_reg.platform != "esphome"
-            or e_reg.hidden_by is not None
-            or e_reg.domain
-            in (
-                "select",
-                "update",
-                "button",
-            )
-        ):
-            continue
-        st_e = hass.states.get(e_reg.entity_id)
-        if st_e is None or st_e.state in (STATE_UNAVAILABLE, STATE_UNKNOWN, ""):
-            continue
-        if (
-            e_reg.domain == "binary_sensor"
-            and (
-                st_e.attributes.get("device_class") or e_reg.original_device_class
-            )
-            == "connectivity"
-        ):
-            if st_e.state == "on":
-                return True
-            continue
-        return True
-    return False
-
-
 def _probe_conn_sensor_online(
     hass: HomeAssistant, lookup: _DeviceEntityLookup
 ) -> bool | None:
@@ -684,22 +643,11 @@ def is_coordinator_online_for_studio(
         )
     if coord.is_transport_unavailable():
         return False
-    entries: list[er.RegistryEntry] | None = None
     if lookup is not None:
         conn_probe = _probe_conn_sensor_online(hass, lookup)
         if conn_probe is not None:
             return conn_probe
-        entries = lookup.all_entries
-    elif coord.device_entity("sensor", *_CONN_SENSOR_SUFFIXES):
-        return coord.is_online
-    if coord.is_online:
-        return True
-    c_dev_id = coord.esphome_device_id
-    return (
-        _has_active_esphome_entity(hass, c_dev_id, entries=entries)
-        if c_dev_id
-        else False
-    )
+    return coord.is_online
 
 
 def compute_controls_signature(

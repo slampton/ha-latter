@@ -1097,8 +1097,12 @@ async def test_linking_helpers_sendspin_mass_identity_and_grace_timer(hass: Any)
         ],
     }
     ma_entry.runtime_data = SimpleNamespace(
-        player_queues=SimpleNamespace(get=lambda _qid: None),
-        players=SimpleNamespace(get=lambda uid: rich_player if uid == "uid_player_9" else None),
+        mass=SimpleNamespace(
+            player_queues=SimpleNamespace(get=lambda _qid: None),
+            players=SimpleNamespace(
+                get=lambda uid: rich_player if uid == "uid_player_9" else None
+            ),
+        )
     )
     macs, ha_ents, protos = _extract_mass_player_identity(hass, ma_ent)
     assert {"aa:bb:cc:dd:ee:44", "aa:bb:cc:dd:ee:45", "aa:bb:cc:dd:ee:46", "aa:bb:cc:dd:ee:47"} <= macs

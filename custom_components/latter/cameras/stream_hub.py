@@ -892,8 +892,8 @@ class LatterCameraStreamHub:
             transport.close()
             if not producer.done():
                 producer.cancel()
-                with contextlib.suppress(asyncio.CancelledError, Exception):
-                    await producer
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await producer
 
     async def _async_poll_single_snapshot(
         self, ingest: _CameraIngest, profile: tuple[int, int, str, int]

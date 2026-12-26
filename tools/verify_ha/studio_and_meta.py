@@ -942,6 +942,135 @@ def _check_studio_artifacts(root: Path, failures: list[str]) -> None:
     _check_studio_xhr_and_css(root, studio_sources, failures)
 
 
+def _collect_latter_ast_exports(
+    root: Path,
+) -> tuple[dict[str, set[str]], dict[tuple[str, str], tuple[set[str], bool]]]:
+    """Collect module-level exported names and function signatures across `custom_components/latter/`."""
+    comp = root / "custom_components" / "latter"
+    exports: dict[str, set[str]] = {}
+    funcs: dict[tuple[str, str], tuple[set[str], bool]] = {}
+    for py in sorted(comp.rglob("*.py")):
+        if any(part in SKIP_DIRS for part in py.parts):
+            continue
+        parts = list(py.relative_to(root).with_suffix("").parts)
+        mod = ".".join(parts[:-1] if parts[-1] == "__init__" else parts)
+        tree = ast.parse(py.read_text(encoding="utf-8"), filename=str(py))
+        names: set[str] = set()
+        for node in tree.body:
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                names.add(node.name)
+                allowed = {a.arg for a in (*node.args.args, *node.args.kwonlyargs)}
+                funcs[(mod, node.name)] = (allowed, node.args.kwarg is not None)
+            elif isinstance(node, ast.ClassDef):
+                names.add(node.name)
+            elif isinstance(node, ast.Assign):
+                names.update(t.id for t in node.targets if isinstance(t, ast.Name))
+            elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+                names.add(node.target.id)
+            elif isinstance(node, ast.ImportFrom):
+                names.update(a.asname or a.name for a in node.names)
+            elif isinstance(node, ast.Import):
+                names.update(a.asname or a.name.split(".")[0] for a in node.names)
+        exports[mod] = names
+    return exports, funcs
+
+
+def _scan_test_file_ast_contracts(
+    trel: str,
+    tree: ast.Module,
+    exports: dict[str, set[str]],
+    funcs: dict[tuple[str, str], tuple[set[str], bool]],
+    failures: list[str],
+) -> None:
+    """Validate test imports, patches, module attributes, and imported-function kwargs via AST."""
+    mod_alias: dict[str, str] = {}
+    func_alias: dict[str, tuple[str, str]] = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and node.module and node.module.startswith("custom_components.latter"):
+            if node.module not in exports:
+                failures.append(f"[TEST AST CONTRACTS] {trel}:{node.lineno} imports unknown module {node.module}")
+                continue
+            for a in node.names:
+                local = a.asname or a.name
+                sub = f"{node.module}.{a.name}"
+                if sub in exports:
+                    mod_alias[local] = sub
+                elif a.name != "*" and a.name not in exports[node.module]:
+                    failures.append(
+                        f"[TEST AST CONTRACTS] {trel}:{node.lineno} imports missing symbol {node.module}.{a.name}"
+                    )
+                elif (node.module, a.name) in funcs:
+                    func_alias[local] = (node.module, a.name)
+        elif isinstance(node, ast.Import):
+            for a in node.names:
+                if a.name in exports and a.asname:
+                    mod_alias[a.asname] = a.name
+
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call):
+            _check_test_call_ast_contract(trel, node, exports, funcs, mod_alias, func_alias, failures)
+        elif isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id in mod_alias:
+            m = mod_alias[node.value.id]
+            if not (node.attr.startswith("__") and node.attr.endswith("__")) and node.attr not in exports[m]:
+                failures.append(f"[TEST AST CONTRACTS] {trel}:{node.lineno} references missing {m}.{node.attr}")
+
+
+def _check_test_call_ast_contract(
+    trel: str,
+    node: ast.Call,
+    exports: dict[str, set[str]],
+    funcs: dict[tuple[str, str], tuple[set[str], bool]],
+    mod_alias: dict[str, str],
+    func_alias: dict[str, tuple[str, str]],
+    failures: list[str],
+) -> None:
+    fn = node.func
+    fn_name = fn.attr if isinstance(fn, ast.Attribute) else (fn.id if isinstance(fn, ast.Name) else "")
+    if (
+        fn_name == "patch"
+        and node.args
+        and isinstance(node.args[0], ast.Constant)
+        and isinstance(node.args[0].value, str)
+    ):
+        target = node.args[0].value
+        if target.startswith("custom_components.latter.") and "." in target:
+            mod_part, attr = target.rsplit(".", 1)
+            if mod_part in exports and attr not in exports[mod_part]:
+                failures.append(f"[TEST AST CONTRACTS] {trel}:{node.lineno} patches missing {mod_part}.{attr}")
+    elif (
+        fn_name == "setattr"
+        and len(node.args) >= 2
+        and isinstance(node.args[0], ast.Name)
+        and isinstance(node.args[1], ast.Constant)
+        and isinstance(node.args[1].value, str)
+    ):
+        m = mod_alias.get(node.args[0].id)
+        attr = node.args[1].value
+        if m and not (attr.startswith("__") and attr.endswith("__")) and attr not in exports[m]:
+            failures.append(f"[TEST AST CONTRACTS] {trel}:{node.lineno} setattr target missing {m}.{attr}")
+    elif isinstance(fn, ast.Name) and fn.id in func_alias:
+        allowed, has_kw = funcs[func_alias[fn.id]]
+        if not has_kw:
+            failures.extend(
+                f"[TEST AST CONTRACTS] {trel}:{node.lineno} passes invalid kwarg {kw.arg!r} to {fn.id}()"
+                for kw in node.keywords
+                if kw.arg and kw.arg not in allowed
+            )
+
+
+def _check_tests_ast_contracts(root: Path, failures: list[str]) -> None:
+    tests_dir = root / "tests"
+    if not tests_dir.is_dir():
+        return
+    exports, funcs = _collect_latter_ast_exports(root)
+    for tf in sorted(tests_dir.rglob("*.py")):
+        if any(part in SKIP_DIRS for part in tf.parts):
+            continue
+        trel = tf.relative_to(root).as_posix()
+        tree = ast.parse(tf.read_text(encoding="utf-8"), filename=trel)
+        _scan_test_file_ast_contracts(trel, tree, exports, funcs, failures)
+
+
 def _check_tests_and_frontend_build(root: Path, failures: list[str]) -> None:
     failures.extend(
         f"[ZERO MOCK SHIMS] Retired mock shim must never return: {shim}"
@@ -968,10 +1097,25 @@ def _check_tests_and_frontend_build(root: Path, failures: list[str]) -> None:
                     f"[TEST CLOCK SAFETY] {trel} rewinds time.monotonic to a fixed literal; "
                     "anchor from real time.monotonic()"
                 )
+    _check_tests_ast_contracts(root, failures)
 
     frontend_src_dir = root / "frontend_src"
     if os.environ.get("LATTER_VERIFY_FAST") == "1" or not (frontend_src_dir / "build.mjs").is_file():
         return
+
+    proto_test = root / "tests" / "test_protocol_usage.py"
+    if proto_test.is_file():
+        proc_proto = _run_trusted_cmd(
+            [sys.executable, "-m", "unittest", "tests/test_protocol_usage.py"],
+            root,
+        )
+        if proc_proto.returncode != 0:
+            detail = "\n    ".join(
+                p.strip() for p in (proc_proto.stdout, proc_proto.stderr) if p and p.strip()
+            )
+            failures.append(
+                f"[PROTOCOL USAGE TEST] tests/test_protocol_usage.py failed:\n    {detail}"
+            )
 
     node_bin = shutil.which("node")
     npm_bin = shutil.which("npm")

@@ -152,8 +152,9 @@ def test_section_token_gate_ble_signatures_and_wallpapers_precision() -> None:
     )
     assert "ble_area_signatures" not in skip_proxy_areas
 
-    # subentry_id change keeps wallpapers skipped
-    assert "wallpapers" in gate.compute_skip_sections(_snap(subentry_id="sub_b"))
+    # subentry_id change invalidates per-device signed wallpapers; unrelated fields keep it skipped
+    assert "wallpapers" not in gate.compute_skip_sections(_snap(subentry_id="sub_b"))
+    assert "wallpapers" in gate.compute_skip_sections(_snap(ble_dirty_rev=9))
 
     # display_shape change still invalidates wallpapers
     assert "wallpapers" not in gate.compute_skip_sections(_snap(display_shape="square"))

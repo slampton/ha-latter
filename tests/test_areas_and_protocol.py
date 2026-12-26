@@ -1522,7 +1522,9 @@ async def test_areas_registry_curation_catalogs_and_sync_edges(hass: Any) -> Non
     assert sync_esphome_device_area(hass, dev_with_area.id, None, allow_clear=False) is None
 
     global_cfg[CONF_BLE_AREA_SIGNATURES] = {
-        "kitchen": {"scanners": {"aa:bb:cc:dd:ee:ff": {"mean": -60.0, "n": 3}}}
+        "kitchen": {
+            "spots": [{"scanners": {"aa:bb:cc:dd:ee:ff": {"mean": -60.0, "n": 3}}}]
+        }
     }
     assert (
         sync_esphome_device_area(
@@ -1718,7 +1720,8 @@ async def test_areas_telemetry_listeners_fallback_debounce_and_shortcuts(
     await hass.async_block_till_done()
 
     idx = get_area_state_index(hass)
-    idx.stop()
+    if not idx.started:
+        await idx.async_start()
     scheduled_cbs: list[Any] = []
 
     def _capture_call_later(_hass: Any, _delay: float, action: Any) -> Any:

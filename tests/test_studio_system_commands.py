@@ -38,6 +38,7 @@ from custom_components.latter.studio import (
     commands as studio_commands,
     device_commands,
     panel as studio_panel,
+    settings_cleaners,
     system_commands,
 )
 from custom_components.latter.studio.commands import (
@@ -435,7 +436,7 @@ async def test_device_commands_and_ws_endpoint_errors(
         raise ValueError("rejected activity source")
 
     with monkeypatch.context() as mp:
-        mp.setattr(device_commands, "normalize_activity_sources", _raise_val_err)
+        mp.setattr(settings_cleaners, "normalize_activity_sources", _raise_val_err)
         await _ws(
             "latter/device/command",
             command="save_device_config",

@@ -317,9 +317,6 @@ async def _async_execute_number_volume(
         return False
 
     clamped_val = max(min_v, min(max_v, new_val))
-    if native_step is not None and native_step > 0:
-        steps = round((clamped_val - min_v) / native_step)
-        clamped_val = max(min_v, min(max_v, min_v + steps * native_step))
 
     await _async_dispatch_volume_service(
         hass,

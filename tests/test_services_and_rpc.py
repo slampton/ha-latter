@@ -46,6 +46,11 @@ from custom_components.latter.media.linking import (
     resolve_ma_counterpart_entity,
 )
 from custom_components.latter.presence.ble_fabric import get_ble_fabric
+from custom_components.latter.protocol_codec import (
+    parse_bool,
+    parse_int,
+    parse_opt_float,
+)
 from custom_components.latter.repairs_keys import slot_push_failing_issue_id
 from custom_components.latter.services import rpc_dispatcher as rpc_dispatcher_mod
 from custom_components.latter.services.rpc_dispatcher import (
@@ -71,9 +76,6 @@ from custom_components.latter.services.rpc_slots import (
     async_execute_calendar_delete_event,
     async_execute_intercom_broadcast,
     async_push_browse_slots,
-    parse_bool,
-    parse_int,
-    parse_opt_float,
     resolve_occupied_area_ids,
 )
 from tests.helpers import (

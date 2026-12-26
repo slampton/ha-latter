@@ -185,18 +185,28 @@ def _rpc_dispatcher_dispatched_methods_and_fields() -> tuple[set[str], set[str]]
     for cls in services_tree.body:
         if isinstance(cls, ast.ClassDef) and cls.name == "LatterRpcDispatcher":
             for item in cls.body:
-                if isinstance(item, ast.AsyncFunctionDef) and item.name == "async_dispatch":
-                    for cmp in ast.walk(item):
-                        if isinstance(cmp, ast.Compare):
-                            for operand in [cmp.left, *cmp.comparators]:
-                                if isinstance(operand, ast.Name) and operand.id in rpc_consts:
-                                    dispatched.add(rpc_consts[operand.id])
-                                elif (
-                                    isinstance(operand, ast.Constant)
-                                    and isinstance(operand.value, str)
-                                    and operand.value in SCHEMA["rpc_methods"]
-                                ):
-                                    dispatched.add(operand.value)
+                target_id = ""
+                val_node: ast.AST | None = None
+                if (
+                    isinstance(item, ast.Assign)
+                    and len(item.targets) == 1
+                    and isinstance(item.targets[0], ast.Name)
+                ):
+                    target_id = item.targets[0].id
+                    val_node = item.value
+                elif isinstance(item, ast.AnnAssign) and isinstance(item.target, ast.Name):
+                    target_id = item.target.id
+                    val_node = item.value
+                if target_id == "_RPC_HANDLERS" and isinstance(val_node, ast.Dict):
+                    for key in val_node.keys:
+                        if isinstance(key, ast.Name) and key.id in rpc_consts:
+                            dispatched.add(rpc_consts[key.id])
+                        elif (
+                            isinstance(key, ast.Constant)
+                            and isinstance(key.value, str)
+                            and key.value in SCHEMA["rpc_methods"]
+                        ):
+                            dispatched.add(key.value)
 
     read_strings: set[str] = set()
     for tree in [services_tree, *extra_trees]:

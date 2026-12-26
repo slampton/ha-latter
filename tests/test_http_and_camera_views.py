@@ -97,6 +97,7 @@ from custom_components.latter.http.wallpaper_views import (
     _transcode_photo_to_baseline_jpeg,
 )
 from custom_components.latter.hub_registry import (
+    _MAX_WALLPAPER_TRANSCODES,
     get_domain_data,
     get_global_config,
     register_studio_subscriber,
@@ -909,7 +910,7 @@ async def test_wallpaper_views_proxy_and_upload_edge_branches(
                 *(wp_view.get(_make_get_request(u), "system") for u in distinct_urls)
             )
         assert all(r.status == 200 for r in res_conc)
-        assert peak_conc <= wallpaper_views._MAX_CONCURRENT_HTTP_TRANSCODES
+        assert peak_conc <= _MAX_WALLPAPER_TRANSCODES
 
         # Wallpaper proxy validation errors
         r_bad_mode = await wp_view.get(
@@ -1713,7 +1714,10 @@ async def test_stream_hub_rtsp_and_lifecycle_branches(
         install_camera_mocks(
             monkeypatch, images={"camera.reattach": make_jpeg_bytes(320, 240)}
         )
-        monkeypatch.setattr(ha_camera, "async_get_mjpeg_stream", None, raising=False)
+        async def _no_mjpeg(*_a: Any, **_kw: Any) -> None:
+            return None
+
+        monkeypatch.setattr(ha_camera, "async_get_mjpeg_stream", _no_mjpeg)
         ing1, sub1 = await hub._subscribe("camera.reattach", 320, 240, 5, fit="fill")
         hub._unsubscribe(ing1, sub1)
         assert ing1.idle_task is not None and not ing1.idle_task.done()
