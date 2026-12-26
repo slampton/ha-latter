@@ -413,14 +413,32 @@ def pack_weather_forecast_fields(
     )
 
 
-def _clamp_volume_field(volume: int | float | None) -> int | str:
+_MEDIA_CAP_VOLUME_HALF_STEP: Final = 2048
+
+
+def format_proto_volume_field(
+    volume: int | float | None, *, half_step: bool = False
+) -> int | str:
+    """Format a `0..100` volume value for Protocol v1 (`'61'` or `'61.0'`/`'61.5'` when `half_step`)."""
     if volume is None or isinstance(volume, bool):
         return ""
     try:
         fvol = float(volume)
-        return max(0, min(_MAX_PERCENT, round(fvol))) if math.isfinite(fvol) else ""
     except (TypeError, ValueError, OverflowError):
         return ""
+    if not math.isfinite(fvol):
+        return ""
+    clamped = max(0.0, min(float(_MAX_PERCENT), fvol))
+    if half_step:
+        half_units = max(0, min(_MAX_PERCENT * 2, math.floor(clamped * 2.0 + 0.5)))
+        return f"{half_units // 2}.{5 if (half_units & 1) else 0}"
+    return max(0, min(_MAX_PERCENT, math.floor(clamped + 0.5)))
+
+
+def _clamp_volume_field(
+    volume: int | float | None, *, half_step: bool = False
+) -> int | str:
+    return format_proto_volume_field(volume, half_step=half_step)
 
 
 def pack_active_media_fields(
@@ -430,7 +448,7 @@ def pack_active_media_fields(
     album: Any = "",
     duration: Any = None,
     position: Any = None,
-    volume: int | None = None,
+    volume: int | float | None = None,
     media_type: Any = "",
     art_url: Any = "",
     active_speaker: Any = "",
@@ -447,12 +465,14 @@ def pack_active_media_fields(
     is_default_speaker: bool = False,
 ) -> tuple[Any, ...]:
     """Return the 21 ordered body fields (`indices 3..23`) for Protocol v1 `active_media`."""
+    caps_int = max(0, int(media_caps or 0))
     return (
         ha_value(state), ha_value(title), ha_value(artist), ha_value(album),
-        _finite_float_field(duration), _finite_float_field(position), _clamp_volume_field(volume),
+        _finite_float_field(duration), _finite_float_field(position),
+        _clamp_volume_field(volume, half_step=bool(caps_int & _MEDIA_CAP_VOLUME_HALF_STEP)),
         ha_value(media_type), ha_value(art_url), ha_value(active_speaker), ha_value(speaker_name),
         ha_value(last_speaker), ha_value(local_speaker), bool(is_local), bool(shuffle),
-        ha_value(repeat), bool(muted), bool(favorite), max(0, int(queue_count or 0)), max(0, int(media_caps or 0)),
+        ha_value(repeat), bool(muted), bool(favorite), max(0, int(queue_count or 0)), caps_int,
         bool(is_default_speaker),
     )
 

@@ -19,9 +19,16 @@ from .media.playback import (
     VOLUME_SET_FLAG,
     VOLUME_STEP_FLAG,
     async_execute_volume_action,
+    quantize_volume_pct,
     read_volume_from_target,
+    resolve_volume_half_step_cap,
 )
-from .protocol_codec import ProtoRecords, ha_value, remote_slot_records
+from .protocol_codec import (
+    ProtoRecords,
+    format_proto_volume_field,
+    ha_value,
+    remote_slot_records,
+)
 
 if TYPE_CHECKING:
     from .coordinator import LatterCoordinator
@@ -195,6 +202,7 @@ REM_VOL_SET: Final[int] = 1
 REM_VOL_STEP: Final[int] = 2
 REM_VOL_MUTE: Final[int] = 4
 REM_VOL_HAS_LEVEL: Final[int] = 8
+REM_VOL_HALF_STEP: Final[int] = 16
 REM_CAP_TEXT_INPUT: Final[int] = 1
 
 DEFAULT_ANDROIDTV_HOLD_SECS: Final = 0.6
@@ -502,7 +510,7 @@ def _remote_fallback_caps(hass: HomeAssistant, slot_info: Mapping[str, str]) -> 
 
 def _resolve_active_remote_volume_telemetry(
     hass: HomeAssistant, coord: Any, slot_info: Mapping[str, str]
-) -> tuple[str, int | None, bool, int]:
+) -> tuple[str, int | float | None, bool, int]:
     eff_vol_target, vol_override = _resolve_slot_volume_target(coord, slot_info)
     vol_target_name = (
         _resolve_remote_volume_override_name(hass, vol_override)
@@ -515,8 +523,14 @@ def _resolve_active_remote_volume_telemetry(
         if not _is_valid_number_volume_target(hass, eff_vol_target):
             return vol_target_name, None, False, 0
         vol = read_volume_from_target(hass, eff_vol_target, {})
-        vol_pct = round(max(0.0, min(1.0, vol)) * 100.0) if vol is not None else None
-        vol_caps = REM_VOL_SET | REM_VOL_STEP | (REM_VOL_HAS_LEVEL if vol_pct is not None else 0)
+        half_step = resolve_volume_half_step_cap(hass, eff_vol_target, vol)
+        vol_pct = quantize_volume_pct(vol, half_step=half_step)
+        vol_caps = (
+            REM_VOL_SET
+            | REM_VOL_STEP
+            | (REM_VOL_HAS_LEVEL if vol_pct is not None else 0)
+            | (REM_VOL_HALF_STEP if half_step else 0)
+        )
         return vol_target_name, vol_pct, False, vol_caps
 
     if eff_vol_target.startswith("media_player."):
@@ -525,7 +539,8 @@ def _resolve_active_remote_volume_telemetry(
             mp_caps = _parse_mp_volume_caps(st)
             if mp_caps != 0:
                 vol = read_volume_from_target(hass, eff_vol_target, {})
-                vol_pct = round(max(0.0, min(1.0, vol)) * 100.0) if vol is not None else None
+                half_step = resolve_volume_half_step_cap(hass, eff_vol_target, vol)
+                vol_pct = quantize_volume_pct(vol, half_step=half_step)
                 vol_muted = bool(st.attributes.get("is_volume_muted", False))
                 fallback_caps = (
                     _remote_fallback_caps(hass, slot_info)
@@ -536,6 +551,7 @@ def _resolve_active_remote_volume_telemetry(
                     mp_caps
                     | fallback_caps
                     | (REM_VOL_HAS_LEVEL if vol_pct is not None else 0)
+                    | (REM_VOL_HALF_STEP if half_step else 0)
                 )
                 return vol_target_name, vol_pct, vol_muted, vol_caps
         if vol_override or not remote_ent.startswith("remote."):
@@ -641,13 +657,16 @@ def build_remote_config_payload(
     else:
         vol_target_name, vol_pct, vol_muted, vol_caps, remote_caps = "", None, False, 0, 0
     session_active = bool(getattr(coordinator, "remote_session_active", False))
+    wire_vol_pct = format_proto_volume_field(
+        vol_pct, half_step=bool(vol_caps & REM_VOL_HALF_STEP)
+    )
     rem_rev, rem_payload = coordinator.pack_domain_payload(
         "remote_config",
         active_slot,
         populated_count,
         slots_summary,
         vol_target_name,
-        vol_pct,
+        wire_vol_pct,
         vol_muted,
         vol_caps,
         remote_caps,
@@ -711,12 +730,18 @@ async def _async_dispatch_media_or_volume_cmd(
         if not _can_dispatch_volume_target(hass, eff_vol_target):
             return False
         return await async_execute_volume_action(
-            hass, eff_vol_target, "volume_set", volume_pct=min(100.0, float(volume_level))
+            hass,
+            eff_vol_target,
+            "volume_set",
+            volume_pct=min(100.0, float(volume_level)),
+            serialize=True,
         )
 
     if _can_dispatch_volume_target(
         hass, eff_vol_target
-    ) and await async_execute_volume_action(hass, eff_vol_target, effective_media_cmd):
+    ) and await async_execute_volume_action(
+        hass, eff_vol_target, effective_media_cmd, serialize=True
+    ):
         return True
 
     if (

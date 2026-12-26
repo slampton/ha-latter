@@ -146,6 +146,32 @@ def is_media_position_only_tick(
     )
 
 
+def is_volume_or_mute_changed(
+    old_state: State | None, new_state: State | None
+) -> bool:
+    """Return True when a volume target's level or mute state changed between `old_state` and `new_state`."""
+    if old_state is None or new_state is None:
+        return False
+    if new_state.domain in ("number", "input_number"):
+        return old_state.state != new_state.state
+    if new_state.domain != "media_player":
+        return False
+    old_attrs = (
+        old_state.attributes
+        if isinstance(old_state.attributes, Mapping)
+        else _EMPTY_MAPPING
+    )
+    new_attrs = (
+        new_state.attributes
+        if isinstance(new_state.attributes, Mapping)
+        else _EMPTY_MAPPING
+    )
+    return (
+        old_attrs.get("volume_level") != new_attrs.get("volume_level")
+        or old_attrs.get("is_volume_muted") != new_attrs.get("is_volume_muted")
+    )
+
+
 def resolve_entity_display_name(
     hass: HomeAssistant | None,
     entity_id: str,
@@ -806,6 +832,9 @@ class LatterDomainData:
     pin_lockout: PinLockoutTracker | None = None
     rpc_dispatcher: Any = None
     probed_lan_ip: str = ""
+    half_step_volume_entities: set[str] = field(default_factory=set)
+    volume_target_locks: dict[str, asyncio.Lock] = field(default_factory=dict)
+    volume_target_queued: dict[str, int] = field(default_factory=dict)
 
     studio_ws_registered_version: str = ""
     studio_static_prefixes: set[str] = field(default_factory=set)

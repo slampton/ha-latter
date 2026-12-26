@@ -27,11 +27,13 @@ from .playback import (
     SpeakerMediaSnapshot,
     is_default_speaker_entity,
     normalize_repeat_mode,
+    quantize_volume_pct,
     read_live_ma_queue_state,
     read_volume_from_target,
     resolve_effective_favorite,
     resolve_raw_source_favorite,
     resolve_speaker_media_snapshot,
+    resolve_volume_half_step_cap,
 )
 from .tts_queue import is_ephemeral_announcement_uri
 
@@ -46,6 +48,7 @@ MEDIA_CAP_REPEAT_SET: Final[int] = 128
 MEDIA_CAP_GROUPING: Final[int] = 256
 MEDIA_CAP_MUSIC_ASSISTANT: Final[int] = 512
 MEDIA_CAP_FAVORITE: Final[int] = 1024
+MEDIA_CAP_VOLUME_HALF_STEP: Final[int] = 2048
 MEDIA_CAP_DEFAULT_TRANSPORT: Final[int] = (
     MEDIA_CAP_PAUSE
     | MEDIA_CAP_SEEK
@@ -122,13 +125,17 @@ def compute_media_caps(
     vol_target: str,
     *,
     dynamic_queue: bool = False,
+    volume_half_step: bool = False,
 ) -> int:
-    """Compute the 11-bit `active_media.media_caps` capability bitmask for the active speaker."""
+    """Compute the 12-bit `active_media.media_caps` capability bitmask for the active speaker."""
     has_ma = bool(ma_counterpart)
     vol_st = hass.states.get(vol_target) if vol_target else None
     if state_obj is None and ma_st is None and not has_ma:
         if vol_st is not None and vol_st.domain in ("number", "input_number"):
-            return MEDIA_CAP_VOLUME_SET
+            return (
+                MEDIA_CAP_VOLUME_SET
+                | (MEDIA_CAP_VOLUME_HALF_STEP if volume_half_step else 0)
+            )
         return 0
 
     sf_spk = _parse_int_features(state_obj)
@@ -147,6 +154,8 @@ def compute_media_caps(
         vol_target and vol_target not in {spk_eid, ma_counterpart or ""}
     )
     caps = _apply_volume_entity_caps(caps, vol_st, is_override=is_vol_override)
+    if volume_half_step:
+        caps |= MEDIA_CAP_VOLUME_HALF_STEP
     if has_ma:
         caps |= MEDIA_CAP_MUSIC_ASSISTANT | MEDIA_CAP_FAVORITE
         if not dynamic_queue:
@@ -195,13 +204,21 @@ def _build_idle_media_payload(
     idle_pos = round(coordinator.last_media_position, 1)
     idle_type = coordinator.last_media_type if coordinator.last_media_title else ""
     idle_vol = read_volume_from_target(coordinator.hass, vol_target, {})
-    idle_vol_r = round(idle_vol, 2) if idle_vol is not None else None
-    idle_vol_pct = (
-        round(max(0.0, min(1.0, idle_vol)) * 100.0) if idle_vol is not None else None
+    idle_half_step = (not snap.is_local_flag) and resolve_volume_half_step_cap(
+        coordinator.hass, vol_target, idle_vol
     )
+    idle_vol_r = (
+        round(idle_vol, 3 if idle_half_step else 2) if idle_vol is not None else None
+    )
+    idle_vol_pct = quantize_volume_pct(idle_vol, half_step=idle_half_step)
     idle_muted = _read_muted_from_targets(coordinator.hass, vol_target, {}, {})
     idle_caps = compute_media_caps(
-        coordinator.hass, None, snap.ma_st, snap.ma_counterpart, vol_target
+        coordinator.hass,
+        None,
+        snap.ma_st,
+        snap.ma_counterpart,
+        vol_target,
+        volume_half_step=idle_half_step,
     )
     is_default_flag = is_default_speaker_entity(coordinator, coordinator.active_speaker)
     med_rev, med_payload = coordinator.pack_domain_payload(
@@ -474,6 +491,9 @@ def build_active_media_payload(
         else False
     )
     queue_count = _resolve_queue_item_count(coordinator.hass, snap, live_q_cnt)
+    vol_half_step = (not snap.is_local_flag) and resolve_volume_half_step_cap(
+        coordinator.hass, vol_target, volume
+    )
     media_caps = compute_media_caps(
         coordinator.hass,
         snap.state_obj,
@@ -481,11 +501,12 @@ def build_active_media_payload(
         snap.ma_counterpart,
         vol_target,
         dynamic_queue=live_is_dynamic,
+        volume_half_step=vol_half_step,
     )
 
     dur_r = round(snap.duration, 1) if snap.duration > 0 else None
-    vol_r = round(volume, 2) if volume is not None else None
-    vol_pct = round(max(0.0, min(1.0, volume)) * 100.0) if volume is not None else None
+    vol_r = round(volume, 3 if vol_half_step else 2) if volume is not None else None
+    vol_pct = quantize_volume_pct(volume, half_step=vol_half_step)
     raw_pos_val = snap.attrs.get("media_position")
     if raw_pos_val is None:
         raw_pos_val = snap.m_attrs.get("media_position")

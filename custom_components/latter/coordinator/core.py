@@ -3430,9 +3430,12 @@ class LatterCoordinator:
 
     @callback
     def invalidate_domains(
-        self, *domains: str, persist: bool = False
+        self,
+        *domains: str,
+        persist: bool = False,
+        immediate: bool = False,
     ) -> None:
-        """Invalidate only the specified Protocol v1 domain caches and schedule a debounced push."""
+        """Invalidate only the specified Protocol v1 domain caches and schedule a push."""
         for dom in domains:
             if dom == "active_media":
                 self._cached_media_payload = None
@@ -3446,6 +3449,16 @@ class LatterCoordinator:
                 self._cached_shortcuts_payload = None
         if persist:
             self.schedule_persist_runtime_state()
+        if immediate:
+            if self._cleaned_up:
+                return
+            self.async_update_listeners()
+            if not self.is_ble_tag:
+                self.create_background_task(
+                    self.async_push_dirty_proto_domains(),
+                    f"latter_push_v1_immediate_{self.device_slug}",
+                )
+            return
         self.schedule_debounced_notify()
 
     @callback

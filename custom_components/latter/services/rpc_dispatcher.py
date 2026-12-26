@@ -691,7 +691,7 @@ class LatterRpcDispatcher:
         if parsed_pct is not None and parsed_pct < 0.0:
             parsed_pct = None
         await async_execute_volume_action(
-            self.hass, vol_target, action, volume_pct=parsed_pct
+            self.hass, vol_target, action, volume_pct=parsed_pct, serialize=True
         )
 
     async def _fetch_music_browse_items(

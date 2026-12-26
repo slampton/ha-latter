@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from types import SimpleNamespace
 from typing import Any
 
@@ -13,7 +14,19 @@ from custom_components.latter.const import (
     CONF_VOLUME_OVERRIDES,
     RPC_MEDIA_COMMAND,
 )
-from custom_components.latter.hub_registry import get_global_config
+from custom_components.latter.coordinator.runtime import (
+    apply_stored_runtime,
+    build_persisted_snapshot,
+)
+from custom_components.latter.hub_registry import (
+    get_global_config,
+    peek_domain_data,
+)
+from custom_components.latter.media.playback import (
+    async_execute_volume_action,
+    bind_coordinator_speaker_listener,
+    resolve_volume_half_step_cap,
+)
 from custom_components.latter.media.state_payload import (
     MEDIA_CAP_FAVORITE,
     MEDIA_CAP_GROUPING,
@@ -24,6 +37,7 @@ from custom_components.latter.media.state_payload import (
     MEDIA_CAP_REPEAT_SET,
     MEDIA_CAP_SEEK,
     MEDIA_CAP_SHUFFLE_SET,
+    MEDIA_CAP_VOLUME_HALF_STEP,
     MEDIA_CAP_VOLUME_MUTE,
     MEDIA_CAP_VOLUME_SET,
     build_active_media_payload,
@@ -406,3 +420,164 @@ async def test_active_media_21_fields_and_mute_shuffle_repeat_favorite_commands(
     assert mass.music.fav_add_calls == ["library://track/901"]
 
     assert await hass.config_entries.async_unload(entry.entry_id) is True
+
+
+async def test_half_step_volume_capability_persistence_serialization_and_immediate_push(
+    hass: Any, setup_latter_hub: Any
+) -> None:
+    """Verify capability-gated `.0`/`.5` volume packing, per-target serialization, and immediate push."""
+    entry, _sys_obj, coord = await setup_latter_hub(hass)
+    assert coord is not None
+    try:
+        hass.states.async_set(
+            "media_player.garage_hifi",
+            "playing",
+            {
+                "friendly_name": "Garage HiFi",
+                "media_title": "Test Track",
+                "volume_level": 0.0,
+                "supported_features": 1 | 4 | 8 | 1024,
+            },
+        )
+        hass.states.async_set(
+            "media_player.avr_main",
+            "on",
+            {
+                "friendly_name": "AVR",
+                "volume_level": 0.61,
+                "is_volume_muted": False,
+                "supported_features": 4 | 8 | 1024,
+            },
+        )
+        get_global_config(hass)[CONF_VOLUME_OVERRIDES] = [
+            {
+                "speaker": "media_player.garage_hifi",
+                "target": "media_player.avr_main",
+            }
+        ]
+        coord.apply_active_speaker_change(
+            "media_player.garage_hifi",
+            update_last_speaker=False,
+            clear_transfer_hold=True,
+            reset_lyrics=False,
+            persist=False,
+        )
+        bind_coordinator_speaker_listener(coord)
+
+        # Whole-integer device does NOT expose half-step capability -> integer wire format "61"
+        coord.cached_media_payload = None
+        _, attrs_int = build_active_media_payload(coord)
+        assert (attrs_int["media_caps"] & MEDIA_CAP_VOLUME_HALF_STEP) == 0
+        assert attrs_int["payload"].split(FIELD_SEP)[9] == "61"
+
+        # Observing a .5 step (0.615) latches half-step capability and triggers immediate push
+        immediate_pushes: list[tuple[tuple[str, ...], bool]] = []
+        orig_invalidate = coord.invalidate_domains
+
+        def _spy_invalidate(
+            *domains: str, persist: bool = False, immediate: bool = False
+        ) -> None:
+            immediate_pushes.append((domains, immediate))
+            orig_invalidate(*domains, persist=persist, immediate=immediate)
+
+        coord.invalidate_domains = _spy_invalidate  # type: ignore[method-assign]
+        hass.states.async_set(
+            "media_player.avr_main",
+            "on",
+            {
+                "friendly_name": "AVR",
+                "volume_level": 0.615,
+                "is_volume_muted": False,
+                "supported_features": 4 | 8 | 1024,
+            },
+        )
+        await hass.async_block_till_done()
+        assert any(
+            doms == ("active_media",) and imm for doms, imm in immediate_pushes
+        )
+
+        coord.cached_media_payload = None
+        _, attrs_half = build_active_media_payload(coord)
+        assert (attrs_half["media_caps"] & MEDIA_CAP_VOLUME_HALF_STEP) != 0
+        assert attrs_half["volume"] == 0.615
+        assert attrs_half["payload"].split(FIELD_SEP)[9] == "61.5"
+
+        # Returning to an integer (0.61) keeps .0 formatting once half-step is known
+        hass.states.async_set(
+            "media_player.avr_main",
+            "on",
+            {
+                "friendly_name": "AVR",
+                "volume_level": 0.61,
+                "is_volume_muted": False,
+                "supported_features": 4 | 8 | 1024,
+            },
+        )
+        await hass.async_block_till_done()
+        coord.cached_media_payload = None
+        _, attrs_zero = build_active_media_payload(coord)
+        assert (attrs_zero["media_caps"] & MEDIA_CAP_VOLUME_HALF_STEP) != 0
+        assert attrs_zero["payload"].split(FIELD_SEP)[9] == "61.0"
+
+        # Runtime snapshot persists & restores learned half-step entities across restarts
+        snap = build_persisted_snapshot(
+            coord,
+            runtime=coord._runtime,
+            persisted_media_position=0.0,
+            entered_hibernate=False,
+            matched_ble_addresses=[],
+        )
+        assert "media_player.avr_main" in snap["half_step_volume_entities"]
+        domain_data = peek_domain_data(hass)
+        assert domain_data is not None
+        domain_data.half_step_volume_entities.clear()
+        apply_stored_runtime(
+            coord,
+            snap,
+            runtime=coord._runtime,
+            set_persisted_media_position=lambda _v: None,
+            set_entered_hibernate=lambda _v: None,
+            set_matched_ble_addresses=lambda _v: None,
+        )
+        assert "media_player.avr_main" in domain_data.half_step_volume_entities
+
+        # Explicit number entity with step=0.5 exposes half-step even at whole values
+        hass.states.async_set(
+            "number.precision_vol",
+            "40",
+            {"min": 0, "max": 100, "step": 0.5},
+        )
+        assert resolve_volume_half_step_cap(hass, "number.precision_vol") is True
+        hass.states.async_set(
+            "number.coarse_vol",
+            "40",
+            {"min": 0, "max": 100, "step": 1.0},
+        )
+        assert resolve_volume_half_step_cap(hass, "number.coarse_vol") is False
+
+        # Per-target volume serialization guarantees non-overlapping execution
+        active_calls = 0
+        max_concurrent = 0
+        completed = 0
+
+        async def _slow_vol_down(_call: Any) -> None:
+            nonlocal active_calls, max_concurrent, completed
+            active_calls += 1
+            max_concurrent = max(max_concurrent, active_calls)
+            await asyncio.sleep(0.01)
+            active_calls -= 1
+            completed += 1
+
+        mock_service(hass, "media_player", "volume_down", _slow_vol_down)
+        await asyncio.gather(
+            *(
+                async_execute_volume_action(
+                    hass, "media_player.avr_main", "down", serialize=True
+                )
+                for _ in range(4)
+            )
+        )
+        assert completed == 4
+        assert max_concurrent == 1
+    finally:
+        assert await hass.config_entries.async_unload(entry.entry_id) is True

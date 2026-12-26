@@ -37,6 +37,7 @@ from custom_components.latter.doorbell import (
 )
 from custom_components.latter.hub_registry import get_global_config
 from custom_components.latter.remotes import (
+    REM_VOL_HALF_STEP,
     REM_VOL_HAS_LEVEL,
     REM_VOL_MUTE,
     REM_VOL_SET,
@@ -797,6 +798,18 @@ async def test_remotes_volume_targets_and_flags(
         assert num_attrs["vol_target_name"] == "AVR Vol"
         assert num_attrs["vol_pct"] == 40
         assert num_attrs["vol_caps"] == (REM_VOL_SET | REM_VOL_STEP | REM_VOL_HAS_LEVEL)
+        assert num_attrs["payload"].split("\x1f")[7] == "40"
+
+        # Half-step number target (`step=0.5`) advertises REM_VOL_HALF_STEP and `.0`/`.5` wire format
+        hass.states.async_set("number.avr_half_vol", "40.5", {"min": 0, "max": 100, "step": 0.5, "friendly_name": "AVR Half"})
+        global_cfg[CONF_VOLUME_OVERRIDES] = [{"speaker": "media_player.tv_target", "target": "number.avr_half_vol"}]
+        coord.cached_remote_payload = None
+        _, half_num_attrs = build_remote_config_payload(coord)
+        assert half_num_attrs["vol_pct"] == 40.5
+        assert half_num_attrs["vol_caps"] == (
+            REM_VOL_SET | REM_VOL_STEP | REM_VOL_HAS_LEVEL | REM_VOL_HALF_STEP
+        )
+        assert half_num_attrs["payload"].split("\x1f")[7] == "40.5"
 
         # `input_number` without explicit `step` defaults to 5% of span and clamps to `min`
         hass.states.async_set("input_number.amp_vol", "2", {"min": 0, "max": 100})

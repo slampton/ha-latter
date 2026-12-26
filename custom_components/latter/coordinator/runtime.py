@@ -11,6 +11,7 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.storage import Store
 
 from ..const import STORAGE_KEY_PREFIX, STORAGE_VERSION
+from ..hub_registry import peek_domain_data
 from ..identity import is_valid_hardware_manifest, normalize_hardware_manifest
 
 if TYPE_CHECKING:
@@ -160,6 +161,12 @@ def build_persisted_snapshot(
     matched_ble_addresses: list[str],
 ) -> dict[str, Any]:
     """Serialize `coord`'s semantic runtime state for `.storage/latter.runtime.<subentry_id>`."""
+    domain_data = peek_domain_data(coord.hass)
+    half_step_ents = (
+        sorted(domain_data.half_step_volume_entities)[:32]
+        if domain_data is not None and domain_data.half_step_volume_entities
+        else []
+    )
     return {
         "esphome_device_id": str(coord.esphome_device_id or ""),
         "alert_id": coord.alert_id,
@@ -183,6 +190,7 @@ def build_persisted_snapshot(
         "last_boot_id": runtime.last_boot_id,
         "entered_hibernate": entered_hibernate,
         "matched_ble_addresses": list(matched_ble_addresses[:8]),
+        "half_step_volume_entities": half_step_ents,
         "prefs_seq": coord.prefs_seq,
         "prefs_key_seq": dict(coord.prefs_key_seq),
         "device_config_rev": coord.device_config_rev,
@@ -269,6 +277,15 @@ def apply_stored_runtime(
                     if (norm := str(item or "").strip().upper())
                 ]
             )
+    raw_half_step = stored.get("half_step_volume_entities")
+    if (
+        isinstance(raw_half_step, list)
+        and (domain_data := peek_domain_data(coord.hass)) is not None
+    ):
+        for ent in raw_half_step[:32]:
+            clean_ent = str(ent or "").strip()
+            if clean_ent and "." in clean_ent and len(domain_data.half_step_volume_entities) < 128:
+                domain_data.half_step_volume_entities.add(clean_ent)
     coord.prefs_seq = max(0, int(stored.get("prefs_seq") or 0))
     coord.device_config_rev = max(1, int(stored.get("device_config_rev") or 1))
     raw_key_seq = stored.get("prefs_key_seq")

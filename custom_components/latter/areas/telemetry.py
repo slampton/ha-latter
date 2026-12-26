@@ -29,9 +29,12 @@ from ..const import (
 from ..hub_registry import (
     get_area_state_index,
     is_media_position_only_tick,
+    is_volume_or_mute_changed,
+    peek_domain_data,
     peek_global_config,
     resolve_entity_display_name,
 )
+from ..media.playback import resolve_volume_half_step_cap
 from ..protocol_codec import (
     AREA_CLIMATES_MAX_RECORDS,
     CAMERAS_MAX_RECORDS,
@@ -863,9 +866,26 @@ def bind_coordinator_area_listeners(coordinator: Any) -> None:
                 tracked_rem.append(ent)
     @callback
     def _on_remote_entity_event(event: Event[EventStateChangedData]) -> None:
-        if is_media_position_only_tick(
-            event.data.get("old_state"), event.data.get("new_state")
-        ):
+        old_st = event.data.get("old_state")
+        new_st = event.data.get("new_state")
+        if is_media_position_only_tick(old_st, new_st):
+            return
+        if is_volume_or_mute_changed(old_st, new_st):
+            changed_eid = str(event.data.get("entity_id") or "")
+            domain_data = peek_domain_data(coordinator.hass)
+            was_known = bool(
+                domain_data is not None
+                and changed_eid in domain_data.half_step_volume_entities
+            )
+            learned_half = (
+                not was_known
+                and resolve_volume_half_step_cap(coordinator.hass, changed_eid)
+            )
+            coordinator.invalidate_domains(
+                "remote_config",
+                persist=learned_half,
+                immediate=True,
+            )
             return
         coordinator.cached_remote_payload = None
         coordinator.schedule_debounced_notify()

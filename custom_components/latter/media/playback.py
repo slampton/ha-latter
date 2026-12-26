@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Mapping
+import contextlib
 from dataclasses import dataclass
 import logging
+import math
 import time
 from typing import Any, Final
 
@@ -23,7 +26,11 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.event import async_track_state_change_event
 
 from ..const import CONF_DEFAULT_SPEAKER, CONF_MUSIC_AUTO_OPEN, TRANSFER_HOLD_WINDOW_SECONDS
-from ..hub_registry import is_media_position_only_tick, peek_domain_data
+from ..hub_registry import (
+    is_media_position_only_tick,
+    is_volume_or_mute_changed,
+    peek_domain_data,
+)
 from .browse import async_lookup_ma_track_uri, invalidate_browse_cache
 from .linking import (
     interpolate_speaker_position,
@@ -62,7 +69,112 @@ _PLAY_GUARD_S: Final[float] = 2.5
 _MEDIA_POSITION_DRIFT_THRESHOLD_S: Final[float] = 2.5
 _COLD_RESUME_GUARD_S: Final[float] = 3.5
 _MAX_FAVORITE_OVERRIDES: Final[int] = 32
+_MAX_HALF_STEP_ENTITIES: Final[int] = 128
+_MAX_QUEUED_VOLUME_CALLS: Final[int] = 8
+_VOLUME_SERIAL_TIMEOUT_S: Final[float] = 2.0
+_HALF_STEP_TOLERANCE: Final[float] = 0.15
 _UNSET: Final = object()
+
+
+def is_half_step_volume_value(volume: float | None) -> bool:
+    """Return True when a normalized `0.0..1.0` volume sits on a `.5%` (`0.005`) half-step."""
+    if volume is None or not math.isfinite(volume) or volume < 0.0 or volume > 1.0:
+        return False
+    scaled = volume * 200.0
+    nearest = math.floor(scaled + 0.5)
+    return (nearest & 1) == 1 and abs(scaled - nearest) < _HALF_STEP_TOLERANCE
+
+
+def _is_half_step_increment_pct(step_pct: float | None) -> bool:
+    """Return True when a percentage increment has a `.5` fractional part (e.g. `0.5%`)."""
+    if step_pct is None or not math.isfinite(step_pct) or step_pct <= 0.0:
+        return False
+    scaled = step_pct * 2.0
+    nearest = math.floor(scaled + 0.5)
+    return (nearest & 1) == 1 and abs(scaled - nearest) < _HALF_STEP_TOLERANCE
+
+
+def _entity_component_volume_step(hass: HomeAssistant, vol_target: str) -> float | None:
+    """Read `MediaPlayerEntity.volume_step` if exposed by HA's entity component."""
+    hass_data = getattr(hass, "data", None)
+    if not isinstance(hass_data, Mapping):
+        return None
+    comp = None
+    ent_comps = hass_data.get("entity_components")
+    if isinstance(ent_comps, Mapping):
+        comp = ent_comps.get("media_player")
+    if comp is None:
+        comp = hass_data.get("media_player")
+    get_entity = getattr(comp, "get_entity", None)
+    if not callable(get_entity):
+        return None
+    entity_obj = get_entity(vol_target)
+    raw_step = getattr(entity_obj, "volume_step", None) if entity_obj is not None else None
+    step_val = safe_opt_float(raw_step)
+    if step_val is None or step_val <= 0.0 or step_val >= 1.0:
+        return None
+    return step_val
+
+
+def resolve_volume_half_step_cap(
+    hass: HomeAssistant,
+    vol_target: str,
+    volume: float | None = None,
+) -> bool:
+    """Return True when `vol_target` exposes half-step (`0.5%` / `0.005`) volume capability."""
+    if not vol_target:
+        return False
+    vol_state = hass.states.get(vol_target)
+    if vol_state is not None and vol_state.state not in (STATE_UNAVAILABLE, STATE_UNKNOWN):
+        if vol_state.domain in ("number", "input_number"):
+            min_v = safe_float(vol_state.attributes.get("min"), 0.0)
+            max_v = safe_float(vol_state.attributes.get("max"), _DEFAULT_NUMBER_MAX)
+            step = safe_opt_float(vol_state.attributes.get("step"))
+            if (
+                step is not None
+                and max_v > min_v
+                and _is_half_step_increment_pct((step * 100.0) / (max_v - min_v))
+            ):
+                return True
+        elif vol_state.domain == "media_player":
+            ent_step = _entity_component_volume_step(hass, vol_target)
+            if ent_step is not None and _is_half_step_increment_pct(ent_step * 100.0):
+                return True
+
+    obs_vol = volume
+    if (
+        obs_vol is None
+        and vol_state is not None
+        and vol_state.domain == "media_player"
+        and vol_state.state not in (STATE_UNAVAILABLE, STATE_UNKNOWN)
+    ):
+        obs_vol = safe_opt_float(vol_state.attributes.get("volume_level"))
+
+    domain_data = peek_domain_data(hass)
+    if is_half_step_volume_value(obs_vol):
+        if (
+            domain_data is not None
+            and vol_target not in domain_data.half_step_volume_entities
+            and len(domain_data.half_step_volume_entities) < _MAX_HALF_STEP_ENTITIES
+        ):
+            domain_data.half_step_volume_entities.add(vol_target)
+        return True
+    return bool(
+        domain_data is not None and vol_target in domain_data.half_step_volume_entities
+    )
+
+
+def quantize_volume_pct(
+    volume: float | None, *, half_step: bool = False
+) -> int | float | None:
+    """Quantize a normalized `0.0..1.0` volume to `0..100` integer or `.0`/`.5` half-step."""
+    if volume is None or not math.isfinite(volume):
+        return None
+    clamped = max(0.0, min(1.0, volume))
+    if half_step:
+        half_units = max(0, min(200, math.floor(clamped * 200.0 + 0.5)))
+        return half_units * 0.5
+    return max(0, min(100, math.floor(clamped * 100.0 + 0.5)))
 
 
 def read_volume_from_target(
@@ -119,6 +231,50 @@ def _normalize_volume_action_token(action: str) -> str:
     return norm_action
 
 
+async def _async_dispatch_volume_service(
+    hass: HomeAssistant,
+    vol_target: str,
+    domain: str,
+    service: str,
+    svc_data: dict[str, Any],
+    *,
+    blocking: bool = False,
+    serialize: bool = False,
+) -> None:
+    if not serialize:
+        await hass.services.async_call(domain, service, svc_data, blocking=blocking)
+        return
+    domain_data = peek_domain_data(hass)
+    if domain_data is None:
+        await hass.services.async_call(domain, service, svc_data, blocking=True)
+        return
+    queued = domain_data.volume_target_queued.get(vol_target, 0)
+    if queued >= _MAX_QUEUED_VOLUME_CALLS:
+        _LOGGER.debug("Dropping excess queued volume call for '%s'", vol_target)
+        return
+    lock = domain_data.volume_target_locks.get(vol_target)
+    if lock is None:
+        if len(domain_data.volume_target_locks) >= _MAX_HALF_STEP_ENTITIES:
+            domain_data.volume_target_locks.clear()
+            domain_data.volume_target_queued.clear()
+        lock = asyncio.Lock()
+        domain_data.volume_target_locks[vol_target] = lock
+    domain_data.volume_target_queued[vol_target] = queued + 1
+    try:
+        async with lock:
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(
+                    hass.services.async_call(domain, service, svc_data, blocking=True),
+                    timeout=_VOLUME_SERIAL_TIMEOUT_S,
+                )
+    finally:
+        rem = domain_data.volume_target_queued.get(vol_target, 1) - 1
+        if rem > 0:
+            domain_data.volume_target_queued[vol_target] = rem
+        else:
+            domain_data.volume_target_queued.pop(vol_target, None)
+
+
 async def _async_execute_number_volume(
     hass: HomeAssistant,
     vol_target: str,
@@ -127,6 +283,7 @@ async def _async_execute_number_volume(
     resolved_lvl: float | None,
     *,
     blocking: bool = False,
+    serialize: bool = False,
 ) -> bool:
     target_domain = state_obj.domain if state_obj else vol_target.split(".", 1)[0]
     cur_val = (
@@ -158,11 +315,14 @@ async def _async_execute_number_volume(
     else:
         return False
 
-    await hass.services.async_call(
+    await _async_dispatch_volume_service(
+        hass,
+        vol_target,
         target_domain,
         "set_value",
         {ATTR_ENTITY_ID: vol_target, "value": round(new_val, 2)},
         blocking=blocking,
+        serialize=serialize,
     )
     return True
 
@@ -192,6 +352,7 @@ async def _async_execute_media_player_volume(
     resolved_lvl: float | None,
     *,
     blocking: bool = False,
+    serialize: bool = False,
 ) -> bool:
     can_set, can_mute, can_step = _parse_volume_feature_flags(state_obj)
     cur_lvl = (
@@ -228,7 +389,15 @@ async def _async_execute_media_player_volume(
 
     if not svc_name:
         return False
-    await hass.services.async_call("media_player", svc_name, svc_data, blocking=blocking)
+    await _async_dispatch_volume_service(
+        hass,
+        vol_target,
+        "media_player",
+        svc_name,
+        svc_data,
+        blocking=blocking,
+        serialize=serialize,
+    )
     return True
 
 
@@ -240,6 +409,7 @@ async def async_execute_volume_action(
     *,
     volume_pct: float | int | None = None,
     blocking: bool = False,
+    serialize: bool = False,
 ) -> bool:
     """Execute a volume action (`'set'`, `'up'`, `'down'`, `'mute'`) on `media_player`, `number`, or `input_number`."""
     if not vol_target:
@@ -251,11 +421,23 @@ async def async_execute_volume_action(
 
     if target_domain in ("number", "input_number"):
         return await _async_execute_number_volume(
-            hass, vol_target, state_obj, norm_action, resolved_lvl, blocking=blocking
+            hass,
+            vol_target,
+            state_obj,
+            norm_action,
+            resolved_lvl,
+            blocking=blocking,
+            serialize=serialize,
         )
     if target_domain == "media_player":
         return await _async_execute_media_player_volume(
-            hass, vol_target, state_obj, norm_action, resolved_lvl, blocking=blocking
+            hass,
+            vol_target,
+            state_obj,
+            norm_action,
+            resolved_lvl,
+            blocking=blocking,
+            serialize=serialize,
         )
     return False
 
@@ -578,6 +760,22 @@ def bind_coordinator_speaker_listener(coordinator: Any) -> None:
         ) and hasattr(coordinator, "sync_persisted_media_position"):
             coordinator.sync_persisted_media_position()
         _maybe_schedule_proactive_lyrics_push(coordinator, prev_lyr_key, new_state)
+        if is_volume_or_mute_changed(old_state, new_state):
+            domain_data = peek_domain_data(coordinator.hass)
+            was_known = bool(
+                domain_data is not None
+                and changed_eid in domain_data.half_step_volume_entities
+            )
+            learned_half = (
+                not was_known
+                and resolve_volume_half_step_cap(coordinator.hass, changed_eid)
+            )
+            coordinator.invalidate_domains(
+                "active_media",
+                persist=learned_half,
+                immediate=True,
+            )
+            return
         coordinator.async_notify_listeners()
 
     coordinator.replace_speaker_state_unsub(
