@@ -1694,7 +1694,7 @@ async def test_areas_telemetry_listeners_fallback_debounce_and_shortcuts(
         await hass.async_block_till_done()
         assert sc_spy.call_count == 2
 
-    # 4. Non-indexed Area listener fallback (lines 642-676, 686) & debounced slot push (lines 744-749)
+    # 4. Indexed Area listener & debounced slot push
     global_cfg[CONF_AREA_ILLUMINANCE_CONFIG] = {}
     register_entity(hass, "light.lr_fallback_lamp", platform="hue", area_id="living_room")
     hass.states.async_set("light.lr_fallback_lamp", "off", {})
@@ -1772,13 +1772,21 @@ async def test_areas_telemetry_listeners_fallback_debounce_and_shortcuts(
             assert coord.cached_area_payload is None
             assert coord.cached_media_payload is not None
 
-        # Empty Area with stopped index returns None from _build_active_area_listener (line 686)
+        # Empty Area still binds an O(1) indexed listener; unassigned coordinator returns None
         coord.async_set_active_area("empty_zone")
-        assert _build_active_area_listener(coord, lambda: None) is None
+        empty_unsub = _build_active_area_listener(coord, lambda: None)
+        assert callable(empty_unsub)
+        empty_unsub()
         bind_coordinator_area_listeners(coord)
         await hass.async_block_till_done()
 
-    idx.start()
+        coord.active_area_id = None
+        with patch(
+            "custom_components.latter.areas.telemetry.resolve_active_area_entry",
+            return_value=None,
+        ):
+            assert _build_active_area_listener(coord, lambda: None) is None
+
     assert await hass.config_entries.async_unload(entry.entry_id) is True
 
 

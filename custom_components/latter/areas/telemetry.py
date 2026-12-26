@@ -715,9 +715,6 @@ def _build_active_area_listener(
             )
         )
 
-    if not unsubs_area:
-        return None
-
     @callback
     def _unsub_area_all() -> None:
         for u in unsubs_area:

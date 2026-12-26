@@ -7,6 +7,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import MagicMock, patch
+from urllib.parse import quote
 
 from homeassistant.const import STATE_UNAVAILABLE
 from homeassistant.helpers import (
@@ -681,7 +682,9 @@ async def test_payload_device_system_catalog_online_and_edge_branches(
         original_name="Wi-Fi Signal",
     )
     hass.states.async_set("sensor.probe_node_wi_fi_signal", STATE_UNAVAILABLE)
-    probe_lookup = payload_mod._DeviceEntityLookup(hass, probe_dev.id)
+    probe_lookup = payload_mod._DeviceEntityLookup.for_device(
+        er.async_get(hass), probe_dev.id
+    )
     assert (
         payload_mod.is_coordinator_online_for_studio(
             hass, probe_coord, lookup=probe_lookup
@@ -834,7 +837,9 @@ async def test_payload_device_system_catalog_online_and_edge_branches(
     wall_coord.update_device_config(
         {
             **wall_coord.device_data,
+            "wallpaper_mode": "single",
             "wallpaper_source": DAY_NIGHT_SKY_PRESET_ID,
+            "screensaver_photo_mode": "single",
             "screensaver_photo_source": ss_preset,
         }
     )
@@ -842,7 +847,13 @@ async def test_payload_device_system_catalog_online_and_edge_branches(
         hass, wall_coord, include_catalog=True
     )
     assert wall_payload["wallpapers"] == []
-    assert f"src={DAY_NIGHT_SKY_PRESET_ID}" in wall_payload["live"]["active_wallpaper_thumb_url"]
-    assert f"src={ss_preset}" in wall_payload["live"]["active_screensaver_photo_thumb_url"]
+    assert (
+        f"src={quote(DAY_NIGHT_SKY_PRESET_ID, safe='')}"
+        in wall_payload["live"]["active_wallpaper_thumb_url"]
+    )
+    assert (
+        f"src={quote(ss_preset, safe='')}"
+        in wall_payload["live"]["active_screensaver_photo_thumb_url"]
+    )
 
     assert await hass.config_entries.async_unload(entry.entry_id) is True
