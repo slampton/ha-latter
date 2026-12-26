@@ -21,6 +21,7 @@ import {
   packLayoutToGrid,
   resizeTile,
   resolveDeviceGridDims,
+  resolveDeviceScreenPreview,
   resolveTileGridLayout,
   sanitizePinnedPageTitle,
   withExplicitLayout,
@@ -144,6 +145,8 @@ function createPinnedStoreHarness() {
       has_imu: false,
       is_round: false,
       screen_w: 720,
+      screen_h: 720,
+      corner_r: 0,
       grid_cols: 3,
       grid_rows: 3,
     },
@@ -179,6 +182,100 @@ describe("2D Pinned Tile-Grid Solver (utils/tile-grid.ts)", () => {
       cols: 3,
       rows: 3,
     });
+  });
+
+  it("computes true-aspect device screen preview geometry across round, square, watch, portrait, and landscape displays", () => {
+    // Desk 720x720 sharp square (3x3)
+    const desk = resolveDeviceScreenPreview({
+      is_round: false,
+      screen_w: 720,
+      screen_h: 720,
+      corner_r: 0,
+      grid_cols: 3,
+      grid_rows: 3,
+    });
+    assert.equal(desk.screenW, 720);
+    assert.equal(desk.screenH, 720);
+    assert.equal(desk.frameMaxWidthPx, 440);
+    assert.equal(desk.borderRadiusCss, "var(--studio-grid-bezel-flat-radius)");
+    assert.equal(desk.hasKnownDimensions, true);
+    assert.ok(desk.insetXPercent > 3 && desk.insetXPercent < 6);
+    assert.ok(desk.insetTopPercent > 12 && desk.insetTopPercent < 17);
+
+    // Pocket 466x466 round (2x3)
+    const pocket = resolveDeviceScreenPreview({
+      is_round: true,
+      screen_w: 466,
+      screen_h: 466,
+      corner_r: 233,
+      grid_cols: 2,
+      grid_rows: 3,
+    });
+    assert.equal(pocket.isRound, true);
+    assert.equal(pocket.screenW, 466);
+    assert.equal(pocket.screenH, 466);
+    assert.equal(pocket.frameMaxWidthPx, 460);
+    assert.equal(pocket.borderRadiusCss, "50%");
+    assert.equal(pocket.insetTopPercent, 19.0);
+    assert.equal(pocket.insetBottomPercent, 19.0);
+    assert.ok(pocket.insetXPercent > 12 && pocket.insetXPercent < 15);
+
+    // Wrist 410x502 portrait watch with curved corners (corner_r = 116)
+    const wrist = resolveDeviceScreenPreview({
+      is_round: false,
+      screen_w: 410,
+      screen_h: 502,
+      corner_r: 116,
+      grid_cols: 2,
+      grid_rows: 3,
+    });
+    assert.equal(wrist.screenW, 410);
+    assert.equal(wrist.screenH, 502);
+    assert.ok(wrist.frameMaxWidthPx < 370 && wrist.frameMaxWidthPx > 345);
+    assert.equal(wrist.borderRadiusCss, "28.29% / 23.11%");
+    assert.equal(wrist.insetBottomPercent, 15.5);
+
+    // Mobile 480x480 rounded square (corner_r = 76)
+    const mobile = resolveDeviceScreenPreview({
+      is_round: false,
+      screen_w: 480,
+      screen_h: 480,
+      corner_r: 76,
+      grid_cols: 2,
+      grid_rows: 3,
+    });
+    assert.equal(mobile.borderRadiusCss, "15.83% / 15.83%");
+    assert.equal(mobile.insetBottomPercent, 12.3);
+
+    // Remote 320x480 tall portrait (corner_r = 0)
+    const remote = resolveDeviceScreenPreview({
+      is_round: false,
+      screen_w: 320,
+      screen_h: 480,
+      corner_r: 0,
+      grid_cols: 2,
+      grid_rows: 3,
+    });
+    assert.ok(remote.frameMaxWidthPx < 305 && remote.frameMaxWidthPx >= 280);
+    assert.equal(remote.borderRadiusCss, "var(--studio-grid-bezel-flat-radius)");
+
+    // 7" Tablet 1024x600 landscape (4x3)
+    const tab7 = resolveDeviceScreenPreview({
+      is_round: false,
+      screen_w: 1024,
+      screen_h: 600,
+      corner_r: 0,
+      grid_cols: 4,
+      grid_rows: 3,
+    });
+    assert.equal(tab7.frameMaxWidthPx, 580);
+    assert.ok(tab7.insetXPercent > 2 && tab7.insetXPercent < 4);
+
+    // Pre-hello fallback without explicit dimensions
+    const fallback = resolveDeviceScreenPreview(undefined);
+    assert.equal(fallback.hasKnownDimensions, false);
+    assert.equal(fallback.screenW, 480);
+    assert.equal(fallback.screenH, 480);
   });
 
   it("sanitizes and normalizes per-page titles safely", () => {
@@ -445,6 +542,67 @@ describe("2D Pinned Tile-Grid Solver (utils/tile-grid.ts)", () => {
     assert.equal("col_span" in (dockNorm[0] ?? {}), false);
     assert.equal("row_span" in (dockNorm[0] ?? {}), false);
   });
+
+  it("shifts and prunes kind='page' jump tiles on deletePageAndShift and enforces kind='page' / read-only confirm rules", () => {
+    const items: ShortcutItem[] = [
+      {
+        kind: "page",
+        target: "1",
+        action: "",
+        label: "Jump P1",
+        icon: "mdi:folder-open",
+        confirm: false,
+        page: 0,
+        col: 0,
+        row: 0,
+      },
+      {
+        kind: "page",
+        target: "2",
+        action: "",
+        label: "Jump P2",
+        icon: "mdi:folder-open",
+        confirm: false,
+        page: 0,
+        col: 1,
+        row: 0,
+      },
+      makeTile("P1Tile", { page: 1, col: 0, row: 0 }),
+      makeTile("P2Tile", { page: 2, col: 0, row: 0 }),
+    ];
+
+    const afterDelete = deletePageAndShift(items, { "0": "Home", "1": "Mid", "2": "End" }, 1, 2, 3);
+    assert.deepEqual(
+      afterDelete.items.map((it) => [it.kind, it.target, it.label, it.page]),
+      [
+        ["page", "1", "Jump P2", 0],
+        ["entity", "light.p2tile", "P2Tile", 1],
+      ],
+    );
+    assert.deepEqual(afterDelete.pageTitles, { "0": "Home", "1": "End" });
+
+    // kind='page' allowed on Pinned, stripped on Dock; none/inspect force confirm=false
+    const mixedRaw = [
+      { kind: "page", target: "2", label: "Media", confirm: true, page: 0, col: 0, row: 0 },
+      { kind: "entity", target: "sensor.temp", action: "none", confirm: true },
+      { kind: "entity", target: "climate.main", action: "inspect", confirm: true },
+    ];
+    const pinnedNorm = normalizeShortcutArray(mixedRaw, false);
+    assert.equal(pinnedNorm.length, 3);
+    assert.equal(pinnedNorm[0]?.kind, "page");
+    assert.equal(pinnedNorm[0]?.target, "2");
+    assert.equal(pinnedNorm[0]?.confirm, false);
+    assert.equal(pinnedNorm[1]?.action, "none");
+    assert.equal(pinnedNorm[1]?.confirm, false);
+    assert.equal(pinnedNorm[2]?.action, "inspect");
+    assert.equal(pinnedNorm[2]?.confirm, false);
+
+    const dockNorm = normalizeShortcutArray(mixedRaw, true);
+    assert.equal(dockNorm.some((it) => it.kind === "page"), false);
+    assert.equal(dockNorm.length, 2);
+    assert.equal(dockNorm[0]?.confirm, false);
+    assert.equal(dockNorm[1]?.confirm, false);
+  });
 });
 
 describe("Studio Pinned Grid Controller Operations (shortcuts-ops.ts)", () => {
@@ -522,5 +680,40 @@ describe("Studio Pinned Grid Controller Operations (shortcuts-ops.ts)", () => {
     assert.equal(remaining.length, 1);
     assert.equal(remaining[0]?.label, "Evening Focus");
     assert.equal(remaining[0]?.page, 0);
+
+    // Save a Page jump tile and read-only sensor tile via Shortcut Modal
+    store.pinnedExtraPages = 1;
+    store.entity.openShortcutModal("pinned_items", null, { page: 0, col: 1, row: 0 });
+    store.shortcutModal = {
+      ...store.shortcutModal,
+      kind: "page",
+      pageTarget: 1,
+      label: "Go Media",
+      icon: "mdi:folder-open",
+    };
+    store.entity.saveShortcutModal();
+    await store.entity.flushDeviceBucket("sub_desk");
+    const withPageJump = store.entity.getPinnedItems();
+    assert.equal(withPageJump.at(-1)?.kind, "page");
+    assert.equal(withPageJump.at(-1)?.target, "1");
+    assert.equal(withPageJump.at(-1)?.action, "");
+    assert.equal(withPageJump.at(-1)?.confirm, false);
+
+    store.entity.openShortcutModal("pinned_items", null, { page: 0, col: 2, row: 0 });
+    store.shortcutModal = {
+      ...store.shortcutModal,
+      kind: "entity",
+      entityTarget: "sensor.harbor_temp",
+      action: "none",
+      confirm: true,
+      label: "Harbor Temp",
+    };
+    store.entity.saveShortcutModal();
+    await store.entity.flushDeviceBucket("sub_desk");
+    const withSensor = store.entity.getPinnedItems();
+    assert.equal(withSensor.at(-1)?.kind, "entity");
+    assert.equal(withSensor.at(-1)?.action, "none");
+    assert.equal(withSensor.at(-1)?.confirm, false);
+    assert.ok(renderPinnedGridEditor(store));
   });
 });

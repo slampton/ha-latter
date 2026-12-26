@@ -302,9 +302,42 @@ export function renderShortcutDialog(store: StudioStore): TemplateResult {
   }
 
   const isRouteTab = scModal.kind === "route";
+  const isPageTab = !scIsDock && scModal.kind === "page";
+  const isEntityTab = !isRouteTab && !isPageTab;
+
+  const pinnedDims = !scIsDock ? resolveDeviceGridDims(devCaps) : null;
+  const pinnedItemsList = !scIsDock ? store.entity.getPinnedItems() : [];
+  const pinnedPageTitles = !scIsDock ? store.entity.getPinnedPageTitles() : {};
+  const pinnedResolved =
+    pinnedDims !== null
+      ? resolveTileGridLayout(pinnedItemsList, pinnedDims.cols, pinnedDims.rows)
+      : null;
+  const pinnedTitleKeys = Object.keys(pinnedPageTitles);
+  const pinnedMaxTitlePage = pinnedTitleKeys.reduce((m, k) => Math.max(m, Number(k) || 0), 0);
+  const pinnedBasePages = Math.max(
+    1,
+    pinnedResolved?.pageCount ?? 1,
+    pinnedTitleKeys.length > 0 ? pinnedMaxTitlePage + 1 : 1,
+  );
+  const pinnedTotalPages = !scIsDock
+    ? Math.min(
+        MAX_PINNED_GRID_PAGES,
+        Math.max(
+          pinnedBasePages + Math.max(0, store.pinnedExtraPages),
+          scModal.tilePage + 1,
+          scModal.pageTarget + 1,
+        ),
+      )
+    : 1;
+  const pinnedPageOptions = Array.from({ length: pinnedTotalPages }, (_, idx) => idx);
+  const effectivePageTarget = Math.max(
+    0,
+    Math.min(pinnedTotalPages - 1, Math.trunc(scModal.pageTarget || 0)),
+  );
+
   const allShortcutEntities = store.state?.catalog?.shortcut_entities ?? EMPTY_SHORTCUT_ENTITIES;
-  const availableDomains = !isRouteTab ? getMemoizedAvailableDomains(allShortcutEntities) : [];
-  const comboboxOptions: ComboboxOptionItem[] = !isRouteTab
+  const availableDomains = isEntityTab ? getMemoizedAvailableDomains(allShortcutEntities) : [];
+  const comboboxOptions: ComboboxOptionItem[] = isEntityTab
     ? getMemoizedShortcutEntityOptions(
         allShortcutEntities,
         scModal.entityDomainFilter,
@@ -313,13 +346,13 @@ export function renderShortcutDialog(store: StudioStore): TemplateResult {
     : [];
 
   const selectedEntityObj =
-    !isRouteTab && scModal.entityTarget
+    isEntityTab && scModal.entityTarget
       ? allShortcutEntities.find((e) => e.id === scModal.entityTarget) || null
       : null;
   const selectedEntityDomain = selectedEntityObj
     ? selectedEntityObj.domain
     : scModal.entityTarget.split(".", 1)[0] || "";
-  const availableEntityActions = !isRouteTab
+  const availableEntityActions = isEntityTab
     ? SHORTCUT_DOMAIN_ACTIONS[selectedEntityDomain] || []
     : [];
 
@@ -330,15 +363,18 @@ export function renderShortcutDialog(store: StudioStore): TemplateResult {
     availableRoutes.find((r) => r.token === effectiveRouteTarget) ||
     SHORTCUT_ROUTES_CATALOG.find((r) => r.token === effectiveRouteTarget);
 
-  const autoDefaultLabel =
-    isRouteTab
-      ? selectedRouteSpec?.label || store.t("dialogs.sc_default_shortcut")
+  const autoDefaultLabel = isRouteTab
+    ? selectedRouteSpec?.label || store.t("dialogs.sc_default_shortcut")
+    : isPageTab
+      ? pinnedPageTitles[String(effectivePageTarget)] ||
+        store.t("dialogs.pinned_page_slot", { page: effectivePageTarget + 1 })
       : selectedEntityObj?.name ||
         scModal.entityTarget ||
         store.t("dialogs.sc_default_entity_action");
-  const autoDefaultIcon =
-    isRouteTab
-      ? ROUTE_PREVIEW_ICONS[effectiveRouteTarget] || "mdi:apps"
+  const autoDefaultIcon = isRouteTab
+    ? ROUTE_PREVIEW_ICONS[effectiveRouteTarget] || "mdi:apps"
+    : isPageTab
+      ? "mdi:folder-open"
       : selectedEntityObj?.icon || "mdi:flash";
 
   const iconDebounceEntry = iconSearchDebounceByStore.get(store);
@@ -387,7 +423,14 @@ export function renderShortcutDialog(store: StudioStore): TemplateResult {
     store.host.requestUpdate();
   };
 
-  const setShortcutKind = (nextKind: "route" | "entity", focusTabEl?: HTMLElement | null): void => {
+  const tabOrder: ReadonlyArray<"route" | "entity" | "page"> = scIsDock
+    ? ["route", "entity"]
+    : ["route", "entity", "page"];
+
+  const setShortcutKind = (
+    nextKind: "route" | "entity" | "page",
+    focusTabEl?: HTMLElement | null,
+  ): void => {
     store.shortcutModal = { ...store.shortcutModal, kind: nextKind };
     store.host.requestUpdate();
     if (focusTabEl) {
@@ -407,18 +450,20 @@ export function renderShortcutDialog(store: StudioStore): TemplateResult {
       return;
     }
     ev.preventDefault();
-    let nextKind: "route" | "entity";
+    const curIdx = Math.max(0, tabOrder.indexOf(scModal.kind));
+    let nextIdx = curIdx;
     if (ev.key === "Home") {
-      nextKind = "route";
+      nextIdx = 0;
     } else if (ev.key === "End") {
-      nextKind = "entity";
+      nextIdx = tabOrder.length - 1;
+    } else if (ev.key === "ArrowRight") {
+      nextIdx = (curIdx + 1) % tabOrder.length;
     } else {
-      nextKind = scModal.kind === "route" ? "entity" : "route";
+      nextIdx = (curIdx - 1 + tabOrder.length) % tabOrder.length;
     }
+    const nextKind = tabOrder[nextIdx] ?? "route";
     const tablist = (ev.currentTarget as HTMLElement).parentElement;
-    const targetBtn = tablist?.querySelector(
-      nextKind === "route" ? "#shortcut-tab-route" : "#shortcut-tab-entity",
-    ) as HTMLElement | null;
+    const targetBtn = tablist?.querySelector(`#shortcut-tab-${nextKind}`) as HTMLElement | null;
     setShortcutKind(nextKind, targetBtn);
   };
 
@@ -458,21 +503,40 @@ export function renderShortcutDialog(store: StudioStore): TemplateResult {
           type="button"
           id="shortcut-tab-entity"
           role="tab"
-          aria-selected=${!isRouteTab ? "true" : "false"}
+          aria-selected=${isEntityTab ? "true" : "false"}
           aria-controls="shortcut-tabpanel"
-          tabindex=${!isRouteTab ? "0" : "-1"}
+          tabindex=${isEntityTab ? "0" : "-1"}
           @click=${() => setShortcutKind("entity")}
           @keydown=${onTypeTabKeyDown}
-          class="scope-tab ${!isRouteTab ? "active" : ""}"
+          class="scope-tab ${isEntityTab ? "active" : ""}"
         >
           ${store.t("dialogs.sc_tab_entity")}
         </button>
+        ${!scIsDock
+          ? html`<button
+              type="button"
+              id="shortcut-tab-page"
+              role="tab"
+              aria-selected=${isPageTab ? "true" : "false"}
+              aria-controls="shortcut-tabpanel"
+              tabindex=${isPageTab ? "0" : "-1"}
+              @click=${() => setShortcutKind("page")}
+              @keydown=${onTypeTabKeyDown}
+              class="scope-tab ${isPageTab ? "active" : ""}"
+            >
+              ${store.t("dialogs.sc_tab_page")}
+            </button>`
+          : nothing}
       </div>
 
       <div
         id="shortcut-tabpanel"
         role="tabpanel"
-        aria-labelledby=${isRouteTab ? "shortcut-tab-route" : "shortcut-tab-entity"}
+        aria-labelledby=${isRouteTab
+          ? "shortcut-tab-route"
+          : isPageTab
+            ? "shortcut-tab-page"
+            : "shortcut-tab-entity"}
         class="stack"
       >
         ${isRouteTab
@@ -505,7 +569,47 @@ export function renderShortcutDialog(store: StudioStore): TemplateResult {
                 )}
               </select>
             </div>`
-          : html`<div class="stacked-field">
+          : isPageTab
+            ? html`<div class="stacked-field">
+                <label for="shortcut-page-target-select">
+                  ${store.t("dialogs.sc_target_page_label")}
+                </label>
+                <select
+                  id="shortcut-page-target-select"
+                  .value=${live(String(effectivePageTarget))}
+                  @change=${(ev: Event) => {
+                    const nextTarget = Math.max(
+                      0,
+                      Math.min(
+                        pinnedTotalPages - 1,
+                        Number((ev.currentTarget as HTMLSelectElement).value) || 0,
+                      ),
+                    );
+                    store.shortcutModal = {
+                      ...store.shortcutModal,
+                      pageTarget: nextTarget,
+                    };
+                    store.host.requestUpdate();
+                  }}
+                >
+                  ${pinnedPageOptions.map((pIdx) => {
+                    const customTitle = pinnedPageTitles[String(pIdx)];
+                    const optLabel = customTitle
+                      ? store.t("dialogs.sc_page_titled_option", {
+                          page: pIdx + 1,
+                          title: customTitle,
+                        })
+                      : store.t("dialogs.pinned_page_slot", { page: pIdx + 1 });
+                    return html`<option
+                      value=${String(pIdx)}
+                      .selected=${live(pIdx === effectivePageTarget)}
+                    >
+                      ${optLabel}
+                    </option>`;
+                  })}
+                </select>
+              </div>`
+            : html`<div class="stacked-field">
                 <label for="shortcut-domain-filter">
                   ${store.t("dialogs.sc_domain_filter")}
                 </label>
@@ -527,6 +631,8 @@ export function renderShortcutDialog(store: StudioStore): TemplateResult {
                       entityDomainFilter: nextDom,
                       entityTarget: keepEnt,
                       action: nextAct,
+                      confirm:
+                        nextAct === "none" || nextAct === "inspect" ? false : scModal.confirm,
                     };
                     store.host.requestUpdate();
                   }}
@@ -567,6 +673,8 @@ export function renderShortcutDialog(store: StudioStore): TemplateResult {
                       ...store.shortcutModal,
                       entityTarget: nextEnt,
                       action: nextAct,
+                      confirm:
+                        nextAct === "none" || nextAct === "inspect" ? false : scModal.confirm,
                     };
                     store.host.requestUpdate();
                   },
@@ -580,9 +688,12 @@ export function renderShortcutDialog(store: StudioStore): TemplateResult {
                   id="shortcut-action-select"
                   .value=${live(scModal.action)}
                   @change=${(ev: Event) => {
+                    const nextAct = (ev.currentTarget as HTMLSelectElement).value;
                     store.shortcutModal = {
                       ...store.shortcutModal,
-                      action: (ev.currentTarget as HTMLSelectElement).value,
+                      action: nextAct,
+                      confirm:
+                        nextAct === "none" || nextAct === "inspect" ? false : scModal.confirm,
                     };
                     store.host.requestUpdate();
                   }}
@@ -597,18 +708,20 @@ export function renderShortcutDialog(store: StudioStore): TemplateResult {
                   )}
                 </select>
               </div>
-              ${renderSwitchRow({
-                id: "shortcut-confirm-switch",
-                label: store.t("dialogs.sc_confirm_label"),
-                description: scIsDock
-                  ? store.t("dialogs.sc_confirm_dock_desc")
-                  : store.t("dialogs.sc_confirm_pinned_desc"),
-                checked: scModal.confirm,
-                onChange: (checked) => {
-                  store.shortcutModal = { ...store.shortcutModal, confirm: checked };
-                  store.host.requestUpdate();
-                },
-              })}`}
+              ${scModal.action === "none" || scModal.action === "inspect"
+                ? nothing
+                : renderSwitchRow({
+                    id: "shortcut-confirm-switch",
+                    label: store.t("dialogs.sc_confirm_label"),
+                    description: scIsDock
+                      ? store.t("dialogs.sc_confirm_dock_desc")
+                      : store.t("dialogs.sc_confirm_pinned_desc"),
+                    checked: scModal.confirm,
+                    onChange: (checked) => {
+                      store.shortcutModal = { ...store.shortcutModal, confirm: checked };
+                      store.host.requestUpdate();
+                    },
+                  })}`}
       </div>
 
       <div class="stacked-field">
@@ -824,26 +937,13 @@ export function renderShortcutDialog(store: StudioStore): TemplateResult {
         </div>
       </div>
 
-      ${!scIsDock
+      ${!scIsDock && pinnedDims !== null && pinnedResolved !== null
         ? (() => {
-            const dims = resolveDeviceGridDims(devCaps);
-            const pinnedItems = store.entity.getPinnedItems();
-            const pageTitles = store.entity.getPinnedPageTitles();
-            const resolved = resolveTileGridLayout(pinnedItems, dims.cols, dims.rows);
-            const titleKeys = Object.keys(pageTitles);
-            const maxTitlePage = titleKeys.reduce((m, k) => Math.max(m, Number(k) || 0), 0);
-            const basePages = Math.max(
-              1,
-              resolved.pageCount,
-              titleKeys.length > 0 ? maxTitlePage + 1 : 1,
-            );
-            const totalPages = Math.min(
-              MAX_PINNED_GRID_PAGES,
-              Math.max(
-                basePages + Math.max(0, store.pinnedExtraPages),
-                scModal.tilePage + 1,
-              ),
-            );
+            const dims = pinnedDims;
+            const pageTitles = pinnedPageTitles;
+            const resolved = pinnedResolved;
+            const basePages = pinnedBasePages;
+            const totalPages = pinnedTotalPages;
             const selectedCs = Math.max(1, Math.min(dims.cols, scModal.tileColSpan || 1));
             const selectedRs = Math.max(1, Math.min(dims.rows, scModal.tileRowSpan || 1));
             const hoverSpan = hoveredSpanByStore.get(store) ?? null;
@@ -890,7 +990,7 @@ export function renderShortcutDialog(store: StudioStore): TemplateResult {
                 matrixCells.push({ w, h });
               }
             }
-            const pageOptions = Array.from({ length: totalPages }, (_, idx) => idx);
+            const pageOptions = pinnedPageOptions;
 
             return html`<div class="shortcut-tile-layout">
               <span class="field-label">${store.t("dialogs.sc_tile_layout_label")}</span>

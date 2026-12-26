@@ -25,6 +25,7 @@ from ..areas.catalogs import (
     get_area_entities,
     get_areas_summary,
     get_home_wide_entities,
+    get_single_entity_slot,
 )
 from ..const import (
     ALL_RPC_METHODS,
@@ -860,6 +861,30 @@ class LatterRpcDispatcher:
         domain_filter = str(data.get("domain_filter") or "").strip()
         local_speaker = coord.local_speaker
 
+        if mode == "entity":
+            entity_id = domain_filter.lower()
+            configured_entities = {
+                str(sc.get("target") or "").strip().lower()
+                for sc_list in (coord.pinned_items, coord.dock_items)
+                for sc in sc_list
+                if sc.get("kind") == "entity"
+            }
+            if not entity_id or entity_id not in configured_entities:
+                return
+            items = get_single_entity_slot(self.hass, entity_id)
+            await async_push_browse_slots(
+                hass=self.hass,
+                coord=coord,
+                mode="area_entity",
+                page=1,
+                page_size=1,
+                items=items,
+                is_area_slots=True,
+                req_id=req_id,
+                area_id="",
+            )
+            return
+
         if area_id and area_id != coord.active_area_id:
             coord.async_set_active_area(
                 area_id, handoff_media=False, sync_device_registry=False
@@ -1118,6 +1143,8 @@ class LatterRpcDispatcher:
         raw_action_wire = str(data.get("action") or "").strip()
         entity_id = raw_entity_id.lower()
         action = raw_action_wire.lower()
+        if action in ("none", "inspect"):
+            return
         code = unwrap_rpc_pin_code(
             coord,
             raw_entity_id,

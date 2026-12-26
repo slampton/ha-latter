@@ -24,6 +24,7 @@ from ..protocol_policy import (
     pinned_page_title_records,
     resolve_shortcut_entity_icon,
     resolve_shortcut_live_state,
+    resolve_shortcut_value_text,
     shortcut_records,
 )
 from ..protocol_specs import (
@@ -49,11 +50,12 @@ def resolve_shortcut_wire_items(
     resolved: list[dict[str, Any]] = []
     for item in items[:max_len]:
         grid_extras = {k: item[k] for k in grid_keys if k in item}
-        if item.get("kind") == "route":
+        kind = str(item.get("kind") or "")
+        if kind in ("route", "page"):
             resolved.append(
                 {
-                    "kind": "route",
-                    "target": item["target"],
+                    "kind": kind,
+                    "target": str(item.get("target") or ""),
                     "action": "",
                     "label": item.get("label") or "",
                     "icon": item.get("icon") or "",
@@ -61,6 +63,7 @@ def resolve_shortcut_wire_items(
                     "state": -1,
                     "badge_style": str(item.get("badge_style") or ""),
                     "accent": str(item.get("accent") or ""),
+                    "value_text": "",
                     **grid_extras,
                 }
             )
@@ -85,6 +88,16 @@ def resolve_shortcut_wire_items(
             ),
             state=str(raw_state or ""),
         )
+        value_text = (
+            resolve_shortcut_value_text(
+                domain,
+                raw_state,
+                st.attributes,
+                unit=str(st.attributes.get("unit_of_measurement") or ""),
+            )
+            if st is not None
+            else ""
+        )
         resolved.append(
             {
                 "kind": "entity",
@@ -96,6 +109,7 @@ def resolve_shortcut_wire_items(
                 "state": live_state,
                 "badge_style": str(item.get("badge_style") or ""),
                 "accent": str(item.get("accent") or ""),
+                "value_text": value_text,
                 **grid_extras,
             }
         )

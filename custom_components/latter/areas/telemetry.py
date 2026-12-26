@@ -765,6 +765,20 @@ def _build_active_area_listener(
     return unsub_fn
 
 
+_SHORTCUT_WATCHED_ATTRS: Final[tuple[str, ...]] = (
+    "icon",
+    "brightness",
+    "current_position",
+    "percentage",
+    "temperature",
+    "current_temperature",
+    "target_temp_low",
+    "target_temp_high",
+    "unit_of_measurement",
+    "device_class",
+)
+
+
 def _build_shortcuts_listener(coordinator: Any) -> Callable[[], None] | None:
     tracked_shortcuts: list[str] = []
     for sc_list in (coordinator.dock_items, coordinator.pinned_items):
@@ -786,7 +800,10 @@ def _build_shortcuts_listener(coordinator: Any) -> Callable[[], None] | None:
             old_st is not None
             and new_st is not None
             and old_st.state == new_st.state
-            and old_st.attributes.get("icon") == new_st.attributes.get("icon")
+            and all(
+                old_st.attributes.get(attr) == new_st.attributes.get(attr)
+                for attr in _SHORTCUT_WATCHED_ATTRS
+            )
             and resolve_entity_display_name(None, old_st.entity_id, old_st)
             == resolve_entity_display_name(None, new_st.entity_id, new_st)
         ):

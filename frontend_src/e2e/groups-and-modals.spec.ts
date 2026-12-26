@@ -288,6 +288,10 @@ test.describe("Device Groups, Non-Detaching DND & WAI-ARIA Modals E2E", () => {
       await expect(appModal).toBeVisible();
       await expect(appModal).toHaveClass(/grid-editor-dialog/);
       await expect(appModal.locator(".pinned-grid-dims-chip")).toContainText("3 × 3");
+      await expect(appModal.locator(".pinned-screen-caption")).toContainText("720 × 720");
+      const deskScreenBox = await appModal.locator("#pinned-device-screen").boundingBox();
+      expect(deskScreenBox).not.toBeNull();
+      expect(Math.abs((deskScreenBox?.width ?? 0) - (deskScreenBox?.height ?? 0))).toBeLessThanOrEqual(2);
       await expect(appModal.locator(".pinned-grid-empty-cell")).toHaveCount(9);
 
       // 2. Click empty cell (col=0, row=0) -> opens Shortcut Modal with Tile layout section
@@ -311,6 +315,7 @@ test.describe("Device Groups, Non-Detaching DND & WAI-ARIA Modals E2E", () => {
       await expect(appModal).toBeVisible();
       const placedTile = appModal.locator(".pinned-grid-tile").first();
       await expect(placedTile).toBeVisible();
+      await expect(placedTile).toHaveClass(/tile-layout-wide/);
       await expect(placedTile).toContainText("Harbor Lights");
       await expect(placedTile.locator(".pinned-tile-span-badge")).toContainText("2×1");
       await expect(appModal.locator(".pinned-grid-empty-cell")).toHaveCount(7);
@@ -320,12 +325,14 @@ test.describe("Device Groups, Non-Detaching DND & WAI-ARIA Modals E2E", () => {
       await titleInput.fill("Harbor Area");
       await titleInput.press("Enter");
       await expect(appModal.locator("#pinned-page-tab-0")).toContainText("Harbor Area");
+      await expect(appModal.locator(".pinned-screen-title")).toContainText("Harbor Area");
 
       // 4. Keyboard move (`ArrowRight`: col 0 -> 1) and resize (`Shift+ArrowDown`: 2×1 -> 2×2)
       await placedTile.focus();
       await placedTile.press("ArrowRight");
       await expect(placedTile).toHaveAttribute("aria-label", /row 1 column 2/i);
       await placedTile.press("Shift+ArrowDown");
+      await expect(placedTile).toHaveClass(/tile-layout-hero/);
       await expect(placedTile.locator(".pinned-tile-span-badge")).toContainText("2×2");
       await expect(appModal.locator(".pinned-grid-empty-cell")).toHaveCount(5);
 
@@ -339,13 +346,40 @@ test.describe("Device Groups, Non-Detaching DND & WAI-ARIA Modals E2E", () => {
         `Pinned Visual Tile-Grid Editor (${themeLabel})`,
       );
 
-      // 5. Add Page 2, switch back to Page 1, and delete Page 1 via confirmation dialog
+      // 5. Add Page 2, switch back to Page 1, add a Page jump tile + read-only sensor tile,
+      //    then delete Page 1 via confirmation dialog
       await appModal.locator("#btn-pinned-add-page").click();
       await expect(appModal.locator("#pinned-page-tab-1")).toHaveAttribute(
         "aria-selected",
         "true",
       );
       await appModal.locator("#pinned-page-tab-0").click();
+
+      // Add a Page jump tile targeting Page 2 on cell (0, 2)
+      await appModal.locator('.pinned-grid-empty-cell[data-grid-cell="0,2"]').click();
+      await expect(scModal).toBeVisible();
+      await expect(scModal.locator("#shortcut-tab-page")).toBeVisible();
+      await scModal.locator("#shortcut-tab-page").click();
+      await expect(scModal.locator("#shortcut-page-target-select")).toBeVisible();
+      await scModal.locator("#shortcut-page-target-select").selectOption("1");
+      await scModal.locator("#shortcut-label-input").fill("Go Page 2");
+      await scModal.locator("#shortcut-save-btn").click();
+      await expect(scModal).toBeHidden();
+      await expect(appModal.locator(".pinned-grid-tile").filter({ hasText: "Go Page 2" })).toBeVisible();
+
+      // Add a read-only sensor tile on cell (1, 2): Confirm switch hides and live value renders on tile
+      await appModal.locator('.pinned-grid-empty-cell[data-grid-cell="1,2"]').click();
+      await expect(scModal).toBeVisible();
+      await scModal.locator("#shortcut-tab-entity").click();
+      await scModal.locator("#shortcut-domain-filter").selectOption("sensor");
+      await expect(scModal.locator("#shortcut-action-select")).toHaveValue("none");
+      await expect(scModal.locator("#shortcut-confirm-switch")).toHaveCount(0);
+      await scModal.locator("#shortcut-save-btn").click();
+      await expect(scModal).toBeHidden();
+      const sensorTile = appModal.locator(".pinned-grid-tile").filter({ hasText: "Harbor Temperature" });
+      await expect(sensorTile).toBeVisible();
+      await expect(sensorTile).toContainText("72.4 °F");
+
       await appModal.locator("#btn-pinned-delete-page").click();
 
       const confirmModal = page.locator("#latter-confirm-modal");
@@ -365,6 +399,47 @@ test.describe("Device Groups, Non-Detaching DND & WAI-ARIA Modals E2E", () => {
           }),
         )
         .toBe(true);
+    }
+
+    // 6. Verify proportional round (Pocket 466×466) & portrait watch (Wrist 410×502) screen frames
+    for (const check of [
+      {
+        subentryId: "sub_pocket",
+        caption: "466 × 466",
+        expectRound: true,
+        checkBox: (b: { width: number; height: number }) => {
+          expect(Math.abs(b.width - b.height)).toBeLessThanOrEqual(2);
+        },
+      },
+      {
+        subentryId: "sub_wrist",
+        caption: "410 × 502",
+        expectRound: false,
+        checkBox: (b: { width: number; height: number }) => {
+          expect(b.height).toBeGreaterThan(b.width * 1.15);
+        },
+      },
+    ]) {
+      await mountStudio(page, { path: `/latter/devices/${check.subentryId}/interface` });
+      await page
+        .locator("#dock-shortcuts-container .dock-row")
+        .filter({ hasText: "Pinned" })
+        .getByRole("button", { name: "Configure" })
+        .click();
+      const modal = page.locator("#latter-app-config-modal");
+      const screen = modal.locator("#pinned-device-screen");
+      await expect(screen).toBeVisible();
+      if (check.expectRound) {
+        await expect(screen).toHaveClass(/is-round/);
+      } else {
+        await expect(screen).not.toHaveClass(/is-round/);
+      }
+      await expect(modal.locator(".pinned-screen-caption")).toContainText(check.caption);
+      const box = await screen.boundingBox();
+      expect(box).not.toBeNull();
+      check.checkBox(box!);
+      await expectZeroAxeViolations(page, `Pinned screen preview (${check.subentryId})`);
+      await modal.locator("#app-config-done-btn").click();
     }
   });
 

@@ -172,8 +172,19 @@ export const TOKEN_STYLES = css`
     --studio-dropzone-bg: color-mix(in srgb, var(--studio-primary) 6%, var(--studio-input-bg));
     /* Visual tile-grid page editor tokens (D-086) */
     --studio-grid-dialog-width: min(740px, calc(100vw - 32px));
-    --studio-grid-canvas-max-w: 580px;
-    --studio-grid-cell-min-h: 92px;
+    --studio-grid-bezel-w: 6px;
+    --studio-grid-bezel-flat-radius: 6px;
+    --studio-grid-bezel-border: #2b3038;
+    --studio-grid-bezel-shadow: 0 4px 16px rgba(0, 0, 0, 0.14);
+    --studio-grid-screen-bg: var(--studio-surface-alt);
+    --studio-grid-home-bar-w: 56px;
+    --studio-grid-home-bar-h: 4px;
+    --studio-grid-pip-size: 5px;
+    --studio-grid-pip-active: var(--studio-primary);
+    --studio-grid-pip-inactive: var(--studio-divider);
+    --studio-grid-tile-gap: 6px;
+    --studio-grid-tile-badge-hero: 40px;
+    --studio-grid-tile-badge-compact: 26px;
     --studio-grid-tile-action-size: 32px;
     --studio-grid-resize-size: 32px;
     --studio-grid-resize-grip: 10px;
@@ -183,7 +194,6 @@ export const TOKEN_STYLES = css`
     --studio-grid-ghost-valid-border: var(--studio-primary);
     --studio-grid-ghost-invalid-bg: color-mix(in srgb, var(--studio-error) 18%, transparent);
     --studio-grid-ghost-invalid-border: var(--studio-error);
-    --studio-grid-round-ring: color-mix(in srgb, var(--studio-text-secondary) 28%, transparent);
     --studio-grid-empty-hover-bg: color-mix(in srgb, var(--studio-primary) 8%, var(--studio-input-bg));
     --studio-span-cell-size: 32px;
     --studio-span-cell-radius: 6px;
@@ -315,6 +325,8 @@ export const TOKEN_STYLES = css`
     --studio-accent-dot-green: #4ade80;
     --studio-accent-dot-red: #f87171;
     --studio-accent-dot-orange: #fb923c;
+    --studio-grid-bezel-border: #464e59;
+    --studio-grid-bezel-shadow: 0 6px 20px rgba(0, 0, 0, 0.4);
 
     --studio-switch-track: var(--ha-switch-background-color, var(--ha-color-fill-disabled-quiet-resting, #202020));
     --studio-switch-border: var(--ha-switch-border-color, var(--ha-color-border-neutral-normal, #7a7a7a));
@@ -500,6 +512,12 @@ export const FORCED_COLORS_STYLES = css`
     dialog.studio-dialog,
     .toast {
       border: 2px solid CanvasText;
+    }
+    .pinned-device-screen {
+      border-color: CanvasText;
+    }
+    .pinned-screen-pip.active {
+      background: Highlight;
     }
     .btn,
     .btn-icon {

@@ -14,6 +14,7 @@ import {
   PINNED_PAGE_TITLE_MAX,
   SHORTCUT_ROUTES_CATALOG,
 } from "../../constants.js";
+import { formatHaEntityState } from "../../i18n/index.js";
 import { focusSafe, html, nothing, repeat, type TemplateResult } from "../../lib/lit.js";
 import { ROUTE_PREVIEW_ICONS, shortcutActionLabel } from "../../mdi-catalog.js";
 import { computePinnedTotalPages } from "../../state/shortcuts-ops.js";
@@ -27,7 +28,7 @@ import {
   type ResolvedGridTile,
   type ResolvedTileGridLayout,
   resizeTile,
-  resolveDeviceGridDims,
+  resolveDeviceScreenPreview,
   resolveTileGridLayout,
   sanitizePinnedPageTitle,
 } from "../../utils/tile-grid.js";
@@ -141,36 +142,77 @@ function clampInt(val: number, lo: number, hi: number): number {
   return Math.max(lo, Math.min(hi, val));
 }
 
+function formatPinnedEntityLivePreview(
+  store: StudioStore,
+  entityId: string,
+): string {
+  const stObj = store.hass?.states?.[entityId];
+  if (!stObj) return "";
+  const stLow = String(stObj.state || "").trim().toLowerCase();
+  if (!stLow || stLow === "unknown" || stLow === "unavailable") return "";
+  const formatted = formatHaEntityState(store.hass, entityId);
+  return formatted && formatted !== "—" ? formatted : "";
+}
+
 function resolveTilePresentation(
+  store: StudioStore,
   item: ShortcutItem,
   routeSpecMap: ReadonlyMap<string, (typeof SHORTCUT_ROUTES_CATALOG)[number]>,
   shortcutEntityMap: ReadonlyMap<string, { id: string; name: string; icon: string }>,
-): { displayTitle: string; shortMeta: string; iconSlug: string } {
+  pageTitles: Readonly<Record<string, string>>,
+): { displayTitle: string; shortMeta: string; liveValue: string; iconSlug: string } {
   if (item.kind === "route") {
     const spec = routeSpecMap.get(item.target);
     return {
       displayTitle: item.label || spec?.label || item.target,
       shortMeta: spec?.group || item.target,
+      liveValue: "",
       iconSlug: item.icon || ROUTE_PREVIEW_ICONS[item.target] || "mdi:apps",
+    };
+  }
+  if (item.kind === "page") {
+    const parsedIdx = Number(item.target);
+    const pageNum = Number.isInteger(parsedIdx) && parsedIdx >= 0 ? parsedIdx + 1 : 1;
+    const customTitle =
+      Number.isInteger(parsedIdx) && parsedIdx >= 0
+        ? pageTitles[String(parsedIdx)] || ""
+        : "";
+    return {
+      displayTitle:
+        item.label || customTitle || store.t("dialogs.pinned_page_slot", { page: pageNum }),
+      shortMeta: customTitle
+        ? store.t("dialogs.sc_page_jump_titled_meta", { page: pageNum, title: customTitle })
+        : store.t("dialogs.sc_page_jump_meta", { page: pageNum }),
+      liveValue: "",
+      iconSlug: item.icon || "mdi:folder-open",
     };
   }
   const ent = shortcutEntityMap.get(item.target);
   const dom = item.target.split(".", 1)[0] || "";
-  const actLbl = shortcutActionLabel(dom, item.action);
+  const actLbl = shortcutActionLabel(dom, item.action, (k) => store.t(k));
+  const liveValue = formatPinnedEntityLivePreview(store, item.target);
   return {
     displayTitle: item.label || ent?.name || item.target,
-    shortMeta: actLbl,
+    shortMeta: liveValue || actLbl,
+    liveValue,
     iconSlug: item.icon || ent?.icon || "mdi:flash",
   };
 }
 
-function tileVisualClass(item: ShortcutItem): string {
+function tileVisualClass(tile: ResolvedGridTile): string {
   const classes = ["pinned-grid-tile"];
-  if (item.badge_style === "inverted") {
+  if (tile.colSpan >= 2 && tile.rowSpan >= 2) {
+    classes.push("tile-layout-hero");
+  } else if (tile.colSpan >= 2 && tile.rowSpan === 1) {
+    classes.push("tile-layout-wide");
+  } else if (tile.colSpan === 1 && tile.rowSpan >= 2) {
+    classes.push("tile-layout-tall");
+  }
+  if (tile.item.badge_style === "inverted") {
     classes.push("tile-inverted");
   }
-  if (item.accent) {
-    classes.push(`tile-accent-${item.accent}`);
+  if (tile.item.accent) {
+    classes.push(`tile-accent-${tile.item.accent}`);
   }
   return classes.join(" ");
 }
@@ -230,9 +272,16 @@ function buildOccupiedCellSet(
 export function renderPinnedGridEditor(store: StudioStore): TemplateResult {
   const data = store.state;
   const caps = data?.capabilities;
-  const dims = resolveDeviceGridDims(caps);
-  const { cols, rows } = dims;
-  const isRound = caps?.is_round === true;
+  const preview = resolveDeviceScreenPreview(caps);
+  const { cols, rows, isRound } = preview;
+  const homePrefRaw =
+    store.entity.getPref("home_screen_enabled")?.value ?? data?.config?.home_screen_enabled;
+  const showHomeBar =
+    homePrefRaw === undefined || homePrefRaw === null
+      ? true
+      : typeof homePrefRaw === "string"
+        ? !["", "0", "false", "off", "disabled"].includes(homePrefRaw.trim().toLowerCase())
+        : Boolean(homePrefRaw);
 
   const pinnedItems = store.entity.getPinnedItems();
   const pageTitles = store.entity.getPinnedPageTitles();
@@ -890,13 +939,35 @@ export function renderPinnedGridEditor(store: StudioStore): TemplateResult {
           </div>`
         : nothing}
 
-      <div
-        id="pinned-grid-canvas"
-        role="region"
-        aria-label=${store.t("dialogs.pinned_grid_aria", { page: activePageLabel })}
-        style="--grid-cols: ${cols}; --grid-rows: ${rows};"
-        class="pinned-grid-canvas ${isRound ? "is-round" : ""}"
-      >
+      <div class="pinned-device-stage">
+        <div
+          id="pinned-device-screen"
+          style="--screen-w: ${preview.screenW}; --screen-h: ${preview.screenH}; --screen-frame-w: ${preview.frameMaxWidthPx}px; --screen-radius: ${preview.borderRadiusCss}; --screen-hdr-top: ${preview.headerTopPercent}%; --screen-home-bot: ${preview.homeBarBottomPercent}%; --grid-inset-x: ${preview.insetXPercent}%; --grid-inset-top: ${preview.insetTopPercent}%; --grid-inset-bot: ${preview.insetBottomPercent}%;"
+          class="pinned-device-screen ${isRound ? "is-round" : ""}"
+        >
+          <div class="pinned-screen-chrome-header" aria-hidden="true">
+            <span class="pinned-screen-title">
+              ${currentTitle || store.t("dialogs.pinned_page_title_placeholder")}
+            </span>
+            ${totalPages > 1
+              ? html`<div class="pinned-screen-pips">
+                  ${pageIndices.map(
+                    (pIdx) =>
+                      html`<span
+                        class="pinned-screen-pip ${pIdx === activePage ? "active" : ""}"
+                      ></span>`,
+                  )}
+                </div>`
+              : nothing}
+          </div>
+
+          <div
+            id="pinned-grid-canvas"
+            role="region"
+            aria-label=${store.t("dialogs.pinned_grid_aria", { page: activePageLabel })}
+            style="--grid-cols: ${cols}; --grid-rows: ${rows};"
+            class="pinned-grid-canvas ${isRound ? "is-round" : ""}"
+          >
       ${allCells.map(
         (cell) => html`<div
           aria-hidden="true"
@@ -935,14 +1006,17 @@ export function renderPinnedGridEditor(store: StudioStore): TemplateResult {
         (tile) => {
           const tileKey = `${tile.item.kind}|${tile.item.target}|${tile.item.action}`;
           const info = resolveTilePresentation(
+            store,
             tile.item,
             routeSpecMap,
             shortcutEntityMap,
+            pageTitles,
           );
           const isBeingDragged = Boolean(
             activeGhost && activeGhost.itemIndex === tile.index,
           );
           const showSpan = tile.colSpan > 1 || tile.rowSpan > 1;
+          const isWideLayout = tile.colSpan >= 2 && tile.rowSpan === 1;
           const tileAria = store.t("dialogs.pinned_tile_aria", {
             title: info.displayTitle,
             row: tile.row + 1,
@@ -971,7 +1045,7 @@ export function renderPinnedGridEditor(store: StudioStore): TemplateResult {
             }}
             @keydown=${(ev: KeyboardEvent) =>
               onTileKeyDown(ev, tile, tileKey, info.displayTitle)}
-            class="${tileVisualClass(tile.item)}${isBeingDragged ? " is-dragging" : ""}"
+            class="${tileVisualClass(tile)}${isBeingDragged ? " is-dragging" : ""}"
           >
             <div class="pinned-tile-top-bar">
               <div class="pinned-tile-meta-badges">
@@ -1023,10 +1097,15 @@ export function renderPinnedGridEditor(store: StudioStore): TemplateResult {
               >
                 <ha-icon .icon=${info.iconSlug}></ha-icon>
               </span>
-              <span class="pinned-tile-label">${info.displayTitle}</span>
-              ${showSpan
-                ? html`<span class="pinned-tile-sub">${info.shortMeta}</span>`
-                : nothing}
+              ${isWideLayout
+                ? html`<span class="pinned-tile-text-stack">
+                    <span class="pinned-tile-label">${info.displayTitle}</span>
+                    <span class="pinned-tile-sub">${info.shortMeta}</span>
+                  </span>`
+                : html`<span class="pinned-tile-label">${info.displayTitle}</span>
+                    ${showSpan || info.liveValue || tile.item.kind === "page"
+                      ? html`<span class="pinned-tile-sub">${info.shortMeta}</span>`
+                      : nothing}`}
             </div>
 
             <button
@@ -1056,7 +1135,24 @@ export function renderPinnedGridEditor(store: StudioStore): TemplateResult {
             class="pinned-grid-ghost ${activeGhost.valid ? "valid" : "invalid"}"
           ></div>`
         : nothing}
-    </div>
+          </div>
+
+          ${showHomeBar
+            ? html`<div class="pinned-screen-home-bar" aria-hidden="true"></div>`
+            : nothing}
+        </div>
+        ${preview.hasKnownDimensions
+          ? html`<span class="pinned-screen-caption">
+              ${store.t(
+                isRound ? "dialogs.pinned_screen_dims_round" : "dialogs.pinned_screen_dims",
+                {
+                  width: fmtNumber(preview.screenW, store.hass, 0),
+                  height: fmtNumber(preview.screenH, store.hass, 0),
+                },
+              )}
+            </span>`
+          : nothing}
+      </div>
     </div>
 
     ${pinnedItems.length === 0

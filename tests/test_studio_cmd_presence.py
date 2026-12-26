@@ -242,34 +242,85 @@ async def test_studio_commands_security_pin_secrecy_and_presence_calibration(
         }
         caps = state_after_pin["capabilities"]
         assert caps["screen_w"] == coord.screen_width
-        assert "screen_h" not in caps
+        assert caps["screen_h"] == coord.screen_height
+        assert caps["corner_r"] == coord.screen_corner_r
         assert caps["grid_cols"] == coord.grid_cols
         assert caps["grid_rows"] == coord.grid_rows
 
-        # Coordinator Protocol v1 shortcuts frame emits 14-column wire records + pinned_page_titles
+        # Coordinator Protocol v1 shortcuts frame emits 15-column wire records + pinned_page_titles
         _sc_rev, sc_frames = coord.get_shortcuts_payload()
         sc_parts = sc_frames[0].split("\x1f")
         assert len(sc_parts) == 9
         dock_wire = sc_parts[5].split("\x1e")
         pinned_wire = sc_parts[7].split("\x1e")
-        assert all(len(row.split("|")) == 14 for row in dock_wire)
-        assert all(len(row.split("|")) == 14 for row in pinned_wire)
-        assert dock_wire[0] == "route|app:pinned||||0|-1|||||||"
+        assert all(len(row.split("|")) == 15 for row in dock_wire)
+        assert all(len(row.split("|")) == 15 for row in pinned_wire)
+        assert dock_wire[0] == "route|app:pinned||||0|-1||||||||"
         assert (
             dock_wire[2]
-            == "entity|scene.movie_night|turn_on|Movie|mdi:palette|1|2|inverted|gold|||||"
+            == "entity|scene.movie_night|turn_on|Movie|mdi:palette|1|2|inverted|gold||||||"
         )
-        assert pinned_wire[0] == "route|weather:moon||Moon||0|-1|inverted|primary|0|0|0|2|"
-        assert pinned_wire[1] == "route|music:lyrics||||0|-1|||||||"
+        assert pinned_wire[0] == "route|weather:moon||Moon||0|-1|inverted|primary|0|0|0|2||"
+        assert pinned_wire[1] == "route|music:lyrics||||0|-1||||||||"
         assert (
             pinned_wire[2]
-            == "entity|script.baby_help|turn_on|Baby Help|mdi:script-text-play|0|2||red|1|1|1||2"
+            == "entity|script.baby_help|turn_on|Baby Help|mdi:script-text-play|0|2||red|1|1|1||2|"
         )
         assert sc_parts[8] == "0|Favorites\x1e1|Scenes & Scripts"
 
-        # Invalid badge_style, accent, grid coordinates, or page titles rejected via WS `invalid_format`
+        # Page jump & live sensor readout serialize into 15-column Pinned records
+        hass.states.async_set(
+            "sensor.office_temp",
+            "72.4",
+            {"device_class": "temperature", "unit_of_measurement": "°F", "friendly_name": "Office Temp"},
+        )
+        msg_seq += 1
+        await call_ws(
+            hass,
+            conn,
+            msg_seq,
+            "latter/device/command",
+            command="save_device_config",
+            subentry_id=coord.subentry_id,
+            payload={
+                "config": {
+                    "pinned_items": [
+                        {
+                            "kind": "page",
+                            "target": "1",
+                            "label": "Scenes",
+                            "icon": "mdi:folder-open",
+                            "page": 0,
+                            "col": 0,
+                            "row": 0,
+                        },
+                        {
+                            "kind": "entity",
+                            "target": "sensor.office_temp",
+                            "action": "none",
+                            "confirm": True,
+                            "page": 0,
+                            "col": 1,
+                            "row": 0,
+                        },
+                    ]
+                }
+            },
+            studio_rev=STUDIO_REV,
+        )
+        _sc_rev2, sc_frames2 = coord.get_shortcuts_payload()
+        pinned_wire2 = sc_frames2[0].split("\x1f")[7].split("\x1e")
+        assert pinned_wire2[0] == "page|1||Scenes|mdi:folder-open|0|-1|||0|0|0|||"
+        assert (
+            pinned_wire2[1]
+            == "entity|sensor.office_temp|none|Office Temp|mdi:thermometer|0|-1|||0|1|0|||72.4 °F"
+        )
+
+        # Invalid badge_style, accent, grid coordinates, page jump on dock, or page titles rejected via WS `invalid_format`
         for bad_sc in (
             {"dock_items": [{"kind": "route", "target": "weather:moon", "badge_style": "neon"}]},
+            {"dock_items": [{"kind": "page", "target": "1", "label": "Next"}]},
+            {"pinned_items": [{"kind": "page", "target": "99", "label": "OOB"}]},
             {"pinned_items": [{"kind": "route", "target": "weather:moon", "accent": "cyan"}]},
             {"pinned_items": [{"kind": "route", "target": "weather:moon", "page": 0, "col": 1}]},
             {"pinned_page_titles": {"99": "Invalid Page"}},

@@ -1570,6 +1570,22 @@ class LatterCoordinator:
         val = manifest_flag(self.hardware_manifest, "h")
         return val if val is not None and val > 0 else 0
 
+    @property
+    def screen_corner_r(self) -> int:
+        if self.is_ble_tag:
+            return 0
+        hw = self.hardware_manifest
+        val = manifest_flag(hw, "corner_r")
+        if val is not None and val >= 0:
+            return val
+        if self.is_round_display:
+            w, h = self.screen_width, self.screen_height
+            min_dim = min(w, h) if (w > 0 and h > 0) else max(w, h)
+            return min_dim // 2 if min_dim > 0 else 0
+        if manifest_is_wearable(hw):
+            return 116
+        return 0
+
     def _resolved_grid_dims(self) -> tuple[int, int]:
         if self.is_ble_tag:
             return (2, 3)

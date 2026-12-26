@@ -154,7 +154,7 @@ export type ShortcutBadgeStyle = "" | "inverted";
 export type ShortcutAccent = "" | "primary" | "gold" | "green" | "red" | "orange";
 
 export interface ShortcutItem {
-  kind: "route" | "entity";
+  kind: "route" | "entity" | "page";
   target: string;
   action: string;
   label: string;
@@ -427,6 +427,8 @@ export interface DeviceCapabilities {
   is_roaming_device?: boolean;
   hw_jpeg?: boolean;
   screen_w?: number;
+  screen_h?: number;
+  corner_r?: number;
   grid_cols?: number;
   grid_rows?: number;
 }

@@ -20,11 +20,13 @@ from .protocol_specs import (
     MAX_PINNED_PAGE_TITLES,
     PINNED_PAGE_TITLE_MAX,
     SHORTCUT_LABEL_MAX,
+    SHORTCUT_VALUE_TEXT_MAX,
     normalize_activity_sources,
     normalize_mdi_icon,
     normalize_pinned_page_titles,
     normalize_shortcut_accent,
     normalize_shortcut_badge_style,
+    sanitize_shortcut_label,
 )
 
 # ---------------------------------------------------------------------------
@@ -49,6 +51,36 @@ _STATIC_DOMAIN_ICONS: Final[dict[str, str]] = {
     "water_heater": "mdi:water-boiler",
     "select": "mdi:form-select",
     "input_select": "mdi:form-select",
+    "person": "mdi:account",
+    "device_tracker": "mdi:crosshairs-gps",
+    "weather": "mdi:weather-partly-cloudy",
+    "number": "mdi:ray-vertex",
+    "input_number": "mdi:ray-vertex",
+    "counter": "mdi:counter",
+}
+
+_STATIC_SENSOR_CLASS_ICONS: Final[dict[str, str]] = {
+    "temperature": "mdi:thermometer",
+    "humidity": "mdi:water-percent",
+    "battery": "mdi:battery",
+    "power": "mdi:flash",
+    "energy": "mdi:lightning-bolt",
+    "illuminance": "mdi:brightness-6",
+    "pressure": "mdi:gauge",
+    "atmospheric_pressure": "mdi:gauge",
+    "carbon_dioxide": "mdi:molecule-co-2",
+    "gas": "mdi:meter-gas",
+    "wind_speed": "mdi:weather-windy",
+    "monetary": "mdi:currency-usd",
+}
+
+_STATIC_BINARY_SENSOR_CLASS_ICONS: Final[dict[str, str]] = {
+    "motion": "mdi:motion-sensor",
+    "occupancy": "mdi:home-account",
+    "presence": "mdi:home-account",
+    "smoke": "mdi:smoke-detector-variant",
+    "plug": "mdi:power-plug",
+    "problem": "mdi:alert-circle",
 }
 
 _STATIC_COVER_CLASS_ICONS: Final[dict[str, str]] = {
@@ -60,7 +92,18 @@ _STATIC_COVER_CLASS_ICONS: Final[dict[str, str]] = {
 }
 
 _STATELESS_SHORTCUT_DOMAINS: Final[frozenset[str]] = frozenset(
-    {"scene", "button", "input_button", "select", "input_select"}
+    {
+        "scene",
+        "button",
+        "input_button",
+        "select",
+        "input_select",
+        "sensor",
+        "weather",
+        "number",
+        "input_number",
+        "counter",
+    }
 )
 
 _ACTIVE_DOMAIN_STATES: Final[dict[str, frozenset[str]]] = {
@@ -70,6 +113,89 @@ _ACTIVE_DOMAIN_STATES: Final[dict[str, frozenset[str]]] = {
     "vacuum": frozenset({"cleaning", "mowing", "returning"}),
     "lawn_mower": frozenset({"cleaning", "mowing", "returning"}),
     "media_player": frozenset({"playing", "buffering"}),
+    "person": frozenset({"home"}),
+    "device_tracker": frozenset({"home"}),
+}
+
+_BINARY_SENSOR_LABELS: Final[dict[str, tuple[str, str]]] = {
+    "motion": ("Motion", "Clear"),
+    "door": ("Open", "Closed"),
+    "window": ("Open", "Closed"),
+    "garage_door": ("Open", "Closed"),
+    "opening": ("Open", "Closed"),
+    "moisture": ("Wet", "Dry"),
+    "occupancy": ("Detected", "Clear"),
+    "presence": ("Detected", "Clear"),
+    "smoke": ("Detected", "Clear"),
+    "gas": ("Detected", "Clear"),
+    "co": ("Detected", "Clear"),
+    "lock": ("Unlocked", "Locked"),
+    "plug": ("On", "Off"),
+    "power": ("On", "Off"),
+    "battery": ("Low", "Normal"),
+    "problem": ("Problem", "OK"),
+    "tamper": ("Problem", "OK"),
+    "safety": ("Problem", "OK"),
+}
+
+_WEATHER_CONDITION_LABELS: Final[dict[str, str]] = {
+    "clear-night": "Clear",
+    "cloudy": "Cloudy",
+    "exceptional": "Alert",
+    "fog": "Fog",
+    "hail": "Hail",
+    "lightning": "Lightning",
+    "lightning-rainy": "Storm",
+    "partlycloudy": "Partly Cloudy",
+    "pouring": "Pouring",
+    "rainy": "Rainy",
+    "snowy": "Snowy",
+    "snowy-rainy": "Sleet",
+    "sunny": "Sunny",
+    "windy": "Windy",
+    "windy-variant": "Windy",
+}
+
+_CLIMATE_MODE_LABELS: Final[dict[str, str]] = {
+    "heat": "Heat",
+    "cool": "Cool",
+    "heat_cool": "Auto",
+    "auto": "Auto",
+    "fan_only": "Fan",
+    "dry": "Dry",
+}
+
+_SIMPLE_STATE_LABELS: Final[dict[str, dict[str, str]]] = {
+    "cover": {
+        "open": "Open",
+        "closed": "Closed",
+        "opening": "Opening",
+        "closing": "Closing",
+    },
+    "lock": {
+        "locked": "Locked",
+        "unlocked": "Unlocked",
+        "locking": "Locking",
+        "unlocking": "Unlocking",
+        "jammed": "Jammed",
+    },
+    "alarm_control_panel": {
+        "disarmed": "Disarmed",
+        "armed_home": "Armed Home",
+        "armed_away": "Armed Away",
+        "armed_night": "Armed Night",
+        "armed_vacation": "Armed Vacation",
+        "triggered": "Triggered",
+        "pending": "Pending",
+        "arming": "Arming",
+    },
+    "media_player": {
+        "playing": "Playing",
+        "paused": "Paused",
+        "idle": "Idle",
+        "off": "Off",
+        "buffering": "Buffering",
+    },
 }
 
 
@@ -79,6 +205,23 @@ def _resolve_cover_shortcut_icon(dclass: str, st: str) -> str:
     if dclass == "door":
         return "mdi:door-open" if st in ("open", "opening") else "mdi:door-closed"
     return _STATIC_COVER_CLASS_ICONS.get(dclass, "mdi:window-shutter")
+
+
+def _resolve_binary_sensor_shortcut_icon(dclass: str, st: str) -> str:
+    is_on = st == "on"
+    if dclass == "door":
+        return "mdi:door-open" if is_on else "mdi:door-closed"
+    if dclass == "window":
+        return "mdi:window-open-variant" if is_on else "mdi:window-closed-variant"
+    if dclass == "garage_door":
+        return "mdi:garage-open" if is_on else "mdi:garage"
+    if dclass == "lock":
+        return "mdi:lock-open" if is_on else "mdi:lock"
+    if dclass == "moisture":
+        return "mdi:water-alert" if is_on else "mdi:water"
+    if dclass == "battery":
+        return "mdi:battery-alert" if is_on else "mdi:battery"
+    return _STATIC_BINARY_SENSOR_CLASS_ICONS.get(dclass, "mdi:radiobox-marked")
 
 
 def resolve_shortcut_entity_icon(
@@ -107,7 +250,139 @@ def resolve_shortcut_entity_icon(
         )
     if dom == "media_player":
         return "mdi:television" if dclass in ("tv", "receiver") else "mdi:speaker"
+    if dom == "sensor":
+        return _STATIC_SENSOR_CLASS_ICONS.get(dclass, "mdi:gauge")
+    if dom == "binary_sensor":
+        return _resolve_binary_sensor_shortcut_icon(dclass, st)
     return _STATIC_DOMAIN_ICONS.get(dom, "mdi:flash")
+
+
+def _parse_finite_float(val: object) -> float | None:
+    if val is None or isinstance(val, bool) or not isinstance(val, (int, float, str)):
+        return None
+    try:
+        parsed = float(val)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return parsed if math.isfinite(parsed) else None
+
+
+def _format_numeric_value_text(
+    raw_str: str, attrs: Mapping[str, Any], unit: str
+) -> str:
+    eff_unit = str(unit or attrs.get("unit_of_measurement") or "").strip()
+    num = _parse_finite_float(raw_str)
+    val_str = raw_str
+    if num is not None:
+        if num.is_integer() and "." in raw_str:
+            val_str = str(round(num))
+        elif "." not in raw_str and "e" not in raw_str.lower():
+            val_str = raw_str
+    if not eff_unit:
+        return val_str
+    sep = "" if eff_unit in ("%", "°") else " "
+    return f"{val_str}{sep}{eff_unit}"
+
+
+def _format_climate_value_text(st_low: str, attrs: Mapping[str, Any]) -> str:
+    if st_low == "off":
+        return "Off"
+    mode_lbl = _CLIMATE_MODE_LABELS.get(st_low, st_low.replace("_", " ").title())
+    tgt = _parse_finite_float(attrs.get("temperature"))
+    if tgt is None:
+        low_f = _parse_finite_float(attrs.get("target_temp_low"))
+        high_f = _parse_finite_float(attrs.get("target_temp_high"))
+        if low_f is not None and high_f is not None:
+            tgt = (low_f + high_f) / 2.0
+    if tgt is not None:
+        return f"{mode_lbl} · {round(tgt)}°"
+    cur = _parse_finite_float(attrs.get("current_temperature"))
+    if cur is not None:
+        return f"{round(cur)}°"
+    return mode_lbl
+
+
+def _format_weather_value_text(st_low: str, attrs: Mapping[str, Any]) -> str:
+    cond = _WEATHER_CONDITION_LABELS.get(
+        st_low, st_low.replace("-", " ").replace("_", " ").title()
+    )
+    temp = _parse_finite_float(attrs.get("temperature"))
+    if temp is not None:
+        return f"{cond} · {round(temp)}°"
+    return cond
+
+
+def _format_level_domain_value_text(
+    dom: str, st_low: str, attrs: Mapping[str, Any]
+) -> str:
+    if dom == "light":
+        if st_low != "on":
+            return ""
+        bri = _parse_finite_float(attrs.get("brightness"))
+        if bri is None or bri < 0 or bri > 255:
+            return ""
+        pct = max(1, min(100, round((bri / 255.0) * 100))) if bri > 0 else 0
+        return f"{pct}%"
+    if dom == "fan":
+        if st_low != "on":
+            return ""
+        pct_f = _parse_finite_float(attrs.get("percentage"))
+        if pct_f is None:
+            return ""
+        pct_i = round(pct_f)
+        return f"{pct_i}%" if 1 <= pct_i <= 100 else ""
+    if dom == "cover":
+        pos_f = _parse_finite_float(attrs.get("current_position"))
+        if pos_f is not None:
+            pos_i = round(pos_f)
+            if 1 <= pos_i <= 99:
+                return f"{pos_i}%"
+        return _SIMPLE_STATE_LABELS["cover"].get(st_low, "")
+    return ""
+
+
+def resolve_shortcut_value_text(
+    domain: str,
+    raw_state: str | None,
+    attributes: Mapping[str, Any] | None = None,
+    *,
+    unit: str = "",
+) -> str:
+    """Format a concise live value readout (`<= 24` chars) for a shortcut entity tile."""
+    if raw_state is None:
+        return ""
+    raw_str = str(raw_state).strip()
+    st_low = raw_str.lower()
+    if st_low in ("", "unknown", "unavailable"):
+        return ""
+    dom = str(domain or "").strip().lower()
+    attrs = attributes or {}
+    text = ""
+    if dom in ("sensor", "number", "input_number", "counter"):
+        text = _format_numeric_value_text(raw_str, attrs, unit)
+    elif dom == "binary_sensor":
+        if st_low in ("on", "off"):
+            dclass = str(attrs.get("device_class") or "").strip().lower()
+            on_lbl, off_lbl = _BINARY_SENSOR_LABELS.get(dclass, ("On", "Off"))
+            text = on_lbl if st_low == "on" else off_lbl
+    elif dom in ("person", "device_tracker"):
+        if st_low == "home":
+            text = "Home"
+        elif st_low == "not_home":
+            text = "Away"
+        else:
+            text = raw_str if any(c.isupper() for c in raw_str) else raw_str.title()
+    elif dom == "weather":
+        text = _format_weather_value_text(st_low, attrs)
+    elif dom == "climate":
+        text = _format_climate_value_text(st_low, attrs)
+    elif dom in ("light", "fan", "cover"):
+        text = _format_level_domain_value_text(dom, st_low, attrs)
+    elif dom in ("select", "input_select"):
+        text = raw_str
+    elif dom in _SIMPLE_STATE_LABELS:
+        text = _SIMPLE_STATE_LABELS[dom].get(st_low, "")
+    return sanitize_shortcut_label(text, max_chars=SHORTCUT_VALUE_TEXT_MAX)
 
 
 def _resolve_known_domain_live_state(dom: str, st: str) -> int:
@@ -198,7 +473,7 @@ def _shortcut_grid_wire_fields(
 def shortcut_records(
     items: Iterable[Mapping[str, Any]], *, max_records: int = MAX_PINNED_ITEMS
 ) -> ProtoRecords:
-    """Encode resolved shortcut items (`kind|target|action|label|icon|confirm|state|badge_style|accent|page|col|row|col_span|row_span`) into `ProtoRecords`."""
+    """Encode resolved shortcut items (`kind|target|action|label|icon|confirm|state|badge_style|accent|page|col|row|col_span|row_span|value_text`) into `ProtoRecords`."""
     rows: list[tuple[object, ...]] = []
     for it in items:
         kind = str(it.get("kind") or "")
@@ -214,6 +489,13 @@ def shortcut_records(
         accent = normalize_shortcut_accent(it.get("accent"), strict=False)
         page_str, col_str, row_str, col_span_str, row_span_str = (
             _shortcut_grid_wire_fields(it)
+        )
+        value_text = (
+            sanitize_shortcut_label(
+                it.get("value_text"), max_chars=SHORTCUT_VALUE_TEXT_MAX
+            )
+            if kind == "entity"
+            else ""
         )
         rows.append(
             (
@@ -231,11 +513,28 @@ def shortcut_records(
                 row_str,
                 col_span_str,
                 row_span_str,
+                value_text,
             )
         )
     return build_proto_records(
         rows,
-        (None, None, None, SHORTCUT_LABEL_MAX, None, 1, 2, 16, 16, 2, 1, 1, 1, 1),
+        (
+            None,
+            None,
+            None,
+            SHORTCUT_LABEL_MAX,
+            None,
+            1,
+            2,
+            16,
+            16,
+            2,
+            1,
+            1,
+            1,
+            1,
+            SHORTCUT_VALUE_TEXT_MAX,
+        ),
         max_records,
     )
 

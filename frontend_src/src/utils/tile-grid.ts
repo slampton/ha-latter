@@ -21,6 +21,23 @@ export interface DeviceGridDims {
   rows: number;
 }
 
+export interface DeviceScreenPreview {
+  screenW: number;
+  screenH: number;
+  isRound: boolean;
+  cornerR: number;
+  cols: number;
+  rows: number;
+  frameMaxWidthPx: number;
+  borderRadiusCss: string;
+  insetXPercent: number;
+  insetTopPercent: number;
+  insetBottomPercent: number;
+  headerTopPercent: number;
+  homeBarBottomPercent: number;
+  hasKnownDimensions: boolean;
+}
+
 export interface ResolvedGridTile {
   index: number;
   item: ShortcutItem;
@@ -132,6 +149,143 @@ export function resolveDeviceGridDims(caps?: DeviceCapabilities): DeviceGridDims
   return {
     cols: explicitCols ?? fallbackCols,
     rows: explicitRows ?? fallbackRows,
+  };
+}
+
+/**
+ * Resolve proportional on-device screen bezel & tile-grid safe-area geometry from Device
+ * capabilities, mirroring `esphome-latter-core`'s `compute_tile_grid_geom()` across round,
+ * square, curved-watch, portrait, and landscape displays.
+ */
+export function resolveDeviceScreenPreview(caps?: DeviceCapabilities): DeviceScreenPreview {
+  const { cols, rows } = resolveDeviceGridDims(caps);
+  const isRound = caps?.is_round === true;
+  const rawW =
+    typeof caps?.screen_w === "number" && Number.isFinite(caps.screen_w) && caps.screen_w > 0
+      ? Math.round(caps.screen_w)
+      : 0;
+  const rawH =
+    typeof caps?.screen_h === "number" && Number.isFinite(caps.screen_h) && caps.screen_h > 0
+      ? Math.round(caps.screen_h)
+      : 0;
+  const hasKnownDimensions = rawW > 0 && rawH > 0;
+
+  let screenW: number;
+  let screenH: number;
+  if (isRound) {
+    const dim = rawW || rawH || 466;
+    screenW = dim;
+    screenH = dim;
+  } else if (rawW > 0 && rawH > 0) {
+    screenW = rawW;
+    screenH = rawH;
+  } else if (rawW > 0) {
+    screenW = rawW;
+    screenH = cols >= 4 ? Math.round(rawW * 0.6) : rawW;
+  } else if (rawH > 0) {
+    screenW = rawH;
+    screenH = rawH;
+  } else if (cols >= 4) {
+    screenW = 1024;
+    screenH = 600;
+  } else if (cols === 3) {
+    screenW = 720;
+    screenH = 720;
+  } else {
+    screenW = 480;
+    screenH = 480;
+  }
+
+  const minDim = Math.min(screenW, screenH);
+  const maxCornerR = Math.floor(minDim / 2);
+  let cornerR = 0;
+  if (isRound) {
+    cornerR = maxCornerR;
+  } else if (
+    typeof caps?.corner_r === "number" &&
+    Number.isFinite(caps.corner_r) &&
+    caps.corner_r >= 0
+  ) {
+    cornerR = clampInt(Math.round(caps.corner_r), 0, maxCornerR);
+  }
+
+  let borderRadiusCss: string;
+  if (isRound) {
+    borderRadiusCss = "50%";
+  } else if (cornerR > 0) {
+    const rx = ((cornerR / screenW) * 100).toFixed(2);
+    const ry = ((cornerR / screenH) * 100).toFixed(2);
+    borderRadiusCss = `${rx}% / ${ry}%`;
+  } else {
+    borderRadiusCss = "var(--studio-grid-bezel-flat-radius)";
+  }
+
+  let headerTopPercent: number;
+  let homeBarBottomPercent: number;
+  let insetTopPercent: number;
+  let insetBottomPercent: number;
+  let insetXPercent: number;
+
+  if (isRound) {
+    headerTopPercent = 9.5;
+    homeBarBottomPercent = 6.0;
+    insetTopPercent = rows <= 2 ? 21.5 : 19.0;
+    insetBottomPercent = insetTopPercent;
+    const rNorm = 0.5 - 0.022;
+    const dyNorm = Math.max(0, 0.5 - insetTopPercent / 100);
+    const halfChord = dyNorm < rNorm ? Math.sqrt(rNorm * rNorm - dyNorm * dyNorm) : 0.35;
+    insetXPercent = Number(((0.5 - halfChord) * 100).toFixed(2));
+  } else {
+    const crRatio = minDim > 0 ? cornerR / minDim : 0;
+    headerTopPercent = crRatio >= 0.2 ? 6.2 : 5.6;
+    homeBarBottomPercent = crRatio >= 0.2 ? 5.2 : 3.2;
+    insetTopPercent = crRatio >= 0.14 ? 17.0 : 14.5;
+    insetBottomPercent = crRatio >= 0.2 ? 15.5 : crRatio >= 0.12 ? 12.3 : 7.4;
+
+    const bezelMargin = Math.max(8, Math.round(minDim * 0.02));
+    const rectCornerInset = (yPx: number): number => {
+      if (cornerR <= bezelMargin) return bezelMargin;
+      let dy = 0;
+      if (yPx < cornerR) dy = cornerR - yPx;
+      else if (yPx > screenH - cornerR) dy = yPx - (screenH - cornerR);
+      if (dy <= 0) return bezelMargin;
+      const rEff = cornerR - bezelMargin;
+      if (dy >= rEff) return cornerR;
+      return Math.max(bezelMargin, cornerR - Math.sqrt(rEff * rEff - dy * dy));
+    };
+    const baseSidePad = Math.max(18, Math.min(34, Math.round(minDim * 0.045)));
+    const xInsetPx = Math.max(
+      baseSidePad,
+      rectCornerInset((screenH * insetTopPercent) / 100),
+      rectCornerInset((screenH * (100 - insetBottomPercent)) / 100),
+    );
+    insetXPercent = Number(((xInsetPx / screenW) * 100).toFixed(2));
+  }
+
+  const aspect = screenW / screenH;
+  const targetMaxH = isRound ? 460 : 440;
+  const targetMaxW = 580;
+  const frameMaxWidthPx = clampInt(
+    Math.round(Math.min(targetMaxW, targetMaxH * aspect)),
+    280,
+    targetMaxW,
+  );
+
+  return {
+    screenW,
+    screenH,
+    isRound,
+    cornerR,
+    cols,
+    rows,
+    frameMaxWidthPx,
+    borderRadiusCss,
+    insetXPercent,
+    insetTopPercent,
+    insetBottomPercent,
+    headerTopPercent,
+    homeBarBottomPercent,
+    hasKnownDimensions,
   };
 }
 
@@ -672,7 +826,8 @@ export function findFirstOpenSlot(
 
 /**
  * Remove all tiles on `pageIdx`, shift subsequent pages (`page > pageIdx`) down by 1,
- * and shift `pageTitles` keys accordingly.
+ * drop any `kind === "page"` jump tile targeting `pageIdx`, shift later page-jump targets
+ * down by 1, and shift `pageTitles` keys accordingly.
  */
 export function deletePageAndShift(
   items: readonly ShortcutItem[],
@@ -687,8 +842,18 @@ export function deletePageAndShift(
   const nextItems: ShortcutItem[] = [];
   for (const t of resolved.tiles) {
     if (t.page === cleanIdx) continue;
+    let nextItem = t.item;
+    if (t.item.kind === "page") {
+      const targetPage = Number(t.item.target);
+      if (Number.isInteger(targetPage)) {
+        if (targetPage === cleanIdx) continue;
+        if (targetPage > cleanIdx) {
+          nextItem = { ...t.item, target: String(targetPage - 1) };
+        }
+      }
+    }
     const nextPage = t.page > cleanIdx ? t.page - 1 : t.page;
-    nextItems.push(withExplicitLayout(t.item, nextPage, t.col, t.row, t.colSpan, t.rowSpan));
+    nextItems.push(withExplicitLayout(nextItem, nextPage, t.col, t.row, t.colSpan, t.rowSpan));
   }
 
   const normalizedTitles = normalizePinnedPageTitles(pageTitles);

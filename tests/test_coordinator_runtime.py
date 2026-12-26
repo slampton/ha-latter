@@ -829,23 +829,25 @@ async def test_telemetry_prefs_timer_commands_proto_transport_and_target_matchin
 
     # 1) PIN session key guard for BLE tag + grid capability trait resolution & shortcuts cache invalidation
     assert await ble_coord.async_provision_pin_session_key() is False
-    assert (ble_coord.screen_width, ble_coord.screen_height) == (0, 0)
+    assert (ble_coord.screen_width, ble_coord.screen_height, ble_coord.screen_corner_r) == (0, 0, 0)
     assert (ble_coord.grid_cols, ble_coord.grid_rows) == (2, 3)
 
     orig_manifest = coord._runtime.hello_manifest
     try:
-        coord._runtime.hello_manifest = {"w": 1280, "h": 800, "shape": "square", "grid_cols": 4, "grid_rows": 3}
-        assert (coord.screen_width, coord.screen_height, coord.grid_cols, coord.grid_rows) == (1280, 800, 4, 3)
+        coord._runtime.hello_manifest = {"w": 1280, "h": 800, "shape": "square", "corner_r": 0, "grid_cols": 4, "grid_rows": 3}
+        assert (coord.screen_width, coord.screen_height, coord.screen_corner_r, coord.grid_cols, coord.grid_rows) == (1280, 800, 0, 4, 3)
         coord._runtime.hello_manifest = {"w": 1024, "h": 600, "shape": "square"}
-        assert (coord.grid_cols, coord.grid_rows) == (4, 3)
+        assert (coord.grid_cols, coord.grid_rows, coord.screen_corner_r) == (4, 3, 0)
         coord._runtime.hello_manifest = {"w": 720, "h": 720, "shape": "square"}
-        assert (coord.grid_cols, coord.grid_rows) == (3, 3)
+        assert (coord.grid_cols, coord.grid_rows, coord.screen_corner_r) == (3, 3, 0)
         coord._runtime.hello_manifest = {"w": 466, "h": 466, "shape": "circle"}
-        assert (coord.grid_cols, coord.grid_rows) == (2, 3)
-        coord._runtime.hello_manifest = {"w": 410, "h": 502, "shape": "square"}
-        assert (coord.grid_cols, coord.grid_rows) == (2, 3)
+        assert (coord.grid_cols, coord.grid_rows, coord.screen_corner_r) == (2, 3, 233)
+        coord._runtime.hello_manifest = {"w": 410, "h": 502, "shape": "rect", "wearable": 1}
+        assert (coord.grid_cols, coord.grid_rows, coord.screen_corner_r) == (2, 3, 116)
+        coord._runtime.hello_manifest = {"w": 480, "h": 480, "shape": "square", "corner_r": 76}
+        assert (coord.grid_cols, coord.grid_rows, coord.screen_corner_r) == (2, 3, 76)
         coord._runtime.hello_manifest = None
-        assert (coord.screen_width, coord.screen_height, coord.grid_cols, coord.grid_rows) == (0, 0, 2, 3)
+        assert (coord.screen_width, coord.screen_height, coord.screen_corner_r, coord.grid_cols, coord.grid_rows) == (0, 0, 0, 2, 3)
     finally:
         coord._runtime.hello_manifest = orig_manifest
 

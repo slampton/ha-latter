@@ -592,8 +592,9 @@ export interface StudioStoreContext {
     open: boolean;
     listKey: "dock_items" | "pinned_items";
     editIndex: number | null;
-    kind: "route" | "entity";
+    kind: "route" | "entity" | "page";
     routeTarget: string;
+    pageTarget: number;
     entityDomainFilter: string;
     entityTarget: string;
     action: string;

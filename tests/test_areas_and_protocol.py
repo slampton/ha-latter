@@ -21,6 +21,7 @@ from custom_components.latter.areas.catalogs import (
     get_area_entities,
     get_areas_summary,
     get_home_wide_entities,
+    get_single_entity_slot,
 )
 from custom_components.latter.areas.curation import (
     extract_climate_temps,
@@ -671,8 +672,8 @@ def test_protocol_policy_icons_states_pin_wrap_lockout_and_verify() -> None:
             },
         ]
     )
-    assert len(recs[0]) == 14
-    assert recs[0][6:] == ("-1", "", "", "", "", "", "", "")
+    assert len(recs[0]) == 15
+    assert recs[0][6:] == ("-1", "", "", "", "", "", "", "", "")
     assert recs[1] == (
         "route",
         "weather:moon",
@@ -688,8 +689,123 @@ def test_protocol_policy_icons_states_pin_wrap_lockout_and_verify() -> None:
         "",
         "",
         "",
+        "",
     )
-    assert recs[2][6:] == ("1", "", "", "", "", "", "", "")
+    assert recs[2][6:] == ("1", "", "", "", "", "", "", "", "")
+
+    # New Phase 1 Pinned shortcuts: value_text formatting, icons, live states, and kind="page"
+    assert protocol_policy.resolve_shortcut_value_text("sensor", "72.4", unit="°F") == "72.4 °F"
+    assert protocol_policy.resolve_shortcut_value_text("sensor", "68.0", unit="%") == "68%"
+    assert protocol_policy.resolve_shortcut_value_text("counter", "42") == "42"
+    assert protocol_policy.resolve_shortcut_value_text("sensor", "unavailable", unit="°F") == ""
+    assert (
+        protocol_policy.resolve_shortcut_value_text(
+            "binary_sensor", "on", {"device_class": "motion"}
+        )
+        == "Motion"
+    )
+    assert (
+        protocol_policy.resolve_shortcut_value_text(
+            "binary_sensor", "off", {"device_class": "door"}
+        )
+        == "Closed"
+    )
+    assert (
+        protocol_policy.resolve_shortcut_value_text(
+            "binary_sensor", "on", {"device_class": "moisture"}
+        )
+        == "Wet"
+    )
+    assert protocol_policy.resolve_shortcut_value_text("person", "home") == "Home"
+    assert protocol_policy.resolve_shortcut_value_text("device_tracker", "not_home") == "Away"
+    assert protocol_policy.resolve_shortcut_value_text("person", "Office") == "Office"
+    assert (
+        protocol_policy.resolve_shortcut_value_text(
+            "weather", "sunny", {"temperature": 72.3}
+        )
+        == "Sunny · 72°"
+    )
+    assert (
+        protocol_policy.resolve_shortcut_value_text(
+            "climate", "heat", {"temperature": 70}
+        )
+        == "Heat · 70°"
+    )
+    assert protocol_policy.resolve_shortcut_value_text("climate", "off", {"temperature": 70}) == "Off"
+    assert protocol_policy.resolve_shortcut_value_text("light", "on", {"brightness": 128}) == "50%"
+    assert protocol_policy.resolve_shortcut_value_text("light", "off", {"brightness": 128}) == ""
+    assert protocol_policy.resolve_shortcut_value_text("cover", "open", {"current_position": 45}) == "45%"
+    assert protocol_policy.resolve_shortcut_value_text("cover", "closed", {"current_position": 0}) == "Closed"
+    assert protocol_policy.resolve_shortcut_value_text("fan", "on", {"percentage": 75}) == "75%"
+    assert protocol_policy.resolve_shortcut_value_text("lock", "locked") == "Locked"
+    assert protocol_policy.resolve_shortcut_value_text("alarm_control_panel", "armed_away") == "Armed Away"
+    assert protocol_policy.resolve_shortcut_value_text("select", "Eco Mode") == "Eco Mode"
+    assert protocol_policy.resolve_shortcut_value_text("media_player", "playing") == "Playing"
+
+    assert protocol_policy.resolve_shortcut_entity_icon("sensor", device_class="temperature") == "mdi:thermometer"
+    assert protocol_policy.resolve_shortcut_entity_icon("sensor", device_class="carbon_dioxide") == "mdi:molecule-co-2"
+    assert protocol_policy.resolve_shortcut_entity_icon("sensor") == "mdi:gauge"
+    assert protocol_policy.resolve_shortcut_entity_icon("binary_sensor", device_class="door", state="on") == "mdi:door-open"
+    assert protocol_policy.resolve_shortcut_entity_icon("binary_sensor", device_class="door", state="off") == "mdi:door-closed"
+    assert protocol_policy.resolve_shortcut_entity_icon("person") == "mdi:account"
+    assert protocol_policy.resolve_shortcut_entity_icon("device_tracker") == "mdi:crosshairs-gps"
+    assert protocol_policy.resolve_shortcut_entity_icon("weather") == "mdi:weather-partly-cloudy"
+    assert protocol_policy.resolve_shortcut_entity_icon("number") == "mdi:ray-vertex"
+    assert protocol_policy.resolve_shortcut_entity_icon("counter") == "mdi:counter"
+
+    assert protocol_policy.resolve_shortcut_live_state("binary_sensor", "on") == 1
+    assert protocol_policy.resolve_shortcut_live_state("binary_sensor", "off") == 0
+    assert protocol_policy.resolve_shortcut_live_state("person", "home") == 1
+    assert protocol_policy.resolve_shortcut_live_state("person", "not_home") == 0
+    assert protocol_policy.resolve_shortcut_live_state("sensor", "72.4") == -1
+    assert protocol_policy.resolve_shortcut_live_state("sensor", "unavailable") == 2
+    assert protocol_policy.resolve_shortcut_live_state("weather", None) == 2
+
+    assert protocol_specs.SHORTCUT_DOMAIN_ACTIONS["climate"][0] == ("inspect", "Open Controls")
+    assert protocol_specs.normalize_pinned_items(
+        [
+            {"kind": "page", "target": "2", "label": "Media", "page": 0, "col": 0, "row": 0},
+            {"kind": "entity", "target": "sensor.temp", "action": "none", "confirm": True},
+            {"kind": "entity", "target": "climate.home", "confirm": True},
+        ],
+        strict=False,
+    ) == [
+        {
+            "kind": "page",
+            "target": "2",
+            "action": "",
+            "label": "Media",
+            "icon": "",
+            "confirm": False,
+            "badge_style": "",
+            "accent": "",
+            "page": 0,
+            "col": 0,
+            "row": 0,
+        },
+        {
+            "kind": "entity",
+            "target": "sensor.temp",
+            "action": "none",
+            "label": "",
+            "icon": "",
+            "confirm": False,
+            "badge_style": "",
+            "accent": "",
+        },
+        {
+            "kind": "entity",
+            "target": "climate.home",
+            "action": "inspect",
+            "label": "",
+            "icon": "",
+            "confirm": False,
+            "badge_style": "",
+            "accent": "",
+        },
+    ]
+    with pytest.raises(ValueError, match="Page jump"):
+        protocol_specs.normalize_dock_items([{"kind": "page", "target": "1"}], strict=True)
 
     # Grid field branches in protocol_specs & protocol_policy
     assert protocol_specs._parse_grid_int("") is None
@@ -1749,3 +1865,113 @@ async def test_areas_telemetry_sensor_filter_remotes_tick_away_skip_and_bound_id
         assert ce_spy.call_count == 2
 
     assert await hass.config_entries.async_unload(entry.entry_id) is True
+
+
+@pytest.mark.asyncio
+async def test_pinned_inspector_hydration_and_noop_shortcut_actions(
+    hass: Any, setup_latter_hub: Any
+) -> None:
+    """Exercise `get_single_entity_slot`, `area_browse(mode='entity')` security boundary, and `none`/`inspect` RPC no-ops."""
+    from custom_components.latter.const import CONF_PINNED_ITEMS
+    from custom_components.latter.services.rpc_dispatcher import async_dispatch_bound_rpc
+
+    hass.states.async_set(
+        "climate.main_zone",
+        "heat",
+        {
+            "friendly_name": "Main Zone",
+            "hvac_modes": ["off", "heat", "cool", "auto"],
+            "supported_features": 1,
+            "temperature": 71.0,
+            "current_temperature": 68.4,
+        },
+    )
+    hass.states.async_set(
+        "light.desk_lamp",
+        "on",
+        {
+            "friendly_name": "Desk Lamp",
+            "supported_color_modes": ["brightness", "color_temp"],
+            "brightness": 191,
+            "color_temp_kelvin": 3200,
+            "min_color_temp_kelvin": 2200,
+            "max_color_temp_kelvin": 6500,
+        },
+    )
+    hass.states.async_set(
+        "sensor.desk_temp",
+        "70.5",
+        {"friendly_name": "Desk Temp", "unit_of_measurement": "°F"},
+    )
+
+    clim_slots = get_single_entity_slot(hass, "climate.main_zone")
+    assert len(clim_slots) == 1
+    assert clim_slots[0]["active"] is True
+    assert clim_slots[0]["level"] == 71
+    assert clim_slots[0]["hue"] == 68
+    assert clim_slots[0]["sat"] == 1
+    assert clim_slots[0]["caps"] > 0
+
+    light_slots = get_single_entity_slot(hass, "light.desk_lamp")
+    assert len(light_slots) == 1
+    assert light_slots[0]["type"] == "light"
+    assert light_slots[0]["level"] == 75
+    assert light_slots[0]["kelvin"] == 3200
+    assert get_single_entity_slot(hass, "sensor.desk_temp") == []
+
+    entry, _sys_obj, coord = await setup_latter_hub(hass)
+    try:
+        coord.update_device_config(
+            {
+                **coord.device_data,
+                CONF_PINNED_ITEMS: [
+                    {"kind": "entity", "target": "climate.main_zone", "action": "inspect"},
+                    {"kind": "entity", "target": "sensor.desk_temp", "action": "none"},
+                ],
+            }
+        )
+
+        # 1) Configured entity hydrates via `area_browse(mode='entity')` -> `mode='area_entity'`
+        with patch(
+            "custom_components.latter.services.rpc_dispatcher.async_push_browse_slots",
+            new=AsyncMock(),
+        ) as push_mock:
+            await async_dispatch_bound_rpc(
+                hass,
+                coord,
+                "area_browse",
+                {"mode": "entity", "domain_filter": "climate.main_zone", "req_id": 42},
+            )
+            assert push_mock.await_count == 1
+            kwargs = push_mock.await_args.kwargs
+            assert kwargs["mode"] == "area_entity"
+            assert kwargs["req_id"] == 42
+            assert kwargs["items"][0]["id"] == "climate.main_zone"
+
+            # Unconfigured entity is silently ignored (strict security boundary)
+            push_mock.reset_mock()
+            await async_dispatch_bound_rpc(
+                hass,
+                coord,
+                "area_browse",
+                {"mode": "entity", "domain_filter": "light.desk_lamp", "req_id": 43},
+            )
+            assert push_mock.await_count == 0
+
+        # 2) `shortcut_action` with `none` or `inspect` returns cleanly without calling HA services
+        with patch.object(hass.services, "async_call", new=AsyncMock()) as svc_mock:
+            await async_dispatch_bound_rpc(
+                hass,
+                coord,
+                "shortcut_action",
+                {"entity_id": "sensor.desk_temp", "action": "none"},
+            )
+            await async_dispatch_bound_rpc(
+                hass,
+                coord,
+                "shortcut_action",
+                {"entity_id": "climate.main_zone", "action": "inspect"},
+            )
+            assert svc_mock.await_count == 0
+    finally:
+        assert await hass.config_entries.async_unload(entry.entry_id) is True

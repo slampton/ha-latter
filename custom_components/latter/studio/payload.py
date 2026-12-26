@@ -2223,6 +2223,8 @@ def _build_device_capabilities(
         "is_roaming_device": coordinator.is_roaming_device,
         "hw_jpeg": coordinator.supports_hw_jpeg,
         "screen_w": coordinator.screen_width,
+        "screen_h": coordinator.screen_height,
+        "corner_r": coordinator.screen_corner_r,
         "grid_cols": coordinator.grid_cols,
         "grid_rows": coordinator.grid_rows,
     }

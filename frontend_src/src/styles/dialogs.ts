@@ -639,28 +639,91 @@ export const DIALOG_STYLES = css`
     flex-wrap: wrap;
     gap: var(--studio-space-2);
   }
-  .pinned-grid-canvas {
-    position: relative;
-    display: grid;
-    grid-template-columns: repeat(var(--grid-cols, 2), minmax(0, 1fr));
-    grid-template-rows: repeat(var(--grid-rows, 3), minmax(var(--studio-grid-cell-min-h), 1fr));
+  .pinned-device-stage {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
     gap: var(--studio-space-2);
     inline-size: 100%;
-    max-inline-size: var(--studio-grid-canvas-max-w);
-    margin-inline: auto;
-    padding: var(--studio-space-3);
-    border: var(--studio-grid-border-w) solid var(--studio-divider);
-    border-radius: var(--studio-radius-card);
-    background: var(--studio-surface-alt);
-    user-select: none;
   }
-  .pinned-grid-canvas.is-round::after {
-    content: "";
+  .pinned-device-screen {
+    position: relative;
+    inline-size: min(100%, var(--screen-frame-w));
+    aspect-ratio: var(--screen-w) / var(--screen-h);
+    border: var(--studio-grid-bezel-w) solid var(--studio-grid-bezel-border);
+    border-radius: var(--screen-radius);
+    background: var(--studio-grid-screen-bg);
+    box-shadow: var(--studio-grid-bezel-shadow);
+    overflow: hidden;
+    user-select: none;
+    container-type: inline-size;
+  }
+  .pinned-screen-chrome-header {
     position: absolute;
-    inset: var(--studio-space-1);
-    border: var(--studio-grid-border-strong-w) dashed var(--studio-grid-round-ring);
-    border-radius: 50%;
+    inset-block-start: var(--screen-hdr-top);
+    inset-inline: var(--grid-inset-x);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: var(--studio-space-1);
     pointer-events: none;
+    z-index: 1;
+  }
+  .pinned-screen-title {
+    max-inline-size: 100%;
+    font-size:var(--studio-font-caption);
+    font-weight: var(--studio-weight-medium);
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--studio-text-secondary);
+    line-height: var(--studio-line-height-condensed);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .pinned-screen-pips {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: var(--studio-space-1);
+  }
+  .pinned-screen-pip {
+    inline-size: var(--studio-grid-pip-size);
+    block-size: var(--studio-grid-pip-size);
+    border-radius: var(--studio-radius-pill);
+    background: var(--studio-grid-pip-inactive);
+  }
+  .pinned-screen-pip.active {
+    background: var(--studio-grid-pip-active);
+  }
+  .pinned-screen-home-bar {
+    position: absolute;
+    inset-block-end: var(--screen-home-bot);
+    inset-inline-start: 50%;
+    transform: translateX(-50%);
+    inline-size: var(--studio-grid-home-bar-w);
+    block-size: var(--studio-grid-home-bar-h);
+    border-radius: var(--studio-radius-pill);
+    background: var(--studio-text-disabled);
+    opacity: 0.65;
+    pointer-events: none;
+    z-index: 1;
+  }
+  .pinned-screen-caption {
+    font-size:var(--studio-font-caption);
+    color: var(--studio-text-secondary);
+    text-align: center;
+  }
+  .pinned-grid-canvas {
+    position: absolute;
+    inset-block-start: var(--grid-inset-top);
+    inset-block-end: var(--grid-inset-bot);
+    inset-inline: var(--grid-inset-x);
+    display: grid;
+    grid-template-columns: repeat(var(--grid-cols, 2), minmax(0, 1fr));
+    grid-template-rows: repeat(var(--grid-rows, 3), minmax(0, 1fr));
+    gap: var(--studio-grid-tile-gap);
+    user-select: none;
   }
   .pinned-grid-slot-guide {
     grid-column: var(--grid-col) / span 1;
@@ -678,8 +741,9 @@ export const DIALOG_STYLES = css`
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    min-block-size: var(--studio-grid-cell-min-h);
-    padding: var(--studio-space-2);
+    min-inline-size: 0;
+    min-block-size: 0;
+    padding: var(--studio-space-1);
     border: var(--studio-grid-border-w) dashed var(--studio-divider);
     border-radius: var(--studio-radius-control);
     background: var(--studio-input-bg);
@@ -705,7 +769,7 @@ export const DIALOG_STYLES = css`
     flex-direction: column;
     justify-content: center;
     min-inline-size: 0;
-    min-block-size: var(--studio-grid-cell-min-h);
+    min-block-size: 0;
     padding: var(--studio-space-2);
     border: var(--studio-grid-border-w) solid var(--studio-badge-glass-border);
     border-radius: var(--studio-radius-control);
@@ -713,6 +777,7 @@ export const DIALOG_STYLES = css`
     color: var(--studio-text);
     cursor: grab;
     touch-action: none;
+    overflow: hidden;
     transition: border-color 0.15s ease, opacity 0.15s ease, background-color 0.15s ease;
   }
   .pinned-grid-tile:hover,
@@ -850,7 +915,28 @@ export const DIALOG_STYLES = css`
     gap: var(--studio-space-1);
     text-align: center;
     min-inline-size: 0;
-    padding-block-start: var(--studio-space-2);
+    padding-block-start: var(--studio-space-1);
+  }
+  .pinned-tile-text-stack {
+    display: flex;
+    flex-direction: column;
+    min-inline-size: 0;
+    gap: 0;
+  }
+  .pinned-grid-tile.tile-layout-wide .pinned-tile-content {
+    flex-direction: row;
+    justify-content: flex-start;
+    text-align: start;
+    gap: var(--studio-space-2);
+    padding-inline: var(--studio-space-1);
+    padding-block-start: 0;
+  }
+  .pinned-grid-tile.tile-layout-hero .shortcut-icon-badge {
+    inline-size: var(--studio-grid-tile-badge-hero);
+    block-size: var(--studio-grid-tile-badge-hero);
+  }
+  .pinned-grid-tile.tile-layout-hero .pinned-tile-label {
+    font-size:var(--studio-font-body);
   }
   .pinned-tile-label {
     max-inline-size: 100%;
@@ -868,6 +954,22 @@ export const DIALOG_STYLES = css`
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+  @container (max-width: 340px) {
+    .pinned-grid-tile {
+      padding: var(--studio-space-1);
+    }
+    .pinned-grid-tile .shortcut-icon-badge {
+      inline-size: var(--studio-grid-tile-badge-compact);
+      block-size: var(--studio-grid-tile-badge-compact);
+    }
+    .pinned-grid-tile.tile-layout-hero .shortcut-icon-badge {
+      inline-size: var(--studio-control-height-compact);
+      block-size: var(--studio-control-height-compact);
+    }
+    .pinned-tile-label {
+      font-size:var(--studio-font-caption);
+    }
   }
   .pinned-grid-tile.tile-inverted .pinned-tile-sub {
     color: inherit;

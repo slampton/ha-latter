@@ -290,6 +290,14 @@ export function buildPayloadFromHub(
           icon: "mdi:lock",
           area_name: "Entryway",
         },
+        {
+          id: "sensor.harbor_temp",
+          name: "Harbor Temperature",
+          domain: "sensor",
+          device_class: "temperature",
+          icon: "mdi:thermometer",
+          area_name: "Harbor Studio",
+        },
       ],
       illuminance_sensors: structuredClone(hub.illuminanceSensors),
       area_entities: {

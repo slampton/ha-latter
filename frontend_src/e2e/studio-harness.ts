@@ -473,9 +473,22 @@ function buildHostHtml(opts: Required<Pick<MountStudioOptions, "darkMode" | "dir
           state: "off",
           attributes: { installed_version: "0.9.0", latest_version: "0.9.0" },
         },
+        "sensor.harbor_temp": {
+          entity_id: "sensor.harbor_temp",
+          state: "72.4",
+          attributes: {
+            friendly_name: "Harbor Temperature",
+            device_class: "temperature",
+            unit_of_measurement: "°F",
+          },
+        },
       },
       localize: (key) => "",
-      formatEntityState: (st) => st?.state || "",
+      formatEntityState: (st) => {
+        if (!st?.state) return "";
+        const unit = st.attributes?.unit_of_measurement;
+        return unit ? st.state + " " + String(unit) : st.state;
+      },
       connection: {
         subscribeMessage: async (cb, msg) => {
           activeSubCallback = cb;

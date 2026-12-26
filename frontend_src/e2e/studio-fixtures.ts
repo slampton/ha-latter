@@ -140,7 +140,7 @@ export function createDefaultMockHubState(): MockHubState {
         ble_packets_seen: 0,
         is_current: false,
       },
-      capabilities: { has_imu: false, is_round: false, has_battery: false, has_ble_beacon: true, is_roaming_device: false, hw_jpeg: true, screen_w: 720, grid_cols: 3, grid_rows: 3 },
+      capabilities: { has_imu: false, is_round: false, has_battery: false, has_ble_beacon: true, is_roaming_device: false, hw_jpeg: true, screen_w: 720, screen_h: 720, corner_r: 0, grid_cols: 3, grid_rows: 3 },
       config: {
         device_slug: "desk_assistant",
         kind: "device",
@@ -277,7 +277,7 @@ export function createDefaultMockHubState(): MockHubState {
         ble_packets_seen: 28,
         is_current: false,
       },
-      capabilities: { has_imu: true, is_round: true, has_battery: true, has_ble_beacon: true, is_roaming_device: true, hw_jpeg: false, screen_w: 466, grid_cols: 2, grid_rows: 3 },
+      capabilities: { has_imu: true, is_round: true, has_battery: true, has_ble_beacon: true, is_roaming_device: true, hw_jpeg: false, screen_w: 466, screen_h: 466, corner_r: 233, grid_cols: 2, grid_rows: 3 },
       config: {
         device_slug: "pocket_assistant",
         kind: "device",
@@ -363,6 +363,8 @@ export function createDefaultMockHubState(): MockHubState {
         is_roaming_device: true,
         hw_jpeg: false,
         screen_w: 410,
+        screen_h: 502,
+        corner_r: 116,
         grid_cols: 2,
         grid_rows: 3,
       },

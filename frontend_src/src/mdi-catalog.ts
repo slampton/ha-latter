@@ -23,26 +23,31 @@ export const SHORTCUT_DOMAIN_ACTIONS: Readonly<
 > = {
   light: [
     { action: "toggle", label: EN_STRINGS["sc_action.toggle"], labelKey: "sc_action.toggle" },
+    { action: "inspect", label: EN_STRINGS["sc_action.inspect"], labelKey: "sc_action.inspect" },
     { action: "turn_on", label: EN_STRINGS["sc_action.turn_on"], labelKey: "sc_action.turn_on" },
     { action: "turn_off", label: EN_STRINGS["sc_action.turn_off"], labelKey: "sc_action.turn_off" },
   ],
   switch: [
     { action: "toggle", label: EN_STRINGS["sc_action.toggle"], labelKey: "sc_action.toggle" },
+    { action: "inspect", label: EN_STRINGS["sc_action.inspect"], labelKey: "sc_action.inspect" },
     { action: "turn_on", label: EN_STRINGS["sc_action.turn_on"], labelKey: "sc_action.turn_on" },
     { action: "turn_off", label: EN_STRINGS["sc_action.turn_off"], labelKey: "sc_action.turn_off" },
   ],
   input_boolean: [
     { action: "toggle", label: EN_STRINGS["sc_action.toggle"], labelKey: "sc_action.toggle" },
+    { action: "inspect", label: EN_STRINGS["sc_action.inspect"], labelKey: "sc_action.inspect" },
     { action: "turn_on", label: EN_STRINGS["sc_action.turn_on"], labelKey: "sc_action.turn_on" },
     { action: "turn_off", label: EN_STRINGS["sc_action.turn_off"], labelKey: "sc_action.turn_off" },
   ],
   fan: [
     { action: "toggle", label: EN_STRINGS["sc_action.toggle"], labelKey: "sc_action.toggle" },
+    { action: "inspect", label: EN_STRINGS["sc_action.inspect"], labelKey: "sc_action.inspect" },
     { action: "turn_on", label: EN_STRINGS["sc_action.turn_on"], labelKey: "sc_action.turn_on" },
     { action: "turn_off", label: EN_STRINGS["sc_action.turn_off"], labelKey: "sc_action.turn_off" },
   ],
   cover: [
     { action: "toggle", label: EN_STRINGS["sc_action.toggle"], labelKey: "sc_action.toggle" },
+    { action: "inspect", label: EN_STRINGS["sc_action.inspect"], labelKey: "sc_action.inspect" },
     { action: "open_cover", label: EN_STRINGS["sc_action.open"], labelKey: "sc_action.open" },
     { action: "close_cover", label: EN_STRINGS["sc_action.close"], labelKey: "sc_action.close" },
     { action: "stop_cover", label: EN_STRINGS["sc_action.stop"], labelKey: "sc_action.stop" },
@@ -134,6 +139,7 @@ export const SHORTCUT_DOMAIN_ACTIONS: Readonly<
     },
   ],
   climate: [
+    { action: "inspect", label: EN_STRINGS["sc_action.inspect"], labelKey: "sc_action.inspect" },
     { action: "turn_on", label: EN_STRINGS["sc_action.turn_on"], labelKey: "sc_action.turn_on" },
     { action: "turn_off", label: EN_STRINGS["sc_action.turn_off"], labelKey: "sc_action.turn_off" },
   ],
@@ -174,31 +180,63 @@ export const SHORTCUT_DOMAIN_ACTIONS: Readonly<
       labelKey: "sc_action.previous_option",
     },
   ],
+  sensor: [
+    { action: "none", label: EN_STRINGS["sc_action.none"], labelKey: "sc_action.none" },
+  ],
+  binary_sensor: [
+    { action: "none", label: EN_STRINGS["sc_action.none"], labelKey: "sc_action.none" },
+  ],
+  person: [
+    { action: "none", label: EN_STRINGS["sc_action.none"], labelKey: "sc_action.none" },
+  ],
+  weather: [
+    { action: "none", label: EN_STRINGS["sc_action.none"], labelKey: "sc_action.none" },
+  ],
+  device_tracker: [
+    { action: "none", label: EN_STRINGS["sc_action.none"], labelKey: "sc_action.none" },
+  ],
+  counter: [
+    { action: "none", label: EN_STRINGS["sc_action.none"], labelKey: "sc_action.none" },
+  ],
+  number: [
+    { action: "none", label: EN_STRINGS["sc_action.none"], labelKey: "sc_action.none" },
+  ],
+  input_number: [
+    { action: "none", label: EN_STRINGS["sc_action.none"], labelKey: "sc_action.none" },
+  ],
 };
 
 export const SHORTCUT_DOMAIN_LABEL_KEYS: Readonly<Record<string, StudioTranslationKey>> = {
   alarm_control_panel: "sc_domain.alarm_control_panel",
   automation: "sc_domain.automation",
+  binary_sensor: "sc_domain.binary_sensor",
   button: "sc_domain.button",
   climate: "sc_domain.climate",
+  counter: "sc_domain.counter",
   cover: "sc_domain.cover",
+  device_tracker: "sc_domain.device_tracker",
   fan: "sc_domain.fan",
   humidifier: "sc_domain.humidifier",
   input_boolean: "sc_domain.input_boolean",
   input_button: "sc_domain.input_button",
+  input_number: "sc_domain.input_number",
   input_select: "sc_domain.input_select",
   lawn_mower: "sc_domain.lawn_mower",
   light: "sc_domain.light",
   lock: "sc_domain.lock",
   media_player: "sc_domain.media_player",
+  number: "sc_domain.number",
+  person: "sc_domain.person",
   scene: "sc_domain.scene",
   script: "sc_domain.script",
   select: "sc_domain.select",
+  sensor: "sc_domain.sensor",
   siren: "sc_domain.siren",
   switch: "sc_domain.switch",
   vacuum: "sc_domain.vacuum",
   valve: "sc_domain.valve",
   water_heater: "sc_domain.water_heater",
+  weather: "sc_domain.weather",
 };
 
 export function shortcutDomainLabel(
@@ -519,6 +557,7 @@ export const CURATED_MDI_ICONS: ReadonlyArray<string> = [
   "mdi:compass-outline",
   "mdi:map-marker",
   "mdi:apps",
+  "mdi:folder-open",
   "mdi:view-grid",
   "mdi:view-grid-outline",
   "mdi:form-select",

@@ -433,13 +433,45 @@ export function normalizeShortcutArray(raw: unknown, isDock: boolean): ShortcutI
         action,
         label: sanitizeShortcutLabel(rec.label),
         icon: normalizeMdiIconSlug(rec.icon),
-        confirm: rec.confirm === undefined ? isDock : Boolean(rec.confirm),
+        confirm:
+          action === "none" || action === "inspect"
+            ? false
+            : rec.confirm === undefined
+              ? isDock
+              : Boolean(rec.confirm),
         badge_style: normalizeShortcutBadgeStyle(rec.badge_style),
         accent: normalizeShortcutAccent(rec.accent),
       };
       if (!isDock) {
         applyNormalizedPinnedLayout(rec, built);
       }
+      out.push(built);
+    } else if (kind === "page" && !isDock) {
+      const rawTarget = String(rec.target ?? "").trim();
+      if (!/^(?:0|[1-9]\d?)$/.test(rawTarget)) continue;
+      const targetPage = Number(rawTarget);
+      if (
+        !Number.isInteger(targetPage) ||
+        targetPage < 0 ||
+        targetPage >= MAX_PINNED_GRID_PAGES
+      ) {
+        continue;
+      }
+      const target = String(targetPage);
+      const dedupKey = `page|${target}|`;
+      if (seen.has(dedupKey)) continue;
+      seen.add(dedupKey);
+      const built: ShortcutItem = {
+        kind: "page",
+        target,
+        action: "",
+        label: sanitizeShortcutLabel(rec.label),
+        icon: normalizeMdiIconSlug(rec.icon),
+        confirm: false,
+        badge_style: normalizeShortcutBadgeStyle(rec.badge_style),
+        accent: normalizeShortcutAccent(rec.accent),
+      };
+      applyNormalizedPinnedLayout(rec, built);
       out.push(built);
     }
     if (out.length >= maxItems) break;
@@ -537,6 +569,20 @@ export function openShortcutModalOp(
   const firstDomain = firstEnt ? firstEnt.domain : "light";
   const firstAction = SHORTCUT_DOMAIN_ACTIONS[firstDomain]?.[0]?.action || "toggle";
 
+  const pinnedTotalPages = !isDock
+    ? computePinnedTotalPages(
+        current,
+        dims.cols,
+        dims.rows,
+        store.pinnedExtraPages,
+        store.entity.getPinnedPageTitles(),
+      )
+    : 1;
+  const pickDefaultPageTarget = (currentPage: number): number => {
+    if (pinnedTotalPages <= 1) return 0;
+    return currentPage === 0 ? 1 : 0;
+  };
+
   const existing =
     editIndex !== null && editIndex >= 0 && editIndex < current.length
       ? current[editIndex]
@@ -553,22 +599,55 @@ export function openShortcutModalOp(
 
     if (existing.kind === "entity") {
       const dom = existing.target.split(".", 1)[0] || firstDomain;
+      const effAct = existing.action || SHORTCUT_DOMAIN_ACTIONS[dom]?.[0]?.action || "toggle";
       store.shortcutModal = {
         open: true,
         listKey,
         editIndex,
         kind: "entity",
         routeTarget: firstRoute,
+        pageTarget: pickDefaultPageTarget(tilePage),
         entityDomainFilter: "all",
         entityTarget: existing.target,
-        action: existing.action || SHORTCUT_DOMAIN_ACTIONS[dom]?.[0]?.action || "toggle",
+        action: effAct,
         label: existing.label,
         icon: existing.icon,
         iconSearch: "",
         iconStyleFilter: "all",
         badgeStyle: existingBadgeStyle,
         accent: existingAccent,
-        confirm: Boolean(existing.confirm),
+        confirm: effAct === "none" || effAct === "inspect" ? false : Boolean(existing.confirm),
+        tilePage,
+        tileCol,
+        tileRow,
+        tileColSpan,
+        tileRowSpan,
+      };
+    } else if (existing.kind === "page" && !isDock) {
+      const parsedTarget = Number(existing.target);
+      const effPageTarget =
+        Number.isInteger(parsedTarget) &&
+        parsedTarget >= 0 &&
+        parsedTarget < MAX_PINNED_GRID_PAGES
+          ? parsedTarget
+          : 0;
+      store.shortcutModal = {
+        open: true,
+        listKey,
+        editIndex,
+        kind: "page",
+        routeTarget: firstRoute,
+        pageTarget: effPageTarget,
+        entityDomainFilter: "all",
+        entityTarget: firstEnt?.id || "",
+        action: firstAction,
+        label: existing.label,
+        icon: existing.icon,
+        iconSearch: "",
+        iconStyleFilter: "all",
+        badgeStyle: existingBadgeStyle,
+        accent: existingAccent,
+        confirm: false,
         tilePage,
         tileCol,
         tileRow,
@@ -582,6 +661,7 @@ export function openShortcutModalOp(
         editIndex,
         kind: "route",
         routeTarget: existing.target,
+        pageTarget: pickDefaultPageTarget(tilePage),
         entityDomainFilter: "all",
         entityTarget: firstEnt?.id || "",
         action: firstAction,
@@ -614,6 +694,7 @@ export function openShortcutModalOp(
       editIndex: null,
       kind: isDock ? "route" : entities.length > 0 ? "entity" : "route",
       routeTarget: firstRoute,
+      pageTarget: pickDefaultPageTarget(initPage),
       entityDomainFilter: "all",
       entityTarget: firstEnt?.id || "",
       action: firstAction,
@@ -623,7 +704,7 @@ export function openShortcutModalOp(
       iconStyleFilter: "all",
       badgeStyle: "",
       accent: "",
-      confirm: isDock,
+      confirm: firstAction === "none" || firstAction === "inspect" ? false : isDock,
       tilePage: initPage,
       tileCol: initCol,
       tileRow: initRow,
@@ -707,6 +788,27 @@ export function saveShortcutModalOp(store: StudioStoreContext): void {
       badge_style: cleanBadgeStyle,
       accent: cleanAccent,
     };
+  } else if (modal.kind === "page") {
+    const targetPage = Math.trunc(modal.pageTarget);
+    if (
+      isDock ||
+      !Number.isInteger(targetPage) ||
+      targetPage < 0 ||
+      targetPage >= MAX_PINNED_GRID_PAGES
+    ) {
+      store.showToast(store.t("shortcuts.select_target_page"), true);
+      return;
+    }
+    built = {
+      kind: "page",
+      target: String(targetPage),
+      action: "",
+      label: cleanLabel,
+      icon: cleanIcon,
+      confirm: false,
+      badge_style: cleanBadgeStyle,
+      accent: cleanAccent,
+    };
   } else {
     const entId = modal.entityTarget.trim().toLowerCase();
     const dotIdx = entId.indexOf(".");
@@ -729,7 +831,7 @@ export function saveShortcutModalOp(store: StudioStoreContext): void {
       action: act,
       label: cleanLabel,
       icon: cleanIcon,
-      confirm: Boolean(modal.confirm),
+      confirm: act === "none" || act === "inspect" ? false : Boolean(modal.confirm),
       badge_style: cleanBadgeStyle,
       accent: cleanAccent,
     };

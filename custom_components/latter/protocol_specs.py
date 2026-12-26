@@ -38,7 +38,7 @@ class CatalogItemDict(TypedDict, total=False):
 class ShortcutItemDict(TypedDict):
     """Normalized Home Dock or Pinned App shortcut item."""
 
-    kind: Literal["route", "entity"]
+    kind: Literal["route", "entity", "page"]
     target: str
     action: str
     label: str
@@ -708,6 +708,7 @@ def normalize_navigate_route(raw: object) -> str:
 MAX_DOCK_ITEMS: Final = 24
 MAX_PINNED_ITEMS: Final = 96
 SHORTCUT_LABEL_MAX: Final = 24
+SHORTCUT_VALUE_TEXT_MAX: Final = 24
 PINNED_PAGE_TITLE_MAX: Final = 24
 MAX_PINNED_PAGE_TITLES: Final = 32
 MAX_GRID_PAGES: Final = 32
@@ -728,16 +729,33 @@ def tile_grid_dims_for_screen(
     return (2, 3)
 
 SHORTCUT_DOMAIN_ACTIONS: Final[dict[str, tuple[tuple[str, str], ...]]] = {
-    "light": (("toggle", "Toggle"), ("turn_on", "Turn On"), ("turn_off", "Turn Off")),
-    "switch": (("toggle", "Toggle"), ("turn_on", "Turn On"), ("turn_off", "Turn Off")),
-    "input_boolean": (
+    "light": (
         ("toggle", "Toggle"),
+        ("inspect", "Open Controls"),
         ("turn_on", "Turn On"),
         ("turn_off", "Turn Off"),
     ),
-    "fan": (("toggle", "Toggle"), ("turn_on", "Turn On"), ("turn_off", "Turn Off")),
+    "switch": (
+        ("toggle", "Toggle"),
+        ("inspect", "Open Controls"),
+        ("turn_on", "Turn On"),
+        ("turn_off", "Turn Off"),
+    ),
+    "input_boolean": (
+        ("toggle", "Toggle"),
+        ("inspect", "Open Controls"),
+        ("turn_on", "Turn On"),
+        ("turn_off", "Turn Off"),
+    ),
+    "fan": (
+        ("toggle", "Toggle"),
+        ("inspect", "Open Controls"),
+        ("turn_on", "Turn On"),
+        ("turn_off", "Turn Off"),
+    ),
     "cover": (
         ("toggle", "Toggle"),
+        ("inspect", "Open Controls"),
         ("open_cover", "Open"),
         ("close_cover", "Close"),
         ("stop_cover", "Stop"),
@@ -785,7 +803,11 @@ SHORTCUT_DOMAIN_ACTIONS: Final[dict[str, tuple[tuple[str, str], ...]]] = {
         ("turn_off", "Turn Off"),
         ("media_next_track", "Next Track"),
     ),
-    "climate": (("turn_on", "Turn On"), ("turn_off", "Turn Off")),
+    "climate": (
+        ("inspect", "Open Controls"),
+        ("turn_on", "Turn On"),
+        ("turn_off", "Turn Off"),
+    ),
     "humidifier": (
         ("toggle", "Toggle"),
         ("turn_on", "Turn On"),
@@ -798,6 +820,14 @@ SHORTCUT_DOMAIN_ACTIONS: Final[dict[str, tuple[tuple[str, str], ...]]] = {
         ("select_next", "Next Option"),
         ("select_previous", "Previous Option"),
     ),
+    "sensor": (("none", "Display Only"),),
+    "binary_sensor": (("none", "Display Only"),),
+    "person": (("none", "Display Only"),),
+    "weather": (("none", "Display Only"),),
+    "device_tracker": (("none", "Display Only"),),
+    "counter": (("none", "Display Only"),),
+    "number": (("none", "Display Only"),),
+    "input_number": (("none", "Display Only"),),
 }
 SHORTCUT_SUPPORTED_DOMAINS: Final[frozenset[str]] = frozenset(
     SHORTCUT_DOMAIN_ACTIONS.keys()
@@ -964,7 +994,36 @@ def _normalize_entity_shortcut(
         "action": action,
         "label": sanitize_shortcut_label(raw.get("label")),
         "icon": normalize_mdi_icon(raw.get("icon"), strict=strict),
-        "confirm": _resolve_shortcut_confirm(raw.get("confirm"), is_dock=is_dock),
+        "confirm": (
+            False
+            if action in ("none", "inspect")
+            else _resolve_shortcut_confirm(raw.get("confirm"), is_dock=is_dock)
+        ),
+        "badge_style": normalize_shortcut_badge_style(
+            raw.get("badge_style"), strict=strict
+        ),
+        "accent": normalize_shortcut_accent(raw.get("accent"), strict=strict),
+    }
+
+
+def _normalize_page_shortcut(
+    raw: Mapping[str, object], *, strict: bool
+) -> ShortcutItemDict | None:
+    target_page = _parse_grid_int(raw.get("target"))
+    if target_page is None or not (0 <= target_page < MAX_GRID_PAGES):
+        if strict:
+            raise ValueError(
+                f"Invalid page jump target: {raw.get('target')!r} "
+                f"(expected 0..{MAX_GRID_PAGES - 1})"
+            )
+        return None
+    return {
+        "kind": "page",
+        "target": str(target_page),
+        "action": "",
+        "label": sanitize_shortcut_label(raw.get("label")),
+        "icon": normalize_mdi_icon(raw.get("icon"), strict=strict),
+        "confirm": False,
         "badge_style": normalize_shortcut_badge_style(
             raw.get("badge_style"), strict=strict
         ),
@@ -1056,7 +1115,7 @@ def normalize_shortcut_item(
     strict: bool = True,
     allow_grid: bool = False,
 ) -> ShortcutItemDict | None:
-    """Validate and normalize one `ShortcutItemDict` (`route` or `entity`)."""
+    """Validate and normalize one `ShortcutItemDict` (`route`, `entity`, or Pinned `page`)."""
     if not isinstance(raw, Mapping):
         if strict:
             raise ValueError("Each shortcut item must be an object")
@@ -1066,6 +1125,12 @@ def normalize_shortcut_item(
         item = _normalize_route_shortcut(raw, is_dock=is_dock, strict=strict)
     elif kind == "entity":
         item = _normalize_entity_shortcut(raw, is_dock=is_dock, strict=strict)
+    elif kind == "page":
+        if is_dock or not allow_grid:
+            if strict:
+                raise ValueError("Page jump shortcuts are only supported on Pinned App")
+            return None
+        item = _normalize_page_shortcut(raw, strict=strict)
     else:
         if strict:
             raise ValueError(f"Unknown shortcut kind: {kind or '(empty)'}")
