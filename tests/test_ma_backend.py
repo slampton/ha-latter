@@ -105,11 +105,11 @@ def test_format_ma_audio_format_variants() -> None:
 async def test_ma_backend_favorite_queue_pagination_and_recently_played(hass: Any) -> None:
     """Verify native-first Favorite button, HA 2026.12 get_queue pagination probe, and Recently Played."""
     try:
-        rem_calls: list[tuple[str, Any]] = []
+        fav_calls: list[tuple[str, bool | None]] = []
         recent_calls: list[int] = []
 
-        async def _rem_fav(mtype: str, item_id: Any) -> None:
-            rem_calls.append((mtype, item_id))
+        async def _set_fav(uri: str, favorite: bool | None) -> None:
+            fav_calls.append((uri, favorite))
 
         async def _recently_played(limit: int = 10) -> list[dict[str, Any]]:
             recent_calls.append(limit)
@@ -120,7 +120,7 @@ async def test_ma_backend_favorite_queue_pagination_and_recently_played(hass: An
 
         mass_client = SimpleNamespace(
             music=SimpleNamespace(
-                remove_item_from_favorites=_rem_fav,
+                set_item_favorite=_set_fav,
                 recently_played=_recently_played,
             ),
         )
@@ -154,7 +154,7 @@ async def test_ma_backend_favorite_queue_pagination_and_recently_played(hass: An
         assert len(btn_calls) == 1
         assert btn_calls[0].data == {"entity_id": "button.ma_office_favorite_current_song"}
 
-        # 2. Removing favorite uses `mass.music.remove_item_from_favorites`
+        # 2. Clearing favorite uses single-call `mass.music.set_item_favorite(uri, None)` (MA 2.11.3 #9423)
         assert (
             await ma_backend.async_set_favorite(
                 hass,
@@ -165,7 +165,21 @@ async def test_ma_backend_favorite_queue_pagination_and_recently_played(hass: An
             )
             is True
         )
-        assert rem_calls == [("track", "10")]
+        assert (
+            await ma_backend.async_set_favorite(
+                hass,
+                "media_player.ma_office",
+                "builtin://radio/http://media.example.com/live.mp3",
+                target_fav=False,
+                is_current_track=True,
+                allow_now_playing_button=False,
+            )
+            is True
+        )
+        assert fav_calls == [
+            ("library://track/10", None),
+            ("builtin://radio/http://media.example.com/live.mp3", None),
+        ]
 
         # 3. Native HA 2026.12 `get_queue(limit, offset)` returns `items` (int) + `queue_items` (list)
         native_q_calls: list[dict[str, Any]] = []
@@ -268,7 +282,7 @@ async def test_b1_b2_b4_b6_b7_shuffle_and_browse_cache(
         )
         mass = SimpleNamespace(
             player_queues=SimpleNamespace(get=lambda qid: queue_obj if qid == "up_office" else None),
-            music=SimpleNamespace(add_item_to_favorites=lambda _u: None),
+            music=SimpleNamespace(set_item_favorite=lambda _u, _f: None),
         )
         ma_entry, _ = _seed_ma_with_player(
             hass,

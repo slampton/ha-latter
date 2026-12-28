@@ -306,53 +306,52 @@ async def test_playback_volume_parsers_repeat_and_favorite_helpers(hass: Any) ->
     assert resolve_raw_source_favorite({}, {"favorite": "false"}, True) is False
     assert resolve_raw_source_favorite({"favorite": 0}, {}, True) is False
 
-    # _async_apply_mass_favorite edge branches
+    # _async_apply_mass_favorite edge branches (single-call MA 2.11.3 set_item_favorite)
     assert await _async_apply_mass_favorite(None, "library://track/1", target_fav=True) is False
     assert (
         await _async_apply_mass_favorite(SimpleNamespace(), "", target_fav=True) is False
     )
-
-    # Non-library URI resolves item_id & media_type via get_item_by_uri
-    rem_calls_2arg: list[tuple[str, Any]] = []
-
-    async def _get_item_by_uri(_uri: str) -> dict[str, Any]:
-        return {"item_id": "99", "media_type": "track"}
-
-    async def _rem_2arg(media_type: str, item_id: Any) -> None:
-        rem_calls_2arg.append((media_type, item_id))
-
-    ctrl_lookup = SimpleNamespace(
-        get_item_by_uri=_get_item_by_uri,
-        remove_item_from_favorites=_rem_2arg,
+    assert (
+        await _async_apply_mass_favorite(SimpleNamespace(), "library://track/1", target_fav=True)
+        is False
     )
+
+    # Library, provider, and plain-URL builtin URIs pass straight through (True -> like, False -> None clear)
+    fav_calls: list[tuple[str, bool | None]] = []
+
+    async def _set_fav(uri: str, favorite: bool | None) -> None:
+        fav_calls.append((uri, favorite))
+
+    ctrl_set = SimpleNamespace(set_item_favorite=_set_fav)
     assert (
         await _async_apply_mass_favorite(
-            ctrl_lookup, "spotify://track/abc", target_fav=False
+            ctrl_set, "spotify://track/abc", target_fav=True
         )
         is True
     )
-    assert rem_calls_2arg == [("track", "99")]
-
-    # Non-library URI without get_item_by_uri falls back to rsplit("/", 1)[-1]
-    rem_calls_fb: list[tuple[str, Any]] = []
-
-    async def _rem_fb(media_type: str, item_id: Any) -> None:
-        rem_calls_fb.append((media_type, item_id))
-
-    ctrl_fb = SimpleNamespace(remove_item_from_favorites=_rem_fb)
     assert (
         await _async_apply_mass_favorite(
-            ctrl_fb, "spotify://track/fallback42", target_fav=False
+            ctrl_set, "spotify://track/abc", target_fav=False
         )
         is True
     )
-    assert rem_calls_fb == [("track", "fallback42")]
+    assert (
+        await _async_apply_mass_favorite(
+            ctrl_set, "builtin://radio/http://media.example.com/stream.mp3", target_fav=False
+        )
+        is True
+    )
+    assert fav_calls == [
+        ("spotify://track/abc", True),
+        ("spotify://track/abc", None),
+        ("builtin://radio/http://media.example.com/stream.mp3", None),
+    ]
 
     # Exception in mass.music returns False gracefully
-    async def _add_boom(_uri: str) -> None:
+    async def _set_boom(_uri: str, _favorite: bool | None) -> None:
         raise RuntimeError("upstream unavailable")
 
-    ctrl_boom = SimpleNamespace(add_item_to_favorites=_add_boom)
+    ctrl_boom = SimpleNamespace(set_item_favorite=_set_boom)
     assert (
         await _async_apply_mass_favorite(
             ctrl_boom, "library://track/1", target_fav=True
@@ -1529,14 +1528,10 @@ async def test_radio_stream_song_vs_station_favorite_lifecycle(
     assert coord is not None
     btn_press_calls = mock_service(hass, "button", "press")
 
-    added_uris: list[str] = []
-    removed_items: list[tuple[str, Any]] = []
+    fav_set_calls: list[tuple[str, bool | None]] = []
 
-    async def _add_fav(uri: str) -> None:
-        added_uris.append(uri)
-
-    async def _remove_fav(media_type: str, item_id: Any) -> None:
-        removed_items.append((media_type, item_id))
+    async def _set_fav(uri: str, favorite: bool | None) -> None:
+        fav_set_calls.append((uri, favorite))
 
     radio_queue = SimpleNamespace(
         queue_id="ma_queue_radio",
@@ -1551,10 +1546,7 @@ async def test_radio_stream_song_vs_station_favorite_lifecycle(
     runtime_data = SimpleNamespace(
         mass=SimpleNamespace(
             player_queues=SimpleNamespace(get=lambda _qid: radio_queue),
-            music=SimpleNamespace(
-                add_item_to_favorites=_add_fav,
-                remove_item_from_favorites=_remove_fav,
-            ),
+            music=SimpleNamespace(set_item_favorite=_set_fav),
         )
     )
     ma_entry = _seed_ma_player(
@@ -1623,7 +1615,7 @@ async def test_radio_stream_song_vs_station_favorite_lifecycle(
         await hass.async_block_till_done()
         assert len(btn_press_calls) == 1
         assert btn_press_calls[0].data == {"entity_id": "button.ma_radio_favorite_now_playing"}
-        assert removed_items == []
+        assert fav_set_calls == []
         assert "library://radio/14" not in coord.media_favorite_overrides
 
         _st, payload_liked = build_active_media_payload(coord)
@@ -1660,7 +1652,7 @@ async def test_radio_stream_song_vs_station_favorite_lifecycle(
         )
         await execute_coordinator_media_command(coord, "favorite_toggle")
         await hass.async_block_till_done()
-        assert removed_items == [("track", "777")]
+        assert fav_set_calls == [("library://track/777", None)]
         _st, payload_unliked = build_active_media_payload(coord)
         assert payload_unliked["favorite"] is False
 
@@ -1682,7 +1674,10 @@ async def test_radio_stream_song_vs_station_favorite_lifecycle(
         await execute_coordinator_media_command(coord, "favorite_toggle")
         await hass.async_block_till_done()
         assert len(btn_press_calls) == 1
-        assert added_uris == ["library://radio/14"]
+        assert fav_set_calls == [
+            ("library://track/777", None),
+            ("library://radio/14", True),
+        ]
     finally:
         clear_ma_counterpart_cache(hass)
         await flush_debouncers(hass)

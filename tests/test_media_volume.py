@@ -82,8 +82,7 @@ def _seed_music_assistant(
         play_index_calls: list[tuple[str, str]] = []
         move_item_calls: list[tuple[str, str, int]] = []
         delete_item_calls: list[tuple[str, Any]] = []
-        fav_add_calls: list[Any] = []
-        fav_remove_calls: list[tuple[str, Any]] = []
+        fav_set_calls: list[tuple[Any, bool | None]] = []
 
         async def _play_index(qid: str, index_or_id: str) -> None:
             play_index_calls.append((qid, index_or_id))
@@ -94,13 +93,8 @@ def _seed_music_assistant(
         async def _delete_item(qid: str, item_id_or_index: Any) -> None:
             delete_item_calls.append((qid, item_id_or_index))
 
-        async def _add_item_to_favorites(item: Any) -> None:
-            fav_add_calls.append(item)
-
-        async def _remove_item_from_favorites(
-            media_type: Any, library_item_id: Any
-        ) -> None:
-            fav_remove_calls.append((str(media_type), library_item_id))
+        async def _set_item_favorite(item: Any, favorite: bool | None) -> None:
+            fav_set_calls.append((item, favorite))
 
         async def _get_item_by_uri(uri: str) -> dict[str, Any]:
             return {
@@ -132,11 +126,9 @@ def _seed_music_assistant(
             queue_state_obj=queue_state_obj,
         )
         music_ctrl = SimpleNamespace(
-            add_item_to_favorites=_add_item_to_favorites,
-            remove_item_from_favorites=_remove_item_from_favorites,
+            set_item_favorite=_set_item_favorite,
             get_item_by_uri=_get_item_by_uri,
-            fav_add_calls=fav_add_calls,
-            fav_remove_calls=fav_remove_calls,
+            fav_set_calls=fav_set_calls,
         )
         mass_client = SimpleNamespace(
             player_queues=player_queues,
@@ -361,12 +353,12 @@ async def test_active_media_21_fields_and_mute_shuffle_repeat_favorite_commands(
         RPC_MEDIA_COMMAND,
         {"command": "favorite_toggle", "media_id": ""},
     )
-    assert mass.music.fav_add_calls == ["library://track/843"]
+    assert mass.music.fav_set_calls == [("library://track/843", True)]
     coord.cached_media_payload = None
     _st2, attrs2 = build_active_media_payload(coord)
     assert attrs2["favorite"] is True
 
-    # Passing a plain track title (non-URI without "://") must NOT pass raw title to add/remove_item_to_favorites
+    # Passing a plain track title (non-URI without "://") must NOT pass raw title to set_item_favorite
     await sys_obj.rpc_dispatcher.async_dispatch(
         coord,
         RPC_MEDIA_COMMAND,
@@ -375,13 +367,16 @@ async def test_active_media_21_fields_and_mute_shuffle_repeat_favorite_commands(
             "media_id": "Would?",
         },
     )
-    assert mass.music.fav_remove_calls == [("track", "843")]
+    assert mass.music.fav_set_calls == [
+        ("library://track/843", True),
+        ("library://track/843", None),
+    ]
     coord.cached_media_payload = None
     _st3, attrs3 = build_active_media_payload(coord)
     assert attrs3["favorite"] is False
 
     # When player has no URI or title, plain media_id="Track Title" acts as title fallback via async_lookup_ma_track_uri
-    mass.music.fav_add_calls.clear()
+    mass.music.fav_set_calls.clear()
     mass.player_queues.queue_state_obj.current_item = None
     coord.last_media_uri = ""
     coord.last_media_title = ""
@@ -417,7 +412,7 @@ async def test_active_media_21_fields_and_mute_shuffle_repeat_favorite_commands(
             "media_id": "Track Title",
         },
     )
-    assert mass.music.fav_add_calls == ["library://track/901"]
+    assert mass.music.fav_set_calls == [("library://track/901", True)]
 
     assert await hass.config_entries.async_unload(entry.entry_id) is True
 

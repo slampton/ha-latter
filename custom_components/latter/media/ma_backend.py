@@ -23,7 +23,6 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
 _LOGGER = logging.getLogger(__name__)
-_LIBRARY_URI_PREFIX_LEN: Final = len("library://")
 _MAX_GET_QUEUE_LIMIT: Final[int] = 500
 _FAVORITE_BUTTON_TRANSLATION_KEYS: Final[frozenset[str]] = frozenset(
     {"favorite_now_playing"}
@@ -419,71 +418,21 @@ def find_ma_favorite_button_entity(
     return None
 
 
-async def _async_resolve_library_item_for_unfav(
-    music_ctrl: Any, item_uri: str
-) -> tuple[str, str | int] | None:
-    mtype = parse_media_uri_type(item_uri) or "track"
-    if item_uri.startswith("library://") and "/" in item_uri[_LIBRARY_URI_PREFIX_LEN:]:
-        return mtype, item_uri.rsplit("/", 1)[-1]
-    item_id: str | int = ""
-    if hasattr(music_ctrl, "get_item_by_uri"):
-        item_d = extract_item_dict(await music_ctrl.get_item_by_uri(item_uri))
-        if item_d.get("media_type"):
-            mtype = str(item_d["media_type"])
-        raw_prov = str(item_d.get("provider") or "").strip().lower()
-        if item_d.get("item_id") is not None:
-            item_id = item_d["item_id"]
-        if raw_prov and raw_prov != "library":
-            resolved_lib = await _async_lookup_library_item_id(
-                music_ctrl, mtype, item_d, raw_prov
-            )
-            if resolved_lib is not None:
-                return mtype, resolved_lib
-            if hasattr(music_ctrl, "get_library_item_by_prov_id") or hasattr(
-                music_ctrl, "get_library_item_by_prov_mappings"
-            ):
-                return None
-    if not item_id and "://" in item_uri:
-        item_id = item_uri.rsplit("/", 1)[-1]
-    return (mtype, item_id or item_uri)
-
-
-async def _async_lookup_library_item_id(
-    music_ctrl: Any, mtype: str, item_d: dict[str, Any], raw_prov: str
-) -> str | int | None:
-    by_prov = getattr(music_ctrl, "get_library_item_by_prov_id", None)
-    if callable(by_prov) and item_d.get("item_id") is not None:
-        lib_d = extract_item_dict(await by_prov(mtype, item_d["item_id"], raw_prov))
-        lib_id = lib_d.get("item_id")
-        if lib_id is not None:
-            return lib_id if isinstance(lib_id, (str, int)) else str(lib_id)
-    by_maps = getattr(music_ctrl, "get_library_item_by_prov_mappings", None)
-    if callable(by_maps) and item_d.get("provider_mappings"):
-        lib_d = extract_item_dict(await by_maps(item_d["provider_mappings"], mtype))
-        lib_id = lib_d.get("item_id")
-        if lib_id is not None:
-            return lib_id if isinstance(lib_id, (str, int)) else str(lib_id)
-    return None
-
-
 async def _async_apply_mass_favorite(
     music_ctrl: Any, item_uri: str, *, target_fav: bool
 ) -> bool:
     if music_ctrl is None or not item_uri:
         return False
+    set_fav = getattr(music_ctrl, "set_item_favorite", None)
+    if not callable(set_fav):
+        return False
     try:
-        if target_fav and hasattr(music_ctrl, "add_item_to_favorites"):
-            await music_ctrl.add_item_to_favorites(item_uri)
-            return True
-        if not target_fav and hasattr(music_ctrl, "remove_item_from_favorites"):
-            resolved = await _async_resolve_library_item_for_unfav(music_ctrl, item_uri)
-            if resolved is None:
-                return False
-            await music_ctrl.remove_item_from_favorites(resolved[0], resolved[1])
-            return True
+        # MA 2.11.3 (#9423): True likes, None clears (False would record a dislike).
+        await set_fav(item_uri, True if target_fav else None)
+        return True
     except Exception as err:  # noqa: BLE001
-        _LOGGER.debug("mass.music favorite toggle for '%s' failed: %s", item_uri, err)
-    return False
+        _LOGGER.debug("mass.music.set_item_favorite for '%s' failed: %s", item_uri, err)
+        return False
 
 
 async def async_set_favorite(
@@ -495,7 +444,7 @@ async def async_set_favorite(
     is_current_track: bool,
     allow_now_playing_button: bool = True,
 ) -> bool:
-    """Set favorite state: native MA Favorite button for adding current song, `mass.music` fallback."""
+    """Set favorite state: native MA Favorite button for adding current song, else `mass.music.set_item_favorite`."""
     if (
         allow_now_playing_button
         and target_fav

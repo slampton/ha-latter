@@ -59,8 +59,7 @@ def _seed_music_assistant(
         play_index_calls: list[tuple[str, str]] = []
         move_item_calls: list[tuple[str, str, int]] = []
         delete_item_calls: list[tuple[str, Any]] = []
-        fav_add_calls: list[Any] = []
-        fav_remove_calls: list[tuple[str, Any]] = []
+        fav_set_calls: list[tuple[Any, bool | None]] = []
 
         async def _play_index(qid: str, index_or_id: str) -> None:
             play_index_calls.append((qid, index_or_id))
@@ -71,13 +70,8 @@ def _seed_music_assistant(
         async def _delete_item(qid: str, item_id_or_index: Any) -> None:
             delete_item_calls.append((qid, item_id_or_index))
 
-        async def _add_item_to_favorites(item: Any) -> None:
-            fav_add_calls.append(item)
-
-        async def _remove_item_from_favorites(
-            media_type: Any, library_item_id: Any
-        ) -> None:
-            fav_remove_calls.append((str(media_type), library_item_id))
+        async def _set_item_favorite(item: Any, favorite: bool | None) -> None:
+            fav_set_calls.append((item, favorite))
 
         async def _get_item_by_uri(uri: str) -> dict[str, Any]:
             return {
@@ -109,11 +103,9 @@ def _seed_music_assistant(
             queue_state_obj=queue_state_obj,
         )
         music_ctrl = SimpleNamespace(
-            add_item_to_favorites=_add_item_to_favorites,
-            remove_item_from_favorites=_remove_item_from_favorites,
+            set_item_favorite=_set_item_favorite,
             get_item_by_uri=_get_item_by_uri,
-            fav_add_calls=fav_add_calls,
-            fav_remove_calls=fav_remove_calls,
+            fav_set_calls=fav_set_calls,
         )
         mass_client = SimpleNamespace(
             player_queues=player_queues,
