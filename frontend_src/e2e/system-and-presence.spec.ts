@@ -1,6 +1,6 @@
 /**
  * Playwright E2E tests for System views (`D-072`–`D-076`):
- * - `System -> Overview` live layout (`Status` in Col 1 + `Occupied Areas` & `Roaming Devices` in Col 2), `Sleeping` vs
+ * - `System -> Overview` two-card layout (`Status` in Col 1 + `Live activity` in Col 2), `Sleeping` vs
  *   `Away` vs unexpected `Offline` vs `<= 20%` discharging `Low battery` health badges
  * - `System -> BLE & Area presence` (`D-075` Area-Aware `Ambient Light` & 7-day Recorder
  *   auto-calibration, occupancy fusion controls, Walk-Around BLE calibration handoff)
@@ -13,18 +13,16 @@ import { PHOTO_LIBRARY_PAGE_SIZE } from "../src/constants.js";
 import { expectZeroAxeViolations, mountStudio } from "./studio-harness.js";
 
 test.describe("System Overview, Presence, Shared Entities & Photos E2E", () => {
-  test("renders live System -> Overview (Status, Occupied Areas, Roaming Devices) and distinguishes Sleeping, Away, Offline & Low battery", async ({
+  test("renders two-card System -> Overview (Status + Live activity) and distinguishes Sleeping, Away, Offline & Low battery", async ({
     page,
   }) => {
     // 1. Default hub has Wrist Assist at 16% discharging -> warns "1 low battery" while Pocket Assistant (Sleeping) & Alex's Phone (Away) stay non-offline
     await mountStudio(page, { path: "/latter/system/overview" });
 
     const col1Status = page.locator(".columns > .column").nth(0).locator("#card-system-status");
-    const col2Occupied = page.locator(".columns > .column").nth(1).locator("#card-occupied-areas");
-    const col2Roaming = page.locator(".columns > .column").nth(1).locator("#card-roaming-devices");
+    const col2Activity = page.locator(".columns > .column").nth(1).locator("#card-live-activity");
     await expect(col1Status).toBeVisible();
-    await expect(col2Occupied).toBeVisible();
-    await expect(col2Roaming).toBeVisible();
+    await expect(col2Activity).toBeVisible();
     await expect(page.locator("#card-system-capabilities")).toHaveCount(0);
 
     await expect(page.locator("#sys-status-chip")).toContainText("1 low battery");
@@ -34,23 +32,24 @@ test.describe("System Overview, Presence, Shared Entities & Photos E2E", () => {
     // D-003 Q12: System release tile shows "Not checked yet" before a manual firmware update check
     await expect(page.locator("#card-system-status")).toContainText("Not checked yet");
 
-    // Occupied Areas shows Harbor Studio as a clean uniform expandable row (no BLE/floor/lux config clutter)
-    const studioRow = col2Occupied.locator("#overview-area-harbor_studio");
+    // Live activity shows Harbor Studio as a clean uniform expandable row (no BLE/floor/lux config clutter)
+    const studioRow = col2Activity.locator("#overview-area-harbor_studio");
     await expect(studioRow).toBeVisible();
     await expect(studioRow.locator("summary")).toContainText("Harbor Studio");
-    await expect(col2Occupied).not.toContainText("BLE proxy");
-    await expect(col2Occupied).not.toContainText("Ambient light");
+    await expect(col2Activity).not.toContainText("BLE proxy");
+    await expect(col2Activity).not.toContainText("Ambient light");
     await studioRow.locator("summary").click();
     await expect(studioRow).toContainText("Sam");
     await expect(studioRow).toContainText("Desk Assistant");
     await expect(studioRow).toContainText("1 active sensor");
 
-    // Roaming Devices card shows sleeping Pocket Assistant cleanly and expands for details + Open Device
-    const pocketRow = col2Roaming.locator("#overview-roaming-sub_pocket");
-    await expect(pocketRow).toBeVisible();
-    await expect(pocketRow.locator("summary")).toContainText("Pocket Assistant");
-    await expect(pocketRow.locator("summary")).toContainText("Kitchen • Sleeping");
-    await pocketRow.locator("summary").click();
+    // Expandable Roaming Devices rollup shows at-a-glance locations and expands for per-Device details + Open Device
+    const roamingDrawer = col2Activity.locator("#overview-roaming-drawer");
+    await expect(roamingDrawer).toBeVisible();
+    await expect(roamingDrawer.locator("summary")).toContainText("Pocket Assistant (Kitchen)");
+    await roamingDrawer.locator("summary").click();
+    const pocketRow = roamingDrawer.locator("#overview-roaming-sub_pocket");
+    await expect(pocketRow).toContainText("Kitchen • Sleeping");
     await expect(pocketRow).toContainText("Open Device");
 
     // 2. When Wrist Assist is charging (16% charging), system reports "Healthy" (chip-success)
@@ -306,12 +305,12 @@ test.describe("System Overview, Presence, Shared Entities & Photos E2E", () => {
       },
     });
 
-    // Overview keeps Occupied Areas uncluttered: clear Areas live inside the collapsed Clear Areas drawer with zero config nags
-    const occupiedCard = page.locator("#card-occupied-areas");
-    await expect(occupiedCard).toContainText("All Areas are clear.");
-    await expect(occupiedCard).not.toContainText("No BLE proxy");
-    await expect(occupiedCard).not.toContainText("Ambient light");
-    const clearDrawer = occupiedCard.locator("#overview-clear-areas-drawer");
+    // Overview keeps Live activity uncluttered: clear Areas live inside the collapsed Clear Areas drawer with zero config nags
+    const activityCard = page.locator("#card-live-activity");
+    await expect(activityCard).toContainText("All Areas are clear.");
+    await expect(activityCard).not.toContainText("No BLE proxy");
+    await expect(activityCard).not.toContainText("Ambient light");
+    const clearDrawer = activityCard.locator("#overview-clear-areas-drawer");
     await expect(clearDrawer).toBeVisible();
     await expect(clearDrawer).not.toHaveAttribute("open", "");
     await clearDrawer.locator("summary").click();

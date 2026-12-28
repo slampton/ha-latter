@@ -4,9 +4,9 @@
  *   and unbound Discovered Latter hardware.
  * - Column 1: High-level Status card (`D-003` release meta, `D-004` People & roaming, `D-076`
  *   Sleeping / Away / Offline / Low-battery operational distinction).
- * - Column 2: At-a-glance live `Occupied Areas` card (expandable per-Area live details +
- *   collapsed `Clear Areas` drawer) above a dedicated `Roaming Devices` card (expandable
- *   per-Device live location, status, person, and battery).
+ * - Column 2: Single calm `Live activity` card (`D-076` two-card System Overview) showing
+ *   currently occupied Areas (uniform expandable rows), an expandable `Roaming Devices`
+ *   summary with at-a-glance locations, and a collapsed `Clear Areas` drawer.
  */
 
 import { renderCard, renderSvgIcon } from "../components/controls.js";
@@ -72,7 +72,6 @@ function roamingStatusRank(d: SystemDeviceEntry): number {
 function roamingDotClass(d: SystemDeviceEntry): string {
   if (isDeviceLowBattery(d)) return "status-dot update";
   if (d.is_online) return "status-dot online";
-  if (isDeviceSleeping(d)) return "status-dot";
   return "status-dot";
 }
 
@@ -340,13 +339,6 @@ export function renderSystemOverviewView(store: StudioStore): TemplateResult {
   const roamingActiveCount = roamingDevices.filter(
     (d) => d.is_online || isDeviceSleeping(d),
   ).length;
-  const splitRoamingAway = roamingDevices.length > 6;
-  const primaryRoamingDevices = splitRoamingAway
-    ? roamingDevices.filter((d) => d.is_online || isDeviceSleeping(d))
-    : roamingDevices;
-  const awayRoamingDevices = splitRoamingAway
-    ? roamingDevices.filter((d) => !d.is_online && !isDeviceSleeping(d))
-    : [];
 
   const discoveredPreviewNames =
     discoveredLatter
@@ -384,13 +376,15 @@ export function renderSystemOverviewView(store: StudioStore): TemplateResult {
 
     return html`<details id=${`overview-area-${area.areaId}`} class="overview-box">
       <summary>
-        <span class="overview-box-title">
-          <span class="status-dot online" aria-hidden="true"></span>
-          <span>${area.areaName}</span>
-        </span>
-        <span class="overview-box-end">
-          <span class="overview-box-summary">${summaryItems.join(" • ")}</span>
-          <span class="overview-box-chevron" aria-hidden="true">▾</span>
+        <span class="overview-box-head">
+          <span class="overview-box-title">
+            <span class="status-dot online" aria-hidden="true"></span>
+            <span>${area.areaName}</span>
+          </span>
+          <span class="overview-box-end">
+            <span class="overview-box-summary">${summaryItems.join(" • ")}</span>
+            <span class="overview-box-chevron" aria-hidden="true">▾</span>
+          </span>
         </span>
       </summary>
       <div class="overview-box-body">
@@ -443,84 +437,94 @@ export function renderSystemOverviewView(store: StudioStore): TemplateResult {
     </details>`;
   };
 
-  const renderRoamingDeviceItem = (d: SystemDeviceEntry): TemplateResult => {
-    const areaLabel = d.active_area_name || (d.area_id ? d.area_label : "");
-    const statusText =
-      d.status_label || (d.is_online ? store.t("status.online") : store.t("status.offline"));
-    let summaryText = statusText;
-    if (d.is_online && areaLabel) {
-      summaryText = areaLabel;
-    } else if (isDeviceSleeping(d) && areaLabel) {
-      summaryText = `${areaLabel} • ${store.t("status.sleeping")}`;
-    }
-
-    const personName = d.assigned_person
-      ? personNameById.get(d.assigned_person) || d.assigned_person
-      : "";
-    const hasBatteryReading =
-      d.has_battery &&
-      d.battery_level !== null &&
-      d.battery_level !== undefined &&
-      Number.isFinite(Number(d.battery_level));
-    const batteryParts: string[] = [];
-    if (hasBatteryReading) {
-      batteryParts.push(fmtPercent(Number(d.battery_level), store.hass));
-      if (d.is_charging) {
-        batteryParts.push(store.t("status.charging"));
-      } else if (isDeviceLowBattery(d)) {
-        batteryParts.push(store.t("sys_overview.low_battery_tag"));
+  const renderRoamingDrawer = (): TemplateResult => {
+    const previewParts = roamingDevices.slice(0, 4).map((d) => {
+      const areaName = d.active_area_name || (d.area_id ? d.area_label : "");
+      if (areaName && (d.is_online || isDeviceSleeping(d))) {
+        return `${d.title} (${areaName})`;
       }
+      return d.title;
+    });
+    if (roamingDevices.length > 4) {
+      previewParts.push(
+        store.t("sys_overview.plus_more", {
+          count: fmtNumber(roamingDevices.length - 4, store.hass, 0),
+        }),
+      );
     }
 
-    return html`<details id=${`overview-roaming-${d.subentry_id}`} class="overview-box">
+    return html`<details id="overview-roaming-drawer" class="overview-box">
       <summary>
-        <span class="overview-box-title">
-          <span class=${roamingDotClass(d)} aria-hidden="true"></span>
-          <span>${d.title}</span>
+        <span class="overview-box-head">
+          <span class="overview-box-title">
+            <span
+              class="status-dot ${roamingActiveCount > 0 ? "online" : ""}"
+              aria-hidden="true"
+            ></span>
+            <span>${store.t("sys_overview.roaming_devices")}</span>
+          </span>
+          <span class="overview-box-end">
+            <span class="chip ${roamingActiveCount > 0 ? "chip-primary" : ""}">
+              ${store.t("sys_overview.roaming_active_ratio", {
+                online: fmtNumber(roamingActiveCount, store.hass, 0),
+                total: fmtNumber(roamingDevices.length, store.hass, 0),
+              })}
+            </span>
+            <span class="overview-box-chevron" aria-hidden="true">▾</span>
+          </span>
         </span>
-        <span class="overview-box-end">
-          <span class="overview-box-summary">${summaryText}</span>
-          <span class="overview-box-chevron" aria-hidden="true">▾</span>
-        </span>
+        <span class="overview-box-meta">${previewParts.join(" • ")}</span>
       </summary>
       <div class="overview-box-body">
-        <div class="kv-list">
-          <div class="kv-row">
-            <span class="kv-label">${store.t("devices.col_status")}</span>
-            <span class="kv-value">${statusText}</span>
-          </div>
-          <div class="kv-row">
-            <span class="kv-label">${store.t("devices.col_area")}</span>
-            <span class="kv-value">${areaLabel || store.t("common.unknown")}</span>
-          </div>
-          ${personName
-            ? html`<div class="kv-row">
-                <span class="kv-label">${store.t("sys_overview.person_label")}</span>
-                <span class="kv-value">${personName}</span>
-              </div>`
-            : nothing}
-          ${batteryParts.length > 0
-            ? html`<div class="kv-row">
-                <span class="kv-label">${store.t("sys_overview.battery_label")}</span>
-                <span class="kv-value">${batteryParts.join(" • ")}</span>
-              </div>`
-            : nothing}
-          ${d.model_label
-            ? html`<div class="kv-row">
-                <span class="kv-label">${store.t("devices.col_model")}</span>
-                <span class="kv-value">${d.model_label}</span>
-              </div>`
-            : nothing}
-        </div>
-        <div class="overview-box-actions">
-          <button
-            type="button"
-            @click=${() => void store.switchSystemDevice(d.subentry_id)}
-            class="btn btn-secondary btn-compact"
-          >
-            ${store.t("sys_overview.open_device")}
-          </button>
-        </div>
+        ${roamingDevices.map((d) => {
+          const areaLabel = d.active_area_name || (d.area_id ? d.area_label : "");
+          const statusText =
+            d.status_label || (d.is_online ? store.t("status.online") : store.t("status.offline"));
+          const personName = d.assigned_person
+            ? personNameById.get(d.assigned_person) || d.assigned_person
+            : "";
+          const metaParts: string[] = [];
+          if (d.is_online && areaLabel) {
+            metaParts.push(areaLabel);
+          } else if (isDeviceSleeping(d) && areaLabel) {
+            metaParts.push(`${areaLabel} • ${store.t("status.sleeping")}`);
+          } else {
+            metaParts.push(statusText);
+          }
+          if (personName) metaParts.push(personName);
+          if (
+            d.has_battery &&
+            d.battery_level !== null &&
+            d.battery_level !== undefined &&
+            Number.isFinite(Number(d.battery_level))
+          ) {
+            const pct = fmtPercent(Number(d.battery_level), store.hass);
+            if (d.is_charging) {
+              metaParts.push(`${pct} (${store.t("status.charging")})`);
+            } else if (isDeviceLowBattery(d)) {
+              metaParts.push(`${pct} (${store.t("sys_overview.low_battery_tag")})`);
+            } else {
+              metaParts.push(pct);
+            }
+          }
+
+          return html`<div id=${`overview-roaming-${d.subentry_id}`} class="overview-roaming-row">
+            <div class="overview-roaming-info">
+              <span class="overview-box-title">
+                <span class=${roamingDotClass(d)} aria-hidden="true"></span>
+                <span>${d.title}</span>
+              </span>
+              <span class="overview-box-meta">${metaParts.join(" • ")}</span>
+            </div>
+            <button
+              type="button"
+              @click=${() => void store.switchSystemDevice(d.subentry_id)}
+              class="btn btn-text btn-compact"
+            >
+              ${store.t("sys_overview.open_device")}
+            </button>
+          </div>`;
+        })}
       </div>
     </details>`;
   };
@@ -742,8 +746,8 @@ export function renderSystemOverviewView(store: StudioStore): TemplateResult {
 
       <div class="column">
         ${renderCard({
-          id: "card-occupied-areas",
-          title: store.t("card.occupied_areas"),
+          id: "card-live-activity",
+          title: store.t("card.live_activity"),
           contentClass: "stack",
           body: html`${occupiedAreas.length > 0
               ? occupiedAreas.map(renderOccupiedAreaItem)
@@ -768,6 +772,7 @@ export function renderSystemOverviewView(store: StudioStore): TemplateResult {
                       </button>
                     </div>
                   </div>`}
+            ${roamingDevices.length > 0 ? renderRoamingDrawer() : nothing}
             ${clearAreas.length > 0
               ? html`<details id="overview-clear-areas-drawer" class="sub-collapsible">
                   <summary>
@@ -800,35 +805,6 @@ export function renderSystemOverviewView(store: StudioStore): TemplateResult {
                 </details>`
               : nothing}`,
         })}
-
-        ${roamingDevices.length > 0
-          ? renderCard({
-              id: "card-roaming-devices",
-              title: store.t("card.roaming_devices"),
-              headerActions: html`<span
-                class="chip ${roamingActiveCount > 0 ? "chip-primary" : ""}"
-              >
-                ${store.t("sys_overview.roaming_active_ratio", {
-                  online: fmtNumber(roamingActiveCount, store.hass, 0),
-                  total: fmtNumber(roamingDevices.length, store.hass, 0),
-                })}
-              </span>`,
-              contentClass: "stack",
-              body: html`${primaryRoamingDevices.map(renderRoamingDeviceItem)}
-                ${awayRoamingDevices.length > 0
-                  ? html`<details id="overview-roaming-away-drawer" class="sub-collapsible">
-                      <summary>
-                        ${store.t("sys_overview.roaming_away_drawer", {
-                          count: fmtNumber(awayRoamingDevices.length, store.hass, 0),
-                        })}
-                      </summary>
-                      <div class="card-content stack">
-                        ${awayRoamingDevices.map(renderRoamingDeviceItem)}
-                      </div>
-                    </details>`
-                  : nothing}`,
-            })
-          : nothing}
       </div>
     </div>
   </section>`;

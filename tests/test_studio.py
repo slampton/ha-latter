@@ -479,8 +479,7 @@ class TestViewLayout(unittest.TestCase):
             'id="sys-tile-areas"',
             'id="sys-tile-roaming"',
             'id="sys-tile-release"',
-            'id: "card-occupied-areas"',
-            'id: "card-roaming-devices"',
+            'id: "card-live-activity"',
         ):
             self.assertIn(sys_ov_snippet, sys_overview)
         presence_view = section("presence")
