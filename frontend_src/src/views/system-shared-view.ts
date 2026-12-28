@@ -103,6 +103,19 @@ export function renderSystemSharedView(store: StudioStore): TemplateResult {
     { key: "alarm_entity", label: store.t("shared.security_alarm_label"), choices: cat.alarms },
   ];
 
+  const broadcastSpeakerGroup = {
+    key: "broadcast_speakers" as const,
+    title: store.t("shared.broadcast_speakers"),
+    addLabel: store.t("shared.add_speaker"),
+    emptyPlaceholder: store.t("shared.choose_speaker"),
+    selectAriaLabel: store.t("shared.speaker_aria"),
+    removeAriaLabel: store.t("shared.remove_speaker"),
+    icon: ICON_BULLHORN,
+    maxItems: 32,
+    items: sc?.broadcast_speakers || [],
+    choices: cat.ma_speakers,
+  };
+
   const multiDomainGroups: ReadonlyArray<{
     key: Extract<
       StringListKey,
@@ -122,18 +135,6 @@ export function renderSystemSharedView(store: StudioStore): TemplateResult {
     items: readonly string[];
     choices: readonly CatalogChoice[] | undefined;
   }> = [
-    {
-      key: "broadcast_speakers",
-      title: store.t("shared.broadcast_speakers"),
-      addLabel: store.t("shared.add_speaker"),
-      emptyPlaceholder: store.t("shared.choose_speaker"),
-      selectAriaLabel: store.t("shared.speaker_aria"),
-      removeAriaLabel: store.t("shared.remove_speaker"),
-      icon: ICON_BULLHORN,
-      maxItems: 32,
-      items: sc?.broadcast_speakers || [],
-      choices: cat.ma_speakers,
-    },
     {
       key: "thermostat_entities",
       title: store.t("shared.thermostat_zones"),
@@ -184,6 +185,77 @@ export function renderSystemSharedView(store: StudioStore): TemplateResult {
     },
   ];
 
+  const renderDomainBox = (g: (typeof multiDomainGroups)[number]): TemplateResult => {
+    const configuredCount = g.items.filter((s) => Boolean(String(s || "").trim())).length;
+    return html`<div id="hub-domain-${g.key}" class="hub-domain-box">
+      <div class="hub-domain-head">
+        <span class="hub-domain-title">
+          ${renderSvgIcon(g.icon)}
+          <span>${g.title}</span>
+          ${configuredCount > 0
+            ? html`<span class="chip chip-primary">
+                ${fmtNumber(configuredCount, store.hass, 0)}
+              </span>`
+            : html`<span class="hub-domain-empty">
+                ${store.t("common.none_configured")}
+              </span>`}
+        </span>
+        <button
+          type="button"
+          ?disabled=${g.items.length >= g.maxItems}
+          @click=${() => store.entity.addStringListRow(g.key, "", g.maxItems)}
+          class="btn btn-secondary btn-compact"
+        >
+          ${g.addLabel}
+        </button>
+      </div>
+      ${g.items.length
+        ? (() => {
+            const itemKeys = buildStableStringListKeys(g.items, "ent");
+            return renderSortableList({
+              id: `hub-list-${g.key}`,
+              ariaLabel: g.title,
+              items: g.items,
+              overlay: store.localeOverlay,
+              getKey: (_val, idx) => itemKeys[idx] ?? `ent:${idx}`,
+              getLabel: (val, idx) => {
+                const meta = findCatalogChoice(g.choices, val);
+                return meta?.name || val || `${g.selectAriaLabel} ${idx + 1}`;
+              },
+              onReorder: (fromIdx, toIdx) =>
+                store.entity.reorderStringListRows(g.key, fromIdx, toIdx),
+              renderContent: (val, idx) => {
+                const meta = findCatalogChoice(g.choices, val);
+                return html`<div class="hub-slot-row">
+                  <select
+                    aria-label=${g.selectAriaLabel}
+                    .value=${live(val)}
+                    @change=${(ev: Event) =>
+                      store.entity.updateStringListRow(
+                        g.key,
+                        idx,
+                        (ev.currentTarget as HTMLSelectElement).value,
+                      )}
+                  >
+                    ${renderSelectOptions(g.choices, val, g.emptyPlaceholder)}
+                  </select>
+                  ${meta?.area_name
+                    ? html`<span class="hub-slot-meta">
+                        <span class="chip">${meta.area_name}</span>
+                      </span>`
+                    : nothing}
+                </div>`;
+              },
+              renderActions: (_val, idx) =>
+                renderTrashIconButton(g.removeAriaLabel, () =>
+                  store.entity.removeStringListRow(g.key, idx),
+                ),
+            });
+          })()
+        : nothing}
+    </div>`;
+  };
+
   return html`<section id="view-shared_entities">
     <div class="columns">
       <div class="column">
@@ -216,76 +288,16 @@ export function renderSystemSharedView(store: StudioStore): TemplateResult {
               })}
             </div>
 
-            ${multiDomainGroups.map((g) => {
-              const configuredCount = g.items.filter((s) => Boolean(String(s || "").trim())).length;
-              return html`<div id="hub-domain-${g.key}" class="hub-domain-box">
-                <div class="hub-domain-head">
-                  <span class="hub-domain-title">
-                    ${renderSvgIcon(g.icon)}
-                    <span>${g.title}</span>
-                    ${configuredCount > 0
-                      ? html`<span class="chip chip-primary">
-                          ${fmtNumber(configuredCount, store.hass, 0)}
-                        </span>`
-                      : html`<span class="hub-domain-empty">
-                          ${store.t("common.none_configured")}
-                        </span>`}
-                  </span>
-                  <button
-                    type="button"
-                    ?disabled=${g.items.length >= g.maxItems}
-                    @click=${() => store.entity.addStringListRow(g.key, "", g.maxItems)}
-                    class="btn btn-secondary btn-compact"
-                  >
-                    ${g.addLabel}
-                  </button>
-                </div>
-                ${g.items.length
-                  ? (() => {
-                      const itemKeys = buildStableStringListKeys(g.items, "ent");
-                      return renderSortableList({
-                        id: `hub-list-${g.key}`,
-                        ariaLabel: g.title,
-                        items: g.items,
-                        overlay: store.localeOverlay,
-                        getKey: (_val, idx) => itemKeys[idx] ?? `ent:${idx}`,
-                      getLabel: (val, idx) => {
-                        const meta = findCatalogChoice(g.choices, val);
-                        return meta?.name || val || `${g.selectAriaLabel} ${idx + 1}`;
-                      },
-                      onReorder: (fromIdx, toIdx) =>
-                        store.entity.reorderStringListRows(g.key, fromIdx, toIdx),
-                      renderContent: (val, idx) => {
-                        const meta = findCatalogChoice(g.choices, val);
-                        return html`<div class="hub-slot-row">
-                          <select
-                            aria-label=${g.selectAriaLabel}
-                            .value=${live(val)}
-                            @change=${(ev: Event) =>
-                              store.entity.updateStringListRow(
-                                g.key,
-                                idx,
-                                (ev.currentTarget as HTMLSelectElement).value,
-                              )}
-                          >
-                            ${renderSelectOptions(g.choices, val, g.emptyPlaceholder)}
-                          </select>
-                          ${meta?.area_name
-                            ? html`<span class="hub-slot-meta">
-                                <span class="chip">${meta.area_name}</span>
-                              </span>`
-                            : nothing}
-                        </div>`;
-                      },
-                      renderActions: (_val, idx) =>
-                        renderTrashIconButton(g.removeAriaLabel, () =>
-                          store.entity.removeStringListRow(g.key, idx),
-                        ),
-                      });
-                    })()
-                  : nothing}
-              </div>`;
-            })}
+            ${multiDomainGroups.map(renderDomainBox)}`,
+        })}
+
+        ${renderCard({
+          id: "card-voice-broadcasts",
+          handoffActive: store.isHandoffTarget("card-voice-broadcasts"),
+          title: store.t("card.voice_broadcasts"),
+          subtitle: store.t("shared.voice_broadcasts_subtitle"),
+          contentClass: "stack",
+          body: html`${renderDomainBox(broadcastSpeakerGroup)}
 
             ${(() => {
               const phrases = sc?.broadcast_phrases || [];
@@ -321,29 +333,29 @@ export function renderSystemSharedView(store: StudioStore): TemplateResult {
                         items: phrases,
                         overlay: store.localeOverlay,
                         getKey: (_val, idx) => phraseKeys[idx] ?? `phrase:${idx}`,
-                      getLabel: (val, idx) =>
-                        val || `${store.t("shared.phrase_aria")} ${idx + 1}`,
-                      onReorder: (fromIdx, toIdx) =>
-                        store.entity.reorderStringListRows("broadcast_phrases", fromIdx, toIdx),
-                      renderContent: (val, idx) => html`<div class="hub-slot-row">
-                        <input
-                          type="text"
-                          maxlength="64"
-                          aria-label=${`${store.t("shared.phrase_aria")} ${idx + 1}`}
-                          placeholder=${store.t("shared.phrase_placeholder")}
-                          .value=${focusSafe(val)}
-                          @change=${(ev: Event) =>
-                            store.entity.updateStringListRow(
-                              "broadcast_phrases",
-                              idx,
-                              (ev.currentTarget as HTMLInputElement).value,
-                            )}
-                        />
-                      </div>`,
-                      renderActions: (_val, idx) =>
-                        renderTrashIconButton(store.t("shared.remove_phrase"), () =>
-                          store.entity.removeStringListRow("broadcast_phrases", idx),
-                        ),
+                        getLabel: (val, idx) =>
+                          val || `${store.t("shared.phrase_aria")} ${idx + 1}`,
+                        onReorder: (fromIdx, toIdx) =>
+                          store.entity.reorderStringListRows("broadcast_phrases", fromIdx, toIdx),
+                        renderContent: (val, idx) => html`<div class="hub-slot-row">
+                          <input
+                            type="text"
+                            maxlength="64"
+                            aria-label=${`${store.t("shared.phrase_aria")} ${idx + 1}`}
+                            placeholder=${store.t("shared.phrase_placeholder")}
+                            .value=${focusSafe(val)}
+                            @change=${(ev: Event) =>
+                              store.entity.updateStringListRow(
+                                "broadcast_phrases",
+                                idx,
+                                (ev.currentTarget as HTMLInputElement).value,
+                              )}
+                          />
+                        </div>`,
+                        renderActions: (_val, idx) =>
+                          renderTrashIconButton(store.t("shared.remove_phrase"), () =>
+                            store.entity.removeStringListRow("broadcast_phrases", idx),
+                          ),
                       });
                     })()
                   : nothing}
@@ -425,7 +437,7 @@ export function renderSystemSharedView(store: StudioStore): TemplateResult {
                 idx === 0
                   ? store.t("shared.camera_slot_primary")
                   : store.t("shared.camera_slot_n", { index: idx + 1 }),
-              slotMeta: (camId) => {
+              slotMeta: (camId, idx) => {
                 const eff = resolveEffectiveCameraConfig(store, camId);
                 const meta = eff.meta;
                 const chips: TemplateResult[] = [];
@@ -469,9 +481,14 @@ export function renderSystemSharedView(store: StudioStore): TemplateResult {
                     </span>`,
                   );
                 }
-                return chips.length > 0
-                  ? html`<span class="hub-slot-meta">${chips}</span>`
-                  : nothing;
+                const primaryHint =
+                  idx === 0
+                    ? html`<span class="help-text">${store.t("shared.camera_primary_hint")}</span>`
+                    : nothing;
+                if (chips.length === 0 && primaryHint === nothing) return nothing;
+                return html`${chips.length > 0
+                    ? html`<span class="hub-slot-meta">${chips}</span>`
+                    : nothing}${primaryHint}`;
               },
               extraActions: (camId) => {
                 const eff = camId ? resolveEffectiveCameraConfig(store, camId) : null;
@@ -576,36 +593,56 @@ export function renderSystemSharedView(store: StudioStore): TemplateResult {
             })()}
 
             ${store.cameraPreviewUrl
-              ? html`<div id="cam-preview-box" class="cam-preview">
-                  <div class="input-action-row">
-                    <span class="field-label">
-                      ${store.t("shared.preview_heading", {
-                        entity: store.activeCameraPreviewEntity,
-                      })}
-                    </span>
-                    <button
-                      type="button"
-                      @click=${() =>
-                        void store.entity.previewCamera(store.activeCameraPreviewEntity, true)}
-                      class="btn btn-secondary btn-compact"
-                    >
-                      ${store.t("action.refresh")}
-                    </button>
-                    <button
-                      type="button"
-                      @click=${() => store.entity.closeCameraPreview()}
-                      class="btn btn-text btn-compact"
-                    >
-                      ${store.t("action.close")}
-                    </button>
-                  </div>
-                  <img
-                    id="cam-preview-img"
-                    src=${store.cameraPreviewUrl}
-                    alt=${store.t("shared.camera_preview_alt")}
-                  />
-                </div>`
+              ? (() => {
+                  const previewId = store.activeCameraPreviewEntity;
+                  const previewEff = previewId
+                    ? resolveEffectiveCameraConfig(store, previewId)
+                    : null;
+                  const previewChoice = previewId
+                    ? findCatalogChoice(cat.cameras, previewId)
+                    : undefined;
+                  const previewName =
+                    previewEff?.label ||
+                    formatCatalogEntityLabel(previewChoice?.name, previewId);
+                  return html`<div id="cam-preview-box" class="cam-preview">
+                    <div class="input-action-row">
+                      <span class="field-label">
+                        ${store.t("shared.preview_heading", {
+                          entity: previewName,
+                        })}
+                      </span>
+                      <button
+                        type="button"
+                        @click=${() => void store.entity.previewCamera(previewId, true)}
+                        class="btn btn-secondary btn-compact"
+                      >
+                        ${store.t("action.refresh")}
+                      </button>
+                      <button
+                        type="button"
+                        @click=${() => store.entity.closeCameraPreview()}
+                        class="btn btn-text btn-compact"
+                      >
+                        ${store.t("action.close")}
+                      </button>
+                    </div>
+                    <img
+                      id="cam-preview-img"
+                      src=${store.cameraPreviewUrl}
+                      alt=${store.t("shared.camera_preview_alt")}
+                    />
+                  </div>`;
+                })()
               : nothing}`,
+          footerActions: html`<button
+            type="button"
+            id="btn-shared-test-door-speaker"
+            @click=${() =>
+              store.openSystemSection("system_tools", "card-doorbell-intercom-audio")}
+            class="btn btn-text"
+          >
+            ${store.t("shared.test_door_speaker_link")}
+          </button>`,
         })}
 
         ${(() => {
@@ -766,6 +803,7 @@ export function renderSystemSharedView(store: StudioStore): TemplateResult {
                   const h = p.hex.toUpperCase();
                   const swStyle = `--swatch-color:${h}`;
                   return renderSettingsRow({
+                    descId: `custom-color-desc-${h}`,
                     labelHtml: html`<span class="row-label">
                       <span class="swatch" style=${swStyle} aria-hidden="true"></span>
                       ${p.name || h}

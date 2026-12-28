@@ -4,6 +4,7 @@
  */
 
 import { formatWsError, isStudioRevMismatchError } from "../api/ws-client.js";
+import { VIRTUAL_COLLECTION_ALL } from "../constants.js";
 import type {
   BleSurveyDeltaEvent,
   BleSurveyRow,
@@ -21,7 +22,7 @@ import {
   overlayPendingEntityStates,
 } from "./group-overlay.js";
 import { deviceHasView } from "./routing.js";
-import type { StudioStoreContext } from "./store-types.js";
+import { emptyPhotoEditModalState, type StudioStoreContext } from "./store-types.js";
 
 const RECONNECT_BACKOFF_MS: ReadonlyArray<number> = [2_000, 5_000, 15_000, 60_000];
 
@@ -38,10 +39,12 @@ export class SubscriptionController {
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private reconnectAttempt = 0;
   private boundConnection: HassConnection | null = null;
+  private forceFullInitialOnNextSubscribe = false;
 
   private readonly onConnectionReady = (): void => {
     if (this.store.studioRevMismatch || !this.store.host.isConnected) return;
     this.reconnectAttempt = 0;
+    this.forceFullInitialOnNextSubscribe = true;
     this.clearReconnectTimer();
     void this.store.ensureSubscription(true);
   };
@@ -103,7 +106,11 @@ export class SubscriptionController {
         ? this.store.bleSurveySubentryId || ""
         : "";
     const logs = this.store.shouldIncludeLogs() ? "1" : "0";
-    return `${sub}|${survey}|${logs}`;
+    const discBle =
+      this.store.currentScope === "device" && this.store.currentViewId === "discovered_devices"
+        ? "1"
+        : "0";
+    return `${sub}|${survey}|${logs}|${discBle}`;
   }
 
   async ensureSubscription(forceResubscribe = false): Promise<void> {
@@ -129,6 +136,12 @@ export class SubscriptionController {
         ? this.store.bleSurveySubentryId || null
         : null;
     const includeLogs = this.store.shouldIncludeLogs();
+    const includeDiscoveredBle =
+      this.store.currentScope === "device" && this.store.currentViewId === "discovered_devices";
+    const canReuseStatic = !forceResubscribe && !this.forceFullInitialOnNextSubscribe;
+    const includeCatalog = !(canReuseStatic && Boolean(this.store.state?.catalog));
+    const skipInitialSections =
+      canReuseStatic && this.store.state?.locale_strings ? ["locale_strings"] : undefined;
 
     try {
       const unsub = await this.store.ws.subscribe(
@@ -136,6 +149,9 @@ export class SubscriptionController {
           subentryId: targetSubId,
           surveySubentryId: surveyId,
           includeLogs,
+          includeCatalog,
+          includeDiscoveredBle,
+          ...(skipInitialSections ? { skipInitialSections } : {}),
         },
         (eventPayload) => {
           if (myGen !== this.subGen || !eventPayload) return;
@@ -154,10 +170,12 @@ export class SubscriptionController {
       this.wsUnsub = unsub;
       this.subscribedKey = nextKey;
       this.reconnectAttempt = 0;
+      this.forceFullInitialOnNextSubscribe = false;
     } catch (err) {
       if (myGen !== this.subGen) return;
       this.inFlightSubKey = null;
       this.subscribedKey = "";
+      this.forceFullInitialOnNextSubscribe = true;
       if (isStudioRevMismatchError(err) || this.store.studioRevMismatch) {
         this.store.handleStudioRevMismatch();
         return;
@@ -184,6 +202,44 @@ export class SubscriptionController {
           void this.store.ensureSubscription(true);
         }
       }, delay);
+    }
+  }
+
+  async refreshPartialSections(
+    sections: readonly string[],
+    opts?: { notifyError?: boolean },
+  ): Promise<void> {
+    if (this.store.studioRevMismatch || !this.store.ws.hass || sections.length === 0) return;
+    const targetSubId = this.store.deviceSelected ? this.store.activeSubentryId || null : null;
+    const includeLogs =
+      sections.includes("system_log") || sections.includes("internal_logs");
+    try {
+      const payload = await this.store.ws.getState({
+        subentryId: targetSubId,
+        includeLogs,
+        includeCatalog: false,
+        sections,
+      });
+      if (this.store.host.isConnected === false || this.store.studioRevMismatch) return;
+      this.store.ingestPayload({ ...payload, partial_sections: true }, includeLogs);
+    } catch (err) {
+      if (isStudioRevMismatchError(err) || this.store.studioRevMismatch) {
+        this.store.handleStudioRevMismatch();
+        return;
+      }
+      if (opts?.notifyError) {
+        this.store.showToast(formatWsError(err, this.store.t("shell.load_failed")), true);
+      }
+    }
+  }
+
+  patchState(mutator: (prev: StudioStatePayload) => StudioStatePayload): void {
+    const prev = this.store.state;
+    if (!prev) return;
+    const next = mutator(prev);
+    if (next !== prev) {
+      this.store.state = next;
+      this.store.host.requestUpdate();
     }
   }
 
@@ -371,14 +427,20 @@ export class SubscriptionController {
       ...(systemInfo !== undefined ? { system_info: systemInfo } : {}),
       ...(localeStrings !== undefined ? { locale_strings: localeStrings } : {}),
       ...(hasSecurityPin !== undefined ? { has_security_pin: hasSecurityPin } : {}),
-      system_devices: this.mergeFrozenBleRows(incoming.system_devices),
+      system_devices:
+        incoming.system_devices !== undefined
+          ? this.mergeFrozenBleRows(incoming.system_devices)
+          : prev?.system_devices ?? [],
       discovered_latter_devices:
         incoming.discovered_latter_devices ?? prev?.discovered_latter_devices ?? [],
       ignored_latter_devices:
         incoming.ignored_latter_devices ?? prev?.ignored_latter_devices ?? [],
       discovered_ble_devices:
         incoming.discovered_ble_devices !== undefined
-          ? this.stabilizeDiscoveredBle(incoming.discovered_ble_devices, incoming.system_devices)
+          ? this.stabilizeDiscoveredBle(
+              incoming.discovered_ble_devices,
+              incoming.system_devices ?? prev?.system_devices ?? [],
+            )
           : prev?.discovered_ble_devices ?? [],
       system_controls: incoming.system_controls ?? prev?.system_controls ?? [],
       photo_collections: incoming.photo_collections ?? prev?.photo_collections ?? [],
@@ -507,10 +569,78 @@ export class SubscriptionController {
         }
       }
     }
-    if (Array.isArray(incoming.system_wallpapers) && this.store.photosSelectedIds.size > 0) {
+    if (Array.isArray(incoming.system_wallpapers)) {
       const validPhotoIds = new Set(incoming.system_wallpapers.map((p) => p.id));
-      for (const id of Array.from(this.store.photosSelectedIds)) {
-        if (!validPhotoIds.has(id)) this.store.photosSelectedIds.delete(id);
+      if (this.store.photosSelectedIds.size > 0) {
+        for (const id of Array.from(this.store.photosSelectedIds)) {
+          if (!validPhotoIds.has(id)) this.store.photosSelectedIds.delete(id);
+        }
+      }
+      if (
+        this.store.photoEditModal.open &&
+        this.store.photoEditModal.photoId &&
+        !validPhotoIds.has(this.store.photoEditModal.photoId)
+      ) {
+        this.store.photoEditModal = emptyPhotoEditModalState();
+        this.store.showToast(this.store.t("photo_edit.vanished"), false);
+      }
+    }
+    if (Array.isArray(incoming.photo_collections)) {
+      const validColIds = new Set(incoming.photo_collections.map((c) => c.id).filter(Boolean));
+      const isVirtual = (id: string): boolean => !id || id.startsWith("__");
+      if (!isVirtual(this.store.photosFilterCollection) && !validColIds.has(this.store.photosFilterCollection)) {
+        this.store.photosFilterCollection = VIRTUAL_COLLECTION_ALL;
+        this.store.photosPage = 1;
+      }
+      if (
+        this.store.photosBulkTargetCollectionId &&
+        !validColIds.has(this.store.photosBulkTargetCollectionId)
+      ) {
+        this.store.photosBulkTargetCollectionId = "";
+      }
+      if (this.store.photoPickerModal.open) {
+        const pm = this.store.photoPickerModal;
+        const resetCol = !isVirtual(pm.collectionId) && !validColIds.has(pm.collectionId);
+        const resetFilter =
+          !isVirtual(pm.filterCollection) && !validColIds.has(pm.filterCollection);
+        if (resetCol || resetFilter) {
+          this.store.photoPickerModal = {
+            ...pm,
+            ...(resetCol ? { collectionId: VIRTUAL_COLLECTION_ALL } : {}),
+            ...(resetFilter ? { filterCollection: VIRTUAL_COLLECTION_ALL, page: 1 } : {}),
+          };
+        }
+      }
+      if (
+        this.store.photoUploadModal.open &&
+        this.store.photoUploadModal.collectionId &&
+        !validColIds.has(this.store.photoUploadModal.collectionId)
+      ) {
+        this.store.photoUploadModal = {
+          ...this.store.photoUploadModal,
+          collectionId: "",
+        };
+      }
+      if (
+        this.store.mediaImportModal.open &&
+        this.store.mediaImportModal.collectionId &&
+        !validColIds.has(this.store.mediaImportModal.collectionId)
+      ) {
+        this.store.mediaImportModal = {
+          ...this.store.mediaImportModal,
+          collectionId: "",
+        };
+      }
+      if (
+        this.store.photoEditModal.open &&
+        this.store.photoEditModal.collections.some((cid) => !validColIds.has(cid))
+      ) {
+        this.store.photoEditModal = {
+          ...this.store.photoEditModal,
+          collections: this.store.photoEditModal.collections.filter((cid) =>
+            validColIds.has(cid),
+          ),
+        };
       }
     }
     if (
@@ -570,10 +700,69 @@ export class SubscriptionController {
   }
 
   ingestPayload(incoming: StudioStatePayload, logsWereRequested: boolean): void {
+    const prev = this.store.state;
+    if (incoming.partial_sections && prev) {
+      const mergedPartial: StudioStatePayload = { ...prev };
+      if (incoming.studio_rev !== undefined) mergedPartial.studio_rev = incoming.studio_rev;
+      if (incoming.discovered_ble_devices !== undefined) {
+        mergedPartial.discovered_ble_devices = this.stabilizeDiscoveredBle(
+          incoming.discovered_ble_devices,
+          incoming.system_devices ?? prev.system_devices,
+        );
+      }
+      if (incoming.discovered_latter_devices !== undefined) {
+        mergedPartial.discovered_latter_devices = incoming.discovered_latter_devices;
+      }
+      if (incoming.ignored_latter_devices !== undefined) {
+        mergedPartial.ignored_latter_devices = incoming.ignored_latter_devices;
+      }
+      if (incoming.internal_logs !== undefined) {
+        mergedPartial.internal_logs = incoming.internal_logs;
+      }
+      if (incoming.system_devices !== undefined) {
+        mergedPartial.system_devices = this.mergeFrozenBleRows(incoming.system_devices);
+      }
+      if (incoming.system_wallpapers !== undefined) {
+        mergedPartial.system_wallpapers = incoming.system_wallpapers;
+      }
+      if (incoming.photo_collections !== undefined) {
+        mergedPartial.photo_collections = incoming.photo_collections;
+      }
+      if (incoming.system_controls !== undefined) {
+        mergedPartial.system_controls = incoming.system_controls;
+      }
+      if (incoming.ble_area_signatures !== undefined) {
+        mergedPartial.ble_area_signatures = incoming.ble_area_signatures;
+      }
+      if (incoming.issues !== undefined) {
+        mergedPartial.issues = incoming.issues;
+      }
+      if (incoming.device_groups !== undefined) {
+        mergedPartial.device_groups = incoming.device_groups;
+      }
+      if (incoming.system_config !== undefined) {
+        mergedPartial.system_config = incoming.system_config;
+      }
+      if (incoming.catalog !== undefined) {
+        mergedPartial.catalog = incoming.catalog;
+      }
+      if (incoming.locale_strings !== undefined) {
+        mergedPartial.locale_strings = incoming.locale_strings;
+      }
+      const systemFieldsForPrune = this.buildMergedSystemFields(
+        mergedPartial,
+        prev,
+        logsWereRequested,
+      );
+      this.pruneSessionCollections(incoming, systemFieldsForPrune);
+      this.store.state = mergedPartial;
+      this.store.host.requestUpdate();
+      return;
+    }
+
     if (!this.applyingRefreshState) {
       this.lastAppliedReqSeq = ++this.stateReqSeq;
     }
-    const prev = this.store.state;
     const prevSysConfig = prev?.system_config;
     const systemFields = this.buildMergedSystemFields(incoming, prev, logsWereRequested);
 
@@ -674,20 +863,33 @@ export class SubscriptionController {
     }
 
     this.store.deviceLoading = false;
+    const sameDeviceAsPrev = Boolean(prev && prev.subentry_id === incoming.subentry_id);
     const mergedLive =
-      incoming.live?.area_presence_grid !== undefined
-        ? incoming.live
-        : {
-            ...incoming.live,
-            ...(prev?.live?.area_presence_grid !== undefined
-              ? { area_presence_grid: prev.live.area_presence_grid }
-              : {}),
-          };
+      incoming.live !== undefined
+        ? incoming.live.area_presence_grid !== undefined
+          ? incoming.live
+          : {
+              ...incoming.live,
+              ...(prev?.live?.area_presence_grid !== undefined
+                ? { area_presence_grid: prev.live.area_presence_grid }
+                : {}),
+            }
+        : (prev?.live ?? {});
     const merged: StudioStatePayload = {
+      ...(sameDeviceAsPrev && prev ? prev : {}),
       ...incoming,
+      version: incoming.version ?? prev?.version ?? "",
+      system_config_rev: incoming.system_config_rev ?? prev?.system_config_rev ?? 0,
+      issues: incoming.issues ?? prev?.issues ?? [],
+      ble_proxy_count: incoming.ble_proxy_count ?? prev?.ble_proxy_count ?? 0,
+      device_groups: incoming.device_groups ?? prev?.device_groups ?? [],
+      system_config: incoming.system_config ?? prev?.system_config,
+      capabilities: incoming.capabilities ?? (sameDeviceAsPrev ? prev?.capabilities : undefined) ?? {},
+      config: incoming.config ?? (sameDeviceAsPrev ? prev?.config : undefined) ?? {},
       ...systemFields,
       live: mergedLive,
-      device_prefs: incoming.device_prefs || [],
+      device_prefs:
+        incoming.device_prefs ?? (sameDeviceAsPrev ? prev?.device_prefs : undefined) ?? [],
     };
 
     this.applyPendingOverlays(merged, prevSysConfig, true);

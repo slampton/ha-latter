@@ -20,6 +20,8 @@ import {
   getLoadedPhotoImageCacheSize,
   getOrLoadPhotoPreview,
   MAX_PREVIEW_EDGE_PX,
+  renderPhotoUploadDialog,
+  syncPhotoCropCanvases,
 } from "../../src/components/dialogs/photo-upload-modal.js";
 import { shouldRequestGridDragUpdate } from "../../src/components/dialogs/pinned-grid-editor.js";
 import {
@@ -878,5 +880,121 @@ describe("Latter Studio frontend performance optimizations", () => {
     assert.equal(out.includes("${x} • ${x}"), true);
     assert.equal(out.includes('<div class="wrap" data-x="${x}">'), true);
     assert.equal(out.includes("</div>\n"), false);
+  });
+
+  it("C2: staging 24 photos uses native lazy filmstrip <img> and keeps loadedImageCache strictly to active crop canvas without LRU thrashing", async () => {
+    const origImage = globalThis.Image;
+    const origCreateBitmap = globalThis.createImageBitmap;
+    const origCreateObjectUrl = URL.createObjectURL;
+    const origRevokeObjectUrl = URL.revokeObjectURL;
+    const origRaf = globalThis.requestAnimationFrame;
+    const origCancelRaf = globalThis.cancelAnimationFrame;
+
+    let imageDecodes = 0;
+    let urlSeq = 0;
+    const pendingOnloads: Array<() => void> = [];
+
+    class MockImage {
+      crossOrigin = "";
+      decoding = "";
+      naturalWidth = 800;
+      naturalHeight = 600;
+      complete = false;
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      private _src = "";
+      get src(): string {
+        return this._src;
+      }
+      set src(val: string) {
+        this._src = val;
+        if (val) {
+          imageDecodes += 1;
+          pendingOnloads.push(() => {
+            this.complete = true;
+            this.onload?.();
+          });
+        }
+      }
+    }
+
+    try {
+      clearLoadedPhotoImages();
+      (globalThis as unknown as { Image: typeof MockImage }).Image = MockImage;
+      (globalThis as unknown as { createImageBitmap: unknown }).createImageBitmap = undefined;
+      (globalThis as unknown as { requestAnimationFrame: unknown }).requestAnimationFrame = undefined;
+      (globalThis as unknown as { cancelAnimationFrame: unknown }).cancelAnimationFrame = undefined;
+      URL.createObjectURL = () => `blob:c2-photo-${++urlSeq}`;
+      URL.revokeObjectURL = () => {};
+
+      const { store } = createHarness();
+      const batch24 = Array.from({ length: 24 }, (_, i) =>
+        new File([new Uint8Array(8)], `vacation_${i + 1}.jpg`, { type: "image/jpeg" }),
+      );
+      store.photoUploadModal = { ...store.photoUploadModal, open: true };
+      store.entity.stageUploadFiles(batch24);
+      assert.equal(store.photoUploadModal.files.length, 24);
+
+      // Rendered filmstrip uses native lazy <img> tags, never <canvas> thumbnails
+      const modalHtml = flattenTemplateStrings(renderPhotoUploadDialog(store));
+      assert.ok(modalHtml.includes('id="latter-upload-crop-canvas"'));
+      assert.ok(modalHtml.includes('loading="lazy"'));
+      assert.ok(modalHtml.includes('decoding="async"'));
+      assert.equal(modalHtml.includes("crop-filmstrip-canvas"), false);
+
+      let mainPaints = 0;
+      const mockMainCanvas = {
+        width: 300,
+        height: 300,
+        getContext: () => ({
+          clearRect() {},
+          drawImage() {
+            mainPaints += 1;
+          },
+          save() {},
+          restore() {},
+          beginPath() {},
+          moveTo() {},
+          lineTo() {},
+          closePath() {},
+          clip() {},
+          arc() {},
+          rect() {},
+          stroke() {},
+          fill() {},
+          fillRect() {},
+          setLineDash() {},
+        }),
+      };
+      const mockRoot = {
+        getElementById: (id: string) =>
+          id === "latter-upload-crop-canvas" ? mockMainCanvas : null,
+        querySelectorAll: () => {
+          throw new Error("syncPhotoCropCanvases must not query filmstrip canvases");
+        },
+      } as unknown as ShadowRoot;
+
+      syncPhotoCropCanvases(mockRoot, store);
+      // Only the 1 active photo was decoded into loadedImageCache (never 24!)
+      assert.equal(imageDecodes, 1);
+      assert.equal(getLoadedPhotoImageCacheSize(), 1);
+      assert.equal(pendingOnloads.length, 1);
+
+      // Completing decode triggers active-only repaint with zero additional image decodes
+      pendingOnloads.shift()?.();
+      assert.equal(imageDecodes, 1);
+      assert.equal(getLoadedPhotoImageCacheSize(), 1);
+      assert.equal(mainPaints, 1);
+
+      store.hostDisconnected();
+    } finally {
+      clearLoadedPhotoImages();
+      globalThis.Image = origImage;
+      globalThis.createImageBitmap = origCreateBitmap;
+      URL.createObjectURL = origCreateObjectUrl;
+      URL.revokeObjectURL = origRevokeObjectUrl;
+      globalThis.requestAnimationFrame = origRaf;
+      globalThis.cancelAnimationFrame = origCancelRaf;
+    }
   });
 });

@@ -72,7 +72,7 @@ export function renderEntitySlotList(opts: EntitySlotListOptions): TemplateResul
     return renderSortableList({
       id: opts.id,
       items: opts.items,
-      getKey: (val) => (val ? `ent:${val}` : "empty"),
+      getKey: (val, idx) => (val ? `ent:${val}` : `empty:${idx}`),
       getLabel: (val, idx) =>
         opts.slotLabel ? opts.slotLabel(idx) : val || `${opts.selectAriaLabel} ${idx + 1}`,
       onReorder: opts.onReorder,
@@ -273,12 +273,30 @@ export function renderNativeControlRow(store: StudioStore, item: EspHomeEntityIt
   </div>`;
 }
 
+export interface PrefControlRowOptions {
+  labelOverride?: string | undefined;
+  description?: string | undefined;
+  idPrefix?: string | undefined;
+}
+
 export function renderPrefControlRow(
   store: StudioStore,
   pref: DevicePrefItem,
-  labelOverride?: string,
-  description?: string,
+  labelOrOpts?: string | PrefControlRowOptions,
+  descriptionArg?: string,
 ): TemplateResult | typeof nothing {
+  const isOpts = Boolean(labelOrOpts && typeof labelOrOpts === "object");
+  const labelOverride = isOpts
+    ? (labelOrOpts as PrefControlRowOptions).labelOverride
+    : (labelOrOpts as string | undefined);
+  const description = isOpts
+    ? (labelOrOpts as PrefControlRowOptions).description
+    : descriptionArg;
+  const idPrefix = isOpts
+    ? ((labelOrOpts as PrefControlRowOptions).idPrefix ?? "cfg-")
+    : "cfg-";
+  const controlId = `${idPrefix}${pref.key}`;
+
   const overlay = getLocaleOverlay(store);
   const label =
     labelOverride || tPrefLabel(pref.key, pref.label || entityLabel(pref.key), overlay);
@@ -289,15 +307,16 @@ export function renderPrefControlRow(
     const isOn = Boolean(val);
     const onToggle = (ev: Event): void => {
       const checked = (ev.currentTarget as HTMLInputElement).checked;
-      store.entity.stageDeviceSetting(pref.key, checked);
+      store.entity.stageDeviceSetting(pref.key, checked, controlId);
     };
     return renderSettingsRow({
       label,
+      forId: controlId,
       description,
       control: html`<input
         type="checkbox"
+        id=${controlId}
         role="switch"
-        aria-label=${label}
         .checked=${live(isOn)}
         @change=${onToggle}
         class="switch"
@@ -311,12 +330,13 @@ export function renderPrefControlRow(
     const hasCurrentOpt = opts.includes(st);
     const onChange = (ev: Event): void => {
       const nextVal = (ev.currentTarget as HTMLSelectElement).value;
-      store.entity.stageDeviceSetting(pref.key, nextVal);
+      store.entity.stageDeviceSetting(pref.key, nextVal, controlId);
     };
     return renderSettingsRow({
       label,
+      forId: controlId,
       description,
-      control: html`<select aria-label=${label} .value=${live(st)} @change=${onChange}>
+      control: html`<select id=${controlId} .value=${live(st)} @change=${onChange}>
         ${!hasCurrentOpt && st !== ""
           ? html`<option value=${st} .selected=${live(true)} disabled>
               ${formatWakeWordPresetOption(pref.key, st, tPrefOption(pref.key, st, overlay))}
@@ -339,21 +359,22 @@ export function renderPrefControlRow(
     const numVal = Number.isFinite(Number(val)) ? Number(val) : min;
     if (pref.unit === ":00") {
       return renderHourSelectRow({
+        id: controlId,
         label,
-        ariaLabel: label,
         description,
         value: numVal,
         is24h: isDeviceTime24h(store),
         hass: store.hass,
-        onCommit: (raw) => store.entity.stageDeviceSetting(pref.key, raw),
+        onCommit: (raw) => store.entity.stageDeviceSetting(pref.key, raw, controlId),
       });
     }
     if (max - min <= 250) {
       return renderSettingsRow({
         label,
+        forId: controlId,
         description,
         control: renderRangeControl({
-          ariaLabel: label,
+          id: controlId,
           value: numVal,
           min,
           max,
@@ -362,16 +383,17 @@ export function renderPrefControlRow(
           is24h: isDeviceTime24h(store),
           formatValue: pref.key in WAKE_WORD_BY_CUTOFF_KEY ? formatWakeWordCutoff : undefined,
           hass: store.hass,
-          onCommit: (raw) => store.entity.stageDeviceSetting(pref.key, raw),
+          onCommit: (raw) => store.entity.stageDeviceSetting(pref.key, raw, controlId),
         }),
       });
     }
     return renderSettingsRow({
       label,
+      forId: controlId,
       description,
       control: html`<input
           type="number"
-          aria-label=${label}
+          id=${controlId}
           min=${String(min)}
           max=${String(max)}
           step=${String(step)}
@@ -379,7 +401,7 @@ export function renderPrefControlRow(
           @change=${(ev: Event) => {
             const raw = Number((ev.currentTarget as HTMLInputElement).value);
             if (Number.isFinite(raw)) {
-              store.entity.stageDeviceSetting(pref.key, raw);
+              store.entity.stageDeviceSetting(pref.key, raw, controlId);
             }
           }}
         />

@@ -82,7 +82,9 @@ export function renderResetDeviceDialog(store: StudioStore): TemplateResult {
         ${renderSwitchRow({
           id: "latter-reset-latter-options",
           label: store.t("confirm.reset_device.latter_options"),
-          description: store.t("confirm.reset_device.latter_options_desc"),
+          description: isBleOnly
+            ? store.t("confirm.reset_ble_tag.latter_desc")
+            : store.t("confirm.reset_device.latter_options_desc"),
           disabled: rs.busy,
           checked: rs.latterOptions,
           onChange: (checked) => {
@@ -92,7 +94,9 @@ export function renderResetDeviceDialog(store: StudioStore): TemplateResult {
         })}
       </div>
       <p id="latter-reset-desc" class="dialog-text">
-        ${store.t("confirm.reset_device.body")}
+        ${isBleOnly
+          ? store.t("confirm.reset_ble_tag.body")
+          : store.t("confirm.reset_device.body")}
       </p>
       <div class="dialog-actions with-secondary">
         <button
@@ -125,6 +129,7 @@ export function renderResetDeviceDialog(store: StudioStore): TemplateResult {
         </div>
       </div>
     </div>
+    <div data-dialog-live-polite role="status" aria-live="polite" aria-atomic="true" class="sr-only"></div>
   </dialog>`;
 }
 
@@ -132,6 +137,8 @@ export function renderAddBleDialog(store: StudioStore): TemplateResult {
   const modal = store.addBleModal;
   const close = (): void => {
     if (store.addBleModal.open && !store.addBleModal.busy) {
+      store.clearFieldError("ble-custom-name");
+      store.clearFieldError("ble-custom-addr");
       store.tools.closeAddBleModal();
     }
   };
@@ -158,6 +165,31 @@ export function renderAddBleDialog(store: StudioStore): TemplateResult {
 
   const persons = store.state?.catalog?.persons || [];
   const candidates = store.state?.discovered_ble_devices || [];
+  const bleNameErr = store.fieldErrors["ble-custom-name"] || "";
+  const bleAddrErr = store.fieldErrors["ble-custom-addr"] || "";
+
+  const onConfirmAddBle = (ev: Event): void => {
+    const missingName = !store.addBleModal.name.trim();
+    const missingAddr = !store.addBleModal.address.trim();
+    if (missingName) {
+      store.setFieldError("ble-custom-name", store.t("discovered.add_ble_missing_fields"));
+    } else {
+      store.clearFieldError("ble-custom-name");
+    }
+    if (missingAddr) {
+      store.setFieldError("ble-custom-addr", store.t("discovered.add_ble_missing_fields"));
+    } else {
+      store.clearFieldError("ble-custom-addr");
+    }
+    if (missingName || missingAddr) {
+      const bodyEl = (ev.currentTarget as HTMLElement | null)?.closest(".dialog-body");
+      const firstInvalid = bodyEl?.querySelector(
+        missingName ? "#ble-custom-name" : "#ble-custom-addr",
+      ) as HTMLElement | null;
+      firstInvalid?.focus();
+    }
+    void store.tools.confirmAddBleModal();
+  };
 
   return html`<dialog
     id="latter-add-dev-modal"
@@ -210,27 +242,38 @@ export function renderAddBleDialog(store: StudioStore): TemplateResult {
         <input
           type="text"
           id="ble-custom-name"
+          required
+          aria-invalid=${bleNameErr ? "true" : nothing}
+          aria-describedby=${bleNameErr ? "ble-custom-name-error" : nothing}
           placeholder=${store.t("dialogs.ble_name_placeholder")}
           .value=${focusSafe(modal.name)}
           @input=${(ev: Event) => {
+            store.clearFieldError("ble-custom-name");
             store.addBleModal = {
               ...store.addBleModal,
               name: (ev.currentTarget as HTMLInputElement).value,
             };
           }}
         />
+        ${bleNameErr
+          ? html`<span id="ble-custom-name-error" class="field-error-text">${bleNameErr}</span>`
+          : nothing}
       </div>
       <div class="stacked-field">
         <label for="ble-custom-addr">${store.t("dialogs.ble_addr_label")}</label>
         <input
           type="text"
           id="ble-custom-addr"
+          required
+          aria-invalid=${bleAddrErr ? "true" : nothing}
+          aria-describedby=${bleAddrErr ? "ble-custom-addr-error ble-custom-addr-help" : "ble-custom-addr-help"}
           placeholder=${store.t("dialogs.ble_addr_placeholder")}
           spellcheck="false"
           autocorrect="off"
           autocapitalize="none"
           .value=${focusSafe(modal.address)}
           @input=${(ev: Event) => {
+            store.clearFieldError("ble-custom-addr");
             store.addBleModal = {
               ...store.addBleModal,
               address: (ev.currentTarget as HTMLInputElement).value,
@@ -238,7 +281,10 @@ export function renderAddBleDialog(store: StudioStore): TemplateResult {
           }}
           class="mono"
         />
-        <span class="help-text">${store.t("dialogs.ble_addr_help")}</span>
+        ${bleAddrErr
+          ? html`<span id="ble-custom-addr-error" class="field-error-text">${bleAddrErr}</span>`
+          : nothing}
+        <span id="ble-custom-addr-help" class="help-text">${store.t("dialogs.ble_addr_help")}</span>
       </div>
       <div class="stacked-field">
         <label for="ble-custom-person">${store.t("dialogs.ble_person_label")}</label>
@@ -262,13 +308,14 @@ export function renderAddBleDialog(store: StudioStore): TemplateResult {
         <button
           type="button"
           ?disabled=${modal.busy}
-          @click=${() => void store.tools.confirmAddBleModal()}
+          @click=${onConfirmAddBle}
           class="btn btn-primary"
         >
           ${store.t("action.add_ble_tag")}
         </button>
       </div>
     </div>
+    <div data-dialog-live-polite role="status" aria-live="polite" aria-atomic="true" class="sr-only"></div>
   </dialog>`;
 }
 
@@ -276,6 +323,7 @@ export function renderSaveGroupDialog(store: StudioStore): TemplateResult {
   const modal = store.saveGroupModal;
   const close = (): void => {
     if (store.saveGroupModal.open && !store.saveGroupModal.busy) {
+      store.clearFieldError("save-group-name");
       store.groups.closeSaveGroupModal();
     }
   };
@@ -299,6 +347,8 @@ export function renderSaveGroupDialog(store: StudioStore): TemplateResult {
       ${nothing}
     </dialog>`;
   }
+
+  const saveGroupNameErr = store.fieldErrors["save-group-name"] || "";
 
   return html`<dialog
     id="latter-save-group-modal"
@@ -325,15 +375,22 @@ export function renderSaveGroupDialog(store: StudioStore): TemplateResult {
         <input
           type="text"
           id="save-group-name"
+          required
+          aria-invalid=${saveGroupNameErr ? "true" : nothing}
+          aria-describedby=${saveGroupNameErr ? "save-group-name-error" : nothing}
           placeholder=${store.t("dialogs.save_group_name_placeholder")}
           .value=${focusSafe(modal.name)}
           @input=${(ev: Event) => {
+            store.clearFieldError("save-group-name");
             store.saveGroupModal = {
               ...store.saveGroupModal,
               name: (ev.currentTarget as HTMLInputElement).value,
             };
           }}
         />
+        ${saveGroupNameErr
+          ? html`<span id="save-group-name-error" class="field-error-text">${saveGroupNameErr}</span>`
+          : nothing}
       </div>
       <div class="stacked-field">
         <label for="save-group-desc">${store.t("groups.description_optional")}</label>
@@ -386,12 +443,22 @@ export function renderSaveGroupDialog(store: StudioStore): TemplateResult {
           type="button"
           id="latter-save-group-confirm-btn"
           ?disabled=${Boolean(modal.busy)}
-          @click=${() => void store.groups.confirmSaveGroupModal()}
+          @click=${(ev: Event) => {
+            if (!store.saveGroupModal.name.trim()) {
+              store.setFieldError("save-group-name", store.t("groups.enter_name_error"));
+              const bodyEl = (ev.currentTarget as HTMLElement | null)?.closest(".dialog-body");
+              (bodyEl?.querySelector("#save-group-name") as HTMLElement | null)?.focus();
+            } else {
+              store.clearFieldError("save-group-name");
+            }
+            void store.groups.confirmSaveGroupModal();
+          }}
           class="btn btn-primary"
         >
           ${store.t("action.save_group")}
         </button>
       </div>
     </div>
+    <div data-dialog-live-polite role="status" aria-live="polite" aria-atomic="true" class="sr-only"></div>
   </dialog>`;
 }

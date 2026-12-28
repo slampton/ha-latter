@@ -410,16 +410,19 @@ export interface EntityControllerContract {
     controlDomId?: string,
     debounceMs?: number,
   ): void;
-  flushDeviceBucket(subentryId: string): Promise<void>;
+  flushDeviceBucket(subentryId: string, opts?: { fromModal?: boolean }): Promise<void>;
   discardDeviceBucket(subentryId: string): void;
+  enqueueDeviceTask<T>(subentryId: string, fn: () => Promise<T>): Promise<T>;
   stageSystemSetting<K extends keyof SystemConfig>(
     key: K,
     value: SystemConfig[K],
     controlDomId?: string,
     debounceMs?: number,
   ): void;
-  flushSystemSettings(): Promise<void>;
+  flushSystemSettings(opts?: { fromModal?: boolean }): Promise<void>;
   flushAllPendingSettings(): Promise<void>;
+  isDevicePrefManagedByGroup(prefKey: string): string | null;
+  requestRestartDevice(restartButton: { entity_id: string; device_command?: string }): void;
   getDockItems(): ShortcutItem[];
   getPinnedItems(): ShortcutItem[];
   getPinnedPageTitles(): Record<string, string>;
@@ -466,14 +469,22 @@ export interface StudioStoreContext {
 
   toastMessage: string;
   toastIsError: boolean;
+  toastBypassModal: boolean;
   toastSeq: number;
   modalError: string;
   politeAnnouncement: string;
   assertiveAnnouncement: string;
+  readonly pageSubtitle: string;
   readonly hasDeviceSecurityPin: boolean;
   readonly hasSystemSecurityPin: boolean;
   readonly hasConfiguredSecurityPin: boolean;
   readonly hasOpenModal: boolean;
+  readonly pendingCommands: Set<string>;
+  fieldErrors: Record<string, string>;
+  otherAreasPresenceOpen: boolean;
+  pinnedSelectedIndex: number | null;
+  pinnedExtraPagesBeforeShortcutModal: number | null;
+  mediaImportProgress: { done: number; total: number } | null;
   liveClockNowMs: number;
   selectedBackupFile: File | null;
 
@@ -578,6 +589,7 @@ export interface StudioStoreContext {
   colorWheelModal: {
     open: boolean;
     targetScope: StudioScope;
+    targetSubentryId: string;
     hex: string;
     name: string;
     busy: boolean;
@@ -668,11 +680,21 @@ export interface StudioStoreContext {
   announcePolite(message: string): void;
   recordPoliteAnnouncementSilent(message: string): string;
   announceAssertive(message: string): void;
-  showToast(message: string, isError?: boolean, durationMs?: number): void;
+  showToast(
+    message: string,
+    isError?: boolean,
+    durationMs?: number,
+    opts?: { targetModal?: boolean },
+  ): void;
   showSavedToast(): void;
   dismissToast(): void;
   pauseToastTimer(): void;
   resumeToastTimer(): void;
+  isCommandPending(key: string): boolean;
+  runGuardedCommand<T>(key: string, fn: () => Promise<T>): Promise<T | undefined>;
+  setFieldError(id: string, msg: string): void;
+  clearFieldError(id?: string): void;
+  isDevicePrefManagedByGroup(prefKey: string): string | null;
   shouldIncludeLogs(): boolean;
   deviceHasView(viewId: DeviceViewId): boolean;
   onActiveDeviceChanged(
@@ -696,10 +718,17 @@ export interface StudioStoreContext {
     highlightIds?: readonly string[],
   ): void;
   switchSystemDevice(nextSubentryId: string, targetView?: DeviceViewId): Promise<void>;
+  switchToSiblingDevice(nextSubentryId: string): Promise<void>;
   teardownSubscription(): void;
   desiredSubscriptionKey(): string;
   ensureSubscription(forceResubscribe?: boolean): Promise<void>;
   refreshState(options?: { includeLogs?: boolean }): Promise<void>;
+  refreshPartialSections(
+    sections: readonly string[],
+    opts?: { notifyError?: boolean },
+  ): Promise<void>;
+  refreshLogsOnly(): Promise<void>;
+  patchState(mutator: (prev: StudioStatePayload) => StudioStatePayload): void;
   applyBleSurveyDelta(delta: BleSurveyDeltaEvent): void;
   ingestPayload(incoming: StudioStatePayload, logsWereRequested: boolean): void;
   evictAdoptedBleCandidate(targetAddress: string): void;

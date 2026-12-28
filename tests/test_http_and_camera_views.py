@@ -1087,8 +1087,13 @@ async def test_wallpaper_views_proxy_and_upload_edge_branches(
         body_sys = json.loads(r_200_sys.body.decode("utf-8"))
         created_photo_ids.append(body_sys["photo_id"])
         assert "wallpapers" not in body_sys
-        assert isinstance(body_sys["system_wallpapers"], list)
-        assert any(p.get("id") == body_sys["photo_id"] for p in body_sys["system_wallpapers"])
+        assert "system_wallpapers" not in body_sys
+        assert body_sys["id"] == body_sys["photo_id"]
+        assert isinstance(body_sys["photo"], dict)
+        assert body_sys["photo"]["id"] == body_sys["photo_id"]
+        assert body_sys["photo"]["orig_url"]
+        assert body_sys["photo"]["thumb_url"]
+        assert isinstance(body_sys["wallpaper_token"], int)
     finally:
         for pid in created_photo_ids:
             delete_photo(hass, pid)
@@ -1296,7 +1301,7 @@ async def test_camera_views_snapshot_stream_grid_and_audio(
         assert r_sys_badsig.status == 403
 
         absent_sig = sys_obj.url_signer.sign_payload_resource(
-            "camera:camera.absent|320|180|square"
+            "camera:camera.absent|320|180|square|0|contain"
         )
         r_sys_absent = await snap_view.get(
             _make_get_request(
@@ -1307,7 +1312,7 @@ async def test_camera_views_snapshot_stream_grid_and_audio(
         assert r_sys_absent.status == 404
 
         porch_sys_sig = sys_obj.url_signer.sign_payload_resource(
-            "camera:camera.porch|320|180|square"
+            "camera:camera.porch|320|180|square|0|contain"
         )
         r_sys_ok = await snap_view.get(
             _make_get_request(
@@ -1317,6 +1322,22 @@ async def test_camera_views_snapshot_stream_grid_and_audio(
         )
         assert r_sys_ok.status == 200
         assert r_sys_ok.body.startswith(b"\xff\xd8")
+
+        # Tampering with rot or fit on a system-scoped signed URL must fail with 403 (M8)
+        r_sys_tamper_rot = await snap_view.get(
+            _make_get_request(
+                f"/api/latter/camera/system?entity_id=camera.porch&rot=90&sig={porch_sys_sig}"
+            ),
+            "system",
+        )
+        assert r_sys_tamper_rot.status == 403
+        r_sys_tamper_fit = await snap_view.get(
+            _make_get_request(
+                f"/api/latter/camera/system?entity_id=camera.porch&fit=fill&sig={porch_sys_sig}"
+            ),
+            "system",
+        )
+        assert r_sys_tamper_fit.status == 403
 
         # Stream & Grid validation: WAN client (403), unknown device (404), empty allow-list (404), display=0 (400)
         stream_view = LatterCameraStreamView(hass)

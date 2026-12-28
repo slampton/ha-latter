@@ -10,6 +10,7 @@
 
 import {
   MAX_PINNED_GRID_PAGES,
+  MAX_PINNED_ITEMS,
   NATIVE_DOCK_APP_TOKENS,
   SHORTCUT_ACCENTS_CATALOG,
   SHORTCUT_BADGE_STYLES_CATALOG,
@@ -56,7 +57,46 @@ import {
   renderSwitchRow,
 } from "../controls.js";
 
-const hoveredSpanByStore = new WeakMap<StudioStore, { w: number; h: number }>();
+interface CustomColorRafState {
+  rafId: number | null;
+  pendingHex: string | null;
+}
+
+const shortcutCustomColorRafByStore = new WeakMap<StudioStore, CustomColorRafState>();
+
+function cancelShortcutCustomColorRaf(store: StudioStore): void {
+  const st = shortcutCustomColorRafByStore.get(store);
+  if (st) {
+    if (st.rafId !== null && typeof cancelAnimationFrame === "function") {
+      cancelAnimationFrame(st.rafId);
+    }
+    st.rafId = null;
+    st.pendingHex = null;
+  }
+  store.cancelTransientTimer("shortcut_custom_color_raf");
+}
+
+function updateSpanMatrixPreviewDom(
+  matrixEl: HTMLElement | null,
+  previewW: number,
+  previewH: number,
+  isPreviewing: boolean,
+  badgeText: string,
+): void {
+  if (!matrixEl) return;
+  const cells = matrixEl.querySelectorAll<HTMLElement>(".span-matrix-cell");
+  for (const cell of cells) {
+    const cw = Number(cell.dataset.spanW || 0);
+    const ch = Number(cell.dataset.spanH || 0);
+    cell.classList.toggle("is-preview", isPreviewing && cw <= previewW && ch <= previewH);
+  }
+  const badge = matrixEl
+    .closest(".shortcut-span-field")
+    ?.querySelector<HTMLElement>("#shortcut-tile-size-badge");
+  if (badge) {
+    badge.textContent = badgeText;
+  }
+}
 
 export const SHORTCUT_ICON_SEARCH_DEBOUNCE_MS = 120;
 
@@ -260,6 +300,7 @@ export function renderShortcutDialog(store: StudioStore): TemplateResult {
 
   if (!scModal.open) {
     cancelShortcutIconSearchDebounce(store);
+    cancelShortcutCustomColorRaf(store);
     clearShortcutEntityOptionsCache();
     return html`<dialog
       id="latter-shortcut-modal"
@@ -454,9 +495,12 @@ export function renderShortcutDialog(store: StudioStore): TemplateResult {
     return `#shortcut-accent-${val || "default"}`;
   };
 
+  const pageJumpDisabled = !scIsDock && !isPageTab && pinnedTotalPages < 2;
   const tabOrder: ReadonlyArray<"route" | "entity" | "page"> = scIsDock
     ? ["route", "entity"]
-    : ["route", "entity", "page"];
+    : pageJumpDisabled
+      ? ["route", "entity"]
+      : ["route", "entity", "page"];
 
   const setShortcutKind = (
     nextKind: "route" | "entity" | "page",
@@ -557,7 +601,11 @@ export function renderShortcutDialog(store: StudioStore): TemplateResult {
               aria-selected=${isPageTab ? "true" : "false"}
               aria-controls="shortcut-tabpanel"
               tabindex=${isPageTab ? "0" : "-1"}
-              @click=${() => setShortcutKind("page")}
+              ?disabled=${pageJumpDisabled}
+              title=${pageJumpDisabled ? store.t("dialogs.page_jump_needs_two_pages") : nothing}
+              @click=${() => {
+                if (!pageJumpDisabled) setShortcutKind("page");
+              }}
               @keydown=${onTypeTabKeyDown}
               class="scope-tab ${isPageTab ? "active" : ""}"
             >
@@ -565,6 +613,9 @@ export function renderShortcutDialog(store: StudioStore): TemplateResult {
             </button>`
           : nothing}
       </div>
+      ${!scIsDock && pinnedTotalPages < 2
+        ? html`<p class="row-description">${store.t("dialogs.page_jump_needs_two_pages")}</p>`
+        : nothing}
 
       <div
         id="shortcut-tabpanel"
@@ -787,7 +838,7 @@ export function renderShortcutDialog(store: StudioStore): TemplateResult {
             style=${shortcutAccentStyle(scModal.accent) || nothing}
             aria-hidden="true"
           >
-            <ha-icon .icon=${previewIcon}></ha-icon>
+            <ha-icon .icon=${previewIcon} aria-hidden="true"></ha-icon>
           </span>
           <input
             type="text"
@@ -898,7 +949,7 @@ export function renderShortcutDialog(store: StudioStore): TemplateResult {
               }}
               class="mdi-picker-btn ${isSelected ? "selected" : ""}"
             >
-              <ha-icon .icon=${slug}></ha-icon>
+              <ha-icon .icon=${slug} aria-hidden="true"></ha-icon>
             </button>`;
           })}
         </div>
@@ -1017,11 +1068,36 @@ export function renderShortcutDialog(store: StudioStore): TemplateResult {
             .value=${live(customPickerHex)}
             @input=${(ev: Event) => {
               const hex = normalizeCustomHexAccent((ev.currentTarget as HTMLInputElement).value);
-              if (hex) {
-                setAccentToken(hex);
+              if (!hex) return;
+              let st = shortcutCustomColorRafByStore.get(store);
+              if (!st) {
+                st = { rafId: null, pendingHex: null };
+                shortcutCustomColorRafByStore.set(store, st);
+              }
+              if (hex === (st.pendingHex ?? store.shortcutModal.accent)) return;
+              st.pendingHex = hex;
+              if (st.rafId === null) {
+                const flush = (): void => {
+                  st!.rafId = null;
+                  const next = st!.pendingHex;
+                  st!.pendingHex = null;
+                  store.cancelTransientTimer("shortcut_custom_color_raf");
+                  if (next && store.shortcutModal.open && store.host.isConnected !== false) {
+                    setAccentToken(next);
+                  }
+                };
+                if (typeof requestAnimationFrame === "function") {
+                  store.registerTransientTimer("shortcut_custom_color_raf", () =>
+                    cancelShortcutCustomColorRaf(store),
+                  );
+                  st.rafId = requestAnimationFrame(flush);
+                } else {
+                  flush();
+                }
               }
             }}
             @change=${(ev: Event) => {
+              cancelShortcutCustomColorRaf(store);
               const hex = normalizeCustomHexAccent((ev.currentTarget as HTMLInputElement).value);
               if (hex) {
                 setAccentToken(hex);
@@ -1069,9 +1145,6 @@ export function renderShortcutDialog(store: StudioStore): TemplateResult {
             const totalPages = pinnedTotalPages;
             const selectedCs = Math.max(1, Math.min(dims.cols, scModal.tileColSpan || 1));
             const selectedRs = Math.max(1, Math.min(dims.rows, scModal.tileRowSpan || 1));
-            const hoverSpan = hoveredSpanByStore.get(store) ?? null;
-            const previewW = hoverSpan ? hoverSpan.w : selectedCs;
-            const previewH = hoverSpan ? hoverSpan.h : selectedRs;
             const excludeIdx = scModal.editIndex !== null ? scModal.editIndex : -1;
 
             const spanFitsWithoutReflow = (w: number, h: number): boolean => {
@@ -1125,8 +1198,8 @@ export function renderShortcutDialog(store: StudioStore): TemplateResult {
                     </span>
                     <span id="shortcut-tile-size-badge" class="chip">
                       ${store.t("dialogs.sc_tile_size_badge", {
-                        cols: previewW,
-                        rows: previewH,
+                        cols: selectedCs,
+                        rows: selectedRs,
                       })}
                     </span>
                   </div>
@@ -1138,17 +1211,22 @@ export function renderShortcutDialog(store: StudioStore): TemplateResult {
                       rows: dims.rows,
                     })}
                     style="--grid-cols: ${dims.cols}; --grid-rows: ${dims.rows};"
-                    @mouseleave=${() => {
-                      if (hoveredSpanByStore.has(store)) {
-                        hoveredSpanByStore.delete(store);
-                        store.host.requestUpdate();
-                      }
+                    @mouseleave=${(ev: Event) => {
+                      updateSpanMatrixPreviewDom(
+                        ev.currentTarget as HTMLElement,
+                        selectedCs,
+                        selectedRs,
+                        false,
+                        store.t("dialogs.sc_tile_size_badge", {
+                          cols: selectedCs,
+                          rows: selectedRs,
+                        }),
+                      );
                     }}
                     class="span-matrix"
                   >
                     ${matrixCells.map(({ w, h }) => {
                       const inSelected = w <= selectedCs && h <= selectedRs;
-                      const inHover = hoverSpan !== null && w <= hoverSpan.w && h <= hoverSpan.h;
                       const isCurrent = w === selectedCs && h === selectedRs;
                       const wouldReflow = !spanFitsWithoutReflow(w, h);
                       return html`<button
@@ -1160,17 +1238,44 @@ export function renderShortcutDialog(store: StudioStore): TemplateResult {
                           rows: h,
                         })}
                         aria-pressed=${isCurrent ? "true" : "false"}
-                        @mouseenter=${() => {
-                          hoveredSpanByStore.set(store, { w, h });
-                          store.host.requestUpdate();
+                        @mouseenter=${(ev: Event) => {
+                          const matrixEl = (ev.currentTarget as HTMLElement).closest(
+                            "#shortcut-span-matrix",
+                          ) as HTMLElement | null;
+                          updateSpanMatrixPreviewDom(
+                            matrixEl,
+                            w,
+                            h,
+                            true,
+                            store.t("dialogs.sc_tile_size_badge", { cols: w, rows: h }),
+                          );
                         }}
-                        @focus=${() => {
-                          hoveredSpanByStore.set(store, { w, h });
-                          store.host.requestUpdate();
+                        @focus=${(ev: Event) => {
+                          const matrixEl = (ev.currentTarget as HTMLElement).closest(
+                            "#shortcut-span-matrix",
+                          ) as HTMLElement | null;
+                          updateSpanMatrixPreviewDom(
+                            matrixEl,
+                            w,
+                            h,
+                            true,
+                            store.t("dialogs.sc_tile_size_badge", { cols: w, rows: h }),
+                          );
                         }}
-                        @blur=${() => {
-                          hoveredSpanByStore.delete(store);
-                          store.host.requestUpdate();
+                        @blur=${(ev: Event) => {
+                          const matrixEl = (ev.currentTarget as HTMLElement).closest(
+                            "#shortcut-span-matrix",
+                          ) as HTMLElement | null;
+                          updateSpanMatrixPreviewDom(
+                            matrixEl,
+                            selectedCs,
+                            selectedRs,
+                            false,
+                            store.t("dialogs.sc_tile_size_badge", {
+                              cols: selectedCs,
+                              rows: selectedRs,
+                            }),
+                          );
                         }}
                         @click=${() => {
                           store.shortcutModal = {
@@ -1180,7 +1285,7 @@ export function renderShortcutDialog(store: StudioStore): TemplateResult {
                           };
                           store.host.requestUpdate();
                         }}
-                        class="span-matrix-cell${inSelected ? " selected" : ""}${inHover ? " hovered" : ""}${wouldReflow ? " would-reflow" : ""}"
+                        class="span-matrix-cell${inSelected ? " selected" : ""}${wouldReflow ? " would-reflow" : ""}"
                       ></button>`;
                     })}
                   </div>
@@ -1250,19 +1355,52 @@ export function renderShortcutDialog(store: StudioStore): TemplateResult {
           })()
         : nothing}
 
-      <div class="dialog-actions">
-        <button type="button" @click=${close} class="btn btn-secondary">
-          ${store.t("action.cancel")}
-        </button>
-        <button
-          type="button"
-          id="shortcut-save-btn"
-          @click=${() => store.entity.saveShortcutModal()}
-          class="btn btn-primary"
-        >
-          ${store.t("action.save_shortcut")}
-        </button>
+      <div class="dialog-actions ${!scIsDock && scModal.editIndex !== null ? "with-secondary" : ""}">
+        ${!scIsDock && scModal.editIndex !== null
+          ? html`<button
+              type="button"
+              id="shortcut-duplicate-btn"
+              ?disabled=${pinnedItemsList.length >= MAX_PINNED_ITEMS}
+              @click=${() => {
+                const editIdx = scModal.editIndex;
+                if (editIdx === null) return;
+                const itemTitle = scModal.label.trim() || autoDefaultLabel;
+                close();
+                store.entity.duplicatePinnedTile(editIdx);
+                store.announcePolite(
+                  store.t("dialogs.pinned_duplicated_status", { item: itemTitle }),
+                );
+              }}
+              class="btn btn-secondary"
+            >
+              ${store.t("action.duplicate")}
+            </button>`
+          : nothing}
+        <div class="dialog-actions-end">
+          <button type="button" @click=${close} class="btn btn-secondary">
+            ${store.t("action.cancel")}
+          </button>
+          <button
+            type="button"
+            id="shortcut-save-btn"
+            @click=${() => {
+              if (
+                !store.shortcutModal.icon.trim() &&
+                store.shortcutModal.iconSearch.trim() &&
+                !isKnownMdiIcon(normalizeMdiIconSlug(store.shortcutModal.iconSearch))
+              ) {
+                cancelShortcutIconSearchDebounce(store);
+                store.shortcutModal = { ...store.shortcutModal, iconSearch: "" };
+              }
+              store.entity.saveShortcutModal();
+            }}
+            class="btn btn-primary"
+          >
+            ${store.t("action.save_shortcut")}
+          </button>
+        </div>
       </div>
     </div>
+    <div data-dialog-live-polite role="status" aria-live="polite" aria-atomic="true" class="sr-only"></div>
   </dialog>`;
 }

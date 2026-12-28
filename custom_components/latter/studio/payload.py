@@ -93,7 +93,7 @@ from ..coordinator import LatterCoordinator
 from ..doorbell import resolve_doorbell_ring_entities
 from ..groups.device_groups import (
     coordinator_supports_pref,
-    get_device_groups,
+    get_device_groups_readonly,
     resolve_behavior_key_value,
     resolve_effective_device_group,
 )
@@ -144,6 +144,7 @@ from ..protocol_specs import (
 )
 from ..repairs_keys import parse_device_issue_id
 from ..wallpapers.models import (
+    BUILTIN_WALLPAPER_PRESETS,
     PRESET_BY_ID,
     VIRTUAL_COLLECTION_ALL,
     VIRTUAL_COLLECTION_DEFAULTS,
@@ -1035,17 +1036,14 @@ def _append_behavior_shared_controls(
 
 
 def _build_wallpaper_option_pairs() -> tuple[list[str], dict[str, str]]:
-    """Build `(options, option_labels)` for the shared System Wallpaper select."""
-    sys_wps = list_wallpaper_catalog(
-        "system", sign_resource=None, display_shape="square"
-    )
+    """Build `(options, option_labels)` for the shared System Wallpaper select without duplicating uploads."""
     wp_opts: list[str] = [""]
-    wp_labels: dict[str, str] = {"": "None (Weather / Solid)"}
-    for wp in sys_wps:
-        sid = str(wp.get("id") or "").strip()
-        if sid and sid not in wp_labels:
-            wp_opts.append(sid)
-            wp_labels[sid] = str(wp.get("name") or wp.get("label") or sid)
+    wp_labels: dict[str, str] = {"": "None (weather or solid)"}
+    for preset in BUILTIN_WALLPAPER_PRESETS:
+        pid = str(preset.get("id") or "").strip()
+        if pid and pid not in wp_labels:
+            wp_opts.append(pid)
+            wp_labels[pid] = str(preset.get("name") or pid)
     return wp_opts, wp_labels
 
 
@@ -1303,7 +1301,9 @@ def build_system_shared_controls(
             if not c.is_ble_tag
         ]
         groups = (
-            device_groups if device_groups is not None else get_device_groups(hass)
+            device_groups
+            if device_groups is not None
+            else get_device_groups_readonly(hass)
         )
         lookups = build_device_entity_lookups(hass, all_coords)
         coord_meta = [
@@ -1989,6 +1989,7 @@ def _build_system_device_item(
             )
         ),
         "assigned_person": coord.assigned_person,
+        "pinned_count": 0 if coord.is_ble_tag else len(coord.pinned_items),
         "active_area_name": live_area_state if coord.is_ble_tag else c_area_name,
         "is_latter_native": bool(
             not coord.is_ble_tag and (c_has_native_svc or c_has_fw_upd_ent)
@@ -2007,6 +2008,32 @@ def _build_system_device_item(
         "is_current": coord.subentry_id == current_subentry_id,
         **_resolve_system_device_ble_hint_fields(hass, coord, is_online=c_is_online),
     }
+
+
+def build_discovered_ble_devices(
+    hass: HomeAssistant,
+    coords: list[LatterCoordinator],
+    raw_global_cfg: Mapping[str, Any] | None = None,
+) -> list[dict[str, Any]]:
+    """Return discovered BLE candidate rows excluding already-onboarded Devices and System UUIDs."""
+    global_cfg = raw_global_cfg if raw_global_cfg is not None else peek_global_config(hass)
+    onboarded_slugs = {c.device_slug for c in coords}
+    onboarded_ble_addrs = (
+        {c.ble_target_address for c in coords if c.ble_target_address}
+        | {
+            c.ble_beacon_uuid
+            for c in coords
+            if not c.is_ble_tag and c.ble_beacon_uuid
+        }
+        | {DEFAULT_BLE_BEACON_UUID}
+    )
+    if sys_ble_uuid := str(global_cfg.get(CONF_SYSTEM_BLE_UUID) or "").strip():
+        onboarded_ble_addrs.add(sys_ble_uuid)
+    return get_discovered_ble_candidates(
+        hass,
+        onboarded_slugs,
+        onboarded_ble_addrs,
+    )
 
 
 def _populate_optional_system_sections(
@@ -2034,22 +2061,8 @@ def _populate_optional_system_sections(
     if "ble_area_signatures" not in skip_sections:
         section["ble_area_signatures"] = get_area_signatures_summary(hass)
     if "discovered_ble_devices" not in skip_sections:
-        onboarded_slugs = {c.device_slug for c in coords}
-        onboarded_ble_addrs = (
-            {c.ble_target_address for c in coords if c.ble_target_address}
-            | {
-                c.ble_beacon_uuid
-                for c in coords
-                if not c.is_ble_tag and c.ble_beacon_uuid
-            }
-            | {DEFAULT_BLE_BEACON_UUID}
-        )
-        if sys_ble_uuid := str(raw_global_cfg.get(CONF_SYSTEM_BLE_UUID) or "").strip():
-            onboarded_ble_addrs.add(sys_ble_uuid)
-        section["discovered_ble_devices"] = get_discovered_ble_candidates(
-            hass,
-            onboarded_slugs,
-            onboarded_ble_addrs,
+        section["discovered_ble_devices"] = build_discovered_ble_devices(
+            hass, coords, raw_global_cfg
         )
     if "photo_collections" not in skip_sections:
         section["photo_collections"] = list_photo_collections()
@@ -2078,7 +2091,7 @@ def build_system_section(
     survey_subentry_id: str | None = None,
 ) -> dict[str, Any]:
     """Build the System-scoped part of the Studio payload (no Device needed)."""
-    device_groups = get_device_groups(hass)
+    device_groups = get_device_groups_readonly(hass)
     group_name_map = {
         g["id"]: g["name"]
         for g in device_groups
@@ -2142,10 +2155,12 @@ def build_system_section(
         "system_devices": system_devices,
         "issues": build_issues(hass, coords),
         "ble_proxy_count": count_area_ble_proxies(hass),
-        "device_groups": device_groups,
-        "system_config": system_settings_view(raw_global_cfg),
         "has_security_pin": bool(raw_global_cfg.get(CONF_SECURITY_PIN_HASH)),
     }
+    if "device_groups" not in skip_sections:
+        section["device_groups"] = device_groups
+    if "system_config" not in skip_sections:
+        section["system_config"] = system_settings_view(raw_global_cfg)
     _populate_optional_system_sections(
         hass,
         section,
@@ -2360,7 +2375,7 @@ def _build_device_live_payload(
     coordinator: LatterCoordinator,
     esphome_inspector: dict[str, Any],
     wallpapers_catalog: list[dict[str, Any]] | None,
-    presence_grid: list[dict[str, Any]],
+    presence_grid: list[dict[str, Any]] | None,
     *,
     lookup: _DeviceEntityLookup | None = None,
 ) -> dict[str, Any]:
@@ -2449,7 +2464,6 @@ def _build_device_live_payload(
             if coordinator.is_ble_tag
             else None
         ),
-        "area_presence_grid": presence_grid,
         "device_sw_version": fw_version,
         "core_rev": str(coordinator.hardware_manifest.get("core_rev") or ""),
         "firmware_outdated": bool(coordinator.firmware_outdated),
@@ -2458,6 +2472,8 @@ def _build_device_live_payload(
         "effective_security_pin_policy": coordinator.security_pin_policy,
         "is_ble_sleep_expected": bool(coordinator.is_ble_sleep_expected()),
     }
+    if presence_grid is not None:
+        live["area_presence_grid"] = presence_grid
     if not coordinator.is_ble_tag:
         live.update(
             {
@@ -2616,19 +2632,22 @@ def build_studio_state_payload(
             if catalog_override is not None
             else build_entity_catalog(hass, coordinator)
         )
-    presence_grid = (
-        presence_grid_override
-        if presence_grid_override is not None
-        else get_all_areas_presence_summary(hass)
-    )
+    skip_presence = "area_presence_grid" in skip_sections
+    presence_grid: list[dict[str, Any]] | None
+    if skip_presence:
+        presence_grid = None
+    elif presence_grid_override is not None:
+        presence_grid = presence_grid_override
+    else:
+        presence_grid = get_all_areas_presence_summary(hass)
     if coordinator is None:
         latter_entries = hass.config_entries.async_entries(DOMAIN)
         sys_entry_id = latter_entries[0].entry_id if latter_entries else ""
+        live_sys: dict[str, Any] = {}
+        if presence_grid is not None:
+            live_sys["area_presence_grid"] = presence_grid
         out_sys: dict[str, Any] = {
             **base,
-            "capabilities": {},
-            "config": {},
-            "device_prefs": [],
             "quick_actions": [],
             "speaker_volume": None,
             "esphome": {"device": {}, "sections": []},
@@ -2637,8 +2656,14 @@ def build_studio_state_payload(
                 "esphome_device_id": "",
                 "latter_device_id": "",
             },
-            "live": {"area_presence_grid": presence_grid},
+            "live": live_sys,
         }
+        if "capabilities" not in skip_sections:
+            out_sys["capabilities"] = {}
+        if "config" not in skip_sections:
+            out_sys["config"] = {}
+        if "device_prefs" not in skip_sections:
+            out_sys["device_prefs"] = []
         if "wallpapers" not in skip_sections:
             out_sys["wallpapers"] = []
         return out_sys
@@ -2646,9 +2671,18 @@ def build_studio_state_payload(
     esphome_inspector = get_esphome_device_entities(
         hass, coordinator.esphome_device_id, coordinator.device_slug
     )
-    wallpapers_catalog, clean_wp_favs, clean_ss_ids = _resolve_device_wallpapers_and_pools(
-        hass, coordinator, skip_wallpapers=("wallpapers" in skip_sections)
-    )
+    skip_wp = "wallpapers" in skip_sections
+    skip_cfg = "config" in skip_sections
+    if skip_wp and skip_cfg:
+        wallpapers_catalog: list[dict[str, Any]] | None = None
+        clean_wp_favs: list[str] = []
+        clean_ss_ids: list[str] = []
+    else:
+        wallpapers_catalog, clean_wp_favs, clean_ss_ids = (
+            _resolve_device_wallpapers_and_pools(
+                hass, coordinator, skip_wallpapers=skip_wp
+            )
+        )
     latter_idents = coordinator.device_identifiers
     latter_dev = next(
         (
@@ -2670,17 +2704,6 @@ def build_studio_state_payload(
 
     payload: dict[str, Any] = {
         **base,
-        "capabilities": _build_device_capabilities(coordinator),
-        "config": _build_device_config_data(
-            hass,
-            coordinator,
-            clean_wp_favs,
-            clean_ss_ids,
-            dev_reg=dev_reg,
-            resolved_device_group=sel_grp,
-            resolved_ble_category=sel_ble_cat,
-        ),
-        "device_prefs": build_device_prefs_payload(coordinator),
         "quick_actions": build_quick_actions_payload(
             hass, coordinator, is_online=sel_online
         ),
@@ -2700,9 +2723,140 @@ def build_studio_state_payload(
             lookup=sel_lookup,
         ),
     }
+    if "capabilities" not in skip_sections:
+        payload["capabilities"] = _build_device_capabilities(coordinator)
+    if not skip_cfg:
+        payload["config"] = _build_device_config_data(
+            hass,
+            coordinator,
+            clean_wp_favs,
+            clean_ss_ids,
+            dev_reg=dev_reg,
+            resolved_device_group=sel_grp,
+            resolved_ble_category=sel_ble_cat,
+        )
+    if "device_prefs" not in skip_sections:
+        payload["device_prefs"] = build_device_prefs_payload(coordinator)
     if wallpapers_catalog is not None:
         payload["wallpapers"] = wallpapers_catalog
     return payload
+
+
+def _populate_partial_system_slices(
+    hass: HomeAssistant,
+    out: dict[str, Any],
+    requested: set[str],
+    all_coords: list[LatterCoordinator],
+    target_sub_id: str,
+) -> None:
+    """Populate System-scoped slices requested by `build_partial_studio_state_payload`."""
+    raw_global_cfg = peek_global_config(hass)
+    if "discovered_latter_devices" in requested:
+        out["discovered_latter_devices"] = get_discovered_latter_devices(hass)
+    if "ignored_latter_devices" in requested:
+        out["ignored_latter_devices"] = get_discovered_latter_devices(
+            hass, only_ignored=True
+        )
+    if "discovered_ble_devices" in requested:
+        out["discovered_ble_devices"] = build_discovered_ble_devices(
+            hass, all_coords, raw_global_cfg
+        )
+    if "ble_area_signatures" in requested:
+        out["ble_area_signatures"] = get_area_signatures_summary(hass)
+    if "photo_collections" in requested:
+        out["photo_collections"] = list_photo_collections()
+    if "system_wallpapers" in requested:
+        sys_obj = get_latter_system(hass)
+        sign_fn = (
+            sys_obj.url_signer.sign_payload_resource if sys_obj is not None else None
+        )
+        out["system_wallpapers"] = list_wallpaper_catalog(
+            "system", sign_resource=sign_fn, display_shape="square"
+        )
+    if "locale_strings" in requested:
+        out["locale_strings"] = resolve_studio_locale_strings(hass)
+    if "device_groups" in requested:
+        out["device_groups"] = get_device_groups_readonly(hass)
+    if "system_config" in requested:
+        out["system_config"] = system_settings_view(raw_global_cfg)
+    if "issues" in requested:
+        out["issues"] = build_issues(hass, all_coords)
+    if "system_devices" in requested or "system_controls" in requested:
+        skip_heavy = {
+            "locale_strings",
+            "discovered_latter_devices",
+            "ignored_latter_devices",
+            "discovered_ble_devices",
+            "ble_area_signatures",
+            "photo_collections",
+            "system_wallpapers",
+            "device_groups",
+            "system_config",
+        }
+        if "system_controls" not in requested:
+            skip_heavy.add("system_controls")
+        sys_built = build_system_section(
+            hass,
+            target_sub_id,
+            all_coords=all_coords,
+            include_logs=False,
+            skip_sections=skip_heavy,
+            survey_subentry_id="",
+        )
+        if "system_devices" in requested:
+            out["system_devices"] = sys_built["system_devices"]
+        if "system_controls" in requested:
+            out["system_controls"] = sys_built["system_controls"]
+
+
+def build_partial_studio_state_payload(
+    hass: HomeAssistant,
+    coordinator: LatterCoordinator | None,
+    sections: Collection[str],
+    *,
+    include_logs: bool = False,
+    include_catalog: bool = False,
+) -> dict[str, Any]:
+    """Build a lightweight partial `get_state` response containing only requested top-level slices."""
+    requested = {str(s).strip() for s in sections if str(s or "").strip()}
+    target_sub_id = coordinator.subentry_id if coordinator is not None else ""
+    out: dict[str, Any] = {
+        "type": "state",
+        "studio_rev": STUDIO_REV,
+        "subentry_id": target_sub_id,
+        "system_config_rev": get_system_config_rev(hass),
+        "device_config_rev": (
+            coordinator.device_config_rev if coordinator is not None else 0
+        ),
+        "partial_sections": True,
+    }
+    if include_logs or "system_log" in requested or "internal_logs" in requested:
+        out["internal_logs"] = get_combined_system_and_studio_logs(hass)
+
+    needs_coords = bool(
+        requested
+        & {
+            "discovered_ble_devices",
+            "issues",
+            "system_devices",
+            "system_controls",
+        }
+    )
+    all_coords = list(iter_coordinators(hass)) if needs_coords else []
+    _populate_partial_system_slices(hass, out, requested, all_coords, target_sub_id)
+    if "wallpapers" in requested:
+        if coordinator is None:
+            out["wallpapers"] = []
+        else:
+            wp_cat, _favs, _ss = _resolve_device_wallpapers_and_pools(
+                hass, coordinator, skip_wallpapers=False
+            )
+            out["wallpapers"] = wp_cat or []
+    if include_catalog or "catalog" in requested:
+        out["catalog"] = build_entity_catalog(hass, coordinator)
+    if "area_presence_grid" in requested:
+        out["live"] = {"area_presence_grid": get_all_areas_presence_summary(hass)}
+    return out
 
 
 __all__ = [
@@ -2712,8 +2866,10 @@ __all__ = [
     "build_base_entity_catalog",
     "build_device_entity_lookups",
     "build_device_prefs_payload",
+    "build_discovered_ble_devices",
     "build_entity_catalog",
     "build_issues",
+    "build_partial_studio_state_payload",
     "build_quick_actions_payload",
     "build_speaker_volume_payload",
     "build_studio_state_payload",

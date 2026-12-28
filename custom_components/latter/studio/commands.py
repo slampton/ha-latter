@@ -42,7 +42,11 @@ from homeassistant.helpers.event import async_call_later, async_track_state_chan
 import probatio as vol
 
 from ..areas.registry import format_ambient_lux, get_tracked_illuminance_entity_ids
-from ..backup import async_restore_backup_bundle, build_backup_bundle
+from ..backup import (
+    BackupConflictError,
+    async_restore_backup_bundle,
+    build_backup_bundle,
+)
 from ..const import (
     ADMIN_UI_ONLY_STUDIO_COMMANDS,
     DOMAIN,
@@ -52,6 +56,7 @@ from ..const import (
 from ..coordinator import LatterCoordinator
 from ..groups.device_groups import async_reset_device
 from ..hub_registry import (
+    get_area_state_index,
     get_domain_data,
     get_latter_system,
     get_system_config_rev,
@@ -80,6 +85,7 @@ from .payload import (
     STUDIO_BULK_CONTROL_DOMAINS,
     StudioCommandError,
     build_base_entity_catalog,
+    build_partial_studio_state_payload,
     build_studio_state_payload,
     build_system_section,
     compute_controls_signature,
@@ -89,10 +95,13 @@ from .payload import (
     studio_locales_loaded,
     tailor_catalog_for_coordinator,
 )
+from .schema_helpers import non_bool_int as _non_bool_int
 from .settings_cleaners import SettingsScopeError
 from .state_gates import (
     HASH_GATED_SECTIONS,
     HEAVY_SUBSCRIPTION_SECTIONS,
+    SENSITIVE_PERIMETER_CONFIG_KEYS,
+    TOKEN_GATED_SECTIONS,
     CatalogGate,
     Scope,
     SectionHashGate,
@@ -200,12 +209,38 @@ _RESTORE_OR_RESET_SKIP_SECTIONS: Final[frozenset[str]] = frozenset(
 )
 
 
+_ALLOWED_GET_STATE_SECTIONS: Final[frozenset[str]] = frozenset(
+    {
+        "discovered_ble_devices",
+        "discovered_latter_devices",
+        "ignored_latter_devices",
+        "system_log",
+        "internal_logs",
+        "system_devices",
+        "system_controls",
+        "system_wallpapers",
+        "photo_collections",
+        "ble_area_signatures",
+        "wallpapers",
+        "locale_strings",
+        "device_groups",
+        "system_config",
+        "issues",
+        "catalog",
+        "area_presence_grid",
+    }
+)
+
+_TOKEN_GATED_SECTION_SET: Final[frozenset[str]] = frozenset(TOKEN_GATED_SECTIONS)
+
+
 @dataclass(slots=True)
 class _SharedSystemMemo:
     """Per-`hass` short-lived memo sharing System/Catalog builds across concurrent Studio tabs."""
 
     generation: int = 0
     registry_rev: int = 0
+    last_effective_registry_rev: int = -1
     last_registry_event: Any = None
     system_cache: dict[tuple[Any, ...], tuple[float, dict[str, Any]]] = field(
         default_factory=dict
@@ -213,20 +248,31 @@ class _SharedSystemMemo:
     presence_cache: dict[tuple[Any, ...], tuple[float, list[dict[str, Any]]]] = field(
         default_factory=dict
     )
-    catalog_cache: dict[tuple[Any, ...], tuple[float, dict[str, Any]]] = field(
+    catalog_cache: dict[tuple[Any, ...], dict[str, Any]] = field(
         default_factory=dict
     )
     lookup_cache: dict[tuple[int, str], Any] = field(default_factory=dict)
 
     def invalidate_if_populated(self) -> None:
-        if self.system_cache or self.presence_cache or self.catalog_cache:
-            self.invalidate()
+        """Invalidate volatile System/Presence caches on entity ticks without wiping `catalog_cache`."""
+        if self.system_cache or self.presence_cache:
+            self.generation += 1
+            self.system_cache.clear()
+            self.presence_cache.clear()
 
     def invalidate(self) -> None:
+        """Invalidate all memo caches (System, Presence, and Catalog) on commands or registry changes."""
         self.generation += 1
         self.system_cache.clear()
         self.presence_cache.clear()
         self.catalog_cache.clear()
+
+    def sync_effective_registry_rev(self, effective_rev: int) -> None:
+        """Clear lookup & catalog caches if `AreaStateIndex.registry_rev` advanced while Studio was closed."""
+        if effective_rev != self.last_effective_registry_rev:
+            self.last_effective_registry_rev = effective_rev
+            self.lookup_cache.clear()
+            self.invalidate()
 
     def record_registry_event(self, event: Any) -> None:
         if event is not self.last_registry_event:
@@ -282,6 +328,8 @@ async def _async_dispatch_scoped_command(
     coordinator: LatterCoordinator | None,
     cmd: str,
     body: dict[str, Any],
+    *,
+    allow_sensitive: bool = True,
 ) -> dict[str, Any]:
     """Validate payload schema and dispatch `cmd` to `system_commands` or `device_commands`."""
     handlers: dict[str, CommandHandler] = (
@@ -299,6 +347,8 @@ async def _async_dispatch_scoped_command(
             body = dict(schema(body))
         except vol.Invalid as err:
             raise StudioCommandError("invalid_format", str(err)) from err
+    if not allow_sensitive:
+        body["_allow_sensitive"] = False
     extra: dict[str, Any] = {}
     global_cfg = peek_global_config(hass)
     await handler(hass, coordinator, body, global_cfg, extra)
@@ -310,13 +360,8 @@ _READ_ONLY_STUDIO_COMMANDS: Final[frozenset[str]] = frozenset(
 )
 
 
-_SENSITIVE_PERIMETER_CONFIG_KEYS: Final[frozenset[str]] = frozenset(
-    {
-        "security_pin_policy",
-        "settings_access_policy",
-        "security_pin",
-        "security_pin_hash",
-    }
+_SENSITIVE_PERIMETER_CONFIG_KEYS: Final[frozenset[str]] = (
+    SENSITIVE_PERIMETER_CONFIG_KEYS
 )
 _PERIMETER_MUTATION_COMMANDS: Final[frozenset[str]] = frozenset(
     {
@@ -348,6 +393,25 @@ def _check_sensitive_command_policy(
                 "not_allowed",
                 "Perimeter security policy cannot be modified by automated sessions",
             )
+    raw_copy_keys = payload.get("copy_keys")
+    if isinstance(raw_copy_keys, (list, tuple, set)) and any(
+        str(k or "").strip() in _SENSITIVE_PERIMETER_CONFIG_KEYS
+        for k in raw_copy_keys
+    ):
+        raise StudioCommandError(
+            "not_allowed",
+            "Perimeter security policy cannot be modified by automated sessions",
+        )
+    raw_per_dev = payload.get("per_device_patches")
+    if isinstance(raw_per_dev, Mapping):
+        for patch in raw_per_dev.values():
+            if isinstance(patch, Mapping) and (
+                _SENSITIVE_PERIMETER_CONFIG_KEYS & patch.keys()
+            ):
+                raise StudioCommandError(
+                    "not_allowed",
+                    "Perimeter security policy cannot be modified by automated sessions",
+                )
 
 
 async def async_execute_studio_command(
@@ -388,6 +452,7 @@ async def async_execute_studio_command(
             target if cmd_scope == "device" else None,
             cmd,
             dict(payload or {}),
+            allow_sensitive=allow_sensitive,
         )
     except TargetNotAllowed as err:
         raise StudioCommandError("not_allowed", str(err)) from err
@@ -406,6 +471,8 @@ async def async_execute_studio_command(
     vol.Required("type"): "latter/system/get_state",
     vol.Optional("subentry_id"): vol.Any(str, None),
     vol.Optional("include_logs", default=False): bool,
+    vol.Optional("include_catalog"): bool,
+    vol.Optional("sections"): [str],
     vol.Required("studio_rev"): int,
 })
 @async_response
@@ -414,14 +481,46 @@ async def ws_handle_get_state(
     connection: ActiveConnection,
     msg: dict[str, Any],
 ) -> None:
-    """Return the current Latter Studio state payload."""
+    """Return the full or scoped-partial Latter Studio state payload."""
     if not _check_studio_rev(connection, msg):
         return
     coord = resolve_target_coordinator(hass, msg.get("subentry_id"))
+    raw_sections = msg.get("sections")
+    if isinstance(raw_sections, list) and raw_sections:
+        clean_sections = [str(s or "").strip() for s in raw_sections if str(s or "").strip()]
+        unknown = [s for s in clean_sections if s not in _ALLOWED_GET_STATE_SECTIONS]
+        if unknown:
+            connection.send_error(
+                msg["id"],
+                "invalid_format",
+                f"Unknown get_state section(s): {', '.join(unknown)}",
+            )
+            return
+        include_logs = bool(msg.get("include_logs", False)) or (
+            "system_log" in clean_sections
+        ) or ("internal_logs" in clean_sections)
+        include_catalog = bool(
+            msg.get("include_catalog", "catalog" in clean_sections)
+        )
+        connection.send_result(
+            msg["id"],
+            build_partial_studio_state_payload(
+                hass,
+                coord,
+                clean_sections,
+                include_logs=include_logs,
+                include_catalog=include_catalog,
+            ),
+        )
+        return
     connection.send_result(
         msg["id"],
         build_studio_state_payload(
-            hass, coord, include_logs=bool(msg.get("include_logs", False))
+            hass,
+            coord,
+            include_catalog=bool(msg.get("include_catalog", True)),
+            include_logs=bool(msg.get("include_logs", False)),
+            survey_subentry_id="",
         ),
     )
 
@@ -515,6 +614,37 @@ def _volume_overrides_signature(
     )
 
 
+def _illuminance_states_signature(
+    hass: HomeAssistant,
+) -> tuple[tuple[str, str | None], ...]:
+    """Return a compact display-formatted signature of tracked Area illuminance sensors."""
+    return tuple(
+        (eid, _illuminance_state_display_key(hass.states.get(eid)))
+        for eid in sorted(get_tracked_illuminance_entity_ids(hass))
+    )
+
+
+def _coordinator_capabilities_signature(
+    target: LatterCoordinator | None,
+) -> tuple[Any, ...]:
+    """Return a compact hashable signature of `target`'s hardware capabilities."""
+    if target is None:
+        return ()
+    return (
+        target.has_imu,
+        target.is_round_display,
+        target.has_battery,
+        target.has_ble_beacon,
+        target.is_roaming_device,
+        target.supports_hw_jpeg,
+        target.screen_width,
+        target.screen_height,
+        target.screen_corner_r,
+        target.grid_cols,
+        target.grid_rows,
+    )
+
+
 def _capture_token_snapshot(
     hass: HomeAssistant,
     all_coords: list[LatterCoordinator],
@@ -526,11 +656,14 @@ def _capture_token_snapshot(
     cur_sys = get_latter_system(hass)
     domain_data = peek_domain_data(hass)
     ble_dirty_rev = domain_data.studio_ble_dirty_rev if domain_data is not None else 0
+    ble_occ_rev = get_ble_fabric(hass).ble_occupancy_rev
+    effective_reg_rev = get_area_state_index(hass).registry_rev + memo.registry_rev
+    memo.sync_effective_registry_rev(effective_reg_rev)
     controls_sig, online_by_sub, lookups = compute_controls_signature(
         hass,
         all_coords,
         lookup_cache=memo.lookup_cache,
-        registry_rev=memo.registry_rev,
+        registry_rev=effective_reg_rev,
     )
     snap = SubscriptionTokenSnapshot(
         wallpaper_token=wallpaper_snapshot_token(),
@@ -541,13 +674,18 @@ def _capture_token_snapshot(
         display_shape=target.display_shape if target is not None else "",
         language=studio_language(hass),
         locales_loaded=studio_locales_loaded(),
-        registry_rev=memo.registry_rev,
+        registry_rev=effective_reg_rev,
         ble_dirty_rev=ble_dirty_rev,
         coordinator_ids=tuple(c.subentry_id for c in all_coords),
         controls_signature=controls_sig,
         ble_discovery_bucket=int(time.monotonic() // _BLE_DISCOVERY_BUCKET_S),
         volume_overrides_sig=_volume_overrides_signature(hass),
         ble_proxy_areas=frozenset(get_ble_proxy_area_ids(hass)),
+        device_config_rev=target.device_config_rev if target is not None else 0,
+        ble_occupancy_rev=ble_occ_rev,
+        lux_sig=_illuminance_states_signature(hass),
+        capabilities_sig=_coordinator_capabilities_signature(target),
+        active_wallpaper_id=target.wallpaper_source if target is not None else "",
     )
     return snap, online_by_sub, lookups
 
@@ -568,9 +706,14 @@ def _build_shared_subscribe_payload(
 ) -> dict[str, Any]:
     """Build a subscription state payload sharing System/Catalog sections across concurrent tabs."""
     now = time.monotonic()
+    skip_set = frozenset(skip_sections)
     sys_skip = frozenset(
-        s for s in skip_sections if s != "wallpapers"
+        s
+        for s in skip_set
+        if s not in {"wallpapers", "capabilities", "config", "device_prefs", "area_presence_grid"}
     )
+    include_discovered_ble = "discovered_ble_devices" not in sys_skip
+    include_ble_sigs = "ble_area_signatures" not in sys_skip
     sys_key = (
         memo.generation,
         snap.system_config_rev,
@@ -578,6 +721,9 @@ def _build_shared_subscribe_payload(
         snap.hmac_secret,
         snap.utc_day,
         snap.ble_dirty_rev,
+        snap.ble_discovery_bucket if include_discovered_ble else 0,
+        snap.ble_proxy_areas if include_ble_sigs else frozenset(),
+        include_discovered_ble,
         snap.registry_rev,
         snap.coordinator_ids,
         snap.controls_signature,
@@ -594,7 +740,7 @@ def _build_shared_subscribe_payload(
             target.subentry_id if target is not None else "",
             all_coords=all_coords,
             include_logs=include_logs,
-            skip_sections=skip_sections,
+            skip_sections=sys_skip,
             online_by_sub=online_by_sub,
             lookups_by_sub=lookups_by_sub,
             survey_subentry_id=survey_subentry_id,
@@ -602,35 +748,33 @@ def _build_shared_subscribe_payload(
         now = time.monotonic()
         sys_section = _memo_put(memo.system_cache, sys_key, now, built_sys)
 
-    pres_key = (
-        memo.generation,
-        snap.system_config_rev,
-        snap.ble_dirty_rev,
-        snap.registry_rev,
-        snap.coordinator_ids,
-    )
-    presence_grid = _memo_get(memo.presence_cache, pres_key, now)
-    if presence_grid is None:
-        built_presence = get_all_areas_presence_summary(hass)
-        now = time.monotonic()
-        presence_grid = _memo_put(
-            memo.presence_cache, pres_key, now, built_presence
+    presence_grid: list[dict[str, Any]] | None = None
+    if "area_presence_grid" not in skip_set:
+        pres_key = (
+            memo.generation,
+            snap.ble_occupancy_rev,
+            snap.registry_rev,
+            snap.system_config_rev,
+            snap.coordinator_ids,
+            snap.lux_sig,
         )
+        presence_grid = _memo_get(memo.presence_cache, pres_key, now)
+        if presence_grid is None:
+            built_presence = get_all_areas_presence_summary(hass)
+            now = time.monotonic()
+            presence_grid = _memo_put(
+                memo.presence_cache, pres_key, now, built_presence
+            )
 
     catalog_override: dict[str, Any] | None = None
     if include_catalog:
-        base_cat_key = (
-            memo.generation,
-            snap.registry_rev,
-            snap.volume_overrides_sig,
-        )
-        base_catalog = _memo_get(memo.catalog_cache, base_cat_key, now)
+        base_cat_key = (snap.registry_rev, snap.volume_overrides_sig)
+        base_catalog = memo.catalog_cache.get(base_cat_key)
         if base_catalog is None:
-            built_base = build_base_entity_catalog(hass)
-            now = time.monotonic()
-            base_catalog = _memo_put(
-                memo.catalog_cache, base_cat_key, now, built_base
-            )
+            if len(memo.catalog_cache) >= _MAX_MEMO_ENTRIES:
+                memo.catalog_cache.clear()
+            base_catalog = build_base_entity_catalog(hass)
+            memo.catalog_cache[base_cat_key] = base_catalog
         catalog_override = tailor_catalog_for_coordinator(hass, base_catalog, target)
 
     return build_studio_state_payload(
@@ -638,7 +782,7 @@ def _build_shared_subscribe_payload(
         target,
         include_catalog=include_catalog,
         include_logs=include_logs,
-        skip_sections=skip_sections,
+        skip_sections=skip_set,
         online_by_sub=online_by_sub,
         lookups_by_sub=lookups_by_sub,
         system_section_override=sys_section,
@@ -848,6 +992,9 @@ def _attach_subscription_listeners(
     vol.Optional("subentry_id"): vol.Any(str, None),
     vol.Optional("survey_subentry_id"): vol.Any(str, None),
     vol.Optional("include_logs", default=False): bool,
+    vol.Optional("include_catalog", default=True): bool,
+    vol.Optional("include_discovered_ble", default=False): bool,
+    vol.Optional("skip_initial_sections"): [str],
     vol.Required("studio_rev"): int,
 })
 @async_response
@@ -862,6 +1009,19 @@ async def ws_handle_subscribe(
     sub_id = msg.get("subentry_id")
     survey_sub_id = str(msg.get("survey_subentry_id") or "").strip()
     include_logs = bool(msg.get("include_logs", False))
+    include_discovered_ble = bool(msg.get("include_discovered_ble", False))
+    raw_skip_init = msg.get("skip_initial_sections") or []
+    clean_skip_init = {
+        str(s or "").strip()
+        for s in raw_skip_init
+        if str(s or "").strip() in _TOKEN_GATED_SECTION_SET
+    }
+    want_init_catalog = bool(msg.get("include_catalog", True)) and (
+        "catalog" not in raw_skip_init
+    )
+    init_skip = set(clean_skip_init)
+    if not include_discovered_ble:
+        init_skip.add("discovered_ble_devices")
     unsubs: list[Any] = []
     debounce_cancel: list[Any] = [None]
     state_unsub: list[Any] = [None]
@@ -869,7 +1029,7 @@ async def ws_handle_subscribe(
     coord_unsubs: dict[int, Any] = {}
     memo = _get_shared_memo(hass)
     catalog_gate = CatalogGate()
-    token_gate = SectionTokenGate()
+    token_gate = SectionTokenGate(include_discovered_ble=include_discovered_ble)
     section_gate = SectionHashGate()
 
     init_coords = list(iter_coordinators(hass))
@@ -877,16 +1037,22 @@ async def ws_handle_subscribe(
     init_snap, init_online, init_lookups = _capture_token_snapshot(
         hass, init_coords, init_target, memo=memo
     )
-    initial_payload = build_studio_state_payload(
+    initial_payload = _build_shared_subscribe_payload(
         hass,
         init_target,
-        include_catalog=True,
+        all_coords=init_coords,
+        snap=init_snap,
+        memo=memo,
+        include_catalog=want_init_catalog,
         include_logs=include_logs,
+        skip_sections=init_skip,
         online_by_sub=init_online,
         lookups_by_sub=init_lookups,
         survey_subentry_id=survey_sub_id,
     )
-    token_gate.record_initial(init_snap, initial_payload)
+    token_gate.record_initial(
+        init_snap, initial_payload, skipped_initial=clean_skip_init
+    )
     section_gate.record_initial(initial_payload, keys=HASH_GATED_SECTIONS)
     section_gate.record_initial_live_key(initial_payload, "area_presence_grid")
     last_vol_ov_sig: list[tuple[tuple[str, str], ...]] = [
@@ -1045,6 +1211,9 @@ async def _async_handle_ws_command_impl(
                 include_catalog=False,
                 include_logs=(cmd == "clear_internal_logs"),
                 skip_sections=skip_sections,
+                survey_subentry_id=(
+                    None if cmd == "set_ble_scanner_offset" else ""
+                ),
             ),
             **extra,
         },
@@ -1146,13 +1315,19 @@ async def _async_restore_bundle(
     target: LatterCoordinator | None,
 ) -> None:
     """Restore a backup bundle and answer with the Studio state."""
+    expected_rev = msg.get("expected_config_rev")
     try:
         await async_restore_backup_bundle(
             hass,
             bundle=msg["bundle"],
             coordinators=iter_coordinators(hass),
             target_coordinator=target,
+            expected_system_rev=expected_rev if target is None else None,
+            expected_device_rev=expected_rev if target is not None else None,
         )
+    except BackupConflictError as err:
+        connection.send_error(msg["id"], "conflict", str(err))
+        return
     except ValueError as err:
         connection.send_error(msg["id"], "invalid_format", str(err))
         return
@@ -1165,6 +1340,7 @@ async def _async_restore_bundle(
             resolve_target_coordinator(hass, msg.get("subentry_id")),
             include_catalog=False,
             skip_sections=_RESTORE_OR_RESET_SKIP_SECTIONS,
+            survey_subentry_id="",
         ),
     )
 
@@ -1173,6 +1349,7 @@ async def _async_restore_bundle(
 @websocket_command({
     vol.Required("type"): "latter/system/import",
     vol.Optional("subentry_id"): vol.Any(str, None),
+    vol.Optional("expected_config_rev"): vol.Any(_non_bool_int, None),
     vol.Required("bundle"): dict,
     vol.Required("studio_rev"): int,
 })
@@ -1197,6 +1374,7 @@ async def ws_handle_system_import(
 @websocket_command({
     vol.Required("type"): "latter/device/import",
     vol.Required("subentry_id"): str,
+    vol.Optional("expected_config_rev"): vol.Any(_non_bool_int, None),
     vol.Required("bundle"): dict,
     vol.Required("studio_rev"): int,
 })
@@ -1280,6 +1458,7 @@ async def ws_handle_device_reset(
             coord,
             include_catalog=False,
             skip_sections=_RESTORE_OR_RESET_SKIP_SECTIONS,
+            survey_subentry_id="",
         ),
     )
 

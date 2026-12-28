@@ -26,18 +26,19 @@ _EXIF_ORIENTATION_TAG: Final = 0x0112
 type ImageCacheKey = tuple[str, int, int, bool, float]
 
 _IMAGE_CACHE_LOCK: Final = threading.Lock()
-TRANSCODE_SEMAPHORE: Final = threading.BoundedSemaphore(4)
+TRANSCODE_SEMAPHORE: Final = threading.BoundedSemaphore(2)
+WALLPAPER_TRANSCODE_SEMAPHORE: Final = threading.BoundedSemaphore(2)
 _ASYNC_TRANSCODE_SEMS: WeakKeyDictionary[
     asyncio.AbstractEventLoop, asyncio.Semaphore
 ] = WeakKeyDictionary()
 
 
 def get_async_transcode_semaphore() -> asyncio.Semaphore:
-    """Return the per-event-loop `asyncio.Semaphore(4)` gating executor artwork transcodes."""
+    """Return the per-event-loop `asyncio.Semaphore(2)` shared by live camera & artwork transcodes."""
     loop = asyncio.get_running_loop()
     sem = _ASYNC_TRANSCODE_SEMS.get(loop)
     if sem is None:
-        sem = asyncio.Semaphore(4)
+        sem = asyncio.Semaphore(2)
         _ASYNC_TRANSCODE_SEMS[loop] = sem
     return sem
 

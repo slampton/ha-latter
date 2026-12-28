@@ -17,6 +17,7 @@ import type { StudioTranslationKey } from "./i18n/index.js";
 import {
   html,
   LitElement,
+  live,
   nothing,
   type PropertyValues,
   type TemplateResult,
@@ -126,7 +127,7 @@ export class LatterStudio extends LitElement {
     }
     this._syncShowMenu(h);
     const loc = h?.locale;
-    const localeSig = `${loc?.language ?? h?.language ?? ""}|${loc?.time_format ?? ""}|${loc?.number_format ?? ""}|${loc?.date_format ?? ""}|${h?.config?.unit_system?.length ?? ""}`;
+    const localeSig = `${loc?.language ?? h?.language ?? ""}|${loc?.time_format ?? ""}|${loc?.number_format ?? ""}|${loc?.date_format ?? ""}|${loc?.first_weekday ?? ""}|${loc?.time_zone ?? ""}|${h?.config?.time_zone ?? ""}|${h?.config?.unit_system?.length ?? ""}`;
     const localeChanged = Boolean(this._lastLocaleSig && this._lastLocaleSig !== localeSig);
     this._lastLocaleSig = localeSig;
     this.store.setHass(h);
@@ -310,9 +311,23 @@ export class LatterStudio extends LitElement {
     }
     this._lastRouteHeadingKey = routeKey;
 
-    const politeEl = root.getElementById("studio-live-polite");
+    let politeTarget: Element | null = null;
+    let assertiveTarget: Element | null = null;
+    if (this.store.hasOpenModal) {
+      const openDialogs = root.querySelectorAll("dialog.studio-dialog[open]");
+      const topDialog =
+        openDialogs.length > 0 ? openDialogs[openDialogs.length - 1] : null;
+      if (topDialog) {
+        politeTarget = topDialog.querySelector("[data-dialog-live-polite]");
+        assertiveTarget = topDialog.querySelector("[data-dialog-live-assertive]");
+      }
+    }
+    const politeEl = politeTarget ?? root.getElementById("studio-live-polite");
     if (politeEl && politeEl.textContent !== this.store.politeAnnouncement) {
       politeEl.textContent = this.store.politeAnnouncement;
+    }
+    if (assertiveTarget && assertiveTarget.textContent !== this.store.assertiveAnnouncement) {
+      assertiveTarget.textContent = this.store.assertiveAnnouncement;
     }
   }
 
@@ -320,6 +335,7 @@ export class LatterStudio extends LitElement {
     const subId = this.store.activeSubentryId;
     const encodedSub = encodeURIComponent(subId);
     const devTitle = this.store.pageSubtitle || this.store.t("common.unknown");
+    const systemDevices = this.store.state?.system_devices || [];
     const items = DEVICE_NAV_ITEMS.filter((item) => this.store.deviceHasView(item.viewId));
 
     return html`<nav
@@ -333,11 +349,31 @@ export class LatterStudio extends LitElement {
           this._onNavLinkClick(ev, () => this.store.openDevicesLanding())}
         class="nav-btn nav-back-btn"
       >
+        <ha-icon icon="mdi:arrow-left" aria-hidden="true" class="nav-back-icon"></ha-icon>
         <span>${this.store.t("nav.back_managed")}</span>
       </a>
-      <div id="nav-selected-device-label" class="nav-device-title">
-        ${devTitle}
-      </div>
+      ${systemDevices.length > 1
+        ? html`<select
+            id="nav-device-switcher"
+            class="nav-device-switcher"
+            aria-label=${this.store.t("nav.switch_device_aria")}
+            .value=${live(subId)}
+            @change=${(ev: Event) => {
+              const val = (ev.currentTarget as HTMLSelectElement).value;
+              if (val && val !== this.store.activeSubentryId) {
+                void this.store.switchToSiblingDevice(val);
+              }
+            }}
+          >
+            ${systemDevices.map(
+              (d) => html`<option value=${d.subentry_id} .selected=${live(d.subentry_id === subId)}>
+                ${d.title || d.device_slug || d.subentry_id}
+              </option>`,
+            )}
+          </select>`
+        : html`<div id="nav-selected-device-label" class="nav-device-title">
+            ${devTitle}
+          </div>`}
       ${items.map((item) => {
         const active = this.store.currentViewId === item.viewId;
         const slug = DEVICE_VIEW_SLUGS[item.viewId];
@@ -462,6 +498,12 @@ export class LatterStudio extends LitElement {
       this.store.currentScope === "device" &&
       this.store.deviceSelected &&
       this.store.deviceLoading;
+    const isDevicePayloadMismatched =
+      this.store.currentScope === "device" &&
+      this.store.deviceSelected &&
+      this.store.currentViewId !== "select_device_prompt" &&
+      this.store.currentViewId !== "discovered_devices" &&
+      data?.subentry_id !== this.store.activeSubentryId;
     const curDevEntry = (data?.system_devices || []).find(
       (d) => d.subentry_id === this.store.activeSubentryId,
     );
@@ -469,6 +511,7 @@ export class LatterStudio extends LitElement {
       this.store.currentScope === "device" &&
       this.store.deviceSelected &&
       !this.store.deviceLoading &&
+      !isDevicePayloadMismatched &&
       this.store.currentViewId !== "select_device_prompt" &&
       this.store.currentViewId !== "discovered_devices" &&
       curDevEntry?.is_online !== false &&
@@ -560,7 +603,11 @@ export class LatterStudio extends LitElement {
         <main
           id="main-content"
           tabindex="-1"
-          aria-busy=${isInitialLoading || isDevicePendingPayload ? "true" : nothing}
+          aria-busy=${isInitialLoading ||
+          isDevicePendingPayload ||
+          (isDevicePayloadMismatched && !this.store.loadError)
+            ? "true"
+            : nothing}
           class="main-area"
           @focusin=${(ev: FocusEvent) => this.store.onMainFocusIn(ev)}
           @focusout=${(ev: FocusEvent) => this._onMainFocusOut(ev)}
@@ -577,7 +624,7 @@ export class LatterStudio extends LitElement {
                 </div>`
               : nothing}
 
-            ${!data && this.store.loadError
+            ${(!data || isDevicePayloadMismatched) && this.store.loadError
               ? html`<div id="studio-load-error" role="alert" class="alert alert-error">
                   <span id="studio-load-error-text">${this.store.loadError}</span>
                   <button
@@ -590,11 +637,11 @@ export class LatterStudio extends LitElement {
                 </div>`
               : nothing}
 
-            ${isDevicePendingPayload
+            ${isDevicePendingPayload || (isDevicePayloadMismatched && !this.store.loadError)
               ? html`<div id="studio-device-loading" class="loading-state">
                   ${this.store.t("shell.loading_device")}
                 </div>`
-              : data
+              : data && !isDevicePayloadMismatched
                 ? renderActiveView(this.store)
                 : nothing}
           </div>
@@ -623,7 +670,8 @@ export class LatterStudio extends LitElement {
         overlay: this.store.localeOverlay,
       })}
 
-      ${this.store.toastMessage && (!this.store.hasOpenModal || !this.store.toastIsError)
+      ${this.store.toastMessage &&
+      (!this.store.hasOpenModal || !this.store.toastIsError || this.store.toastBypassModal)
         ? html`<div
             id="studio-toast"
             popover="manual"

@@ -17,6 +17,7 @@ from PIL import Image, ImageDraw, ImageFont, ImageOps
 
 from ..hub_registry import get_domain_data
 from ..media_cache import (
+    TRANSCODE_SEMAPHORE,
     flatten_image_to_rgb,
     get_circular_mask_surfaces,
     validate_pil_image_dimensions,
@@ -355,7 +356,7 @@ def transcode_camera_frame(
     fit_mode = normalize_fit_mode(fit)
     rot_deg = normalize_rotation(rot)
 
-    with Image.open(io.BytesIO(raw_bytes)) as img:
+    with TRANSCODE_SEMAPHORE, Image.open(io.BytesIO(raw_bytes)) as img:
         validate_pil_image_dimensions(img)
         orig_w, orig_h = img.size
         eff_dims = (orig_h, orig_w) if rot_deg in (_ROT_90, _ROT_270) else (orig_w, orig_h)
@@ -635,33 +636,34 @@ def compose_grid_frame(
         (margin_x + cell_w + GRID_GUTTER_PX, margin_y + cell_h + GRID_GUTTER_PX),
     )
 
-    for idx in range(_GRID_QUADRANTS):
-        qx, qy = offsets[idx]
-        raw = frames[idx] if idx < len(frames) else None
-        has_label_slot = idx < len(labels)
-        label = labels[idx] if has_label_slot else ""
-        exact_size = (
-            exact_sizes[idx]
-            if (exact_sizes is not None and idx < len(exact_sizes))
-            else None
-        )
-        _paste_grid_quadrant(
-            canvas,
-            draw,
-            (raw, label, has_label_slot, exact_size),
-            (qx, qy, cell_w, cell_h),
-            fit_mode,
-        )
-
     out = io.BytesIO()
-    canvas.save(
-        out,
-        format="JPEG",
-        quality=max(_MIN_JPEG_QUALITY, min(_MAX_JPEG_QUALITY, int(quality))),
-        optimize=False,
-        progressive=False,
-        subsampling=_SUBSAMPLING_420,
-    )
+    with TRANSCODE_SEMAPHORE:
+        for idx in range(_GRID_QUADRANTS):
+            qx, qy = offsets[idx]
+            raw = frames[idx] if idx < len(frames) else None
+            has_label_slot = idx < len(labels)
+            label = labels[idx] if has_label_slot else ""
+            exact_size = (
+                exact_sizes[idx]
+                if (exact_sizes is not None and idx < len(exact_sizes))
+                else None
+            )
+            _paste_grid_quadrant(
+                canvas,
+                draw,
+                (raw, label, has_label_slot, exact_size),
+                (qx, qy, cell_w, cell_h),
+                fit_mode,
+            )
+
+        canvas.save(
+            out,
+            format="JPEG",
+            quality=max(_MIN_JPEG_QUALITY, min(_MAX_JPEG_QUALITY, int(quality))),
+            optimize=False,
+            progressive=False,
+            subsampling=_SUBSAMPLING_420,
+        )
     return out.getvalue()
 
 

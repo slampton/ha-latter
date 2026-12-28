@@ -162,10 +162,17 @@ export class StudioStore implements ReactiveController, StudioStoreContext {
   // Live regions & toast feedback
   toastMessage = "";
   toastIsError = false;
+  toastBypassModal = false;
   toastSeq = 0;
   modalError = "";
   politeAnnouncement = "";
   assertiveAnnouncement = "";
+  readonly pendingCommands = new Set<string>();
+  fieldErrors: Record<string, string> = {};
+  otherAreasPresenceOpen = false;
+  pinnedSelectedIndex: number | null = null;
+  pinnedExtraPagesBeforeShortcutModal: number | null = null;
+  mediaImportProgress: { done: number; total: number } | null = null;
   private politeSeq = 0;
   private assertiveSeq = 0;
   private toastTimer: ReturnType<typeof setTimeout> | null = null;
@@ -285,6 +292,7 @@ export class StudioStore implements ReactiveController, StudioStoreContext {
   colorWheelModal = {
     open: false,
     targetScope: "system" as StudioScope,
+    targetSubentryId: "",
     hex: "",
     name: "",
     busy: false,
@@ -367,9 +375,12 @@ export class StudioStore implements ReactiveController, StudioStoreContext {
 
   constructor(host: ReactiveControllerHost & HTMLElement) {
     this.host = host;
-    this.ws = new StudioWsClient(() => {
-      this.handleStudioRevMismatch();
-    });
+    this.ws = new StudioWsClient(
+      () => {
+        this.handleStudioRevMismatch();
+      },
+      () => this.localeOverlay,
+    );
     this.entity = new EntityController(this);
     this.groups = new GroupsController(this);
     this.tools = new ToolsController(this);
@@ -528,6 +539,7 @@ export class StudioStore implements ReactiveController, StudioStoreContext {
     }
     this.toastPaused = false;
     this.toastPendingAutoDismiss = false;
+    this.toastBypassModal = false;
     this.modalError = "";
     this.clearTransientTimers();
     this.sub.clearReconnectTimer();
@@ -539,6 +551,19 @@ export class StudioStore implements ReactiveController, StudioStoreContext {
     this.clearComboboxState();
     this.entity.clearCameraPreviewCache();
     this.bleSurveyFrozen.clear();
+    this.discoveredBleSeenCache.clear();
+    this.discoveredBleFrozenSnapshot = null;
+    this.discoveredBlePersonDrafts.clear();
+    this.discoveredLatterGroupDrafts.clear();
+    this.discoveredLatterPersonDrafts.clear();
+    this.groupCopySourceDrafts.clear();
+    this.groups.resetBatchDraft();
+    this.fieldErrors = {};
+    this.otherAreasPresenceOpen = false;
+    this.pinnedSelectedIndex = null;
+    this.pinnedExtraPagesBeforeShortcutModal = null;
+    this.mediaImportProgress = null;
+    this.pendingCommands.clear();
     abortActivePhotoUploadOp();
     if (this.photoUploadModal.files.length > 0 || this.photoUploadModal.open) {
       revokeAllStagedPhotoUploads(this.photoUploadModal.files);
@@ -547,7 +572,13 @@ export class StudioStore implements ReactiveController, StudioStoreContext {
     this.confirmModal = emptyConfirmModalState();
     this.resetModal = { ...this.resetModal, open: false, busy: false };
     this.addBleModal = { ...this.addBleModal, open: false, busy: false };
-    this.colorWheelModal = { ...this.colorWheelModal, open: false, busy: false, painted: false };
+    this.colorWheelModal = {
+      ...this.colorWheelModal,
+      open: false,
+      targetSubentryId: "",
+      busy: false,
+      painted: false,
+    };
     this.saveGroupModal = { ...this.saveGroupModal, open: false, busy: false };
     this.appConfigModal = { open: false, app: null };
     this.cameraConfigModal = { ...this.cameraConfigModal, open: false };
@@ -668,20 +699,29 @@ export class StudioStore implements ReactiveController, StudioStoreContext {
     this.host.requestUpdate();
   }
 
-  showToast(message: string, isError = false, durationMs = INFO_TOAST_DURATION_MS): void {
+  showToast(
+    message: string,
+    isError = false,
+    durationMs = INFO_TOAST_DURATION_MS,
+    opts?: { targetModal?: boolean },
+  ): void {
     if (this.host.isConnected === false) return;
     const clean = String(message || "");
     const errFlag = Boolean(isError);
-    if (errFlag && this.hasOpenModal) {
+    const routeToModal = opts?.targetModal ?? true;
+    if (errFlag && this.hasOpenModal && routeToModal) {
       this.announceAssertive(clean);
       this.modalError = clean;
       this.host.requestUpdate();
       return;
     }
-    this.modalError = "";
+    if (routeToModal) {
+      this.modalError = "";
+    }
     this.toastSeq += 1;
     this.toastMessage = clean;
     this.toastIsError = errFlag;
+    this.toastBypassModal = errFlag && !routeToModal;
     this.toastDurationMs = Math.max(500, Number(durationMs) || INFO_TOAST_DURATION_MS);
     if (this.toastTimer) {
       clearTimeout(this.toastTimer);
@@ -703,6 +743,59 @@ export class StudioStore implements ReactiveController, StudioStoreContext {
       }
     }
     this.host.requestUpdate();
+  }
+
+  isCommandPending(key: string): boolean {
+    return Boolean(key) && this.pendingCommands.has(key);
+  }
+
+  async runGuardedCommand<T>(
+    key: string,
+    fn: () => Promise<T>,
+  ): Promise<T | undefined> {
+    if (!key || this.pendingCommands.has(key)) return undefined;
+    this.pendingCommands.add(key);
+    this.host.requestUpdate();
+    try {
+      return await fn();
+    } finally {
+      this.pendingCommands.delete(key);
+      if (this.host.isConnected !== false) {
+        this.host.requestUpdate();
+      }
+    }
+  }
+
+  setFieldError(id: string, msg: string): void {
+    const cleanId = String(id || "").trim();
+    if (!cleanId) return;
+    const cleanMsg = String(msg || "").trim();
+    if (!cleanMsg) {
+      this.clearFieldError(cleanId);
+      return;
+    }
+    if (this.fieldErrors[cleanId] === cleanMsg) return;
+    this.fieldErrors = { ...this.fieldErrors, [cleanId]: cleanMsg };
+    this.host.requestUpdate();
+  }
+
+  clearFieldError(id?: string): void {
+    if (id === undefined) {
+      if (Object.keys(this.fieldErrors).length === 0) return;
+      this.fieldErrors = {};
+      this.host.requestUpdate();
+      return;
+    }
+    const cleanId = String(id || "").trim();
+    if (!cleanId || !(cleanId in this.fieldErrors)) return;
+    const next = { ...this.fieldErrors };
+    delete next[cleanId];
+    this.fieldErrors = next;
+    this.host.requestUpdate();
+  }
+
+  isDevicePrefManagedByGroup(prefKey: string): string | null {
+    return this.entity.isDevicePrefManagedByGroup(prefKey);
   }
 
   showSavedToast(): void {
@@ -744,6 +837,7 @@ export class StudioStore implements ReactiveController, StudioStoreContext {
     this.toastPendingAutoDismiss = false;
     this.toastMessage = "";
     this.toastIsError = false;
+    this.toastBypassModal = false;
     this.host.requestUpdate();
   }
 
@@ -898,6 +992,18 @@ export class StudioStore implements ReactiveController, StudioStoreContext {
     await switchSystemDeviceOp(this, nextSubentryId, targetView);
   }
 
+  async switchToSiblingDevice(nextSubentryId: string): Promise<void> {
+    const cleanNext = String(nextSubentryId || "").trim();
+    if (!cleanNext || cleanNext === this.activeSubentryId) return;
+    const targetView: DeviceViewId =
+      this.currentScope === "device" &&
+      this.currentViewId !== "select_device_prompt" &&
+      this.currentViewId !== "discovered_devices"
+        ? (this.currentViewId as DeviceViewId)
+        : "dashboard";
+    await this.switchSystemDevice(cleanNext, targetView);
+  }
+
   openHaPage(path: string): void {
     navigateHaPath(path, false);
   }
@@ -923,6 +1029,18 @@ export class StudioStore implements ReactiveController, StudioStoreContext {
   }
   async refreshState(options?: { includeLogs?: boolean }): Promise<void> {
     await this.sub.refreshState(options);
+  }
+  async refreshPartialSections(
+    sections: readonly string[],
+    opts?: { notifyError?: boolean },
+  ): Promise<void> {
+    await this.sub.refreshPartialSections(sections, opts);
+  }
+  async refreshLogsOnly(): Promise<void> {
+    await this.sub.refreshPartialSections(["system_log"], { notifyError: true });
+  }
+  patchState(mutator: (prev: StudioStatePayload) => StudioStatePayload): void {
+    this.sub.patchState(mutator);
   }
   applyBleSurveyDelta(delta: BleSurveyDeltaEvent): void {
     this.sub.applyBleSurveyDelta(delta);

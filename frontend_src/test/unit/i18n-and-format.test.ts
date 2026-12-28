@@ -29,6 +29,7 @@ import {
   compareLocaleText,
   computeAmbientMidpointLux,
   computeAmbientScreenBrightnessPct,
+  copyTextToClipboard,
   defaultLocaleTimeFormat,
   entityLabel,
   fmtAgo,
@@ -506,5 +507,147 @@ describe("i18n catalogs, UTF-8 byte bounds, locale formatters & telemetry parser
     assert.equal(computeAmbientScreenBrightnessPct(0, 20, 80), 20);
     assert.equal(computeAmbientScreenBrightnessPct(100, 20, 80), 80);
     assert.equal(computeAmbientScreenBrightnessPct(50, 80, 20), 50);
+  });
+
+  it("M27: formats entityLabel() in Sentence case while preserving acronyms and HA nouns", () => {
+    assert.equal(entityLabel("Battery Voltage"), "Battery voltage");
+    assert.equal(entityLabel("Battery Level"), "Battery level");
+    assert.equal(entityLabel("Wi-Fi Signal Strength"), "Wi-Fi signal strength");
+    assert.equal(entityLabel("BLE Beacon Power"), "BLE beacon power");
+    assert.equal(entityLabel("ESPHome PIN Lock"), "ESPHome PIN lock");
+    assert.equal(entityLabel("LED Ring Brightness"), "LED ring brightness");
+    assert.equal(entityLabel("UTC Offset Sync"), "UTC offset sync");
+    assert.equal(entityLabel("IMU Wake Sensitivity"), "IMU wake sensitivity");
+    assert.equal(entityLabel("NVS Write Count"), "NVS write count");
+    assert.equal(entityLabel("Home Assistant Area Device"), "Home Assistant Area Device");
+    assert.equal(entityLabel("Music Assistant Speaker"), "Music Assistant speaker");
+    assert.equal(entityLabel("System Signal (dBm)"), "System signal (dBm)");
+  });
+
+  it("H14: copyTextToClipboard mounts fallback textarea on document.body (not ShadowRoot) and calls setSelectionRange", async () => {
+    const origNav = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+    const origDoc = Object.getOwnPropertyDescriptor(globalThis, "document");
+
+    const bodyChildren: unknown[] = [];
+    const shadowChildren: unknown[] = [];
+    const dialogChildren: unknown[] = [];
+    let execCopyCount = 0;
+    let selectionArgs: [number, number] | null = null;
+    let selectCalled = 0;
+    let prevFocusRestored = 0;
+
+    const makeMockTa = () => ({
+      className: "",
+      tabIndex: 0,
+      readOnly: false,
+      value: "",
+      attrs: new Map<string, string>(),
+      setAttribute(k: string, v: string) {
+        this.attrs.set(k, v);
+      },
+      focus() {},
+      select() {
+        selectCalled += 1;
+      },
+      setSelectionRange(start: number, end: number) {
+        selectionArgs = [start, end];
+      },
+    });
+
+    const mockOpenDialog = {
+      appendChild(node: unknown) {
+        dialogChildren.push(node);
+      },
+      removeChild(node: unknown) {
+        const idx = dialogChildren.indexOf(node);
+        if (idx >= 0) dialogChildren.splice(idx, 1);
+      },
+    };
+
+    const prevActiveEl = {
+      focus() {
+        prevFocusRestored += 1;
+      },
+    };
+
+    let activeOpenDialog: typeof mockOpenDialog | null = null;
+    const mockShadowRoot = {
+      activeElement: prevActiveEl,
+      querySelector(sel: string) {
+        return sel === "dialog[open]" ? activeOpenDialog : null;
+      },
+      appendChild(node: unknown) {
+        shadowChildren.push(node);
+      },
+      removeChild(node: unknown) {
+        const idx = shadowChildren.indexOf(node);
+        if (idx >= 0) shadowChildren.splice(idx, 1);
+      },
+    };
+
+    let mountedOnBody = 0;
+    let mountedOnDialog = 0;
+    const mockBody = {
+      appendChild(node: unknown) {
+        mountedOnBody += 1;
+        bodyChildren.push(node);
+      },
+      removeChild(node: unknown) {
+        const idx = bodyChildren.indexOf(node);
+        if (idx >= 0) bodyChildren.splice(idx, 1);
+      },
+    };
+    const origDialogAppend = mockOpenDialog.appendChild.bind(mockOpenDialog);
+    mockOpenDialog.appendChild = (node: unknown) => {
+      mountedOnDialog += 1;
+      origDialogAppend(node);
+    };
+
+    Object.defineProperty(globalThis, "navigator", {
+      configurable: true,
+      value: {},
+    });
+    Object.defineProperty(globalThis, "document", {
+      configurable: true,
+      value: {
+        body: mockBody,
+        activeElement: null,
+        querySelector: () => null,
+        createElement: (tag: string) => {
+          assert.equal(tag, "textarea");
+          return makeMockTa();
+        },
+        execCommand: (cmd: string) => {
+          if (cmd === "copy") execCopyCount += 1;
+          return cmd === "copy";
+        },
+      },
+    });
+
+    try {
+      // 1. No <dialog[open]>: mounts on document.body (never ShadowRoot), calls select + setSelectionRange
+      const ok1 = await copyTextToClipboard("Latter v0.9.0", mockShadowRoot as unknown as ParentNode);
+      assert.equal(ok1, true);
+      assert.equal(mountedOnBody, 1);
+      assert.equal(shadowChildren.length, 0);
+      assert.equal(bodyChildren.length, 0);
+      assert.equal(selectCalled, 1);
+      assert.deepEqual(selectionArgs, [0, "Latter v0.9.0".length]);
+      assert.equal(execCopyCount, 1);
+      assert.equal(prevFocusRestored, 1);
+
+      // 2. Open <dialog[open]> inside ShadowRoot: mounts inside top-layer dialog instead of inert body
+      activeOpenDialog = mockOpenDialog;
+      selectionArgs = null;
+      const ok2 = await copyTextToClipboard("rev 86", mockShadowRoot as unknown as ParentNode);
+      assert.equal(ok2, true);
+      assert.equal(mountedOnBody, 1);
+      assert.equal(mountedOnDialog, 1);
+      assert.equal(dialogChildren.length, 0);
+      assert.deepEqual(selectionArgs, [0, "rev 86".length]);
+    } finally {
+      if (origNav) Object.defineProperty(globalThis, "navigator", origNav);
+      if (origDoc) Object.defineProperty(globalThis, "document", origDoc);
+    }
   });
 });

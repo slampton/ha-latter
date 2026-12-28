@@ -77,6 +77,13 @@ export function renderConfirmDialog(opts: ConfirmDialogOptions): TemplateResult 
     @click=${backdrop.onClick}
     class="studio-dialog confirm-dialog"
   >
+    <div
+      data-dialog-live-polite
+      role="status"
+      aria-live="polite"
+      aria-atomic="true"
+      class="sr-only"
+    ></div>
     <div class="dialog-body">
       <div class="dialog-header-row">
         <h1 id=${titleId} class="dialog-title">${opts.title}</h1>

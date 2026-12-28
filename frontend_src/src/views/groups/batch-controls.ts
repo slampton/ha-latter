@@ -6,7 +6,9 @@
  */
 
 import {
+  type ComboboxOptionItem,
   renderCard,
+  renderEntityCombobox,
   renderHourSelectControl,
   renderRangeControl,
   renderSettingsRow,
@@ -17,7 +19,8 @@ import {
   localizedRotationLabel,
   type StudioTranslationKey,
 } from "../../i18n/index.js";
-import { html, live, nothing, type TemplateResult } from "../../lib/lit.js";
+import { focusSafe, html, live, nothing, type TemplateResult } from "../../lib/lit.js";
+import { isPhotoDynamic } from "../../state/photo-ops.js";
 import type { StudioStore } from "../../state/store.js";
 import type {
   DeviceGroup,
@@ -179,7 +182,50 @@ function renderBatchControlRow(
       : nothing;
 
   let control: TemplateResult;
-  if (fc.domain === "select" && fc.options && fc.options.length) {
+  if (
+    fc.domain === "select" &&
+    (prefKey === "wallpaper_source" || prefKey === "screensaver_photo_source")
+  ) {
+    const excludeDynamic = prefKey === "screensaver_photo_source";
+    const sysWallpapers = store.state?.system_wallpapers || [];
+    const seenIds = new Set<string>();
+    const comboOptions: ComboboxOptionItem[] = [
+      { id: "__off__", name: optLabels[""] || store.t("groups.pool_off") },
+    ];
+    for (const opt of fc.options || []) {
+      if (!opt || seenIds.has(opt)) continue;
+      seenIds.add(opt);
+      comboOptions.push({
+        id: opt,
+        name: formatBatchSelectOptionLabel(store, prefKey, opt, optLabels),
+      });
+    }
+    for (const wp of sysWallpapers) {
+      if (!wp.id || seenIds.has(wp.id)) continue;
+      if (excludeDynamic && isPhotoDynamic(wp)) continue;
+      seenIds.add(wp.id);
+      comboOptions.push({ id: wp.id, name: wp.name || wp.id });
+    }
+    const comboValue = mixed && !staged ? "" : curState ? curState : "__off__";
+    control = html`${statusBadge}
+      ${renderEntityCombobox({
+        id: `batch-ctrl-${prefKey}`,
+        value: comboValue,
+        options: comboOptions,
+        ariaLabel: label,
+        placeholder:
+          mixed && !staged
+            ? store.t("batch.mixed_badge")
+            : optLabels[""] || store.t("groups.pool_off"),
+        allowClear: false,
+        maxResults: 80,
+        host: store.host,
+        overlay: store.localeOverlay,
+        onChange: (val) => {
+          store.groups.stageBatchSetting(prefKey, val === "__off__" ? "" : val);
+        },
+      })}`;
+  } else if (fc.domain === "select" && fc.options && fc.options.length) {
     const filteredOptions = fc.options.filter((opt) => {
       if (prefKey === "camera_default_view" && opt === "Pinned") return false;
       return true;
@@ -310,14 +356,35 @@ function renderBatchControlRow(
   } else if (fc.domain === "color") {
     const hexVal = isValidHexColor(curState) ? curState.toUpperCase() : "#3898FF";
     control = html`${statusBadge}
-      <input
-        type="color"
-        aria-label=${label}
-        .value=${live(hexVal)}
-        @change=${(ev: Event) =>
-          store.groups.stageBatchColor(fc, (ev.currentTarget as HTMLInputElement).value)}
-      />
-      <span class="chip">${mixed && !staged ? store.t("batch.mixed_badge") : hexVal}</span>`;
+      <div class="color-inline-group">
+        <input
+          type="color"
+          aria-label=${label}
+          .value=${live(hexVal)}
+          @change=${(ev: Event) =>
+            store.groups.stageBatchColor(fc, (ev.currentTarget as HTMLInputElement).value)}
+        />
+        <input
+          type="text"
+          maxlength="7"
+          placeholder=${mixed && !staged ? store.t("batch.mixed_badge") : "#RRGGBB"}
+          spellcheck="false"
+          autocorrect="off"
+          autocapitalize="none"
+          aria-label=${store.t("dialogs.cw_hex_aria")}
+          .value=${focusSafe(mixed && !staged ? "" : hexVal)}
+          @change=${(ev: Event) => {
+            const el = ev.currentTarget as HTMLInputElement;
+            const raw = el.value.trim().toUpperCase();
+            if (isValidHexColor(raw)) {
+              el.value = raw;
+              store.groups.stageBatchColor(fc, raw);
+            } else {
+              el.value = mixed && !staged ? "" : hexVal;
+            }
+          }}
+        />
+      </div>`;
   } else if (fc.domain === "pills" && fc.options && fc.options.length) {
     const pillStates = store.groups.getEffectiveBatchPillStates(fc);
     const hasAnyStaged = pillStates.some((p) => p.staged);

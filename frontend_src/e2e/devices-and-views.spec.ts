@@ -16,7 +16,7 @@ test.describe("Devices List & Per-Device Views E2E", () => {
     page,
   }) => {
     const ctrl = await mountStudio(page, { path: "/latter" });
-    await expect(page.locator("#unified-page-title")).toContainText("Managed devices");
+    await expect(page.locator("#unified-page-title")).toContainText("Managed Devices");
 
     const deskRow = page.locator("table.data-table tbody tr", { hasText: "Desk Assistant" });
     await expect(deskRow).toContainText("Wall & Desk Panels");
@@ -104,9 +104,7 @@ test.describe("Devices List & Per-Device Views E2E", () => {
     await expect(glassSelect).toHaveValue("Dark");
 
     // Switching `screensaver_mode` to "Never" hides Photo Frame section & style select
-    await page
-      .locator("#card-screensaver select[aria-label='Screensaver mode']")
-      .selectOption("Never");
+    await page.locator("#cfg-screensaver_mode").selectOption("Never");
     await expect(page.locator("#screensaver-photo-frame-section")).toHaveCount(0);
     await expect
       .poll(() => ctrl.wsCalls.some((m) => m.command === "save_device_config"))
@@ -128,7 +126,7 @@ test.describe("Devices List & Per-Device Views E2E", () => {
       .evaluateAll((els) => els.every((el) => !(el as HTMLInputElement).checked));
     expect(remainingUnchecked).toBe(true);
 
-    // 2. P4 Desk Assistant (`hw_jpeg: true`) renders `#cfg-camera_doorbell_popup` inside Cameras modal
+    // 2. P4 Desk Assistant (`hw_jpeg: true`) renders `#cfg-modal-camera_doorbell_popup` inside Cameras modal
     await expect(page.locator("#card-app-dock")).toContainText("Grid • Uncropped • 3 cameras");
     await page
       .locator("#dock-shortcuts-container")
@@ -136,7 +134,7 @@ test.describe("Devices List & Per-Device Views E2E", () => {
       .click();
     const appModal = page.locator("#latter-app-config-modal");
     await expect(appModal).toBeVisible();
-    await expect(page.locator("#cfg-camera_doorbell_popup")).toBeVisible();
+    await expect(page.locator("#cfg-modal-camera_doorbell_popup")).toBeVisible();
     await appModal.getByRole("button", { name: "Done" }).click();
 
     // 3. Configure Games filters by `has_imu` (`sub_desk` has_imu=false -> 3 games: Blocks/Drop Four/Bricks)
@@ -196,8 +194,8 @@ test.describe("Devices List & Per-Device Views E2E", () => {
     await expect(page.locator("#card-app-dock")).toHaveCount(0);
     await page.locator("#btn-configure-start-screen").click();
     await expect(page.locator("#latter-app-config-modal")).toBeVisible();
-    await expect(page.locator("#cfg-camera_default_view")).toBeVisible();
-    await expect(page.locator("#cfg-camera_doorbell_popup")).toHaveCount(0);
+    await expect(page.locator("#cfg-modal-camera_default_view")).toBeVisible();
+    await expect(page.locator("#cfg-modal-camera_doorbell_popup")).toHaveCount(0);
   });
 
   test("renders Audio, Power Bedtime mode, and System Developer & telemetry live metrics", async ({
@@ -347,6 +345,99 @@ test.describe("Devices List & Per-Device Views E2E", () => {
     await page.locator("a[data-view='system']").click();
     await expect(page.locator("#dev-security-pin-status")).toHaveText("Not set");
     await expect(page.locator("#dev-pin-missing-alert")).toBeVisible();
+    expect(pageErrors).toEqual([]);
+  });
+
+  test("preserves sub-tab in sidebar Device switcher (Q3), confirms Restart (Q11), and handles BLE-tag (H17) & speakerless display (H9) capability matrices", async ({
+    page,
+  }) => {
+    const pageErrors: string[] = [];
+    page.on("pageerror", (err) => pageErrors.push(err.message));
+
+    // 1. Sidebar sibling Device switcher preserves active sub-tab (`display` -> `display`) and falls back to `overview` for BLE tags (`Q3`)
+    const ctrl = await mountStudio(page, { path: "/latter/devices/sub_desk/display" });
+    const switcher = page.locator("#nav-device-switcher");
+    await expect(switcher).toBeVisible();
+    await expect(switcher).toHaveValue("sub_desk");
+
+    await switcher.selectOption("sub_pocket");
+    await expect(page.locator("#view-display")).toBeVisible();
+    expect(new URL(page.url()).pathname).toBe("/latter/devices/sub_pocket/display");
+
+    await switcher.selectOption("sub_phone_alex");
+    await expect(page.locator("#view-dashboard")).toBeVisible();
+    expect(new URL(page.url()).pathname).toBe("/latter/devices/sub_phone_alex/overview");
+
+    // 2. BLE-only tracker (`ble_tag`) hides Display/Interface/Audio/Power tabs and renders BLE-tag Reset/Remove copy (`H17`)
+    await expect(page.locator("#nav-scope-device a[data-view='display']")).toHaveCount(0);
+    await expect(page.locator("#nav-scope-device a[data-view='interface']")).toHaveCount(0);
+    await expect(page.locator("#nav-scope-device a[data-view='audio_voice']")).toHaveCount(0);
+    await expect(page.locator("#nav-scope-device a[data-view='power']")).toHaveCount(0);
+    await page.locator("#nav-scope-device a[data-view='system']").click();
+    await expect(page.locator("#view-system")).toContainText(
+      "Removes this BLE tag from Latter and stops Area tracking.",
+    );
+
+    await page.locator("#view-system").getByRole("button", { name: "Reset" }).click();
+    const resetModal = page.locator("#latter-reset-modal");
+    await expect(resetModal).toBeVisible();
+    await expect(resetModal).toContainText(
+      "Resets this BLE tag's Area tracking settings to defaults while keeping its Bluetooth address.",
+    );
+    await expect(page.locator("#latter-reset-device-settings")).toHaveCount(0);
+    await resetModal.getByRole("button", { name: "Cancel" }).click();
+
+    await page.locator("#view-system").getByRole("button", { name: "Remove" }).click();
+    const confirmModal = page.locator("#latter-confirm-modal");
+    await expect(confirmModal).toBeVisible();
+    await expect(confirmModal).toContainText(
+      'Removes "Alex\'s Phone" from Latter and stops tracking its Area presence.',
+    );
+    await confirmModal.getByRole("button", { name: "Cancel" }).click();
+
+    // 3. Restart Device requires confirmation before sending `device_action: restart` (`Q11`)
+    await switcher.selectOption("sub_desk");
+    await page.locator("#nav-scope-device a[data-view='dashboard']").click();
+    await page.locator("#btn-restart-device").click();
+    await expect(confirmModal).toBeVisible();
+    await expect(confirmModal).toContainText("Restart Desk Assistant?");
+    expect(
+      ctrl.wsCalls.some(
+        (m) =>
+          m.command === "device_action" &&
+          (m.payload as Record<string, unknown>)?.action === "restart",
+      ),
+    ).toBe(false);
+    await page.locator("#btn-confirm-modal-accept").click();
+    await expect(confirmModal).toBeHidden();
+    expect(
+      ctrl.wsCalls.some(
+        (m) =>
+          m.command === "device_action" &&
+          (m.payload as Record<string, unknown>)?.action === "restart",
+      ),
+    ).toBe(true);
+
+    // 4. Speaker-equipped vs speakerless display (`H9`): speaker-equipped omits empty option; speakerless offers Active Area speaker (automatic)
+    await page.locator("#nav-scope-device a[data-view='audio_voice']").click();
+    const speakerOpts = await page
+      .locator("#cfg-default_speaker option")
+      .evaluateAll((els) => els.map((o) => ({ value: (o as HTMLOptionElement).value, text: o.textContent?.trim() || "" })));
+    expect(speakerOpts.some((o) => o.value === "" || o.text === "None")).toBe(false);
+
+    await mountStudio(page, {
+      path: "/latter/devices/sub_desk/audio",
+      customizeHub: (hub) => {
+        hub.devices["sub_desk"]!.speakerless = true;
+        hub.devices["sub_desk"]!.config.default_speaker = "";
+        hub.devices["sub_desk"]!.live.local_speaker = "";
+      },
+    });
+    const speakerlessOpts = await page
+      .locator("#cfg-default_speaker option")
+      .evaluateAll((els) => els.map((o) => ({ value: (o as HTMLOptionElement).value, text: o.textContent?.trim() || "" })));
+    expect(speakerlessOpts[0]?.value).toBe("");
+    expect(speakerlessOpts[0]?.text).toContain("Active Area speaker (automatic)");
     expect(pageErrors).toEqual([]);
   });
 });

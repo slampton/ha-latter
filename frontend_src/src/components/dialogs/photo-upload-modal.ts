@@ -396,22 +396,37 @@ function cancelCropPaintRaf(store: StudioStore): void {
 function paintStudioCropCanvasesNow(
   renderRoot: ShadowRoot,
   store: StudioStore,
-  activeOnly: boolean,
+  _activeOnly: boolean,
 ): void {
-  // 1. Upload staging main crop canvas + filmstrip thumbs
-  if (store.photoUploadModal.open && store.photoUploadModal.files.length > 0) {
+  // 1. Upload staging active main crop canvas only (filmstrip uses native lazy `<img>`, `C2`).
+  if (
+    store.photoUploadModal.open &&
+    !store.photoUploadModal.uploading &&
+    store.photoUploadModal.files.length > 0
+  ) {
     const modal = store.photoUploadModal;
     const active = modal.files[modal.activeIndex] || modal.files[0];
-    const onImageReady = (): void => {
-      if (store.photoUploadModal.open && store.host.isConnected) {
-        scheduleCropCanvasPaint(renderRoot, store, false);
-      }
-    };
     const mainCanvas = renderRoot.getElementById(
       "latter-upload-crop-canvas",
     ) as HTMLCanvasElement | null;
     if (mainCanvas && active) {
-      const preview = getOrLoadPhotoPreview(active.objectUrl, onImageReady);
+      const expectedUrl = active.objectUrl;
+      const onImageReady = (): void => {
+        if (
+          !store.photoUploadModal.open ||
+          store.photoUploadModal.uploading ||
+          !store.host.isConnected
+        ) {
+          return;
+        }
+        const curActive =
+          store.photoUploadModal.files[store.photoUploadModal.activeIndex] ||
+          store.photoUploadModal.files[0];
+        if (curActive?.objectUrl === expectedUrl) {
+          scheduleCropCanvasPaint(renderRoot, store, true);
+        }
+      };
+      const preview = getOrLoadPhotoPreview(expectedUrl, onImageReady);
       if (
         preview &&
         (active.width !== preview.naturalWidth || active.height !== preview.naturalHeight)
@@ -421,33 +436,12 @@ function paintStudioCropCanvasesNow(
       }
       paintPreviewCropCanvas(
         mainCanvas,
-        active.objectUrl,
+        expectedUrl,
         preview,
         active.crop,
         modal.previewAspect,
         true,
       );
-    }
-
-    if (activeOnly && active) {
-      const activeThumb = renderRoot.getElementById(
-        `latter-upload-thumb-${active.id}`,
-      ) as HTMLCanvasElement | null;
-      if (activeThumb) {
-        const preview = getOrLoadPhotoPreview(active.objectUrl, onImageReady);
-        paintPreviewCropCanvas(activeThumb, active.objectUrl, preview, active.crop, "square", false);
-      }
-    } else {
-      for (let i = 0; i < modal.files.length; i += 1) {
-        const staged = modal.files[i];
-        if (!staged) continue;
-        const thumbCanvas = renderRoot.getElementById(
-          `latter-upload-thumb-${staged.id}`,
-        ) as HTMLCanvasElement | null;
-        if (!thumbCanvas) continue;
-        const preview = getOrLoadPhotoPreview(staged.objectUrl, onImageReady);
-        paintPreviewCropCanvas(thumbCanvas, staged.objectUrl, preview, staged.crop, "square", false);
-      }
     }
   }
 
@@ -461,7 +455,12 @@ function paintStudioCropCanvasesNow(
     if (editCanvas && photo) {
       const srcUrl = photo.orig_url || photo.thumb_url || "";
       const preview = getOrLoadPhotoPreview(srcUrl, () => {
-        if (store.photoEditModal.open && store.host.isConnected) {
+        if (!store.photoEditModal.open || !store.host.isConnected) return;
+        const curPhoto = (store.state?.system_wallpapers || []).find(
+          (p) => p.id === store.photoEditModal.photoId,
+        );
+        const curUrl = curPhoto?.orig_url || curPhoto?.thumb_url || "";
+        if (curUrl === srcUrl) {
           scheduleCropCanvasPaint(renderRoot, store, true);
         }
       });
@@ -498,14 +497,16 @@ function scheduleCropCanvasPaint(
 }
 
 export function syncPhotoCropCanvases(renderRoot: ShadowRoot, store: StudioStore): void {
-  const hasOpenCropper =
-    (store.photoUploadModal.open && store.photoUploadModal.files.length > 0) ||
-    (store.photoEditModal.open && Boolean(store.photoEditModal.photoId));
-  if (!hasOpenCropper) {
+  const uploadActive =
+    store.photoUploadModal.open &&
+    !store.photoUploadModal.uploading &&
+    store.photoUploadModal.files.length > 0;
+  const editActive = store.photoEditModal.open && Boolean(store.photoEditModal.photoId);
+  if (!uploadActive && !editActive) {
     cancelCropPaintRaf(store);
     return;
   }
-  scheduleCropCanvasPaint(renderRoot, store, false);
+  scheduleCropCanvasPaint(renderRoot, store, true);
 }
 
 function resolveElementShadowRoot(el: Element | null): ShadowRoot | null {
@@ -1013,13 +1014,16 @@ export function renderPhotoUploadDialog(store: StudioStore): TemplateResult {
                       }}
                       class="crop-filmstrip-btn"
                     >
-                      <canvas
+                      <img
                         id=${`latter-upload-thumb-${item.id}`}
-                        aria-hidden="true"
+                        src=${item.objectUrl}
+                        loading="lazy"
+                        decoding="async"
                         width="56"
                         height="56"
+                        alt=""
                         class="crop-filmstrip-thumb"
-                      ></canvas>
+                      />
                     </button>
                     ${!modal.uploading
                       ? html`<button
@@ -1184,6 +1188,7 @@ export function renderPhotoUploadDialog(store: StudioStore): TemplateResult {
         </button>
       </div>
     </div>
+    <div data-dialog-live-polite role="status" aria-live="polite" aria-atomic="true" class="sr-only"></div>
   </dialog>`;
 }
 
@@ -1216,8 +1221,10 @@ export function renderPhotoEditDialog(store: StudioStore): TemplateResult {
   }
 
   const photo = (store.state?.system_wallpapers || []).find((p) => p.id === modal.photoId);
+  const vanished = !photo;
   const uploaded = photo ? isPhotoUploaded(photo) : false;
   const collections = store.state?.photo_collections || [];
+  const isReadOnlyBuiltIn = !vanished && !uploaded && collections.length === 0;
   const canvasSize = cropPreviewCanvasSize(modal.previewAspect);
 
   const updateEditCropLive = (nextCrop: PhotoCrop, sourceEl: Element | null): void => {
@@ -1294,8 +1301,12 @@ export function renderPhotoEditDialog(store: StudioStore): TemplateResult {
           </div>`
         : nothing}
 
-      ${uploaded
-        ? html`<div class="crop-stage-wrap">
+      ${vanished
+        ? html`<div role="alert" class="alert alert-warning">
+            <div class="alert-body"><span>${store.t("photo_edit.vanished")}</span></div>
+          </div>`
+        : uploaded
+          ? html`<div class="crop-stage-wrap">
               ${renderAspectSwitcher(store, modal.previewAspect, (nextAspect) => {
                 store.photoEditModal = { ...store.photoEditModal, previewAspect: nextAspect };
                 store.host.requestUpdate();
@@ -1430,27 +1441,29 @@ export function renderPhotoEditDialog(store: StudioStore): TemplateResult {
           </p>`
         : nothing}
 
-      <div class="stacked-field">
-        <span class="field-label">${store.t("photo_edit.collections_label")}</span>
-        ${collections.length > 0
-          ? html`<div role="group" aria-label=${store.t("photo_edit.collections_label")} class="pill-list">
-              ${collections.map((col) => {
-                const on = modal.collections.includes(col.id);
-                return html`<span class="pill ${on ? "enabled" : ""}">
-                  <button
-                    type="button"
-                    aria-pressed=${on ? "true" : "false"}
-                    ?disabled=${modal.busy}
-                    @click=${() => toggleCollection(col.id)}
-                    class="pill-toggle"
-                  >
-                    ${col.name}
-                  </button>
-                </span>`;
-              })}
-            </div>`
-          : html`<p class="row-description">${store.t("photo_edit.collections_empty")}</p>`}
-      </div>
+      ${!vanished
+        ? html`<div class="stacked-field">
+            <span class="field-label">${store.t("photo_edit.collections_label")}</span>
+            ${collections.length > 0
+              ? html`<div role="group" aria-label=${store.t("photo_edit.collections_label")} class="pill-list">
+                  ${collections.map((col) => {
+                    const on = modal.collections.includes(col.id);
+                    return html`<span class="pill ${on ? "enabled" : ""}">
+                      <button
+                        type="button"
+                        aria-pressed=${on ? "true" : "false"}
+                        ?disabled=${modal.busy}
+                        @click=${() => toggleCollection(col.id)}
+                        class="pill-toggle"
+                      >
+                        ${col.name}
+                      </button>
+                    </span>`;
+                  })}
+                </div>`
+              : html`<p class="row-description">${store.t("photo_edit.collections_empty")}</p>`}
+          </div>`
+        : nothing}
 
       <div class="dialog-actions ${uploaded ? "with-secondary" : ""}">
         ${uploaded
@@ -1476,19 +1489,22 @@ export function renderPhotoEditDialog(store: StudioStore): TemplateResult {
             @click=${close}
             class="btn btn-secondary"
           >
-            ${store.t("action.cancel")}
+            ${vanished ? store.t("action.close") : store.t("action.cancel")}
           </button>
-          <button
-            type="button"
-            id="btn-edit-save-photo"
-            ?disabled=${modal.busy}
-            @click=${() => void store.entity.savePhotoEditModal()}
-            class="btn btn-primary"
-          >
-            ${store.t("action.save")}
-          </button>
+          ${!vanished
+            ? html`<button
+                type="button"
+                id="btn-edit-save-photo"
+                ?disabled=${modal.busy || isReadOnlyBuiltIn}
+                @click=${() => void store.entity.savePhotoEditModal()}
+                class="btn btn-primary"
+              >
+                ${store.t("action.save")}
+              </button>`
+            : nothing}
         </div>
       </div>
     </div>
+    <div data-dialog-live-polite role="status" aria-live="polite" aria-atomic="true" class="sr-only"></div>
   </dialog>`;
 }

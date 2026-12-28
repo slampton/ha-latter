@@ -6,7 +6,11 @@
  *   resyncs via `refreshState()` on partial/conflict failures.
  */
 
-import { formatWsError, isConflictError } from "../api/ws-client.js";
+import {
+  formatWsError,
+  isConflictError,
+  isStudioRevMismatchError,
+} from "../api/ws-client.js";
 import {
   type CatalogItem,
   GAMES_ITEMS_CATALOG,
@@ -313,13 +317,13 @@ export class BatchController {
         return supportedNext.length < minRequired;
       });
       if (violatesMin) {
-        const noun =
+        const errKey =
           prefKey === "tools_items"
-            ? "tool"
+            ? "common.keep_one_tool_enabled"
             : prefKey === "games_items"
-              ? "game"
-              : "category";
-        this.store.showToast(this.store.t("common.keep_one_enabled", { noun }), true);
+              ? "common.keep_one_game_enabled"
+              : "common.keep_one_category_enabled";
+        this.store.showToast(this.store.t(errKey), true);
         return;
       }
     }
@@ -421,13 +425,33 @@ export class BatchController {
     }
     const count = targets.length;
     const settingCount = this.batchDraftCount;
+    const controlsByKey = new Map<string, SharedControlItem>(
+      (this.store.state?.system_controls || [])
+        .filter((c): c is SharedControlItem & { pref_key: string } => Boolean(c.pref_key))
+        .map((c) => [c.pref_key, c]),
+    );
+    const stagedKeys = new Set<string>(this.store.batchDraft.keys());
+    for (const [pk, deltas] of this.batchPillDrafts.entries()) {
+      if (Object.keys(deltas).length > 0) stagedKeys.add(pk);
+    }
+    const stagedLabels = Array.from(stagedKeys, (key) => {
+      const ctrl = controlsByKey.get(key);
+      return this.store.tPrefLabel(key, ctrl?.name);
+    });
+    const bodyText =
+      settingCount === 1
+        ? this.store.t("confirm.apply_batch.body_one", { count })
+        : this.store.t("confirm.apply_batch.body_many", { settingCount, count });
+    const settingsSummary =
+      stagedLabels.length > 0
+        ? ` ${this.store.t("confirm.apply_batch.settings_list", {
+            settings: stagedLabels.join(", "),
+          })}`
+        : "";
     this.store.openConfirm({
       kind: "apply_batch",
       title: this.store.t("confirm.apply_batch.title", { count }),
-      consequence: this.store.t("confirm.apply_batch.body", {
-        settingCount,
-        count,
-      }),
+      consequence: `${bodyText}${settingsSummary}`,
       confirmLabel: this.store.t("confirm.apply_batch.confirm"),
       danger: false,
       blastRadiusCount: count,
@@ -457,7 +481,6 @@ export class BatchController {
     const uniformPatch: Record<string, unknown> = Object.fromEntries(
       this.store.batchDraft.entries(),
     );
-    const foldedPillKeys = new Set<string>();
     const perDevicePatches = new Map<string, Record<string, unknown>>();
 
     const controls = this.store.state?.system_controls || [];
@@ -482,7 +505,6 @@ export class BatchController {
       const distinctCsvs = new Set(resolvedPerTarget.map((r) => r.csv));
       if (distinctCsvs.size === 1) {
         uniformPatch[prefKey] = firstResolved.csv;
-        foldedPillKeys.add(prefKey);
       } else {
         for (const item of resolvedPerTarget) {
           const cur = perDevicePatches.get(item.subentryId) || {};
@@ -495,21 +517,28 @@ export class BatchController {
     this.batchBusy = true;
     this.store.host.requestUpdate();
 
-    let anyApplied = false;
-    const remainingPerDevice = new Set<string>(perDevicePatches.keys());
     try {
       await this.store.entity.flushAllPendingSettings();
       let lastRes = null;
-      if (Object.keys(uniformPatch).length > 0) {
+      if (Object.keys(uniformPatch).length > 0 || perDevicePatches.size > 0) {
+        const reqPayload: Record<string, unknown> = {
+          target: this.store.batchTargetFilter || "all",
+        };
+        if (Object.keys(uniformPatch).length > 0) {
+          reqPayload.config = uniformPatch;
+        }
+        if (perDevicePatches.size > 0) {
+          reqPayload.per_device_patches = Object.fromEntries(perDevicePatches.entries());
+        }
+        const expectedSysRev = this.store.state?.system_config_rev ?? 0;
+        if (expectedSysRev > 0) {
+          reqPayload.expected_config_rev = expectedSysRev;
+        }
         lastRes = await this.store.ws.runSystemCommand(
           "apply_batch_device_setting",
-          {
-            target: this.store.batchTargetFilter || "all",
-            config: uniformPatch,
-          },
+          reqPayload,
           this.store.activeSubentryId || null,
         );
-        anyApplied = true;
         if (lastRes && Array.isArray(lastRes.system_devices)) {
           for (const d of lastRes.system_devices) {
             if (
@@ -520,33 +549,6 @@ export class BatchController {
               this.store.recordKnownDeviceConfigRev(d.subentry_id, d.device_config_rev);
             }
           }
-        }
-        for (const k of Object.keys(uniformPatch)) {
-          this.store.batchDraft.delete(k);
-        }
-        for (const pk of foldedPillKeys) {
-          this.batchPillDrafts.delete(pk);
-        }
-      }
-
-      for (const [subentryId, devPatch] of perDevicePatches.entries()) {
-        const expectedRev = this.store.getKnownDeviceConfigRev(subentryId);
-        const reqPayload: Record<string, unknown> = { config: devPatch };
-        if (expectedRev > 0) {
-          reqPayload.expected_config_rev = expectedRev;
-        }
-        const devRes = await this.store.ws.runDeviceCommand(
-          subentryId,
-          "save_device_config",
-          reqPayload,
-        );
-        anyApplied = true;
-        remainingPerDevice.delete(subentryId);
-        if (devRes) {
-          if (devRes.subentry_id === subentryId && devRes.device_config_rev > 0) {
-            this.store.recordKnownDeviceConfigRev(subentryId, devRes.device_config_rev);
-          }
-          lastRes = devRes;
         }
       }
 
@@ -584,29 +586,9 @@ export class BatchController {
         );
       }
     } catch (err) {
-      if (anyApplied || isConflictError(err)) {
-        await this.store.refreshState();
-      }
-      if (perDevicePatches.size > 0 && remainingPerDevice.size < perDevicePatches.size) {
-        if (remainingPerDevice.size === 0) {
-          this.batchPillDrafts.clear();
-        } else {
-          for (const pk of Array.from(this.batchPillDrafts.keys())) {
-            let neededByRemaining = false;
-            for (const subId of remainingPerDevice) {
-              const devPatch = perDevicePatches.get(subId);
-              if (devPatch && pk in devPatch) {
-                neededByRemaining = true;
-                break;
-              }
-            }
-            if (!neededByRemaining) {
-              this.batchPillDrafts.delete(pk);
-            }
-          }
-        }
-      }
+      if (isStudioRevMismatchError(err) || this.store.studioRevMismatch) return;
       if (isConflictError(err)) {
+        await this.store.refreshState();
         this.store.showToast(this.store.t("sync.conflict_reloaded"), true);
       } else {
         this.store.showToast(formatWsError(err, this.store.t("batch.apply_failed")), true);
@@ -624,18 +606,26 @@ export class BatchController {
     }
     try {
       await this.store.entity.flushAllPendingSettings();
+      const expectedSysRev = this.store.state?.system_config_rev ?? 0;
       const res = await this.store.ws.runSystemCommand(
         "apply_batch_device_setting",
         {
           target: this.store.batchTargetFilter || "all",
           source_subentry_id: sourceSubentryId,
           copy_keys: copyKeys,
+          ...(expectedSysRev > 0 ? { expected_config_rev: expectedSysRev } : {}),
         },
         this.store.activeSubentryId || null,
       );
       if (res) this.store.ingestPayload(res, false);
       this.store.showToast(this.store.t("batch.copy_pushed"));
     } catch (err) {
+      if (isStudioRevMismatchError(err) || this.store.studioRevMismatch) return;
+      if (isConflictError(err)) {
+        await this.store.refreshState();
+        this.store.showToast(this.store.t("sync.conflict_reloaded"), true);
+        return;
+      }
       this.store.showToast(formatWsError(err, this.store.t("batch.copy_failed")), true);
     }
   }

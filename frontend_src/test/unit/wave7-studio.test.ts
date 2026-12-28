@@ -180,7 +180,7 @@ describe("Wave 7 Studio unit tests", () => {
     store.hostDisconnected();
   });
 
-  it("BatchController.applyBatchDraft flushes pending saves and syncs updated device revs for mixed scalar + pill batches", async () => {
+  it("BatchController.applyBatchDraft flushes pending saves and sends atomic single-call apply_batch_device_setting with per_device_patches (M5)", async () => {
     const store = new StudioStore(makeHost());
 
     const devA = makeDevice("sub-a", "dev_a", "Dev A", 10);
@@ -230,19 +230,6 @@ describe("Wave 7 Studio unit tests", () => {
             system_controls: [pillCtrl],
           }) as T;
         }
-        if (msg["command"] === "save_device_config") {
-          const targetSub = String(msg["subentry_id"] || "");
-          const nextRev = targetSub === "sub-a" ? 12 : 22;
-          return makePayload({
-            subentry_id: targetSub,
-            device_config_rev: nextRev,
-            system_devices: [
-              makeDevice("sub-a", "dev_a", "Dev A", 12),
-              makeDevice("sub-b", "dev_b", "Dev B", targetSub === "sub-b" ? 22 : 21),
-            ],
-            system_controls: [pillCtrl],
-          }) as T;
-        }
         return makePayload() as T;
       },
     };
@@ -265,23 +252,19 @@ describe("Wave 7 Studio unit tests", () => {
     await store.groups.applyBatchDraft();
 
     assert.equal(flushCalled, 1);
-    assert.equal(calls.length, 3);
+    assert.equal(calls.length, 1);
     assert.equal(calls[0]?.["command"], "apply_batch_device_setting");
-    // Per-device follow-ups must carry the post-batch revs (11 and 21), not stale 10 and 20.
-    assert.equal(calls[1]?.["command"], "save_device_config");
-    assert.equal(calls[1]?.["subentry_id"], "sub-a");
-    assert.equal(
-      (calls[1]?.["payload"] as Record<string, unknown>)?.["expected_config_rev"],
-      11,
-    );
-    assert.equal(calls[2]?.["command"], "save_device_config");
-    assert.equal(calls[2]?.["subentry_id"], "sub-b");
-    assert.equal(
-      (calls[2]?.["payload"] as Record<string, unknown>)?.["expected_config_rev"],
-      21,
-    );
-    assert.equal(store.getKnownDeviceConfigRev("sub-a"), 12);
-    assert.equal(store.getKnownDeviceConfigRev("sub-b"), 22);
+    assert.deepEqual(calls[0]?.["payload"], {
+      target: "all",
+      config: { screen_brightness: 75 },
+      per_device_patches: {
+        "sub-a": { dock_apps: "music,cameras" },
+        "sub-b": { dock_apps: "weather,cameras" },
+      },
+      expected_config_rev: 3,
+    });
+    assert.equal(store.getKnownDeviceConfigRev("sub-a"), 11);
+    assert.equal(store.getKnownDeviceConfigRev("sub-b"), 21);
 
     store.hostDisconnected();
   });
@@ -568,5 +551,159 @@ describe("Wave 7 Studio unit tests", () => {
     assert.equal(onRes.out.clickHandlers.length, 1);
     onRes.out.clickHandlers[0]?.();
     assert.deepEqual(onRes.opened, [["power", "card-bedtime-mode"]]);
+  });
+
+  it("H7: failed Device switch A -> B renders #studio-load-error and never falls through to Device A settings under Device B header", async () => {
+    const origHtmlElement = Object.getOwnPropertyDescriptor(globalThis, "HTMLElement");
+    const origCustomElements = Object.getOwnPropertyDescriptor(globalThis, "customElements");
+    const origDocument = Object.getOwnPropertyDescriptor(globalThis, "document");
+    const origCSSStyleSheet = Object.getOwnPropertyDescriptor(globalThis, "CSSStyleSheet");
+
+    class StubHTMLElement {
+      isConnected = true;
+      shadowRoot: unknown = null;
+      attachShadow() {
+        return {};
+      }
+      setAttribute() {}
+      removeAttribute() {}
+      toggleAttribute() {}
+    }
+    const registry = new Map<string, unknown>();
+
+    if (!origHtmlElement) {
+      Object.defineProperty(globalThis, "HTMLElement", {
+        configurable: true,
+        value: StubHTMLElement,
+      });
+    }
+    if (!origCustomElements) {
+      Object.defineProperty(globalThis, "customElements", {
+        configurable: true,
+        value: {
+          get: (name: string) => registry.get(name),
+          define: (name: string, ctor: unknown) => {
+            registry.set(name, ctor);
+          },
+        },
+      });
+    }
+    if (!origDocument) {
+      Object.defineProperty(globalThis, "document", {
+        configurable: true,
+        value: { adoptedStyleSheets: [], title: "" },
+      });
+    }
+    if (!origCSSStyleSheet) {
+      Object.defineProperty(globalThis, "CSSStyleSheet", {
+        configurable: true,
+        value: class {
+          replaceSync() {}
+        },
+      });
+    }
+
+    try {
+      const mod = (await import("../../src/latter-studio.js")) as unknown as {
+        LatterStudio: {
+          prototype: {
+            render: (this: Record<string, unknown>) => unknown;
+            _renderSidebar: (this: Record<string, unknown>) => unknown;
+            _renderDeviceNav: (this: Record<string, unknown>) => unknown;
+          };
+        };
+      };
+
+      const flatten = (node: unknown): string => {
+        if (node === null || node === undefined) return "";
+        if (typeof node === "string" || typeof node === "number" || typeof node === "boolean") {
+          return String(node);
+        }
+        if (Array.isArray(node)) return node.map(flatten).join("");
+        if (typeof node === "object") {
+          const rec = node as { strings?: readonly string[]; values?: readonly unknown[] };
+          if (Array.isArray(rec.strings)) {
+            let out = "";
+            for (let i = 0; i < rec.strings.length; i += 1) {
+              out += rec.strings[i] ?? "";
+              if (Array.isArray(rec.values) && i < rec.values.length) {
+                out += flatten(rec.values[i]);
+              }
+            }
+            return out;
+          }
+        }
+        return "";
+      };
+
+      const store = new StudioStore(makeHost());
+      const devA = makeDevice("sub-a", "alpha_dev", "Alpha Panel", 1);
+      const devB = makeDevice("sub-b", "beta_dev", "Beta Panel", 1);
+
+      store.ingestPayload(
+        makePayload({
+          subentry_id: "sub-a",
+          title: "Alpha Panel",
+          system_devices: [devA, devB],
+          config: { kind: "device", screensaver_mode: "Always" },
+          device_prefs: [
+            {
+              key: "screensaver_mode",
+              label: "Screensaver mode",
+              domain: "select",
+              section: "display",
+              value: "Always",
+              options: ["Docked Only", "Always", "Never"],
+              group_tier: "behavior",
+            },
+          ],
+        }),
+        false,
+      );
+
+      // Simulate Device switch A -> B where subscription / get_state for B failed:
+      // store still holds Device A's payload (`state.subentry_id === "sub-a"`) while
+      // activeSubentryId is `"sub-b"`, deviceLoading cleared to false, and loadError is set.
+      store.currentScope = "device";
+      store.currentViewId = "display";
+      store.activeSubentryId = "sub-b";
+      store.deviceSelected = true;
+      store.deviceLoading = false;
+      store.loadError = "Timed out loading Beta Panel";
+
+      const fakeEl = {
+        store,
+        _renderSidebar: () => "",
+        _renderDeviceNav: () => "",
+      };
+      const joined = flatten(mod.LatterStudio.prototype.render.call(fakeEl));
+
+      assert.ok(joined.includes('id="studio-load-error"'), "must render #studio-load-error on failed A->B switch");
+      assert.ok(joined.includes("Timed out loading Beta Panel"));
+      assert.ok(joined.includes("Beta Panel"), "page subtitle must reflect target Device B");
+      assert.equal(
+        joined.includes('id="view-display"'),
+        false,
+        "must NEVER render stale Device A display view under Device B header",
+      );
+      assert.equal(
+        joined.includes("cfg-screensaver_mode"),
+        false,
+        "must NEVER render Device A controls under Device B header",
+      );
+
+      // Also verify mismatched payload without loadError renders #studio-device-loading (still never Device A!)
+      store.loadError = "";
+      const joinedLoading = flatten(mod.LatterStudio.prototype.render.call(fakeEl));
+      assert.ok(joinedLoading.includes('id="studio-device-loading"'));
+      assert.equal(joinedLoading.includes('id="view-display"'), false);
+
+      store.hostDisconnected();
+    } finally {
+      if (!origHtmlElement) delete (globalThis as Record<string, unknown>).HTMLElement;
+      if (!origCustomElements) delete (globalThis as Record<string, unknown>).customElements;
+      if (!origDocument) delete (globalThis as Record<string, unknown>).document;
+      if (!origCSSStyleSheet) delete (globalThis as Record<string, unknown>).CSSStyleSheet;
+    }
   });
 });

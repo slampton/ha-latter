@@ -4,11 +4,18 @@
  * - Optimistic ESPHome entity actions, unified `tokenListOps`, shortcuts, photos, & 600 s camera signing
  */
 
-import { formatWsError, isConflictError } from "../api/ws-client.js";
+import {
+  formatWsError,
+  isConflictError,
+  isStudioRevMismatchError,
+} from "../api/ws-client.js";
 import {
   ALLOWED_DEVICE_ACTIONS,
   DEVICE_PREF_SPECS_MAP,
   type DevicePrefSpecItem,
+  GROUP_DISPLAY_NON_PREF_KEYS,
+  GROUP_DRIFT_EXEMPT_KEYS,
+  GROUP_INTERFACE_NON_PREF_KEYS,
   MAX_DOCK_ITEMS,
   NATIVE_DOCK_APP_TOKENS,
 } from "../constants.js";
@@ -110,6 +117,8 @@ import type {
 
 const ENTITY_OPTIMISTIC_TTL_MS = 8000;
 const ALLOWED_DEVICE_ACTION_SET = new Set<string>(ALLOWED_DEVICE_ACTIONS);
+const DISPLAY_NON_PREF_KEY_SET = new Set<string>(GROUP_DISPLAY_NON_PREF_KEYS);
+const INTERFACE_NON_PREF_KEY_SET = new Set<string>(GROUP_INTERFACE_NON_PREF_KEYS);
 
 interface QueuedEntityAction {
   body: Record<string, unknown>;
@@ -204,6 +213,10 @@ export class EntityController implements EntityControllerContract {
     this.saves.discardDeviceBucket(subentryId);
   }
 
+  enqueueDeviceTask<T>(subentryId: string, fn: () => Promise<T>): Promise<T> {
+    return this.saves.enqueueDeviceTask(subentryId, fn);
+  }
+
   stageDeviceSetting(
     key: string,
     value: unknown,
@@ -213,8 +226,11 @@ export class EntityController implements EntityControllerContract {
     this.saves.stageDeviceSetting(key, value, controlDomId, debounceMs);
   }
 
-  flushDeviceBucket(targetSubentryId: string): Promise<void> {
-    return this.saves.flushDeviceBucket(targetSubentryId);
+  flushDeviceBucket(
+    targetSubentryId: string,
+    opts?: { fromModal?: boolean },
+  ): Promise<void> {
+    return this.saves.flushDeviceBucket(targetSubentryId, opts);
   }
 
   stageSystemSetting<K extends keyof SystemConfig>(
@@ -226,12 +242,57 @@ export class EntityController implements EntityControllerContract {
     this.saves.stageSystemSetting(key, value, controlDomId, debounceMs);
   }
 
-  flushSystemSettings(): Promise<void> {
-    return this.saves.flushSystemSettings();
+  flushSystemSettings(opts?: { fromModal?: boolean }): Promise<void> {
+    return this.saves.flushSystemSettings(opts);
   }
 
   flushAllPendingSettings(): Promise<void> {
     return this.saves.flushAllPendingSettings();
+  }
+
+  isDevicePrefManagedByGroup(prefKey: string): string | null {
+    const cleanKey = String(prefKey || "").trim();
+    if (!cleanKey || GROUP_DRIFT_EXEMPT_KEYS.has(cleanKey)) return null;
+    const grpId = String(this.store.state?.config?.device_group || "custom").trim() || "custom";
+    if (grpId === "custom") return null;
+    const grp = (this.store.state?.device_groups || []).find((g) => g.id === grpId);
+    if (!grp) return null;
+    const grpName = grp.name || grp.id;
+    const spec = this.getPrefSpec(cleanKey);
+    const pref = this.getPref(cleanKey);
+    const tier = spec?.group_tier ?? pref?.group_tier ?? null;
+    if (tier === "behavior") return grpName;
+    if (tier === "display") return grp.include_display ? grpName : null;
+    if (tier === "interface") return grp.include_interface ? grpName : null;
+    if (DISPLAY_NON_PREF_KEY_SET.has(cleanKey)) return grp.include_display ? grpName : null;
+    if (INTERFACE_NON_PREF_KEY_SET.has(cleanKey)) return grp.include_interface ? grpName : null;
+    return null;
+  }
+
+  requestRestartDevice(restartButton: { entity_id: string; device_command?: string }): void {
+    const targetSubentryId = this.store.activeSubentryId;
+    if (!targetSubentryId || !restartButton?.entity_id) return;
+    const name =
+      this.store.pageSubtitle ||
+      this.store.state?.title ||
+      this.store.t("devices.col_device");
+    const toastMsg = this.store.t("sync.restarting_device");
+    this.store.openConfirm({
+      kind: "restart_device",
+      title: this.store.t("confirm.restart_device.title", { name }),
+      consequence: this.store.t("confirm.restart_device.body"),
+      confirmLabel: this.store.t("confirm.restart_device.confirm"),
+      danger: true,
+      blastRadiusCount: 1,
+      onConfirm: async () => {
+        if (this.store.activeSubentryId !== targetSubentryId) return;
+        if (restartButton.device_command) {
+          await this.runDeviceAction(restartButton.device_command, toastMsg);
+        } else {
+          await this.espAction(restartButton.entity_id, "press", undefined, toastMsg);
+        }
+      },
+    });
   }
 
   // ---------- Device Preferences & ESPHome Entity Actions ----------
@@ -402,6 +463,7 @@ export class EntityController implements EntityControllerContract {
         }
         return true;
       } catch (err) {
+        if (isStudioRevMismatchError(err) || this.store.studioRevMismatch) return false;
         if (this.store.host.isConnected !== false) {
           this.store.showToast(formatWsError(err, errorPrefix), true);
         }
@@ -517,6 +579,10 @@ export class EntityController implements EntityControllerContract {
           for (const r of current.resolvers) r(true);
           break;
         } catch (err) {
+          if (isStudioRevMismatchError(err) || this.store.studioRevMismatch) {
+            for (const r of current.resolvers) r(false);
+            break;
+          }
           if (this.activeEntityKeys.get(actionKey) !== drainToken) {
             for (const r of current.resolvers) r(false);
             break;
@@ -625,6 +691,7 @@ export class EntityController implements EntityControllerContract {
       }
       return true;
     } catch (err) {
+      if (isStudioRevMismatchError(err) || this.store.studioRevMismatch) return false;
       this.store.showToast(formatWsError(err, this.store.t("dev_actions.action_failed")), true);
       return false;
     } finally {
@@ -862,6 +929,7 @@ export class EntityController implements EntityControllerContract {
       if (this.store.activeSubentryId === targetSubentryId) {
         this.store.pinnedActivePage = 0;
         this.store.pinnedExtraPages = 0;
+        this.store.pinnedSelectedIndex = null;
         if (res) {
           this.store.ingestPayload(res, false);
         }
@@ -871,6 +939,7 @@ export class EntityController implements EntityControllerContract {
       this.store.showToast(msg);
       return true;
     } catch (err) {
+      if (isStudioRevMismatchError(err) || this.store.studioRevMismatch) return false;
       if (isConflictError(err)) {
         await this.store.refreshState();
         this.store.showToast(this.store.t("sync.conflict_reloaded"), true);
@@ -920,6 +989,8 @@ export class EntityController implements EntityControllerContract {
   }
 
   requestResetDockItems(): void {
+    const targetSubentryId = this.store.activeSubentryId;
+    if (!targetSubentryId) return;
     this.store.openConfirm({
       kind: "reset_dock",
       title: this.store.t("confirm.reset_dock.title"),
@@ -928,6 +999,7 @@ export class EntityController implements EntityControllerContract {
       danger: true,
       blastRadiusCount: 1,
       onConfirm: () => {
+        if (this.store.activeSubentryId !== targetSubentryId) return;
         this.resetDockItemsToDefault();
       },
     });
@@ -974,6 +1046,7 @@ export class EntityController implements EntityControllerContract {
     if (app === "pinned") {
       this.store.pinnedActivePage = 0;
       this.store.pinnedExtraPages = 0;
+      this.store.pinnedSelectedIndex = null;
     }
     this.store.appConfigModal = { open: true, app };
     this.store.host.requestUpdate();
@@ -981,9 +1054,11 @@ export class EntityController implements EntityControllerContract {
 
   closeAppConfigModal(): void {
     this.store.modalError = "";
+    this.store.cancelActiveSortableDrag();
     this.store.cancelTransientTimer("pinned_grid_drag");
     this.store.appConfigModal = { open: false, app: null };
     this.store.pinnedExtraPages = 0;
+    this.store.pinnedSelectedIndex = null;
     this.store.host.requestUpdate();
   }
 
@@ -998,6 +1073,10 @@ export class EntityController implements EntityControllerContract {
   closeShortcutModal(): void {
     this.store.modalError = "";
     this.store.cancelTransientTimer("shortcut_icon_search");
+    if (this.store.pinnedExtraPagesBeforeShortcutModal !== null) {
+      this.store.pinnedExtraPages = this.store.pinnedExtraPagesBeforeShortcutModal;
+      this.store.pinnedExtraPagesBeforeShortcutModal = null;
+    }
     const reopenPinned = this.store.returnToPinnedModal;
     this.store.returnToPinnedModal = false;
     this.store.shortcutModal = { ...this.store.shortcutModal, open: false };
@@ -1222,6 +1301,7 @@ export class EntityController implements EntityControllerContract {
         : minted.preview_url;
       this.store.host.requestUpdate();
     } catch (err) {
+      if (isStudioRevMismatchError(err) || this.store.studioRevMismatch) return;
       this.store.showToast(formatWsError(err, this.store.t("cameras.preview_load_failed")), true);
     }
   }
@@ -1246,21 +1326,24 @@ export class EntityController implements EntityControllerContract {
       return;
     }
     const message = this.store.doorbellTestReply.trim() || "Testing Latter doorbell audio.";
-    await this.flushSystemSettings();
-    try {
-      const res = await this.store.ws.runSystemCommand(
-        "test_doorbell_speaker",
-        {
-          subentry_id: this.store.doorbellTestSubentryId,
-          camera_entity: firstCam,
-          message,
-        },
-        this.store.activeSubentryId || null,
-      );
-      if (res) this.store.ingestPayload(res, false);
-      this.store.showToast(this.store.t("tools.doorbell_test_played"));
-    } catch (err) {
-      this.store.showToast(formatWsError(err, this.store.t("tools.doorbell_test_failed")), true);
-    }
+    await this.store.runGuardedCommand("test_doorbell_speaker", async () => {
+      await this.flushSystemSettings();
+      try {
+        const res = await this.store.ws.runSystemCommand(
+          "test_doorbell_speaker",
+          {
+            subentry_id: this.store.doorbellTestSubentryId,
+            camera_entity: firstCam,
+            message,
+          },
+          this.store.activeSubentryId || null,
+        );
+        if (res) this.store.ingestPayload(res, false);
+        this.store.showToast(this.store.t("tools.doorbell_test_played"));
+      } catch (err) {
+        if (isStudioRevMismatchError(err) || this.store.studioRevMismatch) return;
+        this.store.showToast(formatWsError(err, this.store.t("tools.doorbell_test_failed")), true);
+      }
+    });
   }
 }

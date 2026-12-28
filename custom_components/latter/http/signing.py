@@ -147,6 +147,7 @@ class UrlSigner:
         self.hass = hass
         self.entry_id = entry_id
         self._hmac_secret = hmac_secret
+        self._subkey_cache: dict[tuple[bytes, str, int], bytes] = {}
         self._cached_lan_base_url: str | None = None
         self._cached_lan_base_url_mono: float = 0.0
 
@@ -173,12 +174,22 @@ class UrlSigner:
         return self.get_lan_base_url()
 
     def _signing_key_for_resource(self, resource: str) -> bytes:
-        """Select the HKDF-SHA256 purpose subkey (`privacy` vs `assets`) for `resource`."""
+        """Select cached HKDF-SHA256 purpose subkey (`privacy` vs `assets`) for `resource`."""
         if str(resource).startswith(_PRIVACY_RESOURCE_PREFIXES):
             domain_data = peek_domain_data(self.hass)
             epoch = domain_data.privacy_subkey_epoch if domain_data is not None else 1
-            return derive_purpose_subkey(self._hmac_secret, "privacy", epoch=epoch)
-        return derive_purpose_subkey(self._hmac_secret, "assets", epoch=1)
+            purpose = "privacy"
+        else:
+            epoch = 1
+            purpose = "assets"
+        cache_key = (self._hmac_secret, purpose, epoch)
+        subkey = self._subkey_cache.get(cache_key)
+        if subkey is None:
+            if len(self._subkey_cache) >= 8:
+                self._subkey_cache.clear()
+            subkey = derive_purpose_subkey(self._hmac_secret, purpose, epoch=epoch)
+            self._subkey_cache[cache_key] = subkey
+        return subkey
 
     def sign_payload_resource(
         self, resource: str, ttl_days: int = PAYLOAD_TTL_DAYS

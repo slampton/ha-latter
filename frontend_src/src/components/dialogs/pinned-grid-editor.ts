@@ -57,15 +57,52 @@ interface PinnedGridDragSession {
   valid: boolean;
   active: boolean;
   dragEl: HTMLElement | null;
+  canvasRect: DOMRect | null;
+  isRtl: boolean;
+  pageTabRects: ReadonlyArray<{ page: number; rect: DOMRect }>;
   rafId: number | null;
   pendingDx: number;
   pendingDy: number;
+  pendingClientX: number;
+  pendingClientY: number;
   onEscapeKey?: ((ev: KeyboardEvent) => void) | null;
 }
+
+type ShortcutEntityCatalogItem = NonNullable<
+  NonNullable<NonNullable<StudioStore["state"]>["catalog"]>["shortcut_entities"]
+>[number];
 
 const DRAG_THRESHOLD_PX = 6;
 const activeDragSessions = new WeakMap<StudioStore, PinnedGridDragSession>();
 const suppressClickUntil = new WeakMap<StudioStore, number>();
+const lastPointerTypeByStore = new WeakMap<StudioStore, string>();
+const shortcutEntityMapCache = new WeakMap<
+  readonly ShortcutEntityCatalogItem[],
+  Map<string, ShortcutEntityCatalogItem>
+>();
+const EMPTY_SHORTCUT_ENTITY_MAP: ReadonlyMap<string, ShortcutEntityCatalogItem> = new Map();
+const ROUTE_SPEC_MAP: ReadonlyMap<string, (typeof SHORTCUT_ROUTES_CATALOG)[number]> = new Map(
+  SHORTCUT_ROUTES_CATALOG.map((r) => [r.token, r]),
+);
+
+function getMemoizedShortcutEntityMap(
+  entities: readonly ShortcutEntityCatalogItem[] | undefined,
+): ReadonlyMap<string, ShortcutEntityCatalogItem> {
+  if (!entities || entities.length === 0) return EMPTY_SHORTCUT_ENTITY_MAP;
+  let cached = shortcutEntityMapCache.get(entities);
+  if (!cached) {
+    cached = new Map(entities.map((e) => [e.id, e]));
+    shortcutEntityMapCache.set(entities, cached);
+  }
+  return cached;
+}
+
+function isCoarseOrNarrowViewport(): boolean {
+  return (
+    typeof globalThis.matchMedia === "function" &&
+    globalThis.matchMedia("(pointer: coarse), (max-width: 640px)").matches
+  );
+}
 
 export function shouldRequestGridDragUpdate(
   prev: { targetCol: number; targetRow: number; valid: boolean },
@@ -218,27 +255,38 @@ function tileVisualClass(tile: ResolvedGridTile): string {
   return classes.join(" ");
 }
 
-function pointerCellFromEvent(
-  ev: PointerEvent,
-  canvasEl: HTMLElement,
+function pointerCellFromSnapshot(
+  clientX: number,
+  clientY: number,
+  rect: DOMRect | null,
+  isRtl: boolean,
   cols: number,
   rows: number,
 ): { col: number; row: number } {
-  const rect = canvasEl.getBoundingClientRect();
-  if (rect.width <= 0 || rect.height <= 0) {
+  if (!rect || rect.width <= 0 || rect.height <= 0) {
     return { col: 0, row: 0 };
   }
-  const isRtl =
-    typeof getComputedStyle === "function" &&
-    getComputedStyle(canvasEl).direction === "rtl";
-  const relX = isRtl
-    ? (rect.right - ev.clientX) / rect.width
-    : (ev.clientX - rect.left) / rect.width;
-  const relY = (ev.clientY - rect.top) / rect.height;
+  const relX = isRtl ? (rect.right - clientX) / rect.width : (clientX - rect.left) / rect.width;
+  const relY = (clientY - rect.top) / rect.height;
   return {
     col: clampInt(Math.floor(relX * cols), 0, cols - 1),
     row: clampInt(Math.floor(relY * rows), 0, rows - 1),
   };
+}
+
+function snapshotPageTabRects(
+  editorEl: HTMLElement | null,
+): Array<{ page: number; rect: DOMRect }> {
+  if (!editorEl) return [];
+  const out: Array<{ page: number; rect: DOMRect }> = [];
+  const pageTabs = editorEl.querySelectorAll(".pinned-page-tab[data-pinned-page-index]");
+  for (const tabEl of pageTabs) {
+    const idx = Number(tabEl.getAttribute("data-pinned-page-index"));
+    if (Number.isInteger(idx) && idx >= 0) {
+      out.push({ page: idx, rect: tabEl.getBoundingClientRect() });
+    }
+  }
+  return out;
 }
 
 function restoreTileFocus(rootEl: HTMLElement, tileKey: string): void {
@@ -301,10 +349,8 @@ export function renderPinnedGridEditor(store: StudioStore): TemplateResult {
   const activePageLabel =
     currentTitle || store.t("dialogs.pinned_page_slot", { page: activePage + 1 });
 
-  const shortcutEntityMap = new Map(
-    (data?.catalog?.shortcut_entities || []).map((e) => [e.id, e]),
-  );
-  const routeSpecMap = new Map(SHORTCUT_ROUTES_CATALOG.map((r) => [r.token, r]));
+  const shortcutEntityMap = getMemoizedShortcutEntityMap(data?.catalog?.shortcut_entities);
+  const routeSpecMap = ROUTE_SPEC_MAP;
 
   const dragSession = activeDragSessions.get(store) ?? null;
   const activeGhost =
@@ -318,10 +364,22 @@ export function renderPinnedGridEditor(store: StudioStore): TemplateResult {
   const otherDisplays = (data?.system_devices || []).filter(
     (d) => d.kind === "device" && d.subentry_id !== store.activeSubentryId,
   );
+  const defaultCopySource =
+    otherDisplays.find((d) => d.pinned_count === undefined || d.pinned_count > 0)?.subentry_id ||
+    otherDisplays[0]?.subentry_id ||
+    "";
   const selectedCopySource =
     otherDisplays.some((d) => d.subentry_id === store.pinnedCopySourceSubentryId)
       ? store.pinnedCopySourceSubentryId
-      : otherDisplays[0]?.subentry_id || "";
+      : defaultCopySource;
+  const selectedCopyDevice = otherDisplays.find((d) => d.subentry_id === selectedCopySource);
+  const selectedCopySourceEmpty =
+    typeof selectedCopyDevice?.pinned_count === "number" && selectedCopyDevice.pinned_count === 0;
+
+  const selectedTile =
+    store.pinnedSelectedIndex !== null
+      ? tilesOnPage.find((t) => t.index === store.pinnedSelectedIndex) ?? null
+      : null;
 
   const pinnedItemKeys = (() => {
     const counts = new Map<string, number>();
@@ -336,6 +394,7 @@ export function renderPinnedGridEditor(store: StudioStore): TemplateResult {
   const requestCopyFromDevice = (sourceId: string): void => {
     const sourceDev = otherDisplays.find((d) => d.subentry_id === sourceId);
     if (!sourceDev) return;
+    if (typeof sourceDev.pinned_count === "number" && sourceDev.pinned_count === 0) return;
     if (pinnedItems.length === 0) {
       void store.entity.copyPinnedFromDevice(sourceId);
       return;
@@ -343,10 +402,13 @@ export function renderPinnedGridEditor(store: StudioStore): TemplateResult {
     store.openConfirm({
       kind: "copy_pinned_from_device",
       title: store.t("confirm.copy_pinned.title", { device: sourceDev.title }),
-      consequence: store.t("confirm.copy_pinned.body", {
-        device: sourceDev.title,
-        count: fmtNumber(pinnedItems.length, store.hass, 0),
-      }),
+      consequence:
+        pinnedItems.length === 1
+          ? store.t("confirm.copy_pinned.body_one", { device: sourceDev.title })
+          : store.t("confirm.copy_pinned.body_many", {
+              device: sourceDev.title,
+              count: fmtNumber(pinnedItems.length, store.hass, 0),
+            }),
       confirmLabel: store.t("confirm.copy_pinned.confirm"),
       danger: true,
       onConfirm: async () => {
@@ -357,6 +419,7 @@ export function renderPinnedGridEditor(store: StudioStore): TemplateResult {
 
   const selectPage = (nextPage: number, focusTabEl?: HTMLElement | null): void => {
     clearDragSession(store);
+    store.pinnedSelectedIndex = null;
     store.pinnedActivePage = clampInt(nextPage, 0, totalPages - 1);
     store.host.requestUpdate();
     if (focusTabEl) {
@@ -369,13 +432,15 @@ export function renderPinnedGridEditor(store: StudioStore): TemplateResult {
   const addPage = (): void => {
     if (totalPages >= MAX_PINNED_GRID_PAGES) return;
     clearDragSession(store);
+    store.pinnedSelectedIndex = null;
     store.pinnedExtraPages = Math.max(0, store.pinnedExtraPages) + 1;
     store.pinnedActivePage = totalPages;
     store.host.requestUpdate();
   };
 
-  const commitPageTitle = (rawValue: string): void => {
-    const clean = sanitizePinnedPageTitle(rawValue);
+  const commitPageTitle = (inputEl: HTMLInputElement): void => {
+    const clean = sanitizePinnedPageTitle(inputEl.value);
+    inputEl.value = clean;
     const prev = pageTitles[String(activePage)] || "";
     if (clean === prev) return;
     const nextTitles = { ...pageTitles };
@@ -413,6 +478,14 @@ export function renderPinnedGridEditor(store: StudioStore): TemplateResult {
 
   const removeTile = (tileIdx: number, title: string): void => {
     clearDragSession(store);
+    if (store.pinnedSelectedIndex === tileIdx) {
+      store.pinnedSelectedIndex = null;
+    } else if (
+      store.pinnedSelectedIndex !== null &&
+      store.pinnedSelectedIndex > tileIdx
+    ) {
+      store.pinnedSelectedIndex -= 1;
+    }
     const packed = packLayoutToGrid(pinnedItems, cols, rows);
     const next = packed.filter((_, i) => i !== tileIdx);
     store.entity.savePinnedGridState(next);
@@ -458,7 +531,21 @@ export function renderPinnedGridEditor(store: StudioStore): TemplateResult {
     const canvasEl = tileEl.closest(".pinned-grid-canvas") as HTMLElement | null;
     if (!canvasEl) return;
 
-    const pCell = pointerCellFromEvent(ev, canvasEl, cols, rows);
+    lastPointerTypeByStore.set(store, ev.pointerType || "mouse");
+    const canvasRect = canvasEl.getBoundingClientRect();
+    const isRtl =
+      typeof getComputedStyle === "function" &&
+      getComputedStyle(canvasEl).direction === "rtl";
+    const editorEl = tileEl.closest(".pinned-grid-editor") as HTMLElement | null;
+    const pageTabRects = snapshotPageTabRects(editorEl);
+    const pCell = pointerCellFromSnapshot(
+      ev.clientX,
+      ev.clientY,
+      canvasRect,
+      isRtl,
+      cols,
+      rows,
+    );
     const grabOffsetCols = clampInt(pCell.col - tile.col, 0, tile.colSpan - 1);
     const grabOffsetRows = clampInt(pCell.row - tile.row, 0, tile.rowSpan - 1);
 
@@ -489,63 +576,37 @@ export function renderPinnedGridEditor(store: StudioStore): TemplateResult {
       valid: true,
       active: false,
       dragEl: tileEl,
+      canvasRect,
+      isRtl,
+      pageTabRects,
       rafId: null,
       pendingDx: 0,
       pendingDy: 0,
+      pendingClientX: ev.clientX,
+      pendingClientY: ev.clientY,
     });
   };
 
-  const onTilePointerMove = (ev: PointerEvent): void => {
-    const session = activeDragSessions.get(store);
-    if (!session || session.mode !== "move" || session.pointerId !== ev.pointerId) return;
-    const tileEl = ev.currentTarget as HTMLElement;
-    const canvasEl = tileEl.closest(".pinned-grid-canvas") as HTMLElement | null;
-    if (!canvasEl) return;
-
-    let justActivated = false;
-    if (!session.active) {
-      if (Math.hypot(ev.clientX - session.startX, ev.clientY - session.startY) < DRAG_THRESHOLD_PX) {
-        return;
-      }
-      session.active = true;
-      justActivated = true;
+  const evaluateMoveDragFrame = (session: PinnedGridDragSession, justActivated: boolean): void => {
+    if (!session.active) return;
+    if (session.dragEl?.style) {
+      session.dragEl.style.setProperty("--drag-x", `${session.pendingDx}px`);
+      session.dragEl.style.setProperty("--drag-y", `${session.pendingDy}px`);
     }
 
-    session.dragEl = tileEl;
-    session.pendingDx = ev.clientX - session.startX;
-    session.pendingDy = ev.clientY - session.startY;
-    if (session.rafId === null) {
-      const applyDragOffset = (): void => {
-        session.rafId = null;
-        if (!session.active || !session.dragEl?.style) return;
-        session.dragEl.style.setProperty("--drag-x", `${session.pendingDx}px`);
-        session.dragEl.style.setProperty("--drag-y", `${session.pendingDy}px`);
-      };
-      if (typeof requestAnimationFrame === "function") {
-        session.rafId = requestAnimationFrame(applyDragOffset);
-      } else {
-        applyDragOffset();
-      }
-    }
-
-    const editorEl = tileEl.closest(".pinned-grid-editor") as HTMLElement | null;
     let nextDropTargetPage: number | null = null;
-    if (editorEl) {
-      const pageTabs = editorEl.querySelectorAll(".pinned-page-tab[data-pinned-page-index]");
-      for (const tabEl of pageTabs) {
-        const rect = tabEl.getBoundingClientRect();
-        if (
-          ev.clientX >= rect.left &&
-          ev.clientX <= rect.right &&
-          ev.clientY >= rect.top &&
-          ev.clientY <= rect.bottom
-        ) {
-          const idx = Number(tabEl.getAttribute("data-pinned-page-index"));
-          if (Number.isInteger(idx) && idx >= 0 && idx !== session.page) {
-            nextDropTargetPage = idx;
-          }
-          break;
+    for (const tab of session.pageTabRects) {
+      const r = tab.rect;
+      if (
+        session.pendingClientX >= r.left &&
+        session.pendingClientX <= r.right &&
+        session.pendingClientY >= r.top &&
+        session.pendingClientY <= r.bottom
+      ) {
+        if (tab.page !== session.page) {
+          nextDropTargetPage = tab.page;
         }
+        break;
       }
     }
     if (nextDropTargetPage !== session.dropTargetPage) {
@@ -556,7 +617,14 @@ export function renderPinnedGridEditor(store: StudioStore): TemplateResult {
       return;
     }
 
-    const pCell = pointerCellFromEvent(ev, canvasEl, cols, rows);
+    const pCell = pointerCellFromSnapshot(
+      session.pendingClientX,
+      session.pendingClientY,
+      session.canvasRect,
+      session.isRtl,
+      cols,
+      rows,
+    );
     const nextCol = clampInt(pCell.col - session.grabOffsetCols, 0, cols - session.colSpan);
     const nextRow = clampInt(pCell.row - session.grabOffsetRows, 0, rows - session.rowSpan);
     if (!justActivated && nextCol === session.targetCol && nextRow === session.targetRow) {
@@ -588,6 +656,46 @@ export function renderPinnedGridEditor(store: StudioStore): TemplateResult {
       session.targetRow = nextRow;
       session.valid = nextValid;
       store.host.requestUpdate();
+    }
+  };
+
+  const onTilePointerMove = (ev: PointerEvent): void => {
+    const session = activeDragSessions.get(store);
+    if (!session || session.mode !== "move" || session.pointerId !== ev.pointerId) return;
+    const tileEl = ev.currentTarget as HTMLElement;
+
+    let justActivated = false;
+    if (!session.active) {
+      if (Math.hypot(ev.clientX - session.startX, ev.clientY - session.startY) < DRAG_THRESHOLD_PX) {
+        return;
+      }
+      session.active = true;
+      justActivated = true;
+    }
+
+    session.dragEl = tileEl;
+    session.pendingDx = ev.clientX - session.startX;
+    session.pendingDy = ev.clientY - session.startY;
+    session.pendingClientX = ev.clientX;
+    session.pendingClientY = ev.clientY;
+    if (justActivated) {
+      if (session.rafId !== null && typeof cancelAnimationFrame === "function") {
+        cancelAnimationFrame(session.rafId);
+        session.rafId = null;
+      }
+      evaluateMoveDragFrame(session, true);
+      return;
+    }
+    if (session.rafId === null) {
+      const applyDragFrame = (): void => {
+        session.rafId = null;
+        evaluateMoveDragFrame(session, false);
+      };
+      if (typeof requestAnimationFrame === "function") {
+        session.rafId = requestAnimationFrame(applyDragFrame);
+      } else {
+        applyDragFrame();
+      }
     }
   };
 
@@ -657,6 +765,12 @@ export function renderPinnedGridEditor(store: StudioStore): TemplateResult {
     ev.stopPropagation();
     ev.preventDefault();
     const handleEl = ev.currentTarget as HTMLElement;
+    const canvasEl = handleEl.closest(".pinned-grid-canvas") as HTMLElement | null;
+    const canvasRect = canvasEl ? canvasEl.getBoundingClientRect() : null;
+    const isRtl =
+      Boolean(canvasEl) &&
+      typeof getComputedStyle === "function" &&
+      getComputedStyle(canvasEl!).direction === "rtl";
     try {
       handleEl.setPointerCapture(ev.pointerId);
     } catch {
@@ -683,21 +797,28 @@ export function renderPinnedGridEditor(store: StudioStore): TemplateResult {
       valid: true,
       active: true,
       dragEl: handleEl,
+      canvasRect,
+      isRtl,
+      pageTabRects: [],
       rafId: null,
       pendingDx: 0,
       pendingDy: 0,
+      pendingClientX: ev.clientX,
+      pendingClientY: ev.clientY,
     });
     store.host.requestUpdate();
   };
 
-  const onResizePointerMove = (ev: PointerEvent): void => {
-    const session = activeDragSessions.get(store);
-    if (!session || session.mode !== "resize" || session.pointerId !== ev.pointerId) return;
-    const handleEl = ev.currentTarget as HTMLElement;
-    const canvasEl = handleEl.closest(".pinned-grid-canvas") as HTMLElement | null;
-    if (!canvasEl) return;
-
-    const pCell = pointerCellFromEvent(ev, canvasEl, cols, rows);
+  const evaluateResizeDragFrame = (session: PinnedGridDragSession): void => {
+    if (!session.active) return;
+    const pCell = pointerCellFromSnapshot(
+      session.pendingClientX,
+      session.pendingClientY,
+      session.canvasRect,
+      session.isRtl,
+      cols,
+      rows,
+    );
     const nextCs = clampInt(pCell.col - session.originCol + 1, 1, cols - session.originCol);
     const nextRs = clampInt(pCell.row - session.originRow + 1, 1, rows - session.originRow);
     if (nextCs === session.targetColSpan && nextRs === session.targetRowSpan) {
@@ -728,6 +849,24 @@ export function renderPinnedGridEditor(store: StudioStore): TemplateResult {
       session.targetRowSpan = nextRs;
       session.valid = nextValid;
       store.host.requestUpdate();
+    }
+  };
+
+  const onResizePointerMove = (ev: PointerEvent): void => {
+    const session = activeDragSessions.get(store);
+    if (!session || session.mode !== "resize" || session.pointerId !== ev.pointerId) return;
+    session.pendingClientX = ev.clientX;
+    session.pendingClientY = ev.clientY;
+    if (session.rafId === null) {
+      const applyResizeFrame = (): void => {
+        session.rafId = null;
+        evaluateResizeDragFrame(session);
+      };
+      if (typeof requestAnimationFrame === "function") {
+        session.rafId = requestAnimationFrame(applyResizeFrame);
+      } else {
+        applyResizeFrame();
+      }
     }
   };
 
@@ -962,11 +1101,11 @@ export function renderPinnedGridEditor(store: StudioStore): TemplateResult {
             maxlength=${String(PINNED_PAGE_TITLE_MAX)}
             placeholder=${store.t("dialogs.pinned_page_title_placeholder")}
             .value=${focusSafe(currentTitle)}
-            @change=${(ev: Event) => commitPageTitle((ev.currentTarget as HTMLInputElement).value)}
+            @change=${(ev: Event) => commitPageTitle(ev.currentTarget as HTMLInputElement)}
             @keydown=${(ev: KeyboardEvent) => {
               if (isImeSafeEnter(ev)) {
                 ev.preventDefault();
-                commitPageTitle((ev.currentTarget as HTMLInputElement).value);
+                commitPageTitle(ev.currentTarget as HTMLInputElement);
               }
             }}
           />
@@ -1130,6 +1269,7 @@ export function renderPinnedGridEditor(store: StudioStore): TemplateResult {
               dragSession.page === activePage &&
               dragSession.itemIndex === tile.index,
           );
+          const isSelected = store.pinnedSelectedIndex === tile.index;
           const showSpan = tile.colSpan > 1 || tile.rowSpan > 1;
           const isWideLayout = tile.colSpan >= 2 && tile.rowSpan === 1;
           const customAccentCss = shortcutAccentStyle(tile.item.accent);
@@ -1142,6 +1282,7 @@ export function renderPinnedGridEditor(store: StudioStore): TemplateResult {
           });
           return html`<div
             role="group"
+            aria-roledescription="pinned tile"
             tabindex="0"
             aria-label=${tileAria}
             data-pinned-tile-key=${tileKey}
@@ -1157,11 +1298,19 @@ export function renderPinnedGridEditor(store: StudioStore): TemplateResult {
               const targetEl = ev.target as HTMLElement | null;
               if (targetEl?.closest("button, .pinned-tile-resize-handle")) return;
               if (Date.now() < (suppressClickUntil.get(store) ?? 0)) return;
+              const isTouchOrNarrow =
+                isCoarseOrNarrowViewport() ||
+                lastPointerTypeByStore.get(store) === "touch";
+              if (isTouchOrNarrow) {
+                store.pinnedSelectedIndex = tile.index;
+                store.host.requestUpdate();
+                return;
+              }
               store.entity.openShortcutModal("pinned_items", tile.index);
             }}
             @keydown=${(ev: KeyboardEvent) =>
               onTileKeyDown(ev, tile, tileKey, info.displayTitle)}
-            class="${tileVisualClass(tile)}${isBeingDragged ? " is-dragging" : ""}"
+            class="${tileVisualClass(tile)}${isBeingDragged ? " is-dragging" : ""}${isSelected ? " is-selected" : ""}"
           >
             <div class="pinned-tile-top-bar">
               <div class="pinned-tile-meta-badges">
@@ -1228,7 +1377,7 @@ export function renderPinnedGridEditor(store: StudioStore): TemplateResult {
                 style=${shortcutAccentStyle(tile.item.accent) || nothing}
                 aria-hidden="true"
               >
-                <ha-icon .icon=${info.iconSlug}></ha-icon>
+                <ha-icon .icon=${info.iconSlug} aria-hidden="true"></ha-icon>
               </span>
               ${isWideLayout
                 ? html`<span class="pinned-tile-text-stack">
@@ -1285,6 +1434,101 @@ export function renderPinnedGridEditor(store: StudioStore): TemplateResult {
               )}
             </span>`
           : nothing}
+        ${selectedTile !== null
+          ? (() => {
+              const selInfo = resolveTilePresentation(
+                store,
+                selectedTile.item,
+                routeSpecMap,
+                shortcutEntityMap,
+                pageTitles,
+              );
+              return html`<div
+                id="pinned-selection-toolbar"
+                role="toolbar"
+                aria-label=${store.t("dialogs.pinned_toolbar_aria")}
+                class="pinned-selection-toolbar"
+              >
+                <span class="pinned-selection-summary">
+                  ${store.t("dialogs.pinned_toolbar_selected", { item: selInfo.displayTitle })}
+                </span>
+                <div class="pinned-selection-actions">
+                  <button
+                    type="button"
+                    id="btn-pinned-toolbar-edit"
+                    @click=${() => store.entity.openShortcutModal("pinned_items", selectedTile.index)}
+                    class="btn btn-secondary btn-compact"
+                  >
+                    ${store.t("action.edit")}
+                  </button>
+                  <button
+                    type="button"
+                    id="btn-pinned-toolbar-duplicate"
+                    ?disabled=${pinnedItems.length >= MAX_PINNED_ITEMS}
+                    @click=${() => {
+                      store.entity.duplicatePinnedTile(selectedTile.index);
+                      store.announcePolite(
+                        store.t("dialogs.pinned_duplicated_status", {
+                          item: selInfo.displayTitle,
+                        }),
+                      );
+                    }}
+                    class="btn btn-secondary btn-compact"
+                  >
+                    ${store.t("action.duplicate")}
+                  </button>
+                  ${totalPages > 1
+                    ? html`<select
+                        id="select-pinned-toolbar-move-page"
+                        aria-label=${store.t("dialogs.pinned_toolbar_move_page")}
+                        .value=${live(String(activePage))}
+                        @change=${(ev: Event) => {
+                          const destPage = Number((ev.currentTarget as HTMLSelectElement).value);
+                          if (!Number.isInteger(destPage) || destPage === activePage) return;
+                          const landed = store.entity.movePinnedTileToPage(
+                            selectedTile.index,
+                            destPage,
+                          );
+                          if (landed !== null) {
+                            const destLabel =
+                              pageTitles[String(landed)] ||
+                              store.t("dialogs.pinned_page_slot", { page: landed + 1 });
+                            store.pinnedSelectedIndex = selectedTile.index;
+                            store.announcePolite(
+                              store.t("dialogs.pinned_moved_page_status", {
+                                item: selInfo.displayTitle,
+                                page: destLabel,
+                              }),
+                            );
+                          }
+                        }}
+                      >
+                        ${pageIndices.map((pIdx) => {
+                          const pLabel =
+                            pageTitles[String(pIdx)] ||
+                            store.t("dialogs.pinned_page_slot", { page: pIdx + 1 });
+                          return html`<option
+                            value=${String(pIdx)}
+                            .selected=${live(pIdx === activePage)}
+                          >
+                            ${pLabel}
+                          </option>`;
+                        })}
+                      </select>`
+                    : nothing}
+                  <button
+                    type="button"
+                    id="btn-pinned-toolbar-remove"
+                    aria-label=${store.t("action.remove_item", { item: selInfo.displayTitle })}
+                    @click=${() => removeTile(selectedTile.index, selInfo.displayTitle)}
+                    class="btn btn-danger btn-compact"
+                  >
+                    ${store.t("action.delete")}
+                  </button>
+                </div>
+              </div>`;
+            })()
+          : nothing}
       </div>
     </div>
 
@@ -1306,18 +1550,28 @@ export function renderPinnedGridEditor(store: StudioStore): TemplateResult {
               store.host.requestUpdate();
             }}
           >
-            ${otherDisplays.map(
-              (d) => html`<option
+            ${otherDisplays.map((d) => {
+              const optLabel =
+                typeof d.pinned_count === "number"
+                  ? d.pinned_count === 1
+                    ? store.t("dialogs.pinned_copy_device_option_one", { name: d.title })
+                    : store.t("dialogs.pinned_copy_device_option_many", {
+                        name: d.title,
+                        count: fmtNumber(d.pinned_count, store.hass, 0),
+                      })
+                  : d.title;
+              return html`<option
                 value=${d.subentry_id}
                 .selected=${live(d.subentry_id === selectedCopySource)}
               >
-                ${d.title}
-              </option>`,
-            )}
+                ${optLabel}
+              </option>`;
+            })}
           </select>
           <button
             type="button"
             id="btn-pinned-copy-from"
+            ?disabled=${selectedCopySourceEmpty}
             @click=${() => requestCopyFromDevice(selectedCopySource)}
             class="btn btn-secondary btn-compact"
           >

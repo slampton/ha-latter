@@ -501,8 +501,8 @@ _DEFAULT_NORMALIZED_GROUPS: Final[list[dict[str, Any]]] = [
 ]
 
 
-def _get_device_groups_readonly(hass: HomeAssistant) -> list[dict[str, Any]]:
-    """Return cached normalized Device Groups for read-only callers without copying."""
+def get_device_groups_readonly(hass: HomeAssistant) -> list[dict[str, Any]]:
+    """Return cached normalized Device Groups for read-only callers without `deepcopy`."""
     global_cfg = peek_global_config(hass)
     raw_groups = global_cfg.get(CONF_DEVICE_GROUPS)
     if not isinstance(raw_groups, list) or not raw_groups:
@@ -547,7 +547,7 @@ def _get_device_groups_readonly(hass: HomeAssistant) -> list[dict[str, Any]]:
 
 def get_device_groups(hass: HomeAssistant) -> list[dict[str, Any]]:
     """Return a mutable normalized copy of named Device Groups from Global System Config."""
-    return copy.deepcopy(_get_device_groups_readonly(hass))
+    return copy.deepcopy(get_device_groups_readonly(hass))
 
 
 def _matches_enforced_keys(
@@ -601,7 +601,7 @@ def device_matches_group_baseline(
     ).strip()
     if not grp_id or grp_id == DEFAULT_DEVICE_GROUP:
         return False
-    group_list = groups if groups is not None else _get_device_groups_readonly(hass)
+    group_list = groups if groups is not None else get_device_groups_readonly(hass)
     grp = next((g for g in group_list if g.get("id") == grp_id), None)
     base_dev = (grp.get("device_config") or {}) if grp is not None else {}
     if not base_dev or grp is None:
@@ -633,7 +633,7 @@ def resolve_effective_device_group(
     raw_grp = str(dev_data.get("device_group") or DEFAULT_DEVICE_GROUP).strip()
     if not raw_grp or raw_grp == DEFAULT_DEVICE_GROUP:
         return DEFAULT_DEVICE_GROUP
-    group_list = groups if groups is not None else _get_device_groups_readonly(hass)
+    group_list = groups if groups is not None else get_device_groups_readonly(hass)
     if not device_matches_group_baseline(
         hass, coordinator, group_list, group_id=raw_grp, candidate_data=dev_data
     ):
@@ -820,7 +820,7 @@ def device_option_defaults(
         None
         if grp_id in ("", DEFAULT_DEVICE_GROUP)
         else next(
-            (g for g in _get_device_groups_readonly(hass) if g.get("id") == grp_id),
+            (g for g in get_device_groups_readonly(hass) if g.get("id") == grp_id),
             None,
         )
     )

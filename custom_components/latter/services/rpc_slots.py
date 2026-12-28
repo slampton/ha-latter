@@ -336,7 +336,9 @@ async def async_push_browse_slots(
         "total_pages": total_pages,
         "slots": slots_blob,
     }
-    fail_counts = get_domain_data(hass).slot_push_failures
+    domain_data = get_domain_data(hass)
+    fail_counts = domain_data.slot_push_failures
+    last_warn_ts = domain_data.slot_push_last_warn
     fail_key = coord.subentry_id
     try:
         async with coord.slots_push_lock:
@@ -355,6 +357,7 @@ async def async_push_browse_slots(
             )
             if is_area_slots:
                 coord.last_pushed_area_slots_sig = slots_sig
+        last_warn_ts.pop(fail_key, None)
         if fail_counts.pop(fail_key, 0) >= _SLOT_PUSH_REPAIR_THRESHOLD:
             ir.async_delete_issue(hass, DOMAIN, slot_push_failing_issue_id(fail_key))
     except Exception as err:  # noqa: BLE001

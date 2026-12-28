@@ -3,9 +3,43 @@
  * & Area Illuminance Calibration Operations (`D-064`, `D-075`).
  */
 
-import { formatWsError } from "../api/ws-client.js";
+import {
+  formatWsError,
+  isConflictError,
+  isStudioRevMismatchError,
+} from "../api/ws-client.js";
 import type { SystemDeviceEntry } from "../types.js";
+import { prefersReducedMotion } from "../utils/format.js";
 import type { StudioStoreContext } from "./store-types.js";
+
+interface AreaFusionUpdate {
+  mode?: string;
+  threshold_pct?: number;
+  sensors?: string[];
+}
+
+interface BleMutationQueues {
+  scannerPending: Map<string, number>;
+  scannerChains: Map<string, Promise<void>>;
+  fusionPending: Map<string, AreaFusionUpdate>;
+  fusionChains: Map<string, Promise<void>>;
+}
+
+const bleQueuesByStore = new WeakMap<StudioStoreContext, BleMutationQueues>();
+
+function getBleMutationQueues(store: StudioStoreContext): BleMutationQueues {
+  let q = bleQueuesByStore.get(store);
+  if (!q) {
+    q = {
+      scannerPending: new Map(),
+      scannerChains: new Map(),
+      fusionPending: new Map(),
+      fusionChains: new Map(),
+    };
+    bleQueuesByStore.set(store, q);
+  }
+  return q;
+}
 
 export interface IlluminanceCalibrationState {
   calibratingAllIlluminance: boolean;
@@ -75,7 +109,10 @@ export function selectBleCalibrateAreaOp(
         root?.getElementById("card-ble-calibration") ||
         root?.getElementById("ble-calibrate-target-box");
       if (cardEl && typeof cardEl.scrollIntoView === "function") {
-        cardEl.scrollIntoView({ behavior: "smooth", block: "start" });
+        cardEl.scrollIntoView({
+          behavior: prefersReducedMotion() ? "auto" : "smooth",
+          block: "start",
+        });
       }
       const selectEl = root?.getElementById(
         "ble-calibrate-area-select",
@@ -119,7 +156,45 @@ export function getActiveSurveyDeviceOp(store: StudioStoreContext): SystemDevice
   return bleDevs.find((d) => d.subentry_id === store.bleSurveySubentryId);
 }
 
-export async function setBleScannerOffsetOp(
+function applyOptimisticScannerOffset(
+  store: StudioStoreContext,
+  sourceNorm: string,
+  offsetDb: number,
+): void {
+  store.patchState((prev) => ({
+    ...prev,
+    system_devices: (prev.system_devices || []).map((dev) => {
+      if (!Array.isArray(dev.ble_survey_rows) || dev.ble_survey_rows.length === 0) return dev;
+      let changed = false;
+      const nextRows = dev.ble_survey_rows.map((r) => {
+        if (String(r.scanner_source || "").trim().toLowerCase() !== sourceNorm) return r;
+        changed = true;
+        return {
+          ...r,
+          offset_db: offsetDb,
+          effective_rssi: typeof r.raw_rssi === "number" ? r.raw_rssi + offsetDb : r.effective_rssi,
+        };
+      });
+      return changed ? { ...dev, ble_survey_rows: nextRows } : dev;
+    }),
+  }));
+  if (!store.bleLiveStreamActive) {
+    for (const frozen of store.bleSurveyFrozen.values()) {
+      frozen.rows = frozen.rows.map((r) =>
+        String(r.scanner_source || "").trim().toLowerCase() === sourceNorm
+          ? {
+              ...r,
+              offset_db: offsetDb,
+              effective_rssi:
+                typeof r.raw_rssi === "number" ? r.raw_rssi + offsetDb : r.effective_rssi,
+            }
+          : r,
+      );
+    }
+  }
+}
+
+export function setBleScannerOffsetOp(
   store: StudioStoreContext,
   scannerSource: string,
   offsetDb: number,
@@ -127,44 +202,86 @@ export async function setBleScannerOffsetOp(
   const source = String(scannerSource || "").trim();
   if (!source) {
     store.showToast(store.t("presence_sys.missing_scanner_source"), true);
-    return;
+    return Promise.resolve();
   }
-  try {
-    await store.entity.flushSystemSettings();
-    const res = await store.ws.runSystemCommand(
-      "set_ble_scanner_offset",
-      { scanner_source: source, offset_db: offsetDb },
-      store.activeSubentryId || null,
-    );
-    if (res) {
-      if (!store.bleLiveStreamActive && Array.isArray(res.system_devices)) {
-        const sourceNorm = source.toLowerCase();
-        for (const incomingDev of res.system_devices) {
-          if (!incomingDev.subentry_id) continue;
-          const frozen = store.bleSurveyFrozen.get(incomingDev.subentry_id);
-          if (!frozen) continue;
-          const incomingRow = (incomingDev.ble_survey_rows || []).find(
-            (r) => String(r.scanner_source || "").trim().toLowerCase() === sourceNorm,
-          );
-          if (!incomingRow) continue;
-          frozen.rows = frozen.rows.map((r) => {
-            if (String(r.scanner_source || "").trim().toLowerCase() !== sourceNorm) {
-              return r;
+  const sourceNorm = source.toLowerCase();
+  const queues = getBleMutationQueues(store);
+
+  applyOptimisticScannerOffset(store, sourceNorm, offsetDb);
+  queues.scannerPending.set(sourceNorm, offsetDb);
+
+  const existingChain = queues.scannerChains.get(sourceNorm);
+  if (existingChain) {
+    return existingChain;
+  }
+
+  const drain = (async () => {
+    try {
+      while (queues.scannerPending.has(sourceNorm)) {
+        const nextOffset = queues.scannerPending.get(sourceNorm)!;
+        queues.scannerPending.delete(sourceNorm);
+
+        await store.entity.flushSystemSettings();
+        const expectedSysRev = store.state?.system_config_rev ?? 0;
+        const res = await store.ws.runSystemCommand(
+          "set_ble_scanner_offset",
+          {
+            scanner_source: source,
+            offset_db: nextOffset,
+            ...(expectedSysRev > 0 ? { expected_config_rev: expectedSysRev } : {}),
+          },
+          store.activeSubentryId || null,
+        );
+        if (store.host.isConnected === false) return;
+        if (res) {
+          if (!store.bleLiveStreamActive && Array.isArray(res.system_devices)) {
+            for (const incomingDev of res.system_devices) {
+              if (!incomingDev.subentry_id) continue;
+              const frozen = store.bleSurveyFrozen.get(incomingDev.subentry_id);
+              if (!frozen) continue;
+              const incomingRow = (incomingDev.ble_survey_rows || []).find(
+                (r) => String(r.scanner_source || "").trim().toLowerCase() === sourceNorm,
+              );
+              if (!incomingRow) continue;
+              frozen.rows = frozen.rows.map((r) => {
+                if (String(r.scanner_source || "").trim().toLowerCase() !== sourceNorm) {
+                  return r;
+                }
+                return {
+                  ...r,
+                  offset_db: incomingRow.offset_db,
+                  effective_rssi: incomingRow.effective_rssi,
+                };
+              });
             }
-            return {
-              ...r,
-              offset_db: incomingRow.offset_db,
-              effective_rssi: incomingRow.effective_rssi,
-            };
-          });
+          }
+          store.ingestPayload(res, false);
+          const pendingAfter = queues.scannerPending.get(sourceNorm);
+          if (pendingAfter !== undefined) {
+            applyOptimisticScannerOffset(store, sourceNorm, pendingAfter);
+          }
+        }
+        if (!queues.scannerPending.has(sourceNorm)) {
+          store.showSavedToast();
         }
       }
-      store.ingestPayload(res, false);
+    } catch (err) {
+      queues.scannerPending.delete(sourceNorm);
+      if (isStudioRevMismatchError(err) || store.studioRevMismatch) return;
+      await store.refreshState();
+      if (store.host.isConnected === false) return;
+      if (isConflictError(err)) {
+        store.showToast(store.t("sync.conflict_reloaded"), true);
+      } else {
+        store.showToast(formatWsError(err, store.t("presence_sys.scanner_offset_failed")), true);
+      }
+    } finally {
+      queues.scannerChains.delete(sourceNorm);
     }
-    store.showSavedToast();
-  } catch (err) {
-    store.showToast(formatWsError(err, store.t("presence_sys.scanner_offset_failed")), true);
-  }
+  })();
+
+  queues.scannerChains.set(sourceNorm, drain);
+  return drain;
 }
 
 export async function captureBleAreaSignatureOp(
@@ -182,20 +299,33 @@ export async function captureBleAreaSignatureOp(
     store.showToast(store.t("presence_sys.select_calibration_device_first"), true);
     return;
   }
-  try {
-    await store.entity.flushSystemSettings();
-    const res = await store.ws.runSystemCommand(
-      "capture_ble_area_signature",
-      { area_id: areaId, survey_subentry_id: surveySubentryId },
-      store.activeSubentryId || null,
-    );
-    store.bleCalibrateHandoffActive = false;
-    if (res) store.ingestPayload(res, false);
-    else store.host?.requestUpdate?.();
-    store.showToast(store.t("presence_sys.signature_captured"));
-  } catch (err) {
-    store.showToast(formatWsError(err, store.t("presence_sys.signature_capture_failed")), true);
-  }
+  await store.runGuardedCommand("capture_ble_area_signature", async () => {
+    try {
+      await store.entity.flushSystemSettings();
+      const expectedSysRev = store.state?.system_config_rev ?? 0;
+      const res = await store.ws.runSystemCommand(
+        "capture_ble_area_signature",
+        {
+          area_id: areaId,
+          survey_subentry_id: surveySubentryId,
+          ...(expectedSysRev > 0 ? { expected_config_rev: expectedSysRev } : {}),
+        },
+        store.activeSubentryId || null,
+      );
+      store.bleCalibrateHandoffActive = false;
+      if (res) store.ingestPayload(res, false);
+      else store.host?.requestUpdate?.();
+      store.showToast(store.t("presence_sys.signature_captured"));
+    } catch (err) {
+      if (isStudioRevMismatchError(err) || store.studioRevMismatch) return;
+      if (isConflictError(err)) {
+        await store.refreshState();
+        store.showToast(store.t("sync.conflict_reloaded"), true);
+        return;
+      }
+      store.showToast(formatWsError(err, store.t("presence_sys.signature_capture_failed")), true);
+    }
+  });
 }
 
 export async function clearBleAreaSignatureOp(
@@ -206,14 +336,24 @@ export async function clearBleAreaSignatureOp(
   if (!cleanId) return;
   try {
     await store.entity.flushSystemSettings();
+    const expectedSysRev = store.state?.system_config_rev ?? 0;
     const res = await store.ws.runSystemCommand(
       "clear_ble_area_signature",
-      { area_id: cleanId },
+      {
+        area_id: cleanId,
+        ...(expectedSysRev > 0 ? { expected_config_rev: expectedSysRev } : {}),
+      },
       store.activeSubentryId || null,
     );
     if (res) store.ingestPayload(res, false);
     store.showToast(store.t("presence_sys.signature_cleared"));
   } catch (err) {
+    if (isStudioRevMismatchError(err) || store.studioRevMismatch) return;
+    if (isConflictError(err)) {
+      await store.refreshState();
+      store.showToast(store.t("sync.conflict_reloaded"), true);
+      return;
+    }
     store.showToast(formatWsError(err, store.t("presence_sys.signature_clear_failed")), true);
   }
 }
@@ -238,23 +378,101 @@ export function requestClearBleAreaSignatureOp(
   });
 }
 
-export async function setAreaFusionOp(
+function applyOptimisticAreaFusion(
   store: StudioStoreContext,
   areaId: string,
-  update: { mode?: string; threshold_pct?: number; sensors?: string[] },
+  update: AreaFusionUpdate,
+): void {
+  store.patchState((prev) => {
+    const grid = prev.live?.area_presence_grid;
+    if (!Array.isArray(grid)) return prev;
+    let changed = false;
+    const nextGrid = grid.map((row) => {
+      if (row.area_id !== areaId) return row;
+      changed = true;
+      return {
+        ...row,
+        ...(update.mode !== undefined ? { fusion_mode: update.mode } : {}),
+        ...(update.threshold_pct !== undefined
+          ? { fusion_threshold_pct: update.threshold_pct }
+          : {}),
+        ...(update.sensors !== undefined ? { fusion_sensors: [...update.sensors] } : {}),
+      };
+    });
+    return changed ? { ...prev, live: { ...prev.live, area_presence_grid: nextGrid } } : prev;
+  });
+}
+
+export function setAreaFusionOp(
+  store: StudioStoreContext,
+  areaId: string,
+  update: AreaFusionUpdate,
 ): Promise<void> {
-  try {
-    await store.entity.flushSystemSettings();
-    const res = await store.ws.runSystemCommand(
-      "set_area_fusion",
-      { area_id: areaId, ...update },
-      store.activeSubentryId || null,
-    );
-    if (res) store.ingestPayload(res, false);
-    store.showSavedToast();
-  } catch (err) {
-    store.showToast(formatWsError(err, store.t("presence_sys.area_fusion_failed")), true);
+  const cleanId = String(areaId || "").trim();
+  if (!cleanId) return Promise.resolve();
+  const queues = getBleMutationQueues(store);
+
+  applyOptimisticAreaFusion(store, cleanId, update);
+  const queued = queues.fusionPending.get(cleanId) || {};
+  const merged: AreaFusionUpdate = {
+    ...queued,
+    ...(update.mode !== undefined ? { mode: update.mode } : {}),
+    ...(update.threshold_pct !== undefined ? { threshold_pct: update.threshold_pct } : {}),
+    ...(update.sensors !== undefined ? { sensors: [...update.sensors] } : {}),
+  };
+  queues.fusionPending.set(cleanId, merged);
+
+  const existingChain = queues.fusionChains.get(cleanId);
+  if (existingChain) {
+    return existingChain;
   }
+
+  const drain = (async () => {
+    try {
+      while (queues.fusionPending.has(cleanId)) {
+        const nextUpdate = queues.fusionPending.get(cleanId)!;
+        queues.fusionPending.delete(cleanId);
+
+        await store.entity.flushSystemSettings();
+        const expectedSysRev = store.state?.system_config_rev ?? 0;
+        const res = await store.ws.runSystemCommand(
+          "set_area_fusion",
+          {
+            area_id: cleanId,
+            ...nextUpdate,
+            ...(expectedSysRev > 0 ? { expected_config_rev: expectedSysRev } : {}),
+          },
+          store.activeSubentryId || null,
+        );
+        if (store.host.isConnected === false) return;
+        if (res) {
+          store.ingestPayload(res, false);
+          const pendingAfter = queues.fusionPending.get(cleanId);
+          if (pendingAfter) {
+            applyOptimisticAreaFusion(store, cleanId, pendingAfter);
+          }
+        }
+        if (!queues.fusionPending.has(cleanId)) {
+          store.showSavedToast();
+        }
+      }
+    } catch (err) {
+      queues.fusionPending.delete(cleanId);
+      if (isStudioRevMismatchError(err) || store.studioRevMismatch) return;
+      await store.refreshState();
+      if (store.host.isConnected === false) return;
+      if (isConflictError(err)) {
+        store.showToast(store.t("sync.conflict_reloaded"), true);
+      } else {
+        store.showToast(formatWsError(err, store.t("presence_sys.area_fusion_failed")), true);
+      }
+    } finally {
+      queues.fusionChains.delete(cleanId);
+    }
+  })();
+
+  queues.fusionChains.set(cleanId, drain);
+  return drain;
 }
 
 export async function setAreaIlluminanceOp(
@@ -264,14 +482,25 @@ export async function setAreaIlluminanceOp(
 ): Promise<void> {
   try {
     await store.entity.flushSystemSettings();
+    const expectedSysRev = store.state?.system_config_rev ?? 0;
     const res = await store.ws.runSystemCommand(
       "set_area_illuminance",
-      { area_id: areaId, ...update },
+      {
+        area_id: areaId,
+        ...update,
+        ...(expectedSysRev > 0 ? { expected_config_rev: expectedSysRev } : {}),
+      },
       store.activeSubentryId || null,
     );
     if (res) store.ingestPayload(res, false);
     store.showSavedToast();
   } catch (err) {
+    if (isStudioRevMismatchError(err) || store.studioRevMismatch) return;
+    if (isConflictError(err)) {
+      await store.refreshState();
+      store.showToast(store.t("sync.conflict_reloaded"), true);
+      return;
+    }
     store.showToast(formatWsError(err, store.t("presence_sys.area_lux_failed")), true);
   }
 }
@@ -355,6 +584,7 @@ export async function calibrateAreaIlluminanceOp(
       }
     }
   } catch (err) {
+    if (isStudioRevMismatchError(err) || store.studioRevMismatch) return;
     store.showToast(formatWsError(err, store.t("presence_sys.calibrate_lux_failed")), true);
   } finally {
     if (areaId) {

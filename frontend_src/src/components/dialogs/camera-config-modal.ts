@@ -269,5 +269,6 @@ export function renderCameraConfigDialog(store: StudioStore): TemplateResult {
         </button>
       </div>
     </div>
+    <div data-dialog-live-polite role="status" aria-live="polite" aria-atomic="true" class="sr-only"></div>
   </dialog>`;
 }

@@ -19,7 +19,12 @@ from homeassistant.util import dt as dt_util
 from homeassistant.util.hass_dict import HassKey
 
 from ..const import CONF_ESPHOME_DEVICE_ID, CONF_MA_PLAYER_ENTITY, DOMAIN, SUBENTRY_DEVICE
-from ..hub_registry import get_domain_data, iter_coordinators, peek_domain_data
+from ..hub_registry import (
+    get_domain_data,
+    iter_coordinators,
+    peek_domain_data,
+    prune_removed_entity_runtime_state,
+)
 from ..identity import device_entities, find_device_entity_by_suffix, get_bound_esphome_device
 from ..protocol_codec import parse_float
 from ..repairs_keys import link_ma_player_issue_id
@@ -467,6 +472,10 @@ def _ensure_ma_cache_listeners(hass: HomeAssistant) -> None:
         data = event.data if isinstance(event.data, Mapping) else {}
         ent_id = str(data.get("entity_id") or "")
         old_id = str(data.get("old_entity_id") or "")
+        if data.get("action") == "remove" and ent_id:
+            prune_removed_entity_runtime_state(hass, ent_id)
+        if old_id:
+            prune_removed_entity_runtime_state(hass, old_id)
         if ent_id.startswith("media_player.") or old_id.startswith("media_player."):
             _rebind_ma_state_listener(hass, _on_ma_state_changed)
 

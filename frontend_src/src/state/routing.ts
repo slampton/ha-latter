@@ -13,14 +13,22 @@ import type {
   StudioViewId,
   SystemViewId,
 } from "../types.js";
-import { navigateHaPath } from "../utils/format.js";
+import { navigateHaPath, prefersReducedMotion } from "../utils/format.js";
 import {
+  emptyConfirmModalState,
+  emptyMediaImportModalState,
+  emptyPhotoEditModalState,
   emptyPhotoPickerModalState,
   STRING_LIST_KEYS,
   type StudioStoreContext,
 } from "./store-types.js";
 
 const DISCOVERED_BLE_POLL_MS = 10_000;
+const DISCOVERED_POLL_SECTIONS: ReadonlyArray<string> = [
+  "discovered_ble_devices",
+  "discovered_latter_devices",
+  "ignored_latter_devices",
+];
 const activeDiscoveredPolls = new WeakSet<StudioStoreContext>();
 
 export interface RoutingRuntime {
@@ -41,7 +49,56 @@ function clearTransientRouteState(
   }
   store.systemPinDraft = "";
   store.modalError = "";
+  store.clearFieldError();
+  store.cancelActiveSortableDrag();
   store.clearComboboxState();
+  if (store.confirmModal.open && !store.confirmModal.busy) {
+    store.confirmModal = emptyConfirmModalState();
+  }
+  if (store.colorWheelModal.open && !store.colorWheelModal.busy) {
+    store.cancelTransientTimer("color_wheel_raf");
+    store.colorWheelModal = {
+      ...store.colorWheelModal,
+      open: false,
+      targetSubentryId: "",
+      busy: false,
+    };
+  }
+  if (store.cameraConfigModal.open) {
+    store.cameraConfigModal = { ...store.cameraConfigModal, open: false };
+  }
+  if (store.addBleModal.open && !store.addBleModal.busy) {
+    store.addBleModal = { ...store.addBleModal, open: false, busy: false };
+  }
+  if (store.photoEditModal.open && !store.photoEditModal.busy) {
+    store.photoEditModal = emptyPhotoEditModalState();
+  }
+  if (store.photoPickerModal.open && !store.photoPickerModal.busy) {
+    store.photoPickerModal = emptyPhotoPickerModalState();
+  }
+  if (store.mediaImportModal.open && !store.mediaImportModal.importing) {
+    store.mediaImportModal = emptyMediaImportModalState();
+    store.mediaImportProgress = null;
+  }
+  if (store.appConfigModal.open) {
+    store.cancelTransientTimer("pinned_grid_drag");
+    store.appConfigModal = { open: false, app: null };
+    store.pinnedActivePage = 0;
+    store.pinnedExtraPages = 0;
+    store.pinnedSelectedIndex = null;
+  }
+  if (store.shortcutModal.open) {
+    store.cancelTransientTimer("shortcut_icon_search");
+    store.shortcutModal = { ...store.shortcutModal, open: false };
+    store.returnToPinnedModal = false;
+    store.pinnedExtraPagesBeforeShortcutModal = null;
+  }
+  if (store.saveGroupModal.open && !store.saveGroupModal.busy) {
+    store.saveGroupModal = { ...store.saveGroupModal, open: false, busy: false };
+  }
+  if (store.resetModal.open && !store.resetModal.busy) {
+    store.resetModal = { ...store.resetModal, open: false, busy: false };
+  }
   if (leavingAreaTracking) {
     store.bleSurveyFrozen.clear();
     store.bleLiveStreamActive = true;
@@ -49,34 +106,47 @@ function clearTransientRouteState(
 }
 
 export function syncDiscoveredBlePollTimerOp(store: StudioStoreContext): void {
-  const shouldPoll =
+  const isPollActive = (): boolean =>
     store.currentScope === "device" &&
     store.currentViewId === "discovered_devices" &&
     !store.discoveredBlePaused &&
     Boolean(store.host.isConnected) &&
     !store.studioRevMismatch;
-  if (!shouldPoll) {
+
+  if (!isPollActive()) {
     store.cancelTransientTimer("discovered_ble_poll");
     return;
   }
   if (activeDiscoveredPolls.has(store)) return;
   activeDiscoveredPolls.add(store);
-  const timerId = setInterval(() => {
-    if (
-      store.currentScope === "device" &&
-      store.currentViewId === "discovered_devices" &&
-      !store.discoveredBlePaused &&
-      store.host.isConnected &&
-      !store.studioRevMismatch
-    ) {
-      void store.refreshState();
-    } else {
+
+  const runPollIfVisible = (): void => {
+    if (!isPollActive()) {
       store.cancelTransientTimer("discovered_ble_poll");
+      return;
     }
-  }, DISCOVERED_BLE_POLL_MS);
+    if (typeof document !== "undefined" && document.visibilityState === "hidden") {
+      return;
+    }
+    void store.refreshPartialSections(DISCOVERED_POLL_SECTIONS);
+  };
+
+  const onVisibilityChange = (): void => {
+    if (typeof document !== "undefined" && document.visibilityState === "visible") {
+      runPollIfVisible();
+    }
+  };
+
+  const timerId = setInterval(runPollIfVisible, DISCOVERED_BLE_POLL_MS);
+  if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
+    document.addEventListener("visibilitychange", onVisibilityChange);
+  }
   store.registerTransientTimer("discovered_ble_poll", () => {
     activeDiscoveredPolls.delete(store);
     clearInterval(timerId);
+    if (typeof document !== "undefined" && typeof document.removeEventListener === "function") {
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+    }
   });
 }
 
@@ -200,10 +270,7 @@ export function hostUpdatedDomOp(store: StudioStoreContext, rt: RoutingRuntime):
     const target = root?.getElementById(cardId) as HTMLElement | null;
     if (target && typeof target.scrollIntoView === "function") {
       const myGen = ++rt.scrollGen;
-      const reducedMotion = Boolean(
-        typeof globalThis.matchMedia === "function" &&
-          globalThis.matchMedia("(prefers-reduced-motion: reduce)").matches,
-      );
+      const reducedMotion = prefersReducedMotion();
       void scrollIntoViewAsync(store, target, {
         behavior: reducedMotion ? "auto" : "smooth",
         block: "start",
@@ -312,10 +379,29 @@ export function onActiveDeviceChangedOp(
     store.worldClockNewZone = "";
     store.worldClockRowKeys = [];
     store.overviewAlarmsOpen = false;
+    store.cancelActiveSortableDrag();
     store.appConfigModal = { open: false, app: null };
     store.cancelTransientTimer("pinned_grid_drag");
     store.pinnedActivePage = 0;
     store.pinnedExtraPages = 0;
+    store.pinnedSelectedIndex = null;
+    store.pinnedExtraPagesBeforeShortcutModal = null;
+    if (store.confirmModal.open && !store.confirmModal.busy) {
+      store.confirmModal = emptyConfirmModalState();
+    }
+    if (
+      store.colorWheelModal.open &&
+      store.colorWheelModal.targetScope === "device" &&
+      !store.colorWheelModal.busy
+    ) {
+      store.cancelTransientTimer("color_wheel_raf");
+      store.colorWheelModal = {
+        ...store.colorWheelModal,
+        open: false,
+        targetSubentryId: "",
+        busy: false,
+      };
+    }
     store.cameraConfigModal = { ...store.cameraConfigModal, open: false };
     store.photoPickerModal = emptyPhotoPickerModalState();
     if (store.photoUploadModal.onComplete || store.photoUploadModal.onCancel) {
@@ -330,6 +416,7 @@ export function onActiveDeviceChangedOp(
     store.saveGroupModal = { ...store.saveGroupModal, open: false, busy: false };
     store.resetModal = { ...store.resetModal, open: false, busy: false };
     store.returnToPinnedModal = false;
+    store.clearFieldError("dev-security-pin-input");
     clearTransientRouteState(store, false);
     store.clearHandoffTargets();
   }

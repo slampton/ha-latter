@@ -205,7 +205,7 @@ class TestWallpaperUploadBearerAuth(unittest.TestCase):
         self.assertEqual(got["sysRes"]["photo_id"], "photo:crater_1a2b3c")
         self.assertEqual(got["colRes"]["photo_id"], "photo:crater_2b3c4d")
         self.assertEqual(got["skewRes"]["photo_id"], "photo:retry_ok")
-        self.assertEqual(got["persistentErr"], "Wallpaper upload failed (HTTP 401)")
+        self.assertEqual(got["persistentErr"], "Photo upload failed (HTTP 401)")
         self.assertEqual(len(got["xhrLog"]), 6)
 
 

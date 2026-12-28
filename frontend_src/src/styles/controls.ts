@@ -99,9 +99,66 @@ export const CONTROL_STYLES = css`
     opacity: 1;
   }
   input[readonly] { color: var(--studio-text-secondary); }
-  input:user-invalid { border-block-end-color: var(--studio-danger-loud-bg); }
+  input:user-invalid,
+  select[aria-invalid="true"],
+  input[aria-invalid="true"],
+  textarea[aria-invalid="true"] {
+    border-block-end-color: var(--studio-error-text);
+  }
+  .field-error-text {
+    color: var(--studio-error-text);
+    font-size:var(--studio-font-secondary);
+    line-height: var(--studio-line-height-condensed);
+  }
   input[type="file"] { color: var(--studio-text-secondary); font: inherit; }
   input[type="range"] { inline-size: var(--studio-range-width); accent-color: var(--studio-primary); }
+  input[type="color"] {
+    inline-size: var(--studio-control-height);
+    block-size: var(--studio-control-height);
+    min-inline-size: var(--studio-control-height-compact);
+    min-block-size: var(--studio-control-height-compact);
+    padding: var(--studio-space-1);
+    border: 1px solid var(--studio-divider);
+    border-radius: var(--studio-radius-control);
+    background: var(--studio-field-bg);
+    color-scheme: inherit;
+    cursor: pointer;
+    flex-shrink: 0;
+  }
+  input[type="color"]:hover {
+    border-color: var(--studio-field-line);
+    background: var(--studio-field-bg-hover);
+  }
+  input[type="color"]:focus-visible {
+    outline: var(--studio-focus-ring-width) solid var(--studio-primary-text);
+    outline-offset: var(--studio-focus-ring-offset);
+    border-color: var(--studio-primary-text);
+  }
+  input[type="color"]:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+  input[type="color"]::-webkit-color-swatch-wrapper {
+    padding: 0;
+  }
+  input[type="color"]::-webkit-color-swatch,
+  input[type="color"]::-moz-color-swatch {
+    border: none;
+    border-radius: var(--studio-radius-field);
+  }
+  .color-inline-group {
+    display: inline-flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: var(--studio-space-2);
+  }
+  .settings-row-control .color-inline-group input[type="text"],
+  .color-inline-group input[type="text"] {
+    inline-size: var(--studio-color-hex-width);
+    max-inline-size: 100%;
+    font-family: var(--studio-font-code);
+    text-align: center;
+  }
 
   select:focus-visible,
   input:focus-visible,
@@ -110,8 +167,8 @@ export const CONTROL_STYLES = css`
   a:focus-visible,
   summary:focus-visible,
   [tabindex]:focus-visible {
-    outline: 2px solid var(--studio-primary);
-    outline-offset: 2px;
+    outline: var(--studio-focus-ring-width) solid var(--studio-primary-text);
+    outline-offset: var(--studio-focus-ring-offset);
   }
   select:focus-visible,
   input[type="text"]:focus-visible,
@@ -120,9 +177,16 @@ export const CONTROL_STYLES = css`
   input[type="time"]:focus-visible,
   input[type="password"]:focus-visible,
   textarea:focus-visible {
-    outline: none;
-    border-block-end-color: var(--studio-primary);
-    box-shadow: inset 0 -1px 0 var(--studio-primary);
+    outline: var(--studio-focus-ring-width) solid var(--studio-primary-text);
+    outline-offset: var(--studio-focus-ring-offset-tight);
+    border-block-end-color: var(--studio-primary-text);
+    box-shadow: var(--studio-focus-underline-shadow);
+  }
+  select[aria-invalid="true"]:focus-visible,
+  input[aria-invalid="true"]:focus-visible,
+  textarea[aria-invalid="true"]:focus-visible {
+    border-block-end-color: var(--studio-error-text);
+    box-shadow: var(--studio-error-underline-shadow);
   }
 
   /* RTL-safe toggle switch */
@@ -316,7 +380,7 @@ export const CONTROL_STYLES = css`
   }
   .btn-icon:disabled { opacity: 0.4; cursor: not-allowed; }
   .btn-icon:hover:not(:disabled) { background: var(--studio-hover); }
-  .btn-icon.danger { color: var(--studio-error); }
+  .btn-icon.danger { color: var(--studio-error-text); }
   .btn-icon svg { inline-size: var(--studio-icon-size-xl); block-size: var(--studio-icon-size-xl); fill: currentColor; }
   .external-link-icon {
     inline-size: var(--studio-icon-size-sm);
@@ -610,6 +674,7 @@ export const CONTROL_STYLES = css`
       font-size:var(--studio-input-font-size);
     }
     .btn-icon,
+    input[type="color"],
     .combobox-clear,
     .btn-compact,
     .pill-move,

@@ -36,6 +36,8 @@ export function renderSystemGroupsView(store: StudioStore): TemplateResult {
     }
   }
 
+  const newGroupNameErr = store.fieldErrors["new-group-name"] || "";
+
   return html`<section id="view-system_sync">
     <div class="columns">
       <div class="column">
@@ -62,12 +64,23 @@ export function renderSystemGroupsView(store: StudioStore): TemplateResult {
                       <input
                         type="text"
                         id="new-group-name"
+                        required
+                        aria-invalid=${newGroupNameErr ? "true" : nothing}
+                        aria-describedby=${newGroupNameErr ? "new-group-name-error" : nothing}
                         placeholder=${store.t("groups.group_name_placeholder")}
                         .value=${focusSafe(store.newGroupName)}
                         @input=${(ev: Event) => {
+                          if (store.fieldErrors["new-group-name"]) {
+                            store.clearFieldError("new-group-name");
+                          }
                           store.newGroupName = (ev.currentTarget as HTMLInputElement).value;
                         }}
                       />
+                      ${newGroupNameErr
+                        ? html`<span id="new-group-name-error" class="field-error-text">
+                            ${newGroupNameErr}
+                          </span>`
+                        : nothing}
                     </div>
                     <div class="stacked-field">
                       <label for="new-group-desc">
@@ -147,6 +160,7 @@ export function renderSystemGroupsView(store: StudioStore): TemplateResult {
                     <button
                       type="button"
                       id="btn-create-device-group"
+                      ?disabled=${store.isCommandPending("create_device_group")}
                       @click=${() => void store.groups.createDeviceGroup()}
                       class="btn btn-primary"
                     >

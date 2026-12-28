@@ -50,6 +50,24 @@ export const CARD_STYLES = css`
     color: var(--studio-text-secondary);
     font-size:var(--studio-font-secondary);
   }
+  .group-managed-hint {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--studio-space-1);
+    inline-size: fit-content;
+    max-inline-size: 100%;
+    min-block-size: var(--studio-chip-min-height);
+    padding-block: 0;
+    padding-inline: var(--studio-space-2);
+    border: 1px solid var(--studio-divider);
+    border-radius: var(--studio-radius-pill);
+    background: var(--studio-input-bg);
+    color: var(--studio-text-secondary);
+    font-size:var(--studio-font-caption);
+    font-weight: var(--studio-weight-medium);
+    line-height: var(--studio-line-height-condensed);
+    text-decoration: none;
+  }
   .card-header-actions {
     display: flex;
     align-items: center;
@@ -152,7 +170,7 @@ export const CARD_STYLES = css`
   .hub-domain-title svg {
     inline-size: var(--studio-icon-size-lg);
     block-size: var(--studio-icon-size-lg);
-    fill: var(--studio-primary);
+    fill: var(--studio-primary-text);
     flex-shrink: 0;
   }
   .hub-domain-empty {
@@ -198,6 +216,7 @@ export const CARD_STYLES = css`
   }
   .area-box-head {
     display: flex;
+    align-items: center;
     align-items: safe center;
     justify-content: space-between;
     flex-wrap: wrap;
@@ -205,6 +224,7 @@ export const CARD_STYLES = css`
   }
   .area-box-heading {
     display: flex;
+    align-items: center;
     align-items: safe center;
     flex-wrap: wrap;
     gap: var(--studio-space-2);
@@ -218,6 +238,7 @@ export const CARD_STYLES = css`
   }
   .area-box-actions {
     display: flex;
+    align-items: center;
     align-items: safe center;
     flex-wrap: wrap;
     gap: var(--studio-space-2);
@@ -225,6 +246,7 @@ export const CARD_STYLES = css`
   }
   .area-box-badges {
     display: flex;
+    align-items: center;
     align-items: safe center;
     flex-wrap: wrap;
     gap: var(--studio-space-2);
@@ -261,12 +283,14 @@ export const CARD_STYLES = css`
   #system-controls-list > .settings-list:first-child > .subsection-title:first-child { padding-block-start: 0; border-block-start: none; }
   .lux-bounds-row {
     display: flex;
+    align-items: center;
     align-items: safe center;
     flex-wrap: wrap;
     gap: var(--studio-space-2);
   }
   .lux-bound-field {
     display: inline-flex;
+    align-items: center;
     align-items: safe center;
     gap: var(--studio-space-1);
     color: var(--studio-text-secondary);

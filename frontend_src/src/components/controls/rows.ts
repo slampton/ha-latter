@@ -187,6 +187,7 @@ export interface SelectRowOptions {
   value: string | null | undefined;
   choices?: readonly CatalogChoice[] | undefined;
   emptyOptionLabel?: string | undefined;
+  includeEmptyOption?: boolean | undefined;
   rawOptions?: ReadonlyArray<{ value: string; label: string; disabled?: boolean }> | undefined;
   onChange: (value: string) => void;
 }
@@ -223,7 +224,13 @@ export function renderSelectRow(opts: SelectRowOptions): TemplateResult {
                 ${o.label}
               </option>`,
           )
-        : renderSelectOptions(opts.choices, cur, opts.emptyOptionLabel)}
+        : renderSelectOptions(
+            opts.choices,
+            cur,
+            opts.emptyOptionLabel,
+            undefined,
+            opts.includeEmptyOption ?? true,
+          )}
     </select>`,
   });
 }

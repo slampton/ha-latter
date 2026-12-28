@@ -95,6 +95,10 @@ from .wallpapers.store import (
 _MAX_SITE_ID_LEN: Final = 64
 _MAX_REMOTE_SLOTS: Final = 10
 
+
+class BackupConflictError(ValueError):
+    """Raised when `expected_config_rev` mismatches the live revision during backup restore."""
+
 DEVICE_CONFIG_EXPORT_KEYS: Final[tuple[str, ...]] = (
     CONF_DEVICE_SLUG,
     CONF_DEVICE_GROUP,
@@ -328,10 +332,21 @@ def _preclean_system_global_config(global_cfg_in: dict[str, Any]) -> dict[str, A
 
 
 async def _async_commit_system_global_config(
-    hass: HomeAssistant, sanitized_sys: dict[str, Any]
+    hass: HomeAssistant,
+    sanitized_sys: dict[str, Any] | None,
+    *,
+    expected_system_rev: int | None = None,
 ) -> None:
-    """Phase 2 atomic persistence of pre-cleaned System `global_config`."""
+    """Phase 2 atomic persistence of pre-cleaned System `global_config` with rev guard."""
     async with get_system_config_lock(hass):
+        if expected_system_rev is not None and int(
+            expected_system_rev
+        ) != get_system_config_rev(hass):
+            raise BackupConflictError(
+                "Settings changed in another session; refreshed latest state."
+            )
+        if sanitized_sys is None:
+            return
         domain_data = get_domain_data(hass)
         global_cfg = domain_data.global_config
         for k in GLOBAL_CONFIG_KEYS:
@@ -387,6 +402,9 @@ async def async_restore_backup_bundle(
     bundle: dict[str, Any],
     coordinators: list[Any],
     target_coordinator: Any | None = None,
+    *,
+    expected_system_rev: int | None = None,
+    expected_device_rev: int | None = None,
 ) -> dict[str, Any]:
     """Restore a System or Device backup bundle atomically (Phase 1 validate, Phase 2 commit)."""
     if not isinstance(bundle, dict) or bundle.get("schema") != "latter.backup.v1":
@@ -397,8 +415,10 @@ async def async_restore_backup_bundle(
         sanitized_sys, planned_devices = _validate_system_bundle_phase1(
             bundle, coordinators
         )
-        if sanitized_sys is not None:
-            await _async_commit_system_global_config(hass, sanitized_sys)
+        if sanitized_sys is not None or expected_system_rev is not None:
+            await _async_commit_system_global_config(
+                hass, sanitized_sys, expected_system_rev=expected_system_rev
+            )
         if any(
             k in bundle
             for k in ("photo_collections", "photo_metadata", "preset_collections")
@@ -454,9 +474,16 @@ async def async_restore_backup_bundle(
         dict(dev_snap.get("device_config") or {}),
         preserve_slug=True,
     )
-    await _async_apply_device_snapshot_to_coordinator(
-        hass, target_coordinator, dev_snap, preserve_slug=True
-    )
+    async with target_coordinator.config_lock:
+        if expected_device_rev is not None and int(expected_device_rev) != int(
+            getattr(target_coordinator, "device_config_rev", 0)
+        ):
+            raise BackupConflictError(
+                "Settings changed in another session; refreshed latest state."
+            )
+        await _async_apply_device_snapshot_to_coordinator(
+            hass, target_coordinator, dev_snap, preserve_slug=True
+        )
     notify_studio_subscribers(hass)
     return {
         "scope": "device",

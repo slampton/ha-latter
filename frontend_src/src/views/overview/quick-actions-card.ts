@@ -122,12 +122,7 @@ export function renderOverviewQuickActionsCard(
 
   const onTriggerRestart = (): void => {
     if (!restartButton) return;
-    const toastMsg = store.t("sync.restarting_device");
-    if (restartButton.device_command) {
-      void store.entity.runDeviceAction(restartButton.device_command, toastMsg);
-    } else {
-      void store.entity.espAction(restartButton.entity_id, "press", undefined, toastMsg);
-    }
+    store.entity.requestRestartDevice(restartButton);
   };
 
   return renderCard({

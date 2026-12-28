@@ -95,7 +95,7 @@ DEFAULT_DEVICE_GROUPS: Final[list[dict[str, Any]]] = [
     {
         "id": "wall_panels",
         "name": "Wall & Desk Panels",
-        "description": "Stationary mains-powered panels with always-on Home screen, Always-On wake word, and no battery hibernate",
+        "description": "Stationary plugged-in panels with screen sleep off, wake word always on, and no hibernate.",
         "builtin": True,
         "include_display": False,
         "include_interface": False,

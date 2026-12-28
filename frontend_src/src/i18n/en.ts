@@ -24,7 +24,8 @@ export const EN_STRINGS = {
   "nav.system": "System",
   "nav.managed": "Managed",
   "nav.discovered": "Discovered",
-  "nav.back_managed": "← Managed",
+  "nav.back_managed": "Managed",
+  "nav.switch_device_aria": "Switch Device",
   "nav.device_pages_label": "Device pages",
   "nav.system_pages_label": "System pages",
   "nav.devices_list_label": "Devices",
@@ -35,10 +36,10 @@ export const EN_STRINGS = {
   "view.photos": "Photos",
   "view.remotes": "Media & remotes",
   "view.system_sync": "Device groups",
-  "view.area_tracking": "BLE & Area presence",
+  "view.area_tracking": "Areas & presence",
   "view.system_tools": "Tools",
-  "view.select_device_prompt": "Managed devices",
-  "view.discovered_devices": "Discovered devices",
+  "view.select_device_prompt": "Managed Devices",
+  "view.discovered_devices": "Discovered Devices",
   "view.dashboard": "Overview",
   "view.display": "Display",
   "view.interface": "Interface",
@@ -55,6 +56,7 @@ export const EN_STRINGS = {
   "action.save": "Save",
   "action.reset": "Reset",
   "action.edit": "Edit",
+  "action.duplicate": "Duplicate",
   "action.delete": "Delete",
   "action.add": "Add",
   "action.adopt": "Adopt",
@@ -152,7 +154,7 @@ export const EN_STRINGS = {
   "sync.restarting_device": "Restarting Device…",
   "sync.hibernating_device": "Hibernating Device…",
   "sync.triggered_action": "Triggered \"{label}\"",
-  "sync.device_not_found": "Requested Device was not found; showing Managed devices.",
+  "sync.device_not_found": "Requested Device was not found; showing Managed Devices.",
   "sync.save_device_failed": "Could not save Device settings",
   "sync.save_device_named_failed": "Could not save settings for \"{title}\": {error}",
   "sync.save_system_failed": "Could not save System settings",
@@ -186,9 +188,10 @@ export const EN_STRINGS = {
   "card.system_device_logs": "System & Device logs",
   "card.support_diagnostics": "Support & diagnostics",
   "card.support_subtitle":
-    "Version lockstep, redacted System diagnostics bundle, and issue reporting.",
+    "Version details, redacted System diagnostics, and issue reporting.",
   "card.area_deployment": "Area deployment",
   "card.home_hub_weather": "Home hub & weather",
+  "card.voice_broadcasts": "Voice broadcasts",
   "card.calendars": "Calendars",
   "card.cameras_doorbell": "Cameras & doorbell audio",
   "card.area_pinned": "Area pinned controls",
@@ -205,7 +208,7 @@ export const EN_STRINGS = {
   "support.ha_version": "Home Assistant",
   "support.integration_version": "Latter integration",
   "support.core_rev": "Minimum firmware core",
-  "support.studio_rev": "Studio contract",
+  "support.studio_rev": "Studio revision",
   "support.managed_devices": "Managed Devices",
   "support.managed_devices_value":
     "{total} ({displays} displays, {trackers} BLE trackers)",
@@ -230,7 +233,7 @@ export const EN_STRINGS = {
   "sys_overview.low_battery_count": "{count} low battery",
   "sys_overview.online_ratio": "{online} / {total} online",
   "sys_overview.zero_devices": "0 Devices",
-  "sys_overview.ready_to_onboard": "Ready to onboard",
+  "sys_overview.ready_to_onboard": "Ready to add",
   "sys_overview.displays_one": "1 display",
   "sys_overview.displays_many": "{count} displays",
   "sys_overview.phones_one": "1 phone",
@@ -243,7 +246,7 @@ export const EN_STRINGS = {
     "1 unbound Latter Device detected on your network ({names}).",
   "sys_overview.discovered_banner_many":
     "{count} unbound Latter Devices detected on your network ({names}).",
-  "sys_overview.open_discovered": "Open discovered",
+  "sys_overview.open_discovered": "View discovered Devices",
   "sys_overview.tile_devices": "Managed Devices",
   "sys_overview.tile_areas": "Area presence",
   "sys_overview.occupied_count": "{count} occupied",
@@ -258,6 +261,7 @@ export const EN_STRINGS = {
   "sys_overview.people_assigned_many": "{count} people assigned",
   "sys_overview.ble_tracked_meta": "{count} BLE-tracked",
   "sys_overview.tile_release": "System release",
+  "sys_overview.release_not_checked": "Not checked yet",
   "sys_overview.fw_updates_one": "1 firmware update available",
   "sys_overview.fw_updates_many": "{count} firmware updates available",
   "sys_overview.check_fw_updates": "Check firmware updates",
@@ -280,6 +284,7 @@ export const EN_STRINGS = {
   "sys_overview.ble_proxy": "BLE proxy",
   "sys_overview.no_ble_proxy": "No BLE proxy",
   "sys_overview.lux_sensor_chip": "Ambient light",
+  "sys_overview.open_area_ambient_aria": "Configure ambient light for {area}",
   "sys_overview.empty_deployment":
     "No Home Assistant Areas or managed Devices configured yet.",
   "sys_overview.unconfigured_areas_one":
@@ -291,7 +296,9 @@ export const EN_STRINGS = {
 
   // System -> Shared entities (D-022 / D-059 / D-065)
   "shared.home_hub_subtitle":
-    "Shared climate zones, entry controls, vacuums, security, and weather across every Device.",
+    "Shared weather, security, climate zones, locks, garages, and vacuums across every Device.",
+  "shared.voice_broadcasts_subtitle":
+    "Choose speakers and quick phrases for spoken intercom broadcasts across your System.",
   "shared.weather_label": "Weather",
   "shared.security_alarm_label": "Security alarm",
   "shared.thermostat_zones": "Thermostat zones",
@@ -332,7 +339,10 @@ export const EN_STRINGS = {
   "shared.calendar_aria": "Calendar",
   "shared.remove_calendar": "Remove calendar",
   "shared.cameras_subtitle":
-    "Up to 10 cameras. Doorbell ring sensors wake displays automatically with listen audio and push-to-talk TTS replies.",
+    "Up to 10 cameras. Doorbell ring sensors wake displays automatically with listen audio and push-to-talk spoken replies.",
+  "shared.test_door_speaker_link": "Test door speaker",
+  "shared.camera_primary_hint":
+    "Used for notifications with a camera snapshot and doorbell reply tests.",
   "shared.add_camera": "Add camera",
   "shared.doorbell_filter_label": "Doorbell audio filter",
   "shared.doorbell_filter_desc":
@@ -363,7 +373,7 @@ export const EN_STRINGS = {
   "shared.cam_cap_talk": "Talk",
   "shared.cam_cap_reply": "Reply",
   "shared.cam_cap_unlock": "Unlock: {entity}",
-  "shared.cam_cfg_title": "Camera options",
+  "shared.cam_cfg_title": "Camera settings",
   "shared.cam_cfg_label": "Display label",
   "shared.cam_cfg_label_desc": "Short name shown on Latter displays (leave blank to use Home Assistant's name).",
   "shared.cam_cfg_listen": "Show Listen button",
@@ -377,7 +387,7 @@ export const EN_STRINGS = {
   "shared.cam_cfg_unlock_desc": "Optionally link a specific door lock or garage door to show an Unlock/Open button on this camera.",
   "shared.cam_cfg_unlock_none": "None (hide button)",
   "shared.area_pinned_subtitle":
-    "Pin key lights, fans, switches, scenes, or speakers per Area for the top Pinned tab across all Devices.",
+    "Choose quick controls for the Pinned tab inside the Area control app on every Device.",
   "shared.area_pinned_area_label": "Area",
   "shared.area_pinned_add_placeholder": "— Choose an entity to pin —",
   "shared.area_pinned_add_btn": "Pin control",
@@ -406,7 +416,7 @@ export const EN_STRINGS = {
   "remotes.slot_primary": "Slot 1 (primary power target)",
   "remotes.slot_n": "Slot {index}",
   "remotes.overrides_subtitle":
-    "Redirects volume buttons when audio plays through an external AVR or soundbar.",
+    "Redirects volume buttons when audio plays through an external AV receiver or soundbar.",
   "remotes.add_override": "Add override",
   "remotes.when_playing_on": "When audio plays on",
   "remotes.speaker_aria": "Speaker",
@@ -435,7 +445,7 @@ export const EN_STRINGS = {
   // Device groups & staged Batch controls (D-050 / D-064)
   "groups.card_title": "Group presets & custom groups",
   "groups.card_subtitle":
-    "Built-in power and wake presets plus custom groups with optional display or interface scopes.",
+    "Shared baselines that stay synced to assigned Devices.",
   "groups.create_group": "Create group",
   "groups.group_name": "Group name",
   "groups.group_name_placeholder": "e.g. Guest suites",
@@ -520,7 +530,7 @@ export const EN_STRINGS = {
 
   "batch.title": "Batch controls",
   "batch.subtitle":
-    "Stage changes across a filtered set of Devices, then apply them together without altering saved group baselines.",
+    "One-time staged bulk edits across any set of Devices without changing group baselines.",
   "batch.target_filter_aria": "Target Devices for batch controls",
   "batch.category_filter_aria": "Filter batch controls by category",
   "batch.all_latter_devices": "All Latter Devices",
@@ -572,7 +582,7 @@ export const EN_STRINGS = {
   "batch.applied_to_one": "Applied staged changes to 1 Device",
   "batch.reset_staged": "Reset",
   "batch.no_targets": "No Devices match the selected filter.",
-  "batch.empty_all": "No Latter Devices onboarded yet.",
+  "batch.empty_all": "No Latter Devices added yet.",
   "batch.empty_target": "No Latter Devices currently match {target}.",
   "batch.empty_category": "No batch controls match this category.",
   "batch.target_summary": "Target ({count}): {names}",
@@ -612,7 +622,7 @@ export const EN_STRINGS = {
   "presence_sys.unavailable_sensors_many": "{count} sensors unavailable",
   "presence_sys.calibrated_meta": "calibrated {when} ({samples} samples)",
   "presence_sys.calibrate_hint":
-    "calibrate with a carried Device to detect BLE presence here",
+    "Calibrate with a carried Device to detect BLE presence here",
   "presence_sys.clear_signature": "Clear signature",
   "presence_sys.clear_signature_aria": "Clear signature for {area}",
   "presence_sys.calibrate": "Calibrate",
@@ -626,18 +636,18 @@ export const EN_STRINGS = {
   "presence_sys.sensor_threshold_drawer": "Occupancy & sensor settings",
   "presence_sys.occupancy_and_ambient_drawer": "Occupancy & ambient light settings",
   "presence_sys.ambient_only_drawer": "Ambient light settings",
-  "presence_sys.subsection_occupancy": "Occupancy fusion",
+  "presence_sys.subsection_occupancy": "Occupancy detection",
   "presence_sys.subsection_ambient_light": "Ambient light",
   "presence_sys.occupied_at": "Occupied at",
   "presence_sys.occupied_at_weighted_desc":
-    "The Area counts as occupied when the combined BLE and sensor score reaches this level.",
+    "Area counts as occupied when combined Bluetooth and motion or occupancy signals reach this threshold.",
   "presence_sys.occupied_at_other_desc": "Used only in Weighted mode.",
   "presence_sys.sensors_that_count": "Sensors that count",
   "presence_sys.sensors_selected_desc": "{selected} of {total} selected.",
   "presence_sys.sensors_all_desc":
     "None selected: all occupancy, motion, and door sensors in this Area count.",
   "presence_sys.sensors_group_aria": "Sensors that count in {area}",
-  "presence_sys.calibrate_all_lux": "Auto-calibrate lux",
+  "presence_sys.calibrate_all_lux": "Auto-calibrate ambient light",
   "presence_sys.lux_chip": "{lux} {unit} ({level}%)",
   "presence_sys.ambient_sensor": "Ambient light sensor",
   "presence_sys.ambient_sensor_aria": "Ambient light sensor for {area}",
@@ -662,9 +672,9 @@ export const EN_STRINGS = {
   "presence_sys.ambient_curve_summary":
     "0% dark at ≤ {dark} {unit} · 50% midpoint at {mid} {unit} · 100% bright at ≥ {bright} {unit}.",
   "presence_sys.ambient_calibration_desc":
-    "Auto-calibrate learns from 7-day Home Assistant statistics, or tune bounds manually for this sensor.",
+    "Auto-calibrate learns a 7-day range from Home Assistant, or adjust bounds manually.",
   "presence_sys.ambient_calibration_average_desc":
-    "Auto-calibrate learns each sensor's 7-day range individually. Select a single sensor above to tune its bounds manually.",
+    "Auto-calibrate learns each sensor's 7-day range. Pick one sensor above to adjust bounds manually.",
   "presence_sys.calibrate_lux_btn": "Auto-calibrate",
   "presence_sys.calibrating_lux": "Calibrating…",
   "presence_sys.lux_bounds_error": "Dark floor must be lower than bright ceiling.",
@@ -682,9 +692,9 @@ export const EN_STRINGS = {
     "Carry a tracked Device into an Area to check Bluetooth proxy signal levels or save an Area signature.",
   "presence_sys.pause_stream": "Pause stream",
   "presence_sys.resume_stream": "Resume stream",
-  "presence_sys.open_discovered": "Open discovered Devices",
+  "presence_sys.open_discovered": "View discovered Devices",
   "presence_sys.empty_ble_devices":
-    "No Devices currently have Bluetooth Area tracking enabled. Turn on BLE Area tracking on a portable Device, or adopt a phone or tag under Discovered devices.",
+    "No Devices currently have Bluetooth Area tracking enabled. Turn on Track Area with BLE proxies on a portable Device, or adopt a phone or tag under Discovered Devices.",
   "presence_sys.handoff_ready":
     "Ready to calibrate {area} — carry {device} into {area} and select Calibrate Area.",
   "presence_sys.your_device": "your Device",
@@ -696,31 +706,31 @@ export const EN_STRINGS = {
   "presence_sys.live_signal_active": "Live BLE signal active — currently detected in ",
   "presence_sys.packets_observed": " ({count} packets observed).",
   "presence_sys.quiet_stream_paused":
-    "Live BLE stream is paused — select Resume stream to check live packets from {device} before calibrating.",
+    "Live BLE stream is paused. Select Resume stream to check readings from {device} before calibrating.",
   "presence_sys.quiet_no_proxies":
-    "No Bluetooth proxies are active in Home Assistant — bring at least one ESPHome Bluetooth proxy or Home Assistant Bluetooth adapter online before calibrating.",
+    "No active Bluetooth proxies found. Bring an ESPHome Bluetooth proxy or Home Assistant Bluetooth adapter online first.",
   "presence_sys.quiet_sleeping":
-    "{device} is hibernating (Sleeping) and its Bluetooth beacon is off — wake it up and wait for it to reconnect to Wi-Fi before calibrating.",
+    "{device} is sleeping with its Bluetooth beacon off. Wake it and wait for Wi-Fi to reconnect.",
   "presence_sys.quiet_offline":
-    "{device} is currently offline — power it on and verify its Wi-Fi connection before calibrating.",
+    "{device} is offline. Power it on and check its Wi-Fi connection before calibrating.",
   "presence_sys.quiet_plugged_in":
-    "{device} is plugged in and its BLE beacon mode is set to {mode}, which pauses the mobile Bluetooth beacon while charging — unplug it to activate the beacon, or change BLE beacon mode to Always in its Presence settings.",
+    "{device} is plugged in with BLE beacon mode set to {mode}. Unplug it, or switch BLE beacon mode to Always in Presence settings.",
   "presence_sys.quiet_screen_off_handheld":
-    "{device} has its screen off and BLE beacon mode is set to {mode}, which pauses the beacon when the screen sleeps — wake it or pick it up before calibrating.",
+    "{device}'s screen is off and BLE beacon mode ({mode}) pauses the beacon. Wake or pick it up to calibrate.",
   "presence_sys.quiet_screen_off_burst":
-    "{device} has its screen off and is using slower standby BLE bursts ({mode}) — wake it or pick it up for faster live readings before calibrating.",
+    "{device}'s screen is off and using slower standby BLE bursts ({mode}). Wake or pick it up for faster readings.",
   "presence_sys.quiet_roaming_general":
-    "No live BLE packets from {device} in the last 12 seconds — wake it, unplug it if charging, or move closer to a Bluetooth proxy so its beacon broadcasts before calibrating.",
+    "No live BLE signal from {device} in 12 seconds. Wake it, unplug it, or move closer to a Bluetooth proxy.",
   "presence_sys.quiet_always_on_general":
-    "No live BLE packets from {device} in the last 12 seconds — wait a few seconds for its beacon to resume after voice or Wi-Fi activity, or move closer to a Bluetooth proxy.",
+    "No live BLE signal from {device} in 12 seconds. Wait a moment or move closer to a Bluetooth proxy.",
   "presence_sys.quiet_companion_off":
-    "{device} Companion App BLE transmitter is currently {state} — turn on the BLE transmitter sensor in the Home Assistant Companion App before calibrating.",
+    "{device}'s Companion App BLE transmitter is {state}. Turn on the BLE Transmitter sensor in the Home Assistant Companion App.",
   "presence_sys.quiet_companion_low_power":
-    "No live BLE packets from {device} in the last 12 seconds — its Companion App BLE transmitter is on a low-power setting; keep the phone awake nearby or raise its transmit power and advertise mode in the Companion App.",
+    "No live BLE signal from {device} in 12 seconds. Keep the phone awake or raise transmit power in the Companion App.",
   "presence_sys.quiet_phone_general":
-    "No live BLE packets from {device} in the last 12 seconds — unlock the phone, verify Bluetooth and the Home Assistant Companion App BLE transmitter are enabled, and move closer to a Bluetooth proxy.",
+    "No live BLE signal from {device} in 12 seconds. Unlock the phone, enable the Companion App BLE transmitter, and move closer to a proxy.",
   "presence_sys.quiet_tag_general":
-    "No live BLE packets from {device} in the last 12 seconds — check its battery, press its button or move it if it sleeps when stationary, and stand closer to a Bluetooth proxy.",
+    "No live BLE signal from {device} in 12 seconds. Check its battery, wake or move it, and stand closer to a proxy.",
   "presence_sys.standing_in_area": "Standing in Area",
   "presence_sys.cal_desc_no_areas":
     "Create at least one Home Assistant Area before saving a Bluetooth signature.",
@@ -772,14 +782,15 @@ export const EN_STRINGS = {
     "Smooths sudden signal drops that would imply movement faster than this speed in feet per second.",
   "presence_sys.attenuation": "Wall signal drop-off",
   "presence_sys.attenuation_desc":
-    "Controls how quickly Bluetooth signal strength fades with distance through walls (default 2.2).",
+    "Controls how quickly Bluetooth signal fades through walls (higher = stronger wall loss; default 2.2).",
 
   // System -> Tools (D-020 / D-040 / D-064 / D-066)
   "tools_sys.announce_subtitle":
-    "Send screen popups or spoken intercom broadcasts to all Devices, occupied Areas, or one display.",
-  "tools_sys.announce_mode_aria": "Announcement mode",
+    "Send a Screen notification or Voice broadcast to all Devices, occupied Areas, or one display.",
+  "tools_sys.announce_mode_aria": "Message type",
   "tools_sys.screen_notification": "Screen notification",
   "tools_sys.voice_broadcast": "Voice broadcast",
+  "tools_sys.configure_broadcast_speakers": "Configure broadcast speakers",
   "tools_sys.target_label": "Target",
   "tools_sys.all_displays": "All Latter displays",
   "tools_sys.all_broadcast_speakers": "All broadcast speakers",
@@ -796,18 +807,17 @@ export const EN_STRINGS = {
   "tools_sys.message_placeholder": "Message to display or speak…",
   "tools_sys.send_now": "Send now",
   "tools_sys.doorbell_subtitle":
-    "Verify push-to-talk TTS reply playback through Camera 1's bound door speaker.",
+    "Test push-to-talk spoken replies through Camera 1's paired door speaker.",
   "tools_sys.source_device": "Source Device",
-  "tools_sys.source_device_desc":
-    "Latter Device context used when routing the door speaker reply.",
+  "tools_sys.source_device_desc": "Device used to send the test reply.",
   "tools_sys.no_latter_devices": "— No Latter Devices —",
   "tools_sys.test_door_reply": "Test door speaker reply",
   "tools_sys.doorbell_desc_no_cam":
-    "Add a camera with a bound door speaker in Shared entities first to test TTS reply playback.",
+    "Add a camera with a paired door speaker in Shared entities first to test spoken replies.",
   "tools_sys.doorbell_desc_no_dev":
-    "Onboard at least one Latter Device first to route push-to-talk test replies.",
+    "Add at least one Latter Device first to send push-to-talk test replies.",
   "tools_sys.doorbell_desc_ready":
-    "Plays a short TTS phrase on Camera 1's bound media player ({camera}).",
+    "Plays a short spoken phrase on Camera 1's paired door speaker ({camera}).",
   "tools_sys.doorbell_reply_placeholder": "Testing Latter doorbell audio.",
   "tools_sys.play_door_speaker": "Play on door speaker",
   "tools_sys.logs_filter_aria": "Filter diagnostic logs",
@@ -819,24 +829,24 @@ export const EN_STRINGS = {
   "tools_sys.clear_logs": "Clear logs",
   "tools_sys.logs_output_aria": "System and Device logs",
   "tools_sys.backup_subtitle":
-    "Export or restore non-secret System and Device settings as portable JSON bundles.",
+    "Export or restore System and Device settings as JSON (PINs and keys are not included).",
   "tools_sys.export_scope": "Export scope",
   "tools_sys.entire_system": "Entire System + all Devices",
   "tools_sys.restore_from_backup": "Restore from backup",
   "tools_sys.target_device_restore": "Target Device (for single-Device backups)",
   "tools_sys.auto_system_backup": "— Automatic (System backup) —",
   "tools_sys.security_signing_subtitle":
-    "System default security PIN and signed resource URL key.",
+    "System default security PIN and media link signing key.",
   "tools_sys.system_pin_label": "System security PIN",
   "tools_sys.system_pin_desc":
-    "Default 4-to-12-digit PIN used when a Device requires a PIN for perimeter actions or on-device settings access.",
+    "Default 4-to-12-digit PIN used when a Device requires a PIN for locks, garages, alarms, or on-device settings.",
   "tools_sys.pin_replace_placeholder": "Enter new PIN to replace…",
   "tools_sys.pin_digits_placeholder": "4 to 12 digits",
   "tools_sys.save_pin": "Save PIN",
   "tools_sys.clear_pin": "Clear PIN",
-  "tools_sys.signing_key_label": "Resource URL signing key",
+  "tools_sys.signing_key_label": "Media link signing key",
   "tools_sys.signing_key_desc":
-    "Refreshes the signing key for camera, wallpaper, and doorbell audio links and updates connected Devices.",
+    "Refreshes the private key securing camera, wallpaper, and doorbell audio links; connected Devices update automatically.",
   "tools_sys.rotate_signing_key": "Rotate signing key",
 
   // Dialogs (`src/components/dialogs/*`, D-047 / D-053 / D-062 / D-064)
@@ -845,6 +855,10 @@ export const EN_STRINGS = {
   "dialogs.app_cameras": "Cameras",
   "dialogs.app_area": "Area control",
   "dialogs.app_music": "Music",
+  "dialogs.music_album_art_style_desc":
+    "Choose how album artwork fits on the Now playing screen.",
+  "dialogs.music_overlay_style_desc":
+    "Choose whether song details and controls hide automatically over artwork.",
   "dialogs.music_auto_open_desc":
     "Open Music when playback starts on this Device's default music speaker. Wakes from screensaver outside Bedtime mode; stays silent when the screen is off.",
   "dialogs.configure_music_speaker": "Configure music speaker",
@@ -860,7 +874,10 @@ export const EN_STRINGS = {
   "dialogs.app_games": "Games",
   "dialogs.pinned_label": "Pinned shortcuts",
   "dialogs.pinned_desc":
-    "Arrange Home Assistant quick actions and Latter routes onto visual tile pages. Drag tiles to move or resize, or select an empty cell to add one.",
+    "Build custom tile pages for this Device's Pinned app. Drag tiles or use Arrow keys to move, Shift+Arrow to resize, and drag onto a page tab to move between pages.",
+  "dialogs.pinned_toolbar_aria": "Selected tile actions",
+  "dialogs.pinned_toolbar_move_page": "Move to page",
+  "dialogs.pinned_toolbar_selected": "Selected: {item}",
   "dialogs.pinned_page_slot": "Page {page}",
   "dialogs.pinned_pages_aria": "Pinned pages",
   "dialogs.pinned_add_page": "Add page",
@@ -890,6 +907,8 @@ export const EN_STRINGS = {
   "dialogs.pinned_page_moved_status": "Moved {page} to position {position}",
   "dialogs.pinned_copy_from_label": "Copy from Device",
   "dialogs.pinned_copy_from_aria": "Source Device for pinned layout copy",
+  "dialogs.pinned_copy_device_option_one": "{name} (1 tile)",
+  "dialogs.pinned_copy_device_option_many": "{name} ({count} tiles)",
   "dialogs.pinned_copy_layout_btn": "Copy layout",
   "dialogs.pinned_copied_status": "Copied pinned layout from {device}",
   "dialogs.pinned_copy_failed": "Could not copy pinned layout",
@@ -909,7 +928,7 @@ export const EN_STRINGS = {
     "No broadcast speakers configured in System shared entities yet.",
   "dialogs.camera_pinned_label": "Pinned camera",
   "dialogs.camera_pinned_desc":
-    "Pin one camera to the fourth Cameras tab for one-tap access and dedicated monitoring.",
+    "Adds a dedicated tab in the Cameras app for one-tap access to this camera.",
   "dialogs.camera_pinned_none": "None",
   "dialogs.camera_default_pinned_option": "Pinned ({camera})",
   "dialogs.camera_default_view_desc": "Layout shown when opening the Cameras app.",
@@ -932,8 +951,8 @@ export const EN_STRINGS = {
   "dialogs.area_cats_desc":
     "Toggle and reorder categories shown on the Area screen. The first available category opens by default; categories with no entities in the active Area are not displayed.",
   "dialogs.nav_bar_overflow_desc":
-    "Choose whether overflowing app bars (Area Controls and Home Hub) scroll horizontally or collapse extra tabs into a More grid.",
-  "dialogs.manage_area_pinned": "Manage pinned controls",
+    "Choose whether overflowing app bars (Area control and Home hub) scroll horizontally or collapse extra tabs into a More grid.",
+  "dialogs.manage_area_pinned": "Manage Area pinned controls",
   "dialogs.remote_group_label": "Remote control scope",
   "dialogs.remote_group_desc":
     "Choose which remotes appear on this Device's Remote screen.",
@@ -996,6 +1015,7 @@ export const EN_STRINGS = {
   "dialogs.sc_target_subpage": "Target subpage",
   "dialogs.sc_target_app_page": "Target app or subpage",
   "dialogs.sc_target_page_label": "Target page",
+  "dialogs.page_jump_needs_two_pages": "Add a second page to link between pages.",
   "dialogs.sc_page_jump_meta": "Page {page}",
   "dialogs.sc_page_jump_titled_meta": "Page {page} · {title}",
   "dialogs.sc_domain_filter": "Domain filter",
@@ -1010,7 +1030,7 @@ export const EN_STRINGS = {
   "dialogs.sc_custom_label": "Custom label (optional)",
   "dialogs.sc_default_shortcut": "Shortcut",
   "dialogs.sc_default_entity_action": "Entity action",
-  "dialogs.sc_icon_label": "Icon (optional MDI override)",
+  "dialogs.sc_icon_label": "Icon (optional)",
   "dialogs.sc_icon_search_placeholder":
     "Search {total} icons or tags (e.g. lamp, ac, pet, goodnight)…",
   "dialogs.sc_icon_selected": "Selected: {icon}",
@@ -1055,8 +1075,8 @@ export const EN_STRINGS = {
   "dialogs.cw_name_placeholder": "e.g. Sunset coral",
   "dialogs.ble_title": "Add a BLE tag",
   "dialogs.ble_body":
-    "A phone, watch, or Bluetooth tag that Latter tracks by Area. Latter displays are adopted under Discovered devices.",
-  "dialogs.ble_discovered_label": "Discovered Bluetooth devices",
+    "A phone, watch, or Bluetooth tag that Latter tracks by Area. Latter displays are adopted under Discovered Devices.",
+  "dialogs.ble_discovered_label": "Discovered Bluetooth Devices",
   "dialogs.ble_enter_manually": "Enter manually…",
   "dialogs.ble_name_label": "Name",
   "dialogs.ble_name_placeholder": "e.g. phone, watch, keys",
@@ -1078,10 +1098,20 @@ export const EN_STRINGS = {
   "confirm.remove_device.title": "Remove {title}?",
   "confirm.remove_device.body":
     "Removes \"{title}\" from Latter and deletes its stored Latter preferences and shortcuts. Your ESPHome device stays in Home Assistant.",
+  "confirm.remove_ble_tag.body":
+    "Removes \"{title}\" from Latter and stops tracking its Area presence.",
   "confirm.remove_device.confirm": "Remove Device",
+  "confirm.restart_device.title": "Restart {name}?",
+  "confirm.restart_device.body":
+    "Reboots this Device now. Wi-Fi and Home Assistant reconnect automatically.",
+  "confirm.restart_device.confirm": "Restart Device",
   "confirm.reset_device.title": "Reset to defaults?",
   "confirm.reset_device.body":
     "Wi-Fi and pairing are kept, so the Device rejoins Home Assistant automatically. Its ESPHome binding and Music Assistant player link are kept too.",
+  "confirm.reset_ble_tag.body":
+    "Resets this BLE tag's Area tracking settings to defaults while keeping its Bluetooth address.",
+  "confirm.reset_ble_tag.latter_desc":
+    "Resets Area tracking, fallback Area, and override settings to defaults.",
   "confirm.reset_device.device_settings": "Settings saved on the Device",
   "confirm.reset_device.device_settings_desc":
     "Erases everything saved on the Device and restarts it.",
@@ -1091,7 +1121,7 @@ export const EN_STRINGS = {
   "confirm.reset_device.confirm": "Reset",
   "confirm.restore_backup.title": "Restore from backup?",
   "confirm.restore_backup.body":
-    "Overwrites current Latter settings with the selected JSON backup bundle.",
+    "Overwrites current Latter settings with the selected JSON backup file.",
   "confirm.restore_backup.confirm": "Restore backup",
   "confirm.delete_group.title": "Delete group \"{name}\"?",
   "confirm.delete_group.body":
@@ -1101,17 +1131,17 @@ export const EN_STRINGS = {
   "confirm.reset_group.body":
     "Restores the built-in power, wake, and scope defaults for this group and applies them to assigned Devices.",
   "confirm.reset_group.confirm": "Reset preset",
-  "confirm.rotate_signing_key.title": "Rotate URL signing key?",
+  "confirm.rotate_signing_key.title": "Rotate media link signing key?",
   "confirm.rotate_signing_key.body":
-    "Invalidates active signed wallpaper, camera snapshot, and doorbell audio URLs until Devices receive the next state push.",
+    "Refreshes the private key securing camera, wallpaper, and doorbell audio links; connected Devices update automatically.",
   "confirm.rotate_signing_key.confirm": "Rotate signing key",
   "confirm.delete_photo.title": "Delete photo \"{name}\"?",
   "confirm.delete_photo.body":
-    "Permanently deletes this photo from the System library and removes it from any Device wallpaper or Photo frame pools.",
+    "Permanently deletes this photo from the System library and removes it from any Device wallpapers or Photo frames.",
   "confirm.delete_photo.confirm": "Delete photo",
   "confirm.delete_photos_bulk.title": "Delete {count} photos?",
   "confirm.delete_photos_bulk.body":
-    "Permanently deletes the selected uploaded photos and prunes them from Device wallpaper and Photo frame pools.",
+    "Permanently deletes the selected photos and removes them from any Device wallpapers or Photo frames.",
   "confirm.delete_photos_bulk.confirm": "Delete photos",
   "confirm.delete_collection.title": "Delete collection \"{name}\"?",
   "confirm.delete_collection.body":
@@ -1124,8 +1154,10 @@ export const EN_STRINGS = {
     "Removes {count} tiles on this page and shifts later pages up.",
   "confirm.delete_pinned_page.confirm": "Delete page",
   "confirm.copy_pinned.title": "Copy pinned layout from {device}?",
-  "confirm.copy_pinned.body":
-    "Replaces this Device's {count} pinned tile(s) and page titles with the layout from {device}.",
+  "confirm.copy_pinned.body_one":
+    "Replaces this Device's 1 pinned tile and page titles with the layout from {device}.",
+  "confirm.copy_pinned.body_many":
+    "Replaces this Device's {count} pinned tiles and page titles with the layout from {device}.",
   "confirm.copy_pinned.confirm": "Copy layout",
 
   // System -> Photos library, upload cropper, & HA Media import (D-072)
@@ -1140,7 +1172,7 @@ export const EN_STRINGS = {
   "photos.delete_collection_aria": "Delete collection {name}",
   "photos.rename_collection_placeholder": "Collection name…",
   "photos.filter_all": "All",
-  "photos.filter_defaults": "Defaults",
+  "photos.filter_defaults": "Built-in defaults",
   "photos.filter_my_photos": "My photos",
   "photos.filter_uncategorized": "Uncategorized",
   "photos.search_placeholder": "Search photos by name…",
@@ -1156,6 +1188,7 @@ export const EN_STRINGS = {
   "photos.bulk_add_to_collection": "Add to collection",
   "photos.bulk_remove_from_collection": "Remove from collection",
   "photos.bulk_delete_btn": "Delete selected",
+  "photos.delete_defaults_hint": "Built-in default photos cannot be deleted.",
   "photos.badge_dynamic": "Dynamic",
   "photos.badge_default": "Default",
   "photos.badge_media": "Media",
@@ -1171,11 +1204,14 @@ export const EN_STRINGS = {
   "photos.deleted_collection_toast": "Deleted collection",
   "photos.updated_photo_toast": "Saved photo changes",
   "photos.deleted_photo_toast": "Deleted photo",
-  "photos.bulk_updated_toast": "Updated {count} photo(s)",
-  "photos.bulk_deleted_toast": "Deleted {count} photo(s)",
+  "photos.bulk_updated_one_toast": "Updated 1 photo",
+  "photos.bulk_updated_many_toast": "Updated {count} photos",
+  "photos.bulk_deleted_one_toast": "Deleted 1 photo",
+  "photos.bulk_deleted_many_toast": "Deleted {count} photos",
 
   // Photo Editor & Crop modal
   "photo_edit.title": "Edit photo",
+  "photo_edit.vanished": "This photo was deleted in another session.",
   "photo_edit.name_label": "Photo name",
   "photo_edit.name_placeholder": "Enter a photo name…",
   "photo_edit.crop_hint":
@@ -1224,16 +1260,18 @@ export const EN_STRINGS = {
   "media_import.too_large": "Over 15 MB",
   "media_import.empty_folder": "No subfolders or supported images found in this folder.",
   "media_import.empty_roots":
-    "No Home Assistant Media directories are configured.",
+    "No Home Assistant Media directories are configured. Add local folders or network storage under Settings → System → Storage in Home Assistant.",
   "media_import.collection_label": "Add to collection",
   "media_import.new_from_folder": "New collection from folder name",
   "media_import.new_collection_name": "New collection name",
   "media_import.import_btn_one": "Import 1 photo",
   "media_import.import_btn_many": "Import {count} photos",
   "media_import.importing_btn": "Importing…",
-  "media_import.summary_toast":
-    "Imported {imported} photo(s){skippedSuffix}{failedSuffix}",
-  "media_import.skipped_suffix": " ({count} duplicate skipped)",
+  "media_import.progress_batch": "Importing {done} of {total} photos…",
+  "media_import.summary_toast_one": "Imported 1 photo{skippedSuffix}{failedSuffix}",
+  "media_import.summary_toast_many": "Imported {imported} photos{skippedSuffix}{failedSuffix}",
+  "media_import.skipped_suffix_one": " (1 duplicate skipped)",
+  "media_import.skipped_suffix_many": " ({count} duplicates skipped)",
   "media_import.failed_suffix": " ({count} failed)",
 
   // Shared Photo Pool Picker modal
@@ -1248,12 +1286,13 @@ export const EN_STRINGS = {
   "photo_picker.custom_selected_many": "{count} photos selected",
   "photo_picker.apply_btn": "Apply selection",
   "photo_picker.empty": "No photos available for this mode yet. Upload photos to get started.",
+  "photo_picker.no_search_matches": "No photos match your search.",
 
   // Group baseline photo pool options
   "groups.pool_off": "Off",
   "groups.pool_all": "All photos",
   "groups.pool_defaults": "Built-in defaults",
-  "groups.pool_uploads": "My uploaded photos",
+  "groups.pool_uploads": "My photos",
   "groups.pool_custom": "Custom selection",
   "groups.pool_collection_prefix": "Collection: {name}",
   "groups.pool_photo_prefix": "Photo: {name}",
@@ -1267,21 +1306,25 @@ export const EN_STRINGS = {
   "confirm.reset_dock.confirm": "Reset dock",
   "confirm.clear_ble_signature.title": "Clear BLE signature for {area}?",
   "confirm.clear_ble_signature.body":
-    "Removes captured RSSI calibration samples for {area} and reverts to path-loss estimation.",
+    "Removes saved Bluetooth calibration for {area} and returns to standard signal-strength distance estimation.",
   "confirm.clear_ble_signature.confirm": "Clear signature",
   "confirm.clear_pin.title": "Clear security PIN?",
   "confirm.clear_pin.body":
-    "Removes the configured security PIN. Perimeter actions and on-device settings access governed by Require PIN stay blocked until a new PIN is set.",
+    "Removes the configured security PIN. Locks, garages, alarms, and on-device settings set to Require PIN stay blocked until a new PIN is set.",
   "confirm.clear_device_pin.body":
     "Removes this Device's custom PIN override. This Device will fall back to the System security PIN.",
   "confirm.clear_pin.confirm": "Clear PIN",
   "confirm.apply_batch.title": "Apply staged changes to {count} Devices?",
-  "confirm.apply_batch.body":
+  "confirm.apply_batch.body_one":
+    "Pushes 1 staged setting change to {count} target Devices.",
+  "confirm.apply_batch.body_many":
     "Pushes {settingCount} staged setting changes to {count} target Devices.",
+  "confirm.apply_batch.settings_list": "Settings: {settings}",
   "confirm.apply_batch.confirm": "Apply changes",
 
   // Offline / sleeping & BLE transmitter banners (D-066)
   "offline.device_banner_title": "Device is offline or hibernating",
+  "offline.device_banner_title_mains": "Device is offline",
   "offline.device_sleeping_title": "Device is sleeping",
   "offline.device_banner_body":
     "Settings saved here are queued in Home Assistant and sync automatically when this Device wakes or reconnects. Live quick actions are unavailable while offline.",
@@ -1311,7 +1354,7 @@ export const EN_STRINGS = {
   "card.developer_telemetry": "Developer & telemetry",
   "card.replace_hardware": "Replace hardware",
   "card.replace_hardware_body":
-    "Replaced a physical board or reflashed under a new ESPHome node? Use Reconfigure on this Device entry in Home Assistant Integrations to rebind its hardware identity while keeping all shortcuts, Area rules, and settings.",
+    "Replaced this board or reflashed under a new ESPHome name? Use Reconfigure in Home Assistant Integrations to link the new hardware while keeping all shortcuts, Area rules, and settings.",
   "card.danger_zone": "Danger zone",
 
   // Device list & discovered devices (D-041 / D-066)
@@ -1331,18 +1374,24 @@ export const EN_STRINGS = {
   "devices.ble_tracked": "BLE-tracked Devices",
   "devices.phones": "Phones",
   "devices.ble_tags": "BLE tags",
+  "devices.group_phone": "Phone",
+  "devices.group_ble_tag": "BLE tag",
   "devices.assigned_person": "Assigned to a person",
   "devices.updates_available": "Updates available",
   "devices.group_prefix": "Group: {name}",
   "devices.empty_filtered": "No Devices match this category.",
   "devices.empty_zero_title": "No managed Devices yet",
   "devices.empty_zero_body":
-    "Adopt discovered Latter displays, add Bluetooth tags for Area presence, or configure System Area sensor fusion.",
-  "devices.open_discovered": "Open discovered",
+    "Adopt discovered Latter displays, add Bluetooth tags for Area presence, or configure Area presence sensors.",
+  "devices.open_discovered": "View discovered Devices",
   "devices.open_area_presence": "Configure Area presence",
 
   "discovered.latter_devices": "Latter Devices",
-  "discovered.bluetooth_devices": "Bluetooth devices",
+  "discovered.bluetooth_devices": "Bluetooth Devices",
+  "discovered.bt_subtitle":
+    "Adopt phones, watches, or tags for Area presence (enable the Companion App BLE Transmitter on phones).",
+  "discovered.group_prefix": "Group: {name}",
+  "discovered.person_prefix": "Person: {name}",
   "discovered.empty_latter":
     "No unconfigured Latter Devices found in Home Assistant. Newly added ESPHome Devices running Latter firmware appear here automatically.",
   "discovered.web_installer": "Open web installer",
@@ -1350,7 +1399,7 @@ export const EN_STRINGS = {
   "discovered.ignored_count": "Ignored ({count})",
   "discovered.default_latter_title": "Latter Device",
   "discovered.default_latter_model": "Latter ESPHome Device",
-  "discovered.default_ble_kind": "BLE device",
+  "discovered.default_ble_kind": "BLE Device",
   "discovered.meta_node": "Node: {node}",
   "discovered.meta_area": "Area: {area}",
   "discovered.meta_nearest_area": "Nearest Area: {area}",
@@ -1360,13 +1409,13 @@ export const EN_STRINGS = {
   "discovered.adopt_aria": "Adopt {title}",
   "discovered.ignore_aria": "Ignore {title}",
   "discovered.restore_aria": "Restore {title}",
-  "discovered.search_ble_aria": "Search discovered Bluetooth devices",
+  "discovered.search_ble_aria": "Search discovered Bluetooth Devices",
   "discovered.search_ble_placeholder": "Search name, address, or Area…",
-  "discovered.filter_ble_aria": "Filter discovered Bluetooth devices",
-  "discovered.all_ble": "All Bluetooth devices",
+  "discovered.filter_ble_aria": "Filter discovered Bluetooth Devices",
+  "discovered.all_ble": "All Bluetooth Devices",
   "discovered.phones_trackers": "Phones & trackers",
   "discovered.named_ble": "Named BLE advertisements",
-  "discovered.sort_ble_aria": "Sort discovered Bluetooth devices",
+  "discovered.sort_ble_aria": "Sort discovered Bluetooth Devices",
   "discovered.sort_name": "Sort: Name (A–Z)",
   "discovered.sort_rssi": "Sort: Signal strength",
   "discovered.sort_area": "Sort: Nearest Area",
@@ -1374,8 +1423,8 @@ export const EN_STRINGS = {
   "discovered.resume_list": "Resume list",
   "discovered.paused_hint":
     "List updates paused ({count} shown). Select Resume list to refresh.",
-  "discovered.empty_ble_filtered": "No Bluetooth devices match this filter.",
-  "discovered.empty_ble_none": "No unadopted Bluetooth devices nearby.",
+  "discovered.empty_ble_filtered": "No Bluetooth Devices match this filter.",
+  "discovered.empty_ble_none": "No unadopted Bluetooth Devices nearby.",
   "discovered.show_more": "Show more ({more})",
   "discovered.show_fewer": "Show fewer",
   "discovered.adopted_toast": "Adopted \"{title}\"",
@@ -1388,6 +1437,7 @@ export const EN_STRINGS = {
   "wp_gallery.upload_progress_aria": "Wallpaper upload progress",
 
   // Device -> Overview (D-003 / D-066)
+  "dev_common.managed_by_group": "Managed by {group}",
   "dev_overview.waiting_for_reading": "Waiting for reading",
   "dev_overview.tile_area": "Area",
   "dev_overview.tile_current_area": "Current Area",
@@ -1414,10 +1464,10 @@ export const EN_STRINGS = {
   "dev_overview.device_group_custom_desc":
     "Uses individual operational settings; save as a reusable group or pick an existing preset.",
   "dev_overview.device_group_preset_desc":
-    "Applies shared operational settings (power, wake word, brightness, BLE).",
+    "Applies shared power, wake, and screensaver settings (plus Display or Interface if enabled).",
   "dev_overview.device_category_label": "Device category",
   "dev_overview.device_category_desc":
-    "Classifies this Bluetooth Device under Phones or BLE tags across Managed devices.",
+    "Classifies this Bluetooth Device under Phones or BLE tags across Managed Devices.",
   "dev_overview.auto_category_option": "Auto ({category})",
   "dev_overview.assigned_person_label": "Assigned person",
   "dev_overview.assigned_person_desc":
@@ -1457,11 +1507,18 @@ export const EN_STRINGS = {
 
   // Device -> Display (D-034 / D-069 / D-070)
   "dev_display.card_voice_assistant": "Voice assistant",
+  "dev_display.voice_visual_profile_desc":
+    "Animation shown while the voice assistant listens and speaks.",
   "dev_display.bedtime_brightness_override_note":
     "Bedtime mode is currently active and overriding screen brightness.",
   "dev_display.bedtime_screensaver_override_note":
     "Bedtime mode is currently active and controlling automatic idle display. Preview still tests this screensaver.",
   "dev_display.configure_bedtime_mode": "Configure bedtime mode",
+  "dev_display.configure_sleep_wake": "Sleep & wake",
+  "dev_display.ss_clock_show_weather_desc":
+    "Show compact live temperature and condition on eligible clock faces. Also applies to the Clock face app.",
+  "dev_display.ss_clock_show_alarm_desc":
+    "Show the next armed alarm time on eligible clock faces. Also applies to the Clock face app.",
   "dev_display.bright_brightness_label": "Bright brightness",
   "dev_display.dark_brightness_label": "Dark brightness",
   "dev_display.ambient_live_status":
@@ -1489,8 +1546,7 @@ export const EN_STRINGS = {
     "No ambient light sensor in {area} — using Sun synchronized fallback.",
   "dev_display.ambient_unassigned_status":
     "Locate or assign this Device to an Area to use ambient light.",
-  "dev_display.screensaver_preview_desc":
-    "Starts the screensaver on this Device immediately.",
+  "dev_display.screensaver_preview_label": "Preview screensaver",
   "dev_display.screensaver_exit_desc":
     "Wakes the display and exits the active screensaver immediately.",
   "dev_display.preview_btn": "Preview",
@@ -1527,7 +1583,7 @@ export const EN_STRINGS = {
   "dev_display.screensaver_shuffle_desc":
     "Randomizes photo order instead of advancing alphabetically.",
   "dev_display.custom_color_label": "Custom color",
-  "dev_display.custom_color_desc": "Used when Accent color is set to Custom.",
+  "dev_display.custom_color_desc": "Applies this color and sets Accent color to Custom.",
   "dev_display.glass_style_desc":
     "Auto adapts contrast over bright backdrops, Clear keeps crisp translucent glass, and Dark uses high-contrast dark glass.",
   "dev_display.current_color_option": "Current ({hex})",
@@ -1572,22 +1628,11 @@ export const EN_STRINGS = {
     "Applies 12-hour or 24-hour time across Home, alarms, calendar, and schedules.",
   "dev_interface.section_home_elements": "Home elements",
   "dev_interface.section_home_background": "Background",
-  "dev_interface.home_show_time_desc":
-    "Shows the current clock readout on the Home screen.",
-  "dev_interface.home_clock_tap_desc":
-    "Choose what happens when tapping the clock readout on Home, or select None to disable tapping.",
+  "dev_interface.home_clock_tap_desc": "Action when tapping the clock on Home.",
   "dev_interface.clock_face_desc":
     "Visual style for the standalone clock face screen.",
-  "dev_interface.home_show_date_desc":
-    "Shows the current date readout above the clock on Home.",
-  "dev_interface.home_date_tap_desc":
-    "Choose what happens when tapping the date readout on Home, or select None to disable tapping.",
-  "dev_interface.home_show_weather_desc":
-    "Shows the current temperature and weather condition summary on Home.",
-  "dev_interface.home_weather_tap_desc":
-    "Choose what happens when tapping the weather summary on Home, or select None to disable tapping.",
-  "dev_interface.home_show_battery_desc":
-    "Shows the battery indicator on the Home screen.",
+  "dev_interface.home_date_tap_desc": "Action when tapping the date on Home.",
+  "dev_interface.home_weather_tap_desc": "Action when tapping the weather on Home.",
   "dev_interface.return_timeout_desc":
     "Resets idle screens back to Home unless media is playing or a live activity is active.",
   "dev_interface.wake_greeting_desc":
@@ -1628,7 +1673,7 @@ export const EN_STRINGS = {
   "dev_interface.remote_follow_area": "Follow the active Area",
   "dev_interface.remote_all": "All System remotes",
   "dev_interface.weather_meta_live_sky": "Live weather sky",
-  "dev_interface.weather_meta_wallpaper": "Uses device wallpaper",
+  "dev_interface.weather_meta_wallpaper": "Uses Device wallpaper",
   "dev_interface.time_utc_world_one": "UTC + 1 world clock",
   "dev_interface.time_utc_world_many": "UTC + {count} world clocks",
   "dev_interface.time_world_one": "1 world clock",
@@ -1651,6 +1696,15 @@ export const EN_STRINGS = {
   "dev_audio.card_voice_wake": "Voice assistant & wake word",
   "dev_audio.card_music_playback": "Music playback",
   "dev_audio.card_device_sound": "Built-in speaker & alerts",
+  "dev_audio.wake_word_mode_desc":
+    "When the microphone listens for wake words (Always on uses more battery).",
+  "dev_audio.wake_screen_on_assist_desc":
+    "Turns the display on when a voice assistant session starts.",
+  "dev_audio.alert_volume_desc":
+    "Playback volume for alarms, timers, chimes, and voice replies.",
+  "dev_audio.local_volume_step_desc":
+    "Volume change per step when adjusting volume on this Device.",
+  "dev_audio.game_sfx_desc": "Plays sound effects during built-in on-device games.",
   "dev_audio.vfm_desc":
     "Updates this roaming Device's Home Assistant Area when BLE presence settles in a new Area, so Area-less voice commands target where you are.",
   "dev_audio.vfm_delay_label": "Voice Follows Me delay",
@@ -1659,9 +1713,8 @@ export const EN_STRINGS = {
   "dev_audio.ww_sensitivity_summary": "Wake word sensitivity (per model)",
   "dev_audio.ww_active_chip": "Active",
   "dev_audio.ww_sensitivity_hint":
-    "Higher probability cutoffs require stronger confidence and reduce false wakes (254 / 0.996 is strictest). Presets match Home Assistant Voice PE and automatically relax for Okay Nabu, Hey Jarvis, and Hey Mycroft when Home Assistant's server-side wake word verification is active.",
-  "dev_audio.ww_cutoff_desc":
-    "Quantized probability cutoff (77 to 254; higher is less sensitive).",
+    "Stricter presets reduce false wakes and automatically relax when Home Assistant's server-side wake word verification is active.",
+  "dev_audio.ww_cutoff_desc": "Detection threshold (77–254; higher reduces false wakes).",
   "dev_audio.default_speaker_label": "Default music speaker",
   "dev_audio.default_speaker_desc":
     "Speaker the Music app controls on startup and wake. Alarms, timers, chimes, and Assist replies always use the built-in speaker.",
@@ -1672,7 +1725,7 @@ export const EN_STRINGS = {
   "dev_audio.ma_player_manual_desc":
     "Manual pairing override: {entity}. Select Automatic match to resume auto-detection.",
   "dev_audio.ma_source_sendspin": "Sendspin",
-  "dev_audio.ma_source_device_registry": "Device Registry",
+  "dev_audio.ma_source_device_registry": "Device registry",
   "dev_audio.ma_source_mac": "MAC address",
   "dev_audio.ma_source_model": "Hardware model",
   "dev_audio.ma_source_direct": "Music Assistant",
@@ -1685,18 +1738,39 @@ export const EN_STRINGS = {
   // Device -> Power (D-027 / D-068 / D-091)
   "dev_power.card_sleep_wake": "Sleep & wake",
   "dev_power.idle_screen_timeout_label": "Idle screen timeout",
+  "dev_power.tap_to_wake_desc": "Wakes the screen when you tap the display.",
+  "dev_power.pickup_to_wake_desc":
+    "Wakes the screen automatically when you pick up this Device.",
+  "dev_power.battery_screen_timeout_desc":
+    "Turns off the screen on battery while staying connected to Wi-Fi.",
+  "dev_power.docked_idle_timeout_desc":
+    "Idle time before the screensaver starts while plugged in.",
+  "dev_power.idle_screen_timeout_desc": "Idle time before the screensaver starts.",
+  "dev_power.battery_hibernate_timeout_desc":
+    "Deep-sleeps on battery to save power; press the button to wake.",
   "dev_power.card_power_battery": "Power & battery",
   "dev_power.card_dnd_notifications": "Do not disturb & notifications",
   "dev_power.card_dnd_notifications_subtitle":
     "Controls whether incoming alerts wake the screen or bypass Do not disturb.",
+  "dev_power.do_not_disturb_desc":
+    "Silences chimes and popups; alarms and timers stay audible.",
   "dev_power.card_bedtime": "Bedtime mode",
   "dev_power.card_bedtime_subtitle":
     "Turns off or dims the display overnight, optionally mutes wake word, and silences non-critical chimes.",
+  "dev_power.bedtime_mode_desc":
+    "Turns Bedtime mode on now until switched off or the schedule ends.",
+  "dev_power.bedtime_schedule_desc":
+    "Turns Bedtime mode on and off automatically at scheduled hours.",
+  "dev_power.bedtime_idle_display_desc":
+    "What the screen shows while idle during Bedtime mode.",
   "dev_power.empty": "No sleep or bedtime settings reported by this Device.",
 
   // Device -> Presence (D-032 / D-066)
   "dev_presence.card_area_tracking": "Area tracking",
   "dev_presence.card_ble_identity": "BLE identity",
+  "dev_presence.open_area_presence": "Areas & presence",
+  "dev_presence.ble_beacon_mode_desc":
+    "When this Device broadcasts its Bluetooth beacon for Area tracking (Always uses more battery).",
   "dev_presence.track_ble_label": "Track Area with BLE proxies",
   "dev_presence.track_ble_desc":
     "Uses Home Assistant Area-assigned Bluetooth proxies to locate this Device automatically. Turn off to pin it to one assigned Area.",
@@ -1714,13 +1788,15 @@ export const EN_STRINGS = {
     "AA:BB:CC:DD:EE:FF or device_tracker.phone_ble",
   "dev_presence.target_addr_help":
     "Leave blank on Latter displays to track their built-in BLE beacon MAC automatically.",
+  "dev_presence.target_addr_help_ble_tag":
+    "Static Bluetooth MAC address, iBeacon UUID (with optional major:minor), or Home Assistant tracker entity.",
   "dev_presence.ref_power_label": "Reference power (1 meter)",
   "dev_presence.ref_power_placeholder_detected": "Auto ({dbm} dBm)",
   "dev_presence.ref_power_help":
     "Leave blank to use auto-detected beacon power in dBm, or enter -90 to -30 dBm to calibrate this Device.",
   "dev_presence.companion_low_title": "Companion App low-power beacon detected",
   "dev_presence.companion_low_body":
-    "This phone is advertising at {txPower} power{modeSuffix}.{refSuffix} Setting Transmit Power to Medium or High and Advertise Mode to Balanced in the Home Assistant Companion App improves multi-Area accuracy through walls.",
+    "Advertising at {txPower} power{modeSuffix}.{refSuffix} Set Transmit Power to Medium or High and Advertise Mode to Balanced in the Companion App for better multi-Area accuracy.",
   "dev_presence.companion_mode_suffix": " ({mode} mode)",
   "dev_presence.companion_ref_suffix":
     " Latter automatically compensates its 1 m reference power ({dbm} dBm).",
@@ -1731,7 +1807,7 @@ export const EN_STRINGS = {
   "dev_presence.system_default_placeholder": "System default ({val})",
   "dev_presence.override_attenuation_label": "Wall signal drop-off",
   "dev_presence.override_attenuation_help":
-    "Leave blank to inherit the System setting ({val}), or enter 1.5 to 4.5 for this Device.",
+    "Leave blank to inherit the System setting ({val}), or enter 1.5 to 4.5 (higher = stronger wall loss; default 2.2).",
   "dev_presence.override_max_radius_label": "Maximum Area radius (m)",
   "dev_presence.override_max_radius_ft_label": "Maximum Area radius (ft)",
   "dev_presence.override_max_radius_help":
@@ -1761,17 +1837,18 @@ export const EN_STRINGS = {
   "dev_tools.backup_row_desc":
     "Downloads this Device's Latter configuration and settings as JSON.",
   "dev_tools.perimeter_subtitle":
-    "Governs perimeter opening actions, on-device settings access, and this Device's security PIN.",
+    "Protects unlocking doors, opening garages, disarming alarms, and on-device settings.",
   "dev_tools.pin_policy_desc_prefix":
     "Auto requires a PIN on stationary wall panels when configured and allows roaming personal Devices. Effective policy:",
   "dev_tools.security_pin_label": "Security PIN",
   "dev_tools.security_pin_desc":
-    "Optional 4-to-12-digit Device PIN override verified by Home Assistant for perimeter actions and on-device settings access. Never shown again after saving.",
+    "Optional 4-to-12-digit Device PIN override for locks, garages, alarms, and on-device settings. Never shown again after saving.",
   "dev_tools.pin_placeholder_replace": "Enter new PIN to replace…",
   "dev_tools.pin_placeholder_new": "4 to 12 digits",
   "dev_tools.save_pin": "Save PIN",
   "dev_tools.clear_pin": "Clear PIN",
   "dev_tools.manage_system_pin": "Manage System PIN",
+  "dev_tools.set_system_pin": "Set System PIN",
   "dev_tools.reconfigure_in_ha": "Reconfigure in Home Assistant",
   "dev_tools.reset_defaults_label": "Reset to defaults",
   "dev_tools.reset_defaults_desc":
@@ -1779,6 +1856,8 @@ export const EN_STRINGS = {
   "dev_tools.remove_device_label": "Remove Device",
   "dev_tools.remove_device_desc":
     "Removes this Device from Latter. Your ESPHome device stays in Home Assistant.",
+  "dev_tools.remove_ble_tag_desc":
+    "Removes this BLE tag from Latter and stops Area tracking.",
   "dev_tools.telem_uptime": "Session uptime",
   "dev_tools.profiler_label": "Telemetry profiler",
   "dev_tools.profiler_desc":
@@ -1827,7 +1906,7 @@ export const EN_STRINGS = {
   "presence_sys.signature_capture_failed": "Signature capture failed",
   "presence_sys.signature_cleared": "Cleared Area signature",
   "presence_sys.signature_clear_failed": "Could not clear Area signature",
-  "presence_sys.area_fusion_failed": "Could not update Area fusion",
+  "presence_sys.area_fusion_failed": "Could not update Area presence settings",
   "presence_sys.area_lux_failed": "Could not update Area ambient light",
   "presence_sys.calibrate_lux_failed": "Could not calibrate Area ambient light",
   "dev_actions.unsupported_action": "Unsupported Device action: {action}",
@@ -1844,6 +1923,7 @@ export const EN_STRINGS = {
   "groups.created_toast": "Created group \"{name}\"",
   "groups.create_failed": "Could not create Device group",
   "groups.choose_device_first": "Choose a Device first",
+  "groups.saved_from_device": "Saved from {device}",
   "groups.saved_custom_toast": "Saved custom group \"{name}\"",
   "groups.save_custom_failed": "Could not save custom Device group",
   "groups.deleted_toast": "Deleted Device group",
@@ -1863,7 +1943,7 @@ export const EN_STRINGS = {
   "photos.delete_collection_failed": "Could not delete collection",
   "photos.delete_photo_failed": "Could not delete photo",
   "photos.bulk_update_failed": "Could not update selected photos",
-  "photos.pool_update_failed": "Could not update photo pool",
+  "photos.pool_update_failed": "Could not update photo selection",
   "media_import.default_root": "Media",
   "media_import.batch_limit_error": "At most {max} photos can be imported per batch",
   "media_import.batch_limit_selected": "Selected the first {max} photos (batch limit)",
@@ -1881,7 +1961,7 @@ export const EN_STRINGS = {
   "security.pin_save_failed": "Could not save security PIN",
   "security.pin_cleared": "Cleared security PIN",
   "security.pin_clear_failed": "Could not clear security PIN",
-  "security.signing_key_rotated": "Rotated HTTP resource signing key",
+  "security.signing_key_rotated": "Rotated media link signing key",
   "security.signing_key_rotate_failed": "Could not rotate signing key",
   "support.diagnostics_unavailable": "Diagnostics entry ID is not available",
   "support.diagnostics_failed": "Could not download diagnostics",
@@ -1898,27 +1978,63 @@ export const EN_STRINGS = {
   "discovered.add_ble_failed": "Could not add BLE tag",
   "discovered.add_ble_missing_fields": "Enter both a name and a Bluetooth address or entity",
   "tools.checking_updates": "Checking firmware updates…",
-  "tools.updates_available_toast": "{available} firmware update(s) available across {checked} checked Device(s)",
-  "tools.updates_up_to_date_toast": "Checked {checked} Device(s) — all firmware is up to date",
+  "tools.checked_devices_one": "1 checked Device",
+  "tools.checked_devices_many": "{count} checked Devices",
+  "tools.updates_available_one_toast":
+    "1 firmware update available across {checkedDevices}",
+  "tools.updates_available_many_toast":
+    "{available} firmware updates available across {checkedDevices}",
+  "tools.updates_up_to_date_one_toast":
+    "Checked 1 Device — firmware is up to date",
+  "tools.updates_up_to_date_many_toast":
+    "Checked {checked} Devices — all firmware is up to date",
   "tools.updates_finished": "Firmware update check finished",
   "tools.updates_failed": "Firmware update check failed",
   "tools.enter_message_error": "Enter a message",
   "tools.enter_title_error": "Enter a notification title",
-  "tools.notification_sent": "Sent notification",
-  "tools.broadcast_sent": "Broadcast announcement sent",
-  "tools.announcement_failed": "Could not send announcement",
+  "tools.notification_sent": "Screen notification sent",
+  "tools.broadcast_sent": "Voice broadcast sent",
+  "tools.announcement_failed": "Could not send message",
   "tools.downloaded_system_backup": "Downloaded the System backup",
   "tools.downloaded_device_backup": "Downloaded the Device backup",
   "tools.backup_export_failed": "Backup export failed",
   "tools.choose_backup_file": "Choose a JSON backup file first",
+  "tools.backup_invalid_json":
+    "Could not read this backup file. Make sure you selected a valid Latter JSON backup.",
+  "tools.backup_invalid_scope":
+    "This file does not appear to be a Latter System or Device backup.",
   "tools.choose_restore_device": "Choose the Device to restore this Device backup onto",
   "tools.restored_device_backup": "Restored the Device backup",
   "tools.restored_system_backup": "Restored the System backup",
   "tools.backup_restore_failed": "Backup restore failed",
+  "tools.logs_empty": "No events logged yet.",
   "tools.logs_copied": "Copied logs to clipboard",
   "tools.logs_copy_failed": "Could not copy logs",
   "tools.logs_cleared": "Cleared internal logs",
   "tools.logs_clear_failed": "Could not clear logs",
+
+  // WebSocket & multipart upload client errors (`src/api/ws-client.ts`)
+  "ws.action_failed": "Action failed",
+  "ws.timeout":
+    "Request timed out — check your Home Assistant connection and try again.",
+  "ws.connection_not_ready": "Home Assistant connection is not ready",
+  "ws.connection_unavailable": "Home Assistant WebSocket connection is unavailable",
+  "ws.unknown_system_command": "Unknown System command: {cmd}",
+  "ws.unknown_device_command": "Unknown Device command: {cmd}",
+  "ws.contract_command_missing":
+    "Command {cmd} is not supported by this Studio revision",
+  "ws.choose_device_first": "Choose a Device first",
+  "ws.choose_device_export": "Choose a Device to export",
+  "ws.choose_device_restore": "Choose the Device to restore this backup onto",
+  "ws.sign_path_failed": "Could not sign Home Assistant path",
+  "ws.auth_not_ready": "Home Assistant authentication session is not ready",
+  "ws.access_token_unavailable": "Home Assistant access token is unavailable",
+  "ws.upload_choose_file": "Choose an image file first",
+  "ws.upload_too_large": "Photo must be 15 MB or smaller",
+  "ws.upload_canceled": "Photo upload was canceled",
+  "ws.upload_network_error": "Network error while uploading photo",
+  "ws.upload_timed_out": "Photo upload timed out",
+  "ws.upload_http_error": "Photo upload failed (HTTP {status})",
 
   // Shortcut entity domains & actions
   "sc_domain.alarm_control_panel": "Security alarm",
@@ -2039,7 +2155,7 @@ export const PREF_LABELS: Readonly<Record<string, string>> = {
   night_start_hour: "Night start hour",
   accent_color: "Accent color",
   glass_style: "Glass style",
-  wallpaper_scrim: "Wallpaper scrim",
+  wallpaper_scrim: "Wallpaper dimming",
   va_visual_profile: "Visual profile",
   home_screen_enabled: "Enable Home screen",
   start_screen: "Start screen",
@@ -2095,17 +2211,17 @@ export const PREF_LABELS: Readonly<Record<string, string>> = {
   camera_hud_timeout: "Overlay auto-hide",
   camera_doorbell_popup: "Doorbell ring popup",
   // Non-pref group & Device config keys
-  native_ble_tracking: "BLE Area tracking",
+  native_ble_tracking: "Track Area with BLE proxies",
   ble_auto_switch: "Auto-switch active Area",
   sync_device_area: "Voice Follows Me",
-  area_follow_dwell_s: "Area follow dwell",
+  area_follow_dwell_s: "Voice Follows Me delay",
   area_handoff: "Media Area handoff",
-  security_pin_policy: "Perimeter security policy",
+  security_pin_policy: "Entry & security policy",
   wallpaper_mode: "Wallpaper mode",
   wallpaper_source: "Wallpaper",
   wallpaper_collection: "Wallpaper collection",
   wallpaper_cycle_minutes: "Wallpaper rotation",
-  screensaver_photo_mode: "Photo frame pool",
+  screensaver_photo_mode: "Photo frame source",
   screensaver_photo_source: "Photo frame photo",
   screensaver_photo_collection: "Photo frame collection",
   screensaver_cycle_minutes: "Photo frame rotation",
@@ -2186,14 +2302,14 @@ export const PREF_OPTION_LABELS: Readonly<Record<string, string>> = {
   // Home, start screen, clock & calendar
   Home: "Home",
   Pinned: "Pinned",
-  "Time App": "Time app",
+  "Time App": "Time",
   Calendar: "Calendar",
   "Clock Face": "Clock face",
-  Media: "Media",
+  Media: "Music",
   "Home Hub": "Home hub",
-  "Area Controls": "Area controls",
+  "Area Controls": "Area control",
   Remote: "Remote",
-  Weather: "Weather",
+  Weather: "Sky & weather",
   Cameras: "Cameras",
   Games: "Games",
   Tools: "Tools",

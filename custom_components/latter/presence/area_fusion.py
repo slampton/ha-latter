@@ -262,13 +262,44 @@ def discover_area_fusion_sensors(
 
 
 def area_fusion_sensor_choices(
-    hass: HomeAssistant, area_id: str
+    hass: HomeAssistant,
+    area_id: str,
+    *,
+    discovered_available: list[dict[str, str]] | None = None,
+    configured_sensors: list[str] | None = None,
 ) -> list[dict[str, Any]]:
     """Return occupancy, motion, door, and opt-in untyped `binary_sensor`s assigned to `area_id`."""
-    choices: list[dict[str, Any]] = list(discover_area_fusion_sensors(hass, area_id)[4])
-    seen = {str(item["entity_id"]) for item in choices}
     ent_reg = er.async_get(hass)
-    for eid in _area_candidate_binary_sensors(hass, area_id):
+    area_candidates = _area_candidate_binary_sensors(hass, area_id)
+    if discovered_available is None:
+        choices: list[dict[str, Any]] = list(
+            discover_area_fusion_sensors(hass, area_id)[4]
+        )
+    elif configured_sensors:
+        candidate_set = set(area_candidates)
+        explicit_set = {
+            str(s).strip()
+            for s in configured_sensors
+            if str(s or "").strip().startswith("binary_sensor.")
+        }
+        choices = [
+            dict(item)
+            for item in discovered_available
+            if item["entity_id"] in candidate_set
+            and (
+                item["entity_id"] not in explicit_set
+                or _resolve_sensor_device_class(
+                    ent_reg.async_get(item["entity_id"]),
+                    hass.states.get(item["entity_id"]),
+                )
+                in FUSION_DEVICE_CLASSES
+            )
+        ]
+    else:
+        choices = [dict(item) for item in discovered_available]
+
+    seen = {str(item["entity_id"]) for item in choices}
+    for eid in area_candidates:
         if eid in seen:
             continue
         entry = ent_reg.async_get(eid)

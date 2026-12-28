@@ -1,5 +1,5 @@
 /**
- * `STUDIO_REV = 76` `StudioStatePayload` Builder for Playwright E2E.
+ * `STUDIO_REV = 86` `StudioStatePayload` Builder for Playwright E2E.
  *
  * Separated from `studio-fixtures.ts` to keep fixture definitions and payload assembly modular.
  */
@@ -101,11 +101,25 @@ function buildSystemControls(hub: MockHubState): SharedControlItem[] {
   ];
 }
 
+export interface BuildPayloadOptions {
+  includeLogs?: boolean;
+  includeCatalog?: boolean;
+  includeDiscoveredBle?: boolean;
+  sections?: readonly string[];
+}
+
 export function buildPayloadFromHub(
   hub: MockHubState,
   requestedSubentryId?: string | null,
-  includeLogs = false,
+  includeLogsOrOpts: boolean | BuildPayloadOptions = false,
 ): StudioStatePayload {
+  const opts: BuildPayloadOptions =
+    typeof includeLogsOrOpts === "boolean"
+      ? { includeLogs: includeLogsOrOpts }
+      : includeLogsOrOpts;
+  const includeLogs = Boolean(opts.includeLogs || opts.sections?.includes("system_log"));
+  const includeCatalog = opts.includeCatalog !== false;
+  const includeDiscoveredBle = opts.includeDiscoveredBle !== false;
   const activeId =
     requestedSubentryId && hub.devices[requestedSubentryId]
       ? requestedSubentryId
@@ -116,9 +130,16 @@ export function buildPayloadFromHub(
     .filter((d): d is MockDeviceRecord => Boolean(d))
     .map((d) => {
       const winRow = (d.entry.ble_survey_rows || []).find((r) => r.is_winner);
+      const pinnedCount =
+        d.entry.kind === "ble_tag"
+          ? 0
+          : Array.isArray(d.config.pinned_items)
+            ? d.config.pinned_items.length
+            : 0;
       return {
         ...structuredClone(d.entry),
         device_config_rev: d.deviceConfigRev,
+        pinned_count: pinnedCount,
         ble_winning_rssi:
           winRow && typeof winRow.effective_rssi === "number"
             ? Math.round(winRow.effective_rssi)
@@ -129,7 +150,7 @@ export function buildPayloadFromHub(
       };
     });
 
-  return {
+  const fullPayload: StudioStatePayload = {
     type: "state",
     subentry_id: rec ? activeId : "",
     title: rec ? rec.entry.title : "",
@@ -356,7 +377,7 @@ export function buildPayloadFromHub(
             },
           ],
     speaker_volume:
-      !rec || rec.entry.kind === "ble_tag"
+      !rec || rec.entry.kind === "ble_tag" || rec.speakerless
         ? null
         : {
             entity_id: `media_player.${rec.nodeName}_media_player`,
@@ -430,4 +451,37 @@ export function buildPayloadFromHub(
           area_presence_grid: structuredClone(hub.areaPresence),
         },
   };
+
+  if (opts.sections && opts.sections.length > 0) {
+    const partial: Record<string, unknown> = {
+      type: "state",
+      partial_sections: true,
+      subentry_id: fullPayload.subentry_id,
+      version: fullPayload.version,
+      studio_rev: fullPayload.studio_rev,
+      system_config_rev: fullPayload.system_config_rev,
+      device_config_rev: fullPayload.device_config_rev,
+    };
+    const secSet = new Set(opts.sections);
+    if (secSet.has("system_log")) partial.internal_logs = fullPayload.internal_logs;
+    if (secSet.has("discovered_ble_devices")) {
+      partial.discovered_ble_devices = fullPayload.discovered_ble_devices ?? [];
+    }
+    if (secSet.has("discovered_latter_devices")) {
+      partial.discovered_latter_devices = fullPayload.discovered_latter_devices;
+    }
+    if (secSet.has("ignored_latter_devices")) {
+      partial.ignored_latter_devices = fullPayload.ignored_latter_devices;
+    }
+    return partial as unknown as StudioStatePayload;
+  }
+
+  if (!includeCatalog) {
+    delete (fullPayload as unknown as Record<string, unknown>).catalog;
+  }
+  if (!includeDiscoveredBle) {
+    delete (fullPayload as unknown as Record<string, unknown>).discovered_ble_devices;
+  }
+
+  return fullPayload;
 }

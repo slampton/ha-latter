@@ -358,7 +358,11 @@ async def test_wallpaper_upload_rbac_limits_and_proxy_views(
     body_dev = json.loads(r_200_lib.body.decode("utf-8"))
     assert body_dev["ok"] is True
     assert "wallpapers" not in body_dev
-    assert isinstance(body_dev["system_wallpapers"], list)
+    assert "system_wallpapers" not in body_dev
+    assert body_dev["id"] == body_dev["photo_id"]
+    assert isinstance(body_dev["wallpaper_token"], int)
+    assert body_dev["photo"]["orig_url"]
+    assert body_dev["photo"]["thumb_url"]
     uploaded_src = body_dev["photo_id"]
     assert uploaded_src.startswith("photo:")
     assert body_dev["photo"]["name"] == "Golden Sunset"

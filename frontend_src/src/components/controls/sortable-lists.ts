@@ -6,6 +6,13 @@
 import { t } from "../../i18n/index.js";
 import { html, live, nothing, repeat, type TemplateResult } from "../../lib/lit.js";
 
+interface SnapshottedDragItem {
+  el: HTMLElement;
+  idx: number;
+  midX: number;
+  midY: number;
+}
+
 interface ActiveDragSession {
   listId: string;
   pointerId: number;
@@ -13,6 +20,14 @@ interface ActiveDragSession {
   fromIndex: number;
   overIndex: number;
   insertAfter: boolean;
+  isRtl: boolean;
+  itemRects: SnapshottedDragItem[];
+  rafId: number | null;
+  pendingX: number;
+  pendingY: number;
+  hasPendingMove: boolean;
+  lastMarkedRow: HTMLElement | null;
+  lastMarkedAfter: boolean;
   listEl?: HTMLElement | null;
   handleEl?: HTMLElement | null;
   onKeyCancel?: (ev: KeyboardEvent) => void;
@@ -22,8 +37,57 @@ let activeDrag: ActiveDragSession | null = null;
 const SORTABLE_LIVE_STATUS = new Map<string, string>();
 
 function detachDragKeyCancel(session: ActiveDragSession | null): void {
+  if (session?.rafId !== null && session?.rafId !== undefined && typeof cancelAnimationFrame === "function") {
+    cancelAnimationFrame(session.rafId);
+    session.rafId = null;
+  }
   if (session?.onKeyCancel && typeof globalThis.removeEventListener === "function") {
     globalThis.removeEventListener("keydown", session.onKeyCancel, true);
+  }
+}
+
+function applyDragHitTest(session: ActiveDragSession, clientX: number, clientY: number): void {
+  session.hasPendingMove = false;
+  if (!session.itemRects.length) return;
+
+  let bestRow: HTMLElement | null = null;
+  let bestIdx = session.fromIndex;
+  let bestDist = Infinity;
+  let bestAfter = false;
+
+  for (const item of session.itemRects) {
+    if (session.orientation === "vertical") {
+      const dist = Math.abs(clientY - item.midY);
+      if (dist < bestDist) {
+        bestDist = dist;
+        bestRow = item.el;
+        bestIdx = item.idx;
+        bestAfter = clientY > item.midY;
+      }
+    } else {
+      const dist = Math.hypot(clientX - item.midX, (clientY - item.midY) * 1.5);
+      if (dist < bestDist) {
+        bestDist = dist;
+        bestRow = item.el;
+        bestIdx = item.idx;
+        bestAfter = session.isRtl ? clientX < item.midX : clientX > item.midX;
+      }
+    }
+  }
+
+  session.overIndex = bestIdx;
+  session.insertAfter = bestAfter;
+
+  const markRow = bestRow && bestIdx !== session.fromIndex ? bestRow : null;
+  if (markRow !== session.lastMarkedRow || bestAfter !== session.lastMarkedAfter) {
+    if (session.lastMarkedRow) {
+      session.lastMarkedRow.classList.remove("drag-over-before", "drag-over-after");
+    }
+    if (markRow) {
+      markRow.classList.add(bestAfter ? "drag-over-after" : "drag-over-before");
+    }
+    session.lastMarkedRow = markRow;
+    session.lastMarkedAfter = bestAfter;
   }
 }
 
@@ -144,6 +208,25 @@ function attachDragHandleHandlers(opts: {
     if (typeof globalThis.addEventListener === "function") {
       globalThis.addEventListener("keydown", onKeyCancel, true);
     }
+    const rows = Array.from(listEl.querySelectorAll<HTMLElement>(":scope > [data-sortable-index]"));
+    const itemRects: SnapshottedDragItem[] = [];
+    for (const r of rows) {
+      const rIdx = Number(r.dataset.sortableIndex);
+      if (!Number.isFinite(rIdx)) continue;
+      const rect = r.getBoundingClientRect();
+      if (!rect.width && !rect.height) continue;
+      itemRects.push({
+        el: r,
+        idx: rIdx,
+        midX: rect.left + rect.width / 2,
+        midY: rect.top + rect.height / 2,
+      });
+    }
+    const isRtl =
+      opts.orientation === "horizontal" &&
+      typeof getComputedStyle === "function" &&
+      getComputedStyle(listEl).direction === "rtl";
+
     activeDrag = {
       listId: opts.listId,
       pointerId: ev.pointerId,
@@ -151,6 +234,14 @@ function attachDragHandleHandlers(opts: {
       fromIndex: opts.idx,
       overIndex: opts.idx,
       insertAfter: false,
+      isRtl,
+      itemRects,
+      rafId: null,
+      pendingX: ev.clientX,
+      pendingY: ev.clientY,
+      hasPendingMove: false,
+      lastMarkedRow: null,
+      lastMarkedAfter: false,
       listEl,
       handleEl: handle,
       onKeyCancel,
@@ -163,57 +254,21 @@ function attachDragHandleHandlers(opts: {
     if (!activeDrag || activeDrag.listId !== opts.listId || activeDrag.pointerId !== ev.pointerId) {
       return;
     }
-    const handle = ev.currentTarget as HTMLElement;
-    const listEl = handle.closest("[data-sortable-list]") as HTMLElement | null;
-    if (!listEl) return;
-
-    const rows = Array.from(listEl.querySelectorAll<HTMLElement>(":scope > [data-sortable-index]"));
-    if (!rows.length) return;
-
-    const isRtl =
-      opts.orientation === "horizontal" &&
-      typeof getComputedStyle === "function" &&
-      getComputedStyle(listEl).direction === "rtl";
-
-    let bestRow: HTMLElement | null = null;
-    let bestIdx = activeDrag.fromIndex;
-    let bestDist = Infinity;
-    let bestAfter = false;
-
-    for (const r of rows) {
-      const rIdx = Number(r.dataset.sortableIndex);
-      if (!Number.isFinite(rIdx)) continue;
-      const rect = r.getBoundingClientRect();
-      if (!rect.width && !rect.height) continue;
-      if (opts.orientation === "vertical") {
-        const midY = rect.top + rect.height / 2;
-        const dist = Math.abs(ev.clientY - midY);
-        if (dist < bestDist) {
-          bestDist = dist;
-          bestRow = r;
-          bestIdx = rIdx;
-          bestAfter = ev.clientY > midY;
-        }
-      } else {
-        const midX = rect.left + rect.width / 2;
-        const midY = rect.top + rect.height / 2;
-        const dist = Math.hypot(ev.clientX - midX, (ev.clientY - midY) * 1.5);
-        if (dist < bestDist) {
-          bestDist = dist;
-          bestRow = r;
-          bestIdx = rIdx;
-          bestAfter = isRtl ? ev.clientX < midX : ev.clientX > midX;
-        }
-      }
+    const session = activeDrag;
+    session.pendingX = ev.clientX;
+    session.pendingY = ev.clientY;
+    session.hasPendingMove = true;
+    if (typeof requestAnimationFrame !== "function") {
+      applyDragHitTest(session, session.pendingX, session.pendingY);
+      return;
     }
-
-    activeDrag.overIndex = bestIdx;
-    activeDrag.insertAfter = bestAfter;
-    for (const r of rows) {
-      r.classList.remove("drag-over-before", "drag-over-after");
-    }
-    if (bestRow && bestIdx !== activeDrag.fromIndex) {
-      bestRow.classList.add(bestAfter ? "drag-over-after" : "drag-over-before");
+    if (session.rafId === null) {
+      session.rafId = requestAnimationFrame(() => {
+        session.rafId = null;
+        if (activeDrag === session && session.hasPendingMove) {
+          applyDragHitTest(session, session.pendingX, session.pendingY);
+        }
+      });
     }
   };
 
@@ -222,6 +277,9 @@ function attachDragHandleHandlers(opts: {
       return;
     }
     const session = activeDrag;
+    if (!cancelled && session.hasPendingMove) {
+      applyDragHitTest(session, session.pendingX, session.pendingY);
+    }
     activeDrag = null;
     detachDragKeyCancel(session);
     const handle = ev.currentTarget as HTMLElement;

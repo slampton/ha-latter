@@ -20,7 +20,7 @@ from typing import TYPE_CHECKING, Any, Final
 from PIL import Image
 
 from ..media_cache import (
-    TRANSCODE_SEMAPHORE,
+    WALLPAPER_TRANSCODE_SEMAPHORE,
     evict_wallpaper_lru_cache,
     exif_transpose_if_needed,
     flatten_image_to_rgb,
@@ -189,9 +189,13 @@ def _parse_indexed_photo_entry(
 
 def _adopt_orphan_original(pid: str, file_path: Path) -> PhotoRecord | None:
     try:
+        size_bytes = file_path.stat().st_size
+        if size_bytes <= 0 or size_bytes > MAX_WALLPAPER_UPLOAD_BYTES:
+            return None
         raw_b = file_path.read_bytes()
         sha = hashlib.sha256(raw_b).hexdigest()
         with Image.open(io.BytesIO(raw_b)) as im:
+            validate_pil_image_dimensions(im)
             w, h = im.size
     except Exception:  # noqa: BLE001
         return None
@@ -326,28 +330,39 @@ def commit_snapshot_locked(root: Path, new_snap: PhotoLibrarySnapshot) -> None:
     _LOADED_WALLPAPER_ROOT = root.resolve()
 
 
+def _encode_opened_original_image(img: Image.Image) -> tuple[bytes, int, int]:
+    """Validate, EXIF-transpose, downscale to `<= 1600 px` long edge, and encode Baseline JPEG."""
+    validate_pil_image_dimensions(img)
+    if img.format == "JPEG":
+        draft_dim = MAX_ORIGINAL_LONG_EDGE * 2
+        img.draft("RGB", (draft_dim, draft_dim))
+    rgb = flatten_image_to_rgb(exif_transpose_if_needed(img))
+    w, h = rgb.size
+    if w <= 0 or h <= 0:
+        raise ValueError("Invalid image dimensions")
+    long_edge = max(w, h)
+    if long_edge > MAX_ORIGINAL_LONG_EDGE:
+        scale = float(MAX_ORIGINAL_LONG_EDGE) / float(long_edge)
+        rgb = rgb.resize(
+            (max(1, round(w * scale)), max(1, round(h * scale))),
+            resample=Image.Resampling.LANCZOS,
+        )
+        w, h = rgb.size
+    out = io.BytesIO()
+    rgb.save(out, format="JPEG", quality=_ORIGINAL_JPEG_QUALITY, optimize=True, progressive=False)
+    return out.getvalue(), w, h
+
+
 def encode_original_jpeg(raw_bytes: bytes) -> tuple[bytes, int, int]:
     """Decode, EXIF-transpose, downscale to `<= 1600 px` long edge, and encode Baseline JPEG outside lock."""
-    with TRANSCODE_SEMAPHORE, Image.open(io.BytesIO(raw_bytes)) as img:
-        validate_pil_image_dimensions(img)
-        if img.format == "JPEG":
-            draft_dim = MAX_ORIGINAL_LONG_EDGE * 2
-            img.draft("RGB", (draft_dim, draft_dim))
-        rgb = flatten_image_to_rgb(exif_transpose_if_needed(img))
-        w, h = rgb.size
-        if w <= 0 or h <= 0:
-            raise ValueError("Invalid image dimensions")
-        long_edge = max(w, h)
-        if long_edge > MAX_ORIGINAL_LONG_EDGE:
-            scale = float(MAX_ORIGINAL_LONG_EDGE) / float(long_edge)
-            rgb = rgb.resize(
-                (max(1, round(w * scale)), max(1, round(h * scale))),
-                resample=Image.Resampling.LANCZOS,
-            )
-            w, h = rgb.size
-        out = io.BytesIO()
-        rgb.save(out, format="JPEG", quality=_ORIGINAL_JPEG_QUALITY, optimize=True, progressive=False)
-        return out.getvalue(), w, h
+    with WALLPAPER_TRANSCODE_SEMAPHORE, Image.open(io.BytesIO(raw_bytes)) as img:
+        return _encode_opened_original_image(img)
+
+
+def encode_original_jpeg_file(file_path: Path) -> tuple[bytes, int, int]:
+    """Decode a photo from disk without buffering its raw bytes in RAM and encode Baseline JPEG."""
+    with WALLPAPER_TRANSCODE_SEMAPHORE, Image.open(file_path) as img:
+        return _encode_opened_original_image(img)
 
 
 def mint_unique_photo_id(stem_source: str, existing: Mapping[str, Any]) -> tuple[str, str]:
@@ -736,10 +751,11 @@ def delete_photo(hass: HomeAssistant, photo_id: str) -> bool:
     return bool(bulk_update_photos(hass, [photo_id], delete=True)["deleted_ids"])
 
 
-def save_uploaded_photo_bytes(
+def _commit_encoded_upload(
     hass: HomeAssistant,
     filename: str,
-    raw_bytes: bytes,
+    encoded: tuple[bytes, int, int],
+    content_sha256: str,
     *,
     crop_x: float = 0.5,
     crop_y: float = 0.5,
@@ -749,14 +765,8 @@ def save_uploaded_photo_bytes(
     source_kind: str = "upload",
     media_source_path: str = "",
 ) -> dict[str, Any]:
-    """Validate, EXIF-transpose, downscale to `<= 1600 px` outside lock, and save into the Photo Library."""
-    if not raw_bytes:
-        raise ValueError("Empty photo upload")
-    if len(raw_bytes) > MAX_WALLPAPER_UPLOAD_BYTES:
-        raise ValueError("Photo upload exceeds 15 MB limit")
-
-    content_sha256 = hashlib.sha256(raw_bytes).hexdigest()
-    jpeg_bytes, width, height = encode_original_jpeg(raw_bytes)
+    """Atomically write an already-encoded original JPEG into the Photo Library index."""
+    jpeg_bytes, width, height = encoded
     crop = normalize_crop(crop_x, crop_y, crop_zoom)
     display_name = clean_display_name(
         name, humanize_filename_stem(filename or "photo.jpg"), MAX_PHOTO_NAME_LEN
@@ -828,6 +838,86 @@ def save_uploaded_photo_bytes(
         "media_source_path": rec.media_source_path,
         "added_at": rec.added_at,
     }
+
+
+def _sha256_file_stream(file_path: Path) -> str:
+    hasher = hashlib.sha256()
+    with file_path.open("rb") as fh:
+        while chunk := fh.read(65536):
+            hasher.update(chunk)
+    return hasher.hexdigest()
+
+
+def save_uploaded_photo_file(
+    hass: HomeAssistant,
+    filename: str,
+    file_path: Path,
+    *,
+    crop_x: float = 0.5,
+    crop_y: float = 0.5,
+    crop_zoom: float = 1.0,
+    name: str | None = None,
+    collection_id: str | None = None,
+    source_kind: str = "upload",
+    media_source_path: str = "",
+) -> dict[str, Any]:
+    """Validate, stream-hash, decode from temp file without buffering raw bytes in RAM, and save."""
+    size_bytes = file_path.stat().st_size
+    if size_bytes <= 0:
+        raise ValueError("Empty photo upload")
+    if size_bytes > MAX_WALLPAPER_UPLOAD_BYTES:
+        raise ValueError("Photo upload exceeds 15 MB limit")
+    content_sha256 = _sha256_file_stream(file_path)
+    encoded = encode_original_jpeg_file(file_path)
+    return _commit_encoded_upload(
+        hass,
+        filename,
+        encoded,
+        content_sha256,
+        crop_x=crop_x,
+        crop_y=crop_y,
+        crop_zoom=crop_zoom,
+        name=name,
+        collection_id=collection_id,
+        source_kind=source_kind,
+        media_source_path=media_source_path,
+    )
+
+
+def save_uploaded_photo_bytes(
+    hass: HomeAssistant,
+    filename: str,
+    raw_bytes: bytes,
+    *,
+    crop_x: float = 0.5,
+    crop_y: float = 0.5,
+    crop_zoom: float = 1.0,
+    name: str | None = None,
+    collection_id: str | None = None,
+    source_kind: str = "upload",
+    media_source_path: str = "",
+) -> dict[str, Any]:
+    """Validate, EXIF-transpose, downscale to `<= 1600 px` outside lock, and save into the Photo Library."""
+    if not raw_bytes:
+        raise ValueError("Empty photo upload")
+    if len(raw_bytes) > MAX_WALLPAPER_UPLOAD_BYTES:
+        raise ValueError("Photo upload exceeds 15 MB limit")
+
+    content_sha256 = hashlib.sha256(raw_bytes).hexdigest()
+    encoded = encode_original_jpeg(raw_bytes)
+    return _commit_encoded_upload(
+        hass,
+        filename,
+        encoded,
+        content_sha256,
+        crop_x=crop_x,
+        crop_y=crop_y,
+        crop_zoom=crop_zoom,
+        name=name,
+        collection_id=collection_id,
+        source_kind=source_kind,
+        media_source_path=media_source_path,
+    )
 
 
 def export_photo_library_metadata(

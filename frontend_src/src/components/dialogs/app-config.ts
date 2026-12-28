@@ -42,7 +42,7 @@ import {
   renderSwitchRow,
 } from "../controls.js";
 import { renderPinnedGridEditor } from "./pinned-grid-editor.js";
-import { renderTimeAppConfigBody } from "./world-clocks.js";
+import { commitPendingWorldClock, renderTimeAppConfigBody } from "./world-clocks.js";
 
 export function buildOrderedPillItems(
   catalog: ReadonlyArray<CatalogItem>,
@@ -201,7 +201,7 @@ export function renderAppConfigModalBody(store: StudioStore): TemplateResult | t
       ${renderEditableSelectPref(
         store,
         "nav_bar_overflow",
-        "cfg-hh-nav_bar_overflow",
+        "cfg-modal-hh-nav_bar_overflow",
         caps,
         store.t("dialogs.nav_bar_overflow_desc"),
       )}
@@ -271,7 +271,7 @@ export function renderAppConfigModalBody(store: StudioStore): TemplateResult | t
     body = html`<div class="settings-list">
       ${sysCameras.length > 0
         ? renderSelectRow({
-            id: "cfg-camera_pinned_entity",
+            id: "cfg-modal-camera_pinned_entity",
             label: store.t("dialogs.camera_pinned_label"),
             description: store.t("dialogs.camera_pinned_desc"),
             value: pinnedCamera,
@@ -284,7 +284,7 @@ export function renderAppConfigModalBody(store: StudioStore): TemplateResult | t
         : nothing}
       ${defaultViewOptions.length > 0
         ? renderSelectRow({
-            id: "cfg-camera_default_view",
+            id: "cfg-modal-camera_default_view",
             label: store.tPrefLabel("camera_default_view"),
             description: store.t("dialogs.camera_default_view_desc"),
             value: curDefaultView === "Pinned" && !pinnedCamera ? "Grid" : curDefaultView,
@@ -297,34 +297,38 @@ export function renderAppConfigModalBody(store: StudioStore): TemplateResult | t
                   : store.tPrefOption("camera_default_view", opt),
             })),
             onChange: (val) =>
-              store.entity.stageDeviceSetting("camera_default_view", val, "cfg-camera_default_view"),
+              store.entity.stageDeviceSetting(
+                "camera_default_view",
+                val,
+                "cfg-modal-camera_default_view",
+              ),
           })
         : nothing}
       ${renderEditableSelectPref(
         store,
         "camera_framing",
-        "cfg-camera_framing",
+        "cfg-modal-camera_framing",
         caps,
         store.t("dialogs.camera_framing_desc"),
       )}
       ${renderEditableSelectPref(
         store,
         "camera_carousel_interval",
-        "cfg-camera_carousel_interval",
+        "cfg-modal-camera_carousel_interval",
         caps,
         store.t("dialogs.camera_carousel_interval_desc"),
       )}
       ${renderEditableSelectPref(
         store,
         "camera_stream_mode",
-        "cfg-camera_stream_mode",
+        "cfg-modal-camera_stream_mode",
         caps,
         store.t("dialogs.camera_stream_mode_desc"),
       )}
       ${renderEditableSelectPref(
         store,
         "camera_hud_timeout",
-        "cfg-camera_hud_timeout",
+        "cfg-modal-camera_hud_timeout",
         caps,
         store.t("dialogs.camera_hud_timeout_desc"),
       )}
@@ -332,7 +336,7 @@ export function renderAppConfigModalBody(store: StudioStore): TemplateResult | t
         ? renderEditableSelectPref(
             store,
             "camera_doorbell_popup",
-            "cfg-camera_doorbell_popup",
+            "cfg-modal-camera_doorbell_popup",
             caps,
             store.t("dialogs.camera_doorbell_popup_desc"),
           )
@@ -402,7 +406,7 @@ export function renderAppConfigModalBody(store: StudioStore): TemplateResult | t
       ${renderEditableSelectPref(
         store,
         "nav_bar_overflow",
-        "cfg-nav_bar_overflow",
+        "cfg-modal-nav_bar_overflow",
         caps,
         store.t("dialogs.nav_bar_overflow_desc"),
       )}
@@ -433,13 +437,17 @@ export function renderAppConfigModalBody(store: StudioStore): TemplateResult | t
         renderEditableSelectPref(
           store,
           k,
-          `cfg-${k}`,
+          `cfg-modal-${k}`,
           caps,
           k === "music_auto_open"
             ? store.t("dialogs.music_auto_open_desc")
             : k === "music_default_tab"
               ? store.t("dialogs.music_default_tab_desc")
-              : undefined,
+              : k === "album_art_style"
+                ? store.t("dialogs.music_album_art_style_desc")
+                : k === "music_overlay_style"
+                  ? store.t("dialogs.music_overlay_style_desc")
+                  : undefined,
         ),
       )}
     </div>`;
@@ -479,13 +487,17 @@ export function renderAppConfigModalBody(store: StudioStore): TemplateResult | t
     }
     body = html`<div class="settings-list">
       ${renderSelectRow({
-        id: "cfg-device_remote_group",
+        id: "cfg-modal-device_remote_group",
         label: store.t("dialogs.remote_group_label"),
         description: store.t("dialogs.remote_group_desc"),
         value: curRemoteMode,
         rawOptions: remoteModeOptions,
         onChange: (val) =>
-          store.entity.stageDeviceSetting("device_remote_group", val, "cfg-device_remote_group"),
+          store.entity.stageDeviceSetting(
+            "device_remote_group",
+            val,
+            "cfg-modal-device_remote_group",
+          ),
       })}
     </div>`;
     extraAction = html`<button
@@ -504,7 +516,7 @@ export function renderAppConfigModalBody(store: StudioStore): TemplateResult | t
     const weatherAppBgOn = parseBoolPref(weatherAppBgRaw, true);
     body = html`<div class="settings-list">
       ${renderSwitchRow({
-        id: "cfg-weather_app_background",
+        id: "cfg-modal-weather_app_background",
         label: store.t("dialogs.weather_bg_label"),
         description: store.t("dialogs.weather_bg_desc"),
         checked: weatherAppBgOn,
@@ -512,7 +524,7 @@ export function renderAppConfigModalBody(store: StudioStore): TemplateResult | t
           store.entity.stageDeviceSetting(
             "weather_app_background",
             checked,
-            "cfg-weather_app_background",
+            "cfg-modal-weather_app_background",
           ),
       })}
     </div>`;
@@ -539,10 +551,10 @@ export function renderAppConfigModalBody(store: StudioStore): TemplateResult | t
     const showAlarmRaw = store.entity.getPref("clock_show_alarm")?.value ?? cfg.clock_show_alarm;
     const showAlarmOn = parseBoolPref(showAlarmRaw, true);
     body = html`<div class="settings-list">
-      ${renderEditableSelectPref(store, "clock_face", "cfg-clock_face", caps)}
-      ${renderEditableSelectPref(store, "time_format", "cfg-time_format", caps)}
+      ${renderEditableSelectPref(store, "clock_face", "cfg-modal-clock_face", caps)}
+      ${renderEditableSelectPref(store, "time_format", "cfg-modal-time_format", caps)}
       ${renderSwitchRow({
-        id: "cfg-show_clock_seconds",
+        id: "cfg-modal-show_clock_seconds",
         label: store.tPrefLabel("show_clock_seconds"),
         description: store.t("dialogs.show_clock_seconds_desc"),
         checked: showSecOn,
@@ -550,11 +562,11 @@ export function renderAppConfigModalBody(store: StudioStore): TemplateResult | t
           store.entity.stageDeviceSetting(
             "show_clock_seconds",
             checked,
-            "cfg-show_clock_seconds",
+            "cfg-modal-show_clock_seconds",
           ),
       })}
       ${renderSwitchRow({
-        id: "cfg-clock_show_weather",
+        id: "cfg-modal-clock_show_weather",
         label: store.tPrefLabel("clock_show_weather"),
         description: store.t("dialogs.clock_show_weather_desc"),
         checked: showWeatherOn,
@@ -562,11 +574,11 @@ export function renderAppConfigModalBody(store: StudioStore): TemplateResult | t
           store.entity.stageDeviceSetting(
             "clock_show_weather",
             checked,
-            "cfg-clock_show_weather",
+            "cfg-modal-clock_show_weather",
           ),
       })}
       ${renderSwitchRow({
-        id: "cfg-clock_show_alarm",
+        id: "cfg-modal-clock_show_alarm",
         label: store.tPrefLabel("clock_show_alarm"),
         description: store.t("dialogs.clock_show_alarm_desc"),
         checked: showAlarmOn,
@@ -574,7 +586,7 @@ export function renderAppConfigModalBody(store: StudioStore): TemplateResult | t
           store.entity.stageDeviceSetting(
             "clock_show_alarm",
             checked,
-            "cfg-clock_show_alarm",
+            "cfg-modal-clock_show_alarm",
           ),
       })}
     </div>`;
@@ -602,12 +614,12 @@ export function renderAppConfigModalBody(store: StudioStore): TemplateResult | t
       ${renderEditableSelectPref(
         store,
         "calendar_default_tab",
-        "cfg-calendar_default_tab",
+        "cfg-modal-calendar_default_tab",
         caps,
         store.t("dialogs.calendar_default_tab_desc"),
       )}
       ${renderSelectRow({
-        id: "cfg-calendar_lookahead_days",
+        id: "cfg-modal-calendar_lookahead_days",
         label: store.t("dialogs.calendar_lookahead_label"),
         description: store.t("dialogs.calendar_lookahead_desc"),
         value: String(lookaheadDays),
@@ -621,11 +633,11 @@ export function renderAppConfigModalBody(store: StudioStore): TemplateResult | t
           store.entity.stageDeviceSetting(
             "calendar_lookahead_days",
             Number(val),
-            "cfg-calendar_lookahead_days",
+            "cfg-modal-calendar_lookahead_days",
           ),
       })}
       ${renderSelectRow({
-        id: "cfg-calendar_week_start",
+        id: "cfg-modal-calendar_week_start",
         label: store.t("dialogs.calendar_week_start_label"),
         description: store.t("dialogs.calendar_week_start_desc"),
         value: weekStartVal,
@@ -634,7 +646,11 @@ export function renderAppConfigModalBody(store: StudioStore): TemplateResult | t
           label: store.tPrefOption("calendar_week_start", opt),
         })),
         onChange: (val) =>
-          store.entity.stageDeviceSetting("calendar_week_start", val, "cfg-calendar_week_start"),
+          store.entity.stageDeviceSetting(
+            "calendar_week_start",
+            val,
+            "cfg-modal-calendar_week_start",
+          ),
       })}
     </div>`;
     extraAction = html`<button
@@ -698,7 +714,12 @@ export function renderAppConfigModalBody(store: StudioStore): TemplateResult | t
       <button
         type="button"
         id="app-config-done-btn"
-        @click=${() => store.entity.closeAppConfigModal()}
+        @click=${() => {
+          if (app === "time") {
+            commitPendingWorldClock(store);
+          }
+          store.entity.closeAppConfigModal();
+        }}
         class="btn ${donePrimary ? "btn-primary" : "btn-secondary"}"
       >
         ${store.t("action.done")}
@@ -730,6 +751,15 @@ export function renderAppConfigDialog(store: StudioStore): TemplateResult {
     @click=${backdrop.onClick}
     class="studio-dialog ${isPinnedGrid ? "grid-editor-dialog" : "shortcut-dialog"}"
   >
-    ${store.appConfigModal.open ? renderAppConfigModalBody(store) : nothing}
+    ${store.appConfigModal.open
+      ? html`${renderAppConfigModalBody(store)}
+          <div
+            data-dialog-live-polite
+            role="status"
+            aria-live="polite"
+            aria-atomic="true"
+            class="sr-only"
+          ></div>`
+      : nothing}
   </dialog>`;
 }

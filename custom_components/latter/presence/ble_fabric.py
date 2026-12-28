@@ -253,6 +253,8 @@ class LatterBleFabric:
         self._unsub_sensor_events: Callable[[], None] | None = None
         self._batch_coord_map: dict[str, Any] | None = None
         self._batch_occ_cache: dict[str, dict[str, Any]] | None = None
+        self.ble_occupancy_rev: int = 0
+        self.ble_distance_rev: int = 0
 
     def has_tracker(self, tracker: Any) -> bool:
         """Return True if `tracker` is registered on this fabric."""
@@ -342,6 +344,7 @@ class LatterBleFabric:
     @callback
     def notify_ble_areas_changed(self) -> None:
         """Notify entity platforms so newly BLE-mapped Areas get occupancy/occupants entities immediately."""
+        self.ble_occupancy_rev += 1
         mark_studio_ble_dirty(self.hass)
         if not self._area_discovery_listeners:
             return
@@ -412,8 +415,8 @@ class LatterBleFabric:
 
     @callback
     def notify_distance_listeners(self) -> None:
-        """Notify diagnostic distance listeners on same-Area RSSI changes."""
-        mark_studio_ble_dirty(self.hass)
+        """Notify diagnostic distance listeners on same-Area RSSI changes without dirtying occupancy."""
+        self.ble_distance_rev += 1
         for listener in list(self._distance_listeners):
             listener()
 
@@ -466,6 +469,7 @@ class LatterBleFabric:
     @callback
     def notify_occupancy_listeners(self) -> None:
         """Notify all registered occupancy listeners with single-pass coordinator/Area batching."""
+        self.ble_occupancy_rev += 1
         mark_studio_ble_dirty(self.hass)
         if not self._occupancy_listeners:
             return
@@ -1090,7 +1094,12 @@ def get_all_areas_presence_summary(hass: HomeAssistant) -> list[dict[str, Any]]:
         fusion_sensors = [
             str(s) for s in (raw_fusion_sensors or []) if isinstance(s, str)
         ]
-        fusion_choices = area_fusion_sensor_choices(hass, area_entry.id)
+        fusion_choices = area_fusion_sensor_choices(
+            hass,
+            area_entry.id,
+            discovered_available=occ["available_sensors"],
+            configured_sensors=fusion_sensors,
+        )
         ambient = resolve_area_ambient_light(
             hass,
             area_entry.id,

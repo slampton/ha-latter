@@ -6,6 +6,8 @@
  */
 
 import {
+  type ComboboxOptionItem,
+  renderEntityCombobox,
   renderRangeRow,
   renderSelectRow,
   renderSettingsRow,
@@ -35,7 +37,7 @@ import {
   SECURITY_PIN_POLICY_OPTIONS,
   WALLPAPER_ROTATION_OPTIONS,
 } from "../../i18n/index.js";
-import { html, live, nothing, type TemplateResult } from "../../lib/lit.js";
+import { focusSafe, html, live, nothing, type TemplateResult } from "../../lib/lit.js";
 import { isPhotoDynamic } from "../../state/photo-ops.js";
 import { isCatalogItemSupported, type StudioStore } from "../../state/store.js";
 import type {
@@ -458,46 +460,46 @@ function renderBaselineDisplaySection(
   const sysWallpapers = store.state?.system_wallpapers || [];
   const photoCollections = store.state?.photo_collections || [];
 
-  const buildCompactPoolOptions = (
+  const buildCompactPoolComboboxOptions = (
     excludeDynamic: boolean,
-  ): Array<{ value: string; label: string }> => {
+    currentVal: string,
+  ): ComboboxOptionItem[] => {
     const photos = excludeDynamic
       ? sysWallpapers.filter((wp) => !isPhotoDynamic(wp))
       : sysWallpapers;
-    return [
-      { value: "off", label: store.t("groups.pool_off") },
-      { value: `collection:${VIRTUAL_COLLECTION_ALL}`, label: store.t("groups.pool_all") },
-      {
-        value: `collection:${VIRTUAL_COLLECTION_DEFAULTS}`,
-        label: store.t("groups.pool_defaults"),
-      },
-      {
-        value: `collection:${VIRTUAL_COLLECTION_UPLOADS}`,
-        label: store.t("groups.pool_uploads"),
-      },
+    const items: ComboboxOptionItem[] = [];
+    if (currentVal === "custom") {
+      items.push({ id: "custom", name: store.t("groups.pool_custom") });
+    }
+    items.push(
+      { id: "off", name: store.t("groups.pool_off") },
+      { id: `collection:${VIRTUAL_COLLECTION_ALL}`, name: store.t("groups.pool_all") },
+      { id: `collection:${VIRTUAL_COLLECTION_DEFAULTS}`, name: store.t("groups.pool_defaults") },
+      { id: `collection:${VIRTUAL_COLLECTION_UPLOADS}`, name: store.t("groups.pool_uploads") },
       ...photoCollections.map((c) => ({
-        value: `collection:${c.id}`,
-        label: store.t("groups.pool_collection_prefix", { name: c.name }),
+        id: `collection:${c.id}`,
+        name: store.t("groups.pool_collection_prefix", { name: c.name }),
       })),
       ...photos.map((wp) => ({
-        value: `single:${wp.id}`,
-        label: store.t("groups.pool_photo_prefix", { name: wp.name || wp.id }),
+        id: `single:${wp.id}`,
+        name: store.t("groups.pool_photo_prefix", { name: wp.name || wp.id }),
       })),
-    ];
+    );
+    return items;
   };
 
-  const wpPoolOptions = buildCompactPoolOptions(false);
   const wpPoolCurrent = encodePoolSelectValue(
     cfg.wallpaper_mode,
     cfg.wallpaper_source,
     cfg.wallpaper_collection,
   );
-  const ssPoolOptions = buildCompactPoolOptions(true);
+  const wpPoolOptions = buildCompactPoolComboboxOptions(false, wpPoolCurrent);
   const ssPoolCurrent = encodePoolSelectValue(
     cfg.screensaver_photo_mode,
     cfg.screensaver_photo_source,
     cfg.screensaver_photo_collection,
   );
+  const ssPoolOptions = buildCompactPoolComboboxOptions(true, ssPoolCurrent);
   const rotationOptions: Array<{ value: string; label: string }> = WALLPAPER_ROTATION_OPTIONS.map(
     (o) => ({ value: String(o.value), label: localizedRotationLabel((k) => store.t(k), o.value, o.label) }),
   );
@@ -507,19 +509,25 @@ function renderBaselineDisplaySection(
       label: localizedRotationLabel((k) => store.t(k), o.value, o.label),
     }));
 
-  return html`<details class="sub-collapsible" open>
+  return html`<details class="sub-collapsible">
     <summary>${store.t("groups.section_display")}</summary>
     <div class="card-content settings-list">
       ${renderSettingsRow({
         label: store.t("groups.wallpaper_pool_label"),
-        control: html`<select
-          aria-label=${store.t("groups.for_group_aria", {
+        forId: `grp-${gid}-wallpaper-pool`,
+        control: renderEntityCombobox({
+          id: `grp-${gid}-wallpaper-pool`,
+          value: wpPoolCurrent,
+          options: wpPoolOptions,
+          ariaLabel: store.t("groups.for_group_aria", {
             label: store.t("groups.wallpaper_pool_label"),
             group: group.name,
-          })}
-          .value=${live(wpPoolCurrent)}
-          @change=${(ev: Event) => {
-            const raw = (ev.currentTarget as HTMLSelectElement).value;
+          }),
+          allowClear: false,
+          maxResults: 80,
+          host: store.host,
+          overlay: store.localeOverlay,
+          onChange: (raw) => {
             if (raw === "custom") return;
             if (raw.startsWith("collection:")) {
               void store.groups.updateGroupBaseline(gid, {
@@ -540,19 +548,8 @@ function renderBaselineDisplaySection(
                 wallpaper_collection: "",
               });
             }
-          }}
-        >
-          ${wpPoolCurrent === "custom"
-            ? html`<option value="custom" .selected=${live(true)} disabled>
-                ${store.t("groups.pool_custom")}
-              </option>`
-            : nothing}
-          ${wpPoolOptions.map(
-            (opt) => html`<option value=${opt.value} .selected=${live(opt.value === wpPoolCurrent)}>
-              ${opt.label}
-            </option>`,
-          )}
-        </select>`,
+          },
+        }),
       })}
       ${h.renderLabeledSelect(
         "wallpaper_cycle_minutes",
@@ -608,14 +605,20 @@ function renderBaselineDisplaySection(
       ${groupSsStyle === "Photo Frame"
         ? html`${renderSettingsRow({
               label: store.t("groups.screensaver_pool_label"),
-              control: html`<select
-                aria-label=${store.t("groups.for_group_aria", {
+              forId: `grp-${gid}-screensaver-pool`,
+              control: renderEntityCombobox({
+                id: `grp-${gid}-screensaver-pool`,
+                value: ssPoolCurrent,
+                options: ssPoolOptions,
+                ariaLabel: store.t("groups.for_group_aria", {
                   label: store.t("groups.screensaver_pool_label"),
                   group: group.name,
-                })}
-                .value=${live(ssPoolCurrent)}
-                @change=${(ev: Event) => {
-                  const raw = (ev.currentTarget as HTMLSelectElement).value;
+                }),
+                allowClear: false,
+                maxResults: 80,
+                host: store.host,
+                overlay: store.localeOverlay,
+                onChange: (raw) => {
                   if (raw === "custom") return;
                   if (raw.startsWith("collection:")) {
                     void store.groups.updateGroupBaseline(gid, {
@@ -636,22 +639,8 @@ function renderBaselineDisplaySection(
                       screensaver_photo_collection: "",
                     });
                   }
-                }}
-              >
-                ${ssPoolCurrent === "custom"
-                  ? html`<option value="custom" .selected=${live(true)} disabled>
-                      ${store.t("groups.pool_custom")}
-                    </option>`
-                  : nothing}
-                ${ssPoolOptions.map(
-                  (opt) => html`<option
-                    value=${opt.value}
-                    .selected=${live(opt.value === ssPoolCurrent)}
-                  >
-                    ${opt.label}
-                  </option>`,
-                )}
-              </select>`,
+                },
+              }),
             })}
             ${h.renderLabeledSelect(
               "screensaver_cycle_minutes",
@@ -798,7 +787,8 @@ function renderBaselineDisplaySection(
       ${accentColor === "Custom"
         ? renderSettingsRow({
             label: store.tPrefLabel("device_custom_color"),
-            control: html`<input
+            control: html`<div class="color-inline-group">
+              <input
                 type="color"
                 aria-label=${store.t("groups.for_group_aria", {
                   label: store.tPrefLabel("device_custom_color"),
@@ -814,7 +804,29 @@ function renderBaselineDisplaySection(
                   }
                 }}
               />
-              <span class="chip">${customHex}</span>`,
+              <input
+                type="text"
+                maxlength="7"
+                placeholder="#RRGGBB"
+                spellcheck="false"
+                autocorrect="off"
+                autocapitalize="none"
+                aria-label=${store.t("dialogs.cw_hex_aria")}
+                .value=${focusSafe(customHex)}
+                @change=${(ev: Event) => {
+                  const el = ev.currentTarget as HTMLInputElement;
+                  const raw = el.value.trim().toUpperCase();
+                  if (isValidHexColor(raw)) {
+                    el.value = raw;
+                    void store.groups.updateGroupBaseline(gid, {
+                      device_custom_color: raw,
+                    });
+                  } else {
+                    el.value = customHex;
+                  }
+                }}
+              />
+            </div>`,
           })
         : nothing}
       ${h.renderSpecSelect("glass_style", cfg.glass_style)}
@@ -887,9 +899,10 @@ function renderBaselineInterfaceSection(
   const groupCamViewCur =
     groupCamViewRaw === "Pinned" && !groupPinnedCam ? "Grid" : groupCamViewRaw;
 
-  return html`<details class="sub-collapsible" open>
+  return html`<details class="sub-collapsible">
     <summary>${store.t("groups.section_interface")}</summary>
     <div class="card-content settings-list">
+      <h4 class="subsection-title">${store.t("batch.sub_home_screen")}</h4>
       ${h.renderSpecSwitch("home_screen_enabled", cfg.home_screen_enabled)}
       ${h.renderSpecSelect(
         "start_screen",
@@ -897,19 +910,12 @@ function renderBaselineInterfaceSection(
         homeScreenEnabled ? undefined : ["Home"],
       )}
       ${homeScreenEnabled ? h.renderSpecSelect("return_to_home_timeout", cfg.return_to_home_timeout) : nothing}
-      ${h.renderSpecSelect("time_format", cfg.time_format)}
       ${homeScreenEnabled
         ? html`${h.renderSpecSwitch("home_show_time", cfg.home_show_time)}
             ${cfg.home_show_time !== false
               ? h.renderSpecSelect("home_clock_tap_action", cfg.home_clock_tap_action)
-              : nothing}`
-        : nothing}
-      ${h.renderSpecSelect("clock_face", cfg.clock_face)}
-      ${h.renderSpecSwitch("show_clock_seconds", cfg.show_clock_seconds)}
-      ${h.renderSpecSwitch("clock_show_weather", cfg.clock_show_weather)}
-      ${h.renderSpecSwitch("clock_show_alarm", cfg.clock_show_alarm)}
-      ${homeScreenEnabled
-        ? html`${h.renderSpecSwitch("home_show_date", cfg.home_show_date)}
+              : nothing}
+            ${h.renderSpecSwitch("home_show_date", cfg.home_show_date)}
             ${cfg.home_show_date !== false
               ? h.renderSpecSelect("home_date_tap_action", cfg.home_date_tap_action)
               : nothing}
@@ -947,6 +953,16 @@ function renderBaselineInterfaceSection(
                 )
               : nothing}`
         : nothing}
+
+      <h4 class="subsection-title">${store.t("batch.sub_clock_time")}</h4>
+      ${h.renderSpecSelect("time_format", cfg.time_format)}
+      ${h.renderSpecSelect("clock_face", cfg.clock_face)}
+      ${h.renderSpecSwitch("show_clock_seconds", cfg.show_clock_seconds)}
+      ${h.renderSpecSwitch("clock_show_weather", cfg.clock_show_weather)}
+      ${h.renderSpecSwitch("clock_show_alarm", cfg.clock_show_alarm)}
+      ${h.renderSpecSwitch("show_utc_clock", cfg.show_utc_clock)}
+
+      <h4 class="subsection-title">${store.t("batch.sub_apps_launchers")}</h4>
       ${h.renderPills(
         "home_categories",
         cfg.home_categories,
@@ -982,7 +998,8 @@ function renderBaselineInterfaceSection(
         remoteScopeOptions,
         "area_auto",
       )}
-      ${h.renderSpecSwitch("show_utc_clock", cfg.show_utc_clock)}
+
+      <h4 class="subsection-title">${store.t("batch.sub_calendar")}</h4>
       ${h.renderSpecSelect("calendar_default_tab", cfg.calendar_default_tab)}
       ${h.renderLabeledSelect(
         "calendar_lookahead_days",
@@ -992,6 +1009,8 @@ function renderBaselineInterfaceSection(
         true,
       )}
       ${h.renderSpecSelect("calendar_week_start", cfg.calendar_week_start)}
+
+      <h4 class="subsection-title">${store.t("batch.sub_music")}</h4>
       ${h.renderSpecSelect("music_default_tab", cfg.music_default_tab)}
       ${h.renderSpecSelect("album_art_style", cfg.album_art_style)}
       ${h.renderSpecSelect("music_overlay_style", cfg.music_overlay_style)}
@@ -999,6 +1018,8 @@ function renderBaselineInterfaceSection(
       ${h.renderSpecSelect("album_sort_order", cfg.album_sort_order)}
       ${h.renderSpecSelect("artist_album_sort_order", cfg.artist_album_sort_order)}
       ${h.renderSpecSelect("podcast_sort_order", cfg.podcast_sort_order)}
+
+      <h4 class="subsection-title">${store.t("batch.sub_cameras")}</h4>
       ${sysCameras.length > 0
         ? renderSelectRow({
             label: store.tPrefLabel("camera_pinned_entity"),
@@ -1045,6 +1066,8 @@ function renderBaselineInterfaceSection(
       ${h.renderSpecSelect("camera_stream_mode", cfg.camera_stream_mode)}
       ${h.renderSpecSelect("camera_hud_timeout", cfg.camera_hud_timeout)}
       ${h.renderSpecSelect("camera_doorbell_popup", cfg.camera_doorbell_popup)}
+
+      <h4 class="subsection-title">${store.t("batch.sub_security")}</h4>
       ${h.renderLabeledSelect(
         "security_pin_policy",
         String(cfg.security_pin_policy || "auto"),
@@ -1056,7 +1079,8 @@ function renderBaselineInterfaceSection(
       )}
       ${h.renderSpecSelect("settings_access_policy", cfg.settings_access_policy)}
       ${h.hasLatterDevices
-        ? html`${renderSettingsRow({
+        ? html`<h4 class="subsection-title">${store.t("batch.copy_lists_title")}</h4>
+            ${renderSettingsRow({
               descId: `grp-${gid}-dock-desc`,
               label: store.t("card.app_dock"),
               description:
@@ -1285,13 +1309,9 @@ export function renderGroupBaselineDrawer(
               })}
             </div>
 
-            ${renderBaselineBehaviorSection(store, group, helpers)}
-            ${renderBaselineDisplaySection(store, group, helpers)}
-            ${renderBaselineInterfaceSection(store, group, helpers)}
-
             ${latterDevices.length
               ? html`<div class="settings-list">
-                  <h3 class="subsection-title">${store.t("groups.copy_from_device")}</h3>
+                  <h4 class="subsection-title">${store.t("groups.copy_from_device")}</h4>
                   ${renderSettingsRow({
                     descId: `grp-${gid}-copy-source-desc`,
                     label: store.t("groups.source_device"),
@@ -1331,6 +1351,10 @@ export function renderGroupBaselineDrawer(
                   })}
                 </div>`
               : nothing}
+
+            ${renderBaselineBehaviorSection(store, group, helpers)}
+            ${renderBaselineDisplaySection(store, group, helpers)}
+            ${renderBaselineInterfaceSection(store, group, helpers)}
           </div>`;
         })()
       : nothing}

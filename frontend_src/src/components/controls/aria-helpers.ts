@@ -145,19 +145,40 @@ class AutoDescribeDirective extends Directive {
 
 export const autoWireDescribedBy = directive(AutoDescribeDirective);
 
+export interface SelectOptionsConfig {
+  emptyOptionLabel?: string | undefined;
+  overlay?: Readonly<Record<string, string>> | null | undefined;
+  includeEmptyOption?: boolean | undefined;
+}
+
 export function renderSelectOptions(
   choices: readonly CatalogChoice[] | undefined,
   selectedId: string | null | undefined,
-  emptyOptionLabel?: string,
-  overlay?: Readonly<Record<string, string>> | null,
+  emptyOptionLabelOrOpts?: string | SelectOptionsConfig,
+  overlayArg?: Readonly<Record<string, string>> | null,
+  includeEmptyOptionArg?: boolean,
 ): TemplateResult[] {
+  const isObj = Boolean(
+    emptyOptionLabelOrOpts && typeof emptyOptionLabelOrOpts === "object",
+  );
+  const emptyOptionLabel = isObj
+    ? (emptyOptionLabelOrOpts as SelectOptionsConfig).emptyOptionLabel
+    : (emptyOptionLabelOrOpts as string | undefined);
+  const overlay = isObj
+    ? (emptyOptionLabelOrOpts as SelectOptionsConfig).overlay
+    : overlayArg;
+  const includeEmptyOption = isObj
+    ? ((emptyOptionLabelOrOpts as SelectOptionsConfig).includeEmptyOption ?? true)
+    : (includeEmptyOptionArg ?? true);
+
   const cur = String(selectedId || "");
   const list = choices || [];
   const hasSelected = !cur || list.some((c) => c.id === cur);
   const emptyLabel = emptyOptionLabel ?? t("common.none_option", undefined, overlay);
-  const out: TemplateResult[] = [
-    html`<option value="" .selected=${live(cur === "")}>${emptyLabel}</option>`,
-  ];
+  const out: TemplateResult[] = [];
+  if (includeEmptyOption) {
+    out.push(html`<option value="" .selected=${live(cur === "")}>${emptyLabel}</option>`);
+  }
   if (cur && !hasSelected) {
     out.push(
       html`<option value=${cur} .selected=${live(true)}>
@@ -296,7 +317,7 @@ export function createDialogBackdropHandlers(
     },
     onClick: (ev: Event) => {
       const dlg = ev.currentTarget as HTMLDialogElement | null;
-      if (!dlg || isBusy?.()) return;
+      if (!dlg || dlg.open === false || isBusy?.()) return;
       const mev = ev as MouseEvent;
       const startedOutside = dialogPointerDownOutside.has(dlg)
         ? dialogPointerDownOutside.get(dlg) === true

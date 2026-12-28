@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Iterable, Mapping, Sequence
 import contextlib
 from datetime import UTC, datetime
@@ -533,6 +534,163 @@ def _commit_prepared_media_batch(
     return totals[0], totals[1], totals[2], commit_failures, created_photos
 
 
+def _init_media_import_batch_sync(
+    hass: HomeAssistant,
+    media_dirs: Mapping[str, str] | None,
+    root: str,
+    paths: Sequence[str],
+    collection_id: str | None,
+    new_collection_name: str | None,
+) -> tuple[str, list[str], Path, Path, str, str, set[str]]:
+    """Validate batch inputs, ensure `originals/` exists, and snapshot existing content hashes."""
+    root_key = str(root or "").strip()
+    if not isinstance(media_dirs, Mapping) or root_key not in media_dirs:
+        raise ValueError(f"Unknown media folder root '{root_key}'")
+    path_list = [str(p or "").strip() for p in (paths or ()) if str(p or "").strip()]
+    if len(path_list) > MAX_MEDIA_IMPORT_BATCH:
+        raise ValueError(
+            f"Cannot import more than {MAX_MEDIA_IMPORT_BATCH} photos in one batch"
+        )
+    wp_root = get_wallpaper_root(hass)
+    orig_dir = originals_dir(wp_root)
+    cid = str(collection_id or "").strip()
+    new_col_raw = str(new_collection_name or "").strip()
+    if not path_list:
+        return root_key, path_list, wp_root, orig_dir, cid, new_col_raw, set()
+    orig_dir.mkdir(parents=True, exist_ok=True)
+    with LIBRARY_LOCK:
+        initial_snap = ensure_loaded_locked(wp_root)
+        if cid and cid not in {c.id for c in initial_snap.collections}:
+            raise ValueError(f"Unknown collection '{cid}'")
+        if not cid and new_col_raw:
+            _validate_new_collection_name(initial_snap, new_col_raw)
+        initial_shas = {
+            rec.content_sha256
+            for rec in initial_snap.photos.values()
+            if rec.content_sha256
+        }
+    return root_key, path_list, wp_root, orig_dir, cid, new_col_raw, initial_shas
+
+
+def _build_media_import_response(
+    imported: int,
+    skipped: int,
+    tagged_duplicates: int,
+    failed: list[dict[str, str]],
+    created_photos: list[dict[str, Any]],
+    *,
+    cid: str,
+    new_col_raw: str,
+    created_col_ids: list[str],
+) -> dict[str, Any]:
+    out: dict[str, Any] = {
+        "imported": imported,
+        "skipped": skipped,
+        "tagged_duplicates": tagged_duplicates,
+        "failed": failed,
+        "photos": created_photos,
+    }
+    if new_col_raw or created_col_ids:
+        out["collection_id"] = created_col_ids[0] if created_col_ids else cid
+    return out
+
+
+async def async_import_media_photos(
+    hass: HomeAssistant,
+    media_dirs: Mapping[str, str] | None,
+    root: str,
+    paths: Sequence[str],
+    collection_id: str | None = None,
+    deduplicate: bool = True,
+    *,
+    new_collection_name: str | None = None,
+    transcode_sem: asyncio.Semaphore | None = None,
+) -> dict[str, Any]:
+    """Batch-import images from HA `/media`, acquiring/releasing `transcode_sem` per photo."""
+    root_key, path_list, wp_root, orig_dir, cid, new_col_raw, initial_shas = (
+        await hass.async_add_executor_job(
+            _init_media_import_batch_sync,
+            hass,
+            media_dirs,
+            root,
+            paths,
+            collection_id,
+            new_collection_name,
+        )
+    )
+    if not path_list or not isinstance(media_dirs, Mapping):
+        return {"imported": 0, "skipped": 0, "tagged_duplicates": 0, "failed": [], "photos": []}
+
+    failed: list[dict[str, str]] = []
+    prepared_items: list[_PreparedItem] = []
+    batch_seen_sha: set[str] = set()
+    try:
+        for relpath in path_list:
+            if transcode_sem is not None:
+                async with transcode_sem:
+                    item, err_msg = await hass.async_add_executor_job(
+                        _prepare_single_media_item,
+                        media_dirs,
+                        root_key,
+                        relpath,
+                        orig_dir,
+                        (deduplicate, initial_shas, batch_seen_sha),
+                    )
+            else:
+                item, err_msg = await hass.async_add_executor_job(
+                    _prepare_single_media_item,
+                    media_dirs,
+                    root_key,
+                    relpath,
+                    orig_dir,
+                    (deduplicate, initial_shas, batch_seen_sha),
+                )
+            if err_msg is not None:
+                failed.append({"path": relpath, "error": err_msg})
+            elif item is not None:
+                prepared_items.append(item)
+    except BaseException:
+        staged = [
+            opt_staged[0]
+            for *_rest, opt_staged in prepared_items
+            if opt_staged is not None
+        ]
+        if staged:
+            await hass.async_add_executor_job(_cleanup_staged_paths, staged)
+        raise
+
+    if not prepared_items:
+        return _build_media_import_response(
+            0, 0, 0, failed, [], cid=cid, new_col_raw=new_col_raw, created_col_ids=[]
+        )
+
+    created_col_ids: list[str] = []
+    imported, skipped, tagged_duplicates, commit_failures, created_photos = (
+        await hass.async_add_executor_job(
+            lambda: _commit_prepared_media_batch(
+                wp_root,
+                root_key,
+                cid,
+                deduplicate,
+                prepared_items,
+                new_collection_name=new_col_raw if not cid else "",
+                created_collection_id_out=created_col_ids,
+            )
+        )
+    )
+    failed.extend(commit_failures)
+    return _build_media_import_response(
+        imported,
+        skipped,
+        tagged_duplicates,
+        failed,
+        created_photos,
+        cid=cid,
+        new_col_raw=new_col_raw,
+        created_col_ids=created_col_ids,
+    )
+
+
 def import_media_photos_sync(
     hass: HomeAssistant,
     media_dirs: Mapping[str, str] | None,
@@ -544,30 +702,18 @@ def import_media_photos_sync(
     new_collection_name: str | None = None,
 ) -> dict[str, Any]:
     """Batch-import images from HA `/media` into the Photo Library with lock-free staged disk writes."""
-    root_key = str(root or "").strip()
-    if not isinstance(media_dirs, Mapping) or root_key not in media_dirs:
-        raise ValueError(f"Unknown media folder root '{root_key}'")
-    path_list = [str(p or "").strip() for p in (paths or ()) if str(p or "").strip()]
-    if not path_list:
+    root_key, path_list, wp_root, orig_dir, cid, new_col_raw, initial_shas = (
+        _init_media_import_batch_sync(
+            hass,
+            media_dirs,
+            root,
+            paths,
+            collection_id,
+            new_collection_name,
+        )
+    )
+    if not path_list or not isinstance(media_dirs, Mapping):
         return {"imported": 0, "skipped": 0, "tagged_duplicates": 0, "failed": [], "photos": []}
-    if len(path_list) > MAX_MEDIA_IMPORT_BATCH:
-        raise ValueError(f"Cannot import more than {MAX_MEDIA_IMPORT_BATCH} photos in one batch")
-
-    wp_root = get_wallpaper_root(hass)
-    orig_dir = originals_dir(wp_root)
-    orig_dir.mkdir(parents=True, exist_ok=True)
-    cid = str(collection_id or "").strip()
-    new_col_raw = str(new_collection_name or "").strip()
-
-    with LIBRARY_LOCK:
-        initial_snap = ensure_loaded_locked(wp_root)
-        if cid and cid not in {c.id for c in initial_snap.collections}:
-            raise ValueError(f"Unknown collection '{cid}'")
-        if not cid and new_col_raw:
-            _validate_new_collection_name(initial_snap, new_col_raw)
-        initial_shas = {
-            rec.content_sha256 for rec in initial_snap.photos.values() if rec.content_sha256
-        }
 
     failed: list[dict[str, str]] = []
     prepared_items: list[_PreparedItem] = []
@@ -588,16 +734,9 @@ def import_media_photos_sync(
         raise
 
     if not prepared_items:
-        empty_res: dict[str, Any] = {
-            "imported": 0,
-            "skipped": 0,
-            "tagged_duplicates": 0,
-            "failed": failed,
-            "photos": [],
-        }
-        if new_col_raw:
-            empty_res["collection_id"] = cid
-        return empty_res
+        return _build_media_import_response(
+            0, 0, 0, failed, [], cid=cid, new_col_raw=new_col_raw, created_col_ids=[]
+        )
 
     created_col_ids: list[str] = []
     imported, skipped, tagged_duplicates, commit_failures, created_photos = (
@@ -612,13 +751,13 @@ def import_media_photos_sync(
         )
     )
     failed.extend(commit_failures)
-    out: dict[str, Any] = {
-        "imported": imported,
-        "skipped": skipped,
-        "tagged_duplicates": tagged_duplicates,
-        "failed": failed,
-        "photos": created_photos,
-    }
-    if new_col_raw or created_col_ids:
-        out["collection_id"] = created_col_ids[0] if created_col_ids else cid
-    return out
+    return _build_media_import_response(
+        imported,
+        skipped,
+        tagged_duplicates,
+        failed,
+        created_photos,
+        cid=cid,
+        new_col_raw=new_col_raw,
+        created_col_ids=created_col_ids,
+    )

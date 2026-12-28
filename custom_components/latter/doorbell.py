@@ -612,6 +612,15 @@ def bind_coordinator_doorbell_listener(coordinator: Any) -> None:
         return
 
     visible_cams = coordinator.visible_camera_entities
+    valid_cams = set(visible_cams)
+    now_mono = time.monotonic()
+    cooldowns = coordinator.doorbell_ring_cooldown_until
+    for stale_cam in [
+        cid
+        for cid, until_ts in cooldowns.items()
+        if cid not in valid_cams or until_ts <= now_mono
+    ]:
+        cooldowns.pop(stale_cam, None)
     ring_map = resolve_doorbell_ring_entities(coordinator.hass, visible_cams)
     coordinator.set_doorbell_ring_map(ring_map)
     if not ring_map:
@@ -628,6 +637,10 @@ def bind_coordinator_doorbell_listener(coordinator: Any) -> None:
 
         now_mono = time.monotonic()
         cooldowns = coordinator.doorbell_ring_cooldown_until
+        for expired_cam in [
+            cid for cid, until_ts in cooldowns.items() if until_ts <= now_mono
+        ]:
+            cooldowns.pop(expired_cam, None)
         if now_mono < cooldowns.get(cam_ent, 0.0):
             return
         cooldowns[cam_ent] = now_mono + _RING_COOLDOWN_S

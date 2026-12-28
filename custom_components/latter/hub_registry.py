@@ -407,9 +407,15 @@ class AreaStateIndex:
 
     @callback
     def _on_registry_updated(self, event: Event[Any] | Any = None) -> None:
-        """Mark index dirty, invalidate bound-device cache, and coalesce rebuild/notifications."""
+        """Mark index dirty, invalidate bound-device cache, prune removed entity caches, and coalesce rebuild."""
         data = getattr(event, "data", None)
         event_type = str(getattr(event, "event_type", "") or "")
+        if event_type == er.EVENT_ENTITY_REGISTRY_UPDATED and isinstance(data, Mapping):
+            action = str(data.get("action") or "")
+            if action == "remove" and (rem_eid := str(data.get("entity_id") or "").strip()):
+                prune_removed_entity_runtime_state(self.hass, rem_eid)
+            if old_eid := str(data.get("old_entity_id") or "").strip():
+                prune_removed_entity_runtime_state(self.hass, old_eid)
         if is_irrelevant_registry_update(event_type, data):
             return
         self._registry_rev += 1
@@ -887,6 +893,22 @@ def get_wallpaper_transcode_sem(hass: HomeAssistant) -> asyncio.Semaphore:
         sem = asyncio.Semaphore(_MAX_WALLPAPER_TRANSCODES)
         domain_data.wallpaper_transcode_sem = sem
     return sem
+
+
+def prune_removed_entity_runtime_state(
+    hass: HomeAssistant, entity_id: str
+) -> None:
+    """Prune per-entity Music Assistant runtime tracking dicts when an entity is removed or renamed."""
+    clean_eid = str(entity_id or "").strip()
+    if not clean_eid:
+        return
+    domain_data = peek_domain_data(hass)
+    if domain_data is None:
+        return
+    domain_data.ma_queue_counts.pop(clean_eid, None)
+    domain_data.ma_known_macs.pop(clean_eid, None)
+    domain_data.ma_known_protocols.pop(clean_eid, None)
+    domain_data.ma_reconnect_until.pop(clean_eid, None)
 
 
 def reset_domain_runtime_caches(hass: HomeAssistant) -> None:

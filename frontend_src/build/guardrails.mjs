@@ -796,6 +796,345 @@ function splitCallArgs(src, openParenIdx) {
   return args;
 }
 
+function stripJsComments(src) {
+  const n = src.length;
+  let i = 0;
+  let out = "";
+  while (i < n) {
+    const ch = src[i];
+    if (ch === '"' || ch === "'") {
+      const lit = readJsStringLiteral(src, i);
+      if (lit) {
+        out += src.slice(i, lit.nextIdx);
+        i = lit.nextIdx;
+        continue;
+      }
+    }
+    if (ch === "`") {
+      const tpl = readBalancedTemplateLiteral(src, i);
+      if (tpl) {
+        out += src.slice(i, tpl.nextIdx);
+        i = tpl.nextIdx;
+        continue;
+      }
+    }
+    if (ch === "/" && src[i + 1] === "/") {
+      const nl = src.indexOf("\n", i + 2);
+      i = nl < 0 ? n : nl;
+      continue;
+    }
+    if (ch === "/" && src[i + 1] === "*") {
+      const end = src.indexOf("*/", i + 2);
+      i = end < 0 ? n : end + 2;
+      continue;
+    }
+    out += ch;
+    i += 1;
+  }
+  return out;
+}
+
+function extractMethodBody(src, headerRe) {
+  const m = headerRe.exec(src);
+  if (!m) return null;
+  let braceIdx = m.index + m[0].length - 1;
+  if (src[braceIdx] !== "{") {
+    const openParen = src.indexOf("(", m.index);
+    if (openParen < 0) return null;
+    const afterParen = readBalancedParensEnd(src, openParen);
+    if (afterParen < 0) return null;
+    braceIdx = src.indexOf("{", afterParen);
+    if (braceIdx < 0) return null;
+  }
+  return readBalancedBraces(src, braceIdx).inner;
+}
+
+/**
+ * (a) Forbid duplicate `cfg-*` IDs shared between `src/views/` and `src/components/dialogs/` (`C4`),
+ * and forbid `renderPrefControlRow` inside `src/components/dialogs/` without explicit `idPrefix`.
+ */
+export function checkDuplicateCfgIds(sourceEntries, errors) {
+  const viewIds = new Map();
+  const dialogIds = new Map();
+
+  const recordId = (map, id, label) => {
+    let set = map.get(id);
+    if (!set) {
+      set = new Set();
+      map.set(id, set);
+    }
+    set.add(label);
+  };
+
+  for (const item of sourceEntries) {
+    const rel = item.relFromFrontend || item.label;
+    const isView = rel.startsWith("src/views/");
+    const isDialog = rel.startsWith("src/components/dialogs/");
+    if (!isView && !isDialog) continue;
+
+    const code = stripJsComments(item.text);
+    const targetMap = isView ? viewIds : dialogIds;
+
+    for (const m of code.matchAll(/["'`](cfg-[a-zA-Z0-9_-]+)["'`]/g)) {
+      recordId(targetMap, m[1], item.label);
+    }
+
+    if (isView) {
+      for (const m of code.matchAll(/\bgetPref\s*\(\s*["']([a-zA-Z0-9_-]+)["']\s*\)/g)) {
+        recordId(viewIds, `cfg-${m[1]}`, item.label);
+      }
+      for (const m of code.matchAll(/\bgetPrefs\s*\(\s*\[([\s\S]*?)\]\s*\)/g)) {
+        for (const km of m[1].matchAll(/["']([a-zA-Z0-9_-]+)["']/g)) {
+          recordId(viewIds, `cfg-${km[1]}`, item.label);
+        }
+      }
+    }
+
+    if (isDialog) {
+      const prefRowRe = /\brenderPrefControlRow\s*\(/g;
+      let pm;
+      while ((pm = prefRowRe.exec(code)) !== null) {
+        const openParenIdx = pm.index + pm[0].length - 1;
+        const args = splitCallArgs(code, openParenIdx);
+        const third = args[2] || "";
+        if (!/\bidPrefix\s*:/.test(third)) {
+          errors.push(
+            `[STUDIO DUPLICATE IDS] ${item.label} calls renderPrefControlRow() inside src/components/dialogs/ without idPrefix (would emit duplicate cfg-* IDs)`,
+          );
+        }
+      }
+    }
+  }
+
+  for (const [id, dFiles] of dialogIds.entries()) {
+    const vFiles = viewIds.get(id);
+    if (vFiles && vFiles.size > 0) {
+      errors.push(
+        `[STUDIO DUPLICATE IDS] "${id}" is shared between src/views/ (${[...vFiles].sort().join(", ")}) and src/components/dialogs/ (${[...dFiles].sort().join(", ")}); prefix dialog control IDs with "cfg-modal-"`,
+      );
+    }
+  }
+}
+
+/**
+ * (b) Require `descId`, `id`, `forId`, or `scopeKey` when `renderSettingsRow` receives both
+ * `labelHtml` and `description` (`C4`).
+ */
+export function checkSettingsRowDescIds(item, errors) {
+  const code = stripJsComments(item.text);
+  const re = /\brenderSettingsRow\s*\(/g;
+  let m;
+  while ((m = re.exec(code)) !== null) {
+    const prevSlice = code.slice(Math.max(0, m.index - 16), m.index);
+    if (/\bfunction\s+$/.test(prevSlice)) continue;
+    const openParenIdx = m.index + m[0].length - 1;
+    const argStart = skipWsAndComments(code, openParenIdx + 1);
+    if (code[argStart] !== "{") continue;
+    const scanned = scanObjectLiteralKeys(code, argStart);
+    if (scanned.hasSpread) continue;
+    if (
+      scanned.keys.has("labelHtml") &&
+      scanned.keys.has("description") &&
+      !scanned.keys.has("descId") &&
+      !scanned.keys.has("id") &&
+      !scanned.keys.has("forId") &&
+      !scanned.keys.has("scopeKey")
+    ) {
+      errors.push(
+        `[STUDIO ROW DESC ID] ${item.label} calls renderSettingsRow() with labelHtml and description without descId, id, forId, or scopeKey`,
+      );
+    }
+  }
+}
+
+/**
+ * (c) Require `aria-hidden="true"` on decorative `<ha-icon>` elements (`L6`).
+ */
+export function checkDecorativeHaIcons(item, errors) {
+  const code = stripJsComments(item.text);
+  const re = /<ha-icon(?:\s|>|\/)/g;
+  let m;
+  while ((m = re.exec(code)) !== null) {
+    let i = m.index + "<ha-icon".length;
+    const n = code.length;
+    while (i < n) {
+      const ch = code[i];
+      if (ch === '"' || ch === "'") {
+        const lit = readJsStringLiteral(code, i);
+        i = lit ? lit.nextIdx : i + 1;
+        continue;
+      }
+      if (ch === "$" && code[i + 1] === "{") {
+        i = readBalancedBraces(code, i + 1).nextIdx;
+        continue;
+      }
+      if (ch === ">") {
+        i += 1;
+        break;
+      }
+      i += 1;
+    }
+    const openTag = code.slice(m.index, i);
+    const hasAriaHidden = /\baria-hidden\s*=\s*["']true["']/.test(openTag);
+    const hasAccessibleName =
+      /\baria-label\s*=/.test(openTag) || /\baria-labelledby\s*=/.test(openTag);
+    if (!hasAriaHidden && !hasAccessibleName) {
+      errors.push(
+        `[STUDIO HA-ICON A11Y] ${item.label} renders decorative <ha-icon> without aria-hidden="true": ${openTag.replace(/\s+/g, " ").trim()}`,
+      );
+    }
+  }
+}
+
+/**
+ * (d) Forbid unguarded `behavior: "smooth"` or CSS `scroll-behavior: smooth` (`M14`).
+ */
+export function checkReducedMotionSmoothScroll(item, errors) {
+  const code = stripJsComments(item.text);
+  const checksReducedMotion =
+    /\bprefersReducedMotion\s*\(/.test(code) || /prefers-reduced-motion/.test(code);
+
+  if (/\bbehavior\s*:\s*["']smooth["']/.test(code)) {
+    errors.push(
+      `[STUDIO REDUCED MOTION] ${item.label} uses unguarded behavior: "smooth"; gate with prefersReducedMotion()`,
+    );
+  } else if (/\bbehavior\s*:[^,;\n}]*["']smooth["']/.test(code) && !checksReducedMotion) {
+    errors.push(
+      `[STUDIO REDUCED MOTION] ${item.label} uses smooth scroll behavior without checking prefersReducedMotion()`,
+    );
+  }
+
+  if (/\bscroll-behavior\s*:\s*smooth\b/.test(code) && !/prefers-reduced-motion/.test(code)) {
+    errors.push(
+      `[STUDIO REDUCED MOTION] ${item.label} uses unguarded scroll-behavior: smooth without prefers-reduced-motion`,
+    );
+  }
+}
+
+/**
+ * (e) Require every modal checked in `StudioStore.hasOpenModal` to be explicitly accounted for
+ * in both `onActiveDeviceChangedOp` and `hostDisconnected()` (`C1`).
+ */
+export function checkModalLifecycleParity(storeText, routingText, errors) {
+  const cleanStore = stripJsComments(storeText || "");
+  const cleanRouting = stripJsComments(routingText || "");
+
+  const hasOpenBody = extractMethodBody(cleanStore, /\bget\s+hasOpenModal\s*\(\s*\)[^{]*\{/);
+  if (!hasOpenBody) {
+    errors.push("[STUDIO MODAL LIFECYCLE] Could not locate StudioStore.hasOpenModal in src/state/store.ts");
+    return;
+  }
+
+  const modals = [...new Set([...hasOpenBody.matchAll(/\bthis\.([A-Za-z0-9_]+)\.open\b/g)].map((m) => m[1]))];
+  if (modals.length === 0) {
+    errors.push("[STUDIO MODAL LIFECYCLE] StudioStore.hasOpenModal referenced 0 modal .open flags");
+    return;
+  }
+
+  const hostDiscBody = extractMethodBody(cleanStore, /\bhostDisconnected\s*\(\s*\)[^{]*\{/);
+  if (!hostDiscBody) {
+    errors.push("[STUDIO MODAL LIFECYCLE] Could not locate StudioStore.hostDisconnected() in src/state/store.ts");
+  }
+
+  const deviceChangedBody = extractMethodBody(
+    cleanRouting,
+    /\bfunction\s+onActiveDeviceChangedOp\s*\(/,
+  );
+  if (!deviceChangedBody) {
+    errors.push(
+      "[STUDIO MODAL LIFECYCLE] Could not locate onActiveDeviceChangedOp() in src/state/routing.ts",
+    );
+  }
+  const routeCleanupBody =
+    deviceChangedBody && /\bclearTransientRouteState\s*\(/.test(deviceChangedBody)
+      ? extractMethodBody(cleanRouting, /\bfunction\s+clearTransientRouteState\s*\(/) || ""
+      : "";
+  const effectiveDeviceChangeBody = `${deviceChangedBody || ""}\n${routeCleanupBody}`;
+
+  for (const modal of modals) {
+    if (hostDiscBody && !new RegExp(`\\bthis\\.${modal}\\s*=(?!=)`).test(hostDiscBody)) {
+      errors.push(
+        `[STUDIO MODAL LIFECYCLE] Modal "${modal}" in StudioStore.hasOpenModal is not reset in hostDisconnected()`,
+      );
+    }
+    if (
+      deviceChangedBody &&
+      !new RegExp(`\\bstore\\.${modal}\\s*=(?!=)`).test(effectiveDeviceChangeBody)
+    ) {
+      errors.push(
+        `[STUDIO MODAL LIFECYCLE] Modal "${modal}" in StudioStore.hasOpenModal is not accounted for in onActiveDeviceChangedOp()`,
+      );
+    }
+  }
+}
+
+/**
+ * (f) Forbid conditional `undefined` in `emptyOptionLabel` on `renderSelectRow` / `renderSelectOptions`
+ * (enforce explicit `includeEmptyOption`, `H9`).
+ */
+export function checkSelectEmptyOptionUsage(item, errors) {
+  const code = stripJsComments(item.text);
+  const callRe = /\b(renderSelectRow|renderSelectOptions)\s*\(/g;
+  let m;
+  while ((m = callRe.exec(code)) !== null) {
+    const fnName = m[1];
+    const prevSlice = code.slice(Math.max(0, m.index - 16), m.index);
+    if (/\bfunction\s+$/.test(prevSlice)) continue;
+    const openParenIdx = m.index + m[0].length - 1;
+    const args = splitCallArgs(code, openParenIdx);
+
+    if (fnName === "renderSelectRow") {
+      const optsArg = args[0] || "";
+      if (/\bemptyOptionLabel\s*:\s*[^,}]*(?:\?\s*undefined\b|:\s*undefined\b)/.test(optsArg)) {
+        errors.push(
+          `[STUDIO SELECT EMPTY OPTION] ${item.label} passes conditional undefined to emptyOptionLabel in renderSelectRow(); use includeEmptyOption instead`,
+        );
+      }
+    } else if (fnName === "renderSelectOptions") {
+      const thirdArg = (args[2] || "").trim();
+      if (!thirdArg) continue;
+      if (thirdArg.startsWith("{")) {
+        if (/\bemptyOptionLabel\s*:\s*[^,}]*(?:\?\s*undefined\b|:\s*undefined\b)/.test(thirdArg)) {
+          errors.push(
+            `[STUDIO SELECT EMPTY OPTION] ${item.label} passes conditional undefined to emptyOptionLabel in renderSelectOptions(); use includeEmptyOption instead`,
+          );
+        }
+      } else if (/\?\s*undefined\b|:\s*undefined\b/.test(thirdArg)) {
+        errors.push(
+          `[STUDIO SELECT EMPTY OPTION] ${item.label} passes conditional undefined as emptyOptionLabel in renderSelectOptions(); use includeEmptyOption instead`,
+        );
+      }
+    }
+  }
+}
+
+/**
+ * (g) Require a `[data-dialog-live-polite]` region inside every open `<dialog class="studio-dialog">` (`C3`).
+ */
+export function checkDialogLivePoliteRegions(item, errors) {
+  const code = stripJsComments(item.text);
+  const re = /<dialog\b[\s\S]*?<\/dialog>/g;
+  let m;
+  while ((m = re.exec(code)) !== null) {
+    const block = m[0];
+    const openTagEnd = block.indexOf(">");
+    if (openTagEnd < 0) continue;
+    const openTag = block.slice(0, openTagEnd + 1);
+    if (!/\bclass\s*=\s*["'][^"']*\bstudio-dialog\b/.test(openTag)) {
+      continue;
+    }
+    const inner = block.slice(openTagEnd + 1, block.length - "</dialog>".length).trim();
+    if (inner === "${nothing}" || inner === "") {
+      continue;
+    }
+    if (!/\bdata-dialog-live-polite\b/.test(inner)) {
+      errors.push(
+        `[STUDIO DIALOG LIVE REGION] ${item.label} renders an open <dialog class="studio-dialog"> without [data-dialog-live-polite]`,
+      );
+    }
+  }
+}
+
 function runHandoffGuardrails(sourceEntries, allViewsText, errors) {
   const jumpRe = /\b(?:openDeviceSection|openSystemSection)\s*\(/g;
   for (const item of sourceEntries) {
@@ -902,6 +1241,18 @@ export function runStaticGuardrails(
     }
 
     checkInlineStyles(item, errors, bannedInlineStyleRe);
+    checkReducedMotionSmoothScroll(item, errors);
+
+    if (
+      item.relFromFrontend.startsWith("src/views/") ||
+      item.relFromFrontend.startsWith("src/components/") ||
+      item.relFromFrontend === "src/latter-studio.ts"
+    ) {
+      checkSettingsRowDescIds(item, errors);
+      checkDecorativeHaIcons(item, errors);
+      checkSelectEmptyOptionUsage(item, errors);
+      checkDialogLivePoliteRegions(item, errors);
+    }
 
     if (/<h[3-6][^>]*class="[^"]*card-title/.test(item.text)) {
       errors.push(
@@ -1019,10 +1370,15 @@ export function runStaticGuardrails(
     sourceEntries.find((e) => e.relFromFrontend === "src/latter-studio.ts")?.text ?? "";
   const storeText =
     sourceEntries.find((e) => e.relFromFrontend === "src/state/store.ts")?.text ?? "";
+  const routingText =
+    sourceEntries.find((e) => e.relFromFrontend === "src/state/routing.ts")?.text ?? "";
   const groupOverlayText =
     sourceEntries.find((e) => e.relFromFrontend === "src/state/group-overlay.ts")?.text ?? "";
   const rowsControlText =
     sourceEntries.find((e) => e.relFromFrontend === "src/components/controls/rows.ts")?.text ?? "";
+
+  checkDuplicateCfgIds(sourceEntries, errors);
+  checkModalLifecycleParity(storeText, routingText, errors);
 
   if (groupOverlayText.includes('entity_id.startsWith("media_player.")')) {
     errors.push(

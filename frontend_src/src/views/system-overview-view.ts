@@ -585,7 +585,7 @@ export function renderSystemOverviewView(store: StudioStore): TemplateResult {
                       })
                   : hasVerifiedUpToDate
                     ? store.t("status.up_to_date")
-                    : store.t("common.unknown")}
+                    : store.t("sys_overview.release_not_checked")}
               </span>
             </button>
           </div>`,
@@ -598,6 +598,7 @@ export function renderSystemOverviewView(store: StudioStore): TemplateResult {
             </button>
             <button
               type="button"
+              ?disabled=${store.isCommandPending("check_system_updates")}
               @click=${() => void store.tools.checkSystemUpdates()}
               class="btn btn-text"
             >
@@ -712,6 +713,65 @@ export function renderSystemOverviewView(store: StudioStore): TemplateResult {
                     !area.hasBleProxy &&
                     (area.stationedTitles.length > 0 || area.sensorCount > 0);
 
+                  if (area.hasLuxSensor) {
+                    return html`<div
+                      @click=${(ev: MouseEvent) => {
+                        if ((ev.target as Element | null)?.closest("button")) return;
+                        store.openSystemSection("area_tracking", `area-box-${area.areaId}`);
+                      }}
+                      class="overview-box"
+                    >
+                      <span class="overview-box-head">
+                        <span class="overview-box-title">
+                          <button
+                            type="button"
+                            @click=${() =>
+                              store.openSystemSection("area_tracking", `area-box-${area.areaId}`)}
+                            class="btn btn-text btn-compact"
+                          >
+                            ${area.areaName}
+                          </button>
+                          ${area.floorLabel ? html`<span class="chip">${area.floorLabel}</span>` : nothing}
+                        </span>
+                        <span class="overview-box-end">
+                          ${area.isOccupied
+                            ? html`<span class="chip chip-success">
+                                ${store.t("sys_overview.occupied")}
+                              </span>`
+                            : nothing}
+                          <button
+                            type="button"
+                            aria-label=${store.t("sys_overview.open_area_ambient_aria", {
+                              area: area.areaName,
+                            })}
+                            @click=${() => {
+                              store.openFusionAreas.add(area.areaId);
+                              store.openSystemSection("area_tracking", `area-box-${area.areaId}`);
+                            }}
+                            class="btn btn-secondary btn-compact"
+                          >
+                            ${store.t("sys_overview.lux_sensor_chip")}
+                          </button>
+                          ${area.hasSignature
+                            ? html`<span class="chip chip-primary">
+                                ${store.t("sys_overview.signature_count", {
+                                  count: fmtNumber(area.scannerCount, store.hass, 0),
+                                })}
+                              </span>`
+                            : area.hasBleProxy
+                              ? html`<span class="chip">${store.t("sys_overview.ble_proxy")}</span>`
+                              : bleSystemActive
+                                ? html`<span class="chip ${needsCoverageHint ? "chip-warning" : ""}">
+                                    ${store.t("sys_overview.no_ble_proxy")}
+                                  </span>`
+                                : nothing}
+                          <span class="overview-box-chevron" aria-hidden="true">›</span>
+                        </span>
+                      </span>
+                      <span class="overview-box-meta">${detailParts.join(" • ")}</span>
+                    </div>`;
+                  }
+
                   return html`<button
                     type="button"
                     @click=${() => store.openSystemSection("area_tracking", `area-box-${area.areaId}`)}
@@ -726,11 +786,6 @@ export function renderSystemOverviewView(store: StudioStore): TemplateResult {
                         ${area.isOccupied
                           ? html`<span class="chip chip-success">
                               ${store.t("sys_overview.occupied")}
-                            </span>`
-                          : nothing}
-                        ${area.hasLuxSensor
-                          ? html`<span class="chip">
-                              ${store.t("sys_overview.lux_sensor_chip")}
                             </span>`
                           : nothing}
                         ${area.hasSignature
@@ -753,7 +808,25 @@ export function renderSystemOverviewView(store: StudioStore): TemplateResult {
                   </button>`;
                 })
               : roamingDevices.length === 0
-                ? html`<p class="empty-state">${store.t("sys_overview.empty_deployment")}</p>`
+                ? html`<div class="stack">
+                    <p class="empty-state">${store.t("sys_overview.empty_deployment")}</p>
+                    <div class="input-action-row">
+                      <button
+                        type="button"
+                        @click=${() => store.openDiscoveredDevices()}
+                        class="btn btn-secondary btn-compact"
+                      >
+                        ${store.t("devices.open_discovered")}
+                      </button>
+                      <button
+                        type="button"
+                        @click=${() => store.openSystemSection("area_tracking")}
+                        class="btn btn-text btn-compact"
+                      >
+                        ${store.t("view.area_tracking")}
+                      </button>
+                    </div>
+                  </div>`
                 : nothing}
             ${unconfiguredAreaCount > 0
               ? html`<p class="help-text">

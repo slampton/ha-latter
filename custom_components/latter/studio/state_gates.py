@@ -34,6 +34,29 @@ HEAVY_SUBSCRIPTION_SECTIONS: Final[tuple[str, ...]] = (
     "locale_strings",
 )
 
+REV_STABLE_SUBSCRIPTION_SECTIONS: Final[tuple[str, ...]] = (
+    "device_groups",
+    "system_config",
+    "config",
+    "capabilities",
+    "device_prefs",
+    "area_presence_grid",
+)
+
+TOKEN_GATED_SECTIONS: Final[tuple[str, ...]] = (
+    *HEAVY_SUBSCRIPTION_SECTIONS,
+    *REV_STABLE_SUBSCRIPTION_SECTIONS,
+)
+
+SENSITIVE_PERIMETER_CONFIG_KEYS: Final[frozenset[str]] = frozenset(
+    {
+        "security_pin_policy",
+        "settings_access_policy",
+        "security_pin",
+        "security_pin_hash",
+    }
+)
+
 
 class CatalogGate:
     """Per-subscription flag: does the next live push need the entity catalog?"""
@@ -54,7 +77,7 @@ class CatalogGate:
 
 @dataclass(frozen=True, slots=True)
 class SubscriptionTokenSnapshot:
-    """O(1) change-detection tokens for all heavy Studio subscription sections."""
+    """O(1) change-detection tokens for all gated Studio subscription sections."""
 
     wallpaper_token: int
     hmac_secret: bytes
@@ -71,18 +94,29 @@ class SubscriptionTokenSnapshot:
     ble_discovery_bucket: int = 0
     volume_overrides_sig: tuple[tuple[str, str], ...] = ()
     ble_proxy_areas: frozenset[str] = frozenset()
+    device_config_rev: int = 0
+    ble_occupancy_rev: int = 0
+    lux_sig: tuple[tuple[str, str | None], ...] = ()
+    capabilities_sig: tuple[Any, ...] = ()
+    active_wallpaper_id: str = ""
 
 
 class SectionTokenGate:
-    """Per-subscription O(1) token gate deciding which heavy sections to skip before building."""
+    """Per-subscription O(1) token gate deciding which sections to skip before building."""
 
-    def __init__(self) -> None:
-        """Initialize empty sent-token map."""
+    def __init__(self, *, include_discovered_ble: bool = False) -> None:
+        """Initialize empty sent-token map with opt-in `discovered_ble_devices` gating."""
         self._sent_tokens: dict[str, Any] = {}
+        self._include_discovered_ble = bool(include_discovered_ble)
+
+    @property
+    def include_discovered_ble(self) -> bool:
+        """Return True when this subscription opted into live `discovered_ble_devices` pushes."""
+        return self._include_discovered_ble
 
     @staticmethod
     def section_tokens(snap: SubscriptionTokenSnapshot) -> dict[str, Any]:
-        """Map every heavy subscription section to its O(1) invalidation token."""
+        """Map every token-gated subscription section to its O(1) invalidation token."""
         reg_sys_tok = (snap.registry_rev, snap.system_config_rev, snap.coordinator_ids)
         return {
             "locale_strings": (snap.language, snap.locales_loaded),
@@ -112,6 +146,32 @@ class SectionTokenGate:
                 snap.wallpaper_token,
                 snap.controls_signature,
             ),
+            "device_groups": snap.system_config_rev,
+            "system_config": snap.system_config_rev,
+            "capabilities": (
+                snap.subentry_id,
+                snap.capabilities_sig,
+            ),
+            "device_prefs": (
+                snap.subentry_id,
+                snap.device_config_rev,
+                snap.capabilities_sig,
+            ),
+            "config": (
+                snap.subentry_id,
+                snap.device_config_rev,
+                snap.system_config_rev,
+                snap.capabilities_sig,
+                snap.wallpaper_token,
+                snap.active_wallpaper_id,
+            ),
+            "area_presence_grid": (
+                snap.ble_occupancy_rev,
+                snap.registry_rev,
+                snap.system_config_rev,
+                snap.coordinator_ids,
+                snap.lux_sig,
+            ),
         }
 
     def has_sent(self, key: str) -> bool:
@@ -130,19 +190,34 @@ class SectionTokenGate:
         self,
         snap: SubscriptionTokenSnapshot,
         payload: Mapping[str, Any],
+        *,
+        skipped_initial: Collection[str] = (),
     ) -> None:
-        """Record baseline tokens for all sections present in the initial subscription payload."""
+        """Record baseline tokens for sections sent in initial payload or client-held via `skipped_initial`."""
+        live = payload.get("live")
+        live_map = live if isinstance(live, Mapping) else {}
+        skipped_set = set(skipped_initial)
         for key, token in self.section_tokens(snap).items():
-            if key in payload:
+            if key == "discovered_ble_devices" and not self._include_discovered_ble:
+                continue
+            present = (
+                ("area_presence_grid" in live_map)
+                if key == "area_presence_grid"
+                else (key in payload)
+            )
+            if present or key in skipped_set:
                 self._sent_tokens[key] = token
 
     def compute_skip_sections(self, snap: SubscriptionTokenSnapshot) -> set[str]:
-        """Return heavy sections proven unchanged by O(1) tokens so they are skipped before build."""
-        return {
+        """Return gated sections proven unchanged by O(1) tokens so they are skipped before build."""
+        skipped = {
             key
             for key, token in self.section_tokens(snap).items()
             if key in self._sent_tokens and self._sent_tokens[key] == token
         }
+        if not self._include_discovered_ble:
+            skipped.add("discovered_ble_devices")
+        return skipped
 
     def commit(
         self,

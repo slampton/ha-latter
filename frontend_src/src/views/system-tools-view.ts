@@ -12,6 +12,7 @@ import {
 import { STUDIO_REV } from "../constants.js";
 import { focusSafe, html, live, nothing, type TemplateResult } from "../lib/lit.js";
 import type { StudioStore } from "../state/store.js";
+import { formatCatalogEntityLabel } from "../utils/format.js";
 
 const DOCS_URL = "https://github.com/slampton/ha-latter";
 const ISSUES_URL = "https://github.com/slampton/ha-latter/issues";
@@ -25,12 +26,23 @@ export function renderSystemToolsView(store: StudioStore): TemplateResult {
     .map((c) => String(c || "").trim())
     .filter(Boolean);
   const primaryCamera = configuredCameras[0] || "";
+  const camConfigs = data?.system_config?.camera_configs || {};
+  const primaryCamMeta = primaryCamera
+    ? (data?.catalog?.cameras || []).find((c) => c.id === primaryCamera)
+    : undefined;
+  const primaryCameraLabel = primaryCamera
+    ? String(camConfigs[primaryCamera]?.label || "").trim() ||
+      formatCatalogEntityLabel(primaryCamMeta?.name, primaryCamera)
+    : "";
   const canTestDoorbell = Boolean(primaryCamera && latterDevices.length > 0);
   const doorbellTestDescription = !primaryCamera
     ? store.t("tools_sys.doorbell_desc_no_cam")
     : !latterDevices.length
       ? store.t("tools_sys.doorbell_desc_no_dev")
-      : store.t("tools_sys.doorbell_desc_ready", { camera: primaryCamera });
+      : store.t("tools_sys.doorbell_desc_ready", { camera: primaryCameraLabel });
+  const annTitleErr = store.fieldErrors["ann-title"] || "";
+  const annMessageErr = store.fieldErrors["ann-message"] || "";
+  const sysPinErr = store.fieldErrors["sys-security-pin-input"] || "";
   const hasSystemPin = store.hasSystemSecurityPin;
   const isBroadcast = store.announceMode === "broadcast";
   const displayDevices = latterDevices;
@@ -143,12 +155,20 @@ export function renderSystemToolsView(store: StudioStore): TemplateResult {
                     <input
                       type="text"
                       id="ann-title"
+                      aria-invalid=${annTitleErr ? "true" : nothing}
+                      aria-describedby=${annTitleErr ? "ann-title-error" : nothing}
                       placeholder=${store.t("tools_sys.notification_title_placeholder")}
                       .value=${focusSafe(store.announceTitle)}
                       @input=${(ev: Event) => {
+                        if (store.fieldErrors["ann-title"]) {
+                          store.clearFieldError("ann-title");
+                        }
                         store.announceTitle = (ev.currentTarget as HTMLInputElement).value;
                       }}
                     />
+                    ${annTitleErr
+                      ? html`<span id="ann-title-error" class="field-error-text">${annTitleErr}</span>`
+                      : nothing}
                   </div>
                   <div class="list-row-main">
                     <div class="stacked-field">
@@ -196,28 +216,49 @@ export function renderSystemToolsView(store: StudioStore): TemplateResult {
               <textarea
                 id="ann-message"
                 rows="3"
+                aria-invalid=${annMessageErr ? "true" : nothing}
+                aria-describedby=${annMessageErr ? "ann-message-error" : nothing}
                 placeholder=${store.t("tools_sys.message_placeholder")}
                 .value=${focusSafe(store.announceMessage)}
                 @input=${(ev: Event) => {
+                  if (store.fieldErrors["ann-message"]) {
+                    store.clearFieldError("ann-message");
+                  }
                   store.announceMessage = (ev.currentTarget as HTMLTextAreaElement).value;
                 }}
               ></textarea>
+              ${annMessageErr
+                ? html`<span id="ann-message-error" class="field-error-text">${annMessageErr}</span>`
+                : nothing}
             </div>
 
             <div class="input-action-row">
               <button
                 type="button"
                 id="btn-send-announcement"
+                ?disabled=${store.isCommandPending("send_announcement")}
                 @click=${() => void store.tools.sendAnnouncement()}
                 class="btn btn-primary"
               >
                 ${store.t("tools_sys.send_now")}
               </button>
+              ${isBroadcast
+                ? html`<button
+                    type="button"
+                    id="btn-configure-broadcast-speakers"
+                    @click=${() =>
+                      store.openSystemSection("shared_entities", "card-voice-broadcasts")}
+                    class="btn btn-text"
+                  >
+                    ${store.t("tools_sys.configure_broadcast_speakers")}
+                  </button>`
+                : nothing}
             </div>`,
         })}
 
         ${renderCard({
           id: "card-doorbell-intercom-audio",
+          handoffActive: store.isHandoffTarget("card-doorbell-intercom-audio"),
           title: store.t("card.doorbell_intercom_audio"),
           subtitle: store.t("tools_sys.doorbell_subtitle"),
           contentClass: "settings-list",
@@ -270,7 +311,7 @@ export function renderSystemToolsView(store: StudioStore): TemplateResult {
                 <button
                   type="button"
                   id="btn-play-door-speaker"
-                  ?disabled=${!canTestDoorbell}
+                  ?disabled=${!canTestDoorbell || store.isCommandPending("test_doorbell_speaker")}
                   @click=${() => void store.entity.testDoorbellSpeaker()}
                   class="btn btn-primary btn-compact"
                 >
@@ -336,7 +377,7 @@ export function renderSystemToolsView(store: StudioStore): TemplateResult {
                   </select>
                   <button
                     type="button"
-                    @click=${() => void store.refreshState({ includeLogs: true })}
+                    @click=${() => void store.refreshLogsOnly()}
                     class="btn btn-secondary btn-compact"
                   >
                     ${store.t("tools_sys.refresh_logs")}
@@ -495,11 +536,16 @@ export function renderSystemToolsView(store: StudioStore): TemplateResult {
                   inputmode="numeric"
                   pattern="[0-9]*"
                   autocomplete="new-password"
+                  aria-invalid=${sysPinErr ? "true" : nothing}
+                  aria-describedby=${sysPinErr ? "sys-security-pin-error" : nothing}
                   placeholder=${hasSystemPin
                     ? store.t("tools_sys.pin_replace_placeholder")
                     : store.t("tools_sys.pin_digits_placeholder")}
                   .value=${focusSafe(store.systemPinDraft)}
                   @input=${(ev: Event) => {
+                    if (store.fieldErrors["sys-security-pin-input"]) {
+                      store.clearFieldError("sys-security-pin-input");
+                    }
                     store.systemPinDraft = (ev.currentTarget as HTMLInputElement).value;
                     store.host.requestUpdate();
                   }}
@@ -539,7 +585,10 @@ export function renderSystemToolsView(store: StudioStore): TemplateResult {
                       ${store.t("tools_sys.clear_pin")}
                     </button>`
                   : nothing}
-              </div>`,
+              </div>
+              ${sysPinErr
+                ? html`<span id="sys-security-pin-error" class="field-error-text">${sysPinErr}</span>`
+                : nothing}`,
             })}
             ${renderSettingsRow({
               label: store.t("tools_sys.signing_key_label"),

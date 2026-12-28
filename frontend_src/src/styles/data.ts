@@ -52,8 +52,8 @@ export const DATA_STYLES = css`
     border-radius: var(--studio-radius-control);
   }
   .table-wrap:focus-visible {
-    outline: 2px solid var(--studio-primary);
-    outline-offset: 2px;
+    outline: var(--studio-focus-ring-width) solid var(--studio-primary-text);
+    outline-offset: var(--studio-focus-ring-offset);
   }
   table.data-table {
     inline-size: 100%;
@@ -80,7 +80,7 @@ export const DATA_STYLES = css`
   .sort-btn:hover { color: var(--studio-text); }
   th[aria-sort="ascending"] .sort-btn,
   th[aria-sort="descending"] .sort-btn {
-    color: var(--studio-primary);
+    color: var(--studio-primary-text);
   }
   table.data-table td,
   table.data-table tbody th {
@@ -102,8 +102,8 @@ export const DATA_STYLES = css`
   table.data-table a { color: inherit; text-decoration: none; border-radius: var(--studio-radius-field); }
   table.data-table a:hover { text-decoration: underline; }
   table.data-table a:focus-visible {
-    outline: 2px solid var(--studio-primary);
-    outline-offset: 2px;
+    outline: var(--studio-focus-ring-width) solid var(--studio-primary-text);
+    outline-offset: var(--studio-focus-ring-offset);
     text-decoration: underline;
   }
   td.col-open { color: var(--studio-text-secondary); text-align: end; }
@@ -186,8 +186,8 @@ export const DATA_STYLES = css`
     border-color: var(--studio-primary);
   }
   button.status-tile:focus-visible {
-    outline: 2px solid var(--studio-primary);
-    outline-offset: 2px;
+    outline: var(--studio-focus-ring-width) solid var(--studio-primary-text);
+    outline-offset: var(--studio-focus-ring-offset);
   }
   .status-tile-head {
     display: flex;
@@ -344,7 +344,7 @@ export const DATA_STYLES = css`
   }
   .pill-move:hover:not(:disabled) {
     background: var(--studio-hover);
-    color: var(--studio-primary);
+    color: var(--studio-primary-text);
   }
   .pill-move:disabled { opacity: 0.4; cursor: not-allowed; }
   :host(:dir(rtl)) .pill-move {
@@ -626,8 +626,8 @@ export const DATA_STYLES = css`
     border-radius: 50%;
   }
   .photo-tile-thumb-btn:focus-visible {
-    outline: 2px solid var(--studio-primary);
-    outline-offset: 2px;
+    outline: var(--studio-focus-ring-width) solid var(--studio-primary-text);
+    outline-offset: var(--studio-focus-ring-offset);
   }
   .photo-tile-img {
     inline-size: 100%;

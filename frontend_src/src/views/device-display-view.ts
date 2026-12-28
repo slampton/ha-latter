@@ -216,6 +216,13 @@ export function renderDeviceDisplayView(store: StudioStore): TemplateResult {
   const bedtimeActive = Boolean(
     store.entity.getPref("bedtime_active")?.value ?? cfg.bedtime_active,
   );
+  const bedtimeScheduled = Boolean(
+    store.entity.getPref("bedtime_schedule")?.value ?? cfg.bedtime_schedule,
+  );
+  const showBedtimeLink = bedtimeActive || bedtimeScheduled;
+  const screensaverGroup = store.entity.isDevicePrefManagedByGroup("screensaver_mode");
+  const vaGroup = store.entity.isDevicePrefManagedByGroup("va_visual_profile");
+  const displayGroup = store.entity.isDevicePrefManagedByGroup("accent_color");
 
   // Brightness card
   const autoBrtPref = store.entity.getPref("auto_brightness_mode");
@@ -416,16 +423,32 @@ export function renderDeviceDisplayView(store: StudioStore): TemplateResult {
               subtitle: bedtimeActive
                 ? store.t("dev_display.bedtime_screensaver_override_note")
                 : undefined,
-              headerActions: bedtimeActive
-                ? html`<button
-                    type="button"
-                    id="btn-open-bedtime-mode"
-                    class="btn btn-secondary btn-compact"
-                    @click=${() => store.openDeviceSection("power", "card-bedtime-mode")}
-                  >
-                    ${store.t("dev_display.configure_bedtime_mode")}
-                  </button>`
-                : nothing,
+              headerActions:
+                screensaverGroup || showBedtimeLink
+                  ? html`${screensaverGroup
+                      ? html`<span class="group-managed-hint">
+                          ${store.t("dev_common.managed_by_group", { group: screensaverGroup })}
+                        </span>`
+                      : nothing}
+                    ${showBedtimeLink
+                      ? html`<button
+                          type="button"
+                          id="btn-open-bedtime-mode"
+                          class="btn btn-secondary btn-compact"
+                          @click=${() => store.openDeviceSection("power", "card-bedtime-mode")}
+                        >
+                          ${store.t("dev_display.configure_bedtime_mode")}
+                        </button>`
+                      : nothing}`
+                  : nothing,
+              footerActions: html`<button
+                type="button"
+                id="btn-screensaver-sleep-wake"
+                class="btn btn-text"
+                @click=${() => store.openDeviceSection("power", "card-sleep-wake")}
+              >
+                ${store.t("dev_display.configure_sleep_wake")}
+              </button>`,
               contentClass: "stack",
               body: html`<div class="settings-list">
                   ${ssModePref ? renderPrefControlRow(store, ssModePref) : nothing}
@@ -437,7 +460,7 @@ export function renderDeviceDisplayView(store: StudioStore): TemplateResult {
                     ? html`${renderSwitchRow({
                           id: "cfg-ss-clock_show_weather",
                           label: store.tPrefLabel("clock_show_weather"),
-                          description: store.t("dialogs.clock_show_weather_desc"),
+                          description: store.t("dev_display.ss_clock_show_weather_desc"),
                           checked: clockShowWeatherOn,
                           onChange: (checked) =>
                             store.entity.stageDeviceSetting(
@@ -449,7 +472,7 @@ export function renderDeviceDisplayView(store: StudioStore): TemplateResult {
                         ${renderSwitchRow({
                           id: "cfg-ss-clock_show_alarm",
                           label: store.tPrefLabel("clock_show_alarm"),
-                          description: store.t("dialogs.clock_show_alarm_desc"),
+                          description: store.t("dev_display.ss_clock_show_alarm_desc"),
                           checked: clockShowAlarmOn,
                           onChange: (checked) =>
                             store.entity.stageDeviceSetting(
@@ -782,10 +805,10 @@ export function renderDeviceDisplayView(store: StudioStore): TemplateResult {
                         id: "row-screensaver-preview",
                         label: ssActive
                           ? store.t("dev_overview.qa_exit_screensaver")
-                          : store.t("dev_overview.qa_activate_screensaver"),
+                          : store.t("dev_display.screensaver_preview_label"),
                         description: ssActive
                           ? store.t("dev_display.screensaver_exit_desc")
-                          : store.t("dev_display.screensaver_preview_desc"),
+                          : undefined,
                         control: html`<button
                           type="button"
                           id="btn-screensaver-preview"
@@ -819,8 +842,18 @@ export function renderDeviceDisplayView(store: StudioStore): TemplateResult {
               heading: html`<h2 class="card-title">
                 ${store.t("dev_display.card_voice_assistant")}
               </h2>`,
+              headerActions: vaGroup
+                ? html`<span class="group-managed-hint">
+                    ${store.t("dev_common.managed_by_group", { group: vaGroup })}
+                  </span>`
+                : nothing,
               contentClass: "settings-list",
-              body: renderPrefControlRow(store, voiceVisualPref),
+              body: renderPrefControlRow(
+                store,
+                voiceVisualPref,
+                undefined,
+                store.t("dev_display.voice_visual_profile_desc"),
+              ),
             })
           : nothing}
 
@@ -831,24 +864,37 @@ export function renderDeviceDisplayView(store: StudioStore): TemplateResult {
               subtitle: bedtimeActive
                 ? store.t("dev_display.bedtime_brightness_override_note")
                 : ambientBrightnessSubtitle,
-              headerActions: autoBrtAmbient
-                ? html`<button
-                    type="button"
-                    id="btn-configure-ambient-light"
-                    class="btn btn-secondary btn-compact"
-                    @click=${() => {
-                      if (activeAreaId) {
-                        store.openFusionAreas.add(activeAreaId);
-                      }
-                      store.openSystemSection(
-                        "area_tracking",
-                        activeAreaId ? `area-box-${activeAreaId}` : "card-area-presence",
-                      );
-                    }}
-                  >
-                    ${store.t("dev_display.configure_ambient_light")}
-                  </button>`
-                : nothing,
+              headerActions:
+                autoBrtAmbient || showBedtimeLink
+                  ? html`${showBedtimeLink
+                      ? html`<button
+                          type="button"
+                          id="btn-brightness-bedtime-mode"
+                          class="btn btn-secondary btn-compact"
+                          @click=${() => store.openDeviceSection("power", "card-bedtime-mode")}
+                        >
+                          ${store.t("dev_display.configure_bedtime_mode")}
+                        </button>`
+                      : nothing}
+                    ${autoBrtAmbient
+                      ? html`<button
+                          type="button"
+                          id="btn-configure-ambient-light"
+                          class="btn btn-secondary btn-compact"
+                          @click=${() => {
+                            if (activeAreaId) {
+                              store.openFusionAreas.add(activeAreaId);
+                            }
+                            store.openSystemSection(
+                              "area_tracking",
+                              activeAreaId ? `area-box-${activeAreaId}` : "card-area-presence",
+                            );
+                          }}
+                        >
+                          ${store.t("dev_display.configure_ambient_light")}
+                        </button>`
+                      : nothing}`
+                  : nothing,
               contentClass: "settings-list",
               body: visibleBrightnessPrefs.map((p) => {
                 const labelOverride =
@@ -900,6 +946,11 @@ export function renderDeviceDisplayView(store: StudioStore): TemplateResult {
       <div class="column">
         ${renderCard({
           heading: html`<h2 class="card-title">${store.t("card.colors")}</h2>`,
+          headerActions: displayGroup
+            ? html`<span class="group-managed-hint">
+                ${store.t("dev_common.managed_by_group", { group: displayGroup })}
+              </span>`
+            : nothing,
           contentClass: "settings-list",
           body: html`${accentColorPref ? renderPrefControlRow(store, accentColorPref) : nothing}
             ${renderSettingsRow({
@@ -972,14 +1023,19 @@ export function renderDeviceDisplayView(store: StudioStore): TemplateResult {
           id: "card-device-wallpapers",
           heading: html`<h2 class="card-title">${store.t("card.wallpapers")}</h2>`,
           subtitle: store.t("dev_display.wallpapers_subtitle"),
-          headerActions: html`<button
-            type="button"
-            id="btn-manage-photo-library"
-            @click=${() => store.openSystemSection("photos")}
-            class="btn btn-text btn-compact"
-          >
-            ${store.t("dev_display.manage_photo_library")}
-          </button>`,
+          headerActions: html`${displayGroup
+              ? html`<span class="group-managed-hint">
+                  ${store.t("dev_common.managed_by_group", { group: displayGroup })}
+                </span>`
+              : nothing}
+            <button
+              type="button"
+              id="btn-manage-photo-library"
+              @click=${() => store.openSystemSection("photos")}
+              class="btn btn-text btn-compact"
+            >
+              ${store.t("dev_display.manage_photo_library")}
+            </button>`,
           contentClass: "stack",
           body: html`<div id="wp-status-row" class="photo-pool-preview">
               ${wpPreviewThumbs.length > 0

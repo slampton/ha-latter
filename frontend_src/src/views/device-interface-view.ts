@@ -61,6 +61,31 @@ import {
   shortcutAccentStyle,
 } from "../utils/tile-grid.js";
 
+type ShortcutEntityCatalogItem = NonNullable<
+  NonNullable<NonNullable<StudioStore["state"]>["catalog"]>["shortcut_entities"]
+>[number];
+
+const shortcutEntityMapCache = new WeakMap<
+  readonly ShortcutEntityCatalogItem[],
+  Map<string, ShortcutEntityCatalogItem>
+>();
+const EMPTY_SHORTCUT_ENTITY_MAP: ReadonlyMap<string, ShortcutEntityCatalogItem> = new Map();
+const ROUTE_SPEC_MAP: ReadonlyMap<string, (typeof SHORTCUT_ROUTES_CATALOG)[number]> = new Map(
+  SHORTCUT_ROUTES_CATALOG.map((r) => [r.token, r]),
+);
+
+function getMemoizedShortcutEntityMap(
+  entities: readonly ShortcutEntityCatalogItem[] | undefined,
+): ReadonlyMap<string, ShortcutEntityCatalogItem> {
+  if (!entities || entities.length === 0) return EMPTY_SHORTCUT_ENTITY_MAP;
+  let cached = shortcutEntityMapCache.get(entities);
+  if (!cached) {
+    cached = new Map(entities.map((e) => [e.id, e]));
+    shortcutEntityMapCache.set(entities, cached);
+  }
+  return cached;
+}
+
 function isNativeDockRouteItem(item: ShortcutItem): boolean {
   return isProtectedNativeDockItem(item);
 }
@@ -448,10 +473,9 @@ export function renderDeviceInterfaceView(store: StudioStore): TemplateResult {
     }
   };
 
-  const shortcutEntityMap = new Map(
-    (data?.catalog?.shortcut_entities || []).map((e) => [e.id, e]),
-  );
-  const routeSpecMap = new Map(SHORTCUT_ROUTES_CATALOG.map((r) => [r.token, r]));
+  const shortcutEntityMap = getMemoizedShortcutEntityMap(data?.catalog?.shortcut_entities);
+  const routeSpecMap = ROUTE_SPEC_MAP;
+  const interfaceGroup = store.entity.isDevicePrefManagedByGroup("home_screen_enabled");
 
   const activeNativeSet = new Set(
     dockItems.filter((it) => isNativeDockRouteItem(it)).map((it) => it.target),
@@ -523,6 +547,11 @@ export function renderDeviceInterfaceView(store: StudioStore): TemplateResult {
           id: "card-home-screen",
           handoffActive: store.isHandoffTarget("card-home-screen"),
           heading: html`<h2 class="card-title">${store.t("card.home_screen")}</h2>`,
+          headerActions: interfaceGroup
+            ? html`<span class="group-managed-hint">
+                ${store.t("dev_common.managed_by_group", { group: interfaceGroup })}
+              </span>`
+            : nothing,
           contentClass: "settings-list",
           body: html`${renderSwitchRow({
               id: "cfg-home_screen_enabled",
@@ -610,7 +639,6 @@ export function renderDeviceInterfaceView(store: StudioStore): TemplateResult {
                   ${renderSwitchRow({
                     id: "cfg-home_show_time",
                     label: store.tPrefLabel("home_show_time"),
-                    description: store.t("dev_interface.home_show_time_desc"),
                     checked: homeShowTimeOn,
                     onChange: (checked) => {
                       store.entity.stageDeviceSetting(
@@ -642,7 +670,6 @@ export function renderDeviceInterfaceView(store: StudioStore): TemplateResult {
                   ${renderSwitchRow({
                     id: "cfg-home_show_date",
                     label: store.tPrefLabel("home_show_date"),
-                    description: store.t("dev_interface.home_show_date_desc"),
                     checked: homeShowDateOn,
                     onChange: (checked) => {
                       store.entity.stageDeviceSetting(
@@ -671,7 +698,6 @@ export function renderDeviceInterfaceView(store: StudioStore): TemplateResult {
                   ${renderSwitchRow({
                     id: "cfg-home_show_weather",
                     label: store.tPrefLabel("home_show_weather"),
-                    description: store.t("dev_interface.home_show_weather_desc"),
                     checked: homeShowWeatherOn,
                     onChange: (checked) => {
                       store.entity.stageDeviceSetting(
@@ -701,7 +727,6 @@ export function renderDeviceInterfaceView(store: StudioStore): TemplateResult {
                     ? renderSwitchRow({
                         id: "cfg-home_show_battery",
                         label: store.tPrefLabel("home_show_battery"),
-                        description: store.t("dev_interface.home_show_battery_desc"),
                         checked: homeShowBatteryOn,
                         onChange: (checked) => {
                           store.entity.stageDeviceSetting(
@@ -798,6 +823,11 @@ export function renderDeviceInterfaceView(store: StudioStore): TemplateResult {
           ? renderCard({
               id: "card-app-dock",
               heading: html`<h2 class="card-title">${store.t("card.app_dock")}</h2>`,
+              headerActions: interfaceGroup
+                ? html`<span class="group-managed-hint">
+                    ${store.t("dev_common.managed_by_group", { group: interfaceGroup })}
+                  </span>`
+                : nothing,
               contentClass: "stack",
               body: html`<p class="row-description">
                   ${store.t("dev_interface.app_dock_desc")}
@@ -821,7 +851,7 @@ export function renderDeviceInterfaceView(store: StudioStore): TemplateResult {
                           style=${shortcutAccentStyle(item.accent) || nothing}
                           aria-hidden="true"
                         >
-                          <ha-icon .icon=${info.icon}></ha-icon>
+                          <ha-icon .icon=${info.icon} aria-hidden="true"></ha-icon>
                         </span>
                         <div class="shortcut-item-info">
                           <span class="shortcut-item-title">${info.title}</span>
@@ -877,7 +907,7 @@ export function renderDeviceInterfaceView(store: StudioStore): TemplateResult {
                   })}
                   <div class="dock-row shortcut-item-locked">
                     <span class="shortcut-icon-badge" aria-hidden="true">
-                      <ha-icon .icon=${"mdi:cog"}></ha-icon>
+                      <ha-icon .icon=${"mdi:cog"} aria-hidden="true"></ha-icon>
                     </span>
                     <div class="shortcut-item-info">
                       <span class="shortcut-item-title">
@@ -928,7 +958,7 @@ export function renderDeviceInterfaceView(store: StudioStore): TemplateResult {
                           const configApp = NATIVE_DOCK_CONFIG_APP_MAP[tok];
                           return html`<div class="dock-row shortcut-item-hidden">
                             <span class="shortcut-icon-badge" aria-hidden="true">
-                              <ha-icon .icon=${iconSlug}></ha-icon>
+                              <ha-icon .icon=${iconSlug} aria-hidden="true"></ha-icon>
                             </span>
                             <div class="shortcut-item-info">
                               <span class="shortcut-item-title">${displayTitle}</span>

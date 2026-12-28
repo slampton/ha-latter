@@ -181,9 +181,14 @@ def _resolve_device_snapshot_target(
 
 
 def _resolve_system_snapshot_target(
-    hass: HomeAssistant, request: web.Request, target_device: str
+    hass: HomeAssistant,
+    request: web.Request,
+    target_device: str,
+    *,
+    rotate_deg: int = 0,
+    fit_mode: str = "contain",
 ) -> tuple[_SnapshotTarget | None, web.Response | None]:
-    """Validate signature and dimensions for a System-scoped snapshot preview."""
+    """Validate signature (binding rot & fit) and dimensions for a System-scoped snapshot preview."""
     if normalize_device_slug(target_device) != "system":
         return None, web.Response(
             status=HTTPStatus.NOT_FOUND, text="Unknown target device"
@@ -202,7 +207,7 @@ def _resolve_system_snapshot_target(
         request, _SYSTEM_PREVIEW_W, _SYSTEM_PREVIEW_H, default_circle=False
     )
     if not sys_obj.url_signer.verify_resource(
-        f"camera:{cam_entity}|{width}|{height}|{shape_str}",
+        f"camera:{cam_entity}|{width}|{height}|{shape_str}|{rotate_deg}|{fit_mode}",
         sig=request.query.get("sig"),
     ):
         return None, web.Response(status=HTTPStatus.FORBIDDEN, text="Invalid signature")
@@ -214,13 +219,24 @@ def _resolve_system_snapshot_target(
 
 
 def _resolve_snapshot_target(
-    hass: HomeAssistant, request: web.Request, target_device: str
+    hass: HomeAssistant,
+    request: web.Request,
+    target_device: str,
+    *,
+    rotate_deg: int = 0,
+    fit_mode: str = "contain",
 ) -> tuple[_SnapshotTarget | None, web.Response | None]:
     """Validate signature and camera allow-list for `LatterCameraSnapshotView`."""
     coordinator = resolve_coordinator(hass, target_device)
     if coordinator is not None:
         return _resolve_device_snapshot_target(coordinator, request)
-    return _resolve_system_snapshot_target(hass, request, target_device)
+    return _resolve_system_snapshot_target(
+        hass,
+        request,
+        target_device,
+        rotate_deg=rotate_deg,
+        fit_mode=fit_mode,
+    )
 
 
 class LatterCameraSnapshotView(HomeAssistantView):
@@ -244,10 +260,6 @@ class LatterCameraSnapshotView(HomeAssistantView):
                 status=HTTPStatus.FORBIDDEN,
                 text="Camera snapshots require local LAN client",
             )
-        target, err_resp = _resolve_snapshot_target(self.hass, request, target_device)
-        if err_resp is not None or target is None:
-            return err_resp or web.Response(status=HTTPStatus.NOT_FOUND)
-
         rot_str = (request.query.get("rot") or "0").strip()
         if rot_str not in VALID_ROTATIONS:
             return web.Response(
@@ -256,6 +268,16 @@ class LatterCameraSnapshotView(HomeAssistantView):
         rotate_deg = int(rot_str)
         raw_fit = request.query.get("fit")
         fit_mode = normalize_fit_mode(raw_fit) if raw_fit is not None else "contain"
+
+        target, err_resp = _resolve_snapshot_target(
+            self.hass,
+            request,
+            target_device,
+            rotate_deg=rotate_deg,
+            fit_mode=fit_mode,
+        )
+        if err_resp is not None or target is None:
+            return err_resp or web.Response(status=HTTPStatus.NOT_FOUND)
 
         try:
             jpeg_bytes, from_memory = await get_camera_stream_hub(

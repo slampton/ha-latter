@@ -35,6 +35,8 @@ from ..const import (
     CONF_BLE_CATEGORY,
     CONF_BLE_SCANNER_OFFSETS,
     CONF_BLE_TARGET_ADDRESS,
+    CONF_CAMERA_CONFIGS,
+    CONF_CAMERA_ENTITIES,
     CONF_DEVICE_GROUP,
     CONF_DEVICE_GROUPS,
     CONF_DEVICE_SLUG,
@@ -72,6 +74,7 @@ from ..groups.device_groups import (
     coordinator_supports_group_key,
     default_group_baseline_config,
     get_device_groups,
+    get_device_groups_readonly,
     reset_builtin_group_entry,
     resolve_behavior_key_value,
     seed_group_baseline_from_coordinator,
@@ -108,7 +111,7 @@ from ..presence.ble_math import (
 )
 from ..protocol_policy import hash_security_pin
 from ..wallpapers.media_import import (
-    import_media_photos_sync,
+    async_import_media_photos,
     list_media_folder_sync,
     resolve_media_path,
 )
@@ -149,7 +152,7 @@ from .settings_cleaners import (
     clean_system_settings,
     system_settings_view,
 )
-from .state_gates import find_by_subentry_id
+from .state_gates import SENSITIVE_PERIMETER_CONFIG_KEYS, find_by_subentry_id
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -166,8 +169,27 @@ _LUX_DECIMAL_CUTOFF: Final = 10.0
 _MIN_POS_MEAN_SAMPLES: Final = 4
 _SPARSE_POS_MEAN_CUTOFF: Final = 12
 _RECORDER_CALIBRATION_DAYS: Final = 7
+_RECORDER_HISTORY_FALLBACK_DAYS: Final = 3
 _UPDATE_ENTITY_TIMEOUT_S: Final = 30
 _IBEACON_PREFIX: Final = "ibeacon:"
+
+
+def _check_expected_system_rev_locked(
+    hass: HomeAssistant, body: Mapping[str, Any]
+) -> None:
+    """Reject stale System writes under `get_system_config_lock` with `conflict`."""
+    expected_rev = body.get("expected_config_rev")
+    if expected_rev is not None and int(expected_rev) != get_system_config_rev(hass):
+        raise StudioCommandError(
+            "conflict",
+            "Settings changed in another session; refreshed latest state.",
+        )
+
+
+def _strip_sensitive_keys_inplace(cfg: dict[str, Any]) -> None:
+    """Remove perimeter security policy keys from `cfg` in place."""
+    for skey in SENSITIVE_PERIMETER_CONFIG_KEYS:
+        cfg.pop(skey, None)
 
 
 # ---------------------------------------------------------------------------
@@ -182,27 +204,33 @@ async def _cmd_save_system_config(
     _global_cfg: dict[str, Any],
     _extra: dict[str, Any],
 ) -> None:
-    updates = clean_system_settings(dict(body.get("config") or {}))
-    expected_rev = body.get("expected_config_rev")
+    updates: dict[str, Any] = dict(clean_system_settings(dict(body.get("config") or {})))
     changed_keys: set[str] = set()
     async with get_system_config_lock(hass):
-        if expected_rev is not None and int(expected_rev) != get_system_config_rev(
-            hass
-        ):
-            raise StudioCommandError(
-                "conflict",
-                "Settings changed in another session; refreshed latest state.",
-            )
+        _check_expected_system_rev_locked(hass, body)
         live_cfg = get_global_config(hass)
-        if "camera_entities" in updates and "camera_configs" not in updates:
-            raw_cfgs = live_cfg.get("camera_configs")
+        eff_cams_raw = (
+            updates[CONF_CAMERA_ENTITIES]
+            if CONF_CAMERA_ENTITIES in updates
+            else live_cfg.get(CONF_CAMERA_ENTITIES)
+        )
+        valid_cams = set(eff_cams_raw) if isinstance(eff_cams_raw, list) else set()
+        if CONF_CAMERA_CONFIGS in updates and isinstance(
+            updates[CONF_CAMERA_CONFIGS], Mapping
+        ):
+            updates[CONF_CAMERA_CONFIGS] = {
+                cid: cfg
+                for cid, cfg in updates[CONF_CAMERA_CONFIGS].items()
+                if cid in valid_cams
+            }
+        elif CONF_CAMERA_ENTITIES in updates:
+            raw_cfgs = live_cfg.get(CONF_CAMERA_CONFIGS)
             if isinstance(raw_cfgs, Mapping):
-                valid_cams = set(updates["camera_entities"]) if isinstance(updates["camera_entities"], list) else set()
                 pruned_cfgs = {
                     cid: cfg for cid, cfg in raw_cfgs.items() if cid in valid_cams
                 }
                 if pruned_cfgs != dict(raw_cfgs):
-                    updates["camera_configs"] = pruned_cfgs
+                    updates[CONF_CAMERA_CONFIGS] = pruned_cfgs
         changed = {k: v for k, v in updates.items() if live_cfg.get(k) != v}
         if changed:
             _, changed_keys = await async_save_global_config(hass, changed)
@@ -257,7 +285,9 @@ async def _cmd_create_device_group(
                 "not_found", f"No Latter Device with subentry_id '{source_sub_id}'"
             )
 
+    allow_sensitive = bool(body.get("_allow_sensitive", True))
     async with get_system_config_lock(hass):
+        _check_expected_system_rev_locked(hass, body)
         groups = get_device_groups(hass)
         if any(g.get("id") == g_id for g in groups):
             raise StudioCommandError(
@@ -277,6 +307,8 @@ async def _cmd_create_device_group(
         }
         if source_coord is not None:
             seed_group_baseline_from_coordinator(new_group, source_coord)
+        if not allow_sensitive and isinstance(new_group.get("device_config"), dict):
+            _strip_sensitive_keys_inplace(new_group["device_config"])
 
         groups.append(new_group)
         _, changed_keys = await async_save_global_config(
@@ -309,6 +341,7 @@ async def _cmd_delete_device_group(
             "not_allowed", "Built-in Device Groups cannot be deleted"
         )
     async with get_system_config_lock(hass):
+        _check_expected_system_rev_locked(hass, body)
         existing_groups = get_device_groups(hass)
         if not any(g.get("id") == g_id for g in existing_groups):
             raise StudioCommandError("not_found", f"Unknown Device Group '{g_id}'")
@@ -336,8 +369,20 @@ def _apply_group_scope_and_seed(
     grp: dict[str, Any],
     body: dict[str, Any],
     all_coords: list[LatterCoordinator],
+    *,
+    allow_sensitive: bool = True,
 ) -> bool:
     """Update scope flags and optional source-device seeding on `grp`, returning `did_update`."""
+    prev_cfg = grp.get("device_config")
+    prev_sensitive = (
+        {
+            k: prev_cfg[k]
+            for k in SENSITIVE_PERIMETER_CONFIG_KEYS
+            if k in prev_cfg
+        }
+        if isinstance(prev_cfg, Mapping)
+        else {}
+    )
     did_update = False
     if "include_display" in body:
         grp["include_display"] = bool(body["include_display"])
@@ -371,6 +416,10 @@ def _apply_group_scope_and_seed(
                 str(k).strip()
                 for k in raw_copy_keys
                 if str(k).strip() in GROUP_ALL_DEVICE_KEYS
+                and (
+                    allow_sensitive
+                    or str(k).strip() not in SENSITIVE_PERIMETER_CONFIG_KEYS
+                )
             ]
             if not only_keys:
                 raise StudioCommandError(
@@ -380,6 +429,10 @@ def _apply_group_scope_and_seed(
             grp, source_coord, only_keys=only_keys
         )
         did_update = True
+    if not allow_sensitive and isinstance(grp.get("device_config"), dict):
+        _strip_sensitive_keys_inplace(grp["device_config"])
+        for skey, sval in prev_sensitive.items():
+            grp["device_config"][skey] = sval
     return did_update
 
 
@@ -439,7 +492,9 @@ async def _cmd_update_group_baseline(
 ) -> None:
     g_id = str(body.get("group_id") or "").strip()
     is_reset = body.get("reset_to_default") is True
+    allow_sensitive = bool(body.get("_allow_sensitive", True))
     async with get_system_config_lock(hass):
+        _check_expected_system_rev_locked(hass, body)
         live_global_cfg = get_global_config(hass)
         groups = get_device_groups(hass)
         grp = next((g for g in groups if g.get("id") == g_id), None)
@@ -452,10 +507,28 @@ async def _cmd_update_group_baseline(
         ]
 
         if is_reset:
+            prev_cfg = grp.get("device_config")
+            prev_sensitive = (
+                {
+                    k: prev_cfg[k]
+                    for k in SENSITIVE_PERIMETER_CONFIG_KEYS
+                    if k in prev_cfg
+                }
+                if isinstance(prev_cfg, Mapping)
+                else {}
+            )
             grp = _replace_builtin_group_with_default(groups, g_id)
+            if not allow_sensitive and isinstance(grp.get("device_config"), dict):
+                _strip_sensitive_keys_inplace(grp["device_config"])
+                if grp.get("include_interface"):
+                    grp["device_config"].update(prev_sensitive)
         else:
-            did_update = _apply_group_scope_and_seed(hass, grp, body, all_coords)
+            did_update = _apply_group_scope_and_seed(
+                hass, grp, body, all_coords, allow_sensitive=allow_sensitive
+            )
             raw_updates = dict(body.get("config") or {})
+            if not allow_sensitive:
+                _strip_sensitive_keys_inplace(raw_updates)
             if raw_updates and _apply_group_config_updates(
                 grp, raw_updates, live_global_cfg
             ):
@@ -472,7 +545,19 @@ async def _cmd_update_group_baseline(
         await async_broadcast_global_config(hass, changed_keys)
 
     if member_targets:
-        await async_apply_group_baseline_to_coordinators(grp, member_targets)
+        apply_grp = (
+            grp
+            if allow_sensitive
+            else {
+                **grp,
+                "device_config": {
+                    k: v
+                    for k, v in (grp.get("device_config") or {}).items()
+                    if k not in SENSITIVE_PERIMETER_CONFIG_KEYS
+                },
+            }
+        )
+        await async_apply_group_baseline_to_coordinators(apply_grp, member_targets)
     await evaluate_bedtime_if_ready(hass)
     verb = "Reset preset defaults" if is_reset else "Updated baseline"
     log_studio_event(
@@ -487,12 +572,19 @@ def _extract_batch_updates_payload(
     body: dict[str, Any],
     all_coords_full: list[LatterCoordinator],
     global_cfg: dict[str, Any],
+    *,
+    allow_sensitive: bool = True,
+    allow_empty: bool = False,
 ) -> dict[str, Any]:
     """Resolve and validate batch updates from `config` and optional `source_subentry_id`."""
     raw_updates = dict(body.get("config") or {})
     source_sub_id = str(body.get("source_subentry_id") or "").strip()
     raw_copy_keys = body.get("copy_keys")
-    allowed_keys = BATCH_ALL_DEVICE_KEYS
+    allowed_keys = (
+        BATCH_ALL_DEVICE_KEYS
+        if allow_sensitive
+        else (BATCH_ALL_DEVICE_KEYS - SENSITIVE_PERIMETER_CONFIG_KEYS)
+    )
 
     if source_sub_id:
         source_coord = find_by_subentry_id(all_coords_full, source_sub_id)
@@ -519,6 +611,8 @@ def _extract_batch_updates_payload(
 
     filtered = {k: v for k, v in raw_updates.items() if k in allowed_keys}
     if not filtered:
+        if allow_empty:
+            return {}
         raise StudioCommandError(
             "invalid_format", "No supported batch device settings in payload"
         )
@@ -526,6 +620,57 @@ def _extract_batch_updates_payload(
     validate_remote_group_choice(validated_once, global_cfg)
     validate_device_camera_lists(validated_once, global_cfg)
     return filtered
+
+
+def _extract_per_device_batch_patches(
+    body: dict[str, Any],
+    all_coords: list[LatterCoordinator],
+    global_cfg: dict[str, Any],
+    *,
+    allow_sensitive: bool = True,
+) -> dict[str, tuple[LatterCoordinator, dict[str, Any]]]:
+    """Validate optional `per_device_patches` mapping `subentry_id -> patch` before mutating any Device."""
+    raw_map = body.get("per_device_patches")
+    if not raw_map:
+        return {}
+    if not isinstance(raw_map, Mapping):
+        raise StudioCommandError(
+            "invalid_format", "per_device_patches must be a mapping"
+        )
+    allowed_keys = (
+        BATCH_ALL_DEVICE_KEYS
+        if allow_sensitive
+        else (BATCH_ALL_DEVICE_KEYS - SENSITIVE_PERIMETER_CONFIG_KEYS)
+    )
+    resolved: dict[str, tuple[LatterCoordinator, dict[str, Any]]] = {}
+    for raw_sub_id, raw_patch in raw_map.items():
+        sub_id = str(raw_sub_id or "").strip()
+        coord = find_by_subentry_id(all_coords, sub_id)
+        if coord is None or coord.is_ble_tag:
+            raise StudioCommandError(
+                "not_found", f"No Latter Device with subentry_id '{sub_id}'"
+            )
+        if not isinstance(raw_patch, Mapping):
+            raise StudioCommandError(
+                "invalid_format", f"Patch for Device '{sub_id}' must be an object"
+            )
+        dev_filtered = {
+            k: v for k, v in raw_patch.items() if k in allowed_keys
+        }
+        if not dev_filtered:
+            raise StudioCommandError(
+                "invalid_format",
+                f"No supported batch settings for Device '{sub_id}'",
+            )
+        validated = clean_device_settings(
+            dev_filtered,
+            current=None,
+            supports_hw_jpeg=coord.supports_hw_jpeg,
+        )
+        validate_remote_group_choice(validated, global_cfg)
+        validate_device_camera_lists(validated, global_cfg)
+        resolved[coord.subentry_id] = (coord, dev_filtered)
+    return resolved
 
 
 def _select_batch_target_coordinators(
@@ -549,7 +694,7 @@ def _select_batch_target_coordinators(
     )
     known_group_ids = {DEFAULT_DEVICE_GROUP} | {
         str(g.get("id") or "").strip()
-        for g in get_device_groups(hass)
+        for g in get_device_groups_readonly(hass)
         if str(g.get("id") or "").strip()
     }
     if not target_id or target_id not in known_group_ids:
@@ -558,7 +703,10 @@ def _select_batch_target_coordinators(
 
 
 async def _async_apply_batch_to_coordinator(
-    coord: LatterCoordinator, filtered: dict[str, Any]
+    coord: LatterCoordinator,
+    filtered: dict[str, Any],
+    *,
+    expected_rev: int | None = None,
 ) -> bool:
     """Apply supported `filtered` batch settings to a single `coord` under `config_lock`."""
     dev_filtered = {
@@ -567,6 +715,11 @@ async def _async_apply_batch_to_coordinator(
     if not dev_filtered:
         return False
     async with coord.config_lock:
+        if expected_rev is not None and int(expected_rev) != coord.device_config_rev:
+            raise StudioCommandError(
+                "conflict",
+                "Settings changed in another session; refreshed latest state.",
+            )
         dev_cleaned = clean_device_settings(
             dev_filtered,
             current=coord.device_data,
@@ -607,18 +760,56 @@ async def _cmd_apply_batch_device_setting(
     global_cfg: dict[str, Any],
     _extra: dict[str, Any],
 ) -> None:
+    if body.get("expected_config_rev") is not None:
+        async with get_system_config_lock(hass):
+            _check_expected_system_rev_locked(hass, body)
+    allow_sensitive = bool(body.get("_allow_sensitive", True))
     raw_target = str(body.get("target") or "all").strip() or "all"
     all_coords_full = list(iter_coordinators(hass))
     all_coords = [c for c in all_coords_full if not c.is_ble_tag]
-    filtered = _extract_batch_updates_payload(body, all_coords_full, global_cfg)
-    targets = _select_batch_target_coordinators(hass, all_coords, raw_target)
+    per_device = _extract_per_device_batch_patches(
+        body, all_coords, global_cfg, allow_sensitive=allow_sensitive
+    )
+    filtered = _extract_batch_updates_payload(
+        body,
+        all_coords_full,
+        global_cfg,
+        allow_sensitive=allow_sensitive,
+        allow_empty=bool(per_device),
+    )
+    raw_dev_revs = body.get("expected_device_revs")
+    expected_dev_revs: dict[str, int] = (
+        {str(k): int(v) for k, v in raw_dev_revs.items()}
+        if isinstance(raw_dev_revs, Mapping)
+        else {}
+    )
+    planned: dict[str, tuple[LatterCoordinator, dict[str, Any]]] = {}
+    if filtered:
+        for c in _select_batch_target_coordinators(hass, all_coords, raw_target):
+            planned[c.subentry_id] = (c, dict(filtered))
+    for sub_id, (c, dev_patch) in per_device.items():
+        if sub_id in planned:
+            planned[sub_id][1].update(dev_patch)
+        else:
+            planned[sub_id] = (c, dict(dev_patch))
+    for sub_id, (c, _patch) in planned.items():
+        if (exp_rev := expected_dev_revs.get(sub_id)) is not None and exp_rev != c.device_config_rev:
+            raise StudioCommandError(
+                "conflict",
+                "Settings changed in another session; refreshed latest state.",
+            )
     saved_flags = (
         list(
             await asyncio.gather(
-                *(_async_apply_batch_to_coordinator(c, filtered) for c in targets)
+                *(
+                    _async_apply_batch_to_coordinator(
+                        c, patch, expected_rev=expected_dev_revs.get(sub_id)
+                    )
+                    for sub_id, (c, patch) in planned.items()
+                )
             )
         )
-        if targets
+        if planned
         else []
     )
     if any(saved_flags):
@@ -1329,18 +1520,16 @@ async def _cmd_import_media_photos(
 
     sem = get_wallpaper_transcode_sem(hass)
     try:
-        async with sem:
-            result = await hass.async_add_executor_job(
-                lambda: import_media_photos_sync(
-                    hass,
-                    media_dirs,
-                    root,
-                    clean_paths,
-                    collection_id=collection_id or None,
-                    deduplicate=deduplicate,
-                    new_collection_name=new_col_name if not collection_id else None,
-                )
-            )
+        result = await async_import_media_photos(
+            hass,
+            media_dirs,
+            root,
+            clean_paths,
+            collection_id=collection_id or None,
+            deduplicate=deduplicate,
+            new_collection_name=new_col_name if not collection_id else None,
+            transcode_sem=sem,
+        )
     except ValueError as err:
         raise StudioCommandError("invalid_format", str(err)) from err
     effective_col_id = str(result.get("collection_id") or collection_id)
@@ -1378,13 +1567,13 @@ async def _cmd_mint_camera_preview_url(
     if sys_obj is None:
         raise StudioCommandError("not_ready", "Latter System is not initialized")
     sig = sys_obj.url_signer.sign_on_demand_resource(
-        f"camera:{cam_ent}|320|180|square",
+        f"camera:{cam_ent}|320|180|square|0|contain",
         ttl_s=_CAMERA_PREVIEW_TTL_S,
     )
     extra["camera_entity"] = cam_ent
     extra["preview_url"] = (
         f"/api/latter/camera/system"
-        f"?entity_id={quote(cam_ent, safe='')}&w=320&h=180&shape=square&sig={sig}"
+        f"?entity_id={quote(cam_ent, safe='')}&w=320&h=180&shape=square&rot=0&fit=contain&sig={sig}"
     )
     extra["expires_in"] = _CAMERA_PREVIEW_TTL_S
 
@@ -1415,6 +1604,7 @@ async def _cmd_set_ble_scanner_offset(
         raise StudioCommandError("invalid_format", "offset_db must be a finite number")
 
     async with get_system_config_lock(hass):
+        _check_expected_system_rev_locked(hass, body)
         live_cfg = get_global_config(hass)
         offsets = normalize_ble_scanner_offsets(live_cfg.get(CONF_BLE_SCANNER_OFFSETS))
         if abs(offset_val) < BLE_OFFSET_ZERO_EPS:
@@ -1442,6 +1632,7 @@ async def _cmd_set_area_fusion(
         raise StudioCommandError("not_found", f"Unknown Area '{area_id}'")
     allowed_sensors = {s["entity_id"] for s in area_fusion_sensor_choices(hass, area_id)}
     async with get_system_config_lock(hass):
+        _check_expected_system_rev_locked(hass, body)
         live_cfg = get_global_config(hass)
         raw_fusion = live_cfg.get(CONF_AREA_FUSION_CONFIG) or {}
         fusion_cfg = dict(raw_fusion) if isinstance(raw_fusion, dict) else {}
@@ -1552,6 +1743,7 @@ async def _cmd_set_area_illuminance(
     }
     entity_changed = False
     async with get_system_config_lock(hass):
+        _check_expected_system_rev_locked(hass, body)
         live_cfg = get_global_config(hass)
         raw_lux = live_cfg.get(CONF_AREA_ILLUMINANCE_CONFIG) or {}
         lux_cfg = dict(raw_lux) if isinstance(raw_lux, dict) else {}
@@ -1703,7 +1895,7 @@ def _bucket_history_states_by_hour(
 async def _async_fetch_illuminance_history_buckets(
     hass: HomeAssistant, entity_ids: list[str]
 ) -> dict[str, list[dict[str, float]]]:
-    """Fallback to 7-day raw recorder history bucketed by UTC hour when statistics are empty."""
+    """Fallback to 3-day raw recorder history bucketed by UTC hour when statistics are empty."""
     if not entity_ids:
         return {}
     try:
@@ -1711,7 +1903,7 @@ async def _async_fetch_illuminance_history_buckets(
         from homeassistant.helpers.recorder import get_instance
 
         end_dt = dt_util.utcnow()
-        start_dt = end_dt - timedelta(days=_RECORDER_CALIBRATION_DAYS)
+        start_dt = end_dt - timedelta(days=_RECORDER_HISTORY_FALLBACK_DAYS)
         rec = get_instance(hass)
         raw_history = await rec.async_add_executor_job(
             get_significant_states,
@@ -1817,6 +2009,7 @@ async def _cmd_calibrate_area_illuminance(
 
     calibrated: list[dict[str, Any]] = []
     async with get_system_config_lock(hass):
+        _check_expected_system_rev_locked(hass, body)
         live_cfg = get_global_config(hass)
         raw_lux = live_cfg.get(CONF_AREA_ILLUMINANCE_CONFIG) or {}
         lux_cfg = dict(raw_lux) if isinstance(raw_lux, dict) else {}
@@ -1891,6 +2084,7 @@ async def _cmd_capture_ble_area_signature(
     }
 
     async with get_system_config_lock(hass):
+        _check_expected_system_rev_locked(hass, body)
         live_cfg = get_global_config(hass)
         raw_sigs = live_cfg.get(CONF_BLE_AREA_SIGNATURES)
         signatures = dict(raw_sigs) if isinstance(raw_sigs, dict) else {}
@@ -1934,6 +2128,7 @@ async def _cmd_clear_ble_area_signature(
     if ar.async_get(hass).async_get_area(target_area_id) is None:
         raise StudioCommandError("not_found", f"Unknown Area '{target_area_id}'")
     async with get_system_config_lock(hass):
+        _check_expected_system_rev_locked(hass, body)
         live_cfg = get_global_config(hass)
         raw_sigs = live_cfg.get(CONF_BLE_AREA_SIGNATURES)
         signatures = dict(raw_sigs) if isinstance(raw_sigs, dict) else {}
@@ -2008,6 +2203,7 @@ async def _cmd_ignore_discovered_device(
         raise StudioCommandError("not_found", f"Unknown ESPHome device '{esp_dev_id}'")
     changed_keys: set[str] = set()
     async with get_system_config_lock(hass):
+        _check_expected_system_rev_locked(hass, body)
         live_cfg = get_global_config(hass)
         raw_ignored = live_cfg.get(CONF_IGNORED_DISCOVERED_DEVICES) or []
         ignored = [
@@ -2037,6 +2233,7 @@ async def _cmd_unignore_discovered_device(
         raise StudioCommandError("invalid_format", "esphome_device_id is required")
     changed_keys: set[str] = set()
     async with get_system_config_lock(hass):
+        _check_expected_system_rev_locked(hass, body)
         live_cfg = get_global_config(hass)
         raw_ignored = live_cfg.get(CONF_IGNORED_DISCOVERED_DEVICES) or []
         ignored = [
@@ -2093,7 +2290,7 @@ def _validate_add_latter_device_request(
         )
     raw_group = str(body.get("device_group") or "auto").strip() or "auto"
     if raw_group not in ("auto", DEFAULT_DEVICE_GROUP) and not any(
-        g.get("id") == raw_group for g in get_device_groups(hass)
+        g.get("id") == raw_group for g in get_device_groups_readonly(hass)
     ):
         raise StudioCommandError("not_found", f"Unknown Device Group '{raw_group}'")
     raw_person = str(body.get("assigned_person") or "").strip()
@@ -2293,30 +2490,43 @@ SYSTEM_COMMAND_SCHEMAS: dict[str, vol.Schema] = {
     "set_ble_scanner_offset": _schema({
         vol.Required("scanner_source"): _str_cap(128),
         vol.Optional("offset_db"): vol.Any(_non_bool_number, None),
+        vol.Optional("expected_config_rev"): vol.Any(_non_bool_int, None),
     }),
     "set_area_fusion": _schema({
         vol.Required("area_id"): _str_cap(128),
         vol.Optional("mode"): _str_cap(32),
         vol.Optional("threshold_pct"): vol.Any(_non_bool_number, str),
         vol.Optional("sensors"): [_str_cap(128)],
+        vol.Optional("expected_config_rev"): vol.Any(_non_bool_int, None),
     }),
     "set_area_illuminance": _schema({
         vol.Required("area_id"): _str_cap(128),
         vol.Optional("entity_id"): _str_cap(128),
         vol.Optional("dark_lux"): vol.Any(_non_bool_number, str),
         vol.Optional("bright_lux"): vol.Any(_non_bool_number, str),
+        vol.Optional("expected_config_rev"): vol.Any(_non_bool_int, None),
     }),
     "calibrate_area_illuminance": _schema({vol.Optional("area_id"): _str_cap(128)}),
     "capture_ble_area_signature": _schema({
         vol.Required("area_id"): _str_cap(128),
         vol.Optional("survey_subentry_id"): _str_cap(128),
         vol.Optional("mode"): _str_cap(16),
+        vol.Optional("expected_config_rev"): vol.Any(_non_bool_int, None),
     }),
-    "clear_ble_area_signature": _schema({vol.Required("area_id"): _str_cap(128)}),
+    "clear_ble_area_signature": _schema({
+        vol.Required("area_id"): _str_cap(128),
+        vol.Optional("expected_config_rev"): vol.Any(_non_bool_int, None),
+    }),
     "check_system_updates": _schema({}),
     "clear_internal_logs": _schema({}),
-    "ignore_discovered_device": _schema({vol.Required("esphome_device_id"): _str_cap(128)}),
-    "unignore_discovered_device": _schema({vol.Required("esphome_device_id"): _str_cap(128)}),
+    "ignore_discovered_device": _schema({
+        vol.Required("esphome_device_id"): _str_cap(128),
+        vol.Optional("expected_config_rev"): vol.Any(_non_bool_int, None),
+    }),
+    "unignore_discovered_device": _schema({
+        vol.Required("esphome_device_id"): _str_cap(128),
+        vol.Optional("expected_config_rev"): vol.Any(_non_bool_int, None),
+    }),
     "remove_device": _schema({vol.Optional("subentry_id"): _str_cap(128)}),
     "add_latter_device": _schema({
         vol.Required("esphome_device_id"): _str_cap(128),
@@ -2384,8 +2594,12 @@ SYSTEM_COMMAND_SCHEMAS: dict[str, vol.Schema] = {
         vol.Optional("assign_source"): bool,
         vol.Optional("include_display"): bool,
         vol.Optional("include_interface"): bool,
+        vol.Optional("expected_config_rev"): vol.Any(_non_bool_int, None),
     }),
-    "delete_device_group": _schema({vol.Required("group_id"): _str_cap(64)}),
+    "delete_device_group": _schema({
+        vol.Required("group_id"): _str_cap(64),
+        vol.Optional("expected_config_rev"): vol.Any(_non_bool_int, None),
+    }),
     "update_group_baseline": _schema({
         vol.Required("group_id"): _str_cap(64),
         vol.Optional("include_display"): bool,
@@ -2394,12 +2608,16 @@ SYSTEM_COMMAND_SCHEMAS: dict[str, vol.Schema] = {
         vol.Optional("copy_keys"): [_str_cap(64)],
         vol.Optional("config"): dict,
         vol.Optional("reset_to_default"): bool,
+        vol.Optional("expected_config_rev"): vol.Any(_non_bool_int, None),
     }),
     "apply_batch_device_setting": _schema({
         vol.Optional("target"): _str_cap(96),
         vol.Optional("config"): dict,
         vol.Optional("source_subentry_id"): _str_cap(128),
         vol.Optional("copy_keys"): [_str_cap(64)],
+        vol.Optional("per_device_patches"): {_str_cap(128): dict},
+        vol.Optional("expected_device_revs"): {_str_cap(128): _non_bool_int},
+        vol.Optional("expected_config_rev"): vol.Any(_non_bool_int, None),
     }),
     "rotate_signing_key": _schema({}),
     "set_security_pin": _schema({

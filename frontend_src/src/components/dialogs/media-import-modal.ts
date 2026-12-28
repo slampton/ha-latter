@@ -390,6 +390,25 @@ export function renderMediaImportDialog(store: StudioStore): TemplateResult {
           </div>`
         : nothing}
 
+      ${modal.importing && store.mediaImportProgress
+        ? html`<div class="stack">
+            <div role="status" class="photo-upload-status">
+              <span>
+                ${store.t("media_import.progress_batch", {
+                  done: fmtNumber(store.mediaImportProgress.done, store.hass, 0),
+                  total: fmtNumber(store.mediaImportProgress.total, store.hass, 0),
+                })}
+              </span>
+            </div>
+            <progress
+              aria-label=${store.t("media_import.importing_btn")}
+              max=${String(Math.max(1, store.mediaImportProgress.total))}
+              value=${String(store.mediaImportProgress.done)}
+              class="upload-progress"
+            ></progress>
+          </div>`
+        : nothing}
+
       <div class="dialog-actions">
         <button
           type="button"
@@ -410,5 +429,6 @@ export function renderMediaImportDialog(store: StudioStore): TemplateResult {
         </button>
       </div>
     </div>
+    <div data-dialog-live-polite role="status" aria-live="polite" aria-atomic="true" class="sr-only"></div>
   </dialog>`;
 }

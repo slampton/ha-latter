@@ -19,7 +19,53 @@ const GETTING_STARTED_URL =
   "https://github.com/slampton/ha-latter/blob/main/docs/getting-started.md";
 
 export const DISCOVERED_BLE_PAGE_SIZE = 30;
+const DISCOVERED_BLE_SEARCH_DEBOUNCE_MS = 120;
 const bleVisibleLimitByStore = new WeakMap<StudioStore, number>();
+
+interface BleSearchDebounceEntry {
+  timer: ReturnType<typeof setTimeout> | null;
+  committedQuery: string;
+}
+
+const bleSearchDebounceByStore = new WeakMap<StudioStore, BleSearchDebounceEntry>();
+
+function cancelDiscoveredBleSearchDebounce(store: StudioStore): void {
+  const entry = bleSearchDebounceByStore.get(store);
+  if (entry) {
+    if (entry.timer !== null) {
+      clearTimeout(entry.timer);
+      entry.timer = null;
+    }
+    entry.committedQuery = store.discoveredBleSearch;
+  }
+  store.cancelTransientTimer("discovered_ble_search");
+}
+
+function scheduleDiscoveredBleSearchDebounce(store: StudioStore, rawQuery: string): void {
+  let entry = bleSearchDebounceByStore.get(store);
+  if (!entry) {
+    entry = { timer: null, committedQuery: store.discoveredBleSearch };
+    bleSearchDebounceByStore.set(store, entry);
+  }
+  store.discoveredBleSearch = rawQuery;
+  bleVisibleLimitByStore.delete(store);
+  store.cancelTransientTimer("discovered_ble_search");
+  if (entry.timer !== null) {
+    clearTimeout(entry.timer);
+    entry.timer = null;
+  }
+  entry.timer = setTimeout(() => {
+    entry.timer = null;
+    entry.committedQuery = store.discoveredBleSearch;
+    store.cancelTransientTimer("discovered_ble_search");
+    if (store.host.isConnected !== false) {
+      store.host.requestUpdate();
+    }
+  }, DISCOVERED_BLE_SEARCH_DEBOUNCE_MS);
+  store.registerTransientTimer("discovered_ble_search", () => {
+    cancelDiscoveredBleSearchDebounce(store);
+  });
+}
 
 export function discoveredBleCandidateKey(
   store: StudioStore,
@@ -87,7 +133,15 @@ export function renderDevicesDiscoveredView(store: StudioStore): TemplateResult 
 
   const kindFilter = store.discoveredBleKindFilter || "all";
   const sortMode = store.discoveredBleSort || "name";
-  const query = (store.discoveredBleSearch || "").trim().toLowerCase();
+  const bleSearchEntry = bleSearchDebounceByStore.get(store);
+  const rawBleSearch =
+    bleSearchEntry && bleSearchEntry.timer !== null
+      ? bleSearchEntry.committedQuery
+      : store.discoveredBleSearch;
+  if (bleSearchEntry && bleSearchEntry.timer === null) {
+    bleSearchEntry.committedQuery = store.discoveredBleSearch;
+  }
+  const query = (rawBleSearch || "").trim().toLowerCase();
   const filteredBle = bleCandidates
     .filter((c) => {
       if (kindFilter === "tracker" && !c.is_tracker) return false;
@@ -144,6 +198,9 @@ export function renderDevicesDiscoveredView(store: StudioStore): TemplateResult 
                   }
                   const curGrp = latterDraftGroups.get(d.esphome_device_id) || "auto";
                   const curPerson = latterDraftPersons.get(d.esphome_device_id) || "";
+                  const latterBusy =
+                    store.isCommandPending(`adopt_latter:${d.esphome_device_id}`) ||
+                    store.isCommandPending(`ignore_latter:${d.esphome_device_id}`);
 
                   return renderSettingsRow({
                     descId: `disc-latter-desc-${d.esphome_device_id}`,
@@ -161,15 +218,17 @@ export function renderDevicesDiscoveredView(store: StudioStore): TemplateResult 
                         }}
                       >
                         <option value="auto" .selected=${live(curGrp === "auto")}>
-                          ${store.t("discovered.auto_group_option", { group: defGrpName })}
+                          ${store.t("discovered.group_prefix", {
+                            name: store.t("discovered.auto_group_option", { group: defGrpName }),
+                          })}
                         </option>
                         <option value="custom" .selected=${live(curGrp === "custom")}>
-                          ${store.t("common.custom")}
+                          ${store.t("discovered.group_prefix", { name: store.t("common.custom") })}
                         </option>
                         ${groups.map(
                           (g) =>
                             html`<option value=${g.id} .selected=${live(curGrp === g.id)}>
-                              ${g.name}
+                              ${store.t("discovered.group_prefix", { name: g.name })}
                             </option>`,
                         )}
                       </select>
@@ -190,12 +249,13 @@ export function renderDevicesDiscoveredView(store: StudioStore): TemplateResult 
                         ${persons.map(
                           (p) =>
                             html`<option value=${p.id} .selected=${live(curPerson === p.id)}>
-                              ${p.name}
+                              ${store.t("discovered.person_prefix", { name: p.name })}
                             </option>`,
                         )}
                       </select>
                       <button
                         type="button"
+                        ?disabled=${latterBusy}
                         aria-label=${store.t("discovered.adopt_aria", { title })}
                         @click=${() =>
                           void store.tools.adoptLatterDevice(
@@ -210,6 +270,7 @@ export function renderDevicesDiscoveredView(store: StudioStore): TemplateResult 
                       </button>
                       <button
                         type="button"
+                        ?disabled=${latterBusy}
                         aria-label=${store.t("discovered.ignore_aria", { title })}
                         @click=${() =>
                           void store.tools.ignoreDiscoveredDevice(d.esphome_device_id, title)}
@@ -292,6 +353,9 @@ export function renderDevicesDiscoveredView(store: StudioStore): TemplateResult 
                           description: meta.join(" • "),
                           control: html`<button
                             type="button"
+                            ?disabled=${store.isCommandPending(
+                              `unignore_latter:${d.esphome_device_id}`,
+                            )}
                             aria-label=${store.t("discovered.restore_aria", { title })}
                             @click=${() =>
                               void store.tools.unignoreDiscoveredDevice(d.esphome_device_id, title)}
@@ -312,6 +376,7 @@ export function renderDevicesDiscoveredView(store: StudioStore): TemplateResult 
       id: "card-discovered-ble",
       handoffActive: store.isHandoffTarget("card-discovered-ble"),
       title: store.t("discovered.bluetooth_devices"),
+      subtitle: store.t("discovered.bt_subtitle"),
       headerActions: html`<search>
           <input
             type="search"
@@ -320,9 +385,10 @@ export function renderDevicesDiscoveredView(store: StudioStore): TemplateResult 
             placeholder=${store.t("discovered.search_ble_placeholder")}
             .value=${focusSafe(store.discoveredBleSearch)}
             @input=${(ev: Event) => {
-              store.discoveredBleSearch = (ev.currentTarget as HTMLInputElement).value;
-              bleVisibleLimitByStore.delete(store);
-              store.host.requestUpdate();
+              scheduleDiscoveredBleSearchDebounce(
+                store,
+                (ev.currentTarget as HTMLInputElement).value,
+              );
             }}
           />
         </search>
@@ -436,12 +502,13 @@ export function renderDevicesDiscoveredView(store: StudioStore): TemplateResult 
                         ${persons.map(
                           (p) =>
                             html`<option value=${p.id} .selected=${live(curPerson === p.id)}>
-                              ${p.name}
+                              ${store.t("discovered.person_prefix", { name: p.name })}
                             </option>`,
                         )}
                       </select>
                       <button
                         type="button"
+                        ?disabled=${store.isCommandPending(`adopt_ble:${addr.trim().toLowerCase()}`)}
                         aria-label=${store.t("discovered.adopt_aria", { title })}
                         @click=${() =>
                           void store.tools.quickAdoptBleCandidate(

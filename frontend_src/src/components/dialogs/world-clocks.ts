@@ -33,6 +33,48 @@ export {
 
 const TEXT_INPUT_DEBOUNCE_MS = 600;
 
+/**
+ * Auto-commits a complete pending World Clock draft (`worldClockNewLabel` + `worldClockNewZone`)
+ * when closing the Time modal via `Done`, preventing silent discard (`M26`).
+ */
+export function commitPendingWorldClock(store: StudioStore): boolean {
+  const cfg = store.state?.config || {};
+  const worldClocksPref = store.entity.getPref("world_clocks");
+  const enabledWorldClocks = parseWorldClocksSpec(
+    worldClocksPref?.value ?? cfg.world_clocks ?? "",
+  );
+  if (enabledWorldClocks.length >= MAX_WORLD_CLOCKS) return false;
+  const root = (store.host as unknown as { renderRoot?: ShadowRoot })?.renderRoot ?? null;
+  const newLabelEl = root?.getElementById(
+    "cfg-world_clock_new_label",
+  ) as HTMLInputElement | null;
+  const zoneSelEl = root?.getElementById(
+    "cfg-world_clocks_add",
+  ) as HTMLSelectElement | null;
+  const typedLabel = sanitizeClockLabel(newLabelEl?.value ?? store.worldClockNewLabel);
+  const picked = (zoneSelEl?.value ?? store.worldClockNewZone).trim();
+  if (!typedLabel || !isValidWorldClockZone(picked)) return false;
+  const dup = enabledWorldClocks.some(
+    (item) =>
+      item.iana === picked && item.label.toLowerCase() === typedLabel.toLowerCase(),
+  );
+  if (dup) return false;
+  store.worldClockNewLabel = "";
+  store.worldClockNewZone = "";
+  if (newLabelEl) newLabelEl.value = "";
+  if (zoneSelEl) zoneSelEl.value = "";
+  store.worldClockRowSeq += 1;
+  store.worldClockRowKeys.push(`wc-${store.worldClockRowSeq}`);
+  store.entity.stageDeviceSetting(
+    "world_clocks",
+    serializeWorldClocksSpec([
+      ...enabledWorldClocks,
+      { label: typedLabel, iana: picked },
+    ]),
+  );
+  return true;
+}
+
 export function renderTimeAppConfigBody(store: StudioStore): TemplateResult {
   const data = store.state;
   const cfg = data?.config || {};
@@ -208,7 +250,7 @@ export function renderTimeAppConfigBody(store: StudioStore): TemplateResult {
   return html`<div class="settings-list">
     ${rawTimeFormatOpts.length > 0
       ? renderSelectRow({
-          id: "cfg-time_format",
+          id: "cfg-modal-time_format",
           label: store.tPrefLabel("time_format"),
           description: store.t("dev_interface.time_format_desc"),
           value: rawTimeFormatOpts.includes(resolvedTimeFormat)
@@ -219,17 +261,17 @@ export function renderTimeAppConfigBody(store: StudioStore): TemplateResult {
             label: store.tPrefOption("time_format", opt),
           })),
           onChange: (val) =>
-            store.entity.stageDeviceSetting("time_format", val, "cfg-time_format"),
+            store.entity.stageDeviceSetting("time_format", val, "cfg-modal-time_format"),
         })
       : nothing}
     ${renderSettingsRow({
       id: "time-local-clock-label",
       label: store.t("dialogs.local_clock_label"),
-      forId: "cfg-local_clock_label",
+      forId: "cfg-modal-local_clock_label",
       description: store.t("dialogs.local_clock_desc"),
       control: html`<input
         type="text"
-        id="cfg-local_clock_label"
+        id="cfg-modal-local_clock_label"
         maxlength="32"
         enterkeyhint="done"
         placeholder=${store.t("dialogs.optional_label_placeholder")}
@@ -243,7 +285,7 @@ export function renderTimeAppConfigBody(store: StudioStore): TemplateResult {
           store.entity.stageDeviceSetting(
             "local_clock_label",
             liveVal,
-            "cfg-local_clock_label",
+            "cfg-modal-local_clock_label",
             TEXT_INPUT_DEBOUNCE_MS,
           );
         }}
@@ -251,7 +293,11 @@ export function renderTimeAppConfigBody(store: StudioStore): TemplateResult {
           const el = ev.currentTarget as HTMLInputElement;
           const cleaned = sanitizeClockLabel(el.value);
           el.value = cleaned;
-          store.entity.stageDeviceSetting("local_clock_label", cleaned, "cfg-local_clock_label");
+          store.entity.stageDeviceSetting(
+            "local_clock_label",
+            cleaned,
+            "cfg-modal-local_clock_label",
+          );
         }}
         @keydown=${(ev: KeyboardEvent) => {
           if (!isImeSafeEnter(ev)) return;
@@ -259,18 +305,26 @@ export function renderTimeAppConfigBody(store: StudioStore): TemplateResult {
           const el = ev.currentTarget as HTMLInputElement;
           const cleaned = sanitizeClockLabel(el.value);
           el.value = cleaned;
-          store.entity.stageDeviceSetting("local_clock_label", cleaned, "cfg-local_clock_label");
+          store.entity.stageDeviceSetting(
+            "local_clock_label",
+            cleaned,
+            "cfg-modal-local_clock_label",
+          );
           void store.entity.flushAllPendingSettings();
         }}
       />`,
     })}
     ${renderSwitchRow({
-      id: "cfg-show_utc_clock",
+      id: "cfg-modal-show_utc_clock",
       label: store.t("dialogs.show_utc_label"),
       description: store.t("dialogs.show_utc_desc"),
       checked: showUtcClock,
       onChange: (checked) => {
-        store.entity.stageDeviceSetting("show_utc_clock", checked, "cfg-show_utc_clock");
+        store.entity.stageDeviceSetting(
+          "show_utc_clock",
+          checked,
+          "cfg-modal-show_utc_clock",
+        );
       },
     })}
     ${renderSettingsRow({

@@ -120,6 +120,7 @@ export function renderColorWheelDialog(store: StudioStore): TemplateResult {
   const close = (): void => {
     if (store.colorWheelModal.open && !store.colorWheelModal.busy) {
       cancelColorWheelRaf(store);
+      store.clearFieldError("latter-cw-hex");
       store.tools.closeColorWheelModal();
     }
   };
@@ -197,9 +198,47 @@ export function renderColorWheelDialog(store: StudioStore): TemplateResult {
     }
   };
 
+  const scheduleNativeColorRaf = (rawHex: string): void => {
+    const hex = rawHex.toUpperCase();
+    store.clearFieldError("latter-cw-hex");
+    const st = getColorWheelRafState(store);
+    const currentHex = st.pendingHex ?? store.colorWheelModal.hex;
+    if (hex === currentHex) return;
+    st.pendingHex = hex;
+    if (st.rafId === null) {
+      if (typeof requestAnimationFrame === "function") {
+        store.registerTransientTimer("color_wheel_raf", () => cancelColorWheelRaf(store));
+        st.rafId = requestAnimationFrame(() => {
+          st.rafId = null;
+          flushColorWheelHex(store, st);
+          store.cancelTransientTimer("color_wheel_raf");
+        });
+      } else {
+        flushColorWheelHex(store, st);
+      }
+    }
+  };
+
+  const onCwNativeInput = (ev: Event): void => {
+    scheduleNativeColorRaf((ev.currentTarget as HTMLInputElement).value);
+  };
+
+  const onCwNativeChange = (ev: Event): void => {
+    const hex = (ev.currentTarget as HTMLInputElement).value.toUpperCase();
+    cancelColorWheelRaf(store);
+    store.clearFieldError("latter-cw-hex");
+    if (hex !== store.colorWheelModal.hex) {
+      store.colorWheelModal = { ...store.colorWheelModal, hex };
+      store.host.requestUpdate();
+    }
+  };
+
   const onCwHexInput = (ev: Event): void => {
-    const raw = (ev.currentTarget as HTMLInputElement).value;
-    store.colorWheelModal = { ...store.colorWheelModal, hex: raw.toUpperCase() };
+    const raw = (ev.currentTarget as HTMLInputElement).value.toUpperCase();
+    if (isValidHexColor(raw)) {
+      store.clearFieldError("latter-cw-hex");
+    }
+    store.colorWheelModal = { ...store.colorWheelModal, hex: raw };
     store.host.requestUpdate();
   };
 
@@ -210,7 +249,10 @@ export function renderColorWheelDialog(store: StudioStore): TemplateResult {
     };
   };
 
-  const cwValidHex = isValidHexColor(modal.hex) ? modal.hex : defaultThemeHex(store.host);
+  const cwHexValid = isValidHexColor(modal.hex);
+  const cwValidHex = cwHexValid ? modal.hex : defaultThemeHex(store.host);
+  const cwHexErr = store.fieldErrors["latter-cw-hex"] || "";
+  const cwHexInvalid = Boolean(cwHexErr) || (modal.hex.trim() !== "" && !cwHexValid);
 
   return html`<dialog
     id="latter-cw-modal"
@@ -245,12 +287,15 @@ export function renderColorWheelDialog(store: StudioStore): TemplateResult {
           id="latter-cw-native"
           aria-label=${store.t("dialogs.cw_color_aria")}
           .value=${live(cwValidHex)}
-          @input=${onCwHexInput}
+          @input=${onCwNativeInput}
+          @change=${onCwNativeChange}
         />
         <input
           type="text"
           id="latter-cw-hex"
           aria-label=${store.t("dialogs.cw_hex_aria")}
+          aria-invalid=${cwHexInvalid ? "true" : nothing}
+          aria-describedby=${cwHexErr ? "latter-cw-hex-error" : nothing}
           placeholder="#RRGGBB"
           maxlength="7"
           spellcheck="false"
@@ -260,6 +305,9 @@ export function renderColorWheelDialog(store: StudioStore): TemplateResult {
           @input=${onCwHexInput}
         />
       </div>
+      ${cwHexErr
+        ? html`<span id="latter-cw-hex-error" class="field-error-text">${cwHexErr}</span>`
+        : nothing}
       <div class="stacked-field">
         <label for="latter-cw-name">${store.t("dialogs.cw_name_label")}</label>
         <input
@@ -289,5 +337,6 @@ export function renderColorWheelDialog(store: StudioStore): TemplateResult {
         </button>
       </div>
     </div>
+    <div data-dialog-live-polite role="status" aria-live="polite" aria-atomic="true" class="sr-only"></div>
   </dialog>`;
 }

@@ -4,13 +4,16 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Awaitable, Callable, Mapping
+import contextlib
 from dataclasses import dataclass
 from http import HTTPStatus
 import io
 import logging
 import math
+import os
 from pathlib import Path
-from typing import TypedDict, Unpack
+import tempfile
+from typing import BinaryIO, TypedDict, Unpack
 
 from aiohttp import BodyPartReader, MultipartReader, web
 from homeassistant.core import HomeAssistant
@@ -37,7 +40,7 @@ from ..media_cache import (
     MAX_THUMB_CACHE_ENTRIES,
     THUMB_CACHE_MAX_DIM,
     THUMB_LRU_CACHE,
-    TRANSCODE_SEMAPHORE,
+    WALLPAPER_TRANSCODE_SEMAPHORE,
     ImageCacheKey,
     cache_for_dims,
     cache_get,
@@ -58,11 +61,15 @@ from ..wallpapers.models import (
     render_builtin_preset_image,
 )
 from ..wallpapers.pools import (
+    build_single_wallpaper_catalog_item,
     list_photo_collections,
-    list_wallpaper_catalog,
     rebind_collection_pool_coordinators,
 )
-from ..wallpapers.store import get_photo_crop, save_uploaded_photo_bytes
+from ..wallpapers.store import (
+    get_photo_crop,
+    save_uploaded_photo_file,
+    wallpaper_snapshot_token,
+)
 from .proxy_views import (
     build_cached_jpeg_response,
     is_private_or_loopback_client,
@@ -168,7 +175,8 @@ class _ParsedUploadForm:
     """Parsed fields from a System Photo Library multipart photo upload request."""
 
     filename: str = "photo.jpg"
-    raw_bytes: bytes | None = None
+    temp_path: Path | None = None
+    file_size: int = 0
     crop_x: float = 0.5
     crop_y: float = 0.5
     crop_zoom: float = 1.0
@@ -218,7 +226,7 @@ def _transcode_photo_to_baseline_jpeg(
     crop_zoom = opts.get("crop_zoom", 1.0)
     original_aspect = opts.get("original_aspect", False)
 
-    with TRANSCODE_SEMAPHORE, Image.open(io.BytesIO(raw_bytes)) as img:
+    with WALLPAPER_TRANSCODE_SEMAPHORE, Image.open(io.BytesIO(raw_bytes)) as img:
         validate_pil_image_dimensions(img)
         _apply_photo_jpeg_draft(
             img, width, height, crop_zoom, original_aspect=original_aspect
@@ -257,7 +265,7 @@ def _transcode_photo_to_baseline_jpeg(
 
 def _transcode_media_preview_jpeg(file_path: Path, width: int, height: int) -> bytes:
     """Read an HA `/media` image (`<= 15 MB`), EXIF-transpose, and encode a thumbnail Baseline JPEG."""
-    with TRANSCODE_SEMAPHORE:
+    with WALLPAPER_TRANSCODE_SEMAPHORE:
         size = file_path.stat().st_size
         if size <= 0 or size > MAX_WALLPAPER_UPLOAD_BYTES:
             raise ValueError("Media file exceeds 15 MB preview cap")
@@ -328,7 +336,7 @@ def _render_preset_to_baseline_jpeg(
     mode = opts.get("mode", "wallpaper")
     is_night = opts.get("is_night", False)
 
-    with TRANSCODE_SEMAPHORE:
+    with WALLPAPER_TRANSCODE_SEMAPHORE:
         fitted = render_builtin_preset_image(
             preset_id, width, height, mode=mode, is_night=is_night
         )
@@ -695,8 +703,72 @@ def _apply_multipart_text_value(
         form.collection_id = val or None
 
 
+def _open_upload_temp_file_sync() -> tuple[Path, BinaryIO]:
+    """Create a private temporary file off the event loop for streaming upload chunks."""
+    fd, raw_path = tempfile.mkstemp(prefix="latter_upload_", suffix=".tmp")
+    try:
+        fh = os.fdopen(fd, "wb")
+    except Exception:
+        with contextlib.suppress(OSError):
+            os.close(fd)
+        with contextlib.suppress(OSError):
+            Path(raw_path).unlink(missing_ok=True)
+        raise
+    return Path(raw_path), fh
+
+
+def _close_and_unlink_upload_temp_sync(
+    tmp_fh: BinaryIO | None, tmp_path: Path | None
+) -> None:
+    """Close an open upload temp handle (if any) and unlink `tmp_path`."""
+    if tmp_fh is not None:
+        with contextlib.suppress(OSError):
+            tmp_fh.close()
+    if tmp_path is not None:
+        with contextlib.suppress(OSError):
+            tmp_path.unlink(missing_ok=True)
+
+
+async def _async_stream_upload_file_part(
+    hass: HomeAssistant, form: _ParsedUploadForm, part: BodyPartReader
+) -> web.Response | None:
+    """Stream multipart `file` chunks to a temp file enforcing `MAX_WALLPAPER_UPLOAD_BYTES`."""
+    form.filename = str(getattr(part, "filename", None) or form.filename)
+    opened_path, opened_fh = await hass.async_add_executor_job(_open_upload_temp_file_sync)
+    tmp_path: Path | None = opened_path
+    tmp_fh: BinaryIO | None = opened_fh
+    total_bytes = 0
+    try:
+        while True:
+            chunk = await part.read_chunk(_UPLOAD_CHUNK_BYTES)
+            if not chunk:
+                break
+            total_bytes += len(chunk)
+            if total_bytes > MAX_WALLPAPER_UPLOAD_BYTES:
+                await hass.async_add_executor_job(
+                    _close_and_unlink_upload_temp_sync, tmp_fh, tmp_path
+                )
+                tmp_fh = None
+                tmp_path = None
+                return web.json_response(
+                    {"error": "Wallpaper upload exceeds 15 MB limit"},
+                    status=HTTPStatus.REQUEST_ENTITY_TOO_LARGE,
+                )
+            await hass.async_add_executor_job(opened_fh.write, chunk)
+        await hass.async_add_executor_job(opened_fh.close)
+        tmp_fh = None
+    except BaseException:
+        await hass.async_add_executor_job(
+            _close_and_unlink_upload_temp_sync, tmp_fh, tmp_path
+        )
+        raise
+    form.temp_path = opened_path
+    form.file_size = total_bytes
+    return None
+
+
 async def _async_apply_multipart_field(
-    form: _ParsedUploadForm, part: BodyPartReader
+    hass: HomeAssistant, form: _ParsedUploadForm, part: BodyPartReader
 ) -> web.Response | None:
     """Ingest a single multipart field into `form`, rejecting unknown fields or duplicate `file` parts."""
     field_name = str(getattr(part, "name", "") or "")
@@ -706,26 +778,13 @@ async def _async_apply_multipart_field(
         _apply_multipart_text_value(form, field_name, val)
         return None
     if field_name == "file":
-        if form.raw_bytes is not None:
+        if form.temp_path is not None:
             await part.release()
             return web.json_response(
                 {"error": "Duplicate multipart 'file' field"},
                 status=HTTPStatus.BAD_REQUEST,
             )
-        form.filename = str(getattr(part, "filename", None) or form.filename)
-        chunks = bytearray()
-        while True:
-            chunk = await part.read_chunk(_UPLOAD_CHUNK_BYTES)
-            if not chunk:
-                break
-            chunks.extend(chunk)
-            if len(chunks) > MAX_WALLPAPER_UPLOAD_BYTES:
-                return web.json_response(
-                    {"error": "Wallpaper upload exceeds 15 MB limit"},
-                    status=HTTPStatus.REQUEST_ENTITY_TOO_LARGE,
-                )
-        form.raw_bytes = bytes(chunks)
-        return None
+        return await _async_stream_upload_file_part(hass, form, part)
     await part.release()
     return web.json_response(
         {"error": f"Unknown multipart field '{field_name}'"},
@@ -734,9 +793,10 @@ async def _async_apply_multipart_field(
 
 
 async def _async_parse_upload_multipart(
+    hass: HomeAssistant,
     request: web.Request,
 ) -> tuple[_ParsedUploadForm | None, web.Response | None]:
-    """Parse strictly validated System Photo Library multipart fields from `request`."""
+    """Parse strictly validated System Photo Library multipart fields, streaming file bytes to disk."""
     form = _ParsedUploadForm()
     try:
         reader = await request.multipart()
@@ -747,37 +807,45 @@ async def _async_parse_upload_multipart(
         )
 
     parts_seen = 0
-    while True:
-        part = await reader.next()
-        if part is None:
-            break
-        parts_seen += 1
-        if parts_seen > MAX_MULTIPART_PARTS:
-            return None, web.json_response(
-                {"error": "Too many multipart form fields"},
-                status=HTTPStatus.BAD_REQUEST,
-            )
-        if isinstance(part, MultipartReader):
-            await part.release()
-            return None, web.json_response(
-                {"error": "Nested multipart sections are not supported"},
-                status=HTTPStatus.BAD_REQUEST,
-            )
-        try:
-            err_resp = await _async_apply_multipart_field(form, part)
-        except ValueError as err:
-            return None, web.json_response(
-                {"error": str(err)}, status=HTTPStatus.REQUEST_ENTITY_TOO_LARGE
-            )
-        if err_resp is not None:
-            return None, err_resp
+    try:
+        while True:
+            part = await reader.next()
+            if part is None:
+                break
+            parts_seen += 1
+            if parts_seen > MAX_MULTIPART_PARTS:
+                return None, web.json_response(
+                    {"error": "Too many multipart form fields"},
+                    status=HTTPStatus.BAD_REQUEST,
+                )
+            if isinstance(part, MultipartReader):
+                await part.release()
+                return None, web.json_response(
+                    {"error": "Nested multipart sections are not supported"},
+                    status=HTTPStatus.BAD_REQUEST,
+                )
+            try:
+                err_resp = await _async_apply_multipart_field(hass, form, part)
+            except ValueError as err:
+                return None, web.json_response(
+                    {"error": str(err)}, status=HTTPStatus.REQUEST_ENTITY_TOO_LARGE
+                )
+            if err_resp is not None:
+                return None, err_resp
 
-    if not form.raw_bytes:
-        return None, web.json_response(
-            {"error": "Multipart 'file' field is missing or empty"},
-            status=HTTPStatus.BAD_REQUEST,
-        )
-    return form, None
+        if form.temp_path is None or form.file_size <= 0:
+            return None, web.json_response(
+                {"error": "Multipart 'file' field is missing or empty"},
+                status=HTTPStatus.BAD_REQUEST,
+            )
+        result_form = form
+        form = _ParsedUploadForm()
+        return result_form, None
+    finally:
+        if form.temp_path is not None:
+            await hass.async_add_executor_job(
+                _close_and_unlink_upload_temp_sync, None, form.temp_path
+            )
 
 
 class LatterWallpaperUploadView(HomeAssistantView):
@@ -809,22 +877,22 @@ class LatterWallpaperUploadView(HomeAssistantView):
                 status=HTTPStatus.REQUEST_ENTITY_TOO_LARGE,
             )
 
-        form, err_resp = await _async_parse_upload_multipart(request)
-        if err_resp is not None or form is None or form.raw_bytes is None:
-            return err_resp or web.json_response(
-                {"error": "Multipart 'file' field is missing or empty"},
-                status=HTTPStatus.BAD_REQUEST,
-            )
-
-        raw_bytes = form.raw_bytes
         sem, _ = _get_wallpaper_transcode_state(self.hass)
-        try:
-            async with sem:
+        async with sem:
+            form, err_resp = await _async_parse_upload_multipart(self.hass, request)
+            if err_resp is not None or form is None or form.temp_path is None:
+                return err_resp or web.json_response(
+                    {"error": "Multipart 'file' field is missing or empty"},
+                    status=HTTPStatus.BAD_REQUEST,
+                )
+
+            temp_path = form.temp_path
+            try:
                 saved_photo = await self.hass.async_add_executor_job(
-                    lambda: save_uploaded_photo_bytes(
+                    lambda: save_uploaded_photo_file(
                         self.hass,
                         form.filename,
-                        raw_bytes,
+                        temp_path,
                         crop_x=form.crop_x,
                         crop_y=form.crop_y,
                         crop_zoom=form.crop_zoom,
@@ -832,12 +900,16 @@ class LatterWallpaperUploadView(HomeAssistantView):
                         collection_id=form.collection_id,
                     )
                 )
-        except Exception as err:  # noqa: BLE001
-            _LOGGER.debug("Photo multipart upload failed: %s", err)
-            return web.json_response(
-                {"error": f"Invalid image upload: {err}"},
-                status=HTTPStatus.UNPROCESSABLE_ENTITY,
-            )
+            except Exception as err:  # noqa: BLE001
+                _LOGGER.debug("Photo multipart upload failed: %s", err)
+                return web.json_response(
+                    {"error": f"Invalid image upload: {err}"},
+                    status=HTTPStatus.UNPROCESSABLE_ENTITY,
+                )
+            finally:
+                await self.hass.async_add_executor_job(
+                    _close_and_unlink_upload_temp_sync, None, temp_path
+                )
 
         source_id = str(saved_photo["id"])
         out_filename = str(saved_photo["filename"])
@@ -847,26 +919,28 @@ class LatterWallpaperUploadView(HomeAssistantView):
             if sys_obj is not None and sys_obj.url_signer is not None
             else None
         )
-        system_wallpapers = list_wallpaper_catalog(
-            "system",
-            sign_resource=sys_signer,
-            display_shape="square",
+        photo_entry = (
+            build_single_wallpaper_catalog_item(
+                "system",
+                source_id,
+                sign_resource=sys_signer,
+                display_shape="square",
+            )
+            or saved_photo
         )
         photo_collections = list_photo_collections()
 
         rebind_collection_pool_coordinators(self.hass)
         notify_studio_subscribers(self.hass)
 
-        photo_entry = next(
-            (w for w in system_wallpapers if w.get("id") == source_id), saved_photo
-        )
         return web.json_response(
             {
                 "ok": True,
+                "id": source_id,
                 "photo_id": source_id,
                 "filename": out_filename,
                 "photo": photo_entry,
                 "photo_collections": photo_collections,
-                "system_wallpapers": system_wallpapers,
+                "wallpaper_token": wallpaper_snapshot_token(),
             }
         )

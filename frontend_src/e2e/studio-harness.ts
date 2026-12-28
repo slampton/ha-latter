@@ -103,7 +103,15 @@ function handleMockWsCall(hub: MockHubState, msg: Record<string, unknown>): unkn
     return { path: `${String(msg.path || "")}?authSig=signed_e2e` };
   }
   if (type === "latter/system/get_state") {
-    return buildPayloadFromHub(hub, msg.subentry_id as string | null, Boolean(msg.include_logs));
+    const sections = Array.isArray(msg.sections)
+      ? msg.sections.map((s) => String(s))
+      : undefined;
+    return buildPayloadFromHub(hub, msg.subentry_id as string | null, {
+      includeLogs: Boolean(msg.include_logs),
+      includeCatalog: msg.include_catalog !== false,
+      includeDiscoveredBle: msg.include_discovered_ble !== false,
+      ...(sections ? { sections } : {}),
+    });
   }
   if (type === "latter/device/export" || type === "latter/system/export") {
     return { bundle: { schema: "latter.backup.v1", version: "0.9.0" } };
@@ -295,8 +303,20 @@ function handleMockWsCall(hub: MockHubState, msg: Record<string, unknown>): unkn
         if (payload.threshold_pct !== undefined) areaRow.fusion_threshold_pct = Number(payload.threshold_pct);
         if (Array.isArray(payload.sensors)) areaRow.fusion_sensors = [...(payload.sensors as string[])];
       }
-    } else if (cmd === "apply_batch_device_setting" && payload.config && typeof payload.config === "object") {
+    } else if (
+      cmd === "apply_batch_device_setting" &&
+      ((payload.config && typeof payload.config === "object") ||
+        (payload.per_device_patches && typeof payload.per_device_patches === "object"))
+    ) {
       const target = String(payload.target || "all");
+      const uniformCfg =
+        payload.config && typeof payload.config === "object"
+          ? (payload.config as Record<string, unknown>)
+          : null;
+      const perDevice =
+        payload.per_device_patches && typeof payload.per_device_patches === "object"
+          ? (payload.per_device_patches as Record<string, Record<string, unknown>>)
+          : null;
       for (const id of hub.deviceOrder) {
         const rec = hub.devices[id];
         if (!rec || rec.entry.kind === "ble_tag") continue;
@@ -306,10 +326,17 @@ function handleMockWsCall(hub: MockHubState, msg: Record<string, unknown>): unkn
           (target === "roaming" && rec.entry.is_roaming) ||
           (target === "stationary" && !rec.entry.is_roaming) ||
           rec.entry.device_group === target.replace(/^group:/, "");
-        if (matches) {
-          applyDeviceConfigMutation(hub, id, payload.config as Record<string, unknown>, false);
+        const devSpecific = perDevice?.[id];
+        if (matches && (uniformCfg || devSpecific)) {
+          applyDeviceConfigMutation(
+            hub,
+            id,
+            { ...(uniformCfg || {}), ...(devSpecific || {}) },
+            false,
+          );
         }
       }
+      hub.systemConfigRev += 1;
     } else if (cmd === "create_device_group") {
       const name = String(payload.name || "Group").trim();
       const id = name.toLowerCase().replace(/[^a-z0-9]+/g, "_");
@@ -399,10 +426,10 @@ function buildHostHtml(opts: Required<Pick<MountStudioOptions, "darkMode" | "dir
         --ha-card-background: #ffffff;
         --secondary-background-color: #f0f0f0;
         --primary-text-color: #212121;
-        --secondary-text-color: #5f6368;
+        --secondary-text-color: #727272;
         --disabled-text-color: #757575;
-        --primary-color: #007299;
-        --rgb-primary-color: 0, 114, 153;
+        --primary-color: #03a9f4;
+        --rgb-primary-color: 3, 169, 244;
         --divider-color: rgba(0, 0, 0, 0.12);
       }`;
 
@@ -433,7 +460,7 @@ function buildHostHtml(opts: Required<Pick<MountStudioOptions, "darkMode" | "dir
       customElements.define("ha-icon", MockHaIcon);
     }
 
-    await import("http://studio.local/latter_ui_0_9_0/latter-studio.js?v=73");
+    await import("http://studio.local/latter_ui_0_9_0/latter-studio.js?v=86");
     const el = document.querySelector("latter-studio");
 
     let activeSubCallback = null;
@@ -568,7 +595,11 @@ export async function mountStudio(
   const onSubscribe = (msg: Record<string, unknown>): unknown => {
     wsCalls.push(structuredClone(msg));
     lastSubentryId = (msg.subentry_id as string | null) ?? null;
-    return buildPayloadFromHub(hub, lastSubentryId, Boolean(msg.include_logs));
+    return buildPayloadFromHub(hub, lastSubentryId, {
+      includeLogs: Boolean(msg.include_logs),
+      includeCatalog: msg.include_catalog !== false,
+      includeDiscoveredBle: msg.include_discovered_ble !== false,
+    });
   };
   const onCallWS = (msg: Record<string, unknown>): unknown => {
     wsCalls.push(structuredClone(msg));
@@ -630,11 +661,11 @@ export async function mountStudio(
         contentType: "application/json; charset=utf-8",
         body: JSON.stringify({
           ok: true,
+          id: newPhoto.id,
           photo_id: newPhoto.id,
           photo: newPhoto,
-          system_wallpapers: hub.photos,
-          wallpapers: hub.photos,
           photo_collections: hub.collections,
+          wallpaper_token: `wp_tok_${uploadedForms.length}`,
         }),
       });
       return;

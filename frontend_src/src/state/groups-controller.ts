@@ -5,7 +5,11 @@
  * - Delegates Walk-Around BLE calibration & Area sensor/illuminance fusion to `ble-calibration-ops`
  */
 
-import { formatWsError } from "../api/ws-client.js";
+import {
+  formatWsError,
+  isConflictError,
+  isStudioRevMismatchError,
+} from "../api/ws-client.js";
 import type { SharedControlItem, SharedControlTarget, SystemDeviceEntry } from "../types.js";
 import { BatchController } from "./batch-controller.js";
 import {
@@ -44,6 +48,8 @@ function slugifyGroupName(raw: string): string {
 export class GroupsController implements GroupsControllerContract, IlluminanceCalibrationState {
   private readonly store: StudioStoreContext;
   private readonly batch: BatchController;
+  private readonly pendingGroupBaselinePatches = new Map<string, Record<string, unknown>>();
+  private readonly groupBaselineChains = new Map<string, Promise<void>>();
 
   calibratingAllIlluminance = false;
   readonly calibratingIlluminanceAreas = new Set<string>();
@@ -92,6 +98,7 @@ export class GroupsController implements GroupsControllerContract, IlluminanceCa
       this.store.newGroupSourceSubentryId = "";
       this.store.newGroupIncludeDisplay = false;
       this.store.newGroupIncludeInterface = false;
+      this.store.clearFieldError("new-group-name");
     }
     this.store.host.requestUpdate();
     if (nextOpen && typeof globalThis.requestAnimationFrame === "function") {
@@ -116,39 +123,54 @@ export class GroupsController implements GroupsControllerContract, IlluminanceCa
     const description = this.store.newGroupDesc.trim();
     const sourceSubentryId = this.store.newGroupSourceSubentryId.trim();
     if (!name) {
-      this.store.showToast(this.store.t("groups.enter_name_error"), true);
+      const msg = this.store.t("groups.enter_name_error");
+      this.store.setFieldError("new-group-name", msg);
+      this.store.showToast(msg, true);
       return;
     }
-    try {
-      await this.store.entity.flushAllPendingSettings();
-      const payload: Record<string, unknown> = { name, description };
-      if (sourceSubentryId) {
-        payload.source_subentry_id = sourceSubentryId;
+    this.store.clearFieldError("new-group-name");
+    await this.store.runGuardedCommand("create_device_group", async () => {
+      try {
+        await this.store.entity.flushAllPendingSettings();
+        const payload: Record<string, unknown> = { name, description };
+        if (sourceSubentryId) {
+          payload.source_subentry_id = sourceSubentryId;
+        }
+        if (this.store.newGroupIncludeDisplay) {
+          payload.include_display = true;
+        }
+        if (this.store.newGroupIncludeInterface) {
+          payload.include_interface = true;
+        }
+        const expectedSysRev = this.store.state?.system_config_rev ?? 0;
+        if (expectedSysRev > 0) {
+          payload.expected_config_rev = expectedSysRev;
+        }
+        const res = await this.store.ws.runSystemCommand(
+          "create_device_group",
+          payload,
+          this.store.activeSubentryId || null,
+        );
+        const createdId = slugifyGroupName(name) || "group";
+        this.store.newGroupFormOpen = false;
+        this.store.newGroupName = "";
+        this.store.newGroupDesc = "";
+        this.store.newGroupSourceSubentryId = "";
+        this.store.newGroupIncludeDisplay = false;
+        this.store.newGroupIncludeInterface = false;
+        this.store.openGroupIds.add(createdId);
+        if (res) this.store.ingestPayload(res, false);
+        this.store.showToast(this.store.t("groups.created_toast", { name }));
+      } catch (err) {
+        if (isStudioRevMismatchError(err) || this.store.studioRevMismatch) return;
+        if (isConflictError(err)) {
+          await this.store.refreshState();
+          this.store.showToast(this.store.t("sync.conflict_reloaded"), true);
+          return;
+        }
+        this.store.showToast(formatWsError(err, this.store.t("groups.create_failed")), true);
       }
-      if (this.store.newGroupIncludeDisplay) {
-        payload.include_display = true;
-      }
-      if (this.store.newGroupIncludeInterface) {
-        payload.include_interface = true;
-      }
-      const res = await this.store.ws.runSystemCommand(
-        "create_device_group",
-        payload,
-        this.store.activeSubentryId || null,
-      );
-      const createdId = slugifyGroupName(name) || "group";
-      this.store.newGroupFormOpen = false;
-      this.store.newGroupName = "";
-      this.store.newGroupDesc = "";
-      this.store.newGroupSourceSubentryId = "";
-      this.store.newGroupIncludeDisplay = false;
-      this.store.newGroupIncludeInterface = false;
-      this.store.openGroupIds.add(createdId);
-      if (res) this.store.ingestPayload(res, false);
-      this.store.showToast(this.store.t("groups.created_toast", { name }));
-    } catch (err) {
-      this.store.showToast(formatWsError(err, this.store.t("groups.create_failed")), true);
-    }
+    });
   }
 
   openSaveGroupModal(): void {
@@ -159,7 +181,9 @@ export class GroupsController implements GroupsControllerContract, IlluminanceCa
       open: true,
       subentryId: this.store.activeSubentryId,
       name: "",
-      description: devTitle ? `Saved from ${devTitle}` : "",
+      description: devTitle
+        ? this.store.t("groups.saved_from_device", { device: devTitle })
+        : "",
       includeDisplay: false,
       includeInterface: false,
       busy: false,
@@ -174,6 +198,7 @@ export class GroupsController implements GroupsControllerContract, IlluminanceCa
   }
 
   async confirmSaveGroupModal(): Promise<void> {
+    if (this.store.saveGroupModal.busy) return;
     const name = this.store.saveGroupModal.name.trim();
     const description = this.store.saveGroupModal.description.trim();
     const sourceSubentryId = this.store.saveGroupModal.subentryId || this.store.activeSubentryId;
@@ -199,6 +224,10 @@ export class GroupsController implements GroupsControllerContract, IlluminanceCa
       };
       if (includeDisplay) payload.include_display = true;
       if (includeInterface) payload.include_interface = true;
+      const expectedSysRev = this.store.state?.system_config_rev ?? 0;
+      if (expectedSysRev > 0) {
+        payload.expected_config_rev = expectedSysRev;
+      }
       const res = await this.store.ws.runSystemCommand(
         "create_device_group",
         payload,
@@ -220,6 +249,12 @@ export class GroupsController implements GroupsControllerContract, IlluminanceCa
     } catch (err) {
       this.store.saveGroupModal = { ...this.store.saveGroupModal, busy: false };
       this.store.host.requestUpdate();
+      if (isStudioRevMismatchError(err) || this.store.studioRevMismatch) return;
+      if (isConflictError(err)) {
+        await this.store.refreshState();
+        this.store.showToast(this.store.t("sync.conflict_reloaded"), true);
+        return;
+      }
       this.store.showToast(formatWsError(err, this.store.t("groups.save_custom_failed")), true);
     }
   }
@@ -229,9 +264,13 @@ export class GroupsController implements GroupsControllerContract, IlluminanceCa
     if (!cleanId) return;
     try {
       await this.store.entity.flushAllPendingSettings();
+      const expectedSysRev = this.store.state?.system_config_rev ?? 0;
       const res = await this.store.ws.runSystemCommand(
         "delete_device_group",
-        { group_id: cleanId },
+        {
+          group_id: cleanId,
+          ...(expectedSysRev > 0 ? { expected_config_rev: expectedSysRev } : {}),
+        },
         this.store.activeSubentryId || null,
       );
       this.store.openGroupIds.delete(cleanId);
@@ -243,6 +282,12 @@ export class GroupsController implements GroupsControllerContract, IlluminanceCa
       if (res) this.store.ingestPayload(res, false);
       this.store.showToast(this.store.t("groups.deleted_toast"));
     } catch (err) {
+      if (isStudioRevMismatchError(err) || this.store.studioRevMismatch) return;
+      if (isConflictError(err)) {
+        await this.store.refreshState();
+        this.store.showToast(this.store.t("sync.conflict_reloaded"), true);
+        return;
+      }
       this.store.showToast(formatWsError(err, this.store.t("groups.delete_failed")), true);
     }
   }
@@ -277,17 +322,25 @@ export class GroupsController implements GroupsControllerContract, IlluminanceCa
     const name = groupName || grp?.name || cleanId;
     try {
       await this.store.entity.flushAllPendingSettings();
+      const expectedSysRev = this.store.state?.system_config_rev ?? 0;
       const res = await this.store.ws.runSystemCommand(
         "update_group_baseline",
         {
           group_id: cleanId,
           reset_to_default: true,
+          ...(expectedSysRev > 0 ? { expected_config_rev: expectedSysRev } : {}),
         },
         this.store.activeSubentryId || null,
       );
       if (res) this.store.ingestPayload(res, false);
       this.store.showToast(this.store.t("groups.reset_preset_toast", { name }));
     } catch (err) {
+      if (isStudioRevMismatchError(err) || this.store.studioRevMismatch) return;
+      if (isConflictError(err)) {
+        await this.store.refreshState();
+        this.store.showToast(this.store.t("sync.conflict_reloaded"), true);
+        return;
+      }
       this.store.showToast(formatWsError(err, this.store.t("groups.reset_preset_failed")), true);
     }
   }
@@ -315,23 +368,86 @@ export class GroupsController implements GroupsControllerContract, IlluminanceCa
     });
   }
 
-  async updateGroupBaseline(groupId: string, patch: Record<string, unknown>): Promise<void> {
-    if (!groupId) return;
-    try {
-      await this.store.entity.flushAllPendingSettings();
-      const res = await this.store.ws.runSystemCommand(
-        "update_group_baseline",
-        {
-          group_id: groupId,
-          config: patch,
-        },
-        this.store.activeSubentryId || null,
-      );
-      if (res) this.store.ingestPayload(res, false);
-      this.store.showSavedToast();
-    } catch (err) {
-      this.store.showToast(formatWsError(err, this.store.t("groups.update_baseline_failed")), true);
+  updateGroupBaseline(groupId: string, patch: Record<string, unknown>): Promise<void> {
+    const cleanId = String(groupId || "").trim();
+    if (!cleanId || !patch || Object.keys(patch).length === 0) return Promise.resolve();
+
+    // Optimistic local update on device_groups so rapid edits don't flicker
+    this.store.patchState((prev) => ({
+      ...prev,
+      device_groups: (prev.device_groups || []).map((g) =>
+        g.id === cleanId
+          ? { ...g, device_config: { ...(g.device_config || {}), ...patch } }
+          : g,
+      ),
+    }));
+
+    const queued = this.pendingGroupBaselinePatches.get(cleanId) || {};
+    Object.assign(queued, patch);
+    this.pendingGroupBaselinePatches.set(cleanId, queued);
+
+    const existingChain = this.groupBaselineChains.get(cleanId);
+    if (existingChain) {
+      return existingChain;
     }
+
+    const drain = (async () => {
+      try {
+        while (this.pendingGroupBaselinePatches.has(cleanId)) {
+          const nextPatch = this.pendingGroupBaselinePatches.get(cleanId);
+          this.pendingGroupBaselinePatches.delete(cleanId);
+          if (!nextPatch || Object.keys(nextPatch).length === 0) continue;
+
+          await this.store.entity.flushAllPendingSettings();
+          const expectedSysRev = this.store.state?.system_config_rev ?? 0;
+          const res = await this.store.ws.runSystemCommand(
+            "update_group_baseline",
+            {
+              group_id: cleanId,
+              config: nextPatch,
+              ...(expectedSysRev > 0 ? { expected_config_rev: expectedSysRev } : {}),
+            },
+            this.store.activeSubentryId || null,
+          );
+          if (this.store.host.isConnected === false) return;
+          if (res) {
+            this.store.ingestPayload(res, false);
+            const pendingAfter = this.pendingGroupBaselinePatches.get(cleanId);
+            if (pendingAfter && Object.keys(pendingAfter).length > 0) {
+              this.store.patchState((prev) => ({
+                ...prev,
+                device_groups: (prev.device_groups || []).map((g) =>
+                  g.id === cleanId
+                    ? { ...g, device_config: { ...(g.device_config || {}), ...pendingAfter } }
+                    : g,
+                ),
+              }));
+            }
+          }
+          if (!this.pendingGroupBaselinePatches.has(cleanId)) {
+            this.store.showSavedToast();
+          }
+        }
+      } catch (err) {
+        this.pendingGroupBaselinePatches.delete(cleanId);
+        if (isStudioRevMismatchError(err) || this.store.studioRevMismatch) return;
+        await this.store.refreshState();
+        if (this.store.host.isConnected === false) return;
+        if (isConflictError(err)) {
+          this.store.showToast(this.store.t("sync.conflict_reloaded"), true);
+        } else {
+          this.store.showToast(
+            formatWsError(err, this.store.t("groups.update_baseline_failed")),
+            true,
+          );
+        }
+      } finally {
+        this.groupBaselineChains.delete(cleanId);
+      }
+    })();
+
+    this.groupBaselineChains.set(cleanId, drain);
+    return drain;
   }
 
   async updateGroupScope(
@@ -341,17 +457,25 @@ export class GroupsController implements GroupsControllerContract, IlluminanceCa
     if (!groupId) return;
     try {
       await this.store.entity.flushAllPendingSettings();
+      const expectedSysRev = this.store.state?.system_config_rev ?? 0;
       const res = await this.store.ws.runSystemCommand(
         "update_group_baseline",
         {
           group_id: groupId,
           ...scope,
+          ...(expectedSysRev > 0 ? { expected_config_rev: expectedSysRev } : {}),
         },
         this.store.activeSubentryId || null,
       );
       if (res) this.store.ingestPayload(res, false);
       this.store.showSavedToast();
     } catch (err) {
+      if (isStudioRevMismatchError(err) || this.store.studioRevMismatch) return;
+      if (isConflictError(err)) {
+        await this.store.refreshState();
+        this.store.showToast(this.store.t("sync.conflict_reloaded"), true);
+        return;
+      }
       this.store.showToast(formatWsError(err, this.store.t("groups.update_scope_failed")), true);
     }
   }
@@ -367,9 +491,11 @@ export class GroupsController implements GroupsControllerContract, IlluminanceCa
     }
     try {
       await this.store.entity.flushAllPendingSettings();
+      const expectedSysRev = this.store.state?.system_config_rev ?? 0;
       const payload: Record<string, unknown> = {
         group_id: groupId,
         source_subentry_id: sourceSubentryId,
+        ...(expectedSysRev > 0 ? { expected_config_rev: expectedSysRev } : {}),
       };
       if (copyKeys && copyKeys.length) {
         payload.copy_keys = copyKeys;
@@ -382,6 +508,12 @@ export class GroupsController implements GroupsControllerContract, IlluminanceCa
       if (res) this.store.ingestPayload(res, false);
       this.store.showToast(this.store.t("groups.copied_to_baseline"));
     } catch (err) {
+      if (isStudioRevMismatchError(err) || this.store.studioRevMismatch) return;
+      if (isConflictError(err)) {
+        await this.store.refreshState();
+        this.store.showToast(this.store.t("sync.conflict_reloaded"), true);
+        return;
+      }
       this.store.showToast(formatWsError(err, this.store.t("groups.copy_to_baseline_failed")), true);
     }
   }

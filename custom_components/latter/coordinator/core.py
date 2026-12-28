@@ -38,7 +38,9 @@ from ..const import (
     CONF_ALARM_ENTITY,
     CONF_AREA_CATEGORIES,
     CONF_AREA_FOLLOW_DWELL_S,
+    CONF_AREA_FUSION_CONFIG,
     CONF_AREA_HANDOFF,
+    CONF_AREA_ILLUMINANCE_CONFIG,
     CONF_AREA_PINNED_ENTITIES,
     CONF_ASSIGNED_PERSON,
     CONF_BLE_AREA_SIGNATURES,
@@ -69,6 +71,7 @@ from ..const import (
     CONF_DEFAULT_SPEAKER,
     CONF_DEVICE_CUSTOM_COLOR,
     CONF_DEVICE_GROUP,
+    CONF_DEVICE_GROUPS,
     CONF_DEVICE_REMOTE_GROUP,
     CONF_DEVICE_SLUG,
     CONF_DO_NOT_DISTURB,
@@ -79,7 +82,9 @@ from ..const import (
     CONF_GAMES_ITEMS,
     CONF_GARAGE_ENTITIES,
     CONF_HOME_CATEGORIES,
+    CONF_IGNORED_DISCOVERED_DEVICES,
     CONF_LOCK_ENTITIES,
+    CONF_MA_PLAYER_ENTITY,
     CONF_NATIVE_BLE_TRACKING,
     CONF_PINNED_ITEMS,
     CONF_PINNED_PAGE_TITLES,
@@ -108,6 +113,7 @@ from ..const import (
     CONF_WALLPAPER_MODE,
     CONF_WALLPAPER_SOURCE,
     CONF_WEATHER_ENTITY,
+    CONF_WORLD_CLOCKS,
     DEFAULT_ACTIVITY_CARD,
     DEFAULT_ACTIVITY_SOURCES,
     DEFAULT_AREA_CATEGORIES,
@@ -229,6 +235,7 @@ from ..protocol_policy import (
     normalize_security_pin_policy,
 )
 from ..protocol_specs import (
+    DEVICE_PREF_KEYS,
     MAX_GRID_COLS,
     MAX_GRID_ROWS,
     normalize_activity_sources,
@@ -409,6 +416,218 @@ _PRESENCE_OPTION_KEYS: tuple[str, ...] = (
     CONF_BLE_DEVICE_AWAY_TIMEOUT_S,
     CONF_AREA_FOLLOW_DWELL_S,
 )
+
+_PRESENCE_OPTION_KEY_SET: frozenset[str] = frozenset(_PRESENCE_OPTION_KEYS)
+
+_GLOBAL_BLE_SPATIAL_KEYS: frozenset[str] = frozenset(
+    {
+        CONF_BLE_SCANNER_OFFSETS,
+        CONF_BLE_AREA_SIGNATURES,
+        CONF_BLE_ATTENUATION,
+        CONF_BLE_MAX_RADIUS_M,
+        CONF_BLE_MAX_VELOCITY_MPS,
+        CONF_BLE_AWAY_TIMEOUT_S,
+    }
+)
+_GLOBAL_SPEAKER_LISTENER_KEYS: frozenset[str] = frozenset({CONF_VOLUME_OVERRIDES})
+_GLOBAL_AREA_LISTENER_KEYS: frozenset[str] = frozenset(
+    {
+        CONF_ALARM_ENTITY,
+        CONF_THERMOSTAT_ENTITIES,
+        CONF_LOCK_ENTITIES,
+        CONF_GARAGE_ENTITIES,
+        CONF_VACUUM_ENTITIES,
+        CONF_REMOTES_LIST,
+        CONF_REMOTE_GROUPS,
+        CONF_VOLUME_OVERRIDES,
+        CONF_AREA_ILLUMINANCE_CONFIG,
+    }
+)
+_GLOBAL_DOORBELL_LISTENER_KEYS: frozenset[str] = frozenset(
+    {CONF_CAMERA_ENTITIES, CONF_CAMERA_CONFIGS, CONF_VOLUME_OVERRIDES}
+)
+_GLOBAL_REMOTE_DOMAIN_KEYS: frozenset[str] = frozenset(
+    {CONF_REMOTES_LIST, CONF_REMOTE_GROUPS, CONF_VOLUME_OVERRIDES}
+)
+_GLOBAL_AREA_DOMAIN_KEYS: frozenset[str] = frozenset(
+    {
+        CONF_ALARM_ENTITY,
+        CONF_CAMERA_ENTITIES,
+        CONF_CAMERA_CONFIGS,
+        CONF_THERMOSTAT_ENTITIES,
+        CONF_LOCK_ENTITIES,
+        CONF_GARAGE_ENTITIES,
+        CONF_VACUUM_ENTITIES,
+        CONF_BROADCAST_SPEAKERS,
+        CONF_BROADCAST_PHRASES,
+        CONF_DOORBELL_REPLY_PHRASES,
+        CONF_AREA_ILLUMINANCE_CONFIG,
+        CONF_AREA_PINNED_ENTITIES,
+        CONF_DOORBELL_NOISE_REDUCTION,
+        CONF_VOLUME_OVERRIDES,
+        CONF_SECURITY_PIN_HASH,
+    }
+)
+_GLOBAL_PREFS_DOMAIN_KEYS: frozenset[str] = frozenset(
+    {CONF_CUSTOM_COLORS, CONF_SECURITY_PIN_HASH}
+)
+_GLOBAL_NOOP_COORDINATOR_KEYS: frozenset[str] = frozenset(
+    {CONF_IGNORED_DISCOVERED_DEVICES, CONF_AREA_FUSION_CONFIG}
+)
+
+_DEV_WALLPAPER_KEYS: frozenset[str] = frozenset(
+    {
+        CONF_WALLPAPER_MODE,
+        CONF_WALLPAPER_SOURCE,
+        CONF_WALLPAPER_COLLECTION,
+        CONF_WALLPAPER_FAVORITES,
+        CONF_WALLPAPER_CYCLE_MINUTES,
+    }
+)
+_DEV_SCREENSAVER_KEYS: frozenset[str] = frozenset(
+    {
+        CONF_SCREENSAVER_PHOTO_MODE,
+        CONF_SCREENSAVER_PHOTO_SOURCE,
+        CONF_SCREENSAVER_PHOTO_COLLECTION,
+        CONF_SCREENSAVER_PHOTO_IDS,
+        CONF_SCREENSAVER_CYCLE_MINUTES,
+        CONF_SCREENSAVER_SHUFFLE,
+        CONF_SCREENSAVER_CAMERA_ENTITY,
+        CONF_SCREENSAVER_CAMERA_GRID_ENTITIES,
+        "screensaver_mode",
+        "screensaver_style",
+    }
+)
+_DEV_SPEAKER_KEYS: frozenset[str] = frozenset(
+    {CONF_DEFAULT_SPEAKER, CONF_MA_PLAYER_ENTITY}
+)
+_DEV_AREA_LISTENER_KEYS: frozenset[str] = frozenset(
+    {
+        CONF_DEFAULT_AREA,
+        CONF_NATIVE_BLE_TRACKING,
+        CONF_DOCK_ITEMS,
+        CONF_PINNED_ITEMS,
+        CONF_DEVICE_REMOTE_GROUP,
+    }
+)
+_DEV_DOORBELL_KEYS: frozenset[str] = frozenset(
+    {
+        CONF_CAMERA_VISIBLE_ENTITIES,
+        CONF_CAMERA_CAROUSEL_ENTITIES,
+        CONF_CAMERA_PINNED_ENTITY,
+        CONF_DOORBELL_NOISE_REDUCTION,
+    }
+)
+_DEV_TRANSPORT_KEYS: frozenset[str] = frozenset(
+    {CONF_ESPHOME_DEVICE_ID, CONF_DEVICE_SLUG}
+)
+_DEV_SHORTCUTS_DOMAIN_KEYS: frozenset[str] = frozenset(
+    {CONF_DOCK_ITEMS, CONF_PINNED_ITEMS, CONF_PINNED_PAGE_TITLES}
+)
+_DEV_REMOTE_DOMAIN_KEYS: frozenset[str] = frozenset(
+    {CONF_DEVICE_REMOTE_GROUP, CONF_DEFAULT_AREA, CONF_NATIVE_BLE_TRACKING}
+)
+_DEV_MEDIA_DOMAIN_KEYS: frozenset[str] = frozenset(
+    {
+        CONF_DEFAULT_SPEAKER,
+        CONF_MA_PLAYER_ENTITY,
+        CONF_AREA_HANDOFF,
+        "album_art_style",
+        "music_overlay_style",
+        "music_auto_open",
+        "music_default_tab",
+        "volume_step_size",
+    }
+)
+_DEV_AREA_DOMAIN_KEYS: frozenset[str] = (
+    _DEV_WALLPAPER_KEYS
+    | _DEV_SCREENSAVER_KEYS
+    | _DEV_DOORBELL_KEYS
+    | frozenset(
+        {
+            CONF_DEFAULT_AREA,
+            CONF_NATIVE_BLE_TRACKING,
+            CONF_AREA_CATEGORIES,
+            CONF_HOME_CATEGORIES,
+            CONF_TOOLS_ITEMS,
+            CONF_GAMES_ITEMS,
+            CONF_ACTIVITY_CARD,
+            CONF_ACTIVITY_SOURCES,
+            CONF_BROADCAST_SPEAKER_ENTITIES,
+            CONF_SECURITY_PIN_POLICY,
+            CONF_SECURITY_PIN_HASH,
+            CONF_WORLD_CLOCKS,
+        }
+    )
+)
+_DEV_PREFS_DOMAIN_KEYS: frozenset[str] = frozenset(DEVICE_PREF_KEYS) | frozenset(
+    {
+        CONF_DEVICE_CUSTOM_COLOR,
+        CONF_NATIVE_BLE_TRACKING,
+        CONF_DEVICE_GROUP,
+        CONF_DO_NOT_DISTURB,
+    }
+)
+_DEV_KNOWN_OPTION_KEYS: frozenset[str] = (
+    _PRESENCE_OPTION_KEY_SET
+    | _DEV_WALLPAPER_KEYS
+    | _DEV_SCREENSAVER_KEYS
+    | _DEV_SPEAKER_KEYS
+    | _DEV_AREA_LISTENER_KEYS
+    | _DEV_DOORBELL_KEYS
+    | _DEV_TRANSPORT_KEYS
+    | _DEV_SHORTCUTS_DOMAIN_KEYS
+    | _DEV_REMOTE_DOMAIN_KEYS
+    | _DEV_MEDIA_DOMAIN_KEYS
+    | _DEV_AREA_DOMAIN_KEYS
+    | _DEV_PREFS_DOMAIN_KEYS
+    | frozenset({CONF_SITE_ID})
+)
+
+
+def _diff_option_data_keys(
+    prev_snap: Mapping[str, Any], new_snap: Mapping[str, Any]
+) -> set[str] | None:
+    """Return changed option keys between `prev_snap` and `new_snap`, or `None` if incomparable."""
+    prev_data = prev_snap.get("data")
+    new_data = new_snap.get("data")
+    if not isinstance(prev_data, Mapping) or not isinstance(new_data, Mapping):
+        return None
+    return {
+        k
+        for k in (set(prev_data) | set(new_data))
+        if prev_data.get(k) != new_data.get(k)
+    }
+
+
+def _compute_device_dirty_domains(changed_keys: set[str]) -> tuple[str, ...]:
+    """Map changed Device subentry option keys to affected Protocol v1 domains."""
+    dirty: list[str] = []
+    if changed_keys & _DEV_PREFS_DOMAIN_KEYS:
+        dirty.append("device_prefs")
+    if changed_keys & _DEV_AREA_DOMAIN_KEYS:
+        dirty.append("area_context")
+    if changed_keys & _DEV_MEDIA_DOMAIN_KEYS:
+        dirty.append("active_media")
+    if changed_keys & _DEV_REMOTE_DOMAIN_KEYS:
+        dirty.append("remote_config")
+    if changed_keys & _DEV_SHORTCUTS_DOMAIN_KEYS:
+        dirty.append("shortcuts")
+    return tuple(dirty)
+
+
+def _compute_global_dirty_domains(changed_keys: set[str]) -> tuple[str, ...]:
+    """Map changed System config keys to affected Protocol v1 domains."""
+    dirty: list[str] = []
+    if changed_keys & _GLOBAL_PREFS_DOMAIN_KEYS:
+        dirty.append("device_prefs")
+    if changed_keys & _GLOBAL_AREA_DOMAIN_KEYS:
+        dirty.append("area_context")
+    if changed_keys & _GLOBAL_SPEAKER_LISTENER_KEYS:
+        dirty.append("active_media")
+    if changed_keys & _GLOBAL_REMOTE_DOMAIN_KEYS:
+        dirty.append("remote_config")
+    return tuple(dirty)
 
 
 def _presence_options_changed(
@@ -3927,8 +4146,57 @@ class LatterCoordinator:
             )
         )
 
+    def _rebind_listeners_for_device_keys(self, changed_keys: set[str] | None) -> None:
+        if self.is_ble_tag:
+            return
+        if changed_keys is None:
+            self._bind_all_listeners()
+            return
+        if changed_keys & _DEV_SPEAKER_KEYS:
+            bind_coordinator_speaker_listener(self)
+        if changed_keys & _DEV_AREA_LISTENER_KEYS:
+            bind_coordinator_area_listeners(self)
+        if changed_keys & _DEV_DOORBELL_KEYS:
+            bind_coordinator_doorbell_listener(self)
+        if changed_keys & _DEV_WALLPAPER_KEYS:
+            self.bind_wallpaper_cycle_timer()
+        if changed_keys & _DEV_SCREENSAVER_KEYS:
+            self.bind_screensaver_cycle_timer()
+
+    def _rebind_listeners_for_global_keys(self, changed_keys: set[str] | None) -> None:
+        if self.is_ble_tag:
+            return
+        if changed_keys is None:
+            self._bind_all_listeners()
+            return
+        if changed_keys & _GLOBAL_SPEAKER_LISTENER_KEYS:
+            bind_coordinator_speaker_listener(self)
+        if changed_keys & _GLOBAL_AREA_LISTENER_KEYS:
+            bind_coordinator_area_listeners(self)
+        if changed_keys & _GLOBAL_DOORBELL_LISTENER_KEYS:
+            bind_coordinator_doorbell_listener(self)
+
+    def _apply_default_speaker_option_change(self) -> bool:
+        target_def_spk = self._resolved_configured_default_speaker()
+        def_spk_changed = target_def_spk != self._configured_default_speaker
+        self._configured_default_speaker = target_def_spk
+        if (
+            target_def_spk
+            and target_def_spk != self.active_speaker
+            and (def_spk_changed or not self.active_speaker)
+        ):
+            self.apply_active_speaker_change(
+                target_def_spk,
+                update_last_speaker=True,
+                clear_transfer_hold=True,
+                reset_lyrics=True,
+                persist=True,
+            )
+            return True
+        return False
+
     async def async_apply_options(self) -> None:
-        """Apply updated subentry options in-place without reloading the config entry."""
+        """Apply updated subentry options in-place, diff-gating listeners, timers, BLE, and domains."""
         if self._cleaned_up:
             return
         try:
@@ -3936,47 +4204,59 @@ class LatterCoordinator:
             new_snap = self._capture_options_snapshot()
             self._applied_options_snapshot = new_snap
             self._suppress_update_listener_apply = False
-            self._cached_effective_ble_category = None
+            changed_keys = _diff_option_data_keys(prev_snap, new_snap)
             presence_changed = _presence_options_changed(prev_snap, new_snap)
-            self.invalidate_bound_entity_cache()
-            self._configured_wallpaper_source = reconcile_visuals_on_options_change(
-                self, self._configured_wallpaper_source
-            )
-            self.doorbell_noise_reduction = normalize_noise_reduction(
-                self.get_opt(
-                    CONF_DOORBELL_NOISE_REDUCTION, DEFAULT_DOORBELL_NOISE_REDUCTION
+            if changed_keys is None or CONF_BLE_CATEGORY in changed_keys or CONF_BLE_TARGET_ADDRESS in changed_keys:
+                self._cached_effective_ble_category = None
+            if changed_keys is None or bool(changed_keys & _DEV_TRANSPORT_KEYS):
+                self.invalidate_bound_entity_cache()
+            if (
+                changed_keys is None
+                or not changed_keys
+                or bool(changed_keys & (_DEV_WALLPAPER_KEYS | _DEV_SCREENSAVER_KEYS))
+            ):
+                self._configured_wallpaper_source = reconcile_visuals_on_options_change(
+                    self, self._configured_wallpaper_source
                 )
-            )
-            self.sync_ble_tracker()
-            self._apply_ble_and_area_option_changes()
-            self.refresh_remote_session_pinning()
+            if changed_keys is None or CONF_DOORBELL_NOISE_REDUCTION in changed_keys:
+                self.doorbell_noise_reduction = normalize_noise_reduction(
+                    self.get_opt(
+                        CONF_DOORBELL_NOISE_REDUCTION, DEFAULT_DOORBELL_NOISE_REDUCTION
+                    )
+                )
+            if changed_keys is None or bool(changed_keys & _PRESENCE_OPTION_KEY_SET):
+                self.sync_ble_tracker()
+                self._apply_ble_and_area_option_changes()
+            if changed_keys is None or bool(changed_keys & _DEV_REMOTE_DOMAIN_KEYS):
+                self.refresh_remote_session_pinning()
             self._applied_options_snapshot = self._capture_options_snapshot()
 
-            target_def_spk = self._resolved_configured_default_speaker()
-            def_spk_changed = target_def_spk != self._configured_default_speaker
-            self._configured_default_speaker = target_def_spk
-            if (
-                target_def_spk
-                and target_def_spk != self.active_speaker
-                and (def_spk_changed or not self.active_speaker)
-            ):
-                self.apply_active_speaker_change(
-                    target_def_spk,
-                    update_last_speaker=True,
-                    clear_transfer_hold=True,
-                    reset_lyrics=True,
-                    persist=True,
-                )
-            self.refresh_remote_session_pinning()
-            self._bind_all_listeners()
-            if self._rpc_receiver is not None:
+            speaker_switched = False
+            if changed_keys is None or bool(changed_keys & (_DEV_SPEAKER_KEYS | {CONF_DEFAULT_AREA})):
+                speaker_switched = self._apply_default_speaker_option_change()
+            self._rebind_listeners_for_device_keys(changed_keys)
+            if (changed_keys is None or bool(changed_keys & _DEV_TRANSPORT_KEYS)) and self._rpc_receiver is not None:
                 self._rpc_receiver.rebind()
-            await self.async_push_beacon_uuid()
+            if changed_keys is None or bool(changed_keys & {CONF_BLE_BEACON_UUID, CONF_NATIVE_BLE_TRACKING}):
+                await self.async_push_beacon_uuid()
             if self._cleaned_up:
                 return
             if presence_changed:
                 get_ble_fabric(self.hass).notify_occupancy_listeners()
-            self.async_notify_listeners()
+            if changed_keys is None or bool(changed_keys - _DEV_KNOWN_OPTION_KEYS):
+                self.async_notify_listeners()
+            elif not changed_keys:
+                if presence_changed or speaker_switched:
+                    self.async_update_listeners()
+            else:
+                dirty_domains = _compute_device_dirty_domains(changed_keys)
+                if dirty_domains:
+                    self.invalidate_domains(
+                        *dirty_domains,
+                        persist=bool(presence_changed or speaker_switched),
+                    )
+                else:
+                    self.async_update_listeners()
         finally:
             self._suppress_update_listener_apply = False
 
@@ -3986,14 +4266,18 @@ class LatterCoordinator:
         *,
         skip_shared_feed_refresh: bool = False,
     ) -> None:
-        """Refresh BLE spatial engine, listeners, and shared feeds after a System config save."""
+        """Refresh only BLE, listeners, feeds, and Protocol v1 domains impacted by `changed_keys`."""
         if self._cleaned_up:
+            return
+        if changed_keys is not None and (not changed_keys or changed_keys <= _GLOBAL_NOOP_COORDINATOR_KEYS):
             return
         if (
             changed_keys is None or CONF_SYSTEM_BLE_UUID in changed_keys
         ) and not self.is_ble_tag:
             self.sync_ble_tracker()
-        elif self._ble_tracker is not None:
+        elif self._ble_tracker is not None and (
+            changed_keys is None or bool(changed_keys & _GLOBAL_BLE_SPATIAL_KEYS)
+        ):
             self._ble_tracker.configure_spatial_engine(
                 scanner_offsets=self.ble_scanner_offsets,
                 area_signatures=self.ble_area_signatures,
@@ -4005,8 +4289,23 @@ class LatterCoordinator:
             )
         if changed_keys is None or CONF_BLE_AREA_SIGNATURES in changed_keys:
             get_ble_fabric(self.hass).notify_ble_areas_changed()
-        self.refresh_remote_session_pinning()
-        self._bind_all_listeners()
+        if changed_keys is None or CONF_DOORBELL_NOISE_REDUCTION in changed_keys:
+            self.doorbell_noise_reduction = normalize_noise_reduction(
+                self.get_opt(
+                    CONF_DOORBELL_NOISE_REDUCTION, DEFAULT_DOORBELL_NOISE_REDUCTION
+                )
+            )
+        if changed_keys is None or bool(changed_keys & _GLOBAL_REMOTE_DOMAIN_KEYS):
+            self.refresh_remote_session_pinning()
+        if changed_keys is None or bool(
+            changed_keys
+            & (
+                _GLOBAL_SPEAKER_LISTENER_KEYS
+                | _GLOBAL_AREA_LISTENER_KEYS
+                | _GLOBAL_DOORBELL_LISTENER_KEYS
+            )
+        ):
+            self._rebind_listeners_for_global_keys(changed_keys)
         if not self.is_ble_tag:
             if changed_keys is None or CONF_SYSTEM_BLE_UUID in changed_keys:
                 await self.async_push_beacon_uuid()
@@ -4024,7 +4323,14 @@ class LatterCoordinator:
                         if sys_obj
                         else self.async_refresh_calendar_agenda()
                     )
-        self.async_notify_listeners()
+        if changed_keys is None:
+            self.async_notify_listeners()
+        else:
+            dirty_domains = _compute_global_dirty_domains(changed_keys)
+            if dirty_domains:
+                self.invalidate_domains(*dirty_domains, persist=False)
+            elif CONF_DEVICE_GROUPS in changed_keys or bool(changed_keys & _GLOBAL_BLE_SPATIAL_KEYS):
+                self.async_update_listeners()
         if (
             (changed_keys is None or CONF_AREA_PINNED_ENTITIES in changed_keys)
             and not self.is_ble_tag
@@ -4090,22 +4396,26 @@ class LatterCoordinator:
         self.cancel_background_tasks()
         self._area_follow.cancel()
         self.invalidate_bound_entity_cache()
+        self._doorbell_ring_cooldown_until.clear()
         self._pin_key_delivered = False
-        if not self.is_ble_tag and (dd := peek_domain_data(self.hass)) is not None:
-            cam_hub = dd.camera_hub
-            revoke_dev = getattr(cam_hub, "revoke_device_streams", None)
-            if callable(revoke_dev):
-                revoke_dev(self.subentry_id)
-            aud_mgr = dd.camera_audio_manager
-            if (
-                aud_mgr is not None
-                and hasattr(aud_mgr, "has_active_stream")
-                and aud_mgr.has_active_stream(self.subentry_id)
-            ):
-                self.hass.async_create_task(
-                    aud_mgr.async_stop_device(self.subentry_id),
-                    f"latter_cleanup_audio_{self.device_slug}",
-                )
+        if (dd := peek_domain_data(self.hass)) is not None:
+            dd.slot_push_failures.pop(self.subentry_id, None)
+            dd.slot_push_last_warn.pop(self.subentry_id, None)
+            if not self.is_ble_tag:
+                cam_hub = dd.camera_hub
+                revoke_dev = getattr(cam_hub, "revoke_device_streams", None)
+                if callable(revoke_dev):
+                    revoke_dev(self.subentry_id)
+                aud_mgr = dd.camera_audio_manager
+                if (
+                    aud_mgr is not None
+                    and hasattr(aud_mgr, "has_active_stream")
+                    and aud_mgr.has_active_stream(self.subentry_id)
+                ):
+                    self.hass.async_create_task(
+                        aud_mgr.async_stop_device(self.subentry_id),
+                        f"latter_cleanup_audio_{self.device_slug}",
+                    )
         if self._rpc_receiver is not None:
             self._rpc_receiver.stop()
         if self._doorbell_reply_task is not None and not self._doorbell_reply_task.done():

@@ -21,17 +21,21 @@ export const DIALOG_STYLES = css`
   }
   dialog.studio-dialog::backdrop {
     background: var(--studio-scrim);
-    overflow: hidden;
-    overscroll-behavior: contain;
   }
   dialog.studio-dialog.confirm-dialog {
     inline-size: min(480px, calc(100vw - 32px));
+  }
+  dialog.studio-dialog .sr-only {
+    inset-block-start: 0;
+    inset-inline-start: 0;
+    pointer-events: none;
   }
   .dialog-body {
     display: flex;
     flex-direction: column;
     gap: var(--studio-space-3);
     container-type: inline-size;
+    overscroll-behavior: contain;
   }
   .dialog-header-row {
     display: flex;
@@ -121,8 +125,8 @@ export const DIALOG_STYLES = css`
     cursor: grabbing;
   }
   .crop-canvas:focus-visible {
-    outline: 2px solid var(--studio-primary);
-    outline-offset: 2px;
+    outline: var(--studio-focus-ring-width) solid var(--studio-primary-text);
+    outline-offset: var(--studio-focus-ring-offset);
   }
   .crop-canvas.round {
     border-radius: 50%;
@@ -179,8 +183,8 @@ export const DIALOG_STYLES = css`
     line-height: 0;
   }
   .crop-filmstrip-btn:focus-visible {
-    outline: 2px solid var(--studio-primary);
-    outline-offset: 2px;
+    outline: var(--studio-focus-ring-width) solid var(--studio-primary-text);
+    outline-offset: var(--studio-focus-ring-offset);
   }
   .crop-filmstrip-thumb {
     inline-size: var(--studio-filmstrip-thumb-size);
@@ -652,7 +656,7 @@ export const DIALOG_STYLES = css`
   }
   .pinned-page-tab.drop-target {
     background: var(--studio-primary-tint);
-    color: var(--studio-primary);
+    color: var(--studio-primary-text);
     border-style: dashed;
     border-color: var(--studio-primary);
   }
@@ -753,8 +757,8 @@ export const DIALOG_STYLES = css`
   .pinned-screen-home-bar {
     position: absolute;
     inset-block-end: var(--screen-home-bot);
-    inset-inline-start: 50%;
-    transform: translateX(-50%);
+    inset-inline: 0;
+    margin-inline: auto;
     inline-size: var(--studio-grid-home-bar-w);
     block-size: var(--studio-grid-home-bar-h);
     border-radius: var(--studio-radius-pill);
@@ -808,7 +812,7 @@ export const DIALOG_STYLES = css`
   .pinned-grid-empty-cell:hover:not(:disabled) {
     border-color: var(--studio-primary);
     background: var(--studio-grid-empty-hover-bg);
-    color: var(--studio-primary);
+    color: var(--studio-primary-text);
   }
   .pinned-grid-empty-cell:disabled {
     opacity: 0.4;
@@ -837,6 +841,11 @@ export const DIALOG_STYLES = css`
   .pinned-grid-tile:hover,
   .pinned-grid-tile:focus-visible {
     border-color: var(--studio-primary);
+  }
+  .pinned-grid-tile.is-selected {
+    border-color: var(--studio-primary-text);
+    box-shadow: var(--studio-tile-selected-shadow);
+    z-index: 4;
   }
   .pinned-grid-tile.is-dragging {
     opacity: 0.65;
@@ -951,6 +960,55 @@ export const DIALOG_STYLES = css`
   @media (hover: none) {
     .pinned-tile-actions {
       opacity: 1;
+    }
+  }
+  @media (pointer: coarse), (max-width: 640px) {
+    .pinned-grid-tile .pinned-tile-actions,
+    .pinned-grid-tile .pinned-tile-resize-handle {
+      display: none;
+    }
+  }
+  .pinned-selection-toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: var(--studio-space-2);
+    inline-size: 100%;
+    padding-block: var(--studio-space-2);
+    padding-inline: var(--studio-space-3);
+    border: var(--studio-grid-border-w) solid var(--studio-divider);
+    border-radius: var(--studio-radius-control);
+    background: var(--studio-surface-alt);
+    color: var(--studio-text);
+  }
+  .pinned-selection-summary {
+    display: flex;
+    align-items: center;
+    gap: var(--studio-space-2);
+    min-inline-size: 0;
+    flex: 1 1 var(--studio-field-width-compact);
+    font-size:var(--studio-font-secondary);
+    font-weight: var(--studio-weight-medium);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .pinned-selection-actions {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: var(--studio-space-2);
+  }
+  .pinned-selection-toolbar button,
+  .pinned-selection-toolbar select {
+    min-block-size: var(--studio-control-height-compact);
+  }
+  @media (pointer: coarse) {
+    .pinned-selection-toolbar button,
+    .pinned-selection-toolbar select {
+      min-inline-size: var(--studio-control-height);
+      min-block-size: var(--studio-control-height);
     }
   }
   .pinned-tile-action-btn {
@@ -1170,7 +1228,9 @@ export const DIALOG_STYLES = css`
     cursor: pointer;
     transition: background-color 0.12s ease, border-color 0.12s ease;
   }
-  .span-matrix-cell.hovered {
+  .span-matrix-cell.hovered,
+  .span-matrix-cell.is-preview,
+  .span-cell.is-preview {
     background: var(--studio-primary-tint);
     border-color: var(--studio-primary);
   }

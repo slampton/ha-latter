@@ -6,7 +6,11 @@
  * - `expected_config_rev` optimistic concurrency with automatic `"conflict"` state resync.
  */
 
-import { formatWsError, isConflictError } from "../api/ws-client.js";
+import {
+  formatWsError,
+  isConflictError,
+  isStudioRevMismatchError,
+} from "../api/ws-client.js";
 import type { DeviceConfig, StudioStatePayload, SystemConfig } from "../types.js";
 import {
   applyDevicePatchToPayload,
@@ -33,6 +37,11 @@ export class SettingsSaveController {
   private systemSaveGen = 0;
   private systemSaveChain: Promise<void> = Promise.resolve();
   private readonly inFlightSystemPatch: Record<string, unknown> = {};
+  private readonly inFlightSystemBatches: Array<{
+    id: number;
+    domKeyMap: Record<string, string>;
+  }> = [];
+  private systemBatchCounter = 0;
   private readonly systemKeySeqs = new Map<string, number>();
   private pendingSystemKeySeqs: Record<string, number> = {};
   private pendingSystemDomMap: Record<string, string> = {};
@@ -43,7 +52,7 @@ export class SettingsSaveController {
   private readonly deviceSaveChains = new Map<string, Promise<void>>();
   private readonly inFlightDeviceBatches = new Map<
     string,
-    Array<{ id: number; patch: Record<string, unknown> }>
+    Array<{ id: number; patch: Record<string, unknown>; domKeyMap: Record<string, string> }>
   >();
   private deviceBatchCounter = 0;
   private readonly deviceKeySeqs = new Map<string, Map<string, number>>();
@@ -108,20 +117,47 @@ export class SettingsSaveController {
     this.deviceOwnRevRanges.delete(subentryId);
   }
 
-  private abortDevicePendingOnConflict(subentryId: string): void {
+  enqueueDeviceTask<T>(subentryId: string, fn: () => Promise<T>): Promise<T> {
+    const prev = this.deviceSaveChains.get(subentryId) ?? Promise.resolve();
+    const resultPromise = prev.then(() => fn());
+    this.deviceSaveChains.set(
+      subentryId,
+      resultPromise.then(
+        () => undefined,
+        () => undefined,
+      ),
+    );
+    return resultPromise;
+  }
+
+  private abortDevicePendingOnConflict(subentryId: string): Record<string, string> {
     this.deviceSaveGen.set(subentryId, (this.deviceSaveGen.get(subentryId) ?? 0) + 1);
+    const collectedDomMap: Record<string, string> = {};
+    for (const batch of this.inFlightDeviceBatches.get(subentryId) || []) {
+      Object.assign(collectedDomMap, batch.domKeyMap);
+    }
     const bucket = this.store.pendingDeviceBuckets.get(subentryId);
-    if (bucket?.timer) {
-      clearTimeout(bucket.timer);
-      bucket.timer = null;
+    if (bucket) {
+      Object.assign(collectedDomMap, bucket.domKeyMap);
+      if (bucket.timer) {
+        clearTimeout(bucket.timer);
+        bucket.timer = null;
+      }
     }
     this.store.pendingDeviceBuckets.delete(subentryId);
     this.inFlightDeviceBatches.delete(subentryId);
     this.deviceOwnRevRanges.delete(subentryId);
+    return collectedDomMap;
   }
 
-  private abortSystemPendingOnConflict(): void {
+  private abortSystemPendingOnConflict(): Record<string, string> {
     this.systemSaveGen += 1;
+    const collectedDomMap: Record<string, string> = {};
+    for (const batch of this.inFlightSystemBatches) {
+      Object.assign(collectedDomMap, batch.domKeyMap);
+    }
+    Object.assign(collectedDomMap, this.pendingSystemDomMap);
+    this.inFlightSystemBatches.length = 0;
     if (this.store.systemSaveTimer) {
       clearTimeout(this.store.systemSaveTimer);
       this.store.systemSaveTimer = null;
@@ -135,6 +171,7 @@ export class SettingsSaveController {
     for (const k of Object.keys(this.inFlightSystemPatch)) {
       delete this.inFlightSystemPatch[k];
     }
+    return collectedDomMap;
   }
 
   private getDeviceKeySeqMap(subentryId: string): Map<string, number> {
@@ -246,7 +283,10 @@ export class SettingsSaveController {
     this.store.host.requestUpdate();
   }
 
-  flushDeviceBucket(targetSubentryId: string): Promise<void> {
+  flushDeviceBucket(
+    targetSubentryId: string,
+    opts?: { fromModal?: boolean },
+  ): Promise<void> {
     const bucket = this.store.pendingDeviceBuckets.get(targetSubentryId);
     const prevChain = this.deviceSaveChains.get(targetSubentryId) ?? Promise.resolve();
     if (!bucket) return prevChain;
@@ -261,13 +301,14 @@ export class SettingsSaveController {
     const domKeyMap = { ...bucket.domKeyMap };
     const targetTitle = bucket.targetTitle;
     const stagedExpectedRev = bucket.expectedRev ?? 0;
+    const targetModal = Boolean(opts?.fromModal);
     this.store.pendingDeviceBuckets.delete(targetSubentryId);
 
     if (Object.keys(patch).length === 0) return prevChain;
 
     const batchId = ++this.deviceBatchCounter;
     const batches = this.inFlightDeviceBatches.get(targetSubentryId) || [];
-    batches.push({ id: batchId, patch });
+    batches.push({ id: batchId, patch, domKeyMap });
     this.inFlightDeviceBatches.set(targetSubentryId, batches);
 
     const myGen = this.deviceSaveGen.get(targetSubentryId) ?? 0;
@@ -338,9 +379,11 @@ export class SettingsSaveController {
         this.store.showSavedToast();
       } catch (err) {
         clearOwnedInFlight();
+        if (isStudioRevMismatchError(err) || this.store.studioRevMismatch) return;
         if (myGen !== (this.deviceSaveGen.get(targetSubentryId) ?? 0)) return;
         if (isConflictError(err)) {
-          this.abortDevicePendingOnConflict(targetSubentryId);
+          const abortedDomMap = this.abortDevicePendingOnConflict(targetSubentryId);
+          const allConflictDomMap = { ...domKeyMap, ...abortedDomMap };
           if (this.isHostDisconnected()) return;
           await this.store.refreshState();
           if (this.isHostDisconnected()) return;
@@ -350,9 +393,7 @@ export class SettingsSaveController {
           ) {
             const reloadedCfg = (this.store.state.config || {}) as Record<string, unknown>;
             const conflictRevert: Record<string, string | boolean> = {};
-            for (const [domId, cfgKey] of Object.entries(domKeyMap)) {
-              const domSeqKey = `__dom:${domId}`;
-              if (seqMap.get(domSeqKey) !== batchKeySeqs[domSeqKey]) continue;
+            for (const [domId, cfgKey] of Object.entries(allConflictDomMap)) {
               conflictRevert[domId] = toControlRevertValue(reloadedCfg[cfgKey]);
             }
             if (Object.keys(conflictRevert).length > 0) {
@@ -360,7 +401,9 @@ export class SettingsSaveController {
               this.store.host.requestUpdate();
             }
           }
-          this.store.showToast(this.store.t("sync.conflict_reloaded"), true);
+          this.store.showToast(this.store.t("sync.conflict_reloaded"), true, undefined, {
+            targetModal,
+          });
           return;
         }
         if (
@@ -381,17 +424,38 @@ export class SettingsSaveController {
         const remoteGroupOwned =
           "device_remote_group" in previousValues &&
           seqMap.get("device_remote_group") === batchKeySeqs.device_remote_group;
+        const deviceGroupOwned =
+          "device_group" in previousValues &&
+          seqMap.get("device_group") === batchKeySeqs.device_group;
 
         if (this.store.state) {
+          const groups = this.store.state.device_groups || [];
+          const restoredGrpId =
+            String(previousValues.device_group || "custom").trim() || "custom";
+          const restoredGrpName =
+            restoredGrpId === "custom"
+              ? this.store.t("common.custom")
+              : groups.find((g) => g.id === restoredGrpId)?.name || restoredGrpId;
           const nextSystemDevices =
-            remoteGroupOwned && Array.isArray(this.store.state.system_devices)
+            (remoteGroupOwned || deviceGroupOwned) &&
+            Array.isArray(this.store.state.system_devices)
               ? this.store.state.system_devices.map((d) =>
                   d.subentry_id === targetSubentryId
                     ? {
                         ...d,
-                        device_remote_group: String(
-                          previousValues.device_remote_group || "area_auto",
-                        ),
+                        ...(remoteGroupOwned
+                          ? {
+                              device_remote_group: String(
+                                previousValues.device_remote_group || "area_auto",
+                              ),
+                            }
+                          : {}),
+                        ...(deviceGroupOwned
+                          ? {
+                              device_group: restoredGrpId,
+                              device_group_name: restoredGrpName,
+                            }
+                          : {}),
                       }
                     : d,
                 )
@@ -446,7 +510,7 @@ export class SettingsSaveController {
                 error: rawReason,
               })
             : rawReason;
-        this.store.showToast(msg, true);
+        this.store.showToast(msg, true, undefined, { targetModal });
         this.store.host.requestUpdate();
       }
     });
@@ -517,7 +581,7 @@ export class SettingsSaveController {
     this.store.host.requestUpdate();
   }
 
-  flushSystemSettings(): Promise<void> {
+  flushSystemSettings(opts?: { fromModal?: boolean }): Promise<void> {
     if (this.store.systemSaveTimer) {
       clearTimeout(this.store.systemSaveTimer);
       this.store.systemSaveTimer = null;
@@ -527,6 +591,7 @@ export class SettingsSaveController {
     const batchKeySeqs = { ...this.pendingSystemKeySeqs };
     const domKeyMap = { ...this.pendingSystemDomMap };
     const stagedExpectedRev = this.pendingSystemExpectedRev;
+    const targetModal = Boolean(opts?.fromModal);
     this.store.pendingSystemPatch = {};
     this.store.pendingSystemPrevious = {};
     this.pendingSystemKeySeqs = {};
@@ -535,11 +600,17 @@ export class SettingsSaveController {
 
     if (Object.keys(patch).length === 0) return this.systemSaveChain;
 
+    const sysBatchId = ++this.systemBatchCounter;
+    this.inFlightSystemBatches.push({ id: sysBatchId, domKeyMap });
     Object.assign(this.inFlightSystemPatch, patch);
     const mySysGen = this.systemSaveGen;
 
     this.systemSaveChain = this.systemSaveChain.then(async () => {
       const clearOwnedInFlight = (): void => {
+        const idx = this.inFlightSystemBatches.findIndex((b) => b.id === sysBatchId);
+        if (idx >= 0) {
+          this.inFlightSystemBatches.splice(idx, 1);
+        }
         for (const k of Object.keys(patch)) {
           if (this.systemKeySeqs.get(k) === batchKeySeqs[k]) {
             delete this.inFlightSystemPatch[k];
@@ -601,9 +672,11 @@ export class SettingsSaveController {
         this.store.showSavedToast();
       } catch (err) {
         clearOwnedInFlight();
+        if (isStudioRevMismatchError(err) || this.store.studioRevMismatch) return;
         if (mySysGen !== this.systemSaveGen) return;
         if (isConflictError(err)) {
-          this.abortSystemPendingOnConflict();
+          const abortedDomMap = this.abortSystemPendingOnConflict();
+          const allConflictDomMap = { ...domKeyMap, ...abortedDomMap };
           if (this.isHostDisconnected()) return;
           await this.store.refreshState();
           if (this.isHostDisconnected()) return;
@@ -613,9 +686,7 @@ export class SettingsSaveController {
               unknown
             >;
             const conflictRevert: Record<string, string | boolean> = {};
-            for (const [domId, sysKey] of Object.entries(domKeyMap)) {
-              const domSeqKey = `__dom:${domId}`;
-              if (this.systemKeySeqs.get(domSeqKey) !== batchKeySeqs[domSeqKey]) continue;
+            for (const [domId, sysKey] of Object.entries(allConflictDomMap)) {
               conflictRevert[domId] = toControlRevertValue(reloadedSys[sysKey]);
             }
             if (Object.keys(conflictRevert).length > 0) {
@@ -623,7 +694,9 @@ export class SettingsSaveController {
               this.store.host.requestUpdate();
             }
           }
-          this.store.showToast(this.store.t("sync.conflict_reloaded"), true);
+          this.store.showToast(this.store.t("sync.conflict_reloaded"), true, undefined, {
+            targetModal,
+          });
           return;
         }
         if (
@@ -666,6 +739,8 @@ export class SettingsSaveController {
         this.store.showToast(
           formatWsError(err, this.store.t("sync.save_system_failed")),
           true,
+          undefined,
+          { targetModal },
         );
         this.store.host.requestUpdate();
       }

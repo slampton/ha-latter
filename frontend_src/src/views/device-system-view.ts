@@ -402,6 +402,7 @@ export function renderDeviceSystemView(store: StudioStore): TemplateResult {
   const hasDevicePin = store.hasDeviceSecurityPin;
   const hasSystemPin = store.hasSystemSecurityPin;
   const hasPin = store.hasConfiguredSecurityPin;
+  const devPinErr = store.fieldErrors["dev-security-pin-input"] || "";
   const pinRequiredWithoutPin =
     !hasPin &&
     (curPinPolicy === "require_pin" ||
@@ -689,11 +690,16 @@ export function renderDeviceSystemView(store: StudioStore): TemplateResult {
                         inputmode="numeric"
                         pattern="[0-9]*"
                         autocomplete="new-password"
+                        aria-invalid=${devPinErr ? "true" : nothing}
+                        aria-describedby=${devPinErr ? "dev-security-pin-error" : nothing}
                         placeholder=${hasDevicePin
                           ? store.t("dev_tools.pin_placeholder_replace")
                           : store.t("dev_tools.pin_placeholder_new")}
                         .value=${focusSafe(store.devicePinDraft)}
                         @input=${(ev: Event) => {
+                          if (store.fieldErrors["dev-security-pin-input"]) {
+                            store.clearFieldError("dev-security-pin-input");
+                          }
                           store.devicePinDraft = (ev.currentTarget as HTMLInputElement).value;
                           store.host.requestUpdate();
                         }}
@@ -732,18 +738,23 @@ export function renderDeviceSystemView(store: StudioStore): TemplateResult {
                           >
                             ${store.t("dev_tools.clear_pin")}
                           </button>`
-                        : hasSystemPin
-                          ? html`<button
-                              type="button"
-                              id="btn-manage-system-pin"
-                              @click=${() =>
-                                store.openSystemSection("system_tools", "card-perimeter-security")}
-                              class="btn btn-secondary btn-compact"
-                            >
-                              ${store.t("dev_tools.manage_system_pin")}
-                            </button>`
-                          : nothing}
-                    </div>`,
+                        : html`<button
+                            type="button"
+                            id=${hasSystemPin ? "btn-manage-system-pin" : "btn-set-system-pin"}
+                            @click=${() =>
+                              store.openSystemSection("system_tools", "card-perimeter-security")}
+                            class="btn btn-secondary btn-compact"
+                          >
+                            ${hasSystemPin
+                              ? store.t("dev_tools.manage_system_pin")
+                              : store.t("dev_tools.set_system_pin")}
+                          </button>`}
+                    </div>
+                    ${devPinErr
+                      ? html`<span id="dev-security-pin-error" class="field-error-text">
+                          ${devPinErr}
+                        </span>`
+                      : nothing}`,
                   })}`,
               })}
               ${renderCard({
@@ -780,7 +791,9 @@ export function renderDeviceSystemView(store: StudioStore): TemplateResult {
           contentClass: "settings-list",
           body: html`${renderSettingsRow({
               label: store.t("dev_tools.reset_defaults_label"),
-              description: store.t("dev_tools.reset_defaults_desc"),
+              description: isBleOnly
+                ? store.t("confirm.reset_ble_tag.body")
+                : store.t("dev_tools.reset_defaults_desc"),
               control: html`<button
                 type="button"
                 @click=${() => store.tools.openResetDeviceModal()}
@@ -791,7 +804,9 @@ export function renderDeviceSystemView(store: StudioStore): TemplateResult {
             })}
             ${renderSettingsRow({
               label: store.t("dev_tools.remove_device_label"),
-              description: store.t("dev_tools.remove_device_desc"),
+              description: isBleOnly
+                ? store.t("dev_tools.remove_ble_tag_desc")
+                : store.t("dev_tools.remove_device_desc"),
               control: html`<button
                 type="button"
                 @click=${() =>

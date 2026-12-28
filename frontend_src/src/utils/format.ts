@@ -451,28 +451,64 @@ export function fmtDateTime(
   }
 }
 
+const EXTRA_PRESERVED_WORDS: Readonly<Record<string, string>> = {
+  av: "AV",
+  nvs: "NVS",
+  tv: "TV",
+  utc: "UTC",
+  system: "System",
+  site: "Site",
+  sites: "Sites",
+  area: "Area",
+  areas: "Areas",
+  device: "Device",
+  devices: "Devices",
+  role: "Role",
+  roles: "Roles",
+  policy: "Policy",
+  policies: "Policies",
+  bridge: "Bridge",
+  bridges: "Bridges",
+  latter: "Latter",
+  repairs: "Repairs",
+  bluetooth: "Bluetooth",
+};
+
+const PRESERVED_MULTI_WORD_PHRASES: ReadonlyArray<readonly [RegExp, string]> = [
+  [/\bhome assistant\b/gi, "Home Assistant"],
+  [/\bmusic assistant\b/gi, "Music Assistant"],
+  [/\bapp dock\b/gi, "App Dock"],
+  [/\bvoice follows me\b/gi, "Voice Follows Me"],
+  [/\bwi-fi\b/gi, "Wi-Fi"],
+];
+
 function formatSentenceSegment(seg: string, isFirstWord: boolean): string {
   if (!seg) return seg;
   const low = seg.toLowerCase();
-  const acronym = LABEL_ACRONYMS[low];
+  const acronym = LABEL_ACRONYMS[low] ?? EXTRA_PRESERVED_WORDS[low];
   if (acronym) return acronym;
   if (/^[a-z]+[A-Z]/.test(seg) || /^[A-Z0-9]{2,}$/.test(seg)) return seg;
   if (isFirstWord) {
-    return seg.charAt(0).toUpperCase() + seg.slice(1);
+    return seg.charAt(0).toUpperCase() + seg.slice(1).toLowerCase();
+  }
+  if (/^[A-Z][a-z]+$/.test(seg)) {
+    return seg.toLowerCase();
   }
   return seg;
 }
 
 /**
  * Formats an entity or setting label in Home Assistant Sentence case (`D-061`),
- * capitalizing the leading word while preserving acronyms (`BLE`, `Wi-Fi`, `ESPHome`, `PIN`)
- * and parenthesized units (`(ms)`, `(dBm)`, `(%)`).
+ * capitalizing the leading word while lowercasing subsequent Title Case words
+ * and preserving acronyms (`BLE`, `Wi-Fi`, `ESPHome`, `PIN`, `UTC`, `IMU`, `NVS`,
+ * `TV`, `AV`, `LED`, `HA`), canonical HA nouns (`System`, `Areas`, `Devices`,
+ * `Music Assistant`), and parenthesized units (`(ms)`, `(dBm)`, `(%)`).
  */
 export function entityLabel(rawName: string | null | undefined): string {
   const cleaned = String(rawName || "").trim();
   if (!cleaned) return "—";
   const words = cleaned.split(/\s+/).filter(Boolean);
-  return words
+  let out = words
     .map((word, idx) => {
       const m = /^([([{"']*)(.*?)([)\]}"':,.?]*)$/.exec(word);
       const lead = m?.[1] ?? "";
@@ -487,7 +523,7 @@ export function entityLabel(rawName: string | null | undefined): string {
         return word;
       }
       const low = core.toLowerCase();
-      const acronym = LABEL_ACRONYMS[low];
+      const acronym = LABEL_ACRONYMS[low] ?? EXTRA_PRESERVED_WORDS[low];
       if (acronym) {
         return `${lead}${acronym}${trail}`;
       }
@@ -498,6 +534,10 @@ export function entityLabel(rawName: string | null | undefined): string {
       return `${lead}${hyph}${trail}`;
     })
     .join(" ");
+  for (const [pattern, replacement] of PRESERVED_MULTI_WORD_PHRASES) {
+    out = out.replace(pattern, replacement);
+  }
+  return out;
 }
 
 /**
@@ -532,7 +572,7 @@ export function formatCatalogEntityLabel(
   const cleanId = String(entityId || "").trim();
   const friendly = catalogFriendlyName(rawName, cleanId);
   if (!friendly) return cleanId;
-  return friendly.toLowerCase() === cleanId.toLowerCase() ? cleanId : entityLabel(friendly);
+  return friendly.toLowerCase() === cleanId.toLowerCase() ? cleanId : friendly;
 }
 
 export function issueMessage(issue: IssueItem, hass?: HomeAssistant | null): string {
@@ -605,6 +645,13 @@ export function defaultThemeHex(hostEl?: Element | null): string {
   return packRgbHex(0, 154, 199);
 }
 
+export function prefersReducedMotion(): boolean {
+  return Boolean(
+    typeof globalThis.matchMedia === "function" &&
+      globalThis.matchMedia("(prefers-reduced-motion: reduce)").matches,
+  );
+}
+
 export async function copyTextToClipboard(
   text: string,
   root?: ParentNode | null,
@@ -616,7 +663,7 @@ export async function copyTextToClipboard(
       return true;
     }
   } catch {
-    // Fall back to shadow-safe offscreen textarea selection below.
+    // Fall back to offscreen textarea selection below.
   }
   if (typeof document === "undefined") return false;
   try {
@@ -629,8 +676,8 @@ export async function copyTextToClipboard(
       (shadow && "activeElement" in shadow
         ? (shadow as ShadowRoot).activeElement
         : document.activeElement) as HTMLElement | null;
-    const mountTarget: Node =
-      shadow?.querySelector("dialog[open]") ?? shadow ?? document.body;
+    const openDialog = shadow?.querySelector("dialog[open]") ?? null;
+    const mountTarget: Node = openDialog ?? document.body;
 
     const ta = document.createElement("textarea");
     ta.className = "offscreen";
@@ -641,6 +688,7 @@ export async function copyTextToClipboard(
     mountTarget.appendChild(ta);
     ta.focus({ preventScroll: true });
     ta.select();
+    ta.setSelectionRange?.(0, text.length);
     // Non-TLS LAN `http://<ha-host>:8123` origins disable `navigator.clipboard`
     // (Secure Context only); retain offscreen textarea + `execCommand("copy")` fallback.
     const ok = typeof document.execCommand === "function" && document.execCommand("copy");

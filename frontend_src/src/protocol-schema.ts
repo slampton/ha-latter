@@ -1,6 +1,6 @@
 // AUTO-GENERATED FROM protocol_v1.json + studio_contract.json BY tools/gen_studio_schema.py — DO NOT EDIT MANUALLY.
 
-export const STUDIO_REV = 85;
+export const STUDIO_REV = 86;
 
 export const ALLOWED_DEVICE_ACTIONS: ReadonlyArray<string> = [
   "restart",
@@ -91,28 +91,28 @@ export const SHORTCUT_ROUTES_CATALOG: ReadonlyArray<CatalogItem> = [
   {token: "app:tools", label: "Tools", group: "Apps"},
   {token: "app:games", label: "Games", group: "Apps"},
   {token: "app:clock", label: "Clock Face", group: "Apps"},
-  {token: "home_hub:alarm", label: "Security Alarm", group: "Home Hub"},
-  {token: "home_hub:intercom", label: "Broadcast", group: "Home Hub"},
-  {token: "home_hub:thermostat", label: "Thermostat", group: "Home Hub"},
-  {token: "home_hub:entry", label: "Entry & Garage", group: "Home Hub"},
-  {token: "home_hub:vacuum", label: "Robot Vacuum", group: "Home Hub"},
+  {token: "home_hub:alarm", label: "Security Alarm", group: "Home hub"},
+  {token: "home_hub:intercom", label: "Broadcast", group: "Home hub"},
+  {token: "home_hub:thermostat", label: "Thermostat", group: "Home hub"},
+  {token: "home_hub:entry", label: "Entry & Garage", group: "Home hub"},
+  {token: "home_hub:vacuum", label: "Robot Vacuum", group: "Home hub"},
   {token: "cameras:grid", label: "Cameras: Grid", group: "Cameras"},
   {token: "cameras:single", label: "Cameras: Live", group: "Cameras"},
   {token: "cameras:carousel", label: "Cameras: Carousel", group: "Cameras"},
   {token: "cameras:pinned", label: "Cameras: Pinned", group: "Cameras"},
-  {token: "area:picker", label: "Switch Area", group: "Area Control"},
-  {token: "area:pinned", label: "Area: Pinned", group: "Area Control"},
-  {token: "area:scene", label: "Area: Scenes", group: "Area Control"},
-  {token: "area:light", label: "Area: Lights", group: "Area Control"},
-  {token: "area:cover", label: "Area: Blinds & Curtains", group: "Area Control"},
-  {token: "area:fan", label: "Area: Fans", group: "Area Control"},
-  {token: "area:switch", label: "Area: Switches", group: "Area Control"},
-  {token: "area:climate", label: "Area: Climate", group: "Area Control"},
-  {token: "area:media", label: "Area: Media", group: "Area Control"},
-  {token: "weather:current", label: "Current Weather", group: "Sky & Weather"},
-  {token: "weather:forecast", label: "5-Day Forecast", group: "Sky & Weather"},
-  {token: "weather:sun", label: "Sun Path", group: "Sky & Weather"},
-  {token: "weather:moon", label: "Moon Phase", group: "Sky & Weather"},
+  {token: "area:picker", label: "Switch Area", group: "Area control"},
+  {token: "area:pinned", label: "Area: Pinned", group: "Area control"},
+  {token: "area:scene", label: "Area: Scenes", group: "Area control"},
+  {token: "area:light", label: "Area: Lights", group: "Area control"},
+  {token: "area:cover", label: "Area: Blinds & Curtains", group: "Area control"},
+  {token: "area:fan", label: "Area: Fans", group: "Area control"},
+  {token: "area:switch", label: "Area: Switches", group: "Area control"},
+  {token: "area:climate", label: "Area: Climate", group: "Area control"},
+  {token: "area:media", label: "Area: Media", group: "Area control"},
+  {token: "weather:current", label: "Current Weather", group: "Sky & weather"},
+  {token: "weather:forecast", label: "5-Day Forecast", group: "Sky & weather"},
+  {token: "weather:sun", label: "Sun Path", group: "Sky & weather"},
+  {token: "weather:moon", label: "Moon Phase", group: "Sky & weather"},
   {token: "time:clock", label: "World Clocks", group: "Time"},
   {token: "time:timers", label: "Timers", group: "Time"},
   {token: "time:alarms", label: "Alarms", group: "Time"},
@@ -153,7 +153,7 @@ export const SHORTCUT_ROUTES_CATALOG: ReadonlyArray<CatalogItem> = [
 
 export const ACTIVITY_SOURCES_CATALOG: ReadonlyArray<CatalogItem> = [
   {token: "calendar", label: "Calendar"},
-  {token: "music_queue", label: "Music Queue"},
+  {token: "music_queue", label: "Music queue"},
   {token: "stopwatch", label: "Stopwatch"},
   {token: "alarms", label: "Alarms"},
   {token: "timers", label: "Timers"},
@@ -163,7 +163,7 @@ export const AREA_CATEGORIES_CATALOG: ReadonlyArray<CatalogItem> = [
   {token: "pinned", label: "Pinned"},
   {token: "scene", label: "Scenes"},
   {token: "light", label: "Lights"},
-  {token: "cover", label: "Blinds & Curtains"},
+  {token: "cover", label: "Blinds & curtains"},
   {token: "fan", label: "Fans"},
   {token: "switch", label: "Switches"},
   {token: "climate", label: "Climate"},
@@ -171,20 +171,20 @@ export const AREA_CATEGORIES_CATALOG: ReadonlyArray<CatalogItem> = [
 ];
 
 export const HOME_CATEGORIES_CATALOG: ReadonlyArray<CatalogItem> = [
-  {token: "alarm", label: "Security Alarm"},
+  {token: "alarm", label: "Security alarm"},
   {token: "intercom", label: "Broadcast"},
   {token: "thermostat", label: "Thermostat"},
-  {token: "entry", label: "Entry & Garage"},
-  {token: "vacuum", label: "Robot Vacuum"},
+  {token: "entry", label: "Entry & garage"},
+  {token: "vacuum", label: "Robot vacuum"},
 ];
 
 export const TOOLS_ITEMS_CATALOG: ReadonlyArray<CatalogItem> = [
   {token: "stopwatch", label: "Chronograph", capability: "round"},
-  {token: "level", label: "Bubble Level", capability: "imu"},
+  {token: "level", label: "Bubble level", capability: "imu"},
   {token: "flashlight", label: "Flashlight"},
   {token: "calculator", label: "Calculator"},
-  {token: "dice", label: "Dice Roll"},
-  {token: "coin_flip", label: "Coin Flip"},
+  {token: "dice", label: "Dice roll"},
+  {token: "coin_flip", label: "Coin flip"},
 ];
 
 export const GAMES_ITEMS_CATALOG: ReadonlyArray<CatalogItem> = [

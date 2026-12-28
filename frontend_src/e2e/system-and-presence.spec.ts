@@ -10,7 +10,7 @@
 
 import { expect, test } from "@playwright/test";
 import { PHOTO_LIBRARY_PAGE_SIZE } from "../src/constants.js";
-import { mountStudio } from "./studio-harness.js";
+import { expectZeroAxeViolations, mountStudio } from "./studio-harness.js";
 
 test.describe("System Overview, Presence, Shared Entities & Photos E2E", () => {
   test("renders D-076 two-card System -> Overview and distinguishes Sleeping, Away, Offline & Low battery", async ({
@@ -29,6 +29,8 @@ test.describe("System Overview, Presence, Shared Entities & Photos E2E", () => {
     await expect(page.locator("#sys-tile-devices .status-tile-meta")).toContainText(
       "1 low battery • 1 sleeping • 1 away",
     );
+    // D-003 Q12: System release tile shows "Not checked yet" before a manual firmware update check
+    await expect(page.locator("#card-system-status")).toContainText("Not checked yet");
     // Sleeping roaming Pocket Assistant still surfaces in Roaming rollup & Kitchen deployment box
     await expect(page.locator("#sys-deploy-roaming")).toContainText("Pocket Assistant (Kitchen)");
     await expect(col2Deploy).toContainText("Here: Pocket Assistant");
@@ -294,10 +296,16 @@ test.describe("System Overview, Presence, Shared Entities & Photos E2E", () => {
     await expect(deployCard).toContainText("Ambient light");
     await expect(deployCard).not.toContainText("No BLE proxy");
 
-    // Navigate to System -> BLE & Area presence
-    await deployCard.getByRole("button", { name: /Conservatory/ }).click();
+    // Navigate to System -> Areas & presence via clickable Ambient light chip (`D-075` Q2)
+    const ambientChipBtn = deployCard.getByRole("button", {
+      name: "Configure ambient light for Conservatory",
+    });
+    await expect(ambientChipBtn).toBeVisible();
+    await ambientChipBtn.click();
     const conservatoryBox = page.locator("#area-box-conservatory");
     await expect(conservatoryBox).toBeVisible();
+    await expect(conservatoryBox).toHaveClass(/handoff-active/);
+    await expect(conservatoryBox.locator("details.sub-collapsible")).toHaveAttribute("open", "");
     await expect(conservatoryBox).toContainText("Ambient light sensor only");
     await expect(conservatoryBox).toContainText("240 lx (82%)");
     await expect(conservatoryBox).not.toContainText("No BLE proxy");
@@ -330,6 +338,16 @@ test.describe("System Overview, Presence, Shared Entities & Photos E2E", () => {
     const speakerDomain = page.locator("#hub-domain-broadcast_speakers");
     const phraseDomain = page.locator("#hub-domain-broadcast_phrases");
     const camerasList = page.locator("#cameras-list");
+
+    // Q10: Voice broadcasts is a dedicated card in Column 1 on Shared entities
+    const voiceBroadcastsCard = page
+      .locator(".columns > .column")
+      .nth(0)
+      .locator("#card-voice-broadcasts");
+    await expect(voiceBroadcastsCard).toBeVisible();
+    await expect(voiceBroadcastsCard).toContainText("Voice broadcasts");
+    await expect(voiceBroadcastsCard.locator("#hub-domain-broadcast_speakers")).toBeVisible();
+    await expect(voiceBroadcastsCard.locator("#hub-domain-broadcast_phrases")).toBeVisible();
 
     await expect(speakerDomain).toContainText("Kitchen");
     await expect(phraseDomain.locator("input[type='text']").first()).toHaveValue("Dinner is ready");
@@ -571,11 +589,11 @@ test.describe("System Overview, Presence, Shared Entities & Photos E2E", () => {
     // Active stream surfaces warning notices for Sleeping & Low-power companion
     await blePicker.selectOption("sub_pocket");
     await expect(signalAlert).toHaveClass(/alert-warning/);
-    await expect(signalAlert).toContainText("Sleeping");
+    await expect(signalAlert).toContainText("sleeping");
 
     await blePicker.selectOption("sub_phone_alex");
     await expect(signalAlert).toHaveClass(/alert-warning/);
-    await expect(signalAlert).toContainText("low-power");
+    await expect(signalAlert).toContainText("raise transmit power");
 
     // Pausing live stream switches to non-warning paused notice; resuming + selecting active tag clears warning
     await page.locator("#btn-toggle-ble-stream").click();
@@ -591,6 +609,44 @@ test.describe("System Overview, Presence, Shared Entities & Photos E2E", () => {
     await page.reload();
     await page.locator("latter-studio #studio-root:not(.is-loading)").waitFor({ state: "visible" });
     await expect(page.locator("#ble-survey-device-picker")).toHaveValue("sub_wrist");
+    expect(pageErrors).toEqual([]);
+  });
+
+  test("operates cleanly as a 0-display standalone BLE hub (D-060) with zero axe-core violations", async ({
+    page,
+  }) => {
+    const pageErrors: string[] = [];
+    page.on("pageerror", (err) => pageErrors.push(err.message));
+
+    await mountStudio(page, {
+      path: "/latter/devices",
+      customizeHub: (hub) => {
+        hub.deviceOrder = [];
+        hub.devices = {};
+        hub.bleProxyCount = 2;
+      },
+    });
+
+    // Managed Devices landing shows zero-device CTAs to Discovered Devices and Areas & presence
+    await expect(page.locator("#view-select_device_prompt")).toBeVisible();
+    await expect(
+      page.locator("#view-select_device_prompt").getByRole("button", { name: "View discovered Devices" }),
+    ).toBeVisible();
+    await expect(
+      page.locator("#view-select_device_prompt").getByRole("button", { name: "Configure Area presence" }),
+    ).toBeVisible();
+    await expectZeroAxeViolations(page, "0-display standalone BLE hub :: Managed Devices");
+
+    // System -> Overview and System -> Areas & presence both work with 0 displays
+    await page.locator("#tab-scope-system").click();
+    await expect(page.locator("#view-system_overview")).toBeVisible();
+    await expect(page.locator("#sys-status-chip")).toContainText("No Devices");
+    await expectZeroAxeViolations(page, "0-display standalone BLE hub :: System Overview");
+
+    await page.locator("a[data-view='area_tracking']").click();
+    await expect(page.locator("#view-area_tracking")).toBeVisible();
+    await expect(page.locator("#area-box-harbor_studio")).toBeVisible();
+    await expectZeroAxeViolations(page, "0-display standalone BLE hub :: Areas & presence");
     expect(pageErrors).toEqual([]);
   });
 });

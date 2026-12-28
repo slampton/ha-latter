@@ -6,7 +6,6 @@ import { t } from "../../i18n/index.js";
 import {
   AsyncDirective,
   directive,
-  focusSafe,
   html,
   live,
   noChange,
@@ -17,7 +16,6 @@ import {
   type PartInfo,
   type TemplateResult,
 } from "../../lib/lit.js";
-import { compareLocaleText } from "../../utils/format.js";
 
 export interface ComboboxOptionItem {
   id: string;
@@ -54,11 +52,37 @@ interface ComboboxUiState {
 
 interface ComboboxPopoverBinding {
   listbox: HTMLElement;
-  onReposition: () => void;
+  onScroll: (ev: Event) => void;
+  onResize: () => void;
+  rafId: number | null;
 }
 
 const COMBOBOX_STATE = new Map<string, ComboboxUiState>();
 const ACTIVE_POPOVERS = new Map<string, ComboboxPopoverBinding>();
+const MAX_MATCH_CACHE_PER_OPTIONS = 16;
+const MATCH_OPTIONS_CACHE = new WeakMap<
+  ReadonlyArray<ComboboxOptionItem>,
+  Map<string, { items: ComboboxOptionItem[]; totalMatches: number }>
+>();
+let comboboxCollator: Intl.Collator | null = null;
+
+function getComboboxCollator(): Intl.Collator {
+  if (!comboboxCollator) {
+    const lang = typeof navigator !== "undefined" ? navigator.language : undefined;
+    try {
+      comboboxCollator = new Intl.Collator(lang || undefined, {
+        numeric: true,
+        sensitivity: "base",
+      });
+    } catch {
+      comboboxCollator = new Intl.Collator(undefined, {
+        numeric: true,
+        sensitivity: "base",
+      });
+    }
+  }
+  return comboboxCollator;
+}
 
 function hidePopoverSafe(el: HTMLElement): void {
   const popEl = el as HTMLElement & { hidePopover?: () => void };
@@ -90,9 +114,19 @@ function detachComboboxPopover(id: string): void {
   const binding = ACTIVE_POPOVERS.get(id);
   if (!binding) return;
   ACTIVE_POPOVERS.delete(id);
+  if (binding.rafId !== null && typeof cancelAnimationFrame === "function") {
+    cancelAnimationFrame(binding.rafId);
+    binding.rafId = null;
+  }
   if (typeof globalThis.removeEventListener === "function") {
-    globalThis.removeEventListener("scroll", binding.onReposition, true);
-    globalThis.removeEventListener("resize", binding.onReposition, true);
+    globalThis.removeEventListener("scroll", binding.onScroll, true);
+    globalThis.removeEventListener("resize", binding.onResize);
+  }
+  const vvp =
+    typeof globalThis.window !== "undefined" ? globalThis.window.visualViewport : null;
+  if (vvp && typeof vvp.removeEventListener === "function") {
+    vvp.removeEventListener("resize", binding.onResize);
+    vvp.removeEventListener("scroll", binding.onResize);
   }
   hidePopoverSafe(binding.listbox);
 }
@@ -111,24 +145,35 @@ function positionComboboxPopover(id: string, listbox: HTMLElement): void {
   const rect = inputWrap.getBoundingClientRect();
   const gap = 4;
   const margin = 8;
+  const vvp =
+    typeof globalThis.window !== "undefined" ? globalThis.window.visualViewport : null;
   const vw =
-    typeof globalThis.innerWidth === "number" && globalThis.innerWidth > 0
-      ? globalThis.innerWidth
-      : 1024;
+    vvp && vvp.width > 0
+      ? vvp.width
+      : typeof globalThis.innerWidth === "number" && globalThis.innerWidth > 0
+        ? globalThis.innerWidth
+        : 1024;
   const vh =
-    typeof globalThis.innerHeight === "number" && globalThis.innerHeight > 0
-      ? globalThis.innerHeight
-      : 768;
+    vvp && vvp.height > 0
+      ? vvp.height
+      : typeof globalThis.innerHeight === "number" && globalThis.innerHeight > 0
+        ? globalThis.innerHeight
+        : 768;
+  const offsetTop = vvp ? vvp.offsetTop : 0;
+  const offsetLeft = vvp ? vvp.offsetLeft : 0;
   const width = Math.min(Math.max(rect.width, 160), Math.max(160, vw - margin * 2));
-  const left = Math.max(margin, Math.min(rect.left, vw - width - margin));
-  const spaceBelow = Math.max(0, vh - rect.bottom - gap - margin);
-  const spaceAbove = Math.max(0, rect.top - gap - margin);
+  const left = Math.max(
+    offsetLeft + margin,
+    Math.min(rect.left, offsetLeft + vw - width - margin),
+  );
+  const spaceBelow = Math.max(0, offsetTop + vh - rect.bottom - gap - margin);
+  const spaceAbove = Math.max(0, rect.top - (offsetTop + margin) - gap);
   const openAbove = spaceBelow < 180 && spaceAbove > spaceBelow;
   const maxH = Math.max(96, Math.min(280, Math.floor(openAbove ? spaceAbove : spaceBelow)));
   const estHeight = Math.min(maxH, listbox.scrollHeight > 0 ? listbox.scrollHeight : maxH);
   const top = openAbove
-    ? Math.max(margin, rect.top - gap - estHeight)
-    : Math.min(Math.max(margin, vh - margin - 48), rect.bottom + gap);
+    ? Math.max(offsetTop + margin, rect.top - gap - estHeight)
+    : Math.min(Math.max(offsetTop + margin, offsetTop + vh - margin - 48), rect.bottom + gap);
   listbox.style.setProperty("--combobox-top", `${Math.round(top)}px`);
   listbox.style.setProperty("--combobox-left", `${Math.round(left)}px`);
   listbox.style.setProperty("--combobox-width", `${Math.round(width)}px`);
@@ -137,6 +182,8 @@ function positionComboboxPopover(id: string, listbox: HTMLElement): void {
 
 class SyncComboboxPopoverDirective extends AsyncDirective {
   private boundId = "";
+  private wasOpen = false;
+  private lastQuery = "";
 
   constructor(partInfo: PartInfo) {
     super(partInfo);
@@ -145,7 +192,7 @@ class SyncComboboxPopoverDirective extends AsyncDirective {
     }
   }
 
-  render(_id: string, _open: boolean): typeof nothing {
+  render(_id: string, _open: boolean, _query: string): typeof nothing {
     return nothing;
   }
 
@@ -153,12 +200,19 @@ class SyncComboboxPopoverDirective extends AsyncDirective {
     if (this.boundId) {
       detachComboboxPopover(this.boundId);
     }
+    this.wasOpen = false;
+    this.lastQuery = "";
   }
 
-  override update(part: ElementPart, [id, open]: [string, boolean]): typeof noChange {
+  override update(
+    part: ElementPart,
+    [id, open, query]: [string, boolean, string],
+  ): typeof noChange {
     const listbox = part.element as HTMLElement | null;
     if (this.boundId && this.boundId !== id) {
       detachComboboxPopover(this.boundId);
+      this.wasOpen = false;
+      this.lastQuery = "";
     }
     this.boundId = id;
     if (!listbox || !open) {
@@ -166,22 +220,59 @@ class SyncComboboxPopoverDirective extends AsyncDirective {
       if (listbox) {
         hidePopoverSafe(listbox);
       }
+      this.wasOpen = false;
+      this.lastQuery = "";
       return noChange;
     }
 
     const existing = ACTIVE_POPOVERS.get(id);
-    if (!existing || existing.listbox !== listbox) {
+    const sameListbox = existing?.listbox === listbox;
+    if (sameListbox && this.wasOpen && this.lastQuery === query) {
+      return noChange;
+    }
+
+    if (!sameListbox) {
       detachComboboxPopover(id);
-      const onReposition = (): void => {
-        positionComboboxPopover(id, listbox);
+      const binding: ComboboxPopoverBinding = {
+        listbox,
+        rafId: null,
+        onScroll: () => {},
+        onResize: () => {},
       };
-      ACTIVE_POPOVERS.set(id, { listbox, onReposition });
+      const scheduleReposition = (): void => {
+        if (ACTIVE_POPOVERS.get(id) !== binding) return;
+        if (typeof requestAnimationFrame !== "function") {
+          positionComboboxPopover(id, listbox);
+          return;
+        }
+        if (binding.rafId !== null) return;
+        binding.rafId = requestAnimationFrame(() => {
+          binding.rafId = null;
+          if (ACTIVE_POPOVERS.get(id) === binding) {
+            positionComboboxPopover(id, listbox);
+          }
+        });
+      };
+      binding.onScroll = (ev: Event): void => {
+        if (ev.target === listbox) return;
+        scheduleReposition();
+      };
+      binding.onResize = scheduleReposition;
+      ACTIVE_POPOVERS.set(id, binding);
       if (typeof globalThis.addEventListener === "function") {
-        globalThis.addEventListener("scroll", onReposition, true);
-        globalThis.addEventListener("resize", onReposition, true);
+        globalThis.addEventListener("scroll", binding.onScroll, { capture: true, passive: true });
+        globalThis.addEventListener("resize", binding.onResize, { passive: true });
+      }
+      const vvp =
+        typeof globalThis.window !== "undefined" ? globalThis.window.visualViewport : null;
+      if (vvp && typeof vvp.addEventListener === "function") {
+        vvp.addEventListener("resize", binding.onResize, { passive: true });
+        vvp.addEventListener("scroll", binding.onResize, { passive: true });
       }
     }
 
+    this.wasOpen = true;
+    this.lastQuery = query;
     showPopoverSafe(listbox);
     positionComboboxPopover(id, listbox);
     if (typeof queueMicrotask === "function") {
@@ -245,6 +336,13 @@ export function matchComboboxOptions(
     };
   }
 
+  let cacheForList = options ? MATCH_OPTIONS_CACHE.get(options) : undefined;
+  const cacheKey = `${cap}|${query}`;
+  const cached = cacheForList?.get(cacheKey);
+  if (cached) {
+    return cached;
+  }
+
   const tokens = query.split(/\s+/).filter(Boolean);
   const scored: Array<{ item: ComboboxOptionItem; rank: number; labelLow: string }> = [];
 
@@ -292,17 +390,29 @@ export function matchComboboxOptions(
     scored.push({ item, rank, labelLow: nameLow });
   }
 
+  const collator = getComboboxCollator();
   scored.sort(
     (a, b) =>
       a.rank - b.rank ||
-      compareLocaleText(a.labelLow, b.labelLow) ||
-      compareLocaleText(a.item.id, b.item.id),
+      collator.compare(a.labelLow, b.labelLow) ||
+      collator.compare(a.item.id, b.item.id),
   );
 
-  return {
+  const result = {
     items: scored.slice(0, cap).map((s) => s.item),
     totalMatches: scored.length,
   };
+  if (options) {
+    if (!cacheForList) {
+      cacheForList = new Map();
+      MATCH_OPTIONS_CACHE.set(options, cacheForList);
+    } else if (cacheForList.size >= MAX_MATCH_CACHE_PER_OPTIONS) {
+      const oldest = cacheForList.keys().next().value;
+      if (oldest !== undefined) cacheForList.delete(oldest);
+    }
+    cacheForList.set(cacheKey, result);
+  }
+  return result;
 }
 
 function toneToChipClass(tone: string | undefined): string {
@@ -403,6 +513,9 @@ export function renderEntityCombobox(opts: EntityComboboxOptions): TemplateResul
     if (opts.disabled || ui.open) return;
     ui.open = true;
     ui.query = "";
+    if (sourceEl instanceof HTMLInputElement) {
+      sourceEl.value = "";
+    }
     const cap = Math.max(1, maxResults);
     const curIdx = curVal
       ? allOptions.slice(0, cap).findIndex((o) => o.id === curVal)
@@ -441,6 +554,7 @@ export function renderEntityCombobox(opts: EntityComboboxOptions): TemplateResul
       if (!ui.open) {
         ui.open = true;
         ui.query = "";
+        inp.value = "";
         const visibleCount = Math.min(allOptions.length, Math.max(1, maxResults));
         const nextIdx = Math.max(0, visibleCount - 1);
         ui.activeIndex = nextIdx;
@@ -540,7 +654,7 @@ export function renderEntityCombobox(opts: EntityComboboxOptions): TemplateResul
         aria-describedby=${opts.ariaDescribedBy || nothing}
         placeholder=${placeholderText}
         ?disabled=${Boolean(opts.disabled)}
-        .value=${ui.open ? focusSafe(ui.query) : live(closedDisplayValue)}
+        .value=${ui.open ? live(ui.query) : live(closedDisplayValue)}
         @focus=${(ev: Event) => openMenu(ev.currentTarget as Element)}
         @click=${(ev: Event) => openMenu(ev.currentTarget as Element)}
         @input=${onInput}
@@ -564,7 +678,8 @@ export function renderEntityCombobox(opts: EntityComboboxOptions): TemplateResul
       role="listbox"
       popover="manual"
       aria-label=${opts.ariaLabel || t("combobox.placeholder", undefined, opts.overlay)}
-      ${syncComboboxPopover(opts.id, ui.open)}
+      @mousedown=${(ev: MouseEvent) => ev.preventDefault()}
+      ${syncComboboxPopover(opts.id, ui.open, ui.query)}
       class="combobox-listbox${ui.open ? "" : " hidden"}"
     >
       ${ui.open

@@ -213,8 +213,8 @@ export function renderDevicesListView(store: StudioStore): TemplateResult {
                     const grpCell =
                       d.kind === "ble_tag"
                         ? d.ble_category === "phone"
-                          ? store.t("devices.phones")
-                          : store.t("devices.ble_tags")
+                          ? store.t("devices.group_phone")
+                          : store.t("devices.group_ble_tag")
                         : d.device_group === "custom"
                           ? store.t("common.custom")
                           : d.device_group_name || store.t("common.unknown");

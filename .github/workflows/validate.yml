@@ -74,6 +74,29 @@ jobs:
           npm --prefix frontend_src run check
           npm --prefix frontend_src test
 
+  studio_cross_browser:
+    name: Studio Cross-Browser Smoke (Firefox & WebKit)
+    if: github.event_name == 'workflow_dispatch' || github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: frontend_src/package-lock.json
+      - name: Install Studio frontend toolchain
+        run: npm --prefix frontend_src ci --no-audit --no-fund
+      - name: Install Playwright Firefox and WebKit
+        run: npx --prefix frontend_src playwright install --with-deps firefox webkit
+      - name: Run Firefox & WebKit cross-browser accessibility and responsive smoke suite
+        env:
+          STUDIO_E2E_ALL_BROWSERS: "1"
+        run: npx --prefix frontend_src playwright test --project=firefox --project=webkit e2e/a11y-themes-rtl-responsive.spec.ts
+
   python_backend:
     name: Ruff Lint, Strict Mypy & Real-HA Pytest Suite
     runs-on: ubuntu-latest

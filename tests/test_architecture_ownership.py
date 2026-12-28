@@ -819,6 +819,7 @@ async def test_pinned_slots_task_uses_tracked_background_task() -> None:
         refresh_remote_session_pinning=MagicMock(),
         async_push_beacon_uuid=AsyncMock(),
         async_notify_listeners=MagicMock(),
+        invalidate_domains=MagicMock(),
         on_area_changed_push_slots=_on_push,
         create_background_task=_create_bg,
     )

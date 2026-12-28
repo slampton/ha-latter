@@ -144,7 +144,7 @@ class TestViewLayout(unittest.TestCase):
         self.assertEqual(names.count("Overview"), 2)
         self.assertEqual(names.count("Tools"), 1)
         self.assertEqual(names.count("System"), 1)
-        self.assertEqual(names.count("BLE & Area presence"), 1)
+        self.assertEqual(names.count("Areas & presence"), 1)
         for short_dev_title in ("Display", "Interface", "Audio", "Power", "Presence", "System"):
             self.assertIn(short_dev_title, names)
         self.assertNotIn("Display & Home", names)
@@ -152,8 +152,8 @@ class TestViewLayout(unittest.TestCase):
         self.assertNotIn("Power & Battery", names)
         self.assertNotIn("Settings", names)
         self.assertIn("Device groups", names)
-        self.assertIn("Managed devices", names)
-        self.assertIn("Discovered devices", names)
+        self.assertIn("Managed Devices", names)
+        self.assertIn("Discovered Devices", names)
         self.assertNotIn("All Devices", names)
         for name in names:
             self.assertFalse(name.startswith("System "), name)
@@ -179,7 +179,7 @@ class TestViewLayout(unittest.TestCase):
         self.assertIn('href="/latter/devices/discovered"', ts_src)
         self.assertEqual(en_json["nav.managed"], "Managed")
         self.assertEqual(en_json["nav.discovered"], "Discovered")
-        self.assertEqual(en_json["nav.back_managed"], "← Managed")
+        self.assertEqual(en_json["nav.back_managed"], "Managed")
         self.assertNotIn("<span>&larr; All Devices</span>", ts_src)
 
         view_fns: dict[str, str] = {}
@@ -194,6 +194,11 @@ class TestViewLayout(unittest.TestCase):
                 view_fns[m.group(1)] = m.group(0)
             for m in re.finditer(
                 r"(?:^|\n)  const (render\w+) = \([\s\S]*?\n  \};(?=\n|\Z)",
+                src,
+            ):
+                view_fns.setdefault(m.group(1), m.group(0))
+            for m in re.finditer(
+                r"(?:^|\n)  const (render\w+) = \([^)]*\)(?::[^=\n]+)?=> html`[\s\S]*?`;(?=\n\n|\n  return |\Z)",
                 src,
             ):
                 view_fns.setdefault(m.group(1), m.group(0))
@@ -228,7 +233,7 @@ class TestViewLayout(unittest.TestCase):
         self.assertNotIn("TRACKER_KIND_TOKENS", ts_src)
         self.assertIn("ignoreDiscoveredDevice", discovered_view)
         self.assertIn("unignoreDiscoveredDevice", discovered_view)
-        self.assertEqual(latter_const.STUDIO_REV, 85)
+        self.assertEqual(latter_const.STUDIO_REV, 86)
         self.assertNotIn("hold_crown_power_off", ts_src)
         self.assertIn(f"const STUDIO_REV = {latter_const.STUDIO_REV};", ts_src)
         self.assertIn(".card.handoff-active", ts_src)
@@ -241,8 +246,8 @@ class TestViewLayout(unittest.TestCase):
         self.assertIn("cfg-home_weather_tap_action", ts_src)
         self.assertIn("cfg-home_show_battery", ts_src)
         self.assertIn("cfg-home_date_tap_action", ts_src)
-        self.assertIn("cfg-calendar_lookahead_days", ts_src)
-        self.assertIn("cfg-calendar_week_start", ts_src)
+        self.assertIn("cfg-modal-calendar_lookahead_days", ts_src)
+        self.assertIn("cfg-modal-calendar_week_start", ts_src)
         self.assertEqual(settings.MAX_CALENDARS, 8)
         self.assertNotIn("tools:calendar", ts_src)
         self.assertNotIn("Power Profile", ts_src)
@@ -392,7 +397,7 @@ class TestViewLayout(unittest.TestCase):
             "show_library_shortcut",
         ):
             self.assertNotIn(retired_music_pref, ts_src)
-        self.assertIn('id: "cfg-device_remote_group"', ts_src)
+        self.assertIn('id: "cfg-modal-device_remote_group"', ts_src)
         audio_view = section("audio_voice")
         self.assertIn('store.t("dev_audio.card_music_playback")', audio_view)
         self.assertIn('store.t("dev_audio.card_device_sound")', audio_view)
@@ -489,7 +494,7 @@ class TestViewLayout(unittest.TestCase):
         power_src = _read_frontend_ts("views/device-power-view.ts")
         start = power_src.index('<section id="view-power"')
         power = power_src[start:power_src.index("</section>", start)]
-        self.assertEqual(power.count('<div class="card" data-entity-card>'), 1)
+        self.assertEqual(power.count("data-entity-card"), 1)
         self.assertIn("sleepPrefs.length", power)
         self.assertIn("showBatteryCard", power)
         sys_src = _read_frontend_ts("views/device-system-view.ts")
@@ -686,7 +691,7 @@ class TestActivityCard(unittest.TestCase):
         self.assertIn('id: "activity-sources-pills"', view)
         self.assertIn("store.entity.toggleActivitySource(", view)
         self.assertIn("store.entity.reorderActivitySources(", view)
-        for label in ("Calendar", "Music Queue", "Stopwatch", "Alarms", "Timers"):
+        for label in ("Calendar", "Music queue", "Stopwatch", "Alarms", "Timers"):
             self.assertIn(f'label: "{label}"', ts_src)
 
 
@@ -712,17 +717,28 @@ class TestSectionTokenGateAndMemo(unittest.TestCase):
         return catalog_gate.SubscriptionTokenSnapshot(**base)  # type: ignore[arg-type]
 
     def test_section_token_gate_invalidation_and_skip_matrix(self) -> None:
-        gate = catalog_gate.SectionTokenGate()
+        gate = catalog_gate.SectionTokenGate(include_discovered_ble=True)
         snap0 = self._make_snap()
-        init_payload: dict[str, list[object]] = {
-            k: [] for k in catalog_gate.HEAVY_SUBSCRIPTION_SECTIONS
+        init_payload: dict[str, object] = {
+            k: [] for k in catalog_gate.TOKEN_GATED_SECTIONS
         }
+        init_payload["live"] = {"area_presence_grid": []}
         gate.record_initial(snap0, init_payload)
 
-        # Unchanged snapshot skips every heavy section before build
+        # Unchanged snapshot skips every token-gated section before build
         self.assertEqual(
             gate.compute_skip_sections(snap0),
-            set(catalog_gate.HEAVY_SUBSCRIPTION_SECTIONS),
+            set(catalog_gate.TOKEN_GATED_SECTIONS),
+        )
+
+        # Opt-out default (include_discovered_ble=False) always skips discovered_ble_devices
+        gate_no_ble = catalog_gate.SectionTokenGate()
+        gate_no_ble.record_initial(snap0, init_payload)
+        self.assertIn(
+            "discovered_ble_devices",
+            gate_no_ble.compute_skip_sections(
+                self._make_snap(ble_dirty_rev=99, ble_discovery_bucket=99)
+            ),
         )
 
         # UTC day rollover & HMAC rotation invalidate only signed wallpaper catalogs

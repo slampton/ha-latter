@@ -71,15 +71,59 @@ export function renderDevicePowerView(store: StudioStore): TemplateResult {
   const allEmpty =
     !sleepPrefs.length && !dndPrefs.length && !bedtimePrefs.length && !showBatteryCard;
 
+  const sleepGroup =
+    store.entity.isDevicePrefManagedByGroup("docked_idle_timeout") ||
+    store.entity.isDevicePrefManagedByGroup("tap_to_wake");
+
+  const powerPrefDescription = (key: string): string | undefined => {
+    switch (key) {
+      case "tap_to_wake":
+        return store.t("dev_power.tap_to_wake_desc");
+      case "pickup_to_wake":
+        return store.t("dev_power.pickup_to_wake_desc");
+      case "battery_screen_timeout":
+        return store.t("dev_power.battery_screen_timeout_desc");
+      case "docked_idle_timeout":
+        return isStationary
+          ? store.t("dev_power.idle_screen_timeout_desc")
+          : store.t("dev_power.docked_idle_timeout_desc");
+      case "battery_hibernate_timeout":
+        return store.t("dev_power.battery_hibernate_timeout_desc");
+      case "do_not_disturb":
+        return store.t("dev_power.do_not_disturb_desc");
+      case "bedtime_active":
+        return store.t("dev_power.bedtime_mode_desc");
+      case "bedtime_schedule":
+        return store.t("dev_power.bedtime_schedule_desc");
+      case "bedtime_display":
+        return store.t("dev_power.bedtime_idle_display_desc");
+      default:
+        return undefined;
+    }
+  };
+
   return html`<section id="view-power">
     ${renderDeviceOfflineBanner(store)}
 
     <div class="columns">
       <div class="column">
         ${sleepPrefs.length
-          ? html`<div class="card" data-entity-card>
+          ? html`<div
+              id="card-sleep-wake"
+              class="card${store.isHandoffTarget("card-sleep-wake") ? " handoff-active" : ""}"
+              data-entity-card
+            >
               <div class="card-header">
-                <h2 class="card-title">${store.t("dev_power.card_sleep_wake")}</h2>
+                <div class="card-heading">
+                  <h2 class="card-title">${store.t("dev_power.card_sleep_wake")}</h2>
+                </div>
+                ${sleepGroup
+                  ? html`<div class="card-header-actions">
+                      <span class="group-managed-hint">
+                        ${store.t("dev_common.managed_by_group", { group: sleepGroup })}
+                      </span>
+                    </div>`
+                  : nothing}
               </div>
               <div class="card-content settings-list">
                 ${sleepPrefs.map((p) =>
@@ -89,6 +133,7 @@ export function renderDevicePowerView(store: StudioStore): TemplateResult {
                     p.key === "docked_idle_timeout" && isStationary
                       ? store.t("dev_power.idle_screen_timeout_label")
                       : undefined,
+                    powerPrefDescription(p.key),
                   ),
                 )}
               </div>
@@ -124,7 +169,9 @@ export function renderDevicePowerView(store: StudioStore): TemplateResult {
               title: store.t("dev_power.card_dnd_notifications"),
               subtitle: store.t("dev_power.card_dnd_notifications_subtitle"),
               contentClass: "settings-list",
-              body: html`${dndPrefs.map((p) => renderPrefControlRow(store, p))}`,
+              body: html`${dndPrefs.map((p) =>
+                renderPrefControlRow(store, p, undefined, powerPrefDescription(p.key)),
+              )}`,
             })
           : nothing}
         ${bedtimePrefs.length
@@ -134,7 +181,9 @@ export function renderDevicePowerView(store: StudioStore): TemplateResult {
               title: store.t("dev_power.card_bedtime"),
               subtitle: store.t("dev_power.card_bedtime_subtitle"),
               contentClass: "settings-list",
-              body: html`${bedtimePrefs.map((p) => renderPrefControlRow(store, p))}`,
+              body: html`${bedtimePrefs.map((p) =>
+                renderPrefControlRow(store, p, undefined, powerPrefDescription(p.key)),
+              )}`,
             })
           : nothing}
       </div>

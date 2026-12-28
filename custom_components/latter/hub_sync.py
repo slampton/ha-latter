@@ -23,7 +23,9 @@ from homeassistant.util import dt as dt_util
 
 from .const import (
     CALENDAR_REFRESH_INTERVAL_MINUTES,
+    CONF_AREA_FUSION_CONFIG,
     CONF_CALENDAR_ENTITIES,
+    CONF_IGNORED_DISCOVERED_DEVICES,
     CONF_SYSTEM_CONFIG_REV,
     CONF_WEATHER_ENTITY,
     FORECAST_REFRESH_INTERVAL_MINUTES,
@@ -575,10 +577,15 @@ async def async_save_global_config(
     return global_cfg, changed_keys
 
 
+_NON_COORDINATOR_GLOBAL_KEYS: frozenset[str] = frozenset(
+    {CONF_IGNORED_DISCOVERED_DEVICES, CONF_AREA_FUSION_CONFIG}
+)
+
+
 async def async_broadcast_global_config(
     hass: HomeAssistant, changed_keys: set[str]
 ) -> None:
-    """Fan out System config updates concurrently across all loaded device coordinators."""
+    """Fan out System config updates concurrently across affected coordinators."""
     if not changed_keys:
         return
     sys_obj = get_latter_system(hass)
@@ -587,22 +594,23 @@ async def async_broadcast_global_config(
             await sys_obj.async_refresh_weather_forecast(coalesce=False)
         if CONF_CALENDAR_ENTITIES in changed_keys:
             await sys_obj.async_refresh_calendar_agenda(coalesce=False)
-    coords = [
-        coord
-        for coord in iter_coordinators(hass)
-        if not getattr(coord, "is_cleaned_up", False)
-    ]
-    if len(coords) == 1:
-        await coords[0].async_on_global_config_updated(
-            changed_keys, skip_shared_feed_refresh=sys_obj is not None
-        )
-    elif coords:
-        await asyncio.gather(
-            *(
-                coord.async_on_global_config_updated(
-                    changed_keys, skip_shared_feed_refresh=sys_obj is not None
-                )
-                for coord in coords
+    if not (changed_keys <= _NON_COORDINATOR_GLOBAL_KEYS):
+        coords = [
+            coord
+            for coord in iter_coordinators(hass)
+            if not getattr(coord, "is_cleaned_up", False)
+        ]
+        if len(coords) == 1:
+            await coords[0].async_on_global_config_updated(
+                changed_keys, skip_shared_feed_refresh=sys_obj is not None
             )
-        )
+        elif coords:
+            await asyncio.gather(
+                *(
+                    coord.async_on_global_config_updated(
+                        changed_keys, skip_shared_feed_refresh=sys_obj is not None
+                    )
+                    for coord in coords
+                )
+            )
     notify_studio_subscribers(hass)

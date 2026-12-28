@@ -30,6 +30,52 @@ const ICON_EDIT =
   "M20.71,7.04C21.1,6.65 21.1,6 20.71,5.63L18.37,3.29C18,2.9 17.35,2.9 16.96,3.29L15.12,5.12L18.87,8.87M3,17.25V21H6.75L17.81,9.93L14.06,6.18L3,17.25Z";
 const ICON_CLOSE =
   "M19,6.41L17.59,5L12,10.59L6.41,5L5,6.41L10.59,12L5,17.59L6.41,19L12,13.41L17.59,19L19,17.59L13.41,12L19,6.41Z";
+const PHOTOS_SEARCH_DEBOUNCE_MS = 120;
+
+interface PhotosSearchDebounceEntry {
+  timer: ReturnType<typeof setTimeout> | null;
+  committedQuery: string;
+}
+
+const photosSearchDebounceByStore = new WeakMap<StudioStore, PhotosSearchDebounceEntry>();
+
+function cancelPhotosSearchDebounce(store: StudioStore): void {
+  const entry = photosSearchDebounceByStore.get(store);
+  if (entry) {
+    if (entry.timer !== null) {
+      clearTimeout(entry.timer);
+      entry.timer = null;
+    }
+    entry.committedQuery = store.photosSearch;
+  }
+  store.cancelTransientTimer("photos_search");
+}
+
+function schedulePhotosSearchDebounce(store: StudioStore, rawQuery: string): void {
+  let entry = photosSearchDebounceByStore.get(store);
+  if (!entry) {
+    entry = { timer: null, committedQuery: store.photosSearch };
+    photosSearchDebounceByStore.set(store, entry);
+  }
+  store.photosSearch = rawQuery;
+  store.photosPage = 1;
+  store.cancelTransientTimer("photos_search");
+  if (entry.timer !== null) {
+    clearTimeout(entry.timer);
+    entry.timer = null;
+  }
+  entry.timer = setTimeout(() => {
+    entry.timer = null;
+    entry.committedQuery = store.photosSearch;
+    store.cancelTransientTimer("photos_search");
+    if (store.host.isConnected !== false) {
+      store.host.requestUpdate();
+    }
+  }, PHOTOS_SEARCH_DEBOUNCE_MS);
+  store.registerTransientTimer("photos_search", () => {
+    cancelPhotosSearchDebounce(store);
+  });
+}
 
 export function renderSystemPhotosView(store: StudioStore): TemplateResult {
   const data = store.state;
@@ -62,7 +108,14 @@ export function renderSystemPhotosView(store: StudioStore): TemplateResult {
       ? store.photosFilterCollection
       : VIRTUAL_COLLECTION_ALL;
 
-  const filtered = filterLibraryPhotos(allPhotos, activeFilter, store.photosSearch);
+  const searchEntry = photosSearchDebounceByStore.get(store);
+  const activePhotosSearch =
+    searchEntry && searchEntry.timer !== null ? searchEntry.committedQuery : store.photosSearch;
+  if (searchEntry && searchEntry.timer === null) {
+    searchEntry.committedQuery = store.photosSearch;
+  }
+
+  const filtered = filterLibraryPhotos(allPhotos, activeFilter, activePhotosSearch);
   const totalFiltered = filtered.length;
   const totalPages = Math.max(1, Math.ceil(totalFiltered / PHOTO_LIBRARY_PAGE_SIZE));
   const currentPage = Math.min(Math.max(1, store.photosPage || 1), totalPages);
@@ -174,6 +227,7 @@ export function renderSystemPhotosView(store: StudioStore): TemplateResult {
               <button
                 type="button"
                 id="btn-create-collection-submit"
+                ?disabled=${store.isCommandPending("create_photo_collection")}
                 @click=${() => void store.entity.createPhotoCollection(store.photosNewCollectionName)}
                 class="btn btn-primary btn-compact"
               >
@@ -240,6 +294,7 @@ export function renderSystemPhotosView(store: StudioStore): TemplateResult {
                 />
                 <button
                   type="button"
+                  ?disabled=${store.isCommandPending(`rename_photo_collection:${col.id}`)}
                   @click=${() =>
                     void store.entity.renamePhotoCollection(
                       col.id,
@@ -288,6 +343,7 @@ export function renderSystemPhotosView(store: StudioStore): TemplateResult {
               <button
                 type="button"
                 aria-label=${store.t("photos.delete_collection_aria", { name: col.name })}
+                ?disabled=${store.isCommandPending(`delete_photo_collection:${col.id}`)}
                 @click=${() => store.entity.requestDeletePhotoCollection(col.id, col.name)}
                 class="collection-chip-action"
               >
@@ -306,9 +362,10 @@ export function renderSystemPhotosView(store: StudioStore): TemplateResult {
               placeholder=${store.t("photos.search_placeholder")}
               .value=${focusSafe(store.photosSearch)}
               @input=${(ev: Event) => {
-                store.photosSearch = (ev.currentTarget as HTMLInputElement).value;
-                store.photosPage = 1;
-                store.host.requestUpdate();
+                schedulePhotosSearchDebounce(
+                  store,
+                  (ev.currentTarget as HTMLInputElement).value,
+                );
               }}
               class="photo-search-input"
             />
@@ -398,7 +455,9 @@ export function renderSystemPhotosView(store: StudioStore): TemplateResult {
                       <button
                         type="button"
                         id="btn-bulk-add-collection"
-                        ?disabled=${selectedCount === 0 || !store.photosBulkTargetCollectionId}
+                        ?disabled=${selectedCount === 0 ||
+                        !store.photosBulkTargetCollectionId ||
+                        store.isCommandPending("bulk_update_photos")}
                         @click=${() =>
                           void store.entity.bulkUpdatePhotos({
                             addCollection: store.photosBulkTargetCollectionId,
@@ -410,7 +469,9 @@ export function renderSystemPhotosView(store: StudioStore): TemplateResult {
                       <button
                         type="button"
                         id="btn-bulk-remove-collection"
-                        ?disabled=${selectedCount === 0 || !store.photosBulkTargetCollectionId}
+                        ?disabled=${selectedCount === 0 ||
+                        !store.photosBulkTargetCollectionId ||
+                        store.isCommandPending("bulk_update_photos")}
                         @click=${() =>
                           void store.entity.bulkUpdatePhotos({
                             removeCollection: store.photosBulkTargetCollectionId,
@@ -424,12 +485,20 @@ export function renderSystemPhotosView(store: StudioStore): TemplateResult {
                   type="button"
                   id="btn-bulk-delete-photos"
                   ?disabled=${deletableSelectedCount === 0}
+                  aria-describedby=${selectedCount > 0 && deletableSelectedCount === 0
+                    ? "photos-delete-defaults-hint"
+                    : nothing}
                   @click=${() => store.entity.requestBulkDeletePhotos()}
                   class="btn btn-danger btn-compact"
                 >
                   ${store.t("photos.bulk_delete_btn")}
                 </button>
               </div>
+              ${selectedCount > 0 && deletableSelectedCount === 0
+                ? html`<span id="photos-delete-defaults-hint" class="row-description">
+                    ${store.t("photos.delete_defaults_hint")}
+                  </span>`
+                : nothing}
             </div>`
           : nothing}
 

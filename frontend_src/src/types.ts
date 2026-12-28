@@ -274,6 +274,7 @@ export interface SystemDeviceEntry {
   ble_transmitter_low_power?: boolean;
   ble_survey_rows: BleSurveyRow[];
   ble_packets_seen: number;
+  pinned_count?: number;
   is_current: boolean;
 }
 
@@ -727,6 +728,7 @@ export interface SystemInfo {
 
 export interface StudioStatePayload {
   type?: "state";
+  partial_sections?: boolean;
   subentry_id: string;
   title: string;
   version: string;

@@ -66,9 +66,10 @@ export const TOKEN_STYLES = css`
     --studio-divider: var(--divider-color, rgba(0, 0, 0, 0.12));
     --studio-card-border: var(--ha-card-border-color, var(--divider-color, rgba(0, 0, 0, 0.12)));
     --studio-text: var(--primary-text-color, #212121);
-    --studio-text-secondary: var(--secondary-text-color, #5f6368);
+    --studio-text-secondary: color-mix(in srgb, var(--secondary-text-color, #5f6368) 78%, var(--primary-text-color, #212121));
     --studio-text-disabled: var(--disabled-text-color, #9e9e9e);
     --studio-primary: var(--primary-color, #007299);
+    --studio-primary-text: var(--ha-color-on-primary-normal, color-mix(in srgb, var(--primary-color, #007299) 58%, var(--primary-text-color, #212121)));
     --studio-primary-tint: rgba(var(--rgb-primary-color, 0, 154, 199), 0.12);
     --studio-hover: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.06);
 
@@ -155,7 +156,14 @@ export const TOKEN_STYLES = css`
     --studio-success: var(--success-color, #2e7d32);
     --studio-warning: var(--warning-color, #ef6c00);
     --studio-error: var(--error-color, #c62828);
+    --studio-error-text: var(--ha-color-on-danger-normal, #9e1c13);
     --studio-info: var(--info-color, #0277bd);
+    --studio-focus-ring-width: 2px;
+    --studio-focus-ring-offset: 2px;
+    --studio-focus-ring-offset-tight: 1px;
+    --studio-focus-underline-shadow: inset 0 -1px 0 var(--studio-primary-text);
+    --studio-error-underline-shadow: inset 0 -1px 0 var(--studio-error-text);
+    --studio-tile-selected-shadow: 0 0 0 2px var(--studio-surface), 0 0 0 4px var(--studio-primary-text);
     --studio-warning-tint: color-mix(in srgb, var(--studio-warning) 14%, transparent);
     --studio-error-tint: color-mix(in srgb, var(--studio-error) 14%, transparent);
     --studio-info-tint: color-mix(in srgb, var(--studio-info) 14%, transparent);
@@ -260,6 +268,7 @@ export const TOKEN_STYLES = css`
     --studio-text-secondary: var(--secondary-text-color, #a8a8a8);
     --studio-text-disabled: var(--disabled-text-color, #6f6f6f);
     --studio-primary: var(--primary-color, #38bdf8);
+    --studio-primary-text: var(--ha-color-on-primary-normal, color-mix(in srgb, var(--primary-color, #4fc3f7) 85%, #ffffff));
     --studio-primary-tint: rgba(var(--rgb-primary-color, 56, 189, 248), 0.12);
     --studio-hover: rgba(var(--rgb-primary-text-color, 225, 225, 225), 0.06);
 
@@ -341,6 +350,7 @@ export const TOKEN_STYLES = css`
     --studio-success: var(--success-color, #43a047);
     --studio-warning: var(--warning-color, #ffa600);
     --studio-error: var(--error-color, #db4437);
+    --studio-error-text: var(--ha-color-on-danger-normal, #ff8a80);
     --studio-info: var(--info-color, #039be5);
     color-scheme: dark;
   }
@@ -435,6 +445,7 @@ export const TOKEN_STYLES = css`
 export const FORCED_COLORS_STYLES = css`
   @media (forced-colors: active) {
     select:focus-visible,
+    .nav-device-switcher:focus-visible,
     input:focus-visible,
     input[type="text"]:focus-visible,
     input[type="search"]:focus-visible,
@@ -523,6 +534,29 @@ export const FORCED_COLORS_STYLES = css`
     .pinned-grid-tile.tile-accent-custom,
     .shortcut-icon-badge.accent-custom {
       border-color: CanvasText;
+    }
+    .alert-error,
+    .alert-warning,
+    .chip,
+    .nav-badge,
+    .pinned-grid-tile.tile-inverted,
+    .pinned-grid-tile.tile-inverted.tile-accent-custom,
+    .shortcut-icon-badge.badge-inverted,
+    .shortcut-icon-badge.badge-inverted[class*="accent-"],
+    .pinned-selection-toolbar,
+    .group-managed-hint {
+      border: 1px solid CanvasText;
+    }
+    .handoff-active,
+    .card.handoff-active,
+    .area-presence-box.handoff-active,
+    .calibrate-target-box.handoff-active,
+    .pinned-grid-tile.is-selected,
+    .pinned-grid-tile.tile-inverted.is-selected,
+    .pinned-grid-tile.tile-inverted.tile-accent-custom.is-selected {
+      border-color: Highlight;
+      outline: 2px solid Highlight;
+      outline-offset: -2px;
     }
     .pinned-screen-pip.active {
       background: Highlight;

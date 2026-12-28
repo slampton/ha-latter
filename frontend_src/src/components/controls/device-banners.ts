@@ -25,9 +25,12 @@ export function renderDeviceOfflineBanner(store: StudioStore): TemplateResult | 
     (data?.system_devices || []).find((d) => d.is_current);
   if (curDevEntry?.is_online !== false) return nothing;
   const sleepExpected = Boolean(data?.live?.is_ble_sleep_expected);
+  const hasBattery = data?.capabilities?.has_battery ?? curDevEntry?.has_battery;
   const titleKey: StudioTranslationKey = sleepExpected
     ? "offline.device_sleeping_title"
-    : "offline.device_banner_title";
+    : hasBattery === false
+      ? "offline.device_banner_title_mains"
+      : "offline.device_banner_title";
   return html`<div
     id="device-offline-banner"
     role="region"
@@ -66,6 +69,11 @@ export function renderFirmwareOutdatedBanner(
       : required
         ? store.t("firmware.outdated_banner_min", { required })
         : store.t("firmware.outdated_banner_body");
+  const curDevEntry =
+    (data?.system_devices || []).find((d) => d.subentry_id === store.activeSubentryId) ||
+    (data?.system_devices || []).find((d) => d.is_current);
+  const isOffline = curDevEntry?.is_online === false;
+  const canInstall = Boolean(live.fw_update_available && live.fw_update_entity);
   return html`<div
     id="device-firmware-outdated-banner"
     role="region"
@@ -77,6 +85,22 @@ export function renderFirmwareOutdatedBanner(
       <span>${bodyText}</span>
     </div>
     ${reported ? html`<span class="chip chip-warning">${reported}</span>` : nothing}
+    ${canInstall
+      ? html`<button
+          type="button"
+          ?disabled=${isOffline}
+          @click=${() => void store.entity.triggerHeaderFirmwareUpdate()}
+          class="btn btn-primary btn-compact"
+        >
+          ${store.t("shell.install_update")}
+        </button>`
+      : html`<button
+          type="button"
+          @click=${() => store.openDeviceInHa(false)}
+          class="btn btn-secondary btn-compact"
+        >
+          ${store.t("action.open_esphome_device")}
+        </button>`}
   </div>`;
 }
 

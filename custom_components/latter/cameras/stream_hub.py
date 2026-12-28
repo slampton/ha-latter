@@ -21,6 +21,7 @@ from ..hub_registry import (
     peek_domain_data,
     resolve_entity_display_name,
 )
+from ..media_cache import get_async_transcode_semaphore
 from .transcode import (
     FFMPEG_READ_CHUNK_BYTES,
     FFMPEG_READ_TIMEOUT_SECONDS,
@@ -62,7 +63,6 @@ _FULL_CIRCLE_DEG: Final[int] = 360
 _MAX_GRID_SLOTS: Final[int] = 4
 _MAX_CONCURRENT_GRID_PRODUCERS: Final[int] = 4
 _MAX_CONCURRENT_GRID_COMPOSES: Final[int] = 2
-_MAX_CONCURRENT_CAMERA_TRANSCODES: Final[int] = 4
 MAX_STREAM_SUBSCRIBERS_PER_DEVICE: Final[int] = 2
 MAX_TOTAL_STREAM_SUBSCRIBERS: Final[int] = 16
 _SEMAPHORE_ACQUIRE_TIMEOUT_S: Final[float] = 0.25
@@ -138,7 +138,6 @@ class LatterCameraStreamHub:
         self._idle_timeout_s = max(0.05, float(idle_timeout_s))
         self._video_semaphore = asyncio.Semaphore(self._max_concurrent_ingests)
         self._grid_compose_semaphore = asyncio.Semaphore(_MAX_CONCURRENT_GRID_COMPOSES)
-        self._transcode_sem = asyncio.Semaphore(_MAX_CONCURRENT_CAMERA_TRANSCODES)
         self._ingests: dict[str, _CameraIngest] = {}
         self._subscribe_locks: dict[str, asyncio.Lock] = {}
         self._grid_producers: dict[_GridProducerKey, _GridProducer] = {}
@@ -196,7 +195,7 @@ class LatterCameraStreamHub:
         return len(handles)
 
     async def _async_transcode_bounded(self, fn: Any) -> bytes:
-        async with self._transcode_sem:
+        async with get_async_transcode_semaphore():
             out: bytes = await self.hass.async_add_executor_job(fn)
             return out
 

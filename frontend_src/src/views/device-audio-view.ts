@@ -144,6 +144,13 @@ export function renderDeviceAudioView(store: StudioStore): TemplateResult {
     "volume_step_size",
     "game_sound_effects",
   ]);
+  const soundPrefDesc = (key: string): string | undefined => {
+    if (key === "alert_volume") return store.t("dev_audio.alert_volume_desc");
+    if (key === "volume_step_size") return store.t("dev_audio.local_volume_step_desc");
+    if (key === "game_sound_effects") return store.t("dev_audio.game_sfx_desc");
+    return undefined;
+  };
+  const wakeWordGroup = store.entity.isDevicePrefManagedByGroup("wake_word_mode");
 
   // Hide `Voice Follows Me` & dwell delay when `native_ble_tracking` is Off (Static mode)
   const showVoiceFollowsMe =
@@ -189,10 +196,29 @@ export function renderDeviceAudioView(store: StudioStore): TemplateResult {
       <div class="column">
         ${renderCard({
           heading: html`<h2 class="card-title">${store.t("dev_audio.card_voice_wake")}</h2>`,
+          headerActions: wakeWordGroup
+            ? html`<span class="group-managed-hint">
+                ${store.t("dev_common.managed_by_group", { group: wakeWordGroup })}
+              </span>`
+            : nothing,
           contentClass: "settings-list",
-          body: html`${wwModePref ? renderPrefControlRow(store, wwModePref) : nothing}
+          body: html`${wwModePref
+              ? renderPrefControlRow(
+                  store,
+                  wwModePref,
+                  undefined,
+                  store.t("dev_audio.wake_word_mode_desc"),
+                )
+              : nothing}
             ${voicePrimary.map((it) => renderDeviceEntityRow(store, it))}
-            ${wakeScreenPref ? renderPrefControlRow(store, wakeScreenPref) : nothing}
+            ${wakeScreenPref
+              ? renderPrefControlRow(
+                  store,
+                  wakeScreenPref,
+                  undefined,
+                  store.t("dev_audio.wake_screen_on_assist_desc"),
+                )
+              : nothing}
             ${showVoiceFollowsMe
               ? html`${renderSwitchRow({
                     rowId: "row-sync-device-area",
@@ -255,9 +281,8 @@ export function renderDeviceAudioView(store: StudioStore): TemplateResult {
               description: store.t("dev_audio.default_speaker_desc"),
               value: defaultSpeakerValue,
               choices: speakerChoices,
-              emptyOptionLabel: localSpkId
-                ? undefined
-                : store.t("dev_audio.default_speaker_area_auto"),
+              includeEmptyOption: !localSpkId,
+              emptyOptionLabel: store.t("dev_audio.default_speaker_area_auto"),
               onChange: (val) =>
                 store.entity.stageDeviceSetting("default_speaker", val, "cfg-default_speaker"),
             })}
@@ -268,7 +293,7 @@ export function renderDeviceAudioView(store: StudioStore): TemplateResult {
                   label: store.t("dev_audio.ma_player_label"),
                   description: maDescription,
                   descId: "desc-ma-player-entity",
-                  value: isManualMaOverride ? savedMa : "",
+                  value: savedMa,
                   choices: maPlayersCatalog,
                   emptyOptionLabel: store.t("dev_audio.ma_player_auto"),
                   onChange: (val) =>
@@ -295,7 +320,9 @@ export function renderDeviceAudioView(store: StudioStore): TemplateResult {
                 ${store.t("dev_audio.card_device_sound")}
               </h2>`,
               contentClass: "settings-list",
-              body: html`${soundPrefs.map((p) => renderPrefControlRow(store, p))}`,
+              body: html`${soundPrefs.map((p) =>
+                renderPrefControlRow(store, p, undefined, soundPrefDesc(p.key)),
+              )}`,
             })
           : nothing}
       </div>

@@ -528,6 +528,7 @@ export function deletePinnedPageOp(store: StudioStoreContext, pageIdx: number): 
     0,
     Math.min(store.pinnedActivePage, targetTotalPages - 1),
   );
+  store.pinnedSelectedIndex = null;
   savePinnedGridStateOp(store, nextItems, nextTitles);
 }
 
@@ -575,6 +576,7 @@ export function reorderPinnedPageOp(
   const nextBasePages = computePinnedTotalPages(res.items, dims.cols, dims.rows, 0, res.pageTitles);
   store.pinnedExtraPages = Math.max(0, prevTotalPages - nextBasePages);
   store.pinnedActivePage = toPage;
+  store.pinnedSelectedIndex = null;
   savePinnedGridStateOp(store, res.items, res.pageTitles);
 }
 
@@ -631,6 +633,7 @@ export function openShortcutModalOp(
 ): void {
   store.modalError = "";
   const isDock = listKey === "dock_items";
+  store.pinnedExtraPagesBeforeShortcutModal = !isDock ? store.pinnedExtraPages : null;
   if (
     listKey === "pinned_items" &&
     store.appConfigModal?.open &&
@@ -1028,6 +1031,7 @@ export function saveShortcutModalOp(store: StudioStoreContext): void {
   const reopenPinned = Boolean(store.returnToPinnedModal);
   store.modalError = "";
   store.returnToPinnedModal = false;
+  store.pinnedExtraPagesBeforeShortcutModal = null;
   store.shortcutModal = { ...store.shortcutModal, open: false };
   if (reopenPinned) {
     store.appConfigModal = { open: true, app: "pinned" };

@@ -498,6 +498,11 @@ test.describe("Device Groups, Non-Detaching DND & WAI-ARIA Modals E2E", () => {
     await wallBox.getByRole("switch", { name: /Include display/ }).click();
     await wallBox.getByRole("switch", { name: /Include interface & shortcuts/ }).click();
 
+    await wallBox.locator("details.sub-collapsible > summary", { hasText: "Display" }).click();
+    await wallBox
+      .locator("details.sub-collapsible > summary", { hasText: "Interface & shortcuts" })
+      .click();
+
     await expect(wallBox.getByLabel("Screensaver style for Wall & Desk Panels")).toHaveValue(
       "Clock Face",
     );

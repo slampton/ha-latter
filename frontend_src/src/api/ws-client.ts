@@ -7,6 +7,7 @@
  */
 
 import { MAX_WALLPAPER_UPLOAD_BYTES } from "../constants.js";
+import { type StudioTranslationKey, t } from "../i18n/index.js";
 import {
   DEVICE_WS_COMMANDS,
   STUDIO_REV,
@@ -45,13 +46,18 @@ export function isConflictError(err: unknown): boolean {
   return String((err as WsErrorLike).code || "") === "conflict";
 }
 
-export function formatWsError(err: unknown, fallback = "Action failed"): string {
-  if (!err) return fallback;
+export function formatWsError(
+  err: unknown,
+  fallback?: string,
+  overlay?: Readonly<Record<string, string>> | null,
+): string {
+  const resolvedFallback = fallback ?? t("ws.action_failed", undefined, overlay);
+  if (!err) return resolvedFallback;
   if (typeof err === "string") return err;
   if (typeof err === "object" && "message" in err && (err as WsErrorLike).message) {
     return String((err as WsErrorLike).message);
   }
-  return fallback;
+  return resolvedFallback;
 }
 
 export interface MintCameraPreviewResult {
@@ -62,22 +68,24 @@ export interface MintCameraPreviewResult {
 
 export interface UploadWallpaperResult {
   ok: boolean;
+  id?: string;
   photo_id?: string;
   filename?: string;
+  wallpaper_token?: string;
   photo?: PhotoItem;
   photo_collections?: PhotoCollection[];
   system_wallpapers?: PhotoItem[];
 }
 
-function withWsTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T> {
+function withWsTimeout<T>(
+  promise: Promise<T>,
+  timeoutMs: number,
+  timeoutMessage: string,
+): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | null = null;
   const timeoutPromise = new Promise<never>((_resolve, reject) => {
     timer = setTimeout(() => {
-      reject(
-        new Error(
-          "Request timed out — check your Home Assistant connection and try again.",
-        ),
-      );
+      reject(new Error(timeoutMessage));
     }, timeoutMs);
   });
   return Promise.race([promise, timeoutPromise]).finally(() => {
@@ -90,9 +98,23 @@ function withWsTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T> {
 export class StudioWsClient {
   private hassRef: HomeAssistant | null = null;
   private readonly onRevMismatch: () => void;
+  private readonly getLocaleOverlay:
+    | (() => Readonly<Record<string, string>> | null)
+    | undefined;
 
-  constructor(onRevMismatch: () => void) {
+  constructor(
+    onRevMismatch: () => void,
+    getLocaleOverlay?: () => Readonly<Record<string, string>> | null,
+  ) {
     this.onRevMismatch = onRevMismatch;
+    this.getLocaleOverlay = getLocaleOverlay;
+  }
+
+  private tr(
+    key: StudioTranslationKey,
+    vars?: Readonly<Record<string, string | number>>,
+  ): string {
+    return t(key, vars, this.getLocaleOverlay?.() ?? null);
   }
 
   setHass(hass: HomeAssistant | null): void {
@@ -105,7 +127,7 @@ export class StudioWsClient {
 
   private requireHass(): HomeAssistant {
     if (!this.hassRef) {
-      throw new Error("Home Assistant connection is not ready");
+      throw new Error(this.tr("ws.connection_not_ready"));
     }
     return this.hassRef;
   }
@@ -116,7 +138,7 @@ export class StudioWsClient {
   ): Promise<T> {
     const hass = this.requireHass();
     try {
-      return await withWsTimeout(hass.callWS<T>(msg), timeoutMs);
+      return await withWsTimeout(hass.callWS<T>(msg), timeoutMs, this.tr("ws.timeout"));
     } catch (err) {
       if (isStudioRevMismatchError(err)) {
         this.onRevMismatch();
@@ -125,16 +147,27 @@ export class StudioWsClient {
     }
   }
 
-  async getState(options: {
-    subentryId?: string | null;
-    includeLogs?: boolean;
-  }): Promise<StudioStatePayload> {
-    return this.callWS<StudioStatePayload>({
+  async getState(
+    options: {
+      subentryId?: string | null;
+      includeLogs?: boolean;
+      includeCatalog?: boolean;
+      sections?: readonly string[];
+    } = {},
+  ): Promise<StudioStatePayload> {
+    const msg: Record<string, unknown> = {
       type: "latter/system/get_state",
       subentry_id: options.subentryId || null,
       include_logs: Boolean(options.includeLogs),
       studio_rev: STUDIO_REV,
-    });
+    };
+    if (options.includeCatalog !== undefined) {
+      msg.include_catalog = Boolean(options.includeCatalog);
+    }
+    if (options.sections && options.sections.length > 0) {
+      msg.sections = [...options.sections];
+    }
+    return this.callWS<StudioStatePayload>(msg);
   }
 
   async subscribe(
@@ -142,12 +175,15 @@ export class StudioWsClient {
       subentryId?: string | null;
       surveySubentryId?: string | null;
       includeLogs?: boolean;
+      includeCatalog?: boolean;
+      includeDiscoveredBle?: boolean;
+      skipInitialSections?: readonly string[];
     },
     onEvent: (payload: unknown) => void,
   ): Promise<() => void> {
     const hass = this.requireHass();
     if (!hass.connection) {
-      throw new Error("Home Assistant WebSocket connection is unavailable");
+      throw new Error(this.tr("ws.connection_unavailable"));
     }
     const msg: Record<string, unknown> = {
       type: "latter/system/subscribe",
@@ -157,6 +193,15 @@ export class StudioWsClient {
     };
     if (options.surveySubentryId) {
       msg.survey_subentry_id = options.surveySubentryId;
+    }
+    if (options.includeCatalog !== undefined) {
+      msg.include_catalog = Boolean(options.includeCatalog);
+    }
+    if (options.includeDiscoveredBle !== undefined) {
+      msg.include_discovered_ble = Boolean(options.includeDiscoveredBle);
+    }
+    if (options.skipInitialSections && options.skipInitialSections.length > 0) {
+      msg.skip_initial_sections = [...options.skipInitialSections];
     }
     const subPromise = hass.connection.subscribeMessage(onEvent, msg);
     let timedOut = false;
@@ -173,7 +218,7 @@ export class StudioWsClient {
       () => {},
     );
     try {
-      return await withWsTimeout(subPromise, WS_STANDARD_TIMEOUT_MS);
+      return await withWsTimeout(subPromise, WS_STANDARD_TIMEOUT_MS, this.tr("ws.timeout"));
     } catch (err) {
       timedOut = true;
       if (isStudioRevMismatchError(err)) {
@@ -189,7 +234,7 @@ export class StudioWsClient {
     selectedSubentryId?: string | null,
   ): Promise<StudioStatePayload> {
     if (!SYSTEM_WS_COMMANDS.has(cmd)) {
-      throw new Error(`Unknown System command: ${cmd}`);
+      throw new Error(this.tr("ws.unknown_system_command", { cmd }));
     }
     const timeoutMs =
       cmd === "check_system_updates" || cmd === "import_media_photos"
@@ -209,7 +254,9 @@ export class StudioWsClient {
 
   async browseMediaFolder(root?: string, subpath?: string): Promise<MediaBrowseResult> {
     if (!SYSTEM_WS_COMMANDS.has("browse_media_folder")) {
-      throw new Error("browse_media_folder is not registered in Studio protocol contract");
+      throw new Error(
+        this.tr("ws.contract_command_missing", { cmd: "browse_media_folder" }),
+      );
     }
     const payload: Record<string, unknown> = {};
     if (root !== undefined && root !== "") payload.root = root;
@@ -225,7 +272,9 @@ export class StudioWsClient {
 
   async mintCameraPreviewUrl(cameraEntity: string): Promise<MintCameraPreviewResult> {
     if (!SYSTEM_WS_COMMANDS.has("mint_camera_preview_url")) {
-      throw new Error("mint_camera_preview_url is not registered in Studio protocol contract");
+      throw new Error(
+        this.tr("ws.contract_command_missing", { cmd: "mint_camera_preview_url" }),
+      );
     }
     return this.callWS<MintCameraPreviewResult>({
       type: "latter/system/command",
@@ -242,10 +291,10 @@ export class StudioWsClient {
     payload: Record<string, unknown> = {},
   ): Promise<StudioStatePayload> {
     if (!DEVICE_WS_COMMANDS.has(cmd)) {
-      throw new Error(`Unknown Device command: ${cmd}`);
+      throw new Error(this.tr("ws.unknown_device_command", { cmd }));
     }
     if (!subentryId) {
-      throw new Error("Choose a Device first");
+      throw new Error(this.tr("ws.choose_device_first"));
     }
     return this.callWS<StudioStatePayload>({
       type: "latter/device/command",
@@ -261,7 +310,7 @@ export class StudioWsClient {
     subentryId?: string,
   ): Promise<{ bundle: Record<string, unknown> }> {
     if (scope === "device") {
-      if (!subentryId) throw new Error("Choose a Device to export");
+      if (!subentryId) throw new Error(this.tr("ws.choose_device_export"));
       return this.callWS<{ bundle: Record<string, unknown> }>({
         type: "latter/device/export",
         subentry_id: subentryId,
@@ -279,10 +328,11 @@ export class StudioWsClient {
     bundle: Record<string, unknown>;
     targetSubentryId?: string | null;
     selectedSubentryId?: string | null;
+    expectedConfigRev?: number | undefined;
   }): Promise<StudioStatePayload> {
     if (options.scope === "device") {
       if (!options.targetSubentryId) {
-        throw new Error("Choose the Device to restore this backup onto");
+        throw new Error(this.tr("ws.choose_device_restore"));
       }
       return this.callWS<StudioStatePayload>(
         {
@@ -294,15 +344,16 @@ export class StudioWsClient {
         WS_LONG_TIMEOUT_MS,
       );
     }
-    return this.callWS<StudioStatePayload>(
-      {
-        type: "latter/system/import",
-        subentry_id: options.selectedSubentryId || null,
-        bundle: options.bundle,
-        studio_rev: STUDIO_REV,
-      },
-      WS_LONG_TIMEOUT_MS,
-    );
+    const msg: Record<string, unknown> = {
+      type: "latter/system/import",
+      subentry_id: options.selectedSubentryId || null,
+      bundle: options.bundle,
+      studio_rev: STUDIO_REV,
+    };
+    if (options.expectedConfigRev && options.expectedConfigRev > 0) {
+      msg.expected_config_rev = options.expectedConfigRev;
+    }
+    return this.callWS<StudioStatePayload>(msg, WS_LONG_TIMEOUT_MS);
   }
 
   async resetDevice(options: {
@@ -329,7 +380,7 @@ export class StudioWsClient {
       expires,
     });
     if (!signed || !signed.path) {
-      throw new Error("Could not sign Home Assistant path");
+      throw new Error(this.tr("ws.sign_path_failed"));
     }
     return signed.path;
   }
@@ -338,14 +389,14 @@ export class StudioWsClient {
     const hass = this.requireHass();
     const auth = hass.auth;
     if (!auth) {
-      throw new Error("Home Assistant authentication session is not ready");
+      throw new Error(this.tr("ws.auth_not_ready"));
     }
     if ((forceRefresh || auth.expired) && typeof auth.refreshAccessToken === "function") {
       await auth.refreshAccessToken();
     }
     const token = auth.data?.access_token;
     if (!token) {
-      throw new Error("Home Assistant access token is unavailable");
+      throw new Error(this.tr("ws.access_token_unavailable"));
     }
     return token;
   }
@@ -359,13 +410,13 @@ export class StudioWsClient {
     onProgress?: (percent: number) => void;
   }): Promise<UploadWallpaperResult> {
     if (!options.file) {
-      throw new Error("Choose an image file first");
+      throw new Error(this.tr("ws.upload_choose_file"));
     }
     if (options.file.size > MAX_WALLPAPER_UPLOAD_BYTES) {
-      throw new Error("Photo must be 15 MB or smaller");
+      throw new Error(this.tr("ws.upload_too_large"));
     }
     if (options.signal?.aborted) {
-      throw new Error("Wallpaper upload was canceled");
+      throw new Error(this.tr("ws.upload_canceled"));
     }
 
     const UPLOAD_PATH = "/api/latter/wallpaper/upload";
@@ -386,7 +437,7 @@ export class StudioWsClient {
     const sendOnce = (bearerToken: string) =>
       new Promise<{ status: number; body: Record<string, unknown> | null }>((resolve, reject) => {
         if (options.signal?.aborted) {
-          reject(new Error("Wallpaper upload was canceled"));
+          reject(new Error(this.tr("ws.upload_canceled")));
           return;
         }
         const xhr = new XMLHttpRequest();
@@ -419,22 +470,22 @@ export class StudioWsClient {
         };
         xhr.onerror = () => {
           cleanupAbort();
-          reject(new Error("Network error while uploading wallpaper"));
+          reject(new Error(this.tr("ws.upload_network_error")));
         };
         xhr.ontimeout = () => {
           cleanupAbort();
-          reject(new Error("Wallpaper upload timed out"));
+          reject(new Error(this.tr("ws.upload_timed_out")));
         };
         xhr.onabort = () => {
           cleanupAbort();
-          reject(new Error("Wallpaper upload was canceled"));
+          reject(new Error(this.tr("ws.upload_canceled")));
         };
         xhr.send(form);
       });
 
     let token = await this.getAccessToken(false);
     if (options.signal?.aborted) {
-      throw new Error("Wallpaper upload was canceled");
+      throw new Error(this.tr("ws.upload_canceled"));
     }
     let response = await sendOnce(token);
     if (
@@ -443,7 +494,7 @@ export class StudioWsClient {
     ) {
       token = await this.getAccessToken(true);
       if (options.signal?.aborted) {
-        throw new Error("Wallpaper upload was canceled");
+        throw new Error(this.tr("ws.upload_canceled"));
       }
       response = await sendOnce(token);
     }
@@ -453,8 +504,10 @@ export class StudioWsClient {
       options.onProgress?.(100);
       return {
         ok: true,
+        ...(body?.id ? { id: String(body.id) } : {}),
         ...(body?.photo_id ? { photo_id: String(body.photo_id) } : {}),
         ...(body?.filename ? { filename: String(body.filename) } : {}),
+        ...(body?.wallpaper_token ? { wallpaper_token: String(body.wallpaper_token) } : {}),
         ...(body?.photo && typeof body.photo === "object"
           ? { photo: body.photo as PhotoItem }
           : {}),
@@ -470,7 +523,7 @@ export class StudioWsClient {
       ? String(body.error)
       : body?.message
         ? String(body.message)
-        : `Wallpaper upload failed (HTTP ${status})`;
+        : this.tr("ws.upload_http_error", { status });
     throw new Error(errMsg);
   }
 }

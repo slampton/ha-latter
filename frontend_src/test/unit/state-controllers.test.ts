@@ -7,6 +7,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { StudioWsClient } from "../../src/api/ws-client.js";
 import { renderFirmwareOutdatedBanner } from "../../src/components/controls/device-banners.js";
+import { renderPrefControlRow } from "../../src/components/controls/entity-adapters.js";
 import {
   buildOrderedPillItems,
   renderAppConfigModalBody,
@@ -590,7 +591,7 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
     assert.equal(store.currentViewId, "photos");
   });
 
-  it("constructs STUDIO_REV=85 WS payloads with snapshot-isolated saves and expected_config_rev", async () => {
+  it("constructs STUDIO_REV=86 WS payloads with snapshot-isolated saves and expected_config_rev", async () => {
     const { store, wsLog } = createHeadlessStore();
     store.applyRoute({ prefix: "/latter", path: "devices/sub_desk/overview" });
 
@@ -608,10 +609,10 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
         config: { do_not_disturb: true },
         expected_config_rev: 7,
       },
-      studio_rev: 85,
+      studio_rev: 86,
     });
 
-    // System setting save on System scope sends `subentry_id: null` + `expected_config_rev` + `studio_rev: 85`
+    // System setting save on System scope sends `subentry_id: null` + `expected_config_rev` + `studio_rev: 86`
     wsLog.length = 0;
     store.applyRoute({ prefix: "/latter", path: "system/presence" });
     store.entity.stageSystemSetting("ble_away_timeout_s", 240, undefined, 60_000);
@@ -625,7 +626,7 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
         config: { ble_away_timeout_s: 240 },
         expected_config_rev: 3,
       },
-      studio_rev: 85,
+      studio_rev: 86,
     });
     store.dismissToast();
 
@@ -684,15 +685,18 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
     store.groups.resetBatchDraft();
 
     // Mixed-safe pill toggle preserves `scene` on `sub_desk` and `climate` on `sub_pocket`
+    // in a single atomic `apply_batch_device_setting` call with `per_device_patches` (`M5`)
     store.groups.stageBatchPillToggle(areaPillsCtrl, "media");
     await store.groups.applyBatchDraft();
-    assert.equal(wsLog.length, 2);
+    assert.equal(wsLog.length, 1);
+    assert.equal(wsLog[0]?.command, "apply_batch_device_setting");
     assert.deepEqual(wsLog[0]?.payload, {
-      config: { area_categories: "scene,light,media" },
-      expected_config_rev: 7,
-    });
-    assert.deepEqual(wsLog[1]?.payload, {
-      config: { area_categories: "light,climate,media" },
+      target: "all",
+      per_device_patches: {
+        sub_desk: { area_categories: "scene,light,media" },
+        sub_pocket: { area_categories: "light,climate,media" },
+      },
+      expected_config_rev: 3,
     });
   });
 
@@ -1574,13 +1578,13 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
     assert.ok(toolsHtml.includes("diag-battery-row"));
     assert.ok(toolsHtml.includes("4.12 V"));
     assert.ok(toolsHtml.includes("Charging"));
-    assert.ok(toolsHtml.includes("Battery Voltage"));
+    assert.ok(toolsHtml.includes("Battery voltage"));
     assert.ok(toolsHtml.includes("Uptime"));
 
     const powerHtml = flattenTemplate(renderDevicePowerView(store));
     assert.ok(powerHtml.includes("Power &amp; battery") || powerHtml.includes("Power & battery"));
-    assert.ok(powerHtml.includes("Battery Voltage"));
-    assert.ok(powerHtml.includes("Battery Level"));
+    assert.ok(powerHtml.includes("Battery voltage"));
+    assert.ok(powerHtml.includes("Battery level"));
   });
 
   it("merges and deduplicates ma_speakers and remotes in volume_overrides source choices and addVolumeOverrideRowOp", () => {
@@ -2690,7 +2694,7 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
     assert.ok(presenceHtml.includes("Ambient light sensor only"));
     assert.ok(presenceHtml.includes("Ambient light settings"));
     assert.ok(presenceHtml.includes("Occupancy & ambient light settings"));
-    assert.ok(presenceHtml.includes("Occupancy fusion"));
+    assert.ok(presenceHtml.includes("Occupancy detection"));
     assert.ok(presenceHtml.includes("Ambient light range"));
     assert.ok(presenceHtml.includes("Calibrated"));
     assert.ok(presenceHtml.includes("Default range"));
@@ -3112,7 +3116,7 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
     store.bleLiveStreamActive = true;
     const noProxies = resolveBleCalibrationQuietNotice(store, baseDevice, 0);
     assert.equal(noProxies.isWarning, true);
-    assert.match(noProxies.message, /No Bluetooth proxies are active/);
+    assert.match(noProxies.message, /No active Bluetooth proxies found/);
 
     // 3. Adopted BLE tag / Companion App states
     const companionOff = resolveBleCalibrationQuietNotice(
@@ -3127,7 +3131,7 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
       },
       2,
     );
-    assert.match(companionOff.message, /Alex Phone Companion App BLE transmitter is currently Stopped/);
+    assert.match(companionOff.message, /Alex Phone's Companion App BLE transmitter is Stopped/);
 
     const companionLowPower = resolveBleCalibrationQuietNotice(
       store,
@@ -3141,7 +3145,7 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
       },
       2,
     );
-    assert.match(companionLowPower.message, /low-power setting/);
+    assert.match(companionLowPower.message, /raise transmit power in the Companion App/);
 
     const genericPhone = resolveBleCalibrationQuietNotice(
       store,
@@ -3155,7 +3159,7 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
       },
       2,
     );
-    assert.match(genericPhone.message, /unlock the phone/);
+    assert.match(genericPhone.message, /Unlock the phone/);
 
     const genericTag = resolveBleCalibrationQuietNotice(
       store,
@@ -3169,7 +3173,7 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
       },
       2,
     );
-    assert.match(genericTag.message, /check its battery/);
+    assert.match(genericTag.message, /Check its battery/);
 
     // 4. Hibernating vs offline Latter Device (checked before USB because sensors are unavailable offline)
     const sleeping = resolveBleCalibrationQuietNotice(
@@ -3177,14 +3181,14 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
       { ...baseDevice, is_online: false, status_label: "Sleeping" },
       2,
     );
-    assert.match(sleeping.message, /hibernating \(Sleeping\)/);
+    assert.match(sleeping.message, /is sleeping with its Bluetooth beacon off/);
 
     const offline = resolveBleCalibrationQuietNotice(
       store,
       { ...baseDevice, is_online: false, status_label: "Offline" },
       2,
     );
-    assert.match(offline.message, /currently offline/);
+    assert.match(offline.message, /is offline\. Power it on/);
 
     // 5. Plugged in / charging with Handheld beacon mode -> explicit unplug guidance
     const pluggedInHandheld = resolveBleCalibrationQuietNotice(
@@ -3192,14 +3196,14 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
       { ...baseDevice, is_usb_connected: true, ble_beacon_mode: "Handheld Only" },
       2,
     );
-    assert.match(pluggedInHandheld.message, /plugged in.*Handheld only.*unplug it.*Always/);
+    assert.match(pluggedInHandheld.message, /plugged in.*Handheld only.*Unplug it.*Always/);
 
     const chargingScreenOffMode = resolveBleCalibrationQuietNotice(
       store,
       { ...baseDevice, is_charging: true, ble_beacon_mode: "Handheld + Screen Off" },
       2,
     );
-    assert.match(chargingScreenOffMode.message, /plugged in.*Handheld \+ screen off.*unplug it/);
+    assert.match(chargingScreenOffMode.message, /plugged in.*Handheld \+ screen off.*Unplug it/);
 
     // 6. On battery with screen off: Handheld Only vs Handheld + Screen Off
     const screenOffHandheld = resolveBleCalibrationQuietNotice(
@@ -3207,7 +3211,7 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
       { ...baseDevice, display_power_state: 2, ble_beacon_mode: "Handheld Only" },
       2,
     );
-    assert.match(screenOffHandheld.message, /screen off.*Handheld only.*pauses the beacon/);
+    assert.match(screenOffHandheld.message, /screen is off.*Handheld only.*pauses the beacon/);
 
     const screenOffBurst = resolveBleCalibrationQuietNotice(
       store,
@@ -3222,14 +3226,14 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
       { ...baseDevice, display_power_state: 0, ble_beacon_mode: "Handheld Only" },
       2,
     );
-    assert.match(roamingGeneral.message, /wake it, unplug it if charging/);
+    assert.match(roamingGeneral.message, /Wake it, unplug it, or move closer/);
 
     const pluggedInAlways = resolveBleCalibrationQuietNotice(
       store,
       { ...baseDevice, is_usb_connected: true, ble_beacon_mode: "Always" },
       2,
     );
-    assert.match(pluggedInAlways.message, /after voice or Wi-Fi activity/);
+    assert.match(pluggedInAlways.message, /Wait a moment or move closer/);
 
     // 8. Rendered view emits `#ble-calibration-signal-alert` with the plugged-in guidance
     store.state!.ble_proxy_count = 2;
@@ -3239,7 +3243,7 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
     store.bleSurveySubentryId = "sub_pocket";
     const rendered = flattenWithDirectives(renderSystemPresenceView(store));
     assert.ok(rendered.includes('id="ble-calibration-signal-alert"'));
-    assert.ok(rendered.includes("unplug it to activate the beacon"));
+    assert.ok(rendered.includes("Unplug it, or switch BLE beacon mode to Always"));
   });
 
   it("D-098: shows bottom-of-screen Saved toast across inline saves and above open modals without polluting modalError", async () => {
@@ -3372,7 +3376,7 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
   });
 
   it("enforces System Photo Library upload contract, picker/collection pagination reset, crop bounds, and batch upload totalCount", async () => {
-    assert.equal(STUDIO_REV, 85);
+    assert.equal(STUDIO_REV, 86);
     const picker = emptyPhotoPickerModalState();
     assert.equal(picker.page, 1);
     assert.equal(picker.open, false);
@@ -3650,6 +3654,501 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
       assert.equal(first.store.bleSurveySubentryId, "sub_pocket");
     } finally {
       restoreLocalStorage();
+    }
+  });
+
+  it("C1: closes confirmModal (Clear Device PIN) and device colorWheelModal on Device switch / remote removal and refuses to clear System PIN if targetSubentryId is missing", async () => {
+    const origHistory = Object.getOwnPropertyDescriptor(globalThis, "history");
+    const origDispatch = globalThis.dispatchEvent;
+    Object.defineProperty(globalThis, "history", {
+      configurable: true,
+      value: { pushState() {}, replaceState() {} },
+    });
+    (globalThis as unknown as { dispatchEvent: () => boolean }).dispatchEvent = () => true;
+
+    try {
+      const { store, wsLog } = createHeadlessStore();
+      store.applyRoute({ prefix: "/latter", path: "devices/sub_desk/system" });
+
+      // 1. Open Clear Device PIN confirmation while on sub_desk -> closes cleanly when switching to sub_pocket
+      store.tools.requestClearSecurityPin("device");
+      assert.equal(store.confirmModal.open, true);
+      assert.equal(store.confirmModal.kind, "clear_pin");
+      store.onActiveDeviceChanged("sub_desk", "sub_pocket");
+      assert.equal(store.confirmModal.open, false);
+
+      // 2. Open device-scoped colorWheelModal -> closes cleanly on Device switch AND on remote removal
+      store.activeSubentryId = "sub_desk";
+      store.deviceSelected = true;
+      store.tools.openColorWheelModal("device");
+      assert.equal(store.colorWheelModal.open, true);
+      assert.equal(store.colorWheelModal.targetSubentryId, "sub_desk");
+      store.onActiveDeviceChanged("sub_desk", "sub_pocket");
+      assert.equal(store.colorWheelModal.open, false);
+      assert.equal(store.colorWheelModal.targetSubentryId, "");
+
+      // Remote removal of active Device closes both confirmModal and device-scoped colorWheelModal
+      store.activeSubentryId = "sub_pocket";
+      store.deviceSelected = true;
+      store.tools.requestClearSecurityPin("device");
+      assert.equal(store.confirmModal.open, true);
+      const withoutPocket = structuredClone(store.state!);
+      withoutPocket.system_devices = withoutPocket.system_devices.filter(
+        (d) => d.subentry_id !== "sub_pocket",
+      );
+      store.ingestPayload(withoutPocket, false);
+      assert.equal(store.confirmModal.open, false);
+
+      // 3. Direct clearSecurityPin("device") when activeSubentryId is empty NEVER clears System PIN!
+      wsLog.length = 0;
+      store.activeSubentryId = "";
+      await store.tools.clearSecurityPin("device");
+      await store.tools.clearSecurityPin("device", "");
+      assert.equal(wsLog.length, 0);
+      store.tools.requestClearSecurityPin("device");
+      assert.equal(store.confirmModal.open, false);
+
+      // 4. Captured targetSubentryId sends explicit subentry_id (never falls through to System PIN)
+      store.activeSubentryId = "sub_desk";
+      store.deviceSelected = true;
+      store.tools.requestClearSecurityPin("device");
+      await store.runConfirmedAction();
+      const clearCall = wsLog.find((m) => m.command === "set_security_pin");
+      assert.ok(clearCall);
+      assert.deepEqual(clearCall.payload, { clear: true, subentry_id: "sub_desk" });
+    } finally {
+      if (origHistory) Object.defineProperty(globalThis, "history", origHistory);
+      else delete (globalThis as Record<string, unknown>).history;
+      globalThis.dispatchEvent = origDispatch;
+    }
+  });
+
+  it("H8: multi-batch conflict reverts BOTH Batch 1 and aborted Batch 2 DOM control values unconditionally and renderPrefControlRow emits cfg-<key> + controlDomId", async () => {
+    const { store } = createHeadlessStore({
+      config: {
+        kind: "device",
+        day_brightness: 80,
+        night_brightness: 30,
+      },
+      device_prefs: [
+        {
+          key: "day_brightness",
+          label: "Bright brightness",
+          section: "display",
+          group_tier: null,
+          domain: "number",
+          value: 80,
+          min: 1,
+          max: 100,
+          step: 1,
+          unit: "%",
+        },
+        {
+          key: "screensaver_mode",
+          label: "Screensaver mode",
+          section: "display",
+          group_tier: "behavior",
+          domain: "select",
+          value: "Docked Only",
+          options: ["Docked Only", "Always", "Never"],
+        },
+      ],
+    });
+    store.applyRoute({ prefix: "/latter", path: "devices/sub_desk/display" });
+
+    // 1. renderPrefControlRow emits id="cfg-<key>", for="cfg-<key>", and passes controlDomId into stageDeviceSetting
+    const ssPref = store.entity.getPref("screensaver_mode")!;
+    const rowTpl = renderPrefControlRow(store, ssPref);
+    const rowHtml = flattenWithDirectives(rowTpl);
+    assert.ok(rowHtml.includes("for=cfg-screensaver_mode") || rowHtml.includes('for="cfg-screensaver_mode"'));
+    assert.ok(rowHtml.includes("id=cfg-screensaver_mode") || rowHtml.includes('id="cfg-screensaver_mode"'));
+    // Invoke the @change handler inside the rendered select template to verify controlDomId is wired
+    const stagedCalls: Array<{ key: string; value: unknown; controlDomId?: string }> = [];
+    const origStage = store.entity.stageDeviceSetting.bind(store.entity);
+    store.entity.stageDeviceSetting = (key, value, controlDomId, debounceMs) => {
+      stagedCalls.push({ key, value, ...(controlDomId ? { controlDomId } : {}) });
+      origStage(key, value, controlDomId, debounceMs);
+    };
+    const findChangeHandler = (node: unknown): ((ev: Event) => void) | null => {
+      if (!node || typeof node !== "object") return null;
+      if (Array.isArray(node)) {
+        for (const it of node) {
+          const h = findChangeHandler(it);
+          if (h) return h;
+        }
+        return null;
+      }
+      const rec = node as { strings?: readonly string[]; values?: readonly unknown[] };
+      if (Array.isArray(rec.strings) && Array.isArray(rec.values)) {
+        for (let i = 0; i < rec.strings.length; i += 1) {
+          if (rec.strings[i]?.includes("@change=") && typeof rec.values[i] === "function") {
+            return rec.values[i] as (ev: Event) => void;
+          }
+          const nested = findChangeHandler(rec.values[i]);
+          if (nested) return nested;
+        }
+      }
+      return null;
+    };
+    const onSelectChange = findChangeHandler(rowTpl);
+    assert.ok(onSelectChange, "expected @change handler on renderPrefControlRow select");
+    onSelectChange({ currentTarget: { value: "Never" } } as unknown as Event);
+    assert.deepEqual(stagedCalls, [
+      { key: "screensaver_mode", value: "Never", controlDomId: "cfg-screensaver_mode" },
+    ]);
+    store.entity.stageDeviceSetting = origStage;
+    store.entity.discardDeviceBucket("sub_desk");
+
+    // 2. Multi-batch conflict: Batch 1 is in-flight, Batch 2 is pending; Batch 1 conflicts -> BOTH revert!
+    let rejectBatch1!: (err: Error) => void;
+    let saveCalls = 0;
+    store.hass!.callWS = async <T = unknown>(msg: Record<string, unknown>): Promise<T> => {
+      if (msg.type === "latter/device/command" && msg.command === "save_device_config") {
+        saveCalls += 1;
+        return await new Promise<T>((_resolve, reject) => {
+          rejectBatch1 = reject;
+        });
+      }
+      if (msg.type === "latter/system/get_state") {
+        const refreshed = structuredClone(store.state!);
+        refreshed.device_config_rev = 12;
+        refreshed.config.day_brightness = 77;
+        refreshed.config.night_brightness = 22;
+        return refreshed as unknown as T;
+      }
+      return structuredClone(store.state!) as unknown as T;
+    };
+
+    store.entity.stageDeviceSetting("day_brightness", 95, "cfg-day_brightness", 60_000);
+    const batch1Done = store.entity.flushDeviceBucket("sub_desk");
+    // Wait a microtask so Batch 1 enters callWS, then stage Batch 2 while Batch 1 is in-flight
+    await new Promise<void>((r) => setTimeout(r, 0));
+    store.entity.stageDeviceSetting("night_brightness", 45, "cfg-night_brightness", 60_000);
+
+    const conflictErr = new Error("Stale revision");
+    (conflictErr as Error & { code?: string }).code = "conflict";
+    rejectBatch1(conflictErr);
+    await batch1Done;
+
+    assert.equal(saveCalls, 1, "aborted Batch 2 must not fire after Batch 1 conflict");
+    assert.deepEqual(store.pendingDomRevert?.controlIds, {
+      "cfg-day_brightness": "77",
+      "cfg-night_brightness": "22",
+    });
+  });
+
+  it("H9: speaker-equipped Default music speaker omits empty None option while speakerless display renders Active Area speaker (automatic)", () => {
+    // 1. Speaker-equipped display (`local_speaker` + `speaker_volume`)
+    const { store: withSpeaker } = createHeadlessStore({
+      config: { kind: "device", default_speaker: "media_player.desk_builtin" },
+      live: { local_speaker: "media_player.desk_builtin" },
+      speaker_volume: {
+        entity_id: "media_player.desk_builtin",
+        domain: "media_player",
+        name: "Speaker volume",
+        state: "65",
+      },
+      catalog: {
+        areas: [],
+        persons: [],
+        ma_speakers: [
+          { id: "media_player.desk_builtin", name: "Desk Built-in" },
+          { id: "media_player.hifi", name: "Studio Hi-Fi" },
+        ],
+        ma_players: [],
+        remotes: [],
+        volume_targets: [],
+        alarms: [],
+        cameras: [],
+        climates: [],
+        locks: [],
+        garages: [],
+        vacuums: [],
+        weathers: [],
+        calendars: [],
+        shortcut_entities: [],
+        illuminance_sensors: [],
+        area_entities: {},
+      },
+    });
+    const htmlWithSpk = flattenWithDirectives(renderDeviceAudioView(withSpeaker));
+    assert.ok(htmlWithSpk.includes("id=cfg-default_speaker") || htmlWithSpk.includes('id="cfg-default_speaker"'));
+    assert.equal(
+      htmlWithSpk.includes(">None<"),
+      false,
+      "speaker-equipped display must NOT render an empty None option",
+    );
+    assert.ok(htmlWithSpk.includes("Desk Built-in"));
+
+    // 2. Speakerless display (`local_speaker: ""` and `speaker_volume: null`)
+    const { store: speakerless } = createHeadlessStore({
+      config: { kind: "device", default_speaker: "" },
+      live: { local_speaker: "" },
+      speaker_volume: null,
+      catalog: {
+        areas: [],
+        persons: [],
+        ma_speakers: [{ id: "media_player.hifi", name: "Studio Hi-Fi" }],
+        ma_players: [],
+        remotes: [],
+        volume_targets: [],
+        alarms: [],
+        cameras: [],
+        climates: [],
+        locks: [],
+        garages: [],
+        vacuums: [],
+        weathers: [],
+        calendars: [],
+        shortcut_entities: [],
+        illuminance_sensors: [],
+        area_entities: {},
+      },
+    });
+    const htmlNoSpk = flattenWithDirectives(renderDeviceAudioView(speakerless));
+    assert.ok(htmlNoSpk.includes("id=cfg-default_speaker") || htmlNoSpk.includes('id="cfg-default_speaker"'));
+    assert.ok(htmlNoSpk.includes("Active Area speaker (automatic)"));
+    assert.equal(htmlNoSpk.includes(">None<"), false);
+  });
+
+  it("H10: serializes concurrent Photo Frame updates and coalesces rapid Group Baseline, Area Fusion, and BLE scanner +1 dB trims without clobbering", async () => {
+    // 1. Concurrent Photo Frame rotation + shuffle serialize sequentially via enqueueDeviceTask
+    const { store } = createHeadlessStore({
+      device_config_rev: 10,
+      system_config_rev: 5,
+      device_groups: [
+        {
+          id: "wall_panels",
+          name: "Wall & Desk Panels",
+          description: "",
+          builtin: true,
+          include_display: false,
+          include_interface: true,
+          device_config: { area_categories: "scene,light" },
+        },
+      ],
+      live: {
+        area_presence_grid: [
+          {
+            area_id: "kitchen",
+            area_name: "Kitchen",
+            fusion_mode: "weighted",
+            fusion_threshold_pct: 50,
+            fusion_sensors: ["binary_sensor.a"],
+          },
+        ],
+      },
+    });
+    store.state!.system_devices[0]!.ble_survey_rows = [
+      {
+        scanner_source: "proxy_kitchen",
+        scanner_name: "Kitchen Proxy",
+        area_id: "kitchen",
+        area_name: "Kitchen",
+        raw_rssi: -60,
+        offset_db: 0,
+        effective_rssi: -60,
+        distance_m: 2.0,
+        age_seconds: 1,
+        is_fresh: true,
+        is_winner: true,
+      },
+    ];
+    store.applyRoute({ prefix: "/latter", path: "devices/sub_desk/display" });
+
+    let inFlightPhotoCalls = 0;
+    let maxConcurrentPhotoCalls = 0;
+    const photoOrder: Array<Record<string, unknown>> = [];
+    const deferredResolvers: Array<() => void> = [];
+
+    const sysCmdLog: Array<{ cmd: string; payload: Record<string, unknown> }> = [];
+
+    store.hass!.callWS = async <T = unknown>(msg: Record<string, unknown>): Promise<T> => {
+      if (msg.command === "set_device_photo_pool") {
+        inFlightPhotoCalls += 1;
+        maxConcurrentPhotoCalls = Math.max(maxConcurrentPhotoCalls, inFlightPhotoCalls);
+        const p = structuredClone(msg.payload as Record<string, unknown>);
+        photoOrder.push(p);
+        await new Promise<void>((resolve) => {
+          deferredResolvers.push(resolve);
+        });
+        inFlightPhotoCalls -= 1;
+        const next = structuredClone(store.state!);
+        next.device_config_rev += 1;
+        return next as unknown as T;
+      }
+      if (msg.type === "latter/system/command") {
+        const cmd = String(msg.command || "");
+        const p = structuredClone(msg.payload as Record<string, unknown>);
+        sysCmdLog.push({ cmd, payload: p });
+        await new Promise<void>((resolve) => {
+          deferredResolvers.push(resolve);
+        });
+        const next = structuredClone(store.state!);
+        next.system_config_rev += 1;
+        if (cmd === "set_ble_scanner_offset") {
+          const offset = Number(p.offset_db ?? 0);
+          next.system_devices[0]!.ble_survey_rows[0]!.offset_db = offset;
+          next.system_devices[0]!.ble_survey_rows[0]!.effective_rssi = -60 + offset;
+        } else if (cmd === "update_group_baseline") {
+          const cfgPatch = (p.config || {}) as Record<string, unknown>;
+          next.device_groups[0]!.device_config = {
+            ...next.device_groups[0]!.device_config,
+            ...cfgPatch,
+          };
+        } else if (cmd === "set_area_fusion") {
+          const row = next.live.area_presence_grid![0]!;
+          if (Array.isArray(p.sensors)) row.fusion_sensors = [...(p.sensors as string[])];
+        }
+        return next as unknown as T;
+      }
+      return structuredClone(store.state!) as unknown as T;
+    };
+
+    const p1 = setDevicePhotoPoolOp(store, {
+      target: "screensaver",
+      mode: "collection",
+      collectionId: "__all__",
+      cycleMinutes: 15,
+    });
+    const p2 = setDevicePhotoPoolOp(store, {
+      target: "screensaver",
+      mode: "collection",
+      collectionId: "__all__",
+      shuffle: false,
+    });
+    await new Promise<void>((r) => setTimeout(r, 0));
+    assert.equal(photoOrder.length, 1, "second Photo Frame call must wait in deviceSaveChains");
+    assert.equal(maxConcurrentPhotoCalls, 1);
+    deferredResolvers.shift()?.();
+    await new Promise<void>((r) => setTimeout(r, 0));
+    assert.equal(photoOrder.length, 2);
+    assert.equal(photoOrder[1]?.expected_config_rev, 11);
+    deferredResolvers.shift()?.();
+    await Promise.all([p1, p2]);
+    assert.equal(maxConcurrentPhotoCalls, 1);
+
+    // 2. Rapid BLE scanner +1 dB trims coalesce (0 -> 1 -> 2 -> 3 sends 1 then coalesced 3, never clobbering optimistic 3!)
+    const t1 = setBleScannerOffsetOp(store, "proxy_kitchen", 1);
+    await new Promise<void>((r) => setTimeout(r, 0));
+    const t2 = setBleScannerOffsetOp(store, "proxy_kitchen", 2);
+    const t3 = setBleScannerOffsetOp(store, "proxy_kitchen", 3);
+    // Optimistic state is already 3 while request #1 (offset 1) is still in-flight!
+    assert.equal(store.state!.system_devices[0]!.ble_survey_rows[0]!.offset_db, 3);
+    deferredResolvers.shift()?.();
+    await new Promise<void>((r) => setTimeout(r, 0));
+    // Even after request #1 returned offset=1, optimistic pending 3 was re-applied and NOT clobbered!
+    assert.equal(store.state!.system_devices[0]!.ble_survey_rows[0]!.offset_db, 3);
+    deferredResolvers.shift()?.();
+    await Promise.all([t1, t2, t3]);
+    const bleCalls = sysCmdLog.filter((c) => c.cmd === "set_ble_scanner_offset");
+    assert.deepEqual(
+      bleCalls.map((c) => c.payload.offset_db),
+      [1, 3],
+    );
+
+    // 3. Rapid Group Baseline pill updates coalesce without clobbering
+    const g1 = store.groups.updateGroupBaseline("wall_panels", { area_categories: "scene,light,climate" });
+    await new Promise<void>((r) => setTimeout(r, 0));
+    const g2 = store.groups.updateGroupBaseline("wall_panels", { area_categories: "scene,light,climate,media" });
+    const g3 = store.groups.updateGroupBaseline("wall_panels", { area_categories: "scene,light,climate,media,cover" });
+    assert.equal(store.state!.device_groups[0]!.device_config?.area_categories, "scene,light,climate,media,cover");
+    deferredResolvers.shift()?.();
+    await new Promise<void>((r) => setTimeout(r, 0));
+    assert.equal(store.state!.device_groups[0]!.device_config?.area_categories, "scene,light,climate,media,cover");
+    deferredResolvers.shift()?.();
+    await Promise.all([g1, g2, g3]);
+    const grpCalls = sysCmdLog.filter((c) => c.cmd === "update_group_baseline");
+    assert.equal(grpCalls.length, 2);
+    assert.equal(
+      (grpCalls[1]?.payload.config as Record<string, unknown>)?.area_categories,
+      "scene,light,climate,media,cover",
+    );
+
+    // 4. Rapid Area Fusion pill toggles coalesce without clobbering
+    const f1 = setAreaFusionOp(store, "kitchen", { sensors: ["binary_sensor.a", "binary_sensor.b"] });
+    await new Promise<void>((r) => setTimeout(r, 0));
+    const f2 = setAreaFusionOp(store, "kitchen", { sensors: ["binary_sensor.a", "binary_sensor.b", "binary_sensor.c"] });
+    const f3 = setAreaFusionOp(store, "kitchen", { sensors: ["binary_sensor.a", "binary_sensor.c"] });
+    assert.deepEqual(store.state!.live.area_presence_grid![0]!.fusion_sensors, [
+      "binary_sensor.a",
+      "binary_sensor.c",
+    ]);
+    deferredResolvers.shift()?.();
+    await new Promise<void>((r) => setTimeout(r, 0));
+    assert.deepEqual(store.state!.live.area_presence_grid![0]!.fusion_sensors, [
+      "binary_sensor.a",
+      "binary_sensor.c",
+    ]);
+    deferredResolvers.shift()?.();
+    await Promise.all([f1, f2, f3]);
+    const fusionCalls = sysCmdLog.filter((c) => c.cmd === "set_area_fusion");
+    assert.equal(fusionCalls.length, 2);
+    assert.deepEqual(fusionCalls[1]?.payload.sensors, ["binary_sensor.a", "binary_sensor.c"]);
+  });
+
+  it("Q3 / Q11: switchToSiblingDevice preserves active tab (falling back to overview for BLE tags) and requestRestartDevice confirms before acting", async () => {
+    const origHistory = Object.getOwnPropertyDescriptor(globalThis, "history");
+    const origDispatch = globalThis.dispatchEvent;
+    Object.defineProperty(globalThis, "history", {
+      configurable: true,
+      value: { pushState() {}, replaceState() {} },
+    });
+    (globalThis as unknown as { dispatchEvent: () => boolean }).dispatchEvent = () => true;
+
+    try {
+      const { store, wsLog } = createHeadlessStore();
+      store.state!.system_devices.push({
+        ...structuredClone(store.state!.system_devices[1]!),
+        subentry_id: "sub_tag",
+        device_slug: "key_tag",
+        title: "Key Tag",
+        kind: "ble_tag",
+        is_latter_native: false,
+      });
+
+      // Q3: Display -> Display preserves active tab ("display")
+      store.applyRoute({ prefix: "/latter", path: "devices/sub_desk/display" });
+      assert.equal(store.currentViewId, "display");
+      await store.switchToSiblingDevice("sub_pocket");
+      assert.equal(store.activeSubentryId, "sub_pocket");
+      assert.equal(store.currentViewId, "display");
+
+      // Q3: Display -> BLE tag falls back to "dashboard" (overview) because BLE tags lack Display tab
+      await store.switchToSiblingDevice("sub_tag");
+      assert.equal(store.activeSubentryId, "sub_tag");
+      assert.equal(store.currentViewId, "dashboard");
+
+      // Q11: requestRestartDevice opens confirm dialog before sending WS restart action
+      wsLog.length = 0;
+      store.applyRoute({ prefix: "/latter", path: "devices/sub_desk/overview" });
+      store.entity.requestRestartDevice({
+        entity_id: "button.desk_assistant_restart",
+        device_command: "restart",
+      });
+      assert.equal(store.confirmModal.open, true);
+      assert.equal(store.confirmModal.kind, "restart_device");
+      assert.equal(store.confirmModal.danger, true);
+      assert.equal(
+        wsLog.some((m) => m.command === "device_action"),
+        false,
+        "restart must NOT fire before user confirms",
+      );
+
+      await store.runConfirmedAction();
+      assert.equal(store.confirmModal.open, false);
+      assert.ok(
+        wsLog.some(
+          (m) =>
+            m.command === "device_action" &&
+            (m.payload as Record<string, unknown>)?.action === "restart",
+        ),
+        "restart device_action fires after confirmation",
+      );
+    } finally {
+      if (origHistory) Object.defineProperty(globalThis, "history", origHistory);
+      else delete (globalThis as Record<string, unknown>).history;
+      globalThis.dispatchEvent = origDispatch;
     }
   });
 });

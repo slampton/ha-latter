@@ -137,14 +137,21 @@ def test_section_token_gate_ble_signatures_and_wallpapers_precision() -> None:
     def _snap(**overrides: Any) -> SubscriptionTokenSnapshot:
         return SubscriptionTokenSnapshot(**(base | overrides))
 
-    gate = SectionTokenGate()
+    gate = SectionTokenGate(include_discovered_ble=True)
     snap0 = _snap()
     gate.record_initial(snap0, {k: [] for k in HEAVY_SUBSCRIPTION_SECTIONS})
 
-    # ble_dirty_rev bump dirties discovered_ble_devices, NOT ble_area_signatures
+    # ble_dirty_rev bump dirties discovered_ble_devices when opted in, NOT ble_area_signatures
     skip_ble_dirty = gate.compute_skip_sections(_snap(ble_dirty_rev=2))
     assert "ble_area_signatures" in skip_ble_dirty
     assert "discovered_ble_devices" not in skip_ble_dirty
+
+    # Opt-out default always skips discovered_ble_devices even on ble_dirty_rev bump
+    gate_opt_out = SectionTokenGate()
+    gate_opt_out.record_initial(snap0, {})
+    assert "discovered_ble_devices" in gate_opt_out.compute_skip_sections(
+        _snap(ble_dirty_rev=2)
+    )
 
     # ble_proxy_areas change dirties ble_area_signatures
     skip_proxy_areas = gate.compute_skip_sections(
@@ -195,7 +202,7 @@ def test_alarms_trailing_semicolon_and_crop_zoom_cap() -> None:
 
     assert _MAX_CROP_ZOOM == 3.0
     assert normalize_crop(0.5, 0.5, 5.0).zoom == 3.0
-    assert STUDIO_REV == 85
+    assert STUDIO_REV == 86
 
 
 async def test_wave7_command_guards_concurrency_and_square_wallpaper_dedup(

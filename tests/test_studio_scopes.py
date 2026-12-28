@@ -719,8 +719,8 @@ class TestEntityActionRestrictions(unittest.TestCase):
                 settings.clean_system_settings(bad_sys)
 
     def test_section_token_gate_ble_discovery_bucket(self) -> None:
-        """SectionTokenGate invalidates discovered_ble_devices on 10s ble_discovery_bucket change."""
-        gate = scope.SectionTokenGate()
+        """SectionTokenGate invalidates discovered_ble_devices on 10s bucket when opted in, and always skips when opted out."""
+        gate = scope.SectionTokenGate(include_discovered_ble=True)
         base_kw = dict(
             wallpaper_token=1,
             hmac_secret=b"k",
@@ -741,6 +741,10 @@ class TestEntityActionRestrictions(unittest.TestCase):
 
         snap2 = scope.SubscriptionTokenSnapshot(**base_kw, ble_discovery_bucket=11)
         self.assertNotIn("discovered_ble_devices", gate.compute_skip_sections(snap2))
+
+        gate_default = scope.SectionTokenGate()
+        gate_default.record_initial(snap1, {})
+        self.assertIn("discovered_ble_devices", gate_default.compute_skip_sections(snap2))
 
 
 if __name__ == "__main__":

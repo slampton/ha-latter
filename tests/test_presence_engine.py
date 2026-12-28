@@ -994,7 +994,7 @@ async def test_ble_fabric_ibeacon_events_matcher_fallbacks_and_away_tick(
 
         # Away check tick re-seeds stale/zero tracker & discovers bound MACs
         tracker._target_mac_ints.clear()
-        tracker._last_mac_discovery_mono = 0.0
+        tracker._last_mac_discovery_mono = -1000.0
         tracker.packets_seen = 0
         fabric._async_check_away_timeouts(datetime.now(tz=UTC))
         assert bool(tracker._target_mac_ints)

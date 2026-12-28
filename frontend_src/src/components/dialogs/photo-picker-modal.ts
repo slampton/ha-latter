@@ -28,11 +28,61 @@ import {
 } from "../controls/aria-helpers.js";
 
 const PICKER_PAGE_SIZE = 36;
+const PICKER_SEARCH_DEBOUNCE_MS = 120;
+
+interface PickerSearchDebounceEntry {
+  timer: ReturnType<typeof setTimeout> | null;
+  committedQuery: string;
+}
+
+const pickerSearchDebounceByStore = new WeakMap<StudioStore, PickerSearchDebounceEntry>();
+
+function cancelPickerSearchDebounce(store: StudioStore): void {
+  const entry = pickerSearchDebounceByStore.get(store);
+  if (entry) {
+    if (entry.timer !== null) {
+      clearTimeout(entry.timer);
+      entry.timer = null;
+    }
+    entry.committedQuery = store.photoPickerModal.search;
+  }
+  store.cancelTransientTimer("photo_picker_search");
+}
+
+function schedulePickerSearchDebounce(store: StudioStore, rawQuery: string): void {
+  let entry = pickerSearchDebounceByStore.get(store);
+  if (!entry) {
+    entry = { timer: null, committedQuery: store.photoPickerModal.search };
+    pickerSearchDebounceByStore.set(store, entry);
+  }
+  store.photoPickerModal = {
+    ...store.photoPickerModal,
+    search: rawQuery,
+    page: 1,
+  };
+  store.cancelTransientTimer("photo_picker_search");
+  if (entry.timer !== null) {
+    clearTimeout(entry.timer);
+    entry.timer = null;
+  }
+  entry.timer = setTimeout(() => {
+    entry.timer = null;
+    entry.committedQuery = store.photoPickerModal.search;
+    store.cancelTransientTimer("photo_picker_search");
+    if (store.photoPickerModal.open && store.host.isConnected !== false) {
+      store.host.requestUpdate();
+    }
+  }, PICKER_SEARCH_DEBOUNCE_MS);
+  store.registerTransientTimer("photo_picker_search", () => {
+    cancelPickerSearchDebounce(store);
+  });
+}
 
 export function renderPhotoPickerDialog(store: StudioStore): TemplateResult {
   const modal = store.photoPickerModal;
   const close = (): void => {
     if (store.photoPickerModal.open && !store.photoPickerModal.busy) {
+      cancelPickerSearchDebounce(store);
       store.entity.closePhotoPickerModal();
     }
   };
@@ -43,6 +93,7 @@ export function renderPhotoPickerDialog(store: StudioStore): TemplateResult {
   const backdrop = createDialogBackdropHandlers(close, () => store.photoPickerModal.busy);
 
   if (!modal.open) {
+    cancelPickerSearchDebounce(store);
     return html`<dialog
       id="latter-photo-picker-modal"
       aria-labelledby="latter-photo-picker-title"
@@ -67,9 +118,17 @@ export function renderPhotoPickerDialog(store: StudioStore): TemplateResult {
   const collections = store.state?.photo_collections || [];
 
   const isCollectionMode = modal.mode === "collection";
+  const searchDebounce = pickerSearchDebounceByStore.get(store);
+  const activeSearchQuery =
+    searchDebounce && searchDebounce.timer !== null
+      ? searchDebounce.committedQuery
+      : modal.search;
+  if (searchDebounce && searchDebounce.timer === null) {
+    searchDebounce.committedQuery = modal.search;
+  }
   const filteredPhotos = isCollectionMode
     ? []
-    : filterLibraryPhotos(allPhotos, modal.filterCollection, modal.search, {
+    : filterLibraryPhotos(allPhotos, modal.filterCollection, activeSearchQuery, {
         excludeDynamic: isScreensaver,
       });
   const totalPickerPages = Math.max(1, Math.ceil(filteredPhotos.length / PICKER_PAGE_SIZE));
@@ -297,12 +356,10 @@ export function renderPhotoPickerDialog(store: StudioStore): TemplateResult {
                 placeholder=${store.t("photos.search_placeholder")}
                 .value=${focusSafe(modal.search)}
                 @input=${(ev: Event) => {
-                  store.photoPickerModal = {
-                    ...store.photoPickerModal,
-                    search: (ev.currentTarget as HTMLInputElement).value,
-                    page: 1,
-                  };
-                  store.host.requestUpdate();
+                  schedulePickerSearchDebounce(
+                    store,
+                    (ev.currentTarget as HTMLInputElement).value,
+                  );
                 }}
                 class="photo-search-input"
               />
@@ -361,7 +418,11 @@ export function renderPhotoPickerDialog(store: StudioStore): TemplateResult {
             </div>
 
             ${filteredPhotos.length === 0
-              ? html`<p class="empty-state">${store.t("photo_picker.empty")}</p>`
+              ? html`<p class="empty-state">
+                  ${activeSearchQuery.trim()
+                    ? store.t("photo_picker.no_search_matches")
+                    : store.t("photo_picker.empty")}
+                </p>`
               : html`<div class="photo-picker-grid">
                   ${pagePhotos.map((photo) => {
                     const isSelected = selectedSet.has(photo.id);
@@ -469,5 +530,6 @@ export function renderPhotoPickerDialog(store: StudioStore): TemplateResult {
         </button>
       </div>
     </div>
+    <div data-dialog-live-polite role="status" aria-live="polite" aria-atomic="true" class="sr-only"></div>
   </dialog>`;
 }

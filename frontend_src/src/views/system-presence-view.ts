@@ -217,6 +217,11 @@ export function renderSystemPresenceView(store: StudioStore): TemplateResult {
     store.openFusionAreas.size > 0 ? Array.from(store.openFusionAreas).sort().join(",") : "";
   const areaHandoffKey =
     store.handoffTargetIds.size > 0 ? Array.from(store.handoffTargetIds).sort().join(",") : "";
+  const luxErrorKey = Object.entries(store.fieldErrors)
+    .filter(([k]) => k.startsWith("lux-"))
+    .map(([k, v]) => `${k}=${v}`)
+    .sort()
+    .join("|");
   const localeKey = `${unitLength}|${store.hass?.locale?.language || ""}|${store.hass?.locale?.number_format || ""}|${store.hass?.locale?.date_format || ""}|${store.hass?.locale?.time_format || ""}|${store.hass?.config?.time_zone || ""}`;
 
   const renderAreaPresenceCard = (): TemplateResult => {
@@ -744,81 +749,130 @@ export function renderSystemPresenceView(store: StudioStore): TemplateResult {
                               </span>`,
                               description: luxCalDesc,
                               stacked: true,
-                              control: html`<div class="lux-bounds-row">
-                                <label class="lux-bound-field">
-                                  <span>${darkLuxLabel}</span>
-                                  <input
-                                    type="number"
-                                    class="lux-number-input"
-                                    min="0"
-                                    max="500"
-                                    step="0.1"
-                                    aria-label=${`${darkLuxLabel} (${areaName})`}
-                                    .value=${focusSafe(String(luxDark))}
-                                    @change=${(ev: Event) => {
-                                      const el = ev.currentTarget as HTMLInputElement;
-                                      const v = Number(el.value);
-                                      if (!Number.isFinite(v) || v < 0) {
-                                        el.value = String(luxDark);
-                                        return;
-                                      }
-                                      if (v >= luxBright) {
-                                        el.value = String(luxDark);
-                                        store.showToast(
-                                          store.t("presence_sys.lux_bounds_error"),
-                                          true,
-                                        );
-                                        return;
-                                      }
-                                      void store.groups.setAreaIlluminance(areaId, {
-                                        dark_lux: v,
-                                      });
-                                    }}
-                                  />
-                                </label>
-                                <label class="lux-bound-field">
-                                  <span>${brightLuxLabel}</span>
-                                  <input
-                                    type="number"
-                                    class="lux-number-input"
-                                    min="0.5"
-                                    max="100000"
-                                    step="0.1"
-                                    aria-label=${`${brightLuxLabel} (${areaName})`}
-                                    .value=${focusSafe(String(luxBright))}
-                                    @change=${(ev: Event) => {
-                                      const el = ev.currentTarget as HTMLInputElement;
-                                      const v = Number(el.value);
-                                      if (!Number.isFinite(v) || v <= 0) {
-                                        el.value = String(luxBright);
-                                        return;
-                                      }
-                                      if (v <= luxDark) {
-                                        el.value = String(luxBright);
-                                        store.showToast(
-                                          store.t("presence_sys.lux_bounds_error"),
-                                          true,
-                                        );
-                                        return;
-                                      }
-                                      void store.groups.setAreaIlluminance(areaId, {
-                                        bright_lux: v,
-                                      });
-                                    }}
-                                  />
-                                </label>
-                                <button
-                                  type="button"
-                                  ?disabled=${store.groups.isCalibratingIlluminance(areaId)}
-                                  class="btn btn-secondary btn-compact"
-                                  @click=${() =>
-                                    void store.groups.calibrateAreaIlluminance(areaId)}
-                                >
-                                  ${store.groups.isCalibratingIlluminance(areaId)
-                                    ? store.t("presence_sys.calibrating_lux")
-                                    : store.t("presence_sys.calibrate_lux_btn")}
-                                </button>
-                              </div>`,
+                              control: (() => {
+                                const darkErrKey = `lux-dark-${areaId}`;
+                                const brightErrKey = `lux-bright-${areaId}`;
+                                const darkErr = store.fieldErrors[darkErrKey] || "";
+                                const brightErr = store.fieldErrors[brightErrKey] || "";
+                                const luxBoundsErr = darkErr || brightErr;
+                                const luxErrId = `lux-err-${areaId}`;
+                                return html`<div class="stack">
+                                  <div class="lux-bounds-row">
+                                    <label class="lux-bound-field">
+                                      <span>${darkLuxLabel}</span>
+                                      <input
+                                        type="number"
+                                        class="lux-number-input"
+                                        min="0"
+                                        max="500"
+                                        step="0.1"
+                                        aria-label=${`${darkLuxLabel} (${areaName})`}
+                                        aria-invalid=${darkErr ? "true" : nothing}
+                                        aria-describedby=${darkErr ? luxErrId : nothing}
+                                        .value=${focusSafe(String(luxDark))}
+                                        @input=${() => {
+                                          if (store.fieldErrors[darkErrKey]) {
+                                            store.clearFieldError(darkErrKey);
+                                          }
+                                        }}
+                                        @change=${(ev: Event) => {
+                                          const el = ev.currentTarget as HTMLInputElement;
+                                          const v = Number(el.value);
+                                          if (!Number.isFinite(v) || v < 0) {
+                                            el.value = String(luxDark);
+                                            store.setFieldError(
+                                              darkErrKey,
+                                              store.t("presence_sys.lux_bounds_error"),
+                                            );
+                                            return;
+                                          }
+                                          if (v >= luxBright) {
+                                            el.value = String(luxDark);
+                                            store.setFieldError(
+                                              darkErrKey,
+                                              store.t("presence_sys.lux_bounds_error"),
+                                            );
+                                            store.showToast(
+                                              store.t("presence_sys.lux_bounds_error"),
+                                              true,
+                                            );
+                                            return;
+                                          }
+                                          store.clearFieldError(darkErrKey);
+                                          store.clearFieldError(brightErrKey);
+                                          void store.groups.setAreaIlluminance(areaId, {
+                                            dark_lux: v,
+                                          });
+                                        }}
+                                      />
+                                    </label>
+                                    <label class="lux-bound-field">
+                                      <span>${brightLuxLabel}</span>
+                                      <input
+                                        type="number"
+                                        class="lux-number-input"
+                                        min="0.5"
+                                        max="100000"
+                                        step="0.1"
+                                        aria-label=${`${brightLuxLabel} (${areaName})`}
+                                        aria-invalid=${brightErr ? "true" : nothing}
+                                        aria-describedby=${brightErr ? luxErrId : nothing}
+                                        .value=${focusSafe(String(luxBright))}
+                                        @input=${() => {
+                                          if (store.fieldErrors[brightErrKey]) {
+                                            store.clearFieldError(brightErrKey);
+                                          }
+                                        }}
+                                        @change=${(ev: Event) => {
+                                          const el = ev.currentTarget as HTMLInputElement;
+                                          const v = Number(el.value);
+                                          if (!Number.isFinite(v) || v <= 0) {
+                                            el.value = String(luxBright);
+                                            store.setFieldError(
+                                              brightErrKey,
+                                              store.t("presence_sys.lux_bounds_error"),
+                                            );
+                                            return;
+                                          }
+                                          if (v <= luxDark) {
+                                            el.value = String(luxBright);
+                                            store.setFieldError(
+                                              brightErrKey,
+                                              store.t("presence_sys.lux_bounds_error"),
+                                            );
+                                            store.showToast(
+                                              store.t("presence_sys.lux_bounds_error"),
+                                              true,
+                                            );
+                                            return;
+                                          }
+                                          store.clearFieldError(darkErrKey);
+                                          store.clearFieldError(brightErrKey);
+                                          void store.groups.setAreaIlluminance(areaId, {
+                                            bright_lux: v,
+                                          });
+                                        }}
+                                      />
+                                    </label>
+                                    <button
+                                      type="button"
+                                      ?disabled=${store.groups.isCalibratingIlluminance(areaId)}
+                                      class="btn btn-secondary btn-compact"
+                                      @click=${() =>
+                                        void store.groups.calibrateAreaIlluminance(areaId)}
+                                    >
+                                      ${store.groups.isCalibratingIlluminance(areaId)
+                                        ? store.t("presence_sys.calibrating_lux")
+                                        : store.t("presence_sys.calibrate_lux_btn")}
+                                    </button>
+                                  </div>
+                                  ${luxBoundsErr
+                                    ? html`<span id=${luxErrId} class="field-error-text">
+                                        ${luxBoundsErr}
+                                      </span>`
+                                    : nothing}
+                                </div>`;
+                              })(),
                             })
                           : nothing}`
                     : nothing}
@@ -855,13 +909,27 @@ export function renderSystemPresenceView(store: StudioStore): TemplateResult {
               </p>`
             : nothing}
         ${otherAreas.length > 0
-          ? html`<details id="other-areas-presence-drawer" class="sub-collapsible">
+          ? html`<details
+              id="other-areas-presence-drawer"
+              ?open=${store.otherAreasPresenceOpen}
+              @toggle=${(ev: Event) => {
+                if (ev.target !== ev.currentTarget) return;
+                const isOpen = (ev.currentTarget as HTMLDetailsElement).open;
+                if (store.otherAreasPresenceOpen !== isOpen) {
+                  store.otherAreasPresenceOpen = isOpen;
+                  store.host.requestUpdate();
+                }
+              }}
+              class="sub-collapsible"
+            >
               <summary>
                 ${store.t("presence_sys.other_areas_drawer", { count: otherAreas.length })}
               </summary>
-              <div class="card-content stack">
-                ${repeat(otherAreas, (item) => item.areaId, renderAreaBox)}
-              </div>
+              ${store.otherAreasPresenceOpen
+                ? html`<div class="card-content stack">
+                    ${repeat(otherAreas, (item) => item.areaId, renderAreaBox)}
+                  </div>`
+                : nothing}
             </details>`
           : nothing}
       </div>`,
@@ -880,7 +948,9 @@ export function renderSystemPresenceView(store: StudioStore): TemplateResult {
             data?.catalog?.illuminance_sensors,
             calibratingKey,
             openFusionKey,
+            store.otherAreasPresenceOpen,
             areaHandoffKey,
+            luxErrorKey,
             surveyAreaSetKey,
             store.localeOverlay,
             localeKey,
@@ -1040,7 +1110,9 @@ export function renderSystemPresenceView(store: StudioStore): TemplateResult {
                         <button
                           id="btn-capture-area-signature"
                           type="button"
-                          ?disabled=${!activeSurveyDev || !targetAreaId}
+                          ?disabled=${!activeSurveyDev ||
+                          !targetAreaId ||
+                          store.isCommandPending("capture_ble_area_signature")}
                           @click=${() =>
                             void store.groups.captureBleAreaSignature(targetAreaId)}
                           class="btn btn-primary"
@@ -1109,7 +1181,13 @@ export function renderSystemPresenceView(store: StudioStore): TemplateResult {
                                 <span class="row-label">${areaTitle}</span>
                                 <span class="chip">${scannerBadge}</span>
                                 ${!row.area_name
-                                  ? html`<span class="chip chip-warning">${store.t("presence_sys.assign_area_in_ha")}</span>`
+                                  ? html`<button
+                                      type="button"
+                                      @click=${() => store.openHaPage("/config/devices/dashboard")}
+                                      class="btn btn-text btn-compact"
+                                    >
+                                      ${store.t("presence_sys.assign_area_in_ha")}
+                                    </button>`
                                   : nothing}
                                 ${isLowRate
                                   ? html`<span class="chip chip-warning">${store.t("presence_sys.low_rate_chip")}</span>`
@@ -1257,14 +1335,19 @@ export function renderSystemPresenceView(store: StudioStore): TemplateResult {
                         step="15"
                         .value=${focusSafe(String(sysCfg?.ble_away_timeout_s ?? 180))}
                         @change=${(ev: Event) => {
-                          const val = Number((ev.currentTarget as HTMLInputElement).value);
-                          if (Number.isFinite(val)) {
-                            store.entity.stageSystemSetting(
-                              "ble_away_timeout_s",
-                              Math.round(val),
-                              "sys-ble_away_timeout_s",
-                            );
+                          const el = ev.currentTarget as HTMLInputElement;
+                          const val = Number(el.value);
+                          if (!Number.isFinite(val)) {
+                            el.value = String(sysCfg?.ble_away_timeout_s ?? 180);
+                            return;
                           }
+                          const clamped = Math.max(30, Math.min(900, Math.round(val)));
+                          el.value = String(clamped);
+                          store.entity.stageSystemSetting(
+                            "ble_away_timeout_s",
+                            clamped,
+                            "sys-ble_away_timeout_s",
+                          );
                         }}
                       />`,
                     })}
@@ -1284,20 +1367,27 @@ export function renderSystemPresenceView(store: StudioStore): TemplateResult {
                         step=${isImperial ? "1" : "0.5"}
                         .value=${focusSafe(String(displayRadius))}
                         @change=${(ev: Event) => {
-                          const val = Number((ev.currentTarget as HTMLInputElement).value);
-                          if (Number.isFinite(val)) {
-                            const meters = isImperial
-                              ? Math.max(
-                                  2,
-                                  Math.min(50, Math.round((val / METERS_TO_FEET) * 100) / 100),
-                                )
-                              : val;
-                            store.entity.stageSystemSetting(
-                              "ble_max_radius_m",
-                              meters,
-                              "sys-ble_max_radius_m",
-                            );
+                          const el = ev.currentTarget as HTMLInputElement;
+                          const val = Number(el.value);
+                          if (!Number.isFinite(val)) {
+                            el.value = String(displayRadius);
+                            return;
                           }
+                          const meters = isImperial
+                            ? Math.max(
+                                2,
+                                Math.min(50, Math.round((val / METERS_TO_FEET) * 100) / 100),
+                              )
+                            : Math.max(2, Math.min(50, Math.round(val * 100) / 100));
+                          const clampedDisplay = isImperial
+                            ? Math.round(meters * METERS_TO_FEET * 10) / 10
+                            : meters;
+                          el.value = String(clampedDisplay);
+                          store.entity.stageSystemSetting(
+                            "ble_max_radius_m",
+                            meters,
+                            "sys-ble_max_radius_m",
+                          );
                         }}
                       />`,
                     })}
@@ -1317,20 +1407,27 @@ export function renderSystemPresenceView(store: StudioStore): TemplateResult {
                         step="0.5"
                         .value=${focusSafe(String(displayVel))}
                         @change=${(ev: Event) => {
-                          const val = Number((ev.currentTarget as HTMLInputElement).value);
-                          if (Number.isFinite(val)) {
-                            const mps = isImperial
-                              ? Math.max(
-                                  0.5,
-                                  Math.min(15, Math.round((val / METERS_TO_FEET) * 100) / 100),
-                                )
-                              : val;
-                            store.entity.stageSystemSetting(
-                              "ble_max_velocity_mps",
-                              mps,
-                              "sys-ble_max_velocity_mps",
-                            );
+                          const el = ev.currentTarget as HTMLInputElement;
+                          const val = Number(el.value);
+                          if (!Number.isFinite(val)) {
+                            el.value = String(displayVel);
+                            return;
                           }
+                          const mps = isImperial
+                            ? Math.max(
+                                0.5,
+                                Math.min(15, Math.round((val / METERS_TO_FEET) * 100) / 100),
+                              )
+                            : Math.max(0.5, Math.min(15, Math.round(val * 100) / 100));
+                          const clampedDisplay = isImperial
+                            ? Math.round(mps * METERS_TO_FEET * 10) / 10
+                            : mps;
+                          el.value = String(clampedDisplay);
+                          store.entity.stageSystemSetting(
+                            "ble_max_velocity_mps",
+                            mps,
+                            "sys-ble_max_velocity_mps",
+                          );
                         }}
                       />`,
                     })}
@@ -1346,14 +1443,19 @@ export function renderSystemPresenceView(store: StudioStore): TemplateResult {
                         step="0.1"
                         .value=${focusSafe(String(sysCfg?.ble_attenuation ?? 2.2))}
                         @change=${(ev: Event) => {
-                          const val = Number((ev.currentTarget as HTMLInputElement).value);
-                          if (Number.isFinite(val)) {
-                            store.entity.stageSystemSetting(
-                              "ble_attenuation",
-                              val,
-                              "sys-ble_attenuation",
-                            );
+                          const el = ev.currentTarget as HTMLInputElement;
+                          const val = Number(el.value);
+                          if (!Number.isFinite(val)) {
+                            el.value = String(sysCfg?.ble_attenuation ?? 2.2);
+                            return;
                           }
+                          const clamped = Math.max(1.5, Math.min(4.5, Math.round(val * 100) / 100));
+                          el.value = String(clamped);
+                          store.entity.stageSystemSetting(
+                            "ble_attenuation",
+                            clamped,
+                            "sys-ble_attenuation",
+                          );
                         }}
                       />`,
                     })}
