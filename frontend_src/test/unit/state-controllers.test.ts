@@ -591,7 +591,7 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
     assert.equal(store.currentViewId, "photos");
   });
 
-  it("constructs STUDIO_REV=86 WS payloads with snapshot-isolated saves and expected_config_rev", async () => {
+  it("constructs STUDIO_REV=87 WS payloads with snapshot-isolated saves and expected_config_rev", async () => {
     const { store, wsLog } = createHeadlessStore();
     store.applyRoute({ prefix: "/latter", path: "devices/sub_desk/overview" });
 
@@ -609,10 +609,10 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
         config: { do_not_disturb: true },
         expected_config_rev: 7,
       },
-      studio_rev: 86,
+      studio_rev: 87,
     });
 
-    // System setting save on System scope sends `subentry_id: null` + `expected_config_rev` + `studio_rev: 86`
+    // System setting save on System scope sends `subentry_id: null` + `expected_config_rev` + `studio_rev: 87`
     wsLog.length = 0;
     store.applyRoute({ prefix: "/latter", path: "system/presence" });
     store.entity.stageSystemSetting("ble_away_timeout_s", 240, undefined, 60_000);
@@ -626,7 +626,7 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
         config: { ble_away_timeout_s: 240 },
         expected_config_rev: 3,
       },
-      studio_rev: 86,
+      studio_rev: 87,
     });
     store.dismissToast();
 
@@ -1718,6 +1718,23 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
     assert.deepEqual(fallbackStore.state?.system_config?.volume_overrides, [
       { speaker: "remote.shield_tv", target: "number.avr_master" },
     ]);
+
+    // Uncapped >10 volume overrides, remotes, cameras, and >20 remote groups
+    const initialCams = fallbackStore.state?.system_config?.camera_entities?.length || 0;
+    for (let i = 0; i < 14; i += 1) {
+      addVolumeOverrideRowOp(fallbackStore);
+    }
+    assert.equal(fallbackStore.state?.system_config?.volume_overrides?.length, 15);
+    for (let i = 0; i < 15; i += 1) {
+      fallbackStore.entity.addStringListRow("remotes_list", `remote.tv_${i}`);
+      fallbackStore.entity.addStringListRow("camera_entities", `camera.cam_${i}`);
+    }
+    assert.equal(fallbackStore.state?.system_config?.remotes_list?.length, 15);
+    assert.equal(fallbackStore.state?.system_config?.camera_entities?.length, initialCams + 15);
+    for (let i = 0; i < 25; i += 1) {
+      fallbackStore.entity.addRemoteGroupRow();
+    }
+    assert.equal(fallbackStore.state?.system_config?.remote_groups?.length, 25);
   });
 
   it("always renders resolved_ma_player and ma_link_source on Device Audio without node_name guessing", () => {
@@ -3439,7 +3456,7 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
   });
 
   it("enforces System Photo Library upload contract, picker/collection pagination reset, crop bounds, and batch upload totalCount", async () => {
-    assert.equal(STUDIO_REV, 86);
+    assert.equal(STUDIO_REV, 87);
     const picker = emptyPhotoPickerModalState();
     assert.equal(picker.page, 1);
     assert.equal(picker.open, false);

@@ -44,6 +44,7 @@ from custom_components.latter.areas.telemetry import (
     _build_active_area_listener,
     bind_coordinator_area_listeners,
     build_area_context_payload,
+    build_home_hub_payload,
     get_area_climate_telemetry,
     get_area_climates_summary,
     get_available_home_categories,
@@ -1512,9 +1513,9 @@ async def test_areas_registry_curation_catalogs_and_sync_edges(hass: Any) -> Non
         == "intercom"
     )
 
-    # get_area_climates_summary (unavail skipped, hidden skipped, prefix stripped, capped at 6)
+    # get_area_climates_summary (unavail skipped, hidden skipped, prefix stripped, capped at 16)
     area_climates = get_area_climates_summary(hass, "office")
-    assert len(area_climates) == 6
+    assert len(area_climates) == 7
     assert area_climates[0][1] == "Zone 0"
 
     # areas/sync.py edge branches (lines 37, 40-46)
@@ -1544,12 +1545,12 @@ async def test_areas_telemetry_listeners_fallback_debounce_and_shortcuts(
     entry, _sys_obj, coord = await setup_latter_hub(hass)
     ensure_area(hass, "Empty Zone", area_id="empty_zone")
 
-    # 1. Broadcast phrases fallback when coordinator.broadcast_phrases is not a list/tuple (line 377)
-    coord.cached_area_payload = None
+    # 1. Broadcast phrases fallback when coordinator.broadcast_phrases is not a list/tuple
+    coord.cached_home_hub_payload = None
     with patch.object(
         type(coord), "broadcast_phrases", new_callable=PropertyMock, return_value=None
     ):
-        _name, attrs = build_area_context_payload(coord)
+        _name, attrs = build_home_hub_payload(coord)
     assert len(attrs["broadcast_phrases"]) == len(DEFAULT_BROADCAST_PHRASES)
 
     # 2. Explicit lux listener (_on_lux_or_sensor_event lines 619-623) isolated from AreaStateIndex
@@ -2039,5 +2040,113 @@ async def test_pinned_inspector_hydration_and_noop_shortcut_actions(
                 {"entity_id": "climate.main_zone", "action": "inspect"},
             )
             assert exec_mock.await_count == 0
+    finally:
+        assert await hass.config_entries.async_unload(entry.entry_id) is True
+
+
+async def test_uncapped_system_lists_and_domain_invalidation_isolation(
+    hass: Any, setup_latter_hub: Any
+) -> None:
+    """Verify raised System/Device caps (>10/20 legacy limits) and 3-domain invalidation isolation."""
+    from custom_components.latter.const import (
+        CONF_BROADCAST_PHRASES,
+        CONF_CAMERA_ENTITIES,
+        CONF_DOORBELL_REPLY_PHRASES,
+        CONF_GARAGE_ENTITIES,
+        CONF_LOCK_ENTITIES,
+        CONF_REMOTE_GROUPS,
+        CONF_REMOTES_LIST,
+        CONF_THERMOSTAT_ENTITIES,
+        CONF_VACUUM_ENTITIES,
+        CONF_VOLUME_OVERRIDES,
+    )
+    from custom_components.latter.studio.settings_cleaners import clean_system_settings
+
+    cleaned = clean_system_settings(
+        {
+            CONF_VOLUME_OVERRIDES: [
+                {"speaker": f"media_player.src_{i}", "target": f"media_player.avr_{i}"}
+                for i in range(25)
+            ],
+            CONF_REMOTES_LIST: [f"media_player.tv_{i}" for i in range(25)],
+            CONF_REMOTE_GROUPS: [
+                {"id": f"grp_{i}", "name": f"Group {i}", "remotes": [f"media_player.tv_{i}"]}
+                for i in range(25)
+            ],
+            CONF_CAMERA_ENTITIES: [f"camera.cam_{i}" for i in range(25)],
+            CONF_THERMOSTAT_ENTITIES: [f"climate.zone_{i}" for i in range(20)],
+            CONF_LOCK_ENTITIES: [f"lock.door_{i}" for i in range(20)],
+            CONF_GARAGE_ENTITIES: [f"cover.bay_{i}" for i in range(12)],
+            CONF_VACUUM_ENTITIES: [f"vacuum.bot_{i}" for i in range(12)],
+            CONF_BROADCAST_SPEAKERS: [f"media_player.spk_{i}" for i in range(25)],
+            CONF_BROADCAST_PHRASES: [f"Broadcast {i}" for i in range(20)],
+            CONF_DOORBELL_REPLY_PHRASES: [f"Reply {i}" for i in range(20)],
+        }
+    )
+    assert len(cleaned[CONF_VOLUME_OVERRIDES]) == 25
+    assert len(cleaned[CONF_REMOTES_LIST]) == 25
+    assert len(cleaned[CONF_REMOTE_GROUPS]) == 25
+    assert len(cleaned[CONF_CAMERA_ENTITIES]) == 25
+    assert len(cleaned[CONF_THERMOSTAT_ENTITIES]) == 20
+    assert len(cleaned[CONF_LOCK_ENTITIES]) == 20
+    assert len(cleaned[CONF_GARAGE_ENTITIES]) == 12
+    assert len(cleaned[CONF_VACUUM_ENTITIES]) == 12
+    assert len(cleaned[CONF_BROADCAST_SPEAKERS]) == 25
+    assert len(cleaned[CONF_BROADCAST_PHRASES]) == 20
+    assert len(cleaned[CONF_DOORBELL_REPLY_PHRASES]) == 20
+
+    entry, _sys_obj, coord = await setup_latter_hub(hass)
+    try:
+        global_cfg = get_global_config(hass)
+        global_cfg.update(cleaned)
+        for i in range(20):
+            hass.states.async_set(
+                f"climate.zone_{i}",
+                "heat",
+                {"friendly_name": f"Zone {i}", "temperature": 70, "current_temperature": 68.0},
+            )
+            hass.states.async_set(
+                f"lock.door_{i}", "locked", {"friendly_name": f"Door {i}"}
+            )
+        for i in range(12):
+            hass.states.async_set(
+                f"cover.bay_{i}", "closed", {"friendly_name": f"Bay {i}"}
+            )
+            hass.states.async_set(
+                f"vacuum.bot_{i}", "docked", {"friendly_name": f"Bot {i}"}
+            )
+        for i in range(25):
+            hass.states.async_set(
+                f"camera.cam_{i}", "idle", {"friendly_name": f"Cam {i}"}
+            )
+        await hass.async_block_till_done()
+
+        coord.invalidate_domains("area_context", "home_hub", "cameras")
+        _, area_attrs = coord.get_area_context_payload()
+        _, hub_attrs = coord.get_home_hub_payload()
+        _, cam_attrs = coord.get_cameras_payload()
+
+        assert len(area_attrs["payload"].split("\x1f")) == 30
+        assert len(hub_attrs["payload"].split("\x1f")) == 12
+        assert len(cam_attrs["payload"].split("\x1f")) == 9
+        assert len(hub_attrs["thermostats"]) == 20
+        assert len(hub_attrs["locks"]) == 20
+        assert len(hub_attrs["garages"]) == 12
+        assert len(hub_attrs["vacuums"]) == 12
+        assert len(hub_attrs["broadcast_phrases"]) == 20
+        assert len(cam_attrs["cameras_summary"]) == 25
+
+        # Changing a Home Hub lock invalidates `home_hub` without dirtying `area_context` or `cameras`
+        assert coord.cached_area_payload is not None
+        assert coord.cached_home_hub_payload is not None
+        assert coord.cached_cameras_payload is not None
+        bind_coordinator_area_listeners(coord)
+        hass.states.async_set(
+            "lock.door_0", "unlocked", {"friendly_name": "Door 0"}
+        )
+        await hass.async_block_till_done()
+        assert coord.cached_home_hub_payload is None
+        assert coord.cached_area_payload is not None
+        assert coord.cached_cameras_payload is not None
     finally:
         assert await hass.config_entries.async_unload(entry.entry_id) is True

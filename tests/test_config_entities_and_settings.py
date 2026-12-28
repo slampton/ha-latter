@@ -64,7 +64,7 @@ _TIER_B_ENTITIES: tuple[tuple[str, str], ...] = (
 
 
 def test_normalize_screensaver_brightness_and_doorbell_phrases_cleaners() -> None:
-    """Verify screensaver_brightness clamping and doorbell_reply_phrases max-6 cleaning."""
+    """Verify screensaver_brightness clamping and doorbell_reply_phrases max-32 cleaning."""
     assert normalize_screensaver_brightness(0) == 0
     assert normalize_screensaver_brightness(-5) == 0
     assert normalize_screensaver_brightness(1) == 1
@@ -78,19 +78,14 @@ def test_normalize_screensaver_brightness_and_doorbell_phrases_cleaners() -> Non
                 "  Be right out! ",
                 "",
                 "Be right out!",
-                "Drop at porch",
-                "Third",
-                "Fourth",
-                "Fifth",
-                "Sixth",
-                "Seventh should truncate",
+                *(f"Phrase {i}" for i in range(1, 35)),
             ]
         }
     )
     phrases = cleaned[CONF_DOORBELL_REPLY_PHRASES]
-    assert len(phrases) == 6
+    assert len(phrases) == 32
     assert phrases[0] == "Be right out!"
-    assert phrases[-1] == "Sixth"
+    assert phrases[-1] == "Phrase 31"
 
     default_view = system_settings_view({})
     assert default_view["doorbell_reply_phrases"] == list(DEFAULT_DOORBELL_REPLY_PHRASES)
@@ -343,7 +338,7 @@ async def test_dnd_allow_critical_and_doorbell_reply_phrases_wire_and_backup(
     _entry, _sys_obj, coord = await setup_latter_hub(hass)
     conn = make_ws_connection(hass)
 
-    # Save custom doorbell reply phrases and verify area_context[43] + backup export/restore
+    # Save custom doorbell reply phrases and verify cameras[7] + backup export/restore
     custom_phrases = ["Coming right out!", "Leave on bench"]
     await call_ws(
         hass,
@@ -357,12 +352,12 @@ async def test_dnd_allow_critical_and_doorbell_reply_phrases_wire_and_backup(
     assert conn.errors == []
     assert get_global_config(hass)[CONF_DOORBELL_REPLY_PHRASES] == custom_phrases
 
-    coord.cached_area_payload = None
-    _st, area_attrs = coord.get_area_context_payload()
-    wire = area_attrs["payload"].split("\x1f")
-    assert len(wire) == 45
-    assert "Coming right out!" in wire[43]
-    assert "Leave on bench" in wire[43]
+    coord.cached_cameras_payload = None
+    _st, cam_attrs = coord.get_cameras_payload()
+    wire = cam_attrs["payload"].split("\x1f")
+    assert len(wire) == 9
+    assert "Coming right out!" in wire[7]
+    assert "Leave on bench" in wire[7]
 
     bundle = build_backup_bundle(hass, "system", [coord])
     assert bundle["global_config"][CONF_DOORBELL_REPLY_PHRASES] == custom_phrases

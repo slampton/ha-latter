@@ -1,4 +1,4 @@
-"""Home Hub summaries, `area_context` Protocol v1 payload builder, and coordinator Area listeners."""
+"""Home Hub summaries, `area_context`/`home_hub`/`cameras` Protocol v1 builders, and Area listeners."""
 
 from __future__ import annotations
 
@@ -78,6 +78,8 @@ from .registry import (
 __all__ = [
     "bind_coordinator_area_listeners",
     "build_area_context_payload",
+    "build_cameras_payload",
+    "build_home_hub_payload",
     "get_area_climate_telemetry",
     "get_area_climates_summary",
     "get_available_home_categories",
@@ -465,6 +467,109 @@ def _build_cameras_summary(coordinator: Any) -> ProtoRecords:
     return camera_records(rows)
 
 
+def build_home_hub_payload(coordinator: Any) -> tuple[str, dict[str, Any]]:
+    """Compute state and attributes for Protocol v1 `home_hub`."""
+    now_m = time.monotonic()
+    cached = coordinator.cached_home_hub_payload
+    if cached is not None and (now_m - cached[0]) < _AREA_CACHE_TTL_S:
+        cached_payload: tuple[str, dict[str, Any]] = cached[1]
+        return cached_payload
+
+    alarm_info = get_home_alarm_summary(
+        coordinator.hass, coordinator.get_opt(CONF_ALARM_ENTITY)
+    )
+    hub_info = get_home_hub_summary(
+        coordinator.hass,
+        thermostat_entities=coordinator.thermostat_entities,
+        lock_entities=coordinator.lock_entities,
+        garage_entities=coordinator.garage_entities,
+        vacuum_entities=coordinator.vacuum_entities,
+    )
+    alarm_caps = int(alarm_info.get("alarm_caps") or 0)
+    avail_home_cats = get_available_home_categories(
+        alarm_info,
+        hub_info,
+        home_categories=coordinator.home_categories_csv,
+        coordinator=coordinator,
+        hass=coordinator.hass,
+    )
+    broadcast_phrases = _build_broadcast_phrases_summary(coordinator)
+    hh_attrs: dict[str, Any] = {
+        "home_categories": avail_home_cats,
+        "alarm_entity": alarm_info["entity_id"],
+        "alarm_state": alarm_info["state"],
+        "alarm_caps": alarm_caps,
+        "thermostats": hub_info["thermostats"],
+        "thermostats_summary": hub_info["thermostats_summary"],
+        "locks": hub_info["locks"],
+        "locks_summary": hub_info["locks_summary"],
+        "garages": hub_info["garages"],
+        "garages_summary": hub_info["garages_summary"],
+        "vacuums": hub_info["vacuums"],
+        "vacuums_summary": hub_info["vacuums_summary"],
+        "broadcast_phrases": broadcast_phrases,
+    }
+    hh_rev, hh_payload = coordinator.pack_domain_payload(
+        "home_hub",
+        hh_attrs["home_categories"],
+        hh_attrs["alarm_entity"],
+        hh_attrs["alarm_state"],
+        alarm_caps,
+        hh_attrs["thermostats_summary"],
+        hh_attrs["locks_summary"],
+        hh_attrs["garages_summary"],
+        hh_attrs["vacuums_summary"],
+        broadcast_phrases,
+    )
+    hh_attrs["rev"] = hh_rev
+    hh_attrs["payload"] = hh_payload
+    res = (avail_home_cats or "unconfigured", hh_attrs)
+    coordinator.cached_home_hub_payload = (time.monotonic(), res)
+    return res
+
+
+def build_cameras_payload(coordinator: Any) -> tuple[str, dict[str, Any]]:
+    """Compute state and attributes for Protocol v1 `cameras`."""
+    now_m = time.monotonic()
+    cached = coordinator.cached_cameras_payload
+    if cached is not None and (now_m - cached[0]) < _AREA_CACHE_TTL_S:
+        cached_payload: tuple[str, dict[str, Any]] = cached[1]
+        return cached_payload
+
+    active_cam = coordinator.active_carousel_camera or coordinator.camera_entity
+    camera_snapshot_url = (
+        coordinator.build_camera_allowlist_snapshot_url(active_cam)
+        if active_cam
+        else ""
+    )
+    camera_stream_url = coordinator.build_camera_stream_url()
+    cameras_summary = _build_cameras_summary(coordinator)
+    doorbell_reply_phrases = _build_doorbell_reply_phrases_summary(coordinator)
+    screensaver_cameras = coordinator.build_screensaver_cameras_wire()
+    cam_attrs: dict[str, Any] = {
+        "camera_snapshot_url": camera_snapshot_url,
+        "camera_stream_url": camera_stream_url,
+        "cameras_summary": cameras_summary,
+        "doorbell_talk_state": coordinator.doorbell_talk_state,
+        "doorbell_reply_phrases": doorbell_reply_phrases,
+        "screensaver_cameras": screensaver_cameras,
+    }
+    cam_rev, cam_payload = coordinator.pack_domain_payload(
+        "cameras",
+        camera_snapshot_url,
+        camera_stream_url,
+        cameras_summary,
+        coordinator.doorbell_talk_state,
+        doorbell_reply_phrases,
+        screensaver_cameras,
+    )
+    cam_attrs["rev"] = cam_rev
+    cam_attrs["payload"] = cam_payload
+    res = (str(len(cameras_summary)), cam_attrs)
+    coordinator.cached_cameras_payload = (time.monotonic(), res)
+    return res
+
+
 def build_area_context_payload(coordinator: Any) -> tuple[str, dict[str, Any]]:
     """Compute state and attributes for Protocol v1 `area_context`."""
     now_m = time.monotonic()
@@ -514,39 +619,14 @@ def build_area_context_payload(coordinator: Any) -> tuple[str, dict[str, Any]]:
     coordinator.last_ambient_light = eff_ambient
     area_ambient_wire = eff_ambient[2]
 
-    alarm_info = get_home_alarm_summary(
-        coordinator.hass, coordinator.get_opt(CONF_ALARM_ENTITY)
-    )
-    hub_info = get_home_hub_summary(
-        coordinator.hass,
-        thermostat_entities=coordinator.thermostat_entities,
-        lock_entities=coordinator.lock_entities,
-        garage_entities=coordinator.garage_entities,
-        vacuum_entities=coordinator.vacuum_entities,
-    )
     area_climates_summary = get_area_climates_summary(
         coordinator.hass, eff_area_id or None, coordinator.local_speaker
     )
-    active_cam = coordinator.active_carousel_camera or coordinator.camera_entity
-    camera_snapshot_url = (
-        coordinator.build_camera_allowlist_snapshot_url(active_cam)
-        if active_cam
-        else ""
-    )
-    camera_stream_url = coordinator.build_camera_stream_url()
     alert_camera_entity = (
         coordinator.alert_camera_entity if coordinator.alert_id else ""
     )
 
     eff_pin_policy = coordinator.security_pin_policy
-    alarm_caps = int(alarm_info.get("alarm_caps") or 0)
-    avail_home_cats = get_available_home_categories(
-        alarm_info,
-        hub_info,
-        home_categories=coordinator.home_categories_csv,
-        coordinator=coordinator,
-        hass=coordinator.hass,
-    )
     local_tz_info, world_clocks_summary = build_time_zone_payloads(
         getattr(coordinator.hass.config, "time_zone", None),
         str(coordinator.get_opt(CONF_WORLD_CLOCKS, "") or ""),
@@ -561,32 +641,13 @@ def build_area_context_payload(coordinator: Any) -> tuple[str, dict[str, Any]]:
         "activity_card": coordinator.activity_card_enabled,
         "activity_sources": coordinator.activity_sources_csv,
         "security_pin_policy": eff_pin_policy,
-        "home_categories": avail_home_cats,
         "wallpaper_url": coordinator.build_wallpaper_url(),
         "available_domains": avail_domains,
         "area_temp": climate_telemetry["temperature"],
         "area_humidity": climate_telemetry["humidity"],
         "lights_on": lights_on,
         "covers_open": covers_open,
-        "alarm_entity": alarm_info["entity_id"],
-        "alarm_state": alarm_info["state"],
-        "alarm_caps": alarm_caps,
-        "thermostats": hub_info["thermostats"],
-        "thermostats_summary": hub_info["thermostats_summary"],
-        "locks": hub_info["locks"],
-        "locks_summary": hub_info["locks_summary"],
-        "garages": hub_info["garages"],
-        "garages_summary": hub_info["garages_summary"],
-        "vacuums": hub_info["vacuums"],
-        "vacuums_summary": hub_info["vacuums_summary"],
         "area_climates_summary": area_climates_summary,
-        "camera_snapshot_url": camera_snapshot_url,
-        "camera_stream_url": camera_stream_url,
-        "cameras_summary": _build_cameras_summary(coordinator),
-        "doorbell_talk_state": coordinator.doorbell_talk_state,
-        "broadcast_phrases": _build_broadcast_phrases_summary(coordinator),
-        "doorbell_reply_phrases": _build_doorbell_reply_phrases_summary(coordinator),
-        "screensaver_cameras": coordinator.build_screensaver_cameras_wire(),
         "alert_id": coordinator.alert_id,
         "alert_title": coordinator.alert_title,
         "alert_message": coordinator.alert_message,
@@ -617,17 +678,7 @@ def build_area_context_payload(coordinator: Any) -> tuple[str, dict[str, Any]]:
         area_attrs["area_humidity"],
         lights_on,
         covers_open,
-        area_attrs["alarm_entity"],
-        area_attrs["alarm_state"],
-        area_attrs["thermostats_summary"],
-        area_attrs["locks_summary"],
-        area_attrs["garages_summary"],
-        area_attrs["vacuums_summary"],
         area_attrs["area_climates_summary"],
-        area_attrs["camera_snapshot_url"],
-        area_attrs["cameras_summary"],
-        area_attrs["doorbell_talk_state"],
-        area_attrs["broadcast_phrases"],
         *(
             (
                 coordinator.alert_id,
@@ -637,25 +688,20 @@ def build_area_context_payload(coordinator: Any) -> tuple[str, dict[str, Any]]:
                 coordinator.alert_duration,
                 1 if coordinator.alert_chime else 0,
                 coordinator.alert_camera_url,
+                alert_camera_entity,
             )
             if coordinator.alert_id
-            else (0, "", "", "", None, None, "")
+            else (0, "", "", "", None, None, "", "")
         ),
         *activity_payload(
             coordinator.activity_card_enabled, coordinator.activity_sources_csv
         ),
         eff_pin_policy,
-        area_attrs["home_categories"],
         area_icon,
         local_tz_info,
         world_clocks_summary,
-        alarm_caps,
-        camera_stream_url,
-        alert_camera_entity,
         area_attrs["screensaver_photo_url"],
         area_ambient_wire,
-        area_attrs["doorbell_reply_phrases"],
-        area_attrs["screensaver_cameras"],
     )
     area_attrs["rev"] = area_rev
     area_attrs["payload"] = area_payload
@@ -813,8 +859,7 @@ def bind_coordinator_area_listeners(coordinator: Any) -> None:
             tracked_hub.append(cand)
     @callback
     def _on_hub_entity_event(_event: Event[EventStateChangedData]) -> None:
-        coordinator.invalidate_domains("area_context")
-        coordinator.async_notify_listeners()
+        coordinator.invalidate_domains("home_hub")
 
     alarm_unsub: Callable[[], None] | None = (
         async_track_state_change_event(

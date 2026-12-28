@@ -562,12 +562,20 @@ class TestHypothesisProtocolAndSecurityFuzz(unittest.TestCase):
         )
 
         packer = protocol_codec.DomainPayloadPacker(epoch=123456)
-        padded_area = [*subfields, *([""] * (42 - len(subfields)))]
+        padded_area = [*subfields, *([""] * (27 - len(subfields)))]
         _rev, frame = packer.pack("area_context", *padded_area)
         wire_fields = frame.split(protocol_codec.FIELD_SEP)
-        self.assertEqual(len(wire_fields), 3 + 42)
+        self.assertEqual(len(wire_fields), 3 + 27)
         for sf in wire_fields[3:]:
             self.assertIsNone(_UNSAFE_CTRL_RE.search(sf))
+
+        padded_hh = [*subfields, *([""] * (9 - len(subfields)))]
+        _rev_hh, frame_hh = packer.pack("home_hub", *padded_hh)
+        self.assertEqual(len(frame_hh.split(protocol_codec.FIELD_SEP)), 3 + 9)
+
+        padded_cam = [*subfields[:6], *([""] * (6 - min(6, len(subfields))))]
+        _rev_cam, frame_cam = packer.pack("cameras", *padded_cam)
+        self.assertEqual(len(frame_cam.split(protocol_codec.FIELD_SEP)), 3 + 6)
 
         encoded_recs = protocol_codec.encode_proto_records(records)
         rec_slices = encoded_recs.split(protocol_codec.RECORD_SEP)

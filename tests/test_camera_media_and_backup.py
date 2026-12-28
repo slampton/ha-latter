@@ -176,8 +176,8 @@ async def test_p0_1_configured_unlock_entity_requires_pin_on_rpc(
     hass: Any, setup_latter_hub: Any
 ) -> None:
     """Configured garage_entities & camera_configs[*].unlock_entity require perimeter PIN."""
-    assert STUDIO_REV == 86
-    assert MIN_FIRMWARE_CORE_REV == 2026122603
+    assert STUDIO_REV == 87
+    assert MIN_FIRMWARE_CORE_REV == 2026122801
     assert (
         is_sensitive_perimeter_action(
             "switch",
@@ -1158,9 +1158,9 @@ async def test_camera_view_screensaver_contract_and_wire_encoding(
             }
         )
         assert coord.build_screensaver_cameras_wire() == "camera.back|camera.garage,camera.front"
-        _area_name, area_attrs = coord.get_area_context_payload()
-        fields = str(area_attrs["payload"]).split("\x1f")
-        assert len(fields) == 45
-        assert fields[44] == "camera.back|camera.garage,camera.front"
+        _cam_st, cam_attrs = coord.get_cameras_payload()
+        fields = str(cam_attrs["payload"]).split("\x1f")
+        assert len(fields) == 9
+        assert fields[8] == "camera.back|camera.garage,camera.front"
     finally:
         assert await hass.config_entries.async_unload(entry.entry_id) is True

@@ -334,7 +334,7 @@ export const EN_STRINGS = {
   "shared.calendar_aria": "Calendar",
   "shared.remove_calendar": "Remove calendar",
   "shared.cameras_subtitle":
-    "Up to 10 cameras. Doorbell ring sensors wake displays automatically with listen audio and push-to-talk spoken replies.",
+    "Doorbell ring sensors wake displays automatically with listen audio and push-to-talk spoken replies.",
   "shared.test_door_speaker_link": "Test door speaker",
   "shared.camera_primary_hint":
     "Used for notifications with a camera snapshot and doorbell reply tests.",
@@ -402,7 +402,7 @@ export const EN_STRINGS = {
 
   // System -> Media & remotes
   "remotes.controls_subtitle":
-    "Up to 10 TV, streamer, or receiver entities controlled from the Remote screen.",
+    "TV, streamer, or receiver entities controlled from the Remote screen.",
   "remotes.add_remote": "Add remote",
   "remotes.choose_remote": "— Choose a remote or media player —",
   "remotes.empty_remotes": "No remote controls configured yet.",
@@ -1940,7 +1940,6 @@ export const EN_STRINGS = {
   "groups.copied_to_baseline": "Copied Device settings into group baseline",
   "groups.copy_to_baseline_failed": "Could not copy Device settings",
   "lists.max_entries_reached": "Maximum of {cap} entries reached",
-  "lists.max_volume_overrides": "Maximum of 10 volume overrides reached",
   "photo_upload.upload_failed": "Photo upload failed",
   "photos.update_photo_failed": "Could not update photo",
   "photos.create_collection_failed": "Could not create collection",

@@ -24,8 +24,8 @@ Shared entities, remotes, colors, ignored discoveries, and overrides live in `.s
 ### Shared entities
 | Card | What It Controls |
 | :--- | :--- |
-| **Home hub & weather** | Weather provider, security alarm panel, and multi-entity **Thermostat zones** (up to 8), **Door locks** (up to 8), **Garage doors** (up to 6, filtered to garage `cover.*` entities), and **Robot vacuums** (up to 6) with searchable entity comboboxes, drag/keyboard reordering, and inline Area chips powering **Sky & weather**, **Home hub**, and **Area control**. |
-| **Cameras & doorbell audio** | Up to 10 cameras (with per-camera **Configure** for display labels, ring/talk/listen/reply/unlock bindings, live capability chips, and on-demand `600 s` HMAC-signed **Preview** via `mint_camera_preview_url`, working even on 0-display hubs) for the on-device camera view and doorbell popups, **Doorbell audio filter** (*Strong*, *Light*, *Off*), and up to 6 sortable **Doorbell quick replies** synced to all displays. |
+| **Home hub & weather** | Weather provider, security alarm panel, and multi-entity **Thermostat zones** (up to 32), **Door locks** (up to 32), **Garage doors** (up to 16, filtered to garage `cover.*` entities), and **Robot vacuums** (up to 16) with searchable entity comboboxes, drag/keyboard reordering, and inline Area chips powering **Sky & weather**, **Home hub**, and **Area control**. |
+| **Cameras & doorbell audio** | Cameras (up to 128 System inventory, up to 64 visible per Device, with per-camera **Configure** for display labels, ring/talk/listen/reply/unlock bindings, live capability chips, and on-demand `600 s` HMAC-signed **Preview** via `mint_camera_preview_url`, working even on 0-display hubs) for the on-device camera view and doorbell popups, **Doorbell audio filter** (*Strong*, *Light*, *Off*), and up to 32 sortable **Doorbell quick replies** synced to all displays. |
 | **Calendars** | Home Assistant calendars merged and deduplicated into the on-device agenda (up to 128 structured events across the lookahead window, plus local event creation & deletion on writable calendars). |
 | **Custom colors** | Up to 24 shared swatch colors available to any Device whose **Accent color** is **Custom**. |
 
@@ -35,7 +35,7 @@ Dedicated full-width **Photo library** managing the **7 built-in defaults** (the
 - **Collections, search & crop editor:** virtual + user collections with inline Rename/Delete, live search, `36`/page pagination, **Select** bulk actions, and click-to-edit **Photo editor & crop** modal feeding both **Wallpapers** and the *Photo frame* **Screensaver**.
 
 ### Media & remotes
-- **Remote controls:** up to 10 TVs, streaming boxes, and AV receivers (auto-pairing sibling `remote.*` and `media_player.*` entities, with native key maps for Android TV, Fire TV, Bravia, Apple TV, LG webOS, and Denon/Marantz).
+- **Remote controls:** TVs, streaming boxes, and AV receivers (up to 128 System inventory, up to 64 active per Device; auto-pairing sibling `remote.*` and `media_player.*` entities, with native key maps for Android TV, Fire TV, Bravia, Apple TV, LG webOS, and Denon/Marantz).
 - **Remote control groups:** named remote sets bound to Home Assistant Areas or assigned per Device from **Overview → Assignments** or **Interface → App Dock → Remote → Configure**.
 - **Speaker volume overrides:** routes volume changes for any speaker to an AV receiver `media_player` or amplifier `number` / `input_number` entity.
 

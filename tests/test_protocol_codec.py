@@ -34,7 +34,9 @@ class TestProtocolV1Contract(unittest.TestCase):
     def test_domain_field_counts_and_contiguous_indices(self) -> None:
         """Every Protocol v1 domain must have contiguous 3..COUNT-1 indices matching expected counts."""
         expected_counts = {
-            "area_context": 42,
+            "area_context": 27,
+            "home_hub": 9,
+            "cameras": 6,
             "active_media": 21,
             "remote_config": 9,
             "weather_forecast": 15,
@@ -282,13 +284,13 @@ class TestRecordsFields(unittest.TestCase):
         self.assertEqual(
             records_fields,
             {
-                ("area_context", "cameras_summary"),
-                ("area_context", "broadcast_phrases"),
-                ("area_context", "doorbell_reply_phrases"),
-                ("area_context", "thermostats_summary"),
-                ("area_context", "locks_summary"),
-                ("area_context", "garages_summary"),
-                ("area_context", "vacuums_summary"),
+                ("cameras", "cameras_summary"),
+                ("cameras", "doorbell_reply_phrases"),
+                ("home_hub", "broadcast_phrases"),
+                ("home_hub", "thermostats_summary"),
+                ("home_hub", "locks_summary"),
+                ("home_hub", "garages_summary"),
+                ("home_hub", "vacuums_summary"),
                 ("area_context", "area_climates_summary"),
                 ("remote_config", "slots_summary"),
                 ("weather_forecast", "forecast_5d"),
@@ -323,7 +325,7 @@ class TestRecordsFields(unittest.TestCase):
 
     def test_cameras(self) -> None:
         self.assertEqual(
-            self.layout("area_context", "cameras_summary"),
+            self.layout("cameras", "cameras_summary"),
             ["entity_id", "name", "area_id", "caps", "unlock_entity"],
         )
         recs = self.p.camera_records(
@@ -346,8 +348,9 @@ class TestRecordsFields(unittest.TestCase):
         self.assertEqual(recs[1][3], "1")
         self.assertEqual(recs[1][4], "")
         self.assertEqual(self.p.encode_proto_records(recs).count("\x1e"), 1)
-        many = [{"entity_id": f"camera.c{i}", "name": "c", "area_id": "", "caps": 0} for i in range(15)]
+        many = [{"entity_id": f"camera.c{i}", "name": "c", "area_id": "", "caps": 0} for i in range(70)]
         self.assertEqual(len(self.p.camera_records(many)), self.p.CAMERAS_MAX_RECORDS)
+        self.assertEqual(self.p.CAMERAS_MAX_RECORDS, 64)
         self.assertEqual(self.p.encode_proto_records(self.p.camera_records([])), "")
 
     def test_broadcast_phrases(self) -> None:
@@ -365,20 +368,21 @@ class TestRecordsFields(unittest.TestCase):
             [("Dinner is ready",), ("Come upstairs",), ("A" * self.p.BROADCAST_PHRASE_MAX_LEN,)],
         )
         self.assertEqual(
-            len(self.p.broadcast_phrase_records([f"Phrase {i}" for i in range(20)])),
+            len(self.p.broadcast_phrase_records([f"Phrase {i}" for i in range(40)])),
             self.p.BROADCAST_PHRASES_MAX_RECORDS,
         )
+        self.assertEqual(self.p.BROADCAST_PHRASES_MAX_RECORDS, 32)
         self.assertEqual(self.p.encode_proto_records(self.p.broadcast_phrase_records([])), "")
 
     def test_home_hub_and_area_climate_records(self) -> None:
         self.assertEqual(
-            self.layout("area_context", "thermostats_summary"),
+            self.layout("home_hub", "thermostats_summary"),
             ["entity_id", "name", "area_id", "state", "target_temp", "current_temp", "caps"],
         )
-        self.assertEqual(self.layout("area_context", "locks_summary"), ["entity_id", "name", "area_id", "state"])
-        self.assertEqual(self.layout("area_context", "garages_summary"), ["entity_id", "name", "area_id", "state"])
+        self.assertEqual(self.layout("home_hub", "locks_summary"), ["entity_id", "name", "area_id", "state"])
+        self.assertEqual(self.layout("home_hub", "garages_summary"), ["entity_id", "name", "area_id", "state"])
         self.assertEqual(
-            self.layout("area_context", "vacuums_summary"),
+            self.layout("home_hub", "vacuums_summary"),
             ["entity_id", "name", "area_id", "state", "caps"],
         )
         self.assertEqual(

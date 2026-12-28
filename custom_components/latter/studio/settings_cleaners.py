@@ -191,13 +191,18 @@ DEVICE_SETTING_KEYS: Final[tuple[str, ...]] = (
 
 PHOTO_POOL_MODES: Final[tuple[str, ...]] = ("off", "single", "collection", "custom")
 MAX_PHOTO_POOL_IDS: Final = 200
-MAX_LIST_ITEMS: Final = 10
-MAX_THERMOSTATS: Final = 8
-MAX_LOCKS: Final = 8
-MAX_GARAGES: Final = 6
-MAX_VACUUMS: Final = 6
-MAX_BROADCAST_SPEAKERS: Final = 32
-MAX_BROADCAST_PHRASES: Final = 12
+MAX_CAMERAS: Final = 128
+MAX_DEVICE_VISIBLE_CAMERAS: Final = 64
+MAX_REMOTES: Final = 128
+MAX_REMOTE_GROUPS: Final = 128
+MAX_REMOTE_GROUP_REMOTES: Final = 64
+MAX_VOLUME_OVERRIDES: Final = 128
+MAX_THERMOSTATS: Final = 32
+MAX_LOCKS: Final = 32
+MAX_GARAGES: Final = 16
+MAX_VACUUMS: Final = 16
+MAX_BROADCAST_SPEAKERS: Final = 128
+MAX_BROADCAST_PHRASES: Final = 32
 MAX_AREA_PINNED_ENTITIES: Final = 24
 _AREA_PINNED_DOMAINS: Final[tuple[str, ...]] = (
     "scene",
@@ -210,11 +215,10 @@ _AREA_PINNED_DOMAINS: Final[tuple[str, ...]] = (
     "media_player",
 )
 MAX_BROADCAST_PHRASE_LEN: Final = 64
-MAX_DOORBELL_REPLY_PHRASES: Final = 6
+MAX_DOORBELL_REPLY_PHRASES: Final = 32
 MAX_DOORBELL_REPLY_PHRASE_LEN: Final = 64
 MAX_CALENDARS: Final = 8
 MAX_CUSTOM_COLORS: Final = 24
-MAX_REMOTE_GROUPS: Final = 20
 MAX_REMOTE_GROUP_NAME_LEN: Final = 64
 MAX_CUSTOM_COLOR_NAME_LEN: Final = 48
 MAX_ANNOUNCE_TITLE_LEN: Final = 64
@@ -383,7 +387,7 @@ def _camera_configs(val: object, *, strict: bool = False) -> dict[str, CameraCon
             raise SettingsScopeError("camera_configs must be a mapping keyed by camera entity ID")
         return {}
     out: dict[str, CameraConfigEntryDict] = {}
-    for raw_key, raw_entry in list(val.items())[:MAX_LIST_ITEMS]:
+    for raw_key, raw_entry in list(val.items())[:MAX_CAMERAS]:
         cam_id = clean_entity_id(raw_key, ("camera",), strict=strict, label="camera_configs")
         if not cam_id:
             continue
@@ -400,7 +404,7 @@ def _remotes_list(val: object, *, strict: bool = False) -> list[str]:
     return _clean_entity_id_list(
         val,
         ("media_player", "remote"),
-        MAX_LIST_ITEMS,
+        MAX_REMOTES,
         strict=strict,
         label="remotes_list",
     )
@@ -430,7 +434,7 @@ def _volume_overrides(val: object, *, strict: bool = False) -> list[VolumeOverri
             )
             if spk and tgt:
                 out.append({"speaker": spk, "target": tgt})
-    return out[:MAX_LIST_ITEMS]
+    return out[:MAX_VOLUME_OVERRIDES]
 
 
 def _remote_groups(val: object, *, strict: bool = False) -> list[RemoteGroupDict]:
@@ -469,7 +473,7 @@ def _remote_groups(val: object, *, strict: bool = False) -> list[RemoteGroupDict
                 "remotes": _clean_entity_id_list(
                     item.get("remotes") if "remotes" in item else [],
                     ("media_player", "remote"),
-                    MAX_LIST_ITEMS,
+                    MAX_REMOTE_GROUP_REMOTES,
                     strict=strict,
                     label=f"remote_groups[{gid}].remotes",
                 ),
@@ -774,7 +778,7 @@ _SYSTEM_DOMAIN_LIST_SPECS: Final[tuple[tuple[str, str, int], ...]] = (
     ("garage_entities", "cover", MAX_GARAGES),
     ("vacuum_entities", "vacuum", MAX_VACUUMS),
     ("broadcast_speakers", "media_player", MAX_BROADCAST_SPEAKERS),
-    ("camera_entities", "camera", MAX_LIST_ITEMS),
+    ("camera_entities", "camera", MAX_CAMERAS),
     ("calendar_entities", "calendar", MAX_CALENDARS),
 )
 
@@ -1186,8 +1190,8 @@ def _clean_device_lists_and_shortcuts(incoming: Mapping[str, object], out: dict[
 
     for key, domain, limit in (
         ("broadcast_speaker_entities", "media_player", MAX_BROADCAST_SPEAKERS),
-        ("camera_visible_entities", "camera", MAX_LIST_ITEMS),
-        ("camera_carousel_entities", "camera", MAX_LIST_ITEMS),
+        ("camera_visible_entities", "camera", MAX_DEVICE_VISIBLE_CAMERAS),
+        ("camera_carousel_entities", "camera", MAX_DEVICE_VISIBLE_CAMERAS),
         ("screensaver_camera_grid_entities", "camera", 4),
     ):
         if key in incoming:
@@ -1369,7 +1373,7 @@ def system_settings_view(global_cfg: Mapping[str, object]) -> SystemSettingsView
             if "doorbell_reply_phrases" in global_cfg
             else list(DEFAULT_DOORBELL_REPLY_PHRASES)
         ),
-        "camera_entities": _safe_domain_entity_list(global_cfg.get("camera_entities"), "camera", MAX_LIST_ITEMS),
+        "camera_entities": _safe_domain_entity_list(global_cfg.get("camera_entities"), "camera", MAX_CAMERAS),
         "camera_configs": _camera_configs(global_cfg.get("camera_configs")),
         "remotes_list": _remotes_list(global_cfg.get("remotes_list")),
         "remote_groups": _remote_groups(global_cfg.get("remote_groups")),

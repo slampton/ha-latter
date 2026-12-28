@@ -64,19 +64,19 @@ _MONTH_ABBR: Final[tuple[str, ...]] = (
 )
 HA_ABSENT_STATES: Final[frozenset[str]] = frozenset({"", "unknown", "unavailable"})
 
-CAMERAS_MAX_RECORDS: Final = 10
+CAMERAS_MAX_RECORDS: Final = 64
 CAMERA_NAME_MAX: Final = 32
 HUB_ENTITY_NAME_MAX: Final = 32
-THERMOSTATS_MAX_RECORDS: Final = 8
-LOCKS_MAX_RECORDS: Final = 8
-GARAGES_MAX_RECORDS: Final = 6
-VACUUMS_MAX_RECORDS: Final = 6
-AREA_CLIMATES_MAX_RECORDS: Final = 6
-BROADCAST_PHRASES_MAX_RECORDS: Final = 12
+THERMOSTATS_MAX_RECORDS: Final = 32
+LOCKS_MAX_RECORDS: Final = 32
+GARAGES_MAX_RECORDS: Final = 16
+VACUUMS_MAX_RECORDS: Final = 16
+AREA_CLIMATES_MAX_RECORDS: Final = 16
+BROADCAST_PHRASES_MAX_RECORDS: Final = 32
 BROADCAST_PHRASE_MAX_LEN: Final = 64
-DOORBELL_REPLY_PHRASES_MAX_RECORDS: Final = 6
+DOORBELL_REPLY_PHRASES_MAX_RECORDS: Final = 32
 DOORBELL_REPLY_PHRASE_MAX_LEN: Final = 64
-REMOTE_MAX_RECORDS: Final = 10
+REMOTE_MAX_RECORDS: Final = 64
 REMOTE_LABEL_MAX: Final = 32
 REMOTE_KINDS: Final[tuple[str, ...]] = ("remote", "media_player")
 FORECAST_MAX_RECORDS: Final = 5
@@ -385,7 +385,7 @@ def camera_records(cameras: Iterable[Mapping[str, Any]]) -> ProtoRecords:
 
 
 def broadcast_phrase_records(phrases: Iterable[object]) -> ProtoRecords:
-    """Pack ordered Quick Broadcast phrases for `area_context.broadcast_phrases`."""
+    """Pack ordered Quick Broadcast phrases for `home_hub.broadcast_phrases`."""
     rows: list[tuple[str]] = []
     seen: set[str] = set()
     for item in phrases:
@@ -399,7 +399,7 @@ def broadcast_phrase_records(phrases: Iterable[object]) -> ProtoRecords:
 
 
 def doorbell_reply_phrase_records(phrases: Iterable[object]) -> ProtoRecords:
-    """Pack ordered Doorbell Quick Reply phrases for `area_context.doorbell_reply_phrases`."""
+    """Pack ordered Doorbell Quick Reply phrases for `cameras.doorbell_reply_phrases`."""
     rows: list[tuple[str]] = []
     seen: set[str] = set()
     for item in phrases:
@@ -753,7 +753,7 @@ class DomainPayloadPacker:
         return cur_rev, tuple(frames)
 
     def force_republish_all_domains(self) -> None:
-        """Bump per-domain revisions across all 7 domains so a reconnected device receives a full snapshot."""
+        """Bump per-domain revisions across all Protocol v1 domains so a reconnected device receives a full snapshot."""
         for dom in PROTOCOL_V1_DOMAINS:
             self._domain_revs[dom] = max(1, self._domain_revs.get(dom, 1)) + 1
             self.rev = max(self.rev, self._domain_revs[dom])

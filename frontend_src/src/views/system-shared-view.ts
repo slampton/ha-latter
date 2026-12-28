@@ -111,7 +111,7 @@ export function renderSystemSharedView(store: StudioStore): TemplateResult {
     selectAriaLabel: store.t("shared.speaker_aria"),
     removeAriaLabel: store.t("shared.remove_speaker"),
     icon: ICON_BULLHORN,
-    maxItems: 32,
+    maxItems: 128,
     items: sc?.broadcast_speakers || [],
     choices: cat.ma_speakers,
   };
@@ -143,7 +143,7 @@ export function renderSystemSharedView(store: StudioStore): TemplateResult {
       selectAriaLabel: store.t("shared.thermostat_aria"),
       removeAriaLabel: store.t("shared.remove_thermostat"),
       icon: ICON_THERMOSTAT,
-      maxItems: 8,
+      maxItems: 32,
       items: sc?.thermostat_entities || [],
       choices: cat.climates,
     },
@@ -155,7 +155,7 @@ export function renderSystemSharedView(store: StudioStore): TemplateResult {
       selectAriaLabel: store.t("shared.lock_aria"),
       removeAriaLabel: store.t("shared.remove_lock"),
       icon: ICON_LOCK,
-      maxItems: 8,
+      maxItems: 32,
       items: sc?.lock_entities || [],
       choices: cat.locks,
     },
@@ -167,7 +167,7 @@ export function renderSystemSharedView(store: StudioStore): TemplateResult {
       selectAriaLabel: store.t("shared.garage_aria"),
       removeAriaLabel: store.t("shared.remove_garage"),
       icon: ICON_GARAGE,
-      maxItems: 6,
+      maxItems: 16,
       items: sc?.garage_entities || [],
       choices: cat.garages,
     },
@@ -179,7 +179,7 @@ export function renderSystemSharedView(store: StudioStore): TemplateResult {
       selectAriaLabel: store.t("shared.vacuum_aria"),
       removeAriaLabel: store.t("shared.remove_vacuum"),
       icon: ICON_VACUUM,
-      maxItems: 6,
+      maxItems: 16,
       items: sc?.vacuum_entities || [],
       choices: cat.vacuums,
     },
@@ -317,8 +317,8 @@ export function renderSystemSharedView(store: StudioStore): TemplateResult {
                   </span>
                   <button
                     type="button"
-                    ?disabled=${phrases.length >= 12}
-                    @click=${() => store.entity.addStringListRow("broadcast_phrases", "", 12)}
+                    ?disabled=${phrases.length >= 32}
+                    @click=${() => store.entity.addStringListRow("broadcast_phrases", "", 32)}
                     class="btn btn-secondary btn-compact"
                   >
                     ${store.t("shared.add_phrase")}
@@ -401,8 +401,8 @@ export function renderSystemSharedView(store: StudioStore): TemplateResult {
           subtitle: store.t("shared.cameras_subtitle"),
           headerActions: html`<button
             type="button"
-            ?disabled=${cameras.length >= 10}
-            @click=${() => store.entity.addStringListRow("camera_entities", "", 10)}
+            ?disabled=${cameras.length >= 128}
+            @click=${() => store.entity.addStringListRow("camera_entities", "", 128)}
             class="btn btn-secondary btn-compact"
           >
             ${store.t("shared.add_camera")}
@@ -543,8 +543,8 @@ export function renderSystemSharedView(store: StudioStore): TemplateResult {
                   </span>
                   <button
                     type="button"
-                    ?disabled=${replyPhrases.length >= 6}
-                    @click=${() => store.entity.addStringListRow("doorbell_reply_phrases", "", 6)}
+                    ?disabled=${replyPhrases.length >= 32}
+                    @click=${() => store.entity.addStringListRow("doorbell_reply_phrases", "", 32)}
                     class="btn btn-secondary btn-compact"
                   >
                     ${store.t("shared.add_phrase")}

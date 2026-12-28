@@ -41,8 +41,8 @@ export function renderSystemRemotesView(store: StudioStore): TemplateResult {
           subtitle: store.t("remotes.controls_subtitle"),
           headerActions: html`<button
             type="button"
-            ?disabled=${remotes.length >= 10}
-            @click=${() => store.entity.addStringListRow("remotes_list", "", 10)}
+            ?disabled=${remotes.length >= 128}
+            @click=${() => store.entity.addStringListRow("remotes_list", "", 128)}
             class="btn btn-secondary btn-compact"
           >
             ${store.t("remotes.add_remote")}
@@ -139,7 +139,7 @@ export function renderSystemRemotesView(store: StudioStore): TemplateResult {
           subtitle: store.t("remotes.groups_subtitle"),
           headerActions: html`<button
             type="button"
-            ?disabled=${remoteGroups.length >= 20}
+            ?disabled=${remoteGroups.length >= 128}
             @click=${() => store.entity.addRemoteGroupRow()}
             class="btn btn-secondary btn-compact"
           >

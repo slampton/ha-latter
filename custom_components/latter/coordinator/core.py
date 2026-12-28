@@ -31,6 +31,8 @@ from ..areas.sync import sync_esphome_device_area
 from ..areas.telemetry import (
     bind_coordinator_area_listeners,
     build_area_context_payload,
+    build_cameras_payload,
+    build_home_hub_payload,
 )
 from ..const import (
     CONF_ACTIVITY_CARD,
@@ -227,7 +229,18 @@ from ..presence.ble_registry import (
     normalize_uuid_hex,
 )
 from ..presence.ble_tracker import LatterNativeBleTracker
-from ..protocol_codec import DomainPayloadPacker, ProtoRecords
+from ..protocol_codec import (
+    BROADCAST_PHRASES_MAX_RECORDS,
+    CAMERAS_MAX_RECORDS,
+    DOORBELL_REPLY_PHRASES_MAX_RECORDS,
+    GARAGES_MAX_RECORDS,
+    LOCKS_MAX_RECORDS,
+    REMOTE_MAX_RECORDS,
+    THERMOSTATS_MAX_RECORDS,
+    VACUUMS_MAX_RECORDS,
+    DomainPayloadPacker,
+    ProtoRecords,
+)
 from ..protocol_policy import (
     PinLockoutTracker,
     effective_security_pin_policy,
@@ -451,21 +464,29 @@ _GLOBAL_REMOTE_DOMAIN_KEYS: frozenset[str] = frozenset(
 )
 _GLOBAL_AREA_DOMAIN_KEYS: frozenset[str] = frozenset(
     {
+        CONF_AREA_ILLUMINANCE_CONFIG,
+        CONF_AREA_PINNED_ENTITIES,
+        CONF_SECURITY_PIN_HASH,
+    }
+)
+_GLOBAL_HOME_HUB_DOMAIN_KEYS: frozenset[str] = frozenset(
+    {
         CONF_ALARM_ENTITY,
-        CONF_CAMERA_ENTITIES,
-        CONF_CAMERA_CONFIGS,
         CONF_THERMOSTAT_ENTITIES,
         CONF_LOCK_ENTITIES,
         CONF_GARAGE_ENTITIES,
         CONF_VACUUM_ENTITIES,
         CONF_BROADCAST_SPEAKERS,
         CONF_BROADCAST_PHRASES,
+    }
+)
+_GLOBAL_CAMERAS_DOMAIN_KEYS: frozenset[str] = frozenset(
+    {
+        CONF_CAMERA_ENTITIES,
+        CONF_CAMERA_CONFIGS,
         CONF_DOORBELL_REPLY_PHRASES,
-        CONF_AREA_ILLUMINANCE_CONFIG,
-        CONF_AREA_PINNED_ENTITIES,
         CONF_DOORBELL_NOISE_REDUCTION,
         CONF_VOLUME_OVERRIDES,
-        CONF_SECURITY_PIN_HASH,
     }
 )
 _GLOBAL_PREFS_DOMAIN_KEYS: frozenset[str] = frozenset(
@@ -484,7 +505,7 @@ _DEV_WALLPAPER_KEYS: frozenset[str] = frozenset(
         CONF_WALLPAPER_CYCLE_MINUTES,
     }
 )
-_DEV_SCREENSAVER_KEYS: frozenset[str] = frozenset(
+_DEV_SCREENSAVER_PHOTO_KEYS: frozenset[str] = frozenset(
     {
         CONF_SCREENSAVER_PHOTO_MODE,
         CONF_SCREENSAVER_PHOTO_SOURCE,
@@ -492,11 +513,18 @@ _DEV_SCREENSAVER_KEYS: frozenset[str] = frozenset(
         CONF_SCREENSAVER_PHOTO_IDS,
         CONF_SCREENSAVER_CYCLE_MINUTES,
         CONF_SCREENSAVER_SHUFFLE,
-        CONF_SCREENSAVER_CAMERA_ENTITY,
-        CONF_SCREENSAVER_CAMERA_GRID_ENTITIES,
         "screensaver_mode",
         "screensaver_style",
     }
+)
+_DEV_SCREENSAVER_CAMERA_KEYS: frozenset[str] = frozenset(
+    {
+        CONF_SCREENSAVER_CAMERA_ENTITY,
+        CONF_SCREENSAVER_CAMERA_GRID_ENTITIES,
+    }
+)
+_DEV_SCREENSAVER_KEYS: frozenset[str] = (
+    _DEV_SCREENSAVER_PHOTO_KEYS | _DEV_SCREENSAVER_CAMERA_KEYS
 )
 _DEV_SPEAKER_KEYS: frozenset[str] = frozenset(
     {CONF_DEFAULT_SPEAKER, CONF_MA_PLAYER_ENTITY}
@@ -541,24 +569,30 @@ _DEV_MEDIA_DOMAIN_KEYS: frozenset[str] = frozenset(
 )
 _DEV_AREA_DOMAIN_KEYS: frozenset[str] = (
     _DEV_WALLPAPER_KEYS
-    | _DEV_SCREENSAVER_KEYS
-    | _DEV_DOORBELL_KEYS
+    | _DEV_SCREENSAVER_PHOTO_KEYS
     | frozenset(
         {
             CONF_DEFAULT_AREA,
             CONF_NATIVE_BLE_TRACKING,
             CONF_AREA_CATEGORIES,
-            CONF_HOME_CATEGORIES,
             CONF_TOOLS_ITEMS,
             CONF_GAMES_ITEMS,
             CONF_ACTIVITY_CARD,
             CONF_ACTIVITY_SOURCES,
-            CONF_BROADCAST_SPEAKER_ENTITIES,
             CONF_SECURITY_PIN_POLICY,
             CONF_SECURITY_PIN_HASH,
             CONF_WORLD_CLOCKS,
         }
     )
+)
+_DEV_HOME_HUB_DOMAIN_KEYS: frozenset[str] = frozenset(
+    {
+        CONF_HOME_CATEGORIES,
+        CONF_BROADCAST_SPEAKER_ENTITIES,
+    }
+)
+_DEV_CAMERAS_DOMAIN_KEYS: frozenset[str] = (
+    _DEV_DOORBELL_KEYS | _DEV_SCREENSAVER_CAMERA_KEYS
 )
 _DEV_PREFS_DOMAIN_KEYS: frozenset[str] = frozenset(DEVICE_PREF_KEYS) | frozenset(
     {
@@ -580,6 +614,8 @@ _DEV_KNOWN_OPTION_KEYS: frozenset[str] = (
     | _DEV_REMOTE_DOMAIN_KEYS
     | _DEV_MEDIA_DOMAIN_KEYS
     | _DEV_AREA_DOMAIN_KEYS
+    | _DEV_HOME_HUB_DOMAIN_KEYS
+    | _DEV_CAMERAS_DOMAIN_KEYS
     | _DEV_PREFS_DOMAIN_KEYS
     | frozenset({CONF_SITE_ID})
 )
@@ -607,6 +643,10 @@ def _compute_device_dirty_domains(changed_keys: set[str]) -> tuple[str, ...]:
         dirty.append("device_prefs")
     if changed_keys & _DEV_AREA_DOMAIN_KEYS:
         dirty.append("area_context")
+    if changed_keys & _DEV_HOME_HUB_DOMAIN_KEYS:
+        dirty.append("home_hub")
+    if changed_keys & _DEV_CAMERAS_DOMAIN_KEYS:
+        dirty.append("cameras")
     if changed_keys & _DEV_MEDIA_DOMAIN_KEYS:
         dirty.append("active_media")
     if changed_keys & _DEV_REMOTE_DOMAIN_KEYS:
@@ -623,6 +663,10 @@ def _compute_global_dirty_domains(changed_keys: set[str]) -> tuple[str, ...]:
         dirty.append("device_prefs")
     if changed_keys & _GLOBAL_AREA_DOMAIN_KEYS:
         dirty.append("area_context")
+    if changed_keys & _GLOBAL_HOME_HUB_DOMAIN_KEYS:
+        dirty.append("home_hub")
+    if changed_keys & _GLOBAL_CAMERAS_DOMAIN_KEYS:
+        dirty.append("cameras")
     if changed_keys & _GLOBAL_SPEAKER_LISTENER_KEYS:
         dirty.append("active_media")
     if changed_keys & _GLOBAL_REMOTE_DOMAIN_KEYS:
@@ -704,6 +748,8 @@ class LatterCoordinator:
         self._cached_media_payload: tuple[float, tuple[str | None, dict[str, Any]]] | None = None
         self._cached_media_anchor: tuple[tuple[Any, ...], float] | None = None
         self._cached_area_payload: tuple[float, tuple[str, dict[str, Any]]] | None = None
+        self._cached_home_hub_payload: tuple[float, tuple[str, dict[str, Any]]] | None = None
+        self._cached_cameras_payload: tuple[float, tuple[str, dict[str, Any]]] | None = None
         self._last_ambient_light: tuple[str, int | None, str] = ("", None, "")
         self._cached_remote_payload: tuple[float, tuple[str | None, dict[str, Any]]] | None = None
         self._cached_prefs_payload: tuple[int, dict[str, Any]] | None = None
@@ -976,6 +1022,30 @@ class LatterCoordinator:
         self, value: tuple[float, tuple[str, dict[str, Any]]] | None
     ) -> None:
         self._cached_area_payload = value
+
+    @property
+    def cached_home_hub_payload(
+        self,
+    ) -> tuple[float, tuple[str, dict[str, Any]]] | None:
+        return self._cached_home_hub_payload
+
+    @cached_home_hub_payload.setter
+    def cached_home_hub_payload(
+        self, value: tuple[float, tuple[str, dict[str, Any]]] | None
+    ) -> None:
+        self._cached_home_hub_payload = value
+
+    @property
+    def cached_cameras_payload(
+        self,
+    ) -> tuple[float, tuple[str, dict[str, Any]]] | None:
+        return self._cached_cameras_payload
+
+    @cached_cameras_payload.setter
+    def cached_cameras_payload(
+        self, value: tuple[float, tuple[str, dict[str, Any]]] | None
+    ) -> None:
+        self._cached_cameras_payload = value
 
     @property
     def last_ambient_light(self) -> tuple[str, int | None, str]:
@@ -2104,7 +2174,7 @@ class LatterCoordinator:
     def camera_entities(self) -> list[str]:
         raw_list = self.get_opt(CONF_CAMERA_ENTITIES)
         return (
-            [str(x).strip() for x in raw_list[:10] if str(x or "").strip()]
+            [str(x).strip() for x in raw_list[:128] if str(x or "").strip()]
             if isinstance(raw_list, list)
             else []
         )
@@ -2142,20 +2212,20 @@ class LatterCoordinator:
         return self._dedup_scoped_ids(
             self._live_subentry().data.get(CONF_CAMERA_VISIBLE_ENTITIES),
             set(self.camera_entities),
-            10,
+            CAMERAS_MAX_RECORDS,
         )
 
     @property
     def visible_camera_entities(self) -> list[str]:
         configured = self.configured_camera_visible_entities
-        return configured if configured else self.camera_entities
+        return configured if configured else self.camera_entities[:CAMERAS_MAX_RECORDS]
 
     @property
     def configured_camera_carousel_entities(self) -> list[str]:
         return self._dedup_scoped_ids(
             self._live_subentry().data.get(CONF_CAMERA_CAROUSEL_ENTITIES),
             set(self.visible_camera_entities),
-            10,
+            CAMERAS_MAX_RECORDS,
         )
 
     @property
@@ -2199,14 +2269,14 @@ class LatterCoordinator:
 
     @property
     def system_broadcast_speakers(self) -> list[str]:
-        return self._clean_entity_list_opt(CONF_BROADCAST_SPEAKERS, "media_player.", 32)
+        return self._clean_entity_list_opt(CONF_BROADCAST_SPEAKERS, "media_player.", 128)
 
     @property
     def configured_broadcast_speaker_entities(self) -> list[str]:
         return self._dedup_scoped_ids(
             self._live_subentry().data.get(CONF_BROADCAST_SPEAKER_ENTITIES),
             set(self.system_broadcast_speakers),
-            32,
+            128,
         )
 
     @property
@@ -2229,7 +2299,7 @@ class LatterCoordinator:
             if clean and clean not in seen:
                 seen.add(clean)
                 out.append(clean)
-        return out[:12]
+        return out[:BROADCAST_PHRASES_MAX_RECORDS]
 
     @property
     def doorbell_reply_phrases(self) -> list[str]:
@@ -2246,7 +2316,7 @@ class LatterCoordinator:
             if clean and clean not in seen:
                 seen.add(clean)
                 out.append(clean)
-        return out[:6]
+        return out[:DOORBELL_REPLY_PHRASES_MAX_RECORDS]
 
     @property
     def camera_entity(self) -> str | None:
@@ -2268,19 +2338,27 @@ class LatterCoordinator:
 
     @property
     def thermostat_entities(self) -> list[str]:
-        return self._clean_entity_list_opt(CONF_THERMOSTAT_ENTITIES, "climate.", 8)
+        return self._clean_entity_list_opt(
+            CONF_THERMOSTAT_ENTITIES, "climate.", THERMOSTATS_MAX_RECORDS
+        )
 
     @property
     def lock_entities(self) -> list[str]:
-        return self._clean_entity_list_opt(CONF_LOCK_ENTITIES, "lock.", 8)
+        return self._clean_entity_list_opt(
+            CONF_LOCK_ENTITIES, "lock.", LOCKS_MAX_RECORDS
+        )
 
     @property
     def garage_entities(self) -> list[str]:
-        return self._clean_entity_list_opt(CONF_GARAGE_ENTITIES, "cover.", 6)
+        return self._clean_entity_list_opt(
+            CONF_GARAGE_ENTITIES, "cover.", GARAGES_MAX_RECORDS
+        )
 
     @property
     def vacuum_entities(self) -> list[str]:
-        return self._clean_entity_list_opt(CONF_VACUUM_ENTITIES, "vacuum.", 6)
+        return self._clean_entity_list_opt(
+            CONF_VACUUM_ENTITIES, "vacuum.", VACUUMS_MAX_RECORDS
+        )
 
     @property
     def native_ble_tracking_enabled(self) -> bool:
@@ -2358,7 +2436,7 @@ class LatterCoordinator:
             return {}
         return {
             str(it["speaker"]).strip(): str(it["target"]).strip()
-            for it in raw_list[:10]
+            for it in raw_list[:128]
             if isinstance(it, dict)
             and str(it.get("speaker") or "").strip()
             and str(it.get("target") or "").strip()
@@ -2423,11 +2501,11 @@ class LatterCoordinator:
                 "area_id": str(it.get("area_id") or "").strip(),
                 "remotes": [
                     str(r).strip()
-                    for r in (it.get("remotes") or [])[:10]
+                    for r in (it.get("remotes") or [])[:REMOTE_MAX_RECORDS]
                     if str(r or "").strip()
                 ],
             }
-            for it in raw[:20]
+            for it in raw[:128]
             if isinstance(it, dict) and it.get("id") and it.get("name")
         ]
 
@@ -2444,7 +2522,7 @@ class LatterCoordinator:
     def get_remote_entities_list(self) -> list[str]:
         raw_list = self.get_opt(CONF_REMOTES_LIST)
         return (
-            [str(x).strip() for x in raw_list[:10] if str(x or "").strip()]
+            [str(x).strip() for x in raw_list[:128] if str(x or "").strip()]
             if isinstance(raw_list, list)
             else []
         )
@@ -3667,6 +3745,8 @@ class LatterCoordinator:
         self._cached_media_payload = None
         self._cached_media_anchor = None
         self._cached_area_payload = None
+        self._cached_home_hub_payload = None
+        self._cached_cameras_payload = None
         self._cached_remote_payload = None
         self._cached_prefs_payload = None
         self._cached_shortcuts_payload = None
@@ -3702,6 +3782,10 @@ class LatterCoordinator:
                 self._cached_media_payload = None
             elif dom == "area_context":
                 self._cached_area_payload = None
+            elif dom == "home_hub":
+                self._cached_home_hub_payload = None
+            elif dom == "cameras":
+                self._cached_cameras_payload = None
             elif dom == "remote_config":
                 self._cached_remote_payload = None
             elif dom == "device_prefs":
@@ -3727,6 +3811,8 @@ class LatterCoordinator:
         """Invalidate domain payload caches, persist runtime state, and schedule debounced push."""
         self._cached_media_payload = None
         self._cached_area_payload = None
+        self._cached_home_hub_payload = None
+        self._cached_cameras_payload = None
         self._cached_remote_payload = None
         self._cached_prefs_payload = None
         self._cached_shortcuts_payload = None
@@ -3906,7 +3992,7 @@ class LatterCoordinator:
     def get_remote_slots(self) -> list[dict[str, str]]:
         return [
             resolve_remote_slot_pair(self.hass, eid)
-            for eid in self.get_effective_remote_entities_for_device()[:10]
+            for eid in self.get_effective_remote_entities_for_device()[:REMOTE_MAX_RECORDS]
         ]
 
     def get_remote_config_payload(self) -> tuple[str | None, dict[str, Any]]:
@@ -3914,6 +4000,12 @@ class LatterCoordinator:
 
     def get_area_context_payload(self) -> tuple[str, dict[str, Any]]:
         return build_area_context_payload(self)
+
+    def get_home_hub_payload(self) -> tuple[str, dict[str, Any]]:
+        return build_home_hub_payload(self)
+
+    def get_cameras_payload(self) -> tuple[str, dict[str, Any]]:
+        return build_cameras_payload(self)
 
     def get_active_media_payload(self) -> tuple[str | None, dict[str, Any]]:
         return build_active_media_payload(self)

@@ -220,10 +220,17 @@ export function getVolumeOverrideSourceChoices(catalog?: {
   return out;
 }
 
+const MAX_VOLUME_OVERRIDES = 128;
+const MAX_REMOTE_GROUPS = 128;
+const MAX_REMOTE_GROUP_REMOTES = 64;
+
 export function addVolumeOverrideRowOp(store: StudioStoreContext): void {
   const list: VolumeOverride[] = [...(store.state?.system_config?.volume_overrides || [])];
-  if (list.length >= 10) {
-    store.showToast(store.t("lists.max_volume_overrides"), true);
+  if (list.length >= MAX_VOLUME_OVERRIDES) {
+    store.showToast(
+      store.t("lists.max_entries_reached", { cap: MAX_VOLUME_OVERRIDES }),
+      true,
+    );
     return;
   }
   const speakers = getVolumeOverrideSourceChoices(store.state?.catalog);
@@ -261,6 +268,13 @@ export function addRemoteGroupRowOp(store: StudioStoreContext): void {
     ...g,
     remotes: [...(g.remotes || [])],
   }));
+  if (groups.length >= MAX_REMOTE_GROUPS) {
+    store.showToast(
+      store.t("lists.max_entries_reached", { cap: MAX_REMOTE_GROUPS }),
+      true,
+    );
+    return;
+  }
   const id = `group_${Date.now().toString(36)}`;
   groups.push({ id, name: "New remote group", area_id: "", remotes: [] });
   store.entity.stageSystemSetting("remote_groups", groups);
@@ -283,14 +297,27 @@ export function toggleRemoteInGroupOp(
   groupId: string,
   remoteEntity: string,
 ): void {
+  let limitHit = false;
   const groups: RemoteGroup[] = (store.state?.system_config?.remote_groups || []).map((g) => {
     if (g.id !== groupId) return { ...g, remotes: [...(g.remotes || [])] };
     const remotes = [...(g.remotes || [])];
     const idx = remotes.indexOf(remoteEntity);
-    if (idx >= 0) remotes.splice(idx, 1);
-    else remotes.push(remoteEntity);
+    if (idx >= 0) {
+      remotes.splice(idx, 1);
+    } else if (remotes.length >= MAX_REMOTE_GROUP_REMOTES) {
+      limitHit = true;
+    } else {
+      remotes.push(remoteEntity);
+    }
     return { ...g, remotes };
   });
+  if (limitHit) {
+    store.showToast(
+      store.t("lists.max_entries_reached", { cap: MAX_REMOTE_GROUP_REMOTES }),
+      true,
+    );
+    return;
+  }
   store.entity.stageSystemSetting("remote_groups", groups);
 }
 

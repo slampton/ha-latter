@@ -78,6 +78,7 @@ from .hub_registry import (
     peek_domain_data,
     peek_global_config,
 )
+from .protocol_codec import REMOTE_MAX_RECORDS
 from .protocol_specs import DEVICE_PREF_SPECS, resolve_device_pref_value
 from .studio.settings_cleaners import (
     BACKUP_EXTRA_SYSTEM_KEYS,
@@ -93,7 +94,7 @@ from .wallpapers.store import (
 )
 
 _MAX_SITE_ID_LEN: Final = 64
-_MAX_REMOTE_SLOTS: Final = 10
+_MAX_REMOTE_SLOTS: Final = REMOTE_MAX_RECORDS
 
 
 class BackupConflictError(ValueError):

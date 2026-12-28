@@ -97,16 +97,16 @@ export const STRING_LIST_KEYS = [
 export type StringListKey = (typeof STRING_LIST_KEYS)[number];
 
 export const STRING_LIST_MAX_ITEMS: Readonly<Record<StringListKey, number>> = {
-  camera_entities: 10,
-  remotes_list: 10,
+  camera_entities: 128,
+  remotes_list: 128,
   calendar_entities: 8,
-  thermostat_entities: 8,
-  lock_entities: 8,
-  garage_entities: 6,
-  vacuum_entities: 6,
-  broadcast_speakers: 32,
-  broadcast_phrases: 12,
-  doorbell_reply_phrases: 6,
+  thermostat_entities: 32,
+  lock_entities: 32,
+  garage_entities: 16,
+  vacuum_entities: 16,
+  broadcast_speakers: 128,
+  broadcast_phrases: 32,
+  doorbell_reply_phrases: 32,
 };
 
 export function isStringListKey(key: string): key is StringListKey {

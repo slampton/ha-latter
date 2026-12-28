@@ -445,22 +445,20 @@ async def test_area_icon_resolution_wire_packing_and_live_registry_update(
     assert area_state == "Living Area"
     assert area_attrs["area_icon"] == "mdi:sofa"
     wire_tokens = area_attrs["payload"].split("\x1f")
-    assert len(wire_tokens) == 45
-    assert wire_tokens[35] == "mdi:sofa"
-    assert wire_tokens[36].startswith("America/Los_Angeles|Los Angeles|")
-    assert wire_tokens[37] == ""
-    assert wire_tokens[38] == "0"
-    assert wire_tokens[39] == ""
-    assert wire_tokens[40] == ""
-    assert wire_tokens[41] == ""
+    assert len(wire_tokens) == 30
+    assert wire_tokens[25] == "mdi:sofa"
+    assert wire_tokens[26].startswith("America/Los_Angeles|Los Angeles|")
+    assert wire_tokens[27] == ""
+    assert wire_tokens[28] == ""
+    assert wire_tokens[29] == ""
 
-    # Live Area registry icon edit invalidates cached payload and updates wire index 35
+    # Live Area registry icon edit invalidates cached payload and updates wire index 25
     area_reg.async_update(living.id, icon="mdi:television-classic")
     await hass.async_block_till_done()
     area_state_updated, area_attrs_updated = coord.get_area_context_payload()
     assert area_state_updated == "Living Area"
     assert area_attrs_updated["area_icon"] == "mdi:television-classic"
-    assert area_attrs_updated["payload"].split("\x1f")[35] == "mdi:television-classic"
+    assert area_attrs_updated["payload"].split("\x1f")[25] == "mdi:television-classic"
 
     # Unassigned Device sends empty area_icon ("")
     if coord.esphome_device_id:
@@ -476,7 +474,7 @@ async def test_area_icon_resolution_wire_packing_and_live_registry_update(
     unassigned_state, unassigned_attrs = coord.get_area_context_payload()
     assert unassigned_state == "Unassigned"
     assert unassigned_attrs["area_icon"] == ""
-    assert unassigned_attrs["payload"].split("\x1f")[35] == ""
+    assert unassigned_attrs["payload"].split("\x1f")[25] == ""
 
     assert await hass.config_entries.async_unload(entry.entry_id) is True
 

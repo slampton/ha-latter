@@ -24,6 +24,7 @@ from .media.playback import (
     resolve_volume_half_step_cap,
 )
 from .protocol_codec import (
+    REMOTE_MAX_RECORDS,
     ProtoRecords,
     format_proto_volume_field,
     ha_value,
@@ -207,7 +208,7 @@ REM_CAP_TEXT_INPUT: Final[int] = 1
 
 DEFAULT_ANDROIDTV_HOLD_SECS: Final = 0.6
 MIN_APPLETV_HOLD_SECS: Final = 1.0
-_MAX_SLOTS: Final = 10
+_MAX_SLOTS: Final = REMOTE_MAX_RECORDS
 _REMOTE_LABEL_MAX: Final = 32
 _MAX_REMOTE_TEXT_LEN: Final = 120
 _PAYLOAD_CACHE_TTL_S: Final = 0.15

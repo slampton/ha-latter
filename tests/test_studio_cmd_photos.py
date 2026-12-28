@@ -169,7 +169,7 @@ async def test_studio_commands_photo_library_pools_and_media_import(
     _, area_attrs_ss = coord.get_area_context_payload()
     assert "mode=screensaver" in area_attrs_ss["screensaver_photo_url"]
     assert (
-        area_attrs_ss["payload"].split("\x1f")[41]
+        area_attrs_ss["payload"].split("\x1f")[28]
         == area_attrs_ss["screensaver_photo_url"]
     )
 

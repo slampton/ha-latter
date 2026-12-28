@@ -673,8 +673,8 @@ async def test_remotes_slot_resolution_effective_lists_and_platform_lookup(
     assert pair["name"] == "Denon Main"
     assert pair["state"] == "playing"
 
-    # `mode="all"` slices inventory to max 10 slots
-    big_inventory = [f"remote.slot_{i}" for i in range(12)]
+    # `mode="all"` slices inventory to max 64 slots
+    big_inventory = [f"remote.slot_{i}" for i in range(70)]
     all_res = resolve_effective_remote_entities(
         hass,
         all_inventory=big_inventory,
@@ -682,9 +682,9 @@ async def test_remotes_slot_resolution_effective_lists_and_platform_lookup(
         mode="all",
         cur_area="living_room",
     )
-    assert len(all_res) == 10
+    assert len(all_res) == 64
     assert all_res[0] == "remote.slot_0"
-    assert all_res[-1] == "remote.slot_9"
+    assert all_res[-1] == "remote.slot_63"
 
     # Area-matched groups merge and deduplicate remotes
     groups = [

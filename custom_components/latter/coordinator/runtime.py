@@ -13,6 +13,7 @@ from homeassistant.helpers.storage import Store
 from ..const import STORAGE_KEY_PREFIX, STORAGE_VERSION
 from ..hub_registry import peek_domain_data
 from ..identity import is_valid_hardware_manifest, normalize_hardware_manifest
+from ..protocol_codec import REMOTE_MAX_RECORDS
 
 if TYPE_CHECKING:
     from .core import LatterCoordinator
@@ -20,7 +21,7 @@ if TYPE_CHECKING:
 _LOGGER = logging.getLogger(__name__)
 
 RUNTIME_SAVE_DELAY_SECONDS: Final[float] = 45.0
-_MAX_REMOTE_SLOTS: Final[int] = 10
+_MAX_REMOTE_SLOTS: Final[int] = REMOTE_MAX_RECORDS
 
 _RPC_RECEIVER_FACTORY: Callable[[HomeAssistant, Any], Any] | None = None
 

@@ -141,11 +141,15 @@ def _build_coordinator_diagnostics(coordinator: LatterCoordinator) -> dict[str, 
     else:
         media_state, media_attrs = coordinator.get_active_media_payload()
         area_state, area_attrs = coordinator.get_area_context_payload()
+        hub_state, hub_attrs = coordinator.get_home_hub_payload()
+        cam_state, cam_attrs = coordinator.get_cameras_payload()
         remote_state, remote_attrs = coordinator.get_remote_config_payload()
         sensors_diag = {
             "current_area": {"state": cur_area_state, "attributes": cur_area_attrs},
             "active_media": {"state": media_state, "attributes": media_attrs},
             "area_context": {"state": area_state, "attributes": area_attrs},
+            "home_hub": {"state": hub_state, "attributes": hub_attrs},
+            "cameras": {"state": cam_state, "attributes": cam_attrs},
             "remote_config": {"state": remote_state, "attributes": remote_attrs},
             "weather_forecast": {
                 "records": [list(rec) for rec in coordinator.forecast_records],

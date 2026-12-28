@@ -458,8 +458,8 @@ async def test_home_hub_strict_shared_entities_no_auto_discovery(
         == ""
     )
 
-    coord.cached_area_payload = None
-    _st, empty_attrs = coord.get_area_context_payload()
+    coord.cached_home_hub_payload = None
+    _st, empty_attrs = coord.get_home_hub_payload()
     assert empty_attrs["home_categories"] == ""
     assert empty_attrs["alarm_entity"] == ""
     assert empty_attrs["alarm_caps"] == 0
@@ -467,7 +467,7 @@ async def test_home_hub_strict_shared_entities_no_auto_discovery(
     assert empty_attrs["locks"] == []
     assert empty_attrs["garages"] == []
     assert empty_attrs["vacuums"] == []
-    assert empty_attrs["payload"].split("\x1f")[34] == ""
+    assert empty_attrs["payload"].split("\x1f")[3] == ""
 
     # Unassigned home_hub.alarm must NOT command unconfigured HA entities
     dispatched: list[tuple[str, str, dict[str, Any]]] = []
@@ -484,42 +484,43 @@ async def test_home_hub_strict_shared_entities_no_auto_discovery(
     global_cfg = get_global_config(hass)
 
     global_cfg[CONF_ALARM_ENTITY] = "alarm_control_panel.unassigned_alarm"
-    coord.cached_area_payload = None
-    assert coord.get_area_context_payload()[1]["home_categories"] == "alarm"
+    coord.cached_home_hub_payload = None
+    assert coord.get_home_hub_payload()[1]["home_categories"] == "alarm"
 
     global_cfg[CONF_CAMERA_ENTITIES] = ["camera.unassigned_cam"]
-    coord.cached_area_payload = None
-    cam_attrs = coord.get_area_context_payload()[1]
-    assert cam_attrs["home_categories"] == "alarm"
+    coord.cached_home_hub_payload = None
+    coord.cached_cameras_payload = None
+    assert coord.get_home_hub_payload()[1]["home_categories"] == "alarm"
+    cam_attrs = coord.get_cameras_payload()[1]
     assert "/api/latter/camera_stream/" in cam_attrs["camera_stream_url"]
     assert cam_attrs["cameras_summary"][0][0] == "camera.unassigned_cam"
 
     global_cfg[CONF_THERMOSTAT_ENTITIES] = ["climate.unassigned_hvac"]
-    coord.cached_area_payload = None
+    coord.cached_home_hub_payload = None
     assert (
-        coord.get_area_context_payload()[1]["home_categories"]
+        coord.get_home_hub_payload()[1]["home_categories"]
         == "alarm,thermostat"
     )
 
     # Assigning lock/garage enables 'entry' ONLY (never 'intercom' by itself)
     global_cfg[CONF_LOCK_ENTITIES] = ["lock.unassigned_lock"]
-    coord.cached_area_payload = None
+    coord.cached_home_hub_payload = None
     assert (
-        coord.get_area_context_payload()[1]["home_categories"]
+        coord.get_home_hub_payload()[1]["home_categories"]
         == "alarm,thermostat,entry"
     )
     global_cfg.pop(CONF_LOCK_ENTITIES)
     global_cfg[CONF_GARAGE_ENTITIES] = ["cover.unassigned_garage"]
-    coord.cached_area_payload = None
+    coord.cached_home_hub_payload = None
     assert (
-        coord.get_area_context_payload()[1]["home_categories"]
+        coord.get_home_hub_payload()[1]["home_categories"]
         == "alarm,thermostat,entry"
     )
 
     global_cfg[CONF_VACUUM_ENTITIES] = ["vacuum.unassigned_vac"]
-    coord.cached_area_payload = None
+    coord.cached_home_hub_payload = None
     assert (
-        coord.get_area_context_payload()[1]["home_categories"]
+        coord.get_home_hub_payload()[1]["home_categories"]
         == "alarm,thermostat,entry,vacuum"
     )
     await async_execute_area_action(hass, "vacuum.unassigned_vac", "dock")
@@ -552,23 +553,23 @@ async def test_home_hub_strict_shared_entities_no_auto_discovery(
     )
     await hass.async_block_till_done()
     coord = entry.runtime_data.coordinators["sub_pocket"]
-    coord.cached_area_payload = None
+    coord.cached_home_hub_payload = None
     assert (
-        coord.get_area_context_payload()[1]["home_categories"]
+        coord.get_home_hub_payload()[1]["home_categories"]
         == "alarm,thermostat,entry,vacuum"
     )
 
     global_cfg[CONF_BROADCAST_SPEAKERS] = ["media_player.living_room_tv"]
-    coord.cached_area_payload = None
+    coord.cached_home_hub_payload = None
     assert (
-        coord.get_area_context_payload()[1]["home_categories"]
+        coord.get_home_hub_payload()[1]["home_categories"]
         == "alarm,intercom,thermostat,entry,vacuum"
     )
 
     global_cfg.pop(CONF_BROADCAST_SPEAKERS)
-    coord.cached_area_payload = None
+    coord.cached_home_hub_payload = None
     assert (
-        coord.get_area_context_payload()[1]["home_categories"]
+        coord.get_home_hub_payload()[1]["home_categories"]
         == "alarm,thermostat,entry,vacuum"
     )
 
