@@ -7,7 +7,7 @@
  */
 
 import { renderCard, renderTrashIconButton } from "../components/controls.js";
-import { DEFAULT_DEVICE_GROUP_IDS } from "../constants.js";
+import { DEFAULT_DEVICE_GROUP_IDS, STUDIO_LIMITS } from "../constants.js";
 import { focusSafe, html, live, nothing, repeat, type TemplateResult } from "../lib/lit.js";
 import type { StudioStore } from "../state/store.js";
 import { fmtNumber } from "../utils/format.js";
@@ -64,6 +64,7 @@ export function renderSystemGroupsView(store: StudioStore): TemplateResult {
                       <input
                         type="text"
                         id="new-group-name"
+                        maxlength=${String(STUDIO_LIMITS.device_group_name_max_len)}
                         required
                         aria-invalid=${newGroupNameErr ? "true" : nothing}
                         aria-describedby=${newGroupNameErr ? "new-group-name-error" : nothing}
@@ -89,6 +90,7 @@ export function renderSystemGroupsView(store: StudioStore): TemplateResult {
                       <input
                         type="text"
                         id="new-group-desc"
+                        maxlength=${String(STUDIO_LIMITS.device_group_desc_max_len)}
                         placeholder=${store.t("groups.description_placeholder")}
                         .value=${focusSafe(store.newGroupDesc)}
                         @input=${(ev: Event) => {

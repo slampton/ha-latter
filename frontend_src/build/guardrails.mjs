@@ -1172,13 +1172,155 @@ function runHandoffGuardrails(sourceEntries, allViewsText, errors) {
   }
 }
 
+const STUDIO_CONTRACT_CONST_NAMES = new Set([
+  "MAX_DOCK_ITEMS",
+  "MAX_PINNED_ITEMS",
+  "SHORTCUT_LABEL_MAX",
+  "PINNED_PAGE_TITLE_MAX",
+  "MAX_PINNED_GRID_PAGES",
+  "PINNED_GRID_MAX_COLS",
+  "PINNED_GRID_MAX_ROWS",
+  "MAX_WALLPAPER_UPLOAD_BYTES",
+  "MAX_WORLD_CLOCKS",
+  "MAX_ALARM_SLOTS",
+  "WAKE_WORD_CUTOFF_MIN",
+  "WAKE_WORD_CUTOFF_MAX",
+  "MAX_VOLUME_OVERRIDES",
+  "MAX_REMOTE_GROUPS",
+  "MAX_REMOTE_GROUP_REMOTES",
+  "MAX_MEDIA_IMPORT_BATCH",
+]);
+
+const HARDCODED_CONTRACT_SLICE_RE =
+  /\b(?:visibleCameras|sysCamerasDisp|cleaned|nextSelected|screensaver_camera_grid_entities|camera_visible_entities)\s*\.slice\s*\(\s*0\s*,\s*\d+\s*\)/g;
+
+const BARE_I18N_LIMIT_PATTERNS = [
+  { label: "up to <N>", re: /\bup to\s+(?!1\b)\d+\b/i },
+  { label: "maximum <N>", re: /\bmaximum\s+\d+\b/i },
+  { label: "hardcoded MB cap", re: /\b(?:exceeds|over)\s+\d+\s+MB\b|\b\d+\s+MB\s+or\s+smaller\b/i },
+  { label: "first <N> visible", re: /\bfirst\s+\d+\s+visible\b/i },
+  { label: "hardcoded digit range", re: /\b\d+-to-\d+-digit\b|\b\d+\s+to\s+\d+\s+digits\b/i },
+  { label: "hardcoded swatch count", re: /\b\d+-swatch\b/i },
+  { label: "hardcoded numeric range", re: /\((?:\d+(?:\.\d+)?)\s*(?:to|–)\s*(?:\d+(?:\.\d+)?)\s*(?:seconds|;)/i },
+];
+
+/**
+ * (h) Enforce single-source contract limits across Studio TypeScript (`[STUDIO CONTRACT LIMITS]`).
+ * Bans hardcoded `maxlength="<N>"` (except CSS `#RRGGBB` hex `maxlength="7"`),
+ * hardcoded numeric redeclarations of contract-owned `MAX_*` constants, and raw `.slice(0, N)`
+ * caps on contract-bound collections outside `src/protocol-schema.ts`.
+ */
+export function checkStudioContractLimits(sourceEntries, errors) {
+  const constDeclRe =
+    /\b(?:export\s+)?const\s+([A-Z][A-Z0-9_]+)\s*(?::[^=]+)?=\s*(\d+(?:\s*\*\s*\d+)*)\s*;/g;
+  const maxLenRe = /\bmaxlength\s*=\s*["'](\d+)["']/gi;
+
+  for (const item of sourceEntries) {
+    const rel = item.relFromFrontend || item.label;
+    if (rel === "src/protocol-schema.ts") continue;
+    const code = stripJsComments(item.text);
+
+    for (const m of code.matchAll(constDeclRe)) {
+      const name = m[1];
+      if (STUDIO_CONTRACT_CONST_NAMES.has(name)) {
+        errors.push(
+          `[STUDIO CONTRACT LIMITS] ${item.label} hardcodes ${name} = ${m[2]}; derive it from PROTOCOL_LIMITS / STUDIO_LIMITS`,
+        );
+      }
+    }
+
+    for (const m of code.matchAll(maxLenRe)) {
+      if (m[1] === "7") continue; // CSS #RRGGBB hex string literal length
+      errors.push(
+        `[STUDIO CONTRACT LIMITS] ${item.label} uses hardcoded maxlength="${m[1]}"; bind maxlength=\${String(PROTOCOL_LIMITS.* | STUDIO_LIMITS.*)}`,
+      );
+    }
+
+    for (const m of code.matchAll(HARDCODED_CONTRACT_SLICE_RE)) {
+      errors.push(
+        `[STUDIO CONTRACT LIMITS] ${item.label} uses hardcoded contract slice ${m[0]}; use PROTOCOL_LIMITS / STUDIO_LIMITS`,
+      );
+    }
+  }
+}
+
+/**
+ * (i) Enforce 1:1 parity between `src/i18n/en.ts`, `protocol_v1.json`, and `studio_contract.json`
+ * (`[STUDIO I18N CONTRACT PARITY]`): every `device_pref_ui` label matches `PREF_LABELS`,
+ * every wire option in `device_pref_specs` is covered by `PREF_OPTION_LABELS`, and
+ * `EN_STRINGS` raw source contains zero bare hardcoded contract limit numerals.
+ */
+export function checkStudioI18nContractParity(frontendDir, sourceEntries, i18nData, errors) {
+  const latterDir = path.resolve(frontendDir, "..", "custom_components", "latter");
+  const protoPath = path.join(latterDir, "protocol_v1.json");
+  const contractPath = path.join(latterDir, "studio_contract.json");
+
+  if (i18nData?.prefLabels && fs.existsSync(contractPath)) {
+    const contract = JSON.parse(fs.readFileSync(contractPath, "utf8"));
+    const prefUi = contract?.device_pref_ui || {};
+    for (const [key, ui] of Object.entries(prefUi)) {
+      const expected = typeof ui?.label === "string" ? ui.label : "";
+      const actual = i18nData.prefLabels[key];
+      if (actual !== expected) {
+        errors.push(
+          `[STUDIO I18N CONTRACT PARITY] PREF_LABELS.${key} (${JSON.stringify(actual)}) != studio_contract.json device_pref_ui.${key}.label (${JSON.stringify(expected)})`,
+        );
+      }
+    }
+  }
+
+  if (i18nData?.prefOptionLabels && fs.existsSync(protoPath)) {
+    const proto = JSON.parse(fs.readFileSync(protoPath, "utf8"));
+    for (const spec of proto?.device_pref_specs || []) {
+      for (const opt of spec?.options || []) {
+        const val = i18nData.prefOptionLabels[opt];
+        if (typeof val !== "string" || !val.trim()) {
+          errors.push(
+            `[STUDIO I18N CONTRACT PARITY] PREF_OPTION_LABELS missing wire option ${JSON.stringify(opt)} (from pref ${spec.key})`,
+          );
+        }
+      }
+    }
+  }
+
+  const enEntry = sourceEntries.find(
+    (e) => (e.relFromFrontend || e.label) === "src/i18n/en.ts",
+  );
+  if (!enEntry) return;
+  const cleanEn = stripJsComments(enEntry.text);
+  const startIdx = cleanEn.indexOf("export const EN_STRINGS = {");
+  const endIdx = cleanEn.indexOf("} as const;", startIdx);
+  if (startIdx < 0 || endIdx < 0) return;
+  const body = cleanEn.slice(startIdx, endIdx);
+
+  for (const rawLine of body.split(/\r?\n/)) {
+    if (!rawLine.includes('"') && !rawLine.includes("`")) continue;
+    for (const pat of BARE_I18N_LIMIT_PATTERNS) {
+      const m = pat.re.exec(rawLine);
+      if (m) {
+        errors.push(
+          `[STUDIO I18N CONTRACT PARITY] src/i18n/en.ts has hardcoded contract limit numeral (${pat.label}: ${JSON.stringify(m[0])}); interpolate PROTOCOL_LIMITS / STUDIO_LIMITS instead`,
+        );
+      }
+    }
+  }
+}
+
 export function runStaticGuardrails(
   frontendDir,
   metafile,
   bundleText,
   mdiBundleText,
-  enStrings = null,
+  i18nInput = null,
 ) {
+  const enStrings =
+    i18nInput && typeof i18nInput === "object" && "enStrings" in i18nInput
+      ? i18nInput.enStrings
+      : i18nInput;
+  const i18nData =
+    i18nInput && typeof i18nInput === "object" && "enStrings" in i18nInput
+      ? i18nInput
+      : { enStrings, prefLabels: null, prefOptionLabels: null };
   const errors = [];
   const srcDir = path.join(frontendDir, "src");
 
@@ -1445,8 +1587,10 @@ export function runStaticGuardrails(
 
   runHandoffGuardrails(sourceEntries, allViewsText, errors);
 
-  // Forced-colors cascade order & i18n placeholder/unused key hygiene checks
+  // Forced-colors cascade order, contract limits & i18n parity checks
   runForcedColorsOrderGuardrail(sourceEntries, errors);
+  checkStudioContractLimits(sourceEntries, errors);
+  checkStudioI18nContractParity(frontendDir, sourceEntries, i18nData, errors);
   runI18nGuardrails(sourceEntries, enStrings, errors);
 
   if (errors.length > 0) {

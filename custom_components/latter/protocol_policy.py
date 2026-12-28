@@ -19,6 +19,7 @@ from .protocol_specs import (
     MAX_PINNED_ITEMS,
     MAX_PINNED_PAGE_TITLES,
     PINNED_PAGE_TITLE_MAX,
+    PROTOCOL_LIMITS,
     SHORTCUT_LABEL_MAX,
     SHORTCUT_VALUE_TEXT_MAX,
     normalize_activity_sources,
@@ -567,9 +568,9 @@ SECURITY_PIN_POLICIES: Final[tuple[str, ...]] = (
     "require_pin",
     "block",
 )
-MIN_PIN_LEN: Final[int] = 4
-MAX_PIN_LEN: Final[int] = 12
-PIN_SESSION_KEY_BYTES: Final[int] = 32
+MIN_PIN_LEN: Final[int] = PROTOCOL_LIMITS["pin_min_digits"]
+MAX_PIN_LEN: Final[int] = PROTOCOL_LIMITS["pin_max_digits"]
+PIN_SESSION_KEY_BYTES: Final[int] = PROTOCOL_LIMITS["pin_session_key_bytes"]
 PIN_WRAP_PREFIX: Final[str] = "v1:"
 PBKDF2_ITERATIONS: Final[int] = 200_000
 _HASH_SCHEME: Final[str] = "pbkdf2_sha256"

@@ -10,6 +10,7 @@ from homeassistant.helpers import entity_registry as er
 
 from ..doorbell import resolve_doorbell_targets
 from ..hub_registry import get_area_state_index, resolve_entity_display_name
+from ..protocol_codec import CAMERA_NAME_MAX
 from .transcode import (
     CAMERA_CAP_HAS_AUDIO as CAMERA_CAP_HAS_AUDIO,
     CAMERA_CAP_HAS_TALKBACK as CAMERA_CAP_HAS_TALKBACK,
@@ -22,7 +23,7 @@ from .transcode import (
 
 # Matches `CameraEntityFeature.STREAM` (bit 1 = 2); avoids eager import of optional `camera`/`stream`.
 _CAMERA_FEATURE_STREAM: Final[int] = 2
-_MAX_LABEL_LEN: Final[int] = 32
+_MAX_LABEL_LEN: Final[int] = CAMERA_NAME_MAX
 _AUDIO_TRUE_TOKENS: Final[frozenset[str]] = frozenset({"1", "true", "yes", "on"})
 
 

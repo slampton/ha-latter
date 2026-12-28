@@ -27,12 +27,16 @@ import {
   GAMES_ITEMS_CATALOG,
   GROUP_DRIFT_EXEMPT_KEYS,
   HOME_CATEGORIES_CATALOG,
+  PROTOCOL_LIMITS,
   SHORTCUT_ACCENTS_CATALOG,
   SHORTCUT_BADGE_STYLES_CATALOG,
   SHORTCUT_ROUTES_CATALOG,
+  STUDIO_LIMITS,
   STUDIO_REV,
   SYSTEM_WS_COMMANDS,
   TOOLS_ITEMS_CATALOG,
+  WAKE_WORD_PRESETS_CATALOG,
+  type WakeWordPresetSpec,
   WORLD_CLOCK_ZONES_CATALOG,
   type WorldClockZoneItem,
 } from "./protocol-schema.js";
@@ -67,23 +71,27 @@ export {
   GAMES_ITEMS_CATALOG,
   GROUP_DRIFT_EXEMPT_KEYS,
   HOME_CATEGORIES_CATALOG,
+  PROTOCOL_LIMITS,
   SHORTCUT_ACCENTS_CATALOG,
   SHORTCUT_BADGE_STYLES_CATALOG,
   SHORTCUT_ROUTES_CATALOG,
+  STUDIO_LIMITS,
   STUDIO_REV,
   SYSTEM_WS_COMMANDS,
   TOOLS_ITEMS_CATALOG,
+  WAKE_WORD_PRESETS_CATALOG,
+  type WakeWordPresetSpec,
   WORLD_CLOCK_ZONES_CATALOG,
   type WorldClockZoneItem,
 };
 
-export const MAX_DOCK_ITEMS = 24;
-export const MAX_PINNED_ITEMS = 96;
-export const SHORTCUT_LABEL_MAX = 24;
-export const PINNED_PAGE_TITLE_MAX = 24;
-export const MAX_PINNED_GRID_PAGES = 32;
-export const PINNED_GRID_MAX_COLS = 4;
-export const PINNED_GRID_MAX_ROWS = 3;
+export const MAX_DOCK_ITEMS = PROTOCOL_LIMITS.dock_items_max;
+export const MAX_PINNED_ITEMS = PROTOCOL_LIMITS.pinned_items_max;
+export const SHORTCUT_LABEL_MAX = PROTOCOL_LIMITS.shortcut_label_max_chars;
+export const PINNED_PAGE_TITLE_MAX = PROTOCOL_LIMITS.pinned_page_title_max_chars;
+export const MAX_PINNED_GRID_PAGES = PROTOCOL_LIMITS.pinned_grid_max_pages;
+export const PINNED_GRID_MAX_COLS = PROTOCOL_LIMITS.pinned_grid_max_cols;
+export const PINNED_GRID_MAX_ROWS = PROTOCOL_LIMITS.pinned_grid_max_rows;
 
 export interface NativeAppRegistryEntry {
   readonly id: ConfigurableAppId;
@@ -123,7 +131,7 @@ export const APP_MODAL_TITLE_KEYS: Readonly<Record<ConfigurableAppId, StudioTran
     StudioTranslationKey
   >;
 
-export const MAX_WALLPAPER_UPLOAD_BYTES = 15 * 1024 * 1024;
+export const MAX_WALLPAPER_UPLOAD_BYTES = STUDIO_LIMITS.wallpaper_upload_max_bytes;
 export const PHOTO_LIBRARY_PAGE_SIZE = 36;
 
 export const VIRTUAL_COLLECTION_ALL = "__all__";
@@ -168,9 +176,9 @@ export const HOME_WEATHER_TAP_OPTIONS: ReadonlyArray<string> =
 export const CALENDAR_WEEK_START_OPTIONS: ReadonlyArray<string> =
   DEVICE_PREF_SPECS_MAP.calendar_week_start?.options ?? [];
 
-export const MAX_WORLD_CLOCKS = 4;
+export const MAX_WORLD_CLOCKS = PROTOCOL_LIMITS.world_clocks_max;
 export const DEFAULT_ALARMS_SUMMARY = "07:00|0|1;08:30|0|2";
-export const MAX_ALARM_SLOTS = 6;
+export const MAX_ALARM_SLOTS = PROTOCOL_LIMITS.alarms_max;
 
 export interface WakeWordModelMeta {
   readonly sensKey: string;
@@ -183,33 +191,20 @@ export interface WakeWordModelMeta {
   }>;
 }
 
-export const WAKE_WORD_CUTOFF_MIN = 77;
-export const WAKE_WORD_CUTOFF_MAX = 254;
+export const WAKE_WORD_CUTOFF_MIN = DEVICE_PREF_SPECS_MAP.ww_cutoff_okay_nabu?.min ?? 77;
+export const WAKE_WORD_CUTOFF_MAX = DEVICE_PREF_SPECS_MAP.ww_cutoff_okay_nabu?.max ?? 254;
 
 /**
- * Per-model micro_wake_word sensitivity presets (quantized uint8 cutoffs matching
- * Home Assistant Voice PE and upstream manifests, D-096).
+ * Per-model micro_wake_word sensitivity presets derived from `protocol_v1.json` (`D-096`).
  */
-export const WAKE_WORD_MODELS: ReadonlyArray<WakeWordModelMeta> = [
-  {
-    sensKey: "ww_sens_okay_nabu",
-    cutoffKey: "ww_cutoff_okay_nabu",
-    wakeWordName: "Okay Nabu",
-    presets: { "Slightly sensitive": 217, "Moderately sensitive": 176, "Very sensitive": 143 },
-  },
-  {
-    sensKey: "ww_sens_hey_jarvis",
-    cutoffKey: "ww_cutoff_hey_jarvis",
-    wakeWordName: "Hey Jarvis",
-    presets: { "Slightly sensitive": 247, "Moderately sensitive": 235, "Very sensitive": 212 },
-  },
-  {
-    sensKey: "ww_sens_hey_mycroft",
-    cutoffKey: "ww_cutoff_hey_mycroft",
-    wakeWordName: "Hey Mycroft",
-    presets: { "Slightly sensitive": 253, "Moderately sensitive": 242, "Very sensitive": 237 },
-  },
-];
+export const WAKE_WORD_MODELS: ReadonlyArray<WakeWordModelMeta> = WAKE_WORD_PRESETS_CATALOG.map(
+  (spec) => ({
+    sensKey: spec.sensKey,
+    cutoffKey: spec.cutoffKey,
+    wakeWordName: spec.name,
+    presets: spec.presets,
+  }),
+);
 
 export const WAKE_WORD_BY_SENS_KEY: Readonly<Record<string, WakeWordModelMeta>> =
   Object.fromEntries(WAKE_WORD_MODELS.map((m) => [m.sensKey, m]));

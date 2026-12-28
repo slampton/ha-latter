@@ -1,6 +1,154 @@
 // AUTO-GENERATED FROM protocol_v1.json + studio_contract.json BY tools/gen_studio_schema.py — DO NOT EDIT MANUALLY.
 
-export const STUDIO_REV = 87;
+export const STUDIO_REV = 88;
+
+export const PROTOCOL_LIMITS = {
+  rpc_max_payload_bytes: 16384,
+  pin_min_digits: 4,
+  pin_max_digits: 12,
+  pin_session_key_bytes: 32,
+  thermostats_max_records: 32,
+  locks_max_records: 32,
+  garages_max_records: 16,
+  vacuums_max_records: 16,
+  area_climates_max_records: 16,
+  hub_entity_name_max_bytes: 32,
+  hub_entity_state_max_bytes: 24,
+  broadcast_phrases_max_records: 32,
+  broadcast_phrase_max_bytes: 64,
+  cameras_max_records: 64,
+  camera_name_max_bytes: 32,
+  doorbell_reply_phrases_max_records: 32,
+  doorbell_reply_phrase_max_bytes: 64,
+  screensaver_camera_grid_max: 4,
+  remotes_max_records: 64,
+  remote_label_max_bytes: 32,
+  remote_text_max_bytes: 120,
+  forecast_max_records: 5,
+  forecast_cond_max_bytes: 24,
+  calendar_summary_max_records: 5,
+  calendar_summary_time_max_bytes: 16,
+  calendar_summary_title_max_bytes: 48,
+  calendar_summary_location_max_bytes: 64,
+  calendar_sources_max_records: 8,
+  calendar_source_label_max_bytes: 32,
+  calendar_locations_max_records: 12,
+  calendar_location_max_bytes: 64,
+  calendar_window_max_events: 128,
+  calendar_window_chunk_size: 12,
+  calendar_window_max_chunks: 16,
+  calendar_window_uid_max_bytes: 96,
+  calendar_window_title_max_bytes: 64,
+  calendar_window_location_max_bytes: 64,
+  calendar_window_desc_max_bytes: 160,
+  calendar_entity_id_max_bytes: 128,
+  world_clocks_max: 4,
+  clock_label_max_bytes: 32,
+  iana_zone_max_bytes: 48,
+  alarms_max: 6,
+  timers_max: 6,
+  dock_items_max: 24,
+  pinned_items_max: 256,
+  shortcuts_chunk_size: 18,
+  shortcuts_max_chunks: 32,
+  shortcut_label_max_chars: 24,
+  shortcut_value_text_max_bytes: 24,
+  pinned_page_title_max_chars: 24,
+  pinned_page_titles_max: 32,
+  pinned_grid_max_pages: 32,
+  pinned_grid_max_cols: 4,
+  pinned_grid_max_rows: 3,
+  lyrics_max_lines: 128,
+  lyrics_chunk_size: 32,
+  lyrics_max_chunks: 16,
+  lyrics_track_title_max_bytes: 96,
+  lyrics_track_artist_max_bytes: 64,
+  lyrics_line_max_bytes: 200,
+  notify_duration_min_s: 2,
+  notify_duration_max_s: 60,
+  notify_duration_default_s: 8,
+  notify_title_max_bytes: 64,
+  notify_message_max_bytes: 160,
+} as const;
+
+export const STUDIO_LIMITS = {
+  entity_id_max_len: 128,
+  area_id_max_len: 64,
+  device_text_max_len: 256,
+  system_cameras_max: 128,
+  system_remotes_max: 128,
+  remote_groups_max: 128,
+  remote_group_remotes_max: 64,
+  remote_group_name_max_len: 64,
+  volume_overrides_max: 128,
+  broadcast_speakers_max: 128,
+  area_pinned_entities_max: 24,
+  custom_colors_max: 24,
+  custom_color_name_max_len: 48,
+  ignored_discovered_max: 100,
+  backup_scanner_offsets_max: 256,
+  backup_areas_max: 256,
+  backup_device_groups_max: 128,
+  device_group_id_max_len: 48,
+  device_group_name_max_len: 64,
+  device_group_desc_max_len: 200,
+  photo_library_max: 500,
+  photo_pool_ids_max: 500,
+  photo_collections_max: 64,
+  photo_collection_name_max_len: 48,
+  photo_name_max_len: 64,
+  wallpaper_upload_max_bytes: 15728640,
+  media_import_batch_max: 100,
+  wallpaper_original_max_edge: 1600,
+  announce_title_max_len: 64,
+  announce_message_max_len: 500,
+  doorbell_test_reply_max_len: 160,
+  ble_signature_spots_max: 6,
+  ble_offset_max_db: 25,
+  ble_ref_power_min_dbm: -90,
+  ble_ref_power_max_dbm: -30,
+  ble_attenuation_min: 1.5,
+  ble_attenuation_max: 4.5,
+  ble_max_radius_min_m: 2.0,
+  ble_max_radius_max_m: 50.0,
+  ble_max_velocity_min_mps: 0.5,
+  ble_max_velocity_max_mps: 15.0,
+  ble_away_timeout_min_s: 30,
+  ble_away_timeout_max_s: 900,
+  area_follow_dwell_min_s: 3,
+  area_follow_dwell_max_s: 60,
+  fusion_threshold_min_pct: 20,
+  fusion_threshold_max_pct: 95,
+  illuminance_dark_lux_min: 0.0,
+  illuminance_dark_lux_max: 500.0,
+  illuminance_bright_lux_min: 1.0,
+  illuminance_bright_lux_max: 100000.0,
+  half_step_volume_entities_max: 128,
+  persisted_matched_ble_addresses_max: 8,
+} as const;
+
+export interface WakeWordPresetSpec {
+  readonly id: string;
+  readonly name: string;
+  readonly sensKey: string;
+  readonly cutoffKey: string;
+  readonly presets: Readonly<{
+    "Slightly sensitive": number;
+    "Moderately sensitive": number;
+    "Very sensitive": number;
+  }>;
+  readonly verifiedPresets: Readonly<{
+    "Slightly sensitive": number;
+    "Moderately sensitive": number;
+    "Very sensitive": number;
+  }>;
+}
+
+export const WAKE_WORD_PRESETS_CATALOG: ReadonlyArray<WakeWordPresetSpec> = [
+  {id: "okay_nabu", name: "Okay Nabu", sensKey: "ww_sens_okay_nabu", cutoffKey: "ww_cutoff_okay_nabu", presets: {"Slightly sensitive": 217, "Moderately sensitive": 176, "Very sensitive": 143}, verifiedPresets: {"Slightly sensitive": 128, "Moderately sensitive": 102, "Very sensitive": 77}},
+  {id: "hey_jarvis", name: "Hey Jarvis", sensKey: "ww_sens_hey_jarvis", cutoffKey: "ww_cutoff_hey_jarvis", presets: {"Slightly sensitive": 247, "Moderately sensitive": 235, "Very sensitive": 212}, verifiedPresets: {"Slightly sensitive": 128, "Moderately sensitive": 102, "Very sensitive": 77}},
+  {id: "hey_mycroft", name: "Hey Mycroft", sensKey: "ww_sens_hey_mycroft", cutoffKey: "ww_cutoff_hey_mycroft", presets: {"Slightly sensitive": 253, "Moderately sensitive": 242, "Very sensitive": 237}, verifiedPresets: {"Slightly sensitive": 128, "Moderately sensitive": 102, "Very sensitive": 77}},
+];
 
 export const ALLOWED_DEVICE_ACTIONS: ReadonlyArray<string> = [
   "restart",
@@ -389,7 +537,7 @@ export const DEVICE_PREF_SPECS_CATALOG: ReadonlyArray<DevicePrefSpecItem> = [
   {key: "notify_wake_policy", label: "Wake screen on notifications", domain: "select", default: "Always", section: "power", group_tier: null, options: ["Always", "Warning & Critical", "Critical Only", "Never"], min: null, max: null, step: null, unit: "", capability: "always" },
   {key: "dnd_allow_critical", label: "Allow critical alerts in Do not disturb", domain: "switch", default: true, section: "power", group_tier: null, options: [], min: null, max: null, step: null, unit: "", capability: "always" },
   {key: "screensaver_brightness", label: "Screensaver brightness", domain: "number", default: 0, section: "display", group_tier: "display", options: [], min: 0, max: 100, step: 1, unit: "%", capability: "always" },
-  {key: "wallpaper_scrim", label: "Wallpaper scrim", domain: "select", default: "Medium", section: "display", group_tier: "display", options: ["Light", "Medium", "Dark"], min: null, max: null, step: null, unit: "", capability: "always" },
+  {key: "wallpaper_scrim", label: "Wallpaper dimming", domain: "select", default: "Medium", section: "display", group_tier: "display", options: ["Light", "Medium", "Dark"], min: null, max: null, step: null, unit: "", capability: "always" },
   {key: "calendar_default_tab", label: "Default calendar view", domain: "select", default: "Overview", section: "interface", group_tier: "interface", options: ["Overview", "Day", "Week", "Month"], min: null, max: null, step: null, unit: "", capability: "always" },
   {key: "music_default_tab", label: "Default music view", domain: "select", default: "Now Playing", section: "interface", group_tier: "interface", options: ["Now Playing", "Library", "Queue"], min: null, max: null, step: null, unit: "", capability: "always" },
   {key: "camera_hud_timeout", label: "Overlay auto-hide", domain: "select", default: "6s", section: "interface", group_tier: "interface", options: ["3s", "6s", "10s", "Always On"], min: null, max: null, step: null, unit: "", capability: "always" },

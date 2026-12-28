@@ -12,6 +12,7 @@ from typing import Any, Final
 _REQUIRED_STUDIO_TOP_KEYS: Final[frozenset[str]] = frozenset(
     {
         "studio_contract",
+        "limits",
         "ha_services",
         "catalog_ui",
         "shortcut_domain_actions",
@@ -20,6 +21,7 @@ _REQUIRED_STUDIO_TOP_KEYS: Final[frozenset[str]] = frozenset(
         "device_pref_ui",
     }
 )
+_STUDIO_ONLY_TOP_KEYS: Final[frozenset[str]] = _REQUIRED_STUDIO_TOP_KEYS - {"limits"}
 _UNUSED_TS_DEFAULTS: Final[frozenset[str]] = frozenset({"activity_card"})
 _REQUIRED_PREF_UI_KEYS: Final[frozenset[str]] = frozenset(
     {"label", "section", "group_tier", "unit"}
@@ -169,12 +171,95 @@ def _validate_shortcut_domain_actions(shortcut_domain_actions: Any) -> None:
             )
 
 
+def _validate_limits_parity(
+    protocol_limits: Any,
+    studio_limits: Any,
+) -> None:
+    if not isinstance(protocol_limits, dict) or not protocol_limits:
+        raise ValueError("protocol_v1.json['limits'] must be a non-empty object")
+    if not isinstance(studio_limits, dict) or not studio_limits:
+        raise ValueError("studio_contract.json['limits'] must be a non-empty object")
+    overlap = sorted(set(protocol_limits.keys()) & set(studio_limits.keys()))
+    if overlap:
+        raise ValueError(
+            f"Duplicate limit keys across protocol_v1.json and studio_contract.json: {overlap}"
+        )
+    for k, v in studio_limits.items():
+        if isinstance(v, bool) or not isinstance(v, (int, float)):
+            raise ValueError(f"studio_contract.json['limits'][{k!r}] must be numeric, got {v!r}")
+    checks: tuple[tuple[bool, str], ...] = (
+        (
+            studio_limits["remote_group_remotes_max"] <= protocol_limits["remotes_max_records"],
+            "remote_group_remotes_max must be <= protocol limits.remotes_max_records",
+        ),
+        (
+            studio_limits["system_cameras_max"] >= protocol_limits["cameras_max_records"],
+            "system_cameras_max must be >= protocol limits.cameras_max_records",
+        ),
+        (
+            studio_limits["system_remotes_max"] >= protocol_limits["remotes_max_records"],
+            "system_remotes_max must be >= protocol limits.remotes_max_records",
+        ),
+        (
+            studio_limits["photo_pool_ids_max"] <= studio_limits["photo_library_max"],
+            "photo_pool_ids_max must be <= photo_library_max",
+        ),
+        (
+            studio_limits["announce_title_max_len"] <= protocol_limits["notify_title_max_bytes"],
+            "announce_title_max_len must be <= protocol limits.notify_title_max_bytes",
+        ),
+        (
+            studio_limits["doorbell_test_reply_max_len"] <= protocol_limits["notify_message_max_bytes"],
+            "doorbell_test_reply_max_len must be <= protocol limits.notify_message_max_bytes",
+        ),
+        (
+            studio_limits["ble_ref_power_min_dbm"] < studio_limits["ble_ref_power_max_dbm"],
+            "ble_ref_power_min_dbm must be < ble_ref_power_max_dbm",
+        ),
+        (
+            studio_limits["ble_attenuation_min"] < studio_limits["ble_attenuation_max"],
+            "ble_attenuation_min must be < ble_attenuation_max",
+        ),
+        (
+            studio_limits["ble_max_radius_min_m"] < studio_limits["ble_max_radius_max_m"],
+            "ble_max_radius_min_m must be < ble_max_radius_max_m",
+        ),
+        (
+            studio_limits["ble_max_velocity_min_mps"] < studio_limits["ble_max_velocity_max_mps"],
+            "ble_max_velocity_min_mps must be < ble_max_velocity_max_mps",
+        ),
+        (
+            studio_limits["ble_away_timeout_min_s"] < studio_limits["ble_away_timeout_max_s"],
+            "ble_away_timeout_min_s must be < ble_away_timeout_max_s",
+        ),
+        (
+            studio_limits["area_follow_dwell_min_s"] < studio_limits["area_follow_dwell_max_s"],
+            "area_follow_dwell_min_s must be < area_follow_dwell_max_s",
+        ),
+        (
+            studio_limits["fusion_threshold_min_pct"] < studio_limits["fusion_threshold_max_pct"],
+            "fusion_threshold_min_pct must be < fusion_threshold_max_pct",
+        ),
+        (
+            studio_limits["illuminance_dark_lux_min"] < studio_limits["illuminance_dark_lux_max"],
+            "illuminance_dark_lux_min must be < illuminance_dark_lux_max",
+        ),
+        (
+            studio_limits["illuminance_bright_lux_min"] < studio_limits["illuminance_bright_lux_max"],
+            "illuminance_bright_lux_min must be < illuminance_bright_lux_max",
+        ),
+    )
+    for ok, msg in checks:
+        if not ok:
+            raise ValueError(f"Cross-contract limit check failed: {msg}")
+
+
 def validate_contracts(
     protocol_schema: dict[str, Any],
     studio_data: dict[str, Any],
 ) -> None:
-    """Validate protocol_v1.json + studio_contract.json ownership split and 1:1 UI coverage."""
-    leaked_keys = sorted(_REQUIRED_STUDIO_TOP_KEYS.intersection(protocol_schema.keys()))
+    """Validate protocol_v1.json + studio_contract.json ownership split, limits parity, and 1:1 UI coverage."""
+    leaked_keys = sorted(_STUDIO_ONLY_TOP_KEYS.intersection(protocol_schema.keys()))
     if leaked_keys:
         raise ValueError(
             f"protocol_v1.json must not contain Studio/HA-owned keys {leaked_keys}"
@@ -184,6 +269,8 @@ def validate_contracts(
     if not _REQUIRED_STUDIO_TOP_KEYS.issubset(studio_top):
         missing = sorted(_REQUIRED_STUDIO_TOP_KEYS - studio_top)
         raise ValueError(f"studio_contract.json missing required top-level keys: {missing}")
+
+    _validate_limits_parity(protocol_schema.get("limits"), studio_data.get("limits"))
 
     studio_contract = studio_data["studio_contract"]
     if not isinstance(studio_contract, dict) or not isinstance(studio_contract.get("studio_rev"), int):
@@ -351,6 +438,51 @@ def _append_device_pref_specs_ts(
     )
 
 
+def _append_limits_and_wake_words_ts(
+    lines: list[str],
+    protocol_limits: dict[str, int],
+    studio_limits: dict[str, int | float],
+    wake_word_presets: list[dict[str, Any]],
+) -> None:
+    lines.append("export const PROTOCOL_LIMITS = {")
+    lines.extend(f"  {k}: {_ts_json(v)}," for k, v in protocol_limits.items())
+    lines.extend(["} as const;", ""])
+
+    lines.append("export const STUDIO_LIMITS = {")
+    lines.extend(f"  {k}: {_ts_json(v)}," for k, v in studio_limits.items())
+    lines.extend(["} as const;", ""])
+
+    lines.extend(
+        [
+            "export interface WakeWordPresetSpec {",
+            "  readonly id: string;",
+            "  readonly name: string;",
+            "  readonly sensKey: string;",
+            "  readonly cutoffKey: string;",
+            "  readonly presets: Readonly<{",
+            '    "Slightly sensitive": number;',
+            '    "Moderately sensitive": number;',
+            '    "Very sensitive": number;',
+            "  }>;",
+            "  readonly verifiedPresets: Readonly<{",
+            '    "Slightly sensitive": number;',
+            '    "Moderately sensitive": number;',
+            '    "Very sensitive": number;',
+            "  }>;",
+            "}",
+            "",
+            "export const WAKE_WORD_PRESETS_CATALOG: ReadonlyArray<WakeWordPresetSpec> = [",
+        ]
+    )
+    lines.extend(
+        f"  {{id: {_ts_json(preset['id'])}, name: {_ts_json(preset['name'])}, "
+        f"sensKey: {_ts_json(preset['sens_key'])}, cutoffKey: {_ts_json(preset['cutoff_key'])}, "
+        f"presets: {_ts_json(preset['standalone'])}, verifiedPresets: {_ts_json(preset['verified'])}}},"
+        for preset in wake_word_presets
+    )
+    lines.extend(["];", ""])
+
+
 def build_typescript_schema(
     protocol_schema: dict[str, Any],
     studio_data: dict[str, Any],
@@ -371,31 +503,41 @@ def build_typescript_schema(
         "",
         f"export const STUDIO_REV = {int(studio_contract['studio_rev'])};",
         "",
-        "export const ALLOWED_DEVICE_ACTIONS: ReadonlyArray<string> = [",
-        *(f"  {_ts_json(str(act))}," for act in studio_contract["allowed_device_actions"]),
-        "];",
-        "",
-        "const SYSTEM_WS_COMMAND_LIST = [",
-        *(f"  {_ts_json(str(cmd))}," for cmd in studio_contract["system_commands"]),
-        "] as const;",
-        "",
-        "export type SystemWsCommand = (typeof SYSTEM_WS_COMMAND_LIST)[number];",
-        "",
-        "export const SYSTEM_WS_COMMANDS: ReadonlySet<string> = new Set(SYSTEM_WS_COMMAND_LIST);",
-        "",
-        "const DEVICE_WS_COMMAND_LIST = [",
-        *(f"  {_ts_json(str(cmd))}," for cmd in studio_contract["device_commands"]),
-        "] as const;",
-        "",
-        "export type DeviceWsCommand = (typeof DEVICE_WS_COMMAND_LIST)[number];",
-        "",
-        "export const DEVICE_WS_COMMANDS: ReadonlySet<string> = new Set(DEVICE_WS_COMMAND_LIST);",
-        "",
-        "export const GROUP_DRIFT_EXEMPT_KEYS: ReadonlySet<string> = new Set([",
-        *(f"  {_ts_json(str(key))}," for key in studio_contract["group_drift_exempt_keys"]),
-        "]);",
-        "",
     ]
+    _append_limits_and_wake_words_ts(
+        lines,
+        protocol_schema["limits"],
+        studio_data["limits"],
+        protocol_schema["wake_word_presets"],
+    )
+    lines.extend(
+        [
+            "export const ALLOWED_DEVICE_ACTIONS: ReadonlyArray<string> = [",
+            *(f"  {_ts_json(str(act))}," for act in studio_contract["allowed_device_actions"]),
+            "];",
+            "",
+            "const SYSTEM_WS_COMMAND_LIST = [",
+            *(f"  {_ts_json(str(cmd))}," for cmd in studio_contract["system_commands"]),
+            "] as const;",
+            "",
+            "export type SystemWsCommand = (typeof SYSTEM_WS_COMMAND_LIST)[number];",
+            "",
+            "export const SYSTEM_WS_COMMANDS: ReadonlySet<string> = new Set(SYSTEM_WS_COMMAND_LIST);",
+            "",
+            "const DEVICE_WS_COMMAND_LIST = [",
+            *(f"  {_ts_json(str(cmd))}," for cmd in studio_contract["device_commands"]),
+            "] as const;",
+            "",
+            "export type DeviceWsCommand = (typeof DEVICE_WS_COMMAND_LIST)[number];",
+            "",
+            "export const DEVICE_WS_COMMANDS: ReadonlySet<string> = new Set(DEVICE_WS_COMMAND_LIST);",
+            "",
+            "export const GROUP_DRIFT_EXEMPT_KEYS: ReadonlySet<string> = new Set([",
+            *(f"  {_ts_json(str(key))}," for key in studio_contract["group_drift_exempt_keys"]),
+            "]);",
+            "",
+        ]
+    )
 
     _append_catalogs_ts(lines, catalogs, catalog_ui)
     _append_shortcut_domain_actions_ts(lines, studio_data["shortcut_domain_actions"])

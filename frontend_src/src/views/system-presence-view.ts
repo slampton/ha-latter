@@ -5,6 +5,7 @@
 
 import { guard } from "lit/directives/guard.js";
 import { renderCard, renderRangeRow, renderSettingsRow } from "../components/controls.js";
+import { STUDIO_LIMITS } from "../constants.js";
 import { focusSafe, html, live, nothing, repeat, type TemplateResult } from "../lib/lit.js";
 import type { StudioStore } from "../state/store.js";
 import type {
@@ -183,7 +184,7 @@ export function renderSystemPresenceView(store: StudioStore): TemplateResult {
     store.t("presence_sys.this_area");
 
   const selectedSpots = selectedSig?.spot_count ?? (selectedSig?.has_signature ? 1 : 0);
-  const selectedMaxSpots = selectedSig?.max_spots ?? 6;
+  const selectedMaxSpots = selectedSig?.max_spots ?? STUDIO_LIMITS.ble_signature_spots_max;
   const calibrateDescription = !areaChoices.length
     ? store.t("presence_sys.cal_desc_no_areas")
     : selectedSig?.has_signature
@@ -605,8 +606,8 @@ export function renderSystemPresenceView(store: StudioStore): TemplateResult {
                               ? store.t("presence_sys.occupied_at_weighted_desc")
                               : store.t("presence_sys.occupied_at_other_desc"),
                           value: threshold,
-                          min: 20,
-                          max: 95,
+                          min: STUDIO_LIMITS.fusion_threshold_min_pct,
+                          max: STUDIO_LIMITS.fusion_threshold_max_pct,
                           step: 5,
                           unit: "%",
                           disabled: curMode !== "weighted",
@@ -763,8 +764,8 @@ export function renderSystemPresenceView(store: StudioStore): TemplateResult {
                                       <input
                                         type="number"
                                         class="lux-number-input"
-                                        min="0"
-                                        max="500"
+                                        min=${String(STUDIO_LIMITS.illuminance_dark_lux_min)}
+                                        max=${String(STUDIO_LIMITS.illuminance_dark_lux_max)}
                                         step="0.1"
                                         aria-label=${`${darkLuxLabel} (${areaName})`}
                                         aria-invalid=${darkErr ? "true" : nothing}
@@ -778,7 +779,11 @@ export function renderSystemPresenceView(store: StudioStore): TemplateResult {
                                         @change=${(ev: Event) => {
                                           const el = ev.currentTarget as HTMLInputElement;
                                           const v = Number(el.value);
-                                          if (!Number.isFinite(v) || v < 0) {
+                                          if (
+                                            !Number.isFinite(v) ||
+                                            v < STUDIO_LIMITS.illuminance_dark_lux_min ||
+                                            v > STUDIO_LIMITS.illuminance_dark_lux_max
+                                          ) {
                                             el.value = String(luxDark);
                                             store.setFieldError(
                                               darkErrKey,
@@ -811,8 +816,8 @@ export function renderSystemPresenceView(store: StudioStore): TemplateResult {
                                       <input
                                         type="number"
                                         class="lux-number-input"
-                                        min="0.5"
-                                        max="100000"
+                                        min=${String(STUDIO_LIMITS.illuminance_bright_lux_min)}
+                                        max=${String(STUDIO_LIMITS.illuminance_bright_lux_max)}
                                         step="0.1"
                                         aria-label=${`${brightLuxLabel} (${areaName})`}
                                         aria-invalid=${brightErr ? "true" : nothing}
@@ -826,7 +831,11 @@ export function renderSystemPresenceView(store: StudioStore): TemplateResult {
                                         @change=${(ev: Event) => {
                                           const el = ev.currentTarget as HTMLInputElement;
                                           const v = Number(el.value);
-                                          if (!Number.isFinite(v) || v <= 0) {
+                                          if (
+                                            !Number.isFinite(v) ||
+                                            v < STUDIO_LIMITS.illuminance_bright_lux_min ||
+                                            v > STUDIO_LIMITS.illuminance_bright_lux_max
+                                          ) {
                                             el.value = String(luxBright);
                                             store.setFieldError(
                                               brightErrKey,
@@ -1330,8 +1339,8 @@ export function renderSystemPresenceView(store: StudioStore): TemplateResult {
                       control: html`<input
                         type="number"
                         id="sys-ble_away_timeout_s"
-                        min="30"
-                        max="900"
+                        min=${String(STUDIO_LIMITS.ble_away_timeout_min_s)}
+                        max=${String(STUDIO_LIMITS.ble_away_timeout_max_s)}
                         step="15"
                         .value=${focusSafe(String(sysCfg?.ble_away_timeout_s ?? 180))}
                         @change=${(ev: Event) => {
@@ -1341,7 +1350,10 @@ export function renderSystemPresenceView(store: StudioStore): TemplateResult {
                             el.value = String(sysCfg?.ble_away_timeout_s ?? 180);
                             return;
                           }
-                          const clamped = Math.max(30, Math.min(900, Math.round(val)));
+                          const clamped = Math.max(
+                            STUDIO_LIMITS.ble_away_timeout_min_s,
+                            Math.min(STUDIO_LIMITS.ble_away_timeout_max_s, Math.round(val)),
+                          );
                           el.value = String(clamped);
                           store.entity.stageSystemSetting(
                             "ble_away_timeout_s",
@@ -1362,8 +1374,12 @@ export function renderSystemPresenceView(store: StudioStore): TemplateResult {
                       control: html`<input
                         type="number"
                         id="sys-ble_max_radius_m"
-                        min=${isImperial ? "6.5" : "2"}
-                        max=${isImperial ? "164" : "50"}
+                        min=${isImperial
+                          ? String(Math.round(STUDIO_LIMITS.ble_max_radius_min_m * METERS_TO_FEET * 10) / 10)
+                          : String(STUDIO_LIMITS.ble_max_radius_min_m)}
+                        max=${isImperial
+                          ? String(Math.round(STUDIO_LIMITS.ble_max_radius_max_m * METERS_TO_FEET))
+                          : String(STUDIO_LIMITS.ble_max_radius_max_m)}
                         step=${isImperial ? "1" : "0.5"}
                         .value=${focusSafe(String(displayRadius))}
                         @change=${(ev: Event) => {
@@ -1375,10 +1391,19 @@ export function renderSystemPresenceView(store: StudioStore): TemplateResult {
                           }
                           const meters = isImperial
                             ? Math.max(
-                                2,
-                                Math.min(50, Math.round((val / METERS_TO_FEET) * 100) / 100),
+                                STUDIO_LIMITS.ble_max_radius_min_m,
+                                Math.min(
+                                  STUDIO_LIMITS.ble_max_radius_max_m,
+                                  Math.round((val / METERS_TO_FEET) * 100) / 100,
+                                ),
                               )
-                            : Math.max(2, Math.min(50, Math.round(val * 100) / 100));
+                            : Math.max(
+                                STUDIO_LIMITS.ble_max_radius_min_m,
+                                Math.min(
+                                  STUDIO_LIMITS.ble_max_radius_max_m,
+                                  Math.round(val * 100) / 100,
+                                ),
+                              );
                           const clampedDisplay = isImperial
                             ? Math.round(meters * METERS_TO_FEET * 10) / 10
                             : meters;
@@ -1402,8 +1427,12 @@ export function renderSystemPresenceView(store: StudioStore): TemplateResult {
                       control: html`<input
                         type="number"
                         id="sys-ble_max_velocity_mps"
-                        min=${isImperial ? "1.5" : "0.5"}
-                        max=${isImperial ? "49" : "15"}
+                        min=${isImperial
+                          ? String(Math.round(STUDIO_LIMITS.ble_max_velocity_min_mps * METERS_TO_FEET * 10) / 10)
+                          : String(STUDIO_LIMITS.ble_max_velocity_min_mps)}
+                        max=${isImperial
+                          ? String(Math.round(STUDIO_LIMITS.ble_max_velocity_max_mps * METERS_TO_FEET))
+                          : String(STUDIO_LIMITS.ble_max_velocity_max_mps)}
                         step="0.5"
                         .value=${focusSafe(String(displayVel))}
                         @change=${(ev: Event) => {
@@ -1415,10 +1444,19 @@ export function renderSystemPresenceView(store: StudioStore): TemplateResult {
                           }
                           const mps = isImperial
                             ? Math.max(
-                                0.5,
-                                Math.min(15, Math.round((val / METERS_TO_FEET) * 100) / 100),
+                                STUDIO_LIMITS.ble_max_velocity_min_mps,
+                                Math.min(
+                                  STUDIO_LIMITS.ble_max_velocity_max_mps,
+                                  Math.round((val / METERS_TO_FEET) * 100) / 100,
+                                ),
                               )
-                            : Math.max(0.5, Math.min(15, Math.round(val * 100) / 100));
+                            : Math.max(
+                                STUDIO_LIMITS.ble_max_velocity_min_mps,
+                                Math.min(
+                                  STUDIO_LIMITS.ble_max_velocity_max_mps,
+                                  Math.round(val * 100) / 100,
+                                ),
+                              );
                           const clampedDisplay = isImperial
                             ? Math.round(mps * METERS_TO_FEET * 10) / 10
                             : mps;
@@ -1438,8 +1476,8 @@ export function renderSystemPresenceView(store: StudioStore): TemplateResult {
                       control: html`<input
                         type="number"
                         id="sys-ble_attenuation"
-                        min="1.5"
-                        max="4.5"
+                        min=${String(STUDIO_LIMITS.ble_attenuation_min)}
+                        max=${String(STUDIO_LIMITS.ble_attenuation_max)}
                         step="0.1"
                         .value=${focusSafe(String(sysCfg?.ble_attenuation ?? 2.2))}
                         @change=${(ev: Event) => {
@@ -1449,7 +1487,13 @@ export function renderSystemPresenceView(store: StudioStore): TemplateResult {
                             el.value = String(sysCfg?.ble_attenuation ?? 2.2);
                             return;
                           }
-                          const clamped = Math.max(1.5, Math.min(4.5, Math.round(val * 100) / 100));
+                          const clamped = Math.max(
+                            STUDIO_LIMITS.ble_attenuation_min,
+                            Math.min(
+                              STUDIO_LIMITS.ble_attenuation_max,
+                              Math.round(val * 100) / 100,
+                            ),
+                          );
                           el.value = String(clamped);
                           store.entity.stageSystemSetting(
                             "ble_attenuation",

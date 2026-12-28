@@ -14,6 +14,7 @@ from ..const import STORAGE_KEY_PREFIX, STORAGE_VERSION
 from ..hub_registry import peek_domain_data
 from ..identity import is_valid_hardware_manifest, normalize_hardware_manifest
 from ..protocol_codec import REMOTE_MAX_RECORDS
+from ..protocol_specs import STUDIO_LIMITS
 
 if TYPE_CHECKING:
     from .core import LatterCoordinator
@@ -22,6 +23,12 @@ _LOGGER = logging.getLogger(__name__)
 
 RUNTIME_SAVE_DELAY_SECONDS: Final[float] = 45.0
 _MAX_REMOTE_SLOTS: Final[int] = REMOTE_MAX_RECORDS
+_MAX_HALF_STEP_ENTITIES: Final[int] = int(
+    STUDIO_LIMITS["half_step_volume_entities_max"]
+)
+_PERSISTED_MATCHED_ADDRESSES: Final[int] = int(
+    STUDIO_LIMITS["persisted_matched_ble_addresses_max"]
+)
 
 _RPC_RECEIVER_FACTORY: Callable[[HomeAssistant, Any], Any] | None = None
 
@@ -164,7 +171,7 @@ def build_persisted_snapshot(
     """Serialize `coord`'s semantic runtime state for `.storage/latter.runtime.<subentry_id>`."""
     domain_data = peek_domain_data(coord.hass)
     half_step_ents = (
-        sorted(domain_data.half_step_volume_entities)[:32]
+        sorted(domain_data.half_step_volume_entities)[:_MAX_HALF_STEP_ENTITIES]
         if domain_data is not None and domain_data.half_step_volume_entities
         else []
     )
@@ -190,7 +197,7 @@ def build_persisted_snapshot(
         "hello_manifest": runtime.hello_manifest,
         "last_boot_id": runtime.last_boot_id,
         "entered_hibernate": entered_hibernate,
-        "matched_ble_addresses": list(matched_ble_addresses[:8]),
+        "matched_ble_addresses": list(matched_ble_addresses[:_PERSISTED_MATCHED_ADDRESSES]),
         "half_step_volume_entities": half_step_ents,
         "prefs_seq": coord.prefs_seq,
         "prefs_key_seq": dict(coord.prefs_key_seq),
@@ -274,7 +281,7 @@ def apply_stored_runtime(
             set_matched_ble_addresses(
                 [
                     norm
-                    for item in raw_matched[:8]
+                    for item in raw_matched[:_PERSISTED_MATCHED_ADDRESSES]
                     if (norm := str(item or "").strip().upper())
                 ]
             )
@@ -283,9 +290,13 @@ def apply_stored_runtime(
         isinstance(raw_half_step, list)
         and (domain_data := peek_domain_data(coord.hass)) is not None
     ):
-        for ent in raw_half_step[:32]:
+        for ent in raw_half_step[:_MAX_HALF_STEP_ENTITIES]:
             clean_ent = str(ent or "").strip()
-            if clean_ent and "." in clean_ent and len(domain_data.half_step_volume_entities) < 128:
+            if (
+                clean_ent
+                and "." in clean_ent
+                and len(domain_data.half_step_volume_entities) < _MAX_HALF_STEP_ENTITIES
+            ):
                 domain_data.half_step_volume_entities.add(clean_ent)
     coord.prefs_seq = max(0, int(stored.get("prefs_seq") or 0))
     coord.device_config_rev = max(1, int(stored.get("device_config_rev") or 1))

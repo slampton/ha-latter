@@ -17,6 +17,7 @@ from ..media_cache import (
     flatten_image_to_rgb,
     validate_pil_image_dimensions,
 )
+from ..protocol_specs import STUDIO_LIMITS
 
 if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
@@ -26,13 +27,13 @@ PRIVATE_DIR_PARTS: Final[tuple[str, ...]] = (".storage", "latter", "wallpapers")
 ORIGINALS_SUBDIR: Final = "originals"
 INDEX_FILENAME: Final = "index.json"
 IMAGE_SUFFIXES: Final[tuple[str, ...]] = (".jpg", ".jpeg", ".png", ".webp")
-MAX_WALLPAPER_UPLOAD_BYTES: Final[int] = 15 * 1024 * 1024
-MAX_ORIGINAL_LONG_EDGE: Final[int] = 1600
-MAX_MEDIA_IMPORT_BATCH: Final[int] = 100
-MAX_LIBRARY_PHOTOS: Final[int] = 500
-MAX_COLLECTIONS: Final[int] = 64
-MAX_COLLECTION_NAME_LEN: Final[int] = 48
-MAX_PHOTO_NAME_LEN: Final[int] = 64
+MAX_WALLPAPER_UPLOAD_BYTES: Final[int] = int(STUDIO_LIMITS["wallpaper_upload_max_bytes"])
+MAX_ORIGINAL_LONG_EDGE: Final[int] = int(STUDIO_LIMITS["wallpaper_original_max_edge"])
+MAX_MEDIA_IMPORT_BATCH: Final[int] = int(STUDIO_LIMITS["media_import_batch_max"])
+MAX_LIBRARY_PHOTOS: Final[int] = int(STUDIO_LIMITS["photo_library_max"])
+MAX_COLLECTIONS: Final[int] = int(STUDIO_LIMITS["photo_collections_max"])
+MAX_COLLECTION_NAME_LEN: Final[int] = int(STUDIO_LIMITS["photo_collection_name_max_len"])
+MAX_PHOTO_NAME_LEN: Final[int] = int(STUDIO_LIMITS["photo_name_max_len"])
 
 VIRTUAL_COLLECTION_ALL: Final = "__all__"
 VIRTUAL_COLLECTION_DEFAULTS: Final = "__defaults__"

@@ -86,12 +86,18 @@ from ..identity import (
     peek_unbound_hello_manifest,
 )
 from ..media.linking import discover_ma_player_for_device
+from ..presence.ble_math import (
+    DWELL_MAX_S as _DWELL_MAX_S,
+    DWELL_MIN_S as _DWELL_MIN_S,
+)
 from ..protocol_specs import (
     DEVICE_PREF_KEYS,
     DEVICE_PREF_SPEC_MAP,
     DEVICE_PREF_SPECS,
     GROUP_DRIFT_EXEMPT_KEYS,
     HEX_RGB_RE,
+    PROTOCOL_LIMITS,
+    STUDIO_LIMITS,
     DevicePrefSpec,
     default_dock_items,
     normalize_activity_sources,
@@ -130,10 +136,8 @@ _FLAG_ERRORS: Final[dict[str, str]] = {
     "reset_ble_tag_has_no_device_settings": "A BLE tag has no device settings to reset. Reset only its Latter options.",
 }
 
-_DWELL_MIN_S: Final = 3
-_DWELL_MAX_S: Final = 60
-_MAX_BROADCAST_SPKS: Final = 32
-_MAX_CAM_LIST: Final = 10
+_MAX_BROADCAST_SPKS: Final[int] = int(STUDIO_LIMITS["broadcast_speakers_max"])
+_MAX_CAM_LIST: Final[int] = PROTOCOL_LIMITS["cameras_max_records"]
 _FLOAT_EPSILON: Final = 1e-4
 
 _CAPABILITY_ATTRS: Final[dict[str, tuple[tuple[str, bool], ...]]] = {

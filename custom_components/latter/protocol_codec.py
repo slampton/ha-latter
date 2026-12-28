@@ -16,6 +16,7 @@ from .protocol_specs import (
     DEFAULT_TOOLS_ITEMS,
     DEVICE_PREF_SPEC_MAP,
     HEX_RGB_RE,
+    PROTOCOL_LIMITS,
     PROTOCOL_V1_DATA,
     PROTOCOL_V1_DOMAINS,
     UTC_ZONE_ALIASES,
@@ -36,14 +37,14 @@ from .protocol_specs import (
 FIELD_SEP: Final = "\x1f"
 RECORD_SEP: Final = "\x1e"
 SUBFIELD_SEP: Final = "|"
-SHORTCUTS_CHUNK_SIZE: Final = 18
+SHORTCUTS_CHUNK_SIZE: Final = PROTOCOL_LIMITS["shortcuts_chunk_size"]
 
 _CTRL_MAX_ORD: Final = 0x1F
 _DEL_ORD: Final = 0x7F
 _DAYS_PER_WEEK: Final = 7
 _MINUTES_PER_HOUR: Final = 60
-_MAX_CAL_CHUNK_SIZE: Final = 16
-_MAX_CAL_IDX: Final = 7
+_MAX_CAL_CHUNK_SIZE: Final = PROTOCOL_LIMITS["calendar_window_max_chunks"]
+_MAX_CAL_IDX: Final = PROTOCOL_LIMITS["calendar_sources_max_records"] - 1
 _MAX_MINUTE_IN_DAY: Final = 1439
 _MIDNIGHT_END_MINUTE: Final = 1440
 _MAX_PERCENT: Final = 100
@@ -54,43 +55,44 @@ _PROTO_FIELD_UNSAFE_RE: Final = re.compile(r"[\x00-\x1f\x7f\u2028\u2029]")
 _SWITCH_TRUE_TOKENS: Final[frozenset[str]] = frozenset({"1", "true", "on", "yes"})
 _SWITCH_FALSE_TOKENS: Final[frozenset[str]] = frozenset({"0", "false", "off", "no"})
 
-CALENDAR_MAX_RECORDS: Final = 5
-CALENDAR_TIME_MAX: Final = 16
-CALENDAR_TITLE_MAX: Final = 48
-CALENDAR_LOCATION_MAX: Final = 64
+CALENDAR_MAX_RECORDS: Final = PROTOCOL_LIMITS["calendar_summary_max_records"]
+CALENDAR_TIME_MAX: Final = PROTOCOL_LIMITS["calendar_summary_time_max_bytes"]
+CALENDAR_TITLE_MAX: Final = PROTOCOL_LIMITS["calendar_summary_title_max_bytes"]
+CALENDAR_LOCATION_MAX: Final = PROTOCOL_LIMITS["calendar_summary_location_max_bytes"]
 _DAY_ABBR: Final[tuple[str, ...]] = ("MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN")
 _MONTH_ABBR: Final[tuple[str, ...]] = (
     "", "JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC",
 )
 HA_ABSENT_STATES: Final[frozenset[str]] = frozenset({"", "unknown", "unavailable"})
 
-CAMERAS_MAX_RECORDS: Final = 64
-CAMERA_NAME_MAX: Final = 32
-HUB_ENTITY_NAME_MAX: Final = 32
-THERMOSTATS_MAX_RECORDS: Final = 32
-LOCKS_MAX_RECORDS: Final = 32
-GARAGES_MAX_RECORDS: Final = 16
-VACUUMS_MAX_RECORDS: Final = 16
-AREA_CLIMATES_MAX_RECORDS: Final = 16
-BROADCAST_PHRASES_MAX_RECORDS: Final = 32
-BROADCAST_PHRASE_MAX_LEN: Final = 64
-DOORBELL_REPLY_PHRASES_MAX_RECORDS: Final = 32
-DOORBELL_REPLY_PHRASE_MAX_LEN: Final = 64
-REMOTE_MAX_RECORDS: Final = 64
-REMOTE_LABEL_MAX: Final = 32
+CAMERAS_MAX_RECORDS: Final = PROTOCOL_LIMITS["cameras_max_records"]
+CAMERA_NAME_MAX: Final = PROTOCOL_LIMITS["camera_name_max_bytes"]
+HUB_ENTITY_NAME_MAX: Final = PROTOCOL_LIMITS["hub_entity_name_max_bytes"]
+HUB_ENTITY_STATE_MAX: Final = PROTOCOL_LIMITS["hub_entity_state_max_bytes"]
+THERMOSTATS_MAX_RECORDS: Final = PROTOCOL_LIMITS["thermostats_max_records"]
+LOCKS_MAX_RECORDS: Final = PROTOCOL_LIMITS["locks_max_records"]
+GARAGES_MAX_RECORDS: Final = PROTOCOL_LIMITS["garages_max_records"]
+VACUUMS_MAX_RECORDS: Final = PROTOCOL_LIMITS["vacuums_max_records"]
+AREA_CLIMATES_MAX_RECORDS: Final = PROTOCOL_LIMITS["area_climates_max_records"]
+BROADCAST_PHRASES_MAX_RECORDS: Final = PROTOCOL_LIMITS["broadcast_phrases_max_records"]
+BROADCAST_PHRASE_MAX_LEN: Final = PROTOCOL_LIMITS["broadcast_phrase_max_bytes"]
+DOORBELL_REPLY_PHRASES_MAX_RECORDS: Final = PROTOCOL_LIMITS["doorbell_reply_phrases_max_records"]
+DOORBELL_REPLY_PHRASE_MAX_LEN: Final = PROTOCOL_LIMITS["doorbell_reply_phrase_max_bytes"]
+REMOTE_MAX_RECORDS: Final = PROTOCOL_LIMITS["remotes_max_records"]
+REMOTE_LABEL_MAX: Final = PROTOCOL_LIMITS["remote_label_max_bytes"]
 REMOTE_KINDS: Final[tuple[str, ...]] = ("remote", "media_player")
-FORECAST_MAX_RECORDS: Final = 5
-FORECAST_COND_MAX: Final = 24
-CALENDAR_SOURCES_MAX: Final = 8
-CALENDAR_SOURCE_LABEL_MAX: Final = 32
-CALENDAR_LOCATIONS_MAX: Final = 12
-CALENDAR_LOCATION_ITEM_MAX: Final = 64
-CALENDAR_WINDOW_MAX_EVENTS: Final = 128
-CALENDAR_WINDOW_CHUNK_SIZE: Final = 12
-CALENDAR_WINDOW_UID_MAX: Final = 96
-CALENDAR_WINDOW_TITLE_MAX: Final = 64
-CALENDAR_WINDOW_LOCATION_MAX: Final = 64
-CALENDAR_WINDOW_DESC_MAX: Final = 160
+FORECAST_MAX_RECORDS: Final = PROTOCOL_LIMITS["forecast_max_records"]
+FORECAST_COND_MAX: Final = PROTOCOL_LIMITS["forecast_cond_max_bytes"]
+CALENDAR_SOURCES_MAX: Final = PROTOCOL_LIMITS["calendar_sources_max_records"]
+CALENDAR_SOURCE_LABEL_MAX: Final = PROTOCOL_LIMITS["calendar_source_label_max_bytes"]
+CALENDAR_LOCATIONS_MAX: Final = PROTOCOL_LIMITS["calendar_locations_max_records"]
+CALENDAR_LOCATION_ITEM_MAX: Final = PROTOCOL_LIMITS["calendar_location_max_bytes"]
+CALENDAR_WINDOW_MAX_EVENTS: Final = PROTOCOL_LIMITS["calendar_window_max_events"]
+CALENDAR_WINDOW_CHUNK_SIZE: Final = PROTOCOL_LIMITS["calendar_window_chunk_size"]
+CALENDAR_WINDOW_UID_MAX: Final = PROTOCOL_LIMITS["calendar_window_uid_max_bytes"]
+CALENDAR_WINDOW_TITLE_MAX: Final = PROTOCOL_LIMITS["calendar_window_title_max_bytes"]
+CALENDAR_WINDOW_LOCATION_MAX: Final = PROTOCOL_LIMITS["calendar_window_location_max_bytes"]
+CALENDAR_WINDOW_DESC_MAX: Final = PROTOCOL_LIMITS["calendar_window_desc_max_bytes"]
 
 _DEVICE_PREFS_BODY_NAMES: Final[tuple[str, ...]] = tuple(
     str(f["name"]) for f in PROTOCOL_V1_DATA["domains"]["device_prefs"]["fields"]
@@ -345,13 +347,13 @@ def thermostat_records(thermostats: Iterable[Mapping[str, Any]]) -> ProtoRecords
         )
         for t in thermostats
     )
-    return build_proto_records(rows, (None, HUB_ENTITY_NAME_MAX, None, 24, None, None, None), THERMOSTATS_MAX_RECORDS)
+    return build_proto_records(rows, (None, HUB_ENTITY_NAME_MAX, None, HUB_ENTITY_STATE_MAX, None, None, None), THERMOSTATS_MAX_RECORDS)
 
 
 def entry_records(entries: Iterable[Mapping[str, Any]], max_records: int) -> ProtoRecords:
     """Records for configured Home Hub locks or garage doors (`entity_id|name|area_id|state`)."""
     rows = ((e.get("entity_id"), e.get("name"), e.get("area_id"), e.get("state")) for e in entries)
-    return build_proto_records(rows, (None, HUB_ENTITY_NAME_MAX, None, 24), max_records)
+    return build_proto_records(rows, (None, HUB_ENTITY_NAME_MAX, None, HUB_ENTITY_STATE_MAX), max_records)
 
 
 def vacuum_records(vacuums: Iterable[Mapping[str, Any]]) -> ProtoRecords:
@@ -360,7 +362,7 @@ def vacuum_records(vacuums: Iterable[Mapping[str, Any]]) -> ProtoRecords:
         (v.get("entity_id"), v.get("name"), v.get("area_id"), v.get("state"), _int_or_zero(v.get("caps")))
         for v in vacuums
     )
-    return build_proto_records(rows, (None, HUB_ENTITY_NAME_MAX, None, 24, None), VACUUMS_MAX_RECORDS)
+    return build_proto_records(rows, (None, HUB_ENTITY_NAME_MAX, None, HUB_ENTITY_STATE_MAX, None), VACUUMS_MAX_RECORDS)
 
 
 def area_climate_records(climates: Iterable[Mapping[str, Any]]) -> ProtoRecords:
@@ -372,7 +374,7 @@ def area_climate_records(climates: Iterable[Mapping[str, Any]]) -> ProtoRecords:
         )
         for c in climates
     )
-    return build_proto_records(rows, (None, HUB_ENTITY_NAME_MAX, 24, None, None, None), AREA_CLIMATES_MAX_RECORDS)
+    return build_proto_records(rows, (None, HUB_ENTITY_NAME_MAX, HUB_ENTITY_STATE_MAX, None, None, None), AREA_CLIMATES_MAX_RECORDS)
 
 
 def camera_records(cameras: Iterable[Mapping[str, Any]]) -> ProtoRecords:

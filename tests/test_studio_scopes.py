@@ -372,7 +372,11 @@ class TestSaveScopes(unittest.TestCase):
                 settings.clean_device_settings({key: "x"})
 
     def test_system_save_normalizes_and_is_partial(self) -> None:
-        cams = [f"camera.c{i}" for i in range(132)] + ["camera.c1", ""]
+        with self.assertRaises(settings.SettingsScopeError):
+            settings.clean_system_settings(
+                {"camera_entities": [f"camera.c{i}" for i in range(132)]}
+            )
+        cams = [f"camera.c{i}" for i in range(128)] + ["camera.c1", ""]
         out = settings.clean_system_settings(
             {
                 "camera_entities": cams,

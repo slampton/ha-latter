@@ -16,7 +16,7 @@ import {
   renderSettingsRow,
   renderSwitchRow,
 } from "../components/controls.js";
-import { WAKE_WORD_MODELS } from "../constants.js";
+import { STUDIO_LIMITS, WAKE_WORD_MODELS } from "../constants.js";
 import { html, live, nothing, type TemplateResult } from "../lib/lit.js";
 import type { StudioStore } from "../state/store.js";
 import { formatWakeWordCutoff, formatWakeWordPresetOption } from "../utils/format.js";
@@ -250,8 +250,8 @@ export function renderDeviceAudioView(store: StudioStore): TemplateResult {
                         ariaLabel: store.t("dev_audio.vfm_delay_label"),
                         description: store.t("dev_audio.vfm_delay_desc"),
                         value: dwellSeconds,
-                        min: 3,
-                        max: 60,
+                        min: STUDIO_LIMITS.area_follow_dwell_min_s,
+                        max: STUDIO_LIMITS.area_follow_dwell_max_s,
                         step: 1,
                         unit: "s",
                         hass: store.hass,

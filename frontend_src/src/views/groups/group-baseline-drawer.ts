@@ -25,6 +25,7 @@ import {
   DEFAULT_TOOLS_ITEMS,
   GAMES_ITEMS_CATALOG,
   HOME_CATEGORIES_CATALOG,
+  PROTOCOL_LIMITS,
   TOOLS_ITEMS_CATALOG,
   VIRTUAL_COLLECTION_ALL,
   VIRTUAL_COLLECTION_DEFAULTS,
@@ -453,7 +454,7 @@ function renderBaselineDisplaySection(
     ? cfg.screensaver_camera_grid_entities
         .map((c) => String(c || "").trim())
         .filter((id, idx, arr) => id && sysCamerasDisp.includes(id) && arr.indexOf(id) === idx)
-        .slice(0, 4)
+        .slice(0, PROTOCOL_LIMITS.screensaver_camera_grid_max)
     : [];
   const groupSsGridCustom = groupSsGridCams.length > 0;
 
@@ -706,7 +707,12 @@ function renderBaselineDisplaySection(
                         const mode = (ev.currentTarget as HTMLSelectElement).value;
                         void store.groups.updateGroupBaseline(gid, {
                           screensaver_camera_grid_entities:
-                            mode === "custom" ? sysCamerasDisp.slice(0, 4) : [],
+                            mode === "custom"
+                              ? sysCamerasDisp.slice(
+                                  0,
+                                  PROTOCOL_LIMITS.screensaver_camera_grid_max,
+                                )
+                              : [],
                         });
                       }}
                     >
@@ -725,7 +731,13 @@ function renderBaselineDisplaySection(
                         "dev_display.screensaver_camera_slot_2",
                         "dev_display.screensaver_camera_slot_3",
                       ] as const)
-                        .slice(0, Math.min(4, sysCamerasDisp.length))
+                        .slice(
+                          0,
+                          Math.min(
+                            PROTOCOL_LIMITS.screensaver_camera_grid_max,
+                            sysCamerasDisp.length,
+                          ),
+                        )
                         .map((slotKey, slotIdx) => {
                           const slotVal = groupSsGridCams[slotIdx] || "";
                           const otherPicks = new Set(
@@ -757,7 +769,10 @@ function renderBaselineDisplaySection(
                                   }
                                 }
                                 void store.groups.updateGroupBaseline(gid, {
-                                  screensaver_camera_grid_entities: cleaned.slice(0, 4),
+                                  screensaver_camera_grid_entities: cleaned.slice(
+                                    0,
+                                    PROTOCOL_LIMITS.screensaver_camera_grid_max,
+                                  ),
                                 });
                               }}
                             >

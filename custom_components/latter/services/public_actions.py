@@ -42,7 +42,7 @@ from ..identity import esphome_service
 from ..media.tts_queue import async_announce_on_targets, resolve_assist_satellite_entity
 from ..presence.ble_registry import current_ble_scanners, resolve_scanner_area_id
 from ..protocol_codec import parse_bool, parse_int, utf8_safe_truncate
-from ..protocol_specs import normalize_navigate_route
+from ..protocol_specs import PROTOCOL_LIMITS, normalize_navigate_route
 from ..studio.settings_cleaners import system_settings_view
 from .rpc_slots import (
     BASE_TARGET_FIELDS,
@@ -54,11 +54,11 @@ from .rpc_slots import (
 
 _LOGGER = logging.getLogger(__name__)
 
-_MIN_NOTIFY_DURATION_S = 2
-_MAX_NOTIFY_DURATION_S = 60
-_DEFAULT_NOTIFY_DURATION_S = 8
-_MAX_TITLE_UTF8_BYTES = 48
-_MAX_MESSAGE_UTF8_BYTES = 160
+_MIN_NOTIFY_DURATION_S = PROTOCOL_LIMITS["notify_duration_min_s"]
+_MAX_NOTIFY_DURATION_S = PROTOCOL_LIMITS["notify_duration_max_s"]
+_DEFAULT_NOTIFY_DURATION_S = PROTOCOL_LIMITS["notify_duration_default_s"]
+_MAX_TITLE_UTF8_BYTES = PROTOCOL_LIMITS["notify_title_max_bytes"]
+_MAX_MESSAGE_UTF8_BYTES = PROTOCOL_LIMITS["notify_message_max_bytes"]
 
 
 @dataclass(slots=True)

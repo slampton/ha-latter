@@ -156,10 +156,18 @@ def test_settings_cleaners_system_and_view_edge_cases() -> None:
     with pytest.raises(cleaners.SettingsScopeError):
         cleaners.clean_system_settings({"ignored_discovered_devices": ["dev_1"]})
 
+    with pytest.raises(cleaners.SettingsScopeError, match="at most"):
+        cleaners.clean_system_backup_settings(
+            {
+                "ignored_discovered_devices": [
+                    f"dev_{i}" for i in range(cleaners.MAX_IGNORED_DISCOVERED + 5)
+                ]
+            }
+        )
     backup_ignored = cleaners.clean_system_backup_settings(
         {
             "ignored_discovered_devices": [
-                f"dev_{i}" for i in range(cleaners.MAX_IGNORED_DISCOVERED + 5)
+                f"dev_{i}" for i in range(cleaners.MAX_IGNORED_DISCOVERED)
             ]
         }
     )
@@ -259,12 +267,20 @@ def test_settings_cleaners_area_device_and_announcement_edge_cases() -> None:
         {
             "wallpaper_mode": "CUSTOM",
             "wallpaper_favorites": ["p1", "p1", "", "p2"],
-            "screensaver_photo_ids": [f"img_{i}" for i in range(cleaners.MAX_PHOTO_POOL_IDS + 5)],
+            "screensaver_photo_ids": [f"img_{i}" for i in range(cleaners.MAX_PHOTO_POOL_IDS)],
         }
     )
     assert cleaned_pools["wallpaper_mode"] == "custom"
     assert cleaned_pools["wallpaper_favorites"] == ["p1", "p2"]
     assert len(cleaned_pools["screensaver_photo_ids"]) == cleaners.MAX_PHOTO_POOL_IDS
+    with pytest.raises(cleaners.SettingsScopeError, match="at most"):
+        cleaners.clean_device_settings(
+            {
+                "screensaver_photo_ids": [
+                    f"img_{i}" for i in range(cleaners.MAX_PHOTO_POOL_IDS + 1)
+                ]
+            }
+        )
 
     # Generic text pref fallback, invalid select option, invalid security_pin_policy
     assert cleaners._clean_text_pref_spec("generic_text_pref", "  trimmed  ") == "trimmed"

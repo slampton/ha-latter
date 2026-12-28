@@ -20,6 +20,17 @@ interface GuardrailMod {
   checkModalLifecycleParity(storeText: string, routingText: string, errors: string[]): void;
   checkSelectEmptyOptionUsage(item: GuardrailEntry, errors: string[]): void;
   checkDialogLivePoliteRegions(item: GuardrailEntry, errors: string[]): void;
+  checkStudioContractLimits(entries: GuardrailEntry[], errors: string[]): void;
+  checkStudioI18nContractParity(
+    frontendDir: string,
+    entries: GuardrailEntry[],
+    i18nData: {
+      enStrings?: Record<string, string> | null;
+      prefLabels?: Record<string, string> | null;
+      prefOptionLabels?: Record<string, string> | null;
+    } | null,
+    errors: string[],
+  ): void;
 }
 
 describe("Studio build guardrails ([STUDIO INLINE STYLES], HS-23)", () => {
@@ -322,5 +333,62 @@ describe("Studio build guardrails ([STUDIO INLINE STYLES], HS-23)", () => {
       dlgOk,
     );
     assert.deepEqual(dlgOk, []);
+
+    // (h) Contract limit single-sourcing ([STUDIO CONTRACT LIMITS])
+    const limErr: string[] = [];
+    g.checkStudioContractLimits(
+      [
+        {
+          label: "frontend_src/src/views/fake.ts",
+          relFromFrontend: "src/views/fake.ts",
+          text: `
+            const MAX_PINNED_ITEMS = 96;
+            const tpl = html\`<input maxlength="64" />\`;
+            const cams = visibleCameras.slice(0, 4);
+          `,
+        },
+      ],
+      limErr,
+    );
+    assert.equal(limErr.length, 3);
+    assert.ok(limErr.every((e) => e.includes("[STUDIO CONTRACT LIMITS]")));
+
+    const limOk: string[] = [];
+    g.checkStudioContractLimits(
+      [
+        {
+          label: "frontend_src/src/views/fake.ts",
+          relFromFrontend: "src/views/fake.ts",
+          text: `
+            const MAX_PINNED_ITEMS = PROTOCOL_LIMITS.pinned_items_max;
+            const tpl = html\`<input maxlength=\${String(PROTOCOL_LIMITS.clock_label_max_bytes)} /><input maxlength="7" />\`;
+            const cams = visibleCameras.slice(0, PROTOCOL_LIMITS.screensaver_camera_grid_max);
+          `,
+        },
+      ],
+      limOk,
+    );
+    assert.deepEqual(limOk, []);
+
+    // (i) i18n contract parity ([STUDIO I18N CONTRACT PARITY])
+    const i18nErr: string[] = [];
+    g.checkStudioI18nContractParity(
+      process.cwd(),
+      [
+        {
+          label: "frontend_src/src/i18n/en.ts",
+          relFromFrontend: "src/i18n/en.ts",
+          text: `export const EN_STRINGS = {
+            "a": "Up to 8 calendars",
+            "b": "Maximum 4 world clocks added",
+            "c": "Over 15 MB",
+          } as const;`,
+        },
+      ],
+      null,
+      i18nErr,
+    );
+    assert.equal(i18nErr.length, 3);
+    assert.ok(i18nErr.every((e) => e.includes("[STUDIO I18N CONTRACT PARITY]")));
   });
 });

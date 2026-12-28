@@ -35,6 +35,7 @@ from ..hub_registry import (
     resolve_entity_display_name,
 )
 from ..identity import resolve_bound_esphome_device_id
+from ..protocol_specs import STUDIO_LIMITS
 from ..studio.settings_cleaners import sanitize_sensor_bounds
 
 DEFAULT_UNMATCHED_AREA_ICON: Final = "mdi:map-marker"
@@ -43,10 +44,10 @@ _NON_AREA_LOOKUP_TOKENS: Final[frozenset[str]] = frozenset(
     {"unknown", "unavailable", "not_home", "away", "none", ""}
 )
 _MIN_REPORTED_LUX: Final = 0.05
-_MAX_CLAMPED_LUX: Final = 100000.0
+_MAX_CLAMPED_LUX: Final[float] = float(STUDIO_LIMITS["illuminance_bright_lux_max"])
 _DECIMAL_LUX_CEILING: Final = 10.0
-_MAX_DARK_LUX: Final = 500.0
-_MAX_BRIGHT_LUX: Final = 100000.0
+_MAX_DARK_LUX: Final[float] = float(STUDIO_LIMITS["illuminance_dark_lux_max"])
+_MAX_BRIGHT_LUX: Final[float] = float(STUDIO_LIMITS["illuminance_bright_lux_max"])
 _ILLUMINANCE_UNITS: Final[frozenset[str]] = frozenset({"lx", "lux", "fc"})
 
 _CAMEL_SPLIT_RE: Final = re.compile(r"([a-z0-9])([A-Z])")

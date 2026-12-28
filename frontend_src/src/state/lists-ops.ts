@@ -3,6 +3,7 @@
  * Broadcast/Camera List Operations.
  */
 
+import { PROTOCOL_LIMITS, STUDIO_LIMITS } from "../constants.js";
 import type { CatalogChoice, RemoteGroup, VolumeOverride } from "../types.js";
 import {
   cleanPersistedStringList,
@@ -220,9 +221,10 @@ export function getVolumeOverrideSourceChoices(catalog?: {
   return out;
 }
 
-const MAX_VOLUME_OVERRIDES = 128;
-const MAX_REMOTE_GROUPS = 128;
-const MAX_REMOTE_GROUP_REMOTES = 64;
+const MAX_VOLUME_OVERRIDES = STUDIO_LIMITS.volume_overrides_max;
+const MAX_REMOTE_GROUPS = STUDIO_LIMITS.remote_groups_max;
+const MAX_REMOTE_GROUP_REMOTES = STUDIO_LIMITS.remote_group_remotes_max;
+const MAX_DEVICE_CAMERAS = PROTOCOL_LIMITS.cameras_max_records;
 
 export function addVolumeOverrideRowOp(store: StudioStoreContext): void {
   const list: VolumeOverride[] = [...(store.state?.system_config?.volume_overrides || [])];
@@ -427,16 +429,17 @@ export function getVisibleCamerasOp(store: StudioStoreContext): string[] {
   if (sys.length === 0) return [];
   const raw = store.state?.config?.camera_visible_entities;
   if (!Array.isArray(raw) || raw.length === 0) {
-    return [...sys];
+    return sys.slice(0, MAX_DEVICE_CAMERAS);
   }
   const filtered: string[] = [];
   for (const item of raw) {
     const id = String(item || "").trim();
     if (id && sys.includes(id) && !filtered.includes(id)) {
       filtered.push(id);
+      if (filtered.length >= MAX_DEVICE_CAMERAS) break;
     }
   }
-  return filtered.length > 0 ? filtered : [...sys];
+  return filtered.length > 0 ? filtered : sys.slice(0, MAX_DEVICE_CAMERAS);
 }
 
 export function toggleVisibleCameraOp(
@@ -464,9 +467,19 @@ export function toggleVisibleCameraOp(
     }
     next = current.filter((id) => id !== cleanId);
   } else {
+    if (current.length >= MAX_DEVICE_CAMERAS) {
+      store.showToast(
+        store.t("lists.max_entries_reached", { cap: MAX_DEVICE_CAMERAS }),
+        true,
+      );
+      return;
+    }
     next = [...current, cleanId];
   }
-  const sameAsSys = next.length === sys.length && next.every((id, i) => id === sys[i]);
+  const sameAsSys =
+    sys.length <= MAX_DEVICE_CAMERAS &&
+    next.length === sys.length &&
+    next.every((id, i) => id === sys[i]);
   store.entity.stageDeviceSetting("camera_visible_entities", sameAsSys ? [] : next);
 
   if (!wantOn) {
@@ -523,7 +536,10 @@ export function reorderVisibleCamerasOp(
   const [moved] = next.splice(fromIndex, 1);
   if (moved === undefined) return;
   next.splice(toIndex, 0, moved);
-  const sameAsSys = next.length === sys.length && next.every((id, i) => id === sys[i]);
+  const sameAsSys =
+    sys.length <= MAX_DEVICE_CAMERAS &&
+    next.length === sys.length &&
+    next.every((id, i) => id === sys[i]);
   store.entity.stageDeviceSetting("camera_visible_entities", sameAsSys ? [] : next);
 }
 
@@ -539,6 +555,7 @@ export function getCarouselCamerasOp(store: StudioStoreContext): string[] {
     const id = String(item || "").trim();
     if (id && visible.includes(id) && !filtered.includes(id)) {
       filtered.push(id);
+      if (filtered.length >= MAX_DEVICE_CAMERAS) break;
     }
   }
   return filtered.length > 0 ? filtered : [...visible];
@@ -569,6 +586,13 @@ export function toggleCarouselCameraOp(
     }
     next = current.filter((id) => id !== cleanId);
   } else {
+    if (current.length >= MAX_DEVICE_CAMERAS) {
+      store.showToast(
+        store.t("lists.max_entries_reached", { cap: MAX_DEVICE_CAMERAS }),
+        true,
+      );
+      return;
+    }
     next = [...current, cleanId];
   }
   const sameAsVisible =

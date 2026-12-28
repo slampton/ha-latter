@@ -17,6 +17,7 @@ import {
   renderSettingsRow,
   renderSwitchRow,
 } from "../components/controls.js";
+import { PROTOCOL_LIMITS } from "../constants.js";
 import {
   localizedRotationLabel,
   SCREENSAVER_ROTATION_OPTIONS,
@@ -153,7 +154,7 @@ export function renderDeviceDisplayView(store: StudioStore): TemplateResult {
     ? cfg.screensaver_camera_grid_entities
         .map((c) => String(c || "").trim())
         .filter((id, idx, arr) => id && visibleCameras.includes(id) && arr.indexOf(id) === idx)
-        .slice(0, 4)
+        .slice(0, PROTOCOL_LIMITS.screensaver_camera_grid_max)
     : [];
   const ssGridCustomMode = ssGridCamsRaw.length > 0;
   const clockShowWeatherOn = parseBoolPref(
@@ -699,7 +700,12 @@ export function renderDeviceDisplayView(store: StudioStore): TemplateResult {
                                     const mode = (ev.currentTarget as HTMLSelectElement).value;
                                     store.entity.stageDeviceSetting(
                                       "screensaver_camera_grid_entities",
-                                      mode === "custom" ? visibleCameras.slice(0, 4) : [],
+                                      mode === "custom"
+                                        ? visibleCameras.slice(
+                                            0,
+                                            PROTOCOL_LIMITS.screensaver_camera_grid_max,
+                                          )
+                                        : [],
                                       "cfg-screensaver_camera_grid_mode",
                                     );
                                   }}
@@ -719,7 +725,13 @@ export function renderDeviceDisplayView(store: StudioStore): TemplateResult {
                                     "dev_display.screensaver_camera_slot_2",
                                     "dev_display.screensaver_camera_slot_3",
                                   ] as const)
-                                    .slice(0, Math.min(4, visibleCameras.length))
+                                    .slice(
+                                      0,
+                                      Math.min(
+                                        PROTOCOL_LIMITS.screensaver_camera_grid_max,
+                                        visibleCameras.length,
+                                      ),
+                                    )
                                     .map((slotKey, slotIdx) => {
                                       const slotVal = ssGridCamsRaw[slotIdx] || "";
                                       const otherPicks = new Set(
@@ -752,7 +764,10 @@ export function renderDeviceDisplayView(store: StudioStore): TemplateResult {
                                             }
                                             store.entity.stageDeviceSetting(
                                               "screensaver_camera_grid_entities",
-                                              cleaned.slice(0, 4),
+                                              cleaned.slice(
+                                                0,
+                                                PROTOCOL_LIMITS.screensaver_camera_grid_max,
+                                              ),
                                               `cfg-screensaver_camera_grid_${slotIdx}`,
                                             );
                                           }}

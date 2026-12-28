@@ -12,7 +12,7 @@ import {
   isConflictError,
   isStudioRevMismatchError,
 } from "../api/ws-client.js";
-import { STUDIO_REV } from "../constants.js";
+import { PROTOCOL_LIMITS, STUDIO_LIMITS, STUDIO_REV } from "../constants.js";
 import type { CustomColor, StudioScope } from "../types.js";
 import {
   copyTextToClipboard,
@@ -102,7 +102,10 @@ export class ToolsController implements ToolsControllerContract {
     const rawPin = (
       fromScope === "device" ? this.store.devicePinDraft : this.store.systemPinDraft
     ).trim();
-    if (!/^\d{4,12}$/.test(rawPin)) {
+    const pinRe = new RegExp(
+      `^\\d{${PROTOCOL_LIMITS.pin_min_digits},${PROTOCOL_LIMITS.pin_max_digits}}$`,
+    );
+    if (!pinRe.test(rawPin)) {
       const msg = this.store.t("security.pin_format_error");
       this.store.setFieldError(fieldId, msg);
       this.store.showToast(msg, true);
@@ -369,6 +372,14 @@ export class ToolsController implements ToolsControllerContract {
         ...(this.store.state?.system_config?.custom_colors || []),
       ];
       if (!existing.some((p) => p.hex.toUpperCase() === hex)) {
+        if (existing.length >= STUDIO_LIMITS.custom_colors_max) {
+          const msg = this.store.t("lists.max_entries_reached", {
+            cap: STUDIO_LIMITS.custom_colors_max,
+          });
+          this.store.modalError = msg;
+          this.store.showToast(msg, true);
+          return;
+        }
         existing.push({ name, hex });
         this.store.entity.stageSystemSetting("custom_colors", existing);
         await this.store.entity.flushSystemSettings({ fromModal: true });

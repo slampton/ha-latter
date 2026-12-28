@@ -5,6 +5,7 @@
  * - Uses component-scoped pointer capture on `<canvas>` and `focusSafe` text inputs
  */
 
+import { STUDIO_LIMITS } from "../../constants.js";
 import { focusSafe, html, live, nothing, type TemplateResult } from "../../lib/lit.js";
 import type { StudioStore } from "../../state/store.js";
 import {
@@ -313,6 +314,7 @@ export function renderColorWheelDialog(store: StudioStore): TemplateResult {
         <input
           type="text"
           id="latter-cw-name"
+          maxlength=${String(STUDIO_LIMITS.custom_color_name_max_len)}
           placeholder=${store.t("dialogs.cw_name_placeholder")}
           .value=${focusSafe(modal.name)}
           @input=${onCwNameInput}

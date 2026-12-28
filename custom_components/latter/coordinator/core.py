@@ -230,8 +230,10 @@ from ..presence.ble_registry import (
 )
 from ..presence.ble_tracker import LatterNativeBleTracker
 from ..protocol_codec import (
+    BROADCAST_PHRASE_MAX_LEN,
     BROADCAST_PHRASES_MAX_RECORDS,
     CAMERAS_MAX_RECORDS,
+    DOORBELL_REPLY_PHRASE_MAX_LEN,
     DOORBELL_REPLY_PHRASES_MAX_RECORDS,
     GARAGES_MAX_RECORDS,
     LOCKS_MAX_RECORDS,
@@ -251,6 +253,8 @@ from ..protocol_specs import (
     DEVICE_PREF_KEYS,
     MAX_GRID_COLS,
     MAX_GRID_ROWS,
+    PROTOCOL_LIMITS,
+    STUDIO_LIMITS,
     normalize_activity_sources,
     normalize_area_categories,
     normalize_dock_items,
@@ -345,8 +349,16 @@ _HEX_COLOR_LEN = 7
 _MIN_MEDIA_DIM = 64
 _MAX_MEDIA_DIM = 1920
 _MAX_SLOT_CAPACITY = 20
-_MIN_ALERT_DURATION_S = 2
-_MAX_ALERT_DURATION_S = 60
+_MIN_ALERT_DURATION_S = PROTOCOL_LIMITS["notify_duration_min_s"]
+_MAX_ALERT_DURATION_S = PROTOCOL_LIMITS["notify_duration_max_s"]
+_DEFAULT_ALERT_DURATION_S = PROTOCOL_LIMITS["notify_duration_default_s"]
+_SYSTEM_CAMERAS_MAX = int(STUDIO_LIMITS["system_cameras_max"])
+_SYSTEM_REMOTES_MAX = int(STUDIO_LIMITS["system_remotes_max"])
+_REMOTE_GROUPS_MAX = int(STUDIO_LIMITS["remote_groups_max"])
+_VOLUME_OVERRIDES_MAX = int(STUDIO_LIMITS["volume_overrides_max"])
+_BROADCAST_SPEAKERS_MAX = int(STUDIO_LIMITS["broadcast_speakers_max"])
+_SCREENSAVER_GRID_MAX = PROTOCOL_LIMITS["screensaver_camera_grid_max"]
+_PERSISTED_MATCHED_BLE_MAX = int(STUDIO_LIMITS["persisted_matched_ble_addresses_max"])
 _DISPLAY_SHAPE_MAP: dict[str, str] = {
     "circle": "circle",
     "square": "square",
@@ -2174,7 +2186,7 @@ class LatterCoordinator:
     def camera_entities(self) -> list[str]:
         raw_list = self.get_opt(CONF_CAMERA_ENTITIES)
         return (
-            [str(x).strip() for x in raw_list[:128] if str(x or "").strip()]
+            [str(x).strip() for x in raw_list[:_SYSTEM_CAMERAS_MAX] if str(x or "").strip()]
             if isinstance(raw_list, list)
             else []
         )
@@ -2256,7 +2268,7 @@ class LatterCoordinator:
         return self._dedup_scoped_ids(
             self._live_subentry().data.get(CONF_SCREENSAVER_CAMERA_GRID_ENTITIES),
             set(self.visible_camera_entities),
-            4,
+            _SCREENSAVER_GRID_MAX,
         )
 
     def build_screensaver_cameras_wire(self) -> str:
@@ -2269,14 +2281,16 @@ class LatterCoordinator:
 
     @property
     def system_broadcast_speakers(self) -> list[str]:
-        return self._clean_entity_list_opt(CONF_BROADCAST_SPEAKERS, "media_player.", 128)
+        return self._clean_entity_list_opt(
+            CONF_BROADCAST_SPEAKERS, "media_player.", _BROADCAST_SPEAKERS_MAX
+        )
 
     @property
     def configured_broadcast_speaker_entities(self) -> list[str]:
         return self._dedup_scoped_ids(
             self._live_subentry().data.get(CONF_BROADCAST_SPEAKER_ENTITIES),
             set(self.system_broadcast_speakers),
-            128,
+            _BROADCAST_SPEAKERS_MAX,
         )
 
     @property
@@ -2295,7 +2309,7 @@ class LatterCoordinator:
         seen: set[str] = set()
         out: list[str] = []
         for item in raw:
-            clean = str(item or "").strip()[:64]
+            clean = str(item or "").strip()[:BROADCAST_PHRASE_MAX_LEN]
             if clean and clean not in seen:
                 seen.add(clean)
                 out.append(clean)
@@ -2312,7 +2326,7 @@ class LatterCoordinator:
         seen: set[str] = set()
         out: list[str] = []
         for item in raw:
-            clean = str(item or "").strip()[:64]
+            clean = str(item or "").strip()[:DOORBELL_REPLY_PHRASE_MAX_LEN]
             if clean and clean not in seen:
                 seen.add(clean)
                 out.append(clean)
@@ -2436,7 +2450,7 @@ class LatterCoordinator:
             return {}
         return {
             str(it["speaker"]).strip(): str(it["target"]).strip()
-            for it in raw_list[:128]
+            for it in raw_list[:_VOLUME_OVERRIDES_MAX]
             if isinstance(it, dict)
             and str(it.get("speaker") or "").strip()
             and str(it.get("target") or "").strip()
@@ -2505,7 +2519,7 @@ class LatterCoordinator:
                     if str(r or "").strip()
                 ],
             }
-            for it in raw[:128]
+            for it in raw[:_REMOTE_GROUPS_MAX]
             if isinstance(it, dict) and it.get("id") and it.get("name")
         ]
 
@@ -2522,7 +2536,7 @@ class LatterCoordinator:
     def get_remote_entities_list(self) -> list[str]:
         raw_list = self.get_opt(CONF_REMOTES_LIST)
         return (
-            [str(x).strip() for x in raw_list[:128] if str(x or "").strip()]
+            [str(x).strip() for x in raw_list[:_SYSTEM_REMOTES_MAX] if str(x or "").strip()]
             if isinstance(raw_list, list)
             else []
         )
@@ -3666,7 +3680,7 @@ class LatterCoordinator:
         title: str,
         message: str,
         priority: str = "normal",
-        duration: int = 8,
+        duration: int = _DEFAULT_ALERT_DURATION_S,
         chime: bool = True,
         camera_entity: str | None = None,
     ) -> None:
@@ -4443,7 +4457,7 @@ class LatterCoordinator:
         self._matched_ble_addresses = [
             norm,
             *(a for a in self._matched_ble_addresses if a != norm),
-        ][:8]
+        ][:_PERSISTED_MATCHED_BLE_MAX]
         self.schedule_persist_runtime_state()
 
     @callback

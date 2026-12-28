@@ -13,20 +13,21 @@ from .protocol_specs import (
     DEFAULT_GAMES_ITEMS as DEFAULT_GAMES_ITEMS,
     DEFAULT_HOME_CATEGORIES as DEFAULT_HOME_CATEGORIES,
     DEFAULT_TOOLS_ITEMS as DEFAULT_TOOLS_ITEMS,
+    PROTOCOL_LIMITS,
     PROTOCOL_V1_DATA,
     STUDIO_CONTRACT,
 )
 
 DOMAIN: Final = "latter"
 INTEGRATION_VERSION: Final = "0.9.0"
-STUDIO_REV: Final[int] = 87
+STUDIO_REV: Final[int] = 88
 if int(STUDIO_CONTRACT["studio_rev"]) != STUDIO_REV:
     raise RuntimeError("const.py STUDIO_REV is out of sync with studio_contract.json")
 ADMIN_UI_ONLY_STUDIO_COMMANDS: Final[frozenset[str]] = frozenset(
     str(c) for c in STUDIO_CONTRACT.get("admin_ui_only_commands", ())
 )
 
-MIN_FIRMWARE_CORE_REV: Final = 2026122801
+MIN_FIRMWARE_CORE_REV: Final = 2026122802
 LATTER_RPC_EVENT_TYPE: Final = "esphome.latter_rpc"
 LATTER_RPC_PAYLOAD_KEY: Final = "p"
 PLATFORMS: Final[tuple[str, ...]] = (
@@ -122,7 +123,7 @@ CONF_CAMERA_CAROUSEL_ENTITIES: Final = "camera_carousel_entities"
 CONF_CAMERA_PINNED_ENTITY: Final = "camera_pinned_entity"
 CONF_SCREENSAVER_CAMERA_ENTITY: Final = "screensaver_camera_entity"
 CONF_SCREENSAVER_CAMERA_GRID_ENTITIES: Final = "screensaver_camera_grid_entities"
-MAX_SCREENSAVER_CAMERA_GRID: Final = 4
+MAX_SCREENSAVER_CAMERA_GRID: Final = PROTOCOL_LIMITS["screensaver_camera_grid_max"]
 CONF_BROADCAST_SPEAKERS: Final = "broadcast_speakers"
 CONF_BROADCAST_PHRASES: Final = "broadcast_phrases"
 CONF_DOORBELL_REPLY_PHRASES: Final = "doorbell_reply_phrases"

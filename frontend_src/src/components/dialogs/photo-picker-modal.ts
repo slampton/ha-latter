@@ -7,6 +7,8 @@
  */
 
 import {
+  PHOTO_LIBRARY_PAGE_SIZE,
+  STUDIO_LIMITS,
   VIRTUAL_COLLECTION_ALL,
   VIRTUAL_COLLECTION_DEFAULTS,
   VIRTUAL_COLLECTION_UNCATEGORIZED,
@@ -27,7 +29,7 @@ import {
   isDialogSuspended,
 } from "../controls/aria-helpers.js";
 
-const PICKER_PAGE_SIZE = 36;
+const PICKER_PAGE_SIZE = PHOTO_LIBRARY_PAGE_SIZE;
 const PICKER_SEARCH_DEBOUNCE_MS = 120;
 
 interface PickerSearchDebounceEntry {
@@ -148,6 +150,13 @@ export function renderPhotoPickerDialog(store: StudioStore): TemplateResult {
   const selectedSet = new Set(validSelectedIds);
 
   const togglePhoto = (photoId: string): void => {
+    if (!selectedSet.has(photoId) && validSelectedIds.length >= STUDIO_LIMITS.photo_pool_ids_max) {
+      store.showToast(
+        store.t("lists.max_entries_reached", { cap: STUDIO_LIMITS.photo_pool_ids_max }),
+        true,
+      );
+      return;
+    }
     const next = selectedSet.has(photoId)
       ? validSelectedIds.filter((id) => id !== photoId)
       : [...validSelectedIds, photoId];
@@ -186,7 +195,10 @@ export function renderPhotoPickerDialog(store: StudioStore): TemplateResult {
       store.entity.openPhotoPickerModal(resumeTarget);
       const nextSelected =
         uploadedIds.length > 0 && resumeMode === "photos"
-          ? Array.from(new Set([...resumeSelected, ...uploadedIds]))
+          ? Array.from(new Set([...resumeSelected, ...uploadedIds])).slice(
+              0,
+              STUDIO_LIMITS.photo_pool_ids_max,
+            )
           : resumeSelected;
       store.photoPickerModal = {
         ...store.photoPickerModal,

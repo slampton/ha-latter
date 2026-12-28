@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 from homeassistant.const import EntityCategory
 from homeassistant.helpers import entity_registry as er
+import pytest
 
 from custom_components.latter.backup import (
     async_restore_backup_bundle,
@@ -35,6 +36,7 @@ from custom_components.latter.protocol_specs import (
     normalize_screensaver_brightness,
 )
 from custom_components.latter.studio.settings_cleaners import (
+    SettingsScopeError,
     clean_system_settings,
     system_settings_view,
 )
@@ -72,13 +74,25 @@ def test_normalize_screensaver_brightness_and_doorbell_phrases_cleaners() -> Non
     assert normalize_screensaver_brightness(12) == 12
     assert normalize_screensaver_brightness(140) == 100
 
+    with pytest.raises(SettingsScopeError, match="at most 32"):
+        clean_system_settings(
+            {
+                CONF_DOORBELL_REPLY_PHRASES: [
+                    "  Be right out! ",
+                    "",
+                    "Be right out!",
+                    *(f"Phrase {i}" for i in range(1, 35)),
+                ]
+            }
+        )
+
     cleaned = clean_system_settings(
         {
             CONF_DOORBELL_REPLY_PHRASES: [
                 "  Be right out! ",
                 "",
                 "Be right out!",
-                *(f"Phrase {i}" for i in range(1, 35)),
+                *(f"Phrase {i}" for i in range(1, 32)),
             ]
         }
     )
@@ -86,6 +100,11 @@ def test_normalize_screensaver_brightness_and_doorbell_phrases_cleaners() -> Non
     assert len(phrases) == 32
     assert phrases[0] == "Be right out!"
     assert phrases[-1] == "Phrase 31"
+
+    capped_view = system_settings_view(
+        {CONF_DOORBELL_REPLY_PHRASES: [f"Phrase {i}" for i in range(1, 36)]}
+    )
+    assert len(capped_view["doorbell_reply_phrases"]) == 32
 
     default_view = system_settings_view({})
     assert default_view["doorbell_reply_phrases"] == list(DEFAULT_DOORBELL_REPLY_PHRASES)

@@ -10,9 +10,10 @@ import {
   renderSelectOptions,
   renderTrashIconButton,
 } from "../components/controls.js";
+import { STUDIO_LIMITS } from "../constants.js";
 import { focusSafe, html, live, nothing, repeat, type TemplateResult } from "../lib/lit.js";
 import { getVolumeOverrideSourceChoices } from "../state/lists-ops.js";
-import type { StudioStore } from "../state/store.js";
+import { STRING_LIST_MAX_ITEMS, type StudioStore } from "../state/store.js";
 import { formatCatalogEntityLabel } from "../utils/format.js";
 
 export function renderSystemRemotesView(store: StudioStore): TemplateResult {
@@ -41,8 +42,13 @@ export function renderSystemRemotesView(store: StudioStore): TemplateResult {
           subtitle: store.t("remotes.controls_subtitle"),
           headerActions: html`<button
             type="button"
-            ?disabled=${remotes.length >= 128}
-            @click=${() => store.entity.addStringListRow("remotes_list", "", 128)}
+            ?disabled=${remotes.length >= STRING_LIST_MAX_ITEMS.remotes_list}
+            @click=${() =>
+              store.entity.addStringListRow(
+                "remotes_list",
+                "",
+                STRING_LIST_MAX_ITEMS.remotes_list,
+              )}
             class="btn btn-secondary btn-compact"
           >
             ${store.t("remotes.add_remote")}
@@ -72,6 +78,7 @@ export function renderSystemRemotesView(store: StudioStore): TemplateResult {
           subtitle: store.t("remotes.overrides_subtitle"),
           headerActions: html`<button
             type="button"
+            ?disabled=${volOverrides.length >= STUDIO_LIMITS.volume_overrides_max}
             @click=${() => store.entity.addVolumeOverrideRow()}
             class="btn btn-secondary btn-compact"
           >
@@ -139,7 +146,7 @@ export function renderSystemRemotesView(store: StudioStore): TemplateResult {
           subtitle: store.t("remotes.groups_subtitle"),
           headerActions: html`<button
             type="button"
-            ?disabled=${remoteGroups.length >= 128}
+            ?disabled=${remoteGroups.length >= STUDIO_LIMITS.remote_groups_max}
             @click=${() => store.entity.addRemoteGroupRow()}
             class="btn btn-secondary btn-compact"
           >
@@ -167,6 +174,7 @@ export function renderSystemRemotesView(store: StudioStore): TemplateResult {
                             <input
                               type="text"
                               id=${nameId}
+                              maxlength=${String(STUDIO_LIMITS.remote_group_name_max_len)}
                               placeholder=${store.t("remotes.group_name_placeholder")}
                               .value=${focusSafe(grp.name || "")}
                               @change=${(ev: Event) =>

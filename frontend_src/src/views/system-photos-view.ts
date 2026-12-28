@@ -11,6 +11,7 @@ import { renderCard } from "../components/controls.js";
 import { isImeSafeEnter } from "../components/controls/aria-helpers.js";
 import {
   PHOTO_LIBRARY_PAGE_SIZE,
+  STUDIO_LIMITS,
   VIRTUAL_COLLECTION_ALL,
   VIRTUAL_COLLECTION_DEFAULTS,
   VIRTUAL_COLLECTION_UNCATEGORIZED,
@@ -207,6 +208,7 @@ export function renderSystemPhotosView(store: StudioStore): TemplateResult {
               <input
                 type="text"
                 id="input-new-collection-name"
+                maxlength=${String(STUDIO_LIMITS.photo_collection_name_max_len)}
                 aria-label=${store.t("photos.new_collection_btn")}
                 placeholder=${store.t("photos.new_collection_placeholder")}
                 .value=${focusSafe(store.photosNewCollectionName)}
@@ -272,6 +274,7 @@ export function renderSystemPhotosView(store: StudioStore): TemplateResult {
                 <input
                   type="text"
                   id="input-rename-collection"
+                  maxlength=${String(STUDIO_LIMITS.photo_collection_name_max_len)}
                   aria-label=${store.t("photos.rename_collection_aria", { name: col.name })}
                   placeholder=${store.t("photos.rename_collection_placeholder")}
                   .value=${focusSafe(store.photosRenamingCollectionName)}

@@ -3,7 +3,7 @@
  * Wire format: `<label>|<iana>;<label>|<iana>;...` (up to `MAX_WORLD_CLOCKS` zones, excluding pinned UTC).
  */
 
-import { MAX_WORLD_CLOCKS } from "../constants.js";
+import { MAX_WORLD_CLOCKS, PROTOCOL_LIMITS } from "../constants.js";
 import { sanitizeWireLabel } from "../utils/format.js";
 
 export interface WorldClockItemView {
@@ -30,7 +30,7 @@ export function isValidWorldClockZone(iana: string): boolean {
 
 export function sanitizeClockLabel(
   raw: unknown,
-  maxBytes = 32,
+  maxBytes: number = PROTOCOL_LIMITS.clock_label_max_bytes,
   trimEdges = true,
 ): string {
   return sanitizeWireLabel(raw, {

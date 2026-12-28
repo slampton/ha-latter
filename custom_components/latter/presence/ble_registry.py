@@ -20,6 +20,8 @@ from ..const import CONF_BLE_AREA_SIGNATURES
 from ..hub_registry import get_domain_data, peek_domain_data, peek_global_config
 from ..identity import iter_devices
 from .ble_math import (
+    BLE_REF_MAX_DBM as _MAX_REF_DBM,
+    BLE_REF_MIN_DBM as _MIN_REF_DBM,
     EDDYSTONE_UUID_PREFIX,
     MAX_SIGNATURE_SPOTS,
     extract_signature_spots,
@@ -54,8 +56,6 @@ _EDDYSTONE_TX_FRAMES: Final[frozenset[int]] = frozenset({0x00, 0x10, 0x30})
 _SIGNED_BYTE_SPLIT: Final = 128
 _SIGNED_BYTE_MOD: Final = 256
 _EDDYSTONE_0M_TO_1M_DB: Final = 41
-_MIN_REF_DBM: Final = -90
-_MAX_REF_DBM: Final = -30
 _MIN_RAW_TX_DBM: Final = -20.0
 _MAX_RAW_TX_DBM: Final = 20.0
 _RAW_TX_TO_1M_OFFSET_DB: Final = 59.0

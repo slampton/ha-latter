@@ -53,6 +53,7 @@ from ..media_cache import (
 from ..wallpapers.media_import import resolve_media_path
 from ..wallpapers.models import (
     IMAGE_SUFFIXES,
+    MAX_ORIGINAL_LONG_EDGE,
     MAX_WALLPAPER_UPLOAD_BYTES,
     crop_and_fit_image,
     get_wallpaper_root,
@@ -83,7 +84,7 @@ _UPLOAD_CHUNK_BYTES = 65536
 _PREVIEW_DEFAULT_DIM = 160
 _PREVIEW_MIN_DIM = 32
 _ORIG_MIN_EDGE = 64
-_ORIG_MAX_EDGE = 1600
+_ORIG_MAX_EDGE = MAX_ORIGINAL_LONG_EDGE
 _WALLPAPER_DARKEN_FACTOR = 0.78
 
 

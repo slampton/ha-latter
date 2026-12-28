@@ -24,12 +24,14 @@ from .media.playback import (
     resolve_volume_half_step_cap,
 )
 from .protocol_codec import (
+    REMOTE_LABEL_MAX,
     REMOTE_MAX_RECORDS,
     ProtoRecords,
     format_proto_volume_field,
     ha_value,
     remote_slot_records,
 )
+from .protocol_specs import PROTOCOL_LIMITS
 
 if TYPE_CHECKING:
     from .coordinator import LatterCoordinator
@@ -209,8 +211,8 @@ REM_CAP_TEXT_INPUT: Final[int] = 1
 DEFAULT_ANDROIDTV_HOLD_SECS: Final = 0.6
 MIN_APPLETV_HOLD_SECS: Final = 1.0
 _MAX_SLOTS: Final = REMOTE_MAX_RECORDS
-_REMOTE_LABEL_MAX: Final = 32
-_MAX_REMOTE_TEXT_LEN: Final = 120
+_REMOTE_LABEL_MAX: Final = REMOTE_LABEL_MAX
+_MAX_REMOTE_TEXT_LEN: Final = PROTOCOL_LIMITS["remote_text_max_bytes"]
 _PAYLOAD_CACHE_TTL_S: Final = 0.15
 _MP_PLAY_PAUSE_MASK: Final = 1 | 16384
 _MP_POWER_MASK: Final = 128 | 256

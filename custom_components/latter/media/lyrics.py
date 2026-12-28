@@ -21,6 +21,7 @@ from ..protocol_codec import (
     unescape_proto_subfield,
     utf8_safe_truncate,
 )
+from ..protocol_specs import PROTOCOL_LIMITS
 from .linking import resolve_ma_counterpart_entity
 from .ma_backend import (
     async_fetch_native_get_queue_dict,
@@ -35,15 +36,15 @@ from .ma_backend import (
 
 _LOGGER = logging.getLogger(__name__)
 
-LYRICS_CHUNK_SIZE: Final[int] = 32
-MAX_LYRIC_LINES: Final[int] = 128
+LYRICS_CHUNK_SIZE: Final[int] = PROTOCOL_LIMITS["lyrics_chunk_size"]
+MAX_LYRIC_LINES: Final[int] = PROTOCOL_LIMITS["lyrics_max_lines"]
 NEGATIVE_CACHE_TTL_SECONDS: Final[float] = 300.0
 _MAX_LYRICS_CACHE_ENTRIES: Final[int] = 64
 _MIN_RELEASE_YEAR: Final[int] = 1000
 _MAX_RELEASE_YEAR: Final[int] = 2999
-_MAX_TRACK_TITLE_BYTES: Final[int] = 96
-_MAX_TRACK_ARTIST_BYTES: Final[int] = 64
-_MAX_LYRIC_LINE_BYTES: Final[int] = 200
+_MAX_TRACK_TITLE_BYTES: Final[int] = PROTOCOL_LIMITS["lyrics_track_title_max_bytes"]
+_MAX_TRACK_ARTIST_BYTES: Final[int] = PROTOCOL_LIMITS["lyrics_track_artist_max_bytes"]
+_MAX_LYRIC_LINE_BYTES: Final[int] = PROTOCOL_LIMITS["lyrics_line_max_bytes"]
 _SEARCH_ARTIST_IDX: Final[int] = 2
 _SEARCH_ALBUM_IDX: Final[int] = 3
 _FRAC_TWO_DIGITS: Final[int] = 2

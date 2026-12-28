@@ -18,6 +18,7 @@ import {
   GROUP_INTERFACE_NON_PREF_KEYS,
   MAX_DOCK_ITEMS,
   NATIVE_DOCK_APP_TOKENS,
+  STUDIO_LIMITS,
 } from "../constants.js";
 import type {
   ConfigurableAppId,
@@ -733,7 +734,10 @@ export class EntityController implements EntityControllerContract {
         next[k] = [...v];
       }
     }
-    const deduped = Array.from(new Set(nextList.map((e) => String(e || "").trim()).filter(Boolean))).slice(0, 24);
+    const deduped = Array.from(new Set(nextList.map((e) => String(e || "").trim()).filter(Boolean))).slice(
+      0,
+      STUDIO_LIMITS.area_pinned_entities_max,
+    );
     if (deduped.length > 0) {
       next[cleanArea] = deduped;
     } else {
@@ -746,7 +750,7 @@ export class EntityController implements EntityControllerContract {
     const eid = String(entityId || "").trim();
     if (!areaId || !eid) return;
     const cur = this.store.state?.system_config?.area_pinned_entities?.[areaId] || [];
-    if (cur.includes(eid) || cur.length >= 24) return;
+    if (cur.includes(eid) || cur.length >= STUDIO_LIMITS.area_pinned_entities_max) return;
     this.store.pendingPinnedAreaEntityId = "";
     this.stageAreaPinnedEntitiesMap(areaId, [...cur, eid]);
   }

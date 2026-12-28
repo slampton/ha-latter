@@ -29,6 +29,7 @@ from .hub_registry import get_area_state_index, resolve_entity_display_name
 from .identity import esphome_service
 from .media.tts_queue import async_announce_on_targets
 from .protocol_codec import utf8_safe_truncate
+from .protocol_specs import PROTOCOL_LIMITS
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -64,8 +65,8 @@ _MIN_DOOR_SPEAKER_VOL: Final = 0.25
 _BOOSTED_DOOR_SPEAKER_VOL: Final = 0.80
 _RING_COOLDOWN_S: Final = 15.0
 _EVENT_FRESHNESS_S: Final = 15.0
-_ALERT_TITLE_MAX_BYTES: Final = 48
-_ALERT_MSG_MAX_BYTES: Final = 160
+_ALERT_TITLE_MAX_BYTES: Final = PROTOCOL_LIMITS["notify_title_max_bytes"]
+_ALERT_MSG_MAX_BYTES: Final = PROTOCOL_LIMITS["notify_message_max_bytes"]
 _ALERT_DURATION_S: Final = 20
 _DEFAULT_QUICK_REPLY: Final = "Please leave the package at the door, thank you."
 _DOOR_SPK_START_WAIT_S: Final = 1.5

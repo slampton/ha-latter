@@ -14,6 +14,7 @@ from pathlib import Path
 import sys
 
 from verify_ha.ast_security import check_ast_and_runtime_invariants
+from verify_ha.contract_checks import check_contract_limits_and_cleaners
 from verify_ha.dag_checks import check_dag_and_layers
 from verify_ha.studio_and_meta import (
     check_repo_meta_and_studio,
@@ -45,6 +46,7 @@ def main(argv: list[str] | None = None) -> int:
     all_latter_py = [p for p in iter_repo_files(LATTER_DIR) if p.suffix == ".py"]
 
     check_dag_and_layers(parsed_latter_trees, failures)
+    check_contract_limits_and_cleaners(ROOT, parsed_latter_trees, failures)
     exception_keys, manifest = check_translations_and_quality(ROOT, failures)
     check_ast_and_runtime_invariants(
         ROOT,

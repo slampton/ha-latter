@@ -5,6 +5,7 @@
  * - Explicit Unlock / Open Lock or Garage Door entity binding (`None` hides button)
  */
 
+import { PROTOCOL_LIMITS } from "../../constants.js";
 import { focusSafe, html, live, nothing, type TemplateResult } from "../../lib/lit.js";
 import type { StudioStore } from "../../state/store.js";
 import type { CameraConfig, CatalogChoice } from "../../types.js";
@@ -81,7 +82,7 @@ export function saveCameraConfigModal(store: StudioStore): void {
   const cleanLabel = String(m.label || "")
     .replace(/[|\x1e\x1f\r\n]/g, " ")
     .trim()
-    .slice(0, 32);
+    .slice(0, PROTOCOL_LIMITS.camera_name_max_bytes);
   if (cleanLabel) {
     nextEntry.label = cleanLabel;
   }
@@ -165,7 +166,7 @@ export function renderCameraConfigDialog(store: StudioStore): TemplateResult {
           control: html`<input
             id="cam-cfg-label"
             type="text"
-            maxlength="32"
+            maxlength=${String(PROTOCOL_LIMITS.camera_name_max_bytes)}
             placeholder=${haName}
             .value=${focusSafe(m.label)}
             @input=${(ev: Event) => {

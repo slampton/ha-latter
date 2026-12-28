@@ -8,6 +8,8 @@
 import type { StudioWsClient } from "../api/ws-client.js";
 import {
   type DevicePrefSpecItem,
+  PROTOCOL_LIMITS,
+  STUDIO_LIMITS,
   VIRTUAL_COLLECTION_ALL,
 } from "../constants.js";
 import type { StudioTranslationKey } from "../i18n/index.js";
@@ -97,16 +99,16 @@ export const STRING_LIST_KEYS = [
 export type StringListKey = (typeof STRING_LIST_KEYS)[number];
 
 export const STRING_LIST_MAX_ITEMS: Readonly<Record<StringListKey, number>> = {
-  camera_entities: 128,
-  remotes_list: 128,
-  calendar_entities: 8,
-  thermostat_entities: 32,
-  lock_entities: 32,
-  garage_entities: 16,
-  vacuum_entities: 16,
-  broadcast_speakers: 128,
-  broadcast_phrases: 32,
-  doorbell_reply_phrases: 32,
+  camera_entities: STUDIO_LIMITS.system_cameras_max,
+  remotes_list: STUDIO_LIMITS.system_remotes_max,
+  calendar_entities: PROTOCOL_LIMITS.calendar_sources_max_records,
+  thermostat_entities: PROTOCOL_LIMITS.thermostats_max_records,
+  lock_entities: PROTOCOL_LIMITS.locks_max_records,
+  garage_entities: PROTOCOL_LIMITS.garages_max_records,
+  vacuum_entities: PROTOCOL_LIMITS.vacuums_max_records,
+  broadcast_speakers: STUDIO_LIMITS.broadcast_speakers_max,
+  broadcast_phrases: PROTOCOL_LIMITS.broadcast_phrases_max_records,
+  doorbell_reply_phrases: PROTOCOL_LIMITS.doorbell_reply_phrases_max_records,
 };
 
 export function isStringListKey(key: string): key is StringListKey {

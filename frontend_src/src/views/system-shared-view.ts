@@ -20,8 +20,13 @@ import {
   openCameraConfigModal,
   resolveEffectiveCameraConfig,
 } from "../components/dialogs/camera-config-modal.js";
+import { PROTOCOL_LIMITS, STUDIO_LIMITS } from "../constants.js";
 import { focusSafe, html, live, nothing, type TemplateResult } from "../lib/lit.js";
-import type { StringListKey, StudioStore } from "../state/store.js";
+import {
+  STRING_LIST_MAX_ITEMS,
+  type StringListKey,
+  type StudioStore,
+} from "../state/store.js";
 import type { AreaEntityChoice, CatalogChoice, SystemConfig } from "../types.js";
 import { fmtNumber, formatCatalogEntityLabel, isValidHexColor } from "../utils/format.js";
 
@@ -111,7 +116,7 @@ export function renderSystemSharedView(store: StudioStore): TemplateResult {
     selectAriaLabel: store.t("shared.speaker_aria"),
     removeAriaLabel: store.t("shared.remove_speaker"),
     icon: ICON_BULLHORN,
-    maxItems: 128,
+    maxItems: STRING_LIST_MAX_ITEMS.broadcast_speakers,
     items: sc?.broadcast_speakers || [],
     choices: cat.ma_speakers,
   };
@@ -143,7 +148,7 @@ export function renderSystemSharedView(store: StudioStore): TemplateResult {
       selectAriaLabel: store.t("shared.thermostat_aria"),
       removeAriaLabel: store.t("shared.remove_thermostat"),
       icon: ICON_THERMOSTAT,
-      maxItems: 32,
+      maxItems: STRING_LIST_MAX_ITEMS.thermostat_entities,
       items: sc?.thermostat_entities || [],
       choices: cat.climates,
     },
@@ -155,7 +160,7 @@ export function renderSystemSharedView(store: StudioStore): TemplateResult {
       selectAriaLabel: store.t("shared.lock_aria"),
       removeAriaLabel: store.t("shared.remove_lock"),
       icon: ICON_LOCK,
-      maxItems: 32,
+      maxItems: STRING_LIST_MAX_ITEMS.lock_entities,
       items: sc?.lock_entities || [],
       choices: cat.locks,
     },
@@ -167,7 +172,7 @@ export function renderSystemSharedView(store: StudioStore): TemplateResult {
       selectAriaLabel: store.t("shared.garage_aria"),
       removeAriaLabel: store.t("shared.remove_garage"),
       icon: ICON_GARAGE,
-      maxItems: 16,
+      maxItems: STRING_LIST_MAX_ITEMS.garage_entities,
       items: sc?.garage_entities || [],
       choices: cat.garages,
     },
@@ -179,7 +184,7 @@ export function renderSystemSharedView(store: StudioStore): TemplateResult {
       selectAriaLabel: store.t("shared.vacuum_aria"),
       removeAriaLabel: store.t("shared.remove_vacuum"),
       icon: ICON_VACUUM,
-      maxItems: 16,
+      maxItems: STRING_LIST_MAX_ITEMS.vacuum_entities,
       items: sc?.vacuum_entities || [],
       choices: cat.vacuums,
     },
@@ -317,8 +322,13 @@ export function renderSystemSharedView(store: StudioStore): TemplateResult {
                   </span>
                   <button
                     type="button"
-                    ?disabled=${phrases.length >= 32}
-                    @click=${() => store.entity.addStringListRow("broadcast_phrases", "", 32)}
+                    ?disabled=${phrases.length >= STRING_LIST_MAX_ITEMS.broadcast_phrases}
+                    @click=${() =>
+                      store.entity.addStringListRow(
+                        "broadcast_phrases",
+                        "",
+                        STRING_LIST_MAX_ITEMS.broadcast_phrases,
+                      )}
                     class="btn btn-secondary btn-compact"
                   >
                     ${store.t("shared.add_phrase")}
@@ -340,7 +350,7 @@ export function renderSystemSharedView(store: StudioStore): TemplateResult {
                         renderContent: (val, idx) => html`<div class="hub-slot-row">
                           <input
                             type="text"
-                            maxlength="64"
+                            maxlength=${String(PROTOCOL_LIMITS.broadcast_phrase_max_bytes)}
                             aria-label=${`${store.t("shared.phrase_aria")} ${idx + 1}`}
                             placeholder=${store.t("shared.phrase_placeholder")}
                             .value=${focusSafe(val)}
@@ -370,8 +380,13 @@ export function renderSystemSharedView(store: StudioStore): TemplateResult {
           subtitle: store.t("shared.calendars_subtitle"),
           headerActions: html`<button
             type="button"
-            ?disabled=${calendars.length >= 8}
-            @click=${() => store.entity.addStringListRow("calendar_entities", "", 8)}
+            ?disabled=${calendars.length >= STRING_LIST_MAX_ITEMS.calendar_entities}
+            @click=${() =>
+              store.entity.addStringListRow(
+                "calendar_entities",
+                "",
+                STRING_LIST_MAX_ITEMS.calendar_entities,
+              )}
             class="btn btn-secondary btn-compact"
           >
             ${store.t("shared.add_calendar")}
@@ -401,8 +416,13 @@ export function renderSystemSharedView(store: StudioStore): TemplateResult {
           subtitle: store.t("shared.cameras_subtitle"),
           headerActions: html`<button
             type="button"
-            ?disabled=${cameras.length >= 128}
-            @click=${() => store.entity.addStringListRow("camera_entities", "", 128)}
+            ?disabled=${cameras.length >= STRING_LIST_MAX_ITEMS.camera_entities}
+            @click=${() =>
+              store.entity.addStringListRow(
+                "camera_entities",
+                "",
+                STRING_LIST_MAX_ITEMS.camera_entities,
+              )}
             class="btn btn-secondary btn-compact"
           >
             ${store.t("shared.add_camera")}
@@ -543,8 +563,13 @@ export function renderSystemSharedView(store: StudioStore): TemplateResult {
                   </span>
                   <button
                     type="button"
-                    ?disabled=${replyPhrases.length >= 32}
-                    @click=${() => store.entity.addStringListRow("doorbell_reply_phrases", "", 32)}
+                    ?disabled=${replyPhrases.length >= STRING_LIST_MAX_ITEMS.doorbell_reply_phrases}
+                    @click=${() =>
+                      store.entity.addStringListRow(
+                        "doorbell_reply_phrases",
+                        "",
+                        STRING_LIST_MAX_ITEMS.doorbell_reply_phrases,
+                      )}
                     class="btn btn-secondary btn-compact"
                   >
                     ${store.t("shared.add_phrase")}
@@ -570,7 +595,7 @@ export function renderSystemSharedView(store: StudioStore): TemplateResult {
                         renderContent: (val, idx) => html`<div class="hub-slot-row">
                           <input
                             type="text"
-                            maxlength="64"
+                            maxlength=${String(PROTOCOL_LIMITS.doorbell_reply_phrase_max_bytes)}
                             aria-label=${`${store.t("shared.doorbell_reply_aria")} ${idx + 1}`}
                             placeholder=${store.t("shared.doorbell_reply_placeholder")}
                             .value=${focusSafe(val)}
@@ -740,7 +765,8 @@ export function renderSystemSharedView(store: StudioStore): TemplateResult {
                           ),
                       })
                     : html`<p class="empty-state">${store.t("shared.area_pinned_empty")}</p>`}
-                  ${remainingEnts.length > 0 && pinnedIds.length < 24
+                  ${remainingEnts.length > 0 &&
+                  pinnedIds.length < STUDIO_LIMITS.area_pinned_entities_max
                     ? html`<div class="input-action-row">
                         <select
                           id="sys-area-pinned-add"
@@ -791,6 +817,7 @@ export function renderSystemSharedView(store: StudioStore): TemplateResult {
           subtitle: store.t("shared.colors_subtitle"),
           headerActions: html`<button
             type="button"
+            ?disabled=${customColors.length >= STUDIO_LIMITS.custom_colors_max}
             @click=${() => store.tools.openColorWheelModal("system")}
             class="btn btn-secondary btn-compact"
           >

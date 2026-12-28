@@ -28,7 +28,18 @@ from ..const import (
 )
 from ..hub_registry import peek_domain_data
 from ..identity import get_bound_esphome_device, iter_devices
+from ..protocol_specs import STUDIO_LIMITS
 from .ble_math import (
+    BLE_ATTEN_MAX,
+    BLE_ATTEN_MIN,
+    BLE_AWAY_MAX_S,
+    BLE_AWAY_MIN_S,
+    BLE_RADIUS_MAX_M,
+    BLE_RADIUS_MIN_M,
+    BLE_REF_MAX_DBM,
+    BLE_REF_MIN_DBM,
+    BLE_VEL_MAX_MPS,
+    BLE_VEL_MIN_MPS,
     CORROBORATION_BONUS_DB,
     CORROBORATION_MIN_DBM,
     CROSS_FLOOR_ATTENUATION_DB,
@@ -81,7 +92,9 @@ from .ble_registry import (
 _LOGGER = logging.getLogger(__name__)
 _UNMAPPED: Final = "__unmapped__"
 _MAX_MATCHED_ADDRESSES: Final = 64
-_PERSISTED_MATCHED_ADDRESSES: Final = 8
+_PERSISTED_MATCHED_ADDRESSES: Final[int] = int(
+    STUDIO_LIMITS["persisted_matched_ble_addresses_max"]
+)
 _UUID_HEX_LEN: Final = 32
 _EDDYSTONE_NS_HEX_LEN: Final = 20
 _IBEACON_MIN_BYTES: Final = 20
@@ -89,16 +102,16 @@ _IBEACON_FULL_BYTES: Final = 22
 _EDDYSTONE_MIN_SVC_BYTES: Final = 12
 _EDDYSTONE_UID_MIN_BYTES: Final = 18
 _EDDYSTONE_FRAME_MASK: Final = 0xF0
-_MIN_REF_DBM: Final = -90.0
-_MAX_REF_DBM: Final = -30.0
-_MIN_ATTENUATION: Final = 1.5
-_MAX_ATTENUATION: Final = 4.5
-_MIN_RADIUS_M: Final = 2.0
-_MAX_RADIUS_M: Final = 50.0
-_MIN_VELOCITY_MPS: Final = 0.5
-_MAX_VELOCITY_MPS: Final = 15.0
-_MIN_AWAY_TIMEOUT_S: Final = 30.0
-_MAX_AWAY_TIMEOUT_S: Final = 900.0
+_MIN_REF_DBM: Final[float] = float(BLE_REF_MIN_DBM)
+_MAX_REF_DBM: Final[float] = float(BLE_REF_MAX_DBM)
+_MIN_ATTENUATION: Final[float] = float(BLE_ATTEN_MIN)
+_MAX_ATTENUATION: Final[float] = float(BLE_ATTEN_MAX)
+_MIN_RADIUS_M: Final[float] = float(BLE_RADIUS_MIN_M)
+_MAX_RADIUS_M: Final[float] = float(BLE_RADIUS_MAX_M)
+_MIN_VELOCITY_MPS: Final[float] = float(BLE_VEL_MIN_MPS)
+_MAX_VELOCITY_MPS: Final[float] = float(BLE_VEL_MAX_MPS)
+_MIN_AWAY_TIMEOUT_S: Final[float] = float(BLE_AWAY_MIN_S)
+_MAX_AWAY_TIMEOUT_S: Final[float] = float(BLE_AWAY_MAX_S)
 _MEDIAN_WINDOW_LEN: Final = 3
 _INITIAL_KALMAN_VAR: Final = 6.0
 _MIN_OBS_DT_S: Final = 0.05

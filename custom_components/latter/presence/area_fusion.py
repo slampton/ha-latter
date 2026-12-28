@@ -18,6 +18,7 @@ from ..hub_registry import (
     peek_global_config,
     resolve_entity_display_name,
 )
+from ..protocol_specs import STUDIO_LIMITS
 
 FUSION_DEVICE_CLASSES: Final[frozenset[str]] = frozenset(
     {"occupancy", "presence", "motion", "moving", "door", "opening"}
@@ -27,8 +28,8 @@ _UNAVAIL_STATES: Final[frozenset[str]] = frozenset({"unavailable", "unknown"})
 _VALID_FUSION_MODES: Final[frozenset[str]] = frozenset(
     {"weighted", "any_or", "ble_only", "ble_and_sensor", "sensor_only"}
 )
-_MIN_THRESHOLD_PCT: Final = 20
-_MAX_THRESHOLD_PCT: Final = 95
+_MIN_THRESHOLD_PCT: Final[int] = int(STUDIO_LIMITS["fusion_threshold_min_pct"])
+_MAX_THRESHOLD_PCT: Final[int] = int(STUDIO_LIMITS["fusion_threshold_max_pct"])
 _DEFAULT_THRESHOLD_PCT: Final = 50
 _RSSI_STRONG_DBM: Final = -68
 _RSSI_MEDIUM_DBM: Final = -80

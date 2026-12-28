@@ -9,7 +9,7 @@ import {
   handleRadioGroupArrowKey,
   renderExternalLinkHint,
 } from "../components/controls/aria-helpers.js";
-import { STUDIO_REV } from "../constants.js";
+import { PROTOCOL_LIMITS, STUDIO_LIMITS, STUDIO_REV } from "../constants.js";
 import { focusSafe, html, live, nothing, type TemplateResult } from "../lib/lit.js";
 import type { StudioStore } from "../state/store.js";
 import { formatCatalogEntityLabel } from "../utils/format.js";
@@ -155,6 +155,7 @@ export function renderSystemToolsView(store: StudioStore): TemplateResult {
                     <input
                       type="text"
                       id="ann-title"
+                      maxlength=${String(STUDIO_LIMITS.announce_title_max_len)}
                       aria-invalid=${annTitleErr ? "true" : nothing}
                       aria-describedby=${annTitleErr ? "ann-title-error" : nothing}
                       placeholder=${store.t("tools_sys.notification_title_placeholder")}
@@ -216,6 +217,7 @@ export function renderSystemToolsView(store: StudioStore): TemplateResult {
               <textarea
                 id="ann-message"
                 rows="3"
+                maxlength=${String(STUDIO_LIMITS.announce_message_max_len)}
                 aria-invalid=${annMessageErr ? "true" : nothing}
                 aria-describedby=${annMessageErr ? "ann-message-error" : nothing}
                 placeholder=${store.t("tools_sys.message_placeholder")}
@@ -300,7 +302,7 @@ export function renderSystemToolsView(store: StudioStore): TemplateResult {
                 <input
                   type="text"
                   id="doorbell-test-reply"
-                  maxlength="160"
+                  maxlength=${String(STUDIO_LIMITS.doorbell_test_reply_max_len)}
                   placeholder=${store.t("tools_sys.doorbell_reply_placeholder")}
                   ?disabled=${!canTestDoorbell}
                   .value=${focusSafe(store.doorbellTestReply)}
@@ -535,6 +537,7 @@ export function renderSystemToolsView(store: StudioStore): TemplateResult {
                   id="sys-security-pin-input"
                   inputmode="numeric"
                   pattern="[0-9]*"
+                  maxlength=${String(PROTOCOL_LIMITS.pin_max_digits)}
                   autocomplete="new-password"
                   aria-invalid=${sysPinErr ? "true" : nothing}
                   aria-describedby=${sysPinErr ? "sys-security-pin-error" : nothing}

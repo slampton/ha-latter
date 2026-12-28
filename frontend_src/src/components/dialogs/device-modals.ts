@@ -6,6 +6,7 @@
  * - `focusSafe` text inputs across BLE tag & Save custom group forms
  */
 
+import { STUDIO_LIMITS } from "../../constants.js";
 import { focusSafe, html, live, nothing, type TemplateResult } from "../../lib/lit.js";
 import type { StudioStore } from "../../state/store.js";
 import { renderSelectOptions, renderSwitchRow } from "../controls.js";
@@ -242,6 +243,7 @@ export function renderAddBleDialog(store: StudioStore): TemplateResult {
         <input
           type="text"
           id="ble-custom-name"
+          maxlength=${String(STUDIO_LIMITS.device_group_name_max_len)}
           required
           aria-invalid=${bleNameErr ? "true" : nothing}
           aria-describedby=${bleNameErr ? "ble-custom-name-error" : nothing}
@@ -264,6 +266,7 @@ export function renderAddBleDialog(store: StudioStore): TemplateResult {
         <input
           type="text"
           id="ble-custom-addr"
+          maxlength=${String(STUDIO_LIMITS.entity_id_max_len)}
           required
           aria-invalid=${bleAddrErr ? "true" : nothing}
           aria-describedby=${bleAddrErr ? "ble-custom-addr-error ble-custom-addr-help" : "ble-custom-addr-help"}
@@ -375,6 +378,7 @@ export function renderSaveGroupDialog(store: StudioStore): TemplateResult {
         <input
           type="text"
           id="save-group-name"
+          maxlength=${String(STUDIO_LIMITS.device_group_name_max_len)}
           required
           aria-invalid=${saveGroupNameErr ? "true" : nothing}
           aria-describedby=${saveGroupNameErr ? "save-group-name-error" : nothing}
@@ -397,6 +401,7 @@ export function renderSaveGroupDialog(store: StudioStore): TemplateResult {
         <input
           type="text"
           id="save-group-desc"
+          maxlength=${String(STUDIO_LIMITS.device_group_desc_max_len)}
           placeholder=${store.t("dialogs.save_group_desc_placeholder")}
           .value=${focusSafe(modal.description)}
           @input=${(ev: Event) => {

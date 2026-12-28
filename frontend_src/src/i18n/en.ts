@@ -4,6 +4,19 @@
  * `custom_components/latter/studio/locales/en.json` by `build.mjs`.
  */
 
+import {
+  DEVICE_PREF_SPECS_CATALOG,
+  DEVICE_PREF_SPECS_MAP,
+  PROTOCOL_LIMITS,
+  STUDIO_LIMITS,
+} from "../protocol-schema.js";
+
+const WALLPAPER_UPLOAD_MAX_MB = Math.round(
+  STUDIO_LIMITS.wallpaper_upload_max_bytes / (1024 * 1024),
+);
+const WW_CUTOFF_MIN = DEVICE_PREF_SPECS_MAP.ww_cutoff_okay_nabu?.min ?? 77;
+const WW_CUTOFF_MAX = DEVICE_PREF_SPECS_MAP.ww_cutoff_okay_nabu?.max ?? 254;
+
 export const EN_STRINGS = {
   // Shell & navigation
   "shell.title": "Latter",
@@ -327,7 +340,7 @@ export const EN_STRINGS = {
   "shared.phrase_aria": "Quick broadcast phrase",
   "shared.remove_phrase": "Remove quick broadcast phrase",
   "shared.calendars_subtitle":
-    "Up to 8 calendars merged into the Activity card and Calendar app. Leave empty to auto-discover up to 8 Home Assistant calendars.",
+    `Up to ${PROTOCOL_LIMITS.calendar_sources_max_records} calendars merged into the Activity card and Calendar app. Leave empty to auto-discover up to ${PROTOCOL_LIMITS.calendar_sources_max_records} Home Assistant calendars.`,
   "shared.add_calendar": "Add calendar",
   "shared.choose_calendar": "— Choose a calendar —",
   "shared.empty_calendars": "No calendars configured yet.",
@@ -395,7 +408,7 @@ export const EN_STRINGS = {
   "shared.area_pinned_select_aria": "Area for pinned controls",
   "shared.area_pinned_add_aria": "Entity to pin in Area",
   "shared.colors_subtitle":
-    "Shared 24-swatch accent library available across all Devices.",
+    `Shared ${STUDIO_LIMITS.custom_colors_max}-swatch accent library available across all Devices.`,
   "shared.add_color": "Add color",
   "shared.delete_color_aria": "Delete color {name}",
   "shared.empty_colors": "No custom colors saved yet.",
@@ -834,9 +847,9 @@ export const EN_STRINGS = {
     "System default security PIN and media link signing key.",
   "tools_sys.system_pin_label": "System security PIN",
   "tools_sys.system_pin_desc":
-    "Default 4-to-12-digit PIN used when a Device requires a PIN for locks, garages, alarms, or on-device settings.",
+    `Default ${PROTOCOL_LIMITS.pin_min_digits}-to-${PROTOCOL_LIMITS.pin_max_digits}-digit PIN used when a Device requires a PIN for locks, garages, alarms, or on-device settings.`,
   "tools_sys.pin_replace_placeholder": "Enter new PIN to replace…",
-  "tools_sys.pin_digits_placeholder": "4 to 12 digits",
+  "tools_sys.pin_digits_placeholder": `${PROTOCOL_LIMITS.pin_min_digits} to ${PROTOCOL_LIMITS.pin_max_digits} digits`,
   "tools_sys.save_pin": "Save PIN",
   "tools_sys.clear_pin": "Clear PIN",
   "tools_sys.signing_key_label": "Media link signing key",
@@ -965,14 +978,14 @@ export const EN_STRINGS = {
     "Pin a live 24-hour UTC reference row to this Device's Clock tab.",
   "dialogs.world_clocks_label": "World clocks",
   "dialogs.world_clocks_desc":
-    "Configure up to 4 custom-labeled time zones (UTC-12:00 to UTC+14:00) shown on this Device's Clock tab.",
+    `Configure up to ${PROTOCOL_LIMITS.world_clocks_max} custom-labeled time zones (UTC-12:00 to UTC+14:00) shown on this Device's Clock tab.`,
   "dialogs.world_clocks_aria": "Configured world clocks",
   "dialogs.world_clock_city_label": "World clock {index} city label",
   "dialogs.world_clock_zone_label": "World clock {index} time zone",
   "dialogs.city_label_placeholder": "Enter city or label…",
   "dialogs.new_city_label": "New city label",
   "dialogs.add_time_zone": "Add time zone",
-  "dialogs.max_world_clocks": "Maximum 4 world clocks added",
+  "dialogs.max_world_clocks": `Maximum ${PROTOCOL_LIMITS.world_clocks_max} world clocks added`,
   "dialogs.select_tz_placeholder": "Select a time zone (UTC-12 to UTC+14)…",
   "dialogs.toast_enter_city": "Enter a city or label for this world clock",
   "dialogs.toast_select_tz": "Select a time zone for this world clock",
@@ -1229,7 +1242,7 @@ export const EN_STRINGS = {
   // Multi-file Upload & Crop Staging modal
   "photo_upload.title": "Upload photos",
   "photo_upload.dropzone_title": "Drag & drop photos here, or browse",
-  "photo_upload.dropzone_hint": "JPEG, PNG, or WebP up to 15 MB each. Select multiple files at once.",
+  "photo_upload.dropzone_hint": `JPEG, PNG, or WebP up to ${WALLPAPER_UPLOAD_MAX_MB} MB each. Select multiple files at once.`,
   "photo_upload.choose_files": "Choose files",
   "photo_upload.add_more": "Add more files",
   "photo_upload.collection_label": "Add all to collection",
@@ -1241,7 +1254,7 @@ export const EN_STRINGS = {
   "photo_upload.select_staged_aria": "Adjust crop for {name}",
   "photo_upload.uploaded_one_toast": "Uploaded 1 photo",
   "photo_upload.uploaded_many_toast": "Uploaded {count} photos",
-  "photo_upload.file_too_large": "Skipped \"{name}\" (exceeds 15 MB limit)",
+  "photo_upload.file_too_large": `Skipped "{name}" (exceeds ${WALLPAPER_UPLOAD_MAX_MB} MB limit)`,
 
   // HA Media Folder Import modal
   "media_import.title": "Import from Home Assistant Media",
@@ -1252,7 +1265,7 @@ export const EN_STRINGS = {
   "media_import.select_all_folder": "Select all in folder",
   "media_import.clear_folder_selection": "Clear selection",
   "media_import.already_imported": "Imported",
-  "media_import.too_large": "Over 15 MB",
+  "media_import.too_large": `Over ${WALLPAPER_UPLOAD_MAX_MB} MB`,
   "media_import.empty_folder": "No subfolders or supported images found in this folder.",
   "media_import.empty_roots":
     "No Home Assistant Media directories are configured. Add local folders or network storage under Settings → System → Storage in Home Assistant.",
@@ -1496,7 +1509,7 @@ export const EN_STRINGS = {
   "dev_overview.alarms_label": "Alarms",
   "dev_overview.alarms_enabled_summary": "{count} enabled • {nextTime}",
   "dev_overview.alarms_desc":
-    "Syncs 2-way with on-device alarm edits (up to 6 alarms, 1-minute precision).",
+    `Syncs 2-way with on-device alarm edits (up to ${PROTOCOL_LIMITS.alarms_max} alarms, 1-minute precision).`,
   "dev_overview.alarms_group_aria": "Device alarms",
   "dev_overview.add_alarm": "Add alarm",
   "dev_overview.delete_alarm": "Delete alarm",
@@ -1568,8 +1581,8 @@ export const EN_STRINGS = {
     "Leave on Automatic to follow the pinned or first visible camera.",
   "dev_display.screensaver_camera_single_auto": "Automatic (pinned or first)",
   "dev_display.screensaver_camera_grid_label": "Grid cameras",
-  "dev_display.screensaver_camera_grid_auto": "Automatic (first 4 visible)",
-  "dev_display.screensaver_camera_grid_custom": "Custom (pick up to 4)",
+  "dev_display.screensaver_camera_grid_auto": `Automatic (first ${PROTOCOL_LIMITS.screensaver_camera_grid_max} visible)`,
+  "dev_display.screensaver_camera_grid_custom": `Custom (pick up to ${PROTOCOL_LIMITS.screensaver_camera_grid_max})`,
   "dev_display.screensaver_camera_slot_0": "Top-left",
   "dev_display.screensaver_camera_slot_1": "Top-right",
   "dev_display.screensaver_camera_slot_2": "Bottom-left",
@@ -1714,12 +1727,12 @@ export const EN_STRINGS = {
     "Updates this roaming Device's Home Assistant Area when BLE presence settles in a new Area, so Area-less voice commands target where you are.",
   "dev_audio.vfm_delay_label": "Voice Follows Me delay",
   "dev_audio.vfm_delay_desc":
-    "How long a BLE-detected Area stays stable before moving the Device (3 to 60 seconds).",
+    `How long a BLE-detected Area stays stable before moving the Device (${STUDIO_LIMITS.area_follow_dwell_min_s} to ${STUDIO_LIMITS.area_follow_dwell_max_s} seconds).`,
   "dev_audio.ww_sensitivity_summary": "Wake word sensitivity (per model)",
   "dev_audio.ww_active_chip": "Active",
   "dev_audio.ww_sensitivity_hint":
     "Stricter presets reduce false wakes and automatically relax when Home Assistant's server-side wake word verification is active.",
-  "dev_audio.ww_cutoff_desc": "Detection threshold (77–254; higher reduces false wakes).",
+  "dev_audio.ww_cutoff_desc": `Detection threshold (${WW_CUTOFF_MIN}–${WW_CUTOFF_MAX}; higher reduces false wakes).`,
   "dev_audio.default_speaker_label": "Default music speaker",
   "dev_audio.default_speaker_desc":
     "Speaker the Music app controls on startup and wake. Alarms, timers, chimes, and Assist replies always use the built-in speaker.",
@@ -1798,7 +1811,7 @@ export const EN_STRINGS = {
   "dev_presence.ref_power_label": "Reference power (1 meter)",
   "dev_presence.ref_power_placeholder_detected": "Auto ({dbm} dBm)",
   "dev_presence.ref_power_help":
-    "Leave blank to use auto-detected beacon power in dBm, or enter -90 to -30 dBm to calibrate this Device.",
+    `Leave blank to use auto-detected beacon power in dBm, or enter ${STUDIO_LIMITS.ble_ref_power_min_dbm} to ${STUDIO_LIMITS.ble_ref_power_max_dbm} dBm to calibrate this Device.`,
   "dev_presence.companion_low_title": "Companion App low-power beacon detected",
   "dev_presence.companion_low_body":
     "Advertising at {txPower} power{modeSuffix}.{refSuffix} Set Transmit Power to Medium or High and Advertise Mode to Balanced in the Companion App for better multi-Area accuracy.",
@@ -1812,14 +1825,14 @@ export const EN_STRINGS = {
   "dev_presence.system_default_placeholder": "System default ({val})",
   "dev_presence.override_attenuation_label": "Wall signal drop-off",
   "dev_presence.override_attenuation_help":
-    "Leave blank to inherit the System setting ({val}), or enter 1.5 to 4.5 (higher = stronger wall loss; default 2.2).",
+    `Leave blank to inherit the System setting ({val}), or enter ${STUDIO_LIMITS.ble_attenuation_min} to ${STUDIO_LIMITS.ble_attenuation_max} (higher = stronger wall loss; default 2.2).`,
   "dev_presence.override_max_radius_label": "Maximum Area radius (m)",
   "dev_presence.override_max_radius_ft_label": "Maximum Area radius (ft)",
   "dev_presence.override_max_radius_help":
     "Leave blank to inherit the System setting ({val}), or enter a custom distance ceiling for this Device.",
   "dev_presence.override_away_timeout_label": "Away timeout (seconds)",
   "dev_presence.override_away_timeout_help":
-    "Leave blank to inherit the System setting ({val} s), or enter 30 to 900 seconds for slow-advertising tags.",
+    `Leave blank to inherit the System setting ({val} s), or enter ${STUDIO_LIMITS.ble_away_timeout_min_s} to ${STUDIO_LIMITS.ble_away_timeout_max_s} seconds for slow-advertising tags.`,
 
   // Device -> Tools (D-027 / D-064 / D-066)
   "dev_tools.ble_signal": "BLE signal",
@@ -1847,9 +1860,9 @@ export const EN_STRINGS = {
     "Auto requires a PIN on stationary wall panels when configured and allows roaming personal Devices. Effective policy:",
   "dev_tools.security_pin_label": "Security PIN",
   "dev_tools.security_pin_desc":
-    "Optional 4-to-12-digit Device PIN override for locks, garages, alarms, and on-device settings. Never shown again after saving.",
+    `Optional ${PROTOCOL_LIMITS.pin_min_digits}-to-${PROTOCOL_LIMITS.pin_max_digits}-digit Device PIN override for locks, garages, alarms, and on-device settings. Never shown again after saving.`,
   "dev_tools.pin_placeholder_replace": "Enter new PIN to replace…",
-  "dev_tools.pin_placeholder_new": "4 to 12 digits",
+  "dev_tools.pin_placeholder_new": `${PROTOCOL_LIMITS.pin_min_digits} to ${PROTOCOL_LIMITS.pin_max_digits} digits`,
   "dev_tools.save_pin": "Save PIN",
   "dev_tools.clear_pin": "Clear PIN",
   "dev_tools.manage_system_pin": "Manage System PIN",
@@ -1960,7 +1973,7 @@ export const EN_STRINGS = {
   "shortcuts.select_ha_entity": "Select a Home Assistant entity",
   "shortcuts.unsupported_domain": "Unsupported entity domain '{domain}'",
   "shortcuts.duplicate_error": "That shortcut is already in this list",
-  "security.pin_format_error": "Security PIN must be 4 to 12 digits",
+  "security.pin_format_error": `Security PIN must be ${PROTOCOL_LIMITS.pin_min_digits} to ${PROTOCOL_LIMITS.pin_max_digits} digits`,
   "security.pin_saved": "Saved security PIN",
   "security.pin_save_failed": "Could not save security PIN",
   "security.pin_cleared": "Cleared security PIN",
@@ -2034,7 +2047,7 @@ export const EN_STRINGS = {
   "ws.auth_not_ready": "Home Assistant authentication session is not ready",
   "ws.access_token_unavailable": "Home Assistant access token is unavailable",
   "ws.upload_choose_file": "Choose an image file first",
-  "ws.upload_too_large": "Photo must be 15 MB or smaller",
+  "ws.upload_too_large": `Photo must be ${WALLPAPER_UPLOAD_MAX_MB} MB or smaller`,
   "ws.upload_canceled": "Photo upload was canceled",
   "ws.upload_network_error": "Network error while uploading photo",
   "ws.upload_timed_out": "Photo upload timed out",
@@ -2125,96 +2138,10 @@ export const EN_STRINGS = {
 export type StudioTranslationKey = keyof typeof EN_STRINGS;
 
 /**
- * Sentence-case labels for all 85 `DevicePrefSpec` keys + group/device setting keys.
+ * Non-pref group & Device config labels merged with contract-derived `DevicePrefSpec` labels
+ * from `protocol-schema.ts` (single source of truth in `studio_contract.json`).
  */
-export const PREF_LABELS: Readonly<Record<string, string>> = {
-  wake_word_mode: "Wake word mode",
-  tap_to_wake: "Tap to wake",
-  pickup_to_wake: "Pickup to wake",
-  battery_screen_timeout: "Battery screen timeout",
-  docked_idle_timeout: "Docked idle timeout",
-  battery_hibernate_timeout: "Battery hibernate timeout",
-  screensaver_mode: "Screensaver mode",
-  screensaver_style: "Screensaver style",
-  screensaver_clock_face: "Screensaver clock face",
-  screensaver_camera_layout: "Camera layout",
-  screensaver_camera_clock: "Show subtle clock",
-  screensaver_brightness: "Screensaver brightness",
-  screensaver_photo_clock: "Show subtle clock",
-  bedtime_active: "Bedtime mode",
-  do_not_disturb: "Do not disturb",
-  notify_wake_policy: "Wake screen on notifications",
-  dnd_allow_critical: "Allow critical alerts in Do not disturb",
-  bedtime_display: "Idle display in bedtime",
-  bedtime_brightness: "Bedtime brightness",
-  bedtime_mute_wake_word: "Mute wake word in bedtime",
-  bedtime_schedule: "Bedtime schedule",
-  bedtime_start_hour: "Bedtime starts",
-  bedtime_end_hour: "Bedtime ends",
-  auto_brightness_mode: "Auto brightness mode",
-  manual_brightness: "Manual brightness",
-  day_brightness: "Day brightness",
-  night_brightness: "Night brightness",
-  day_start_hour: "Day start hour",
-  night_start_hour: "Night start hour",
-  accent_color: "Accent color",
-  glass_style: "Glass style",
-  wallpaper_scrim: "Wallpaper dimming",
-  va_visual_profile: "Visual profile",
-  home_screen_enabled: "Enable Home screen",
-  start_screen: "Start screen",
-  return_to_home_timeout: "Return to Home timeout",
-  clock_face: "Clock face",
-  show_clock_seconds: "Show seconds",
-  clock_show_weather: "Show weather on clock",
-  clock_show_alarm: "Show next alarm on clock",
-  time_format: "Time format",
-  weather_background: "Live weather background on Home",
-  weather_app_background: "Live weather background",
-  home_sun: "Sun",
-  home_moon: "Moon",
-  wake_greeting: "Wake greeting",
-  music_default_tab: "Default music view",
-  album_art_style: "Album art style",
-  music_overlay_style: "Overlay style",
-  music_auto_open: "Auto-open on play",
-  album_sort_order: "Album sort order",
-  artist_album_sort_order: "Artist album sort order",
-  podcast_sort_order: "Podcast sort order",
-  ww_sens_okay_nabu: "Okay Nabu sensitivity",
-  ww_sens_hey_jarvis: "Hey Jarvis sensitivity",
-  ww_sens_hey_mycroft: "Hey Mycroft sensitivity",
-  ww_cutoff_okay_nabu: "Okay Nabu custom cutoff",
-  ww_cutoff_hey_jarvis: "Hey Jarvis custom cutoff",
-  ww_cutoff_hey_mycroft: "Hey Mycroft custom cutoff",
-  wake_screen_on_assist: "Wake screen on Assist",
-  alert_volume: "Alert volume",
-  volume_step_size: "Local volume step",
-  game_sound_effects: "Game sound effects",
-  ble_beacon_mode: "BLE beacon mode",
-  settings_access_policy: "On-device settings access",
-  weather_sim_condition: "Weather simulation",
-  home_clock_tap_action: "Home time tap",
-  home_date_tap_action: "Home date tap",
-  home_show_date: "Show date",
-  home_show_time: "Show time",
-  home_show_weather: "Show weather",
-  home_weather_tap_action: "Home weather tap",
-  home_show_battery: "Show battery",
-  local_clock_label: "Local clock label",
-  show_utc_clock: "Show UTC clock",
-  world_clocks: "World clocks",
-  alarms_summary: "Alarms",
-  calendar_default_tab: "Default calendar view",
-  calendar_lookahead_days: "Overview lookahead",
-  calendar_week_start: "Start week on",
-  camera_default_view: "Default view",
-  camera_carousel_interval: "Carousel interval",
-  camera_framing: "Video framing",
-  camera_stream_mode: "Stream mode",
-  camera_hud_timeout: "Overlay auto-hide",
-  camera_doorbell_popup: "Doorbell ring popup",
-  // Non-pref group & Device config keys
+const NON_PREF_LABELS: Readonly<Record<string, string>> = {
   native_ble_tracking: "Track Area with BLE proxies",
   ble_auto_switch: "Auto-switch active Area",
   sync_device_area: "Voice Follows Me",
@@ -2236,7 +2163,6 @@ export const PREF_LABELS: Readonly<Record<string, string>> = {
   activity_sources: "Activity card sources",
   area_categories: "Area categories",
   home_categories: "Home categories",
-  nav_bar_overflow: "Overflow menu style",
   tools_items: "Enabled tools",
   games_items: "Enabled games",
   broadcast_speaker_entities: "Broadcast speakers",
@@ -2245,6 +2171,15 @@ export const PREF_LABELS: Readonly<Record<string, string>> = {
   camera_pinned_entity: "Pinned camera",
   screensaver_camera_entity: "Screensaver camera",
   screensaver_camera_grid_entities: "Screensaver grid cameras",
+};
+
+/**
+ * Sentence-case labels for all `DevicePrefSpec` keys (derived directly from
+ * `DEVICE_PREF_SPECS_CATALOG`) plus non-pref group/Device setting keys.
+ */
+export const PREF_LABELS: Readonly<Record<string, string>> = {
+  ...Object.fromEntries(DEVICE_PREF_SPECS_CATALOG.map((spec) => [spec.key, spec.label])),
+  ...NON_PREF_LABELS,
 };
 
 /**

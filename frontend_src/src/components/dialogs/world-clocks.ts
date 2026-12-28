@@ -4,7 +4,11 @@
  * - `focusSafe` text bindings so live WS pushes never clobber typing
  */
 
-import { MAX_WORLD_CLOCKS, WORLD_CLOCK_ZONES_CATALOG } from "../../constants.js";
+import {
+  MAX_WORLD_CLOCKS,
+  PROTOCOL_LIMITS,
+  WORLD_CLOCK_ZONES_CATALOG,
+} from "../../constants.js";
 import {
   isValidWorldClockZone,
   parseWorldClocksSpec,
@@ -272,14 +276,14 @@ export function renderTimeAppConfigBody(store: StudioStore): TemplateResult {
       control: html`<input
         type="text"
         id="cfg-modal-local_clock_label"
-        maxlength="32"
+        maxlength=${String(PROTOCOL_LIMITS.clock_label_max_bytes)}
         enterkeyhint="done"
         placeholder=${store.t("dialogs.optional_label_placeholder")}
         .value=${focusSafe(localClockLabelValue)}
         @input=${(ev: Event) => {
           const liveVal = sanitizeClockLabel(
             (ev.currentTarget as HTMLInputElement).value,
-            32,
+            PROTOCOL_LIMITS.clock_label_max_bytes,
             false,
           );
           store.entity.stageDeviceSetting(
@@ -353,14 +357,14 @@ export function renderTimeAppConfigBody(store: StudioStore): TemplateResult {
                     <input
                       type="text"
                       id=${lblId}
-                      maxlength="32"
+                      maxlength=${String(PROTOCOL_LIMITS.clock_label_max_bytes)}
                       enterkeyhint="done"
                       placeholder=${store.t("dialogs.city_label_placeholder")}
                       .value=${focusSafe(entry.label)}
                       @input=${(ev: Event) => {
                         const liveVal = sanitizeClockLabel(
                           (ev.currentTarget as HTMLInputElement).value,
-                          32,
+                          PROTOCOL_LIMITS.clock_label_max_bytes,
                           false,
                         );
                         if (liveVal.trim()) {
@@ -437,7 +441,7 @@ export function renderTimeAppConfigBody(store: StudioStore): TemplateResult {
               <input
                 type="text"
                 id="cfg-world_clock_new_label"
-                maxlength="32"
+                maxlength=${String(PROTOCOL_LIMITS.clock_label_max_bytes)}
                 enterkeyhint="done"
                 placeholder=${store.t("dialogs.city_label_placeholder")}
                 ?disabled=${atWorldClockLimit}

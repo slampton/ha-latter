@@ -18,11 +18,12 @@ from ..coordinator import LatterCoordinator, register_rpc_receiver_factory
 from ..coordinator.core import esphome_runtime_entry_data
 from ..hub_registry import LatterDomainData, get_domain_data, peek_domain_data
 from ..identity import normalize_hardware_manifest
+from ..protocol_specs import PROTOCOL_LIMITS
 from .rpc_dispatcher import async_dispatch_bound_rpc
 
 _LOGGER = logging.getLogger(__name__)
 
-MAX_RPC_BYTES: Final[int] = 16384
+MAX_RPC_BYTES: Final[int] = PROTOCOL_LIMITS["rpc_max_payload_bytes"]
 DEDUP_HISTORY_LIMIT: Final[int] = 64
 RECONNECT_DEFER_SECONDS: Final[float] = 0.5
 

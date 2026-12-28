@@ -16,6 +16,7 @@ import {
   renderSettingsRow,
   renderSwitchRow,
 } from "../components/controls.js";
+import { PROTOCOL_LIMITS } from "../constants.js";
 import { SECURITY_PIN_POLICY_OPTIONS, t } from "../i18n/index.js";
 import { focusSafe, html, nothing, type TemplateResult } from "../lib/lit.js";
 import type { StudioStore } from "../state/store.js";
@@ -689,6 +690,7 @@ export function renderDeviceSystemView(store: StudioStore): TemplateResult {
                         id="dev-security-pin-input"
                         inputmode="numeric"
                         pattern="[0-9]*"
+                        maxlength=${String(PROTOCOL_LIMITS.pin_max_digits)}
                         autocomplete="new-password"
                         aria-invalid=${devPinErr ? "true" : nothing}
                         aria-describedby=${devPinErr ? "dev-security-pin-error" : nothing}

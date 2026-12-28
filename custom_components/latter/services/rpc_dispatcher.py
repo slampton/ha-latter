@@ -85,7 +85,11 @@ from ..protocol_policy import (
     is_wrapped_pin_code,
     unwrap_pin_code,
 )
-from ..protocol_specs import SHORTCUT_DOMAIN_ACTION_SETS
+from ..protocol_specs import (
+    PROTOCOL_LIMITS,
+    SHORTCUT_DOMAIN_ACTION_SETS,
+    STUDIO_LIMITS,
+)
 from ..remotes import async_execute_remote_action
 from .rpc_slots import (
     async_execute_calendar_create_event,
@@ -100,9 +104,9 @@ _LOGGER = logging.getLogger(__name__)
 _HEX_COLOR_RE = re.compile(r"#[0-9A-F]{6}")
 _EXPECTED_PROTOCOL_CONTRACT = 1
 _MIN_QUEUE_OVERRIDE_ITEMS = 2
-_MAX_LYRIC_FETCH_LINES = 128
+_MAX_LYRIC_FETCH_LINES = PROTOCOL_LIMITS["lyrics_max_lines"]
 _QUEUE_PAGE_STRIDE = 50
-_MAX_CUSTOM_COLOR_ENTRIES = 24
+_MAX_CUSTOM_COLOR_ENTRIES = int(STUDIO_LIMITS["custom_colors_max"])
 _MAX_CALENDAR_FETCH_DAYS = 60
 _DEFAULT_CALENDAR_FETCH_DAYS = 30
 _AREA_ACTION_STATE_WAIT_S = 0.15

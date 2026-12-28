@@ -1332,10 +1332,10 @@ def _check_studio_commands(root: Path, failures: list[str]) -> None:
             )
 
 
-def _extract_ts_wake_word_keys(ts_text: str) -> tuple[list[str], list[str]] | None:
+def _extract_ts_wake_word_keys(schema_text: str) -> tuple[list[str], list[str]] | None:
     m = re.search(
-        r"export\s+const\s+WAKE_WORD_MODELS\b[^=]*=\s*\[([\s\S]*?)\]\s*;",
-        ts_text,
+        r"export\s+const\s+WAKE_WORD_PRESETS_CATALOG\b[^=]*=\s*\[([\s\S]*?)\]\s*;",
+        schema_text,
     )
     if not m:
         return None
@@ -1349,12 +1349,24 @@ def _check_wake_word_models_parity(
     root: Path, ts_text: str, failures: list[str]
 ) -> None:
     proto_path = root / "custom_components" / "latter" / "protocol_v1.json"
+    schema_path = root / "frontend_src" / "src" / "protocol-schema.ts"
     if not proto_path.is_file():
         failures.append("[STUDIO PARITY] protocol_v1.json is missing")
         return
-    extracted = _extract_ts_wake_word_keys(ts_text)
+    if not schema_path.is_file():
+        failures.append("[STUDIO PARITY] protocol-schema.ts is missing")
+        return
+    if not re.search(
+        r"export\s+const\s+WAKE_WORD_MODELS\b[^=]*=\s*WAKE_WORD_PRESETS_CATALOG\.map\(",
+        ts_text,
+    ):
+        failures.append(
+            "[STUDIO PARITY] constants.ts must derive WAKE_WORD_MODELS from WAKE_WORD_PRESETS_CATALOG"
+        )
+        return
+    extracted = _extract_ts_wake_word_keys(schema_path.read_text(encoding="utf-8"))
     if extracted is None:
-        failures.append("[STUDIO PARITY] constants.ts missing WAKE_WORD_MODELS")
+        failures.append("[STUDIO PARITY] protocol-schema.ts missing WAKE_WORD_PRESETS_CATALOG")
         return
     ts_sens, ts_cutoffs = extracted
     proto_data = json.loads(proto_path.read_text(encoding="utf-8"))

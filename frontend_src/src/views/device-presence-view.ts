@@ -10,6 +10,7 @@ import {
   renderSelectRow,
   renderSwitchRow,
 } from "../components/controls.js";
+import { STUDIO_LIMITS } from "../constants.js";
 import { focusSafe, html, nothing, type TemplateResult } from "../lib/lit.js";
 import type { StudioStore } from "../state/store.js";
 import { fmtNumber } from "../utils/format.js";
@@ -86,8 +87,8 @@ export function renderDevicePresenceView(store: StudioStore): TemplateResult {
       <input
         type="number"
         id="cfg-ble_ref_power"
-        min="-90"
-        max="-30"
+        min=${String(STUDIO_LIMITS.ble_ref_power_min_dbm)}
+        max=${String(STUDIO_LIMITS.ble_ref_power_max_dbm)}
         step="1"
         aria-describedby="ble-ref-power-help"
         placeholder=${refPowerPlaceholder}
@@ -104,7 +105,10 @@ export function renderDevicePresenceView(store: StudioStore): TemplateResult {
             el.value = refPowerValue;
             return;
           }
-          const clamped = Math.max(-90, Math.min(-30, Math.round(num)));
+          const clamped = Math.max(
+            STUDIO_LIMITS.ble_ref_power_min_dbm,
+            Math.min(STUDIO_LIMITS.ble_ref_power_max_dbm, Math.round(num)),
+          );
           el.value = String(clamped);
           store.entity.stageDeviceSetting("ble_ref_power", clamped, "cfg-ble_ref_power");
         }}
@@ -290,8 +294,8 @@ export function renderDevicePresenceView(store: StudioStore): TemplateResult {
                         <input
                           type="number"
                           id="cfg-ble_device_attenuation"
-                          min="1.5"
-                          max="4.5"
+                          min=${String(STUDIO_LIMITS.ble_attenuation_min)}
+                          max=${String(STUDIO_LIMITS.ble_attenuation_max)}
                           step="0.1"
                           aria-describedby="ble-dev-atten-help"
                           placeholder=${store.t("dev_presence.system_default_placeholder", {
@@ -315,8 +319,11 @@ export function renderDevicePresenceView(store: StudioStore): TemplateResult {
                               return;
                             }
                             const clamped = Math.max(
-                              1.5,
-                              Math.min(4.5, Math.round(num * 100) / 100),
+                              STUDIO_LIMITS.ble_attenuation_min,
+                              Math.min(
+                                STUDIO_LIMITS.ble_attenuation_max,
+                                Math.round(num * 100) / 100,
+                              ),
                             );
                             el.value = String(clamped);
                             store.entity.stageDeviceSetting(
@@ -341,8 +348,12 @@ export function renderDevicePresenceView(store: StudioStore): TemplateResult {
                         <input
                           type="number"
                           id="cfg-ble_device_max_radius_m"
-                          min=${isImperial ? "6.5" : "2"}
-                          max=${isImperial ? "164" : "50"}
+                          min=${isImperial
+                            ? String(Math.round(STUDIO_LIMITS.ble_max_radius_min_m * METERS_TO_FEET * 10) / 10)
+                            : String(STUDIO_LIMITS.ble_max_radius_min_m)}
+                          max=${isImperial
+                            ? String(Math.round(STUDIO_LIMITS.ble_max_radius_max_m * METERS_TO_FEET))
+                            : String(STUDIO_LIMITS.ble_max_radius_max_m)}
                           step=${isImperial ? "1" : "0.5"}
                           aria-describedby="ble-dev-radius-help"
                           placeholder=${store.t("dev_presence.system_default_placeholder", {
@@ -367,10 +378,19 @@ export function renderDevicePresenceView(store: StudioStore): TemplateResult {
                             }
                             const meters = isImperial
                               ? Math.max(
-                                  2,
-                                  Math.min(50, Math.round((num / METERS_TO_FEET) * 10) / 10),
+                                  STUDIO_LIMITS.ble_max_radius_min_m,
+                                  Math.min(
+                                    STUDIO_LIMITS.ble_max_radius_max_m,
+                                    Math.round((num / METERS_TO_FEET) * 10) / 10,
+                                  ),
                                 )
-                              : Math.max(2, Math.min(50, Math.round(num * 10) / 10));
+                              : Math.max(
+                                  STUDIO_LIMITS.ble_max_radius_min_m,
+                                  Math.min(
+                                    STUDIO_LIMITS.ble_max_radius_max_m,
+                                    Math.round(num * 10) / 10,
+                                  ),
+                                );
                             const clampedDisp = isImperial
                               ? Math.round(meters * METERS_TO_FEET * 10) / 10
                               : meters;
@@ -395,8 +415,8 @@ export function renderDevicePresenceView(store: StudioStore): TemplateResult {
                         <input
                           type="number"
                           id="cfg-ble_device_away_timeout_s"
-                          min="30"
-                          max="900"
+                          min=${String(STUDIO_LIMITS.ble_away_timeout_min_s)}
+                          max=${String(STUDIO_LIMITS.ble_away_timeout_max_s)}
                           step="15"
                           aria-describedby="ble-dev-away-help"
                           placeholder=${store.t("dev_presence.system_default_placeholder", {
@@ -419,7 +439,10 @@ export function renderDevicePresenceView(store: StudioStore): TemplateResult {
                               el.value = devAwayVal;
                               return;
                             }
-                            const clamped = Math.max(30, Math.min(900, Math.round(num)));
+                            const clamped = Math.max(
+                              STUDIO_LIMITS.ble_away_timeout_min_s,
+                              Math.min(STUDIO_LIMITS.ble_away_timeout_max_s, Math.round(num)),
+                            );
                             el.value = String(clamped);
                             store.entity.stageDeviceSetting(
                               "ble_device_away_timeout_s",

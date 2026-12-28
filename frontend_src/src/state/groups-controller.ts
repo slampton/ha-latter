@@ -10,6 +10,7 @@ import {
   isConflictError,
   isStudioRevMismatchError,
 } from "../api/ws-client.js";
+import { STUDIO_LIMITS } from "../constants.js";
 import type { SharedControlItem, SharedControlTarget, SystemDeviceEntry } from "../types.js";
 import { BatchController } from "./batch-controller.js";
 import {
@@ -38,11 +39,11 @@ export type { BatchPillState };
 function slugifyGroupName(raw: string): string {
   return raw
     .trim()
-    .slice(0, 64)
+    .slice(0, STUDIO_LIMITS.device_group_name_max_len)
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "_")
     .replace(/^_+|_+$/g, "")
-    .slice(0, 48);
+    .slice(0, STUDIO_LIMITS.device_group_id_max_len);
 }
 
 export class GroupsController implements GroupsControllerContract, IlluminanceCalibrationState {

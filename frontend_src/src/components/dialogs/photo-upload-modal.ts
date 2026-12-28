@@ -5,6 +5,7 @@
  * - Zero non-`--*` inline styles; canvas image cache scoped to WeakMap / bounded Map
  */
 
+import { STUDIO_LIMITS } from "../../constants.js";
 import { focusSafe, html, live, nothing, repeat, type TemplateResult } from "../../lib/lit.js";
 import { isPhotoUploaded, registerPhotoImageEvictor } from "../../state/photo-ops.js";
 import type { StudioStore } from "../../state/store.js";
@@ -981,6 +982,7 @@ export function renderPhotoUploadDialog(store: StudioStore): TemplateResult {
             <input
               type="text"
               id="upload-photo-name"
+              maxlength=${String(STUDIO_LIMITS.photo_name_max_len)}
               placeholder=${store.t("photo_edit.name_placeholder")}
               ?disabled=${modal.uploading}
               .value=${focusSafe(active?.name || "")}
@@ -1090,6 +1092,7 @@ export function renderPhotoUploadDialog(store: StudioStore): TemplateResult {
                   <input
                     type="text"
                     id="input-upload-new-collection-name"
+                    maxlength=${String(STUDIO_LIMITS.photo_collection_name_max_len)}
                     aria-label=${store.t("photos.new_collection_btn")}
                     placeholder=${store.t("photos.new_collection_placeholder")}
                     ?disabled=${modal.uploading || modal.creatingCollection}
@@ -1410,6 +1413,7 @@ export function renderPhotoEditDialog(store: StudioStore): TemplateResult {
               <input
                 type="text"
                 id="edit-photo-name"
+                maxlength=${String(STUDIO_LIMITS.photo_name_max_len)}
                 placeholder=${store.t("photo_edit.name_placeholder")}
                 ?disabled=${modal.busy}
                 .value=${focusSafe(modal.name)}

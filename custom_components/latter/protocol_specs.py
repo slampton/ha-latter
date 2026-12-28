@@ -64,7 +64,13 @@ STUDIO_CONTRACT_DATA: Final[dict[str, Any]] = json.loads(
 PROTOCOL_V1_DOMAINS: Final[tuple[str, ...]] = tuple(
     PROTOCOL_V1_DATA["domains"].keys()
 )
+PROTOCOL_LIMITS: Final[dict[str, int]] = {
+    str(k): int(v) for k, v in PROTOCOL_V1_DATA["limits"].items()
+}
 STUDIO_CONTRACT: Final[dict[str, Any]] = STUDIO_CONTRACT_DATA["studio_contract"]
+STUDIO_LIMITS: Final[dict[str, int | float]] = {
+    str(k): v for k, v in STUDIO_CONTRACT_DATA["limits"].items()
+}
 
 SYSTEM_COMMANDS: Final[frozenset[str]] = frozenset(STUDIO_CONTRACT["system_commands"])
 DEVICE_COMMANDS: Final[frozenset[str]] = frozenset(STUDIO_CONTRACT["device_commands"])
@@ -113,8 +119,8 @@ _LOOKAHEAD_SNAP_30: Final = 45
 _DEFAULT_LOOKAHEAD_DAYS: Final = 30
 _SPACE_ORD: Final = 0x20
 _DEL_ORD: Final = 0x7F
-_MAX_IANA_LEN: Final = 48
-_MAX_ALARM_SLOTS: Final = 6
+_MAX_IANA_LEN: Final = PROTOCOL_LIMITS["iana_zone_max_bytes"]
+_MAX_ALARM_SLOTS: Final = PROTOCOL_LIMITS["alarms_max"]
 _MAX_HOUR: Final = 23
 _MAX_MINUTE: Final = 59
 
@@ -153,7 +159,8 @@ def normalize_screensaver_brightness(val: object) -> int:
     return max(_SCREENSAVER_BRI_MIN_PCT, min(_SCREENSAVER_BRI_MAX_PCT, ival))
 
 
-MAX_WORLD_CLOCKS: Final = 4
+MAX_WORLD_CLOCKS: Final = PROTOCOL_LIMITS["world_clocks_max"]
+CLOCK_LABEL_MAX_BYTES: Final = PROTOCOL_LIMITS["clock_label_max_bytes"]
 DEFAULT_ALARMS_SUMMARY: Final = "07:00|0|1;08:30|0|2"
 
 WORLD_CLOCK_ZONES: Final[tuple[WorldClockZoneDict, ...]] = tuple(
@@ -307,7 +314,9 @@ def humanize_device_model_label(
     return model_lbl or board_lbl or fallback
 
 
-def sanitize_clock_label(val: object, max_bytes: int = 32) -> str:
+def sanitize_clock_label(
+    val: object, max_bytes: int = CLOCK_LABEL_MAX_BYTES
+) -> str:
     """Return a single-line delimiter-safe clock label truncated cleanly to `max_bytes` UTF-8 bytes."""
     raw = str(val or "")
     chars: list[str] = []
@@ -693,15 +702,15 @@ def normalize_navigate_route(raw: object) -> str:
         raise ValueError(f"Unknown navigate route: {token or '(empty)'}")
     return token
 
-MAX_DOCK_ITEMS: Final = 24
-MAX_PINNED_ITEMS: Final = 96
-SHORTCUT_LABEL_MAX: Final = 24
-SHORTCUT_VALUE_TEXT_MAX: Final = 24
-PINNED_PAGE_TITLE_MAX: Final = 24
-MAX_PINNED_PAGE_TITLES: Final = 32
-MAX_GRID_PAGES: Final = 32
-MAX_GRID_COLS: Final = 4
-MAX_GRID_ROWS: Final = 3
+MAX_DOCK_ITEMS: Final = PROTOCOL_LIMITS["dock_items_max"]
+MAX_PINNED_ITEMS: Final = PROTOCOL_LIMITS["pinned_items_max"]
+SHORTCUT_LABEL_MAX: Final = PROTOCOL_LIMITS["shortcut_label_max_chars"]
+SHORTCUT_VALUE_TEXT_MAX: Final = PROTOCOL_LIMITS["shortcut_value_text_max_bytes"]
+PINNED_PAGE_TITLE_MAX: Final = PROTOCOL_LIMITS["pinned_page_title_max_chars"]
+MAX_PINNED_PAGE_TITLES: Final = PROTOCOL_LIMITS["pinned_page_titles_max"]
+MAX_GRID_PAGES: Final = PROTOCOL_LIMITS["pinned_grid_max_pages"]
+MAX_GRID_COLS: Final = PROTOCOL_LIMITS["pinned_grid_max_cols"]
+MAX_GRID_ROWS: Final = PROTOCOL_LIMITS["pinned_grid_max_rows"]
 
 
 def core_ui_scale_milli_for(

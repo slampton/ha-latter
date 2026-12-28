@@ -17,6 +17,7 @@ from ..const import (
     DEFAULT_BLE_MAX_VELOCITY_MPS,
     DEFAULT_BROADCAST_PHRASES,
     DEFAULT_DOORBELL_REPLY_PHRASES,
+    MAX_SCREENSAVER_CAMERA_GRID,
     normalize_noise_reduction,
 )
 from ..presence.ble_math import (
@@ -40,6 +41,8 @@ from ..protocol_specs import (
     DEVICE_PREF_KEYS,
     DEVICE_PREF_SPECS,
     HEX_RGB_RE,
+    PROTOCOL_LIMITS,
+    STUDIO_LIMITS,
     DevicePrefSpec,
     ShortcutItemDict,
     normalize_activity_sources,
@@ -190,20 +193,20 @@ DEVICE_SETTING_KEYS: Final[tuple[str, ...]] = (
 )
 
 PHOTO_POOL_MODES: Final[tuple[str, ...]] = ("off", "single", "collection", "custom")
-MAX_PHOTO_POOL_IDS: Final = 200
-MAX_CAMERAS: Final = 128
-MAX_DEVICE_VISIBLE_CAMERAS: Final = 64
-MAX_REMOTES: Final = 128
-MAX_REMOTE_GROUPS: Final = 128
-MAX_REMOTE_GROUP_REMOTES: Final = 64
-MAX_VOLUME_OVERRIDES: Final = 128
-MAX_THERMOSTATS: Final = 32
-MAX_LOCKS: Final = 32
-MAX_GARAGES: Final = 16
-MAX_VACUUMS: Final = 16
-MAX_BROADCAST_SPEAKERS: Final = 128
-MAX_BROADCAST_PHRASES: Final = 32
-MAX_AREA_PINNED_ENTITIES: Final = 24
+MAX_PHOTO_POOL_IDS: Final[int] = int(STUDIO_LIMITS["photo_pool_ids_max"])
+MAX_CAMERAS: Final[int] = int(STUDIO_LIMITS["system_cameras_max"])
+MAX_DEVICE_VISIBLE_CAMERAS: Final[int] = PROTOCOL_LIMITS["cameras_max_records"]
+MAX_REMOTES: Final[int] = int(STUDIO_LIMITS["system_remotes_max"])
+MAX_REMOTE_GROUPS: Final[int] = int(STUDIO_LIMITS["remote_groups_max"])
+MAX_REMOTE_GROUP_REMOTES: Final[int] = int(STUDIO_LIMITS["remote_group_remotes_max"])
+MAX_VOLUME_OVERRIDES: Final[int] = int(STUDIO_LIMITS["volume_overrides_max"])
+MAX_THERMOSTATS: Final[int] = PROTOCOL_LIMITS["thermostats_max_records"]
+MAX_LOCKS: Final[int] = PROTOCOL_LIMITS["locks_max_records"]
+MAX_GARAGES: Final[int] = PROTOCOL_LIMITS["garages_max_records"]
+MAX_VACUUMS: Final[int] = PROTOCOL_LIMITS["vacuums_max_records"]
+MAX_BROADCAST_SPEAKERS: Final[int] = int(STUDIO_LIMITS["broadcast_speakers_max"])
+MAX_BROADCAST_PHRASES: Final[int] = PROTOCOL_LIMITS["broadcast_phrases_max_records"]
+MAX_AREA_PINNED_ENTITIES: Final[int] = int(STUDIO_LIMITS["area_pinned_entities_max"])
 _AREA_PINNED_DOMAINS: Final[tuple[str, ...]] = (
     "scene",
     "light",
@@ -214,24 +217,24 @@ _AREA_PINNED_DOMAINS: Final[tuple[str, ...]] = (
     "climate",
     "media_player",
 )
-MAX_BROADCAST_PHRASE_LEN: Final = 64
-MAX_DOORBELL_REPLY_PHRASES: Final = 32
-MAX_DOORBELL_REPLY_PHRASE_LEN: Final = 64
-MAX_CALENDARS: Final = 8
-MAX_CUSTOM_COLORS: Final = 24
-MAX_REMOTE_GROUP_NAME_LEN: Final = 64
-MAX_CUSTOM_COLOR_NAME_LEN: Final = 48
-MAX_ANNOUNCE_TITLE_LEN: Final = 64
-MAX_ANNOUNCE_MESSAGE_LEN: Final = 500
-MAX_IGNORED_DISCOVERED: Final = 100
+MAX_BROADCAST_PHRASE_LEN: Final[int] = PROTOCOL_LIMITS["broadcast_phrase_max_bytes"]
+MAX_DOORBELL_REPLY_PHRASES: Final[int] = PROTOCOL_LIMITS["doorbell_reply_phrases_max_records"]
+MAX_DOORBELL_REPLY_PHRASE_LEN: Final[int] = PROTOCOL_LIMITS["doorbell_reply_phrase_max_bytes"]
+MAX_CALENDARS: Final[int] = PROTOCOL_LIMITS["calendar_sources_max_records"]
+MAX_CUSTOM_COLORS: Final[int] = int(STUDIO_LIMITS["custom_colors_max"])
+MAX_REMOTE_GROUP_NAME_LEN: Final[int] = int(STUDIO_LIMITS["remote_group_name_max_len"])
+MAX_CUSTOM_COLOR_NAME_LEN: Final[int] = int(STUDIO_LIMITS["custom_color_name_max_len"])
+MAX_ANNOUNCE_TITLE_LEN: Final[int] = int(STUDIO_LIMITS["announce_title_max_len"])
+MAX_ANNOUNCE_MESSAGE_LEN: Final[int] = int(STUDIO_LIMITS["announce_message_max_len"])
+MAX_IGNORED_DISCOVERED: Final[int] = int(STUDIO_LIMITS["ignored_discovered_max"])
 BLE_CATEGORIES: Final[tuple[str, ...]] = ("auto", "phone", "ble_tag")
 FUSION_MODES: Final[tuple[str, ...]] = ("weighted", "any_or", "ble_only", "ble_and_sensor", "sensor_only")
-FUSION_THRESHOLD_MIN: Final = 20
-FUSION_THRESHOLD_MAX: Final = 95
-ILLUMINANCE_DARK_LUX_MIN: Final = 0.0
-ILLUMINANCE_DARK_LUX_MAX: Final = 500.0
-ILLUMINANCE_BRIGHT_LUX_MIN: Final = 1.0
-ILLUMINANCE_BRIGHT_LUX_MAX: Final = 100000.0
+FUSION_THRESHOLD_MIN: Final[int] = int(STUDIO_LIMITS["fusion_threshold_min_pct"])
+FUSION_THRESHOLD_MAX: Final[int] = int(STUDIO_LIMITS["fusion_threshold_max_pct"])
+ILLUMINANCE_DARK_LUX_MIN: Final[float] = float(STUDIO_LIMITS["illuminance_dark_lux_min"])
+ILLUMINANCE_DARK_LUX_MAX: Final[float] = float(STUDIO_LIMITS["illuminance_dark_lux_max"])
+ILLUMINANCE_BRIGHT_LUX_MIN: Final[float] = float(STUDIO_LIMITS["illuminance_bright_lux_min"])
+ILLUMINANCE_BRIGHT_LUX_MAX: Final[float] = float(STUDIO_LIMITS["illuminance_bright_lux_max"])
 ANNOUNCE_PRIORITIES: Final[tuple[str, ...]] = ("normal", "warning", "critical")
 NOTIFY_SPECIAL_TARGETS: Final[tuple[str, ...]] = ("all", "occupied_areas")
 BROADCAST_TARGETS: Final[tuple[str, ...]] = ("all", "occupied_areas")
@@ -239,10 +242,13 @@ BROADCAST_TARGETS: Final[tuple[str, ...]] = ("all", "occupied_areas")
 _ENTITY_ID_RE: Final = re.compile(r"^[a-z0-9_]+\.[a-z0-9_]+$")
 _REMOTE_GROUP_ID_RE: Final = re.compile(r"^[A-Za-z0-9_-]{1,48}$")
 _REMOTE_GROUP_REF: Final = re.compile(r"^group:[A-Za-z0-9_-]{1,48}$")
-_MAX_ENTITY_ID_LEN: Final = 128
-_MAX_CAM_LABEL_LEN: Final = 32
-_MAX_AREA_ID_LEN: Final = 64
-_MAX_DEVICE_TEXT_LEN: Final = 256
+_MAX_ENTITY_ID_LEN: Final[int] = int(STUDIO_LIMITS["entity_id_max_len"])
+_MAX_CAM_LABEL_LEN: Final[int] = PROTOCOL_LIMITS["camera_name_max_bytes"]
+_MAX_AREA_ID_LEN: Final[int] = int(STUDIO_LIMITS["area_id_max_len"])
+_MAX_DEVICE_TEXT_LEN: Final[int] = int(STUDIO_LIMITS["device_text_max_len"])
+_GROUP_ID_MAX_LEN: Final[int] = int(STUDIO_LIMITS["device_group_id_max_len"])
+_GROUP_NAME_MAX_LEN: Final[int] = int(STUDIO_LIMITS["device_group_name_max_len"])
+_GROUP_DESC_MAX_LEN: Final[int] = int(STUDIO_LIMITS["device_group_desc_max_len"])
 
 
 class SettingsScopeError(ValueError):
@@ -311,7 +317,11 @@ def _clean_entity_id_list(
         ent = clean_entity_id(item, allowed_domains, strict=strict, label=label)
         if ent and ent not in out:
             out.append(ent)
-    return out[:limit]
+    if len(out) > limit:
+        if strict:
+            raise SettingsScopeError(f"{label} supports at most {limit} entries")
+        return out[:limit]
+    return out
 
 
 def _broadcast_phrases(val: object, *, strict: bool = False) -> list[str]:
@@ -326,7 +336,13 @@ def _broadcast_phrases(val: object, *, strict: bool = False) -> list[str]:
         phrase = _text(item)[:MAX_BROADCAST_PHRASE_LEN]
         if phrase and phrase not in out:
             out.append(phrase)
-    return out[:MAX_BROADCAST_PHRASES]
+    if len(out) > MAX_BROADCAST_PHRASES:
+        if strict:
+            raise SettingsScopeError(
+                f"broadcast_phrases supports at most {MAX_BROADCAST_PHRASES} phrases"
+            )
+        return out[:MAX_BROADCAST_PHRASES]
+    return out
 
 
 def _doorbell_reply_phrases(val: object, *, strict: bool = False) -> list[str]:
@@ -341,7 +357,13 @@ def _doorbell_reply_phrases(val: object, *, strict: bool = False) -> list[str]:
         phrase = _text(item)[:MAX_DOORBELL_REPLY_PHRASE_LEN]
         if phrase and phrase not in out:
             out.append(phrase)
-    return out[:MAX_DOORBELL_REPLY_PHRASES]
+    if len(out) > MAX_DOORBELL_REPLY_PHRASES:
+        if strict:
+            raise SettingsScopeError(
+                f"doorbell_reply_phrases supports at most {MAX_DOORBELL_REPLY_PHRASES} phrases"
+            )
+        return out[:MAX_DOORBELL_REPLY_PHRASES]
+    return out
 
 
 def _clean_single_camera_config(
@@ -386,8 +408,11 @@ def _camera_configs(val: object, *, strict: bool = False) -> dict[str, CameraCon
         if strict:
             raise SettingsScopeError("camera_configs must be a mapping keyed by camera entity ID")
         return {}
+    if strict and len(val) > MAX_CAMERAS:
+        raise SettingsScopeError(f"camera_configs supports at most {MAX_CAMERAS} cameras")
     out: dict[str, CameraConfigEntryDict] = {}
-    for raw_key, raw_entry in list(val.items())[:MAX_CAMERAS]:
+    items = val.items() if strict else list(val.items())[:MAX_CAMERAS]
+    for raw_key, raw_entry in items:
         cam_id = clean_entity_id(raw_key, ("camera",), strict=strict, label="camera_configs")
         if not cam_id:
             continue
@@ -434,7 +459,13 @@ def _volume_overrides(val: object, *, strict: bool = False) -> list[VolumeOverri
             )
             if spk and tgt:
                 out.append({"speaker": spk, "target": tgt})
-    return out[:MAX_VOLUME_OVERRIDES]
+    if len(out) > MAX_VOLUME_OVERRIDES:
+        if strict:
+            raise SettingsScopeError(
+                f"volume_overrides supports at most {MAX_VOLUME_OVERRIDES} overrides"
+            )
+        return out[:MAX_VOLUME_OVERRIDES]
+    return out
 
 
 def _remote_groups(val: object, *, strict: bool = False) -> list[RemoteGroupDict]:
@@ -484,8 +515,10 @@ def _remote_groups(val: object, *, strict: bool = False) -> list[RemoteGroupDict
     return out
 
 
-def _custom_colors(val: object) -> list[CustomColorDict]:
+def _custom_colors(val: object, *, strict: bool = False) -> list[CustomColorDict]:
     if not isinstance(val, (list, tuple)):
+        if strict:
+            raise SettingsScopeError("custom_colors must be a list")
         return []
     out: list[CustomColorDict] = []
     for item in val:
@@ -494,7 +527,13 @@ def _custom_colors(val: object) -> list[CustomColorDict]:
         hex_val = _text(item.get("hex")).upper()
         if HEX_RGB_RE.fullmatch(hex_val) and all(p["hex"] != hex_val for p in out):
             out.append({"name": _text(item.get("name"))[:MAX_CUSTOM_COLOR_NAME_LEN] or hex_val, "hex": hex_val})
-    return out[:MAX_CUSTOM_COLORS]
+    if len(out) > MAX_CUSTOM_COLORS:
+        if strict:
+            raise SettingsScopeError(
+                f"custom_colors supports at most {MAX_CUSTOM_COLORS} swatches"
+            )
+        return out[:MAX_CUSTOM_COLORS]
+    return out
 
 
 def _ignored_device_ids(val: object, *, strict: bool = False) -> list[str]:
@@ -509,8 +548,12 @@ def _ignored_device_ids(val: object, *, strict: bool = False) -> list[str]:
         dev_id = item.strip()[:_MAX_ENTITY_ID_LEN]
         if dev_id and dev_id not in out:
             out.append(dev_id)
-        if len(out) >= MAX_IGNORED_DISCOVERED:
-            break
+    if len(out) > MAX_IGNORED_DISCOVERED:
+        if strict:
+            raise SettingsScopeError(
+                f"ignored_discovered_devices supports at most {MAX_IGNORED_DISCOVERED} entries"
+            )
+        return out[:MAX_IGNORED_DISCOVERED]
     return out
 
 
@@ -810,8 +853,13 @@ def _clean_area_pinned_entities(
         if strict:
             raise SettingsScopeError("area_pinned_entities must be a mapping")
         return {}
+    if strict and len(raw) > _MAX_BACKUP_AREAS:
+        raise SettingsScopeError(
+            f"area_pinned_entities supports at most {_MAX_BACKUP_AREAS} Areas"
+        )
     out: dict[str, list[str]] = {}
-    for raw_area, raw_ents in list(raw.items())[:_MAX_BACKUP_AREAS]:
+    items = raw.items() if strict else list(raw.items())[:_MAX_BACKUP_AREAS]
+    for raw_area, raw_ents in items:
         area_id = _text(raw_area)[:_MAX_AREA_ID_LEN]
         if not area_id:
             continue
@@ -870,7 +918,7 @@ def clean_system_settings(incoming: Mapping[str, object]) -> dict[str, SettingVa
     if "volume_overrides" in incoming:
         out["volume_overrides"] = _volume_overrides(incoming["volume_overrides"], strict=True)
     if "custom_colors" in incoming:
-        out["custom_colors"] = _custom_colors(incoming["custom_colors"])
+        out["custom_colors"] = _custom_colors(incoming["custom_colors"], strict=True)
     if "doorbell_noise_reduction" in incoming:
         out["doorbell_noise_reduction"] = normalize_noise_reduction(
             str(incoming["doorbell_noise_reduction"] or "")
@@ -885,9 +933,9 @@ def clean_system_settings(incoming: Mapping[str, object]) -> dict[str, SettingVa
     return out
 
 
-_MAX_SCANNER_OFFSETS: Final = 64
-_MAX_BACKUP_AREAS: Final = 128
-_MAX_BACKUP_DEVICE_GROUPS: Final = 32
+_MAX_SCANNER_OFFSETS: Final[int] = int(STUDIO_LIMITS["backup_scanner_offsets_max"])
+_MAX_BACKUP_AREAS: Final[int] = int(STUDIO_LIMITS["backup_areas_max"])
+_MAX_BACKUP_DEVICE_GROUPS: Final[int] = int(STUDIO_LIMITS["backup_device_groups_max"])
 _GROUP_ID_RE: Final = re.compile(r"^[a-z0-9_-]{1,48}$")
 
 
@@ -916,13 +964,17 @@ def _clean_ble_area_signatures(raw: object) -> dict[str, dict[str, Any]]:
 def _clean_backup_device_groups(raw: object) -> list[dict[str, Any]]:
     if not isinstance(raw, list):
         raise SettingsScopeError("device_groups must be a list")
+    if len(raw) > _MAX_BACKUP_DEVICE_GROUPS:
+        raise SettingsScopeError(
+            f"device_groups supports at most {_MAX_BACKUP_DEVICE_GROUPS} groups"
+        )
     out: list[dict[str, Any]] = []
     seen: set[str] = set()
-    for item in raw[:_MAX_BACKUP_DEVICE_GROUPS]:
+    for item in raw:
         if not isinstance(item, Mapping):
             raise SettingsScopeError("Each device_groups entry must be an object")
-        gid = _text(item.get("id")).lower()[:48]
-        gname = _text(item.get("name"))[:64]
+        gid = _text(item.get("id")).lower()[:_GROUP_ID_MAX_LEN]
+        gname = _text(item.get("name"))[:_GROUP_NAME_MAX_LEN]
         if not gid or not _GROUP_ID_RE.match(gid) or not gname or gid in seen:
             raise SettingsScopeError(f"Invalid device group entry '{gid or gname}'")
         seen.add(gid)
@@ -938,7 +990,7 @@ def _clean_backup_device_groups(raw: object) -> list[dict[str, Any]]:
             {
                 "id": gid,
                 "name": gname,
-                "description": _text(item.get("description"))[:200],
+                "description": _text(item.get("description"))[:_GROUP_DESC_MAX_LEN],
                 "builtin": bool(item.get("builtin", False)),
                 "include_display": bool(item.get("include_display", False)),
                 "include_interface": bool(item.get("include_interface", False)),
@@ -951,8 +1003,12 @@ def _clean_backup_device_groups(raw: object) -> list[dict[str, Any]]:
 def _clean_backup_area_fusion_config(raw: object) -> dict[str, AreaFusionConfigDict]:
     if not isinstance(raw, Mapping):
         raise SettingsScopeError("area_fusion_config must be a mapping")
+    if len(raw) > _MAX_BACKUP_AREAS:
+        raise SettingsScopeError(
+            f"area_fusion_config supports at most {_MAX_BACKUP_AREAS} Areas"
+        )
     out: dict[str, AreaFusionConfigDict] = {}
-    for raw_area, raw_cfg in list(raw.items())[:_MAX_BACKUP_AREAS]:
+    for raw_area, raw_cfg in raw.items():
         area_id = _text(raw_area)[:_MAX_AREA_ID_LEN]
         if not area_id or not isinstance(raw_cfg, Mapping):
             continue
@@ -979,8 +1035,12 @@ def _clean_backup_area_illuminance_config(
 ) -> dict[str, AreaIlluminanceConfigDict]:
     if not isinstance(raw, Mapping):
         raise SettingsScopeError("area_illuminance_config must be a mapping")
+    if len(raw) > _MAX_BACKUP_AREAS:
+        raise SettingsScopeError(
+            f"area_illuminance_config supports at most {_MAX_BACKUP_AREAS} Areas"
+        )
     out: dict[str, AreaIlluminanceConfigDict] = {}
-    for raw_area, raw_cfg in list(raw.items())[:_MAX_BACKUP_AREAS]:
+    for raw_area, raw_cfg in raw.items():
         area_id = _text(raw_area)[:_MAX_AREA_ID_LEN]
         if not area_id or not isinstance(raw_cfg, Mapping):
             continue
@@ -1134,8 +1194,10 @@ def _clean_device_pools_and_ble(incoming: Mapping[str, object], out: dict[str, S
             pid = _text(item)[:_MAX_ENTITY_ID_LEN]
             if pid and pid not in cleaned_pids:
                 cleaned_pids.append(pid)
-            if len(cleaned_pids) >= MAX_PHOTO_POOL_IDS:
-                break
+        if len(cleaned_pids) > MAX_PHOTO_POOL_IDS:
+            raise SettingsScopeError(
+                f"{pool_ids_key} supports at most {MAX_PHOTO_POOL_IDS} photos"
+            )
         out[pool_ids_key] = cleaned_pids
 
     if "ble_ref_power" in incoming:
@@ -1192,7 +1254,7 @@ def _clean_device_lists_and_shortcuts(incoming: Mapping[str, object], out: dict[
         ("broadcast_speaker_entities", "media_player", MAX_BROADCAST_SPEAKERS),
         ("camera_visible_entities", "camera", MAX_DEVICE_VISIBLE_CAMERAS),
         ("camera_carousel_entities", "camera", MAX_DEVICE_VISIBLE_CAMERAS),
-        ("screensaver_camera_grid_entities", "camera", 4),
+        ("screensaver_camera_grid_entities", "camera", MAX_SCREENSAVER_CAMERA_GRID),
     ):
         if key in incoming:
             out[key] = _domain_entity_list(incoming[key], domain, limit, key)

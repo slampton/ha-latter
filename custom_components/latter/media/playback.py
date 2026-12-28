@@ -35,6 +35,7 @@ from ..hub_registry import (
     peek_domain_data,
 )
 from ..protocol_codec import parse_float, parse_opt_float
+from ..protocol_specs import STUDIO_LIMITS
 from .browse import async_lookup_ma_track_uri, invalidate_browse_cache
 from .linking import (
     interpolate_speaker_position,
@@ -71,7 +72,9 @@ _PLAY_GUARD_S: Final[float] = 2.5
 _MEDIA_POSITION_DRIFT_THRESHOLD_S: Final[float] = 2.5
 _COLD_RESUME_GUARD_S: Final[float] = 3.5
 _MAX_FAVORITE_OVERRIDES: Final[int] = 32
-_MAX_HALF_STEP_ENTITIES: Final[int] = 128
+_MAX_HALF_STEP_ENTITIES: Final[int] = int(
+    STUDIO_LIMITS["half_step_volume_entities_max"]
+)
 _MAX_QUEUED_VOLUME_CALLS: Final[int] = 8
 _VOLUME_SERIAL_TIMEOUT_S: Final[float] = 2.0
 _HALF_STEP_TOLERANCE: Final[float] = 0.15

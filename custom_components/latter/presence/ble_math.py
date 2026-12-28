@@ -11,6 +11,7 @@ import re
 from typing import Any, Final
 
 from ..const import DEFAULT_BLE_ATTENUATION
+from ..protocol_specs import STUDIO_LIMITS
 
 HYSTERESIS_DB: Final = 5.0
 RSSI_HYSTERESIS_DEADBAND_DBM: Final = 3.0
@@ -30,27 +31,27 @@ SIGNATURE_PEAK_SCORE_DBM: Final = -45.0
 SIGNATURE_MATCH_BONUS_DB: Final = 6.5
 SIGNATURE_ERR_SLOPE: Final = 1.75
 SIGNATURE_MAX_COMBINED_ERR_DB: Final = 11.0
-MAX_SIGNATURE_SPOTS: Final = 6
+MAX_SIGNATURE_SPOTS: Final[int] = int(STUDIO_LIMITS["ble_signature_spots_max"])
 SIGNATURE_RING_WINDOW_SECONDS: Final = 12.0
 SIGNATURE_CAPTURE_WINDOW_SECONDS: Final = 15.0
 SIGNATURE_RING_MAX_SAMPLES: Final = 32
 WAKE_COALESCE_SECONDS: Final = 0.35
 KALMAN_MEASUREMENT_VAR: Final = 9.0
 EDDYSTONE_UUID_PREFIX: Final = "0000feaa"
-BLE_OFFSET_MAX_DB: Final = 25.0
+BLE_OFFSET_MAX_DB: Final[float] = float(STUDIO_LIMITS["ble_offset_max_db"])
 BLE_OFFSET_ZERO_EPS: Final = 0.1
-BLE_REF_MIN_DBM: Final = -90
-BLE_REF_MAX_DBM: Final = -30
-BLE_ATTEN_MIN: Final = 1.5
-BLE_ATTEN_MAX: Final = 4.5
-BLE_RADIUS_MIN_M: Final = 2.0
-BLE_RADIUS_MAX_M: Final = 50.0
-BLE_VEL_MIN_MPS: Final = 0.5
-BLE_VEL_MAX_MPS: Final = 15.0
-BLE_AWAY_MIN_S: Final = 30
-BLE_AWAY_MAX_S: Final = 900
-DWELL_MIN_S: Final = 3
-DWELL_MAX_S: Final = 60
+BLE_REF_MIN_DBM: Final[int] = int(STUDIO_LIMITS["ble_ref_power_min_dbm"])
+BLE_REF_MAX_DBM: Final[int] = int(STUDIO_LIMITS["ble_ref_power_max_dbm"])
+BLE_ATTEN_MIN: Final[float] = float(STUDIO_LIMITS["ble_attenuation_min"])
+BLE_ATTEN_MAX: Final[float] = float(STUDIO_LIMITS["ble_attenuation_max"])
+BLE_RADIUS_MIN_M: Final[float] = float(STUDIO_LIMITS["ble_max_radius_min_m"])
+BLE_RADIUS_MAX_M: Final[float] = float(STUDIO_LIMITS["ble_max_radius_max_m"])
+BLE_VEL_MIN_MPS: Final[float] = float(STUDIO_LIMITS["ble_max_velocity_min_mps"])
+BLE_VEL_MAX_MPS: Final[float] = float(STUDIO_LIMITS["ble_max_velocity_max_mps"])
+BLE_AWAY_MIN_S: Final[int] = int(STUDIO_LIMITS["ble_away_timeout_min_s"])
+BLE_AWAY_MAX_S: Final[int] = int(STUDIO_LIMITS["ble_away_timeout_max_s"])
+DWELL_MIN_S: Final[int] = int(STUDIO_LIMITS["area_follow_dwell_min_s"])
+DWELL_MAX_S: Final[int] = int(STUDIO_LIMITS["area_follow_dwell_max_s"])
 COMPANION_TX_POWER_1M_DBM: Final[dict[str, float]] = {
     "ultralow": -81.0,
     "low": -75.0,

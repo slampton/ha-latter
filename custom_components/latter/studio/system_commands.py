@@ -110,12 +110,17 @@ from ..presence.ble_math import (
     normalize_ble_scanner_offsets,
 )
 from ..protocol_policy import hash_security_pin
+from ..protocol_specs import STUDIO_LIMITS
 from ..wallpapers.media_import import (
     async_import_media_photos,
     list_media_folder_sync,
     resolve_media_path,
 )
-from ..wallpapers.models import MAX_MEDIA_IMPORT_BATCH
+from ..wallpapers.models import (
+    MAX_COLLECTION_NAME_LEN,
+    MAX_MEDIA_IMPORT_BATCH,
+    MAX_PHOTO_NAME_LEN,
+)
 from ..wallpapers.pools import rebind_collection_pool_coordinators
 from ..wallpapers.store import (
     bulk_update_photos,
@@ -143,6 +148,10 @@ from .schema_helpers import (
     strict_schema as _schema,
 )
 from .settings_cleaners import (
+    ILLUMINANCE_BRIGHT_LUX_MAX,
+    ILLUMINANCE_DARK_LUX_MAX,
+    MAX_ANNOUNCE_MESSAGE_LEN,
+    MAX_ANNOUNCE_TITLE_LEN,
     MAX_IGNORED_DISCOVERED,
     clean_announcement,
     clean_area_fusion,
@@ -156,14 +165,16 @@ from .state_gates import SENSITIVE_PERIMETER_CONFIG_KEYS, find_by_subentry_id
 
 _LOGGER = logging.getLogger(__name__)
 
-_GROUP_NAME_MAX_LEN: Final = 64
-_GROUP_DESC_MAX_LEN: Final = 200
-_GROUP_ID_MAX_LEN: Final = 48
+_GROUP_NAME_MAX_LEN: Final[int] = int(STUDIO_LIMITS["device_group_name_max_len"])
+_GROUP_DESC_MAX_LEN: Final[int] = int(STUDIO_LIMITS["device_group_desc_max_len"])
+_GROUP_ID_MAX_LEN: Final[int] = int(STUDIO_LIMITS["device_group_id_max_len"])
+_DOORBELL_TEST_REPLY_MAX_LEN: Final[int] = int(STUDIO_LIMITS["doorbell_test_reply_max_len"])
+_ENTITY_ID_MAX_LEN: Final[int] = int(STUDIO_LIMITS["entity_id_max_len"])
 _GROUP_PREFIX_LEN: Final = 6
 _MEDIA_THUMB_DIM: Final = 160
 _CAMERA_PREVIEW_TTL_S: Final = 600
-_DARK_LUX_MAX: Final = 500.0
-_BRIGHT_LUX_MAX: Final = 100000.0
+_DARK_LUX_MAX: Final[float] = ILLUMINANCE_DARK_LUX_MAX
+_BRIGHT_LUX_MAX: Final[float] = ILLUMINANCE_BRIGHT_LUX_MAX
 _BRIGHT_LUX_MIN_DELTA: Final = 5.0
 _LUX_DECIMAL_CUTOFF: Final = 10.0
 _MIN_POS_MEAN_SAMPLES: Final = 4
@@ -2540,27 +2551,27 @@ SYSTEM_COMMAND_SCHEMAS: dict[str, vol.Schema] = {
         vol.Optional(CONF_BLE_CATEGORY): _str_cap(32),
     }),
     "test_doorbell_speaker": _schema({
-        vol.Optional("subentry_id"): _str_cap(128),
-        vol.Optional("camera_entity"): _str_cap(128),
-        vol.Optional("message"): _str_cap(250),
+        vol.Optional("subentry_id"): _str_cap(_ENTITY_ID_MAX_LEN),
+        vol.Optional("camera_entity"): _str_cap(_ENTITY_ID_MAX_LEN),
+        vol.Optional("message"): _str_cap(_DOORBELL_TEST_REPLY_MAX_LEN),
     }),
     "send_announcement": _schema({
         vol.Optional("mode"): _str_cap(32),
-        vol.Optional("target_device"): _str_cap(128),
-        vol.Optional("title"): _str_cap(64),
-        vol.Optional("message"): _str_cap(500),
+        vol.Optional("target_device"): _str_cap(_ENTITY_ID_MAX_LEN),
+        vol.Optional("title"): _str_cap(MAX_ANNOUNCE_TITLE_LEN),
+        vol.Optional("message"): _str_cap(MAX_ANNOUNCE_MESSAGE_LEN),
         vol.Optional("priority"): _str_cap(32),
         vol.Optional("include_camera"): bool,
     }),
-    "create_photo_collection": _schema({vol.Required("name"): _str_cap(64)}),
+    "create_photo_collection": _schema({vol.Required("name"): _str_cap(MAX_COLLECTION_NAME_LEN)}),
     "rename_photo_collection": _schema({
         vol.Required("collection_id"): _str_cap(64),
-        vol.Required("name"): _str_cap(64),
+        vol.Required("name"): _str_cap(MAX_COLLECTION_NAME_LEN),
     }),
     "delete_photo_collection": _schema({vol.Required("collection_id"): _str_cap(64)}),
     "update_photo_metadata": _schema({
-        vol.Required("photo_id"): _str_cap(128),
-        vol.Optional("name"): _str_cap(96),
+        vol.Required("photo_id"): _str_cap(_ENTITY_ID_MAX_LEN),
+        vol.Optional("name"): _str_cap(MAX_PHOTO_NAME_LEN),
         vol.Optional("crop"): dict,
         vol.Optional("collections"): [_str_cap(64)],
     }),
@@ -2579,17 +2590,17 @@ SYSTEM_COMMAND_SCHEMAS: dict[str, vol.Schema] = {
         vol.Optional("root"): _str_cap(64),
         vol.Optional("paths"): [_str_cap(512)],
         vol.Optional("collection_id"): vol.Any(_str_cap(64), None),
-        vol.Optional("new_collection_name"): vol.Any(_str_cap(64), None),
+        vol.Optional("new_collection_name"): vol.Any(_str_cap(MAX_COLLECTION_NAME_LEN), None),
         vol.Optional("deduplicate"): bool,
     }),
-    "mint_camera_preview_url": _schema({vol.Required("camera_entity"): _str_cap(128)}),
+    "mint_camera_preview_url": _schema({vol.Required("camera_entity"): _str_cap(_ENTITY_ID_MAX_LEN)}),
     "save_system_config": _schema({
         vol.Optional("config"): dict,
         vol.Optional("expected_config_rev"): vol.Any(_non_bool_int, None),
     }),
     "create_device_group": _schema({
-        vol.Optional("name"): _str_cap(64),
-        vol.Optional("description"): _str_cap(200),
+        vol.Optional("name"): _str_cap(_GROUP_NAME_MAX_LEN),
+        vol.Optional("description"): _str_cap(_GROUP_DESC_MAX_LEN),
         vol.Optional("source_subentry_id"): _str_cap(128),
         vol.Optional("assign_source"): bool,
         vol.Optional("include_display"): bool,

@@ -1,6 +1,6 @@
 {
   "studio_contract": {
-    "studio_rev": 87,
+    "studio_rev": 88,
     "admin_ui_only_commands": [
       "set_security_pin",
       "rotate_signing_key",
@@ -63,6 +63,61 @@
       "save_device_config",
       "copy_pinned_from_device"
     ]
+  },
+  "limits": {
+    "entity_id_max_len": 128,
+    "area_id_max_len": 64,
+    "device_text_max_len": 256,
+    "system_cameras_max": 128,
+    "system_remotes_max": 128,
+    "remote_groups_max": 128,
+    "remote_group_remotes_max": 64,
+    "remote_group_name_max_len": 64,
+    "volume_overrides_max": 128,
+    "broadcast_speakers_max": 128,
+    "area_pinned_entities_max": 24,
+    "custom_colors_max": 24,
+    "custom_color_name_max_len": 48,
+    "ignored_discovered_max": 100,
+    "backup_scanner_offsets_max": 256,
+    "backup_areas_max": 256,
+    "backup_device_groups_max": 128,
+    "device_group_id_max_len": 48,
+    "device_group_name_max_len": 64,
+    "device_group_desc_max_len": 200,
+    "photo_library_max": 500,
+    "photo_pool_ids_max": 500,
+    "photo_collections_max": 64,
+    "photo_collection_name_max_len": 48,
+    "photo_name_max_len": 64,
+    "wallpaper_upload_max_bytes": 15728640,
+    "media_import_batch_max": 100,
+    "wallpaper_original_max_edge": 1600,
+    "announce_title_max_len": 64,
+    "announce_message_max_len": 500,
+    "doorbell_test_reply_max_len": 160,
+    "ble_signature_spots_max": 6,
+    "ble_offset_max_db": 25,
+    "ble_ref_power_min_dbm": -90,
+    "ble_ref_power_max_dbm": -30,
+    "ble_attenuation_min": 1.5,
+    "ble_attenuation_max": 4.5,
+    "ble_max_radius_min_m": 2.0,
+    "ble_max_radius_max_m": 50.0,
+    "ble_max_velocity_min_mps": 0.5,
+    "ble_max_velocity_max_mps": 15.0,
+    "ble_away_timeout_min_s": 30,
+    "ble_away_timeout_max_s": 900,
+    "area_follow_dwell_min_s": 3,
+    "area_follow_dwell_max_s": 60,
+    "fusion_threshold_min_pct": 20,
+    "fusion_threshold_max_pct": 95,
+    "illuminance_dark_lux_min": 0.0,
+    "illuminance_dark_lux_max": 500.0,
+    "illuminance_bright_lux_min": 1.0,
+    "illuminance_bright_lux_max": 100000.0,
+    "half_step_volume_entities_max": 128,
+    "persisted_matched_ble_addresses_max": 8
   },
   "ha_services": {
     "notify": {
@@ -1235,7 +1290,7 @@
       "unit": "%"
     },
     "wallpaper_scrim": {
-      "label": "Wallpaper scrim",
+      "label": "Wallpaper dimming",
       "section": "display",
       "group_tier": "display",
       "unit": ""

@@ -126,6 +126,7 @@ from ..presence.ble_discovery import (
     inspect_companion_ble_transmitter,
 )
 from ..presence.ble_fabric import get_all_areas_presence_summary
+from ..presence.ble_math import DWELL_MAX_S, DWELL_MIN_S
 from ..presence.ble_registry import (
     count_area_ble_proxies,
     get_area_signatures_summary,
@@ -1011,8 +1012,8 @@ def _append_behavior_shared_controls(
                 "Area follow dwell",
                 dwell_targets,
                 state="10",
-                min_val=3,
-                max_val=60,
+                min_val=DWELL_MIN_S,
+                max_val=DWELL_MAX_S,
                 step=1,
                 unit="s",
             )

@@ -5,6 +5,7 @@
  *   and batch `import_media_photos` with summary toast.
  */
 
+import { PHOTO_LIBRARY_PAGE_SIZE, STUDIO_LIMITS } from "../../constants.js";
 import { focusSafe, html, live, nothing, type TemplateResult } from "../../lib/lit.js";
 import type { StudioStore } from "../../state/store.js";
 import { fmtNumber } from "../../utils/format.js";
@@ -13,8 +14,8 @@ import { createDialogBackdropHandlers, isDialogSuspended } from "../controls/ari
 
 const ICON_FOLDER =
   "M10,4H4C2.89,4 2,4.89 2,6V18A2,2 0 0,0 4,20H20A2,2 0 0,0 22,18V8C22,6.89 21.1,6 20,6H12L10,4Z";
-const MAX_MEDIA_IMPORT_BATCH = 100;
-const MEDIA_PAGE_SIZE = 36;
+const MAX_MEDIA_IMPORT_BATCH = STUDIO_LIMITS.media_import_batch_max;
+const MEDIA_PAGE_SIZE = PHOTO_LIBRARY_PAGE_SIZE;
 
 export function renderMediaImportDialog(store: StudioStore): TemplateResult {
   const modal = store.mediaImportModal;
@@ -376,6 +377,7 @@ export function renderMediaImportDialog(store: StudioStore): TemplateResult {
                   <input
                     type="text"
                     id="media-import-new-col-name"
+                    maxlength=${String(STUDIO_LIMITS.photo_collection_name_max_len)}
                     ?disabled=${modal.importing}
                     .value=${focusSafe(modal.newCollectionName)}
                     @input=${(ev: Event) => {
