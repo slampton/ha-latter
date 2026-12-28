@@ -519,6 +519,7 @@ export class LatterStudio extends LitElement {
 
     const subtitle = this.store.pageSubtitle;
     const cm = this.store.confirmModal;
+    const modalOpen = this.store.hasOpenModal;
 
     return html`<div
       id="studio-root"
@@ -527,6 +528,7 @@ export class LatterStudio extends LitElement {
     >
       <a
         href="#main-content"
+        ?inert=${modalOpen}
         class="skip-link"
         @click=${(ev: Event) => {
           ev.preventDefault();
@@ -569,7 +571,7 @@ export class LatterStudio extends LitElement {
           </div>`
         : nothing}
 
-      <header class="latter-top-titlebar">
+      <header ?inert=${modalOpen} class="latter-top-titlebar">
         <div class="titlebar-brand">
           <button
             type="button"
@@ -597,7 +599,7 @@ export class LatterStudio extends LitElement {
         </div>
       </header>
 
-      <div class="app-shell">
+      <div ?inert=${modalOpen} class="app-shell">
         ${this._renderSidebar()}
 
         <main

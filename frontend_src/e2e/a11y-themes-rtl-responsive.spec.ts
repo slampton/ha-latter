@@ -330,6 +330,8 @@ test.describe("WCAG 2.2 AA axe-core, Light/Dark Themes, Mobile 360x800 & RTL E2E
         },
       });
 
+      await expectZeroAxeViolations(page, "Mobile coarse-pointer 360x780 Interface view");
+
       await page
         .locator("#dock-shortcuts-container .dock-row")
         .filter({ hasText: "Pinned" })
@@ -337,6 +339,7 @@ test.describe("WCAG 2.2 AA axe-core, Light/Dark Themes, Mobile 360x800 & RTL E2E
         .click();
       const appModal = page.locator("#latter-app-config-modal");
       await expect(appModal).toBeVisible();
+      await expect(page.locator("latter-studio .app-shell")).toHaveAttribute("inert", "");
 
       // Tap tile to select it on coarse-pointer mobile
       const tile = appModal.locator(".pinned-grid-tile").first();
