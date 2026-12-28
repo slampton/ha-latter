@@ -213,6 +213,9 @@ test.describe("Devices List & Per-Device Views E2E", () => {
     // Stationary Desk Assistant (`native_ble_tracking: false`) hides roaming Voice Follows Me row
     await expect(page.locator("#cfg-sync_device_area")).toHaveCount(0);
     await expect(page.locator("#cfg-area_handoff")).toBeVisible();
+    await expect(
+      page.locator("#card-device-sound").getByRole("slider", { name: "Speaker volume" }),
+    ).toBeEnabled();
 
     // Navigate to Power -> Bedtime mode card + Do not disturb & notifications card
     await page.locator("#nav-btn-power").click();
@@ -456,6 +459,9 @@ test.describe("Devices List & Per-Device Views E2E", () => {
       .evaluateAll((els) => els.map((o) => ({ value: (o as HTMLOptionElement).value, text: o.textContent?.trim() || "" })));
     expect(speakerlessOpts[0]?.value).toBe("");
     expect(speakerlessOpts[0]?.text).toContain("Active Area speaker (automatic)");
+    await expect(
+      page.locator("#card-device-sound").getByRole("slider", { name: "Speaker volume" }),
+    ).toHaveCount(0);
     expect(pageErrors).toEqual([]);
   });
 });

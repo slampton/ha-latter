@@ -381,8 +381,8 @@ export function buildPayloadFromHub(
         ? null
         : {
             entity_id: `media_player.${rec.nodeName}_media_player`,
-            domain: "media_player",
-            name: "Speaker volume",
+            domain: "number",
+            name: "Speaker Volume",
             state: rec.entry.is_online ? "65" : "unavailable",
             min: 0,
             max: 100,

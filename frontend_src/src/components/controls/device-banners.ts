@@ -111,6 +111,7 @@ export function renderFirmwareOutdatedBanner(
 export function renderDeviceEntityRow(
   store: StudioStore,
   item: EspHomeEntityItem,
+  description?: string,
 ): TemplateResult {
   if (
     item.domain === "switch" ||
@@ -118,7 +119,7 @@ export function renderDeviceEntityRow(
     item.domain === "button" ||
     item.domain === "update"
   ) {
-    return renderNativeControlRow(store, item);
+    return renderNativeControlRow(store, item, description);
   }
 
   const label = entityLabel(item.name || item.entity_id);

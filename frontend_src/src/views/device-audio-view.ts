@@ -3,7 +3,7 @@
  * - Column 1: Voice assistant & wake word (hides `Voice Follows Me` & delay when `native_ble_tracking` is Off).
  * - Column 2: Two separate cards — `Music playback` (`Default music speaker`, conditional built-in MA pairing
  *   only when unmatched or manually overridden, and `Media Area handoff`) above `Built-in speaker & alerts`
- *   (`Alert volume`, `Local volume step`, `Game sound effects`, and bound `sound` hardware entities).
+ *   (live `Speaker volume`, `Alert volume`, `Local volume step`, and `Game sound effects`).
  */
 
 import {
@@ -187,7 +187,16 @@ export function renderDeviceAudioView(store: StudioStore): TemplateResult {
       : [{ id: localSpkId, name: localSpkId }, ...otherChoices];
   }
   const defaultSpeakerValue = String(cfg.default_speaker || "").trim() || localSpkId;
-  const hasDeviceSoundCard = soundPrefs.length > 0;
+  const curDevEntry =
+    (data?.system_devices || []).find((d) => d.subentry_id === store.activeSubentryId) ||
+    (data?.system_devices || []).find((d) => d.is_current);
+  const isOffline = curDevEntry?.is_online === false;
+  const speakerVolumeItem = data?.speaker_volume
+    ? isOffline
+      ? { ...data.speaker_volume, state: "unavailable" }
+      : data.speaker_volume
+    : null;
+  const hasDeviceSoundCard = Boolean(speakerVolumeItem) || soundPrefs.length > 0;
 
   return html`<section id="view-audio_voice">
     ${renderDeviceOfflineBanner(store)}
@@ -320,9 +329,16 @@ export function renderDeviceAudioView(store: StudioStore): TemplateResult {
                 ${store.t("dev_audio.card_device_sound")}
               </h2>`,
               contentClass: "settings-list",
-              body: html`${soundPrefs.map((p) =>
-                renderPrefControlRow(store, p, undefined, soundPrefDesc(p.key)),
-              )}`,
+              body: html`${speakerVolumeItem
+                  ? renderDeviceEntityRow(
+                      store,
+                      speakerVolumeItem,
+                      store.t("dev_audio.speaker_volume_desc"),
+                    )
+                  : nothing}
+                ${soundPrefs.map((p) =>
+                  renderPrefControlRow(store, p, undefined, soundPrefDesc(p.key)),
+                )}`,
             })
           : nothing}
       </div>

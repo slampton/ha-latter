@@ -1699,6 +1699,8 @@ export const EN_STRINGS = {
     "When the microphone listens for wake words (Always on uses more battery).",
   "dev_audio.wake_screen_on_assist_desc":
     "Turns the display on when a voice assistant session starts.",
+  "dev_audio.speaker_volume_desc":
+    "Current master volume of the built-in speaker.",
   "dev_audio.alert_volume_desc":
     "Playback volume for alarms, timers, chimes, and voice replies.",
   "dev_audio.local_volume_step_desc":

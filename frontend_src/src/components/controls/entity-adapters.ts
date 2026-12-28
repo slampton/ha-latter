@@ -109,7 +109,11 @@ function getLocaleOverlay(store: StudioStore): Readonly<Record<string, string>> 
     : null;
 }
 
-export function renderNativeControlRow(store: StudioStore, item: EspHomeEntityItem): TemplateResult {
+export function renderNativeControlRow(
+  store: StudioStore,
+  item: EspHomeEntityItem,
+  description?: string,
+): TemplateResult {
   const overlay = getLocaleOverlay(store);
   const label = entityLabel(item.name || item.entity_id);
   const dom = item.domain;
@@ -176,6 +180,7 @@ export function renderNativeControlRow(store: StudioStore, item: EspHomeEntityIt
     if (max - min <= 250) {
       return renderSettingsRow({
         label,
+        ...(description ? { description } : {}),
         control: renderRangeControl({
           ariaLabel: label,
           value: numVal,
