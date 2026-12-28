@@ -179,7 +179,7 @@ class TestViewLayout(unittest.TestCase):
         self.assertIn('href="/latter/devices/discovered"', ts_src)
         self.assertEqual(en_json["nav.managed"], "Managed")
         self.assertEqual(en_json["nav.discovered"], "Discovered")
-        self.assertEqual(en_json["nav.back_managed"], "Managed")
+        self.assertEqual(en_json["nav.back_managed"], "Back to Managed Devices")
         self.assertNotIn("<span>&larr; All Devices</span>", ts_src)
 
         view_fns: dict[str, str] = {}
