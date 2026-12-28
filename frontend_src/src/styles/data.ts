@@ -161,8 +161,19 @@ export const DATA_STYLES = css`
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: var(--studio-space-2);
   }
+  .status-tiles.status-tiles-wide {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+  @container (max-width: 680px) {
+    .status-tiles.status-tiles-wide {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
   @container (max-width: 260px) {
-    .status-tiles { grid-template-columns: minmax(0, 1fr); }
+    .status-tiles,
+    .status-tiles.status-tiles-wide {
+      grid-template-columns: minmax(0, 1fr);
+    }
   }
   .status-tile {
     display: flex;
@@ -269,29 +280,6 @@ export const DATA_STYLES = css`
     justify-content: space-between;
     gap: var(--studio-space-2);
     inline-size: 100%;
-  }
-  .overview-box-meta {
-    color: var(--studio-text-secondary);
-    font-size:var(--studio-font-secondary);
-    line-height: var(--studio-line-height-condensed);
-  }
-  .overview-roaming-row {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    flex-wrap: wrap;
-    gap: var(--studio-space-2);
-    padding-block: var(--studio-space-2);
-  }
-  .overview-roaming-row + .overview-roaming-row {
-    border-block-start: 1px solid var(--studio-divider);
-  }
-  .overview-roaming-info {
-    display: flex;
-    flex-direction: column;
-    gap: var(--studio-space-1);
-    min-inline-size: 0;
-    flex: 1 1 auto;
   }
   .overview-box-title {
     display: inline-flex;

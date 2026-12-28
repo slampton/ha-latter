@@ -2,11 +2,12 @@
  * System Overview View (`system_overview`, `D-003`, `D-004`, `D-051`, `D-061`, `D-066`, `D-076`, `D-109`):
  * - Conditional top region for active Home Assistant Repairs (`role="region"` + heading)
  *   and unbound Discovered Latter hardware.
- * - Column 1: High-level Status card (`D-003` release meta, `D-004` People & roaming, `D-076`
- *   Sleeping / Away / Offline / Low-battery operational distinction).
- * - Column 2: Single calm `Live activity` card (`D-076` two-card System Overview) showing
- *   currently occupied Areas (uniform expandable rows), an expandable `Roaming Devices`
- *   summary with at-a-glance locations, and a collapsed `Clear Areas` drawer.
+ * - Full-width top `Status` bar (4-column horizontal KPI strip collapsing to 2×2 / 1×4,
+ *   health chip, Open Repairs & Check firmware updates actions).
+ * - Two balanced live drill-down columns below (`D-014`):
+ *   - Column 1: `Occupied Areas` (uniform expandable rows + collapsed `Clear Areas` drawer).
+ *   - Column 2: `Roaming Devices` (uniform expandable rows showing live Area, status, person,
+ *     battery, model, and direct `Open Device` navigation).
  */
 
 import { renderCard, renderSvgIcon } from "../components/controls.js";
@@ -59,6 +60,10 @@ function isDeviceLowBattery(d: SystemDeviceEntry): boolean {
     Number.isFinite(Number(d.battery_level)) &&
     Number(d.battery_level) <= 20
   );
+}
+
+function isRoamingDeviceHome(d: SystemDeviceEntry): boolean {
+  return d.is_online || isDeviceSleeping(d);
 }
 
 function roamingStatusRank(d: SystemDeviceEntry): number {
@@ -266,7 +271,7 @@ export function renderSystemOverviewView(store: StudioStore): TemplateResult {
         stationedByArea.set(d.area_id, list);
       }
       list.push(d);
-    } else if (d.is_online || isDeviceSleeping(d)) {
+    } else if (isRoamingDeviceHome(d)) {
       let list = roamingHereByArea.get(d.area_id);
       if (!list) {
         list = [];
@@ -336,9 +341,14 @@ export function renderSystemOverviewView(store: StudioStore): TemplateResult {
       if (rankDiff !== 0) return rankDiff;
       return compareLocaleText(a.title || "", b.title || "", store.hass);
     });
-  const roamingActiveCount = roamingDevices.filter(
-    (d) => d.is_online || isDeviceSleeping(d),
-  ).length;
+  const roamingHomeCount = roamingDevices.filter(isRoamingDeviceHome).length;
+  const splitRoamingAway = roamingDevices.length > 6;
+  const primaryRoamingDevices = splitRoamingAway
+    ? roamingDevices.filter(isRoamingDeviceHome)
+    : roamingDevices;
+  const awayRoamingDevices = splitRoamingAway
+    ? roamingDevices.filter((d) => !isRoamingDeviceHome(d))
+    : [];
 
   const discoveredPreviewNames =
     discoveredLatter
@@ -437,94 +447,86 @@ export function renderSystemOverviewView(store: StudioStore): TemplateResult {
     </details>`;
   };
 
-  const renderRoamingDrawer = (): TemplateResult => {
-    const previewParts = roamingDevices.slice(0, 4).map((d) => {
-      const areaName = d.active_area_name || (d.area_id ? d.area_label : "");
-      if (areaName && (d.is_online || isDeviceSleeping(d))) {
-        return `${d.title} (${areaName})`;
-      }
-      return d.title;
-    });
-    if (roamingDevices.length > 4) {
-      previewParts.push(
-        store.t("sys_overview.plus_more", {
-          count: fmtNumber(roamingDevices.length - 4, store.hass, 0),
-        }),
-      );
+  const renderRoamingDeviceItem = (d: SystemDeviceEntry): TemplateResult => {
+    const areaLabel = d.active_area_name || (d.area_id ? d.area_label : "");
+    const statusText =
+      d.status_label || (d.is_online ? store.t("status.online") : store.t("status.offline"));
+    let summaryText = statusText;
+    if (d.is_online && areaLabel) {
+      summaryText = areaLabel;
+    } else if (isDeviceSleeping(d) && areaLabel) {
+      summaryText = `${areaLabel} • ${store.t("status.sleeping")}`;
     }
 
-    return html`<details id="overview-roaming-drawer" class="overview-box">
+    const personName = d.assigned_person
+      ? personNameById.get(d.assigned_person) || d.assigned_person
+      : "";
+    const hasBatteryReading =
+      d.has_battery &&
+      d.battery_level !== null &&
+      d.battery_level !== undefined &&
+      Number.isFinite(Number(d.battery_level));
+    const batteryParts: string[] = [];
+    if (hasBatteryReading) {
+      batteryParts.push(fmtPercent(Number(d.battery_level), store.hass));
+      if (d.is_charging) {
+        batteryParts.push(store.t("status.charging"));
+      } else if (isDeviceLowBattery(d)) {
+        batteryParts.push(store.t("sys_overview.low_battery_tag"));
+      }
+    }
+
+    return html`<details id=${`overview-roaming-${d.subentry_id}`} class="overview-box">
       <summary>
         <span class="overview-box-head">
           <span class="overview-box-title">
-            <span
-              class="status-dot ${roamingActiveCount > 0 ? "online" : ""}"
-              aria-hidden="true"
-            ></span>
-            <span>${store.t("sys_overview.roaming_devices")}</span>
+            <span class=${roamingDotClass(d)} aria-hidden="true"></span>
+            <span>${d.title}</span>
           </span>
           <span class="overview-box-end">
-            <span class="chip ${roamingActiveCount > 0 ? "chip-primary" : ""}">
-              ${store.t("sys_overview.roaming_active_ratio", {
-                online: fmtNumber(roamingActiveCount, store.hass, 0),
-                total: fmtNumber(roamingDevices.length, store.hass, 0),
-              })}
-            </span>
+            <span class="overview-box-summary">${summaryText}</span>
             <span class="overview-box-chevron" aria-hidden="true">▾</span>
           </span>
         </span>
-        <span class="overview-box-meta">${previewParts.join(" • ")}</span>
       </summary>
       <div class="overview-box-body">
-        ${roamingDevices.map((d) => {
-          const areaLabel = d.active_area_name || (d.area_id ? d.area_label : "");
-          const statusText =
-            d.status_label || (d.is_online ? store.t("status.online") : store.t("status.offline"));
-          const personName = d.assigned_person
-            ? personNameById.get(d.assigned_person) || d.assigned_person
-            : "";
-          const metaParts: string[] = [];
-          if (d.is_online && areaLabel) {
-            metaParts.push(areaLabel);
-          } else if (isDeviceSleeping(d) && areaLabel) {
-            metaParts.push(`${areaLabel} • ${store.t("status.sleeping")}`);
-          } else {
-            metaParts.push(statusText);
-          }
-          if (personName) metaParts.push(personName);
-          if (
-            d.has_battery &&
-            d.battery_level !== null &&
-            d.battery_level !== undefined &&
-            Number.isFinite(Number(d.battery_level))
-          ) {
-            const pct = fmtPercent(Number(d.battery_level), store.hass);
-            if (d.is_charging) {
-              metaParts.push(`${pct} (${store.t("status.charging")})`);
-            } else if (isDeviceLowBattery(d)) {
-              metaParts.push(`${pct} (${store.t("sys_overview.low_battery_tag")})`);
-            } else {
-              metaParts.push(pct);
-            }
-          }
-
-          return html`<div id=${`overview-roaming-${d.subentry_id}`} class="overview-roaming-row">
-            <div class="overview-roaming-info">
-              <span class="overview-box-title">
-                <span class=${roamingDotClass(d)} aria-hidden="true"></span>
-                <span>${d.title}</span>
-              </span>
-              <span class="overview-box-meta">${metaParts.join(" • ")}</span>
-            </div>
-            <button
-              type="button"
-              @click=${() => void store.switchSystemDevice(d.subentry_id)}
-              class="btn btn-text btn-compact"
-            >
-              ${store.t("sys_overview.open_device")}
-            </button>
-          </div>`;
-        })}
+        <div class="kv-list">
+          <div class="kv-row">
+            <span class="kv-label">${store.t("devices.col_status")}</span>
+            <span class="kv-value">${statusText}</span>
+          </div>
+          <div class="kv-row">
+            <span class="kv-label">${store.t("devices.col_area")}</span>
+            <span class="kv-value">${areaLabel || store.t("common.unknown")}</span>
+          </div>
+          ${personName
+            ? html`<div class="kv-row">
+                <span class="kv-label">${store.t("sys_overview.person_label")}</span>
+                <span class="kv-value">${personName}</span>
+              </div>`
+            : nothing}
+          ${batteryParts.length > 0
+            ? html`<div class="kv-row">
+                <span class="kv-label">${store.t("sys_overview.battery_label")}</span>
+                <span class="kv-value">${batteryParts.join(" • ")}</span>
+              </div>`
+            : nothing}
+          ${d.model_label
+            ? html`<div class="kv-row">
+                <span class="kv-label">${store.t("devices.col_model")}</span>
+                <span class="kv-value">${d.model_label}</span>
+              </div>`
+            : nothing}
+        </div>
+        <div class="overview-box-actions">
+          <button
+            type="button"
+            @click=${() => void store.switchSystemDevice(d.subentry_id)}
+            class="btn btn-secondary btn-compact"
+          >
+            ${store.t("sys_overview.open_device")}
+          </button>
+        </div>
       </div>
     </details>`;
   };
@@ -592,162 +594,160 @@ export function renderSystemOverviewView(store: StudioStore): TemplateResult {
         </div>`
       : nothing}
 
+    ${renderCard({
+      id: "card-system-status",
+      title: store.t("card.status"),
+      headerActions: html`<button
+          type="button"
+          @click=${() => store.openHaPage("/config/repairs")}
+          class="btn btn-text btn-compact"
+        >
+          ${store.t("action.open_repairs")}
+        </button>
+        <button
+          type="button"
+          ?disabled=${store.isCommandPending("check_system_updates")}
+          @click=${() => void store.tools.checkSystemUpdates()}
+          class="btn btn-text btn-compact"
+        >
+          ${store.t("sys_overview.check_fw_updates")}
+        </button>
+        <span id="sys-status-chip" class=${sysChipClass}>
+          <span class=${sysDotClass} aria-hidden="true"></span>${sysStatusLabel}
+        </span>`,
+      contentClass: "stack",
+      body: html`<div class="status-tiles status-tiles-wide">
+        <button
+          type="button"
+          id="sys-tile-devices"
+          @click=${() => store.openDevicesWithCategory("all")}
+          class="status-tile"
+        >
+          <span class="status-tile-head">
+            ${renderSvgIcon(SYS_ICON_DEVICES)}
+            <span>${store.t("sys_overview.tile_devices")}</span>
+          </span>
+          <strong class="status-tile-value">
+            ${totalCount > 0
+              ? store.t("sys_overview.online_ratio", {
+                  online: fmtNumber(onlineCount, store.hass, 0),
+                  total: fmtNumber(totalCount, store.hass, 0),
+                })
+              : store.t("sys_overview.zero_devices")}
+          </strong>
+          <span class="status-tile-meta">${devMetaParts.join(" • ")}</span>
+          ${totalCount > 0
+            ? html`<span class="signal-track" aria-hidden="true">
+                <span
+                  class="signal-fill${unexpectedOfflineCount > 0 && onlineCount === 0 ? " low" : ""}"
+                  style=${onlineSigStyle}
+                ></span>
+              </span>`
+            : nothing}
+        </button>
+
+        <button
+          type="button"
+          id="sys-tile-areas"
+          @click=${() => store.openSystemSection("area_tracking")}
+          class="status-tile"
+        >
+          <span class="status-tile-head">
+            ${renderSvgIcon(SYS_ICON_AREAS)}
+            <span>${store.t("sys_overview.tile_areas")}</span>
+          </span>
+          <strong class="status-tile-value">
+            ${totalAreas > 0
+              ? store.t("sys_overview.occupied_count", {
+                  count: fmtNumber(occupiedAreasCount, store.hass, 0),
+                })
+              : store.t("common.unknown")}
+          </strong>
+          <span class="status-tile-meta">
+            ${totalAreas > 0
+              ? store.t("sys_overview.areas_proxies_meta", {
+                  areas:
+                    totalAreas === 1
+                      ? store.t("sys_overview.areas_one")
+                      : store.t("sys_overview.areas_many", {
+                          count: fmtNumber(totalAreas, store.hass, 0),
+                        }),
+                  proxies:
+                    bleProxyCount === 1
+                      ? store.t("sys_overview.proxies_one")
+                      : store.t("sys_overview.proxies_many", {
+                          count: fmtNumber(bleProxyCount, store.hass, 0),
+                        }),
+                })
+              : store.t("sys_overview.no_areas")}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          id="sys-tile-roaming"
+          @click=${() =>
+            store.openDevicesWithCategory(
+              assignedPeopleCount > 0
+                ? "assigned_person"
+                : bleTrackedCount > 0
+                  ? "ble_tracked"
+                  : "roaming",
+            )}
+          class="status-tile"
+        >
+          <span class="status-tile-head">
+            ${renderSvgIcon(SYS_ICON_ROAMING)}
+            <span>${store.t("sys_overview.tile_people_roaming")}</span>
+          </span>
+          <strong class="status-tile-value">
+            ${assignedPeopleCount === 1
+              ? store.t("sys_overview.people_assigned_one")
+              : store.t("sys_overview.people_assigned_many", {
+                  count: fmtNumber(assignedPeopleCount, store.hass, 0),
+                })}
+          </strong>
+          <span class="status-tile-meta">
+            ${store.t("sys_overview.ble_tracked_meta", {
+              count: fmtNumber(bleTrackedCount, store.hass, 0),
+            })}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          id="sys-tile-release"
+          @click=${() =>
+            updatesCount > 0
+              ? store.openDevicesWithCategory("updates")
+              : store.openSystemSection("system_tools", "card-support-diagnostics")}
+          class="status-tile"
+        >
+          <span class="status-tile-head">
+            ${renderSvgIcon(SYS_ICON_RELEASE)}
+            <span>${store.t("sys_overview.tile_release")}</span>
+          </span>
+          <strong class="status-tile-value">${verText}</strong>
+          <span class="status-tile-meta">
+            ${updatesCount > 0
+              ? updatesCount === 1
+                ? store.t("sys_overview.fw_updates_one")
+                : store.t("sys_overview.fw_updates_many", {
+                    count: fmtNumber(updatesCount, store.hass, 0),
+                  })
+              : hasVerifiedUpToDate
+                ? store.t("status.up_to_date")
+                : store.t("sys_overview.release_not_checked")}
+          </span>
+        </button>
+      </div>`,
+    })}
+
     <div class="columns">
       <div class="column">
         ${renderCard({
-          id: "card-system-status",
-          title: store.t("card.status"),
-          headerActions: html`<span id="sys-status-chip" class=${sysChipClass}>
-            <span class=${sysDotClass} aria-hidden="true"></span>${sysStatusLabel}
-          </span>`,
-          contentClass: "stack",
-          body: html`<div class="status-tiles">
-            <button
-              type="button"
-              id="sys-tile-devices"
-              @click=${() => store.openDevicesWithCategory("all")}
-              class="status-tile"
-            >
-              <span class="status-tile-head">
-                ${renderSvgIcon(SYS_ICON_DEVICES)}
-                <span>${store.t("sys_overview.tile_devices")}</span>
-              </span>
-              <strong class="status-tile-value">
-                ${totalCount > 0
-                  ? store.t("sys_overview.online_ratio", {
-                      online: fmtNumber(onlineCount, store.hass, 0),
-                      total: fmtNumber(totalCount, store.hass, 0),
-                    })
-                  : store.t("sys_overview.zero_devices")}
-              </strong>
-              <span class="status-tile-meta">${devMetaParts.join(" • ")}</span>
-              ${totalCount > 0
-                ? html`<span class="signal-track" aria-hidden="true">
-                    <span
-                      class="signal-fill${unexpectedOfflineCount > 0 && onlineCount === 0 ? " low" : ""}"
-                      style=${onlineSigStyle}
-                    ></span>
-                  </span>`
-                : nothing}
-            </button>
-
-            <button
-              type="button"
-              id="sys-tile-areas"
-              @click=${() => store.openSystemSection("area_tracking")}
-              class="status-tile"
-            >
-              <span class="status-tile-head">
-                ${renderSvgIcon(SYS_ICON_AREAS)}
-                <span>${store.t("sys_overview.tile_areas")}</span>
-              </span>
-              <strong class="status-tile-value">
-                ${totalAreas > 0
-                  ? store.t("sys_overview.occupied_count", {
-                      count: fmtNumber(occupiedAreasCount, store.hass, 0),
-                    })
-                  : store.t("common.unknown")}
-              </strong>
-              <span class="status-tile-meta">
-                ${totalAreas > 0
-                  ? store.t("sys_overview.areas_proxies_meta", {
-                      areas:
-                        totalAreas === 1
-                          ? store.t("sys_overview.areas_one")
-                          : store.t("sys_overview.areas_many", {
-                              count: fmtNumber(totalAreas, store.hass, 0),
-                            }),
-                      proxies:
-                        bleProxyCount === 1
-                          ? store.t("sys_overview.proxies_one")
-                          : store.t("sys_overview.proxies_many", {
-                              count: fmtNumber(bleProxyCount, store.hass, 0),
-                            }),
-                    })
-                  : store.t("sys_overview.no_areas")}
-              </span>
-            </button>
-
-            <button
-              type="button"
-              id="sys-tile-roaming"
-              @click=${() =>
-                store.openDevicesWithCategory(
-                  assignedPeopleCount > 0
-                    ? "assigned_person"
-                    : bleTrackedCount > 0
-                      ? "ble_tracked"
-                      : "roaming",
-                )}
-              class="status-tile"
-            >
-              <span class="status-tile-head">
-                ${renderSvgIcon(SYS_ICON_ROAMING)}
-                <span>${store.t("sys_overview.tile_people_roaming")}</span>
-              </span>
-              <strong class="status-tile-value">
-                ${assignedPeopleCount === 1
-                  ? store.t("sys_overview.people_assigned_one")
-                  : store.t("sys_overview.people_assigned_many", {
-                      count: fmtNumber(assignedPeopleCount, store.hass, 0),
-                    })}
-              </strong>
-              <span class="status-tile-meta">
-                ${store.t("sys_overview.ble_tracked_meta", {
-                  count: fmtNumber(bleTrackedCount, store.hass, 0),
-                })}
-              </span>
-            </button>
-
-            <button
-              type="button"
-              id="sys-tile-release"
-              @click=${() =>
-                updatesCount > 0
-                  ? store.openDevicesWithCategory("updates")
-                  : store.openSystemSection("system_tools", "card-support-diagnostics")}
-              class="status-tile"
-            >
-              <span class="status-tile-head">
-                ${renderSvgIcon(SYS_ICON_RELEASE)}
-                <span>${store.t("sys_overview.tile_release")}</span>
-              </span>
-              <strong class="status-tile-value">${verText}</strong>
-              <span class="status-tile-meta">
-                ${updatesCount > 0
-                  ? updatesCount === 1
-                    ? store.t("sys_overview.fw_updates_one")
-                    : store.t("sys_overview.fw_updates_many", {
-                        count: fmtNumber(updatesCount, store.hass, 0),
-                      })
-                  : hasVerifiedUpToDate
-                    ? store.t("status.up_to_date")
-                    : store.t("sys_overview.release_not_checked")}
-              </span>
-            </button>
-          </div>`,
-          footerActions: html`<button
-              type="button"
-              @click=${() => store.openHaPage("/config/repairs")}
-              class="btn btn-text"
-            >
-              ${store.t("action.open_repairs")}
-            </button>
-            <button
-              type="button"
-              ?disabled=${store.isCommandPending("check_system_updates")}
-              @click=${() => void store.tools.checkSystemUpdates()}
-              class="btn btn-text"
-            >
-              ${store.t("sys_overview.check_fw_updates")}
-            </button>`,
-        })}
-      </div>
-
-      <div class="column">
-        ${renderCard({
-          id: "card-live-activity",
-          title: store.t("card.live_activity"),
+          id: "card-occupied-areas",
+          title: store.t("card.occupied_areas"),
           contentClass: "stack",
           body: html`${occupiedAreas.length > 0
               ? occupiedAreas.map(renderOccupiedAreaItem)
@@ -772,7 +772,6 @@ export function renderSystemOverviewView(store: StudioStore): TemplateResult {
                       </button>
                     </div>
                   </div>`}
-            ${roamingDevices.length > 0 ? renderRoamingDrawer() : nothing}
             ${clearAreas.length > 0
               ? html`<details id="overview-clear-areas-drawer" class="sub-collapsible">
                   <summary>
@@ -804,6 +803,56 @@ export function renderSystemOverviewView(store: StudioStore): TemplateResult {
                   </div>
                 </details>`
               : nothing}`,
+        })}
+      </div>
+
+      <div class="column">
+        ${renderCard({
+          id: "card-roaming-devices",
+          title: store.t("card.roaming_devices"),
+          headerActions:
+            roamingDevices.length > 0
+              ? html`<span class="chip ${roamingHomeCount > 0 ? "chip-primary" : ""}">
+                  ${store.t("sys_overview.roaming_home_ratio", {
+                    home: fmtNumber(roamingHomeCount, store.hass, 0),
+                    total: fmtNumber(roamingDevices.length, store.hass, 0),
+                  })}
+                </span>`
+              : nothing,
+          contentClass: "stack",
+          body: html`${roamingDevices.length > 0
+              ? html`${primaryRoamingDevices.map(renderRoamingDeviceItem)}
+                  ${awayRoamingDevices.length > 0
+                    ? html`<details id="overview-roaming-away-drawer" class="sub-collapsible">
+                        <summary>
+                          ${store.t("sys_overview.roaming_away_drawer", {
+                            count: fmtNumber(awayRoamingDevices.length, store.hass, 0),
+                          })}
+                        </summary>
+                        <div class="card-content stack">
+                          ${awayRoamingDevices.map(renderRoamingDeviceItem)}
+                        </div>
+                      </details>`
+                    : nothing}`
+              : html`<div class="stack">
+                  <p class="empty-state">${store.t("sys_overview.no_roaming_devices")}</p>
+                  <div class="input-action-row">
+                    <button
+                      type="button"
+                      @click=${() => store.tools.openAddBleModal()}
+                      class="btn btn-secondary btn-compact"
+                    >
+                      ${store.t("action.add_ble_tag")}
+                    </button>
+                    <button
+                      type="button"
+                      @click=${() => store.openDiscoveredDevices()}
+                      class="btn btn-text btn-compact"
+                    >
+                      ${store.t("devices.open_discovered")}
+                    </button>
+                  </div>
+                </div>`}`,
         })}
       </div>
     </div>
