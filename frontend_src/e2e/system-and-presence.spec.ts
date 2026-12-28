@@ -1,6 +1,6 @@
 /**
  * Playwright E2E tests for System views (`D-072`–`D-076`):
- * - `System -> Overview` two-card layout (`Status` + Column 2 `Area deployment`), `Sleeping` vs
+ * - `System -> Overview` live layout (`Status` in Col 1 + `Occupied Areas` & `Roaming Devices` in Col 2), `Sleeping` vs
  *   `Away` vs unexpected `Offline` vs `<= 20%` discharging `Low battery` health badges
  * - `System -> BLE & Area presence` (`D-075` Area-Aware `Ambient Light` & 7-day Recorder
  *   auto-calibration, occupancy fusion controls, Walk-Around BLE calibration handoff)
@@ -13,16 +13,18 @@ import { PHOTO_LIBRARY_PAGE_SIZE } from "../src/constants.js";
 import { expectZeroAxeViolations, mountStudio } from "./studio-harness.js";
 
 test.describe("System Overview, Presence, Shared Entities & Photos E2E", () => {
-  test("renders D-076 two-card System -> Overview and distinguishes Sleeping, Away, Offline & Low battery", async ({
+  test("renders live System -> Overview (Status, Occupied Areas, Roaming Devices) and distinguishes Sleeping, Away, Offline & Low battery", async ({
     page,
   }) => {
     // 1. Default hub has Wrist Assist at 16% discharging -> warns "1 low battery" while Pocket Assistant (Sleeping) & Alex's Phone (Away) stay non-offline
     await mountStudio(page, { path: "/latter/system/overview" });
 
     const col1Status = page.locator(".columns > .column").nth(0).locator("#card-system-status");
-    const col2Deploy = page.locator(".columns > .column").nth(1).locator("#card-area-deployment");
+    const col2Occupied = page.locator(".columns > .column").nth(1).locator("#card-occupied-areas");
+    const col2Roaming = page.locator(".columns > .column").nth(1).locator("#card-roaming-devices");
     await expect(col1Status).toBeVisible();
-    await expect(col2Deploy).toBeVisible();
+    await expect(col2Occupied).toBeVisible();
+    await expect(col2Roaming).toBeVisible();
     await expect(page.locator("#card-system-capabilities")).toHaveCount(0);
 
     await expect(page.locator("#sys-status-chip")).toContainText("1 low battery");
@@ -31,9 +33,25 @@ test.describe("System Overview, Presence, Shared Entities & Photos E2E", () => {
     );
     // D-003 Q12: System release tile shows "Not checked yet" before a manual firmware update check
     await expect(page.locator("#card-system-status")).toContainText("Not checked yet");
-    // Sleeping roaming Pocket Assistant still surfaces in Roaming rollup & Kitchen deployment box
-    await expect(page.locator("#sys-deploy-roaming")).toContainText("Pocket Assistant (Kitchen)");
-    await expect(col2Deploy).toContainText("Here: Pocket Assistant");
+
+    // Occupied Areas shows Harbor Studio as a clean uniform expandable row (no BLE/floor/lux config clutter)
+    const studioRow = col2Occupied.locator("#overview-area-harbor_studio");
+    await expect(studioRow).toBeVisible();
+    await expect(studioRow.locator("summary")).toContainText("Harbor Studio");
+    await expect(col2Occupied).not.toContainText("BLE proxy");
+    await expect(col2Occupied).not.toContainText("Ambient light");
+    await studioRow.locator("summary").click();
+    await expect(studioRow).toContainText("Sam");
+    await expect(studioRow).toContainText("Desk Assistant");
+    await expect(studioRow).toContainText("1 active sensor");
+
+    // Roaming Devices card shows sleeping Pocket Assistant cleanly and expands for details + Open Device
+    const pocketRow = col2Roaming.locator("#overview-roaming-sub_pocket");
+    await expect(pocketRow).toBeVisible();
+    await expect(pocketRow.locator("summary")).toContainText("Pocket Assistant");
+    await expect(pocketRow.locator("summary")).toContainText("Kitchen • Sleeping");
+    await pocketRow.locator("summary").click();
+    await expect(pocketRow).toContainText("Open Device");
 
     // 2. When Wrist Assist is charging (16% charging), system reports "Healthy" (chip-success)
     await mountStudio(page, {
@@ -288,24 +306,22 @@ test.describe("System Overview, Presence, Shared Entities & Photos E2E", () => {
       },
     });
 
-    // Overview Area deployment keeps clear sensor-only Hallway and lux-only Conservatory visible with zero "No BLE proxy" nags
-    const deployCard = page.locator("#card-area-deployment");
-    await expect(deployCard).toContainText("Hallway");
-    await expect(deployCard).toContainText("1 sensor");
-    await expect(deployCard).toContainText("Conservatory");
-    await expect(deployCard).toContainText("Ambient light");
-    await expect(deployCard).not.toContainText("No BLE proxy");
+    // Overview keeps Occupied Areas uncluttered: clear Areas live inside the collapsed Clear Areas drawer with zero config nags
+    const occupiedCard = page.locator("#card-occupied-areas");
+    await expect(occupiedCard).toContainText("All Areas are clear.");
+    await expect(occupiedCard).not.toContainText("No BLE proxy");
+    await expect(occupiedCard).not.toContainText("Ambient light");
+    const clearDrawer = occupiedCard.locator("#overview-clear-areas-drawer");
+    await expect(clearDrawer).toBeVisible();
+    await expect(clearDrawer).not.toHaveAttribute("open", "");
+    await clearDrawer.locator("summary").click();
+    await expect(clearDrawer).toContainText("Hallway");
+    await expect(clearDrawer).toContainText("Conservatory");
 
-    // Navigate to System -> Areas & presence via clickable Ambient light chip (`D-075` Q2)
-    const ambientChipBtn = deployCard.getByRole("button", {
-      name: "Configure ambient light for Conservatory",
-    });
-    await expect(ambientChipBtn).toBeVisible();
-    await ambientChipBtn.click();
+    // Navigate to System -> Areas & presence via Column 1 Area presence tile (`D-075`)
+    await page.locator("#sys-tile-areas").click();
     const conservatoryBox = page.locator("#area-box-conservatory");
     await expect(conservatoryBox).toBeVisible();
-    await expect(conservatoryBox).toHaveClass(/handoff-active/);
-    await expect(conservatoryBox.locator("details.sub-collapsible")).toHaveAttribute("open", "");
     await expect(conservatoryBox).toContainText("Ambient light sensor only");
     await expect(conservatoryBox).toContainText("240 lx (82%)");
     await expect(conservatoryBox).not.toContainText("No BLE proxy");

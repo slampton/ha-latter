@@ -2709,13 +2709,14 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
     assert.ok(presenceHtml.includes("Shared Lux (sensor.conservatory_lux) (120 fc)"));
     assert.ok(presenceHtml.includes("Patio — Shared Lux (sensor.patio_lux) (unavailable)"));
 
-    // System -> Overview: clear default-mode sensor-only Hallway and lux-only Conservatory both stay deployed
+    // System -> Overview stays uncluttered: all-clear Areas tuck into Clear Areas drawer with zero BLE/ambient-light config clutter
     const overviewHtml = flattenTemplate(renderSystemOverviewView(store));
+    assert.ok(overviewHtml.includes("All Areas are clear."));
+    assert.ok(overviewHtml.includes("Clear Areas (3)"));
     assert.ok(overviewHtml.includes("Hallway"));
-    assert.ok(overviewHtml.includes("1 sensor"));
     assert.ok(overviewHtml.includes("Conservatory"));
-    assert.ok(overviewHtml.includes("Ambient light"));
     assert.equal(overviewHtml.includes("No BLE proxy"), false);
+    assert.equal(overviewHtml.includes("Ambient light"), false);
 
     // 2. calibrateAreaIlluminanceOp skipped toast formatting (single with custom unit & multi-Area)
     const calState = {

@@ -1,17 +1,19 @@
 /**
- * System Overview View (`system_overview`, `D-003`, `D-004`, `D-051`, `D-061`, `D-066`, `D-076`):
+ * System Overview View (`system_overview`, `D-003`, `D-004`, `D-051`, `D-061`, `D-066`, `D-076`, `D-109`):
  * - Conditional top region for active Home Assistant Repairs (`role="region"` + heading)
  *   and unbound Discovered Latter hardware.
  * - Column 1: High-level Status card (`D-003` release meta, `D-004` People & roaming, `D-076`
  *   Sleeping / Away / Offline / Low-battery operational distinction).
- * - Column 2: Area deployment promoted above the fold (strict `area_id` matching).
+ * - Column 2: At-a-glance live `Occupied Areas` card (expandable per-Area live details +
+ *   collapsed `Clear Areas` drawer) above a dedicated `Roaming Devices` card (expandable
+ *   per-Device live location, status, person, and battery).
  */
 
 import { renderCard, renderSvgIcon } from "../components/controls.js";
 import { html, nothing, type TemplateResult } from "../lib/lit.js";
 import type { StudioStore } from "../state/store.js";
 import type { AreaPresenceRow, BleAreaSignatureSummary, SystemDeviceEntry } from "../types.js";
-import { compareLocaleText, fmtNumber, issueMessage } from "../utils/format.js";
+import { compareLocaleText, fmtNumber, fmtPercent, issueMessage } from "../utils/format.js";
 
 const SYS_ICON_DEVICES =
   "M4,6H20V16H4M20,18A2,2 0 0,0 22,16V6C22,4.89 21.1,4 20,4H4C2.89,4 2,4.89 2,6V16A2,2 0 0,0 4,18H0V20H24V18H20Z";
@@ -59,22 +61,29 @@ function isDeviceLowBattery(d: SystemDeviceEntry): boolean {
   );
 }
 
+function roamingStatusRank(d: SystemDeviceEntry): number {
+  if (d.is_online) return 0;
+  if (isDeviceSleeping(d)) return 1;
+  if (isDeviceScanning(d)) return 2;
+  if (isDeviceAway(d)) return 3;
+  return 4;
+}
+
+function roamingDotClass(d: SystemDeviceEntry): string {
+  if (isDeviceLowBattery(d)) return "status-dot update";
+  if (d.is_online) return "status-dot online";
+  if (isDeviceSleeping(d)) return "status-dot";
+  return "status-dot";
+}
+
 interface OverviewAreaEntry {
   areaId: string;
   areaName: string;
-  floorLabel: string;
   isOccupied: boolean;
   occupants: string[];
-  hasBleProxy: boolean;
-  hasSignature: boolean;
-  scannerCount: number;
-  stationedTitles: string[];
-  roamingHereTitles: string[];
-  remoteCount: number;
-  sensorCount: number;
+  stationedDevices: SystemDeviceEntry[];
+  roamingDevicesHere: SystemDeviceEntry[];
   activeSensorCount: number;
-  hasLuxSensor: boolean;
-  isDeployed: boolean;
 }
 
 export function renderSystemOverviewView(store: StudioStore): TemplateResult {
@@ -82,7 +91,6 @@ export function renderSystemOverviewView(store: StudioStore): TemplateResult {
   const allDevices = data?.system_devices || [];
   const issues = data?.issues || [];
   const discoveredLatter = data?.discovered_latter_devices || [];
-  const sysCfg = data?.system_config;
   const presenceRows = data?.live?.area_presence_grid || [];
   const signatures = data?.ble_area_signatures || [];
 
@@ -233,7 +241,7 @@ export function renderSystemOverviewView(store: StudioStore): TemplateResult {
     }
   }
 
-  // Build unified Area Deployment map matching Areas strictly by `area_id`
+  // Build live Area map matching strictly by `area_id`
   const sigByArea = new Map<string, BleAreaSignatureSummary>();
   for (const sig of signatures) {
     if (sig.area_id) sigByArea.set(sig.area_id, sig);
@@ -242,11 +250,13 @@ export function renderSystemOverviewView(store: StudioStore): TemplateResult {
   for (const row of presenceRows) {
     if (row.area_id) rowByArea.set(row.area_id, row);
   }
-  const remoteGroups = sysCfg?.remote_groups || [];
+  const personNameById = new Map<string, string>();
+  for (const person of data?.catalog?.persons || []) {
+    if (person.id) personNameById.set(person.id, person.name || person.id);
+  }
   const catAreaById = new Map<string, string>();
-  const stationedByArea = new Map<string, string[]>();
-  const roamingHereByArea = new Map<string, string[]>();
-  const remoteCountByArea = new Map<string, number>();
+  const stationedByArea = new Map<string, SystemDeviceEntry[]>();
+  const roamingHereByArea = new Map<string, SystemDeviceEntry[]>();
 
   for (const d of allDevices) {
     if (!d.area_id) continue;
@@ -256,21 +266,14 @@ export function renderSystemOverviewView(store: StudioStore): TemplateResult {
         list = [];
         stationedByArea.set(d.area_id, list);
       }
-      list.push(d.title);
+      list.push(d);
     } else if (d.is_online || isDeviceSleeping(d)) {
       let list = roamingHereByArea.get(d.area_id);
       if (!list) {
         list = [];
         roamingHereByArea.set(d.area_id, list);
       }
-      list.push(d.title);
-    }
-  }
-  for (const rg of remoteGroups) {
-    if (!rg.area_id) continue;
-    const count = (rg.remotes || []).filter(Boolean).length;
-    if (count > 0) {
-      remoteCountByArea.set(rg.area_id, (remoteCountByArea.get(rg.area_id) || 0) + count);
+      list.push(d);
     }
   }
 
@@ -298,99 +301,229 @@ export function renderSystemOverviewView(store: StudioStore): TemplateResult {
     }
   }
 
-  const bleSystemActive =
-    bleTrackedCount > 0 ||
-    bleProxyCount > 0 ||
-    signatures.some((s) => s.has_ble_proxy || s.has_signature);
-
   const areaEntries: OverviewAreaEntry[] = allAreaIds.map((areaId) => {
     const row = rowByArea.get(areaId);
     const sig = sigByArea.get(areaId);
     const areaName = row?.area_name || sig?.area_name || catAreaById.get(areaId) || areaId;
-
-    const stationedTitles = stationedByArea.get(areaId) || [];
-    const roamingHereTitles = roamingHereByArea.get(areaId) || [];
-    const areaRemoteCount = remoteCountByArea.get(areaId) || 0;
-
-    const hasBleProxy =
-      row?.has_ble_proxy !== undefined
-        ? Boolean(row.has_ble_proxy)
-        : sig
-          ? Boolean(sig.has_ble_proxy)
-          : Boolean(row?.winning_rssi !== null && row?.winning_rssi !== undefined);
-    const hasSignature = Boolean(sig?.has_signature);
-    const activeSensorCount = (row?.active_sensors || []).length;
-    const sensorCount =
-      (row?.fusion_sensors?.length || 0) > 0
-        ? row!.fusion_sensors!.length
-        : Math.max((row?.available_sensors || []).length, activeSensorCount);
-    const hasLuxSensor = Boolean(
-      (row?.illuminance_sensor_choices?.length || 0) > 0 ||
-        (row?.illuminance_entity &&
-          row.illuminance_entity !== "auto" &&
-          row.illuminance_entity !== "disabled"),
-    );
-    const isOccupied = Boolean(row?.is_occupied);
-    const occupants = row?.occupant_names || [];
-
-    const isDeployed =
-      isOccupied ||
-      stationedTitles.length > 0 ||
-      roamingHereTitles.length > 0 ||
-      hasSignature ||
-      hasBleProxy ||
-      areaRemoteCount > 0 ||
-      sensorCount > 0 ||
-      hasLuxSensor;
-
     return {
       areaId,
       areaName,
-      floorLabel: String(row?.floor_name || "").trim(),
-      isOccupied,
-      occupants,
-      hasBleProxy,
-      hasSignature,
-      scannerCount: Number(sig?.scanner_count || 0),
-      stationedTitles,
-      roamingHereTitles,
-      remoteCount: areaRemoteCount,
-      sensorCount,
-      activeSensorCount,
-      hasLuxSensor,
-      isDeployed,
+      isOccupied: Boolean(row?.is_occupied),
+      occupants: row?.occupant_names || [],
+      stationedDevices: stationedByArea.get(areaId) || [],
+      roamingDevicesHere: roamingHereByArea.get(areaId) || [],
+      activeSensorCount: (row?.active_sensors || []).length,
     };
   });
 
-  areaEntries.sort((a, b) => {
-    if (a.isOccupied !== b.isOccupied) return a.isOccupied ? -1 : 1;
-    const aDev = a.stationedTitles.length + a.roamingHereTitles.length;
-    const bDev = b.stationedTitles.length + b.roamingHereTitles.length;
-    if (aDev > 0 !== bDev > 0) return aDev > 0 ? -1 : 1;
-    return compareLocaleText(a.areaName, b.areaName, store.hass);
-  });
-
   const totalAreas = areaEntries.length;
-  const occupiedAreasCount = areaEntries.filter((a) => a.isOccupied).length;
-  const deployedAreas = areaEntries.filter((a) => a.isDeployed);
-  const shownAreas = deployedAreas.length > 0 ? deployedAreas : areaEntries.slice(0, 6);
-  const unconfiguredAreaCount =
-    deployedAreas.length > 0
-      ? Math.max(0, totalAreas - deployedAreas.length)
-      : Math.max(0, totalAreas - shownAreas.length);
+  const occupiedAreas = areaEntries
+    .filter((a) => a.isOccupied)
+    .toSorted((a, b) => compareLocaleText(a.areaName, b.areaName, store.hass));
+  const clearAreas = areaEntries
+    .filter((a) => !a.isOccupied)
+    .toSorted((a, b) => {
+      const aHasDev = a.stationedDevices.length > 0;
+      const bHasDev = b.stationedDevices.length > 0;
+      if (aHasDev !== bHasDev) return aHasDev ? -1 : 1;
+      return compareLocaleText(a.areaName, b.areaName, store.hass);
+    });
+  const occupiedAreasCount = occupiedAreas.length;
 
-  const roamingDevices = allDevices.filter(
-    (d) => !d.has_assigned_area && (d.is_roaming || d.kind === "ble_tag"),
-  );
+  const roamingDevices = allDevices
+    .filter((d) => !d.has_assigned_area && (d.is_roaming || d.kind === "ble_tag"))
+    .toSorted((a, b) => {
+      const rankDiff = roamingStatusRank(a) - roamingStatusRank(b);
+      if (rankDiff !== 0) return rankDiff;
+      return compareLocaleText(a.title || "", b.title || "", store.hass);
+    });
   const roamingActiveCount = roamingDevices.filter(
     (d) => d.is_online || isDeviceSleeping(d),
   ).length;
+  const splitRoamingAway = roamingDevices.length > 6;
+  const primaryRoamingDevices = splitRoamingAway
+    ? roamingDevices.filter((d) => d.is_online || isDeviceSleeping(d))
+    : roamingDevices;
+  const awayRoamingDevices = splitRoamingAway
+    ? roamingDevices.filter((d) => !d.is_online && !isDeviceSleeping(d))
+    : [];
 
   const discoveredPreviewNames =
     discoveredLatter
       .slice(0, 3)
       .map((d) => d.title || d.node_name)
       .join(", ") + (discoveredLatter.length > 3 ? "…" : "");
+
+  const renderOccupiedAreaItem = (area: OverviewAreaEntry): TemplateResult => {
+    const summaryItems: string[] = [];
+    const seen = new Set<string>();
+    const addLabel = (raw: string): void => {
+      const clean = raw.trim();
+      if (!clean) return;
+      const low = clean.toLowerCase();
+      if (seen.has(low)) return;
+      seen.add(low);
+      summaryItems.push(clean);
+    };
+    for (const occ of area.occupants) addLabel(occ);
+    for (const dev of area.roamingDevicesHere) addLabel(dev.title);
+    if (summaryItems.length === 0 && area.activeSensorCount > 0) {
+      summaryItems.push(
+        area.activeSensorCount === 1
+          ? store.t("sys_overview.active_sensors_one")
+          : store.t("sys_overview.active_sensors_many", {
+              count: fmtNumber(area.activeSensorCount, store.hass, 0),
+            }),
+      );
+    }
+    if (summaryItems.length === 0) {
+      summaryItems.push(store.t("sys_overview.occupied"));
+    }
+
+    const devicesHere = [...area.roamingDevicesHere, ...area.stationedDevices];
+
+    return html`<details id=${`overview-area-${area.areaId}`} class="overview-box">
+      <summary>
+        <span class="overview-box-title">
+          <span class="status-dot online" aria-hidden="true"></span>
+          <span>${area.areaName}</span>
+        </span>
+        <span class="overview-box-end">
+          <span class="overview-box-summary">${summaryItems.join(" • ")}</span>
+          <span class="overview-box-chevron" aria-hidden="true">▾</span>
+        </span>
+      </summary>
+      <div class="overview-box-body">
+        <div class="kv-list">
+          ${area.occupants.length > 0
+            ? html`<div class="kv-row">
+                <span class="kv-label">${store.t("sys_overview.people_label")}</span>
+                <span class="kv-value">${area.occupants.join(", ")}</span>
+              </div>`
+            : nothing}
+          ${devicesHere.length > 0
+            ? html`<div class="kv-row">
+                <span class="kv-label">${store.t("sys_overview.devices_here_label")}</span>
+                <span class="overview-box-links">
+                  ${devicesHere.map(
+                    (dev) => html`<button
+                      type="button"
+                      @click=${() => void store.switchSystemDevice(dev.subentry_id)}
+                      class="btn btn-text btn-compact"
+                    >
+                      ${dev.title}
+                    </button>`,
+                  )}
+                </span>
+              </div>`
+            : nothing}
+          ${area.activeSensorCount > 0
+            ? html`<div class="kv-row">
+                <span class="kv-label">${store.t("sys_overview.sensors_label")}</span>
+                <span class="kv-value">
+                  ${area.activeSensorCount === 1
+                    ? store.t("sys_overview.active_sensors_one")
+                    : store.t("sys_overview.active_sensors_many", {
+                        count: fmtNumber(area.activeSensorCount, store.hass, 0),
+                      })}
+                </span>
+              </div>`
+            : nothing}
+        </div>
+        <div class="overview-box-actions">
+          <button
+            type="button"
+            @click=${() => store.openSystemSection("area_tracking", `area-box-${area.areaId}`)}
+            class="btn btn-text btn-compact"
+          >
+            ${store.t("sys_overview.open_in_areas")}
+          </button>
+        </div>
+      </div>
+    </details>`;
+  };
+
+  const renderRoamingDeviceItem = (d: SystemDeviceEntry): TemplateResult => {
+    const areaLabel = d.active_area_name || (d.area_id ? d.area_label : "");
+    const statusText =
+      d.status_label || (d.is_online ? store.t("status.online") : store.t("status.offline"));
+    let summaryText = statusText;
+    if (d.is_online && areaLabel) {
+      summaryText = areaLabel;
+    } else if (isDeviceSleeping(d) && areaLabel) {
+      summaryText = `${areaLabel} • ${store.t("status.sleeping")}`;
+    }
+
+    const personName = d.assigned_person
+      ? personNameById.get(d.assigned_person) || d.assigned_person
+      : "";
+    const hasBatteryReading =
+      d.has_battery &&
+      d.battery_level !== null &&
+      d.battery_level !== undefined &&
+      Number.isFinite(Number(d.battery_level));
+    const batteryParts: string[] = [];
+    if (hasBatteryReading) {
+      batteryParts.push(fmtPercent(Number(d.battery_level), store.hass));
+      if (d.is_charging) {
+        batteryParts.push(store.t("status.charging"));
+      } else if (isDeviceLowBattery(d)) {
+        batteryParts.push(store.t("sys_overview.low_battery_tag"));
+      }
+    }
+
+    return html`<details id=${`overview-roaming-${d.subentry_id}`} class="overview-box">
+      <summary>
+        <span class="overview-box-title">
+          <span class=${roamingDotClass(d)} aria-hidden="true"></span>
+          <span>${d.title}</span>
+        </span>
+        <span class="overview-box-end">
+          <span class="overview-box-summary">${summaryText}</span>
+          <span class="overview-box-chevron" aria-hidden="true">▾</span>
+        </span>
+      </summary>
+      <div class="overview-box-body">
+        <div class="kv-list">
+          <div class="kv-row">
+            <span class="kv-label">${store.t("devices.col_status")}</span>
+            <span class="kv-value">${statusText}</span>
+          </div>
+          <div class="kv-row">
+            <span class="kv-label">${store.t("devices.col_area")}</span>
+            <span class="kv-value">${areaLabel || store.t("common.unknown")}</span>
+          </div>
+          ${personName
+            ? html`<div class="kv-row">
+                <span class="kv-label">${store.t("sys_overview.person_label")}</span>
+                <span class="kv-value">${personName}</span>
+              </div>`
+            : nothing}
+          ${batteryParts.length > 0
+            ? html`<div class="kv-row">
+                <span class="kv-label">${store.t("sys_overview.battery_label")}</span>
+                <span class="kv-value">${batteryParts.join(" • ")}</span>
+              </div>`
+            : nothing}
+          ${d.model_label
+            ? html`<div class="kv-row">
+                <span class="kv-label">${store.t("devices.col_model")}</span>
+                <span class="kv-value">${d.model_label}</span>
+              </div>`
+            : nothing}
+        </div>
+        <div class="overview-box-actions">
+          <button
+            type="button"
+            @click=${() => void store.switchSystemDevice(d.subentry_id)}
+            class="btn btn-secondary btn-compact"
+          >
+            ${store.t("sys_overview.open_device")}
+          </button>
+        </div>
+      </div>
+    </details>`;
+  };
 
   return html`<section id="view-system_overview" class="stack">
     ${issues.length
@@ -609,206 +742,14 @@ export function renderSystemOverviewView(store: StudioStore): TemplateResult {
 
       <div class="column">
         ${renderCard({
-          id: "card-area-deployment",
-          title: store.t("card.area_deployment"),
-          subtitle: store.t("sys_overview.area_deployment_subtitle"),
-          headerActions: html`<button
-            type="button"
-            @click=${() => store.openSystemSection("area_tracking")}
-            class="btn btn-text btn-compact"
-          >
-            ${store.t("sys_overview.manage_presence")}
-          </button>`,
+          id: "card-occupied-areas",
+          title: store.t("card.occupied_areas"),
           contentClass: "stack",
-          body: html`${roamingDevices.length > 0
-              ? html`<button
-                  type="button"
-                  id="sys-deploy-roaming"
-                  @click=${() => store.openDevicesWithCategory("roaming")}
-                  class="overview-box"
-                >
-                  <span class="overview-box-head">
-                    <span class="overview-box-title">
-                      ${renderSvgIcon(SYS_ICON_ROAMING)}
-                      <span>${store.t("sys_overview.roaming_devices")}</span>
-                    </span>
-                    <span class="overview-box-end">
-                      <span class="chip ${roamingActiveCount > 0 ? "chip-primary" : ""}">
-                        ${store.t("sys_overview.roaming_active_ratio", {
-                          online: fmtNumber(roamingActiveCount, store.hass, 0),
-                          total: fmtNumber(roamingDevices.length, store.hass, 0),
-                        })}
-                      </span>
-                      <span class="overview-box-chevron" aria-hidden="true">›</span>
-                    </span>
-                  </span>
-                  <span class="overview-box-meta">
-                    ${roamingDevices
-                      .slice(0, 4)
-                      .map((d) =>
-                        d.area_id && d.active_area_name && (d.is_online || isDeviceSleeping(d))
-                          ? `${d.title} (${d.active_area_name})`
-                          : d.title,
-                      )
-                      .join(" • ")}${roamingDevices.length > 4
-                      ? ` • ${store.t("sys_overview.plus_more", {
-                          count: fmtNumber(roamingDevices.length - 4, store.hass, 0),
-                        })}`
-                      : ""}
-                  </span>
-                </button>`
-              : nothing}
-            ${shownAreas.length > 0
-              ? shownAreas.map((area) => {
-                  const detailParts: string[] = [];
-                  if (area.stationedTitles.length > 0) {
-                    detailParts.push(area.stationedTitles.join(", "));
-                  }
-                  if (area.roamingHereTitles.length > 0) {
-                    detailParts.push(
-                      store.t("sys_overview.here_prefix", {
-                        names: area.roamingHereTitles.join(", "),
-                      }),
-                    );
-                  } else if (area.occupants.length > 0) {
-                    detailParts.push(area.occupants.join(", "));
-                  }
-                  if (area.remoteCount > 0) {
-                    detailParts.push(
-                      area.remoteCount === 1
-                        ? store.t("sys_overview.remotes_one")
-                        : store.t("sys_overview.remotes_many", {
-                            count: fmtNumber(area.remoteCount, store.hass, 0),
-                          }),
-                    );
-                  }
-                  if (area.activeSensorCount > 0) {
-                    detailParts.push(
-                      area.activeSensorCount === 1
-                        ? store.t("sys_overview.active_sensors_one")
-                        : store.t("sys_overview.active_sensors_many", {
-                            count: fmtNumber(area.activeSensorCount, store.hass, 0),
-                          }),
-                    );
-                  } else if (area.sensorCount > 0) {
-                    detailParts.push(
-                      area.sensorCount === 1
-                        ? store.t("sys_overview.sensors_one")
-                        : store.t("sys_overview.sensors_many", {
-                            count: fmtNumber(area.sensorCount, store.hass, 0),
-                          }),
-                    );
-                  }
-                  if (!detailParts.length) {
-                    detailParts.push(
-                      area.isOccupied
-                        ? store.t("sys_overview.occupied")
-                        : area.hasLuxSensor
-                          ? store.t("presence_sys.ambient_light_only_meta")
-                          : store.t("sys_overview.no_devices_stationed"),
-                    );
-                  }
-                  const needsCoverageHint =
-                    !area.hasSignature &&
-                    !area.hasBleProxy &&
-                    (area.stationedTitles.length > 0 || area.sensorCount > 0);
-
-                  if (area.hasLuxSensor) {
-                    return html`<div
-                      @click=${(ev: MouseEvent) => {
-                        if ((ev.target as Element | null)?.closest("button")) return;
-                        store.openSystemSection("area_tracking", `area-box-${area.areaId}`);
-                      }}
-                      class="overview-box"
-                    >
-                      <span class="overview-box-head">
-                        <span class="overview-box-title">
-                          <button
-                            type="button"
-                            @click=${() =>
-                              store.openSystemSection("area_tracking", `area-box-${area.areaId}`)}
-                            class="btn btn-text btn-compact"
-                          >
-                            ${area.areaName}
-                          </button>
-                          ${area.floorLabel ? html`<span class="chip">${area.floorLabel}</span>` : nothing}
-                        </span>
-                        <span class="overview-box-end">
-                          ${area.isOccupied
-                            ? html`<span class="chip chip-success">
-                                ${store.t("sys_overview.occupied")}
-                              </span>`
-                            : nothing}
-                          <button
-                            type="button"
-                            aria-label=${store.t("sys_overview.open_area_ambient_aria", {
-                              area: area.areaName,
-                            })}
-                            @click=${() => {
-                              store.openFusionAreas.add(area.areaId);
-                              store.openSystemSection("area_tracking", `area-box-${area.areaId}`);
-                            }}
-                            class="btn btn-secondary btn-compact"
-                          >
-                            ${store.t("sys_overview.lux_sensor_chip")}
-                          </button>
-                          ${area.hasSignature
-                            ? html`<span class="chip chip-primary">
-                                ${store.t("sys_overview.signature_count", {
-                                  count: fmtNumber(area.scannerCount, store.hass, 0),
-                                })}
-                              </span>`
-                            : area.hasBleProxy
-                              ? html`<span class="chip">${store.t("sys_overview.ble_proxy")}</span>`
-                              : bleSystemActive
-                                ? html`<span class="chip ${needsCoverageHint ? "chip-warning" : ""}">
-                                    ${store.t("sys_overview.no_ble_proxy")}
-                                  </span>`
-                                : nothing}
-                          <span class="overview-box-chevron" aria-hidden="true">›</span>
-                        </span>
-                      </span>
-                      <span class="overview-box-meta">${detailParts.join(" • ")}</span>
-                    </div>`;
-                  }
-
-                  return html`<button
-                    type="button"
-                    @click=${() => store.openSystemSection("area_tracking", `area-box-${area.areaId}`)}
-                    class="overview-box"
-                  >
-                    <span class="overview-box-head">
-                      <span class="overview-box-title">
-                        <span>${area.areaName}</span>
-                        ${area.floorLabel ? html`<span class="chip">${area.floorLabel}</span>` : nothing}
-                      </span>
-                      <span class="overview-box-end">
-                        ${area.isOccupied
-                          ? html`<span class="chip chip-success">
-                              ${store.t("sys_overview.occupied")}
-                            </span>`
-                          : nothing}
-                        ${area.hasSignature
-                          ? html`<span class="chip chip-primary">
-                              ${store.t("sys_overview.signature_count", {
-                                count: fmtNumber(area.scannerCount, store.hass, 0),
-                              })}
-                            </span>`
-                          : area.hasBleProxy
-                            ? html`<span class="chip">${store.t("sys_overview.ble_proxy")}</span>`
-                            : bleSystemActive
-                              ? html`<span class="chip ${needsCoverageHint ? "chip-warning" : ""}">
-                                  ${store.t("sys_overview.no_ble_proxy")}
-                                </span>`
-                              : nothing}
-                        <span class="overview-box-chevron" aria-hidden="true">›</span>
-                      </span>
-                    </span>
-                    <span class="overview-box-meta">${detailParts.join(" • ")}</span>
-                  </button>`;
-                })
-              : roamingDevices.length === 0
-                ? html`<div class="stack">
+          body: html`${occupiedAreas.length > 0
+              ? occupiedAreas.map(renderOccupiedAreaItem)
+              : totalAreas > 0
+                ? html`<p class="empty-state">${store.t("sys_overview.all_areas_clear")}</p>`
+                : html`<div class="stack">
                     <p class="empty-state">${store.t("sys_overview.empty_deployment")}</p>
                     <div class="input-action-row">
                       <button
@@ -826,18 +767,68 @@ export function renderSystemOverviewView(store: StudioStore): TemplateResult {
                         ${store.t("view.area_tracking")}
                       </button>
                     </div>
-                  </div>`
-                : nothing}
-            ${unconfiguredAreaCount > 0
-              ? html`<p class="help-text">
-                  ${unconfiguredAreaCount === 1
-                    ? store.t("sys_overview.unconfigured_areas_one")
-                    : store.t("sys_overview.unconfigured_areas_many", {
-                        count: fmtNumber(unconfiguredAreaCount, store.hass, 0),
-                      })}
-                </p>`
+                  </div>`}
+            ${clearAreas.length > 0
+              ? html`<details id="overview-clear-areas-drawer" class="sub-collapsible">
+                  <summary>
+                    ${store.t("sys_overview.clear_areas_drawer", {
+                      count: fmtNumber(clearAreas.length, store.hass, 0),
+                    })}
+                  </summary>
+                  <div class="card-content kv-list">
+                    ${clearAreas.map(
+                      (area) => html`<div class="kv-row">
+                        <span class="kv-label">${area.areaName}</span>
+                        ${area.stationedDevices.length > 0
+                          ? html`<span class="overview-box-links">
+                              ${area.stationedDevices.map(
+                                (dev) => html`<button
+                                  type="button"
+                                  @click=${() => void store.switchSystemDevice(dev.subentry_id)}
+                                  class="btn btn-text btn-compact"
+                                >
+                                  ${dev.title}
+                                </button>`,
+                              )}
+                            </span>`
+                          : html`<span class="kv-value">
+                              ${store.t("sys_overview.area_clear")}
+                            </span>`}
+                      </div>`,
+                    )}
+                  </div>
+                </details>`
               : nothing}`,
         })}
+
+        ${roamingDevices.length > 0
+          ? renderCard({
+              id: "card-roaming-devices",
+              title: store.t("card.roaming_devices"),
+              headerActions: html`<span
+                class="chip ${roamingActiveCount > 0 ? "chip-primary" : ""}"
+              >
+                ${store.t("sys_overview.roaming_active_ratio", {
+                  online: fmtNumber(roamingActiveCount, store.hass, 0),
+                  total: fmtNumber(roamingDevices.length, store.hass, 0),
+                })}
+              </span>`,
+              contentClass: "stack",
+              body: html`${primaryRoamingDevices.map(renderRoamingDeviceItem)}
+                ${awayRoamingDevices.length > 0
+                  ? html`<details id="overview-roaming-away-drawer" class="sub-collapsible">
+                      <summary>
+                        ${store.t("sys_overview.roaming_away_drawer", {
+                          count: fmtNumber(awayRoamingDevices.length, store.hass, 0),
+                        })}
+                      </summary>
+                      <div class="card-content stack">
+                        ${awayRoamingDevices.map(renderRoamingDeviceItem)}
+                      </div>
+                    </details>`
+                  : nothing}`,
+            })
+          : nothing}
       </div>
     </div>
   </section>`;
