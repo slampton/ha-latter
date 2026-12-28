@@ -1,6 +1,6 @@
 /**
  * Managed Devices View (`select_device_prompt`, `D-041`, `D-048`, `D-061`, `D-066`):
- * - Sentence-case `store.t(...)` labels with `Inventory` card heading when filter is `"all"`.
+ * - Sentence-case `store.t(...)` labels matching the active category filter (`All Devices` by default).
  * - Typed `d.status_code` filtering, sorting, and status dot classes.
  * - Semantic `<a href="/latter/devices/<id>">` Device link in `.col-name` + humanized `d.model_label`.
  * - Actionable 0-Device onboarding CTAs.
@@ -99,8 +99,7 @@ export function renderDevicesListView(store: StudioStore): TemplateResult {
 
   const activeCategory = baseCategories.find((o) => o.id === rawCat) ?? defaultCategory;
   const cat = activeCategory.id;
-  const cardHeadingTitle =
-    cat === "all" ? store.t("devices.inventory_heading") : activeCategory.label;
+  const cardHeadingTitle = activeCategory.label;
 
   const filtered = allDevices.filter((d) => {
     const isBleTag = d.kind === "ble_tag";

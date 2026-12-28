@@ -301,6 +301,7 @@ export class LatterStudio extends LitElement {
         Boolean(
           activeEl &&
             (activeEl.classList?.contains("nav-btn") ||
+              activeEl.classList?.contains("nav-back-btn") ||
               activeEl.classList?.contains("scope-tab")),
         ) ||
         (!activeEl && (!docActive || docActive === document.body || docActive === this));
@@ -346,12 +347,13 @@ export class LatterStudio extends LitElement {
       <div class="nav-device-context">
         <a
           href="/latter/devices"
+          aria-label=${this.store.t("nav.back_managed")}
+          title=${this.store.t("nav.back_managed")}
           @click=${(ev: MouseEvent) =>
             this._onNavLinkClick(ev, () => this.store.openDevicesLanding())}
-          class="nav-btn nav-back-btn"
+          class="nav-back-btn"
         >
           <ha-icon icon="mdi:arrow-left" aria-hidden="true" class="nav-back-icon"></ha-icon>
-          <span>${this.store.t("nav.back_managed")}</span>
         </a>
         ${systemDevices.length > 1
           ? html`<select

@@ -24,7 +24,7 @@ export const EN_STRINGS = {
   "nav.system": "System",
   "nav.managed": "Managed",
   "nav.discovered": "Discovered",
-  "nav.back_managed": "Managed",
+  "nav.back_managed": "Back to Managed Devices",
   "nav.switch_device_aria": "Switch Device",
   "nav.device_pages_label": "Device pages",
   "nav.system_pages_label": "System pages",
@@ -1358,7 +1358,6 @@ export const EN_STRINGS = {
   "card.danger_zone": "Danger zone",
 
   // Device list & discovered devices (D-041 / D-066)
-  "devices.inventory_heading": "Inventory",
   "devices.col_device": "Device",
   "devices.col_model": "Model",
   "devices.col_area": "Area",

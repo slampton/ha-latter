@@ -137,16 +137,35 @@ export const LAYOUT_STYLES = css`
   }
   .nav-device-context {
     display: flex;
-    flex-direction: column;
-    gap: var(--studio-space-1);
+    flex-direction: row;
+    align-items: center;
+    gap: var(--studio-space-2);
     padding-block-end: var(--studio-space-3);
     margin-block-end: var(--studio-space-2);
     border-block-end: 1px solid var(--studio-divider);
   }
-  .nav-btn.nav-back-btn {
-    justify-content: flex-start;
-    min-block-size: var(--studio-control-height-compact);
+  .nav-back-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    inline-size: var(--studio-control-height-compact);
+    block-size: var(--studio-control-height-compact);
+    border: 1px solid var(--studio-divider);
+    border-radius: var(--studio-radius-control);
+    background: var(--studio-input-bg);
     color: var(--studio-text-secondary);
+    text-decoration: none;
+    cursor: pointer;
+  }
+  .nav-back-btn:hover {
+    background: var(--studio-hover);
+    color: var(--studio-text);
+  }
+  .nav-back-btn:focus-visible {
+    outline: var(--studio-focus-ring-width) solid var(--studio-primary-text);
+    outline-offset: var(--studio-focus-ring-offset-tight);
+    border-color: var(--studio-primary-text);
   }
   .nav-back-icon {
     display: inline-flex;
@@ -159,8 +178,10 @@ export const LAYOUT_STYLES = css`
     transform: scaleX(-1);
   }
   .nav-device-title {
+    flex: 1 1 auto;
+    min-inline-size: 0;
     padding-block: var(--studio-space-1);
-    padding-inline: var(--studio-space-3);
+    padding-inline: var(--studio-space-1);
     font-size:var(--studio-font-section);
     font-weight: var(--studio-weight-medium);
     white-space: nowrap;
@@ -168,7 +189,8 @@ export const LAYOUT_STYLES = css`
     text-overflow: ellipsis;
   }
   .nav-device-switcher {
-    inline-size: 100%;
+    flex: 1 1 auto;
+    min-inline-size: 0;
     min-block-size: var(--studio-control-height-compact);
     padding-block: var(--studio-space-1);
     padding-inline: var(--studio-space-3);
@@ -276,8 +298,12 @@ export const LAYOUT_STYLES = css`
       border-block-end: none;
       border-inline-end: 1px solid var(--studio-divider);
     }
+    .nav-back-btn {
+      border-radius: var(--studio-radius-pill);
+    }
     .nav-device-title { display: none; }
     .nav-device-switcher {
+      flex: 0 1 auto;
       inline-size: auto;
       max-inline-size: var(--studio-field-width-compact);
       flex-shrink: 0;
