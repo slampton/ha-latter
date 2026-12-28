@@ -583,7 +583,10 @@ export async function mountStudio(
   const unitLength = options.unitLength ?? "km";
   const initialPath = options.path ?? "/latter";
 
-  await page.setViewportSize(viewport);
+  const curViewport = page.viewportSize();
+  if (!curViewport || curViewport.width !== viewport.width || curViewport.height !== viewport.height) {
+    await page.setViewportSize(viewport);
+  }
 
   const hub = createDefaultMockHubState();
   options.customizeHub?.(hub);

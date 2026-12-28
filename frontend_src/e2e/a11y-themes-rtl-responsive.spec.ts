@@ -291,11 +291,12 @@ test.describe("WCAG 2.2 AA axe-core, Light/Dark Themes, Mobile 360x800 & RTL E2E
 
   test("renders .pinned-selection-toolbar below bezel on coarse-pointer 360x780 mobile with zero clipped buttons (C5)", async ({
     browser,
+    browserName,
   }) => {
     const context = await browser.newContext({
       viewport: { width: 360, height: 780 },
       hasTouch: true,
-      isMobile: true,
+      ...(browserName !== "firefox" ? { isMobile: true } : {}),
     });
     const page = await context.newPage();
     try {
