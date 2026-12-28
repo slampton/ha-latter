@@ -343,37 +343,40 @@ export class LatterStudio extends LitElement {
       aria-label=${this.store.t("nav.device_pages_label")}
       class="nav-list"
     >
-      <a
-        href="/latter/devices"
-        @click=${(ev: MouseEvent) =>
-          this._onNavLinkClick(ev, () => this.store.openDevicesLanding())}
-        class="nav-btn nav-back-btn"
-      >
-        <ha-icon icon="mdi:arrow-left" aria-hidden="true" class="nav-back-icon"></ha-icon>
-        <span>${this.store.t("nav.back_managed")}</span>
-      </a>
-      ${systemDevices.length > 1
-        ? html`<select
-            id="nav-device-switcher"
-            class="nav-device-switcher"
-            aria-label=${this.store.t("nav.switch_device_aria")}
-            .value=${live(subId)}
-            @change=${(ev: Event) => {
-              const val = (ev.currentTarget as HTMLSelectElement).value;
-              if (val && val !== this.store.activeSubentryId) {
-                void this.store.switchToSiblingDevice(val);
-              }
-            }}
-          >
-            ${systemDevices.map(
-              (d) => html`<option value=${d.subentry_id} .selected=${live(d.subentry_id === subId)}>
-                ${d.title || d.device_slug || d.subentry_id}
-              </option>`,
-            )}
-          </select>`
-        : html`<div id="nav-selected-device-label" class="nav-device-title">
-            ${devTitle}
-          </div>`}
+      <div class="nav-device-context">
+        <a
+          href="/latter/devices"
+          @click=${(ev: MouseEvent) =>
+            this._onNavLinkClick(ev, () => this.store.openDevicesLanding())}
+          class="nav-btn nav-back-btn"
+        >
+          <ha-icon icon="mdi:arrow-left" aria-hidden="true" class="nav-back-icon"></ha-icon>
+          <span>${this.store.t("nav.back_managed")}</span>
+        </a>
+        ${systemDevices.length > 1
+          ? html`<select
+              id="nav-device-switcher"
+              class="nav-device-switcher"
+              aria-label=${this.store.t("nav.switch_device_aria")}
+              .value=${live(subId)}
+              @change=${(ev: Event) => {
+                const val = (ev.currentTarget as HTMLSelectElement).value;
+                if (val && val !== this.store.activeSubentryId) {
+                  void this.store.switchToSiblingDevice(val);
+                }
+              }}
+            >
+              ${systemDevices.map(
+                (d) =>
+                  html`<option value=${d.subentry_id} .selected=${live(d.subentry_id === subId)}>
+                    ${d.title || d.device_slug || d.subentry_id}
+                  </option>`,
+              )}
+            </select>`
+          : html`<div id="nav-selected-device-label" class="nav-device-title">
+              ${devTitle}
+            </div>`}
+      </div>
       ${items.map((item) => {
         const active = this.store.currentViewId === item.viewId;
         const slug = DEVICE_VIEW_SLUGS[item.viewId];

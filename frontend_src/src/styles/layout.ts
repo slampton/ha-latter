@@ -135,8 +135,17 @@ export const LAYOUT_STYLES = css`
     background: var(--studio-nav-active-bg);
     color: var(--studio-nav-active-text);
   }
+  .nav-device-context {
+    display: flex;
+    flex-direction: column;
+    gap: var(--studio-space-1);
+    padding-block-end: var(--studio-space-3);
+    margin-block-end: var(--studio-space-2);
+    border-block-end: 1px solid var(--studio-divider);
+  }
   .nav-btn.nav-back-btn {
     justify-content: flex-start;
+    min-block-size: var(--studio-control-height-compact);
     color: var(--studio-text-secondary);
   }
   .nav-back-icon {
@@ -150,10 +159,8 @@ export const LAYOUT_STYLES = css`
     transform: scaleX(-1);
   }
   .nav-device-title {
-    padding-block: var(--studio-space-2);
+    padding-block: var(--studio-space-1);
     padding-inline: var(--studio-space-3);
-    border-block-start: 1px solid var(--studio-divider);
-    border-block-end: 1px solid var(--studio-divider);
     font-size:var(--studio-font-section);
     font-weight: var(--studio-weight-medium);
     white-space: nowrap;
@@ -183,7 +190,6 @@ export const LAYOUT_STYLES = css`
     border-color: var(--studio-primary-text);
     box-shadow: none;
   }
-  #nav-scope-device .nav-btn:not(.nav-back-btn) { padding-inline-start: var(--studio-space-4); }
   .nav-badge {
     min-inline-size: 20px;
     padding-block: 0;
@@ -257,6 +263,19 @@ export const LAYOUT_STYLES = css`
       border-inline-end: none;
       border-block-end: 1px solid var(--studio-divider);
     }
+    .nav-device-context {
+      display: inline-flex;
+      flex-direction: row;
+      align-items: center;
+      gap: var(--studio-space-1);
+      flex-shrink: 0;
+      padding-block-end: 0;
+      margin-block-end: 0;
+      padding-inline-end: var(--studio-space-2);
+      margin-inline-end: var(--studio-space-1);
+      border-block-end: none;
+      border-inline-end: 1px solid var(--studio-divider);
+    }
     .nav-device-title { display: none; }
     .nav-device-switcher {
       inline-size: auto;
@@ -277,7 +296,6 @@ export const LAYOUT_STYLES = css`
       border: 1px solid var(--studio-divider);
       border-radius: var(--studio-radius-pill);
     }
-    #nav-scope-device .nav-btn:not(.nav-back-btn) { padding-inline-start: var(--studio-space-3); }
     .content-wrap {
       padding-block: var(--studio-space-4) var(--studio-space-5);
       padding-inline: var(--studio-space-3);
