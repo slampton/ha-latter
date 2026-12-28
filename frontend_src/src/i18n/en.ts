@@ -1454,6 +1454,10 @@ export const EN_STRINGS = {
   "dev_overview.qa_activate_screensaver": "Activate screensaver",
   "dev_overview.qa_exit_screensaver": "Exit screensaver",
   "dev_overview.qa_restart": "Restart Device",
+  "dev_overview.speaker_volume_desc":
+    "Controls this Device's built-in speaker (voice replies and local playback).",
+  "dev_overview.speaker_volume_desc_remote":
+    "Controls this Device's built-in speaker (voice replies and local playback). Music plays on {speaker}.",
   "dev_overview.restart_device": "Restart Device",
   "dev_overview.restart_device_desc":
     "Reboots this Device; Wi-Fi and active sessions reconnect automatically.",
@@ -1700,9 +1704,9 @@ export const EN_STRINGS = {
   "dev_audio.wake_screen_on_assist_desc":
     "Turns the display on when a voice assistant session starts.",
   "dev_audio.speaker_volume_desc":
-    "Current master volume of the built-in speaker.",
+    "Master volume for this Device's built-in speaker (voice replies and local playback).",
   "dev_audio.alert_volume_desc":
-    "Playback volume for alarms, timers, chimes, and voice replies.",
+    "Playback volume for alarms, timers, and notification chimes.",
   "dev_audio.local_volume_step_desc":
     "Volume change per step when adjusting volume on this Device.",
   "dev_audio.game_sfx_desc": "Plays sound effects during built-in on-device games.",

@@ -4214,4 +4214,57 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
       globalThis.dispatchEvent = origDispatch;
     }
   });
+
+  it("disambiguates Built-in speaker volume on Device Overview when music routes to an external speaker", () => {
+    const { store } = createHeadlessStore();
+    store.applyRoute({ prefix: "/latter", path: "devices/sub_desk/overview" });
+    store.state!.speaker_volume = {
+      entity_id: "media_player.desk_assistant_media_player",
+      domain: "number",
+      name: "Built-in Speaker Volume",
+      state: "65",
+      min: 0,
+      max: 100,
+      step: 5,
+      unit: "%",
+    };
+    store.state!.live.local_speaker = "media_player.desk_assistant_media_player";
+
+    // Local default music speaker -> built-in speaker description without external suffix
+    store.state!.config.default_speaker = "media_player.desk_assistant_media_player";
+    const localHtml = flattenTemplate(renderDeviceOverviewView(store));
+    assert.ok(localHtml.includes("Built-in speaker volume"));
+    assert.ok(
+      localHtml.includes("Controls this Device's built-in speaker (voice replies and local playback)."),
+    );
+    assert.ok(!localHtml.includes("Music plays on "));
+
+    // External default music speaker -> appends clean friendly name without raw entity_id suffix
+    store.state!.config.default_speaker = "media_player.studio_monitors";
+    store.state!.catalog = {
+      ...(store.state!.catalog || {}),
+      ma_speakers: [
+        {
+          id: "media_player.studio_monitors",
+          name: "Studio Monitors (media_player.studio_monitors)",
+        },
+      ],
+    };
+    const remoteHtml = flattenTemplate(renderDeviceOverviewView(store));
+    assert.ok(remoteHtml.includes("Built-in speaker volume"));
+    assert.ok(remoteHtml.includes("Music plays on Studio Monitors."));
+    assert.ok(!remoteHtml.includes("Music plays on Studio Monitors (media_player.studio_monitors)"));
+
+    // hass.states friendly_name takes precedence even without catalog.ma_speakers hydrated
+    store.state!.catalog = { ...(store.state!.catalog || {}), ma_speakers: [] };
+    if (store.hass?.states) {
+      store.hass.states["media_player.studio_monitors"] = {
+        entity_id: "media_player.studio_monitors",
+        state: "playing",
+        attributes: { friendly_name: "Harbor Studio Hi-Fi" },
+      };
+    }
+    const hassHtml = flattenTemplate(renderDeviceOverviewView(store));
+    assert.ok(hassHtml.includes("Music plays on Harbor Studio Hi-Fi."));
+  });
 });

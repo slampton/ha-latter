@@ -847,6 +847,8 @@ async def test_payload_device_system_catalog_online_and_edge_branches(
         hass, wall_coord, include_catalog=True
     )
     assert wall_payload["wallpapers"] == []
+    assert wall_payload["speaker_volume"] is not None
+    assert wall_payload["speaker_volume"]["name"] == "Built-in Speaker Volume"
     assert (
         f"src={quote(DAY_NIGHT_SKY_PRESET_ID, safe='')}"
         in wall_payload["live"]["active_wallpaper_thumb_url"]

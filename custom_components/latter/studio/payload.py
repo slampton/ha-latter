@@ -757,7 +757,7 @@ def build_speaker_volume_payload(
     )
     return {
         "entity_id": local_spk,
-        "name": "Speaker Volume",
+        "name": "Built-in Speaker Volume",
         "domain": "number",
         "state": str(vol_pct) if vol_pct is not None else "unavailable",
         "min": 0,

@@ -39,6 +39,14 @@ test.describe("Devices List & Per-Device Views E2E", () => {
       "Download backup",
     );
     await expect(page.locator("#view-dashboard .columns > .column").first().locator("#card-device-quick-actions")).toBeVisible();
+    await expect(
+      page
+        .locator("#card-device-quick-actions")
+        .getByRole("slider", { name: "Built-in speaker volume" }),
+    ).toBeEnabled();
+    await expect(page.locator("#card-device-quick-actions")).toContainText(
+      "Controls this Device's built-in speaker (voice replies and local playback).",
+    );
     await expect(page.locator("#view-dashboard .columns > .column").nth(1).locator("#card-device-assignments")).toBeVisible();
     await expect(page.locator("#view-dashboard .columns > .column").nth(1).locator("#card-device-timers-alarms")).toBeVisible();
 
@@ -214,7 +222,7 @@ test.describe("Devices List & Per-Device Views E2E", () => {
     await expect(page.locator("#cfg-sync_device_area")).toHaveCount(0);
     await expect(page.locator("#cfg-area_handoff")).toBeVisible();
     await expect(
-      page.locator("#card-device-sound").getByRole("slider", { name: "Speaker volume" }),
+      page.locator("#card-device-sound").getByRole("slider", { name: "Built-in speaker volume" }),
     ).toBeEnabled();
 
     // Navigate to Power -> Bedtime mode card + Do not disturb & notifications card
@@ -460,7 +468,7 @@ test.describe("Devices List & Per-Device Views E2E", () => {
     expect(speakerlessOpts[0]?.value).toBe("");
     expect(speakerlessOpts[0]?.text).toContain("Active Area speaker (automatic)");
     await expect(
-      page.locator("#card-device-sound").getByRole("slider", { name: "Speaker volume" }),
+      page.locator("#card-device-sound").getByRole("slider", { name: "Built-in speaker volume" }),
     ).toHaveCount(0);
     expect(pageErrors).toEqual([]);
   });

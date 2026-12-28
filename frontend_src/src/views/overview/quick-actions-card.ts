@@ -61,6 +61,23 @@ function localizedQuickActionLabel(store: StudioStore, cmd: string, fallback: st
   }
 }
 
+function resolveExternalMusicSpeakerLabel(
+  store: StudioStore,
+  defaultSpkId: string,
+): string {
+  const friendlyRaw = store.hass?.states?.[defaultSpkId]?.attributes?.friendly_name;
+  const friendly = typeof friendlyRaw === "string" ? friendlyRaw.trim() : "";
+  if (friendly) return friendly;
+  const catName =
+    (store.state?.catalog?.ma_speakers || []).find((s) => s.id === defaultSpkId)?.name || "";
+  const idSuffix = ` (${defaultSpkId})`;
+  if (catName.endsWith(idSuffix)) {
+    const stripped = catName.slice(0, -idSuffix.length).trim();
+    if (stripped) return stripped;
+  }
+  return catName.trim() || defaultSpkId;
+}
+
 export function renderOverviewQuickActionsCard(
   store: StudioStore,
   opts: {
@@ -71,6 +88,8 @@ export function renderOverviewQuickActionsCard(
   const { isBleOnly, isOffline } = opts;
   if (isBleOnly) return nothing;
   const data = store.state;
+  const cfg = data?.config || {};
+  const live = data?.live || {};
 
   const sectionActionItems = store.entity.getSectionItems("actions");
   const sectionButtons = sectionActionItems.filter((it) => it.domain === "button");
@@ -103,13 +122,23 @@ export function renderOverviewQuickActionsCard(
   const restartButton =
     allQuickActionButtons.find((b) => canonicalActionCommand(b) === "restart") || null;
 
+  const speakerVolId = data?.speaker_volume?.entity_id || "";
   const otherQuickItemsRaw = sectionActionItems.filter((it) => it.domain !== "button");
   if (
     data?.speaker_volume &&
-    !otherQuickItemsRaw.some((it) => it.entity_id === data.speaker_volume?.entity_id)
+    !otherQuickItemsRaw.some((it) => it.entity_id === speakerVolId)
   ) {
     otherQuickItemsRaw.push(data.speaker_volume);
   }
+  const localSpkId = String(live.local_speaker || speakerVolId).trim();
+  const defaultSpkId = String(cfg.default_speaker || "").trim();
+  const isExternalMusicSpeaker = Boolean(defaultSpkId && defaultSpkId !== localSpkId);
+  const speakerVolumeDesc = isExternalMusicSpeaker
+    ? store.t("dev_overview.speaker_volume_desc_remote", {
+        speaker: resolveExternalMusicSpeakerLabel(store, defaultSpkId),
+      })
+    : store.t("dev_overview.speaker_volume_desc");
+
   const dndPref = store.entity.getPref("do_not_disturb");
   const otherQuickItems = isOffline
     ? otherQuickItemsRaw.map((it) => ({ ...it, state: "unavailable" }))
@@ -132,7 +161,13 @@ export function renderOverviewQuickActionsCard(
     body: hasQuickControls
       ? html`${renderQuickActionGrid(store, harmlessQuickButtons, isOffline)}
           ${dndPref ? renderPrefControlRow(store, dndPref) : nothing}
-          ${otherQuickItems.map((it) => renderDeviceEntityRow(store, it))}
+          ${otherQuickItems.map((it) =>
+            renderDeviceEntityRow(
+              store,
+              it,
+              speakerVolId && it.entity_id === speakerVolId ? speakerVolumeDesc : undefined,
+            ),
+          )}
           ${restartButton
             ? renderSettingsRow({
                 id: "row-restart-device",
