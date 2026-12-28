@@ -1,8 +1,9 @@
 /**
- * Device Overview View (`dashboard`, `D-003`, `D-014`, `D-029`, `D-030`, `D-048`, `D-066`).
+ * Device Overview View (`dashboard`, `D-003`, `D-014`, `D-029`, `D-030`, `D-048`, `D-066`, `D-109`).
  *
- * Composes `views/overview/{status-card,quick-actions-card,assignments-card,timers-alarms-card}.ts`
- * inside the canonical two-column `.columns > .column` layout (`D-014`).
+ * Full-width top `Status` bar above the canonical two-column `.columns > .column` layout (`D-014`):
+ * - Displays: Column 1 `Quick actions`; Column 2 `Assignments` + `Timers & alarms` (+ rare extras).
+ * - BLE tags: Column 1 `Assignments`; Column 2 `Nearby proxies` (live BLE sightings).
  */
 
 import {
@@ -15,6 +16,7 @@ import { html, nothing, type TemplateResult } from "../lib/lit.js";
 import type { StudioStore } from "../state/store.js";
 import { issueMessage } from "../utils/format.js";
 import { renderOverviewAssignmentsCard } from "./overview/assignments-card.js";
+import { renderOverviewBleProxiesCard } from "./overview/ble-proxies-card.js";
 import { renderOverviewQuickActionsCard } from "./overview/quick-actions-card.js";
 import { renderOverviewStatusCard } from "./overview/status-card.js";
 import { renderOverviewTimersAlarmsCard } from "./overview/timers-alarms-card.js";
@@ -87,29 +89,39 @@ export function renderDeviceOverviewView(store: StudioStore): TemplateResult {
         </div>`
       : nothing}
 
+    ${renderOverviewStatusCard(store, {
+      curDevEntry,
+      winRow,
+      isBleOnly,
+      hasOpenInHa,
+    })}
+
     <div class="columns">
       <div class="column">
-        ${renderOverviewStatusCard(store, {
-          curDevEntry,
-          winRow,
-          isBleOnly,
-          hasOpenInHa,
-        })}
-        ${renderOverviewQuickActionsCard(store, {
-          isBleOnly,
-          isOffline,
-        })}
+        ${isBleOnly
+          ? renderOverviewAssignmentsCard(store, {
+              curDevEntry,
+              isBleOnly,
+            })
+          : renderOverviewQuickActionsCard(store, {
+              isBleOnly,
+              isOffline,
+            })}
       </div>
 
       <div class="column">
-        ${renderOverviewAssignmentsCard(store, {
-          curDevEntry,
-          isBleOnly,
-        })}
-        ${renderOverviewTimersAlarmsCard(store, {
-          isBleOnly,
-          isOffline,
-        })}
+        ${isBleOnly
+          ? renderOverviewBleProxiesCard(store, {
+              curDevEntry,
+            })
+          : html`${renderOverviewAssignmentsCard(store, {
+                curDevEntry,
+                isBleOnly,
+              })}
+              ${renderOverviewTimersAlarmsCard(store, {
+                isBleOnly,
+                isOffline,
+              })}`}
         ${otherSensorItems.length
           ? renderCard({
               title: store.t("card.sensors_controls"),

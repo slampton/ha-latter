@@ -158,20 +158,16 @@ export const DATA_STYLES = css`
 
   .status-tiles {
     display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-columns: repeat(4, minmax(0, 1fr));
     gap: var(--studio-space-2);
   }
-  .status-tiles.status-tiles-wide {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-  }
   @container (max-width: 680px) {
-    .status-tiles.status-tiles-wide {
+    .status-tiles {
       grid-template-columns: repeat(2, minmax(0, 1fr));
     }
   }
   @container (max-width: 260px) {
-    .status-tiles,
-    .status-tiles.status-tiles-wide {
+    .status-tiles {
       grid-template-columns: minmax(0, 1fr);
     }
   }
@@ -346,6 +342,49 @@ export const DATA_STYLES = css`
     gap: var(--studio-space-2);
     padding-block-start: var(--studio-space-1);
   }
+
+  .ble-proxy-row {
+    display: flex;
+    flex-direction: column;
+    gap: var(--studio-space-1);
+    padding-block: var(--studio-space-3);
+    padding-inline: var(--studio-space-4);
+    border: 1px solid var(--studio-divider);
+    border-radius: var(--studio-radius-control);
+    background: var(--studio-input-bg);
+  }
+  .ble-proxy-row-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: var(--studio-space-2);
+  }
+  .ble-proxy-row-title {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--studio-space-2);
+    min-inline-size: 0;
+    font-size:var(--studio-font-body);
+    font-weight: var(--studio-weight-medium);
+    line-height: var(--studio-line-height-condensed);
+  }
+  .ble-proxy-row-title > .status-dot {
+    margin-inline-end: 0;
+    flex-shrink: 0;
+  }
+  .ble-proxy-row-metric {
+    color: var(--studio-text-secondary);
+    font-size:var(--studio-font-secondary);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+  .ble-proxy-row-meta {
+    color: var(--studio-text-secondary);
+    font-size:var(--studio-font-secondary);
+    line-height: var(--studio-line-height-condensed);
+  }
+  .ble-proxy-row > .signal-track { margin-block-start: var(--studio-space-1); }
 
   /* >= 32px WCAG 2.2 AA pill targets & sortable pills */
   .pill-list {

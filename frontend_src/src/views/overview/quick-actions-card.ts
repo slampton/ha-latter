@@ -151,15 +151,5 @@ export function renderOverviewQuickActionsCard(
               })
             : nothing}`
       : html`<p class="empty-state">${store.t("dev_overview.empty_quick_actions")}</p>`,
-    footerActions: store.activeSubentryId
-      ? html`<button
-          type="button"
-          id="btn-overview-download-backup"
-          @click=${() => void store.tools.exportBackup(store.activeSubentryId)}
-          class="btn btn-text"
-        >
-          ${store.t("action.download_backup")}
-        </button>`
-      : nothing,
   });
 }

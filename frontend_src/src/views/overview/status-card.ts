@@ -53,6 +53,7 @@ export function renderOverviewStatusCard(
   const data = store.state;
   const cfg = data?.config || {};
   const live = data?.live || {};
+  const links = data?.links || {};
   const caps = data?.capabilities || {};
   const esp = data?.esphome;
 
@@ -230,9 +231,31 @@ export function renderOverviewStatusCard(
   return renderCard({
     id: "card-device-status",
     heading: html`<h2 class="card-title">${store.t("card.status")}</h2>`,
-    headerActions: html`<span id="st-status-chip" class=${statusChipClass}>
-      <span class=${statusDotClass} aria-hidden="true"></span>${statusLabel}
-    </span>`,
+    headerActions: html`${hasOpenInHa
+        ? html`<button
+            type="button"
+            id="btn-open-in-ha"
+            @click=${() => store.openDeviceInHa(isBleOnly)}
+            class="btn btn-text btn-compact"
+          >
+            ${!isBleOnly && links.esphome_device_id
+              ? store.t("action.open_esphome_device")
+              : store.t("action.open_device_page")}
+          </button>`
+        : nothing}
+      ${store.activeSubentryId
+        ? html`<button
+            type="button"
+            id="btn-overview-download-backup"
+            @click=${() => void store.tools.exportBackup(store.activeSubentryId)}
+            class="btn btn-text btn-compact"
+          >
+            ${store.t("action.download_backup")}
+          </button>`
+        : nothing}
+      <span id="st-status-chip" class=${statusChipClass}>
+        <span class=${statusDotClass} aria-hidden="true"></span>${statusLabel}
+      </span>`,
     contentClass: "stack",
     body: html`<div class="status-tiles">
       <button
@@ -339,16 +362,5 @@ export function renderOverviewStatusCard(
             <span class="status-tile-meta">${fwMeta}</span>
           </button>`}
     </div>`,
-    footerActions:
-      isBleOnly && hasOpenInHa
-        ? html`<button
-            type="button"
-            id="btn-open-in-ha"
-            @click=${() => store.openDeviceInHa(true)}
-            class="btn btn-text"
-          >
-            ${store.t("action.open_device_page")}
-          </button>`
-        : nothing,
   });
 }

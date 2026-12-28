@@ -33,6 +33,14 @@ test.describe("Devices List & Per-Device Views E2E", () => {
     await deskRow.locator("td").nth(2).click();
     await expect(page.locator("#view-dashboard")).toBeVisible();
     expect(new URL(page.url()).pathname).toBe("/latter/devices/sub_desk/overview");
+    await expect(page.locator("#view-dashboard > #card-device-status")).toBeVisible();
+    await expect(page.locator("#card-device-status #btn-open-in-ha")).toContainText("ESPHome device");
+    await expect(page.locator("#card-device-status #btn-overview-download-backup")).toContainText(
+      "Download backup",
+    );
+    await expect(page.locator("#view-dashboard .columns > .column").first().locator("#card-device-quick-actions")).toBeVisible();
+    await expect(page.locator("#view-dashboard .columns > .column").nth(1).locator("#card-device-assignments")).toBeVisible();
+    await expect(page.locator("#view-dashboard .columns > .column").nth(1).locator("#card-device-timers-alarms")).toBeVisible();
 
     // Return to Managed via sidebar back link and navigate via keyboard Enter on link
     await page.locator("#nav-scope-device .nav-back-btn").click();
@@ -367,6 +375,16 @@ test.describe("Devices List & Per-Device Views E2E", () => {
     await switcher.selectOption("sub_phone_alex");
     await expect(page.locator("#view-dashboard")).toBeVisible();
     expect(new URL(page.url()).pathname).toBe("/latter/devices/sub_phone_alex/overview");
+    await expect(page.locator("#view-dashboard > #card-device-status")).toBeVisible();
+    await expect(page.locator("#card-device-status #btn-open-in-ha")).toContainText("Device page");
+    await expect(page.locator("#card-device-status #btn-overview-download-backup")).toContainText(
+      "Download backup",
+    );
+    await expect(page.locator("#view-dashboard .columns > .column").first().locator("#card-device-assignments")).toBeVisible();
+    await expect(page.locator("#view-dashboard .columns > .column").nth(1).locator("#card-ble-nearby-proxies")).toBeVisible();
+    await expect(page.locator("#card-ble-nearby-proxies")).toContainText(
+      "No BLE proxies are currently hearing this Device.",
+    );
 
     // 2. BLE-only tracker (`ble_tag`) hides Display/Interface/Audio/Power tabs and renders BLE-tag Reset/Remove copy (`H17`)
     await expect(page.locator("#nav-scope-device a[data-view='display']")).toHaveCount(0);

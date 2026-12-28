@@ -1259,6 +1259,68 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
       live: { firmware_outdated: true },
     });
     assert.equal(renderFirmwareOutdatedBanner(bleStore), nothing);
+
+    // BLE tag Overview renders full-width Status + Assignments (Col 1) + Nearby proxies (Col 2) with sorting & >5 overflow drawer
+    const { store: bleProxiesStore } = createHeadlessStore({
+      subentry_id: "sub_ble_1",
+      config: { kind: "ble_tag", device_slug: "alex_phone", ble_category: "phone" },
+      links: { latter_device_id: "dev_latter_ble_1" },
+      system_devices: [
+        {
+          subentry_id: "sub_ble_1",
+          device_slug: "alex_phone",
+          title: "Alex's Phone",
+          model_label: "Mobile Phone",
+          area_id: "kitchen",
+          has_assigned_area: false,
+          area_label: "Roaming",
+          status_code: "online",
+          status_label: "Online",
+          is_online: true,
+          kind: "ble_tag",
+          ble_category: "phone",
+          has_battery: false,
+          has_imu: false,
+          is_roaming: true,
+          device_group: "",
+          device_remote_group: "",
+          device_group_name: "Phones",
+          assigned_person: "person.alex",
+          active_area_name: "Kitchen",
+          is_latter_native: false,
+          battery_level: null,
+          is_charging: false,
+          is_usb_connected: false,
+          wifi_rssi: null,
+          ip_address: "",
+          has_ble: true,
+          ble_tracked: true,
+          ble_survey_rows: [
+            { scanner_name: "Garage Proxy", area_id: "garage", area_name: "Garage", raw_rssi: -82, offset_db: 0, effective_rssi: -82, distance_m: 9.1, age_seconds: 20, is_fresh: false, is_winner: false },
+            { scanner_name: "Kitchen Proxy", area_id: "kitchen", area_name: "Kitchen", raw_rssi: -57, offset_db: 0, effective_rssi: -57, distance_m: 1.4, age_seconds: 2, is_fresh: true, is_winner: true },
+            { scanner_name: "Office Proxy", area_id: "office", area_name: "Office", raw_rssi: -68, offset_db: 0, effective_rssi: -68, distance_m: 3.2, age_seconds: 3, is_fresh: true, is_winner: false },
+            { scanner_name: "Hall Proxy", area_id: "hall", area_name: "Hallway", raw_rssi: -71, offset_db: 0, effective_rssi: -71, distance_m: 4.1, age_seconds: 4, is_fresh: true, is_winner: false },
+            { scanner_name: "Studio Proxy", area_id: "studio", area_name: "Studio", raw_rssi: -74, offset_db: 0, effective_rssi: -74, distance_m: 4.8, age_seconds: 5, is_fresh: true, is_winner: false },
+            { scanner_name: "Entry Proxy", area_id: "entry", area_name: "Entryway", raw_rssi: -77, offset_db: 0, effective_rssi: -77, distance_m: 6.0, age_seconds: 6, is_fresh: true, is_winner: false },
+          ],
+          ble_packets_seen: 42,
+          is_current: true,
+        },
+      ],
+    });
+    bleProxiesStore.activeSubentryId = "sub_ble_1";
+    const bleOvHtml = flattenTemplate(renderDeviceOverviewView(bleProxiesStore));
+    assert.ok(bleOvHtml.includes("card-device-status"));
+    assert.ok(bleOvHtml.includes("Device page"));
+    assert.ok(bleOvHtml.includes("Download backup"));
+    assert.ok(bleOvHtml.includes("card-device-assignments"));
+    assert.ok(bleOvHtml.includes("card-ble-nearby-proxies"));
+    assert.ok(bleOvHtml.includes("Closest"));
+    assert.ok(bleOvHtml.includes("Kitchen Proxy"));
+    assert.ok(bleOvHtml.includes("overview-more-proxies-drawer"));
+    assert.ok(bleOvHtml.includes("More proxies (1)"));
+    assert.ok(bleOvHtml.includes(" (stale)"));
+    assert.ok(bleOvHtml.indexOf("Kitchen") < bleOvHtml.indexOf("Office"));
   });
 
   it("wires 3-way glass_style across Display view, Group baselines, Batch controls, and capability gates", async () => {

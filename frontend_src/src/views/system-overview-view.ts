@@ -616,7 +616,7 @@ export function renderSystemOverviewView(store: StudioStore): TemplateResult {
           <span class=${sysDotClass} aria-hidden="true"></span>${sysStatusLabel}
         </span>`,
       contentClass: "stack",
-      body: html`<div class="status-tiles status-tiles-wide">
+      body: html`<div class="status-tiles">
         <button
           type="button"
           id="sys-tile-devices"

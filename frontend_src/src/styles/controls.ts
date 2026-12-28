@@ -404,6 +404,9 @@ export const CONTROL_STYLES = css`
     padding-block-end: 0;
     border-block-end: none;
   }
+  .quick-action-grid > .quick-action-btn:last-child:nth-child(odd) {
+    grid-column: 1 / -1;
+  }
   .quick-action-btn {
     justify-content: flex-start;
     gap: var(--studio-space-2);
