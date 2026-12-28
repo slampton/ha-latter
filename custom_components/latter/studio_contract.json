@@ -1,6 +1,6 @@
 {
   "studio_contract": {
-    "studio_rev": 88,
+    "studio_rev": 89,
     "admin_ui_only_commands": [
       "set_security_pin",
       "rotate_signing_key",
@@ -27,6 +27,7 @@
       "set_ble_scanner_offset",
       "set_area_fusion",
       "set_area_illuminance",
+      "set_area_climate",
       "calibrate_area_illuminance",
       "capture_ble_area_signature",
       "clear_ble_area_signature",
@@ -50,6 +51,7 @@
       "delete_photo_collection",
       "update_photo_metadata",
       "bulk_update_photos",
+      "browse_photo_library",
       "browse_media_folder",
       "import_media_photos",
       "save_system_config",
@@ -117,7 +119,11 @@
     "illuminance_bright_lux_min": 1.0,
     "illuminance_bright_lux_max": 100000.0,
     "half_step_volume_entities_max": 128,
-    "persisted_matched_ble_addresses_max": 8
+    "persisted_matched_ble_addresses_max": 8,
+    "camera_audio_streams_max": 4,
+    "camera_stream_subscribers_max": 32,
+    "camera_stream_subscribers_per_device_max": 2,
+    "photo_library_page_size_max": 72
   },
   "ha_services": {
     "notify": {

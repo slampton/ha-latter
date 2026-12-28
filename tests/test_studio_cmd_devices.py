@@ -25,7 +25,7 @@ async def test_studio_rev_mismatch_on_all_read_and_mutation_endpoints(
     hass: Any, setup_latter_hub: Any
 ) -> None:
     """Verify mandatory studio_rev schema validation, non-admin rejection, and studio_rev_mismatch on all 9 WS endpoints."""
-    assert STUDIO_REV == 88
+    assert STUDIO_REV == 89
     entry, _sys_obj, coord = await setup_latter_hub(hass)
     ensure_area(hass, "Living Room", area_id="living_room")
 
@@ -487,10 +487,11 @@ async def test_save_device_config_group_change_plus_explicit_writes_once(
     assert payload["device_config_rev"] == orig_rev + 1
     assert "system_config_rev" in payload
     assert "system_controls" in payload
-    assert "wallpapers" in payload
+    assert "device_photo_previews" in payload
     for omitted in (
         "discovered_ble_devices",
         "system_wallpapers",
+        "wallpapers",
         "photo_collections",
         "ble_area_signatures",
         "discovered_latter_devices",

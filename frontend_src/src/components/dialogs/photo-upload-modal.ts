@@ -449,7 +449,7 @@ function paintStudioCropCanvasesNow(
   // 2. Photo Editor crop canvas
   if (store.photoEditModal.open && store.photoEditModal.photoId) {
     const modal = store.photoEditModal;
-    const photo = (store.state?.system_wallpapers || []).find((p) => p.id === modal.photoId);
+    const photo = modal.photo ?? store.photoKnownMetaCache.get(modal.photoId) ?? null;
     const editCanvas = renderRoot.getElementById(
       "latter-edit-crop-canvas",
     ) as HTMLCanvasElement | null;
@@ -457,9 +457,10 @@ function paintStudioCropCanvasesNow(
       const srcUrl = photo.orig_url || photo.thumb_url || "";
       const preview = getOrLoadPhotoPreview(srcUrl, () => {
         if (!store.photoEditModal.open || !store.host.isConnected) return;
-        const curPhoto = (store.state?.system_wallpapers || []).find(
-          (p) => p.id === store.photoEditModal.photoId,
-        );
+        const curPhoto =
+          store.photoEditModal.photo ??
+          store.photoKnownMetaCache.get(store.photoEditModal.photoId) ??
+          null;
         const curUrl = curPhoto?.orig_url || curPhoto?.thumb_url || "";
         if (curUrl === srcUrl) {
           scheduleCropCanvasPaint(renderRoot, store, true);
@@ -1223,7 +1224,7 @@ export function renderPhotoEditDialog(store: StudioStore): TemplateResult {
     </dialog>`;
   }
 
-  const photo = (store.state?.system_wallpapers || []).find((p) => p.id === modal.photoId);
+  const photo = modal.photo ?? store.photoKnownMetaCache.get(modal.photoId) ?? null;
   const vanished = !photo;
   const uploaded = photo ? isPhotoUploaded(photo) : false;
   const collections = store.state?.photo_collections || [];

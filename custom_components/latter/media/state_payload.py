@@ -68,7 +68,7 @@ _HA_FEATURE_NEXT_TRACK: Final[int] = 32
 _HA_FEATURE_SHUFFLE_SET: Final[int] = 32768
 _HA_FEATURE_REPEAT_SET: Final[int] = 262144
 _HA_FEATURE_GROUPING: Final[int] = 524288
-_CACHE_TTL_S: Final[float] = 0.15
+_CACHE_TTL_S: Final[float] = 15.0
 _MAX_QUEUE_U16: Final[int] = 65535
 _CAPS_MASK_U16: Final[int] = 0xFFFF
 

@@ -23,6 +23,7 @@ import {
   requestClearBleAreaSignatureOp,
   selectBleCalibrateAreaOp,
   selectBleSurveyDeviceOp,
+  setAreaClimateOp,
   setAreaFusionOp,
   setAreaIlluminanceOp,
   setBleScannerOffsetOp,
@@ -609,6 +610,12 @@ export class GroupsController implements GroupsControllerContract, IlluminanceCa
     update: { entity_id?: string; dark_lux?: number; bright_lux?: number },
   ): Promise<void> {
     await setAreaIlluminanceOp(this.store, areaId, update);
+  }
+  async setAreaClimate(
+    areaId: string,
+    update: { temperature_entity?: string; humidity_entity?: string },
+  ): Promise<void> {
+    await setAreaClimateOp(this.store, areaId, update);
   }
   async calibrateAreaIlluminance(areaId?: string): Promise<void> {
     await calibrateAreaIlluminanceOp(this.store, this, areaId);

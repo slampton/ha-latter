@@ -19,12 +19,10 @@ import {
 } from "../constants.js";
 import { focusSafe, html, live, nothing, repeat, type TemplateResult } from "../lib/lit.js";
 import {
-  filterLibraryPhotos,
   isPhotoDynamic,
   isPhotoUploaded,
 } from "../state/photo-ops.js";
 import type { StudioStore } from "../state/store.js";
-import type { PhotoItem } from "../types.js";
 import { fmtNumber } from "../utils/format.js";
 
 const ICON_EDIT =
@@ -70,7 +68,7 @@ function schedulePhotosSearchDebounce(store: StudioStore, rawQuery: string): voi
     entry.committedQuery = store.photosSearch;
     store.cancelTransientTimer("photos_search");
     if (store.host.isConnected !== false) {
-      store.host.requestUpdate();
+      void store.entity.loadPhotosPage(true);
     }
   }, PHOTOS_SEARCH_DEBOUNCE_MS);
   store.registerTransientTimer("photos_search", () => {
@@ -80,25 +78,8 @@ function schedulePhotosSearchDebounce(store: StudioStore, rawQuery: string): voi
 
 export function renderSystemPhotosView(store: StudioStore): TemplateResult {
   const data = store.state;
-  const allPhotos = data?.system_wallpapers || [];
   const collections = data?.photo_collections || [];
   const collectionNameMap = new Map(collections.map((c) => [c.id, c.name]));
-
-  const photoById = new Map<string, PhotoItem>();
-  let defaultsCount = 0;
-  let uploadedCount = 0;
-  let uncategorizedCount = 0;
-  for (const p of allPhotos) {
-    photoById.set(p.id, p);
-    if (isPhotoUploaded(p)) {
-      uploadedCount += 1;
-      if ((p.collections || []).length === 0) {
-        uncategorizedCount += 1;
-      }
-    } else {
-      defaultsCount += 1;
-    }
-  }
 
   const activeFilter =
     store.photosFilterCollection === VIRTUAL_COLLECTION_ALL ||
@@ -116,18 +97,39 @@ export function renderSystemPhotosView(store: StudioStore): TemplateResult {
     searchEntry.committedQuery = store.photosSearch;
   }
 
-  const filtered = filterLibraryPhotos(allPhotos, activeFilter, activePhotosSearch);
-  const totalFiltered = filtered.length;
-  const totalPages = Math.max(1, Math.ceil(totalFiltered / PHOTO_LIBRARY_PAGE_SIZE));
-  const currentPage = Math.min(Math.max(1, store.photosPage || 1), totalPages);
+  const desiredQueryKey = `${activeFilter}|${activePhotosSearch.trim()}|${Math.max(1, store.photosPage || 1)}|${data?.wallpaper_token ?? 0}`;
+  if (
+    store.ws.hass &&
+    !store.photosPageLoading &&
+    !store.photosPageError &&
+    store.photosPageQueryKey !== desiredQueryKey &&
+    (!searchEntry || searchEntry.timer === null)
+  ) {
+    queueMicrotask(() => {
+      if (store.currentScope === "system" && store.currentViewId === "photos") {
+        void store.entity.loadPhotosPage();
+      }
+    });
+  }
+
+  const pageData = store.photosPageData;
+  const counts = pageData?.counts || data?.photo_library_counts || {};
+  const allCount = Number(counts[VIRTUAL_COLLECTION_ALL] ?? 0);
+  const defaultsCount = Number(counts[VIRTUAL_COLLECTION_DEFAULTS] ?? 0);
+  const uploadedCount = Number(counts[VIRTUAL_COLLECTION_UPLOADS] ?? 0);
+  const uncategorizedCount = Number(counts[VIRTUAL_COLLECTION_UNCATEGORIZED] ?? 0);
+
+  const pageItems = pageData?.items || [];
+  const totalFiltered = pageData?.total ?? pageItems.length;
+  const totalPages = Math.max(1, pageData?.total_pages ?? Math.ceil(totalFiltered / PHOTO_LIBRARY_PAGE_SIZE));
+  const currentPage = Math.min(Math.max(1, pageData?.page ?? (store.photosPage || 1)), totalPages);
   const startIdx = (currentPage - 1) * PHOTO_LIBRARY_PAGE_SIZE;
-  const pageItems = filtered.slice(startIdx, startIdx + PHOTO_LIBRARY_PAGE_SIZE);
 
   const selectedCount = store.photosSelectedIds.size;
   let deletableSelectedCount = 0;
   for (const id of store.photosSelectedIds) {
-    const item = photoById.get(id);
-    if (item && isPhotoUploaded(item)) {
+    const item = store.photoKnownMetaCache.get(id);
+    if (item ? isPhotoUploaded(item) : id.startsWith("photo:")) {
       deletableSelectedCount += 1;
     }
   }
@@ -135,7 +137,7 @@ export function renderSystemPhotosView(store: StudioStore): TemplateResult {
   const setFilter = (nextFilter: string): void => {
     store.photosFilterCollection = nextFilter;
     store.photosPage = 1;
-    store.host.requestUpdate();
+    void store.entity.loadPhotosPage(true);
   };
 
   const toggleSelectPhoto = (photoId: string): void => {
@@ -148,7 +150,7 @@ export function renderSystemPhotosView(store: StudioStore): TemplateResult {
   };
 
   const virtualChips: ReadonlyArray<{ id: string; label: string; count: number }> = [
-    { id: VIRTUAL_COLLECTION_ALL, label: store.t("photos.filter_all"), count: allPhotos.length },
+    { id: VIRTUAL_COLLECTION_ALL, label: store.t("photos.filter_all"), count: allCount },
     {
       id: VIRTUAL_COLLECTION_DEFAULTS,
       label: store.t("photos.filter_defaults"),
@@ -505,10 +507,25 @@ export function renderSystemPhotosView(store: StudioStore): TemplateResult {
             </div>`
           : nothing}
 
+        ${store.photosPageError
+          ? html`<div role="alert" class="alert alert-error">
+              <div class="alert-body"><span>${store.photosPageError}</span></div>
+              <button
+                type="button"
+                @click=${() => void store.entity.loadPhotosPage(true)}
+                class="btn btn-secondary btn-compact"
+              >
+                ${store.t("shell.retry")}
+              </button>
+            </div>`
+          : nothing}
+
         <div id="photos-grid" class="photo-grid">
-          ${pageItems.length === 0
-            ? html`<p class="empty-state">${store.t("photos.empty_library")}</p>`
-            : repeat(
+          ${store.photosPageLoading && pageItems.length === 0
+            ? html`<p class="loading-state">${store.t("shell.loading")}</p>`
+            : pageItems.length === 0
+              ? html`<p class="empty-state">${store.t("photos.empty_library")}</p>`
+              : repeat(
                 pageItems,
                 (p) => p.id,
                 (photo) => {
@@ -601,10 +618,10 @@ export function renderSystemPhotosView(store: StudioStore): TemplateResult {
                 <button
                   type="button"
                   id="btn-photos-prev-page"
-                  ?disabled=${currentPage <= 1}
+                  ?disabled=${currentPage <= 1 || store.photosPageLoading}
                   @click=${() => {
                     store.photosPage = Math.max(1, currentPage - 1);
-                    store.host.requestUpdate();
+                    void store.entity.loadPhotosPage(true);
                   }}
                   class="btn btn-secondary btn-compact"
                 >
@@ -613,10 +630,10 @@ export function renderSystemPhotosView(store: StudioStore): TemplateResult {
                 <button
                   type="button"
                   id="btn-photos-next-page"
-                  ?disabled=${currentPage >= totalPages}
+                  ?disabled=${currentPage >= totalPages || store.photosPageLoading}
                   @click=${() => {
                     store.photosPage = Math.min(totalPages, currentPage + 1);
-                    store.host.requestUpdate();
+                    void store.entity.loadPhotosPage(true);
                   }}
                   class="btn btn-secondary btn-compact"
                 >

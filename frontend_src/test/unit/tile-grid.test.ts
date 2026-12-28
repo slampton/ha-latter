@@ -93,9 +93,7 @@ function createPinnedStoreHarness() {
     issues: [],
     ble_proxy_count: 0,
     discovered_ble_devices: [],
-    system_wallpapers: [],
     esphome: {},
-    wallpapers: [],
     system_devices: [
       {
         subentry_id: "sub_desk",

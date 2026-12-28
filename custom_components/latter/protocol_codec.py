@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping, Sequence
 from datetime import UTC, date, datetime, timedelta
 import hashlib
+import logging
 import math
 import re
 import secrets
@@ -103,6 +104,33 @@ _DOMAIN_FIELD_COUNTS: Final[dict[str, int]] = {
     if isinstance(spec, Mapping)
 }
 _UNESCAPE_MAP: Final[dict[str, str]] = {"\\": "\\", "p": "|", "s": ";"}
+
+_LOGGER = logging.getLogger(__name__)
+_PROTO_TRUNCATION_COUNTS: dict[str, int] = {}
+
+
+def record_proto_truncation(context: str, dropped_count: int = 1) -> None:
+    """Record clipped Protocol v1 records and emit a deduplicated first-occurrence warning."""
+    dropped = max(1, int(dropped_count))
+    key = str(context or "proto_records").strip() or "proto_records"
+    prev = _PROTO_TRUNCATION_COUNTS.get(key, 0)
+    _PROTO_TRUNCATION_COUNTS[key] = prev + dropped
+    if prev == 0:
+        _LOGGER.warning(
+            "Protocol v1 cap clipped %d record(s) in %s (further clips counted in Diagnostics)",
+            dropped,
+            key,
+        )
+
+
+def get_proto_truncation_stats() -> dict[str, int]:
+    """Return non-zero Protocol v1 record truncation counts keyed by domain/field context."""
+    return {k: v for k, v in sorted(_PROTO_TRUNCATION_COUNTS.items()) if v > 0}
+
+
+def reset_proto_truncation_stats() -> None:
+    """Clear accumulated Protocol v1 truncation counters (used by tests)."""
+    _PROTO_TRUNCATION_COUNTS.clear()
 
 
 def parse_opt_bool(val: object) -> bool | None:
@@ -285,14 +313,27 @@ def encode_proto_records(records: Iterable[Sequence[object]]) -> str:
 
 
 def build_proto_records(
-    rows: Iterable[Sequence[object]], caps: Sequence[int | None], max_records: int
+    rows: Iterable[Sequence[object]],
+    caps: Sequence[int | None],
+    max_records: int,
+    *,
+    context: str = "",
 ) -> ProtoRecords:
     """Return up to `max_records` sanitized records; `caps[i]` caps subfield `i` (`None` = uncapped)."""
     out: list[tuple[str, ...]] = []
+    dropped = 0
     for row in rows:
         if len(out) >= max_records:
-            break
-        out.append(tuple(sanitize_proto_subfield(val, cap) for val, cap in zip(row, caps, strict=True)))
+            dropped += 1
+            continue
+        out.append(
+            tuple(
+                sanitize_proto_subfield(val, cap)
+                for val, cap in zip(row, caps, strict=True)
+            )
+        )
+    if dropped > 0:
+        record_proto_truncation(context or "proto_records", dropped)
     return ProtoRecords.from_sanitized(out)
 
 
@@ -347,13 +388,28 @@ def thermostat_records(thermostats: Iterable[Mapping[str, Any]]) -> ProtoRecords
         )
         for t in thermostats
     )
-    return build_proto_records(rows, (None, HUB_ENTITY_NAME_MAX, None, HUB_ENTITY_STATE_MAX, None, None, None), THERMOSTATS_MAX_RECORDS)
+    return build_proto_records(
+        rows,
+        (None, HUB_ENTITY_NAME_MAX, None, HUB_ENTITY_STATE_MAX, None, None, None),
+        THERMOSTATS_MAX_RECORDS,
+        context="home_hub.thermostats",
+    )
 
 
-def entry_records(entries: Iterable[Mapping[str, Any]], max_records: int) -> ProtoRecords:
+def entry_records(
+    entries: Iterable[Mapping[str, Any]],
+    max_records: int,
+    *,
+    context: str = "home_hub.entries",
+) -> ProtoRecords:
     """Records for configured Home Hub locks or garage doors (`entity_id|name|area_id|state`)."""
     rows = ((e.get("entity_id"), e.get("name"), e.get("area_id"), e.get("state")) for e in entries)
-    return build_proto_records(rows, (None, HUB_ENTITY_NAME_MAX, None, HUB_ENTITY_STATE_MAX), max_records)
+    return build_proto_records(
+        rows,
+        (None, HUB_ENTITY_NAME_MAX, None, HUB_ENTITY_STATE_MAX),
+        max_records,
+        context=context,
+    )
 
 
 def vacuum_records(vacuums: Iterable[Mapping[str, Any]]) -> ProtoRecords:
@@ -362,7 +418,12 @@ def vacuum_records(vacuums: Iterable[Mapping[str, Any]]) -> ProtoRecords:
         (v.get("entity_id"), v.get("name"), v.get("area_id"), v.get("state"), _int_or_zero(v.get("caps")))
         for v in vacuums
     )
-    return build_proto_records(rows, (None, HUB_ENTITY_NAME_MAX, None, HUB_ENTITY_STATE_MAX, None), VACUUMS_MAX_RECORDS)
+    return build_proto_records(
+        rows,
+        (None, HUB_ENTITY_NAME_MAX, None, HUB_ENTITY_STATE_MAX, None),
+        VACUUMS_MAX_RECORDS,
+        context="home_hub.vacuums",
+    )
 
 
 def area_climate_records(climates: Iterable[Mapping[str, Any]]) -> ProtoRecords:
@@ -374,7 +435,12 @@ def area_climate_records(climates: Iterable[Mapping[str, Any]]) -> ProtoRecords:
         )
         for c in climates
     )
-    return build_proto_records(rows, (None, HUB_ENTITY_NAME_MAX, HUB_ENTITY_STATE_MAX, None, None, None), AREA_CLIMATES_MAX_RECORDS)
+    return build_proto_records(
+        rows,
+        (None, HUB_ENTITY_NAME_MAX, HUB_ENTITY_STATE_MAX, None, None, None),
+        AREA_CLIMATES_MAX_RECORDS,
+        context="area_context.climates",
+    )
 
 
 def camera_records(cameras: Iterable[Mapping[str, Any]]) -> ProtoRecords:
@@ -383,7 +449,12 @@ def camera_records(cameras: Iterable[Mapping[str, Any]]) -> ProtoRecords:
         (c.get("entity_id"), c.get("name"), c.get("area_id"), _int_or_zero(c.get("caps")), c.get("unlock_entity") or "")
         for c in cameras
     )
-    return build_proto_records(rows, (None, CAMERA_NAME_MAX, None, None, None), CAMERAS_MAX_RECORDS)
+    return build_proto_records(
+        rows,
+        (None, CAMERA_NAME_MAX, None, None, None),
+        CAMERAS_MAX_RECORDS,
+        context="cameras.summary",
+    )
 
 
 def broadcast_phrase_records(phrases: Iterable[object]) -> ProtoRecords:
@@ -395,9 +466,12 @@ def broadcast_phrase_records(phrases: Iterable[object]) -> ProtoRecords:
         if clean and clean not in seen:
             seen.add(clean)
             rows.append((clean,))
-            if len(rows) >= BROADCAST_PHRASES_MAX_RECORDS:
-                break
-    return build_proto_records(rows, (BROADCAST_PHRASE_MAX_LEN,), BROADCAST_PHRASES_MAX_RECORDS)
+    return build_proto_records(
+        rows,
+        (BROADCAST_PHRASE_MAX_LEN,),
+        BROADCAST_PHRASES_MAX_RECORDS,
+        context="home_hub.broadcast_phrases",
+    )
 
 
 def doorbell_reply_phrase_records(phrases: Iterable[object]) -> ProtoRecords:
@@ -409,10 +483,11 @@ def doorbell_reply_phrase_records(phrases: Iterable[object]) -> ProtoRecords:
         if clean and clean not in seen:
             seen.add(clean)
             rows.append((clean,))
-            if len(rows) >= DOORBELL_REPLY_PHRASES_MAX_RECORDS:
-                break
     return build_proto_records(
-        rows, (DOORBELL_REPLY_PHRASE_MAX_LEN,), DOORBELL_REPLY_PHRASES_MAX_RECORDS
+        rows,
+        (DOORBELL_REPLY_PHRASE_MAX_LEN,),
+        DOORBELL_REPLY_PHRASES_MAX_RECORDS,
+        context="cameras.doorbell_reply_phrases",
     )
 
 
@@ -425,7 +500,12 @@ def remote_slot_records(slots: Iterable[Mapping[str, Any]]) -> ProtoRecords:
         if kind not in REMOTE_KINDS:
             raise ValueError(f"A remote slot needs a remote or media_player entity, got {entity_id!r}")
         rows.append((int(s["index"]), s.get("label"), entity_id, kind, s.get("area_id"), s.get("state")))
-    return build_proto_records(rows, (None, REMOTE_LABEL_MAX, None, None, None, None), REMOTE_MAX_RECORDS)
+    return build_proto_records(
+        rows,
+        (None, REMOTE_LABEL_MAX, None, None, None, None),
+        REMOTE_MAX_RECORDS,
+        context="remote_config.slots",
+    )
 
 
 def forecast_records(days: Iterable[Mapping[str, Any]]) -> ProtoRecords:
@@ -434,7 +514,12 @@ def forecast_records(days: Iterable[Mapping[str, Any]]) -> ProtoRecords:
         (d.get("day"), d.get("condition"), _whole_number(d.get("high")), _whole_number(d.get("low")))
         for d in days
     )
-    return build_proto_records(rows, (3, FORECAST_COND_MAX, None, None), FORECAST_MAX_RECORDS)
+    return build_proto_records(
+        rows,
+        (3, FORECAST_COND_MAX, None, None),
+        FORECAST_MAX_RECORDS,
+        context="weather_forecast.days",
+    )
 
 
 def normalize_temp_unit(unit: object) -> str:
@@ -557,9 +642,11 @@ def calendar_time_label(local_start: datetime, today: date, all_day: bool) -> st
 def calendar_agenda_records(events: Iterable[Mapping[str, Any]], today: date) -> ProtoRecords:
     """Return `calendar_agenda.summary` records for events already sorted by start."""
     out: list[tuple[str, str, str, str]] = []
+    dropped = 0
     for ev in events:
         if len(out) >= CALENDAR_MAX_RECORDS:
-            break
+            dropped += 1
+            continue
         all_day = bool(ev.get("all_day"))
         out.append(
             (
@@ -569,6 +656,8 @@ def calendar_agenda_records(events: Iterable[Mapping[str, Any]], today: date) ->
                 "1" if all_day else "0",
             )
         )
+    if dropped > 0:
+        record_proto_truncation("calendar_agenda.summary", dropped)
     return ProtoRecords.from_sanitized(out)
 
 
@@ -576,8 +665,6 @@ def calendar_sources_records(sources: Iterable[Mapping[str, Any]]) -> ProtoRecor
     """Records for configured/discovered calendars (`entity_id|label|color_idx|can_create|can_delete`)."""
     rows: list[tuple[object, ...]] = []
     for idx, src in enumerate(sources):
-        if idx >= CALENDAR_SOURCES_MAX:
-            break
         ent_id = str(src.get("entity_id") or "").strip()
         if not ent_id:
             continue
@@ -587,20 +674,29 @@ def calendar_sources_records(sources: Iterable[Mapping[str, Any]]) -> ProtoRecor
         can_create = "1" if bool(src.get("can_create", False)) else "0"
         can_delete = "1" if bool(src.get("can_delete", False)) else "0"
         rows.append((ent_id, label, str(color_idx), can_create, can_delete))
-    return build_proto_records(rows, (None, CALENDAR_SOURCE_LABEL_MAX, 1, 1, 1), CALENDAR_SOURCES_MAX)
+    return build_proto_records(
+        rows,
+        (None, CALENDAR_SOURCE_LABEL_MAX, 1, 1, 1),
+        CALENDAR_SOURCES_MAX,
+        context="calendar_agenda.sources",
+    )
 
 
 def calendar_locations_records(locations: Iterable[object]) -> ProtoRecords:
     """Single-subfield `0x1E`-joined location suggestions (`zone.*` friendly names + recent locations)."""
     rows: list[tuple[str]] = []
     seen: set[str] = set()
+    dropped = 0
     for raw in locations:
         clean = sanitize_proto_subfield(raw, CALENDAR_LOCATION_ITEM_MAX)
         if clean and (key := clean.lower()) not in seen:
             seen.add(key)
-            rows.append((clean,))
             if len(rows) >= CALENDAR_LOCATIONS_MAX:
-                break
+                dropped += 1
+                continue
+            rows.append((clean,))
+    if dropped > 0:
+        record_proto_truncation("calendar_agenda.locations", dropped)
     return ProtoRecords.from_sanitized(rows)
 
 
@@ -627,6 +723,10 @@ def pack_calendar_window_chunks(
 ) -> list[dict[str, Any]]:
     """Pack up to 128 structured calendar events into `latter_set_calendar_view` action chunk dicts."""
     eff_chunk_size = max(1, min(_MAX_CAL_CHUNK_SIZE, int(chunk_size)))
+    if len(events) > CALENDAR_WINDOW_MAX_EVENTS:
+        record_proto_truncation(
+            "calendar_window.events", len(events) - CALENDAR_WINDOW_MAX_EVENTS
+        )
     encoded_records: list[str] = []
     for ev in events[:CALENDAR_WINDOW_MAX_EVENTS]:
         start_ymd = _sanitize_window_field(ev.get("start_ymd"), 10)

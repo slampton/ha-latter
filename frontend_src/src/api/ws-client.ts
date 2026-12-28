@@ -20,6 +20,7 @@ import type {
   PhotoCollection,
   PhotoCrop,
   PhotoItem,
+  PhotoLibraryPageResult,
   StudioScope,
   StudioStatePayload,
 } from "../types.js";
@@ -74,7 +75,6 @@ export interface UploadWallpaperResult {
   wallpaper_token?: string;
   photo?: PhotoItem;
   photo_collections?: PhotoCollection[];
-  system_wallpapers?: PhotoItem[];
 }
 
 function withWsTimeout<T>(
@@ -177,6 +177,7 @@ export class StudioWsClient {
       includeLogs?: boolean;
       includeCatalog?: boolean;
       includeDiscoveredBle?: boolean;
+      includeControls?: boolean;
       skipInitialSections?: readonly string[];
     },
     onEvent: (payload: unknown) => void,
@@ -199,6 +200,9 @@ export class StudioWsClient {
     }
     if (options.includeDiscoveredBle !== undefined) {
       msg.include_discovered_ble = Boolean(options.includeDiscoveredBle);
+    }
+    if (options.includeControls !== undefined) {
+      msg.include_controls = Boolean(options.includeControls);
     }
     if (options.skipInitialSections && options.skipInitialSections.length > 0) {
       msg.skip_initial_sections = [...options.skipInitialSections];
@@ -229,7 +233,10 @@ export class StudioWsClient {
   }
 
   async runSystemCommand(
-    cmd: Exclude<SystemWsCommand, "mint_camera_preview_url" | "browse_media_folder">,
+    cmd: Exclude<
+      SystemWsCommand,
+      "mint_camera_preview_url" | "browse_media_folder" | "browse_photo_library"
+    >,
     payload: Record<string, unknown> = {},
     selectedSubentryId?: string | null,
   ): Promise<StudioStatePayload> {
@@ -250,6 +257,45 @@ export class StudioWsClient {
       },
       timeoutMs,
     );
+  }
+
+  async browsePhotoLibrary(
+    options: {
+      page?: number;
+      pageSize?: number;
+      collection?: string;
+      query?: string;
+      excludeDynamic?: boolean;
+      ids?: readonly string[];
+    } = {},
+  ): Promise<PhotoLibraryPageResult> {
+    if (!SYSTEM_WS_COMMANDS.has("browse_photo_library")) {
+      throw new Error(
+        this.tr("ws.contract_command_missing", { cmd: "browse_photo_library" }),
+      );
+    }
+    const payload: Record<string, unknown> = {};
+    if (options.page !== undefined) payload.page = options.page;
+    if (options.pageSize !== undefined) payload.page_size = options.pageSize;
+    if (options.collection !== undefined && options.collection !== "") {
+      payload.collection = options.collection;
+    }
+    if (options.query !== undefined && options.query !== "") {
+      payload.query = options.query;
+    }
+    if (options.excludeDynamic !== undefined) {
+      payload.exclude_dynamic = Boolean(options.excludeDynamic);
+    }
+    if (options.ids !== undefined) {
+      payload.ids = [...options.ids];
+    }
+    return this.callWS<PhotoLibraryPageResult>({
+      type: "latter/system/command",
+      command: "browse_photo_library",
+      subentry_id: null,
+      payload,
+      studio_rev: STUDIO_REV,
+    });
   }
 
   async browseMediaFolder(root?: string, subpath?: string): Promise<MediaBrowseResult> {
@@ -513,9 +559,6 @@ export class StudioWsClient {
           : {}),
         ...(Array.isArray(body?.photo_collections)
           ? { photo_collections: body.photo_collections as PhotoCollection[] }
-          : {}),
-        ...(Array.isArray(body?.system_wallpapers)
-          ? { system_wallpapers: body.system_wallpapers as PhotoItem[] }
           : {}),
       };
     }

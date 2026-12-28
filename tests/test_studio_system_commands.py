@@ -103,30 +103,29 @@ async def test_state_gates_panel_and_pure_studio_helpers(
     gate.record_initial(
         {
             "discovered_ble_devices": [{"id": "d1"}],
-            "system_wallpapers": [{"id": "preset:ocean_waves"}],
             "photo_collections": [{"id": "col_1"}],
             "ble_area_signatures": [{"area_id": "living_room"}],
         }
     )
     assert gate.has_sent("discovered_ble_devices") is True
-    assert gate.has_sent("system_wallpapers") is True
+    assert gate.has_sent("photo_collections") is True
 
     gate.mark_dirty("discovered_ble_devices")
     assert gate.has_sent("discovered_ble_devices") is False
-    assert gate.has_sent("system_wallpapers") is True
+    assert gate.has_sent("photo_collections") is True
     filtered = gate.filter_sections(
         {
             "discovered_ble_devices": [{"id": "d1"}],
-            "system_wallpapers": [{"id": "preset:ocean_waves"}],
+            "photo_collections": [{"id": "col_1"}],
         }
     )
     assert "discovered_ble_devices" in filtered
-    assert "system_wallpapers" not in filtered
+    assert "photo_collections" not in filtered
 
     gate.mark_dirty()
     assert gate.has_sent("discovered_ble_devices") is False
-    assert gate.has_sent("system_wallpapers") is False
     assert gate.has_sent("photo_collections") is False
+    assert gate.has_sent("ble_area_signatures") is False
 
     # 2) Studio panel lifecycle error & idempotency branches (panel.py: 62-66, 73-76, 98, 119-120, 136-137, 141-142)
     await prepare_latter_dependencies(hass)
@@ -816,8 +815,9 @@ async def test_commands_subscribe_survey_flush_stopping_and_remove_device(
     await hass.async_block_till_done()
     rotated_events = [m["event"] for m in conn.messages if m["event"].get("type") == "state"]
     assert rotated_events
-    assert "system_wallpapers" in rotated_events[-1]
-    assert "wallpapers" in rotated_events[-1]
+    assert "device_photo_previews" in rotated_events[-1]
+    assert "system_wallpapers" not in rotated_events[-1]
+    assert "wallpapers" not in rotated_events[-1]
 
     conn.messages.clear()
     hass.bus.async_fire(
@@ -835,6 +835,7 @@ async def test_commands_subscribe_survey_flush_stopping_and_remove_device(
     await hass.async_block_till_done()
     state_events = [m["event"] for m in conn.messages if m["event"].get("type") == "state"]
     assert state_events
+    assert "device_photo_previews" not in state_events[-1]
     assert "system_wallpapers" not in state_events[-1]
     assert "wallpapers" not in state_events[-1]
 

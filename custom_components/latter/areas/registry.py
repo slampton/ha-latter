@@ -19,6 +19,7 @@ from homeassistant.helpers import (
 
 from ..const import (
     AMBIENT_LIGHT_DEADBAND_PCT,
+    CONF_AREA_CLIMATE_CONFIG,
     CONF_AREA_ILLUMINANCE_CONFIG,
     CONF_DEFAULT_AREA,
     CONF_ESPHOME_DEVICE_ID,
@@ -49,6 +50,16 @@ _DECIMAL_LUX_CEILING: Final = 10.0
 _MAX_DARK_LUX: Final[float] = float(STUDIO_LIMITS["illuminance_dark_lux_max"])
 _MAX_BRIGHT_LUX: Final[float] = float(STUDIO_LIMITS["illuminance_bright_lux_max"])
 _ILLUMINANCE_UNITS: Final[frozenset[str]] = frozenset({"lx", "lux", "fc"})
+_TEMPERATURE_UNITS: Final[frozenset[str]] = frozenset({"°c", "°f"})
+_NON_AMBIENT_CLIMATE_RE: Final = re.compile(
+    r"\b(?:cpu|soc|gpu|chip|board|pcb|core|processor|die|nvme|ssd|hdd|disk|drive|"
+    r"motherboard|system|device|internal|battery|charger|inverter|ups|nas|router|server|"
+    r"fridge|refrigerator|freezer|oven|stove|grill|smoker|meat|probe|water|boiler|pipe|"
+    r"floor|slab|pool|spa|aquarium|tank|soil|outdoor|outside|exterior|weather|forecast|"
+    r"dew\s*point|feels?\s*like|apparent|heat\s*index|wind\s*chill|wet\s*bulb|"
+    r"coil|supply|return|exhaust|intake|discharge|compressor|condenser|refrigerant)\b",
+    re.IGNORECASE,
+)
 
 _CAMEL_SPLIT_RE: Final = re.compile(r"([a-z0-9])([A-Z])")
 _AREA_ARCHETYPE_PATTERNS: Final[tuple[tuple[re.Pattern[str], str], ...]] = tuple(
@@ -688,6 +699,477 @@ def resolve_area_ambient_light(
         return _resolve_auto_ambient_light(hass, out, cfg, choices)
 
     return _resolve_explicit_ambient_light(hass, out, cfg, configured_ent)
+
+
+def area_climate_settings(
+    hass: HomeAssistant, area_id: str | None
+) -> dict[str, str]:
+    """Return effective temperature/humidity sensor overrides for one Area."""
+    temp_ent = "auto"
+    hum_ent = "auto"
+    if area_id:
+        global_cfg = peek_global_config(hass)
+        raw_map = (
+            global_cfg.get(CONF_AREA_CLIMATE_CONFIG)
+            if isinstance(global_cfg, Mapping)
+            else None
+        )
+        entry = raw_map.get(area_id) if isinstance(raw_map, Mapping) else None
+        if isinstance(entry, Mapping):
+            raw_t = str(entry.get("temperature_entity") or "").strip()
+            if raw_t:
+                temp_ent = raw_t
+            raw_h = str(entry.get("humidity_entity") or "").strip()
+            if raw_h:
+                hum_ent = raw_h
+    return {
+        "temperature_entity": temp_ent,
+        "humidity_entity": hum_ent,
+    }
+
+
+def _parse_climate_float(state_obj: State | None) -> float | None:
+    if state_obj is None or state_obj.state in (STATE_UNAVAILABLE, STATE_UNKNOWN, ""):
+        return None
+    return _coerce_finite_lux(state_obj.state)
+
+
+def _is_eligible_climate_sensor_entry(
+    state_obj: State,
+    entry: er.RegistryEntry | None,
+    latter_dev_ids: set[str] | None,
+) -> bool:
+    if state_obj.domain != "sensor":
+        return False
+    if entry is None:
+        return True
+    if (
+        entry.platform == DOMAIN
+        or bool(entry.disabled_by)
+        or bool(entry.hidden_by)
+        or entry.entity_category is not None
+    ):
+        return False
+    return not (
+        latter_dev_ids
+        and entry.device_id
+        and entry.device_id in latter_dev_ids
+    )
+
+
+def _sensor_device_class(
+    state_obj: State, entry: er.RegistryEntry | None
+) -> str:
+    return str(
+        state_obj.attributes.get("device_class")
+        or (entry.device_class if entry is not None else "")
+        or (entry.original_device_class if entry is not None else "")
+        or ""
+    ).strip().lower()
+
+
+def is_temperature_sensor(
+    state_obj: State,
+    entry: er.RegistryEntry | None,
+    *,
+    latter_dev_ids: set[str] | None = None,
+) -> bool:
+    """Return True when `state_obj` is an eligible ambient Area temperature sensor."""
+    if not _is_eligible_climate_sensor_entry(state_obj, entry, latter_dev_ids):
+        return False
+    if _sensor_device_class(state_obj, entry) == "temperature":
+        return True
+    unit = str(state_obj.attributes.get("unit_of_measurement") or "").strip().lower()
+    return unit in _TEMPERATURE_UNITS
+
+
+def is_humidity_sensor(
+    state_obj: State,
+    entry: er.RegistryEntry | None,
+    *,
+    latter_dev_ids: set[str] | None = None,
+) -> bool:
+    """Return True when `state_obj` is an eligible humidity sensor."""
+    if not _is_eligible_climate_sensor_entry(state_obj, entry, latter_dev_ids):
+        return False
+    return _sensor_device_class(state_obj, entry) == "humidity"
+
+
+def _is_non_ambient_climate_sensor(
+    hass: HomeAssistant, state_obj: State, entry: er.RegistryEntry | None
+) -> bool:
+    """Return True when entity ID or display name indicates an internal, appliance, or outdoor sensor."""
+    eid_words = state_obj.entity_id.split(".", 1)[-1].replace("_", " ").replace("-", " ")
+    if _NON_AMBIENT_CLIMATE_RE.search(eid_words):
+        return True
+    friendly = resolve_entity_display_name(hass, state_obj.entity_id, state_obj, entry)
+    name_words = friendly.replace("_", " ").replace("-", " ")
+    return bool(_NON_AMBIENT_CLIMATE_RE.search(name_words))
+
+
+def _build_climate_choice_item(
+    hass: HomeAssistant,
+    state_obj: State,
+    *,
+    kind: str,
+    area_id: str = "",
+    area_name: str = "",
+    reg_entry: er.RegistryEntry | None = None,
+) -> dict[str, Any]:
+    val_f = _parse_climate_float(state_obj)
+    unit = (
+        str(state_obj.attributes.get("unit_of_measurement") or "°").strip() or "°"
+        if kind == "temperature"
+        else "%"
+    )
+    val_disp = ""
+    if val_f is not None:
+        formatted = apply_ha_display_precision(reg_entry, val_f, default_precision=0)
+        val_disp = f"{formatted}{unit}"
+    return {
+        "entity_id": state_obj.entity_id,
+        "name": resolve_entity_display_name(
+            hass, state_obj.entity_id, state_obj, reg_entry
+        ),
+        "value_display": val_disp,
+        "unit": unit,
+        "area_id": area_id,
+        "area_name": area_name,
+        "available": val_f is not None,
+    }
+
+
+def _append_extra_climate_choice(
+    hass: HomeAssistant,
+    choices: list[dict[str, Any]],
+    seen_eids: set[str],
+    eid: str,
+    *,
+    kind: str,
+    idx: Any,
+    ent_reg: er.EntityRegistry,
+    area_reg: ar.AreaRegistry,
+) -> None:
+    if (
+        not eid
+        or eid in ("auto", "disabled")
+        or not eid.startswith("sensor.")
+        or eid in seen_eids
+    ):
+        return
+    st = hass.states.get(eid)
+    if st is None:
+        return
+    seen_eids.add(eid)
+    aid = idx.resolve_entity_area_id(eid) or ""
+    a_ent = area_reg.async_get_area(aid) if aid else None
+    choices.append(
+        _build_climate_choice_item(
+            hass,
+            st,
+            kind=kind,
+            area_id=aid,
+            area_name=a_ent.name if a_ent is not None else "",
+            reg_entry=ent_reg.async_get(eid),
+        )
+    )
+
+
+def area_climate_sensor_choices(
+    hass: HomeAssistant, area_id: str | None
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Return `(temperature_choices, humidity_choices)` assigned to `area_id` (plus HA native / explicit override)."""
+    if not area_id:
+        return ([], [])
+    idx = get_area_state_index(hass)
+    ent_reg = er.async_get(hass)
+    area_reg = ar.async_get(hass)
+    latter_dev_ids = latter_bound_esphome_device_ids(hass)
+    area_entry = area_reg.async_get_area(area_id)
+    area_name = area_entry.name if area_entry is not None else ""
+
+    temp_choices: list[dict[str, Any]] = []
+    hum_choices: list[dict[str, Any]] = []
+    seen_temp: set[str] = set()
+    seen_hum: set[str] = set()
+    for state_obj in sorted(
+        idx.entities_in_area(area_id, ("sensor",)), key=lambda s: s.entity_id
+    ):
+        reg_ent = ent_reg.async_get(state_obj.entity_id)
+        if is_temperature_sensor(state_obj, reg_ent, latter_dev_ids=latter_dev_ids):
+            seen_temp.add(state_obj.entity_id)
+            temp_choices.append(
+                _build_climate_choice_item(
+                    hass,
+                    state_obj,
+                    kind="temperature",
+                    area_id=area_id,
+                    area_name=area_name,
+                    reg_entry=reg_ent,
+                )
+            )
+        if is_humidity_sensor(state_obj, reg_ent, latter_dev_ids=latter_dev_ids):
+            seen_hum.add(state_obj.entity_id)
+            hum_choices.append(
+                _build_climate_choice_item(
+                    hass,
+                    state_obj,
+                    kind="humidity",
+                    area_id=area_id,
+                    area_name=area_name,
+                    reg_entry=reg_ent,
+                )
+            )
+
+    cfg = area_climate_settings(hass, area_id)
+    for eid in (
+        str(getattr(area_entry, "temperature_entity_id", None) or "").strip()
+        if area_entry
+        else "",
+        cfg["temperature_entity"],
+    ):
+        _append_extra_climate_choice(
+            hass,
+            temp_choices,
+            seen_temp,
+            eid,
+            kind="temperature",
+            idx=idx,
+            ent_reg=ent_reg,
+            area_reg=area_reg,
+        )
+    for eid in (
+        str(getattr(area_entry, "humidity_entity_id", None) or "").strip()
+        if area_entry
+        else "",
+        cfg["humidity_entity"],
+    ):
+        _append_extra_climate_choice(
+            hass,
+            hum_choices,
+            seen_hum,
+            eid,
+            kind="humidity",
+            idx=idx,
+            ent_reg=ent_reg,
+            area_reg=area_reg,
+        )
+    return (temp_choices, hum_choices)
+
+
+def all_climate_sensor_choices(
+    hass: HomeAssistant,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Return every eligible `(temperature_sensors, humidity_sensors)` across the Home Assistant System."""
+    idx = get_area_state_index(hass)
+    ent_reg = er.async_get(hass)
+    area_reg = ar.async_get(hass)
+    latter_dev_ids = latter_bound_esphome_device_ids(hass)
+    temp_choices: list[dict[str, Any]] = []
+    hum_choices: list[dict[str, Any]] = []
+    for state_obj in sorted(idx.states_for_domain("sensor"), key=lambda s: s.entity_id):
+        reg_ent = ent_reg.async_get(state_obj.entity_id)
+        is_t = is_temperature_sensor(state_obj, reg_ent, latter_dev_ids=latter_dev_ids)
+        is_h = is_humidity_sensor(state_obj, reg_ent, latter_dev_ids=latter_dev_ids)
+        if not is_t and not is_h:
+            continue
+        aid = idx.resolve_entity_area_id(state_obj.entity_id) or ""
+        a_ent = area_reg.async_get_area(aid) if aid else None
+        a_name = a_ent.name if a_ent is not None else ""
+        if is_t:
+            temp_choices.append(
+                _build_climate_choice_item(
+                    hass,
+                    state_obj,
+                    kind="temperature",
+                    area_id=aid,
+                    area_name=a_name,
+                    reg_entry=reg_ent,
+                )
+            )
+        if is_h:
+            hum_choices.append(
+                _build_climate_choice_item(
+                    hass,
+                    state_obj,
+                    kind="humidity",
+                    area_id=aid,
+                    area_name=a_name,
+                    reg_entry=reg_ent,
+                )
+            )
+    return (temp_choices, hum_choices)
+
+
+def _read_sensor_metric(
+    hass: HomeAssistant,
+    ent_reg: er.EntityRegistry,
+    entity_id: str,
+    kind: str,
+) -> tuple[int | float | None, str, str]:
+    st = hass.states.get(entity_id)
+    if st is None:
+        return (None, "", entity_id)
+    reg_ent = ent_reg.async_get(entity_id)
+    name = resolve_entity_display_name(hass, entity_id, st, reg_ent)
+    val_f = _parse_climate_float(st)
+    if val_f is None:
+        return (None, "", name)
+    formatted = apply_ha_display_precision(reg_ent, val_f, default_precision=0)
+    unit = (
+        str(st.attributes.get("unit_of_measurement") or "°")
+        if kind == "temperature"
+        else "%"
+    )
+    return (formatted, unit, name)
+
+
+def _pick_best_ambient_climate_sensor(
+    hass: HomeAssistant,
+    sensor_states: list[State],
+    ent_reg: er.EntityRegistry,
+    latter_dev_ids: set[str],
+    kind: str,
+) -> State | None:
+    is_fn = is_temperature_sensor if kind == "temperature" else is_humidity_sensor
+    candidates: list[tuple[bool, str, State]] = []
+    for state_obj in sensor_states:
+        if _parse_climate_float(state_obj) is None:
+            continue
+        reg_ent = ent_reg.async_get(state_obj.entity_id)
+        if not is_fn(state_obj, reg_ent, latter_dev_ids=latter_dev_ids):
+            continue
+        non_ambient = _is_non_ambient_climate_sensor(hass, state_obj, reg_ent)
+        candidates.append((non_ambient, state_obj.entity_id, state_obj))
+    if not candidates:
+        return None
+    candidates.sort(key=lambda item: (item[0], item[1]))
+    return candidates[0][2]
+
+
+def _resolve_single_climate_metric(
+    hass: HomeAssistant,
+    area_entry: ar.AreaEntry | None,
+    sensor_states: list[State],
+    climate_states: list[State],
+    ent_reg: er.EntityRegistry,
+    latter_dev_ids: set[str],
+    *,
+    kind: str,
+    configured_ent: str,
+) -> tuple[int | float | None, str, str, str, str]:
+    ha_default_eid = (
+        str(getattr(area_entry, f"{kind}_entity_id", None) or "").strip()
+        if area_entry is not None
+        else ""
+    )
+    if configured_ent == "disabled":
+        return (None, "", "", "", ha_default_eid)
+
+    if configured_ent not in ("", "auto"):
+        val, unit, name = _read_sensor_metric(hass, ent_reg, configured_ent, kind)
+        return (val, unit, configured_ent, name, ha_default_eid)
+
+    if ha_default_eid:
+        val, unit, name = _read_sensor_metric(hass, ent_reg, ha_default_eid, kind)
+        if val is not None:
+            return (val, unit, ha_default_eid, name, ha_default_eid)
+
+    best_st = _pick_best_ambient_climate_sensor(
+        hass, sensor_states, ent_reg, latter_dev_ids, kind
+    )
+    if best_st is not None:
+        val, unit, name = _read_sensor_metric(hass, ent_reg, best_st.entity_id, kind)
+        return (val, unit, best_st.entity_id, name, ha_default_eid)
+
+    attr_key = "current_temperature" if kind == "temperature" else "current_humidity"
+    for c_st in sorted(climate_states, key=lambda s: s.entity_id):
+        if c_st.state in (STATE_UNAVAILABLE, STATE_UNKNOWN):
+            continue
+        cur_v = _coerce_finite_lux(c_st.attributes.get(attr_key))
+        if cur_v is not None:
+            c_name = resolve_entity_display_name(
+                hass, c_st.entity_id, c_st, ent_reg.async_get(c_st.entity_id)
+            )
+            return (
+                round(cur_v, 1),
+                "" if kind == "temperature" else "%",
+                c_st.entity_id,
+                c_name,
+                ha_default_eid,
+            )
+
+    return (None, "", "", "", ha_default_eid)
+
+
+def resolve_area_climate_telemetry(
+    hass: HomeAssistant, area_id: str | None
+) -> dict[str, Any]:
+    """Resolve Area temperature and humidity: explicit override -> HA AreaEntry -> smart ambient -> `climate.*`."""
+    cfg = area_climate_settings(hass, area_id)
+    out: dict[str, Any] = {
+        "temperature": None,
+        "temperature_unit": "",
+        "temperature_display": "",
+        "temperature_entity": cfg["temperature_entity"],
+        "temperature_resolved_entity": "",
+        "temperature_resolved_name": "",
+        "temperature_ha_default": "",
+        "humidity": None,
+        "humidity_display": "",
+        "humidity_entity": cfg["humidity_entity"],
+        "humidity_resolved_entity": "",
+        "humidity_resolved_name": "",
+        "humidity_ha_default": "",
+    }
+    if not area_id:
+        return out
+
+    idx = get_area_state_index(hass)
+    ent_reg = er.async_get(hass)
+    area_entry = ar.async_get(hass).async_get_area(area_id)
+    latter_dev_ids = latter_bound_esphome_device_ids(hass)
+    sensor_states = idx.entities_in_area(area_id, ("sensor",))
+    climate_states = idx.entities_in_area(area_id, ("climate",))
+
+    t_val, t_unit, t_res_eid, t_res_name, t_ha_def = _resolve_single_climate_metric(
+        hass,
+        area_entry,
+        sensor_states,
+        climate_states,
+        ent_reg,
+        latter_dev_ids,
+        kind="temperature",
+        configured_ent=cfg["temperature_entity"],
+    )
+    h_val, _h_unit, h_res_eid, h_res_name, h_ha_def = _resolve_single_climate_metric(
+        hass,
+        area_entry,
+        sensor_states,
+        climate_states,
+        ent_reg,
+        latter_dev_ids,
+        kind="humidity",
+        configured_ent=cfg["humidity_entity"],
+    )
+    out.update(
+        {
+            "temperature": t_val,
+            "temperature_unit": t_unit,
+            "temperature_display": (
+                f"{t_val}{t_unit or '°'}" if t_val is not None else ""
+            ),
+            "temperature_resolved_entity": t_res_eid,
+            "temperature_resolved_name": t_res_name,
+            "temperature_ha_default": t_ha_def,
+            "humidity": h_val,
+            "humidity_display": f"{h_val}%" if h_val is not None else "",
+            "humidity_resolved_entity": h_res_eid,
+            "humidity_resolved_name": h_res_name,
+            "humidity_ha_default": h_ha_def,
+        }
+    )
+    return out
 
 
 def apply_ambient_light_deadband(

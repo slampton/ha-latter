@@ -1,6 +1,6 @@
 // AUTO-GENERATED FROM protocol_v1.json + studio_contract.json BY tools/gen_studio_schema.py — DO NOT EDIT MANUALLY.
 
-export const STUDIO_REV = 88;
+export const STUDIO_REV = 89;
 
 export const PROTOCOL_LIMITS = {
   rpc_max_payload_bytes: 16384,
@@ -125,6 +125,10 @@ export const STUDIO_LIMITS = {
   illuminance_bright_lux_max: 100000.0,
   half_step_volume_entities_max: 128,
   persisted_matched_ble_addresses_max: 8,
+  camera_audio_streams_max: 4,
+  camera_stream_subscribers_max: 32,
+  camera_stream_subscribers_per_device_max: 2,
+  photo_library_page_size_max: 72,
 } as const;
 
 export interface WakeWordPresetSpec {
@@ -168,6 +172,7 @@ const SYSTEM_WS_COMMAND_LIST = [
   "set_ble_scanner_offset",
   "set_area_fusion",
   "set_area_illuminance",
+  "set_area_climate",
   "calibrate_area_illuminance",
   "capture_ble_area_signature",
   "clear_ble_area_signature",
@@ -191,6 +196,7 @@ const SYSTEM_WS_COMMAND_LIST = [
   "delete_photo_collection",
   "update_photo_metadata",
   "bulk_update_photos",
+  "browse_photo_library",
   "browse_media_folder",
   "import_media_photos",
   "save_system_config",

@@ -27,7 +27,7 @@ from .cameras.audio_streams import (
 from .const import DOMAIN, DOORBELL_NOISE_REDUCTION_LEVELS, normalize_noise_reduction
 from .hub_registry import get_area_state_index, resolve_entity_display_name
 from .identity import esphome_service
-from .media.tts_queue import async_announce_on_targets
+from .media.tts_queue import async_announce_on_targets, resolve_default_tts_entity
 from .protocol_codec import utf8_safe_truncate
 from .protocol_specs import PROTOCOL_LIMITS
 
@@ -299,8 +299,7 @@ async def async_speak_to_doorbell_speaker(
         return None
     prev_vol = await _async_boost_door_speaker_if_quiet(hass, clean_spk)
     tts_text = f"... {spoken_text}" if tts_lead_in else spoken_text
-    tts_states = get_area_state_index(hass).states_for_domain("tts")
-    tts_ent = tts_states[0].entity_id if tts_states else ""
+    tts_ent = resolve_default_tts_entity(hass)
     try:
         await async_announce_on_targets(
             hass,
@@ -397,7 +396,7 @@ async def async_reset_doorbell_session(hass: HomeAssistant, coordinator: Any) ->
         coordinator.doorbell_talk_state = "idle"
         await async_stop_device_audio(hass, coordinator.subentry_id)
         if prev_state != "idle":
-            coordinator.async_notify_listeners()
+            coordinator.invalidate_domains("cameras")
 
 
 async def _async_handle_doorbell_talk_locked(
@@ -423,7 +422,7 @@ async def _async_handle_doorbell_talk_locked(
     )
     coordinator.doorbell_reply_resume_listen = was_listening
     coordinator.doorbell_talk_state = "talking"
-    coordinator.async_notify_listeners()
+    coordinator.invalidate_domains("cameras")
 
     await async_stop_device_audio(hass, coordinator.subentry_id)
     if local_spk and was_listening:
@@ -462,7 +461,7 @@ async def _async_handle_doorbell_talk_locked(
             coordinator.doorbell_talk_state = "idle"
             coordinator.doorbell_reply_resume_listen = False
             coordinator.doorbell_reply_task = None
-            coordinator.async_notify_listeners()
+            coordinator.invalidate_domains("cameras")
 
     coordinator.doorbell_reply_task = coordinator.create_background_task(
         _post_reply_restore(),
@@ -483,7 +482,7 @@ async def _async_start_camera_audio_listen(
     _cancel_pending_reply(coordinator)
     await _async_restore_saved_door_speaker_vol(hass, coordinator)
     coordinator.doorbell_talk_state = "listening"
-    coordinator.async_notify_listeners()
+    coordinator.invalidate_domains("cameras")
     nr_norm = normalize_noise_reduction(coordinator.doorbell_noise_reduction)
     stream_url = coordinator.build_camera_audio_url(cam_ent, nr_norm, "flac")
 
@@ -496,7 +495,7 @@ async def _async_start_camera_audio_listen(
             )
         ):
             coordinator.doorbell_talk_state = "idle"
-            coordinator.async_notify_listeners()
+            coordinator.invalidate_domains("cameras")
 
     coordinator.schedule_doorbell_listen_watchdog(
         async_call_later(hass, _LISTEN_CONNECT_WATCHDOG_S, _on_listen_connect_timeout)
@@ -518,7 +517,7 @@ async def _async_start_camera_audio_listen(
         coordinator.cancel_doorbell_listen_watchdog()
         if coordinator.doorbell_talk_state == "listening":
             coordinator.doorbell_talk_state = "idle"
-            coordinator.async_notify_listeners()
+            coordinator.invalidate_domains("cameras")
 
 
 async def async_execute_doorbell_intercom(
@@ -561,7 +560,7 @@ async def async_execute_doorbell_intercom(
             _cancel_pending_reply(coordinator)
             await _async_restore_saved_door_speaker_vol(hass, coordinator)
             coordinator.doorbell_talk_state = "idle"
-            coordinator.async_notify_listeners()
+            coordinator.invalidate_domains("cameras")
             await async_stop_device_audio(hass, coordinator.subentry_id)
             await _async_stop_local_speaker(hass, local_spk)
         elif act == "listen_start":

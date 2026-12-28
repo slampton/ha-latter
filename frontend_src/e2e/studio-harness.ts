@@ -195,6 +195,50 @@ function handleMockWsCall(hub: MockHubState, msg: Record<string, unknown>): unkn
         expires_in: 600,
       };
     }
+    if (cmd === "browse_photo_library") {
+      const page = Math.max(1, Number(payload.page || 1));
+      const pageSize = Math.max(1, Number(payload.page_size || 36));
+      const col = String(payload.collection || "__all__");
+      const q = String(payload.query || "").trim().toLowerCase();
+      const excludeDyn = Boolean(payload.exclude_dynamic);
+      const ids = Array.isArray(payload.ids) ? (payload.ids as string[]) : null;
+      let list = hub.photos.filter((p) => !excludeDyn || p.kind !== "dynamic_preset");
+      if (ids) {
+        const idSet = new Set(ids);
+        list = list.filter((p) => idSet.has(p.id));
+      } else if (col === "__defaults__") {
+        list = list.filter((p) => p.kind !== "uploaded");
+      } else if (col === "__uploads__") {
+        list = list.filter((p) => p.kind === "uploaded");
+      } else if (col === "__uncategorized__") {
+        list = list.filter((p) => p.kind === "uploaded" && !(p.collections || []).length);
+      } else if (col && col !== "__all__") {
+        list = list.filter((p) => (p.collections || []).includes(col));
+      }
+      if (q) {
+        list = list.filter((p) => `${p.name} ${p.id}`.toLowerCase().includes(q));
+      }
+      const total = list.length;
+      const totalPages = Math.max(1, Math.ceil(total / pageSize));
+      const effPage = Math.min(page, totalPages);
+      const start = (effPage - 1) * pageSize;
+      return {
+        items: structuredClone(list.slice(start, start + pageSize)),
+        total,
+        page: effPage,
+        page_size: pageSize,
+        total_pages: totalPages,
+        counts: {
+          __all__: hub.photos.length,
+          __defaults__: hub.photos.filter((p) => p.kind !== "uploaded").length,
+          __uploads__: hub.photos.filter((p) => p.kind === "uploaded").length,
+          __uncategorized__: hub.photos.filter(
+            (p) => p.kind === "uploaded" && !(p.collections || []).length,
+          ).length,
+        },
+        wallpaper_token: 1,
+      };
+    }
     if (cmd === "browse_media_folder") {
       const subpath = String(payload.subpath || "");
       return {

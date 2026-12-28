@@ -413,18 +413,19 @@ async def test_studio_payload_skip_sections_and_single_pass_optimizations(
     )
     coord.current_wallpaper = "preset:ocean_waves"
 
-    # 1) Skipping all 9 heavy sections omits them, skips list_wallpaper_catalog entirely,
+    # 1) Skipping all heavy sections + device_photo_previews omits them, skips build_photo_pool_preview,
     #    yet still computes active thumb URL and cleans favorite/screensaver ID lists.
+    all_skipped = (*HEAVY_SUBSCRIPTION_SECTIONS, "device_photo_previews")
     with patch.object(
-        payload_mod, "list_wallpaper_catalog", side_effect=AssertionError("should not be called")
+        payload_mod, "build_photo_pool_preview", side_effect=AssertionError("should not be called")
     ):
         slim = payload_mod.build_studio_state_payload(
             hass,
             coord,
             include_catalog=True,
-            skip_sections=HEAVY_SUBSCRIPTION_SECTIONS,
+            skip_sections=all_skipped,
         )
-    for skipped_key in HEAVY_SUBSCRIPTION_SECTIONS:
+    for skipped_key in all_skipped:
         assert skipped_key not in slim
     assert "catalog" in slim
     assert slim["config"]["wallpaper_favorites"] == ["preset:ocean_waves"]

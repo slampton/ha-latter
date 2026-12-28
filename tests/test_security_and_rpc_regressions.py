@@ -168,7 +168,6 @@ async def test_pin_session_key_crypto_bounds_and_exponential_lockout(
     assert await coord.async_provision_pin_session_key() is True
     clock_val = 5000.0
     coord.pin_lockout._clock = lambda: clock_val
-    sys_obj.pin_lockout._clock = lambda: clock_val
 
     # Plaintext PIN over RPC is rejected (counts as failure 1)
     with pytest.raises(ServiceValidationError) as exc_plain:

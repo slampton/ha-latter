@@ -20,8 +20,13 @@ from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.event import async_track_state_change_event
 
-from ..const import DOMAIN
-from ..hub_registry import get_area_state_index, iter_coordinators, peek_domain_data
+from ..const import CONF_TTS_ENTITY, DOMAIN
+from ..hub_registry import (
+    get_area_state_index,
+    iter_coordinators,
+    peek_domain_data,
+    peek_global_config,
+)
 from ..protocol_codec import parse_float
 from .browse import async_lookup_ma_track_uri
 from .linking import (
@@ -721,6 +726,63 @@ async def _async_announce_media_url_on_fallbacks(
 _SAT_ANNOUNCE_TIMEOUT_S: Final[float] = 5.0
 
 
+def _resolve_assist_pipeline_tts(
+    hass: HomeAssistant, tts_states: list[Any]
+) -> str:
+    """Return the preferred Assist pipeline's `tts.*` entity when available, else `""`."""
+    pipeline_data = hass.data.get("assist_pipeline")
+    store = getattr(pipeline_data, "pipeline_store", None)
+    if store is None:
+        return ""
+    get_pref = getattr(store, "async_get_preferred_item", None)
+    pref_id = get_pref() if callable(get_pref) else None
+    store_data = getattr(store, "data", None)
+    pipeline = (
+        store_data.get(pref_id)
+        if isinstance(store_data, dict) and pref_id
+        else None
+    )
+    pipe_tts = str(getattr(pipeline, "tts_engine", "") or "").strip()
+    if not pipe_tts:
+        return ""
+    if pipe_tts.startswith("tts."):
+        return pipe_tts if hass.states.get(pipe_tts) is not None else ""
+    direct = f"tts.{pipe_tts}"
+    if hass.states.get(direct) is not None:
+        return direct
+    ent_reg = er.async_get(hass)
+    for st in sorted(tts_states, key=lambda s: s.entity_id):
+        reg_ent = ent_reg.async_get(st.entity_id)
+        if reg_ent is not None and reg_ent.platform == pipe_tts:
+            return str(st.entity_id)
+    return ""
+
+
+def resolve_default_tts_entity(
+    hass: HomeAssistant, explicit_tts_entity: str = ""
+) -> str:
+    """Resolve the TTS engine: explicit -> System `tts_entity` -> Assist default -> first available `tts.*`."""
+    clean_explicit = str(explicit_tts_entity or "").strip()
+    if clean_explicit.startswith("tts."):
+        return clean_explicit
+    tts_states = list(get_area_state_index(hass).states_for_domain("tts"))
+    raw_cfg = peek_global_config(hass).get(CONF_TTS_ENTITY)
+    cfg_tts = str(raw_cfg or "").strip()
+    if cfg_tts.startswith("tts.") and (
+        hass.states.get(cfg_tts) is not None or not tts_states
+    ):
+        return cfg_tts
+    if pipe_tts := _resolve_assist_pipeline_tts(hass, tts_states):
+        return pipe_tts
+    if not tts_states:
+        return ""
+    ordered = sorted(tts_states, key=lambda s: s.entity_id)
+    for st in ordered:
+        if st.state not in (STATE_UNAVAILABLE, STATE_UNKNOWN):
+            return str(st.entity_id)
+    return str(ordered[0].entity_id)
+
+
 async def _async_speak_tts_on_fallbacks(
     hass: HomeAssistant,
     fallback_speakers: list[str],
@@ -729,11 +791,7 @@ async def _async_speak_tts_on_fallbacks(
     *,
     blocking: bool,
 ) -> None:
-    eff_tts = tts_entity
-    if not eff_tts:
-        tts_states = get_area_state_index(hass).states_for_domain("tts")
-        if tts_states:
-            eff_tts = tts_states[0].entity_id
+    eff_tts = resolve_default_tts_entity(hass, tts_entity)
     if not eff_tts:
         return
     ma_speakers = [

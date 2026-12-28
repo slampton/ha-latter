@@ -233,7 +233,7 @@ class TestViewLayout(unittest.TestCase):
         self.assertNotIn("TRACKER_KIND_TOKENS", ts_src)
         self.assertIn("ignoreDiscoveredDevice", discovered_view)
         self.assertIn("unignoreDiscoveredDevice", discovered_view)
-        self.assertEqual(latter_const.STUDIO_REV, 88)
+        self.assertEqual(latter_const.STUDIO_REV, 89)
         self.assertNotIn("hold_crown_power_off", ts_src)
         self.assertIn(f"const STUDIO_REV = {latter_const.STUDIO_REV};", ts_src)
         self.assertIn(".card.handoff-active", ts_src)
@@ -722,7 +722,9 @@ class TestSectionTokenGateAndMemo(unittest.TestCase):
         return catalog_gate.SubscriptionTokenSnapshot(**base)  # type: ignore[arg-type]
 
     def test_section_token_gate_invalidation_and_skip_matrix(self) -> None:
-        gate = catalog_gate.SectionTokenGate(include_discovered_ble=True)
+        gate = catalog_gate.SectionTokenGate(
+            include_discovered_ble=True, include_controls=True
+        )
         snap0 = self._make_snap()
         init_payload: dict[str, object] = {
             k: [] for k in catalog_gate.TOKEN_GATED_SECTIONS
@@ -736,46 +738,43 @@ class TestSectionTokenGateAndMemo(unittest.TestCase):
             set(catalog_gate.TOKEN_GATED_SECTIONS),
         )
 
-        # Opt-out default (include_discovered_ble=False) always skips discovered_ble_devices
-        gate_no_ble = catalog_gate.SectionTokenGate()
-        gate_no_ble.record_initial(snap0, init_payload)
-        self.assertIn(
-            "discovered_ble_devices",
-            gate_no_ble.compute_skip_sections(
-                self._make_snap(ble_dirty_rev=99, ble_discovery_bucket=99)
-            ),
+        # Opt-out default always skips discovered_ble_devices and system_controls
+        gate_default = catalog_gate.SectionTokenGate()
+        gate_default.record_initial(snap0, init_payload)
+        default_skip = gate_default.compute_skip_sections(
+            self._make_snap(ble_dirty_rev=99, ble_discovery_bucket=99, wallpaper_token=99)
         )
+        self.assertIn("discovered_ble_devices", default_skip)
+        self.assertIn("system_controls", default_skip)
 
-        # UTC day rollover & HMAC rotation invalidate only signed wallpaper catalogs
+        # UTC day rollover & HMAC rotation invalidate only signed device photo previews
         for changed in (self._make_snap(utc_day=20001), self._make_snap(hmac_secret=b"secret_b")):
             skip = gate.compute_skip_sections(changed)
-            self.assertNotIn("system_wallpapers", skip)
-            self.assertNotIn("wallpapers", skip)
+            self.assertNotIn("device_photo_previews", skip)
             self.assertIn("photo_collections", skip)
             self.assertIn("locale_strings", skip)
 
-        # Wallpaper snapshot token invalidates photo/wallpaper/controls only
+        # Wallpaper snapshot token invalidates photo/preview/controls/config only
         wp_skip = gate.compute_skip_sections(self._make_snap(wallpaper_token=2))
-        for dirty in ("photo_collections", "system_wallpapers", "wallpapers", "system_controls"):
+        for dirty in ("photo_collections", "device_photo_previews", "system_controls", "config"):
             self.assertNotIn(dirty, wp_skip)
         for clean in ("discovered_ble_devices", "ble_area_signatures", "locale_strings"):
             self.assertIn(clean, wp_skip)
 
-        # Selected subentry / shape changes invalidate wallpapers, while unrelated token updates keep it skipped
-        for changed in (
-            self._make_snap(subentry_id="sub_b"),
-            self._make_snap(display_shape="square"),
-        ):
-            self.assertNotIn("wallpapers", gate.compute_skip_sections(changed))
+        # Selected subentry change invalidates device_photo_previews, while unrelated system_config_rev keeps it skipped
+        self.assertNotIn(
+            "device_photo_previews",
+            gate.compute_skip_sections(self._make_snap(subentry_id="sub_b")),
+        )
         self.assertIn(
-            "wallpapers",
+            "device_photo_previews",
             gate.compute_skip_sections(self._make_snap(system_config_rev=4)),
         )
 
         # Language or locale load flip invalidates locale_strings only
         lang_skip = gate.compute_skip_sections(self._make_snap(language="es"))
         self.assertNotIn("locale_strings", lang_skip)
-        self.assertIn("wallpapers", lang_skip)
+        self.assertIn("device_photo_previews", lang_skip)
 
         # Commit records newly built sections so subsequent identical push skips them again
         gate.commit(self._make_snap(language="es"), lang_skip)
@@ -791,22 +790,26 @@ class TestSectionTokenGateAndMemo(unittest.TestCase):
     def test_command_response_skip_sections_and_shared_memo(self) -> None:
         from custom_components.latter.studio import commands as studio_cmds
 
-        # Non-wallpaper device config save skips wallpapers + unrelated heavy sections, keeps system_controls
+        # Non-wallpaper device config save skips photo previews + unrelated heavy sections, keeps system_controls
         skip_plain = studio_cmds._command_response_skip_sections(
             "save_device_config", {"config": {"backlight": 80}}
         )
         self.assertNotIn("system_controls", skip_plain)
-        self.assertIn("wallpapers", skip_plain)
-        self.assertIn("system_wallpapers", skip_plain)
+        self.assertIn("device_photo_previews", skip_plain)
         self.assertIn("discovered_ble_devices", skip_plain)
         self.assertIn("locale_strings", skip_plain)
 
-        # Wallpaper or group device config save keeps wallpapers + system_controls
-        for key in ("wallpaper_source", "device_group", "wallpaper_favorites"):
+        # Wallpaper, screensaver, or group device config save keeps device_photo_previews + system_controls
+        for key in (
+            "wallpaper_source",
+            "device_group",
+            "wallpaper_favorites",
+            "screensaver_photo_source",
+        ):
             skip_wp = studio_cmds._command_response_skip_sections(
                 "save_device_config", {"config": {key: "val"}}
             )
-            self.assertNotIn("wallpapers", skip_wp)
+            self.assertNotIn("device_photo_previews", skip_wp)
             self.assertNotIn("system_controls", skip_wp)
 
         # Signature & photo commands keep only their mutated sections
@@ -815,7 +818,7 @@ class TestSectionTokenGateAndMemo(unittest.TestCase):
             studio_cmds._command_response_skip_sections("capture_ble_area_signature", {}),
         )
         del_skip = studio_cmds._command_response_skip_sections("delete_photo", {})
-        for kept in ("photo_collections", "system_wallpapers", "wallpapers", "system_controls"):
+        for kept in ("photo_collections", "device_photo_previews", "system_controls"):
             self.assertNotIn(kept, del_skip)
         self.assertIn("discovered_ble_devices", del_skip)
 

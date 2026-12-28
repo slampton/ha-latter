@@ -26,16 +26,32 @@ from tests.helpers import (
 async def test_studio_zero_device_state_wallpaper_signing(
     hass: Any, setup_latter_hub: Any
 ) -> None:
-    """Verify zero-device hub get_state signs system wallpaper previews cleanly."""
+    """Verify zero-device hub get_state exposes photo counts/token and browse_photo_library signs previews cleanly."""
     entry0, _sys0, _coord0 = await setup_latter_hub(hass, with_device=False)
     conn0 = make_ws_connection(hass)
     await call_ws(hass, conn0, 1, "latter/system/get_state", studio_rev=STUDIO_REV)
     assert len(conn0.results) == 1
     st0 = conn0.results[0][1]
     assert st0["studio_rev"] == STUDIO_REV
+    assert "system_wallpapers" not in st0
+    assert "wallpapers" not in st0
+    assert isinstance(st0["wallpaper_token"], int)
+    assert st0["photo_library_counts"]["__defaults__"] >= 1
+
+    await call_ws(
+        hass,
+        conn0,
+        2,
+        "latter/system/command",
+        command="browse_photo_library",
+        payload={"page": 1, "page_size": 12},
+        studio_rev=STUDIO_REV,
+    )
+    assert not conn0.errors
+    page = conn0.results[-1][1]
     assert (
-        st0["system_wallpapers"]
-        and "/api/latter/wallpaper/system" in st0["system_wallpapers"][0]["thumb_url"]
+        page["items"]
+        and "/api/latter/wallpaper/system" in page["items"][0]["thumb_url"]
     )
     assert await hass.config_entries.async_unload(entry0.entry_id) is True
 
@@ -598,9 +614,14 @@ async def test_proto_subscribe_diet_and_optimistic_concurrency(
     initial_evt = conn.messages[0]["event"]
     assert initial_evt["type"] == "state"
     assert "catalog" in initial_evt
-    assert "system_wallpapers" in initial_evt
     assert "photo_collections" in initial_evt
+    assert "photo_library_counts" in initial_evt
+    assert "wallpaper_token" in initial_evt
+    assert "device_photo_previews" in initial_evt
     assert "ble_area_signatures" in initial_evt
+    assert "system_wallpapers" not in initial_evt
+    assert "wallpapers" not in initial_evt
+    assert "system_controls" not in initial_evt
 
     # Without `survey_subentry_id`, BLE survey deltas are NOT streamed on this subscription
     fabric = get_ble_fabric(hass)
@@ -626,6 +647,7 @@ async def test_proto_subscribe_diet_and_optimistic_concurrency(
         "photo_collections",
         "ble_area_signatures",
         "wallpapers",
+        "device_photo_previews",
         "system_controls",
         "discovered_latter_devices",
         "ignored_latter_devices",

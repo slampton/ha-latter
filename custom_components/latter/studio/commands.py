@@ -82,6 +82,7 @@ from .device_commands import (
     evaluate_bedtime_if_ready,
 )
 from .payload import (
+    CATALOG_RELEVANT_DOMAINS,
     STUDIO_BULK_CONTROL_DOMAINS,
     StudioCommandError,
     build_base_entity_catalog,
@@ -110,6 +111,8 @@ from .state_gates import (
     TargetNotAllowed,
     UnknownStudioCommand,
     command_scope,
+    is_catalog_relevant_registry_event,
+    quantize_rssi_bucket,
 )
 from .system_commands import SYSTEM_COMMAND_HANDLERS, SYSTEM_COMMAND_SCHEMAS
 
@@ -131,19 +134,19 @@ _STUDIO_STATUS_WATCH_SUFFIXES: Final[tuple[str, ...]] = (
 )
 
 _COMMAND_BASE_SKIP_SECTIONS: Final[frozenset[str]] = frozenset(
-    HEAVY_SUBSCRIPTION_SECTIONS
+    (*HEAVY_SUBSCRIPTION_SECTIONS, "device_photo_previews")
 )
 
 _COMMAND_KEEP_SECTIONS: Final[dict[str, frozenset[str]]] = {
     "save_device_config": frozenset({"system_controls"}),
     "device_action": frozenset({"system_controls"}),
-    "set_device_photo_pool": frozenset({"wallpapers", "system_controls"}),
+    "set_device_photo_pool": frozenset({"device_photo_previews", "system_controls"}),
     "copy_pinned_from_device": frozenset({"system_controls"}),
     "save_system_config": frozenset({"system_controls"}),
     "create_device_group": frozenset({"system_controls"}),
     "delete_device_group": frozenset({"system_controls"}),
-    "update_group_baseline": frozenset({"system_controls", "wallpapers"}),
-    "apply_batch_device_setting": frozenset({"system_controls", "wallpapers"}),
+    "update_group_baseline": frozenset({"system_controls", "device_photo_previews"}),
+    "apply_batch_device_setting": frozenset({"system_controls", "device_photo_previews"}),
     "capture_ble_area_signature": frozenset({"ble_area_signatures"}),
     "clear_ble_area_signature": frozenset({"ble_area_signatures"}),
     "set_ble_scanner_offset": frozenset({"ble_area_signatures"}),
@@ -158,7 +161,7 @@ _COMMAND_KEEP_SECTIONS: Final[dict[str, frozenset[str]]] = {
             "discovered_latter_devices",
             "ignored_latter_devices",
             "system_controls",
-            "wallpapers",
+            "device_photo_previews",
         }
     ),
     "add_ble_device": frozenset({"discovered_ble_devices"}),
@@ -172,21 +175,21 @@ _COMMAND_KEEP_SECTIONS: Final[dict[str, frozenset[str]]] = {
     "create_photo_collection": frozenset({"photo_collections", "system_controls"}),
     "rename_photo_collection": frozenset({"photo_collections", "system_controls"}),
     "delete_photo_collection": frozenset(
-        {"photo_collections", "system_wallpapers", "wallpapers", "system_controls"}
+        {"photo_collections", "device_photo_previews", "system_controls"}
     ),
     "update_photo_metadata": frozenset(
-        {"photo_collections", "system_wallpapers", "wallpapers", "system_controls"}
+        {"photo_collections", "device_photo_previews", "system_controls"}
     ),
     "bulk_update_photos": frozenset(
-        {"photo_collections", "system_wallpapers", "wallpapers", "system_controls"}
+        {"photo_collections", "device_photo_previews", "system_controls"}
     ),
     "delete_photo": frozenset(
-        {"photo_collections", "system_wallpapers", "wallpapers", "system_controls"}
+        {"photo_collections", "device_photo_previews", "system_controls"}
     ),
     "import_media_photos": frozenset(
-        {"photo_collections", "system_wallpapers", "wallpapers", "system_controls"}
+        {"photo_collections", "device_photo_previews", "system_controls"}
     ),
-    "rotate_signing_key": frozenset({"system_wallpapers", "wallpapers"}),
+    "rotate_signing_key": frozenset({"device_photo_previews"}),
 }
 
 _WALLPAPER_CONFIG_KEYS: Final[frozenset[str]] = frozenset(
@@ -196,6 +199,10 @@ _WALLPAPER_CONFIG_KEYS: Final[frozenset[str]] = frozenset(
         "wallpaper_source",
         "wallpaper_collection",
         "wallpaper_favorites",
+        "screensaver_photo_mode",
+        "screensaver_photo_source",
+        "screensaver_photo_collection",
+        "screensaver_photo_favorites",
     }
 )
 
@@ -218,10 +225,10 @@ _ALLOWED_GET_STATE_SECTIONS: Final[frozenset[str]] = frozenset(
         "internal_logs",
         "system_devices",
         "system_controls",
-        "system_wallpapers",
         "photo_collections",
+        "photo_library_counts",
+        "device_photo_previews",
         "ble_area_signatures",
-        "wallpapers",
         "locale_strings",
         "device_groups",
         "system_config",
@@ -274,12 +281,17 @@ class _SharedSystemMemo:
             self.lookup_cache.clear()
             self.invalidate()
 
-    def record_registry_event(self, event: Any) -> None:
+    def record_registry_event(
+        self, event: Any, *, catalog_relevant: bool = True
+    ) -> None:
         if event is not self.last_registry_event:
             self.last_registry_event = event
             self.registry_rev += 1
             self.lookup_cache.clear()
-            self.invalidate()
+            if catalog_relevant:
+                self.invalidate()
+            else:
+                self.invalidate_if_populated()
 
 
 _SHARED_SYSTEM_MEMOS: WeakKeyDictionary[HomeAssistant, _SharedSystemMemo] = (
@@ -303,7 +315,7 @@ def _command_response_skip_sections(
     if cmd == "save_device_config":
         raw_cfg = body.get("config")
         if isinstance(raw_cfg, Mapping) and (raw_cfg.keys() & _WALLPAPER_CONFIG_KEYS):
-            keep = keep | {"wallpapers"}
+            keep = keep | {"device_photo_previews"}
     return _COMMAND_BASE_SKIP_SECTIONS - keep
 
 
@@ -356,7 +368,7 @@ async def _async_dispatch_scoped_command(
 
 
 _READ_ONLY_STUDIO_COMMANDS: Final[frozenset[str]] = frozenset(
-    {"mint_camera_preview_url", "browse_media_folder"}
+    {"mint_camera_preview_url", "browse_media_folder", "browse_photo_library"}
 )
 
 
@@ -710,7 +722,14 @@ def _build_shared_subscribe_payload(
     sys_skip = frozenset(
         s
         for s in skip_set
-        if s not in {"wallpapers", "capabilities", "config", "device_prefs", "area_presence_grid"}
+        if s
+        not in {
+            "device_photo_previews",
+            "capabilities",
+            "config",
+            "device_prefs",
+            "area_presence_grid",
+        }
     )
     include_discovered_ble = "discovered_ble_devices" not in sys_skip
     include_ble_sigs = "ble_area_signatures" not in sys_skip
@@ -814,6 +833,18 @@ def _sync_subscribed_coordinators(
     return changed
 
 
+def _wifi_signal_bucket_from_state(state_obj: Any) -> int | None:
+    if state_obj is None or state_obj.state in (STATE_UNAVAILABLE, STATE_UNKNOWN, ""):
+        return None
+    try:
+        val = float(state_obj.state)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(val):
+        return None
+    return quantize_rssi_bucket(round(val))
+
+
 def _rebind_subscribed_entity_states(
     hass: HomeAssistant,
     sub_id: str | None,
@@ -838,7 +869,14 @@ def _rebind_subscribed_entity_states(
     })
 
     @callback
-    def _entity_changed(_ev: Any) -> None:
+    def _entity_changed(event: Any) -> None:
+        data = getattr(event, "data", None)
+        if isinstance(data, Mapping):
+            eid = str(data.get("entity_id") or "")
+            if eid.endswith("_wi_fi_signal") and _wifi_signal_bucket_from_state(
+                data.get("old_state")
+            ) == _wifi_signal_bucket_from_state(data.get("new_state")):
+                return
         schedule_push()
 
     if entity_ids:
@@ -986,6 +1024,29 @@ def _attach_subscription_listeners(
     )
 
 
+def _parse_subscribe_initial_skip(
+    msg: Mapping[str, Any],
+    *,
+    include_discovered_ble: bool,
+    include_controls: bool,
+) -> tuple[set[str], set[str], bool]:
+    raw_skip_init = msg.get("skip_initial_sections") or []
+    clean_skip_init = {
+        str(s or "").strip()
+        for s in raw_skip_init
+        if str(s or "").strip() in _TOKEN_GATED_SECTION_SET
+    }
+    want_init_catalog = bool(msg.get("include_catalog", True)) and (
+        "catalog" not in raw_skip_init
+    )
+    init_skip = set(clean_skip_init)
+    if not include_discovered_ble:
+        init_skip.add("discovered_ble_devices")
+    if not include_controls:
+        init_skip.add("system_controls")
+    return clean_skip_init, init_skip, want_init_catalog
+
+
 @require_admin
 @websocket_command({
     vol.Required("type"): "latter/system/subscribe",
@@ -994,6 +1055,7 @@ def _attach_subscription_listeners(
     vol.Optional("include_logs", default=False): bool,
     vol.Optional("include_catalog", default=True): bool,
     vol.Optional("include_discovered_ble", default=False): bool,
+    vol.Optional("include_controls", default=False): bool,
     vol.Optional("skip_initial_sections"): [str],
     vol.Required("studio_rev"): int,
 })
@@ -1010,18 +1072,12 @@ async def ws_handle_subscribe(
     survey_sub_id = str(msg.get("survey_subentry_id") or "").strip()
     include_logs = bool(msg.get("include_logs", False))
     include_discovered_ble = bool(msg.get("include_discovered_ble", False))
-    raw_skip_init = msg.get("skip_initial_sections") or []
-    clean_skip_init = {
-        str(s or "").strip()
-        for s in raw_skip_init
-        if str(s or "").strip() in _TOKEN_GATED_SECTION_SET
-    }
-    want_init_catalog = bool(msg.get("include_catalog", True)) and (
-        "catalog" not in raw_skip_init
+    include_controls = bool(msg.get("include_controls", False))
+    clean_skip_init, init_skip, want_init_catalog = _parse_subscribe_initial_skip(
+        msg,
+        include_discovered_ble=include_discovered_ble,
+        include_controls=include_controls,
     )
-    init_skip = set(clean_skip_init)
-    if not include_discovered_ble:
-        init_skip.add("discovered_ble_devices")
     unsubs: list[Any] = []
     debounce_cancel: list[Any] = [None]
     state_unsub: list[Any] = [None]
@@ -1029,7 +1085,10 @@ async def ws_handle_subscribe(
     coord_unsubs: dict[int, Any] = {}
     memo = _get_shared_memo(hass)
     catalog_gate = CatalogGate()
-    token_gate = SectionTokenGate(include_discovered_ble=include_discovered_ble)
+    token_gate = SectionTokenGate(
+        include_discovered_ble=include_discovered_ble,
+        include_controls=include_controls,
+    )
     section_gate = SectionHashGate()
 
     init_coords = list(iter_coordinators(hass))
@@ -1125,13 +1184,21 @@ async def ws_handle_subscribe(
 
     @callback
     def _registry_changed(event: Any) -> None:
+        ev_type = str(getattr(event, "event_type", "") or "")
+        ev_data = getattr(event, "data", None)
         if is_own_area_write_event(hass, event) or is_irrelevant_registry_update(
-            str(getattr(event, "event_type", "") or ""),
-            getattr(event, "data", None),
+            ev_type,
+            ev_data,
         ):
             return
-        memo.record_registry_event(event)
-        catalog_gate.mark_dirty()
+        cat_relevant = is_catalog_relevant_registry_event(
+            ev_type,
+            ev_data if isinstance(ev_data, Mapping) else None,
+            CATALOG_RELEVANT_DOMAINS,
+        )
+        memo.record_registry_event(event, catalog_relevant=cat_relevant)
+        if cat_relevant:
+            catalog_gate.mark_dirty()
         _track_coordinators()
         _track_device_states()
         _track_illuminance_states()
@@ -1201,7 +1268,7 @@ async def _async_handle_ws_command_impl(
     post_selected = _resolve_post_command_target(hass, selected, extra)
     skip_sections = _command_response_skip_sections(cmd, body)
     if post_selected is not selected:
-        skip_sections = skip_sections - {"wallpapers"}
+        skip_sections = skip_sections - {"device_photo_previews"}
     connection.send_result(
         msg["id"],
         {

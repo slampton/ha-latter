@@ -55,7 +55,6 @@ from custom_components.latter.repairs_keys import slot_push_failing_issue_id
 from custom_components.latter.services import rpc_dispatcher as rpc_dispatcher_mod
 from custom_components.latter.services.rpc_dispatcher import (
     LatterRpcDispatcher,
-    _get_system_pin_lockout,
     async_enforce_perimeter_security_policy,
     get_rpc_dispatcher,
 )
@@ -264,11 +263,6 @@ async def test_rpc_dispatcher_standalone_singletons_and_calendar_feature_default
     hass: Any,
 ) -> None:
     """Verify domain-level fallback singletons without a hub and calendar feature defaults."""
-    lockout_a = _get_system_pin_lockout(hass)
-    lockout_b = _get_system_pin_lockout(hass)
-    assert lockout_a is lockout_b
-    assert get_domain_data(hass).pin_lockout is lockout_a
-
     disp_a = get_rpc_dispatcher(hass)
     disp_b = get_rpc_dispatcher(hass)
     assert isinstance(disp_a, LatterRpcDispatcher)
@@ -779,7 +773,6 @@ async def test_rpc_dispatcher_perimeter_media_browse_area_and_palette_edges(
         )
     assert exc_bad_fmt.value.translation_key == "security_pin_invalid"
     coord.pin_lockout.reset()
-    sys_obj.pin_lockout.reset()
 
     # Non-dotted entity or unset alarm_entity returns early cleanly
     await async_enforce_perimeter_security_policy(coord, "nodot", "unlock")

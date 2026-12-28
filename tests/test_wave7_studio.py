@@ -137,21 +137,21 @@ def test_section_token_gate_ble_signatures_and_wallpapers_precision() -> None:
     def _snap(**overrides: Any) -> SubscriptionTokenSnapshot:
         return SubscriptionTokenSnapshot(**(base | overrides))
 
-    gate = SectionTokenGate(include_discovered_ble=True)
+    gate = SectionTokenGate(include_discovered_ble=True, include_controls=True)
     snap0 = _snap()
-    gate.record_initial(snap0, {k: [] for k in HEAVY_SUBSCRIPTION_SECTIONS})
+    gate.record_initial(snap0, {k: [] for k in (*HEAVY_SUBSCRIPTION_SECTIONS, "device_photo_previews")})
 
     # ble_dirty_rev bump dirties discovered_ble_devices when opted in, NOT ble_area_signatures
     skip_ble_dirty = gate.compute_skip_sections(_snap(ble_dirty_rev=2))
     assert "ble_area_signatures" in skip_ble_dirty
     assert "discovered_ble_devices" not in skip_ble_dirty
 
-    # Opt-out default always skips discovered_ble_devices even on ble_dirty_rev bump
+    # Opt-out default always skips discovered_ble_devices and system_controls
     gate_opt_out = SectionTokenGate()
     gate_opt_out.record_initial(snap0, {})
-    assert "discovered_ble_devices" in gate_opt_out.compute_skip_sections(
-        _snap(ble_dirty_rev=2)
-    )
+    opt_out_skip = gate_opt_out.compute_skip_sections(_snap(ble_dirty_rev=2, system_config_rev=9))
+    assert "discovered_ble_devices" in opt_out_skip
+    assert "system_controls" in opt_out_skip
 
     # ble_proxy_areas change dirties ble_area_signatures
     skip_proxy_areas = gate.compute_skip_sections(
@@ -159,12 +159,9 @@ def test_section_token_gate_ble_signatures_and_wallpapers_precision() -> None:
     )
     assert "ble_area_signatures" not in skip_proxy_areas
 
-    # subentry_id change invalidates per-device signed wallpapers; unrelated fields keep it skipped
-    assert "wallpapers" not in gate.compute_skip_sections(_snap(subentry_id="sub_b"))
-    assert "wallpapers" in gate.compute_skip_sections(_snap(ble_dirty_rev=9))
-
-    # display_shape change still invalidates wallpapers
-    assert "wallpapers" not in gate.compute_skip_sections(_snap(display_shape="square"))
+    # subentry_id change invalidates per-device photo previews; unrelated ble_dirty_rev keeps it skipped
+    assert "device_photo_previews" not in gate.compute_skip_sections(_snap(subentry_id="sub_b"))
+    assert "device_photo_previews" in gate.compute_skip_sections(_snap(ble_dirty_rev=9))
 
 
 def test_section_hash_gate_live_area_presence_grid_dedup() -> None:
@@ -202,7 +199,7 @@ def test_alarms_trailing_semicolon_and_crop_zoom_cap() -> None:
 
     assert _MAX_CROP_ZOOM == 3.0
     assert normalize_crop(0.5, 0.5, 5.0).zoom == 3.0
-    assert STUDIO_REV == 88
+    assert STUDIO_REV == 89
 
 
 async def test_wave7_command_guards_concurrency_and_square_wallpaper_dedup(
@@ -289,10 +286,13 @@ async def test_wave7_command_guards_concurrency_and_square_wallpaper_dedup(
     assert dev_extra["system_config_rev"] == get_system_config_rev(hass)
     assert dev_extra["device_config_rev"] == coord.device_config_rev
 
-    # 5) Square display reuses system_wallpapers and emits [] for per-device wallpapers
+    # 5) Square display omits full wallpaper catalogs in favor of compact previews & library counts
     coord._runtime.hello_manifest = {"v": 1, "w": 720, "h": 720, "shape": "square"}
     sq_payload = build_studio_state_payload(hass, coord, include_catalog=False)
-    assert sq_payload["system_wallpapers"]
-    assert sq_payload["wallpapers"] == []
+    assert "system_wallpapers" not in sq_payload
+    assert "wallpapers" not in sq_payload
+    assert "device_photo_previews" in sq_payload
+    assert sq_payload["photo_library_counts"]["__defaults__"] >= 1
+    assert isinstance(sq_payload["wallpaper_token"], int)
 
     assert await hass.config_entries.async_unload(entry.entry_id) is True

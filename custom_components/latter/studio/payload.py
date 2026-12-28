@@ -28,6 +28,7 @@ from homeassistant.util import dt as dt_util
 
 from ..areas.catalogs import get_area_entities
 from ..areas.registry import (
+    all_climate_sensor_choices,
     all_illuminance_sensor_choices,
     resolve_area_ambient_light,
 )
@@ -154,12 +155,13 @@ from ..wallpapers.models import (
     PhotoLibrarySnapshot,
 )
 from ..wallpapers.pools import (
+    build_photo_pool_preview,
     build_wallpaper_thumb_url,
     known_wallpaper_ids,
     list_photo_collections,
-    list_wallpaper_catalog,
+    photo_library_counts,
 )
-from ..wallpapers.store import get_photo_library_snapshot
+from ..wallpapers.store import get_photo_library_snapshot, wallpaper_snapshot_token
 from .settings_cleaners import system_settings_view
 from .state_gates import find_by_subentry_id
 
@@ -199,6 +201,11 @@ _CATALOG_DOMAINS: Final[tuple[str, ...]] = (
     "weather",
     "calendar",
     "person",
+    "tts",
+)
+
+CATALOG_RELEVANT_DOMAINS: Final[frozenset[str]] = frozenset(_CATALOG_DOMAINS) | frozenset(
+    SHORTCUT_SUPPORTED_DOMAINS
 )
 
 _SHARED_SECTION_TITLES: Final[dict[str, str]] = {
@@ -1489,6 +1496,7 @@ def build_base_entity_catalog(hass: HomeAssistant) -> dict[str, Any]:
         "weathers": [],
         "calendars": [],
         "persons": [],
+        "tts_engines": [],
     }
     enriched_domain_map: dict[str, str] = {
         "alarm_control_panel": "alarms",
@@ -1551,6 +1559,8 @@ def build_base_entity_catalog(hass: HomeAssistant) -> dict[str, Any]:
             )
         elif domain == "calendar":
             buckets["calendars"].append(item)
+        elif domain == "tts":
+            buckets["tts_engines"].append(item)
         elif domain == "person":
             p_slug = re.sub(
                 r"[^a-z0-9]+", "_", ent_id.split(".", 1)[-1].lower()
@@ -1579,6 +1589,7 @@ def build_base_entity_catalog(hass: HomeAssistant) -> dict[str, Any]:
                 }
                 for e in ents
             ]
+    temp_sensors, hum_sensors = all_climate_sensor_choices(hass)
     return {
         "areas": areas_list,
         "area_entities": area_entities,
@@ -1595,7 +1606,10 @@ def build_base_entity_catalog(hass: HomeAssistant) -> dict[str, Any]:
         "weathers": buckets["weathers"],
         "calendars": buckets["calendars"],
         "persons": buckets["persons"],
+        "tts_engines": buckets["tts_engines"],
         "illuminance_sensors": all_illuminance_sensor_choices(hass),
+        "temperature_sensors": temp_sensors,
+        "humidity_sensors": hum_sensors,
         "shortcut_entities": _build_shortcut_entities_catalog(
             hass, idx, area_name_by_id, ent_reg
         ),
@@ -2067,16 +2081,7 @@ def _populate_optional_system_sections(
         )
     if "photo_collections" not in skip_sections:
         section["photo_collections"] = list_photo_collections()
-    if "system_wallpapers" not in skip_sections:
-        sys_obj = get_latter_system(hass)
-        sign_fn = (
-            sys_obj.url_signer.sign_payload_resource if sys_obj is not None else None
-        )
-        section["system_wallpapers"] = list_wallpaper_catalog(
-            "system",
-            sign_resource=sign_fn,
-            display_shape="square",
-        )
+        section["photo_library_counts"] = photo_library_counts()
 
 
 def build_system_section(
@@ -2157,6 +2162,7 @@ def build_system_section(
         "issues": build_issues(hass, coords),
         "ble_proxy_count": count_area_ble_proxies(hass),
         "has_security_pin": bool(raw_global_cfg.get(CONF_SECURITY_PIN_HASH)),
+        "wallpaper_token": wallpaper_snapshot_token(),
     }
     if "device_groups" not in skip_sections:
         section["device_groups"] = device_groups
@@ -2341,7 +2347,7 @@ def _build_single_wallpaper_thumb_url(
     return build_wallpaper_thumb_url(
         slug,
         source_id,
-        display_shape=coordinator.display_shape,
+        display_shape="square",
         mode=mode,
         sign_resource=sign_fn,
         crop_tag=crop_tag,
@@ -2350,17 +2356,10 @@ def _build_single_wallpaper_thumb_url(
 
 def _resolve_active_photo_thumb_urls(
     coordinator: LatterCoordinator,
-    wallpapers_catalog: list[dict[str, Any]] | None,
     active_wp_id: str,
     active_ss_id: str,
 ) -> tuple[str, str]:
     """Return `(active_wallpaper_thumb_url, active_screensaver_photo_thumb_url)`."""
-    if wallpapers_catalog:
-        wp_thumb_by_id = {
-            str(item.get("id") or ""): str(item.get("thumb_url") or "")
-            for item in wallpapers_catalog
-        }
-        return wp_thumb_by_id.get(active_wp_id, ""), wp_thumb_by_id.get(active_ss_id, "")
     snap = get_photo_library_snapshot()
     wp_url = _build_single_wallpaper_thumb_url(coordinator, active_wp_id, snap)
     ss_url = (
@@ -2375,7 +2374,6 @@ def _build_device_live_payload(
     hass: HomeAssistant,
     coordinator: LatterCoordinator,
     esphome_inspector: dict[str, Any],
-    wallpapers_catalog: list[dict[str, Any]] | None,
     presence_grid: list[dict[str, Any]] | None,
     *,
     lookup: _DeviceEntityLookup | None = None,
@@ -2406,7 +2404,7 @@ def _build_device_live_payload(
     active_wp_id = coordinator.wallpaper_source
     active_ss_id = coordinator.screensaver_photo_source
     active_wp_thumb, active_ss_thumb = _resolve_active_photo_thumb_urls(
-        coordinator, wallpapers_catalog, active_wp_id, active_ss_id
+        coordinator, active_wp_id, active_ss_id
     )
     active_ambient = (
         resolve_area_ambient_light(hass, coordinator.active_area_id or None)
@@ -2502,40 +2500,15 @@ def _build_device_live_payload(
     return live
 
 
-def _resolve_device_wallpapers_and_pools(
+def _resolve_device_photo_pools_and_previews(
     hass: HomeAssistant,
     coordinator: LatterCoordinator,
-    skip_wallpapers: bool,
-) -> tuple[list[dict[str, Any]] | None, list[str], list[str]]:
-    """Build or skip the device wallpaper catalog and return clean favorite/screensaver ID lists."""
-    if skip_wallpapers:
-        wallpapers_catalog: list[dict[str, Any]] | None = None
-        valid_wp_ids = known_wallpaper_ids(include_dynamic=True)
-        valid_ss_ids = known_wallpaper_ids(include_dynamic=False)
-    else:
-        sys_obj = get_latter_system(hass)
-        use_sys_scope = sys_obj is not None and sys_obj.url_signer is not None
-        if use_sys_scope and coordinator.display_shape == "square":
-            # Square displays share the exact same signed square URLs already shipped in `system_wallpapers`.
-            wallpapers_catalog = []
-            valid_wp_ids = known_wallpaper_ids(include_dynamic=True)
-            valid_ss_ids = known_wallpaper_ids(include_dynamic=False)
-        else:
-            wallpapers_catalog = list_wallpaper_catalog(
-                "system" if use_sys_scope else coordinator.device_slug,
-                sign_resource=(
-                    sys_obj.url_signer.sign_payload_resource
-                    if use_sys_scope and sys_obj is not None
-                    else coordinator.sign_payload_resource
-                ),
-                display_shape=coordinator.display_shape,
-            )
-            valid_wp_ids = {str(item.get("id") or "") for item in wallpapers_catalog}
-            valid_ss_ids = {
-                str(item.get("id") or "")
-                for item in wallpapers_catalog
-                if item.get("kind") != "dynamic_preset"
-            }
+    *,
+    include_previews: bool,
+) -> tuple[dict[str, Any] | None, list[str], list[str]]:
+    """Return compact active photo pool previews (`<= 5` signed square thumbs) and clean ID lists."""
+    valid_wp_ids = known_wallpaper_ids(include_dynamic=True)
+    valid_ss_ids = known_wallpaper_ids(include_dynamic=False)
     clean_wallpaper_favorites = list(
         dict.fromkeys(
             pid for pid in coordinator.wallpaper_favorites if pid in valid_wp_ids
@@ -2546,7 +2519,40 @@ def _resolve_device_wallpapers_and_pools(
             pid for pid in coordinator.screensaver_photo_ids if pid in valid_ss_ids
         )
     )
-    return wallpapers_catalog, clean_wallpaper_favorites, clean_screensaver_photo_ids
+    if not include_previews:
+        return None, clean_wallpaper_favorites, clean_screensaver_photo_ids
+    sys_obj = get_latter_system(hass)
+    use_sys_scope = sys_obj is not None and sys_obj.url_signer is not None
+    slug = "system" if use_sys_scope else coordinator.device_slug
+    sign_fn = (
+        sys_obj.url_signer.sign_payload_resource
+        if use_sys_scope and sys_obj is not None
+        else coordinator.sign_payload_resource
+    )
+    snap = get_photo_library_snapshot()
+    previews = {
+        "wallpaper": build_photo_pool_preview(
+            coordinator.wallpaper_mode,
+            coordinator.wallpaper_source,
+            coordinator.wallpaper_collection,
+            clean_wallpaper_favorites,
+            include_dynamic=True,
+            device_slug=slug,
+            sign_resource=sign_fn,
+            snapshot=snap,
+        ),
+        "screensaver": build_photo_pool_preview(
+            coordinator.screensaver_photo_mode,
+            coordinator.configured_screensaver_photo_source,
+            coordinator.screensaver_photo_collection,
+            clean_screensaver_photo_ids,
+            include_dynamic=False,
+            device_slug=slug,
+            sign_resource=sign_fn,
+            snapshot=snap,
+        ),
+    }
+    return previews, clean_wallpaper_favorites, clean_screensaver_photo_ids
 
 
 def _extract_selected_device_meta(
@@ -2665,23 +2671,23 @@ def build_studio_state_payload(
             out_sys["config"] = {}
         if "device_prefs" not in skip_sections:
             out_sys["device_prefs"] = []
-        if "wallpapers" not in skip_sections:
-            out_sys["wallpapers"] = []
+        if "device_photo_previews" not in skip_sections:
+            out_sys["device_photo_previews"] = None
         return out_sys
 
     esphome_inspector = get_esphome_device_entities(
         hass, coordinator.esphome_device_id, coordinator.device_slug
     )
-    skip_wp = "wallpapers" in skip_sections
+    skip_previews = "device_photo_previews" in skip_sections
     skip_cfg = "config" in skip_sections
-    if skip_wp and skip_cfg:
-        wallpapers_catalog: list[dict[str, Any]] | None = None
+    if skip_previews and skip_cfg:
+        device_photo_previews: dict[str, Any] | None = None
         clean_wp_favs: list[str] = []
         clean_ss_ids: list[str] = []
     else:
-        wallpapers_catalog, clean_wp_favs, clean_ss_ids = (
-            _resolve_device_wallpapers_and_pools(
-                hass, coordinator, skip_wallpapers=skip_wp
+        device_photo_previews, clean_wp_favs, clean_ss_ids = (
+            _resolve_device_photo_pools_and_previews(
+                hass, coordinator, include_previews=not skip_previews
             )
         )
     latter_idents = coordinator.device_identifiers
@@ -2719,7 +2725,6 @@ def build_studio_state_payload(
             hass,
             coordinator,
             esphome_inspector,
-            wallpapers_catalog,
             presence_grid,
             lookup=sel_lookup,
         ),
@@ -2738,8 +2743,8 @@ def build_studio_state_payload(
         )
     if "device_prefs" not in skip_sections:
         payload["device_prefs"] = build_device_prefs_payload(coordinator)
-    if wallpapers_catalog is not None:
-        payload["wallpapers"] = wallpapers_catalog
+    if device_photo_previews is not None:
+        payload["device_photo_previews"] = device_photo_previews
     return payload
 
 
@@ -2766,14 +2771,11 @@ def _populate_partial_system_slices(
         out["ble_area_signatures"] = get_area_signatures_summary(hass)
     if "photo_collections" in requested:
         out["photo_collections"] = list_photo_collections()
-    if "system_wallpapers" in requested:
-        sys_obj = get_latter_system(hass)
-        sign_fn = (
-            sys_obj.url_signer.sign_payload_resource if sys_obj is not None else None
-        )
-        out["system_wallpapers"] = list_wallpaper_catalog(
-            "system", sign_resource=sign_fn, display_shape="square"
-        )
+        out["photo_library_counts"] = photo_library_counts()
+        out["wallpaper_token"] = wallpaper_snapshot_token()
+    if "photo_library_counts" in requested:
+        out["photo_library_counts"] = photo_library_counts()
+        out["wallpaper_token"] = wallpaper_snapshot_token()
     if "locale_strings" in requested:
         out["locale_strings"] = resolve_studio_locale_strings(hass)
     if "device_groups" in requested:
@@ -2790,7 +2792,6 @@ def _populate_partial_system_slices(
             "discovered_ble_devices",
             "ble_area_signatures",
             "photo_collections",
-            "system_wallpapers",
             "device_groups",
             "system_config",
         }
@@ -2845,14 +2846,14 @@ def build_partial_studio_state_payload(
     )
     all_coords = list(iter_coordinators(hass)) if needs_coords else []
     _populate_partial_system_slices(hass, out, requested, all_coords, target_sub_id)
-    if "wallpapers" in requested:
+    if "device_photo_previews" in requested:
         if coordinator is None:
-            out["wallpapers"] = []
+            out["device_photo_previews"] = None
         else:
-            wp_cat, _favs, _ss = _resolve_device_wallpapers_and_pools(
-                hass, coordinator, skip_wallpapers=False
+            previews, _favs, _ss = _resolve_device_photo_pools_and_previews(
+                hass, coordinator, include_previews=True
             )
-            out["wallpapers"] = wp_cat or []
+            out["device_photo_previews"] = previews
     if include_catalog or "catalog" in requested:
         out["catalog"] = build_entity_catalog(hass, coordinator)
     if "area_presence_grid" in requested:
@@ -2861,6 +2862,7 @@ def build_partial_studio_state_payload(
 
 
 __all__ = [
+    "CATALOG_RELEVANT_DOMAINS",
     "MAX_INTERNAL_LOGS",
     "STUDIO_BULK_CONTROL_DOMAINS",
     "StudioCommandError",

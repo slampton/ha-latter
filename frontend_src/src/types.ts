@@ -60,7 +60,13 @@ export type ConfigurableAppId =
   | "clock";
 
 export type PhotoPoolMode = "off" | "single" | "collection" | "custom";
-export type PhotoPoolTarget = "wallpaper" | "screensaver";
+export type PhotoPoolTarget =
+  | "wallpaper"
+  | "screensaver"
+  | "group_wallpaper"
+  | "group_screensaver"
+  | "batch_wallpaper"
+  | "batch_screensaver";
 
 export interface HassEntityState {
   entity_id: string;
@@ -201,8 +207,11 @@ interface EntityCatalog {
   weathers?: CatalogChoice[];
   calendars?: CatalogChoice[];
   persons?: CatalogChoice[];
+  tts_engines?: CatalogChoice[];
   shortcut_entities?: ShortcutEntityOption[];
   illuminance_sensors?: AreaIlluminanceSensorChoice[];
+  temperature_sensors?: AreaClimateSensorChoice[];
+  humidity_sensors?: AreaClimateSensorChoice[];
 }
 
 export interface BleSurveyRow {
@@ -334,6 +343,7 @@ export interface CameraConfig {
 export interface SystemConfig {
   weather_entity: string;
   alarm_entity: string;
+  tts_entity?: string;
   thermostat_entities: string[];
   lock_entities: string[];
   garage_entities: string[];
@@ -504,6 +514,36 @@ export interface PhotoItem {
   media_source_path?: string;
 }
 
+export interface PhotoPoolPreviewThumb {
+  id: string;
+  name: string;
+  kind?: string;
+  thumb_url?: string;
+}
+
+export interface PhotoPoolPreviewSummary {
+  mode: PhotoPoolMode | string;
+  collection: string;
+  collection_name: string;
+  total_count: number;
+  previews: PhotoPoolPreviewThumb[];
+}
+
+export interface DevicePhotoPreviews {
+  wallpaper: PhotoPoolPreviewSummary;
+  screensaver: PhotoPoolPreviewSummary;
+}
+
+export interface PhotoLibraryPageResult {
+  items: PhotoItem[];
+  total: number;
+  page: number;
+  page_size: number;
+  total_pages: number;
+  counts: Record<string, number>;
+  wallpaper_token: number;
+}
+
 export interface MediaBrowseRoot {
   id: string;
   name: string;
@@ -561,6 +601,16 @@ export interface AreaIlluminanceSensorChoice {
   area_name?: string;
 }
 
+export interface AreaClimateSensorChoice {
+  entity_id: string;
+  name: string;
+  value_display?: string;
+  available?: boolean;
+  unit?: string;
+  area_id?: string;
+  area_name?: string;
+}
+
 export interface AreaPresenceRow {
   area_id: string;
   area_name: string;
@@ -590,6 +640,18 @@ export interface AreaPresenceRow {
   illuminance_bright_lux?: number;
   illuminance_calibrated?: boolean;
   illuminance_sensor_choices?: AreaIlluminanceSensorChoice[];
+  climate_temperature_entity?: string;
+  climate_temperature_resolved_entity?: string;
+  climate_temperature_resolved_name?: string;
+  climate_temperature_display?: string;
+  climate_temperature_ha_default?: string;
+  climate_humidity_entity?: string;
+  climate_humidity_resolved_entity?: string;
+  climate_humidity_resolved_name?: string;
+  climate_humidity_display?: string;
+  climate_humidity_ha_default?: string;
+  climate_temperature_choices?: AreaClimateSensorChoice[];
+  climate_humidity_choices?: AreaClimateSensorChoice[];
 }
 
 export interface SharedControlTarget {
@@ -749,16 +811,17 @@ export interface StudioStatePayload {
   device_groups: DeviceGroup[];
   system_config: SystemConfig;
   has_security_pin?: boolean;
+  wallpaper_token?: number;
   photo_collections?: PhotoCollection[];
-  system_wallpapers: PhotoItem[];
+  photo_library_counts?: Record<string, number>;
   catalog?: EntityCatalog;
   capabilities: DeviceCapabilities;
   config: DeviceConfig;
   device_prefs: DevicePrefItem[];
+  device_photo_previews?: DevicePhotoPreviews | null;
   quick_actions?: QuickActionPayloadItem[];
   speaker_volume?: EspHomeEntityItem | null;
   esphome: EspHomeInspector;
-  wallpapers: PhotoItem[];
   links?: DeviceLinks;
   live: LiveDeviceTelemetry;
   update_check?: { checked: number; available: number };

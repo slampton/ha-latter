@@ -302,7 +302,34 @@ export function renderSystemSharedView(store: StudioStore): TemplateResult {
           title: store.t("card.voice_broadcasts"),
           subtitle: store.t("shared.voice_broadcasts_subtitle"),
           contentClass: "stack",
-          body: html`${renderDomainBox(broadcastSpeakerGroup)}
+          body: html`<div class="settings-list">
+              ${(() => {
+                const curTts = String(sc?.tts_entity || "");
+                return renderSettingsRow({
+                  label: store.t("shared.tts_engine_label"),
+                  description: store.t("shared.tts_engine_desc"),
+                  forId: "cfg-tts_entity",
+                  control: html`<select
+                    id="cfg-tts_entity"
+                    .value=${live(curTts)}
+                    @change=${(ev: Event) =>
+                      store.entity.stageSystemSetting(
+                        "tts_entity",
+                        (ev.currentTarget as HTMLSelectElement).value,
+                        "cfg-tts_entity",
+                      )}
+                  >
+                    ${renderSelectOptions(
+                      cat.tts_engines,
+                      curTts,
+                      store.t("shared.tts_engine_auto"),
+                    )}
+                  </select>`,
+                });
+              })()}
+            </div>
+
+            ${renderDomainBox(broadcastSpeakerGroup)}
 
             ${(() => {
               const phrases = sc?.broadcast_phrases || [];

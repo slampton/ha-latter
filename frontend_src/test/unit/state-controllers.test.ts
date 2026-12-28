@@ -396,7 +396,6 @@ function createHeadlessStore(initialPayload?: Partial<StudioStatePayload>): Head
       custom_colors: [],
       doorbell_noise_reduction: "strong",
     },
-    system_wallpapers: [],
     capabilities: { hw_jpeg: true },
     config: {
       device_slug: "desk_assistant",
@@ -445,7 +444,6 @@ function createHeadlessStore(initialPayload?: Partial<StudioStatePayload>): Head
       },
     ],
     esphome: { sections: [] },
-    wallpapers: [],
     live: {},
     ...initialPayload,
   };
@@ -591,7 +589,7 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
     assert.equal(store.currentViewId, "photos");
   });
 
-  it("constructs STUDIO_REV=88 WS payloads with snapshot-isolated saves and expected_config_rev", async () => {
+  it("constructs STUDIO_REV=89 WS payloads with snapshot-isolated saves and expected_config_rev", async () => {
     const { store, wsLog } = createHeadlessStore();
     store.applyRoute({ prefix: "/latter", path: "devices/sub_desk/overview" });
 
@@ -609,10 +607,10 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
         config: { do_not_disturb: true },
         expected_config_rev: 7,
       },
-      studio_rev: 88,
+      studio_rev: 89,
     });
 
-    // System setting save on System scope sends `subentry_id: null` + `expected_config_rev` + `studio_rev: 88`
+    // System setting save on System scope sends `subentry_id: null` + `expected_config_rev` + `studio_rev: 89`
     wsLog.length = 0;
     store.applyRoute({ prefix: "/latter", path: "system/presence" });
     store.entity.stageSystemSetting("ble_away_timeout_s", 240, undefined, 60_000);
@@ -626,7 +624,7 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
         config: { ble_away_timeout_s: 240 },
         expected_config_rev: 3,
       },
-      studio_rev: 88,
+      studio_rev: 89,
     });
     store.dismissToast();
 
@@ -3456,7 +3454,7 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
   });
 
   it("enforces System Photo Library upload contract, picker/collection pagination reset, crop bounds, and batch upload totalCount", async () => {
-    assert.equal(STUDIO_REV, 88);
+    assert.equal(STUDIO_REV, 89);
     const picker = emptyPhotoPickerModalState();
     assert.equal(picker.page, 1);
     assert.equal(picker.open, false);
@@ -3541,12 +3539,21 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
       orig_url: `/api/latter/wallpaper/system?src=${id}&w=1200&h=1200&mode=original&sig=ok`,
     });
     const { store, wsLog } = createHeadlessStore({
-      system_wallpapers: [
+      photo_collections: [{ id: "col_trips", name: "Trips", count: 2 }],
+      photo_library_counts: { __all__: 3, __defaults__: 0, __uploads__: 3, __uncategorized__: 1 },
+    });
+    store.ws.browsePhotoLibrary = async () => ({
+      items: [
         makePhoto("photo:p1", "Sunset", ["col_trips"]),
         makePhoto("photo:p2", "Mountains", ["col_trips"]),
         makePhoto("photo:p3", "Ocean", []),
       ],
-      photo_collections: [{ id: "col_trips", name: "Trips", count: 2 }],
+      total: 3,
+      page: 1,
+      page_size: 36,
+      total_pages: 1,
+      counts: { __all__: 3, __defaults__: 0, __uploads__: 3, __uncategorized__: 1 },
+      wallpaper_token: 1,
     });
     openPhotoPickerModalOp(store, "wallpaper");
     assert.equal(store.photoPickerModal.open, true);
@@ -3577,7 +3584,6 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
       return {
         ok: true,
         photo_id: `photo:${opts.name}`,
-        system_wallpapers: store.state!.system_wallpapers,
       };
     };
     const mkFile = (name: string) => ({

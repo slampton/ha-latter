@@ -24,6 +24,8 @@ import type {
   DiscoveredBleCandidate,
   HassRoute,
   HomeAssistant,
+  PhotoItem,
+  PhotoLibraryPageResult,
   ShortcutAccent,
   ShortcutBadgeStyle,
   StudioScope,
@@ -227,6 +229,11 @@ export class StudioStore implements ReactiveController, StudioStoreContext {
   photosFilterCollection = VIRTUAL_COLLECTION_ALL;
   photosSearch = "";
   photosPage = 1;
+  photosPageData: PhotoLibraryPageResult | null = null;
+  photosPageLoading = false;
+  photosPageError = "";
+  photosPageQueryKey = "";
+  readonly photoKnownMetaCache = new Map<string, PhotoItem>();
   photosSelectMode = false;
   readonly photosSelectedIds = new Set<string>();
   photosNewCollectionOpen = false;
@@ -588,6 +595,11 @@ export class StudioStore implements ReactiveController, StudioStoreContext {
     this.photoEditModal = emptyPhotoEditModalState();
     this.mediaImportModal = emptyMediaImportModalState();
     this.photoPickerModal = emptyPhotoPickerModalState();
+    this.photosPageData = null;
+    this.photosPageLoading = false;
+    this.photosPageError = "";
+    this.photosPageQueryKey = "";
+    this.photoKnownMetaCache.clear();
     this.returnToPinnedModal = false;
     bumpMediaBrowseSeqOp();
     clearPhotoImageCache();

@@ -9,6 +9,7 @@ import { STUDIO_LIMITS } from "../constants.js";
 import { focusSafe, html, live, nothing, repeat, type TemplateResult } from "../lib/lit.js";
 import type { StudioStore } from "../state/store.js";
 import type {
+  AreaClimateSensorChoice,
   AreaIlluminanceSensorChoice,
   AreaPresenceRow,
   BleAreaSignatureSummary,
@@ -238,6 +239,8 @@ export function renderSystemPresenceView(store: StudioStore): TemplateResult {
       Number(data?.ble_proxy_count ?? 0) > 0 ||
       signatures.some((s) => s.has_ble_proxy || s.has_signature);
     const systemLuxSensors = data?.catalog?.illuminance_sensors || [];
+    const systemTempSensors = data?.catalog?.temperature_sensors || [];
+    const systemHumSensors = data?.catalog?.humidity_sensors || [];
     const rowByArea = new Map<string, AreaPresenceRow>();
     for (const row of presenceRows) {
       if (row.area_id) rowByArea.set(row.area_id, row);
@@ -403,17 +406,33 @@ export function renderSystemPresenceView(store: StudioStore): TemplateResult {
         !sig?.has_signature &&
         (curMode === "ble_only" || curMode === "ble_and_sensor");
       const luxEntityOuter = String(row?.illuminance_entity || "auto");
+      const tempEntityOuter = String(row?.climate_temperature_entity || "auto");
+      const humEntityOuter = String(row?.climate_humidity_entity || "auto");
+      const tempDisplay = String(row?.climate_temperature_display || "");
+      const humDisplay = String(row?.climate_humidity_display || "");
       const hasLuxDrawerControls =
         (row?.illuminance_sensor_choices?.length || 0) > 0 ||
         luxEntityOuter !== "auto" ||
         systemLuxSensors.length > 0;
-      const hasPresenceDrawerControls = showPresenceMode || !hasLuxDrawerControls;
+      const hasClimateDrawerControls =
+        (row?.climate_temperature_choices?.length || 0) > 0 ||
+        (row?.climate_humidity_choices?.length || 0) > 0 ||
+        tempEntityOuter !== "auto" ||
+        humEntityOuter !== "auto" ||
+        systemTempSensors.length > 0 ||
+        systemHumSensors.length > 0;
+      const hasPresenceDrawerControls =
+        showPresenceMode || (!hasLuxDrawerControls && !hasClimateDrawerControls);
       const drawerSummaryText =
-        hasPresenceDrawerControls && hasLuxDrawerControls
-          ? store.t("presence_sys.occupancy_and_ambient_drawer")
-          : hasLuxDrawerControls
-            ? store.t("presence_sys.ambient_only_drawer")
-            : store.t("presence_sys.sensor_threshold_drawer");
+        hasPresenceDrawerControls && hasLuxDrawerControls && hasClimateDrawerControls
+          ? store.t("presence_sys.area_sensors_drawer")
+          : hasPresenceDrawerControls && hasLuxDrawerControls
+            ? store.t("presence_sys.occupancy_and_ambient_drawer")
+            : hasLuxDrawerControls
+              ? store.t("presence_sys.ambient_only_drawer")
+              : hasClimateDrawerControls && !hasPresenceDrawerControls
+                ? store.t("presence_sys.climate_only_drawer")
+                : store.t("presence_sys.sensor_threshold_drawer");
 
       return html`<div id=${areaBoxId} class="area-presence-box${isAreaHandoff ? " handoff-active" : ""}">
         <div class="area-box-head">
@@ -475,6 +494,11 @@ export function renderSystemPresenceView(store: StudioStore): TemplateResult {
                   unit: luxUnit,
                   level: fmtNumber(luxAmbPct, store.hass, 0),
                 })}</span
+              >`
+            : nothing}
+          ${tempDisplay || humDisplay
+            ? html`<span class="chip"
+                >${[tempDisplay, humDisplay].filter(Boolean).join(" · ")}</span
               >`
             : nothing}
         </div>
@@ -583,15 +607,82 @@ export function renderSystemPresenceView(store: StudioStore): TemplateResult {
                 )}`;
                 const thresholdId = `fusion-threshold-${areaId}`;
                 const showLuxControls = hasLuxDrawerControls;
+                const showClimateControls = hasClimateDrawerControls;
                 const showPresenceControls = hasPresenceDrawerControls;
+                const visibleSubsections =
+                  Number(showPresenceControls) +
+                  Number(showLuxControls) +
+                  Number(showClimateControls);
                 const isMissingCustomLux =
                   luxEntity !== "auto" &&
                   luxEntity !== "average" &&
                   luxEntity !== "disabled" &&
                   !allDisplayedLux.some((s) => s.entity_id === luxEntity);
 
+                const formatClimateOptionLabel = (
+                  s: AreaClimateSensorChoice,
+                  includeAreaPrefix: boolean,
+                  countsMap: Map<string, number>,
+                ): string => {
+                  const baseName = String(s.name || s.entity_id);
+                  const prefix = includeAreaPrefix && s.area_name ? `${s.area_name} — ` : "";
+                  const dupSuffix =
+                    (countsMap.get(baseName.trim()) || 0) > 1 ? ` (${s.entity_id})` : "";
+                  const readingSuffix =
+                    s.available === false
+                      ? ` (${store.t("presence_sys.ambient_sensor_unavailable")})`
+                      : s.value_display
+                        ? ` (${s.value_display})`
+                        : "";
+                  return `${prefix}${baseName}${dupSuffix}${readingSuffix}`;
+                };
+
+                const tempChoices = row?.climate_temperature_choices || [];
+                const tempChoiceIds = new Set(tempChoices.map((s) => s.entity_id));
+                const otherTempChoices = systemTempSensors.filter(
+                  (s) => s.entity_id && !tempChoiceIds.has(s.entity_id),
+                );
+                const tempNameCounts = new Map<string, number>();
+                for (const s of [...tempChoices, ...otherTempChoices]) {
+                  const n = String(s.name || "").trim();
+                  if (n) tempNameCounts.set(n, (tempNameCounts.get(n) || 0) + 1);
+                }
+                const tempResolvedName = String(
+                  row?.climate_temperature_resolved_name ||
+                    row?.climate_temperature_resolved_entity ||
+                    "",
+                );
+                const isMissingCustomTemp =
+                  tempEntityOuter !== "auto" &&
+                  tempEntityOuter !== "disabled" &&
+                  ![...tempChoices, ...otherTempChoices].some(
+                    (s) => s.entity_id === tempEntityOuter,
+                  );
+
+                const humChoices = row?.climate_humidity_choices || [];
+                const humChoiceIds = new Set(humChoices.map((s) => s.entity_id));
+                const otherHumChoices = systemHumSensors.filter(
+                  (s) => s.entity_id && !humChoiceIds.has(s.entity_id),
+                );
+                const humNameCounts = new Map<string, number>();
+                for (const s of [...humChoices, ...otherHumChoices]) {
+                  const n = String(s.name || "").trim();
+                  if (n) humNameCounts.set(n, (humNameCounts.get(n) || 0) + 1);
+                }
+                const humResolvedName = String(
+                  row?.climate_humidity_resolved_name ||
+                    row?.climate_humidity_resolved_entity ||
+                    "",
+                );
+                const isMissingCustomHum =
+                  humEntityOuter !== "auto" &&
+                  humEntityOuter !== "disabled" &&
+                  ![...humChoices, ...otherHumChoices].some(
+                    (s) => s.entity_id === humEntityOuter,
+                  );
+
                 return html`<div class="card-content settings-list">
-                  ${showPresenceControls && showLuxControls
+                  ${showPresenceControls && visibleSubsections > 1
                     ? html`<h4 class="subsection-title">
                         ${store.t("presence_sys.subsection_occupancy")}
                       </h4>`
@@ -661,7 +752,7 @@ export function renderSystemPresenceView(store: StudioStore): TemplateResult {
                               </p>`,
                         })}`
                     : nothing}
-                  ${showPresenceControls && showLuxControls
+                  ${showLuxControls && visibleSubsections > 1
                     ? html`<h4 class="subsection-title">
                         ${store.t("presence_sys.subsection_ambient_light")}
                       </h4>`
@@ -884,6 +975,135 @@ export function renderSystemPresenceView(store: StudioStore): TemplateResult {
                               })(),
                             })
                           : nothing}`
+                    : nothing}
+                  ${showClimateControls && visibleSubsections > 1
+                    ? html`<h4 class="subsection-title">
+                        ${store.t("presence_sys.subsection_climate")}
+                      </h4>`
+                    : nothing}
+                  ${showClimateControls
+                    ? html`${renderSettingsRow({
+                          descId: `area-${areaId}-temp-sensor-desc`,
+                          label: store.t("presence_sys.climate_temp_sensor"),
+                          description: store.t("presence_sys.climate_temp_desc"),
+                          control: html`<select
+                            id=${`area-${areaId}-temp-sensor`}
+                            aria-label=${store.t("presence_sys.climate_temp_aria", {
+                              area: areaName,
+                            })}
+                            .value=${live(tempEntityOuter)}
+                            @change=${(ev: Event) =>
+                              void store.groups.setAreaClimate(areaId, {
+                                temperature_entity: (ev.currentTarget as HTMLSelectElement).value,
+                              })}
+                          >
+                            <option value="auto" .selected=${live(tempEntityOuter === "auto")}>
+                              ${tempResolvedName && tempEntityOuter === "auto"
+                                ? store.t("presence_sys.climate_sensor_auto", {
+                                    sensor: tempResolvedName,
+                                  })
+                                : store.t("presence_sys.climate_sensor_auto_none")}
+                            </option>
+                            ${tempChoices.length > 0
+                              ? html`<optgroup label=${store.t("presence_sys.ambient_group_area")}>
+                                  ${tempChoices.map(
+                                    (s) =>
+                                      html`<option
+                                        value=${s.entity_id}
+                                        .selected=${live(tempEntityOuter === s.entity_id)}
+                                      >
+                                        ${formatClimateOptionLabel(s, false, tempNameCounts)}
+                                      </option>`,
+                                  )}
+                                </optgroup>`
+                              : nothing}
+                            ${otherTempChoices.length > 0
+                              ? html`<optgroup label=${store.t("presence_sys.ambient_group_other")}>
+                                  ${otherTempChoices.map(
+                                    (s) =>
+                                      html`<option
+                                        value=${s.entity_id}
+                                        .selected=${live(tempEntityOuter === s.entity_id)}
+                                      >
+                                        ${formatClimateOptionLabel(s, true, tempNameCounts)}
+                                      </option>`,
+                                  )}
+                                </optgroup>`
+                              : nothing}
+                            ${isMissingCustomTemp
+                              ? html`<option value=${tempEntityOuter} .selected=${live(true)}>
+                                  ${store.t("common.missing_suffix", { id: tempEntityOuter })}
+                                </option>`
+                              : nothing}
+                            <option
+                              value="disabled"
+                              .selected=${live(tempEntityOuter === "disabled")}
+                            >
+                              ${store.t("presence_sys.climate_temp_disabled")}
+                            </option>
+                          </select>`,
+                        })}
+                        ${renderSettingsRow({
+                          descId: `area-${areaId}-hum-sensor-desc`,
+                          label: store.t("presence_sys.climate_humidity_sensor"),
+                          description: store.t("presence_sys.climate_humidity_desc"),
+                          control: html`<select
+                            id=${`area-${areaId}-hum-sensor`}
+                            aria-label=${store.t("presence_sys.climate_humidity_aria", {
+                              area: areaName,
+                            })}
+                            .value=${live(humEntityOuter)}
+                            @change=${(ev: Event) =>
+                              void store.groups.setAreaClimate(areaId, {
+                                humidity_entity: (ev.currentTarget as HTMLSelectElement).value,
+                              })}
+                          >
+                            <option value="auto" .selected=${live(humEntityOuter === "auto")}>
+                              ${humResolvedName && humEntityOuter === "auto"
+                                ? store.t("presence_sys.climate_sensor_auto", {
+                                    sensor: humResolvedName,
+                                  })
+                                : store.t("presence_sys.climate_sensor_auto_none")}
+                            </option>
+                            ${humChoices.length > 0
+                              ? html`<optgroup label=${store.t("presence_sys.ambient_group_area")}>
+                                  ${humChoices.map(
+                                    (s) =>
+                                      html`<option
+                                        value=${s.entity_id}
+                                        .selected=${live(humEntityOuter === s.entity_id)}
+                                      >
+                                        ${formatClimateOptionLabel(s, false, humNameCounts)}
+                                      </option>`,
+                                  )}
+                                </optgroup>`
+                              : nothing}
+                            ${otherHumChoices.length > 0
+                              ? html`<optgroup label=${store.t("presence_sys.ambient_group_other")}>
+                                  ${otherHumChoices.map(
+                                    (s) =>
+                                      html`<option
+                                        value=${s.entity_id}
+                                        .selected=${live(humEntityOuter === s.entity_id)}
+                                      >
+                                        ${formatClimateOptionLabel(s, true, humNameCounts)}
+                                      </option>`,
+                                  )}
+                                </optgroup>`
+                              : nothing}
+                            ${isMissingCustomHum
+                              ? html`<option value=${humEntityOuter} .selected=${live(true)}>
+                                  ${store.t("common.missing_suffix", { id: humEntityOuter })}
+                                </option>`
+                              : nothing}
+                            <option
+                              value="disabled"
+                              .selected=${live(humEntityOuter === "disabled")}
+                            >
+                              ${store.t("presence_sys.climate_humidity_disabled")}
+                            </option>
+                          </select>`,
+                        })}`
                     : nothing}
                 </div>`;
               })()

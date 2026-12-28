@@ -105,9 +105,15 @@ class AreaIlluminanceConfigDict(TypedDict, total=False):
     sensor_bounds: dict[str, dict[str, float]]
 
 
+class AreaClimateConfigDict(TypedDict, total=False):
+    temperature_entity: str
+    humidity_entity: str
+
+
 class SystemSettingsViewDict(TypedDict):
     weather_entity: str
     alarm_entity: str
+    tts_entity: str
     thermostat_entities: list[str]
     lock_entities: list[str]
     garage_entities: list[str]
@@ -146,7 +152,11 @@ type SettingValue = (
 # System & Device Settings Scopes & Constants
 # ---------------------------------------------------------------------------
 
-SYSTEM_ENTITY_KEYS: Final[tuple[str, ...]] = ("weather_entity", "alarm_entity")
+SYSTEM_ENTITY_KEYS: Final[tuple[str, ...]] = (
+    "weather_entity",
+    "alarm_entity",
+    "tts_entity",
+)
 SYSTEM_SETTING_KEYS: Final[tuple[str, ...]] = (
     *SYSTEM_ENTITY_KEYS,
     "thermostat_entities", "lock_entities", "garage_entities", "vacuum_entities",
@@ -163,6 +173,7 @@ BACKUP_EXTRA_SYSTEM_KEYS: Final[tuple[str, ...]] = (
     "device_groups",
     "area_fusion_config",
     "area_illuminance_config",
+    "area_climate_config",
     "system_ble_uuid",
     "ignored_discovered_devices",
 )
@@ -807,6 +818,33 @@ def clean_area_illuminance(
     return out
 
 
+def clean_area_climate(
+    current: Mapping[str, object],
+    update: Mapping[str, object],
+    allowed_temperature_sensors: set[str],
+    allowed_humidity_sensors: set[str],
+) -> AreaClimateConfigDict:
+    """Return one Area's temperature/humidity sensor override after a Studio change."""
+    out: AreaClimateConfigDict = {
+        "temperature_entity": _text(current.get("temperature_entity")) or "auto",
+        "humidity_entity": _text(current.get("humidity_entity")) or "auto",
+    }
+    for key, allowed, label in (
+        ("temperature_entity", allowed_temperature_sensors, "temperature sensor"),
+        ("humidity_entity", allowed_humidity_sensors, "humidity sensor"),
+    ):
+        if key not in update:
+            continue
+        ent = _text(update[key])[:_MAX_ENTITY_ID_LEN]
+        if ent in ("", "auto"):
+            out[key] = "auto"  # type: ignore[literal-required]
+        elif ent == "disabled" or ent in allowed:
+            out[key] = ent  # type: ignore[literal-required]
+        else:
+            raise SettingsScopeError(f"Not a {label}: {ent}")
+    return out
+
+
 def _domain_entity_list(val: object, domain: str, limit: int, label: str) -> list[str]:
     return _clean_entity_id_list(val, (domain,), limit, strict=True, label=label)
 
@@ -832,14 +870,20 @@ _SYSTEM_BLE_FLOAT_SPECS: Final[tuple[tuple[str, float, float, float, int], ...]]
 )
 
 
+_SYSTEM_ENTITY_DOMAINS: Final[dict[str, str]] = {
+    "weather_entity": "weather",
+    "alarm_entity": "alarm_control_panel",
+    "tts_entity": "tts",
+}
+
+
 def _clean_system_single_entities(incoming: Mapping[str, object], out: dict[str, SettingValue]) -> None:
     for key in SYSTEM_ENTITY_KEYS:
         if key not in incoming:
             continue
-        expected_domain = "weather" if key == "weather_entity" else "alarm_control_panel"
         out[key] = clean_entity_id(
             incoming[key],
-            (expected_domain,),
+            (_SYSTEM_ENTITY_DOMAINS[key],),
             strict=True,
             label=key,
             allow_empty=True,
@@ -1061,6 +1105,49 @@ def _clean_backup_area_illuminance_config(
     return out
 
 
+def _clean_backup_area_climate_config(
+    raw: object,
+) -> dict[str, AreaClimateConfigDict]:
+    if not isinstance(raw, Mapping):
+        raise SettingsScopeError("area_climate_config must be a mapping")
+    if len(raw) > _MAX_BACKUP_AREAS:
+        raise SettingsScopeError(
+            f"area_climate_config supports at most {_MAX_BACKUP_AREAS} Areas"
+        )
+    out: dict[str, AreaClimateConfigDict] = {}
+    for raw_area, raw_cfg in raw.items():
+        area_id = _text(raw_area)[:_MAX_AREA_ID_LEN]
+        if not area_id or not isinstance(raw_cfg, Mapping):
+            continue
+        t_ent = _text(raw_cfg.get("temperature_entity"))[:_MAX_ENTITY_ID_LEN]
+        h_ent = _text(raw_cfg.get("humidity_entity"))[:_MAX_ENTITY_ID_LEN]
+        allowed_t = (
+            {t_ent}
+            if t_ent
+            and t_ent not in ("auto", "disabled")
+            and clean_entity_id(t_ent, ("sensor",), strict=False, label="temperature_entity")
+            else set()
+        )
+        allowed_h = (
+            {h_ent}
+            if h_ent
+            and h_ent not in ("auto", "disabled")
+            and clean_entity_id(h_ent, ("sensor",), strict=False, label="humidity_entity")
+            else set()
+        )
+        out[area_id] = clean_area_climate(
+            {},
+            {
+                k: raw_cfg[k]
+                for k in ("temperature_entity", "humidity_entity")
+                if k in raw_cfg
+            },
+            allowed_t,
+            allowed_h,
+        )
+    return out
+
+
 def _clean_system_ble_uuid(raw: object) -> str:
     raw_str = _text(raw)
     if not raw_str:
@@ -1088,6 +1175,10 @@ def clean_system_backup_settings(incoming: Mapping[str, object]) -> dict[str, An
     if "area_illuminance_config" in incoming:
         out["area_illuminance_config"] = _clean_backup_area_illuminance_config(
             incoming["area_illuminance_config"]
+        )
+    if "area_climate_config" in incoming:
+        out["area_climate_config"] = _clean_backup_area_climate_config(
+            incoming["area_climate_config"]
         )
     if "system_ble_uuid" in incoming:
         clean_uuid = _clean_system_ble_uuid(incoming["system_ble_uuid"])
@@ -1420,6 +1511,7 @@ def system_settings_view(global_cfg: Mapping[str, object]) -> SystemSettingsView
     return {
         "weather_entity": clean_entity_id(global_cfg.get("weather_entity"), ("weather",), strict=False, label="weather_entity", allow_empty=True),
         "alarm_entity": clean_entity_id(global_cfg.get("alarm_entity"), ("alarm_control_panel",), strict=False, label="alarm_entity", allow_empty=True),
+        "tts_entity": clean_entity_id(global_cfg.get("tts_entity"), ("tts",), strict=False, label="tts_entity", allow_empty=True),
         "thermostat_entities": _safe_domain_entity_list(global_cfg.get("thermostat_entities"), "climate", MAX_THERMOSTATS),
         "lock_entities": _safe_domain_entity_list(global_cfg.get("lock_entities"), "lock", MAX_LOCKS),
         "garage_entities": _safe_domain_entity_list(global_cfg.get("garage_entities"), "cover", MAX_GARAGES),

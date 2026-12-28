@@ -11,11 +11,14 @@ from typing import Final
 from homeassistant.core import HomeAssistant
 
 from ..hub_registry import get_domain_data, peek_domain_data
+from ..protocol_specs import STUDIO_LIMITS
 from .transcode import async_terminate_ffmpeg_process
 
 _LOGGER = logging.getLogger(__name__)
 
-MAX_CONCURRENT_AUDIO_STREAMS: Final[int] = 2
+MAX_CONCURRENT_AUDIO_STREAMS: Final[int] = int(
+    STUDIO_LIMITS["camera_audio_streams_max"]
+)
 AUDIO_PREV_PROC_TERM_TIMEOUT_S: Final[float] = 1.5
 AUDIO_SEM_ACQUIRE_TIMEOUT_S: Final[float] = 0.25
 

@@ -22,11 +22,13 @@ from homeassistant.helpers.event import (
 )
 
 from ..areas.registry import (
+    area_climate_sensor_choices,
     area_illuminance_sensor_choices,
     resolve_area_ambient_light,
+    resolve_area_climate_telemetry,
     resolve_person_primary_coordinator,
 )
-from ..const import CONF_AREA_ILLUMINANCE_CONFIG
+from ..const import CONF_AREA_CLIMATE_CONFIG, CONF_AREA_ILLUMINANCE_CONFIG
 from ..hub_registry import (
     get_domain_data,
     is_irrelevant_registry_update,
@@ -1065,10 +1067,17 @@ def get_all_areas_presence_summary(hass: HomeAssistant) -> list[dict[str, Any]]:
         for coord in iter_coordinators(hass)
         if coord.device_slug
     }
-    raw_lux_cfg = peek_global_config(hass).get(CONF_AREA_ILLUMINANCE_CONFIG)
+    global_cfg = peek_global_config(hass)
+    raw_lux_cfg = global_cfg.get(CONF_AREA_ILLUMINANCE_CONFIG)
     explicit_lux_areas = (
         {str(aid) for aid in raw_lux_cfg}
         if isinstance(raw_lux_cfg, Mapping)
+        else set()
+    )
+    raw_climate_cfg = global_cfg.get(CONF_AREA_CLIMATE_CONFIG)
+    explicit_climate_areas = (
+        {str(aid) for aid in raw_climate_cfg}
+        if isinstance(raw_climate_cfg, Mapping)
         else set()
     )
 
@@ -1079,13 +1088,18 @@ def get_all_areas_presence_summary(hass: HomeAssistant) -> list[dict[str, Any]]:
         has_sig = area_entry.id in sig_areas
         has_sensors = len(occ["available_sensors"]) > 0
         has_lux_cfg = area_entry.id in explicit_lux_areas
+        has_climate_cfg = area_entry.id in explicit_climate_areas
         lux_choices = area_illuminance_sensor_choices(hass, area_entry.id)
+        temp_choices, hum_choices = area_climate_sensor_choices(hass, area_entry.id)
         if (
             not has_proxy
             and not has_sig
             and not has_sensors
             and not lux_choices
             and not has_lux_cfg
+            and not temp_choices
+            and not hum_choices
+            and not has_climate_cfg
             and not occ["is_occupied"]
         ):
             continue
@@ -1105,6 +1119,7 @@ def get_all_areas_presence_summary(hass: HomeAssistant) -> list[dict[str, Any]]:
             area_entry.id,
             lux_choices=lux_choices,
         )
+        climate_info = resolve_area_climate_telemetry(hass, area_entry.id)
         rows.append(
             {
                 "area_id": area_entry.id,
@@ -1140,6 +1155,18 @@ def get_all_areas_presence_summary(hass: HomeAssistant) -> list[dict[str, Any]]:
                     {k: v for k, v in item.items() if k != "has_statistics"}
                     for item in lux_choices
                 ],
+                "climate_temperature_entity": climate_info["temperature_entity"],
+                "climate_temperature_resolved_entity": climate_info["temperature_resolved_entity"],
+                "climate_temperature_resolved_name": climate_info["temperature_resolved_name"],
+                "climate_temperature_display": climate_info["temperature_display"],
+                "climate_temperature_ha_default": climate_info["temperature_ha_default"],
+                "climate_humidity_entity": climate_info["humidity_entity"],
+                "climate_humidity_resolved_entity": climate_info["humidity_resolved_entity"],
+                "climate_humidity_resolved_name": climate_info["humidity_resolved_name"],
+                "climate_humidity_display": climate_info["humidity_display"],
+                "climate_humidity_ha_default": climate_info["humidity_ha_default"],
+                "climate_temperature_choices": temp_choices,
+                "climate_humidity_choices": hum_choices,
             }
         )
     return rows

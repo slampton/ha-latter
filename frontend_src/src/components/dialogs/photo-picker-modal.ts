@@ -16,8 +16,6 @@ import {
 } from "../../constants.js";
 import { focusSafe, html, live, nothing, type TemplateResult } from "../../lib/lit.js";
 import {
-  filterEligiblePhotoIds,
-  filterLibraryPhotos,
   isPhotoDynamic,
   resolveCollectionDisplayName,
 } from "../../state/photo-ops.js";
@@ -72,7 +70,7 @@ function schedulePickerSearchDebounce(store: StudioStore, rawQuery: string): voi
     entry.committedQuery = store.photoPickerModal.search;
     store.cancelTransientTimer("photo_picker_search");
     if (store.photoPickerModal.open && store.host.isConnected !== false) {
-      store.host.requestUpdate();
+      void store.entity.loadPhotoPickerPage(true);
     }
   }, PICKER_SEARCH_DEBOUNCE_MS);
   store.registerTransientTimer("photo_picker_search", () => {
@@ -110,16 +108,17 @@ export function renderPhotoPickerDialog(store: StudioStore): TemplateResult {
     </dialog>`;
   }
 
-  const isScreensaver = modal.target === "screensaver";
+  const isScreensaver =
+    modal.target === "screensaver" ||
+    modal.target === "group_screensaver" ||
+    modal.target === "batch_screensaver";
+  const isDeviceTarget = modal.target === "wallpaper" || modal.target === "screensaver";
   const shapeClass =
-    String(store.state?.config?.display_shape || "square") === "circle" ? "circle" : "";
-  const allPhotos =
-    (store.state?.wallpapers && store.state.wallpapers.length > 0
-      ? store.state.wallpapers
-      : store.state?.system_wallpapers) || [];
+    isDeviceTarget && String(store.state?.config?.display_shape || "square") === "circle"
+      ? "circle"
+      : "";
   const collections = store.state?.photo_collections || [];
 
-  const isCollectionMode = modal.mode === "collection";
   const searchDebounce = pickerSearchDebounceByStore.get(store);
   const activeSearchQuery =
     searchDebounce && searchDebounce.timer !== null
@@ -128,28 +127,24 @@ export function renderPhotoPickerDialog(store: StudioStore): TemplateResult {
   if (searchDebounce && searchDebounce.timer === null) {
     searchDebounce.committedQuery = modal.search;
   }
-  const filteredPhotos = isCollectionMode
-    ? []
-    : filterLibraryPhotos(allPhotos, modal.filterCollection, activeSearchQuery, {
-        excludeDynamic: isScreensaver,
-      });
-  const totalPickerPages = Math.max(1, Math.ceil(filteredPhotos.length / PICKER_PAGE_SIZE));
+  const pagePhotos = modal.items || [];
+  const totalFilteredPhotos = modal.total ?? pagePhotos.length;
+  const totalPickerPages = Math.max(1, modal.totalPages || 1);
   const curPickerPage = Math.max(1, Math.min(modal.page || 1, totalPickerPages));
-  const pagePhotos = filteredPhotos.slice(
-    (curPickerPage - 1) * PICKER_PAGE_SIZE,
-    curPickerPage * PICKER_PAGE_SIZE,
-  );
 
-  const collectionPreviewPhotos = isCollectionMode
-    ? filterLibraryPhotos(allPhotos, modal.collectionId || VIRTUAL_COLLECTION_ALL, "", {
-        excludeDynamic: isScreensaver,
-      })
-    : [];
+  const collectionPreviewPhotos = modal.collectionPreviewItems || [];
+  const collectionPreviewTotal = modal.collectionPreviewTotal ?? collectionPreviewPhotos.length;
 
-  const validSelectedIds = filterEligiblePhotoIds(modal.selectedIds, allPhotos, isScreensaver);
+  const validSelectedIds = modal.selectedIds;
   const selectedSet = new Set(validSelectedIds);
 
   const togglePhoto = (photoId: string): void => {
+    if (modal.singleOnly) {
+      const next = selectedSet.has(photoId) ? [] : [photoId];
+      store.photoPickerModal = { ...store.photoPickerModal, selectedIds: next };
+      store.host.requestUpdate();
+      return;
+    }
     if (!selectedSet.has(photoId) && validSelectedIds.length >= STUDIO_LIMITS.photo_pool_ids_max) {
       store.showToast(
         store.t("lists.max_entries_reached", { cap: STUDIO_LIMITS.photo_pool_ids_max }),
@@ -181,6 +176,7 @@ export function renderPhotoPickerDialog(store: StudioStore): TemplateResult {
 
   const onQuickUpload = (): void => {
     const resumeSubentryId = store.activeSubentryId;
+    const resumeScope = store.currentScope;
     const resumeTarget = modal.target;
     const resumeMode = modal.mode;
     const resumeSelected = [...validSelectedIds];
@@ -188,28 +184,36 @@ export function renderPhotoPickerDialog(store: StudioStore): TemplateResult {
     const resumeSearch = modal.search;
     const resumeFilterCollection = modal.filterCollection;
     const resumePage = modal.page;
+    const resumeGroupId = modal.groupId;
+    const resumeSingleOnly = modal.singleOnly;
+    const resumeBatchKey = modal.batchKey;
     const restorePicker = (uploadedIds: readonly string[]): void => {
-      if (store.activeSubentryId !== resumeSubentryId || store.currentScope !== "device") {
-        return;
-      }
-      store.entity.openPhotoPickerModal(resumeTarget);
+      if (store.currentScope !== resumeScope) return;
+      if (resumeScope === "device" && store.activeSubentryId !== resumeSubentryId) return;
       const nextSelected =
         uploadedIds.length > 0 && resumeMode === "photos"
-          ? Array.from(new Set([...resumeSelected, ...uploadedIds])).slice(
-              0,
-              STUDIO_LIMITS.photo_pool_ids_max,
-            )
+          ? resumeSingleOnly
+            ? [uploadedIds[0]!]
+            : Array.from(new Set([...resumeSelected, ...uploadedIds])).slice(
+                0,
+                STUDIO_LIMITS.photo_pool_ids_max,
+              )
           : resumeSelected;
+      store.entity.openPhotoPickerModal(resumeTarget, {
+        groupId: resumeGroupId,
+        initialMode: resumeMode,
+        initialCollectionId: resumeCollection,
+        initialSelectedIds: nextSelected,
+        singleOnly: resumeSingleOnly,
+        batchKey: resumeBatchKey,
+      });
       store.photoPickerModal = {
         ...store.photoPickerModal,
-        mode: resumeMode,
-        collectionId: resumeCollection,
-        selectedIds: nextSelected,
         search: resumeSearch,
         filterCollection: resumeFilterCollection,
         page: resumePage,
       };
-      store.host.requestUpdate();
+      void store.entity.loadPhotoPickerPage(true);
     };
     close();
     store.entity.openPhotoUploadModal({
@@ -253,52 +257,57 @@ export function renderPhotoPickerDialog(store: StudioStore): TemplateResult {
       ${store.modalError
         ? html`<div role="alert" class="alert alert-error">${store.modalError}</div>`
         : nothing}
+      ${modal.error
+        ? html`<div role="alert" class="alert alert-error">${modal.error}</div>`
+        : nothing}
 
-      <div
-        role="radiogroup"
-        aria-label=${store.t("photo_picker.mode_aria")}
-        @keydown=${(ev: KeyboardEvent) =>
-          handleRadioGroupArrowKey(
-            ev,
-            ["photos", "collection"] as const,
-            modal.mode,
-            (next) => {
-              store.photoPickerModal = { ...store.photoPickerModal, mode: next };
-              store.host.requestUpdate();
-            },
-            (next) => `#btn-picker-mode-${next}`,
-          )}
-        class="segmented"
-      >
-        <button
-          type="button"
-          id="btn-picker-mode-photos"
-          role="radio"
-          aria-checked=${modal.mode === "photos" ? "true" : "false"}
-          tabindex=${modal.mode === "photos" ? "0" : "-1"}
-          @click=${() => {
-            store.photoPickerModal = { ...store.photoPickerModal, mode: "photos" };
-            store.host.requestUpdate();
-          }}
-          class=${modal.mode === "photos" ? "active" : ""}
-        >
-          ${store.t("photo_picker.mode_photos")}
-        </button>
-        <button
-          type="button"
-          id="btn-picker-mode-collection"
-          role="radio"
-          aria-checked=${modal.mode === "collection" ? "true" : "false"}
-          tabindex=${modal.mode === "collection" ? "0" : "-1"}
-          @click=${() => {
-            store.photoPickerModal = { ...store.photoPickerModal, mode: "collection" };
-            store.host.requestUpdate();
-          }}
-          class=${modal.mode === "collection" ? "active" : ""}
-        >
-          ${store.t("photo_picker.mode_collection")}
-        </button>
-      </div>
+      ${!modal.singleOnly
+        ? html`<div
+            role="radiogroup"
+            aria-label=${store.t("photo_picker.mode_aria")}
+            @keydown=${(ev: KeyboardEvent) =>
+              handleRadioGroupArrowKey(
+                ev,
+                ["photos", "collection"] as const,
+                modal.mode,
+                (next) => {
+                  store.photoPickerModal = { ...store.photoPickerModal, mode: next };
+                  void store.entity.loadPhotoPickerPage(true);
+                },
+                (next) => `#btn-picker-mode-${next}`,
+              )}
+            class="segmented"
+          >
+            <button
+              type="button"
+              id="btn-picker-mode-photos"
+              role="radio"
+              aria-checked=${modal.mode === "photos" ? "true" : "false"}
+              tabindex=${modal.mode === "photos" ? "0" : "-1"}
+              @click=${() => {
+                store.photoPickerModal = { ...store.photoPickerModal, mode: "photos" };
+                void store.entity.loadPhotoPickerPage(true);
+              }}
+              class=${modal.mode === "photos" ? "active" : ""}
+            >
+              ${store.t("photo_picker.mode_photos")}
+            </button>
+            <button
+              type="button"
+              id="btn-picker-mode-collection"
+              role="radio"
+              aria-checked=${modal.mode === "collection" ? "true" : "false"}
+              tabindex=${modal.mode === "collection" ? "0" : "-1"}
+              @click=${() => {
+                store.photoPickerModal = { ...store.photoPickerModal, mode: "collection" };
+                void store.entity.loadPhotoPickerPage(true);
+              }}
+              class=${modal.mode === "collection" ? "active" : ""}
+            >
+              ${store.t("photo_picker.mode_collection")}
+            </button>
+          </div>`
+        : nothing}
 
       ${modal.mode === "collection"
         ? html`<div class="stack">
@@ -314,7 +323,7 @@ export function renderPhotoPickerDialog(store: StudioStore): TemplateResult {
                     ...store.photoPickerModal,
                     collectionId: (ev.currentTarget as HTMLSelectElement).value,
                   };
-                  store.host.requestUpdate();
+                  void store.entity.loadPhotoPickerPage(true);
                 }}
               >
                 ${virtualCollectionOptions.map(
@@ -350,10 +359,10 @@ export function renderPhotoPickerDialog(store: StudioStore): TemplateResult {
                   ${resolveCollectionDisplayName(store, modal.collectionId)}
                 </span>
                 <span class="photo-pool-meta">
-                  ${collectionPreviewPhotos.length === 1
+                  ${collectionPreviewTotal === 1
                     ? store.t("sys_overview.photos_count_one")
                     : store.t("sys_overview.photos_count_many", {
-                        count: fmtNumber(collectionPreviewPhotos.length, store.hass, 0),
+                        count: fmtNumber(collectionPreviewTotal, store.hass, 0),
                       })}
                 </span>
               </div>
@@ -385,7 +394,7 @@ export function renderPhotoPickerDialog(store: StudioStore): TemplateResult {
                     filterCollection: (ev.currentTarget as HTMLSelectElement).value,
                     page: 1,
                   };
-                  store.host.requestUpdate();
+                  void store.entity.loadPhotoPickerPage(true);
                 }}
               >
                 ${virtualCollectionOptions.map(
@@ -405,7 +414,11 @@ export function renderPhotoPickerDialog(store: StudioStore): TemplateResult {
             </search>
 
             <div class="photo-toolbar">
-              <span class="row-description">${store.t("photo_picker.custom_hint")}</span>
+              <span class="row-description">
+                ${modal.singleOnly
+                  ? store.t("photo_picker.single_hint")
+                  : store.t("photo_picker.custom_hint")}
+              </span>
               <span class="chip chip-primary">
                 ${validSelectedIds.length === 1
                   ? store.t("photo_picker.custom_selected_one")
@@ -429,97 +442,99 @@ export function renderPhotoPickerDialog(store: StudioStore): TemplateResult {
                 : nothing}
             </div>
 
-            ${filteredPhotos.length === 0
-              ? html`<p class="empty-state">
-                  ${activeSearchQuery.trim()
-                    ? store.t("photo_picker.no_search_matches")
-                    : store.t("photo_picker.empty")}
-                </p>`
-              : html`<div class="photo-picker-grid">
-                  ${pagePhotos.map((photo) => {
-                    const isSelected = selectedSet.has(photo.id);
-                    const thumbSrc = photo.thumb_url || "";
-                    return html`<button
-                      type="button"
-                      data-photo-id=${photo.id}
-                      aria-pressed=${isSelected ? "true" : "false"}
-                      @click=${() => togglePhoto(photo.id)}
-                      class="photo-picker-item ${isSelected ? "selected" : ""}"
-                    >
-                      ${thumbSrc
-                        ? html`<img
-                            src=${thumbSrc}
-                            alt=""
-                            loading="lazy"
-                            decoding="async"
-                            width="56"
-                            height="56"
-                            class="photo-picker-thumb ${shapeClass}"
-                          />`
-                        : html`<span class="photo-picker-thumb ${shapeClass}" aria-hidden="true"></span>`}
-                      <span class="photo-picker-name">${photo.name || photo.id}</span>
-                      ${isPhotoDynamic(photo)
-                        ? html`<span class="chip chip-primary">
-                            ${store.t("photos.badge_dynamic")}
-                          </span>`
-                        : nothing}
-                    </button>`;
-                  })}
-                </div>
-                ${totalPickerPages > 1
-                  ? html`<nav
-                      aria-label=${store.t("common.pagination_nav_aria")}
-                      class="photo-pagination"
-                    >
-                      <span class="row-description">
-                        ${store.t("photos.page_status", {
-                          start: fmtNumber(
-                            (curPickerPage - 1) * PICKER_PAGE_SIZE + 1,
-                            store.hass,
-                            0,
-                          ),
-                          end: fmtNumber(
-                            Math.min(curPickerPage * PICKER_PAGE_SIZE, filteredPhotos.length),
-                            store.hass,
-                            0,
-                          ),
-                          total: fmtNumber(filteredPhotos.length, store.hass, 0),
-                        })}
-                      </span>
-                      <div class="photo-toolbar-end">
-                        <button
-                          type="button"
-                          id="btn-picker-page-prev"
-                          ?disabled=${curPickerPage <= 1 || modal.busy}
-                          @click=${() => {
-                            store.photoPickerModal = {
-                              ...store.photoPickerModal,
-                              page: Math.max(1, curPickerPage - 1),
-                            };
-                            store.host.requestUpdate();
-                          }}
-                          class="btn btn-secondary btn-compact"
-                        >
-                          ${store.t("photos.prev_page")}
-                        </button>
-                        <button
-                          type="button"
-                          id="btn-picker-page-next"
-                          ?disabled=${curPickerPage >= totalPickerPages || modal.busy}
-                          @click=${() => {
-                            store.photoPickerModal = {
-                              ...store.photoPickerModal,
-                              page: Math.min(totalPickerPages, curPickerPage + 1),
-                            };
-                            store.host.requestUpdate();
-                          }}
-                          class="btn btn-secondary btn-compact"
-                        >
-                          ${store.t("photos.next_page")}
-                        </button>
-                      </div>
-                    </nav>`
-                  : nothing}`}
+            ${modal.loading && pagePhotos.length === 0
+              ? html`<p class="loading-state">${store.t("shell.loading")}</p>`
+              : totalFilteredPhotos === 0
+                ? html`<p class="empty-state">
+                    ${activeSearchQuery.trim()
+                      ? store.t("photo_picker.no_search_matches")
+                      : store.t("photo_picker.empty")}
+                  </p>`
+                : html`<div class="photo-picker-grid">
+                    ${pagePhotos.map((photo) => {
+                      const isSelected = selectedSet.has(photo.id);
+                      const thumbSrc = photo.thumb_url || "";
+                      return html`<button
+                        type="button"
+                        data-photo-id=${photo.id}
+                        aria-pressed=${isSelected ? "true" : "false"}
+                        @click=${() => togglePhoto(photo.id)}
+                        class="photo-picker-item ${isSelected ? "selected" : ""}"
+                      >
+                        ${thumbSrc
+                          ? html`<img
+                              src=${thumbSrc}
+                              alt=""
+                              loading="lazy"
+                              decoding="async"
+                              width="56"
+                              height="56"
+                              class="photo-picker-thumb ${shapeClass}"
+                            />`
+                          : html`<span class="photo-picker-thumb ${shapeClass}" aria-hidden="true"></span>`}
+                        <span class="photo-picker-name">${photo.name || photo.id}</span>
+                        ${isPhotoDynamic(photo)
+                          ? html`<span class="chip chip-primary">
+                              ${store.t("photos.badge_dynamic")}
+                            </span>`
+                          : nothing}
+                      </button>`;
+                    })}
+                  </div>
+                  ${totalPickerPages > 1
+                    ? html`<nav
+                        aria-label=${store.t("common.pagination_nav_aria")}
+                        class="photo-pagination"
+                      >
+                        <span class="row-description">
+                          ${store.t("photos.page_status", {
+                            start: fmtNumber(
+                              (curPickerPage - 1) * PICKER_PAGE_SIZE + 1,
+                              store.hass,
+                              0,
+                            ),
+                            end: fmtNumber(
+                              Math.min(curPickerPage * PICKER_PAGE_SIZE, totalFilteredPhotos),
+                              store.hass,
+                              0,
+                            ),
+                            total: fmtNumber(totalFilteredPhotos, store.hass, 0),
+                          })}
+                        </span>
+                        <div class="photo-toolbar-end">
+                          <button
+                            type="button"
+                            id="btn-picker-page-prev"
+                            ?disabled=${curPickerPage <= 1 || modal.busy || modal.loading}
+                            @click=${() => {
+                              store.photoPickerModal = {
+                                ...store.photoPickerModal,
+                                page: Math.max(1, curPickerPage - 1),
+                              };
+                              void store.entity.loadPhotoPickerPage(true);
+                            }}
+                            class="btn btn-secondary btn-compact"
+                          >
+                            ${store.t("photos.prev_page")}
+                          </button>
+                          <button
+                            type="button"
+                            id="btn-picker-page-next"
+                            ?disabled=${curPickerPage >= totalPickerPages || modal.busy || modal.loading}
+                            @click=${() => {
+                              store.photoPickerModal = {
+                                ...store.photoPickerModal,
+                                page: Math.min(totalPickerPages, curPickerPage + 1),
+                              };
+                              void store.entity.loadPhotoPickerPage(true);
+                            }}
+                            class="btn btn-secondary btn-compact"
+                          >
+                            ${store.t("photos.next_page")}
+                          </button>
+                        </div>
+                      </nav>`
+                    : nothing}`}
           </div>`}
 
       <div class="dialog-actions">

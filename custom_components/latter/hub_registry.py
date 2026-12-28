@@ -30,7 +30,6 @@ from .const import (
     INTEGRATION_VERSION,
 )
 from .protocol_codec import ProtoRecords
-from .protocol_policy import PinLockoutTracker
 
 _LOGGER = logging.getLogger(__name__)
 _OWN_AREA_WRITE_TTL_S: Final = 30.0
@@ -646,7 +645,6 @@ class LatterSystemHub:
             if _HUB_HOOKS.url_signer_factory is not None
             else None
         )
-        self.pin_lockout = PinLockoutTracker(max_failures=15)
         self._rpc_dispatcher: Any = (
             _HUB_HOOKS.rpc_dispatcher_factory(hass)
             if _HUB_HOOKS.rpc_dispatcher_factory is not None
@@ -819,8 +817,10 @@ class LatterDomainData:
     cached_ffmpeg_bin: str | None = None
     wallpaper_transcode_sem: asyncio.Semaphore | None = None
     inflight_wallpaper_transcodes: dict[Any, Any] = field(default_factory=dict)
+    inflight_calendar_windows: dict[
+        tuple[tuple[str, ...], str, str, int], asyncio.Task[list[dict[str, Any]]]
+    ] = field(default_factory=dict)
     ble_fabric: Any = None
-    pin_lockout: PinLockoutTracker | None = None
     rpc_dispatcher: Any = None
     probed_lan_ip: str = ""
     half_step_volume_entities: set[str] = field(default_factory=set)

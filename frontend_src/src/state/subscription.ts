@@ -22,7 +22,7 @@ import {
   overlayPendingEntityStates,
 } from "./group-overlay.js";
 import { deviceHasView } from "./routing.js";
-import { emptyPhotoEditModalState, type StudioStoreContext } from "./store-types.js";
+import { type StudioStoreContext } from "./store-types.js";
 
 const RECONNECT_BACKOFF_MS: ReadonlyArray<number> = [2_000, 5_000, 15_000, 60_000];
 
@@ -110,7 +110,11 @@ export class SubscriptionController {
       this.store.currentScope === "device" && this.store.currentViewId === "discovered_devices"
         ? "1"
         : "0";
-    return `${sub}|${survey}|${logs}|${discBle}`;
+    const includeControls =
+      this.store.currentScope === "system" && this.store.currentViewId === "system_sync"
+        ? "1"
+        : "0";
+    return `${sub}|${survey}|${logs}|${discBle}|${includeControls}`;
   }
 
   async ensureSubscription(forceResubscribe = false): Promise<void> {
@@ -138,6 +142,8 @@ export class SubscriptionController {
     const includeLogs = this.store.shouldIncludeLogs();
     const includeDiscoveredBle =
       this.store.currentScope === "device" && this.store.currentViewId === "discovered_devices";
+    const includeControls =
+      this.store.currentScope === "system" && this.store.currentViewId === "system_sync";
     const canReuseStatic = !forceResubscribe && !this.forceFullInitialOnNextSubscribe;
     const includeCatalog = !(canReuseStatic && Boolean(this.store.state?.catalog));
     const skipInitialSections =
@@ -151,6 +157,7 @@ export class SubscriptionController {
           includeLogs,
           includeCatalog,
           includeDiscoveredBle,
+          includeControls,
           ...(skipInitialSections ? { skipInitialSections } : {}),
         },
         (eventPayload) => {
@@ -404,14 +411,15 @@ export class SubscriptionController {
     | "system_info"
     | "locale_strings"
     | "has_security_pin"
+    | "wallpaper_token"
     | "system_devices"
     | "discovered_latter_devices"
     | "ignored_latter_devices"
     | "discovered_ble_devices"
     | "system_controls"
     | "photo_collections"
-    | "system_wallpapers"
-    | "wallpapers"
+    | "photo_library_counts"
+    | "device_photo_previews"
     | "ble_area_signatures"
     | "catalog"
     | "internal_logs"
@@ -420,6 +428,14 @@ export class SubscriptionController {
     const systemInfo = incoming.system_info ?? prev?.system_info;
     const localeStrings = incoming.locale_strings ?? prev?.locale_strings;
     const hasSecurityPin = incoming.has_security_pin ?? prev?.has_security_pin;
+    const wallpaperToken = incoming.wallpaper_token ?? prev?.wallpaper_token;
+    const photoLibraryCounts = incoming.photo_library_counts ?? prev?.photo_library_counts;
+    const devicePhotoPreviews =
+      incoming.device_photo_previews !== undefined
+        ? incoming.device_photo_previews
+        : prev && prev.subentry_id === incoming.subentry_id
+          ? prev.device_photo_previews
+          : undefined;
     const bleAreaSignatures = incoming.ble_area_signatures ?? prev?.ble_area_signatures;
     const catalog = incoming.catalog ?? prev?.catalog;
     return {
@@ -427,6 +443,7 @@ export class SubscriptionController {
       ...(systemInfo !== undefined ? { system_info: systemInfo } : {}),
       ...(localeStrings !== undefined ? { locale_strings: localeStrings } : {}),
       ...(hasSecurityPin !== undefined ? { has_security_pin: hasSecurityPin } : {}),
+      ...(wallpaperToken !== undefined ? { wallpaper_token: wallpaperToken } : {}),
       system_devices:
         incoming.system_devices !== undefined
           ? this.mergeFrozenBleRows(incoming.system_devices)
@@ -444,10 +461,8 @@ export class SubscriptionController {
           : prev?.discovered_ble_devices ?? [],
       system_controls: incoming.system_controls ?? prev?.system_controls ?? [],
       photo_collections: incoming.photo_collections ?? prev?.photo_collections ?? [],
-      system_wallpapers: incoming.system_wallpapers ?? prev?.system_wallpapers ?? [],
-      wallpapers:
-        incoming.wallpapers ??
-        (prev && prev.subentry_id === incoming.subentry_id ? (prev.wallpapers ?? []) : []),
+      ...(photoLibraryCounts !== undefined ? { photo_library_counts: photoLibraryCounts } : {}),
+      ...(devicePhotoPreviews !== undefined ? { device_photo_previews: devicePhotoPreviews } : {}),
       ...(bleAreaSignatures !== undefined ? { ble_area_signatures: bleAreaSignatures } : {}),
       ...(catalog !== undefined ? { catalog } : {}),
       internal_logs:
@@ -567,22 +582,6 @@ export class SubscriptionController {
         for (const src of Array.from(this.store.openProxyTrims)) {
           if (!validScanners.has(src)) this.store.openProxyTrims.delete(src);
         }
-      }
-    }
-    if (Array.isArray(incoming.system_wallpapers)) {
-      const validPhotoIds = new Set(incoming.system_wallpapers.map((p) => p.id));
-      if (this.store.photosSelectedIds.size > 0) {
-        for (const id of Array.from(this.store.photosSelectedIds)) {
-          if (!validPhotoIds.has(id)) this.store.photosSelectedIds.delete(id);
-        }
-      }
-      if (
-        this.store.photoEditModal.open &&
-        this.store.photoEditModal.photoId &&
-        !validPhotoIds.has(this.store.photoEditModal.photoId)
-      ) {
-        this.store.photoEditModal = emptyPhotoEditModalState();
-        this.store.showToast(this.store.t("photo_edit.vanished"), false);
       }
     }
     if (Array.isArray(incoming.photo_collections)) {
@@ -722,11 +721,17 @@ export class SubscriptionController {
       if (incoming.system_devices !== undefined) {
         mergedPartial.system_devices = this.mergeFrozenBleRows(incoming.system_devices);
       }
-      if (incoming.system_wallpapers !== undefined) {
-        mergedPartial.system_wallpapers = incoming.system_wallpapers;
-      }
       if (incoming.photo_collections !== undefined) {
         mergedPartial.photo_collections = incoming.photo_collections;
+      }
+      if (incoming.photo_library_counts !== undefined) {
+        mergedPartial.photo_library_counts = incoming.photo_library_counts;
+      }
+      if (incoming.wallpaper_token !== undefined) {
+        mergedPartial.wallpaper_token = incoming.wallpaper_token;
+      }
+      if (incoming.device_photo_previews !== undefined) {
+        mergedPartial.device_photo_previews = incoming.device_photo_previews;
       }
       if (incoming.system_controls !== undefined) {
         mergedPartial.system_controls = incoming.system_controls;
@@ -823,7 +828,7 @@ export class SubscriptionController {
         quick_actions: keepPrevDevice ? (prev.quick_actions ?? []) : [],
         speaker_volume: keepPrevDevice ? (prev.speaker_volume ?? null) : null,
         esphome: keepPrevDevice ? prev.esphome : { device: {}, sections: [] },
-        wallpapers: keepPrevDevice ? prev.wallpapers : [],
+        device_photo_previews: keepPrevDevice ? (prev.device_photo_previews ?? null) : null,
         ...(keepPrevDevice && prev.links !== undefined ? { links: prev.links } : {}),
         live: (() => {
           const nextAreaGrid =
@@ -908,6 +913,8 @@ export class SubscriptionController {
       this.store.syncUrl(true);
     }
 
+    const prevWpToken = prev?.wallpaper_token;
+    const nextWpToken = merged.wallpaper_token;
     this.store.state = merged;
     this.store.ensureDefaultSurveyDevice();
     this.store.ensureDefaultDoorbellTester();
@@ -915,6 +922,14 @@ export class SubscriptionController {
     this.store.syncLiveClockTimer();
     this.store.host.requestUpdate();
     this.reconcileDesiredSubscription();
+    if (nextWpToken !== undefined && nextWpToken !== prevWpToken) {
+      if (this.store.currentScope === "system" && this.store.currentViewId === "photos") {
+        void this.store.entity.loadPhotosPage(true);
+      }
+      if (this.store.photoPickerModal.open) {
+        void this.store.entity.loadPhotoPickerPage(true);
+      }
+    }
   }
 
   private reconcileDesiredSubscription(): void {

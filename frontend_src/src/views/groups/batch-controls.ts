@@ -20,7 +20,6 @@ import {
   type StudioTranslationKey,
 } from "../../i18n/index.js";
 import { focusSafe, html, live, nothing, type TemplateResult } from "../../lib/lit.js";
-import { isPhotoDynamic } from "../../state/photo-ops.js";
 import type { StudioStore } from "../../state/store.js";
 import type {
   DeviceGroup,
@@ -187,7 +186,6 @@ function renderBatchControlRow(
     (prefKey === "wallpaper_source" || prefKey === "screensaver_photo_source")
   ) {
     const excludeDynamic = prefKey === "screensaver_photo_source";
-    const sysWallpapers = store.state?.system_wallpapers || [];
     const seenIds = new Set<string>();
     const comboOptions: ComboboxOptionItem[] = [
       { id: "__off__", name: optLabels[""] || store.t("groups.pool_off") },
@@ -200,14 +198,14 @@ function renderBatchControlRow(
         name: formatBatchSelectOptionLabel(store, prefKey, opt, optLabels),
       });
     }
-    for (const wp of sysWallpapers) {
-      if (!wp.id || seenIds.has(wp.id)) continue;
-      if (excludeDynamic && isPhotoDynamic(wp)) continue;
-      seenIds.add(wp.id);
-      comboOptions.push({ id: wp.id, name: wp.name || wp.id });
+    if (curState && !seenIds.has(curState)) {
+      seenIds.add(curState);
+      const cached = store.photoKnownMetaCache.get(curState);
+      comboOptions.push({ id: curState, name: cached?.name || curState });
     }
     const comboValue = mixed && !staged ? "" : curState ? curState : "__off__";
-    control = html`${statusBadge}
+    control = html`<div class="input-action-row">
+      ${statusBadge}
       ${renderEntityCombobox({
         id: `batch-ctrl-${prefKey}`,
         value: comboValue,
@@ -224,7 +222,23 @@ function renderBatchControlRow(
         onChange: (val) => {
           store.groups.stageBatchSetting(prefKey, val === "__off__" ? "" : val);
         },
-      })}`;
+      })}
+      <button
+        type="button"
+        @click=${() =>
+          store.entity.openPhotoPickerModal(
+            excludeDynamic ? "batch_screensaver" : "batch_wallpaper",
+            {
+              singleOnly: true,
+              batchKey: prefKey,
+              initialSelectedIds: curState ? [curState] : [],
+            },
+          )}
+        class="btn btn-secondary btn-compact"
+      >
+        ${store.t("photo_picker.choose_photo_btn")}
+      </button>
+    </div>`;
   } else if (fc.domain === "select" && fc.options && fc.options.length) {
     const filteredOptions = fc.options.filter((opt) => {
       if (prefKey === "camera_default_view" && opt === "Pinned") return false;

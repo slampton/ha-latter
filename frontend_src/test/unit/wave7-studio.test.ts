@@ -130,12 +130,10 @@ function makePayload(overrides: Partial<StudioStatePayload> = {}): StudioStatePa
       custom_colors: [],
       doorbell_noise_reduction: "off",
     },
-    system_wallpapers: [],
     capabilities: { has_ble_beacon: true, has_imu: true, has_battery: true },
     config: {},
     device_prefs: [],
     esphome: { device: {}, sections: [] },
-    wallpapers: [],
     live: {},
     ...overrides,
   };

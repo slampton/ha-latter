@@ -39,7 +39,6 @@ import {
   WALLPAPER_ROTATION_OPTIONS,
 } from "../../i18n/index.js";
 import { focusSafe, html, live, nothing, type TemplateResult } from "../../lib/lit.js";
-import { isPhotoDynamic } from "../../state/photo-ops.js";
 import { isCatalogItemSupported, type StudioStore } from "../../state/store.js";
 import type {
   DeviceCapabilities,
@@ -458,19 +457,30 @@ function renderBaselineDisplaySection(
     : [];
   const groupSsGridCustom = groupSsGridCams.length > 0;
 
-  const sysWallpapers = store.state?.system_wallpapers || [];
   const photoCollections = store.state?.photo_collections || [];
+  const missingSingleIds = [
+    String(cfg.wallpaper_source || "").trim(),
+    String(cfg.screensaver_photo_source || "").trim(),
+  ].filter((id) => Boolean(id) && !store.photoKnownMetaCache.has(id));
+  if (missingSingleIds.length > 0 && store.ws.hass) {
+    queueMicrotask(() => {
+      void store.entity.resolvePhotoMetaByIds(missingSingleIds);
+    });
+  }
 
   const buildCompactPoolComboboxOptions = (
-    excludeDynamic: boolean,
     currentVal: string,
   ): ComboboxOptionItem[] => {
-    const photos = excludeDynamic
-      ? sysWallpapers.filter((wp) => !isPhotoDynamic(wp))
-      : sysWallpapers;
     const items: ComboboxOptionItem[] = [];
     if (currentVal === "custom") {
       items.push({ id: "custom", name: store.t("groups.pool_custom") });
+    } else if (currentVal.startsWith("single:")) {
+      const pid = currentVal.slice(7);
+      const cached = store.photoKnownMetaCache.get(pid);
+      items.push({
+        id: currentVal,
+        name: store.t("groups.pool_photo_prefix", { name: cached?.name || pid }),
+      });
     }
     items.push(
       { id: "off", name: store.t("groups.pool_off") },
@@ -481,10 +491,6 @@ function renderBaselineDisplaySection(
         id: `collection:${c.id}`,
         name: store.t("groups.pool_collection_prefix", { name: c.name }),
       })),
-      ...photos.map((wp) => ({
-        id: `single:${wp.id}`,
-        name: store.t("groups.pool_photo_prefix", { name: wp.name || wp.id }),
-      })),
     );
     return items;
   };
@@ -494,13 +500,13 @@ function renderBaselineDisplaySection(
     cfg.wallpaper_source,
     cfg.wallpaper_collection,
   );
-  const wpPoolOptions = buildCompactPoolComboboxOptions(false, wpPoolCurrent);
+  const wpPoolOptions = buildCompactPoolComboboxOptions(wpPoolCurrent);
   const ssPoolCurrent = encodePoolSelectValue(
     cfg.screensaver_photo_mode,
     cfg.screensaver_photo_source,
     cfg.screensaver_photo_collection,
   );
-  const ssPoolOptions = buildCompactPoolComboboxOptions(true, ssPoolCurrent);
+  const ssPoolOptions = buildCompactPoolComboboxOptions(ssPoolCurrent);
   const rotationOptions: Array<{ value: string; label: string }> = WALLPAPER_ROTATION_OPTIONS.map(
     (o) => ({ value: String(o.value), label: localizedRotationLabel((k) => store.t(k), o.value, o.label) }),
   );
@@ -510,47 +516,83 @@ function renderBaselineDisplaySection(
       label: localizedRotationLabel((k) => store.t(k), o.value, o.label),
     }));
 
+  const openGroupPoolPicker = (target: "group_wallpaper" | "group_screensaver"): void => {
+    const isSs = target === "group_screensaver";
+    const modeRaw = String(isSs ? cfg.screensaver_photo_mode || "off" : cfg.wallpaper_mode || "off");
+    const srcRaw = String(isSs ? cfg.screensaver_photo_source || "" : cfg.wallpaper_source || "");
+    const colRaw = String(
+      isSs ? cfg.screensaver_photo_collection || VIRTUAL_COLLECTION_ALL : cfg.wallpaper_collection || VIRTUAL_COLLECTION_ALL,
+    );
+    const idsRaw = Array.isArray(isSs ? cfg.screensaver_photo_ids : cfg.wallpaper_favorites)
+      ? ((isSs ? cfg.screensaver_photo_ids : cfg.wallpaper_favorites) as string[])
+      : [];
+    store.entity.openPhotoPickerModal(target, {
+      groupId: gid,
+      initialMode: modeRaw === "collection" ? "collection" : "photos",
+      initialCollectionId: colRaw || VIRTUAL_COLLECTION_ALL,
+      initialSelectedIds:
+        modeRaw === "single"
+          ? srcRaw
+            ? [srcRaw]
+            : []
+          : modeRaw === "custom"
+            ? idsRaw
+            : srcRaw
+              ? [srcRaw]
+              : [],
+    });
+  };
+
   return html`<details class="sub-collapsible">
     <summary>${store.t("groups.section_display")}</summary>
     <div class="card-content settings-list">
       ${renderSettingsRow({
         label: store.t("groups.wallpaper_pool_label"),
         forId: `grp-${gid}-wallpaper-pool`,
-        control: renderEntityCombobox({
-          id: `grp-${gid}-wallpaper-pool`,
-          value: wpPoolCurrent,
-          options: wpPoolOptions,
-          ariaLabel: store.t("groups.for_group_aria", {
-            label: store.t("groups.wallpaper_pool_label"),
-            group: group.name,
-          }),
-          allowClear: false,
-          maxResults: 80,
-          host: store.host,
-          overlay: store.localeOverlay,
-          onChange: (raw) => {
-            if (raw === "custom") return;
-            if (raw.startsWith("collection:")) {
-              void store.groups.updateGroupBaseline(gid, {
-                wallpaper_mode: "collection",
-                wallpaper_collection: raw.slice(11),
-                wallpaper_source: "",
-              });
-            } else if (raw.startsWith("single:")) {
-              void store.groups.updateGroupBaseline(gid, {
-                wallpaper_mode: "single",
-                wallpaper_source: raw.slice(7),
-                wallpaper_collection: "",
-              });
-            } else {
-              void store.groups.updateGroupBaseline(gid, {
-                wallpaper_mode: "off",
-                wallpaper_source: "",
-                wallpaper_collection: "",
-              });
-            }
-          },
-        }),
+        control: html`<div class="input-action-row">
+          ${renderEntityCombobox({
+            id: `grp-${gid}-wallpaper-pool`,
+            value: wpPoolCurrent,
+            options: wpPoolOptions,
+            ariaLabel: store.t("groups.for_group_aria", {
+              label: store.t("groups.wallpaper_pool_label"),
+              group: group.name,
+            }),
+            allowClear: false,
+            maxResults: 80,
+            host: store.host,
+            overlay: store.localeOverlay,
+            onChange: (raw) => {
+              if (raw === "custom") return;
+              if (raw.startsWith("collection:")) {
+                void store.groups.updateGroupBaseline(gid, {
+                  wallpaper_mode: "collection",
+                  wallpaper_collection: raw.slice(11),
+                  wallpaper_source: "",
+                });
+              } else if (raw.startsWith("single:")) {
+                void store.groups.updateGroupBaseline(gid, {
+                  wallpaper_mode: "single",
+                  wallpaper_source: raw.slice(7),
+                  wallpaper_collection: "",
+                });
+              } else {
+                void store.groups.updateGroupBaseline(gid, {
+                  wallpaper_mode: "off",
+                  wallpaper_source: "",
+                  wallpaper_collection: "",
+                });
+              }
+            },
+          })}
+          <button
+            type="button"
+            @click=${() => openGroupPoolPicker("group_wallpaper")}
+            class="btn btn-secondary btn-compact"
+          >
+            ${store.t("photo_picker.choose_photo_btn")}
+          </button>
+        </div>`,
       })}
       ${h.renderLabeledSelect(
         "wallpaper_cycle_minutes",
@@ -607,41 +649,50 @@ function renderBaselineDisplaySection(
         ? html`${renderSettingsRow({
               label: store.t("groups.screensaver_pool_label"),
               forId: `grp-${gid}-screensaver-pool`,
-              control: renderEntityCombobox({
-                id: `grp-${gid}-screensaver-pool`,
-                value: ssPoolCurrent,
-                options: ssPoolOptions,
-                ariaLabel: store.t("groups.for_group_aria", {
-                  label: store.t("groups.screensaver_pool_label"),
-                  group: group.name,
-                }),
-                allowClear: false,
-                maxResults: 80,
-                host: store.host,
-                overlay: store.localeOverlay,
-                onChange: (raw) => {
-                  if (raw === "custom") return;
-                  if (raw.startsWith("collection:")) {
-                    void store.groups.updateGroupBaseline(gid, {
-                      screensaver_photo_mode: "collection",
-                      screensaver_photo_collection: raw.slice(11),
-                      screensaver_photo_source: "",
-                    });
-                  } else if (raw.startsWith("single:")) {
-                    void store.groups.updateGroupBaseline(gid, {
-                      screensaver_photo_mode: "single",
-                      screensaver_photo_source: raw.slice(7),
-                      screensaver_photo_collection: "",
-                    });
-                  } else {
-                    void store.groups.updateGroupBaseline(gid, {
-                      screensaver_photo_mode: "off",
-                      screensaver_photo_source: "",
-                      screensaver_photo_collection: "",
-                    });
-                  }
-                },
-              }),
+              control: html`<div class="input-action-row">
+                ${renderEntityCombobox({
+                  id: `grp-${gid}-screensaver-pool`,
+                  value: ssPoolCurrent,
+                  options: ssPoolOptions,
+                  ariaLabel: store.t("groups.for_group_aria", {
+                    label: store.t("groups.screensaver_pool_label"),
+                    group: group.name,
+                  }),
+                  allowClear: false,
+                  maxResults: 80,
+                  host: store.host,
+                  overlay: store.localeOverlay,
+                  onChange: (raw) => {
+                    if (raw === "custom") return;
+                    if (raw.startsWith("collection:")) {
+                      void store.groups.updateGroupBaseline(gid, {
+                        screensaver_photo_mode: "collection",
+                        screensaver_photo_collection: raw.slice(11),
+                        screensaver_photo_source: "",
+                      });
+                    } else if (raw.startsWith("single:")) {
+                      void store.groups.updateGroupBaseline(gid, {
+                        screensaver_photo_mode: "single",
+                        screensaver_photo_source: raw.slice(7),
+                        screensaver_photo_collection: "",
+                      });
+                    } else {
+                      void store.groups.updateGroupBaseline(gid, {
+                        screensaver_photo_mode: "off",
+                        screensaver_photo_source: "",
+                        screensaver_photo_collection: "",
+                      });
+                    }
+                  },
+                })}
+                <button
+                  type="button"
+                  @click=${() => openGroupPoolPicker("group_screensaver")}
+                  class="btn btn-secondary btn-compact"
+                >
+                  ${store.t("photo_picker.choose_photo_btn")}
+                </button>
+              </div>`,
             })}
             ${h.renderLabeledSelect(
               "screensaver_cycle_minutes",

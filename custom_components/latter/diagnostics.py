@@ -14,6 +14,7 @@ from homeassistant.helpers import device_registry as dr
 from .coordinator import LatterCoordinator, resolve_coordinator
 from .hub_registry import LatterSystemHub, get_latter_system
 from .presence.ble_registry import get_all_scanners_diagnostic_map
+from .protocol_codec import get_proto_truncation_stats
 
 REDACTED = "**REDACTED**"
 
@@ -213,6 +214,7 @@ async def async_get_config_entry_diagnostics(
             "subentry_count": len(entry.subentries),
         },
         "system_config": dict(sys_obj.config),
+        "proto_truncated_records": get_proto_truncation_stats(),
         "ble_scanners": get_all_scanners_diagnostic_map(hass),
         "devices": {
             sub_id: _build_coordinator_diagnostics(coord)

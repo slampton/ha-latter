@@ -29,6 +29,8 @@ import type {
   MediaBrowseImage,
   MediaBrowseRoot,
   PhotoCrop,
+  PhotoItem,
+  PhotoLibraryPageResult,
   PhotoPoolTarget,
   ShortcutAccent,
   ShortcutBadgeStyle,
@@ -250,6 +252,7 @@ export interface PhotoUploadModalState {
 export interface PhotoEditModalState {
   open: boolean;
   photoId: string;
+  photo: PhotoItem | null;
   name: string;
   crop: PhotoCrop;
   collections: string[];
@@ -285,7 +288,18 @@ export interface PhotoPickerModalState {
   search: string;
   filterCollection: string;
   busy: boolean;
+  loading: boolean;
+  error: string;
   page: number;
+  total: number;
+  totalPages: number;
+  items: PhotoItem[];
+  counts: Record<string, number>;
+  collectionPreviewItems: PhotoItem[];
+  collectionPreviewTotal: number;
+  groupId: string;
+  singleOnly: boolean;
+  batchKey: string;
 }
 
 export interface ConfirmModalState {
@@ -339,6 +353,7 @@ export function emptyPhotoEditModalState(): PhotoEditModalState {
   return {
     open: false,
     photoId: "",
+    photo: null,
     name: "",
     crop: { ...DEFAULT_PHOTO_CROP },
     collections: [],
@@ -378,7 +393,18 @@ export function emptyPhotoPickerModalState(): PhotoPickerModalState {
     search: "",
     filterCollection: VIRTUAL_COLLECTION_ALL,
     busy: false,
+    loading: false,
+    error: "",
     page: 1,
+    total: 0,
+    totalPages: 1,
+    items: [],
+    counts: {},
+    collectionPreviewItems: [],
+    collectionPreviewTotal: 0,
+    groupId: "",
+    singleOnly: false,
+    batchKey: "",
   };
 }
 
@@ -437,10 +463,15 @@ export interface EntityControllerContract {
   applyDeviceCustomColor(hex: string, switchAccentColor?: boolean): void;
   clearCameraPreviewCache(): void;
   isDeviceActionPending(action: string): boolean;
+  loadPhotosPage(force?: boolean): Promise<void>;
+  loadPhotoPickerPage(force?: boolean): Promise<void>;
+  resolvePhotoMetaByIds(ids: readonly string[]): Promise<void>;
 }
 
 export interface GroupsControllerContract {
   resetBatchDraft(): void;
+  updateGroupBaseline(groupId: string, patch: Record<string, unknown>): Promise<void>;
+  stageBatchSetting(key: string, value: unknown): void;
 }
 
 export interface ToolsControllerContract {
@@ -523,6 +554,11 @@ export interface StudioStoreContext {
   photosFilterCollection: string;
   photosSearch: string;
   photosPage: number;
+  photosPageData: PhotoLibraryPageResult | null;
+  photosPageLoading: boolean;
+  photosPageError: string;
+  photosPageQueryKey: string;
+  readonly photoKnownMetaCache: Map<string, PhotoItem>;
   photosSelectMode: boolean;
   readonly photosSelectedIds: Set<string>;
   photosNewCollectionOpen: boolean;

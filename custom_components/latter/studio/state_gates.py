@@ -15,19 +15,20 @@ from ..protocol_specs import (
     SYSTEM_COMMANDS as SYSTEM_COMMANDS,
 )
 
+WIFI_RSSI_DEADBAND_DB: Final[int] = 3
+
 HASH_GATED_SECTIONS: Final[tuple[str, ...]] = (
     "discovered_ble_devices",
     "ble_area_signatures",
     "discovered_latter_devices",
     "ignored_latter_devices",
+    "system_devices",
 )
 
 HEAVY_SUBSCRIPTION_SECTIONS: Final[tuple[str, ...]] = (
     "discovered_ble_devices",
-    "system_wallpapers",
     "photo_collections",
     "ble_area_signatures",
-    "wallpapers",
     "system_controls",
     "discovered_latter_devices",
     "ignored_latter_devices",
@@ -40,6 +41,7 @@ REV_STABLE_SUBSCRIPTION_SECTIONS: Final[tuple[str, ...]] = (
     "config",
     "capabilities",
     "device_prefs",
+    "device_photo_previews",
     "area_presence_grid",
 )
 
@@ -56,6 +58,36 @@ SENSITIVE_PERIMETER_CONFIG_KEYS: Final[frozenset[str]] = frozenset(
         "security_pin_hash",
     }
 )
+
+
+def quantize_rssi_bucket(rssi: object) -> int | None:
+    """Bucket a Wi-Fi RSSI value into `WIFI_RSSI_DEADBAND_DB` (3 dBm) steps for hash deadbanding."""
+    if rssi is None or isinstance(rssi, bool) or not isinstance(rssi, (int, float)):
+        return None
+    return round(float(rssi) / WIFI_RSSI_DEADBAND_DB) * WIFI_RSSI_DEADBAND_DB
+
+
+def is_catalog_relevant_registry_event(
+    event_type: str,
+    event_data: Mapping[str, Any] | None,
+    catalog_domains: Collection[str],
+) -> bool:
+    """Return True when a registry event can change Studio's entity/Area catalog."""
+    if event_type in (
+        "area_registry_updated",
+        "device_registry_updated",
+        "floor_registry_updated",
+    ):
+        return True
+    if event_type != "entity_registry_updated":
+        return False
+    if not isinstance(event_data, Mapping):
+        return True
+    for key in ("entity_id", "old_entity_id"):
+        raw = str(event_data.get(key) or "").strip()
+        if "." in raw and raw.split(".", 1)[0] in catalog_domains:
+            return True
+    return False
 
 
 class CatalogGate:
@@ -104,15 +136,26 @@ class SubscriptionTokenSnapshot:
 class SectionTokenGate:
     """Per-subscription O(1) token gate deciding which sections to skip before building."""
 
-    def __init__(self, *, include_discovered_ble: bool = False) -> None:
-        """Initialize empty sent-token map with opt-in `discovered_ble_devices` gating."""
+    def __init__(
+        self,
+        *,
+        include_discovered_ble: bool = False,
+        include_controls: bool = False,
+    ) -> None:
+        """Initialize empty sent-token map with opt-in `discovered_ble_devices` and `system_controls` gating."""
         self._sent_tokens: dict[str, Any] = {}
         self._include_discovered_ble = bool(include_discovered_ble)
+        self._include_controls = bool(include_controls)
 
     @property
     def include_discovered_ble(self) -> bool:
         """Return True when this subscription opted into live `discovered_ble_devices` pushes."""
         return self._include_discovered_ble
+
+    @property
+    def include_controls(self) -> bool:
+        """Return True when this subscription opted into live `system_controls` pushes."""
+        return self._include_controls
 
     @staticmethod
     def section_tokens(snap: SubscriptionTokenSnapshot) -> dict[str, Any]:
@@ -121,14 +164,6 @@ class SectionTokenGate:
         return {
             "locale_strings": (snap.language, snap.locales_loaded),
             "photo_collections": snap.wallpaper_token,
-            "system_wallpapers": (snap.wallpaper_token, snap.hmac_secret, snap.utc_day),
-            "wallpapers": (
-                snap.subentry_id,
-                snap.wallpaper_token,
-                snap.hmac_secret,
-                snap.utc_day,
-                snap.display_shape,
-            ),
             "discovered_latter_devices": reg_sys_tok,
             "ignored_latter_devices": reg_sys_tok,
             "discovered_ble_devices": (
@@ -156,6 +191,13 @@ class SectionTokenGate:
                 snap.subentry_id,
                 snap.device_config_rev,
                 snap.capabilities_sig,
+            ),
+            "device_photo_previews": (
+                snap.subentry_id,
+                snap.device_config_rev,
+                snap.wallpaper_token,
+                snap.hmac_secret,
+                snap.utc_day,
             ),
             "config": (
                 snap.subentry_id,
@@ -200,6 +242,8 @@ class SectionTokenGate:
         for key, token in self.section_tokens(snap).items():
             if key == "discovered_ble_devices" and not self._include_discovered_ble:
                 continue
+            if key == "system_controls" and not self._include_controls:
+                continue
             present = (
                 ("area_presence_grid" in live_map)
                 if key == "area_presence_grid"
@@ -217,6 +261,8 @@ class SectionTokenGate:
         }
         if not self._include_discovered_ble:
             skipped.add("discovered_ble_devices")
+        if not self._include_controls:
+            skipped.add("system_controls")
         return skipped
 
     def commit(
@@ -250,6 +296,22 @@ class SectionHashGate:
         """Return True if `key` has already been pushed on this subscription."""
         return key in self._digests
 
+    @staticmethod
+    def _normalize_for_hash(key: str, value: Any) -> Any:
+        if key == "system_devices" and isinstance(value, list):
+            return [
+                (
+                    {
+                        **row,
+                        "wifi_rssi": quantize_rssi_bucket(row.get("wifi_rssi")),
+                    }
+                    if isinstance(row, Mapping) and "wifi_rssi" in row
+                    else row
+                )
+                for row in value
+            ]
+        return value
+
     def record_initial(
         self,
         payload: Mapping[str, Any],
@@ -258,7 +320,8 @@ class SectionHashGate:
         """Record baseline section digests from the initial full subscription push without stripping."""
         for k in keys:
             if k in payload:
-                raw = json.dumps(payload[k], sort_keys=True, separators=(",", ":"))
+                norm = self._normalize_for_hash(k, payload[k])
+                raw = json.dumps(norm, sort_keys=True, separators=(",", ":"))
                 self._digests[k] = hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
 
     def filter_sections(
@@ -270,7 +333,8 @@ class SectionHashGate:
         for k in keys:
             if k not in payload:
                 continue
-            raw = json.dumps(payload[k], sort_keys=True, separators=(",", ":"))
+            norm = self._normalize_for_hash(k, payload[k])
+            raw = json.dumps(norm, sort_keys=True, separators=(",", ":"))
             digest = hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
             if self._digests.get(k) == digest:
                 payload.pop(k, None)

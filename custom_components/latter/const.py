@@ -20,7 +20,7 @@ from .protocol_specs import (
 
 DOMAIN: Final = "latter"
 INTEGRATION_VERSION: Final = "0.9.0"
-STUDIO_REV: Final[int] = 88
+STUDIO_REV: Final[int] = 89
 if int(STUDIO_CONTRACT["studio_rev"]) != STUDIO_REV:
     raise RuntimeError("const.py STUDIO_REV is out of sync with studio_contract.json")
 ADMIN_UI_ONLY_STUDIO_COMMANDS: Final[frozenset[str]] = frozenset(
@@ -125,6 +125,7 @@ CONF_SCREENSAVER_CAMERA_ENTITY: Final = "screensaver_camera_entity"
 CONF_SCREENSAVER_CAMERA_GRID_ENTITIES: Final = "screensaver_camera_grid_entities"
 MAX_SCREENSAVER_CAMERA_GRID: Final = PROTOCOL_LIMITS["screensaver_camera_grid_max"]
 CONF_BROADCAST_SPEAKERS: Final = "broadcast_speakers"
+CONF_TTS_ENTITY: Final = "tts_entity"
 CONF_BROADCAST_PHRASES: Final = "broadcast_phrases"
 CONF_DOORBELL_REPLY_PHRASES: Final = "doorbell_reply_phrases"
 CONF_BROADCAST_SPEAKER_ENTITIES: Final = "broadcast_speaker_entities"
@@ -299,6 +300,7 @@ CONF_DEVICE_GROUPS: Final = "device_groups"
 # Area Sensor Fusion, Ambient Light, Pinned Controls & Event Bus
 CONF_AREA_FUSION_CONFIG: Final = "area_fusion_config"
 CONF_AREA_ILLUMINANCE_CONFIG: Final = "area_illuminance_config"
+CONF_AREA_CLIMATE_CONFIG: Final = "area_climate_config"
 CONF_AREA_PINNED_ENTITIES: Final = "area_pinned_entities"
 DEFAULT_AREA_DARK_LUX: Final = 0.5
 DEFAULT_AREA_BRIGHT_LUX: Final = 40.0
@@ -316,6 +318,7 @@ GLOBAL_CONFIG_KEYS: Final[tuple[str, ...]] = (
     CONF_GARAGE_ENTITIES,
     CONF_VACUUM_ENTITIES,
     CONF_BROADCAST_SPEAKERS,
+    CONF_TTS_ENTITY,
     CONF_BROADCAST_PHRASES,
     CONF_DOORBELL_REPLY_PHRASES,
     CONF_VOLUME_OVERRIDES,
@@ -333,6 +336,7 @@ GLOBAL_CONFIG_KEYS: Final[tuple[str, ...]] = (
     CONF_DEVICE_GROUPS,
     CONF_AREA_FUSION_CONFIG,
     CONF_AREA_ILLUMINANCE_CONFIG,
+    CONF_AREA_CLIMATE_CONFIG,
     CONF_AREA_PINNED_ENTITIES,
     CONF_SYSTEM_BLE_UUID,
     CONF_IGNORED_DISCOVERED_DEVICES,

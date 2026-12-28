@@ -10,6 +10,7 @@ import {
 } from "../api/ws-client.js";
 import {
   MAX_WALLPAPER_UPLOAD_BYTES,
+  PHOTO_LIBRARY_PAGE_SIZE,
   VIRTUAL_COLLECTION_ALL,
   VIRTUAL_COLLECTION_DEFAULTS,
   VIRTUAL_COLLECTION_UNCATEGORIZED,
@@ -212,6 +213,158 @@ export function revokeAllStagedPhotoUploads(files: readonly StagedUploadPhoto[])
 let stagedUploadSeq = 0;
 let activeUploadAbortController: AbortController | null = null;
 let mediaBrowseSeq = 0;
+let photosPageSeq = 0;
+let pickerPageSeq = 0;
+
+export function cacheKnownPhotos(
+  store: StudioStoreContext,
+  photos: readonly PhotoItem[],
+): void {
+  for (const photo of photos) {
+    if (photo?.id) {
+      store.photoKnownMetaCache.set(photo.id, photo);
+    }
+  }
+}
+
+export async function loadPhotosPageOp(
+  store: StudioStoreContext,
+  force = false,
+): Promise<void> {
+  if (!store.ws.hass || store.studioRevMismatch) return;
+  const collection = store.photosFilterCollection || VIRTUAL_COLLECTION_ALL;
+  const query = store.photosSearch.trim();
+  const page = Math.max(1, store.photosPage || 1);
+  const token = store.state?.wallpaper_token ?? 0;
+  const nextKey = `${collection}|${query}|${page}|${token}`;
+  if (!force && store.photosPageQueryKey === nextKey && store.photosPageData) {
+    return;
+  }
+  const reqSeq = ++photosPageSeq;
+  store.photosPageQueryKey = nextKey;
+  store.photosPageLoading = true;
+  store.photosPageError = "";
+  store.host.requestUpdate();
+  try {
+    const res = await store.ws.browsePhotoLibrary({
+      page,
+      pageSize: PHOTO_LIBRARY_PAGE_SIZE,
+      collection,
+      query,
+      excludeDynamic: false,
+    });
+    if (reqSeq !== photosPageSeq || store.host.isConnected === false) return;
+    cacheKnownPhotos(store, res.items || []);
+    store.photosPageData = res;
+    store.photosPage = res.page || 1;
+    store.photosPageLoading = false;
+    store.photosPageError = "";
+    store.photosPageQueryKey = `${collection}|${query}|${res.page || 1}|${res.wallpaper_token ?? token}`;
+    if (store.state && res.counts) {
+      store.state = {
+        ...store.state,
+        photo_library_counts: res.counts,
+        wallpaper_token: res.wallpaper_token ?? store.state.wallpaper_token,
+      };
+    }
+  } catch (err) {
+    if (reqSeq !== photosPageSeq || store.host.isConnected === false) return;
+    store.photosPageLoading = false;
+    if (isStudioRevMismatchError(err) || store.studioRevMismatch) return;
+    store.photosPageError = formatWsError(err, store.t("shell.load_failed"));
+  }
+  store.host.requestUpdate();
+}
+
+export async function loadPhotoPickerPageOp(
+  store: StudioStoreContext,
+  _force = false,
+): Promise<void> {
+  const modal = store.photoPickerModal;
+  if (!modal.open || !store.ws.hass || store.studioRevMismatch) return;
+  const excludeDynamic =
+    modal.target === "screensaver" ||
+    modal.target === "group_screensaver" ||
+    modal.target === "batch_screensaver";
+  const reqSeq = ++pickerPageSeq;
+  store.photoPickerModal = { ...modal, loading: true, error: "" };
+  store.host.requestUpdate();
+  try {
+    if (modal.mode === "collection") {
+      const res = await store.ws.browsePhotoLibrary({
+        page: 1,
+        pageSize: 5,
+        collection: modal.collectionId || VIRTUAL_COLLECTION_ALL,
+        excludeDynamic,
+      });
+      if (reqSeq !== pickerPageSeq || !store.photoPickerModal.open) return;
+      cacheKnownPhotos(store, res.items || []);
+      store.photoPickerModal = {
+        ...store.photoPickerModal,
+        loading: false,
+        error: "",
+        collectionPreviewItems: res.items || [],
+        collectionPreviewTotal: res.total ?? 0,
+        counts: res.counts || store.photoPickerModal.counts,
+      };
+    } else {
+      const res = await store.ws.browsePhotoLibrary({
+        page: Math.max(1, modal.page || 1),
+        pageSize: PHOTO_LIBRARY_PAGE_SIZE,
+        collection: modal.filterCollection || VIRTUAL_COLLECTION_ALL,
+        query: modal.search.trim(),
+        excludeDynamic,
+      });
+      if (reqSeq !== pickerPageSeq || !store.photoPickerModal.open) return;
+      cacheKnownPhotos(store, res.items || []);
+      store.photoPickerModal = {
+        ...store.photoPickerModal,
+        loading: false,
+        error: "",
+        items: res.items || [],
+        page: res.page || 1,
+        total: res.total ?? 0,
+        totalPages: res.total_pages || 1,
+        counts: res.counts || store.photoPickerModal.counts,
+      };
+    }
+  } catch (err) {
+    if (reqSeq !== pickerPageSeq || !store.photoPickerModal.open) return;
+    if (isStudioRevMismatchError(err) || store.studioRevMismatch) return;
+    store.photoPickerModal = {
+      ...store.photoPickerModal,
+      loading: false,
+      error: formatWsError(err, store.t("shell.load_failed")),
+    };
+  }
+  store.host.requestUpdate();
+}
+
+export async function resolvePhotoMetaByIdsOp(
+  store: StudioStoreContext,
+  ids: readonly string[],
+): Promise<void> {
+  if (!store.ws.hass || store.studioRevMismatch) return;
+  const missing = Array.from(
+    new Set(
+      ids
+        .map((i) => String(i || "").trim())
+        .filter((i) => Boolean(i) && !store.photoKnownMetaCache.has(i)),
+    ),
+  );
+  if (missing.length === 0) return;
+  try {
+    const res = await store.ws.browsePhotoLibrary({
+      ids: missing.slice(0, PHOTO_LIBRARY_PAGE_SIZE),
+      pageSize: PHOTO_LIBRARY_PAGE_SIZE,
+    });
+    if (store.host.isConnected === false) return;
+    cacheKnownPhotos(store, res.items || []);
+    store.host.requestUpdate();
+  } catch {
+    // Ignore transient preview metadata lookup failures.
+  }
+}
 
 export function abortActivePhotoUploadOp(): void {
   if (activeUploadAbortController) {
@@ -381,20 +534,16 @@ export async function uploadAllStagedPhotosOp(store: StudioStoreContext): Promis
         files: remaining,
         activeIndex: Math.min(store.photoUploadModal.activeIndex, Math.max(0, remaining.length - 1)),
       };
-      if (store.state && (res.system_wallpapers || res.photo || res.photo_collections)) {
-        const nextWallpapers = res.system_wallpapers
-          ? res.system_wallpapers
-          : res.photo
-            ? [
-                res.photo,
-                ...(store.state.system_wallpapers || []).filter((p) => p.id !== res.photo!.id),
-              ]
-            : store.state.system_wallpapers;
+      if (res.photo) {
+        cacheKnownPhotos(store, [res.photo]);
+      }
+      if (store.state && (res.photo_collections || res.wallpaper_token)) {
         const nextCollections = res.photo_collections ?? store.state.photo_collections;
+        const parsedTok = res.wallpaper_token ? Number(res.wallpaper_token) : NaN;
         store.state = {
           ...store.state,
-          system_wallpapers: nextWallpapers,
           ...(nextCollections !== undefined ? { photo_collections: nextCollections } : {}),
+          ...(Number.isFinite(parsedTok) ? { wallpaper_token: parsedTok } : {}),
         };
       }
     }
@@ -407,6 +556,9 @@ export async function uploadAllStagedPhotosOp(store: StudioStoreContext): Promis
         ? store.t("photo_upload.uploaded_one_toast")
         : store.t("photo_upload.uploaded_many_toast", { count: uploadedIds.length }),
     );
+    if (store.currentScope === "system" && store.currentViewId === "photos") {
+      void loadPhotosPageOp(store, true);
+    }
     if (onComplete) {
       onComplete(uploadedIds);
     }
@@ -436,9 +588,11 @@ export async function uploadAllStagedPhotosOp(store: StudioStoreContext): Promis
 
 export function openPhotoEditModalOp(store: StudioStoreContext, photo: PhotoItem): void {
   store.modalError = "";
+  cacheKnownPhotos(store, [photo]);
   store.photoEditModal = {
     open: true,
     photoId: photo.id,
+    photo,
     name: photo.name || photo.id,
     crop: normalizePhotoCrop(photo.crop),
     collections: [...(photo.collections || [])],
@@ -451,9 +605,10 @@ export function openPhotoEditModalOp(store: StudioStoreContext, photo: PhotoItem
 export function closePhotoEditModalOp(store: StudioStoreContext): void {
   if (store.photoEditModal.busy) return;
   store.modalError = "";
-  const photo = (store.state?.system_wallpapers || []).find(
-    (p) => p.id === store.photoEditModal.photoId,
-  );
+  const photo =
+    store.photoEditModal.photo ??
+    store.photoKnownMetaCache.get(store.photoEditModal.photoId) ??
+    null;
   const srcUrl = photo?.orig_url || photo?.thumb_url || "";
   if (srcUrl) {
     evictPhotoImageCache(srcUrl);
@@ -466,7 +621,8 @@ export async function savePhotoEditModalOp(store: StudioStoreContext): Promise<v
   const modal = store.photoEditModal;
   if (!modal.open || !modal.photoId || modal.busy) return;
 
-  const photo = (store.state?.system_wallpapers || []).find((p) => p.id === modal.photoId);
+  const photo =
+    modal.photo ?? store.photoKnownMetaCache.get(modal.photoId) ?? null;
   const uploaded = photo ? isPhotoUploaded(photo) : modal.photoId.startsWith("photo:");
 
   store.photoEditModal = { ...modal, busy: true };
@@ -491,9 +647,15 @@ export async function savePhotoEditModalOp(store: StudioStoreContext): Promise<v
     if (srcUrl) {
       evictPhotoImageCache(srcUrl);
     }
+    if (res?.photo) {
+      cacheKnownPhotos(store, [res.photo]);
+    }
     store.photoEditModal = emptyPhotoEditModalState();
     if (res) store.ingestPayload(res, false);
     else store.host.requestUpdate();
+    if (store.currentScope === "system" && store.currentViewId === "photos") {
+      void loadPhotosPageOp(store, true);
+    }
     store.showToast(store.t("photos.updated_photo_toast"));
   } catch (err) {
     store.photoEditModal = { ...store.photoEditModal, busy: false };
@@ -624,9 +786,9 @@ export function requestDeletePhotoCollectionOp(
 }
 
 function evictPhotoUrlsById(store: StudioStoreContext, photoIds: readonly string[]): void {
-  const idSet = new Set(photoIds);
-  for (const photo of store.state?.system_wallpapers || []) {
-    if (!idSet.has(photo.id)) continue;
+  for (const pid of photoIds) {
+    const photo = store.photoKnownMetaCache.get(pid);
+    if (!photo) continue;
     if (photo.orig_url) evictPhotoImageCache(photo.orig_url);
     if (photo.thumb_url) evictPhotoImageCache(photo.thumb_url);
   }
@@ -643,11 +805,15 @@ export async function deletePhotoOp(store: StudioStoreContext, photoId: string):
         { photo_id: cleanId },
         store.activeSubentryId || null,
       );
+      store.photoKnownMetaCache.delete(cleanId);
       store.photosSelectedIds.delete(cleanId);
       if (store.photoEditModal.open && store.photoEditModal.photoId === cleanId) {
         store.photoEditModal = emptyPhotoEditModalState();
       }
       if (res) store.ingestPayload(res, false);
+      if (store.currentScope === "system" && store.currentViewId === "photos") {
+        void loadPhotosPageOp(store, true);
+      }
       store.showToast(store.t("photos.deleted_photo_toast"));
     } catch (err) {
       if (isStudioRevMismatchError(err) || store.studioRevMismatch) return;
@@ -697,6 +863,12 @@ export async function bulkUpdatePhotosOp(
         store.photosSelectMode = false;
       }
       if (res) store.ingestPayload(res, false);
+      if (options.deletePhotos) {
+        for (const id of ids) store.photoKnownMetaCache.delete(id);
+      }
+      if (store.currentScope === "system" && store.currentViewId === "photos") {
+        void loadPhotosPageOp(store, true);
+      }
       const deletedCount = res?.bulk_result?.deleted_ids?.length ?? 0;
       const updatedCount = res?.bulk_result?.updated ?? ids.length;
       if (options.deletePhotos) {
@@ -721,12 +893,9 @@ export async function bulkUpdatePhotosOp(
 }
 
 export function requestBulkDeletePhotosOp(store: StudioStoreContext): void {
-  const photosById = new Map<string, PhotoItem>(
-    (store.state?.system_wallpapers || []).map((p) => [p.id, p]),
-  );
   const deletableSelected = Array.from(store.photosSelectedIds).filter((id) => {
-    const item = photosById.get(id);
-    return item ? isPhotoUploaded(item) : false;
+    const item = store.photoKnownMetaCache.get(id);
+    return item ? isPhotoUploaded(item) : id.startsWith("photo:");
   });
   if (deletableSelected.length === 0) return;
   store.openConfirm({
@@ -968,62 +1137,89 @@ export async function setDevicePhotoPoolOp(
   });
 }
 
-export function openPhotoPickerModalOp(store: StudioStoreContext, target: PhotoPoolTarget): void {
+export function openPhotoPickerModalOp(
+  store: StudioStoreContext,
+  target: PhotoPoolTarget,
+  options?: {
+    groupId?: string;
+    initialMode?: "photos" | "collection";
+    initialCollectionId?: string;
+    initialSelectedIds?: readonly string[];
+    singleOnly?: boolean;
+    batchKey?: string;
+  },
+): void {
   store.modalError = "";
+  const isGroup = target === "group_wallpaper" || target === "group_screensaver";
+  const isBatch = target === "batch_wallpaper" || target === "batch_screensaver";
+  const isScreensaver =
+    target === "screensaver" || target === "group_screensaver" || target === "batch_screensaver";
   const cfg = store.state?.config || {};
-  const isScreensaver = target === "screensaver";
-  const allPhotos =
-    (store.state?.wallpapers && store.state.wallpapers.length > 0
-      ? store.state.wallpapers
-      : store.state?.system_wallpapers) || [];
-  const rawMode = String(
-    isScreensaver ? cfg.screensaver_photo_mode || "off" : cfg.wallpaper_mode || "off",
-  );
-  const mode: "photos" | "collection" = rawMode === "collection" ? "collection" : "photos";
-  const rawSingleSource = String(
-    isScreensaver ? cfg.screensaver_photo_source || "" : cfg.wallpaper_source || "",
-  );
-  const collectionId = String(
-    isScreensaver
-      ? cfg.screensaver_photo_collection || VIRTUAL_COLLECTION_ALL
-      : cfg.wallpaper_collection || VIRTUAL_COLLECTION_ALL,
-  );
-  const rawCustomIds = Array.isArray(
-    isScreensaver ? cfg.screensaver_photo_ids : cfg.wallpaper_favorites,
-  )
-    ? ((isScreensaver ? cfg.screensaver_photo_ids : cfg.wallpaper_favorites) as string[])
-    : [];
-  const initialIds =
-    rawMode === "single"
-      ? rawSingleSource
-        ? [rawSingleSource]
-        : []
-      : rawMode === "custom"
-        ? rawCustomIds
-        : rawCustomIds.length > 0
+
+  let mode: "photos" | "collection" = options?.initialMode ?? "photos";
+  let collectionId = options?.initialCollectionId ?? VIRTUAL_COLLECTION_ALL;
+  let initialIds: string[] = options?.initialSelectedIds ? [...options.initialSelectedIds] : [];
+
+  if (!isGroup && !isBatch) {
+    const rawMode = String(
+      isScreensaver ? cfg.screensaver_photo_mode || "off" : cfg.wallpaper_mode || "off",
+    );
+    mode = rawMode === "collection" ? "collection" : "photos";
+    const rawSingleSource = String(
+      isScreensaver ? cfg.screensaver_photo_source || "" : cfg.wallpaper_source || "",
+    );
+    collectionId = String(
+      isScreensaver
+        ? cfg.screensaver_photo_collection || VIRTUAL_COLLECTION_ALL
+        : cfg.wallpaper_collection || VIRTUAL_COLLECTION_ALL,
+    );
+    const rawCustomIds = Array.isArray(
+      isScreensaver ? cfg.screensaver_photo_ids : cfg.wallpaper_favorites,
+    )
+      ? ((isScreensaver ? cfg.screensaver_photo_ids : cfg.wallpaper_favorites) as string[])
+      : [];
+    initialIds =
+      rawMode === "single"
+        ? rawSingleSource
+          ? [rawSingleSource]
+          : []
+        : rawMode === "custom"
           ? rawCustomIds
-          : rawSingleSource
-            ? [rawSingleSource]
-            : [];
-  const selectedIds = filterEligiblePhotoIds(initialIds, allPhotos, isScreensaver);
+          : rawCustomIds.length > 0
+            ? rawCustomIds
+            : rawSingleSource
+              ? [rawSingleSource]
+              : [];
+  }
+
+  const singleOnly = Boolean(options?.singleOnly || isBatch);
+  const selectedIds = Array.from(
+    new Set(initialIds.map((i) => String(i || "").trim()).filter(Boolean)),
+  ).slice(0, singleOnly ? 1 : undefined);
 
   store.photoPickerModal = {
+    ...emptyPhotoPickerModalState(),
     open: true,
     target,
-    mode,
+    mode: singleOnly ? "photos" : mode,
     collectionId: collectionId || VIRTUAL_COLLECTION_ALL,
     selectedIds,
     search: "",
     filterCollection: VIRTUAL_COLLECTION_ALL,
     busy: false,
     page: 1,
+    groupId: String(options?.groupId || ""),
+    singleOnly,
+    batchKey: String(options?.batchKey || ""),
   };
   store.host.requestUpdate();
+  void loadPhotoPickerPageOp(store, true);
 }
 
 export function closePhotoPickerModalOp(store: StudioStoreContext): void {
   if (store.photoPickerModal.busy) return;
   store.modalError = "";
+  pickerPageSeq += 1;
   store.photoPickerModal = emptyPhotoPickerModalState();
   store.host.requestUpdate();
 }
@@ -1032,13 +1228,85 @@ export async function applyPhotoPickerModalOp(store: StudioStoreContext): Promis
   const modal = store.photoPickerModal;
   if (!modal.open || modal.busy) return;
 
-  const isScreensaver = modal.target === "screensaver";
-  const allPhotos =
-    (store.state?.wallpapers && store.state.wallpapers.length > 0
-      ? store.state.wallpapers
-      : store.state?.system_wallpapers) || [];
-  const cleanSelectedIds = filterEligiblePhotoIds(modal.selectedIds, allPhotos, isScreensaver);
+  const cleanSelectedIds = Array.from(
+    new Set(modal.selectedIds.map((i) => String(i || "").trim()).filter(Boolean)),
+  );
 
+  if (modal.target === "batch_wallpaper" || modal.target === "batch_screensaver") {
+    const key =
+      modal.batchKey ||
+      (modal.target === "batch_screensaver" ? "screensaver_photo_source" : "wallpaper_source");
+    const chosen = cleanSelectedIds[0] || "";
+    store.groups.stageBatchSetting(key, chosen);
+    store.photoPickerModal = emptyPhotoPickerModalState();
+    store.host.requestUpdate();
+    return;
+  }
+
+  if (modal.target === "group_wallpaper" || modal.target === "group_screensaver") {
+    const gid = modal.groupId;
+    if (!gid) {
+      store.photoPickerModal = emptyPhotoPickerModalState();
+      store.host.requestUpdate();
+      return;
+    }
+    const isGroupSs = modal.target === "group_screensaver";
+    store.photoPickerModal = { ...modal, selectedIds: cleanSelectedIds, busy: true };
+    store.host.requestUpdate();
+    const wireMode: Exclude<PhotoPoolMode, "off"> =
+      modal.mode === "collection"
+        ? "collection"
+        : cleanSelectedIds.length === 1
+          ? "single"
+          : "custom";
+    const patch: Record<string, unknown> = isGroupSs
+      ? wireMode === "collection"
+        ? {
+            screensaver_photo_mode: "collection",
+            screensaver_photo_collection: modal.collectionId,
+            screensaver_photo_source: "",
+            screensaver_photo_ids: [],
+          }
+        : wireMode === "single"
+          ? {
+              screensaver_photo_mode: "single",
+              screensaver_photo_source: cleanSelectedIds[0] || "",
+              screensaver_photo_collection: "",
+              screensaver_photo_ids: [],
+            }
+          : {
+              screensaver_photo_mode: "custom",
+              screensaver_photo_source: "",
+              screensaver_photo_collection: "",
+              screensaver_photo_ids: cleanSelectedIds,
+            }
+      : wireMode === "collection"
+        ? {
+            wallpaper_mode: "collection",
+            wallpaper_collection: modal.collectionId,
+            wallpaper_source: "",
+            wallpaper_favorites: [],
+          }
+        : wireMode === "single"
+          ? {
+              wallpaper_mode: "single",
+              wallpaper_source: cleanSelectedIds[0] || "",
+              wallpaper_collection: "",
+              wallpaper_favorites: [],
+            }
+          : {
+              wallpaper_mode: "custom",
+              wallpaper_source: "",
+              wallpaper_collection: "",
+              wallpaper_favorites: cleanSelectedIds,
+            };
+    await store.groups.updateGroupBaseline(gid, patch);
+    store.photoPickerModal = emptyPhotoPickerModalState();
+    store.host.requestUpdate();
+    return;
+  }
+
+  const isScreensaver = modal.target === "screensaver";
   store.photoPickerModal = { ...modal, selectedIds: cleanSelectedIds, busy: true };
   store.host.requestUpdate();
 
@@ -1052,7 +1320,6 @@ export async function applyPhotoPickerModalOp(store: StudioStoreContext): Promis
       : cleanSelectedIds.length === 1
         ? "single"
         : "custom";
-  // Picking 1 photo sets a static image (0 min); picking a Collection or 2+ photos defaults to 5 min (screensaver) / 15 min (wallpaper) if off.
   const nextCycle =
     wireMode === "single"
       ? 0

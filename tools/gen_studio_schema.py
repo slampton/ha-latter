@@ -248,6 +248,11 @@ def _validate_limits_parity(
             studio_limits["illuminance_bright_lux_min"] < studio_limits["illuminance_bright_lux_max"],
             "illuminance_bright_lux_min must be < illuminance_bright_lux_max",
         ),
+        (
+            studio_limits["camera_stream_subscribers_per_device_max"]
+            <= studio_limits["camera_stream_subscribers_max"],
+            "camera_stream_subscribers_per_device_max must be <= camera_stream_subscribers_max",
+        ),
     )
     for ok, msg in checks:
         if not ok:

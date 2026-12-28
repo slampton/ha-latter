@@ -751,13 +751,10 @@ async def test_set_security_pin_inheritance_noop_clear_lockout_reset_and_ble_rej
     assert payload_inherited["config"]["has_security_pin"] is True
     assert payload_inherited["config"]["has_device_security_pin"] is False
 
-    # 4) Lock out device (5 tries) & system (15 tries ceiling) trackers, then update Device PIN -> lockout cleared & has_device_security_pin=True
+    # 4) Lock out device (5 tries), then update Device PIN -> lockout cleared & has_device_security_pin=True
     for _ in range(6):
         coord.pin_lockout.record_failure(coord.subentry_id)
-    for _ in range(16):
-        sys_obj.pin_lockout.record_failure("system")
     assert coord.pin_lockout.is_locked_out(coord.subentry_id) is True
-    assert sys_obj.pin_lockout.is_locked_out("system") is True
 
     await call_ws(
         hass,
@@ -770,15 +767,13 @@ async def test_set_security_pin_inheritance_noop_clear_lockout_reset_and_ble_rej
     )
     assert not conn.errors
     assert coord.pin_lockout.is_locked_out(coord.subentry_id) is False
-    assert sys_obj.pin_lockout.is_locked_out("system") is False
     payload_override = build_studio_state_payload(hass, coord, include_catalog=False)
     assert payload_override["config"]["has_security_pin"] is True
     assert payload_override["config"]["has_device_security_pin"] is True
 
-    # 5) System PIN clear resets all trackers too
+    # 5) System PIN clear resets all per-Device trackers too
     for _ in range(6):
         coord.pin_lockout.record_failure(coord.subentry_id)
-        sys_obj.pin_lockout.record_failure("system")
     await call_ws(
         hass,
         conn,
@@ -790,6 +785,5 @@ async def test_set_security_pin_inheritance_noop_clear_lockout_reset_and_ble_rej
     )
     assert not conn.errors
     assert coord.pin_lockout.is_locked_out(coord.subentry_id) is False
-    assert sys_obj.pin_lockout.is_locked_out("system") is False
 
     assert await hass.config_entries.async_unload(entry.entry_id) is True

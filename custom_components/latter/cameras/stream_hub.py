@@ -22,6 +22,7 @@ from ..hub_registry import (
     resolve_entity_display_name,
 )
 from ..media_cache import get_async_transcode_semaphore
+from ..protocol_specs import STUDIO_LIMITS
 from .transcode import (
     FFMPEG_READ_CHUNK_BYTES,
     FFMPEG_READ_TIMEOUT_SECONDS,
@@ -63,8 +64,12 @@ _FULL_CIRCLE_DEG: Final[int] = 360
 _MAX_GRID_SLOTS: Final[int] = 4
 _MAX_CONCURRENT_GRID_PRODUCERS: Final[int] = 4
 _MAX_CONCURRENT_GRID_COMPOSES: Final[int] = 2
-MAX_STREAM_SUBSCRIBERS_PER_DEVICE: Final[int] = 2
-MAX_TOTAL_STREAM_SUBSCRIBERS: Final[int] = 16
+MAX_STREAM_SUBSCRIBERS_PER_DEVICE: Final[int] = int(
+    STUDIO_LIMITS["camera_stream_subscribers_per_device_max"]
+)
+MAX_TOTAL_STREAM_SUBSCRIBERS: Final[int] = int(
+    STUDIO_LIMITS["camera_stream_subscribers_max"]
+)
 _SEMAPHORE_ACQUIRE_TIMEOUT_S: Final[float] = 0.25
 _PROC_TERM_TIMEOUT_S: Final[float] = 1.5
 _PROC_KILL_WAIT_S: Final[float] = 1.0

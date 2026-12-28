@@ -505,6 +505,36 @@ export async function setAreaIlluminanceOp(
   }
 }
 
+export async function setAreaClimateOp(
+  store: StudioStoreContext,
+  areaId: string,
+  update: { temperature_entity?: string; humidity_entity?: string },
+): Promise<void> {
+  try {
+    await store.entity.flushSystemSettings();
+    const expectedSysRev = store.state?.system_config_rev ?? 0;
+    const res = await store.ws.runSystemCommand(
+      "set_area_climate",
+      {
+        area_id: areaId,
+        ...update,
+        ...(expectedSysRev > 0 ? { expected_config_rev: expectedSysRev } : {}),
+      },
+      store.activeSubentryId || null,
+    );
+    if (res) store.ingestPayload(res, false);
+    store.showSavedToast();
+  } catch (err) {
+    if (isStudioRevMismatchError(err) || store.studioRevMismatch) return;
+    if (isConflictError(err)) {
+      await store.refreshState();
+      store.showToast(store.t("sync.conflict_reloaded"), true);
+      return;
+    }
+    store.showToast(formatWsError(err, store.t("presence_sys.area_climate_failed")), true);
+  }
+}
+
 export async function calibrateAreaIlluminanceOp(
   store: StudioStoreContext,
   calState: IlluminanceCalibrationState,

@@ -79,6 +79,8 @@ import {
   createUploadCollectionOp,
   deletePhotoOp,
   importSelectedMediaOp,
+  loadPhotoPickerPageOp,
+  loadPhotosPageOp,
   openMediaImportModalOp,
   openPhotoEditModalOp,
   openPhotoPickerModalOp,
@@ -88,6 +90,7 @@ import {
   requestBulkDeletePhotosOp,
   requestDeletePhotoCollectionOp,
   requestDeletePhotoOp,
+  resolvePhotoMetaByIdsOp,
   savePhotoEditModalOp,
   setDevicePhotoPoolOp,
   stageUploadFilesOp,
@@ -1179,8 +1182,27 @@ export class EntityController implements EntityControllerContract {
   async importSelectedMedia(): Promise<void> {
     await importSelectedMediaOp(this.store);
   }
-  openPhotoPickerModal(target: PhotoPoolTarget): void {
-    openPhotoPickerModalOp(this.store, target);
+  async loadPhotosPage(force = false): Promise<void> {
+    await loadPhotosPageOp(this.store, force);
+  }
+  async loadPhotoPickerPage(force = false): Promise<void> {
+    await loadPhotoPickerPageOp(this.store, force);
+  }
+  async resolvePhotoMetaByIds(ids: readonly string[]): Promise<void> {
+    await resolvePhotoMetaByIdsOp(this.store, ids);
+  }
+  openPhotoPickerModal(
+    target: PhotoPoolTarget,
+    options?: {
+      groupId?: string;
+      initialMode?: "photos" | "collection";
+      initialCollectionId?: string;
+      initialSelectedIds?: readonly string[];
+      singleOnly?: boolean;
+      batchKey?: string;
+    },
+  ): void {
+    openPhotoPickerModalOp(this.store, target, options);
   }
   closePhotoPickerModal(): void {
     closePhotoPickerModalOp(this.store);

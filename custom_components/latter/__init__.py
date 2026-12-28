@@ -34,6 +34,7 @@ from homeassistant.helpers.typing import ConfigType
 
 from .cameras.audio_streams import async_shutdown_doorbell_streams
 from .const import (
+    CONF_AREA_CLIMATE_CONFIG,
     CONF_AREA_FUSION_CONFIG,
     CONF_AREA_ILLUMINANCE_CONFIG,
     CONF_AREA_PINNED_ENTITIES,
@@ -410,6 +411,7 @@ async def _async_prune_deleted_area_from_site_config(
         for map_key in (
             CONF_AREA_FUSION_CONFIG,
             CONF_AREA_ILLUMINANCE_CONFIG,
+            CONF_AREA_CLIMATE_CONFIG,
             CONF_AREA_PINNED_ENTITIES,
             CONF_BLE_AREA_SIGNATURES,
         ):

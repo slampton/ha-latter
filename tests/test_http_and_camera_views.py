@@ -1464,17 +1464,21 @@ async def test_camera_views_snapshot_stream_grid_and_audio(
                 "get_ffmpeg_manager",
                 lambda _h: SimpleNamespace(binary="/usr/bin/ffmpeg"),
             )
-            # Exhaust semaphore -> 429
-            await audio_mgr.semaphore.acquire()
-            await audio_mgr.semaphore.acquire()
+            # Exhaust semaphore (MAX_CONCURRENT_AUDIO_STREAMS) -> 429
+            from custom_components.latter.cameras.audio_streams import (
+                MAX_CONCURRENT_AUDIO_STREAMS,
+            )
+
+            for _ in range(MAX_CONCURRENT_AUDIO_STREAMS):
+                await audio_mgr.semaphore.acquire()
             try:
                 r_audio_429 = await audio_view.get(
                     _make_get_request(audio_url), coord.device_slug
                 )
                 assert r_audio_429.status == 429
             finally:
-                audio_mgr.semaphore.release()
-                audio_mgr.semaphore.release()
+                for _ in range(MAX_CONCURRENT_AUDIO_STREAMS):
+                    audio_mgr.semaphore.release()
 
             # Happy path with pre-existing process replaced and audio chunks piped
             prev_proc = _FakeSubproc()
@@ -1565,8 +1569,10 @@ async def test_camera_views_snapshot_stream_grid_and_audio(
                 return p
 
             mp.setattr(asyncio, "create_subprocess_exec", _spawn_switch)
-            # Occupy 1 slot for another device; Device A occupies the 2nd slot
-            await audio_mgr.semaphore.acquire()
+            # Occupy remaining slots for other devices; Device A occupies the final slot
+            other_slots = MAX_CONCURRENT_AUDIO_STREAMS - 1
+            for _ in range(other_slots):
+                await audio_mgr.semaphore.acquire()
             try:
                 t_first = asyncio.create_task(
                     audio_view.get(_make_get_request(audio_url), coord.device_slug)
@@ -1583,7 +1589,8 @@ async def test_camera_views_snapshot_stream_grid_and_audio(
                 assert proc_second.terminated is True
                 await asyncio.wait_for(t_first, timeout=1.0)
             finally:
-                audio_mgr.semaphore.release()
+                for _ in range(other_slots):
+                    audio_mgr.semaphore.release()
 
             # Cached off-loop shutil.which lookup when ffmpeg manager raises (stored on LatterDomainData)
             which_calls = 0

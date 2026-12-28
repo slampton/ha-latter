@@ -22,12 +22,14 @@ from homeassistant.util import dt as dt_util
 import probatio as vol
 
 from ..areas.registry import (
+    all_climate_sensor_choices,
     all_illuminance_sensor_choices,
     area_illuminance_sensor_choices,
     resolve_area_ambient_light,
 )
 from ..areas.telemetry import bind_coordinator_area_listeners
 from ..const import (
+    CONF_AREA_CLIMATE_CONFIG,
     CONF_AREA_FUSION_CONFIG,
     CONF_AREA_ILLUMINANCE_CONFIG,
     CONF_ASSIGNED_PERSON,
@@ -121,7 +123,12 @@ from ..wallpapers.models import (
     MAX_MEDIA_IMPORT_BATCH,
     MAX_PHOTO_NAME_LEN,
 )
-from ..wallpapers.pools import rebind_collection_pool_coordinators
+from ..wallpapers.pools import (
+    DEFAULT_PHOTO_LIBRARY_PAGE_SIZE,
+    MAX_PHOTO_LIBRARY_PAGE_SIZE,
+    browse_photo_library,
+    rebind_collection_pool_coordinators,
+)
 from ..wallpapers.store import (
     bulk_update_photos,
     create_collection,
@@ -154,6 +161,7 @@ from .settings_cleaners import (
     MAX_ANNOUNCE_TITLE_LEN,
     MAX_IGNORED_DISCOVERED,
     clean_announcement,
+    clean_area_climate,
     clean_area_fusion,
     clean_area_illuminance,
     clean_device_settings,
@@ -844,20 +852,10 @@ async def _cmd_rotate_signing_key(
 def _reset_pin_lockout(
     hass: HomeAssistant, coord: LatterCoordinator | None = None
 ) -> None:
-    """Clear PIN brute-force lockout state after an admin PIN update or clear."""
-    sys_obj = get_latter_system(hass)
-    domain_data = get_domain_data(hass)
+    """Clear per-Device PIN brute-force lockout state after an admin PIN update or clear."""
     if coord is not None:
         coord.pin_lockout.reset(coord.subentry_id)
-        if sys_obj is not None:
-            sys_obj.pin_lockout.reset("system")
-        if domain_data.pin_lockout is not None:
-            domain_data.pin_lockout.reset("system")
         return
-    if sys_obj is not None:
-        sys_obj.pin_lockout.reset()
-    if domain_data.pin_lockout is not None:
-        domain_data.pin_lockout.reset()
     for c in iter_coordinators(hass):
         c.pin_lockout.reset()
 
@@ -1455,6 +1453,40 @@ async def _cmd_delete_photo(
     notify_studio_subscribers(hass)
 
 
+async def _cmd_browse_photo_library(
+    hass: HomeAssistant,
+    _coordinator: LatterCoordinator | None,
+    body: dict[str, Any],
+    _global_cfg: dict[str, Any],
+    extra: dict[str, Any],
+) -> None:
+    sys_obj = get_latter_system(hass)
+    sign_fn = (
+        sys_obj.url_signer.sign_payload_resource
+        if sys_obj is not None and sys_obj.url_signer is not None
+        else None
+    )
+    if sign_fn is None:
+        first_coord = next(iter(iter_coordinators(hass)), None)
+        if first_coord is not None:
+            sign_fn = first_coord.sign_payload_resource
+    raw_ids = body.get("ids")
+    ids_arg: list[str] | None = (
+        [str(i or "").strip() for i in raw_ids] if isinstance(raw_ids, list) else None
+    )
+    page_result = browse_photo_library(
+        "system",
+        sign_resource=sign_fn,
+        page=int(body.get("page") or 1),
+        page_size=int(body.get("page_size") or DEFAULT_PHOTO_LIBRARY_PAGE_SIZE),
+        collection=str(body.get("collection") or ""),
+        query=str(body.get("query") or ""),
+        exclude_dynamic=bool(body.get("exclude_dynamic", False)),
+        ids=ids_arg,
+    )
+    extra.update(page_result)
+
+
 async def _cmd_browse_media_folder(
     hass: HomeAssistant,
     _coordinator: LatterCoordinator | None,
@@ -1733,10 +1765,9 @@ def _refresh_coordinators_ambient_light(
     """Clear ambient-light deadband caches, optionally rebind Area listeners, and notify coordinators."""
     for coord in iter_coordinators(hass):
         coord.last_ambient_light = ("", None, "")
-        coord.cached_area_payload = None
         if rebind_listeners and not coord.is_ble_tag:
             bind_coordinator_area_listeners(coord)
-        coord.async_notify_listeners()
+        coord.invalidate_domains("area_context")
 
 
 async def _cmd_set_area_illuminance(
@@ -1777,6 +1808,49 @@ async def _cmd_set_area_illuminance(
     if changed_keys:
         await async_broadcast_global_config(hass, changed_keys)
         _refresh_coordinators_ambient_light(hass, rebind_listeners=entity_changed)
+
+
+async def _cmd_set_area_climate(
+    hass: HomeAssistant,
+    _coordinator: LatterCoordinator | None,
+    body: dict[str, Any],
+    _global_cfg: dict[str, Any],
+    _extra: dict[str, Any],
+) -> None:
+    area_id = str(body.get("area_id") or "").strip()
+    if not area_id or ar.async_get(hass).async_get_area(area_id) is None:
+        raise StudioCommandError("not_found", f"Unknown Area '{area_id}'")
+    temp_choices, hum_choices = all_climate_sensor_choices(hass)
+    allowed_temp = {str(s["entity_id"]) for s in temp_choices}
+    allowed_hum = {str(s["entity_id"]) for s in hum_choices}
+    async with get_system_config_lock(hass):
+        _check_expected_system_rev_locked(hass, body)
+        live_cfg = get_global_config(hass)
+        raw_climate = live_cfg.get(CONF_AREA_CLIMATE_CONFIG) or {}
+        climate_cfg = dict(raw_climate) if isinstance(raw_climate, dict) else {}
+        current_area = climate_cfg.get(area_id)
+        cleaned = clean_area_climate(
+            current_area if isinstance(current_area, dict) else {},
+            {
+                k: body[k]
+                for k in ("temperature_entity", "humidity_entity")
+                if k in body
+            },
+            allowed_temp,
+            allowed_hum,
+        )
+        if (
+            cleaned.get("temperature_entity") == "auto"
+            and cleaned.get("humidity_entity") == "auto"
+        ):
+            climate_cfg.pop(area_id, None)
+        else:
+            climate_cfg[area_id] = cleaned
+        _, changed_keys = await async_save_global_config(
+            hass, {CONF_AREA_CLIMATE_CONFIG: climate_cfg}
+        )
+    if changed_keys:
+        await async_broadcast_global_config(hass, changed_keys)
 
 
 def _collect_illuminance_targets(
@@ -2517,6 +2591,12 @@ SYSTEM_COMMAND_SCHEMAS: dict[str, vol.Schema] = {
         vol.Optional("bright_lux"): vol.Any(_non_bool_number, str),
         vol.Optional("expected_config_rev"): vol.Any(_non_bool_int, None),
     }),
+    "set_area_climate": _schema({
+        vol.Required("area_id"): _str_cap(128),
+        vol.Optional("temperature_entity"): _str_cap(128),
+        vol.Optional("humidity_entity"): _str_cap(128),
+        vol.Optional("expected_config_rev"): vol.Any(_non_bool_int, None),
+    }),
     "calibrate_area_illuminance": _schema({vol.Optional("area_id"): _str_cap(128)}),
     "capture_ble_area_signature": _schema({
         vol.Required("area_id"): _str_cap(128),
@@ -2582,6 +2662,16 @@ SYSTEM_COMMAND_SCHEMAS: dict[str, vol.Schema] = {
         vol.Optional("delete"): bool,
     }),
     "delete_photo": _schema({vol.Required("photo_id"): _str_cap(128)}),
+    "browse_photo_library": _schema({
+        vol.Optional("page", default=1): vol.All(_non_bool_int, vol.Range(min=1, max=1000)),
+        vol.Optional("page_size", default=DEFAULT_PHOTO_LIBRARY_PAGE_SIZE): vol.All(
+            _non_bool_int, vol.Range(min=1, max=MAX_PHOTO_LIBRARY_PAGE_SIZE)
+        ),
+        vol.Optional("collection", default=""): _str_cap(64),
+        vol.Optional("query", default=""): _str_cap(128),
+        vol.Optional("exclude_dynamic", default=False): bool,
+        vol.Optional("ids"): [_str_cap(128)],
+    }),
     "browse_media_folder": _schema({
         vol.Optional("root"): _str_cap(64),
         vol.Optional("subpath"): _str_cap(512),
@@ -2642,6 +2732,7 @@ SYSTEM_COMMAND_HANDLERS: dict[str, CommandHandler] = {
     "set_ble_scanner_offset": _cmd_set_ble_scanner_offset,
     "set_area_fusion": _cmd_set_area_fusion,
     "set_area_illuminance": _cmd_set_area_illuminance,
+    "set_area_climate": _cmd_set_area_climate,
     "calibrate_area_illuminance": _cmd_calibrate_area_illuminance,
     "capture_ble_area_signature": _cmd_capture_ble_area_signature,
     "clear_ble_area_signature": _cmd_clear_ble_area_signature,
@@ -2665,6 +2756,7 @@ SYSTEM_COMMAND_HANDLERS: dict[str, CommandHandler] = {
     "delete_photo_collection": _cmd_delete_photo_collection,
     "update_photo_metadata": _cmd_update_photo_metadata,
     "bulk_update_photos": _cmd_bulk_update_photos,
+    "browse_photo_library": _cmd_browse_photo_library,
     "browse_media_folder": _cmd_browse_media_folder,
     "import_media_photos": _cmd_import_media_photos,
     "save_system_config": _cmd_save_system_config,
@@ -2679,6 +2771,7 @@ __all__ = [
     "_cmd_add_latter_device",
     "_cmd_apply_batch_device_setting",
     "_cmd_browse_media_folder",
+    "_cmd_browse_photo_library",
     "_cmd_bulk_update_photos",
     "_cmd_calibrate_area_illuminance",
     "_cmd_capture_ble_area_signature",
@@ -2698,6 +2791,7 @@ __all__ = [
     "_cmd_rotate_signing_key",
     "_cmd_save_system_config",
     "_cmd_send_announcement",
+    "_cmd_set_area_climate",
     "_cmd_set_area_fusion",
     "_cmd_set_area_illuminance",
     "_cmd_set_ble_scanner_offset",

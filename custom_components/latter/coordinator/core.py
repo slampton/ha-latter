@@ -39,6 +39,7 @@ from ..const import (
     CONF_ACTIVITY_SOURCES,
     CONF_ALARM_ENTITY,
     CONF_AREA_CATEGORIES,
+    CONF_AREA_CLIMATE_CONFIG,
     CONF_AREA_FOLLOW_DWELL_S,
     CONF_AREA_FUSION_CONFIG,
     CONF_AREA_HANDOFF,
@@ -107,6 +108,7 @@ from ..const import (
     CONF_SYSTEM_BLE_UUID,
     CONF_THERMOSTAT_ENTITIES,
     CONF_TOOLS_ITEMS,
+    CONF_TTS_ENTITY,
     CONF_VACUUM_ENTITIES,
     CONF_VOLUME_OVERRIDES,
     CONF_WALLPAPER_COLLECTION,
@@ -466,6 +468,7 @@ _GLOBAL_AREA_LISTENER_KEYS: frozenset[str] = frozenset(
         CONF_REMOTE_GROUPS,
         CONF_VOLUME_OVERRIDES,
         CONF_AREA_ILLUMINANCE_CONFIG,
+        CONF_AREA_CLIMATE_CONFIG,
     }
 )
 _GLOBAL_DOORBELL_LISTENER_KEYS: frozenset[str] = frozenset(
@@ -477,6 +480,7 @@ _GLOBAL_REMOTE_DOMAIN_KEYS: frozenset[str] = frozenset(
 _GLOBAL_AREA_DOMAIN_KEYS: frozenset[str] = frozenset(
     {
         CONF_AREA_ILLUMINANCE_CONFIG,
+        CONF_AREA_CLIMATE_CONFIG,
         CONF_AREA_PINNED_ENTITIES,
         CONF_SECURITY_PIN_HASH,
     }
@@ -505,7 +509,7 @@ _GLOBAL_PREFS_DOMAIN_KEYS: frozenset[str] = frozenset(
     {CONF_CUSTOM_COLORS, CONF_SECURITY_PIN_HASH}
 )
 _GLOBAL_NOOP_COORDINATOR_KEYS: frozenset[str] = frozenset(
-    {CONF_IGNORED_DISCOVERED_DEVICES, CONF_AREA_FUSION_CONFIG}
+    {CONF_IGNORED_DISCOVERED_DEVICES, CONF_AREA_FUSION_CONFIG, CONF_TTS_ENTITY}
 )
 
 _DEV_WALLPAPER_KEYS: frozenset[str] = frozenset(
@@ -587,8 +591,6 @@ _DEV_AREA_DOMAIN_KEYS: frozenset[str] = (
             CONF_DEFAULT_AREA,
             CONF_NATIVE_BLE_TRACKING,
             CONF_AREA_CATEGORIES,
-            CONF_TOOLS_ITEMS,
-            CONF_GAMES_ITEMS,
             CONF_ACTIVITY_CARD,
             CONF_ACTIVITY_SOURCES,
             CONF_SECURITY_PIN_POLICY,
@@ -4044,6 +4046,7 @@ class LatterCoordinator:
         start_date_raw: str = "",
         end_date_raw: str = "",
         days: int = 30,
+        prefetched_events: Sequence[Mapping[str, Any]] | None = None,
     ) -> None:
         """Fetch a bounded date window of calendar events and push chunks to `latter_set_calendar_view`."""
         await async_push_coordinator_calendar_window(
@@ -4054,6 +4057,7 @@ class LatterCoordinator:
             start_date_raw=start_date_raw,
             end_date_raw=end_date_raw,
             days=days,
+            prefetched_events=prefetched_events,
         )
 
     def get_calendar_agenda_payload(self) -> tuple[int, dict[str, Any]]:

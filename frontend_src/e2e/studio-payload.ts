@@ -194,8 +194,16 @@ export function buildPayloadFromHub(
     device_groups: structuredClone(hub.deviceGroups),
     system_config: structuredClone(hub.systemConfig),
     has_security_pin: hub.hasSecurityPin,
+    wallpaper_token: 1,
     photo_collections: structuredClone(hub.collections),
-    system_wallpapers: structuredClone(hub.photos),
+    photo_library_counts: {
+      __all__: hub.photos.length,
+      __defaults__: hub.photos.filter((p) => p.kind !== "uploaded").length,
+      __uploads__: hub.photos.filter((p) => p.kind === "uploaded").length,
+      __uncategorized__: hub.photos.filter(
+        (p) => p.kind === "uploaded" && !(p.collections || []).length,
+      ).length,
+    },
     catalog: {
       areas: [
         { id: "harbor_studio", name: "Harbor Studio" },
@@ -430,7 +438,34 @@ export function buildPayloadFromHub(
                 ],
         }
       : { device: {}, sections: [] },
-    wallpapers: rec ? structuredClone(hub.photos) : [],
+    device_photo_previews: rec
+      ? {
+          wallpaper: {
+            mode: String(rec.config.wallpaper_mode || "off"),
+            collection: String(rec.config.wallpaper_collection || ""),
+            collection_name: "",
+            total_count: hub.photos.length,
+            previews: hub.photos.slice(0, 5).map((p) => ({
+              id: p.id,
+              name: p.name,
+              ...(p.kind !== undefined ? { kind: p.kind } : {}),
+              ...(p.thumb_url !== undefined ? { thumb_url: p.thumb_url } : {}),
+            })),
+          },
+          screensaver: {
+            mode: String(rec.config.screensaver_photo_mode || "off"),
+            collection: String(rec.config.screensaver_photo_collection || ""),
+            collection_name: "",
+            total_count: hub.photos.length,
+            previews: hub.photos.slice(0, 5).map((p) => ({
+              id: p.id,
+              name: p.name,
+              ...(p.kind !== undefined ? { kind: p.kind } : {}),
+              ...(p.thumb_url !== undefined ? { thumb_url: p.thumb_url } : {}),
+            })),
+          },
+        }
+      : null,
     links: rec
       ? {
           entry_id: "entry_latter_hub",

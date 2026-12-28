@@ -13,6 +13,7 @@ from homeassistant.util import dt as dt_util
 
 from .hub_registry import (
     get_area_state_index,
+    get_domain_data,
     get_latter_system,
     resolve_entity_display_name,
 )
@@ -628,22 +629,19 @@ async def async_refresh_coordinator_calendar(
     coordinator.invalidate_domains("calendar_agenda")
 
 
-async def async_fetch_calendar_window(
+async def _async_fetch_calendar_window_uncached(
     hass: HomeAssistant,
-    calendar_entities: list[str],
+    targets: list[str],
     start_date: date,
     end_date: date,
-    max_events: int = CALENDAR_WINDOW_MAX_EVENTS,
+    max_events: int,
 ) -> list[dict[str, Any]]:
-    """Fetch structured calendar events across `[start_date .. end_date]` for `latter_set_calendar_view`."""
-    targets = discover_calendars(hass, calendar_entities)[:CALENDAR_SOURCES_MAX]
-    if not targets:
-        return []
-
     now_local = dt_util.now()
     tz = now_local.tzinfo
     start_local = datetime.combine(start_date, datetime.min.time(), tzinfo=tz)
-    end_local = datetime.combine(max(start_date, end_date) + timedelta(days=1), datetime.min.time(), tzinfo=tz)
+    end_local = datetime.combine(
+        max(start_date, end_date) + timedelta(days=1), datetime.min.time(), tzinfo=tz
+    )
 
     raw_events, _all_failed = await _gather_calendar_events(
         hass,
@@ -698,6 +696,35 @@ async def async_fetch_calendar_window(
         )
     )
     return selected
+
+
+async def async_fetch_calendar_window(
+    hass: HomeAssistant,
+    calendar_entities: list[str],
+    start_date: date,
+    end_date: date,
+    max_events: int = CALENDAR_WINDOW_MAX_EVENTS,
+) -> list[dict[str, Any]]:
+    """Fetch structured calendar events across `[start_date .. end_date]` with in-flight coalescing."""
+    targets = discover_calendars(hass, calendar_entities)[:CALENDAR_SOURCES_MAX]
+    if not targets:
+        return []
+    key = (tuple(targets), start_date.isoformat(), end_date.isoformat(), int(max_events))
+    inflight = get_domain_data(hass).inflight_calendar_windows
+    existing = inflight.get(key)
+    if existing is not None and not existing.done():
+        return list(await asyncio.shield(existing))
+    task: asyncio.Task[list[dict[str, Any]]] = asyncio.create_task(
+        _async_fetch_calendar_window_uncached(
+            hass, targets, start_date, end_date, max_events
+        )
+    )
+    inflight[key] = task
+    try:
+        return list(await asyncio.shield(task))
+    finally:
+        if inflight.get(key) is task:
+            inflight.pop(key, None)
 
 
 def build_calendar_agenda_payload(coordinator: Any) -> tuple[int, dict[str, Any]]:

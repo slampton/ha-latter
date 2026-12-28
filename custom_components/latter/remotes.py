@@ -213,7 +213,7 @@ MIN_APPLETV_HOLD_SECS: Final = 1.0
 _MAX_SLOTS: Final = REMOTE_MAX_RECORDS
 _REMOTE_LABEL_MAX: Final = REMOTE_LABEL_MAX
 _MAX_REMOTE_TEXT_LEN: Final = PROTOCOL_LIMITS["remote_text_max_bytes"]
-_PAYLOAD_CACHE_TTL_S: Final = 0.15
+_PAYLOAD_CACHE_TTL_S: Final = 15.0
 _MP_PLAY_PAUSE_MASK: Final = 1 | 16384
 _MP_POWER_MASK: Final = 128 | 256
 _UNAVAILABLE_STATES: Final[tuple[str, str]] = (STATE_UNAVAILABLE, STATE_UNKNOWN)
@@ -926,8 +926,7 @@ async def async_execute_remote_action(
     slot_num = max(1, min(len(slots), int(slot or coord.active_remote_slot or 1)))
     if slot_num != coord.active_remote_slot:
         coord.active_remote_slot = slot_num
-        coord.schedule_persist_runtime_state()
-        coord.async_notify_listeners()
+        coord.invalidate_domains("remote_config", persist=True)
 
     norm_action = str(action or "").strip().lower()
     if norm_action in ("select_slot", ""):

@@ -24,12 +24,9 @@ import {
   WALLPAPER_ROTATION_OPTIONS,
 } from "../i18n/index.js";
 import { html, live, nothing, type TemplateResult } from "../lib/lit.js";
-import {
-  resolveCollectionDisplayName,
-  resolvePoolPhotos,
-} from "../state/photo-ops.js";
+import { resolveCollectionDisplayName } from "../state/photo-ops.js";
 import { isCatalogItemSupported, type StudioStore } from "../state/store.js";
-import type { PhotoItem } from "../types.js";
+import type { PhotoPoolPreviewSummary } from "../types.js";
 import {
   computeAmbientScreenBrightnessPct,
   defaultLocaleTimeFormat,
@@ -46,9 +43,10 @@ function describePoolSummary(
   mode: string,
   singleSource: string,
   collectionId: string,
-  poolPhotos: readonly PhotoItem[],
-  allPhotos: readonly PhotoItem[],
+  preview: PhotoPoolPreviewSummary | undefined,
 ): { title: string; meta: string } {
+  const poolItems = preview?.previews || [];
+  const count = preview?.total_count ?? poolItems.length;
   if (mode === "off" || (mode === "single" && !singleSource)) {
     return {
       title: store.t("common.disabled"),
@@ -56,8 +54,7 @@ function describePoolSummary(
     };
   }
   if (mode === "single") {
-    const found =
-      poolPhotos[0] || allPhotos.find((p) => p.id === singleSource) || null;
+    const found = poolItems[0] || store.photoKnownMetaCache.get(singleSource) || null;
     const name = found?.name || singleSource;
     return {
       title: name,
@@ -65,8 +62,8 @@ function describePoolSummary(
     };
   }
   if (mode === "collection") {
-    const colName = resolveCollectionDisplayName(store, collectionId);
-    const count = poolPhotos.length;
+    const colName =
+      preview?.collection_name || resolveCollectionDisplayName(store, collectionId);
     return {
       title: colName,
       meta:
@@ -78,7 +75,6 @@ function describePoolSummary(
             }),
     };
   }
-  const count = poolPhotos.length;
   return {
     title:
       count === 1
@@ -88,7 +84,7 @@ function describePoolSummary(
           }),
     meta:
       count > 0
-        ? poolPhotos
+        ? poolItems
             .slice(0, 3)
             .map((p) => p.name || p.id)
             .join(", ") + (count > 3 ? "…" : "")
@@ -108,11 +104,7 @@ export function renderDeviceDisplayView(store: StudioStore): TemplateResult {
     (data?.system_devices || []).find((d) => d.is_current);
   const isOffline = curDevEntry?.is_online === false;
   const shapeClass = String(cfg.display_shape || "square") === "circle" ? "circle" : "";
-
-  const allPhotos =
-    (data?.wallpapers && data.wallpapers.length > 0
-      ? data.wallpapers
-      : data?.system_wallpapers) || [];
+  const photoPreviews = data?.device_photo_previews || null;
 
   // Screensaver card
   const ssModePref = store.entity.getPref("screensaver_mode");
@@ -178,31 +170,23 @@ export function renderDeviceDisplayView(store: StudioStore): TemplateResult {
   const ssModePool = String(cfg.screensaver_photo_mode || "off");
   const ssSingleSource = String(cfg.screensaver_photo_source || "");
   const ssCollection = String(cfg.screensaver_photo_collection || "");
-  const ssCustomIds = Array.isArray(cfg.screensaver_photo_ids) ? cfg.screensaver_photo_ids : [];
   const ssCycle = Number(cfg.screensaver_cycle_minutes ?? 5);
   const ssShuffle = Boolean(cfg.screensaver_shuffle);
 
-  const ssPoolPhotos = resolvePoolPhotos(
-    allPhotos,
-    ssModePool,
-    ssSingleSource,
-    ssCollection,
-    ssCustomIds,
-    { excludeDynamic: true },
-  );
+  const ssPreview = photoPreviews?.screensaver;
+  const ssPoolCount = ssPreview?.total_count ?? 0;
   const ssSummary = describePoolSummary(
     store,
     ssModePool,
     ssSingleSource,
     ssCollection,
-    ssPoolPhotos,
-    allPhotos,
+    ssPreview,
   );
   const ssPreviewThumbs: string[] = [];
   if (liveData.active_screensaver_photo_thumb_url) {
     ssPreviewThumbs.push(liveData.active_screensaver_photo_thumb_url);
   }
-  for (const p of ssPoolPhotos) {
+  for (const p of ssPreview?.previews || []) {
     const u = p.thumb_url || "";
     if (u && !ssPreviewThumbs.includes(u) && ssPreviewThumbs.length < 3) {
       ssPreviewThumbs.push(u);
@@ -351,38 +335,28 @@ export function renderDeviceDisplayView(store: StudioStore): TemplateResult {
 
   const wpSingleSource = String(cfg.wallpaper_source || "");
   const wpCollection = String(cfg.wallpaper_collection || "");
-  const wpCustomIds = Array.isArray(cfg.wallpaper_favorites) ? cfg.wallpaper_favorites : [];
   const wpCycle = Number(cfg.wallpaper_cycle_minutes || 0);
   const wpMode = String(cfg.wallpaper_mode || "off");
 
-  const wpPoolPhotos = resolvePoolPhotos(
-    allPhotos,
-    wpMode,
-    wpSingleSource,
-    wpCollection,
-    wpCustomIds,
-  );
-  const wpActiveItem =
-    allPhotos.find((w) => w.id === liveData.active_wallpaper_id) ||
-    wpPoolPhotos[0] ||
-    null;
-  const wpIsActive = wpMode !== "off" && (Boolean(wpActiveItem) || wpPoolPhotos.length > 0);
+  const wpPreview = photoPreviews?.wallpaper;
+  const wpPoolCount = wpPreview?.total_count ?? 0;
+  const wpFirstPreview = wpPreview?.previews?.[0] || null;
+  const wpIsActive = wpMode !== "off" && (wpPoolCount > 0 || Boolean(wpSingleSource));
   const wpSummary = describePoolSummary(
     store,
     wpMode,
-    wpSingleSource || wpActiveItem?.id || "",
+    wpSingleSource || wpFirstPreview?.id || liveData.active_wallpaper_id || "",
     wpCollection,
-    wpPoolPhotos,
-    allPhotos,
+    wpPreview,
   );
 
   const wpPreviewThumbs: string[] = [];
   if (liveData.active_wallpaper_thumb_url) {
     wpPreviewThumbs.push(liveData.active_wallpaper_thumb_url);
-  } else if (wpActiveItem?.thumb_url) {
-    wpPreviewThumbs.push(wpActiveItem.thumb_url);
+  } else if (wpFirstPreview?.thumb_url) {
+    wpPreviewThumbs.push(wpFirstPreview.thumb_url);
   }
-  for (const p of wpPoolPhotos) {
+  for (const p of wpPreview?.previews || []) {
     const u = p.thumb_url || "";
     if (u && !wpPreviewThumbs.includes(u) && wpPreviewThumbs.length < 3) {
       wpPreviewThumbs.push(u);
@@ -541,7 +515,7 @@ export function renderDeviceDisplayView(store: StudioStore): TemplateResult {
                             ${store.t("dev_display.screensaver_pool_label")}
                           </span>
                           <span class="photo-pool-meta">
-                            ${ssPoolPhotos.length > 0
+                            ${ssPoolCount > 0
                               ? ssSummary.meta
                               : store.t("dev_display.screensaver_pool_empty")}
                           </span>

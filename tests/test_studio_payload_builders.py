@@ -862,7 +862,9 @@ async def test_payload_device_system_catalog_online_and_edge_branches(
     wall_payload = payload_mod.build_studio_state_payload(
         hass, wall_coord, include_catalog=True
     )
-    assert wall_payload["wallpapers"] == []
+    assert "wallpapers" not in wall_payload
+    assert "system_wallpapers" not in wall_payload
+    assert "device_photo_previews" in wall_payload
     assert wall_payload["speaker_volume"] is not None
     assert wall_payload["speaker_volume"]["name"] == "Built-in Speaker Volume"
     assert (

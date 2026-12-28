@@ -636,6 +636,10 @@ async def test_studio_ws_multi_tab_shared_system_snapshot(
         return build_system_section(*args, **kwargs)
 
     with patch.object(studio_cmds, "build_system_section", side_effect=_spy_build_sys):
+        coord.update_device_config(
+            {**coord.device_data, "device_group": "wall_panels"},
+            bump_prefs_seq=False,
+        )
         coord.async_update_listeners()
         await flush_debouncers(hass)
         async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=1))

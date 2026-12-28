@@ -60,6 +60,9 @@ import {
   renderDevicesDiscoveredView,
 } from "../../src/views/devices-discovered-view.js";
 import { renderSystemPresenceView } from "../../src/views/system-presence-view.js";
+import { renderSystemSharedView } from "../../src/views/system-shared-view.js";
+import { loadPhotosPageOp } from "../../src/state/photo-ops.js";
+import { setAreaClimateOp } from "../../src/state/ble-calibration-ops.js";
 
 function flattenTemplateStrings(value: unknown): string {
   if (value === null || value === undefined || value === nothing) return "";
@@ -313,12 +316,26 @@ function createHarness(initialPayload?: Partial<StudioStatePayload>): {
       doorbell_noise_reduction: "strong",
     },
     photo_collections: [],
-    system_wallpapers: [],
     capabilities: { grid_cols: 3, grid_rows: 3 },
     config: { kind: "device" },
     device_prefs: [],
+    device_photo_previews: {
+      wallpaper: {
+        mode: "single",
+        collection: "",
+        collection_name: "",
+        total_count: 1,
+        previews: [{ id: "photo:desk_1", name: "Desk Sunset", kind: "uploaded" }],
+      },
+      screensaver: {
+        mode: "off",
+        collection: "",
+        collection_name: "",
+        total_count: 0,
+        previews: [],
+      },
+    },
     esphome: { device: {}, sections: [] },
-    wallpapers: [{ id: "photo:desk_1", name: "Desk Sunset", kind: "uploaded" }],
     live: { area_presence_grid: areaPresence },
     ...initialPayload,
   };
@@ -348,7 +365,7 @@ describe("Latter Studio frontend performance optimizations", () => {
       system_controls: undefined,
       discovered_latter_devices: undefined,
       ignored_latter_devices: undefined,
-      wallpapers: undefined,
+      device_photo_previews: undefined,
     } as unknown as StudioStatePayload;
     store.ingestPayload(compactSameDevice, false);
 
@@ -356,9 +373,9 @@ describe("Latter Studio frontend performance optimizations", () => {
     assert.equal(store.state?.system_controls.length, 1);
     assert.equal(store.state?.discovered_latter_devices?.[0]?.esphome_device_id, "esp_entry");
     assert.equal(store.state?.ignored_latter_devices?.[0]?.esphome_device_id, "esp_bench");
-    assert.equal(store.state?.wallpapers[0]?.id, "photo:desk_1");
+    assert.equal(store.state?.device_photo_previews?.wallpaper.previews[0]?.id, "photo:desk_1");
 
-    // 2. Mismatched Device push keeps active Device wallpapers AND system-wide gated sections
+    // 2. Mismatched Device push keeps active Device photo previews AND system-wide gated sections
     const mismatchedPush = {
       ...structuredClone(store.state!),
       subentry_id: "sub_pocket",
@@ -366,22 +383,22 @@ describe("Latter Studio frontend performance optimizations", () => {
       system_controls: undefined,
       discovered_latter_devices: undefined,
       ignored_latter_devices: undefined,
-      wallpapers: undefined,
+      device_photo_previews: undefined,
     } as unknown as StudioStatePayload;
     store.ingestPayload(mismatchedPush, false);
 
     assert.equal(store.state?.subentry_id, "sub_desk");
-    assert.equal(store.state?.wallpapers[0]?.id, "photo:desk_1");
+    assert.equal(store.state?.device_photo_previews?.wallpaper.previews[0]?.id, "photo:desk_1");
     assert.equal(store.state?.system_controls.length, 1);
     assert.equal(store.state?.discovered_latter_devices?.[0]?.esphome_device_id, "esp_entry");
     assert.equal(store.state?.ignored_latter_devices?.[0]?.esphome_device_id, "esp_bench");
 
-    // 3. Switching active Device to sub_pocket with omitted wallpapers does NOT leak sub_desk wallpapers
+    // 3. Switching active Device to sub_pocket with omitted previews does NOT leak sub_desk previews
     store.activeSubentryId = "sub_pocket";
     const switchedPush = {
       ...structuredClone(store.state!),
       subentry_id: "sub_pocket",
-      wallpapers: undefined,
+      device_photo_previews: undefined,
       locale_strings: undefined,
       system_controls: undefined,
       discovered_latter_devices: undefined,
@@ -390,7 +407,7 @@ describe("Latter Studio frontend performance optimizations", () => {
     store.ingestPayload(switchedPush, false);
 
     assert.equal(store.state?.subentry_id, "sub_pocket");
-    assert.deepEqual(store.state?.wallpapers, []);
+    assert.equal(store.state?.device_photo_previews, undefined);
     assert.deepEqual(store.state?.locale_strings, { "action.cancel": "Annuler" });
     assert.equal(store.state?.system_controls.length, 1);
 
@@ -996,5 +1013,123 @@ describe("Latter Studio frontend performance optimizations", () => {
       globalThis.requestAnimationFrame = origRaf;
       globalThis.cancelAnimationFrame = origCancelRaf;
     }
+  });
+
+  it("waves A & B: opt-in include_controls subscribe, paginated photo browse, Area climate sensors, and System TTS picker", async () => {
+    const { store } = createHarness();
+    const wsCalls: Array<Record<string, unknown>> = [];
+    const subCalls: Array<Record<string, unknown>> = [];
+    store.ws.setHass({
+      locale: { language: "en", time_format: "am_pm" },
+      config: { unit_system: { length: "km" }, time_zone: "UTC", version: "2026.12.0" },
+      themes: { darkMode: false },
+      states: {},
+      connection: {
+        subscribeMessage: async (_cb: unknown, msg: Record<string, unknown>) => {
+          subCalls.push(msg);
+          return () => {};
+        },
+      },
+      callWS: async <T = unknown>(msg: Record<string, unknown>) => {
+        wsCalls.push(msg);
+        if (msg.command === "browse_photo_library") {
+          return {
+            items: [
+              {
+                id: "preset:ocean_waves",
+                name: "Ocean Waves",
+                kind: "preset",
+                source_kind: "preset",
+                thumb_url: "/api/latter/wallpaper/system?src=preset%3Aocean_waves&shape=square",
+                collections: [],
+              },
+            ],
+            total: 1,
+            page: 1,
+            page_size: 48,
+            total_pages: 1,
+            counts: {
+              __all__: 1,
+              __defaults__: 1,
+              __uploads__: 0,
+              __uncategorized__: 0,
+            },
+            wallpaper_token: 42,
+          } as T;
+        }
+        return structuredClone(store.state) as T;
+      },
+    });
+
+    // 1) include_controls on latter/system/subscribe toggles strictly on system_sync
+    store.currentScope = "system";
+    store.currentViewId = "system_overview";
+    await store.ensureSubscription(true);
+    assert.equal(subCalls.at(-1)?.include_controls, false);
+    store.currentViewId = "system_sync";
+    await store.ensureSubscription(false);
+    assert.equal(subCalls.at(-1)?.include_controls, true);
+
+    // 2) Paginated browse_photo_library updates photosPageData, photoKnownMetaCache, and wallpaper_token
+    await loadPhotosPageOp(store, true);
+    assert.equal(store.photosPageData?.items.length, 1);
+    assert.equal(store.photoKnownMetaCache.get("preset:ocean_waves")?.name, "Ocean Waves");
+    assert.equal(store.state?.wallpaper_token, 42);
+    assert.ok(wsCalls.some((c) => c.command === "browse_photo_library"));
+
+    // 3) setAreaClimateOp sends set_area_climate WS command and Area Presence view renders climate controls
+    await setAreaClimateOp(store, "kitchen", {
+      temperature_entity: "sensor.kitchen_temp",
+      humidity_entity: "disabled",
+    });
+    const climateCall = wsCalls.find((c) => c.command === "set_area_climate");
+    assert.ok(climateCall);
+    assert.deepEqual((climateCall.payload as Record<string, unknown>).temperature_entity, "sensor.kitchen_temp");
+    assert.deepEqual((climateCall.payload as Record<string, unknown>).humidity_entity, "disabled");
+
+    if (store.state) {
+      store.state = {
+        ...store.state,
+        live: {
+          ...store.state.live,
+          area_presence_grid: [
+            {
+              ...store.state.live.area_presence_grid![0]!,
+              climate_temperature_entity: "sensor.kitchen_temp",
+              climate_temperature_resolved_entity: "sensor.kitchen_temp",
+              climate_temperature_display: "71°",
+              climate_humidity_entity: "auto",
+              climate_humidity_display: "46%",
+              climate_temperature_choices: [
+                { entity_id: "sensor.kitchen_temp", name: "Kitchen Temp", value_display: "71°" },
+              ],
+              climate_humidity_choices: [
+                { entity_id: "sensor.kitchen_hum", name: "Kitchen Humidity", value_display: "46%" },
+              ],
+            },
+          ],
+        },
+        catalog: {
+          ...store.state.catalog,
+          tts_engines: [{ id: "tts.piper", name: "Piper" }],
+        },
+        system_config: {
+          ...store.state.system_config,
+          tts_entity: "tts.piper",
+        },
+      };
+    }
+    store.openFusionAreas.add("kitchen");
+    const presHtml = flattenTemplateStrings(renderSystemPresenceView(store));
+    assert.ok(presHtml.includes("71°"));
+    assert.ok(presHtml.includes("46%"));
+    assert.ok(presHtml.includes("sensor.kitchen_temp"));
+
+    // 4) System Shared view renders Voice engine (TTS) dropdown with catalog tts_engines
+    const sharedHtml = flattenTemplateStrings(renderSystemSharedView(store));
+    assert.ok(sharedHtml.includes("tts.piper"));
+    assert.ok(sharedHtml.includes("Piper"));
+
+    store.hostDisconnected();
   });
 });

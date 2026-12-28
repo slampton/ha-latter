@@ -137,7 +137,7 @@ def test_protocol_codec_escaping_records_and_dirty_prefs() -> None:
     nan_vol: Any = float("nan")
     assert protocol_codec.pack_active_media_fields(volume=nan_vol)[6] == ""
 
-    # Calendar sources (skip blank entity_id + enforce CALENDAR_SOURCES_MAX cap)
+    # Calendar sources (skip blank entity_id + enforce CALENDAR_SOURCES_MAX cap on valid items)
     sources = [
         {"entity_id": "", "label": "Blank"},
         *(
@@ -146,7 +146,7 @@ def test_protocol_codec_escaping_records_and_dirty_prefs() -> None:
         ),
     ]
     cal_srcs = protocol_codec.calendar_sources_records(sources)
-    assert len(cal_srcs) == protocol_codec.CALENDAR_SOURCES_MAX - 1
+    assert len(cal_srcs) == protocol_codec.CALENDAR_SOURCES_MAX
     assert cal_srcs[0][0] == "calendar.cal_0"
 
     # Calendar locations cap
@@ -1642,9 +1642,9 @@ async def test_areas_telemetry_listeners_fallback_debounce_and_shortcuts(
     await hass.async_block_till_done()
 
     with patch.object(
-        coord, "async_notify_listeners", wraps=coord.async_notify_listeners
+        coord, "invalidate_domains", wraps=coord.invalidate_domains
     ) as sc_spy:
-        # Media position-only tick -> ignored at lines 712-713
+        # Media position-only tick -> ignored
         hass.states.async_set(
             "media_player.shortcut_ma",
             "playing",
@@ -1667,7 +1667,7 @@ async def test_areas_telemetry_listeners_fallback_debounce_and_shortcuts(
         await hass.async_block_till_done()
         assert sc_spy.call_count == 0
 
-        # Watched value_text attribute change (brightness %) -> notifies coordinator
+        # Watched value_text attribute change (brightness %) -> selectively invalidates shortcuts domain
         hass.states.async_set(
             "light.shortcut_lamp",
             "on",
@@ -1680,8 +1680,9 @@ async def test_areas_telemetry_listeners_fallback_debounce_and_shortcuts(
         )
         await hass.async_block_till_done()
         assert sc_spy.call_count == 1
+        sc_spy.assert_called_with("shortcuts")
 
-        # State change -> notifies coordinator
+        # State change -> selectively invalidates shortcuts domain
         hass.states.async_set(
             "light.shortcut_lamp",
             "off",

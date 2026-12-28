@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections import OrderedDict
 from collections.abc import Callable, Sequence
+import math
 import threading
 import time
 from typing import Any, Final
@@ -13,6 +14,7 @@ from homeassistant.core import HomeAssistant
 
 from ..const import DEFAULT_DISPLAY_SHAPE, normalize_device_slug
 from ..hub_registry import iter_coordinators
+from ..protocol_specs import STUDIO_LIMITS
 from .models import (
     BUILTIN_WALLPAPER_PRESETS,
     PRESET_BY_ID,
@@ -24,7 +26,22 @@ from .models import (
     PhotoLibrarySnapshot,
     PhotoRecord,
 )
-from .store import collection_counts, get_photo_library_snapshot
+from .store import (
+    collection_counts,
+    get_photo_library_snapshot,
+    wallpaper_snapshot_token,
+)
+
+MAX_PHOTO_LIBRARY_PAGE_SIZE: Final[int] = int(
+    STUDIO_LIMITS["photo_library_page_size_max"]
+)
+DEFAULT_PHOTO_LIBRARY_PAGE_SIZE: Final[int] = 36
+_VIRTUAL_COLLECTION_LABELS: Final[dict[str, str]] = {
+    VIRTUAL_COLLECTION_ALL: "All photos",
+    VIRTUAL_COLLECTION_DEFAULTS: "Defaults",
+    VIRTUAL_COLLECTION_UPLOADS: "My photos",
+    VIRTUAL_COLLECTION_UNCATEGORIZED: "Uncategorized",
+}
 
 _CATALOG_CACHE_LOCK: Final = threading.Lock()
 _MAX_CATALOG_CACHE_ENTRIES: Final = 8
@@ -202,7 +219,7 @@ def rebind_collection_pool_coordinators(hass: HomeAssistant) -> None:
         ):
             coord.bind_wallpaper_cycle_timer()
             coord.bind_screensaver_cycle_timer()
-            coord.async_notify_listeners()
+            coord.invalidate_domains("area_context", persist=True)
 
 
 def list_wallpaper_catalog(
@@ -356,3 +373,237 @@ def resolve_photo_pool(
                 out.append(pid)
         return out
     return []
+
+
+def _serialize_library_item(
+    slug: str,
+    pid: str,
+    snap: PhotoLibrarySnapshot,
+    *,
+    sign_resource: Callable[[str], str] | None,
+    display_shape: str = DEFAULT_DISPLAY_SHAPE,
+) -> dict[str, Any] | None:
+    preset = PRESET_BY_ID.get(pid)
+    if preset is not None:
+        thumb_mode = "wallpaper" if preset["kind"] == "dynamic_preset" else "screensaver"
+        return {
+            "id": pid,
+            "name": preset["name"],
+            "kind": preset["kind"],
+            "deletable": False,
+            "thumb_url": build_wallpaper_thumb_url(
+                slug,
+                pid,
+                display_shape=display_shape,
+                mode=thumb_mode,
+                sign_resource=sign_resource,
+            ),
+            "orig_url": "",
+            "width": 720,
+            "height": 720,
+            "crop": PhotoCrop().as_dict(),
+            "collections": list(snap.preset_collections.get(pid, ())),
+            "source_kind": preset["kind"],
+            "media_source_path": "",
+        }
+    rec = snap.photos.get(pid)
+    if rec is None:
+        return None
+    return _serialize_photo_item(
+        rec,
+        thumb_url=build_wallpaper_thumb_url(
+            slug,
+            pid,
+            display_shape=display_shape,
+            mode="screensaver",
+            sign_resource=sign_resource,
+            crop_tag=rec.crop.crop_hash(),
+        ),
+        orig_url=_build_wallpaper_orig_url(slug, pid, sign_resource=sign_resource),
+    )
+
+
+def photo_library_counts(
+    snapshot: PhotoLibrarySnapshot | None = None,
+    *,
+    exclude_dynamic: bool = False,
+) -> dict[str, int]:
+    """Return photo counts for virtual and user collections in O(N) without HMAC signing."""
+    snap = snapshot if snapshot is not None else get_photo_library_snapshot()
+    preset_ids = [
+        p["id"]
+        for p in BUILTIN_WALLPAPER_PRESETS
+        if not exclude_dynamic or p["kind"] != "dynamic_preset"
+    ]
+    upload_count = len(snap.photo_order)
+    uncat_count = sum(
+        1
+        for pid in snap.photo_order
+        if (rec := snap.photos.get(pid)) is not None and not rec.collections
+    )
+    out: dict[str, int] = {
+        VIRTUAL_COLLECTION_ALL: len(preset_ids) + upload_count,
+        VIRTUAL_COLLECTION_DEFAULTS: len(preset_ids),
+        VIRTUAL_COLLECTION_UPLOADS: upload_count,
+        VIRTUAL_COLLECTION_UNCATEGORIZED: uncat_count,
+    }
+    raw_counts = collection_counts(snap)
+    for col in snap.collections:
+        if exclude_dynamic:
+            excluded_in_col = sum(
+                1
+                for p in BUILTIN_WALLPAPER_PRESETS
+                if p["kind"] == "dynamic_preset"
+                and col.id in snap.preset_collections.get(p["id"], ())
+            )
+            out[col.id] = max(0, raw_counts.get(col.id, 0) - excluded_in_col)
+        else:
+            out[col.id] = raw_counts.get(col.id, 0)
+    return out
+
+
+def _matches_photo_query(
+    pid: str, q_low: str, snap: PhotoLibrarySnapshot
+) -> bool:
+    if not q_low:
+        return True
+    if q_low in pid.lower():
+        return True
+    preset = PRESET_BY_ID.get(pid)
+    if preset is not None:
+        return q_low in str(preset.get("name") or "").lower()
+    rec = snap.photos.get(pid)
+    if rec is None:
+        return False
+    return (
+        q_low in rec.name.lower()
+        or q_low in rec.media_source_path.lower()
+    )
+
+
+def browse_photo_library(
+    device_slug: str = "system",
+    *,
+    sign_resource: Callable[[str], str] | None = None,
+    page: int = 1,
+    page_size: int = DEFAULT_PHOTO_LIBRARY_PAGE_SIZE,
+    collection: str = VIRTUAL_COLLECTION_ALL,
+    query: str = "",
+    exclude_dynamic: bool = False,
+    ids: Sequence[str] | None = None,
+) -> dict[str, Any]:
+    """Return one paginated, filtered slice of the photo library signing ONLY returned items."""
+    snap = get_photo_library_snapshot()
+    slug = normalize_device_slug(device_slug or "system")
+    eff_page_size = max(1, min(MAX_PHOTO_LIBRARY_PAGE_SIZE, int(page_size or DEFAULT_PHOTO_LIBRARY_PAGE_SIZE)))
+    counts = photo_library_counts(snap, exclude_dynamic=exclude_dynamic)
+
+    if ids is not None:
+        allowed_all = set(
+            _resolve_collection_pool(
+                VIRTUAL_COLLECTION_ALL, snap, include_dynamic=not exclude_dynamic
+            )
+        )
+        candidates: list[str] = []
+        seen_ids: set[str] = set()
+        for raw_id in ids:
+            pid = str(raw_id or "").strip()
+            if pid and pid not in seen_ids and pid in allowed_all:
+                seen_ids.add(pid)
+                candidates.append(pid)
+    else:
+        col_key = str(collection or VIRTUAL_COLLECTION_ALL).strip() or VIRTUAL_COLLECTION_ALL
+        candidates = _resolve_collection_pool(
+            col_key, snap, include_dynamic=not exclude_dynamic
+        )
+
+    q_low = str(query or "").strip().lower()
+    matched = (
+        [pid for pid in candidates if _matches_photo_query(pid, q_low, snap)]
+        if q_low
+        else candidates
+    )
+    total = len(matched)
+    total_pages = max(1, math.ceil(total / eff_page_size))
+    eff_page = max(1, min(total_pages, int(page or 1)))
+    start = (eff_page - 1) * eff_page_size
+    page_ids = matched[start : start + eff_page_size]
+
+    items = [
+        serialized
+        for pid in page_ids
+        if (
+            serialized := _serialize_library_item(
+                slug,
+                pid,
+                snap,
+                sign_resource=sign_resource,
+                display_shape="square",
+            )
+        )
+        is not None
+    ]
+    return {
+        "items": items,
+        "total": total,
+        "page": eff_page,
+        "page_size": eff_page_size,
+        "total_pages": total_pages,
+        "counts": counts,
+        "wallpaper_token": wallpaper_snapshot_token(),
+    }
+
+
+def build_photo_pool_preview(
+    mode: str,
+    single_source: str,
+    collection_id: str,
+    custom_ids: Sequence[str],
+    *,
+    include_dynamic: bool,
+    device_slug: str = "system",
+    sign_resource: Callable[[str], str] | None = None,
+    preview_limit: int = 5,
+    snapshot: PhotoLibrarySnapshot | None = None,
+) -> dict[str, Any]:
+    """Return compact resolved pool summary signing at most `preview_limit` square thumbs."""
+    snap = snapshot if snapshot is not None else get_photo_library_snapshot()
+    clean_mode = str(mode or "off").strip().lower()
+    col_key = str(collection_id or "").strip()
+    col_name = _VIRTUAL_COLLECTION_LABELS.get(col_key, "")
+    if not col_name and col_key:
+        col_name = next((c.name for c in snap.collections if c.id == col_key), "")
+    pool_ids = resolve_photo_pool(
+        clean_mode,
+        single_source,
+        col_key,
+        custom_ids,
+        include_dynamic=include_dynamic,
+        snapshot=snap,
+    )
+    slug = normalize_device_slug(device_slug or "system")
+    previews: list[dict[str, Any]] = []
+    for pid in pool_ids[: max(0, int(preview_limit))]:
+        item = _serialize_library_item(
+            slug,
+            pid,
+            snap,
+            sign_resource=sign_resource,
+            display_shape="square",
+        )
+        if item is not None:
+            previews.append(
+                {
+                    "id": item["id"],
+                    "name": item["name"],
+                    "kind": item["kind"],
+                    "thumb_url": item["thumb_url"],
+                }
+            )
+    return {
+        "mode": clean_mode,
+        "collection": col_key,
+        "collection_name": col_name,
+        "total_count": len(pool_ids),
+        "previews": previews,
+    }

@@ -331,7 +331,7 @@ async def test_wave5_a12_a13_transactional_pin_key_and_isolated_lockout(
         )
     assert err.value.translation_key == "security_pin_invalid"
     assert coord.pin_lockout.failure_count(coord.subentry_id) == 1
-    assert sys_obj.pin_lockout.failure_count("system") == 0
+    assert not hasattr(sys_obj, "pin_lockout")
 
     # [A-13] Native alarm_control_panel service rejection increments lockout counter
     get_global_config(hass)[CONF_ALARM_ENTITY] = "alarm_control_panel.home"
@@ -375,10 +375,10 @@ async def test_wave5_b5_a14_hkdf_subkeys_stream_caps_and_lan_wallpaper(
     assert signer.verify_resource("wallpaper:preset:ocean|466|466|circle|wallpaper", asset_sig) is True
     assert signer.verify_resource("camera:camera.porch|466|466|circle", cam_sig) is False
 
-    # [A-14] CameraStreamHub enforces per-Device (2, evicts oldest) & global (16) subscriber caps and revokes cleanly
+    # [A-14] CameraStreamHub enforces per-Device (2, evicts oldest) & global (32) subscriber caps and revokes cleanly
     hub = get_camera_stream_hub(hass)
     assert MAX_STREAM_SUBSCRIBERS_PER_DEVICE == 2
-    assert MAX_TOTAL_STREAM_SUBSCRIBERS == 16
+    assert MAX_TOTAL_STREAM_SUBSCRIBERS == 32
     ev1 = hub._register_stream_handle(coord.subentry_id)
     ev2 = hub._register_stream_handle(coord.subentry_id)
     assert not ev1.is_set() and not ev2.is_set()

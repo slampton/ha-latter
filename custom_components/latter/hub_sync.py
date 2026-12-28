@@ -32,6 +32,7 @@ from .const import (
 )
 from .feeds import (
     CalendarTransientError,
+    async_fetch_calendar_window,
     async_fetch_raw_calendar_events,
     async_fetch_weather_snapshot,
     read_sun_and_moon_fields,
@@ -490,7 +491,8 @@ async def async_refresh_hub_calendar(
         ]
         for coord in live_coords:
             coord.apply_calendar_snapshot(records, raw_rows)
-        push_coros = []
+        eligible: list[tuple[Any, Any, tuple[Any, Any, tuple[str, ...]]]] = []
+        unique_windows: dict[tuple[Any, Any, tuple[str, ...]], list[dict[str, Any]]] = {}
         for coord in live_coords:
             if (
                 exclude_subentry_id is not None
@@ -504,14 +506,50 @@ async def async_refresh_hub_calendar(
                 and callable(push_win)
                 and not coord.is_transport_unavailable()
             ):
-                push_coros.append(
-                    push_win(
-                        start_date_raw=win[0].isoformat(),
-                        end_date_raw=win[1].isoformat(),
-                    )
+                ents = tuple(
+                    str(e)
+                    for e in (getattr(coord, "calendar_entities", cur_entities) or ())
                 )
-        if push_coros:
-            await asyncio.gather(*push_coros, return_exceptions=True)
+                wkey: tuple[Any, Any, tuple[str, ...]] = (win[0], win[1], ents)
+                eligible.append((coord, push_win, wkey))
+                unique_windows.setdefault(wkey, [])
+        if unique_windows:
+            keys_ordered = list(unique_windows.keys())
+            fetched_lists = await asyncio.gather(
+                *(
+                    async_fetch_calendar_window(
+                        sys_obj.hass, list(wk[2]), wk[0], wk[1]
+                    )
+                    for wk in keys_ordered
+                ),
+                return_exceptions=True,
+            )
+            fetched_map: dict[
+                tuple[Any, Any, tuple[str, ...]], list[dict[str, Any]] | None
+            ] = {
+                wk: (res if isinstance(res, list) else None)
+                for wk, res in zip(keys_ordered, fetched_lists, strict=True)
+            }
+            push_coros = []
+            for _coord, push_win, wk in eligible:
+                prefetched = fetched_map.get(wk)
+                if prefetched is not None:
+                    push_coros.append(
+                        push_win(
+                            start_date_raw=wk[0].isoformat(),
+                            end_date_raw=wk[1].isoformat(),
+                            prefetched_events=prefetched,
+                        )
+                    )
+                else:
+                    push_coros.append(
+                        push_win(
+                            start_date_raw=wk[0].isoformat(),
+                            end_date_raw=wk[1].isoformat(),
+                        )
+                    )
+            if push_coros:
+                await asyncio.gather(*push_coros, return_exceptions=True)
     return records, raw_rows
 
 

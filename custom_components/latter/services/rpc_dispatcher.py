@@ -77,7 +77,6 @@ from ..media.lyrics import async_fetch_and_push_music_lyrics
 from ..media.playback import async_execute_volume_action
 from ..protocol_codec import parse_bool, parse_int, parse_opt_float
 from ..protocol_policy import (
-    PinLockoutTracker,
     PinWrapError,
     check_perimeter_action_allowed,
     is_sensitive_perimeter_action,
@@ -151,31 +150,14 @@ async def _async_wait_state_change_or_timeout(
         unsub()
 
 
-def _get_system_pin_lockout(hass: HomeAssistant) -> PinLockoutTracker:
-    """Return the System-wide `PinLockoutTracker` singleton (ceiling 15 failures)."""
-    sys_obj = get_latter_system(hass)
-    if sys_obj is not None:
-        return sys_obj.pin_lockout
-    domain_data = get_domain_data(hass)
-    if domain_data.pin_lockout is None:
-        domain_data.pin_lockout = PinLockoutTracker(max_failures=15)
-    return domain_data.pin_lockout
-
-
 def _check_pin_not_locked_out(
-    hass: HomeAssistant,
+    _hass: HomeAssistant,
     coord: LatterCoordinator,
     *,
     now_m: float | None = None,
 ) -> None:
-    """Raise `security_pin_locked_out` when the applicable Device or System cooldown is active."""
-    dev_locked = coord.pin_lockout.is_locked_out(coord.subentry_id, now=now_m)
-    sys_locked = (
-        False
-        if coord.has_device_security_pin
-        else _get_system_pin_lockout(hass).is_locked_out("system", now=now_m)
-    )
-    if dev_locked or sys_locked:
+    """Raise `security_pin_locked_out` when this Device's PIN cooldown is active."""
+    if coord.pin_lockout.is_locked_out(coord.subentry_id, now=now_m):
         raise ServiceValidationError(
             "Too many failed security PIN attempts; temporarily locked out.",
             translation_domain=DOMAIN,
@@ -184,23 +166,16 @@ def _check_pin_not_locked_out(
 
 
 def _record_pin_failure_and_raise(
-    hass: HomeAssistant,
+    _hass: HomeAssistant,
     coord: LatterCoordinator,
     err_key: str,
     detail: str,
     *,
     now_m: float | None = None,
 ) -> NoReturn:
-    """Record a failed PIN attempt (isolated to Device when using a per-Device PIN) and raise."""
+    """Record a failed PIN attempt strictly isolated to `coord.subentry_id` and raise."""
     dev_rem = coord.pin_lockout.record_failure(coord.subentry_id, now=now_m)
-    sys_rem = (
-        0.0
-        if coord.has_device_security_pin
-        else _get_system_pin_lockout(hass).record_failure("system", now=now_m)
-    )
-    final_key = (
-        "security_pin_locked_out" if (dev_rem > 0.0 or sys_rem > 0.0) else err_key
-    )
+    final_key = "security_pin_locked_out" if dev_rem > 0.0 else err_key
     raise ServiceValidationError(
         detail,
         translation_domain=DOMAIN,
@@ -208,11 +183,9 @@ def _record_pin_failure_and_raise(
     )
 
 
-def _record_pin_success(hass: HomeAssistant, coord: LatterCoordinator) -> None:
-    """Clear failure streaks on the applicable Device (and System when using System PIN) tracker."""
+def _record_pin_success(_hass: HomeAssistant, coord: LatterCoordinator) -> None:
+    """Clear the failure streak for `coord.subentry_id`."""
     coord.pin_lockout.record_success(coord.subentry_id)
-    if not coord.has_device_security_pin:
-        _get_system_pin_lockout(hass).record_success("system")
 
 
 async def _async_execute_area_action_with_alarm_lockout(
@@ -239,8 +212,6 @@ async def _async_execute_area_action_with_alarm_lockout(
     except (HomeAssistantError, ServiceValidationError):
         if is_alarm_with_code:
             coord.pin_lockout.record_failure(coord.subentry_id)
-            if not coord.has_device_security_pin:
-                _get_system_pin_lockout(hass).record_failure("system")
         raise
     if is_alarm_with_code:
         _record_pin_success(hass, coord)
@@ -982,7 +953,9 @@ class LatterRpcDispatcher:
             ),
         )
         coord.replace_area_debounce_unsub(None)
-        coord.async_notify_listeners()
+        coord.invalidate_domains(
+            "area_context", "home_hub", "active_media", "shortcuts"
+        )
         await async_push_active_area_entities(self.hass, coord)
 
     async def _rpc_calendar_fetch(

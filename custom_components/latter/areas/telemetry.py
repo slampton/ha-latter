@@ -4,12 +4,11 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Mapping
 from datetime import datetime
-import math
 import time
 from typing import Any, Final
 
 from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN
-from homeassistant.core import Event, EventStateChangedData, HomeAssistant, State, callback
+from homeassistant.core import Event, EventStateChangedData, HomeAssistant, callback
 from homeassistant.helpers import (
     area_registry as ar,
     device_registry as dr,
@@ -24,7 +23,6 @@ from ..const import (
     CONF_WORLD_CLOCKS,
     DEFAULT_BROADCAST_PHRASES,
     DEFAULT_DOORBELL_REPLY_PHRASES,
-    DOMAIN,
 )
 from ..hub_registry import (
     get_area_state_index,
@@ -65,12 +63,13 @@ from .curation import (
 )
 from .registry import (
     apply_ambient_light_deadband,
-    apply_ha_display_precision,
+    area_climate_settings,
     area_illuminance_settings,
     is_illuminance_sensor,
     latter_bound_esphome_device_ids,
     resolve_active_area_entry,
     resolve_area_ambient_light,
+    resolve_area_climate_telemetry,
     resolve_area_icon,
     resolve_entity_area_id,
 )
@@ -87,7 +86,7 @@ __all__ = [
     "get_home_hub_summary",
 ]
 
-_AREA_CACHE_TTL_S: Final = 0.15
+_AREA_CACHE_TTL_S: Final = 15.0
 _AREA_DEBOUNCE_S: Final = 0.25
 _RELEVANT_AREA_SENSOR_CLASSES: Final[frozenset[str]] = frozenset(
     {"temperature", "humidity", "battery"}
@@ -95,13 +94,12 @@ _RELEVANT_AREA_SENSOR_CLASSES: Final[frozenset[str]] = frozenset(
 
 
 def _is_relevant_area_sensor(
-    hass: HomeAssistant, entity_id: str, configured_lux_ent: str
+    hass: HomeAssistant,
+    entity_id: str,
+    explicit_sensor_ids: frozenset[str],
 ) -> bool:
-    """Return True when `entity_id` is an Area climate/illuminance/battery or explicit lux sensor."""
-    if (
-        configured_lux_ent not in ("auto", "average", "disabled")
-        and entity_id == configured_lux_ent
-    ):
+    """Return True when `entity_id` is an Area climate/illuminance/battery or explicit configured sensor."""
+    if entity_id in explicit_sensor_ids:
         return True
     st = hass.states.get(entity_id)
     if st is None:
@@ -124,99 +122,16 @@ def _invalidate_area_domain(coordinator: Any) -> None:
     coordinator.schedule_debounced_notify()
 
 
-def _parse_finite_sensor_float(raw: object) -> float | None:
-    if raw is None or isinstance(raw, bool) or not isinstance(raw, (int, float, str)):
-        return None
-    try:
-        val = float(raw)
-    except (TypeError, ValueError):
-        return None
-    return val if math.isfinite(val) else None
-
-
-def _fill_sensor_climate_telemetry(
-    sensor_states: list[State],
-    ent_reg: er.EntityRegistry,
-    latter_dev_ids: set[str],
-    result: dict[str, Any],
-) -> None:
-    for state_obj in sorted(sensor_states, key=lambda s: s.entity_id):
-        if state_obj.state in (STATE_UNAVAILABLE, STATE_UNKNOWN):
-            continue
-        entry = ent_reg.async_get(state_obj.entity_id)
-        if entry is not None and (
-            entry.platform == DOMAIN
-            or bool(entry.disabled_by)
-            or bool(entry.hidden_by)
-            or entry.entity_category is not None
-            or (entry.device_id and entry.device_id in latter_dev_ids)
-        ):
-            continue
-        dev_class = str(state_obj.attributes.get("device_class") or "").lower()
-        val_f = _parse_finite_sensor_float(state_obj.state)
-        if val_f is None:
-            continue
-        if dev_class == "temperature" and result["temperature"] is None:
-            result["temperature"] = apply_ha_display_precision(
-                entry, val_f, default_precision=0
-            )
-            result["temperature_unit"] = str(
-                state_obj.attributes.get("unit_of_measurement") or "°"
-            )
-        elif dev_class == "humidity" and result["humidity"] is None:
-            result["humidity"] = apply_ha_display_precision(
-                entry, val_f, default_precision=0
-            )
-        if result["temperature"] is not None and result["humidity"] is not None:
-            return
-
-
-def _fill_fallback_climate_telemetry(
-    climate_states: list[State], result: dict[str, Any]
-) -> None:
-    for state_obj in sorted(climate_states, key=lambda s: s.entity_id):
-        if state_obj.state in (STATE_UNAVAILABLE, STATE_UNKNOWN):
-            continue
-        attrs = state_obj.attributes
-        if result["temperature"] is None:
-            cur_t = _parse_finite_sensor_float(attrs.get("current_temperature"))
-            if cur_t is not None:
-                result["temperature"] = round(cur_t, 1)
-        if result["humidity"] is None:
-            cur_h = _parse_finite_sensor_float(attrs.get("current_humidity"))
-            if cur_h is not None:
-                result["humidity"] = round(cur_h, 1)
-        if result["temperature"] is not None and result["humidity"] is not None:
-            return
-
-
 def get_area_climate_telemetry(
     hass: HomeAssistant, area_id: str | None
 ) -> dict[str, Any]:
-    """Discover ambient Area temperature and humidity assigned to `area_id` via `AreaStateIndex`."""
-    result: dict[str, Any] = {
-        "temperature": None,
-        "temperature_unit": "",
-        "humidity": None,
+    """Resolve ambient Area temperature and humidity assigned to `area_id`."""
+    resolved = resolve_area_climate_telemetry(hass, area_id)
+    return {
+        "temperature": resolved["temperature"],
+        "temperature_unit": resolved["temperature_unit"],
+        "humidity": resolved["humidity"],
     }
-    if not area_id:
-        return result
-
-    idx = get_area_state_index(hass)
-    ent_reg = er.async_get(hass)
-    latter_dev_ids = latter_bound_esphome_device_ids(hass)
-
-    _fill_sensor_climate_telemetry(
-        idx.entities_in_area(area_id, ("sensor",)),
-        ent_reg,
-        latter_dev_ids,
-        result,
-    )
-    if result["temperature"] is None or result["humidity"] is None:
-        _fill_fallback_climate_telemetry(
-            idx.entities_in_area(area_id, ("climate",)), result
-        )
-    return result
 
 
 def _clean_configured_ids(raw: Iterable[str] | None, limit: int) -> list[str]:
@@ -310,9 +225,13 @@ def get_home_hub_summary(
         "thermostats": thermostats,
         "thermostats_summary": thermostat_records(thermostats),
         "locks": locks,
-        "locks_summary": entry_records(locks, LOCKS_MAX_RECORDS),
+        "locks_summary": entry_records(
+            locks, LOCKS_MAX_RECORDS, context="home_hub.locks"
+        ),
         "garages": garages,
-        "garages_summary": entry_records(garages, GARAGES_MAX_RECORDS),
+        "garages_summary": entry_records(
+            garages, GARAGES_MAX_RECORDS, context="home_hub.garages"
+        ),
         "vacuums": vacuums,
         "vacuums_summary": vacuum_records(vacuums),
     }
@@ -736,11 +655,30 @@ def _build_active_area_listener(
     lux_ent = str(
         area_illuminance_settings(coordinator.hass, listen_area_id)["entity_id"]
     )
+    climate_cfg = area_climate_settings(coordinator.hass, listen_area_id)
+    area_entry_for_listen = ar.async_get(coordinator.hass).async_get_area(listen_area_id)
+    explicit_sensor_candidates: set[str] = set()
+    for cand in (
+        lux_ent,
+        climate_cfg["temperature_entity"],
+        climate_cfg["humidity_entity"],
+        str(getattr(area_entry_for_listen, "temperature_entity_id", None) or "").strip()
+        if area_entry_for_listen is not None
+        else "",
+        str(getattr(area_entry_for_listen, "humidity_entity_id", None) or "").strip()
+        if area_entry_for_listen is not None
+        else "",
+    ):
+        if cand not in ("", "auto", "average", "disabled") and cand.startswith("sensor."):
+            explicit_sensor_candidates.add(cand)
+    explicit_sensor_ids = frozenset(explicit_sensor_candidates)
 
     @callback
     def _on_indexed_area_change(changed_eid: str) -> None:
         if changed_eid.startswith("sensor."):
-            if _is_relevant_area_sensor(coordinator.hass, changed_eid, lux_ent):
+            if _is_relevant_area_sensor(
+                coordinator.hass, changed_eid, explicit_sensor_ids
+            ):
                 _invalidate_area_domain(coordinator)
             return
         if _is_area_control_change(changed_eid):
@@ -750,14 +688,15 @@ def _build_active_area_listener(
         idx.register_area_listener(listen_area_id, _on_indexed_area_change)
     )
 
-    if (
-        lux_ent not in ("auto", "average", "disabled")
-        and lux_ent.startswith("sensor.")
-        and resolve_entity_area_id(coordinator.hass, lux_ent) != listen_area_id
-    ):
+    cross_area_sensors = sorted(
+        eid
+        for eid in explicit_sensor_ids
+        if resolve_entity_area_id(coordinator.hass, eid) != listen_area_id
+    )
+    if cross_area_sensors:
         unsubs_area.append(
             async_track_state_change_event(
-                coordinator.hass, [lux_ent], _on_lux_or_sensor_event
+                coordinator.hass, cross_area_sensors, _on_lux_or_sensor_event
             )
         )
 
@@ -814,7 +753,6 @@ def _build_shortcuts_listener(coordinator: Any) -> Callable[[], None] | None:
         ):
             return
         coordinator.invalidate_domains("shortcuts")
-        coordinator.async_notify_listeners()
 
     unsub: Callable[[], None] = async_track_state_change_event(
         coordinator.hass, tracked_shortcuts, _on_shortcut_entity_event

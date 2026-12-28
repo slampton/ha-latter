@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from datetime import timedelta
 import logging
 from typing import TYPE_CHECKING, Any
@@ -430,6 +430,7 @@ async def async_push_calendar_window(
     start_date_raw: str = "",
     end_date_raw: str = "",
     days: int = 30,
+    prefetched_events: Sequence[Mapping[str, Any]] | None = None,
 ) -> None:
     """Fetch a bounded date window of calendar events and push chunks to `latter_set_calendar_view`."""
     if (
@@ -458,8 +459,12 @@ async def async_push_calendar_window(
     if esphome_action is None:
         return
     push_seq = coord.next_cal_view_push_seq()
-    window_events = await async_fetch_calendar_window(
-        coord.hass, coord.calendar_entities, start_d, end_d
+    window_events: Sequence[Mapping[str, Any]] = (
+        prefetched_events
+        if prefetched_events is not None
+        else await async_fetch_calendar_window(
+            coord.hass, coord.calendar_entities, start_d, end_d
+        )
     )
     if push_seq != coord.cal_view_push_seq or is_cleaned_up():
         return
