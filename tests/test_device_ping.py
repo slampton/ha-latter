@@ -61,15 +61,19 @@ class TestPingBoundDevices(unittest.TestCase):
     def test_action_matches_firmware(self) -> None:
         """The firmware's latter_ping action (id latter_ping_action) is what answers with a hello."""
         self.assertEqual(PING_ACTION, "latter_ping")
-        core_root = REPO_ROOT.parent / "esphome-latter-core" / "modules"
-        for rel in ("system_core.yaml", "system_ui_sync.yaml", "features/core_system.yaml"):
-            candidate = core_root / rel
-            if candidate.exists():
-                text = candidate.read_text(encoding="utf-8")
-                if "- action: latter_ping" in text:
-                    block = text.split("- action: latter_ping", 1)[1].split("- action:", 1)[0]
-                    self.assertIn("script.execute: send_device_hello", block)
-                    break
+        core_repo = REPO_ROOT.parent / "esphome-latter-core"
+        core_root = core_repo / "modules"
+        candidate = core_root / "system_core.yaml"
+        if candidate.exists():
+            text = candidate.read_text(encoding="utf-8")
+            self.assertIn("- action: latter_ping", text)
+            block = text.split("- action: latter_ping", 1)[1].split("- action:", 1)[0]
+            self.assertIn("on_api_ping()", block)
+            rt_cpp = core_repo / "components" / "latter_core" / "latter_runtime.cpp"
+            self.assertTrue(rt_cpp.exists())
+            rt_text = rt_cpp.read_text(encoding="utf-8")
+            ping_fn = rt_text.split("void LatterRuntime::on_api_ping()", 1)[1].split("\nvoid ", 1)[0]
+            self.assertIn("send_device_hello_()", ping_fn)
 
 
 if __name__ == "__main__":
