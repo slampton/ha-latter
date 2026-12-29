@@ -31,11 +31,11 @@ from custom_components.latter.areas.curation import (
 from custom_components.latter.areas.registry import match_area_by_name_or_id
 from custom_components.latter.areas.telemetry import (
     get_available_home_categories,
-    get_home_alarm_summary,
+    get_home_alarms_summary,
     get_home_hub_summary,
 )
 from custom_components.latter.const import (
-    CONF_ALARM_ENTITY,
+    CONF_ALARM_ENTITIES,
     CONF_BROADCAST_SPEAKERS,
     CONF_CAMERA_ENTITIES,
     CONF_DEFAULT_SPEAKER,
@@ -55,7 +55,7 @@ from custom_components.latter.groups.esphome_inspector import (
 )
 from custom_components.latter.hub_registry import get_global_config
 from custom_components.latter.protocol_policy import hash_security_pin, wrap_pin_code
-from custom_components.latter.remotes import build_remote_config_payload
+from custom_components.latter.remotes import build_remote_live_payload
 from tests.helpers import (
     ensure_area,
     get_service_calls,
@@ -234,18 +234,18 @@ async def test_context_builder_curated_entities_and_area_actions(
     assert media_pair == {"speaker": "media_player.lr_ma", "remote": "remote.lr_tv"}
 
     assert get_home_wide_entities(hass) == []
-    assert get_home_alarm_summary(hass)["entity_id"] == ""
+    assert get_home_alarms_summary(hass) == []
     assert get_home_hub_summary(hass)["thermostats"] == []
 
     global_cfg = get_global_config(hass)
-    global_cfg[CONF_ALARM_ENTITY] = "alarm_control_panel.home_alarm"
+    global_cfg[CONF_ALARM_ENTITIES] = ["alarm_control_panel.home_alarm"]
     global_cfg[CONF_THERMOSTAT_ENTITIES] = ["climate.lr_hvac"]
     global_cfg[CONF_LOCK_ENTITIES] = ["lock.front_door"]
     global_cfg[CONF_GARAGE_ENTITIES] = ["cover.main_garage"]
     global_cfg[CONF_VACUUM_ENTITIES] = ["vacuum.roborock"]
 
     home_wide = get_home_wide_entities(
-        hass, configured_alarm_entity="alarm_control_panel.home_alarm"
+        hass, configured_alarm_entities=["alarm_control_panel.home_alarm"]
     )
     assert home_wide and home_wide[0]["id"] == "alarm_control_panel.home_alarm"
 
@@ -260,20 +260,20 @@ async def test_context_builder_curated_entities_and_area_actions(
     assert wh["locks"][0]["entity_id"] == "lock.front_door"
     assert wh["garages"][0]["entity_id"] == "cover.main_garage"
     assert wh["vacuums"][0]["entity_id"] == "vacuum.roborock"
-    alarm_sum = get_home_alarm_summary(hass, "alarm_control_panel.home_alarm")
+    alarms_sum = get_home_alarms_summary(hass, ["alarm_control_panel.home_alarm"])
     assert (
-        get_available_home_categories(alarm_sum, wh)
+        get_available_home_categories(alarms_sum, wh)
         == "alarm,thermostat,entry,vacuum"
     )
     assert (
         get_available_home_categories(
-            alarm_sum, wh, home_categories="vacuum,entry"
+            alarms_sum, wh, home_categories="vacuum,entry"
         )
         == "vacuum,entry"
     )
     assert (
         get_available_home_categories(
-            {"entity_id": ""},
+            [],
             {
                 "thermostats": [],
                 "locks": [{"entity_id": "lock.front_door"}],
@@ -291,14 +291,14 @@ async def test_context_builder_curated_entities_and_area_actions(
     assert esp_grouped["device"]["node_name"] == coord.device_slug
     assert "device_id" not in esp_grouped["device"]
 
-    rem_empty_state, rem_empty_attrs = build_remote_config_payload(coord)
+    rem_empty_state, rem_empty_attrs = build_remote_live_payload(coord)
     assert rem_empty_state is None and "payload" in rem_empty_attrs
     get_global_config(hass)["remotes_list"] = ["remote.lr_tv"]
-    coord.cached_remote_payload = None
-    rem_state, rem_attrs = build_remote_config_payload(coord)
+    coord.invalidate_domains("remote_catalog", "remote_live")
+    rem_state, rem_attrs = build_remote_live_payload(coord)
     assert rem_state == "Living TV" and "payload" in rem_attrs
 
-    area_state, area_attrs = coord.get_area_context_payload()
+    area_state, area_attrs = coord.get_area_telemetry_payload()
     assert area_state == "Living Room"
     assert area_attrs["payload"].startswith("v1\x1f")
 
@@ -430,16 +430,8 @@ async def test_home_hub_strict_shared_entities_no_auto_discovery(
 
     # 1. With Shared Entities unassigned on a 1-device install (no default_speaker/doorbell_media_player):
     #    summaries and home_categories MUST all be empty ("") so ZERO Home Hub tabs appear!
-    alarm_empty = get_home_alarm_summary(hass, None)
-    assert alarm_empty == {
-        "entity_id": "",
-        "state": "",
-        "name": "",
-        "supported_features": 0,
-        "code_arm_required": False,
-        "alarm_caps": 0,
-    }
-    assert get_home_alarm_summary(hass) == alarm_empty
+    assert get_home_alarms_summary(hass, None) == []
+    assert get_home_alarms_summary(hass) == []
     assert get_home_wide_entities(hass) == []
 
     hub_empty = get_home_hub_summary(hass)
@@ -447,27 +439,27 @@ async def test_home_hub_strict_shared_entities_no_auto_discovery(
     assert hub_empty["locks"] == []
     assert hub_empty["garages"] == []
     assert hub_empty["vacuums"] == []
-    assert list(hub_empty["thermostats_summary"]) == []
-    assert list(hub_empty["locks_summary"]) == []
-    assert list(hub_empty["garages_summary"]) == []
-    assert list(hub_empty["vacuums_summary"]) == []
+    assert list(hub_empty["thermostats_meta"]) == []
+    assert list(hub_empty["locks_meta"]) == []
+    assert list(hub_empty["garages_meta"]) == []
+    assert list(hub_empty["vacuums_meta"]) == []
     assert (
         get_available_home_categories(
-            alarm_empty, hub_empty, coordinator=coord, hass=hass
+            [], hub_empty, coordinator=coord, hass=hass
         )
         == ""
     )
 
-    coord.cached_home_hub_payload = None
-    _st, empty_attrs = coord.get_home_hub_payload()
-    assert empty_attrs["home_categories"] == ""
-    assert empty_attrs["alarm_entity"] == ""
-    assert empty_attrs["alarm_caps"] == 0
+    coord.invalidate_domains("device_runtime_config", "home_hub_catalog", "home_hub_live")
+    _st, empty_attrs = coord.get_home_hub_catalog_payload()
+    _rc_st, rc_empty_attrs = coord.get_device_runtime_config_payload()
+    assert rc_empty_attrs["home_categories"] == ""
+    assert empty_attrs["alarms"] == []
     assert empty_attrs["thermostats"] == []
     assert empty_attrs["locks"] == []
     assert empty_attrs["garages"] == []
     assert empty_attrs["vacuums"] == []
-    assert empty_attrs["payload"].split("\x1f")[3] == ""
+    assert rc_empty_attrs["payload"].split("\x1f")[7] == ""
 
     # Unassigned home_hub.alarm must NOT command unconfigured HA entities
     dispatched: list[tuple[str, str, dict[str, Any]]] = []
@@ -483,44 +475,43 @@ async def test_home_hub_strict_shared_entities_no_auto_discovery(
     # 2. Explicitly assigning each Shared Entity immediately enables only its corresponding category
     global_cfg = get_global_config(hass)
 
-    global_cfg[CONF_ALARM_ENTITY] = "alarm_control_panel.unassigned_alarm"
-    coord.cached_home_hub_payload = None
-    assert coord.get_home_hub_payload()[1]["home_categories"] == "alarm"
+    global_cfg[CONF_ALARM_ENTITIES] = ["alarm_control_panel.unassigned_alarm"]
+    coord.invalidate_domains("device_runtime_config", "home_hub_catalog", "home_hub_live")
+    assert coord.get_device_runtime_config_payload()[1]["home_categories"] == "alarm"
 
     global_cfg[CONF_CAMERA_ENTITIES] = ["camera.unassigned_cam"]
-    coord.cached_home_hub_payload = None
-    coord.cached_cameras_payload = None
-    assert coord.get_home_hub_payload()[1]["home_categories"] == "alarm"
-    cam_attrs = coord.get_cameras_payload()[1]
+    coord.invalidate_domains("device_runtime_config", "home_hub_catalog", "cameras_catalog")
+    assert coord.get_device_runtime_config_payload()[1]["home_categories"] == "alarm"
+    cam_attrs = coord.get_cameras_catalog_payload()[1]
     assert "/api/latter/camera_stream/" in cam_attrs["camera_stream_url"]
     assert cam_attrs["cameras_summary"][0][0] == "camera.unassigned_cam"
 
     global_cfg[CONF_THERMOSTAT_ENTITIES] = ["climate.unassigned_hvac"]
-    coord.cached_home_hub_payload = None
+    coord.invalidate_domains("device_runtime_config", "home_hub_catalog", "home_hub_live")
     assert (
-        coord.get_home_hub_payload()[1]["home_categories"]
+        coord.get_device_runtime_config_payload()[1]["home_categories"]
         == "alarm,thermostat"
     )
 
     # Assigning lock/garage enables 'entry' ONLY (never 'intercom' by itself)
     global_cfg[CONF_LOCK_ENTITIES] = ["lock.unassigned_lock"]
-    coord.cached_home_hub_payload = None
+    coord.invalidate_domains("device_runtime_config", "home_hub_catalog", "home_hub_live")
     assert (
-        coord.get_home_hub_payload()[1]["home_categories"]
+        coord.get_device_runtime_config_payload()[1]["home_categories"]
         == "alarm,thermostat,entry"
     )
     global_cfg.pop(CONF_LOCK_ENTITIES)
     global_cfg[CONF_GARAGE_ENTITIES] = ["cover.unassigned_garage"]
-    coord.cached_home_hub_payload = None
+    coord.invalidate_domains("device_runtime_config", "home_hub_catalog", "home_hub_live")
     assert (
-        coord.get_home_hub_payload()[1]["home_categories"]
+        coord.get_device_runtime_config_payload()[1]["home_categories"]
         == "alarm,thermostat,entry"
     )
 
     global_cfg[CONF_VACUUM_ENTITIES] = ["vacuum.unassigned_vac"]
-    coord.cached_home_hub_payload = None
+    coord.invalidate_domains("device_runtime_config", "home_hub_catalog", "home_hub_live")
     assert (
-        coord.get_home_hub_payload()[1]["home_categories"]
+        coord.get_device_runtime_config_payload()[1]["home_categories"]
         == "alarm,thermostat,entry,vacuum"
     )
     await async_execute_area_action(hass, "vacuum.unassigned_vac", "dock")
@@ -553,23 +544,23 @@ async def test_home_hub_strict_shared_entities_no_auto_discovery(
     )
     await hass.async_block_till_done()
     coord = entry.runtime_data.coordinators["sub_pocket"]
-    coord.cached_home_hub_payload = None
+    coord.invalidate_domains("device_runtime_config", "home_hub_catalog", "home_hub_live")
     assert (
-        coord.get_home_hub_payload()[1]["home_categories"]
+        coord.get_device_runtime_config_payload()[1]["home_categories"]
         == "alarm,thermostat,entry,vacuum"
     )
 
     global_cfg[CONF_BROADCAST_SPEAKERS] = ["media_player.living_room_tv"]
-    coord.cached_home_hub_payload = None
+    coord.invalidate_domains("device_runtime_config", "home_hub_catalog", "home_hub_live")
     assert (
-        coord.get_home_hub_payload()[1]["home_categories"]
+        coord.get_device_runtime_config_payload()[1]["home_categories"]
         == "alarm,intercom,thermostat,entry,vacuum"
     )
 
     global_cfg.pop(CONF_BROADCAST_SPEAKERS)
-    coord.cached_home_hub_payload = None
+    coord.invalidate_domains("device_runtime_config", "home_hub_catalog", "home_hub_live")
     assert (
-        coord.get_home_hub_payload()[1]["home_categories"]
+        coord.get_device_runtime_config_payload()[1]["home_categories"]
         == "alarm,thermostat,entry,vacuum"
     )
 

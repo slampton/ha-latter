@@ -1,27 +1,34 @@
 // AUTO-GENERATED FROM protocol_v1.json + studio_contract.json BY tools/gen_studio_schema.py — DO NOT EDIT MANUALLY.
 
-export const STUDIO_REV = 89;
+export const STUDIO_REV = 90;
 
 export const PROTOCOL_LIMITS = {
   rpc_max_payload_bytes: 16384,
   pin_min_digits: 4,
   pin_max_digits: 12,
   pin_session_key_bytes: 32,
+  alarms_panels_max: 8,
   thermostats_max_records: 32,
   locks_max_records: 32,
   garages_max_records: 16,
   vacuums_max_records: 16,
   area_climates_max_records: 16,
+  home_hub_chunk_size: 16,
+  home_hub_max_chunks: 12,
   hub_entity_name_max_bytes: 32,
   hub_entity_state_max_bytes: 24,
   broadcast_phrases_max_records: 32,
   broadcast_phrase_max_bytes: 64,
   cameras_max_records: 64,
+  cameras_chunk_size: 12,
+  cameras_max_chunks: 8,
   camera_name_max_bytes: 32,
   doorbell_reply_phrases_max_records: 32,
   doorbell_reply_phrase_max_bytes: 64,
   screensaver_camera_grid_max: 4,
   remotes_max_records: 64,
+  remote_chunk_size: 16,
+  remote_max_chunks: 8,
   remote_label_max_bytes: 32,
   remote_text_max_bytes: 120,
   forecast_max_records: 5,
@@ -64,6 +71,7 @@ export const PROTOCOL_LIMITS = {
   lyrics_track_title_max_bytes: 96,
   lyrics_track_artist_max_bytes: 64,
   lyrics_line_max_bytes: 200,
+  alert_queue_max: 8,
   notify_duration_min_s: 2,
   notify_duration_max_s: 60,
   notify_duration_default_s: 8,

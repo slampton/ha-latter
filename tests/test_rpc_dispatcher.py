@@ -194,9 +194,12 @@ async def test_rpc_event_dispatch_dedup_and_target_pinning(
     assert {
         "active_media",
         "weather_forecast",
-        "area_context",
+        "area_telemetry",
+        "device_media_urls",
+        "device_runtime_config",
         "calendar_agenda",
-        "remote_config",
+        "remote_catalog",
+        "remote_live",
     } <= reconnected_domains
 
     # 5. Transient ESPHome service failure (e.g., ConnectionNotEstablishedAPIError) never poisons _last_pushed_proto

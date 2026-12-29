@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 import colorsys
 import math
 from typing import Any, Final
@@ -21,7 +21,7 @@ from homeassistant.const import (
     STATE_UNKNOWN,
 )
 from homeassistant.core import HomeAssistant, State
-from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.util.color import color_xy_to_RGB
 
 from ..const import DOMAIN
@@ -29,7 +29,8 @@ from ..hub_registry import get_area_state_index, resolve_entity_display_name
 from ..media.linking import is_music_assistant_player
 from ..media.ma_backend import is_ma_non_speaker_entity
 from ..protocol_codec import ha_value
-from .registry import latter_bound_esphome_device_ids
+from ..protocol_specs import PROTOCOL_LIMITS
+from .registry import latter_bound_esphome_device_ids, resolve_entity_area_id
 
 AREA_CONTROL_DOMAINS: Final[tuple[str, ...]] = (
     "scene",
@@ -476,20 +477,51 @@ def compute_vacuum_caps(state_obj: State | None) -> int:
     return caps
 
 
-def get_home_alarm_summary(
-    hass: HomeAssistant, configured_alarm_entity: str | None = None
-) -> dict[str, Any]:
-    """Return the explicitly configured Home Hub `alarm_control_panel` summary."""
-    clean_alarm = str(configured_alarm_entity or "").strip()
-    if clean_alarm:
+def get_home_alarms_summary(
+    hass: HomeAssistant,
+    configured_alarm_entities: Iterable[str] | None = None,
+) -> list[dict[str, Any]]:
+    """Return explicitly configured Home Hub `alarm_control_panel` summaries (up to 8)."""
+    if not configured_alarm_entities or isinstance(configured_alarm_entities, (str, bytes)):
+        return []
+    idx = get_area_state_index(hass)
+    ent_reg = er.async_get(hass)
+    dev_reg = dr.async_get(hass)
+    limit = PROTOCOL_LIMITS["alarms_panels_max"]
+    seen: set[str] = set()
+    alarms: list[dict[str, Any]] = []
+    for raw_eid in configured_alarm_entities:
+        clean_alarm = str(raw_eid or "").strip()
+        if not clean_alarm or clean_alarm in seen:
+            continue
+        seen.add(clean_alarm)
+        if len(alarms) >= limit:
+            break
         state_obj = hass.states.get(clean_alarm)
-        if state_obj is not None:
-            return {
+        if state_obj is None:
+            continue
+        area_id = (
+            (idx.resolve_entity_area_id(state_obj.entity_id) or "")
+            if idx.started
+            else (
+                resolve_entity_area_id(
+                    hass, state_obj.entity_id, ent_reg=ent_reg, dev_reg=dev_reg
+                )
+                or ""
+            )
+        )
+        alarms.append(
+            {
                 "entity_id": state_obj.entity_id,
                 "state": ha_value(state_obj.state),
                 "name": resolve_entity_display_name(
-                    hass, state_obj.entity_id, state_obj, fallback="Home Alarm"
+                    hass,
+                    state_obj.entity_id,
+                    state_obj,
+                    ent_reg.async_get(state_obj.entity_id),
+                    fallback="Home Alarm",
                 ),
+                "area_id": area_id,
                 "supported_features": int(
                     state_obj.attributes.get("supported_features") or 0
                 ),
@@ -498,14 +530,8 @@ def get_home_alarm_summary(
                 ),
                 "alarm_caps": compute_alarm_caps(state_obj),
             }
-    return {
-        "entity_id": "",
-        "state": "",
-        "name": "",
-        "supported_features": 0,
-        "code_arm_required": False,
-        "alarm_caps": 0,
-    }
+        )
+    return alarms
 
 
 def find_area_media_entities(

@@ -178,7 +178,7 @@ def _handle_core_config_updated(sys_obj: LatterSystemHub) -> None:
                 coord.url_signer.async_prime_lan_base_url(),
                 f"latter_lan_url_{coord.device_slug}",
             )
-            coord.invalidate_domains("area_context", "cameras", "active_media")
+            coord.invalidate_domains("device_media_urls", "cameras_catalog", "active_media")
 
 
 @callback

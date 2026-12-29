@@ -219,7 +219,7 @@ def rebind_collection_pool_coordinators(hass: HomeAssistant) -> None:
         ):
             coord.bind_wallpaper_cycle_timer()
             coord.bind_screensaver_cycle_timer()
-            coord.invalidate_domains("area_context", persist=True)
+            coord.invalidate_domains("device_media_urls", persist=True)
 
 
 def list_wallpaper_catalog(

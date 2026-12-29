@@ -27,7 +27,7 @@ import probatio as vol
 
 from .config_defaults import build_ble_tag_data
 from .const import (
-    CONF_ALARM_ENTITY,
+    CONF_ALARM_ENTITIES,
     CONF_ASSIGNED_PERSON,
     CONF_AUTO_BLE_PENDING,
     CONF_AUTO_GROUP_PENDING,
@@ -263,10 +263,10 @@ def _seed_global_defaults(hass: HomeAssistant) -> dict[str, Any]:
         def_w = _discover_default_weather(hass)
         if def_w:
             seeded[CONF_WEATHER_ENTITY] = def_w
-    if CONF_ALARM_ENTITY not in global_cfg:
+    if CONF_ALARM_ENTITIES not in global_cfg:
         def_a = _discover_default_alarm(hass)
         if def_a:
-            seeded[CONF_ALARM_ENTITY] = def_a
+            seeded[CONF_ALARM_ENTITIES] = [def_a]
     return seeded
 
 

@@ -76,7 +76,7 @@ def finalize_ha_device_name_sync(
     if changed:
         coord.cached_media_payload = None
         for other in iter_coordinators(coord.hass):
-            other.cached_area_payload = None
+            other.cached_area_telemetry_payload = None
             other.async_notify_listeners()
     return changed
 

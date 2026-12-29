@@ -17,7 +17,7 @@ from custom_components.latter.cameras.stream_hub import (
     get_camera_stream_hub,
 )
 from custom_components.latter.const import (
-    CONF_ALARM_ENTITY,
+    CONF_ALARM_ENTITIES,
     CONF_SECURITY_PIN_HASH,
     MIN_FIRMWARE_CORE_REV,
     RPC_AREA_ACTION,
@@ -143,7 +143,7 @@ async def test_wave5_b2_same_boot_delta_sync_vs_cold_boot(
             for c in calls
             if c.service.endswith("_latter_push_v1")
         }
-        assert {"area_context", "active_media", "weather_forecast", "device_prefs"} <= initial_domains
+        assert {"area_telemetry", "device_media_urls", "device_runtime_config", "active_media", "weather_forecast", "device_prefs"} <= initial_domains
         assert coord.pin_key_delivered is True
 
         # Transient Wi-Fi drop + reconnect with SAME `boot_id` -> retains _last_pushed_proto, re-provisions PIN key only!
@@ -201,7 +201,7 @@ async def test_wave5_b2_same_boot_delta_sync_vs_cold_boot(
             for c in calls
             if c.service.endswith("_latter_push_v1")
         }
-        assert {"area_context", "active_media", "weather_forecast", "device_prefs"} <= reboot_domains
+        assert {"area_telemetry", "device_media_urls", "device_runtime_config", "active_media", "weather_forecast", "device_prefs"} <= reboot_domains
 
     assert await hass.config_entries.async_unload(entry.entry_id) is True
 
@@ -334,7 +334,7 @@ async def test_wave5_a12_a13_transactional_pin_key_and_isolated_lockout(
     assert not hasattr(sys_obj, "pin_lockout")
 
     # [A-13] Native alarm_control_panel service rejection increments lockout counter
-    get_global_config(hass)[CONF_ALARM_ENTITY] = "alarm_control_panel.home"
+    get_global_config(hass)[CONF_ALARM_ENTITIES] = ["alarm_control_panel.home"]
     hass.states.async_set(
         "alarm_control_panel.home",
         "armed_away",

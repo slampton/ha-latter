@@ -173,11 +173,12 @@ async def test_broadcast_delivery_excludes_caller_and_bedtime_displays(
     ]
     global_cfg[CONF_BROADCAST_PHRASES] = ["Dinner is ready", "Time to leave"]
 
-    # Home Hub packs custom broadcast phrases at field index 11 and enables 'intercom'
-    caller.cached_home_hub_payload = None
-    _st, attrs = caller.get_home_hub_payload()
-    assert "intercom" in attrs["home_categories"].split(",")
-    assert attrs["payload"].split("\x1f")[11] == "Dinner is ready\x1eTime to leave"
+    # Home Hub catalog packs custom broadcast phrases at field index 10 and device_runtime_config enables 'intercom'
+    caller.invalidate_domains("device_runtime_config", "home_hub_catalog")
+    _rc_st, rc_attrs = caller.get_device_runtime_config_payload()
+    _st, attrs = caller.get_home_hub_catalog_payload()
+    assert "intercom" in rc_attrs["home_categories"].split(",")
+    assert attrs["frames"][0].split("\x1f")[10] == "Dinner is ready\x1eTime to leave"
 
     # 1. Device-originated broadcast excludes caller's own speaker + Bedtime Mode display + unconfigured AVR
     res = await hass.services.async_call(

@@ -34,14 +34,20 @@ class TestProtocolV1Contract(unittest.TestCase):
     def test_domain_field_counts_and_contiguous_indices(self) -> None:
         """Every Protocol v1 domain must have contiguous 3..COUNT-1 indices matching expected counts."""
         expected_counts = {
-            "area_context": 27,
-            "home_hub": 9,
-            "cameras": 6,
+            "area_telemetry": 11,
+            "device_media_urls": 2,
+            "device_runtime_config": 7,
+            "home_hub_catalog": 8,
+            "home_hub_live": 6,
+            "cameras_catalog": 7,
+            "cameras_live": 1,
             "active_media": 21,
-            "remote_config": 9,
+            "remote_catalog": 4,
+            "remote_live": 10,
             "weather_forecast": 15,
             "calendar_agenda": 4,
             "device_prefs": 94,
+            "device_prefs_patch": 4,
             "shortcuts": 6,
         }
         domains = self.schema.get("domains", {})
@@ -94,10 +100,11 @@ class TestProtocolV1Contract(unittest.TestCase):
         # Reconnect / device_hello -> increments rev across all domains
         packer.force_republish_all_domains()
         rev_after_reset, _ = packer.pack(
-            "remote_config",
-            "0",
-            "2",
-            "Apple TV\x1eremote.apple_tv",
+            "remote_live",
+            1,
+            0,
+            2,
+            "10",
             "",
             None,
             False,
@@ -284,15 +291,22 @@ class TestRecordsFields(unittest.TestCase):
         self.assertEqual(
             records_fields,
             {
-                ("cameras", "cameras_summary"),
-                ("cameras", "doorbell_reply_phrases"),
-                ("home_hub", "broadcast_phrases"),
-                ("home_hub", "thermostats_summary"),
-                ("home_hub", "locks_summary"),
-                ("home_hub", "garages_summary"),
-                ("home_hub", "vacuums_summary"),
-                ("area_context", "area_climates_summary"),
-                ("remote_config", "slots_summary"),
+                ("cameras_catalog", "cameras_summary"),
+                ("cameras_catalog", "doorbell_reply_phrases"),
+                ("home_hub_catalog", "broadcast_phrases"),
+                ("home_hub_catalog", "alarms_meta"),
+                ("home_hub_catalog", "thermostats_meta"),
+                ("home_hub_catalog", "locks_meta"),
+                ("home_hub_catalog", "garages_meta"),
+                ("home_hub_catalog", "vacuums_meta"),
+                ("home_hub_live", "alarms_state"),
+                ("home_hub_live", "thermostats_state"),
+                ("home_hub_live", "locks_state"),
+                ("home_hub_live", "garages_state"),
+                ("home_hub_live", "vacuums_state"),
+                ("area_telemetry", "area_climates_summary"),
+                ("remote_catalog", "slots_meta"),
+                ("device_prefs_patch", "changes"),
                 ("weather_forecast", "forecast_5d"),
                 ("calendar_agenda", "summary"),
                 ("calendar_agenda", "calendars_meta"),
@@ -309,13 +323,18 @@ class TestRecordsFields(unittest.TestCase):
         for builder in (
             "camera_records(",
             "broadcast_phrase_records(",
-            "thermostat_records(",
-            "entry_records(",
-            "vacuum_records(",
+            "alarm_meta_records(",
+            "alarm_state_records(",
+            "thermostat_meta_records(",
+            "thermostat_state_records(",
+            "entry_meta_records(",
+            "entry_state_records(",
+            "vacuum_meta_records(",
+            "vacuum_state_records(",
             "area_climate_records(",
         ):
             self.assertIn(builder, ctx_src)
-        self.assertIn("remote_slot_records(", rem_src)
+        self.assertIn("remote_meta_records(", rem_src)
         self.assertIn("forecast_records(", feeds_src)
         self.assertIn("calendar_agenda_records(", feeds_src)
         self.assertIn("calendar_sources_records(", feeds_src)
@@ -325,7 +344,7 @@ class TestRecordsFields(unittest.TestCase):
 
     def test_cameras(self) -> None:
         self.assertEqual(
-            self.layout("cameras", "cameras_summary"),
+            self.layout("cameras_catalog", "cameras_summary"),
             ["entity_id", "name", "area_id", "caps", "unlock_entity"],
         )
         recs = self.p.camera_records(
@@ -376,32 +395,63 @@ class TestRecordsFields(unittest.TestCase):
 
     def test_home_hub_and_area_climate_records(self) -> None:
         self.assertEqual(
-            self.layout("home_hub", "thermostats_summary"),
-            ["entity_id", "name", "area_id", "state", "target_temp", "current_temp", "caps"],
-        )
-        self.assertEqual(self.layout("home_hub", "locks_summary"), ["entity_id", "name", "area_id", "state"])
-        self.assertEqual(self.layout("home_hub", "garages_summary"), ["entity_id", "name", "area_id", "state"])
-        self.assertEqual(
-            self.layout("home_hub", "vacuums_summary"),
-            ["entity_id", "name", "area_id", "state", "caps"],
+            self.layout("home_hub_catalog", "alarms_meta"),
+            ["entity_id", "name", "area_id", "caps"],
         )
         self.assertEqual(
-            self.layout("area_context", "area_climates_summary"),
+            self.layout("home_hub_catalog", "thermostats_meta"),
+            ["entity_id", "name", "area_id", "caps"],
+        )
+        self.assertEqual(
+            self.layout("home_hub_catalog", "locks_meta"),
+            ["entity_id", "name", "area_id"],
+        )
+        self.assertEqual(
+            self.layout("home_hub_catalog", "garages_meta"),
+            ["entity_id", "name", "area_id"],
+        )
+        self.assertEqual(
+            self.layout("home_hub_catalog", "vacuums_meta"),
+            ["entity_id", "name", "area_id", "caps"],
+        )
+        self.assertEqual(
+            self.layout("home_hub_live", "thermostats_state"),
+            ["state", "target_temp", "current_temp"],
+        )
+        self.assertEqual(
+            self.layout("area_telemetry", "area_climates_summary"),
             ["entity_id", "name", "state", "target_temp", "current_temp", "caps"],
         )
-        therms = self.p.thermostat_records(
-            [{"entity_id": "climate.main", "name": "Main|Zone", "area_id": "living", "state": "heat", "target_temp": 72, "current_temp": 70.5, "caps": 7}]
+        alarms_meta = self.p.alarm_meta_records(
+            [{"entity_id": "alarm_control_panel.home", "name": "Home | Main", "area_id": "entry", "caps": 13}]
         )
-        self.assertEqual(list(therms), [("climate.main", "Main\\pZone", "living", "heat", "72", "70.5", "7")])
-        locks = self.p.entry_records(
-            [{"entity_id": "lock.front", "name": "Front Door", "area_id": "entry", "state": "locked"}],
+        self.assertEqual(list(alarms_meta), [("alarm_control_panel.home", "Home \\p Main", "entry", "13")])
+        alarms_state = self.p.alarm_state_records([{"state": "armed_home"}])
+        self.assertEqual(list(alarms_state), [("armed_home",)])
+        therms_meta = self.p.thermostat_meta_records(
+            [{"entity_id": "climate.main", "name": "Main|Zone", "area_id": "living", "caps": 7}]
+        )
+        self.assertEqual(list(therms_meta), [("climate.main", "Main\\pZone", "living", "7")])
+        therms_state = self.p.thermostat_state_records(
+            [{"state": "heat", "target_temp": 72, "current_temp": 70.5}]
+        )
+        self.assertEqual(list(therms_state), [("heat", "72", "70.5")])
+        locks_meta = self.p.entry_meta_records(
+            [{"entity_id": "lock.front", "name": "Front Door", "area_id": "entry"}],
             max_records=self.p.LOCKS_MAX_RECORDS,
         )
-        self.assertEqual(list(locks), [("lock.front", "Front Door", "entry", "locked")])
-        vacs = self.p.vacuum_records(
-            [{"entity_id": "vacuum.main", "name": "Downstairs Vac", "area_id": "living", "state": "docked", "caps": 7}]
+        self.assertEqual(list(locks_meta), [("lock.front", "Front Door", "entry")])
+        locks_state = self.p.entry_state_records(
+            [{"state": "locked"}],
+            max_records=self.p.LOCKS_MAX_RECORDS,
         )
-        self.assertEqual(list(vacs), [("vacuum.main", "Downstairs Vac", "living", "docked", "7")])
+        self.assertEqual(list(locks_state), [("locked",)])
+        vacs_meta = self.p.vacuum_meta_records(
+            [{"entity_id": "vacuum.main", "name": "Downstairs Vac", "area_id": "living", "caps": 7}]
+        )
+        self.assertEqual(list(vacs_meta), [("vacuum.main", "Downstairs Vac", "living", "7")])
+        vacs_state = self.p.vacuum_state_records([{"state": "docked"}])
+        self.assertEqual(list(vacs_state), [("docked",)])
         climates = self.p.area_climate_records(
             [{"entity_id": "climate.office", "name": "Office Split", "state": "cool", "target_temp": 70, "current_temp": 73.2, "caps": 15}]
         )
@@ -409,24 +459,24 @@ class TestRecordsFields(unittest.TestCase):
 
     def test_remote_slots(self) -> None:
         self.assertEqual(
-            self.layout("remote_config", "slots_summary"),
-            ["index", "label", "entity_id", "kind", "area_id", "state"],
+            self.layout("remote_catalog", "slots_meta"),
+            ["index", "label", "entity_id", "kind", "area_id"],
         )
-        recs = self.p.remote_slot_records(
+        recs = self.p.remote_meta_records(
             [
-                {"index": 1, "label": "Living TV", "entity_id": "remote.living_tv", "area_id": "living", "state": "on"},
-                {"index": 3, "label": "Bedroom\tSpeaker", "entity_id": "media_player.bed", "area_id": "", "state": "idle"},
+                {"index": 1, "label": "Living TV", "entity_id": "remote.living_tv", "area_id": "living"},
+                {"index": 3, "label": "Bedroom\tSpeaker", "entity_id": "media_player.bed", "area_id": ""},
             ]
         )
         self.assertEqual(
             list(recs),
             [
-                ("1", "Living TV", "remote.living_tv", "remote", "living", "on"),
-                ("3", "Bedroom Speaker", "media_player.bed", "media_player", "", "idle"),
+                ("1", "Living TV", "remote.living_tv", "remote", "living"),
+                ("3", "Bedroom Speaker", "media_player.bed", "media_player", ""),
             ],
         )
         with self.assertRaises(ValueError):
-            self.p.remote_slot_records([{"index": 1, "label": "x", "entity_id": "switch.tv", "area_id": "", "state": "on"}])
+            self.p.remote_meta_records([{"index": 1, "label": "x", "entity_id": "switch.tv", "area_id": ""}])
 
     def test_forecast(self) -> None:
         self.assertEqual(self.layout("weather_forecast", "forecast_5d"), ["day", "cond", "high", "low"])
@@ -530,31 +580,34 @@ class TestRecordsFields(unittest.TestCase):
 
     def test_records_revs_are_content_hashed(self) -> None:
         packer = DomainPayloadPacker(epoch=9)
-        slots = [{"index": 1, "label": "TV", "entity_id": "remote.tv", "area_id": "", "state": "on"}]
-        r1 = packer.pack("remote_config", 1, 1, self.p.remote_slot_records(slots), "", None, False, 0, 0, False)
-        r2 = packer.pack("remote_config", 1, 1, self.p.remote_slot_records(list(slots)), "", None, False, 0, 0, False)
+        slots = [{"index": 1, "label": "TV", "entity_id": "remote.tv", "area_id": ""}]
+        cat_rev1, _ = packer.pack_remote_catalog(self.p.remote_meta_records(slots))
+        cat_rev2, _ = packer.pack_remote_catalog(self.p.remote_meta_records(list(slots)))
+        self.assertEqual(cat_rev1, cat_rev2)
+
+        r1 = packer.pack("remote_live", cat_rev1, 1, 1, "1", "", None, False, 0, 0, False)
+        r2 = packer.pack("remote_live", cat_rev1, 1, 1, "1", "", None, False, 0, 0, False)
         self.assertEqual(r1, r2)
-        slots[0]["state"] = "off"
-        r3 = packer.pack("remote_config", 1, 1, self.p.remote_slot_records(slots), "", None, False, 0, 0, False)
+        r3 = packer.pack("remote_live", cat_rev1, 1, 1, "0", "", None, False, 0, 0, False)
         self.assertEqual(r3[0], r1[0] + 1)
 
         rev_vol, packed_vol = packer.pack(
-            "remote_config", 1, 1, self.p.remote_slot_records(slots), "Marantz AVR", 42, True, 15, 1, True
+            "remote_live", cat_rev1, 1, 1, "0", "Marantz AVR", 42, True, 15, 1, True
         )
         tokens = packed_vol.split("\x1f")
-        self.assertEqual(len(tokens), 12)
+        self.assertEqual(len(tokens), 13)
         self.assertEqual(tokens[2], str(rev_vol))
-        self.assertEqual(tokens[6:], ["Marantz AVR", "42", "1", "15", "1", "1"])
+        self.assertEqual(tokens[7:], ["Marantz AVR", "42", "1", "15", "1", "1"])
 
         _, packed_unknown = packer.pack(
-            "remote_config", 1, 1, self.p.remote_slot_records(slots), "", None, False, 2, 0, False
+            "remote_live", cat_rev1, 1, 1, "0", "", None, False, 2, 0, False
         )
-        self.assertEqual(packed_unknown.split("\x1f")[6:], ["", "", "0", "2", "0", "0"])
+        self.assertEqual(packed_unknown.split("\x1f")[7:], ["", "", "0", "2", "0", "0"])
 
         _, packed_zero = packer.pack(
-            "remote_config", 1, 1, self.p.remote_slot_records(slots), "TV", 0, False, 13, 1, True
+            "remote_live", cat_rev1, 1, 1, "0", "TV", 0, False, 13, 1, True
         )
-        self.assertEqual(packed_zero.split("\x1f")[6:], ["TV", "0", "0", "13", "1", "1"])
+        self.assertEqual(packed_zero.split("\x1f")[7:], ["TV", "0", "0", "13", "1", "1"])
 
 
 class TestAbsentValues(unittest.TestCase):
@@ -586,7 +639,7 @@ class TestAbsentValues(unittest.TestCase):
         r'"vacuum_state": "docked"',
         r'"condition": "unknown"',
         r'"weather_forecast",\s*"unknown"',
-        r'"remote_config", clamped_active, 0',
+        r'"remote_live", 0, clamped_active, 0',
         r'\.temperature", 0\.0|"high", 0\.0|"low", 0\.0',
         # Nothing accepts "None"/"Idle" back from the device either (ESPHome's text sensors publish "").
         r'[=!]= "None"',

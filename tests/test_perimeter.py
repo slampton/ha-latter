@@ -14,11 +14,11 @@ from custom_components.latter.areas.curation import (
 )
 from custom_components.latter.areas.telemetry import (
     get_available_home_categories,
-    get_home_alarm_summary,
+    get_home_alarms_summary,
     get_home_hub_summary,
 )
 from custom_components.latter.const import (
-    CONF_ALARM_ENTITY,
+    CONF_ALARM_ENTITIES,
     CONF_BROADCAST_SPEAKERS,
     CONF_CAMERA_ENTITIES,
     CONF_GARAGE_ENTITIES,
@@ -88,7 +88,7 @@ async def test_home_hub_rebuild_alarm_caps_separate_pins_climate_cover_and_categ
     await hass.async_block_till_done()
 
     global_cfg = get_global_config(hass)
-    global_cfg[CONF_ALARM_ENTITY] = "alarm_control_panel.home_alarm"
+    global_cfg[CONF_ALARM_ENTITIES] = ["alarm_control_panel.home_alarm"]
     global_cfg[CONF_THERMOSTAT_ENTITIES] = ["climate.main_thermostat"]
     global_cfg[CONF_LOCK_ENTITIES] = ["lock.front_door"]
     global_cfg[CONF_GARAGE_ENTITIES] = ["cover.main_garage"]
@@ -102,8 +102,8 @@ async def test_home_hub_rebuild_alarm_caps_separate_pins_climate_cover_and_categ
     assert coord.security_pin_policy == "require_pin"
 
     # Verify alarm_caps bitmask = 1 (disarm code) | 4 (arm_home) | 8 (arm_away) = 13
-    alarm_sum = get_home_alarm_summary(hass, "alarm_control_panel.home_alarm")
-    assert alarm_sum["alarm_caps"] == 13
+    alarms_sum = get_home_alarms_summary(hass, ["alarm_control_panel.home_alarm"])
+    assert alarms_sum[0]["alarm_caps"] == 13
     assert compute_alarm_caps(None) == 0
 
     # Verify code_format=="number" + code_arm_required=True -> 1 | 2 | 4 | 8 | 16 = 31, +arm_vacation (sf=39) -> 63
@@ -141,27 +141,43 @@ async def test_home_hub_rebuild_alarm_caps_separate_pins_climate_cover_and_categ
     assert compute_climate_caps(None) == 0
     assert compute_vacuum_caps(None) == 0
 
-    # Verify home_hub wire indices 3..10 & cameras wire index 4 (camera_stream_url)
-    coord.cached_home_hub_payload = None
-    coord.cached_cameras_payload = None
-    _hh_st, hh_attrs = coord.get_home_hub_payload()
-    assert hh_attrs["alarm_caps"] == 13
-    assert hh_attrs["thermostats"][0]["caps"] == 79
-    assert hh_attrs["vacuums"][0]["caps"] == 11
-    assert hh_attrs["home_categories"] == "alarm,intercom,thermostat,entry,vacuum"
-    hh_fields = hh_attrs["payload"].split("\x1f")
-    assert len(hh_fields) == 12  # 3 header fields + 9 body fields (indices 3..11)
-    assert hh_fields[3] == "alarm,intercom,thermostat,entry,vacuum"
-    assert hh_fields[6] == "13"
-    assert "climate.main_thermostat|Main Thermostat||heat|70|68.5|79" in hh_fields[7]
-    assert "lock.front_door|Front Door||locked" in hh_fields[8]
-    assert "cover.main_garage|Main Garage||closed" in hh_fields[9]
-    assert "vacuum.robo_vac|Robo Vac||docked|11" in hh_fields[10]
+    # Verify home_hub_catalog / home_hub_live / device_runtime_config & cameras_catalog wire frames
+    coord.invalidate_domains(
+        "device_runtime_config",
+        "home_hub_catalog",
+        "home_hub_live",
+        "cameras_catalog",
+        "cameras_live",
+    )
+    _hh_st, hh_cat_attrs = coord.get_home_hub_catalog_payload()
+    _hhl_st, hh_live_attrs = coord.get_home_hub_live_payload()
+    _rc_st, rc_attrs = coord.get_device_runtime_config_payload()
+    assert hh_cat_attrs["alarms"][0]["alarm_caps"] == 13
+    assert hh_cat_attrs["thermostats"][0]["caps"] == 79
+    assert hh_cat_attrs["vacuums"][0]["caps"] == 11
+    assert rc_attrs["home_categories"] == "alarm,intercom,thermostat,entry,vacuum"
+    rc_fields = rc_attrs["payload"].split("\x1f")
+    assert len(rc_fields) == 10
+    assert rc_fields[7] == "alarm,intercom,thermostat,entry,vacuum"
+    hh_cat_fields = hh_cat_attrs["frames"][0].split("\x1f")
+    assert len(hh_cat_fields) == 11  # 3 header fields + 8 body fields (indices 3..10)
+    assert "alarm_control_panel.home_alarm|Home Security||13" in hh_cat_fields[5]
+    assert "climate.main_thermostat|Main Thermostat||79" in hh_cat_fields[6]
+    assert "lock.front_door|Front Door|" in hh_cat_fields[7]
+    assert "cover.main_garage|Main Garage|" in hh_cat_fields[8]
+    assert "vacuum.robo_vac|Robo Vac||11" in hh_cat_fields[9]
+    hh_live_fields = hh_live_attrs["payload"].split("\x1f")
+    assert len(hh_live_fields) == 9  # 3 header + 6 body (catalog_rev + 5 live records)
+    assert hh_live_fields[4] == "armed_away"
+    assert "heat|70|68.5" in hh_live_fields[5]
+    assert hh_live_fields[6] == "locked"
+    assert hh_live_fields[7] == "closed"
+    assert hh_live_fields[8] == "docked"
 
-    _cam_st, cam_attrs = coord.get_cameras_payload()
-    cam_fields = cam_attrs["payload"].split("\x1f")
-    assert len(cam_fields) == 9
-    assert "/api/latter/camera_stream/" in cam_fields[4]
+    _cam_st, cam_attrs = coord.get_cameras_catalog_payload()
+    cam_fields = cam_attrs["frames"][0].split("\x1f")
+    assert len(cam_fields) == 10
+    assert "/api/latter/camera_stream/" in cam_fields[6]
 
     # Custom category ordering is preserved
     hub_sum = get_home_hub_summary(
@@ -173,7 +189,7 @@ async def test_home_hub_rebuild_alarm_caps_separate_pins_climate_cover_and_categ
     )
     assert (
         get_available_home_categories(
-            alarm_sum,
+            alarms_sum,
             hub_sum,
             home_categories="vacuum,intercom,alarm,entry,thermostat",
             coordinator=coord,

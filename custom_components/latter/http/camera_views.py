@@ -802,7 +802,7 @@ class LatterCameraAudioStreamView(HomeAssistantView):
         def _on_audio_ended() -> None:
             if cfg.coord.doorbell_talk_state == "listening":
                 cfg.coord.doorbell_talk_state = "idle"
-                cfg.coord.invalidate_domains("cameras")
+                cfg.coord.invalidate_domains("cameras_live")
 
         stream_url, ffmpeg_bin = await _async_resolve_stream_and_ffmpeg(
             self.hass, cfg.cam_ent

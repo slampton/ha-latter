@@ -174,7 +174,7 @@ def bind_wallpaper_cycle_timer(
         except ValueError:
             idx = 0
         coord.current_wallpaper = tick_pool[idx]
-        coord.invalidate_domains("area_context", persist=True)
+        coord.invalidate_domains("device_media_urls", persist=True)
 
     return async_track_time_interval(
         coord.hass, _on_wallpaper_tick, timedelta(minutes=mins)
@@ -230,7 +230,7 @@ def bind_screensaver_cycle_timer(
             except ValueError:
                 idx = 0
             coord.current_screensaver_photo = tick_pool[idx]
-        coord.invalidate_domains("area_context", persist=True)
+        coord.invalidate_domains("device_media_urls", persist=True)
 
     return async_track_time_interval(
         coord.hass, _on_screensaver_tick, timedelta(minutes=mins)

@@ -12,7 +12,7 @@ from homeassistant.helpers import entity_registry as er, issue_registry as ir, s
 import probatio as vol
 
 from .const import (
-    CONF_ALARM_ENTITY,
+    CONF_ALARM_ENTITIES,
     CONF_DEFAULT_SPEAKER,
     CONF_MA_PLAYER_ENTITY,
     CONF_WEATHER_ENTITY,
@@ -92,7 +92,6 @@ def async_audit_coordinator_health(
 
     checked_keys: tuple[tuple[str, str, bool], ...] = (
         (CONF_WEATHER_ENTITY, "Weather Provider", True),
-        (CONF_ALARM_ENTITY, "Home Security Alarm", True),
         (CONF_DEFAULT_SPEAKER, "Default Speaker", False),
     )
     repair_labels: list[str] = []
@@ -107,6 +106,19 @@ def async_audit_coordinator_health(
                     "message": f"{label} entity '{ent_id}' no longer exists in Home Assistant.",
                 }
             )
+    raw_alarms = coordinator.get_opt(CONF_ALARM_ENTITIES)
+    if isinstance(raw_alarms, (list, tuple)):
+        for raw_alarm in raw_alarms:
+            ent_id = str(raw_alarm or "").strip()
+            if ent_id and not _entity_exists_in_ha(hass, ent_id):
+                if is_primary:
+                    repair_labels.append(f"Home Security Alarm ({ent_id})")
+                warnings.append(
+                    {
+                        "code": "missing_entity",
+                        "message": f"Home Security Alarm entity '{ent_id}' no longer exists in Home Assistant.",
+                    }
+                )
 
     def _create_scoped_issue(
         issue_id: str, translation_key: str, placeholders: dict[str, str]

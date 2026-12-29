@@ -300,7 +300,7 @@ function createHarness(initialPayload?: Partial<StudioStatePayload>): {
     device_groups: [],
     system_config: {
       weather_entity: "",
-      alarm_entity: "",
+      alarm_entities: [],
       thermostat_entities: [],
       lock_entities: [],
       garage_entities: [],

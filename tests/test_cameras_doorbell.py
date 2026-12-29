@@ -303,7 +303,7 @@ async def test_stage2_manifest_video_caps_studio_and_http_streaming(
         assert cat_cams["camera.front_door"]["has_audio"] is False
         assert cat_cams["camera.backyard"]["stream_kind"] == "snapshot"
 
-        # Dispatch doorbell alert and verify area_context[21] (alert_camera_entity) + cameras[4..5]
+        # Dispatch doorbell alert (delivered via latter_show_notification) and verify cameras_catalog[6..7]
         coord.async_dispatch_notification(
             title="Doorbell Ringing",
             message="Visitor at Front Door",
@@ -312,20 +312,16 @@ async def test_stage2_manifest_video_caps_studio_and_http_streaming(
             chime=True,
             camera_entity="camera.front_door",
         )
-        coord._cached_area_payload = None
-        coord._cached_cameras_payload = None
-        _st, area_attrs = coord.get_area_context_payload()
-        wire = area_attrs["payload"].split("\x1f")
-        assert len(wire) == 30
-        assert wire[21] == "camera.front_door"
+        assert coord.alert_camera_entity == "camera.front_door"
+        coord.invalidate_domains("cameras_catalog", "cameras_live")
 
-        _cam_st, cam_attrs = coord.get_cameras_payload()
-        cam_wire = cam_attrs["payload"].split("\x1f")
-        assert len(cam_wire) == 9
+        _cam_st, cam_attrs = coord.get_cameras_catalog_payload()
+        cam_wire = cam_attrs["frames"][0].split("\x1f")
+        assert len(cam_wire) == 10
         # Non-doorbell cameras default Listen/Talk/Reply/Unlock OFF -> front_door has only in_carousel (8)
-        assert "/api/latter/camera_stream/" in cam_wire[4]
-        assert "camera.front_door|Front Door||8|" in cam_wire[5]
-        assert "camera.backyard|Backyard||0|" in cam_wire[5]
+        assert "/api/latter/camera_stream/" in cam_wire[6]
+        assert "camera.front_door|Front Door||8|" in cam_wire[7]
+        assert "camera.backyard|Backyard||0|" in cam_wire[7]
 
         # Save per-camera label, action toggles, and explicit unlock_entity via System settings
         await _cmd_save_system_config(
@@ -347,14 +343,14 @@ async def test_stage2_manifest_video_caps_studio_and_http_streaming(
             global_cfg,
             {},
         )
-        coord._cached_cameras_payload = None
-        _st2, cam_attrs2 = coord.get_cameras_payload()
-        cam_wire2 = cam_attrs2["payload"].split("\x1f")
+        coord.invalidate_domains("cameras_catalog")
+        _st2, cam_attrs2 = coord.get_cameras_catalog_payload()
+        cam_wire2 = cam_attrs2["frames"][0].split("\x1f")
         # 1 (listen) | 8 (in_carousel) | 16 (reply) | 32 (unlock) = 57
-        assert "camera.front_door|Porch||57|lock.front_door" in cam_wire2[5]
+        assert "camera.front_door|Porch||57|lock.front_door" in cam_wire2[7]
 
         # Stream 1 chunk from LatterCameraStreamView & LatterCameraGridView
-        stream_sig = parse_qs(urlsplit(cam_wire[4]).query)["sig"][0]
+        stream_sig = parse_qs(urlsplit(cam_wire[6]).query)["sig"][0]
 
         async def _one_chunk_single(*_a: Any, **_kw: Any) -> Any:
             yield format_mjpeg_chunk(_make_baseline_420_jpeg(464, 256))
@@ -450,12 +446,12 @@ async def test_stage2_manifest_video_caps_studio_and_http_streaming(
             global_cfg,
             {},
         )
-        coord._cached_cameras_payload = None
+        coord.invalidate_domains("cameras_catalog")
         new_snap_qs = {
             k: v[0]
             for k, v in parse_qs(
                 urlsplit(
-                    coord.get_cameras_payload()[1]["camera_snapshot_url"]
+                    coord.get_cameras_catalog_payload()[1]["camera_snapshot_url"]
                 ).query
             ).items()
         }
@@ -655,10 +651,10 @@ async def test_pinned_camera_config_group_backup_and_doorbell_scoping(
         assert caps_pinned["pinned"] is True
         assert (caps_pinned["caps"] & CAMERA_CAP_PINNED) == CAMERA_CAP_PINNED
 
-        coord.cached_cameras_payload = None
-        _, attrs = coord.get_cameras_payload()
-        wire = attrs["payload"].split("\x1f")
-        cam_rows = wire[5].split("\x1e")
+        coord.invalidate_domains("cameras_catalog")
+        _, attrs = coord.get_cameras_catalog_payload()
+        wire = attrs["frames"][0].split("\x1f")
+        cam_rows = wire[7].split("\x1e")
         assert len(cam_rows) == 1
         fields = cam_rows[0].split("|")
         assert fields[0] == "camera.front_door"

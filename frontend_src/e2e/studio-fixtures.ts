@@ -451,7 +451,7 @@ export function createDefaultMockHubState(): MockHubState {
     issues: [],
     systemConfig: {
       weather_entity: "weather.harbor",
-      alarm_entity: "alarm_control_panel.perimeter",
+      alarm_entities: ["alarm_control_panel.perimeter"],
       thermostat_entities: ["climate.main_zone"],
       lock_entities: ["lock.front_entry"],
       garage_entities: ["cover.main_garage"],

@@ -370,6 +370,7 @@ export class StudioStore implements ReactiveController, StudioStoreContext {
     calendar_entities: 0,
     camera_entities: 0,
     remotes_list: 0,
+    alarm_entities: 0,
     thermostat_entities: 0,
     lock_entities: 0,
     garage_entities: 0,

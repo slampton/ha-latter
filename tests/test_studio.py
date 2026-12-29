@@ -233,7 +233,7 @@ class TestViewLayout(unittest.TestCase):
         self.assertNotIn("TRACKER_KIND_TOKENS", ts_src)
         self.assertIn("ignoreDiscoveredDevice", discovered_view)
         self.assertIn("unignoreDiscoveredDevice", discovered_view)
-        self.assertEqual(latter_const.STUDIO_REV, 89)
+        self.assertEqual(latter_const.STUDIO_REV, 90)
         self.assertNotIn("hold_crown_power_off", ts_src)
         self.assertIn(f"const STUDIO_REV = {latter_const.STUDIO_REV};", ts_src)
         self.assertIn(".card.handoff-active", ts_src)
@@ -662,9 +662,9 @@ class TestActivityCard(unittest.TestCase):
         const_src = (LATTER_DIR / "const.py").read_text(encoding="utf-8")
         self.assertIn("DEFAULT_ACTIVITY_CARD: Final = True\n", const_src)
         self.assertEqual(latter_const.DEFAULT_ACTIVITY_SOURCES, protocol["defaults"]["activity_sources"])
-        fields = {f["name"]: f for f in protocol["domains"]["area_context"]["fields"]}
-        self.assertEqual((fields["activity_card"]["index"], fields["activity_card"]["type"]), (22, "bool"))
-        self.assertEqual((fields["activity_sources"]["index"], fields["activity_sources"]["type"]), (23, "csv"))
+        fields = {f["name"]: f for f in protocol["domains"]["device_runtime_config"]["fields"]}
+        self.assertEqual((fields["activity_card"]["index"], fields["activity_card"]["type"]), (4, "bool"))
+        self.assertEqual((fields["activity_sources"]["index"], fields["activity_sources"]["type"]), (5, "csv"))
         self.assertIn("activity_card", settings.DEVICE_BOOL_KEYS)
         self.assertIn("activity_sources", settings.DEVICE_TEXT_KEYS)
         self.assertNotIn(

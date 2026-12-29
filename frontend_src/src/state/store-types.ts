@@ -89,6 +89,7 @@ export const STRING_LIST_KEYS = [
   "calendar_entities",
   "camera_entities",
   "remotes_list",
+  "alarm_entities",
   "thermostat_entities",
   "lock_entities",
   "garage_entities",
@@ -104,6 +105,7 @@ export const STRING_LIST_MAX_ITEMS: Readonly<Record<StringListKey, number>> = {
   camera_entities: STUDIO_LIMITS.system_cameras_max,
   remotes_list: STUDIO_LIMITS.system_remotes_max,
   calendar_entities: PROTOCOL_LIMITS.calendar_sources_max_records,
+  alarm_entities: PROTOCOL_LIMITS.alarms_panels_max,
   thermostat_entities: PROTOCOL_LIMITS.thermostats_max_records,
   lock_entities: PROTOCOL_LIMITS.locks_max_records,
   garage_entities: PROTOCOL_LIMITS.garages_max_records,
@@ -118,6 +120,7 @@ export function isStringListKey(key: string): key is StringListKey {
     key === "calendar_entities" ||
     key === "camera_entities" ||
     key === "remotes_list" ||
+    key === "alarm_entities" ||
     key === "thermostat_entities" ||
     key === "lock_entities" ||
     key === "garage_entities" ||

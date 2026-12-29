@@ -18,11 +18,11 @@ from homeassistant.const import (
 from homeassistant.core import HomeAssistant, State
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 
-from ..const import CONF_ALARM_ENTITY, DOMAIN
+from ..const import CONF_ALARM_ENTITIES, DOMAIN
 from ..hub_registry import peek_global_config
 from ..media.playback import async_execute_volume_action
 from ..protocol_policy import is_valid_pin_digits, normalize_effective_area_action
-from .curation import get_entity_level, get_home_alarm_summary
+from .curation import get_entity_level, get_home_alarms_summary
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -99,11 +99,9 @@ def _resolve_target_state(
     state_obj = hass.states.get(entity_id)
     if state_obj is None and entity_id == "home_hub.alarm":
         global_cfg = peek_global_config(hass)
-        mapped_id = get_home_alarm_summary(
-            hass, global_cfg.get(CONF_ALARM_ENTITY)
-        )["entity_id"]
-        if mapped_id:
-            entity_id = mapped_id
+        alarms = get_home_alarms_summary(hass, global_cfg.get(CONF_ALARM_ENTITIES))
+        if alarms:
+            entity_id = alarms[0]["entity_id"]
             state_obj = hass.states.get(entity_id)
     return entity_id, state_obj
 

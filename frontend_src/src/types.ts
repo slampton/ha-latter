@@ -342,7 +342,7 @@ export interface CameraConfig {
 
 export interface SystemConfig {
   weather_entity: string;
-  alarm_entity: string;
+  alarm_entities: string[];
   tts_entity?: string;
   thermostat_entities: string[];
   lock_entities: string[];

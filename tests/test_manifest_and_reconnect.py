@@ -91,7 +91,7 @@ def test_studio_contract_split_and_pref_ui_merge() -> None:
     proto = json.loads((LATTER_DIR / "protocol_v1.json").read_text(encoding="utf-8"))
     contract = json.loads((LATTER_DIR / "studio_contract.json").read_text(encoding="utf-8"))
 
-    assert STUDIO_REV == 89
+    assert STUDIO_REV == 90
     assert WALLPAPER_MAX_DIM == 1280
     assert contract["studio_contract"]["studio_rev"] == STUDIO_REV
     assert "studio_contract" not in proto
@@ -344,12 +344,23 @@ async def test_reconnect_storm_deduplicated_across_rpc_receiver_and_device_hello
         for c in calls
         if c.service.endswith("_latter_push_v1")
     ]
-    # Must NOT republish the 6 non-prefs display domains twice!
-    for dom in ("active_media", "weather_forecast", "area_context", "calendar_agenda", "remote_config", "shortcuts"):
+    # Must NOT republish non-prefs display domains twice!
+    for dom in (
+        "active_media",
+        "weather_forecast",
+        "area_telemetry",
+        "device_media_urls",
+        "device_runtime_config",
+        "calendar_agenda",
+        "remote_catalog",
+        "remote_live",
+        "shortcuts",
+    ):
         assert pushed_domains.count(dom) == 1, f"Domain {dom} pushed {pushed_domains.count(dom)} times"
-    # Structural domains: device_prefs -> area_context (starts cold wallpaper fetch immediately) -> remote_config -> shortcuts -> telemetry feeds.
-    assert pushed_domains.index("area_context") < pushed_domains.index("remote_config")
-    assert pushed_domains.index("remote_config") < pushed_domains.index("shortcuts")
+    # Structural domains: device_prefs -> catalogs -> priority live domains (area_telemetry/device_media_urls/remote_live) -> shortcuts -> telemetry feeds.
+    assert pushed_domains.index("remote_catalog") < pushed_domains.index("remote_live")
+    assert pushed_domains.index("area_telemetry") < pushed_domains.index("remote_live")
+    assert pushed_domains.index("remote_live") < pushed_domains.index("shortcuts")
     assert pushed_domains.index("shortcuts") < pushed_domains.index("weather_forecast")
     assert pushed_domains.index("shortcuts") < pushed_domains.index("calendar_agenda")
     assert pushed_domains.index("shortcuts") < pushed_domains.index("active_media")
@@ -384,7 +395,17 @@ async def test_reconnect_storm_deduplicated_across_rpc_receiver_and_device_hello
         for c in calls
         if c.service.endswith("_latter_push_v1")
     ]
-    for dom in ("active_media", "weather_forecast", "area_context", "calendar_agenda", "remote_config", "shortcuts"):
+    for dom in (
+        "active_media",
+        "weather_forecast",
+        "area_telemetry",
+        "device_media_urls",
+        "device_runtime_config",
+        "calendar_agenda",
+        "remote_catalog",
+        "remote_live",
+        "shortcuts",
+    ):
         assert pushed_domains_b.count(dom) == 1, f"Domain {dom} pushed {pushed_domains_b.count(dom)} times"
 
     assert await hass.config_entries.async_unload(entry.entry_id) is True
@@ -701,7 +722,14 @@ async def test_reconnect_deferral_hello_fallback_and_unload_cleanup(
             for c in calls
             if c.service.endswith("_latter_push_v1")
         }
-        assert {"active_media", "weather_forecast", "area_context", "device_prefs"} <= fallback_domains
+        assert {
+            "active_media",
+            "weather_forecast",
+            "area_telemetry",
+            "device_media_urls",
+            "device_runtime_config",
+            "device_prefs",
+        } <= fallback_domains
 
         # 2b) Cold-boot `device_hello` arriving shortly after fallback reconnect MUST still republish
         # (never dedup-skipped on `is_new_boot`), while same-boot clean `device_hello` skips unchanged domains.
@@ -719,7 +747,14 @@ async def test_reconnect_deferral_hello_fallback_and_unload_cleanup(
             for c in calls
             if c.service.endswith("_latter_push_v1")
         }
-        assert {"active_media", "weather_forecast", "area_context", "device_prefs"} <= reboot_domains
+        assert {
+            "active_media",
+            "weather_forecast",
+            "area_telemetry",
+            "device_media_urls",
+            "device_runtime_config",
+            "device_prefs",
+        } <= reboot_domains
 
         coord.on_transport_reconnected()
         await hass.async_block_till_done()

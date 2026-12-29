@@ -39,6 +39,14 @@ FIELD_SEP: Final = "\x1f"
 RECORD_SEP: Final = "\x1e"
 SUBFIELD_SEP: Final = "|"
 SHORTCUTS_CHUNK_SIZE: Final = PROTOCOL_LIMITS["shortcuts_chunk_size"]
+HOME_HUB_CHUNK_SIZE: Final = PROTOCOL_LIMITS["home_hub_chunk_size"]
+HOME_HUB_MAX_CHUNKS: Final = PROTOCOL_LIMITS["home_hub_max_chunks"]
+CAMERAS_CHUNK_SIZE: Final = PROTOCOL_LIMITS["cameras_chunk_size"]
+CAMERAS_MAX_CHUNKS: Final = PROTOCOL_LIMITS["cameras_max_chunks"]
+REMOTE_CHUNK_SIZE: Final = PROTOCOL_LIMITS["remote_chunk_size"]
+REMOTE_MAX_CHUNKS: Final = PROTOCOL_LIMITS["remote_max_chunks"]
+ALARMS_PANELS_MAX: Final = PROTOCOL_LIMITS["alarms_panels_max"]
+ALERT_QUEUE_MAX: Final = PROTOCOL_LIMITS["alert_queue_max"]
 
 _CTRL_MAX_ORD: Final = 0x1F
 _DEL_ORD: Final = 0x7F
@@ -379,50 +387,122 @@ def _int_or_zero(val: object) -> int:
         return 0
 
 
-def thermostat_records(thermostats: Iterable[Mapping[str, Any]]) -> ProtoRecords:
-    """Records for configured Home Hub thermostats (`entity_id|name|area_id|state|target_temp|current_temp|caps`)."""
+def alarm_meta_records(alarms: Iterable[Mapping[str, Any]]) -> ProtoRecords:
+    """Metadata records for Home Hub security alarm panels (`entity_id|name|area_id|caps`)."""
     rows = (
         (
-            t.get("entity_id"), t.get("name"), t.get("area_id"), t.get("state"),
-            _temp_tenths(t.get("target_temp")), _temp_tenths(t.get("current_temp")), _int_or_zero(t.get("caps")),
+            a.get("entity_id"),
+            a.get("name"),
+            a.get("area_id"),
+            _int_or_zero(a.get("alarm_caps", a.get("caps"))),
+        )
+        for a in alarms
+    )
+    return build_proto_records(
+        rows,
+        (None, HUB_ENTITY_NAME_MAX, None, None),
+        ALARMS_PANELS_MAX,
+        context="home_hub_catalog.alarms",
+    )
+
+
+def alarm_state_records(alarms: Iterable[Mapping[str, Any]]) -> ProtoRecords:
+    """Live state records for Home Hub security alarm panels (`state`)."""
+    rows = ((a.get("state"),) for a in alarms)
+    return build_proto_records(
+        rows,
+        (HUB_ENTITY_STATE_MAX,),
+        ALARMS_PANELS_MAX,
+        context="home_hub_live.alarms",
+    )
+
+
+def thermostat_meta_records(thermostats: Iterable[Mapping[str, Any]]) -> ProtoRecords:
+    """Metadata records for Home Hub thermostats (`entity_id|name|area_id|caps`)."""
+    rows = (
+        (t.get("entity_id"), t.get("name"), t.get("area_id"), _int_or_zero(t.get("caps")))
+        for t in thermostats
+    )
+    return build_proto_records(
+        rows,
+        (None, HUB_ENTITY_NAME_MAX, None, None),
+        THERMOSTATS_MAX_RECORDS,
+        context="home_hub_catalog.thermostats",
+    )
+
+
+def thermostat_state_records(thermostats: Iterable[Mapping[str, Any]]) -> ProtoRecords:
+    """Live state records for Home Hub thermostats (`state|target_temp|current_temp`)."""
+    rows = (
+        (
+            t.get("state"),
+            _temp_tenths(t.get("target_temp")),
+            _temp_tenths(t.get("current_temp")),
         )
         for t in thermostats
     )
     return build_proto_records(
         rows,
-        (None, HUB_ENTITY_NAME_MAX, None, HUB_ENTITY_STATE_MAX, None, None, None),
+        (HUB_ENTITY_STATE_MAX, None, None),
         THERMOSTATS_MAX_RECORDS,
-        context="home_hub.thermostats",
+        context="home_hub_live.thermostats",
     )
 
 
-def entry_records(
+def entry_meta_records(
     entries: Iterable[Mapping[str, Any]],
     max_records: int,
     *,
-    context: str = "home_hub.entries",
+    context: str = "home_hub_catalog.entries",
 ) -> ProtoRecords:
-    """Records for configured Home Hub locks or garage doors (`entity_id|name|area_id|state`)."""
-    rows = ((e.get("entity_id"), e.get("name"), e.get("area_id"), e.get("state")) for e in entries)
+    """Metadata records for Home Hub locks or garage doors (`entity_id|name|area_id`)."""
+    rows = ((e.get("entity_id"), e.get("name"), e.get("area_id")) for e in entries)
     return build_proto_records(
         rows,
-        (None, HUB_ENTITY_NAME_MAX, None, HUB_ENTITY_STATE_MAX),
+        (None, HUB_ENTITY_NAME_MAX, None),
         max_records,
         context=context,
     )
 
 
-def vacuum_records(vacuums: Iterable[Mapping[str, Any]]) -> ProtoRecords:
-    """Records for configured Home Hub robot vacuums (`entity_id|name|area_id|state|caps`)."""
+def entry_state_records(
+    entries: Iterable[Mapping[str, Any]],
+    max_records: int,
+    *,
+    context: str = "home_hub_live.entries",
+) -> ProtoRecords:
+    """Live state records for Home Hub locks or garage doors (`state`)."""
+    rows = ((e.get("state"),) for e in entries)
+    return build_proto_records(
+        rows,
+        (HUB_ENTITY_STATE_MAX,),
+        max_records,
+        context=context,
+    )
+
+
+def vacuum_meta_records(vacuums: Iterable[Mapping[str, Any]]) -> ProtoRecords:
+    """Metadata records for Home Hub robot vacuums (`entity_id|name|area_id|caps`)."""
     rows = (
-        (v.get("entity_id"), v.get("name"), v.get("area_id"), v.get("state"), _int_or_zero(v.get("caps")))
+        (v.get("entity_id"), v.get("name"), v.get("area_id"), _int_or_zero(v.get("caps")))
         for v in vacuums
     )
     return build_proto_records(
         rows,
-        (None, HUB_ENTITY_NAME_MAX, None, HUB_ENTITY_STATE_MAX, None),
+        (None, HUB_ENTITY_NAME_MAX, None, None),
         VACUUMS_MAX_RECORDS,
-        context="home_hub.vacuums",
+        context="home_hub_catalog.vacuums",
+    )
+
+
+def vacuum_state_records(vacuums: Iterable[Mapping[str, Any]]) -> ProtoRecords:
+    """Live state records for Home Hub robot vacuums (`state`)."""
+    rows = ((v.get("state"),) for v in vacuums)
+    return build_proto_records(
+        rows,
+        (HUB_ENTITY_STATE_MAX,),
+        VACUUMS_MAX_RECORDS,
+        context="home_hub_live.vacuums",
     )
 
 
@@ -439,7 +519,7 @@ def area_climate_records(climates: Iterable[Mapping[str, Any]]) -> ProtoRecords:
         rows,
         (None, HUB_ENTITY_NAME_MAX, HUB_ENTITY_STATE_MAX, None, None, None),
         AREA_CLIMATES_MAX_RECORDS,
-        context="area_context.climates",
+        context="area_telemetry.climates",
     )
 
 
@@ -453,12 +533,12 @@ def camera_records(cameras: Iterable[Mapping[str, Any]]) -> ProtoRecords:
         rows,
         (None, CAMERA_NAME_MAX, None, None, None),
         CAMERAS_MAX_RECORDS,
-        context="cameras.summary",
+        context="cameras_catalog.summary",
     )
 
 
 def broadcast_phrase_records(phrases: Iterable[object]) -> ProtoRecords:
-    """Pack ordered Quick Broadcast phrases for `home_hub.broadcast_phrases`."""
+    """Pack ordered Quick Broadcast phrases for `home_hub_catalog.broadcast_phrases`."""
     rows: list[tuple[str]] = []
     seen: set[str] = set()
     for item in phrases:
@@ -470,12 +550,12 @@ def broadcast_phrase_records(phrases: Iterable[object]) -> ProtoRecords:
         rows,
         (BROADCAST_PHRASE_MAX_LEN,),
         BROADCAST_PHRASES_MAX_RECORDS,
-        context="home_hub.broadcast_phrases",
+        context="home_hub_catalog.broadcast_phrases",
     )
 
 
 def doorbell_reply_phrase_records(phrases: Iterable[object]) -> ProtoRecords:
-    """Pack ordered Doorbell Quick Reply phrases for `cameras.doorbell_reply_phrases`."""
+    """Pack ordered Doorbell Quick Reply phrases for `cameras_catalog.doorbell_reply_phrases`."""
     rows: list[tuple[str]] = []
     seen: set[str] = set()
     for item in phrases:
@@ -487,25 +567,41 @@ def doorbell_reply_phrase_records(phrases: Iterable[object]) -> ProtoRecords:
         rows,
         (DOORBELL_REPLY_PHRASE_MAX_LEN,),
         DOORBELL_REPLY_PHRASES_MAX_RECORDS,
-        context="cameras.doorbell_reply_phrases",
+        context="cameras_catalog.doorbell_reply_phrases",
     )
 
 
-def remote_slot_records(slots: Iterable[Mapping[str, Any]]) -> ProtoRecords:
-    """Records for the configured remote slots (`index` 1-based); `kind` is the domain of `entity_id`."""
+def remote_meta_records(slots: Iterable[Mapping[str, Any]]) -> ProtoRecords:
+    """Metadata records for configured remote slots (`index|label|entity_id|kind|area_id`)."""
     rows: list[tuple[object, ...]] = []
     for s in slots:
         entity_id = str(s.get("entity_id") or "")
         kind = entity_id.split(".", 1)[0] if "." in entity_id else ""
         if kind not in REMOTE_KINDS:
             raise ValueError(f"A remote slot needs a remote or media_player entity, got {entity_id!r}")
-        rows.append((int(s["index"]), s.get("label"), entity_id, kind, s.get("area_id"), s.get("state")))
+        rows.append((int(s["index"]), s.get("label"), entity_id, kind, s.get("area_id")))
     return build_proto_records(
         rows,
-        (None, REMOTE_LABEL_MAX, None, None, None, None),
+        (None, REMOTE_LABEL_MAX, None, None, None),
         REMOTE_MAX_RECORDS,
-        context="remote_config.slots",
+        context="remote_catalog.slots",
     )
+
+
+_REMOTE_OFF_STATES: Final[frozenset[str]] = frozenset(
+    {"", "off", "standby", "unavailable", "unknown"}
+)
+
+
+def remote_slot_states_bits(slots: Iterable[Mapping[str, Any]]) -> str:
+    """Compact `'0'`/`'1'` ASCII power bitstring aligned 1:1 with `remote_catalog.slots_meta`."""
+    bits: list[str] = []
+    for s in slots:
+        if len(bits) >= REMOTE_MAX_RECORDS:
+            break
+        raw_st = str(s.get("state") or "").strip().lower()
+        bits.append("0" if raw_st in _REMOTE_OFF_STATES else "1")
+    return "".join(bits)
 
 
 def forecast_records(days: Iterable[Mapping[str, Any]]) -> ProtoRecords:
@@ -854,6 +950,155 @@ class DomainPayloadPacker:
         ]
         return cur_rev, tuple(frames)
 
+    def pack_home_hub_catalog(
+        self,
+        alarms_meta: ProtoRecords,
+        thermostats_meta: ProtoRecords,
+        locks_meta: ProtoRecords,
+        garages_meta: ProtoRecords,
+        vacuums_meta: ProtoRecords,
+        broadcast_phrases: ProtoRecords | None = None,
+        *,
+        chunk_size: int = HOME_HUB_CHUNK_SIZE,
+    ) -> tuple[int, tuple[str, ...]]:
+        """Pack chunked `home_hub_catalog` frames sharing one content-hashed revision."""
+        eff_chunk = max(1, int(chunk_size))
+        lists = (alarms_meta, thermostats_meta, locks_meta, garages_meta, vacuums_meta)
+        phrases_blob = encode_proto_records(broadcast_phrases or ProtoRecords())
+        full_blobs = [encode_proto_records(lst) for lst in lists]
+        digest = hashlib.sha256(
+            FIELD_SEP.join((*full_blobs, phrases_blob)).encode("utf-8")
+        ).hexdigest()[:16]
+        cur_rev = self._bump_or_keep_rev("home_hub_catalog", digest)
+
+        # Distribute records sequentially across chunks of <= eff_chunk combined entities
+        chunk_buckets: list[list[list[Sequence[Any]]]] = []
+        cur_bucket: list[list[Sequence[Any]]] = [[], [], [], [], []]
+        cur_used = 0
+        for list_idx, rec_list in enumerate(lists):
+            for rec in rec_list:
+                if cur_used >= eff_chunk:
+                    chunk_buckets.append(cur_bucket)
+                    cur_bucket = [[], [], [], [], []]
+                    cur_used = 0
+                cur_bucket[list_idx].append(rec)
+                cur_used += 1
+        if cur_used > 0 or not chunk_buckets:
+            chunk_buckets.append(cur_bucket)
+
+        chunk_count = len(chunk_buckets)
+        frames = [
+            f"v1\x1f{self.epoch}\x1f{cur_rev}\x1f"
+            + FIELD_SEP.join(
+                (
+                    str(cidx),
+                    str(chunk_count),
+                    *(encode_proto_records(ProtoRecords.from_sanitized(b)) for b in bucket),
+                    phrases_blob if cidx == 0 else "",
+                )
+            )
+            for cidx, bucket in enumerate(chunk_buckets)
+        ]
+        return cur_rev, tuple(frames)
+
+    def pack_cameras_catalog(
+        self,
+        camera_snapshot_url: str,
+        camera_stream_url: str,
+        cameras_summary: ProtoRecords,
+        doorbell_reply_phrases: ProtoRecords | None = None,
+        screensaver_cameras: str = "",
+        *,
+        chunk_size: int = CAMERAS_CHUNK_SIZE,
+    ) -> tuple[int, tuple[str, ...]]:
+        """Pack chunked `cameras_catalog` frames sharing one content-hashed revision."""
+        eff_chunk = max(1, int(chunk_size))
+        snap_s = sanitize_proto_field(camera_snapshot_url)
+        stream_s = sanitize_proto_field(camera_stream_url)
+        cams_full = encode_proto_records(cameras_summary)
+        replies_blob = encode_proto_records(doorbell_reply_phrases or ProtoRecords())
+        ss_s = sanitize_proto_field(screensaver_cameras)
+        digest = hashlib.sha256(
+            FIELD_SEP.join((snap_s, stream_s, cams_full, replies_blob, ss_s)).encode("utf-8")
+        ).hexdigest()[:16]
+        cur_rev = self._bump_or_keep_rev("cameras_catalog", digest)
+
+        chunk_count = max(1, math.ceil(len(cameras_summary) / eff_chunk))
+        frames = [
+            f"v1\x1f{self.epoch}\x1f{cur_rev}\x1f"
+            + FIELD_SEP.join(
+                (
+                    str(cidx),
+                    str(chunk_count),
+                    snap_s if cidx == 0 else "",
+                    stream_s if cidx == 0 else "",
+                    encode_proto_records(cameras_summary[cidx * eff_chunk : (cidx + 1) * eff_chunk]),
+                    replies_blob if cidx == 0 else "",
+                    ss_s if cidx == 0 else "",
+                )
+            )
+            for cidx in range(chunk_count)
+        ]
+        return cur_rev, tuple(frames)
+
+    def pack_remote_catalog(
+        self,
+        slots_meta: ProtoRecords,
+        *,
+        chunk_size: int = REMOTE_CHUNK_SIZE,
+    ) -> tuple[int, tuple[str, ...]]:
+        """Pack chunked `remote_catalog` frames sharing one content-hashed revision."""
+        eff_chunk = max(1, int(chunk_size))
+        slots_full = encode_proto_records(slots_meta)
+        digest = hashlib.sha256(slots_full.encode("utf-8")).hexdigest()[:16]
+        cur_rev = self._bump_or_keep_rev("remote_catalog", digest)
+
+        total_count = len(slots_meta)
+        chunk_count = max(1, math.ceil(total_count / eff_chunk))
+        frames = [
+            f"v1\x1f{self.epoch}\x1f{cur_rev}\x1f"
+            + FIELD_SEP.join(
+                (
+                    str(cidx),
+                    str(chunk_count),
+                    str(total_count),
+                    encode_proto_records(slots_meta[cidx * eff_chunk : (cidx + 1) * eff_chunk]),
+                )
+            )
+            for cidx in range(chunk_count)
+        ]
+        return cur_rev, tuple(frames)
+
+    def pack_device_prefs_patch(
+        self,
+        prefs_seq: int,
+        acked_boot_id: int,
+        acked_client_seq: int,
+        changes: Mapping[str, object],
+    ) -> tuple[int, str]:
+        """Pack an incremental `device_prefs_patch` frame sharing `device_prefs`'s monotonic `rev`."""
+        pairs = [
+            f"{str(k).strip()}={sanitize_proto_field(v)}"
+            for k, v in sorted(changes.items())
+            if str(k).strip()
+        ]
+        changes_blob = RECORD_SEP.join(pairs)
+        body = FIELD_SEP.join(
+            (
+                str(max(0, int(prefs_seq))),
+                str(max(0, int(acked_boot_id))),
+                str(max(0, int(acked_client_seq))),
+                changes_blob,
+            )
+        )
+        cur_rev = max(1, self._domain_revs.get("device_prefs", 1)) + 1
+        self._domain_revs["device_prefs"] = cur_rev
+        self._domain_revs["device_prefs_patch"] = cur_rev
+        # Sentinel digest guarantees the next full `device_prefs` snapshot advances `rev` past this patch.
+        self._domain_hashes["device_prefs"] = "__patch__"
+        self.rev = max(self.rev, cur_rev)
+        return cur_rev, f"v1\x1f{self.epoch}\x1f{cur_rev}\x1f{body}"
+
     def force_republish_all_domains(self) -> None:
         """Bump per-domain revisions across all Protocol v1 domains so a reconnected device receives a full snapshot."""
         for dom in PROTOCOL_V1_DOMAINS:
@@ -946,6 +1191,35 @@ def pack_device_prefs_fields(
     )
 
 
+_DEVICE_PREFS_META_FIELDS: Final[frozenset[str]] = frozenset(
+    {"prefs_seq", "acked_boot_id", "acked_client_seq"}
+)
+
+
+def build_device_prefs_map(
+    cfg: Mapping[str, Any],
+    *,
+    native_ble_tracking: bool,
+    custom_color_hex: str,
+    supports_hw_jpeg: bool = True,
+    do_not_disturb: bool | None = None,
+) -> dict[str, str]:
+    """Return `{pref_key: sanitized_wire_value}` for all patchable `device_prefs` fields."""
+    fields = pack_device_prefs_fields(
+        0,
+        cfg,
+        native_ble_tracking=native_ble_tracking,
+        custom_color_hex=custom_color_hex,
+        supports_hw_jpeg=supports_hw_jpeg,
+        do_not_disturb=do_not_disturb,
+    )
+    return {
+        name: sanitize_proto_field(val)
+        for name, val in zip(_DEVICE_PREFS_BODY_NAMES, fields, strict=True)
+        if name not in _DEVICE_PREFS_META_FIELDS
+    }
+
+
 def _parse_strict_switch_token(val: str) -> bool | None:
     low = val.lower()
     if low in _SWITCH_TRUE_TOKENS:
@@ -1035,7 +1309,7 @@ def parse_dirty_prefs_records(raw: str | None) -> dict[str, Any]:
 
 
 # ---------------------------------------------------------------------------
-# Time Zone & World Clock Wire Builders (`area_context`)
+# Time Zone & World Clock Wire Builders (`device_runtime_config`)
 # ---------------------------------------------------------------------------
 
 
@@ -1050,7 +1324,7 @@ def _format_utc_offset_abbr(offset_min: int) -> str:
 def format_tz_record(
     iana: str, now_utc: datetime | None = None, custom_label: str | None = None
 ) -> str:
-    """Format `<iana>|<label>|<abbr>|<utc_offset_min>|<is_dst>` for `area_context`."""
+    """Format `<iana>|<label>|<abbr>|<utc_offset_min>|<is_dst>` for `device_runtime_config`."""
     clean_iana = sanitize_proto_field(iana).strip()
     if not clean_iana:
         return ""
@@ -1090,7 +1364,7 @@ def format_tz_record(
 def build_time_zone_payloads(
     hass_time_zone: str | None, world_clocks_spec: str | None, now_utc: datetime | None = None
 ) -> tuple[str, str]:
-    """Build `(local_tz_info, world_clocks_summary)` for Protocol v1 `area_context`."""
+    """Build `(local_tz_info, world_clocks_summary)` for Protocol v1 `device_runtime_config`."""
     now = (now_utc or datetime.now(UTC)).astimezone(UTC)
     local_tz_info = format_tz_record(str(hass_time_zone or "").strip(), now)
     world_records = [

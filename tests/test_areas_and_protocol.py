@@ -43,15 +43,15 @@ from custom_components.latter.areas.sync import sync_esphome_device_area
 from custom_components.latter.areas.telemetry import (
     _build_active_area_listener,
     bind_coordinator_area_listeners,
-    build_area_context_payload,
-    build_home_hub_payload,
+    build_area_telemetry_payload,
+    build_home_hub_catalog_payload,
     get_area_climate_telemetry,
     get_area_climates_summary,
     get_available_home_categories,
     get_home_hub_summary,
 )
 from custom_components.latter.const import (
-    CONF_ALARM_ENTITY,
+    CONF_ALARM_ENTITIES,
     CONF_AREA_ILLUMINANCE_CONFIG,
     CONF_BLE_AREA_SIGNATURES,
     CONF_BROADCAST_SPEAKERS,
@@ -103,30 +103,32 @@ def test_protocol_codec_escaping_records_and_dirty_prefs() -> None:
     assert weather_fields[2] == ""
     assert weather_fields[3] == 12.5
 
-    therms = protocol_codec.thermostat_records(
+    therms_meta = protocol_codec.thermostat_meta_records(
         [
             {
                 "entity_id": "climate.zone1",
                 "name": "Zone 1",
                 "area_id": "kitchen",
-                "state": "heat",
-                "target_temp": float("nan"),
-                "current_temp": "bad_temp",
                 "caps": True,
             },
             {
                 "entity_id": "climate.zone2",
                 "name": "Zone 2",
                 "area_id": "office",
-                "state": "cool",
-                "target_temp": 70.0,
-                "current_temp": 72.3,
                 "caps": "not_int",
             },
         ]
     )
-    assert therms[0] == ("climate.zone1", "Zone 1", "kitchen", "heat", "", "", "0")
-    assert therms[1] == ("climate.zone2", "Zone 2", "office", "cool", "70", "72.3", "0")
+    assert therms_meta[0] == ("climate.zone1", "Zone 1", "kitchen", "0")
+    assert therms_meta[1] == ("climate.zone2", "Zone 2", "office", "0")
+    therms_state = protocol_codec.thermostat_state_records(
+        [
+            {"state": "heat", "target_temp": float("nan"), "current_temp": "bad_temp"},
+            {"state": "cool", "target_temp": 70.0, "current_temp": 72.3},
+        ]
+    )
+    assert therms_state[0] == ("heat", "", "")
+    assert therms_state[1] == ("cool", "70", "72.3")
 
     bad_vol: Any = "bad_vol"
     media_fields = protocol_codec.pack_active_media_fields(
@@ -950,8 +952,8 @@ async def test_areas_actions_alarm_climate_vacuum_and_light_edges(hass: Any) -> 
 
     calls = get_service_calls(hass)
 
-    # Alarm: empty entity_id maps to home_hub.alarm -> configured CONF_ALARM_ENTITY
-    get_global_config(hass)[CONF_ALARM_ENTITY] = "alarm_control_panel.site_alarm"
+    # Alarm: empty entity_id maps to home_hub.alarm -> configured CONF_ALARM_ENTITIES[0]
+    get_global_config(hass)[CONF_ALARM_ENTITIES] = ["alarm_control_panel.site_alarm"]
     hass.states.async_set(
         "alarm_control_panel.site_alarm",
         "armed_away",
@@ -1467,12 +1469,12 @@ async def test_areas_registry_curation_catalogs_and_sync_edges(hass: Any) -> Non
         "remote": "media_player.study_tv",
     }
 
-    # get_home_wide_entities TOCTOU guard (line 100)
+    # get_home_wide_entities TOCTOU guard
     with patch(
-        "custom_components.latter.areas.catalogs.get_home_alarm_summary",
-        return_value={"entity_id": "alarm_control_panel.vanished"},
+        "custom_components.latter.areas.catalogs.get_home_alarms_summary",
+        return_value=[{"entity_id": "alarm_control_panel.vanished"}],
     ):
-        assert get_home_wide_entities(hass, "alarm_control_panel.vanished") == []
+        assert get_home_wide_entities(hass, ["alarm_control_panel.vanished"]) == []
 
     areas_sum = get_areas_summary(hass)
     assert any(item["id"] == "garage" for item in areas_sum)
@@ -1498,7 +1500,7 @@ async def test_areas_registry_curation_catalogs_and_sync_edges(hass: Any) -> Non
     # get_available_home_categories intercom branches (coordinator effective_broadcast_speakers & global config)
     assert (
         get_available_home_categories(
-            {"entity_id": ""},
+            [],
             {},
             home_categories="intercom",
             coordinator=SimpleNamespace(effective_broadcast_speakers=["media_player.hall"]),
@@ -1508,7 +1510,7 @@ async def test_areas_registry_curation_catalogs_and_sync_edges(hass: Any) -> Non
     global_cfg[CONF_BROADCAST_SPEAKERS] = ["media_player.study_tv"]
     assert (
         get_available_home_categories(
-            {"entity_id": ""}, {}, home_categories="intercom", hass=hass
+            [], {}, home_categories="intercom", hass=hass
         )
         == "intercom"
     )
@@ -1546,11 +1548,11 @@ async def test_areas_telemetry_listeners_fallback_debounce_and_shortcuts(
     ensure_area(hass, "Empty Zone", area_id="empty_zone")
 
     # 1. Broadcast phrases fallback when coordinator.broadcast_phrases is not a list/tuple
-    coord.cached_home_hub_payload = None
+    coord.cached_home_hub_catalog_payload = None
     with patch.object(
         type(coord), "broadcast_phrases", new_callable=PropertyMock, return_value=None
     ):
-        _name, attrs = build_home_hub_payload(coord)
+        _name, attrs = build_home_hub_catalog_payload(coord)
     assert len(attrs["broadcast_phrases"]) == len(DEFAULT_BROADCAST_PHRASES)
 
     # 2. Explicit lux listener (_on_lux_or_sensor_event lines 619-623) isolated from AreaStateIndex
@@ -1566,7 +1568,7 @@ async def test_areas_telemetry_listeners_fallback_debounce_and_shortcuts(
     await hass.async_block_till_done()
     bind_coordinator_area_listeners(coord)
 
-    coord.cached_area_payload = (0.0, ("Living Room", {}))
+    coord.cached_area_telemetry_payload = (0.0, ("Living Room", {}))
     coord.cached_media_payload = (0.0, ("idle", {}))
     with patch.object(
         coord, "schedule_debounced_notify", wraps=coord.schedule_debounced_notify
@@ -1584,7 +1586,7 @@ async def test_areas_telemetry_listeners_fallback_debounce_and_shortcuts(
         await hass.async_block_till_done()
         assert notify_spy.call_count == 0
 
-        # Real state change -> invalidates ONLY cached_area_payload and schedules debounced notify
+        # Real state change -> invalidates ONLY cached_area_telemetry_payload and schedules debounced notify
         hass.states.async_set(
             "sensor.explicit_lux_probe",
             "22.5",
@@ -1592,7 +1594,7 @@ async def test_areas_telemetry_listeners_fallback_debounce_and_shortcuts(
         )
         await hass.async_block_till_done()
         assert notify_spy.call_count == 1
-        assert coord.cached_area_payload is None
+        assert coord.cached_area_telemetry_payload is None
         assert coord.cached_media_payload is not None
 
         # State removed (new_st is None) -> ignored
@@ -1759,7 +1761,7 @@ async def test_areas_telemetry_listeners_fallback_debounce_and_shortcuts(
         push_slots_mock.assert_awaited_once_with(coord)
 
         # Auto-discovered fallback lux listener fires targeted debounced area invalidation
-        coord.cached_area_payload = (0.0, ("Living Room", {}))
+        coord.cached_area_telemetry_payload = (0.0, ("Living Room", {}))
         coord.cached_media_payload = (0.0, ("idle", {}))
         with patch.object(
             coord, "schedule_debounced_notify", wraps=coord.schedule_debounced_notify
@@ -1771,7 +1773,7 @@ async def test_areas_telemetry_listeners_fallback_debounce_and_shortcuts(
             )
             await hass.async_block_till_done()
             assert lux_spy.call_count == 1
-            assert coord.cached_area_payload is None
+            assert coord.cached_area_telemetry_payload is None
             assert coord.cached_media_payload is not None
 
         # Empty Area still binds an O(1) indexed listener; unassigned coordinator returns None
@@ -1820,7 +1822,7 @@ async def test_areas_telemetry_sensor_filter_remotes_tick_away_skip_and_bound_id
     idx.rebuild()
     bind_coordinator_area_listeners(coord)
 
-    coord.cached_area_payload = (0.0, ("Living Room", {}))
+    coord.cached_area_telemetry_payload = (0.0, ("Living Room", {}))
     coord.cached_media_payload = (0.0, ("idle", {}))
     with patch.object(
         coord, "schedule_debounced_notify", wraps=coord.schedule_debounced_notify
@@ -1828,15 +1830,15 @@ async def test_areas_telemetry_sensor_filter_remotes_tick_away_skip_and_bound_id
         hass.states.async_set("sensor.lr_plug_power", "18.5", {"device_class": "power"})
         await hass.async_block_till_done()
         assert area_spy.call_count == 0
-        assert coord.cached_area_payload is not None
+        assert coord.cached_area_telemetry_payload is not None
 
         hass.states.async_set("sensor.lr_temp_probe", "22.0", {"device_class": "temperature"})
         await hass.async_block_till_done()
         assert area_spy.call_count == 1
-        assert coord.cached_area_payload is None
+        assert coord.cached_area_telemetry_payload is None
         assert coord.cached_media_payload is not None
 
-    # 2) Remote listener ignores media_position-only ticks and invalidates ONLY cached_remote_payload on real change
+    # 2) Remote listener ignores media_position-only ticks and invalidates ONLY cached_remote_live_payload on real change
     ensure_area(hass, "Media Den", area_id="media_den")
     register_entity(hass, "media_player.lr_tv", platform="apple_tv", area_id="media_den")
     hass.states.async_set(
@@ -1858,8 +1860,8 @@ async def test_areas_telemetry_sensor_filter_remotes_tick_away_skip_and_bound_id
     ):
         bind_coordinator_area_listeners(coord)
 
-    coord.cached_remote_payload = (0.0, ("1", {}))
-    coord.cached_area_payload = (0.0, ("Living Room", {}))
+    coord.cached_remote_live_payload = (0.0, ("1", {}))
+    coord.cached_area_telemetry_payload = (0.0, ("Living Room", {}))
     with patch.object(
         coord, "schedule_debounced_notify", wraps=coord.schedule_debounced_notify
     ) as rem_spy:
@@ -1870,7 +1872,7 @@ async def test_areas_telemetry_sensor_filter_remotes_tick_away_skip_and_bound_id
         )
         await hass.async_block_till_done()
         assert rem_spy.call_count == 0
-        assert coord.cached_remote_payload is not None
+        assert coord.cached_remote_live_payload is not None
 
         hass.states.async_set(
             "media_player.lr_tv",
@@ -1879,20 +1881,20 @@ async def test_areas_telemetry_sensor_filter_remotes_tick_away_skip_and_bound_id
         )
         await hass.async_block_till_done()
         assert rem_spy.call_count == 1
-        assert coord.cached_remote_payload is None
-        assert coord.cached_area_payload is not None
+        assert coord.cached_remote_live_payload is None
+        assert coord.cached_area_telemetry_payload is not None
 
     # 3) Away/Unassigned (`eff_area_id == ""`) skips house-wide `get_area_entities()` scan
     if coord.esphome_device_id:
         dr.async_get(hass).async_update_device(coord.esphome_device_id, area_id=None)
     coord.update_device_config({**coord.device_data, CONF_DEFAULT_AREA: ""})
     coord._clear_active_area()
-    coord.cached_area_payload = None
+    coord.cached_area_telemetry_payload = None
     with patch(
         "custom_components.latter.areas.telemetry.get_area_entities",
         side_effect=AssertionError("should not scan house-wide entities when Unassigned"),
     ):
-        area_name, _area_attrs = build_area_context_payload(coord)
+        area_name, _area_attrs = build_area_telemetry_payload(coord)
         assert area_name == "Unassigned"
 
     # 4) `latter_bound_esphome_device_ids` caches on domain data keyed by `AreaStateIndex.registry_rev`
@@ -2122,32 +2124,44 @@ async def test_uncapped_system_lists_and_domain_invalidation_isolation(
             )
         await hass.async_block_till_done()
 
-        coord.invalidate_domains("area_context", "home_hub", "cameras")
-        _, area_attrs = coord.get_area_context_payload()
-        _, hub_attrs = coord.get_home_hub_payload()
-        _, cam_attrs = coord.get_cameras_payload()
+        coord.invalidate_domains(
+            "area_telemetry",
+            "home_hub_catalog",
+            "home_hub_live",
+            "cameras_catalog",
+            "cameras_live",
+        )
+        _, area_attrs = coord.get_area_telemetry_payload()
+        _, hub_cat_attrs = coord.get_home_hub_catalog_payload()
+        _, hub_live_attrs = coord.get_home_hub_live_payload()
+        _, cam_cat_attrs = coord.get_cameras_catalog_payload()
 
-        assert len(area_attrs["payload"].split("\x1f")) == 30
-        assert len(hub_attrs["payload"].split("\x1f")) == 12
-        assert len(cam_attrs["payload"].split("\x1f")) == 9
-        assert len(hub_attrs["thermostats"]) == 20
-        assert len(hub_attrs["locks"]) == 20
-        assert len(hub_attrs["garages"]) == 12
-        assert len(hub_attrs["vacuums"]) == 12
-        assert len(hub_attrs["broadcast_phrases"]) == 20
-        assert len(cam_attrs["cameras_summary"]) == 25
+        assert len(area_attrs["payload"].split("\x1f")) == 14
+        assert len(hub_cat_attrs["frames"][0].split("\x1f")) == 11
+        assert len(hub_cat_attrs["frames"]) > 1
+        assert len(hub_live_attrs["payload"].split("\x1f")) == 9
+        assert len(cam_cat_attrs["frames"][0].split("\x1f")) == 10
+        assert len(cam_cat_attrs["frames"]) > 1
+        assert len(hub_cat_attrs["thermostats"]) == 20
+        assert len(hub_cat_attrs["locks"]) == 20
+        assert len(hub_cat_attrs["garages"]) == 12
+        assert len(hub_cat_attrs["vacuums"]) == 12
+        assert len(hub_cat_attrs["broadcast_phrases"]) == 20
+        assert len(cam_cat_attrs["cameras_summary"]) == 25
 
-        # Changing a Home Hub lock invalidates `home_hub` without dirtying `area_context` or `cameras`
-        assert coord.cached_area_payload is not None
-        assert coord.cached_home_hub_payload is not None
-        assert coord.cached_cameras_payload is not None
+        # Changing a Home Hub lock invalidates `home_hub_live` without dirtying `area_telemetry`, `home_hub_catalog`, or `cameras_catalog`
+        assert coord.cached_area_telemetry_payload is not None
+        assert coord.cached_home_hub_catalog_payload is not None
+        assert coord.cached_home_hub_live_payload is not None
+        assert coord.cached_cameras_catalog_payload is not None
         bind_coordinator_area_listeners(coord)
         hass.states.async_set(
             "lock.door_0", "unlocked", {"friendly_name": "Door 0"}
         )
         await hass.async_block_till_done()
-        assert coord.cached_home_hub_payload is None
-        assert coord.cached_area_payload is not None
-        assert coord.cached_cameras_payload is not None
+        assert coord.cached_home_hub_live_payload is None
+        assert coord.cached_home_hub_catalog_payload is not None
+        assert coord.cached_area_telemetry_payload is not None
+        assert coord.cached_cameras_catalog_payload is not None
     finally:
         assert await hass.config_entries.async_unload(entry.entry_id) is True

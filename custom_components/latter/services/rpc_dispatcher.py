@@ -29,7 +29,7 @@ from ..areas.catalogs import (
 )
 from ..const import (
     ALL_RPC_METHODS,
-    CONF_ALARM_ENTITY,
+    CONF_ALARM_ENTITIES,
     CONF_CUSTOM_COLORS,
     CONF_DEFAULT_SPEAKER,
     CONF_DEVICE_CUSTOM_COLOR,
@@ -380,7 +380,7 @@ async def async_enforce_perimeter_security_policy(
     if resolved_ent == "home_hub.alarm" or (
         not resolved_ent and act in _ALL_ALARM_VERBS
     ):
-        resolved_ent = coord.alarm_entity or ""
+        resolved_ent = coord.primary_alarm_entity or ""
     if not resolved_ent or "." not in resolved_ent:
         return
 
@@ -863,7 +863,7 @@ class LatterRpcDispatcher:
         elif mode == "home":
             items = get_home_wide_entities(
                 self.hass,
-                configured_alarm_entity=coord.get_opt(CONF_ALARM_ENTITY),
+                configured_alarm_entities=coord.get_opt(CONF_ALARM_ENTITIES),
             )
             slot_mode = "area_home"
         elif not domain_filter:
@@ -915,7 +915,7 @@ class LatterRpcDispatcher:
         if entity_id == "home_hub.alarm" or (
             not entity_id and action in _ALL_ALARM_VERBS
         ):
-            entity_id = coord.alarm_entity or ""
+            entity_id = coord.primary_alarm_entity or ""
         if not entity_id:
             return
 
@@ -954,7 +954,11 @@ class LatterRpcDispatcher:
         )
         coord.replace_area_debounce_unsub(None)
         coord.invalidate_domains(
-            "area_context", "home_hub", "active_media", "shortcuts"
+            "area_telemetry",
+            "home_hub_catalog",
+            "home_hub_live",
+            "active_media",
+            "shortcuts",
         )
         await async_push_active_area_entities(self.hass, coord)
 

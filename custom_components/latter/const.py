@@ -20,14 +20,14 @@ from .protocol_specs import (
 
 DOMAIN: Final = "latter"
 INTEGRATION_VERSION: Final = "0.9.0"
-STUDIO_REV: Final[int] = 89
+STUDIO_REV: Final[int] = 90
 if int(STUDIO_CONTRACT["studio_rev"]) != STUDIO_REV:
     raise RuntimeError("const.py STUDIO_REV is out of sync with studio_contract.json")
 ADMIN_UI_ONLY_STUDIO_COMMANDS: Final[frozenset[str]] = frozenset(
     str(c) for c in STUDIO_CONTRACT.get("admin_ui_only_commands", ())
 )
 
-MIN_FIRMWARE_CORE_REV: Final = 2026122802
+MIN_FIRMWARE_CORE_REV: Final = 2026122803
 LATTER_RPC_EVENT_TYPE: Final = "esphome.latter_rpc"
 LATTER_RPC_PAYLOAD_KEY: Final = "p"
 PLATFORMS: Final[tuple[str, ...]] = (
@@ -76,7 +76,7 @@ DEVICE_SUBENTRY_TYPES: Final[tuple[str, ...]] = (SUBENTRY_DEVICE, SUBENTRY_BLE_T
 CONF_DEVICE_SLUG: Final = "device_slug"
 CONF_ESPHOME_DEVICE_ID: Final = "esphome_device_id"
 CONF_WEATHER_ENTITY: Final = "weather_entity"
-CONF_ALARM_ENTITY: Final = "alarm_entity"
+CONF_ALARM_ENTITIES: Final = "alarm_entities"
 CONF_CAMERA_ENTITIES: Final = "camera_entities"
 CONF_CAMERA_CONFIGS: Final = "camera_configs"
 CONF_THERMOSTAT_ENTITIES: Final = "thermostat_entities"
@@ -310,7 +310,7 @@ TRANSFER_HOLD_WINDOW_SECONDS: Final = 6.0
 
 GLOBAL_CONFIG_KEYS: Final[tuple[str, ...]] = (
     CONF_WEATHER_ENTITY,
-    CONF_ALARM_ENTITY,
+    CONF_ALARM_ENTITIES,
     CONF_CAMERA_ENTITIES,
     CONF_CAMERA_CONFIGS,
     CONF_THERMOSTAT_ENTITIES,

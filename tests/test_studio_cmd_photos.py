@@ -122,7 +122,7 @@ async def test_studio_commands_photo_library_pools_and_media_import(
     assert coord.wallpaper_source == dev_wp_id
     assert "mode=wallpaper" in coord.build_wallpaper_url()
 
-    # Select Day & Night Sky -> native sentinel `latter://day_night_sky` pushed in `area_context`
+    # Select Day & Night Sky -> native sentinel `latter://day_night_sky` pushed in `device_media_urls`
     await _dev_cmd(
         "set_device_photo_pool",
         {
@@ -132,9 +132,9 @@ async def test_studio_commands_photo_library_pools_and_media_import(
         },
     )
     assert coord.build_wallpaper_url() == DAY_NIGHT_SKY_NATIVE_URL
-    _, area_attrs = coord.get_area_context_payload()
-    assert area_attrs["wallpaper_url"] == DAY_NIGHT_SKY_NATIVE_URL
-    assert area_attrs["screensaver_photo_url"] == ""
+    _, media_attrs = coord.get_device_media_urls_payload()
+    assert media_attrs["wallpaper_url"] == DAY_NIGHT_SKY_NATIVE_URL
+    assert media_attrs["screensaver_photo_url"] == ""
 
     # Screensaver Photo Frame pool + area_context field 41 (`screensaver_photo_url`)
     await _dev_cmd(
@@ -166,11 +166,11 @@ async def test_studio_commands_photo_library_pools_and_media_import(
         "preset:ocean_waves",
         dev_wp_id,
     ]
-    _, area_attrs_ss = coord.get_area_context_payload()
-    assert "mode=screensaver" in area_attrs_ss["screensaver_photo_url"]
+    _, media_attrs_ss = coord.get_device_media_urls_payload()
+    assert "mode=screensaver" in media_attrs_ss["screensaver_photo_url"]
     assert (
-        area_attrs_ss["payload"].split("\x1f")[28]
-        == area_attrs_ss["screensaver_photo_url"]
+        media_attrs_ss["payload"].split("\x1f")[4]
+        == media_attrs_ss["screensaver_photo_url"]
     )
 
     # Dynamic preset rejected on screensaver pool

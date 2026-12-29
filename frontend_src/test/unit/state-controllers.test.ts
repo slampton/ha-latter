@@ -381,7 +381,7 @@ function createHeadlessStore(initialPayload?: Partial<StudioStatePayload>): Head
     device_groups: defaultGroups,
     system_config: {
       weather_entity: "weather.harbor",
-      alarm_entity: "",
+      alarm_entities: [],
       thermostat_entities: [],
       lock_entities: [],
       garage_entities: [],
@@ -589,7 +589,7 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
     assert.equal(store.currentViewId, "photos");
   });
 
-  it("constructs STUDIO_REV=89 WS payloads with snapshot-isolated saves and expected_config_rev", async () => {
+  it("constructs STUDIO_REV=90 WS payloads with snapshot-isolated saves and expected_config_rev", async () => {
     const { store, wsLog } = createHeadlessStore();
     store.applyRoute({ prefix: "/latter", path: "devices/sub_desk/overview" });
 
@@ -607,10 +607,10 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
         config: { do_not_disturb: true },
         expected_config_rev: 7,
       },
-      studio_rev: 89,
+      studio_rev: 90,
     });
 
-    // System setting save on System scope sends `subentry_id: null` + `expected_config_rev` + `studio_rev: 89`
+    // System setting save on System scope sends `subentry_id: null` + `expected_config_rev` + `studio_rev: 90`
     wsLog.length = 0;
     store.applyRoute({ prefix: "/latter", path: "system/presence" });
     store.entity.stageSystemSetting("ble_away_timeout_s", 240, undefined, 60_000);
@@ -624,7 +624,7 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
         config: { ble_away_timeout_s: 240 },
         expected_config_rev: 3,
       },
-      studio_rev: 89,
+      studio_rev: 90,
     });
     store.dismissToast();
 
@@ -1680,7 +1680,7 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
       },
       system_config: {
         weather_entity: "",
-        alarm_entity: "",
+        alarm_entities: [],
         thermostat_entities: [],
         lock_entities: [],
         garage_entities: [],
@@ -3454,7 +3454,7 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
   });
 
   it("enforces System Photo Library upload contract, picker/collection pagination reset, crop bounds, and batch upload totalCount", async () => {
-    assert.equal(STUDIO_REV, 89);
+    assert.equal(STUDIO_REV, 90);
     const picker = emptyPhotoPickerModalState();
     assert.equal(picker.page, 1);
     assert.equal(picker.open, false);

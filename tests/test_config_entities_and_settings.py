@@ -371,12 +371,12 @@ async def test_dnd_allow_critical_and_doorbell_reply_phrases_wire_and_backup(
     assert conn.errors == []
     assert get_global_config(hass)[CONF_DOORBELL_REPLY_PHRASES] == custom_phrases
 
-    coord.cached_cameras_payload = None
-    _st, cam_attrs = coord.get_cameras_payload()
-    wire = cam_attrs["payload"].split("\x1f")
-    assert len(wire) == 9
-    assert "Coming right out!" in wire[7]
-    assert "Leave on bench" in wire[7]
+    coord.invalidate_domains("cameras_catalog")
+    _st, cam_attrs = coord.get_cameras_catalog_payload()
+    wire = cam_attrs["frames"][0].split("\x1f")
+    assert len(wire) == 10
+    assert "Coming right out!" in wire[8]
+    assert "Leave on bench" in wire[8]
 
     bundle = build_backup_bundle(hass, "system", [coord])
     assert bundle["global_config"][CONF_DOORBELL_REPLY_PHRASES] == custom_phrases

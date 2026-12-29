@@ -86,7 +86,7 @@ from custom_components.latter.coordinator.hello_prefs import (
     apply_device_health_update,
 )
 from custom_components.latter.coordinator.protocol_transport import (
-    async_push_shortcuts_frames,
+    async_push_chunked_domain_frames,
     resolve_shortcut_wire_items,
 )
 from custom_components.latter.coordinator.runtime import LatterDeviceRuntime
@@ -984,7 +984,7 @@ async def test_telemetry_prefs_timer_commands_proto_transport_and_target_matchin
     await coord.async_push_beacon_uuid()
     mock_service(hass, "esphome", f"{slug}_latter_set_beacon_uuid")
 
-    # 10) `async_push_dirty_proto_domains` & `async_push_shortcuts_frames` disconnect abort paths
+    # 10) `async_push_dirty_proto_domains` & `async_push_chunked_domain_frames` disconnect abort paths
     from tests.helpers import set_esphome_available
 
     push_svc = f"{slug}_latter_push_v1"
@@ -1011,16 +1011,16 @@ async def test_telemetry_prefs_timer_commands_proto_transport_and_target_matchin
     await coord.async_push_dirty_proto_domains()
     assert coord._last_pushed_proto == {}
 
-    # Case C: shortcuts frames abort when ESPHome transport flips unavailable before 2nd frame
+    # Case C: chunked frames abort when ESPHome transport flips unavailable before 2nd frame
     mock_service(hass, "esphome", push_svc, handler=_disconnect_after_first)
     set_esphome_available(hass, slug, True)
     coord.clear_last_pushed_proto()
-    assert await async_push_shortcuts_frames(coord, push_svc, ("frame_1", "frame_2"), coord._last_pushed_proto) is False
+    assert await async_push_chunked_domain_frames(coord, push_svc, "shortcuts", ("frame_1", "frame_2"), coord._last_pushed_proto) is False
     assert coord._last_pushed_proto == {}
     mock_service(hass, "esphome", push_svc, handler=_disconnect_and_raise)
     set_esphome_available(hass, slug, True)
     coord.clear_last_pushed_proto()
-    assert await async_push_shortcuts_frames(coord, push_svc, ("frame_1",), coord._last_pushed_proto) is False
+    assert await async_push_chunked_domain_frames(coord, push_svc, "shortcuts", ("frame_1",), coord._last_pushed_proto) is False
     assert coord._last_pushed_proto == {}
     set_esphome_available(hass, slug, True)
     mock_service(hass, "esphome", push_svc)

@@ -44,7 +44,7 @@ from custom_components.latter.remotes import (
     REM_VOL_STEP,
     _resolve_slot_platform,
     async_execute_remote_action,
-    build_remote_config_payload,
+    build_remote_live_payload,
     resolve_effective_remote_entities,
     resolve_remote_slot_pair,
 )
@@ -778,8 +778,8 @@ async def test_remotes_volume_targets_and_flags(
         hass.states.async_set("number.bad_vol", STATE_UNAVAILABLE, {"min": 0, "max": 100})
         global_cfg[CONF_VOLUME_OVERRIDES] = [{"speaker": "media_player.tv_target", "target": "number.bad_vol"}]
         await async_execute_remote_action(hass, coord, slot=1, action="volume_up")
-        coord.cached_remote_payload = None
-        _, bad_attrs = build_remote_config_payload(coord)
+        coord.invalidate_domains("remote_catalog", "remote_live")
+        _, bad_attrs = build_remote_live_payload(coord)
         assert bad_attrs["vol_caps"] == 0
 
         hass.states.async_set("number.bad_bounds", "50", {"min": 100, "max": 10, "step": 5})
@@ -793,23 +793,23 @@ async def test_remotes_volume_targets_and_flags(
         hass.states.async_set("number.avr_vol", "40", {"min": 0, "max": 100, "step": 5, "friendly_name": "AVR Vol"})
         global_cfg[CONF_VOLUME_OVERRIDES] = [{"speaker": "media_player.tv_target", "target": "number.avr_vol"}]
         await async_execute_remote_action(hass, coord, slot=1, action="volume_up")
-        coord.cached_remote_payload = None
-        _, num_attrs = build_remote_config_payload(coord)
+        coord.invalidate_domains("remote_catalog", "remote_live")
+        _, num_attrs = build_remote_live_payload(coord)
         assert num_attrs["vol_target_name"] == "AVR Vol"
         assert num_attrs["vol_pct"] == 40
         assert num_attrs["vol_caps"] == (REM_VOL_SET | REM_VOL_STEP | REM_VOL_HAS_LEVEL)
-        assert num_attrs["payload"].split("\x1f")[7] == "40"
+        assert num_attrs["payload"].split("\x1f")[8] == "40"
 
         # Half-step number target (`step=0.5`) advertises REM_VOL_HALF_STEP and `.0`/`.5` wire format
         hass.states.async_set("number.avr_half_vol", "40.5", {"min": 0, "max": 100, "step": 0.5, "friendly_name": "AVR Half"})
         global_cfg[CONF_VOLUME_OVERRIDES] = [{"speaker": "media_player.tv_target", "target": "number.avr_half_vol"}]
-        coord.cached_remote_payload = None
-        _, half_num_attrs = build_remote_config_payload(coord)
+        coord.invalidate_domains("remote_catalog", "remote_live")
+        _, half_num_attrs = build_remote_live_payload(coord)
         assert half_num_attrs["vol_pct"] == 40.5
         assert half_num_attrs["vol_caps"] == (
             REM_VOL_SET | REM_VOL_STEP | REM_VOL_HAS_LEVEL | REM_VOL_HALF_STEP
         )
-        assert half_num_attrs["payload"].split("\x1f")[7] == "40.5"
+        assert half_num_attrs["payload"].split("\x1f")[8] == "40.5"
 
         # `input_number` without explicit `step` defaults to 5% of span and clamps to `min`
         hass.states.async_set("input_number.amp_vol", "2", {"min": 0, "max": 100})
@@ -822,8 +822,8 @@ async def test_remotes_volume_targets_and_flags(
         global_cfg[CONF_REMOTES_LIST] = ["media_player.step_only"]
         await async_execute_remote_action(hass, coord, slot=1, action="volume_mute")
         await async_execute_remote_action(hass, coord, slot=1, action="volume_down")
-        coord.cached_remote_payload = None
-        assert build_remote_config_payload(coord)[1]["vol_caps"] == REM_VOL_STEP
+        coord.invalidate_domains("remote_catalog", "remote_live")
+        assert build_remote_live_payload(coord)[1]["vol_caps"] == REM_VOL_STEP
 
         hass.states.async_set(
             "media_player.mute_only",
@@ -833,8 +833,8 @@ async def test_remotes_volume_targets_and_flags(
         global_cfg[CONF_REMOTES_LIST] = ["media_player.mute_only"]
         await async_execute_remote_action(hass, coord, slot=1, action="volume_mute")
         await async_execute_remote_action(hass, coord, slot=1, action="volume_up")
-        coord.cached_remote_payload = None
-        _, mute_attrs = build_remote_config_payload(coord)
+        coord.invalidate_domains("remote_catalog", "remote_live")
+        _, mute_attrs = build_remote_live_payload(coord)
         assert mute_attrs["vol_caps"] == REM_VOL_MUTE
         assert mute_attrs["vol_muted"] is True
 
@@ -844,8 +844,8 @@ async def test_remotes_volume_targets_and_flags(
                 attrs["supported_features"] = raw_sf
             hass.states.async_set("media_player.no_sf", "on", attrs)
             global_cfg[CONF_REMOTES_LIST] = ["media_player.no_sf"]
-            coord.cached_remote_payload = None
-            assert build_remote_config_payload(coord)[1]["vol_caps"] == (
+            coord.invalidate_domains("remote_catalog", "remote_live")
+            assert build_remote_live_payload(coord)[1]["vol_caps"] == (
                 REM_VOL_SET | REM_VOL_STEP | REM_VOL_MUTE
             )
         await async_execute_remote_action(hass, coord, slot=1, action="volume_mute")
@@ -1114,11 +1114,11 @@ async def test_active_remote_session_pins_area_across_screen_off_drift_and_wake(
             "media_player.lg_tv",
         ]
         assert coord.active_remote_slot == 2
-        coord.cached_remote_payload = None
-        _, wake_attrs = build_remote_config_payload(coord)
+        coord.invalidate_domains("remote_catalog", "remote_live")
+        _, wake_attrs = build_remote_live_payload(coord)
         assert wake_attrs["configured_count"] == 2
         assert wake_attrs["session_active"] is True
-        assert wake_attrs["payload"].split("\x1f")[11] == "1"
+        assert wake_attrs["payload"].split("\x1f")[12] == "1"
 
         # Remote commands still execute against pinned slot 2 while BLE active Area is Office
         await async_execute_remote_action(hass, coord, slot=2, action="command", command="select")
@@ -1176,12 +1176,12 @@ async def test_active_remote_session_pins_area_across_screen_off_drift_and_wake(
                 "remotes": ["remote.shield_tv", "media_player.lg_tv"],
             }
         ]
-        coord.cached_remote_payload = None
-        _, deleted_attrs = build_remote_config_payload(coord)
+        coord.invalidate_domains("remote_catalog", "remote_live")
+        _, deleted_attrs = build_remote_live_payload(coord)
         assert deleted_attrs["configured_count"] == 0
-        assert deleted_attrs["slots_summary"] == ()
+        assert deleted_attrs["slot_states"] == ""
         assert deleted_attrs["session_active"] is True
-        assert deleted_attrs["payload"].split("\x1f")[11] == "1"
+        assert deleted_attrs["payload"].split("\x1f")[12] == "1"
 
         # 7. Leaving PageId::REMOTE in Office clears pin -> Home Dock hides Remote
         coord.async_set_active_area(living.id, sync_device_registry=False)
@@ -1192,8 +1192,8 @@ async def test_active_remote_session_pins_area_across_screen_off_drift_and_wake(
         assert coord.remote_session_active is False
         assert coord.remote_session_area_id == ""
         assert coord.get_effective_remote_entities_for_device() == []
-        coord.cached_remote_payload = None
-        _, exit_attrs = build_remote_config_payload(coord)
+        coord.invalidate_domains("remote_catalog", "remote_live")
+        _, exit_attrs = build_remote_live_payload(coord)
         assert exit_attrs["configured_count"] == 0
         assert exit_attrs["session_active"] is False
 

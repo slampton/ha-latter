@@ -6,7 +6,7 @@ import asyncio
 from collections.abc import Callable, Mapping, Sequence
 from datetime import timedelta
 import logging
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Final
 
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
@@ -17,6 +17,7 @@ from ..hub_registry import resolve_entity_display_name
 from ..identity import esphome_service
 from ..protocol_codec import (
     DomainPayloadPacker,
+    build_device_prefs_map,
     pack_calendar_window_chunks,
     pack_device_prefs_fields,
     pack_weather_forecast_fields,
@@ -215,31 +216,57 @@ def repack_cached_weather_domain(coord: LatterCoordinator) -> None:
     )
 
 
+_MAX_PREFS_PATCH_KEYS: Final = 12
+
+
+def collect_priority_chunked_domains(
+    coord: LatterCoordinator,
+) -> tuple[tuple[str, tuple[str, ...]], ...]:
+    """Collect chunked catalog Protocol v1 domains (pushed strictly before live counterparts)."""
+    return (
+        (
+            "home_hub_catalog",
+            tuple(coord.get_home_hub_catalog_payload()[1].get("frames") or ()),
+        ),
+        (
+            "cameras_catalog",
+            tuple(coord.get_cameras_catalog_payload()[1].get("frames") or ()),
+        ),
+        (
+            "remote_catalog",
+            tuple(coord.get_remote_catalog_payload()[1].get("frames") or ()),
+        ),
+    )
+
+
 def collect_priority_domain_pairs(
     coord: LatterCoordinator,
 ) -> tuple[tuple[str, str], ...]:
-    """Collect priority structural Protocol v1 domain payloads."""
-    prefs_pair = (
-        "device_prefs",
-        str(coord.get_device_prefs_payload()[1].get("payload") or ""),
-    )
+    """Collect priority single-frame Protocol v1 domain payloads (after catalogs)."""
     return (
-        prefs_pair,
         (
-            "area_context",
-            str(coord.get_area_context_payload()[1].get("payload") or ""),
+            "area_telemetry",
+            str(coord.get_area_telemetry_payload()[1].get("payload") or ""),
         ),
         (
-            "home_hub",
-            str(coord.get_home_hub_payload()[1].get("payload") or ""),
+            "device_media_urls",
+            str(coord.get_device_media_urls_payload()[1].get("payload") or ""),
         ),
         (
-            "cameras",
-            str(coord.get_cameras_payload()[1].get("payload") or ""),
+            "device_runtime_config",
+            str(coord.get_device_runtime_config_payload()[1].get("payload") or ""),
         ),
         (
-            "remote_config",
-            str(coord.get_remote_config_payload()[1].get("payload") or ""),
+            "home_hub_live",
+            str(coord.get_home_hub_live_payload()[1].get("payload") or ""),
+        ),
+        (
+            "cameras_live",
+            str(coord.get_cameras_live_payload()[1].get("payload") or ""),
+        ),
+        (
+            "remote_live",
+            str(coord.get_remote_live_payload()[1].get("payload") or ""),
         ),
     )
 
@@ -259,6 +286,87 @@ def collect_feed_domain_pairs(
             str(coord.get_active_media_payload()[1].get("payload") or ""),
         ),
     )
+
+
+async def async_push_device_prefs_or_patch(
+    coord: LatterCoordinator,
+    svc: str,
+    packer: DomainPayloadPacker,
+    last_pushed: dict[str, str],
+    *,
+    force_full: bool = False,
+) -> bool:
+    """Push either a full `device_prefs` snapshot or a compact `device_prefs_patch` delta."""
+    if coord.is_transport_unavailable():
+        return False
+
+    eff_seq = max(1, coord.prefs_seq)
+    ack_pair = coord.get_prefs_ack_pair()
+    cur_map = build_device_prefs_map(
+        coord.live_subentry_data(),
+        native_ble_tracking=coord.native_ble_tracking_enabled,
+        custom_color_hex=coord.device_custom_color,
+        supports_hw_jpeg=coord.supports_hw_jpeg,
+        do_not_disturb=coord.do_not_disturb,
+    )
+    prev_map = coord.last_sent_prefs_map
+    prev_epoch = coord.last_sent_prefs_epoch
+    prev_ack = coord.last_sent_prefs_ack
+    prev_seq = coord.last_sent_prefs_seq
+
+    can_patch = (
+        not force_full
+        and "device_prefs" in last_pushed
+        and prev_map is not None
+        and prev_epoch == packer.epoch
+    )
+    if can_patch and prev_map is not None:
+        diff = {k: v for k, v in cur_map.items() if prev_map.get(k) != v}
+        if not diff and ack_pair == prev_ack and eff_seq == prev_seq:
+            return True
+        if len(diff) <= _MAX_PREFS_PATCH_KEYS:
+            _, patch_payload = packer.pack_device_prefs_patch(
+                eff_seq, ack_pair[0], ack_pair[1], diff
+            )
+            try:
+                await coord.hass.services.async_call(
+                    "esphome",
+                    svc,
+                    {"domain": "device_prefs_patch", "payload": patch_payload},
+                    blocking=True,
+                )
+                coord.record_sent_prefs_state(cur_map, packer.epoch, ack_pair, eff_seq)
+                last_pushed["device_prefs_patch"] = patch_payload
+                return True
+            except Exception as err:  # noqa: BLE001
+                coord.clear_sent_prefs_state()
+                last_pushed.pop("device_prefs", None)
+                last_pushed.pop("device_prefs_patch", None)
+                _LOGGER.debug("esphome.%s (device_prefs_patch) failed: %s", svc, err)
+                return not coord.is_transport_unavailable()
+
+    # Full snapshot path (boot, reconnect, epoch change, forced resync, or > 12 changed keys)
+    full_payload = str(coord.get_device_prefs_payload()[1].get("payload") or "")
+    if not full_payload:
+        return True
+    if not force_full and last_pushed.get("device_prefs") == full_payload:
+        coord.record_sent_prefs_state(cur_map, packer.epoch, ack_pair, eff_seq)
+        return True
+    try:
+        await coord.hass.services.async_call(
+            "esphome",
+            svc,
+            {"domain": "device_prefs", "payload": full_payload},
+            blocking=True,
+        )
+        last_pushed["device_prefs"] = full_payload
+        coord.record_sent_prefs_state(cur_map, packer.epoch, ack_pair, eff_seq)
+        return True
+    except Exception as err:  # noqa: BLE001
+        coord.clear_sent_prefs_state()
+        last_pushed.pop("device_prefs", None)
+        _LOGGER.debug("esphome.%s (device_prefs) failed: %s", svc, err)
+        return not coord.is_transport_unavailable()
 
 
 async def async_push_beacon_uuid(coord: LatterCoordinator) -> None:
@@ -304,10 +412,6 @@ async def async_push_domain_pairs(
                 "esphome", svc, {"domain": dom, "payload": payload}, blocking=True
             )
             last_pushed[dom] = payload
-            if dom == "area_context":
-                coord.last_pushed_alert_id = max(
-                    coord.last_pushed_alert_id, coord.alert_id
-                )
         except Exception as err:  # noqa: BLE001
             last_pushed.pop(dom, None)
             _LOGGER.debug("esphome.%s (%s) failed: %s", svc, dom, err)
@@ -316,32 +420,32 @@ async def async_push_domain_pairs(
     return True
 
 
-async def async_push_shortcuts_frames(
+async def async_push_chunked_domain_frames(
     coord: LatterCoordinator,
     svc: str,
-    shortcuts_frames: tuple[str, ...],
+    domain: str,
+    frames: tuple[str, ...],
     last_pushed: dict[str, str],
 ) -> bool:
-    """Push chunked Protocol v1 `shortcuts` frames to `esphome.<svc>`, aborting on disconnect."""
-    shortcuts_sig = "\n".join(shortcuts_frames)
-    if not shortcuts_frames or last_pushed.get("shortcuts") == shortcuts_sig:
+    """Push chunked Protocol v1 frames for `domain` to `esphome.<svc>`, aborting on disconnect."""
+    sig = "\n".join(frames)
+    if not frames or last_pushed.get(domain) == sig:
         return True
     try:
-        for frame in shortcuts_frames:
+        for frame in frames:
             if coord.is_transport_unavailable():
                 return False
             await coord.hass.services.async_call(
                 "esphome",
                 svc,
-                {"domain": "shortcuts", "payload": frame},
+                {"domain": domain, "payload": frame},
                 blocking=True,
             )
-        last_pushed["shortcuts"] = shortcuts_sig
+        last_pushed[domain] = sig
     except Exception as err:  # noqa: BLE001
-        last_pushed.pop("shortcuts", None)
-        _LOGGER.debug("esphome.%s (shortcuts) failed: %s", svc, err)
-        if coord.is_transport_unavailable():
-            return False
+        last_pushed.pop(domain, None)
+        _LOGGER.debug("esphome.%s (%s) failed: %s", svc, domain, err)
+        return False
     return True
 
 
@@ -380,31 +484,33 @@ async def async_push_dirty_proto_domains(
             or coord.is_transport_unavailable()
         ):
             return
+        force_full_prefs = False
         if force_domains:
             for dom in force_domains:
                 packer.bump_domain_rev(dom)
                 last_pushed.pop(dom, None)
-                if dom == "device_prefs":
+                if dom in ("device_prefs", "device_prefs_patch"):
+                    force_full_prefs = True
+                    coord.clear_sent_prefs_state()
                     invalidate_prefs_cache()
 
         if coord.is_battery_display_off_deferral_active():
-            deferred_pairs: list[tuple[str, str]] = [
-                (
-                    "device_prefs",
-                    str(coord.get_device_prefs_payload()[1].get("payload") or ""),
-                )
-            ]
-            if coord.alert_id > coord.last_pushed_alert_id:
-                deferred_pairs.append(
-                    (
-                        "area_context",
-                        str(coord.get_area_context_payload()[1].get("payload") or ""),
-                    )
-                )
-            await async_push_domain_pairs(
-                coord, svc, tuple(deferred_pairs), last_pushed
+            await async_push_device_prefs_or_patch(
+                coord, svc, packer, last_pushed, force_full=force_full_prefs
             )
             return
+
+        if not await async_push_device_prefs_or_patch(
+            coord, svc, packer, last_pushed, force_full=force_full_prefs
+        ):
+            return
+
+        # Push chunked catalog domains strictly BEFORE their paired *_live domains
+        for cat_dom, cat_frames in collect_priority_chunked_domains(coord):
+            if not await async_push_chunked_domain_frames(
+                coord, svc, cat_dom, cat_frames, last_pushed
+            ):
+                return
 
         if not await async_push_domain_pairs(
             coord, svc, collect_priority_domain_pairs(coord), last_pushed
@@ -412,8 +518,8 @@ async def async_push_dirty_proto_domains(
             return
 
         _, shortcuts_frames = coord.get_shortcuts_payload()
-        if not await async_push_shortcuts_frames(
-            coord, svc, shortcuts_frames, last_pushed
+        if not await async_push_chunked_domain_frames(
+            coord, svc, "shortcuts", shortcuts_frames, last_pushed
         ):
             return
         await async_push_domain_pairs(

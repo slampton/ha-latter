@@ -1767,7 +1767,7 @@ def _refresh_coordinators_ambient_light(
         coord.last_ambient_light = ("", None, "")
         if rebind_listeners and not coord.is_ble_tag:
             bind_coordinator_area_listeners(coord)
-        coord.invalidate_domains("area_context")
+        coord.invalidate_domains("area_telemetry")
 
 
 async def _cmd_set_area_illuminance(

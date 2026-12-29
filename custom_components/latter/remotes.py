@@ -29,7 +29,8 @@ from .protocol_codec import (
     ProtoRecords,
     format_proto_volume_field,
     ha_value,
-    remote_slot_records,
+    remote_meta_records,
+    remote_slot_states_bits,
 )
 from .protocol_specs import PROTOCOL_LIMITS
 
@@ -618,12 +619,12 @@ def _sanitize_remote_text(raw_text: str | None) -> str:
     return cleaned
 
 
-def build_remote_config_payload(
+def build_remote_catalog_payload(
     coordinator: Any,
 ) -> tuple[str | None, dict[str, Any]]:
-    """Compute state and attributes for `sensor.<device_slug>_remote_config`."""
+    """Compute chunked metadata catalog for Protocol v1 `remote_catalog`."""
     now_m = time.monotonic()
-    cached = coordinator.cached_remote_payload
+    cached = coordinator.cached_remote_catalog_payload
     if cached is not None and (now_m - cached[0]) < _PAYLOAD_CACHE_TTL_S:
         cached_res: tuple[str | None, dict[str, Any]] = cached[1]
         return cached_res
@@ -642,13 +643,50 @@ def build_remote_config_payload(
                     "label": slot["name"],
                     "entity_id": ent,
                     "area_id": slot["area_id"],
-                    "state": ha_value(slot["state"]),
                 }
             )
     populated_count = len(slot_rows)
+    slots_meta = remote_meta_records(slot_rows) if populated_count else ProtoRecords()
+    cat_rev, cat_frames = coordinator.pack_remote_catalog_frames(slots_meta)
+    state_str = (slot_rows[0]["label"] or None) if populated_count else None
+    attrs: dict[str, Any] = {
+        "configured_count": populated_count,
+        "slots_meta": slots_meta,
+        "slot_rows": slot_rows,
+        "rev": cat_rev,
+        "frames": cat_frames,
+    }
+    res = (state_str, attrs)
+    coordinator.cached_remote_catalog_payload = (time.monotonic(), res)
+    return res
+
+
+def build_remote_live_payload(
+    coordinator: Any,
+) -> tuple[str | None, dict[str, Any]]:
+    """Compute live remote slot power states and volume telemetry for Protocol v1 `remote_live`."""
+    now_m = time.monotonic()
+    cached = coordinator.cached_remote_live_payload
+    if cached is not None and (now_m - cached[0]) < _PAYLOAD_CACHE_TTL_S:
+        cached_res: tuple[str | None, dict[str, Any]] = cached[1]
+        return cached_res
+
+    _, cat_attrs = coordinator.get_remote_catalog_payload()
+    cat_rev = int(cat_attrs.get("rev") or 0)
+    slots = coordinator.get_remote_slots()
+    slot_rows: list[dict[str, Any]] = []
+    for slot in slots:
+        ent = (
+            slot["remote_entity"]
+            if slot["remote_entity"].startswith("remote.")
+            else slot["media_player_entity"]
+        )
+        if ent.startswith(("remote.", "media_player.")):
+            slot_rows.append({"entity_id": ent, "state": ha_value(slot["state"])})
+    populated_count = len(slot_rows)
     clamped_active = max(1, min(max(1, len(slots)), coordinator.active_remote_slot))
     active_slot = clamped_active if populated_count else None
-    slots_summary = remote_slot_records(slot_rows) if populated_count else ProtoRecords()
+    slot_states = remote_slot_states_bits(slot_rows) if populated_count else ""
     state_str = (slots[clamped_active - 1]["name"] or None) if populated_count else None
     hass = getattr(coordinator, "hass", None)
     if populated_count and hass is not None:
@@ -664,10 +702,11 @@ def build_remote_config_payload(
         vol_pct, half_step=bool(vol_caps & REM_VOL_HALF_STEP)
     )
     rem_rev, rem_payload = coordinator.pack_domain_payload(
-        "remote_config",
+        "remote_live",
+        cat_rev,
         active_slot,
         populated_count,
-        slots_summary,
+        slot_states,
         vol_target_name,
         wire_vol_pct,
         vol_muted,
@@ -676,9 +715,10 @@ def build_remote_config_payload(
         session_active,
     )
     attrs: dict[str, Any] = {
+        "catalog_rev": cat_rev,
         "active_slot": active_slot,
         "configured_count": populated_count,
-        "slots_summary": slots_summary,
+        "slot_states": slot_states,
         "vol_target_name": vol_target_name,
         "vol_pct": vol_pct,
         "vol_muted": vol_muted,
@@ -689,7 +729,7 @@ def build_remote_config_payload(
         "payload": rem_payload,
     }
     res = (state_str, attrs)
-    coordinator.cached_remote_payload = (time.monotonic(), res)
+    coordinator.cached_remote_live_payload = (time.monotonic(), res)
     return res
 
 
@@ -926,7 +966,7 @@ async def async_execute_remote_action(
     slot_num = max(1, min(len(slots), int(slot or coord.active_remote_slot or 1)))
     if slot_num != coord.active_remote_slot:
         coord.active_remote_slot = slot_num
-        coord.invalidate_domains("remote_config", persist=True)
+        coord.invalidate_domains("remote_live", persist=True)
 
     norm_action = str(action or "").strip().lower()
     if norm_action in ("select_slot", ""):

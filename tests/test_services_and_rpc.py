@@ -18,7 +18,7 @@ import pytest
 
 from custom_components.latter.const import (
     ALL_RPC_METHODS,
-    CONF_ALARM_ENTITY,
+    CONF_ALARM_ENTITIES,
     CONF_BROADCAST_SPEAKERS,
     CONF_CALENDAR_ENTITIES,
     CONF_CUSTOM_COLORS,
@@ -755,7 +755,7 @@ async def test_rpc_dispatcher_perimeter_media_browse_area_and_palette_edges(
     dispatcher = sys_obj.rpc_dispatcher
 
     # 1. Perimeter alarm policy: home_hub.alarm alias, code_arm_required, invalid native format, and invalid entity
-    get_global_config(hass)[CONF_ALARM_ENTITY] = "alarm_control_panel.main"
+    get_global_config(hass)[CONF_ALARM_ENTITIES] = ["alarm_control_panel.main"]
     hass.states.async_set(
         "alarm_control_panel.main",
         "disarmed",
@@ -774,9 +774,9 @@ async def test_rpc_dispatcher_perimeter_media_browse_area_and_palette_edges(
     assert exc_bad_fmt.value.translation_key == "security_pin_invalid"
     coord.pin_lockout.reset()
 
-    # Non-dotted entity or unset alarm_entity returns early cleanly
+    # Non-dotted entity or unset alarm_entities returns early cleanly
     await async_enforce_perimeter_security_policy(coord, "nodot", "unlock")
-    get_global_config(hass)[CONF_ALARM_ENTITY] = ""
+    get_global_config(hass)[CONF_ALARM_ENTITIES] = []
     await async_enforce_perimeter_security_policy(coord, "home_hub.alarm", "disarm")
 
     # 2. device_hello contract version warning

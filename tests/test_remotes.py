@@ -26,7 +26,8 @@ from custom_components.latter.remotes import (
     REM_VOL_STEP,
     _resolve_slot_platform,
     async_execute_remote_action,
-    build_remote_config_payload,
+    build_remote_catalog_payload,
+    build_remote_live_payload,
 )
 
 
@@ -68,15 +69,16 @@ def _make_fake_coord(
     volume_overrides: dict[str, str] | None = None,
 ) -> SimpleNamespace:
     packer = DomainPayloadPacker(epoch=12345)
-    return SimpleNamespace(
+    coord = SimpleNamespace(
         hass=hass,
         active_remote_slot=active_slot,
         volume_overrides=dict(volume_overrides or {}),
-        cached_remote_payload=None,
-        cached_area_payload=None,
+        cached_remote_catalog_payload=None,
+        cached_remote_live_payload=None,
+        cached_area_telemetry_payload=None,
         cached_media_payload=None,
         active_area_id="",
-        alarm_entity="",
+        alarm_entities=(),
         thermostat_entities=(),
         lock_entities=(),
         garage_entities=(),
@@ -85,6 +87,7 @@ def _make_fake_coord(
         pinned_items=(),
         get_remote_slots=lambda: slots,
         pack_domain_payload=packer.pack,
+        pack_remote_catalog_frames=packer.pack_remote_catalog,
         schedule_persist_runtime_state=MagicMock(),
         async_notify_listeners=MagicMock(),
         schedule_debounced_notify=MagicMock(),
@@ -92,6 +95,8 @@ def _make_fake_coord(
         replace_area_listener_unsubs=MagicMock(),
         replace_area_debounce_unsub=MagicMock(),
     )
+    coord.get_remote_catalog_payload = lambda: build_remote_catalog_payload(coord)
+    return coord
 
 
 @pytest.mark.parametrize(
@@ -603,7 +608,7 @@ async def test_build_remote_config_payload_live_volume_telemetry_and_caps() -> N
 
     # 1. Empty slots -> zeros/None
     coord_empty = _make_fake_coord(hass, [])
-    st_empty, attrs_empty = build_remote_config_payload(coord_empty)
+    st_empty, attrs_empty = build_remote_live_payload(coord_empty)
     assert st_empty is None
     assert attrs_empty["vol_target_name"] == ""
     assert attrs_empty["vol_pct"] is None
@@ -624,14 +629,14 @@ async def test_build_remote_config_payload_live_volume_telemetry_and_caps() -> N
             }
         ],
     )
-    st_avr, attrs_avr = build_remote_config_payload(coord_avr)
+    st_avr, attrs_avr = build_remote_live_payload(coord_avr)
     assert st_avr == "Marantz AVR"
     assert attrs_avr["vol_target_name"] == "Marantz AVR"
     assert attrs_avr["vol_pct"] == 65
     assert attrs_avr["vol_muted"] is True
     assert attrs_avr["vol_caps"] == (REM_VOL_SET | REM_VOL_STEP | REM_VOL_MUTE | REM_VOL_HAS_LEVEL)
     wire_fields = attrs_avr["payload"].split("\x1f")
-    assert wire_fields[6:10] == ["Marantz AVR", "65", "1", "15"]
+    assert wire_fields[7:11] == ["Marantz AVR", "65", "1", "15"]
 
     # 3. VOLUME_SET + MUTE only -> caps = 13
     coord_sonos = _make_fake_coord(
@@ -647,7 +652,7 @@ async def test_build_remote_config_payload_live_volume_telemetry_and_caps() -> N
             }
         ],
     )
-    _, attrs_sonos = build_remote_config_payload(coord_sonos)
+    _, attrs_sonos = build_remote_live_payload(coord_sonos)
     assert attrs_sonos["vol_caps"] == 13
     assert attrs_sonos["vol_pct"] == 30
 
@@ -666,16 +671,16 @@ async def test_build_remote_config_payload_live_volume_telemetry_and_caps() -> N
         ],
         volume_overrides={"media_player.lineout": "number.amp_gain"},
     )
-    _, attrs_num = build_remote_config_payload(coord_num)
+    _, attrs_num = build_remote_live_payload(coord_num)
     assert attrs_num["vol_target_name"] == "Amp Gain Master"
     assert attrs_num["vol_pct"] == 50
     assert attrs_num["vol_muted"] is False
     assert attrs_num["vol_caps"] == 11
 
     # 5. Unavailable override -> caps = 0 (does NOT fall back to remote.*)
-    coord_num.cached_remote_payload = None
+    coord_num.cached_remote_live_payload = None
     coord_num.volume_overrides = {"media_player.lineout": "number.offline_gain"}
-    _, attrs_unavail = build_remote_config_payload(coord_num)
+    _, attrs_unavail = build_remote_live_payload(coord_num)
     assert attrs_unavail["vol_target_name"] == "Offline Gain"
     assert attrs_unavail["vol_pct"] is None
     assert attrs_unavail["vol_caps"] == 0
@@ -694,13 +699,13 @@ async def test_build_remote_config_payload_live_volume_telemetry_and_caps() -> N
             }
         ],
     )
-    _, attrs_atv = build_remote_config_payload(coord_fb)
+    _, attrs_atv = build_remote_live_payload(coord_fb)
     assert attrs_atv["vol_caps"] == REM_VOL_STEP
     assert attrs_atv["vol_pct"] is None
 
-    coord_fb.cached_remote_payload = None
+    coord_fb.cached_remote_live_payload = None
     coord_fb.get_remote_slots()[0]["platform"] = "androidtv_remote"
-    _, attrs_shield = build_remote_config_payload(coord_fb)
+    _, attrs_shield = build_remote_live_payload(coord_fb)
     assert attrs_shield["vol_caps"] == (REM_VOL_STEP | REM_VOL_MUTE)
 
 
@@ -753,7 +758,7 @@ async def test_telemetry_bind_remotes_tracks_volume_override_targets() -> None:
     assert tracked_entities == ["remote.shield", "media_player.shield", "media_player.marantz_avr"]
 
     # Media-position-only tick is ignored
-    coord.cached_remote_payload = (1.0, ("Shield", {}))
+    coord.cached_remote_live_payload = (1.0, ("Shield", {}))
     on_remote_event(
         Event(
             "state_changed",
@@ -764,10 +769,10 @@ async def test_telemetry_bind_remotes_tracks_volume_override_targets() -> None:
             },
         )
     )
-    assert coord.cached_remote_payload is not None
+    assert coord.cached_remote_live_payload is not None
     coord.schedule_debounced_notify.assert_not_called()
 
-    # Volume change on override target invalidates remote_config and pushes immediately
+    # Volume change on override target invalidates remote_live and pushes immediately
     on_remote_event(
         Event(
             "state_changed",
@@ -779,7 +784,7 @@ async def test_telemetry_bind_remotes_tracks_volume_override_targets() -> None:
         )
     )
     coord.invalidate_domains.assert_called_once_with(
-        "remote_config", persist=False, immediate=True
+        "remote_live", persist=False, immediate=True
     )
     coord.schedule_debounced_notify.assert_not_called()
 
@@ -794,7 +799,7 @@ async def test_telemetry_bind_remotes_tracks_volume_override_targets() -> None:
             },
         )
     )
-    assert coord.cached_remote_payload is None
+    assert coord.cached_remote_live_payload is None
     coord.schedule_debounced_notify.assert_called_once()
 
 
@@ -853,7 +858,7 @@ async def test_volume_override_unavailable_invalid_and_mute_never_falls_back() -
         ):
             hass._calls.clear()
             coord = _make_fake_coord(hass, [slot], volume_overrides={"media_player.tv": bad_override})
-            assert build_remote_config_payload(coord)[1]["vol_caps"] == 0
+            assert build_remote_live_payload(coord)[1]["vol_caps"] == 0
             await async_execute_remote_action(hass, coord, slot=1, action="volume_set", volume_level=50.0)
             await async_execute_remote_action(hass, coord, slot=1, action="volume_up")
             await async_execute_remote_action(hass, coord, slot=1, action="volume_down")
@@ -863,7 +868,7 @@ async def test_volume_override_unavailable_invalid_and_mute_never_falls_back() -
     # Valid number.* override (vol_caps = 11): volume_mute must NOT fall back to remote.bravia Mute
     hass._calls.clear()
     coord_num = _make_fake_coord(hass, [slot], volume_overrides={"media_player.tv": "number.avr_vol"})
-    assert build_remote_config_payload(coord_num)[1]["vol_caps"] == (
+    assert build_remote_live_payload(coord_num)[1]["vol_caps"] == (
         REM_VOL_SET | REM_VOL_STEP | REM_VOL_HAS_LEVEL
     )
     await async_execute_remote_action(hass, coord_num, slot=1, action="volume_mute")
@@ -937,7 +942,7 @@ async def test_non_override_unavailable_unknown_missing_media_player_volume_pari
             }
         ],
     )
-    assert build_remote_config_payload(coord_bravia)[1]["vol_caps"] == (REM_VOL_STEP | REM_VOL_MUTE)
+    assert build_remote_live_payload(coord_bravia)[1]["vol_caps"] == (REM_VOL_STEP | REM_VOL_MUTE)
     await async_execute_remote_action(hass, coord_bravia, slot=1, action="volume_set", volume_level=50.0)
     assert hass._calls == []
     await async_execute_remote_action(hass, coord_bravia, slot=1, action="volume_up")
@@ -964,7 +969,7 @@ async def test_non_override_unavailable_unknown_missing_media_player_volume_pari
             }
         ],
     )
-    assert build_remote_config_payload(coord_standalone)[1]["vol_caps"] == 0
+    assert build_remote_live_payload(coord_standalone)[1]["vol_caps"] == 0
     await async_execute_remote_action(hass, coord_standalone, slot=1, action="volume_set", volume_level=50.0)
     await async_execute_remote_action(hass, coord_standalone, slot=1, action="volume_up")
     await async_execute_remote_action(hass, coord_standalone, slot=1, action="volume_down")
@@ -999,7 +1004,7 @@ async def test_non_override_off_media_player_still_dispatches_volume() -> None:
             }
         ],
     )
-    assert build_remote_config_payload(coord)[1]["vol_caps"] == (
+    assert build_remote_live_payload(coord)[1]["vol_caps"] == (
         REM_VOL_SET | REM_VOL_STEP | REM_VOL_MUTE | REM_VOL_HAS_LEVEL
     )
     await async_execute_remote_action(hass, coord, slot=1, action="volume_set", volume_level=45.0)
@@ -1063,7 +1068,7 @@ async def test_partial_supported_features_with_sibling_remote_volume_parity() ->
             }
         ],
     )
-    _, attrs_bset = build_remote_config_payload(coord_bravia_set)
+    _, attrs_bset = build_remote_live_payload(coord_bravia_set)
     assert attrs_bset["vol_caps"] == (REM_VOL_SET | REM_VOL_STEP | REM_VOL_MUTE | REM_VOL_HAS_LEVEL)
     assert attrs_bset["vol_pct"] == 40
     await async_execute_remote_action(hass, coord_bravia_set, slot=1, action="volume_set", volume_level=55.0)
@@ -1090,7 +1095,7 @@ async def test_partial_supported_features_with_sibling_remote_volume_parity() ->
             }
         ],
     )
-    assert build_remote_config_payload(coord_bravia_nolevel)[1]["vol_caps"] == (
+    assert build_remote_live_payload(coord_bravia_nolevel)[1]["vol_caps"] == (
         REM_VOL_SET | REM_VOL_STEP | REM_VOL_MUTE
     )
     await async_execute_remote_action(hass, coord_bravia_nolevel, slot=1, action="volume_up")
@@ -1111,7 +1116,7 @@ async def test_partial_supported_features_with_sibling_remote_volume_parity() ->
             }
         ],
     )
-    assert build_remote_config_payload(coord_atv_set)[1]["vol_caps"] == (
+    assert build_remote_live_payload(coord_atv_set)[1]["vol_caps"] == (
         REM_VOL_SET | REM_VOL_STEP | REM_VOL_HAS_LEVEL
     )
     await async_execute_remote_action(hass, coord_atv_set, slot=1, action="volume_mute")
@@ -1132,7 +1137,7 @@ async def test_partial_supported_features_with_sibling_remote_volume_parity() ->
             }
         ],
     )
-    _, attrs_bmute = build_remote_config_payload(coord_bravia_mute)
+    _, attrs_bmute = build_remote_live_payload(coord_bravia_mute)
     assert attrs_bmute["vol_caps"] == (REM_VOL_STEP | REM_VOL_MUTE)
     await async_execute_remote_action(hass, coord_bravia_mute, slot=1, action="volume_set", volume_level=50.0)
     await async_execute_remote_action(hass, coord_bravia_mute, slot=1, action="volume_up")
@@ -1160,7 +1165,7 @@ async def test_partial_supported_features_with_sibling_remote_volume_parity() ->
         ],
         volume_overrides={"media_player.mute_only": "media_player.sonos_set_only"},
     )
-    assert build_remote_config_payload(coord_override)[1]["vol_caps"] == (REM_VOL_SET | REM_VOL_HAS_LEVEL)
+    assert build_remote_live_payload(coord_override)[1]["vol_caps"] == (REM_VOL_SET | REM_VOL_HAS_LEVEL)
     await async_execute_remote_action(hass, coord_override, slot=1, action="volume_mute")
     assert hass._calls == []
 
@@ -1223,9 +1228,9 @@ def test_remote_caps_text_input_matrix(
         ],
     )
     with patch("custom_components.latter.remotes.er.async_get", return_value=fake_reg):
-        _, attrs = build_remote_config_payload(coord)
+        _, attrs = build_remote_live_payload(coord)
     assert attrs["remote_caps"] == expected_caps
-    assert attrs["payload"].split("\x1f")[10] == str(expected_caps)
+    assert attrs["payload"].split("\x1f")[11] == str(expected_caps)
 
 
 @pytest.mark.parametrize(

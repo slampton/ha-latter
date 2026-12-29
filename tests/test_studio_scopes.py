@@ -635,7 +635,7 @@ class TestSaveScopes(unittest.TestCase):
         )
         self.assertEqual(view["camera_entities"], ["camera.door"])
         self.assertEqual(view["weather_entity"], "weather.home")
-        self.assertEqual(view["alarm_entity"], "")
+        self.assertEqual(view["alarm_entities"], [])
         self.assertEqual(view["doorbell_noise_reduction"], "strong")
         self.assertEqual(view["ble_attenuation"], 2.2)
         self.assertEqual(view["ble_max_radius_m"], 12.0)

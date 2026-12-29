@@ -141,17 +141,27 @@ def _build_coordinator_diagnostics(coordinator: LatterCoordinator) -> dict[str, 
         }
     else:
         media_state, media_attrs = coordinator.get_active_media_payload()
-        area_state, area_attrs = coordinator.get_area_context_payload()
-        hub_state, hub_attrs = coordinator.get_home_hub_payload()
-        cam_state, cam_attrs = coordinator.get_cameras_payload()
-        remote_state, remote_attrs = coordinator.get_remote_config_payload()
+        area_state, area_attrs = coordinator.get_area_telemetry_payload()
+        media_urls_state, media_urls_attrs = coordinator.get_device_media_urls_payload()
+        runtime_cfg_state, runtime_cfg_attrs = coordinator.get_device_runtime_config_payload()
+        hub_cat_state, hub_cat_attrs = coordinator.get_home_hub_catalog_payload()
+        hub_live_state, hub_live_attrs = coordinator.get_home_hub_live_payload()
+        cam_cat_state, cam_cat_attrs = coordinator.get_cameras_catalog_payload()
+        cam_live_state, cam_live_attrs = coordinator.get_cameras_live_payload()
+        rem_cat_state, rem_cat_attrs = coordinator.get_remote_catalog_payload()
+        rem_live_state, rem_live_attrs = coordinator.get_remote_live_payload()
         sensors_diag = {
             "current_area": {"state": cur_area_state, "attributes": cur_area_attrs},
             "active_media": {"state": media_state, "attributes": media_attrs},
-            "area_context": {"state": area_state, "attributes": area_attrs},
-            "home_hub": {"state": hub_state, "attributes": hub_attrs},
-            "cameras": {"state": cam_state, "attributes": cam_attrs},
-            "remote_config": {"state": remote_state, "attributes": remote_attrs},
+            "area_telemetry": {"state": area_state, "attributes": area_attrs},
+            "device_media_urls": {"state": media_urls_state, "attributes": media_urls_attrs},
+            "device_runtime_config": {"state": runtime_cfg_state, "attributes": runtime_cfg_attrs},
+            "home_hub_catalog": {"state": hub_cat_state, "attributes": hub_cat_attrs},
+            "home_hub_live": {"state": hub_live_state, "attributes": hub_live_attrs},
+            "cameras_catalog": {"state": cam_cat_state, "attributes": cam_cat_attrs},
+            "cameras_live": {"state": cam_live_state, "attributes": cam_live_attrs},
+            "remote_catalog": {"state": rem_cat_state, "attributes": rem_cat_attrs},
+            "remote_live": {"state": rem_live_state, "attributes": rem_live_attrs},
             "weather_forecast": {
                 "records": [list(rec) for rec in coordinator.forecast_records],
                 "attributes": coordinator.weather_attributes,

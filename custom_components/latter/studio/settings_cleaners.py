@@ -112,7 +112,7 @@ class AreaClimateConfigDict(TypedDict, total=False):
 
 class SystemSettingsViewDict(TypedDict):
     weather_entity: str
-    alarm_entity: str
+    alarm_entities: list[str]
     tts_entity: str
     thermostat_entities: list[str]
     lock_entities: list[str]
@@ -154,11 +154,11 @@ type SettingValue = (
 
 SYSTEM_ENTITY_KEYS: Final[tuple[str, ...]] = (
     "weather_entity",
-    "alarm_entity",
     "tts_entity",
 )
 SYSTEM_SETTING_KEYS: Final[tuple[str, ...]] = (
     *SYSTEM_ENTITY_KEYS,
+    "alarm_entities",
     "thermostat_entities", "lock_entities", "garage_entities", "vacuum_entities",
     "broadcast_speakers", "broadcast_phrases", "doorbell_reply_phrases",
     "camera_entities", "camera_configs",
@@ -211,6 +211,7 @@ MAX_REMOTES: Final[int] = int(STUDIO_LIMITS["system_remotes_max"])
 MAX_REMOTE_GROUPS: Final[int] = int(STUDIO_LIMITS["remote_groups_max"])
 MAX_REMOTE_GROUP_REMOTES: Final[int] = int(STUDIO_LIMITS["remote_group_remotes_max"])
 MAX_VOLUME_OVERRIDES: Final[int] = int(STUDIO_LIMITS["volume_overrides_max"])
+MAX_ALARM_PANELS: Final[int] = PROTOCOL_LIMITS["alarms_panels_max"]
 MAX_THERMOSTATS: Final[int] = PROTOCOL_LIMITS["thermostats_max_records"]
 MAX_LOCKS: Final[int] = PROTOCOL_LIMITS["locks_max_records"]
 MAX_GARAGES: Final[int] = PROTOCOL_LIMITS["garages_max_records"]
@@ -854,6 +855,7 @@ def _safe_domain_entity_list(val: object, domain: str, limit: int) -> list[str]:
 
 
 _SYSTEM_DOMAIN_LIST_SPECS: Final[tuple[tuple[str, str, int], ...]] = (
+    ("alarm_entities", "alarm_control_panel", MAX_ALARM_PANELS),
     ("thermostat_entities", "climate", MAX_THERMOSTATS),
     ("lock_entities", "lock", MAX_LOCKS),
     ("garage_entities", "cover", MAX_GARAGES),
@@ -872,7 +874,6 @@ _SYSTEM_BLE_FLOAT_SPECS: Final[tuple[tuple[str, float, float, float, int], ...]]
 
 _SYSTEM_ENTITY_DOMAINS: Final[dict[str, str]] = {
     "weather_entity": "weather",
-    "alarm_entity": "alarm_control_panel",
     "tts_entity": "tts",
 }
 
@@ -1510,7 +1511,7 @@ def system_settings_view(global_cfg: Mapping[str, object]) -> SystemSettingsView
     """Return the System settings as Studio shows them, read straight from `.storage/latter.site`."""
     return {
         "weather_entity": clean_entity_id(global_cfg.get("weather_entity"), ("weather",), strict=False, label="weather_entity", allow_empty=True),
-        "alarm_entity": clean_entity_id(global_cfg.get("alarm_entity"), ("alarm_control_panel",), strict=False, label="alarm_entity", allow_empty=True),
+        "alarm_entities": _safe_domain_entity_list(global_cfg.get("alarm_entities"), "alarm_control_panel", MAX_ALARM_PANELS),
         "tts_entity": clean_entity_id(global_cfg.get("tts_entity"), ("tts",), strict=False, label="tts_entity", allow_empty=True),
         "thermostat_entities": _safe_domain_entity_list(global_cfg.get("thermostat_entities"), "climate", MAX_THERMOSTATS),
         "lock_entities": _safe_domain_entity_list(global_cfg.get("lock_entities"), "lock", MAX_LOCKS),

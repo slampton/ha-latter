@@ -30,6 +30,8 @@ import {
 import type { AreaEntityChoice, CatalogChoice, SystemConfig } from "../types.js";
 import { fmtNumber, formatCatalogEntityLabel, isValidHexColor } from "../utils/format.js";
 
+const ICON_ALARM =
+  "M12,1L3,5V11C3,16.55 6.84,21.74 12,23C17.16,21.74 21,16.55 21,11V5L12,1M12,7C13.4,7 14.8,8.1 14.8,9.5V11C15.4,11 16,11.6 16,12.3V15.8C16,16.4 15.4,17 14.7,17H9.2C8.6,17 8,16.4 8,15.7V12.2C8,11.6 8.6,11 9.2,11V9.5C9.2,8.1 10.6,7 12,7M12,8.2C11.2,8.2 10.5,8.7 10.5,9.5V11H13.5V9.5C13.5,8.7 12.8,8.2 12,8.2Z";
 const ICON_THERMOSTAT =
   "M15,13V5A3,3 0 0,0 9,5V13A5,5 0 1,0 15,13M12,4A1,1 0 0,1 13,5V8H11V5A1,1 0 0,1 12,4Z";
 const ICON_LOCK =
@@ -100,12 +102,11 @@ export function renderSystemSharedView(store: StudioStore): TemplateResult {
   ];
 
   const singletonFields: ReadonlyArray<{
-    key: keyof Pick<SystemConfig, "weather_entity" | "alarm_entity">;
+    key: keyof Pick<SystemConfig, "weather_entity">;
     label: string;
     choices: readonly CatalogChoice[] | undefined;
   }> = [
     { key: "weather_entity", label: store.t("shared.weather_label"), choices: cat.weathers },
-    { key: "alarm_entity", label: store.t("shared.security_alarm_label"), choices: cat.alarms },
   ];
 
   const broadcastSpeakerGroup = {
@@ -124,6 +125,7 @@ export function renderSystemSharedView(store: StudioStore): TemplateResult {
   const multiDomainGroups: ReadonlyArray<{
     key: Extract<
       StringListKey,
+      | "alarm_entities"
       | "thermostat_entities"
       | "lock_entities"
       | "garage_entities"
@@ -140,6 +142,18 @@ export function renderSystemSharedView(store: StudioStore): TemplateResult {
     items: readonly string[];
     choices: readonly CatalogChoice[] | undefined;
   }> = [
+    {
+      key: "alarm_entities",
+      title: store.t("shared.security_alarms"),
+      addLabel: store.t("shared.add_alarm"),
+      emptyPlaceholder: store.t("shared.choose_alarm"),
+      selectAriaLabel: store.t("shared.alarm_aria"),
+      removeAriaLabel: store.t("shared.remove_alarm"),
+      icon: ICON_ALARM,
+      maxItems: STRING_LIST_MAX_ITEMS.alarm_entities,
+      items: sc?.alarm_entities || [],
+      choices: cat.alarms,
+    },
     {
       key: "thermostat_entities",
       title: store.t("shared.thermostat_zones"),

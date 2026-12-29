@@ -90,34 +90,40 @@ async def test_wave_a_selective_domain_caches_and_stream_limits(
 
     entry, _sys_obj, coord = await setup_latter_hub(hass)
     try:
-        # Warm area, home_hub, media, and remote caches
-        coord.get_area_context_payload()
-        coord.get_home_hub_payload()
+        # Warm split area, home_hub, media, and remote caches
+        coord.get_area_telemetry_payload()
+        coord.get_home_hub_catalog_payload()
+        coord.get_home_hub_live_payload()
         coord.get_active_media_payload()
-        coord.get_remote_config_payload()
+        coord.get_remote_catalog_payload()
+        coord.get_remote_live_payload()
 
-        assert coord.cached_area_payload is not None
-        assert coord.cached_home_hub_payload is not None
+        assert coord.cached_area_telemetry_payload is not None
+        assert coord.cached_home_hub_catalog_payload is not None
+        assert coord.cached_home_hub_live_payload is not None
         assert coord.cached_media_payload is not None
-        assert coord.cached_remote_payload is not None
+        assert coord.cached_remote_catalog_payload is not None
+        assert coord.cached_remote_live_payload is not None
 
         # Media-only invalidation keeps area, home_hub, and remote caches warm!
         coord.invalidate_domains("active_media")
         assert coord.cached_media_payload is None
-        assert coord.cached_area_payload is not None
-        assert coord.cached_home_hub_payload is not None
-        assert coord.cached_remote_payload is not None
+        assert coord.cached_area_telemetry_payload is not None
+        assert coord.cached_home_hub_catalog_payload is not None
+        assert coord.cached_home_hub_live_payload is not None
+        assert coord.cached_remote_catalog_payload is not None
+        assert coord.cached_remote_live_payload is not None
 
         # Shortcuts-only invalidation leaves area/home_hub/remote caches untouched
         coord.invalidate_domains("shortcuts")
-        assert coord.cached_area_payload is not None
-        assert coord.cached_home_hub_payload is not None
-        assert coord.cached_remote_payload is not None
+        assert coord.cached_area_telemetry_payload is not None
+        assert coord.cached_home_hub_catalog_payload is not None
+        assert coord.cached_remote_live_payload is not None
 
-        # Area invalidation clears area cache without nuking remote cache
-        coord.invalidate_domains("area_context")
-        assert coord.cached_area_payload is None
-        assert coord.cached_remote_payload is not None
+        # Area telemetry invalidation clears area cache without nuking remote cache
+        coord.invalidate_domains("area_telemetry")
+        assert coord.cached_area_telemetry_payload is None
+        assert coord.cached_remote_live_payload is not None
     finally:
         assert await hass.config_entries.async_unload(entry.entry_id) is True
 
@@ -495,7 +501,7 @@ async def test_wave_a_tts_resolution_and_truncation_diagnostics(
             ]
             packed = camera_records(overflow_cams)
             assert len(packed) == CAMERAS_MAX_RECORDS
-            record_proto_truncation("cameras.summary", 2)
+            record_proto_truncation("cameras_catalog.summary", 2)
             max_ev = PROTOCOL_LIMITS["calendar_window_max_events"]
             pack_calendar_window_chunks(
                 [
@@ -511,10 +517,10 @@ async def test_wave_a_tts_resolution_and_truncation_diagnostics(
                 "2027-01-11",
             )
         stats = get_proto_truncation_stats()
-        assert stats["cameras.summary"] == 5
+        assert stats["cameras_catalog.summary"] == 5
         assert stats["calendar_window.events"] == 4
         diag = await async_get_config_entry_diagnostics(hass, entry)
-        assert diag["proto_truncated_records"]["cameras.summary"] == 5
+        assert diag["proto_truncated_records"]["cameras_catalog.summary"] == 5
         assert diag["proto_truncated_records"]["calendar_window.events"] == 4
     finally:
         hass.data.pop("assist_pipeline", None)

@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 from homeassistant.setup import async_setup_component
 
-from custom_components.latter.areas.telemetry import build_area_context_payload
+from custom_components.latter.areas.telemetry import build_area_telemetry_payload
 from custom_components.latter.const import (
     CONF_DEVICE_SLUG,
     CONF_ESPHOME_DEVICE_ID,
@@ -269,7 +269,7 @@ async def test_static_ibeacon_roaming_wake_sticky_hot_swap_and_ble_sleep_hold(
     tracker.last_packet_monotonic = t0 - 20.0
     tracker.reset_for_device_wake()
     assert tracker.current_area_id == "kitchen"  # Sticky before fresh BLE packet arrives!
-    area_state, area_attrs = build_area_context_payload(coord)
+    area_state, area_attrs = build_area_telemetry_payload(coord)
     assert area_state == "Kitchen"
     assert area_attrs["area_id"] == "kitchen"
 
@@ -494,7 +494,7 @@ async def test_coprocessor_ble_mac_persists_across_sleep_and_ble_radio_wake_grac
     await hass.async_block_till_done()
     assert tracker.is_away is False
     assert coord.is_device_away() is False
-    area_name, area_attrs = build_area_context_payload(coord)
+    area_name, area_attrs = build_area_telemetry_payload(coord)
     assert area_name == "Garage"
     assert area_attrs["area_id"] == "garage"
 
