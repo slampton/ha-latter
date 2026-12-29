@@ -19,10 +19,10 @@ from custom_components.latter.cameras.stream_hub import (
 from custom_components.latter.const import (
     CONF_ALARM_ENTITIES,
     CONF_SECURITY_PIN_HASH,
-    MIN_FIRMWARE_CORE_REV,
     RPC_AREA_ACTION,
     RPC_DEVICE_HELLO,
     RPC_DISPLAY_STATE,
+    SUPPORTED_PROTOCOL_REV,
 )
 from custom_components.latter.http.signing import UrlSigner
 from custom_components.latter.http.wallpaper_views import LatterWallpaperProxyView
@@ -40,6 +40,7 @@ from custom_components.latter.services.rpc_receiver import (
     ensure_rpc_event_excluded_from_recorder,
 )
 from tests.helpers import (
+    TEST_CORE_REV,
     fire_latter_rpc,
     flush_debouncers,
     get_service_calls,
@@ -83,7 +84,8 @@ async def test_wave5_b1_rpc_event_keys_unbound_lru_and_fallback_availability(
             "w": 466,
             "h": 466,
             "shape": "circle",
-            "core_rev": MIN_FIRMWARE_CORE_REV,
+            "core_rev": TEST_CORE_REV,
+            "proto_rev": SUPPORTED_PROTOCOL_REV,
             "minor": idx,
         }
         fire_latter_rpc(
@@ -144,12 +146,12 @@ async def test_wave5_b2_same_boot_delta_sync_vs_cold_boot(
             if c.service.endswith("_latter_push_v1")
         }
         assert {"area_telemetry", "device_media_urls", "device_runtime_config", "active_media", "weather_forecast", "device_prefs"} <= initial_domains
-        assert coord.pin_key_delivered is True
+        boot1_kid = coord.pin_session_key_id
+        assert len(boot1_kid) == 8
 
-        # Transient Wi-Fi drop + reconnect with SAME `boot_id` -> retains _last_pushed_proto, re-provisions PIN key only!
+        # Transient Wi-Fi drop + reconnect with SAME `boot_id` -> retains _last_pushed_proto AND keeps derived PIN key without any set_pin_key RPC!
         set_esphome_available(hass, coord.device_slug, False)
         await hass.async_block_till_done()
-        assert coord.pin_key_delivered is False
         calls.clear()
 
         set_esphome_available(hass, coord.device_slug, True)
@@ -176,10 +178,10 @@ async def test_wave5_b2_same_boot_delta_sync_vs_cold_boot(
             and str(c.data.get("command") or "").startswith("set_pin_key:")
         ]
         assert same_boot_pushes == []
-        assert len(same_boot_pin_keys) == 1
-        assert coord.pin_key_delivered is True
+        assert same_boot_pin_keys == []
+        assert coord.pin_session_key_id == boot1_kid
 
-        # New `boot_id` (`b007aa02`) forces full snapshot push of all domains
+        # New `boot_id` (`b007aa02`) forces full snapshot push of all domains and derives a fresh HKDF key_id
         calls.clear()
         fire_latter_rpc(
             hass,
@@ -202,6 +204,7 @@ async def test_wave5_b2_same_boot_delta_sync_vs_cold_boot(
             if c.service.endswith("_latter_push_v1")
         }
         assert {"area_telemetry", "device_media_urls", "device_runtime_config", "active_media", "weather_forecast", "device_prefs"} <= reboot_domains
+        assert coord.pin_session_key_id != boot1_kid
 
     assert await hass.config_entries.async_unload(entry.entry_id) is True
 
@@ -275,7 +278,7 @@ async def test_wave5_a7_a8_zero_seq_dirty_merge_and_client_ack_guard(
         boot_id="boot_zero_seq",
         manifest_raw=manifest_raw,
         prefs_seq=0,
-        dirty_prefs="night_brightness=42",
+        dirty_prefs=json.dumps({"night_brightness": 42}),
         client_seq=3,
     )
     assert coord.get_device_pref("night_brightness") == 42
@@ -289,22 +292,19 @@ async def test_wave5_a12_a13_transactional_pin_key_and_isolated_lockout(
     """Verify [A-12] transactional PIN provisioning and [A-13] per-Device lockout isolation & native alarm failures."""
     entry, sys_obj, coord = await setup_latter_hub(hass, with_device=True)
 
-    # [A-12] Provisioning while device command fails does NOT overwrite active key
-    prev_kid = coord.pin_session_key_id
-    prev_key = coord.pin_session_key_bytes
+    # [A-12] HKDF PIN session key fails closed when Noise PSK is absent and derives cleanly when present
+    esp_entry = hass.config_entries.async_get_entry(f"esp_entry_{coord.device_slug}")
+    assert esp_entry is not None
+    orig_data = dict(esp_entry.data)
+    hass.config_entries.async_update_entry(esp_entry, data={"device_name": coord.device_slug})
+    assert coord.refresh_pin_session_key() is False
+    assert coord.pin_session_key_id == ""
+    assert coord.pin_session_key_bytes == b""
 
-    def _fail_cmd(_call: Any) -> None:
-        raise HomeAssistantError("offline")
-
-    mock_service(hass, "esphome", f"{coord.device_slug}_latter_device_command", _fail_cmd)
-    assert await coord.async_provision_pin_session_key() is False
-    assert coord.pin_session_key_id == prev_kid
-    assert coord.pin_session_key_bytes == prev_key
-
-    mock_service(hass, "esphome", f"{coord.device_slug}_latter_device_command")
-    assert await coord.async_provision_pin_session_key() is True
-    assert coord.pin_session_key_id != prev_kid
-    assert coord.pin_key_delivered is True
+    hass.config_entries.async_update_entry(esp_entry, data=orig_data)
+    assert coord.refresh_pin_session_key() is True
+    assert len(coord.pin_session_key_id) == 8
+    assert len(coord.pin_session_key_bytes) == 32
 
     # [A-13] Per-Device PIN failure does NOT increment System lockout tracker
     coord.update_device_config(

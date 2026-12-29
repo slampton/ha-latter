@@ -26,7 +26,6 @@ from .media.playback import (
 from .protocol_codec import (
     REMOTE_LABEL_MAX,
     REMOTE_MAX_RECORDS,
-    ProtoRecords,
     format_proto_volume_field,
     ha_value,
     remote_meta_records,
@@ -646,7 +645,7 @@ def build_remote_catalog_payload(
                 }
             )
     populated_count = len(slot_rows)
-    slots_meta = remote_meta_records(slot_rows) if populated_count else ProtoRecords()
+    slots_meta = remote_meta_records(slot_rows) if populated_count else []
     cat_rev, cat_frames = coordinator.pack_remote_catalog_frames(slots_meta)
     state_str = (slot_rows[0]["label"] or None) if populated_count else None
     attrs: dict[str, Any] = {

@@ -73,7 +73,6 @@ from custom_components.latter.const import (
     DEFAULT_SCREENSAVER_CYCLE_MINUTES,
     DEFAULT_TOOLS_ITEMS,
     DOMAIN,
-    MIN_FIRMWARE_CORE_REV,
 )
 from custom_components.latter.coordinator.area_follow import LatterAreaFollowController
 from custom_components.latter.coordinator.core import (
@@ -759,7 +758,7 @@ async def test_area_ble_registry_sync_rename_and_reconnect_flows(
         {
             "w": 466,
             "h": 466,
-            "core_rev": MIN_FIRMWARE_CORE_REV,
+            "core_rev": 2026122803,
             "reset": "panic",
             "crash": 1,
             "rollback": 1,
@@ -776,7 +775,7 @@ async def test_area_ble_registry_sync_rename_and_reconnect_flows(
         {
             "w": 466,
             "h": 466,
-            "core_rev": MIN_FIRMWARE_CORE_REV,
+            "core_rev": 2026122803,
             "reset": "power-on",
             "crash": 0,
             "rollback": 0,
@@ -830,7 +829,7 @@ async def test_telemetry_prefs_timer_commands_proto_transport_and_target_matchin
     manifest_raw = json.dumps(coord.hardware_manifest)
 
     # 1) PIN session key guard for BLE tag + grid capability trait resolution & shortcuts cache invalidation
-    assert await ble_coord.async_provision_pin_session_key() is False
+    assert ble_coord.refresh_pin_session_key() is False
     assert (ble_coord.screen_width, ble_coord.screen_height, ble_coord.screen_corner_r) == (0, 0, 0)
     assert (ble_coord.grid_cols, ble_coord.grid_rows) == (2, 3)
 
@@ -860,7 +859,7 @@ async def test_telemetry_prefs_timer_commands_proto_transport_and_target_matchin
     assert coord.pinned_page_titles == {"0": "Deck"}
     rev_after, frames_after = coord.get_shortcuts_payload()
     assert rev_after == rev_before + 1
-    assert frames_after[0].split("\x1f")[8] == "0|Deck"
+    assert json.loads(frames_after[0])["d"]["pinned_page_titles"] == {"0": "Deck"}
 
     # 2) `apply_display_state` & `_resolve_next_display_power` edge inputs
     coord.display_power_state = 0
@@ -896,7 +895,7 @@ async def test_telemetry_prefs_timer_commands_proto_transport_and_target_matchin
         boot_id="boot_ble_flip",
         manifest_raw=manifest_raw,
         prefs_seq=6,
-        dirty_prefs="ble_beacon_enabled=0",
+        dirty_prefs=json.dumps({"ble_beacon_enabled": 0}),
     )
     assert coord.native_ble_tracking_enabled is False
     assert coord.ble_tracker is None
@@ -967,9 +966,9 @@ async def test_telemetry_prefs_timer_commands_proto_transport_and_target_matchin
     mock_service(hass, "esphome", f"{slug}_latter_device_command", handler=_raise_cmd)
     assert await coord.async_send_device_command("find_my", raise_if_offline=False) is False
     with pytest.raises(HomeAssistantError) as err_info:
-        await coord.async_send_device_command("set_pin_key:kid:deadbeef", raise_if_offline=True)
+        await coord.async_send_device_command("find_my", raise_if_offline=True)
     assert err_info.value.translation_placeholders is not None
-    assert err_info.value.translation_placeholders["command"] == "set_pin_key"
+    assert err_info.value.translation_placeholders["command"] == "find_my"
     mock_service(hass, "esphome", f"{slug}_latter_device_command")
 
     rst_ent = f"button.{slug}_actions_restart_device"

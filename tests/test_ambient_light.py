@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import timedelta
+import json
 from typing import Any
 
 from homeassistant.const import EntityCategory
@@ -237,9 +238,9 @@ async def test_area_ambient_light_wire_packing_and_studio_command(
     coord.async_set_active_area("living_room")
     coord.cached_area_telemetry_payload = None
     _state, area_attrs = coord.get_area_telemetry_payload()
-    wire = area_attrs["payload"].split("\x1f")
-    assert len(wire) == 14
-    assert wire[13] == f"{amb['ambient_pct']}|5.6"
+    wire_d = json.loads(area_attrs["payload"])["d"]
+    assert wire_d["area_id"] == "living_room"
+    assert wire_d["area_ambient_light"] == f"{amb['ambient_pct']}|5.6"
 
     # Update per-Area calibration via Studio WebSocket command and confirm immediate refresh
     conn = make_ws_connection(hass)
@@ -262,8 +263,8 @@ async def test_area_ambient_light_wire_packing_and_studio_command(
     saved_cfg = get_global_config(hass)[CONF_AREA_ILLUMINANCE_CONFIG]
     assert saved_cfg["living_room"]["bright_lux"] == 35.0
     _state2, area_attrs2 = coord.get_area_telemetry_payload()
-    wire2 = area_attrs2["payload"].split("\x1f")
-    assert wire2[13] == f"{normalize_ambient_lux(5.6, 0.0, 35.0)}|5.6"
+    wire2_d = json.loads(area_attrs2["payload"])["d"]
+    assert wire2_d["area_ambient_light"] == f"{normalize_ambient_lux(5.6, 0.0, 35.0)}|5.6"
 
     # Disabling the Area sensor clears wire field 13 cleanly (empty string, zero placeholders)
     res2 = await call_ws(
@@ -277,7 +278,7 @@ async def test_area_ambient_light_wire_packing_and_studio_command(
     )
     assert res2["success"] is True
     _state3, area_attrs3 = coord.get_area_telemetry_payload()
-    assert area_attrs3["payload"].split("\x1f")[13] == ""
+    assert json.loads(area_attrs3["payload"])["d"].get("area_ambient_light", "") == ""
     assert await hass.config_entries.async_unload(entry.entry_id) is True
 
 

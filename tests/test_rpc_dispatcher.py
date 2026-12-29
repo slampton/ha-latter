@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from datetime import timedelta
+import json
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntryState
@@ -165,14 +166,15 @@ async def test_rpc_event_dispatch_dedup_and_target_pinning(
     slot_pushes = [
         c for c in calls if c.domain == "esphome" and c.service == "pocket_assistant_latter_set_slots"
     ]
-    assert slot_pushes and "#3388FF\x1f3200" in str(slot_pushes[-1].data.get("slots", ""))
+    assert slot_pushes
+    pushed_slots = json.loads(str(slot_pushes[-1].data.get("slots", "[]")))
+    assert any(s.get("col") == "#3388FF" and s.get("k") == 3200 for s in pushed_slots)
 
-    # 4. Disconnect retains `_last_pushed_proto` (same-boot delta sync) and clears `pin_key_delivered`;
+    # 4. Disconnect retains `_last_pushed_proto` (same-boot delta sync);
     # silent reconnect fallback (no device_hello) clears push cache and republishes all Protocol v1 domains
     before_reconnect_idx = len(calls)
     set_esphome_available(hass, "pocket_assistant", False)
     await hass.async_block_till_done()
-    assert coord_a.pin_key_delivered is False
 
     # Pushing while unavailable is skipped cleanly without calling ESPHome services
     push_count_offline = len(calls)

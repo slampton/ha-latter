@@ -12,6 +12,7 @@ from custom_components.latter import (
     backup,
     const as latter_const,
     protocol_policy,
+    protocol_shortcuts,
     protocol_specs,
 )
 from custom_components.latter.groups import (
@@ -26,7 +27,9 @@ from tests.conftest import LATTER_DIR, REPO_ROOT, read_py_tree
 
 FRONTEND_SRC_DIR = REPO_ROOT / "frontend_src" / "src"
 
-activity_policy = SimpleNamespace(**(vars(protocol_specs) | vars(protocol_policy)))
+activity_policy = SimpleNamespace(
+    **(vars(protocol_specs) | vars(protocol_policy) | vars(protocol_shortcuts))
+)
 groups = SimpleNamespace(**(vars(device_groups) | vars(entity_sections)))
 catalog_gate = scope
 
@@ -663,8 +666,8 @@ class TestActivityCard(unittest.TestCase):
         self.assertIn("DEFAULT_ACTIVITY_CARD: Final = True\n", const_src)
         self.assertEqual(latter_const.DEFAULT_ACTIVITY_SOURCES, protocol["defaults"]["activity_sources"])
         fields = {f["name"]: f for f in protocol["domains"]["device_runtime_config"]["fields"]}
-        self.assertEqual((fields["activity_card"]["index"], fields["activity_card"]["type"]), (4, "bool"))
-        self.assertEqual((fields["activity_sources"]["index"], fields["activity_sources"]["type"]), (5, "csv"))
+        self.assertEqual(fields["activity_card"]["type"], "bool")
+        self.assertEqual(fields["activity_sources"]["type"], "csv")
         self.assertIn("activity_card", settings.DEVICE_BOOL_KEYS)
         self.assertIn("activity_sources", settings.DEVICE_TEXT_KEYS)
         self.assertNotIn(

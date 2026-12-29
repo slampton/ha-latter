@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from types import SimpleNamespace
 from typing import Any
 
@@ -12,7 +13,6 @@ import pytest
 
 from custom_components.latter.const import RPC_MUSIC_BROWSE
 from custom_components.latter.media import browse as ma_browse
-from custom_components.latter.protocol_codec import FIELD_SEP, RECORD_SEP
 from tests.helpers import (
     add_mock_entry,
     mock_service,
@@ -246,28 +246,23 @@ async def test_active_queue_fetches_player_queue_items_when_get_queue_items_is_i
     assert pushed_slots[0]["mode"] == "active_queue"
     assert pushed_slots[0]["page"] == 1
     assert pushed_slots[0]["total_pages"] == 3
-    rows = pushed_slots[0]["slots"].split(RECORD_SEP)
+    rows = json.loads(pushed_slots[0]["slots"])
     assert len(rows) == 5
-    cols_0 = rows[0].split(FIELD_SEP)
-    cols_2 = rows[2].split(FIELD_SEP)
-    assert cols_0 == [
-        "Track 0 — Artist 0",
-        "library://track/100",
-        "track",
-        "0",
-        "-1",
-        "q_item_0",
-        "0",
-    ]
-    assert cols_2 == [
-        "Track 2 — Artist 2",
-        "library://track/102",
-        "track",
-        "1",
-        "-1",
-        "q_item_2",
-        "1",
-    ]
+    assert rows[0] == {
+        "n": "Track 0 — Artist 0",
+        "id": "library://track/100",
+        "t": "track",
+        "a": 0,
+        "qid": "q_item_0",
+    }
+    assert rows[2] == {
+        "n": "Track 2 — Artist 2",
+        "id": "library://track/102",
+        "t": "track",
+        "a": 1,
+        "qid": "q_item_2",
+        "cur": 1,
+    }
 
     assert await hass.config_entries.async_unload(entry.entry_id) is True
 
@@ -377,9 +372,7 @@ async def test_active_queue_graceful_fallback_and_offset_pagination(
     assert fetch_log == [("media_player.ma_pocket", 50, 55)]
     assert pushed_p12[0]["page"] == 12
     assert pushed_p12[0]["total_pages"] == 15
-    p12_names = [
-        r.split(FIELD_SEP)[0] for r in pushed_p12[0]["slots"].split(RECORD_SEP)
-    ]
+    p12_names = [r["n"] for r in json.loads(pushed_p12[0]["slots"])]
     assert p12_names == [f"Song {i} — Band" for i in range(55, 60)]
 
     assert await hass.config_entries.async_unload(entry.entry_id) is True

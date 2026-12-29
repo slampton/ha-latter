@@ -60,10 +60,10 @@ def _make_jpeg_bytes(w: int = 64, h: int = 64) -> bytes:
     return buf.getvalue()
 
 
-def _make_get_request(url: str) -> Any:
+def _make_get_request(url: str, *, remote: str | None = "127.0.0.1") -> Any:
     parsed = urlsplit(url)
     query = {k: v[0] for k, v in parse_qs(parsed.query, keep_blank_values=True).items()}
-    return SimpleNamespace(query=query, headers={})
+    return SimpleNamespace(query=query, headers={}, remote=remote)
 
 
 class _MockContent:

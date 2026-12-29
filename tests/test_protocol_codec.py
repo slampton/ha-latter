@@ -1,4 +1,4 @@
-"""Unit tests for Protocol v1 schema parity, DomainPayloadPacker, ProtoRecords builders, and absent values."""
+"""Unit tests for Protocol v1 schema parity, DomainPayloadPacker, compact JSON builders, and absent values."""
 
 from __future__ import annotations
 
@@ -6,13 +6,16 @@ import json
 from typing import Any
 import unittest
 
-from custom_components.latter import protocol_codec as _PAYLOADS_MOD, protocol_policy
+from custom_components.latter import (
+    protocol_codec as _PAYLOADS_MOD,
+    protocol_shortcuts,
+)
 from tests.conftest import LATTER_DIR, REPO_ROOT, read_py_tree
 
 HA_PROTO_JSON = LATTER_DIR / "protocol_v1.json"
 CORE_PROTO_JSON = REPO_ROOT.parent / "esphome-latter-core" / "protocol" / "latter_v1.json"
 DomainPayloadPacker = _PAYLOADS_MOD.DomainPayloadPacker
-sanitize_proto_field = _PAYLOADS_MOD.sanitize_proto_field
+clean_proto_text = _PAYLOADS_MOD.clean_proto_text
 
 
 class TestProtocolV1Contract(unittest.TestCase):
@@ -59,31 +62,30 @@ class TestProtocolV1Contract(unittest.TestCase):
                 expected_len,
                 f"Domain {dom_name} expected {expected_len} fields, got {len(fields)}",
             )
-            indices = [f["index"] for f in fields]
-            self.assertEqual(
-                indices,
-                list(range(3, 3 + expected_len)),
-                f"Domain {dom_name} has non-contiguous indices: {indices}",
-            )
+            names = [f["name"] for f in fields]
+            enums = [f["cpp_enum"] for f in fields]
+            self.assertEqual(len(set(names)), expected_len)
+            self.assertEqual(len(set(enums)), expected_len)
+            self.assertTrue(all("index" not in f for f in fields))
 
-    def test_content_hashed_revision_and_delimiters(self) -> None:
-        """Unchanged domain content must not bump rev; delimiter characters must be sanitized."""
+    def test_content_hashed_revision_and_json_envelope(self) -> None:
+        """Unchanged domain content must not bump rev; control characters must be sanitized in JSON."""
         packer = DomainPayloadPacker(epoch=1761900000)
-        self.assertEqual(sanitize_proto_field("a\x1fb\nc"), "a b c")
+        self.assertEqual(clean_proto_text("a\x1fb\nc"), "a b c")
         for dom_name, dom_spec in self.schema["domains"].items():
             field_count = len(dom_spec["fields"])
             sample_fields = [f"val_{i}\x1finjected\nline" for i in range(field_count)]
             rev1, packed1 = packer.pack(dom_name, *sample_fields)
             self.assertEqual(rev1, 1)
-            tokens = packed1.split("\x1f")
+            env = json.loads(packed1)
+            self.assertEqual(env["v"], 1)
+            self.assertEqual(env["e"], 1761900000)
+            self.assertEqual(env["r"], 1)
             self.assertEqual(
-                len(tokens),
-                3 + field_count,
-                f"Domain {dom_name} packed token count mismatch",
+                len(env["d"]),
+                field_count,
+                f"Domain {dom_name} packed field count mismatch",
             )
-            self.assertEqual(tokens[0], "v1")
-            self.assertEqual(tokens[1], "1761900000")
-            self.assertEqual(tokens[2], "1")
 
             # Identical content -> rev stays 1
             rev2, packed2 = packer.pack(dom_name, *sample_fields)
@@ -114,18 +116,18 @@ class TestProtocolV1Contract(unittest.TestCase):
         )
         self.assertEqual(rev_after_reset, 3)
 
-    def test_lyrics_track_key_escapes_wire_delimiters(self) -> None:
-        """Lyrics track_key escapes `\\`, `|`, and `;` symmetrically with firmware `build_music_track_key()`."""
+    def test_lyrics_track_key_json_encoding(self) -> None:
+        """Lyrics track_key emits compact JSON `[title, artist]` symmetrically with firmware `build_music_track_key()`."""
         from custom_components.latter.media.lyrics import build_lyrics_track_key
 
         self.assertEqual(build_lyrics_track_key("", "Artist"), "")
         self.assertEqual(
             build_lyrics_track_key("Would?", "Alice In Chains"),
-            "Would?|Alice In Chains",
+            '["Would?","Alice In Chains"]',
         )
         self.assertEqual(
-            build_lyrics_track_key("Part 1 | Part 2; C\\D", "A | B"),
-            "Part 1 \\p Part 2\\s C\\\\D|A \\p B",
+            json.loads(build_lyrics_track_key("Part 1 | Part 2; C\\D", 'A "B"')),
+            ["Part 1 | Part 2; C\\D", 'A "B"'],
         )
 
     def test_show_notification_includes_alert_id(self) -> None:
@@ -153,11 +155,10 @@ class TestCalendarAgendaRecords(unittest.TestCase):
 
     def test_spec_names_the_record_layout(self) -> None:
         spec = json.loads(HA_PROTO_JSON.read_text(encoding="utf-8"))
-        self.assertEqual(spec["record_separator"], self.p.RECORD_SEP)
-        self.assertEqual(spec["separator"], self.p.FIELD_SEP)
+        self.assertEqual(spec["wire_encoding"], "json")
+        self.assertGreaterEqual(int(spec["protocol_rev"]), 1)
         summary = spec["domains"]["calendar_agenda"]["fields"][0]
-        self.assertEqual((summary["name"], summary["type"]), ("summary", "records"))
-        self.assertIn("time|title|location|all_day", summary["description"])
+        self.assertEqual((summary["name"], summary["type"]), ("summary", "array"))
 
     def test_time_labels(self) -> None:
         label = self.p.calendar_time_label
@@ -181,58 +182,45 @@ class TestCalendarAgendaRecords(unittest.TestCase):
         ]
         records = self.p.calendar_agenda_records(events, self.today)
         self.assertEqual(
-            list(records),
-            [("TODAY 14:30", "Dentist", "12 Main St", "0"), ("TOM ALL DAY", "Trip", "", "1")],
+            records,
+            [
+                {"t": "TODAY 14:30", "ti": "Dentist", "l": "12 Main St", "ad": 0},
+                {"t": "TOM ALL DAY", "ti": "Trip", "l": "", "ad": 1},
+            ],
         )
-        _rev, packed = DomainPayloadPacker(epoch=7).pack("calendar_agenda", records, 2, "TODAY 14:30: Dentist", "")
-        fields = packed.split("\x1f")
-        self.assertEqual(len(fields), 7)
-        self.assertEqual(fields[3], "TODAY 14:30|Dentist|12 Main St|0\x1eTOM ALL DAY|Trip||1")
-        self.assertEqual([r.split("|") for r in fields[3].split("\x1e")], [list(r) for r in records])
-        self.assertEqual(fields[4:], ["2", "TODAY 14:30: Dentist", ""])
+        _rev, packed = DomainPayloadPacker(epoch=7).pack("calendar_agenda", records, 2, [], [])
+        env = json.loads(packed)
+        self.assertEqual(env["d"]["summary"], records)
+        self.assertEqual(env["d"]["count"], 2)
 
-    def test_no_events_is_an_empty_field(self) -> None:
+    def test_no_events_is_empty_list(self) -> None:
         records = self.p.calendar_agenda_records([], self.today)
-        _rev, packed = DomainPayloadPacker(epoch=7).pack("calendar_agenda", records, 0, "", "")
-        self.assertEqual(packed.split("\x1f")[3:], ["", "0", "", ""])
+        _rev, packed = DomainPayloadPacker(epoch=7).pack("calendar_agenda", records, 0, [], [])
+        env = json.loads(packed)
+        self.assertEqual(env["d"], {"count": 0})
 
-    def test_sanitizing_keeps_the_separators_out(self) -> None:
+    def test_sanitizing_strips_control_chars_and_preserves_punctuation(self) -> None:
         nasty = "A|B\\C;D\x1fE\x1eF\x1dG\nH\r\tI\x00J\u2028K  \u00a0 L"
-        clean = self.p.sanitize_proto_subfield(nasty)
-        self.assertEqual(clean, "A\\pB\\\\C\\sD E F G H I J K L")
-        self.assertEqual(self.p.unescape_proto_subfield(clean), "A|B\\C;D E F G H I J K L")
+        clean = self.p.clean_proto_text(nasty)
+        self.assertEqual(clean, "A|B\\C;D E F G H I J K L")
         records = self.p.calendar_agenda_records(
-            [self.ev(2026, 11, 8, 9, 0, summary=nasty, location=" Area | 2; B\\1\n")], self.today
+            [self.ev(2026, 11, 8, 9, 0, summary=nasty, location=' Area | 2; "B"\\1\n')], self.today
         )
-        title, location = records[0][1], records[0][2]
-        for sub in records[0]:
-            self.assertFalse(any(ch in sub for ch in "|;\x1f\x1e\x1d\n\r\t\x00"), repr(sub))
-        self.assertEqual(location, "Area \\p 2\\s B\\\\1")
-        self.assertEqual(self.p.unescape_proto_subfield(location), "Area | 2; B\\1")
-        self.assertTrue(title.startswith("A\\pB\\\\C\\sD E F"))
-        packed = DomainPayloadPacker(epoch=7).pack("calendar_agenda", records, 1, nasty, "")[1]
-        self.assertEqual(len(packed.split("\x1f")), 7)
-        # Pre-sanitized ProtoRecords must NOT be double-escaped when packed!
-        self.assertEqual(packed.split("\x1f")[3].count("|"), 3)
-        self.assertIn("Area \\p 2\\s B\\\\1", packed.split("\x1f")[3])
-        self.assertNotIn("Area \\\\p", packed.split("\x1f")[3])
+        self.assertEqual(records[0]["l"], 'Area | 2; "B"\\1')
+        packed = DomainPayloadPacker(epoch=7).pack("calendar_agenda", records, 1, [], [])[1]
+        env = json.loads(packed)
+        self.assertEqual(env["d"]["summary"][0]["l"], 'Area | 2; "B"\\1')
 
-    def test_sanitize_proto_subfield_ascii_fast_path_parity(self) -> None:
-        """ASCII fast path must strip every ASCII control char (0x00-0x1F, 0x7F) identically to Unicode path."""
+    def test_clean_proto_text_ascii_and_unicode_parity(self) -> None:
+        """Control chars (0x00-0x1F, 0x7F) and Unicode separators collapse to single spaces."""
         all_ctrl = "".join(chr(c) for c in range(0x20)) + "\x7f"
-        ascii_in = f"Hello{all_ctrl}World|a;b\\c"
         self.assertEqual(
-            self.p.sanitize_proto_subfield(ascii_in),
-            "Hello World\\pa\\sb\\\\c",
+            self.p.clean_proto_text(f"Hello{all_ctrl}World|a;b\\c"),
+            "Hello World|a;b\\c",
         )
-        # Verify mixed Unicode separators (\u2028, \u2029, \u00a0) + non-ASCII stay intact on slow path
         unicode_in = "Café\u2028Line\u2029Two\u00a0|ok;yes\\no\x07end"
         self.assertEqual(
-            self.p.sanitize_proto_subfield(unicode_in),
-            "Café Line Two \\pok\\syes\\\\no end",
-        )
-        self.assertEqual(
-            self.p.unescape_proto_subfield(self.p.sanitize_proto_subfield(unicode_in)),
+            self.p.clean_proto_text(unicode_in),
             "Café Line Two |ok;yes\\no end",
         )
 
@@ -243,56 +231,51 @@ class TestCalendarAgendaRecords(unittest.TestCase):
         records = self.p.calendar_agenda_records(events, self.today)
         self.assertEqual(len(records), self.p.CALENDAR_MAX_RECORDS)
         self.assertEqual(self.p.CALENDAR_MAX_RECORDS, 5)
-        for time_label, title, location, all_day in records:
-            self.assertLessEqual(len(time_label), self.p.CALENDAR_TIME_MAX)
-            self.assertEqual(len(title), self.p.CALENDAR_TITLE_MAX)
-            self.assertEqual(len(location), self.p.CALENDAR_LOCATION_MAX)
-            self.assertIn(all_day, ("0", "1"))
+        for rec in records:
+            self.assertLessEqual(len(rec["t"]), self.p.CALENDAR_TIME_MAX)
+            self.assertEqual(len(rec["ti"]), self.p.CALENDAR_TITLE_MAX)
+            self.assertEqual(len(rec["l"]), self.p.CALENDAR_LOCATION_MAX)
+            self.assertIn(rec["ad"], (0, 1))
         # Cutting never leaves trailing whitespace.
-        self.assertEqual(self.p.sanitize_proto_subfield("abc def", 4), "abc")
+        self.assertEqual(self.p.clean_proto_text("abc def", 4), "abc")
 
     def test_rev_is_deterministic(self) -> None:
         events = [self.ev(2026, 11, 8, 9, 0, summary="Standup"), self.ev(2026, 11, 10, 12, 0, summary="Lunch")]
         a = DomainPayloadPacker(epoch=7)
         b = DomainPayloadPacker(epoch=7)
-        r1 = a.pack("calendar_agenda", self.p.calendar_agenda_records(events, self.today), 2, "x", "")
-        r2 = a.pack("calendar_agenda", self.p.calendar_agenda_records(list(events), self.today), 2, "x", "")
-        r3 = b.pack("calendar_agenda", self.p.calendar_agenda_records(events, self.today), 2, "x", "")
+        r1 = a.pack("calendar_agenda", self.p.calendar_agenda_records(events, self.today), 2, [], [])
+        r2 = a.pack("calendar_agenda", self.p.calendar_agenda_records(list(events), self.today), 2, [], [])
+        r3 = b.pack("calendar_agenda", self.p.calendar_agenda_records(events, self.today), 2, [], [])
         self.assertEqual(r1, r2)
         self.assertEqual(r1, r3)
-        r4 = a.pack("calendar_agenda", self.p.calendar_agenda_records(events[:1], self.today), 1, "x", "")
+        r4 = a.pack("calendar_agenda", self.p.calendar_agenda_records(events[:1], self.today), 1, [], [])
         self.assertEqual(r4[0], r1[0] + 1)
 
-    def test_plain_lists_are_not_records(self) -> None:
-        # Only an explicit ProtoRecords is encoded as records; a plain string keeps the old field sanitizing.
-        self.assertEqual(sanitize_proto_field("a\x1eb"), "a b")
-        self.assertEqual(sanitize_proto_field(self.p.ProtoRecords([("a", "b"), ("c", "d")])), "a|b\x1ec|d")
+    def test_clean_proto_text_strips_control_chars(self) -> None:
+        self.assertEqual(clean_proto_text("a\x1eb"), "a b")
 
 
-class TestRecordsFields(unittest.TestCase):
-    """Every "records" field: 0x1E between records, '|' between subfields, the spec's subfield order."""
+class TestStructuredJsonFields(unittest.TestCase):
+    """Every array/object field encodes as compact JSON with canonical short keys."""
 
     def setUp(self) -> None:
         self.p = _PAYLOADS_MOD
         self.spec = json.loads(HA_PROTO_JSON.read_text(encoding="utf-8"))
 
-    def layout(self, domain: str, field: str) -> list[str]:
-        """The subfield names a records field's spec description lists (the a|b|c token)."""
-        desc = next(f for f in self.spec["domains"][domain]["fields"] if f["name"] == field)["description"]
-        return next(tok for tok in desc.split() if "|" in tok).split("|")
-
-    def test_every_records_field_is_built_with_proto_records(self) -> None:
-        records_fields = {
+    def test_every_structured_field_uses_canonical_builders(self) -> None:
+        structured_fields = {
             (dom, f["name"])
             for dom, spec in self.spec["domains"].items()
             for f in spec["fields"]
-            if f["type"] == "records"
+            if f["type"] in ("array", "object")
         }
         self.assertEqual(
-            records_fields,
+            structured_fields,
             {
                 ("cameras_catalog", "cameras_summary"),
                 ("cameras_catalog", "doorbell_reply_phrases"),
+                ("device_runtime_config", "local_tz_info"),
+                ("device_runtime_config", "world_clocks_summary"),
                 ("home_hub_catalog", "broadcast_phrases"),
                 ("home_hub_catalog", "alarms_meta"),
                 ("home_hub_catalog", "thermostats_meta"),
@@ -343,10 +326,6 @@ class TestRecordsFields(unittest.TestCase):
         self.assertIn("pinned_page_title_records(", coord_src)
 
     def test_cameras(self) -> None:
-        self.assertEqual(
-            self.layout("cameras_catalog", "cameras_summary"),
-            ["entity_id", "name", "area_id", "caps", "unlock_entity"],
-        )
         recs = self.p.camera_records(
             [
                 {
@@ -360,17 +339,23 @@ class TestRecordsFields(unittest.TestCase):
             ]
         )
         self.assertEqual(
-            recs[0], ("camera.front", "Front \\p Door", "porch", "63", "lock.front_door")
+            recs[0],
+            {
+                "id": "camera.front",
+                "n": "Front | Door",
+                "a": "porch",
+                "c": 63,
+                "u": "lock.front_door",
+            },
         )
-        self.assertEqual(recs[1][1], "Y" * self.p.CAMERA_NAME_MAX)
-        self.assertEqual(recs[1][2], "")
-        self.assertEqual(recs[1][3], "1")
-        self.assertEqual(recs[1][4], "")
-        self.assertEqual(self.p.encode_proto_records(recs).count("\x1e"), 1)
+        self.assertEqual(recs[1]["n"], "Y" * self.p.CAMERA_NAME_MAX)
+        self.assertEqual(recs[1]["a"], "")
+        self.assertEqual(recs[1]["c"], 1)
+        self.assertNotIn("u", recs[1])
         many = [{"entity_id": f"camera.c{i}", "name": "c", "area_id": "", "caps": 0} for i in range(70)]
         self.assertEqual(len(self.p.camera_records(many)), self.p.CAMERAS_MAX_RECORDS)
         self.assertEqual(self.p.CAMERAS_MAX_RECORDS, 64)
-        self.assertEqual(self.p.encode_proto_records(self.p.camera_records([])), "")
+        self.assertEqual(self.p.camera_records([]), [])
 
     def test_broadcast_phrases(self) -> None:
         recs = self.p.broadcast_phrase_records(
@@ -383,85 +368,56 @@ class TestRecordsFields(unittest.TestCase):
             ]
         )
         self.assertEqual(
-            list(recs),
-            [("Dinner is ready",), ("Come upstairs",), ("A" * self.p.BROADCAST_PHRASE_MAX_LEN,)],
+            recs,
+            ["Dinner is ready", "Come upstairs", "A" * self.p.BROADCAST_PHRASE_MAX_LEN],
         )
         self.assertEqual(
             len(self.p.broadcast_phrase_records([f"Phrase {i}" for i in range(40)])),
             self.p.BROADCAST_PHRASES_MAX_RECORDS,
         )
         self.assertEqual(self.p.BROADCAST_PHRASES_MAX_RECORDS, 32)
-        self.assertEqual(self.p.encode_proto_records(self.p.broadcast_phrase_records([])), "")
+        self.assertEqual(self.p.broadcast_phrase_records([]), [])
 
     def test_home_hub_and_area_climate_records(self) -> None:
-        self.assertEqual(
-            self.layout("home_hub_catalog", "alarms_meta"),
-            ["entity_id", "name", "area_id", "caps"],
-        )
-        self.assertEqual(
-            self.layout("home_hub_catalog", "thermostats_meta"),
-            ["entity_id", "name", "area_id", "caps"],
-        )
-        self.assertEqual(
-            self.layout("home_hub_catalog", "locks_meta"),
-            ["entity_id", "name", "area_id"],
-        )
-        self.assertEqual(
-            self.layout("home_hub_catalog", "garages_meta"),
-            ["entity_id", "name", "area_id"],
-        )
-        self.assertEqual(
-            self.layout("home_hub_catalog", "vacuums_meta"),
-            ["entity_id", "name", "area_id", "caps"],
-        )
-        self.assertEqual(
-            self.layout("home_hub_live", "thermostats_state"),
-            ["state", "target_temp", "current_temp"],
-        )
-        self.assertEqual(
-            self.layout("area_telemetry", "area_climates_summary"),
-            ["entity_id", "name", "state", "target_temp", "current_temp", "caps"],
-        )
         alarms_meta = self.p.alarm_meta_records(
             [{"entity_id": "alarm_control_panel.home", "name": "Home | Main", "area_id": "entry", "caps": 13}]
         )
-        self.assertEqual(list(alarms_meta), [("alarm_control_panel.home", "Home \\p Main", "entry", "13")])
+        self.assertEqual(alarms_meta, [{"id": "alarm_control_panel.home", "n": "Home | Main", "a": "entry", "c": 13}])
         alarms_state = self.p.alarm_state_records([{"state": "armed_home"}])
-        self.assertEqual(list(alarms_state), [("armed_home",)])
+        self.assertEqual(alarms_state, ["armed_home"])
         therms_meta = self.p.thermostat_meta_records(
             [{"entity_id": "climate.main", "name": "Main|Zone", "area_id": "living", "caps": 7}]
         )
-        self.assertEqual(list(therms_meta), [("climate.main", "Main\\pZone", "living", "7")])
+        self.assertEqual(therms_meta, [{"id": "climate.main", "n": "Main|Zone", "a": "living", "c": 7}])
         therms_state = self.p.thermostat_state_records(
             [{"state": "heat", "target_temp": 72, "current_temp": 70.5}]
         )
-        self.assertEqual(list(therms_state), [("heat", "72", "70.5")])
+        self.assertEqual(therms_state, [{"s": "heat", "t": 72, "c": 70.5}])
         locks_meta = self.p.entry_meta_records(
             [{"entity_id": "lock.front", "name": "Front Door", "area_id": "entry"}],
             max_records=self.p.LOCKS_MAX_RECORDS,
         )
-        self.assertEqual(list(locks_meta), [("lock.front", "Front Door", "entry")])
+        self.assertEqual(locks_meta, [{"id": "lock.front", "n": "Front Door", "a": "entry"}])
         locks_state = self.p.entry_state_records(
             [{"state": "locked"}],
             max_records=self.p.LOCKS_MAX_RECORDS,
         )
-        self.assertEqual(list(locks_state), [("locked",)])
+        self.assertEqual(locks_state, ["locked"])
         vacs_meta = self.p.vacuum_meta_records(
             [{"entity_id": "vacuum.main", "name": "Downstairs Vac", "area_id": "living", "caps": 7}]
         )
-        self.assertEqual(list(vacs_meta), [("vacuum.main", "Downstairs Vac", "living", "7")])
+        self.assertEqual(vacs_meta, [{"id": "vacuum.main", "n": "Downstairs Vac", "a": "living", "c": 7}])
         vacs_state = self.p.vacuum_state_records([{"state": "docked"}])
-        self.assertEqual(list(vacs_state), [("docked",)])
+        self.assertEqual(vacs_state, ["docked"])
         climates = self.p.area_climate_records(
             [{"entity_id": "climate.office", "name": "Office Split", "state": "cool", "target_temp": 70, "current_temp": 73.2, "caps": 15}]
         )
-        self.assertEqual(list(climates), [("climate.office", "Office Split", "cool", "70", "73.2", "15")])
+        self.assertEqual(
+            climates,
+            [{"id": "climate.office", "n": "Office Split", "s": "cool", "t": 70, "c": 73.2, "caps": 15}],
+        )
 
     def test_remote_slots(self) -> None:
-        self.assertEqual(
-            self.layout("remote_catalog", "slots_meta"),
-            ["index", "label", "entity_id", "kind", "area_id"],
-        )
         recs = self.p.remote_meta_records(
             [
                 {"index": 1, "label": "Living TV", "entity_id": "remote.living_tv", "area_id": "living"},
@@ -469,61 +425,37 @@ class TestRecordsFields(unittest.TestCase):
             ]
         )
         self.assertEqual(
-            list(recs),
+            recs,
             [
-                ("1", "Living TV", "remote.living_tv", "remote", "living"),
-                ("3", "Bedroom Speaker", "media_player.bed", "media_player", ""),
+                {"i": 1, "n": "Living TV", "id": "remote.living_tv", "k": "remote", "a": "living"},
+                {"i": 3, "n": "Bedroom Speaker", "id": "media_player.bed", "k": "media_player", "a": ""},
             ],
         )
         with self.assertRaises(ValueError):
             self.p.remote_meta_records([{"index": 1, "label": "x", "entity_id": "switch.tv", "area_id": ""}])
 
     def test_forecast(self) -> None:
-        self.assertEqual(self.layout("weather_forecast", "forecast_5d"), ["day", "cond", "high", "low"])
         days = [
             {"day": "SUN", "condition": "partlycloudy", "high": 71.6, "low": 55.4},
             {"day": "MON", "condition": "rainy", "high": None, "low": 50},
         ] + [{"day": "TUE", "condition": "sunny", "high": 70, "low": 60}] * 6
         recs = self.p.forecast_records(days)
-        self.assertEqual(recs[0], ("SUN", "partlycloudy", "72", "55"))
-        self.assertEqual(recs[1], ("MON", "rainy", "", "50"))
+        self.assertEqual(recs[0], {"d": "SUN", "c": "partlycloudy", "h": 72, "l": 55})
+        self.assertEqual(recs[1], {"d": "MON", "c": "rainy", "l": 50})
         self.assertEqual(len(recs), self.p.FORECAST_MAX_RECORDS)
         packed = DomainPayloadPacker(epoch=9).pack(
             "weather_forecast", "sunny", 70, None, None, None, 72, 55, recs,
             "above_horizon", 42.5, 180.0, "2026-11-09T06:45:00Z", "2026-11-08T17:02:00Z", "waxing_gibbous", "F",
         )[1]
-        fields = packed.split("\x1f")
-        self.assertEqual(len(fields), 18)
-        self.assertEqual(fields[10].split("\x1e")[0], "SUN|partlycloudy|72|55")
-        self.assertEqual(fields[4:6], ["70", ""])
-        self.assertEqual(fields[11], "above_horizon")
-        self.assertEqual(fields[16], "waxing_gibbous")
-        self.assertEqual(fields[17], "F")
+        env = json.loads(packed)
+        self.assertEqual(env["d"]["forecast_5d"][0], {"d": "SUN", "c": "partlycloudy", "h": 72, "l": 55})
+        self.assertEqual((env["d"]["temperature"], env["d"].get("humidity")), (70, None))
+        self.assertEqual(env["d"]["sun_state"], "above_horizon")
+        self.assertEqual(env["d"]["moon_phase"], "waxing_gibbous")
+        self.assertEqual(env["d"]["temp_unit"], "F")
 
     def test_shortcuts(self) -> None:
-        expected_layout = [
-            "kind",
-            "target",
-            "action",
-            "label",
-            "icon",
-            "confirm",
-            "state",
-            "badge_style",
-            "accent",
-            "page",
-            "col",
-            "row",
-            "col_span",
-            "row_span",
-            "value_text",
-        ]
-        self.assertEqual(self.layout("shortcuts", "dock_items"), expected_layout)
-        self.assertEqual(self.layout("shortcuts", "pinned_items"), expected_layout)
-        self.assertEqual(
-            self.layout("shortcuts", "pinned_page_titles"), ["page_index", "title"]
-        )
-        recs = protocol_policy.shortcut_records(
+        recs = protocol_shortcuts.shortcut_records(
             [
                 {
                     "kind": "route",
@@ -563,19 +495,45 @@ class TestRecordsFields(unittest.TestCase):
             ]
         )
         self.assertEqual(
-            list(recs),
+            recs,
             [
-                ("route", "weather:moon", "", "Moon", "mdi:moon-waning-crescent", "0", "-1", "inverted", "primary", "", "", "", "", "", ""),
-                ("entity", "light.desk", "toggle", "Desk", "mdi:lamp", "1", "1", "", "orange", "1", "2", "0", "2", "3", "75%"),
-                ("route", "app:music", "", "Music", "", "0", "-1", "", "", "", "", "", "", "", ""),
+                {
+                    "k": "route",
+                    "t": "weather:moon",
+                    "l": "Moon",
+                    "i": "mdi:moon-waning-crescent",
+                    "bs": "inverted",
+                    "ac": "primary",
+                },
+                {
+                    "k": "entity",
+                    "t": "light.desk",
+                    "a": "toggle",
+                    "l": "Desk",
+                    "i": "mdi:lamp",
+                    "cf": 1,
+                    "s": 1,
+                    "ac": "orange",
+                    "v": "75%",
+                    "p": 1,
+                    "c": 2,
+                    "r": 0,
+                    "cs": 2,
+                    "rs": 3,
+                },
+                {
+                    "k": "route",
+                    "t": "app:music",
+                    "l": "Music",
+                },
             ],
         )
-        title_recs = protocol_policy.pinned_page_title_records(
+        title_recs = protocol_shortcuts.pinned_page_title_records(
             {"10": "Media | Zone", "2": "  Lighting  ", "0": "A" * 40, "3": "   "}
         )
         self.assertEqual(
-            list(title_recs),
-            [("0", "A" * 24), ("2", "Lighting"), ("10", "Media Zone")],
+            title_recs,
+            {"0": "A" * 24, "2": "Lighting", "10": "Media Zone"},
         )
 
     def test_records_revs_are_content_hashed(self) -> None:
@@ -594,20 +552,51 @@ class TestRecordsFields(unittest.TestCase):
         rev_vol, packed_vol = packer.pack(
             "remote_live", cat_rev1, 1, 1, "0", "Marantz AVR", 42, True, 15, 1, True
         )
-        tokens = packed_vol.split("\x1f")
-        self.assertEqual(len(tokens), 13)
-        self.assertEqual(tokens[2], str(rev_vol))
-        self.assertEqual(tokens[7:], ["Marantz AVR", "42", "1", "15", "1", "1"])
+        env_vol = json.loads(packed_vol)
+        self.assertEqual(env_vol["r"], rev_vol)
+        self.assertEqual(
+            (
+                env_vol["d"]["vol_target_name"],
+                env_vol["d"]["vol_pct"],
+                env_vol["d"]["vol_muted"],
+                env_vol["d"]["vol_caps"],
+                env_vol["d"]["remote_caps"],
+                env_vol["d"]["session_active"],
+            ),
+            ("Marantz AVR", 42, True, 15, 1, True),
+        )
 
         _, packed_unknown = packer.pack(
             "remote_live", cat_rev1, 1, 1, "0", "", None, False, 2, 0, False
         )
-        self.assertEqual(packed_unknown.split("\x1f")[7:], ["", "", "0", "2", "0", "0"])
+        env_unk = json.loads(packed_unknown)
+        self.assertEqual(
+            (
+                env_unk["d"].get("vol_target_name", ""),
+                env_unk["d"].get("vol_pct"),
+                env_unk["d"]["vol_muted"],
+                env_unk["d"]["vol_caps"],
+                env_unk["d"]["remote_caps"],
+                env_unk["d"]["session_active"],
+            ),
+            ("", None, False, 2, 0, False),
+        )
 
         _, packed_zero = packer.pack(
             "remote_live", cat_rev1, 1, 1, "0", "TV", 0, False, 13, 1, True
         )
-        self.assertEqual(packed_zero.split("\x1f")[7:], ["TV", "0", "0", "13", "1", "1"])
+        env_zero = json.loads(packed_zero)
+        self.assertEqual(
+            (
+                env_zero["d"]["vol_target_name"],
+                env_zero["d"]["vol_pct"],
+                env_zero["d"]["vol_muted"],
+                env_zero["d"]["vol_caps"],
+                env_zero["d"]["remote_caps"],
+                env_zero["d"]["session_active"],
+            ),
+            ("TV", 0, False, 13, 1, True),
+        )
 
 
 class TestAbsentValues(unittest.TestCase):
@@ -622,6 +611,7 @@ class TestAbsentValues(unittest.TestCase):
         "protocol_specs.py",
         "protocol_codec.py",
         "protocol_policy.py",
+        "protocol_shortcuts.py",
         "media",
     )
     FORBIDDEN = (
@@ -652,7 +642,7 @@ class TestAbsentValues(unittest.TestCase):
             self.assertEqual(ha_value(absent), "", repr(absent))
         for real in ("off", "locked", "disarmed", 0, 0.0, "None of these"):
             self.assertEqual(ha_value(real), real)
-        self.assertEqual(sanitize_proto_field(ha_value(None)), "")
+        self.assertEqual(clean_proto_text(ha_value(None)), "")
 
     def test_spec_states_the_rule(self) -> None:
         spec = json.loads(HA_PROTO_JSON.read_text(encoding="utf-8"))

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import json
 from types import SimpleNamespace
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
@@ -409,7 +410,7 @@ async def test_desk_720x720_native_album_art_dimensions_and_http_proxy(
 
     parsed = urlsplit(art_url)
     query_dict = {k: v[0] for k, v in parse_qs(parsed.query).items()}
-    req = SimpleNamespace(query=query_dict, headers={})
+    req = SimpleNamespace(query=query_dict, headers={}, remote="127.0.0.1")
     resp = await LatterArtworkTranscoderView(hass).get(req, coord.device_slug)
     assert resp.status == 200
     assert resp.content_type == "image/jpeg"
@@ -484,7 +485,7 @@ async def test_default_speaker_auto_open_persistence_listener_and_lyrics_push(
     coord.cached_media_payload = None
     _st, attrs = build_active_media_payload(coord)
     assert attrs["is_default_speaker"] is True
-    assert attrs["payload"].split("\x1f")[23] == "1"
+    assert json.loads(attrs["payload"])["d"]["is_default_speaker"] is True
 
     # 2. Idle non-default speaker resets back to configured default_speaker (not local_speaker)
     coord.active_speaker = other_spk
@@ -514,7 +515,7 @@ async def test_default_speaker_auto_open_persistence_listener_and_lyrics_push(
     coord.cached_media_payload = None
     _st2, attrs2 = build_active_media_payload(coord)
     assert attrs2["is_default_speaker"] is False
-    assert attrs2["payload"].split("\x1f")[23] == "0"
+    assert json.loads(attrs2["payload"])["d"]["is_default_speaker"] is False
 
     # Ephemeral TTS announcement on default speaker must NOT hijack active_speaker
     hass.states.async_set(
@@ -544,7 +545,7 @@ async def test_default_speaker_auto_open_persistence_listener_and_lyrics_push(
     )
     await hass.async_block_till_done()
     assert coord.active_speaker == desk_spk
-    assert pushed_lyrics == ["0:Time|Pink Floyd"]
+    assert pushed_lyrics == ['0:["Time","Pink Floyd"]']
 
     # 4. Track change on default speaker with music_auto_open == "Lyrics" pushes next track's lyrics
     #    while screen is awake or on screensaver (display_power_state != 2), but skips speech / dark / bedtime.
@@ -559,7 +560,7 @@ async def test_default_speaker_auto_open_persistence_listener_and_lyrics_push(
         },
     )
     await hass.async_block_till_done()
-    assert pushed_lyrics[-1] == "0:Money|Pink Floyd"
+    assert pushed_lyrics[-1] == '0:["Money","Pink Floyd"]'
 
     # Same-track state updates do not double-push lyrics (both auto-open & explicit watch)
     count_same = len(pushed_lyrics)
@@ -736,7 +737,7 @@ async def test_default_speaker_auto_open_persistence_listener_and_lyrics_push(
         },
     )
     await hass.async_block_till_done()
-    assert pushed_lyrics[-1] == "0:Breathe|Pink Floyd"
+    assert pushed_lyrics[-1] == '0:["Breathe","Pink Floyd"]'
     assert coord._lyrics_watch_expires_mono == prev_exp
 
     # Entering screensaver via display_state RPC clears lyrics_watch_active immediately

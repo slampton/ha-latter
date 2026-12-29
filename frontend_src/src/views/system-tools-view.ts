@@ -66,8 +66,10 @@ export function renderSystemToolsView(store: StudioStore): TemplateResult {
   const haVer = sysInfo?.ha_version || store.hass?.config?.version || store.t("common.unknown");
   const rawIntVer = sysInfo?.integration_version || data?.version || "";
   const intVer = rawIntVer ? `v${rawIntVer}` : store.t("common.unknown");
-  const coreRev = sysInfo?.min_firmware_core_rev
-    ? String(sysInfo.min_firmware_core_rev)
+  const protoRev = sysInfo?.supported_protocol_rev
+    ? sysInfo.min_protocol_rev && sysInfo.min_protocol_rev !== sysInfo.supported_protocol_rev
+      ? `v${sysInfo.min_protocol_rev}–v${sysInfo.supported_protocol_rev}`
+      : `v${sysInfo.supported_protocol_rev}`
     : store.t("common.unknown");
   const studioRev = `rev ${String(sysInfo?.studio_rev ?? STUDIO_REV)}`;
 
@@ -643,8 +645,8 @@ export function renderSystemToolsView(store: StudioStore): TemplateResult {
                 <strong>${intVer}</strong>
               </div>
               <div class="kv-row">
-                <span>${store.t("support.core_rev")}</span>
-                <strong>${coreRev}</strong>
+                <span>${store.t("support.protocol_rev")}</span>
+                <strong>${protoRev}</strong>
               </div>
               <div class="kv-row">
                 <span>${store.t("support.studio_rev")}</span>

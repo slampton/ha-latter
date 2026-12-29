@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from types import SimpleNamespace
 from typing import Any
 
@@ -12,7 +13,6 @@ import pytest
 
 from custom_components.latter.const import RPC_MUSIC_BROWSE
 from custom_components.latter.media import browse as ma_browse, lyrics as ma_lyrics
-from custom_components.latter.protocol_codec import FIELD_SEP, RECORD_SEP
 from custom_components.latter.services.rpc_slots import async_push_browse_slots
 from tests.helpers import (
     add_mock_entry,
@@ -306,7 +306,7 @@ async def test_lyrics_fetch_local_ma_synced_preference_chunk_push_cache_and_unwr
             "mode": "lyrics_fetch",
             "page": 1,
             "page_size": 128,
-            "search": "Would?|Alice In Chains",
+            "search": json.dumps(["Would?", "Alice In Chains"], separators=(",", ":")),
         },
     )
     assert len(pushed_lyrics) == 1
@@ -315,12 +315,14 @@ async def test_lyrics_fetch_local_ma_synced_preference_chunk_push_cache_and_unwr
         "push_seq": 1,
         "chunk_index": 0,
         "chunk_count": 1,
-        "track_key": "Would?|Alice In Chains",
+        "track_key": '["Would?","Alice In Chains"]',
         "synced": True,
-        "lines": (
-            f"8500{FIELD_SEP}Know me broken by my master"
-            f"{RECORD_SEP}"
-            f"15200{FIELD_SEP}Teach thee on child of love hereafter"
+        "lines": json.dumps(
+            [
+                [8500, "Know me broken by my master"],
+                [15200, "Teach thee on child of love hereafter"],
+            ],
+            separators=(",", ":"),
         ),
     }
     assert len(lib_track_calls) == 1
@@ -333,7 +335,7 @@ async def test_lyrics_fetch_local_ma_synced_preference_chunk_push_cache_and_unwr
         {
             "req_id": 8,
             "mode": "lyrics_fetch",
-            "search": "Would?|Alice In Chains",
+            "search": json.dumps(["Would?", "Alice In Chains"], separators=(",", ":")),
         },
     )
     assert len(pushed_lyrics) == 1
@@ -355,12 +357,11 @@ async def test_lyrics_fetch_local_ma_synced_preference_chunk_push_cache_and_unwr
     await hass.async_block_till_done()
     assert len(pushed_lyrics) == 1
     assert pushed_lyrics[0]["req_id"] == 0
-    assert pushed_lyrics[0]["track_key"] == "Rooster|Alice In Chains"
+    assert pushed_lyrics[0]["track_key"] == '["Rooster","Alice In Chains"]'
     assert pushed_lyrics[0]["synced"] is False
-    assert (
-        pushed_lyrics[0]["lines"]
-        == f"-1{FIELD_SEP}Long unsynced plain lyric line preserved without thirty-two char wrapping"
-    )
+    assert json.loads(pushed_lyrics[0]["lines"]) == [
+        [-1, "Long unsynced plain lyric line preserved without thirty-two char wrapping"]
+    ]
 
     # Bio emits deduplicated metadata (Release/Format + full unwrapped paragraphs, no duplicate Artist/Album)
     pushed_slots.clear()
@@ -372,13 +373,11 @@ async def test_lyrics_fetch_local_ma_synced_preference_chunk_push_cache_and_unwr
             "mode": "bio",
             "page": 1,
             "page_size": 10,
-            "search": "Would?|Alice In Chains|Dirt",
+            "search": json.dumps(["Would?", "Alice In Chains", "Dirt"], separators=(",", ":")),
         },
     )
     assert len(pushed_slots) == 1
-    bio_rows = [
-        r.split(FIELD_SEP)[0] for r in pushed_slots[0]["slots"].split(RECORD_SEP)
-    ]
+    bio_rows = [r["n"] for r in json.loads(pushed_slots[0]["slots"])]
     assert "Artist: Alice In Chains" not in bio_rows
     assert "Album: Dirt" not in bio_rows
     assert "Release: 1992" in bio_rows
@@ -429,7 +428,7 @@ async def test_push_browse_slots_preserves_long_album_and_artist_names_up_to_120
         req_id=55,
     )
     assert len(pushed_slots) == 1
-    rows = [r.split(FIELD_SEP)[0] for r in pushed_slots[0]["slots"].split(RECORD_SEP)]
+    rows = [r["n"] for r in json.loads(pushed_slots[0]["slots"])]
     assert rows[0] == long_album_name
     assert rows[1] == exact_120_artist_name
     assert rows[2] == "X" * 120
@@ -447,7 +446,7 @@ async def test_push_browse_slots_preserves_long_album_and_artist_names_up_to_120
         req_id=56,
     )
     assert len(pushed_slots) == 1
-    assert pushed_slots[0]["slots"].split(RECORD_SEP)[0].split(FIELD_SEP)[0] == long_bio
+    assert json.loads(pushed_slots[0]["slots"])[0]["n"] == long_bio
 
     assert await hass.config_entries.async_unload(entry.entry_id) is True
 
@@ -605,9 +604,9 @@ async def test_lyrics_client_1_6_0_slim_queue_provider_bypass_and_bio_hydration(
     )
 
     tkey, synced, lines = await ma_lyrics.async_fetch_track_lyrics(
-        hass, "media_player.ma_pocket", "¡Viva La Gloria!|Green Day|21st Century Breakdown"
+        hass, "media_player.ma_pocket", '["¡Viva La Gloria!","Green Day","21st Century Breakdown"]'
     )
-    assert tkey == "¡Viva La Gloria!|Green Day"
+    assert tkey == '["¡Viva La Gloria!","Green Day"]'
     assert synced is True
     assert lines == [{"t_ms": 14200, "text": "Hey Gloria"}]
     assert "library://track/44" in get_item_calls
@@ -618,7 +617,7 @@ async def test_lyrics_client_1_6_0_slim_queue_provider_bypass_and_bio_hydration(
         hass,
         ma_entry.entry_id,
         "media_player.ma_pocket",
-        "¡Viva La Gloria!|Green Day|21st Century Breakdown",
+        '["¡Viva La Gloria!","Green Day","21st Century Breakdown"]',
         "",
     )
     bio_texts = [r["name"] for r in bio_rows]
@@ -634,9 +633,9 @@ async def test_lyrics_client_1_6_0_slim_queue_provider_bypass_and_bio_hydration(
         "name": "American Idiot",
     }
     tkey2, synced2, lines2 = await ma_lyrics.async_fetch_track_lyrics(
-        hass, "media_player.ma_pocket", "American Idiot|Green Day|American Idiot"
+        hass, "media_player.ma_pocket", '["American Idiot","Green Day","American Idiot"]'
     )
-    assert tkey2 == "American Idiot|Green Day"
+    assert tkey2 == '["American Idiot","Green Day"]'
     assert synced2 is True
     assert lines2 == [{"t_ms": 21500, "text": "From Tidal provider track"}]
     assert ("2795989", "tidal--37riBsf4") in get_track_calls
@@ -657,9 +656,9 @@ async def test_lyrics_client_1_6_0_slim_queue_provider_bypass_and_bio_hydration(
         )
     )
     tkey3, synced3, lines3 = await ma_lyrics.async_fetch_track_lyrics(
-        hass, "media_player.ma_pocket", "Basket Case|Green Day|Dookie"
+        hass, "media_player.ma_pocket", '["Basket Case","Green Day","Dookie"]'
     )
-    assert tkey3 == "Basket Case|Green Day"
+    assert tkey3 == '["Basket Case","Green Day"]'
     assert synced3 is True
     assert lines3 == [{"t_ms": 4000, "text": "Do you have the time"}]
     assert get_queue_calls == q_calls_before
@@ -667,9 +666,9 @@ async def test_lyrics_client_1_6_0_slim_queue_provider_bypass_and_bio_hydration(
 
     # 5. Stale queue title conflict does NOT leak Basket Case's lyrics onto a different track
     tkey4, synced4, lines4 = await ma_lyrics.async_fetch_track_lyrics(
-        hass, "media_player.ma_pocket", "Completely Different Song|Other Artist"
+        hass, "media_player.ma_pocket", '["Completely Different Song","Other Artist"]'
     )
-    assert tkey4 == "Completely Different Song|Other Artist"
+    assert tkey4 == '["Completely Different Song","Other Artist"]'
     assert synced4 is False
     assert lines4 == []
 

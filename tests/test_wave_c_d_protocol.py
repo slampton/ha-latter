@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
 from homeassistant.exceptions import ServiceValidationError
@@ -137,18 +138,18 @@ async def test_multi_panel_alarms_studio_backup_repairs_and_per_panel_pin(
         coord.invalidate_domains("home_hub_catalog", "home_hub_live")
         _, cat_attrs = coord.get_home_hub_catalog_payload()
         _, live_attrs = coord.get_home_hub_live_payload()
-        cat_fields = cat_attrs["frames"][0].split("\x1f")
-        live_fields = live_attrs["payload"].split("\x1f")
+        cat_d = json.loads(cat_attrs["frames"][0])["d"]
+        live_d = json.loads(live_attrs["payload"])["d"]
         assert len(cat_attrs["alarms"]) == 2
-        assert "alarm_control_panel.main_house|Main House||13" in cat_fields[5]
-        assert "alarm_control_panel.guest_house|Guest House||28" in cat_fields[5]
-        assert live_fields[3] == str(cat_attrs["rev"])
-        assert live_fields[4] == "armed_away\x1earmed_home"
+        assert {"id": "alarm_control_panel.main_house", "n": "Main House", "a": "", "c": 13} in cat_d["alarms_meta"]
+        assert {"id": "alarm_control_panel.guest_house", "n": "Guest House", "a": "", "c": 28} in cat_d["alarms_meta"]
+        assert live_d["catalog_rev"] == cat_attrs["rev"]
+        assert live_d["alarms_state"] == ["armed_away", "armed_home"]
 
         # Per-panel PIN dispatch: panel 1 uses native HA numeric code; panel 2 uses Latter System PIN
         get_global_config(hass)[CONF_SECURITY_PIN_HASH] = hash_security_pin("2580")
         coord._runtime.hello_manifest = {**coord.hardware_manifest, "stationary": 1}
-        assert await coord.async_provision_pin_session_key() is True
+        assert coord.refresh_pin_session_key() is True
 
         disarm_calls: list[dict[str, Any]] = []
         mock_service(
@@ -312,17 +313,19 @@ async def test_chunked_catalogs_live_alignment_and_missing_entity_stability(
         _, hh_cat = coord.get_home_hub_catalog_payload()
         assert len(hh_cat["frames"]) == (36 + HOME_HUB_CHUNK_SIZE - 1) // HOME_HUB_CHUNK_SIZE
         # Chunk 0 carries broadcast_phrases; subsequent chunks leave broadcast_phrases empty
-        assert hh_cat["frames"][0].split("\x1f")[3:5] == ["0", str(len(hh_cat["frames"]))]
-        assert hh_cat["frames"][1].split("\x1f")[3:5] == ["1", str(len(hh_cat["frames"]))]
-        assert hh_cat["frames"][1].split("\x1f")[10] == ""
+        hh_d0 = json.loads(hh_cat["frames"][0])["d"]
+        hh_d1 = json.loads(hh_cat["frames"][1])["d"]
+        assert (hh_d0["chunk_index"], hh_d0["chunk_count"]) == (0, len(hh_cat["frames"]))
+        assert (hh_d1["chunk_index"], hh_d1["chunk_count"]) == (1, len(hh_cat["frames"]))
+        assert hh_d1.get("broadcast_phrases", []) == []
 
         # Temporarily remove one lock state AFTER catalog is cached: live still keeps exact 10 slots (1:1 index alignment!)
         hass.states.async_remove("lock.l_3")
         coord.cached_home_hub_live_payload = None
         _, hh_live = coord.get_home_hub_live_payload()
-        live_parts = hh_live["payload"].split("\x1f")
-        assert live_parts[3] == str(hh_cat["rev"])
-        lock_states = live_parts[6].split("\x1e")
+        live_d = json.loads(hh_live["payload"])["d"]
+        assert live_d["catalog_rev"] == hh_cat["rev"]
+        lock_states = live_d["locks_state"]
         assert len(lock_states) == 10
         assert lock_states[3] == ""
         assert lock_states[4] == "locked"
@@ -335,8 +338,8 @@ async def test_chunked_catalogs_live_alignment_and_missing_entity_stability(
         coord.invalidate_domains("cameras_catalog", "cameras_live")
         _, cam_cat = coord.get_cameras_catalog_payload()
         assert len(cam_cat["frames"]) == (18 + CAMERAS_CHUNK_SIZE - 1) // CAMERAS_CHUNK_SIZE
-        assert "/api/latter/camera_stream/" in cam_cat["frames"][0].split("\x1f")[6]
-        assert cam_cat["frames"][1].split("\x1f")[6] == ""
+        assert "/api/latter/camera_stream/" in json.loads(cam_cat["frames"][0])["d"]["camera_stream_url"]
+        assert json.loads(cam_cat["frames"][1])["d"].get("camera_stream_url", "") == ""
 
         # 3. Remotes: 20 remotes (> 16 chunk size -> 2 chunks) + compact 20-char bitstring in remote_live
         rems = [f"remote.r_{i}" for i in range(20)]
@@ -349,10 +352,10 @@ async def test_chunked_catalogs_live_alignment_and_missing_entity_stability(
         _, rem_cat = coord.get_remote_catalog_payload()
         _, rem_live = coord.get_remote_live_payload()
         assert len(rem_cat["frames"]) == (20 + REMOTE_CHUNK_SIZE - 1) // REMOTE_CHUNK_SIZE
-        rem_live_parts = rem_live["payload"].split("\x1f")
-        assert rem_live_parts[3] == str(rem_cat["rev"])
-        assert rem_live_parts[5] == "20"
-        assert rem_live_parts[6] == "10" * 10
+        rem_live_d = json.loads(rem_live["payload"])["d"]
+        assert rem_live_d["catalog_rev"] == rem_cat["rev"]
+        assert rem_live_d["configured_count"] == 20
+        assert rem_live_d["slot_states"] == "10" * 10
     finally:
         assert await hass.config_entries.async_unload(entry.entry_id) is True
 
@@ -377,7 +380,7 @@ async def test_incremental_device_prefs_patch_and_granular_domain_invalidation(
         ]
         assert len(prefs_calls) == 1
         assert prefs_calls[0].data["domain"] == "device_prefs"
-        rev_full_1 = int(str(prefs_calls[0].data["payload"]).split("\x1f")[2])
+        rev_full_1 = int(json.loads(str(prefs_calls[0].data["payload"]))["r"])
 
         # 2. Unchanged push emits zero prefs frames
         calls.clear()
@@ -403,11 +406,11 @@ async def test_incremental_device_prefs_patch_and_granular_domain_invalidation(
         ]
         assert len(patch_calls) == 1
         assert patch_calls[0].data["domain"] == "device_prefs_patch"
-        patch_parts = str(patch_calls[0].data["payload"]).split("\x1f")
-        rev_patch = int(patch_parts[2])
+        patch_env = json.loads(str(patch_calls[0].data["payload"]))
+        rev_patch = int(patch_env["r"])
         assert rev_patch > rev_full_1
-        assert "day_brightness=88" in patch_parts[6]
-        assert "do_not_disturb=1" in patch_parts[6]
+        assert patch_env["d"]["changes"]["day_brightness"] == 88
+        assert patch_env["d"]["changes"]["do_not_disturb"] is True
 
         # 4. Updating > _MAX_PREFS_PATCH_KEYS (13 keys) falls back to full `device_prefs`
         calls.clear()
@@ -437,7 +440,7 @@ async def test_incremental_device_prefs_patch_and_granular_domain_invalidation(
         ]
         assert len(bulk_calls) == 1
         assert bulk_calls[0].data["domain"] == "device_prefs"
-        rev_full_2 = int(str(bulk_calls[0].data["payload"]).split("\x1f")[2])
+        rev_full_2 = int(json.loads(str(bulk_calls[0].data["payload"]))["r"])
         assert rev_full_2 > rev_patch
 
         # 5. Packer unit check: patch shares monotonic rev with full snapshot
@@ -446,7 +449,7 @@ async def test_incremental_device_prefs_patch_and_granular_domain_invalidation(
         r2, patch_wire = packer.pack_device_prefs_patch(2, 0, 0, {"day_brightness": 91})
         r3, _ = packer.pack("device_prefs", *(["0"] * 94))
         assert (r1, r2, r3) == (1, 2, 3)
-        assert "day_brightness=91" in patch_wire
+        assert json.loads(patch_wire)["d"]["changes"] == {"day_brightness": 91}
 
         # 6. Granular domain invalidation: notifications & wallpaper updates do not dirty area_telemetry
         coord.get_area_telemetry_payload()

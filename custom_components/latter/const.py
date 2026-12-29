@@ -27,7 +27,11 @@ ADMIN_UI_ONLY_STUDIO_COMMANDS: Final[frozenset[str]] = frozenset(
     str(c) for c in STUDIO_CONTRACT.get("admin_ui_only_commands", ())
 )
 
-MIN_FIRMWARE_CORE_REV: Final = 2026122803
+MIN_PROTOCOL_REV: Final[int] = int(PROTOCOL_V1_DATA["min_protocol_rev"])
+SUPPORTED_PROTOCOL_REV: Final[int] = int(PROTOCOL_V1_DATA["protocol_rev"])
+PROTOCOL_CAP_BITS: Final[dict[str, int]] = {
+    str(k): int(v) for k, v in PROTOCOL_V1_DATA.get("capabilities", {}).items()
+}
 LATTER_RPC_EVENT_TYPE: Final = "esphome.latter_rpc"
 LATTER_RPC_PAYLOAD_KEY: Final = "p"
 PLATFORMS: Final[tuple[str, ...]] = (

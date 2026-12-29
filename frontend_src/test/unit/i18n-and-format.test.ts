@@ -106,7 +106,7 @@ describe("i18n catalogs, UTF-8 byte bounds, locale formatters & telemetry parser
     };
 
     assert.equal(t("action.cancel"), "Cancel");
-    assert.equal(t("support.core_rev"), "Minimum firmware core");
+    assert.equal(t("support.protocol_rev"), "Protocol v1 revision");
     assert.equal(t("status.firmware_update_required"), "Firmware update required");
     assert.equal(t("dev_tools.firmware_core"), "Firmware core");
     assert.equal(
@@ -316,20 +316,26 @@ describe("i18n catalogs, UTF-8 byte bounds, locale formatters & telemetry parser
 
     assert.equal(
       issueMessage(
-        { kind: "outdated_firmware", detail: "Core rev 2026112202 < 2026112401" },
+        { kind: "outdated_firmware", detail: "Protocol rev 0 < 1" },
         repairHass,
       ),
-      "Update firmware (Core rev 2026112202 < 2026112401)",
+      "Update firmware (Protocol rev 0 < 1)",
     );
     assert.equal(
       localizeRepairIssue(null, "outdated_firmware", {
-        detail: "Core rev 2026112202 < 2026112401",
+        detail: "Protocol rev 0 < 1",
       }),
-      "Firmware update required (Core rev 2026112202 < 2026112401). Update the Device firmware in ESPHome.",
+      "Firmware update required (Protocol rev 0 < 1). Update the Device firmware in ESPHome.",
     );
     assert.equal(
       localizeRepairIssue(null, "outdated_firmware"),
-      "Firmware core revision is below the minimum required by this Latter release. Update the Device firmware in ESPHome.",
+      "Firmware Protocol v1 revision is below the minimum required by this Latter release. Update the Device firmware in ESPHome.",
+    );
+    assert.equal(
+      localizeRepairIssue(null, "integration_update_recommended", {
+        detail: "Protocol rev 2 > 1",
+      }),
+      "Integration update recommended (Protocol rev 2 > 1). Update the Latter integration in HACS.",
     );
     assert.equal(
       localizeRepairIssue(null, "ble_no_proxies"),

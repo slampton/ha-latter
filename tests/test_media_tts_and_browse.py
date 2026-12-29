@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import patch
@@ -21,7 +22,6 @@ from custom_components.latter.media import (
     tts_queue,
 )
 from custom_components.latter.media.linking import clear_ma_counterpart_cache
-from custom_components.latter.protocol_codec import FIELD_SEP, RECORD_SEP
 from tests.helpers import (
     add_mock_entry,
     mock_service,
@@ -1817,9 +1817,9 @@ async def test_lyrics_ma_queue_controller_library_cache_and_bio(hass: Any) -> No
         # `async_fetch_track_lyrics`: queue media_item (year + album bio + plain lyrics) upgraded by controller LRC + bio cache seeded
         ctrl_response[0] = ("plain", "[00:12.00]In my eyes indisposed")
         tkey, synced, lines = await ma_lyrics.async_fetch_track_lyrics(
-            hass, ma_ent, "Black Hole Sun|Soundgarden|Superunknown"
+            hass, ma_ent, '["Black Hole Sun","Soundgarden","Superunknown"]'
         )
-        assert tkey == "Black Hole Sun|Soundgarden"
+        assert tkey == '["Black Hole Sun","Soundgarden"]'
         assert synced is True
         assert lines == [{"t_ms": 12000, "text": "In my eyes indisposed"}]
 
@@ -1828,7 +1828,7 @@ async def test_lyrics_ma_queue_controller_library_cache_and_bio(hass: Any) -> No
             hass,
             ma_entry.entry_id,
             ma_ent,
-            "Black Hole Sun|Soundgarden|Superunknown",
+            '["Black Hole Sun","Soundgarden","Superunknown"]',
             "",
         )
         cached_bio_texts = [r["name"] for r in cached_bio_rows]
@@ -1865,12 +1865,12 @@ async def test_lyrics_ma_queue_controller_library_cache_and_bio(hass: Any) -> No
         ctrl_response[0] = ""
         mem_q_state[0] = None
         assert await ma_lyrics.async_fetch_track_lyrics(
-            hass, ma_ent, "Instrumental Track|NoBand|NoAlbum"
-        ) == ("Instrumental Track|NoBand", False, [])
+            hass, ma_ent, '["Instrumental Track","NoBand","NoAlbum"]'
+        ) == ('["Instrumental Track","NoBand"]', False, [])
         # Second call hits `lyrics_miss_until` negative cache
         assert await ma_lyrics.async_fetch_track_lyrics(
-            hass, ma_ent, "Instrumental Track|NoBand|NoAlbum"
-        ) == ("Instrumental Track|NoBand", False, [])
+            hass, ma_ent, '["Instrumental Track","NoBand","NoAlbum"]'
+        ) == ('["Instrumental Track","NoBand"]', False, [])
 
         # `_fetch_library_artist_album_bio`: None config_entry_id early return
         assert await ma_lyrics._fetch_library_artist_album_bio(
@@ -1909,7 +1909,7 @@ async def test_lyrics_ma_queue_controller_library_cache_and_bio(hass: Any) -> No
             hass,
             ma_entry.entry_id,
             ma_ent,
-            "Spoonman|Soundgarden|Superunknown",
+            '["Spoonman","Soundgarden","Superunknown"]',
             "",
         )
         assert "Formed in Seattle in 1984." in [r["name"] for r in artist_bio_rows]
@@ -1924,10 +1924,10 @@ async def test_lyrics_ma_queue_controller_library_cache_and_bio(hass: Any) -> No
             supports_response=SupportsResponse.ONLY,
         )
         fb_1 = await ma_lyrics.browse_track_bio(
-            hass, ma_entry.entry_id, ma_ent, "Ghost|VoidArtist|VoidAlbum", ""
+            hass, ma_entry.entry_id, ma_ent, '["Ghost","VoidArtist","VoidAlbum"]', ""
         )
         fb_2 = await ma_lyrics.browse_track_bio(
-            hass, ma_entry.entry_id, ma_ent, "Ghost|VoidArtist|VoidAlbum", ""
+            hass, ma_entry.entry_id, ma_ent, '["Ghost","VoidArtist","VoidAlbum"]', ""
         )
         assert fb_1 == fb_2 == []
     finally:
@@ -1982,11 +1982,11 @@ async def test_lyrics_push_missing_service_failure_and_multichunk(
     assert len(pushed) == 2
     assert pushed[0]["chunk_index"] == 0
     assert pushed[0]["chunk_count"] == 2
-    assert len(pushed[0]["lines"].split(RECORD_SEP)) == 32
+    assert len(json.loads(pushed[0]["lines"])) == 32
     assert pushed[1]["chunk_index"] == 1
     assert pushed[1]["chunk_count"] == 2
-    assert len(pushed[1]["lines"].split(RECORD_SEP)) == 8
-    assert pushed[0]["lines"].split(RECORD_SEP)[0] == f"0{FIELD_SEP}Lyric line 0"
+    assert len(json.loads(pushed[1]["lines"])) == 8
+    assert json.loads(pushed[0]["lines"])[0] == [0, "Lyric line 0"]
 
     # 3. ESPHome push service raises -> caught and returns False
     def _fail_push(_call: Any) -> None:
@@ -2200,9 +2200,9 @@ async def test_lyrics_schema_fallback_send_command_and_artist_disambiguation(
             )
         )
         tkey_d, synced_d, lines_d = await ma_lyrics.async_fetch_track_lyrics(
-            hass, ma_ent, "Distinct Song|Target Band"
+            hass, ma_ent, '["Distinct Song","Target Band"]'
         )
-        assert tkey_d == "Distinct Song|Target Band"
+        assert tkey_d == '["Distinct Song","Target Band"]'
         assert synced_d is True
         assert lines_d == [{"t_ms": 9000, "text": "Matched fallback"}]
     finally:

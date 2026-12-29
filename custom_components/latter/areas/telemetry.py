@@ -39,7 +39,6 @@ from ..protocol_codec import (
     LOCKS_MAX_RECORDS,
     THERMOSTATS_MAX_RECORDS,
     VACUUMS_MAX_RECORDS,
-    ProtoRecords,
     alarm_meta_records,
     alarm_state_records,
     area_climate_records,
@@ -55,7 +54,7 @@ from ..protocol_codec import (
     vacuum_meta_records,
     vacuum_state_records,
 )
-from ..protocol_policy import activity_payload
+from ..protocol_shortcuts import activity_payload
 from ..protocol_specs import DEFAULT_HOME_CATEGORIES, parse_home_categories
 from .catalogs import get_area_available_domains, get_area_entities
 from .curation import (
@@ -316,7 +315,7 @@ def get_area_climates_summary(
     hass: HomeAssistant,
     area_id: str | None,
     local_speaker: str = "",
-) -> ProtoRecords:
+) -> list[dict[str, Any]]:
     """Return `area_climate_records` for curated `climate.*` entities in `area_id`."""
     if not area_id:
         return area_climate_records(())
@@ -362,21 +361,21 @@ def get_area_climates_summary(
     return area_climate_records(rows)
 
 
-def _build_broadcast_phrases_summary(coordinator: Any) -> ProtoRecords:
+def _build_broadcast_phrases_summary(coordinator: Any) -> list[str]:
     phrases = getattr(coordinator, "broadcast_phrases", None)
     if not isinstance(phrases, (list, tuple)):
         phrases = DEFAULT_BROADCAST_PHRASES
     return broadcast_phrase_records(phrases)
 
 
-def _build_doorbell_reply_phrases_summary(coordinator: Any) -> ProtoRecords:
+def _build_doorbell_reply_phrases_summary(coordinator: Any) -> list[str]:
     phrases = getattr(coordinator, "doorbell_reply_phrases", None)
     if not isinstance(phrases, (list, tuple)):
         phrases = DEFAULT_DOORBELL_REPLY_PHRASES
     return doorbell_reply_phrase_records(phrases)
 
 
-def _build_cameras_summary(coordinator: Any) -> ProtoRecords:
+def _build_cameras_summary(coordinator: Any) -> list[dict[str, Any]]:
     visible_cams = getattr(
         coordinator, "visible_camera_entities", coordinator.camera_entities
     )

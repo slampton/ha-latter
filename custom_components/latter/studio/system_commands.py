@@ -855,9 +855,11 @@ def _reset_pin_lockout(
     """Clear per-Device PIN brute-force lockout state after an admin PIN update or clear."""
     if coord is not None:
         coord.pin_lockout.reset(coord.subentry_id)
+        coord.schedule_persist_runtime_state()
         return
     for c in iter_coordinators(hass):
         c.pin_lockout.reset()
+        c.schedule_persist_runtime_state()
 
 
 async def _cmd_set_device_security_pin(
@@ -901,7 +903,7 @@ async def _cmd_set_device_security_pin(
         target_coord.update_device_config(merged_pin_cfg, defer_apply=True)
         await target_coord.async_apply_options()
     _reset_pin_lockout(hass, target_coord)
-    await target_coord.async_provision_pin_session_key()
+    target_coord.refresh_pin_session_key()
     log_studio_event(hass, "INFO", target_coord.device_slug, log_msg)
 
 
@@ -923,7 +925,7 @@ async def _cmd_set_system_security_pin(
             await async_broadcast_global_config(hass, changed_keys)
             for coord in iter_coordinators(hass):
                 if not coord.is_ble_tag and not coord.has_device_security_pin:
-                    await coord.async_provision_pin_session_key()
+                    coord.refresh_pin_session_key()
             log_studio_event(hass, "INFO", "system", "Cleared System security PIN")
         return
 
@@ -941,7 +943,7 @@ async def _cmd_set_system_security_pin(
         await async_broadcast_global_config(hass, changed_keys)
         for coord in iter_coordinators(hass):
             if not coord.is_ble_tag and not coord.has_device_security_pin:
-                await coord.async_provision_pin_session_key()
+                coord.refresh_pin_session_key()
         log_studio_event(hass, "INFO", "system", "Updated System security PIN")
 
 

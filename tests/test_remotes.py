@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+import json
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -635,8 +636,13 @@ async def test_build_remote_config_payload_live_volume_telemetry_and_caps() -> N
     assert attrs_avr["vol_pct"] == 65
     assert attrs_avr["vol_muted"] is True
     assert attrs_avr["vol_caps"] == (REM_VOL_SET | REM_VOL_STEP | REM_VOL_MUTE | REM_VOL_HAS_LEVEL)
-    wire_fields = attrs_avr["payload"].split("\x1f")
-    assert wire_fields[7:11] == ["Marantz AVR", "65", "1", "15"]
+    wire_d = json.loads(attrs_avr["payload"])["d"]
+    assert (
+        wire_d["vol_target_name"],
+        wire_d["vol_pct"],
+        wire_d["vol_muted"],
+        wire_d["vol_caps"],
+    ) == ("Marantz AVR", 65, True, 15)
 
     # 3. VOLUME_SET + MUTE only -> caps = 13
     coord_sonos = _make_fake_coord(
@@ -1230,7 +1236,7 @@ def test_remote_caps_text_input_matrix(
     with patch("custom_components.latter.remotes.er.async_get", return_value=fake_reg):
         _, attrs = build_remote_live_payload(coord)
     assert attrs["remote_caps"] == expected_caps
-    assert attrs["payload"].split("\x1f")[11] == str(expected_caps)
+    assert json.loads(attrs["payload"])["d"]["remote_caps"] == expected_caps
 
 
 @pytest.mark.parametrize(

@@ -629,7 +629,7 @@ async def test_fresh_auto_adoption_resolves_desk_wrist_pocket_on_hello(
         CONF_AUTO_BLE_PENDING,
         CONF_AUTO_GROUP_PENDING,
         DEFAULT_DEVICE_GROUP,
-        MIN_FIRMWARE_CORE_REV,
+        SUPPORTED_PROTOCOL_REV,
     )
     from custom_components.latter.hub_registry import DOMAIN_DATA_KEY
     from custom_components.latter.identity import peek_unbound_hello_manifest
@@ -657,7 +657,8 @@ async def test_fresh_auto_adoption_resolves_desk_wrist_pocket_on_hello(
         h=720,
     )
     compact_manifest = {
-        "core_rev": MIN_FIRMWARE_CORE_REV,
+        "core_rev": 2026122803,
+        "proto_rev": SUPPORTED_PROTOCOL_REV,
         "w": 720,
         "h": 720,
         "shape": "square",

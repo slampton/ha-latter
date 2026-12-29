@@ -168,7 +168,16 @@ def test_rpc_slots_parsers_and_receiver_frame_reassembler_edge_cases() -> None:
         "active_queue",
         include_levels=False,
     )
-    assert rows == ["Track One\x1flibrary://track/1\x1ftrack\x1f1\x1f-1\x1fqi_1\x1f1"]
+    assert rows == [
+        {
+            "n": "Track One",
+            "id": "library://track/1",
+            "t": "track",
+            "a": 1,
+            "qid": "qi_1",
+            "cur": 1,
+        }
+    ]
 
     light_rows = _pack_browse_slot_rows(
         [
@@ -204,9 +213,33 @@ def test_rpc_slots_parsers_and_receiver_frame_reassembler_edge_cases() -> None:
         include_levels=True,
     )
     assert light_rows == [
-        "Desk Lamp\x1flight.desk_lamp\x1flight\x1f1\x1f65\x1f\x1f0\x1f#3388FF\x1f2700\x1f15\x1f2200\x1f6500",
-        "Warm Lamp\x1flight.warm_lamp\x1flight\x1f1\x1f80\x1f\x1f0\x1f\x1f2700",
-        "Accent Light\x1flight.accent_light\x1flight\x1f0\x1f0",
+        {
+            "n": "Desk Lamp",
+            "id": "light.desk_lamp",
+            "t": "light",
+            "a": 1,
+            "lv": 65,
+            "col": "#3388FF",
+            "k": 2700,
+            "caps": 15,
+            "mk": 2200,
+            "xk": 6500,
+        },
+        {
+            "n": "Warm Lamp",
+            "id": "light.warm_lamp",
+            "t": "light",
+            "a": 1,
+            "lv": 80,
+            "k": 2700,
+        },
+        {
+            "n": "Accent Light",
+            "id": "light.accent_light",
+            "t": "light",
+            "a": 0,
+            "lv": 0,
+        },
     ]
     area_rows = _pack_browse_slot_rows(
         [
@@ -224,7 +257,14 @@ def test_rpc_slots_parsers_and_receiver_frame_reassembler_edge_cases() -> None:
         include_levels=False,
     )
     assert area_rows == [
-        "Garage\x1fgarage\x1farea\x1f1\x1f-1\x1f\x1f0\x1f\x1f\x1f\x1f\x1f\x1fmdi:garage\x1f71° · 2 on"
+        {
+            "n": "Garage",
+            "id": "garage",
+            "t": "area",
+            "a": 1,
+            "i": "mdi:garage",
+            "sub": "71° · 2 on",
+        }
     ]
 
     # 7. rpc_receiver header & envelope validation

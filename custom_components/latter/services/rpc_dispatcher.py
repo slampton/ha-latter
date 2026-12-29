@@ -175,6 +175,7 @@ def _record_pin_failure_and_raise(
 ) -> NoReturn:
     """Record a failed PIN attempt strictly isolated to `coord.subentry_id` and raise."""
     dev_rem = coord.pin_lockout.record_failure(coord.subentry_id, now=now_m)
+    coord.schedule_persist_runtime_state()
     final_key = "security_pin_locked_out" if dev_rem > 0.0 else err_key
     raise ServiceValidationError(
         detail,
@@ -186,6 +187,7 @@ def _record_pin_failure_and_raise(
 def _record_pin_success(_hass: HomeAssistant, coord: LatterCoordinator) -> None:
     """Clear the failure streak for `coord.subentry_id`."""
     coord.pin_lockout.record_success(coord.subentry_id)
+    coord.schedule_persist_runtime_state()
 
 
 async def _async_execute_area_action_with_alarm_lockout(
@@ -212,6 +214,7 @@ async def _async_execute_area_action_with_alarm_lockout(
     except (HomeAssistantError, ServiceValidationError):
         if is_alarm_with_code:
             coord.pin_lockout.record_failure(coord.subentry_id)
+            coord.schedule_persist_runtime_state()
         raise
     if is_alarm_with_code:
         _record_pin_success(hass, coord)

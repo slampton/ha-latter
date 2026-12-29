@@ -16,8 +16,9 @@ from custom_components.latter.const import (
     CONF_DEVICE_CUSTOM_COLOR,
     CONF_NATIVE_BLE_TRACKING,
     DEFAULT_BLE_BEACON_UUID,
-    MIN_FIRMWARE_CORE_REV,
+    MIN_PROTOCOL_REV,
     STUDIO_REV,
+    SUPPORTED_PROTOCOL_REV,
 )
 from custom_components.latter.feeds import (
     apply_coordinator_calendar_snapshot,
@@ -45,7 +46,6 @@ from custom_components.latter.presence.ble_tracker import (
     SURVEY_RETENTION_SECONDS,
     LatterNativeBleTracker,
 )
-from custom_components.latter.protocol_codec import ProtoRecords
 from custom_components.latter.services.rpc_dispatcher import async_dispatch_bound_rpc
 from custom_components.latter.services.rpc_slots import async_push_browse_slots
 from custom_components.latter.studio.payload import (
@@ -54,6 +54,7 @@ from custom_components.latter.studio.payload import (
 )
 from custom_components.latter.studio.system_commands import _cmd_clear_internal_logs
 from tests.helpers import (
+    TEST_CORE_REV,
     ensure_area,
     ensure_bluetooth_manager,
     get_service_calls,
@@ -65,9 +66,9 @@ from tests.helpers import (
 )
 
 
-def _prefs_fields(coord: Any) -> tuple[int, list[str]]:
+def _prefs_fields(coord: Any) -> tuple[int, dict[str, Any]]:
     rev, payload = coord.get_device_prefs_payload()
-    return rev, str(payload["payload"]).split("\x1f")
+    return rev, json.loads(str(payload["payload"]))
 
 
 async def test_protocol_v1_device_prefs_cumulative_ack_and_save_custom_color(
@@ -76,7 +77,7 @@ async def test_protocol_v1_device_prefs_cumulative_ack_and_save_custom_color(
     """Verify cumulative (acked_boot_id, acked_client_seq) across hello, set_device_prefs, and save_custom_color."""
     _entry, _sys_obj, coord = await setup_latter_hub(hass)
     assert STUDIO_REV == 90
-    assert MIN_FIRMWARE_CORE_REV == 2026122803
+    assert MIN_PROTOCOL_REV <= SUPPORTED_PROTOCOL_REV
 
     manifest_json = json.dumps(
         {
@@ -84,11 +85,12 @@ async def test_protocol_v1_device_prefs_cumulative_ack_and_save_custom_color(
             "w": 466,
             "h": 466,
             "shape": "circle",
-            "core_rev": MIN_FIRMWARE_CORE_REV,
+            "core_rev": TEST_CORE_REV,
+            "proto_rev": SUPPORTED_PROTOCOL_REV,
         }
     )
 
-    # 1. device_hello carries (boot_id, client_seq) -> encoded into device_prefs fields 4..5
+    # 1. device_hello carries (boot_id, client_seq) -> encoded into device_prefs JSON
     # Even when transport_just_synced is recent, ack_echo must bypass dedup skip and republish.
     coord._transport_reconnect_sync_mono = time.monotonic()
     await coord.async_handle_device_hello(
@@ -99,35 +101,35 @@ async def test_protocol_v1_device_prefs_cumulative_ack_and_save_custom_color(
         client_seq=4,
     )
     await hass.async_block_till_done()
-    _, fields = _prefs_fields(coord)
-    assert len(fields) == 97
-    assert fields[4] == "12345"
-    assert fields[5] == "4"
+    _, env = _prefs_fields(coord)
+    assert len(env["d"]) == 94
+    assert env["d"]["acked_boot_id"] == 12345
+    assert env["d"]["acked_client_seq"] == 4
 
     # Out-of-order lower client_seq for same boot_id must NOT regress acked_client_seq
     coord.record_pref_client_ack("12345", 2)
-    _, fields_oo = _prefs_fields(coord)
-    assert fields_oo[5] == "4"
+    _, env_oo = _prefs_fields(coord)
+    assert env_oo["d"]["acked_client_seq"] == 4
 
     # New boot_id resets acked_client_seq cleanly
     coord.record_pref_client_ack("99999", 1)
-    _, nb_fields = _prefs_fields(coord)
-    assert nb_fields[4] == "99999"
-    assert nb_fields[5] == "1"
+    _, nb_env = _prefs_fields(coord)
+    assert nb_env["d"]["acked_boot_id"] == 99999
+    assert nb_env["d"]["acked_client_seq"] == 1
 
     # 2. set_device_prefs with empty, rejected, or no-op changes still bumps device_prefs proto rev & echoes ACK
-    _, fields_before = _prefs_fields(coord)
-    proto_rev_before = int(fields_before[2])
+    _, env_before = _prefs_fields(coord)
+    proto_rev_before = int(env_before["r"])
     await async_dispatch_bound_rpc(
         hass,
         coord,
         "set_device_prefs",
         {"base_seq": coord.prefs_seq, "changes": "", "boot_id": "99999", "client_seq": 2},
     )
-    _, fields_empty = _prefs_fields(coord)
-    proto_rev_empty = int(fields_empty[2])
+    _, env_empty = _prefs_fields(coord)
+    proto_rev_empty = int(env_empty["r"])
     assert proto_rev_empty > proto_rev_before
-    assert fields_empty[5] == "2"
+    assert env_empty["d"]["acked_client_seq"] == 2
 
     await async_dispatch_bound_rpc(
         hass,
@@ -135,31 +137,31 @@ async def test_protocol_v1_device_prefs_cumulative_ack_and_save_custom_color(
         "set_device_prefs",
         {
             "base_seq": coord.prefs_seq,
-            "changes": "unknown_bogus_key=123",
+            "changes": json.dumps({"unknown_bogus_key": "123"}),
             "boot_id": "99999",
             "client_seq": 3,
         },
     )
-    _, fields_rej = _prefs_fields(coord)
-    proto_rev_rej = int(fields_rej[2])
+    _, env_rej = _prefs_fields(coord)
+    proto_rev_rej = int(env_rej["r"])
     assert proto_rev_rej > proto_rev_empty
-    assert fields_rej[5] == "3"
+    assert env_rej["d"]["acked_client_seq"] == 3
 
     # 3. save_custom_color updates both accent_color="Custom" and custom hex atomically with ACK
-    rev_pre_color, fields_pre_color = _prefs_fields(coord)
+    rev_pre_color, env_pre_color = _prefs_fields(coord)
     await async_dispatch_bound_rpc(
         hass,
         coord,
         "save_custom_color",
         {"hex_color": "#11AAFF", "name": "Ocean", "boot_id": "99999", "client_seq": 4},
     )
-    rev_color, c_fields = _prefs_fields(coord)
+    rev_color, c_env = _prefs_fields(coord)
     assert rev_color > rev_pre_color
-    assert int(c_fields[2]) > int(fields_pre_color[2])
+    assert int(c_env["r"]) > int(env_pre_color["r"])
     assert coord.device_data.get(CONF_DEVICE_CUSTOM_COLOR) == "#11AAFF"
     assert coord.device_data.get("accent_color") == "Custom"
-    assert c_fields[4] == "99999"
-    assert c_fields[5] == "4"
+    assert c_env["d"]["acked_boot_id"] == 99999
+    assert c_env["d"]["acked_client_seq"] == 4
 
 
 async def test_protocol_v1_push_seq_slots_lyrics_and_single_calendar_push(
@@ -310,7 +312,7 @@ async def test_runtime_dirty_flush_close_and_first_boot_capability_reload(
     ):
         await coord.async_handle_device_hello(
             boot_id="44444",
-            manifest_raw=json.dumps({"display": 1, "core_rev": MIN_FIRMWARE_CORE_REV}),
+            manifest_raw=json.dumps({"display": 1, "core_rev": TEST_CORE_REV, "proto_rev": SUPPORTED_PROTOCOL_REV}),
         )
     assert call_order == ["flush", "reload"]
 
@@ -379,7 +381,7 @@ async def test_area_reset_sticky_reconnect_optimistic_guard_media_zero_and_feeds
     coord.transfer_hold_spinup_until = time.monotonic() - 5.0
     _rev, media_payload = build_active_media_payload(coord)
     assert coord.transfer_hold_spinup_until == 0.0
-    assert "\x1f0\x1f" in str(media_payload["payload"])
+    assert json.loads(str(media_payload["payload"]))["d"]["position"] == 0
 
     # 5. seed_bedtime_schedule_trackers seeds existing schedule trackers & feeds call targeted invalidate_domains
     coord.update_device_config(
@@ -398,7 +400,7 @@ async def test_area_reset_sticky_reconnect_optimistic_guard_media_zero_and_feeds
             coord,
             "weather.home",
             (
-                ProtoRecords(),
+                [],
                 {
                     "condition": "sunny",
                     "temperature": 22,
@@ -411,7 +413,7 @@ async def test_area_reset_sticky_reconnect_optimistic_guard_media_zero_and_feeds
                 },
             ),
         )
-        apply_coordinator_calendar_snapshot(coord, ProtoRecords(), [])
+        apply_coordinator_calendar_snapshot(coord, [], [])
     assert inv_spy.call_args_list[0].args == ("weather_forecast",)
     assert inv_spy.call_args_list[1].args == ("calendar_agenda",)
 

@@ -202,6 +202,7 @@ def build_persisted_snapshot(
         "prefs_seq": coord.prefs_seq,
         "prefs_key_seq": dict(coord.prefs_key_seq),
         "device_config_rev": coord.device_config_rev,
+        "pin_lockout": coord.pin_lockout.export_state(),
     }
 
 
@@ -307,3 +308,4 @@ def apply_stored_runtime(
             for k, v in raw_key_seq.items()
             if isinstance(v, (int, float))
         }
+    coord.pin_lockout.load_state(stored.get("pin_lockout"))

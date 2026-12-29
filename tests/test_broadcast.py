@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
 from homeassistant.helpers import entity_registry as er
@@ -178,7 +179,10 @@ async def test_broadcast_delivery_excludes_caller_and_bedtime_displays(
     _rc_st, rc_attrs = caller.get_device_runtime_config_payload()
     _st, attrs = caller.get_home_hub_catalog_payload()
     assert "intercom" in rc_attrs["home_categories"].split(",")
-    assert attrs["frames"][0].split("\x1f")[10] == "Dinner is ready\x1eTime to leave"
+    assert json.loads(attrs["frames"][0])["d"]["broadcast_phrases"] == [
+        "Dinner is ready",
+        "Time to leave",
+    ]
 
     # 1. Device-originated broadcast excludes caller's own speaker + Bedtime Mode display + unconfigured AVR
     res = await hass.services.async_call(

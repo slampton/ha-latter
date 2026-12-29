@@ -270,7 +270,8 @@ function createHeadlessStore(initialPayload?: Partial<StudioStatePayload>): Head
     system_info: {
       ha_version: "2026.11.2",
       integration_version: "0.9.0",
-      min_firmware_core_rev: 2026112402,
+      min_protocol_rev: 1,
+      supported_protocol_rev: 1,
       studio_rev: STUDIO_REV,
     },
     internal_logs: [],
@@ -1217,11 +1218,11 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
     };
 
     const { store: currentStore } = createHeadlessStore({
-      live: { core_rev: "2026112402", firmware_outdated: false },
+      live: { core_rev: "2026112402", proto_rev: 1, firmware_outdated: false },
     });
     currentStore.applyRoute({ prefix: "/latter", path: "devices/sub_desk/overview" });
     const summaryText = currentStore.tools.formatSystemInfoSummary();
-    assert.ok(summaryText.includes("Minimum firmware core: 2026112402"));
+    assert.ok(summaryText.includes("Protocol v1: v1"));
     assert.equal(summaryText.includes("SDK"), false);
     assert.equal(renderFirmwareOutdatedBanner(currentStore), nothing);
     const currentToolsHtml = flattenTemplate(renderDeviceSystemView(currentStore));
@@ -1231,15 +1232,15 @@ describe("group-overlay, URL routing, StudioStore & BatchController pure state",
 
     // Outdated firmware renders warning banner on Overview & Tools and badge on Diagnostics & Status card
     const { store: outdatedStore } = createHeadlessStore({
-      live: { core_rev: "2026112202", firmware_outdated: true },
+      live: { core_rev: "2026112202", proto_rev: 0, firmware_outdated: true },
     });
     outdatedStore.applyRoute({ prefix: "/latter", path: "devices/sub_desk/overview" });
     const bannerHtml = flattenTemplate(renderFirmwareOutdatedBanner(outdatedStore));
     assert.ok(bannerHtml.includes("device-firmware-outdated-banner"));
     assert.ok(bannerHtml.includes("alert-warning"));
     assert.ok(bannerHtml.includes("Firmware update required"));
-    assert.ok(bannerHtml.includes("2026112202"));
-    assert.ok(bannerHtml.includes("2026112402"));
+    assert.ok(bannerHtml.includes("rev 0"));
+    assert.ok(bannerHtml.includes("rev 1"));
 
     const overviewHtml = flattenTemplate(renderDeviceOverviewView(outdatedStore));
     assert.ok(overviewHtml.includes("device-firmware-outdated-banner"));

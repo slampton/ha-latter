@@ -263,26 +263,56 @@ async def test_studio_commands_security_pin_secrecy_and_presence_calibration(
         assert caps["grid_cols"] == coord.grid_cols
         assert caps["grid_rows"] == coord.grid_rows
 
-        # Coordinator Protocol v1 shortcuts frame emits 15-column wire records + pinned_page_titles
+        # Coordinator Protocol v1 shortcuts frame emits compact JSON shortcut records + pinned_page_titles
         _sc_rev, sc_frames = coord.get_shortcuts_payload()
-        sc_parts = sc_frames[0].split("\x1f")
-        assert len(sc_parts) == 9
-        dock_wire = sc_parts[5].split("\x1e")
-        pinned_wire = sc_parts[7].split("\x1e")
-        assert all(len(row.split("|")) == 15 for row in dock_wire)
-        assert all(len(row.split("|")) == 15 for row in pinned_wire)
-        assert dock_wire[0] == "route|app:pinned||||0|-1||||||||"
-        assert (
-            dock_wire[2]
-            == "entity|scene.movie_night|turn_on|Movie|mdi:palette|1|2|inverted|gold||||||"
-        )
-        assert pinned_wire[0] == "route|weather:moon||Moon||0|-1|inverted|primary|0|0|0|2||"
-        assert pinned_wire[1] == "route|music:lyrics||||0|-1||||||||"
-        assert (
-            pinned_wire[2]
-            == "entity|script.baby_help|turn_on|Baby Help|mdi:script-text-play|0|2||red|1|1|1||2|"
-        )
-        assert sc_parts[8] == "0|Favorites\x1e1|Scenes & Scripts"
+        sc_d = json.loads(sc_frames[0])["d"]
+        assert len(sc_d) == 6
+        dock_wire = sc_d["dock_items"]
+        pinned_wire = sc_d["pinned_items"]
+        assert dock_wire[0] == {
+            "k": "route",
+            "t": "app:pinned",
+        }
+        assert dock_wire[2] == {
+            "k": "entity",
+            "t": "scene.movie_night",
+            "a": "turn_on",
+            "l": "Movie",
+            "i": "mdi:palette",
+            "cf": 1,
+            "s": 2,
+            "bs": "inverted",
+            "ac": "gold",
+        }
+        assert pinned_wire[0] == {
+            "k": "route",
+            "t": "weather:moon",
+            "l": "Moon",
+            "bs": "inverted",
+            "ac": "primary",
+            "p": 0,
+            "c": 0,
+            "r": 0,
+            "cs": 2,
+        }
+        assert pinned_wire[1] == {
+            "k": "route",
+            "t": "music:lyrics",
+        }
+        assert pinned_wire[2] == {
+            "k": "entity",
+            "t": "script.baby_help",
+            "a": "turn_on",
+            "l": "Baby Help",
+            "i": "mdi:script-text-play",
+            "s": 2,
+            "ac": "red",
+            "p": 1,
+            "c": 1,
+            "r": 1,
+            "rs": 2,
+        }
+        assert sc_d["pinned_page_titles"] == {"0": "Favorites", "1": "Scenes & Scripts"}
 
         # Page jump & live sensor readout serialize into 15-column Pinned records
         hass.states.async_set(
@@ -325,12 +355,27 @@ async def test_studio_commands_security_pin_secrecy_and_presence_calibration(
             studio_rev=STUDIO_REV,
         )
         _sc_rev2, sc_frames2 = coord.get_shortcuts_payload()
-        pinned_wire2 = sc_frames2[0].split("\x1f")[7].split("\x1e")
-        assert pinned_wire2[0] == "page|1||Scenes|mdi:folder-open|0|-1|||0|0|0|||"
-        assert (
-            pinned_wire2[1]
-            == "entity|sensor.office_temp|none|Office Temp|mdi:thermometer|0|-1|||0|1|0|||72.4 °F"
-        )
+        pinned_wire2 = json.loads(sc_frames2[0])["d"]["pinned_items"]
+        assert pinned_wire2[0] == {
+            "k": "page",
+            "t": "1",
+            "l": "Scenes",
+            "i": "mdi:folder-open",
+            "p": 0,
+            "c": 0,
+            "r": 0,
+        }
+        assert pinned_wire2[1] == {
+            "k": "entity",
+            "t": "sensor.office_temp",
+            "a": "none",
+            "l": "Office Temp",
+            "i": "mdi:thermometer",
+            "v": "72.4 °F",
+            "p": 0,
+            "c": 1,
+            "r": 0,
+        }
 
         # Invalid badge_style, accent, grid coordinates, page jump on dock, or page titles rejected via WS `invalid_format`
         for bad_sc in (

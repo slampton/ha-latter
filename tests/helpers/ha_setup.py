@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 from collections.abc import Callable, Iterable, Mapping
 import json
 from types import MappingProxyType, SimpleNamespace
@@ -25,10 +26,10 @@ from homeassistant.util import slugify
 
 from custom_components.latter.const import (
     DOMAIN,
-    MIN_FIRMWARE_CORE_REV,
     STORAGE_KEY_PREFIX,
     STORAGE_VERSION,
     SUBENTRY_DEVICE,
+    SUPPORTED_PROTOCOL_REV,
 )
 from tests.helpers.paths import (
     FRONTEND_DIR,
@@ -47,6 +48,10 @@ from tests.helpers.service_mocks import (
     mock_service,
     register_common_target_services,
 )
+
+TEST_CORE_REV = 2026122803
+TEST_NOISE_PSK = bytes(range(1, 33))
+TEST_NOISE_PSK_B64 = base64.b64encode(TEST_NOISE_PSK).decode("ascii")
 
 _STATIC_PATHS_KEY = "_latter_test_static_paths"
 
@@ -538,7 +543,9 @@ def build_test_manifest(
     w: int = 466,
     h: int = 466,
     shape: str = "circle",
-    core_rev: int = MIN_FIRMWARE_CORE_REV,
+    core_rev: int = TEST_CORE_REV,
+    proto_rev: int = SUPPORTED_PROTOCOL_REV,
+    proto_caps: int = 0x3F,
     imu: int = 1,
     battery: int | None = None,
     minor: int = 1,
@@ -558,6 +565,8 @@ def build_test_manifest(
         "ips": 1 if shape != "circle" else 0,
         "beacon": {"major": 1, "minor": minor},
         "core_rev": core_rev,
+        "proto_rev": proto_rev,
+        "proto_caps": proto_caps,
     }
     if extra:
         manifest.update(extra)
@@ -571,13 +580,20 @@ def get_test_manifest(hass: HomeAssistant, device_id: str) -> dict[str, Any]:
 
 
 async def seed_device_hello_manifest(
-    hass: HomeAssistant, subentry_id: str, manifest: Mapping[str, Any]
+    hass: HomeAssistant,
+    subentry_id: str,
+    manifest: Mapping[str, Any],
+    *,
+    boot_id: str = "boot-seed-0",
 ) -> None:
-    """Persist `hello_manifest` into the device runtime Store prior to entry setup."""
+    """Persist `hello_manifest` and `last_boot_id` into the device runtime Store prior to entry setup."""
     store: Store[dict[str, Any]] = Store(
         hass, STORAGE_VERSION, f"{STORAGE_KEY_PREFIX}.{subentry_id}"
     )
-    await store.async_save({"hello_manifest": dict(manifest)})
+    payload: dict[str, Any] = {"hello_manifest": dict(manifest)}
+    if boot_id:
+        payload["last_boot_id"] = boot_id
+    await store.async_save(payload)
 
 
 class FakeEspHomeRuntimeData:
@@ -658,16 +674,21 @@ def seed_esphome_device(
     w: int = 466,
     h: int = 466,
     shape: str = "circle",
-    core_rev: int = MIN_FIRMWARE_CORE_REV,
+    core_rev: int = TEST_CORE_REV,
+    proto_rev: int = SUPPORTED_PROTOCOL_REV,
+    noise_psk: str | None = TEST_NOISE_PSK_B64,
     with_speaker: bool = True,
 ) -> tuple[dr.DeviceEntry, str]:
     """Create a realistic ESPHome config entry, device, entities, and Latter contract actions."""
     install_service_call_recorder(hass)
+    esp_data: dict[str, Any] = {"device_name": slug}
+    if noise_psk:
+        esp_data["noise_psk"] = noise_psk
     esp_entry = add_mock_entry(
         hass,
         domain="esphome",
         title=name,
-        data={"device_name": slug},
+        data=esp_data,
         entry_id=f"esp_entry_{slug}",
         version=1,
     )
@@ -691,6 +712,7 @@ def seed_esphome_device(
         h=h,
         shape=shape,
         core_rev=core_rev,
+        proto_rev=proto_rev,
     )
     hass.data.setdefault("_latter_test_manifests", {})[dev.id] = manifest
 

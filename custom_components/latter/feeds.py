@@ -20,18 +20,16 @@ from .hub_registry import (
 from .protocol_codec import (
     CALENDAR_SOURCES_MAX,
     CALENDAR_WINDOW_MAX_EVENTS,
-    ProtoRecords,
     calendar_agenda_records,
     calendar_locations_records,
     calendar_sources_records,
-    escape_proto_subfield,
+    encode_proto_json,
     forecast_records,
     ha_value,
     normalize_temp_unit,
     pack_weather_forecast_fields,
     parse_opt_float,
     parse_opt_round_int,
-    unescape_proto_subfield,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -115,7 +113,7 @@ def build_calendar_sources_and_locations(
     hass: HomeAssistant,
     calendar_entities: list[str],
     recent_locations: Iterable[str] = (),
-) -> tuple[ProtoRecords, ProtoRecords]:
+) -> tuple[list[dict[str, Any]], list[str]]:
     """Build Protocol v1 `calendars_meta` and `locations_catalog` records for `calendar_agenda`."""
     targets = discover_calendars(hass, calendar_entities)[:CALENDAR_SOURCES_MAX]
     has_create_svc = hass.services.has_service("calendar", "create_event")
@@ -301,11 +299,11 @@ async def async_fetch_raw_calendar_events(
     max_events: int = MAX_AGENDA_EVENTS,
     *,
     raise_on_all_failed: bool = False,
-) -> tuple[ProtoRecords, list[dict[str, Any]]]:
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """Fetch and deduplicate upcoming events once across calendars for the entire Site."""
     targets = discover_calendars(hass, calendar_entities)[:CALENDAR_SOURCES_MAX]
     if not targets:
-        return ProtoRecords(), []
+        return [], []
 
     now_utc = dt_util.utcnow()
     now_local = dt_util.now()
@@ -331,18 +329,16 @@ async def async_fetch_raw_calendar_events(
 
     today = now_local.date()
     records = calendar_agenda_records(unique_events, today)
-    raw_rows: list[dict[str, Any]] = []
-    for ev in unique_events:
-        time_label, title, location, _all_day = calendar_agenda_records([ev], today)[0]
-        raw_rows.append(
-            {
-                "time_label": unescape_proto_subfield(time_label),
-                "title": unescape_proto_subfield(title),
-                "location": unescape_proto_subfield(location),
-                "start": ev["start_raw"],
-                "end": ev["end_raw"],
-            }
-        )
+    raw_rows: list[dict[str, Any]] = [
+        {
+            "time_label": str(rec.get("t") or ""),
+            "title": str(rec.get("ti") or ""),
+            "location": str(rec.get("l") or ""),
+            "start": ev["start_raw"],
+            "end": ev["end_raw"],
+        }
+        for ev, rec in zip(unique_events, records, strict=True)
+    ]
     return records, raw_rows
 
 
@@ -355,9 +351,7 @@ def build_calendar_browse_items(
         time_label = str(row["time_label"] or "")
         title = str(row["title"] or "")
         location = str(row["location"] or "")
-        encoded_id = "|".join(
-            escape_proto_subfield(part) for part in (time_label, title, location)
-        )
+        encoded_id = encode_proto_json([time_label, title, location])
         slot_items.append(
             {
                 "name": f"{time_label}: {title}",
@@ -378,7 +372,7 @@ async def async_fetch_calendar_agenda(
     calendar_entities: list[str],
     days: int = _DEFAULT_AGENDA_DAYS,
     max_events: int = MAX_AGENDA_EVENTS,
-) -> tuple[ProtoRecords, list[dict[str, Any]]]:
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """Fetch upcoming events across calendars with `calendar.get_events`."""
     records, raw_rows = await async_fetch_raw_calendar_events(
         hass, calendar_entities, days=days, max_events=max_events
@@ -511,12 +505,12 @@ async def async_fetch_weather_snapshot(
     weather_entity: str | None,
     *,
     fetch_forecasts: bool = True,
-    prev_forecasts: tuple[ProtoRecords, float | None, float | None] | None = None,
-) -> tuple[ProtoRecords, dict[str, Any]] | None:
+    prev_forecasts: tuple[list[dict[str, Any]], float | None, float | None] | None = None,
+) -> tuple[list[dict[str, Any]], dict[str, Any]] | None:
     """Fetch the daily/twice-daily forecast with `weather.get_forecasts`; return `(forecast_5d, weather + sky)`."""
     sky = read_sun_and_moon_fields(hass)
     if not weather_entity:
-        return ProtoRecords(), {
+        return [], {
             "condition": "",
             "temperature": None,
             "humidity": None,
@@ -534,7 +528,7 @@ async def async_fetch_weather_snapshot(
 
     attrs = state_obj.attributes
     temp_unit = _resolve_hass_temp_unit(hass, attrs.get("temperature_unit"))
-    fc_recs: ProtoRecords
+    fc_recs: list[dict[str, Any]]
     today_high: float | None
     today_low: float | None
     if not fetch_forecasts and prev_forecasts is not None:
@@ -555,7 +549,7 @@ async def async_fetch_weather_snapshot(
         elif prev_forecasts is not None and prev_forecasts[0]:
             fc_recs, today_high, today_low = prev_forecasts
         else:
-            fc_recs = ProtoRecords()
+            fc_recs = []
             today_high = None
             today_low = None
 
@@ -597,7 +591,7 @@ def init_weather_attributes(pack_fn: Callable[..., tuple[int, str]]) -> dict[str
 
 @callback
 def apply_coordinator_calendar_snapshot(
-    coordinator: Any, records: ProtoRecords, raw_rows: list[dict[str, Any]]
+    coordinator: Any, records: list[dict[str, Any]], raw_rows: list[dict[str, Any]]
 ) -> None:
     """Apply a Site-level calendar agenda snapshot."""
     coordinator.calendar_records = records
@@ -758,7 +752,7 @@ def build_calendar_agenda_payload(coordinator: Any) -> tuple[int, dict[str, Any]
 def apply_coordinator_weather_snapshot(
     coordinator: Any,
     weather_ent: str | None,
-    snap: tuple[ProtoRecords, dict[str, Any]] | None,
+    snap: tuple[list[dict[str, Any]], dict[str, Any]] | None,
 ) -> None:
     """Apply a Site-level weather forecast snapshot and pack `weather_forecast`."""
     if not weather_ent:
@@ -770,7 +764,7 @@ def apply_coordinator_weather_snapshot(
         sun_set = str(sky.get("sun_next_setting") or "")
         moon_ph = str(sky.get("moon_phase") or "")
         temp_unit = _resolve_hass_temp_unit(getattr(coordinator, "hass", None), sky.get("temp_unit"))
-        coordinator.forecast_records = ProtoRecords()
+        coordinator.forecast_records = []
         w_rev, w_payload = coordinator.pack_domain_payload(
             "weather_forecast",
             *pack_weather_forecast_fields(

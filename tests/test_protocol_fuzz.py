@@ -368,6 +368,7 @@ class TestDeviceHealthAndIssues(unittest.TestCase):
                 "link_ma_player_sub_a", "missing_mapped_entity_sub_a", "ble_no_proxies_sub_a",
                 "slot_push_failing_sub_a", "device_crashed_sub_a", "device_brownout_sub_a",
                 "firmware_rolled_back_sub_a", "outdated_firmware_sub_a",
+                "integration_update_recommended_sub_a",
             },
         )
         for reason in ("panic", "int-wdt", "task-wdt", "wdt", "stall"):
@@ -541,49 +542,42 @@ class TestHypothesisProtocolAndSecurityFuzz(unittest.TestCase):
         subfields=st.lists(_ADVERSARIAL_TEXT, min_size=1, max_size=8),
         records=st.lists(st.lists(_ADVERSARIAL_TEXT, min_size=1, max_size=5), min_size=1, max_size=6),
     )
-    def test_proto_multi_tier_delimiter_escaping_and_record_packing(
+    def test_proto_compact_json_encoding_and_domain_packing(
         self, subfields: list[str], records: list[list[str]]
     ) -> None:
-        escaped_parts = [protocol_codec.escape_proto_subfield(s) for s in subfields]
-        for esc in escaped_parts:
-            self.assertNotIn("|", esc)
-            self.assertNotIn(";", esc)
-            self.assertIsNone(_UNSAFE_CTRL_RE.search(esc))
-
-        pipe_joined = "|".join(escaped_parts)
-        semi_joined = ";".join(escaped_parts)
-        self.assertEqual(
-            [protocol_codec.unescape_proto_subfield(tok) for tok in pipe_joined.split("|")],
-            [_UNSAFE_CTRL_RE.sub(" ", s) for s in subfields],
-        )
-        self.assertEqual(
-            [protocol_codec.unescape_proto_subfield(tok) for tok in semi_joined.split(";")],
-            [_UNSAFE_CTRL_RE.sub(" ", s) for s in subfields],
-        )
+        cleaned = [protocol_codec.clean_proto_text(s) for s in subfields]
+        for c in cleaned:
+            self.assertIsNone(_UNSAFE_CTRL_RE.search(c))
+        encoded_arr = protocol_codec.encode_proto_json(cleaned)
+        self.assertEqual(json.loads(encoded_arr), cleaned)
 
         packer = protocol_codec.DomainPayloadPacker(epoch=123456)
-        padded_area = [*subfields, *([""] * (27 - len(subfields)))]
-        _rev, frame = packer.pack("area_context", *padded_area)
-        wire_fields = frame.split(protocol_codec.FIELD_SEP)
-        self.assertEqual(len(wire_fields), 3 + 27)
-        for sf in wire_fields[3:]:
-            self.assertIsNone(_UNSAFE_CTRL_RE.search(sf))
+        padded_area = [*subfields, *([""] * (11 - len(subfields)))]
+        _rev, frame = packer.pack("area_telemetry", *padded_area)
+        env = json.loads(frame)
+        self.assertEqual((env["v"], env["e"]), (1, 123456))
+        self.assertLessEqual(len(env["d"]), 11)
+        for val in env["d"].values():
+            if isinstance(val, str):
+                self.assertIsNone(_UNSAFE_CTRL_RE.search(val))
 
-        padded_hh = [*subfields, *([""] * (9 - len(subfields)))]
-        _rev_hh, frame_hh = packer.pack("home_hub", *padded_hh)
-        self.assertEqual(len(frame_hh.split(protocol_codec.FIELD_SEP)), 3 + 9)
+        padded_hh = [*subfields[:6], *([""] * (6 - min(6, len(subfields))))]
+        _rev_hh, frame_hh = packer.pack("home_hub_live", *padded_hh)
+        env_hh = json.loads(frame_hh)
+        self.assertLessEqual(len(env_hh["d"]), 6)
 
-        padded_cam = [*subfields[:6], *([""] * (6 - min(6, len(subfields))))]
-        _rev_cam, frame_cam = packer.pack("cameras", *padded_cam)
-        self.assertEqual(len(frame_cam.split(protocol_codec.FIELD_SEP)), 3 + 6)
+        _rev_cam, frame_cam = packer.pack("cameras_live", subfields[0])
+        env_cam = json.loads(frame_cam)
+        self.assertLessEqual(len(env_cam["d"]), 1)
 
-        encoded_recs = protocol_codec.encode_proto_records(records)
-        rec_slices = encoded_recs.split(protocol_codec.RECORD_SEP)
-        self.assertEqual(len(rec_slices), len(records))
-        for rec_str, orig_rec in zip(rec_slices, records, strict=True):
-            cols = rec_str.split(protocol_codec.SUBFIELD_SEP)
-            self.assertEqual(len(cols), len(orig_rec))
-            for col in cols:
+        encoded_recs = protocol_codec.encode_proto_json(
+            [[protocol_codec.clean_proto_text(col) for col in row] for row in records]
+        )
+        decoded_recs = json.loads(encoded_recs)
+        self.assertEqual(len(decoded_recs), len(records))
+        for dec_row, orig_row in zip(decoded_recs, records, strict=True):
+            self.assertEqual(len(dec_row), len(orig_row))
+            for col in dec_row:
                 self.assertIsNone(_UNSAFE_CTRL_RE.search(col))
 
     @settings(max_examples=100, deadline=None, database=None)
@@ -623,7 +617,9 @@ class TestHypothesisProtocolAndSecurityFuzz(unittest.TestCase):
         action: str,
         tamper_idx: int,
     ) -> None:
-        key_id, key_bytes = security_policy.mint_pin_session_key()
+        key_id, key_bytes = security_policy.derive_pin_session_key(
+            bytes(range(1, 33)), "boot-fuzz-1"
+        )
         last_nonce = 0
         last_wrapped = ""
         for pin, step in zip(pins, nonce_steps, strict=False):

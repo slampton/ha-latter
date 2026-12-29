@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import timedelta
+import json
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import patch
@@ -50,7 +51,7 @@ from tests.helpers import ensure_area, mock_service, register_device, register_e
 def _make_query_request(url: str) -> Any:
     parsed = urlsplit(url)
     query = {k: v[0] for k, v in parse_qs(parsed.query, keep_blank_values=True).items()}
-    return SimpleNamespace(query=query, headers={})
+    return SimpleNamespace(query=query, headers={}, remote="127.0.0.1")
 
 
 async def test_area_state_index_reactive_lookup_and_media_tick_filtering(
@@ -446,23 +447,22 @@ async def test_area_icon_resolution_wire_packing_and_live_registry_update(
     _, media_attrs = coord.get_device_media_urls_payload()
     assert area_state == "Living Area"
     assert area_attrs["area_icon"] == "mdi:sofa"
-    wire_tokens = area_attrs["payload"].split("\x1f")
-    assert len(wire_tokens) == 14
-    assert wire_tokens[12] == "mdi:sofa"
-    assert wire_tokens[13] == ""
-    rc_tokens = rc_attrs["payload"].split("\x1f")
-    assert len(rc_tokens) == 10
-    assert rc_tokens[8].startswith("America/Los_Angeles|Los Angeles|")
-    assert rc_tokens[9] == ""
-    assert media_attrs["payload"].split("\x1f")[4] == ""
+    wire_d = json.loads(area_attrs["payload"])["d"]
+    assert wire_d["area_icon"] == "mdi:sofa"
+    assert wire_d.get("area_ambient_light", "") == ""
+    rc_d = json.loads(rc_attrs["payload"])["d"]
+    assert rc_d["local_tz_info"]["z"] == "America/Los_Angeles"
+    assert rc_d["local_tz_info"]["c"] == "Los Angeles"
+    assert rc_d.get("world_clocks_summary", []) == []
+    assert json.loads(media_attrs["payload"])["d"].get("screensaver_photo_url", "") == ""
 
-    # Live Area registry icon edit invalidates cached payload and updates wire index 12
+    # Live Area registry icon edit invalidates cached payload and updates area_icon
     area_reg.async_update(living.id, icon="mdi:television-classic")
     await hass.async_block_till_done()
     area_state_updated, area_attrs_updated = coord.get_area_telemetry_payload()
     assert area_state_updated == "Living Area"
     assert area_attrs_updated["area_icon"] == "mdi:television-classic"
-    assert area_attrs_updated["payload"].split("\x1f")[12] == "mdi:television-classic"
+    assert json.loads(area_attrs_updated["payload"])["d"]["area_icon"] == "mdi:television-classic"
 
     # Unassigned Device sends empty area_icon ("")
     if coord.esphome_device_id:
@@ -478,7 +478,7 @@ async def test_area_icon_resolution_wire_packing_and_live_registry_update(
     unassigned_state, unassigned_attrs = coord.get_area_telemetry_payload()
     assert unassigned_state == "Unassigned"
     assert unassigned_attrs["area_icon"] == ""
-    assert unassigned_attrs["payload"].split("\x1f")[12] == ""
+    assert json.loads(unassigned_attrs["payload"])["d"].get("area_icon", "") == ""
 
     assert await hass.config_entries.async_unload(entry.entry_id) is True
 

@@ -20,7 +20,6 @@ from custom_components.latter.const import (
     CONF_SECURITY_PIN_POLICY,
     CONF_VOLUME_OVERRIDES,
     DOMAIN,
-    MIN_FIRMWARE_CORE_REV,
     PUBLIC_SERVICES,
     RPC_AREA_ACTION,
     RPC_AREA_BROWSE,
@@ -40,6 +39,7 @@ from custom_components.latter.const import (
     SERVICE_RESET_DEVICE,
     SERVICE_SET_ACTIVE_AREA,
     SERVICE_SET_ACTIVE_SPEAKER,
+    SUPPORTED_PROTOCOL_REV,
 )
 from custom_components.latter.hub_registry import get_global_config
 from custom_components.latter.media import browse as _browse_mod, lyrics as _lyrics_mod
@@ -188,7 +188,7 @@ async def test_services_rbac_and_validation_errors(
         )
     assert exc_pin_req.value.translation_key == "security_pin_required"
 
-    assert await coord.async_provision_pin_session_key() is True
+    assert coord.refresh_pin_session_key() is True
     wrapped_sc_pin = wrap_pin_code(
         coord.pin_session_key_id,
         coord.pin_session_key_bytes,
@@ -425,7 +425,8 @@ async def test_all_domain_services_ma_link_and_browse_lru(
             "shape": "circle",
             "display": 1,
             "stationary": 0,
-            "core_rev": MIN_FIRMWARE_CORE_REV,
+            "core_rev": 2026122803,
+            "proto_rev": SUPPORTED_PROTOCOL_REV,
             "beacon": {
                 "uuid": "E2C56DB5-DFFB-48D2-B060-D0F5A71096E1",
                 "major": 1,

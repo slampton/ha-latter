@@ -120,10 +120,15 @@ from tests.helpers import (
 )
 
 
-def _make_get_request(url: str, *, remote: str | None = None) -> Any:
+def _make_get_request(
+    url: str,
+    *,
+    remote: str | None = "127.0.0.1",
+    headers: dict[str, str] | None = None,
+) -> Any:
     parsed = urlsplit(url)
     query = {k: v[0] for k, v in parse_qs(parsed.query, keep_blank_values=True).items()}
-    return SimpleNamespace(query=query, headers={}, remote=remote)
+    return SimpleNamespace(query=query, headers=dict(headers or {}), remote=remote)
 
 
 def _make_sof0_stub(width: int = 320, height: int = 192) -> bytes:
@@ -535,14 +540,45 @@ async def test_proxy_views_artwork_and_client_ip_branches(
 ) -> None:
     """Exercise query parsing, LAN IP classification, entity media_image cache/limits, and HTTP error paths."""
     clear_http_caches()
-    # 1) Pure helpers
+    # 1) Pure helpers (fail-closed on missing remote or public X-Forwarded-For)
     assert parse_dimensions_and_shape(
         _make_get_request("/x?w=not_int&h=bad"), 466, 466
     ) == (466, 466, False, "square")
-    assert is_private_or_loopback_client(_make_get_request("/x", remote=None)) is True
+    assert is_private_or_loopback_client(_make_get_request("/x", remote=None)) is False
+    assert is_private_or_loopback_client(_make_get_request("/x", remote="")) is False
     assert (
         is_private_or_loopback_client(_make_get_request("/x", remote="127.0.0.1"))
         is True
+    )
+    assert (
+        is_private_or_loopback_client(
+            _make_get_request(
+                "/x",
+                remote="127.0.0.1",
+                headers={"X-Forwarded-For": "192.168.1.42, 127.0.0.1"},
+            )
+        )
+        is True
+    )
+    assert (
+        is_private_or_loopback_client(
+            _make_get_request(
+                "/x",
+                remote="127.0.0.1",
+                headers={"X-Forwarded-For": "203.0.113.9, 127.0.0.1"},
+            )
+        )
+        is False
+    )
+    assert (
+        is_private_or_loopback_client(
+            _make_get_request(
+                "/x",
+                remote="127.0.0.1",
+                headers={"X-Forwarded-For": "not-an-ip"},
+            )
+        )
+        is False
     )
     assert (
         is_private_or_loopback_client(_make_get_request("/x", remote="fe80::1%eth0"))

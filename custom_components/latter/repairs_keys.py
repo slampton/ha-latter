@@ -14,6 +14,7 @@ ISSUE_CRASHED: Final = "device_crashed"
 ISSUE_BROWNOUT: Final = "device_brownout"
 ISSUE_ROLLED_BACK: Final = "firmware_rolled_back"
 ISSUE_OUTDATED_FIRMWARE: Final = "outdated_firmware"
+ISSUE_INTEGRATION_UPDATE_RECOMMENDED: Final = "integration_update_recommended"
 
 DEVICE_HEALTH_ISSUE_KINDS: Final[tuple[str, ...]] = (
     ISSUE_CRASHED,
@@ -27,6 +28,7 @@ DEVICE_ISSUE_KINDS: Final[tuple[str, ...]] = (
     "ble_no_proxies",
     "slot_push_failing",
     ISSUE_OUTDATED_FIRMWARE,
+    ISSUE_INTEGRATION_UPDATE_RECOMMENDED,
     *DEVICE_HEALTH_ISSUE_KINDS,
 )
 
@@ -60,8 +62,13 @@ def slot_push_failing_issue_id(subentry_id: str) -> str:
 
 
 def outdated_firmware_issue_id(subentry_id: str) -> str:
-    """Issue: the Device firmware core_rev is older than MIN_FIRMWARE_CORE_REV."""
+    """Issue: the Device firmware protocol_rev is older than MIN_PROTOCOL_REV."""
     return f"outdated_firmware_{subentry_id}"
+
+
+def integration_update_recommended_issue_id(subentry_id: str) -> str:
+    """Issue: the Device firmware protocol_rev is newer than SUPPORTED_PROTOCOL_REV."""
+    return f"integration_update_recommended_{subentry_id}"
 
 
 def device_health_issue_id(kind: str, subentry_id: str) -> str:
@@ -77,6 +84,7 @@ def device_issue_ids(subentry_id: str) -> list[str]:
         ble_no_proxies_issue_id(subentry_id),
         slot_push_failing_issue_id(subentry_id),
         outdated_firmware_issue_id(subentry_id),
+        integration_update_recommended_issue_id(subentry_id),
         *(device_health_issue_id(kind, subentry_id) for kind in DEVICE_HEALTH_ISSUE_KINDS),
     ]
 
@@ -133,6 +141,21 @@ def parse_firmware_core_rev(manifest: Mapping[str, object] | None) -> int | None
     if not manifest:
         return None
     return _int_or_none(manifest.get("core_rev"))
+
+
+def parse_firmware_protocol_rev(manifest: Mapping[str, object] | None) -> int | None:
+    """Return the parsed integer `proto_rev` from a `device_hello` manifest, or `None`."""
+    if not manifest:
+        return None
+    return _int_or_none(manifest.get("proto_rev"))
+
+
+def parse_firmware_proto_caps(manifest: Mapping[str, object] | None) -> int:
+    """Return the parsed non-negative integer `proto_caps` bitmask from a `device_hello` manifest."""
+    if not manifest:
+        return 0
+    val = _int_or_none(manifest.get("proto_caps"))
+    return max(0, val) if val is not None else 0
 
 
 def parse_device_health(manifest: Mapping[str, object] | None) -> DeviceHealth:

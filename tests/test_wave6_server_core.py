@@ -451,8 +451,8 @@ async def test_favorite_rollback_lyrics_singleflight_and_dynamic_bio_format(
         patch.object(lyrics_mod, "_fetch_local_ma_controller_lyrics", _slow_get_lyrics),
     ):
         r1, r2 = await asyncio.gather(
-            lyrics_mod.async_fetch_track_lyrics(hass, "media_player.office_speaker", "Time|Pink Floyd|DSOTM"),
-            lyrics_mod.async_fetch_track_lyrics(hass, "media_player.office_speaker", "Time|Pink Floyd|DSOTM"),
+            lyrics_mod.async_fetch_track_lyrics(hass, "media_player.office_speaker", '["Time","Pink Floyd","DSOTM"]'),
+            lyrics_mod.async_fetch_track_lyrics(hass, "media_player.office_speaker", '["Time","Pink Floyd","DSOTM"]'),
         )
     assert fetch_calls == 1
     assert r1[1] is True and r2[1] is True
@@ -475,7 +475,7 @@ async def test_favorite_rollback_lyrics_singleflight_and_dynamic_bio_format(
         ),
     ):
         rows = await lyrics_mod.browse_track_bio(
-            hass, None, "media_player.ma_a", "Time|Pink Floyd|DSOTM", "Time"
+            hass, None, "media_player.ma_a", '["Time","Pink Floyd","DSOTM"]', "Time"
         )
     assert [r["name"] for r in rows[:2]] == ["Release: 1973", "Format: AAC 256k"]
 

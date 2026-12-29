@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 from collections.abc import Iterable, Mapping
 from typing import Any, Final
 
@@ -221,6 +222,25 @@ def esphome_config_entry_for_device(
     return _esphome_entry_for_device(hass, dev)
 
 
+def resolve_esphome_noise_psk(
+    hass: HomeAssistant, device_or_id: dr.DeviceEntry | str | None
+) -> bytes | None:
+    """Return the 32-byte non-zero ESPHome Noise PSK for `device_or_id`, or `None`."""
+    ce = esphome_config_entry_for_device(hass, device_or_id)
+    if ce is None:
+        return None
+    raw_psk = ce.data.get("noise_psk")
+    if not isinstance(raw_psk, str) or not raw_psk.strip():
+        return None
+    try:
+        decoded = base64.b64decode(raw_psk.strip(), validate=True)
+    except (ValueError, TypeError):
+        return None
+    if len(decoded) != 32 or not any(decoded):
+        return None
+    return decoded
+
+
 def is_esphome_device(hass: HomeAssistant, device: dr.DeviceEntry) -> bool:
     """Return True if `device` belongs to an ESPHome config entry."""
     return _esphome_entry_for_device(hass, device) is not None
@@ -363,9 +383,11 @@ def esphome_service(
 
 
 def is_valid_hardware_manifest(manifest: Any) -> bool:
-    """Return True when `manifest` is a mapping carrying display dimensions or `core_rev`."""
+    """Return True when `manifest` is a mapping carrying display dimensions, `core_rev`, or `proto_rev`."""
     return isinstance(manifest, Mapping) and (
-        ("w" in manifest and "h" in manifest) or "core_rev" in manifest
+        ("w" in manifest and "h" in manifest)
+        or "core_rev" in manifest
+        or "proto_rev" in manifest
     )
 
 

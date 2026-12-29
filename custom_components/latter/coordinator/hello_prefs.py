@@ -27,7 +27,8 @@ from ..const import (
     DEFAULT_NATIVE_BLE_TRACKING,
     DEFAULT_TOOLS_ITEMS,
     DOMAIN,
-    MIN_FIRMWARE_CORE_REV,
+    MIN_PROTOCOL_REV,
+    SUPPORTED_PROTOCOL_REV,
 )
 from ..doorbell import async_reset_doorbell_session
 from ..groups.device_groups import active_group_keys, get_device_groups
@@ -46,13 +47,15 @@ from ..protocol_specs import (
     resolve_device_pref_value,
 )
 from ..repairs_keys import (
+    ISSUE_INTEGRATION_UPDATE_RECOMMENDED,
     ISSUE_OUTDATED_FIRMWARE,
     ISSUE_ROLLED_BACK,
     device_health_issue_id,
     evaluate_device_health,
+    integration_update_recommended_issue_id,
     outdated_firmware_issue_id,
     parse_device_health,
-    parse_firmware_core_rev,
+    parse_firmware_protocol_rev,
 )
 from ..studio.settings_cleaners import clean_device_settings
 
@@ -267,29 +270,49 @@ def apply_device_health_update(
 
 
 def sync_outdated_firmware_issue(coord: LatterCoordinator) -> None:
-    """Create or auto-clear the non-blocking outdated firmware HA Repair for this Device."""
+    """Create or auto-clear protocol compatibility HA Repairs for this Device."""
     if coord.is_ble_tag:
         return
-    issue_id = outdated_firmware_issue_id(coord.subentry_id)
-    rev = parse_firmware_core_rev(coord.hardware_manifest)
-    if rev is not None and 0 < rev < MIN_FIRMWARE_CORE_REV:
-        entry_id = getattr(getattr(coord, "entry", None), "entry_id", None)
+    entry_id = getattr(getattr(coord, "entry", None), "entry_id", None)
+    config_entry_id = entry_id if isinstance(entry_id, str) and entry_id else None
+    outdated_id = outdated_firmware_issue_id(coord.subentry_id)
+    newer_id = integration_update_recommended_issue_id(coord.subentry_id)
+    proto_rev = parse_firmware_protocol_rev(coord.hardware_manifest)
+    if proto_rev is not None and proto_rev < MIN_PROTOCOL_REV:
         ir.async_create_issue(
             coord.hass,
             DOMAIN,
-            issue_id,
-            config_entry_id=entry_id if isinstance(entry_id, str) and entry_id else None,
+            outdated_id,
+            config_entry_id=config_entry_id,
             is_fixable=False,
             severity=ir.IssueSeverity.WARNING,
             translation_key=ISSUE_OUTDATED_FIRMWARE,
             translation_placeholders={
                 "device": coord.device_title,
-                "core_rev": str(rev),
-                "min_core_rev": str(MIN_FIRMWARE_CORE_REV),
+                "proto_rev": str(proto_rev),
+                "min_proto_rev": str(MIN_PROTOCOL_REV),
             },
         )
     else:
-        ir.async_delete_issue(coord.hass, DOMAIN, issue_id)
+        ir.async_delete_issue(coord.hass, DOMAIN, outdated_id)
+
+    if proto_rev is not None and proto_rev > SUPPORTED_PROTOCOL_REV:
+        ir.async_create_issue(
+            coord.hass,
+            DOMAIN,
+            newer_id,
+            config_entry_id=config_entry_id,
+            is_fixable=False,
+            severity=ir.IssueSeverity.WARNING,
+            translation_key=ISSUE_INTEGRATION_UPDATE_RECOMMENDED,
+            translation_placeholders={
+                "device": coord.device_title,
+                "proto_rev": str(proto_rev),
+                "supported_proto_rev": str(SUPPORTED_PROTOCOL_REV),
+            },
+        )
+    else:
+        ir.async_delete_issue(coord.hass, DOMAIN, newer_id)
 
 
 def merge_hello_device_prefs(
@@ -479,6 +502,7 @@ async def async_handle_device_hello(
         set_entered_hibernate(False)
         prev_caps = get_capability_fingerprint()
         is_new_boot, parsed = runtime.apply_device_hello(boot_id, manifest_raw)
+        coord.refresh_pin_session_key()
         ack_echo = coord.record_pref_client_ack(boot_id, client_seq)
         if parsed is not None:
             await async_apply_hello_manifest(
@@ -535,18 +559,14 @@ async def async_handle_device_hello(
             coord.clear_last_pushed_beacon_uuid()
             coord.clear_last_pushed_area_slots_sig()
             coord.force_republish_all_domains()
-            await coord.async_provision_pin_session_key()
-        else:
-            if not coord.pin_key_delivered:
-                await coord.async_provision_pin_session_key()
-            if not transport_just_synced:
-                cancel_notify_debouncer()
-                force_doms = (
-                    {"device_prefs"}
-                    if (ack_echo or prefs_merged or autodetect_applied)
-                    else None
-                )
-                await coord.async_push_dirty_proto_domains(force_domains=force_doms)
+        elif not transport_just_synced:
+            cancel_notify_debouncer()
+            force_doms = (
+                {"device_prefs"}
+                if (ack_echo or prefs_merged or autodetect_applied)
+                else None
+            )
+            await coord.async_push_dirty_proto_domains(force_domains=force_doms)
         await coord.async_push_beacon_uuid()
 
 

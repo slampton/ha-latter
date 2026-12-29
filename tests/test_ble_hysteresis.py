@@ -18,8 +18,8 @@ from custom_components.latter.const import (
     DEFAULT_BLE_AWAY_TIMEOUT_S as AWAY_TIMEOUT_SECONDS,
     DEFAULT_BLE_BEACON_UUID,
     DOMAIN,
-    MIN_FIRMWARE_CORE_REV,
     SUBENTRY_DEVICE,
+    SUPPORTED_PROTOCOL_REV,
     derive_device_beacon_uuid,
 )
 from custom_components.latter.hub_registry import get_global_config
@@ -226,7 +226,7 @@ async def test_static_ibeacon_roaming_wake_sticky_hot_swap_and_ble_sleep_hold(
         "42",
         '{"v":2,"contract":1,"board":"waveshare_s3_175c","w":466,"h":466,"shape":"circle",'
         '"display":1,"touch":1,"audio":1,"mic":1,"spk":1,"imu":1,"battery":1,"stationary":0,"wearable":0,'
-        f'"beacon":{{"uuid":"{DEFAULT_BLE_BEACON_UUID}","major":1,"minor":1}},"core_rev":{MIN_FIRMWARE_CORE_REV}}}',
+        f'"beacon":{{"uuid":"{DEFAULT_BLE_BEACON_UUID}","major":1,"minor":1}},"core_rev":2026122803,"proto_rev":{SUPPORTED_PROTOCOL_REV}}}',
     )
     assert tracker._target_uuid_hex == expected_dev_uuid.replace("-", "").lower()
 
@@ -416,7 +416,8 @@ async def test_coprocessor_ble_mac_persists_across_sleep_and_ble_radio_wake_grac
             "chip": "ESP32-P4",
             "psram_mb": 32,
             "beacon": {"major": 1, "minor": 4},
-            "core_rev": MIN_FIRMWARE_CORE_REV,
+            "core_rev": 2026122803,
+            "proto_rev": SUPPORTED_PROTOCOL_REV,
         },
     )
     register_entity(
@@ -488,7 +489,7 @@ async def test_coprocessor_ble_mac_persists_across_sleep_and_ble_radio_wake_grac
         "2053920193",
         '{"v":2,"contract":1,"board":"waveshare_p4_35","w":320,"h":480,"shape":"square",'
         '"display":1,"touch":1,"audio":1,"mic":1,"spk":1,"imu":0,"battery":1,"stationary":0,"wearable":0,'
-        f'"beacon":{{"uuid":"4C415454-4552-434F-5245-000000000220","major":1,"minor":4}},"core_rev":{MIN_FIRMWARE_CORE_REV}}}',
+        f'"beacon":{{"uuid":"4C415454-4552-434F-5245-000000000220","major":1,"minor":4}},"core_rev":2026122803,"proto_rev":{SUPPORTED_PROTOCOL_REV}}}',
     )
     coord.apply_device_telemetry({"link": {"state": "ok"}, "ble_active": True})
     await hass.async_block_till_done()

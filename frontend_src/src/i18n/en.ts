@@ -187,9 +187,13 @@ export const EN_STRINGS = {
   "issue.firmware_rolled_back":
     "A firmware update failed to start; the previous firmware is running.",
   "issue.outdated_firmware":
-    "Firmware core revision is below the minimum required by this Latter release. Update the Device firmware in ESPHome.",
+    "Firmware Protocol v1 revision is below the minimum required by this Latter release. Update the Device firmware in ESPHome.",
   "issue.outdated_firmware_detail":
     "Firmware update required ({detail}). Update the Device firmware in ESPHome.",
+  "issue.integration_update_recommended":
+    "Firmware Protocol v1 revision is newer than supported by this Latter release. Update the Latter integration in HACS.",
+  "issue.integration_update_recommended_detail":
+    "Integration update recommended ({detail}). Update the Latter integration in HACS.",
   "issue.generic": "Repair: {label}.",
 
   // System card titles
@@ -221,7 +225,7 @@ export const EN_STRINGS = {
   // Support & diagnostics card (D-066)
   "support.ha_version": "Home Assistant",
   "support.integration_version": "Latter integration",
-  "support.core_rev": "Minimum firmware core",
+  "support.protocol_rev": "Protocol v1 revision",
   "support.studio_rev": "Studio revision",
   "support.managed_devices": "Managed Devices",
   "support.managed_devices_value":
@@ -1365,11 +1369,11 @@ export const EN_STRINGS = {
   "offline.ble_tx_off_body":
     "Enable the BLE Transmitter sensor in the Home Assistant Companion App on this phone so Bluetooth proxies can detect its Area.",
   "firmware.outdated_banner_detail":
-    "This Device reports firmware core {reported}, which is below the minimum required revision {required}. Update the Device firmware in ESPHome.",
+    "This Device reports Protocol v1 rev {reported}, which is below the minimum required rev {required}. Update the Device firmware in ESPHome.",
   "firmware.outdated_banner_min":
-    "This Device is below the minimum required firmware core revision ({required}). Update the Device firmware in ESPHome.",
+    "This Device is below the minimum required Protocol v1 revision ({required}). Update the Device firmware in ESPHome.",
   "firmware.outdated_banner_body":
-    "This Device is below the minimum required firmware core revision. Update the Device firmware in ESPHome.",
+    "This Device is below the minimum required Protocol v1 revision. Update the Device firmware in ESPHome.",
 
   // Device card titles & disambiguated display sections (D-066)
   "card.status": "Status",

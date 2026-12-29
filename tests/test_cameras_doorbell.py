@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from types import SimpleNamespace
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
@@ -316,12 +317,11 @@ async def test_stage2_manifest_video_caps_studio_and_http_streaming(
         coord.invalidate_domains("cameras_catalog", "cameras_live")
 
         _cam_st, cam_attrs = coord.get_cameras_catalog_payload()
-        cam_wire = cam_attrs["frames"][0].split("\x1f")
-        assert len(cam_wire) == 10
+        cam_d = json.loads(cam_attrs["frames"][0])["d"]
         # Non-doorbell cameras default Listen/Talk/Reply/Unlock OFF -> front_door has only in_carousel (8)
-        assert "/api/latter/camera_stream/" in cam_wire[6]
-        assert "camera.front_door|Front Door||8|" in cam_wire[7]
-        assert "camera.backyard|Backyard||0|" in cam_wire[7]
+        assert "/api/latter/camera_stream/" in cam_d["camera_stream_url"]
+        assert {"id": "camera.front_door", "n": "Front Door", "a": "", "c": 8} in cam_d["cameras_summary"]
+        assert {"id": "camera.backyard", "n": "Backyard", "a": "", "c": 0} in cam_d["cameras_summary"]
 
         # Save per-camera label, action toggles, and explicit unlock_entity via System settings
         await _cmd_save_system_config(
@@ -345,12 +345,18 @@ async def test_stage2_manifest_video_caps_studio_and_http_streaming(
         )
         coord.invalidate_domains("cameras_catalog")
         _st2, cam_attrs2 = coord.get_cameras_catalog_payload()
-        cam_wire2 = cam_attrs2["frames"][0].split("\x1f")
+        cam_d2 = json.loads(cam_attrs2["frames"][0])["d"]
         # 1 (listen) | 8 (in_carousel) | 16 (reply) | 32 (unlock) = 57
-        assert "camera.front_door|Porch||57|lock.front_door" in cam_wire2[7]
+        assert {
+            "id": "camera.front_door",
+            "n": "Porch",
+            "a": "",
+            "c": 57,
+            "u": "lock.front_door",
+        } in cam_d2["cameras_summary"]
 
         # Stream 1 chunk from LatterCameraStreamView & LatterCameraGridView
-        stream_sig = parse_qs(urlsplit(cam_wire[6]).query)["sig"][0]
+        stream_sig = parse_qs(urlsplit(cam_d["camera_stream_url"]).query)["sig"][0]
 
         async def _one_chunk_single(*_a: Any, **_kw: Any) -> Any:
             yield format_mjpeg_chunk(_make_baseline_420_jpeg(464, 256))
@@ -397,6 +403,7 @@ async def test_stage2_manifest_video_caps_studio_and_http_streaming(
                     "sig": stream_sig,
                 },
                 headers={},
+                remote="127.0.0.1",
             ),
             coord.device_slug,
         )
@@ -415,6 +422,7 @@ async def test_stage2_manifest_video_caps_studio_and_http_streaming(
                     "sig": stream_sig,
                 },
                 headers={},
+                remote="127.0.0.1",
             ),
             coord.device_slug,
         )
@@ -428,7 +436,9 @@ async def test_stage2_manifest_video_caps_studio_and_http_streaming(
         snap_qs = {k: v[0] for k, v in parse_qs(urlsplit(snap_base).query).items()}
         r_cam2 = await snap_view.get(
             SimpleNamespace(
-                query={**snap_qs, "entity_id": "camera.backyard"}, headers={}
+                query={**snap_qs, "entity_id": "camera.backyard"},
+                headers={},
+                remote="127.0.0.1",
             ),
             coord.device_slug,
         )
@@ -457,7 +467,9 @@ async def test_stage2_manifest_video_caps_studio_and_http_streaming(
         }
         r_hidden = await snap_view.get(
             SimpleNamespace(
-                query={**new_snap_qs, "entity_id": "camera.backyard"}, headers={}
+                query={**new_snap_qs, "entity_id": "camera.backyard"},
+                headers={},
+                remote="127.0.0.1",
             ),
             coord.device_slug,
         )
@@ -476,7 +488,7 @@ async def test_stage2_manifest_video_caps_studio_and_http_streaming(
             k: v[0] for k, v in parse_qs(urlsplit(coord.alert_camera_url).query).items()
         }
         r_alert = await snap_view.get(
-            SimpleNamespace(query=alert_qs, headers={}),
+            SimpleNamespace(query=alert_qs, headers={}, remote="127.0.0.1"),
             coord.device_slug,
         )
         assert r_alert.status == 200
@@ -653,13 +665,11 @@ async def test_pinned_camera_config_group_backup_and_doorbell_scoping(
 
         coord.invalidate_domains("cameras_catalog")
         _, attrs = coord.get_cameras_catalog_payload()
-        wire = attrs["frames"][0].split("\x1f")
-        cam_rows = wire[7].split("\x1e")
+        cam_rows = json.loads(attrs["frames"][0])["d"]["cameras_summary"]
         assert len(cam_rows) == 1
-        fields = cam_rows[0].split("|")
-        assert fields[0] == "camera.front_door"
-        assert fields[1] == "Front Porch"
-        assert (int(fields[3]) & CAMERA_CAP_PINNED) == CAMERA_CAP_PINNED
+        assert cam_rows[0]["id"] == "camera.front_door"
+        assert cam_rows[0]["n"] == "Front Porch"
+        assert (int(cam_rows[0]["c"]) & CAMERA_CAP_PINNED) == CAMERA_CAP_PINNED
 
         # Doorbell listener is scoped to visible_camera_entities only (back_door is hidden)
         bind_coordinator_doorbell_listener(coord)

@@ -11,7 +11,6 @@ import pytest
 from custom_components.latter.const import (
     CONF_DEFAULT_SPEAKER,
     DOMAIN,
-    MIN_FIRMWARE_CORE_REV,
     SERVICE_SET_ACTIVE_AREA,
     SERVICE_SET_ACTIVE_SPEAKER,
 )
@@ -28,6 +27,7 @@ from custom_components.latter.repairs_keys import (
 )
 from custom_components.latter.studio.commands import async_execute_studio_command
 from custom_components.latter.studio.payload import StudioCommandError
+from tests.helpers import TEST_CORE_REV
 
 
 async def test_studio_allow_sensitive_false_rejects_preview_and_perimeter_policy(
@@ -130,7 +130,7 @@ async def test_repair_issues_record_config_entry_id(
     # 2. hello_prefs.py: device_crashed
     apply_device_health_update(
         coord,
-        {"core_rev": MIN_FIRMWARE_CORE_REV, "reset": "panic", "crash": 1},
+        {"core_rev": TEST_CORE_REV, "reset": "panic", "crash": 1},
         "boot_wave8_crash",
     )
     crash_issue = issue_reg.async_get_issue(
@@ -139,8 +139,8 @@ async def test_repair_issues_record_config_entry_id(
     assert crash_issue is not None
     assert crash_issue.config_entry_id == entry.entry_id
 
-    # 3. hello_prefs.py: outdated_firmware
-    coord._runtime.hello_manifest = {"core_rev": 1}
+    # 3. hello_prefs.py: outdated_firmware (proto_rev < MIN_PROTOCOL_REV)
+    coord._runtime.hello_manifest = {"core_rev": TEST_CORE_REV, "proto_rev": 0}
     sync_outdated_firmware_issue(coord)
     outdated_issue = issue_reg.async_get_issue(
         DOMAIN, outdated_firmware_issue_id(coord.subentry_id)

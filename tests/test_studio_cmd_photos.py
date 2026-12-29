@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Any
 
@@ -169,7 +170,7 @@ async def test_studio_commands_photo_library_pools_and_media_import(
     _, media_attrs_ss = coord.get_device_media_urls_payload()
     assert "mode=screensaver" in media_attrs_ss["screensaver_photo_url"]
     assert (
-        media_attrs_ss["payload"].split("\x1f")[4]
+        json.loads(media_attrs_ss["payload"])["d"]["screensaver_photo_url"]
         == media_attrs_ss["screensaver_photo_url"]
     )
 

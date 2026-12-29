@@ -745,7 +745,10 @@ export interface LiveDeviceTelemetry {
   area_presence_grid?: AreaPresenceRow[];
   device_sw_version?: string;
   core_rev?: string;
+  proto_rev?: number | null;
+  proto_caps?: number;
   firmware_outdated?: boolean;
+  firmware_newer_than_integration?: boolean;
   fw_update_entity?: string;
   fw_update_available?: boolean;
   effective_security_pin_policy?: string;
@@ -784,7 +787,8 @@ interface DeviceLinks {
 export interface SystemInfo {
   ha_version: string;
   integration_version: string;
-  min_firmware_core_rev: number;
+  min_protocol_rev: number;
+  supported_protocol_rev: number;
   studio_rev: number;
 }
 

@@ -259,7 +259,9 @@ async def test_wave_a_per_device_pin_lockout_isolation(
             c.update_device_config(
                 {**c.device_data, CONF_SECURITY_PIN_POLICY: "require_pin"}
             )
-            assert await c.async_provision_pin_session_key() is True
+            if not c.last_boot_id:
+                c._runtime.last_boot_id = f"boot_{c.subentry_id}"
+            assert c.refresh_pin_session_key() is True
 
         hass.states.async_set("lock.front_door", "locked", {"friendly_name": "Front Door"})
         unlocks: list[dict[str, Any]] = []

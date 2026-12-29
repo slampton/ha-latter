@@ -51,8 +51,8 @@ from custom_components.latter.protocol_policy import (
     MIN_PIN_LEN,
     PinLockoutTracker,
     PinWrapError,
+    derive_pin_session_key,
     hash_security_pin,
-    mint_pin_session_key,
     unwrap_pin_code,
     wrap_pin_code,
 )
@@ -73,7 +73,8 @@ async def test_pin_session_key_crypto_bounds_and_exponential_lockout(
 ) -> None:
     """Verify v1 session-key PIN wrap/unwrap, 4..12 digit bounds, anti-replay, and 5-try lockout."""
     assert (MIN_PIN_LEN, MAX_PIN_LEN) == (4, 12)
-    key_id, key_bytes = mint_pin_session_key()
+    psk = bytes(range(1, 33))
+    key_id, key_bytes = derive_pin_session_key(psk, "boot-sec-1")
     assert len(key_id) == 8 and key_id == key_id.lower()
     assert len(key_bytes) == 32
 
@@ -104,7 +105,7 @@ async def test_pin_session_key_crypto_bounds_and_exponential_lockout(
         unwrap_pin_code(key_id, key_bytes, n2, "alarm_control_panel.main", "disarm", w12)
     assert err_replay.value.reason == "replay"
 
-    other_id, other_bytes = mint_pin_session_key()
+    other_id, other_bytes = derive_pin_session_key(psk, "boot-sec-2")
     with pytest.raises(PinWrapError) as err_kid:
         unwrap_pin_code(
             other_id, other_bytes, 0, "lock.front_door", "unlock", w4
@@ -140,6 +141,14 @@ async def test_pin_session_key_crypto_bounds_and_exponential_lockout(
     assert tracker.is_locked_out("dev1") is True
     assert tracker.remaining_cooldown("dev1") == 60.0
 
+    # Persistence round-trip preserves failure count & remaining cooldown across restart
+    exported = tracker.export_state(now=fake_now)
+    restored = PinLockoutTracker(clock=lambda: fake_now)
+    restored.load_state(exported, now=fake_now)
+    assert restored.failure_count("dev1") == 5
+    assert restored.is_locked_out("dev1") is True
+    assert restored.remaining_cooldown("dev1") > 55.0
+
     fake_now += 61.0
     assert tracker.is_locked_out("dev1") is False
     # 6th consecutive failure doubles cooldown to 120s; subsequent failures cap at 900s
@@ -165,7 +174,7 @@ async def test_pin_session_key_crypto_bounds_and_exponential_lockout(
         {**coord.device_data, CONF_SECURITY_PIN_POLICY: "require_pin"}
     )
 
-    assert await coord.async_provision_pin_session_key() is True
+    assert coord.refresh_pin_session_key() is True
     clock_val = 5000.0
     coord.pin_lockout._clock = lambda: clock_val
 

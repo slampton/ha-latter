@@ -47,7 +47,6 @@ from .hub_registry import (
     notify_studio_subscribers,
     register_hub_hooks,
 )
-from .protocol_codec import ProtoRecords
 
 _SKY_TRACKED_ENTITIES: tuple[str, ...] = ("sun.sun", "sensor.moon_phase", "sensor.moon")
 _SKY_IMMEDIATE_PUSH_KEYS: tuple[str, ...] = (
@@ -102,7 +101,7 @@ class _HubFeedRuntime:
         self.weather_last_entity: str | None = None
         self.weather_last_fetch_mono: float = 0.0
         self.weather_last_forecast_mono: float = 0.0
-        self.weather_cached_forecasts: tuple[ProtoRecords, float | None, float | None] | None = None
+        self.weather_cached_forecasts: tuple[list[dict[str, Any]], float | None, float | None] | None = None
         self.calendar_last_fetch_mono: float = 0.0
         self.calendar_last_entities: tuple[str, ...] = ()
         self.background_tasks: set[asyncio.Task[Any]] = set()
@@ -394,8 +393,8 @@ async def async_refresh_hub_weather(
         prev_forecasts=rt.weather_cached_forecasts,
     )
     if snap is None:
-        sky_only = (
-            ProtoRecords(),
+        sky_only: tuple[list[dict[str, Any]], dict[str, Any]] = (
+            [],
             {
                 "condition": "",
                 "temperature": None,
@@ -440,7 +439,7 @@ async def async_refresh_hub_calendar(
     *,
     coalesce: bool = False,
     exclude_subentry_id: str | None = None,
-) -> tuple[ProtoRecords, list[dict[str, Any]]]:
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """Fetch and deduplicate upcoming calendar events once for the Site and fan out to all display coordinators."""
     rt = _get_feed_runtime(sys_obj)
     bind_hub_feed_listeners(sys_obj)
@@ -567,7 +566,7 @@ def _register_default_hub_hooks() -> None:
         days: int,
         coalesce: bool,
         exclude_subentry_id: str | None = None,
-    ) -> tuple[ProtoRecords, list[dict[str, Any]]]:
+    ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
         return await async_refresh_hub_calendar(
             sys_obj,
             days=days,

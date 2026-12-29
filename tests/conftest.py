@@ -40,8 +40,8 @@ async def hass(hass: Any) -> AsyncGenerator[Any]:
 @pytest.fixture
 def make_esphome_device() -> Callable[..., tuple[Any, str]]:
     """Seed a realistic ESPHome device and entities in real Device/Entity/State registries."""
-    from custom_components.latter.const import MIN_FIRMWARE_CORE_REV
-    from tests.helpers.ha_setup import seed_esphome_device
+    from custom_components.latter.const import SUPPORTED_PROTOCOL_REV
+    from tests.helpers.ha_setup import TEST_CORE_REV, seed_esphome_device
 
     def _factory(
         hass: Any,
@@ -55,7 +55,8 @@ def make_esphome_device() -> Callable[..., tuple[Any, str]]:
         w: int = 466,
         h: int = 466,
         shape: str = "circle",
-        core_rev: int = MIN_FIRMWARE_CORE_REV,
+        core_rev: int = TEST_CORE_REV,
+        proto_rev: int = SUPPORTED_PROTOCOL_REV,
         with_speaker: bool = True,
     ) -> tuple[Any, str]:
         return seed_esphome_device(
@@ -70,6 +71,7 @@ def make_esphome_device() -> Callable[..., tuple[Any, str]]:
             h=h,
             shape=shape,
             core_rev=core_rev,
+            proto_rev=proto_rev,
             with_speaker=with_speaker,
         )
 

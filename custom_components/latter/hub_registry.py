@@ -29,7 +29,6 @@ from .const import (
     DOMAIN,
     INTEGRATION_VERSION,
 )
-from .protocol_codec import ProtoRecords
 
 _LOGGER = logging.getLogger(__name__)
 _OWN_AREA_WRITE_TTL_S: Final = 30.0
@@ -583,7 +582,7 @@ class HubRuntimeHooks:
     refresh_calendar: (
         Callable[
             [LatterSystemHub, int, bool, str | None],
-            Awaitable[tuple[ProtoRecords, list[dict[str, Any]]]],
+            Awaitable[tuple[list[dict[str, Any]], list[dict[str, Any]]]],
         ]
         | None
     ) = None
@@ -603,7 +602,7 @@ def register_hub_hooks(
     refresh_calendar: (
         Callable[
             [LatterSystemHub, int, bool, str | None],
-            Awaitable[tuple[ProtoRecords, list[dict[str, Any]]]],
+            Awaitable[tuple[list[dict[str, Any]], list[dict[str, Any]]]],
         ]
         | None
     ) = None,
@@ -652,10 +651,10 @@ class LatterSystemHub:
         )
         self.coordinators: dict[str, Any] = {}
 
-        self.weather_snapshot: tuple[ProtoRecords, dict[str, Any]] | None = None
+        self.weather_snapshot: tuple[list[dict[str, Any]], dict[str, Any]] | None = None
         self.weather_loaded: bool = False
 
-        self.calendar_records: ProtoRecords = ProtoRecords()
+        self.calendar_records: list[dict[str, Any]] = []
         self.calendar_raw_rows: list[dict[str, Any]] = []
         self.calendar_loaded: bool = False
 
@@ -739,14 +738,10 @@ class LatterSystemHub:
         for coord in coords_snapshot:
             coord.update_hmac_secret(new_secret)
             coord.force_republish_all_domains()
-        pin_tasks = [
-            coord.async_provision_pin_session_key()
-            for coord in coords_snapshot
-            if not getattr(coord, "is_ble_tag", False)
-            and hasattr(coord, "async_provision_pin_session_key")
-        ]
-        if pin_tasks:
-            await asyncio.gather(*pin_tasks, return_exceptions=True)
+            if not getattr(coord, "is_ble_tag", False) and hasattr(
+                coord, "refresh_pin_session_key"
+            ):
+                coord.refresh_pin_session_key()
         notify_studio_subscribers(self.hass)
 
     @callback
@@ -779,7 +774,7 @@ class LatterSystemHub:
         *,
         coalesce: bool = False,
         exclude_subentry_id: str | None = None,
-    ) -> tuple[ProtoRecords, list[dict[str, Any]]]:
+    ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
         """Fetch and deduplicate upcoming calendar events once for the Site and fan out."""
         if _HUB_HOOKS.refresh_calendar is not None:
             return await _HUB_HOOKS.refresh_calendar(

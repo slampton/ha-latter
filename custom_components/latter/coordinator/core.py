@@ -160,8 +160,9 @@ from ..const import (
     EVENT_LATTER,
     GLOBAL_CONFIG_KEYS,
     INTEGRATION_VERSION,
-    MIN_FIRMWARE_CORE_REV,
+    MIN_PROTOCOL_REV,
     SUBENTRY_BLE_TAG,
+    SUPPORTED_PROTOCOL_REV,
     WALLPAPER_MAX_DIM,
     derive_device_beacon_uuid,
     normalize_device_slug,
@@ -203,6 +204,7 @@ from ..identity import (
     manifest_video_caps,
     normalize_hardware_manifest,
     resolve_bound_esphome_device_id,
+    resolve_esphome_noise_psk,
 )
 from ..media.linking import resolve_esphome_local_speaker, resolve_ma_counterpart_entity
 from ..media.playback import (
@@ -247,12 +249,11 @@ from ..protocol_codec import (
     THERMOSTATS_MAX_RECORDS,
     VACUUMS_MAX_RECORDS,
     DomainPayloadPacker,
-    ProtoRecords,
 )
 from ..protocol_policy import (
     PinLockoutTracker,
+    derive_pin_session_key,
     effective_security_pin_policy,
-    mint_pin_session_key,
     normalize_security_pin_policy,
 )
 from ..protocol_specs import (
@@ -279,7 +280,10 @@ from ..remotes import (
     resolve_remote_slot_pair,
 )
 from ..repairs import async_audit_coordinator_health
-from ..repairs_keys import parse_firmware_core_rev
+from ..repairs_keys import (
+    parse_firmware_proto_caps,
+    parse_firmware_protocol_rev,
+)
 from .area_follow import LatterAreaFollowController
 from .ble_presence import (
     apply_ble_and_area_option_changes as apply_coordinator_ble_and_area_options,
@@ -752,7 +756,6 @@ class LatterCoordinator:
         self._slots_push_lock = asyncio.Lock()
         self._lyrics_push_lock = asyncio.Lock()
         self._cal_view_push_lock = asyncio.Lock()
-        self._pin_provision_lock = asyncio.Lock()
         self._slots_push_seq: int = 0
         self._lyrics_push_seq: int = 0
         self._cal_view_push_seq: int = 0
@@ -847,7 +850,6 @@ class LatterCoordinator:
         self._pin_key_id: str = ""
         self._pin_key_bytes: bytes = b""
         self._pin_last_nonce: int = 0
-        self._pin_key_delivered: bool = False
         self.pin_lockout = PinLockoutTracker()
         self._last_pushed_beacon_uuid: tuple[str, str] | None = None
         self._last_pushed_area_slots_sig: tuple[Any, ...] | None = None
@@ -911,11 +913,11 @@ class LatterCoordinator:
         self._transfer_hold_track_key: str = ""
 
     def _init_feeds_and_alerts(self) -> None:
-        self.forecast_records: ProtoRecords = ProtoRecords()
+        self.forecast_records: list[dict[str, Any]] = []
         self.weather_attributes: dict[str, Any] = init_weather_attributes(
             self.pack_domain_payload
         )
-        self.calendar_records: ProtoRecords = ProtoRecords()
+        self.calendar_records: list[dict[str, Any]] = []
         self.calendar_events: list[dict[str, Any]] = []
         self._last_cal_window: tuple[date, date] | None = None
         self.alert_id: int = 0
@@ -1456,10 +1458,6 @@ class LatterCoordinator:
     @property
     def pin_last_nonce(self) -> int:
         return self._pin_last_nonce
-
-    @property
-    def pin_key_delivered(self) -> bool:
-        return self._pin_key_delivered
 
     @property
     def last_boot_id(self) -> str:
@@ -2181,12 +2179,34 @@ class LatterCoordinator:
         return str(raw) if raw not in (None, "") else ""
 
     @property
+    def firmware_protocol_rev(self) -> int | None:
+        """Return the reported Protocol v1 revision integer from `device_hello`, or `None`."""
+        if self.is_ble_tag:
+            return None
+        return parse_firmware_protocol_rev(self.hardware_manifest)
+
+    @property
+    def firmware_proto_caps(self) -> int:
+        """Return the reported Protocol v1 capability bitmask from `device_hello`."""
+        if self.is_ble_tag:
+            return 0
+        return parse_firmware_proto_caps(self.hardware_manifest)
+
+    @property
     def firmware_outdated(self) -> bool:
-        """Return True when the Device reports a positive `core_rev` below `MIN_FIRMWARE_CORE_REV`."""
+        """Return True when the Device reports a `proto_rev` below `MIN_PROTOCOL_REV`."""
         if self.is_ble_tag:
             return False
-        rev = parse_firmware_core_rev(self.hardware_manifest)
-        return rev is not None and 0 < rev < MIN_FIRMWARE_CORE_REV
+        rev = self.firmware_protocol_rev
+        return rev is not None and rev < MIN_PROTOCOL_REV
+
+    @property
+    def firmware_newer_than_integration(self) -> bool:
+        """Return True when the Device reports a `proto_rev` newer than `SUPPORTED_PROTOCOL_REV`."""
+        if self.is_ble_tag:
+            return False
+        rev = self.firmware_protocol_rev
+        return rev is not None and rev > SUPPORTED_PROTOCOL_REV
 
     @property
     def display_shape(self) -> str:
@@ -3355,23 +3375,25 @@ class LatterCoordinator:
             self._deferred_area_slots_dirty = False
             await self.on_area_changed_push_slots(self)
 
-    async def async_provision_pin_session_key(self) -> bool:
-        """Transactionally mint and deliver a fresh per-session HMAC PIN key in RAM."""
+    @callback
+    def refresh_pin_session_key(self) -> bool:
+        """Derive per-boot HMAC PIN session key in RAM from ESPHome Noise PSK + `last_boot_id`."""
         if self.is_ble_tag or self._cleaned_up:
+            self._pin_key_id = ""
+            self._pin_key_bytes = b""
             return False
-        async with self._pin_provision_lock:
-            key_id, key_bytes = mint_pin_session_key()
-            ok = await self.async_send_device_command(
-                f"set_pin_key:{key_id}:{key_bytes.hex()}"
-            )
-            if ok:
-                self._pin_key_id = key_id
-                self._pin_key_bytes = key_bytes
-                self._pin_last_nonce = 0
-                self._pin_key_delivered = True
-                return True
-            self._pin_key_delivered = False
+        boot_id = self.last_boot_id
+        psk = resolve_esphome_noise_psk(self.hass, self.esphome_device_id)
+        if not boot_id or psk is None:
+            self._pin_key_id = ""
+            self._pin_key_bytes = b""
             return False
+        key_id, key_bytes = derive_pin_session_key(psk, boot_id)
+        if key_id != self._pin_key_id or key_bytes != self._pin_key_bytes:
+            self._pin_key_id = key_id
+            self._pin_key_bytes = key_bytes
+            self._pin_last_nonce = 0
+        return True
 
     @callback
     def _set_entered_hibernate(self, value: bool) -> None:
@@ -3453,7 +3475,6 @@ class LatterCoordinator:
     def on_transport_disconnected(self) -> None:
         """Handle bound ESPHome transport transitioning to unavailable (preserving same-boot delta cache)."""
         self._transport_reconnect_sync_mono = 0.0
-        self._pin_key_delivered = False
         self._last_reconnect_snapshot = None
         self._notify_debouncer.async_cancel()
         self.replace_area_debounce_unsub(None)
@@ -3475,10 +3496,7 @@ class LatterCoordinator:
         self.clear_last_pushed_proto()
         self.clear_last_pushed_beacon_uuid()
         self.clear_last_pushed_area_slots_sig()
-        self.create_background_task(
-            self.async_provision_pin_session_key(),
-            f"latter_pin_key_{self.device_slug}",
-        )
+        self.refresh_pin_session_key()
         self.force_republish_all_domains()
         self.async_update_listeners()
 
@@ -3732,7 +3750,6 @@ class LatterCoordinator:
     ) -> bool:
         """Send an immediate action (`restart`, `find_my`, `activate_screensaver`, `trigger_va`, etc.) to the Device."""
         cmd = str(command or "").strip().lower()
-        safe_cmd_label = "set_pin_key" if cmd.startswith("set_pin_key:") else cmd
         if self.is_ble_tag:
             if raise_if_offline:
                 raise HomeAssistantError(
@@ -3763,7 +3780,7 @@ class LatterCoordinator:
                             translation_domain=DOMAIN,
                             translation_key="device_command_failed",
                             translation_placeholders={
-                                "command": safe_cmd_label,
+                                "command": cmd,
                                 "device": self.device_title,
                                 "error": str(err),
                             },
@@ -3880,12 +3897,12 @@ class LatterCoordinator:
 
     def pack_home_hub_catalog_frames(
         self,
-        alarms_meta: ProtoRecords,
-        thermostats_meta: ProtoRecords,
-        locks_meta: ProtoRecords,
-        garages_meta: ProtoRecords,
-        vacuums_meta: ProtoRecords,
-        broadcast_phrases: ProtoRecords | None = None,
+        alarms_meta: Sequence[Mapping[str, Any]],
+        thermostats_meta: Sequence[Mapping[str, Any]],
+        locks_meta: Sequence[Mapping[str, Any]],
+        garages_meta: Sequence[Mapping[str, Any]],
+        vacuums_meta: Sequence[Mapping[str, Any]],
+        broadcast_phrases: Sequence[str] | None = None,
     ) -> tuple[int, tuple[str, ...]]:
         """Pack chunked `home_hub_catalog` frames."""
         return self._packer.pack_home_hub_catalog(
@@ -3901,8 +3918,8 @@ class LatterCoordinator:
         self,
         camera_snapshot_url: str,
         camera_stream_url: str,
-        cameras_summary: ProtoRecords,
-        doorbell_reply_phrases: ProtoRecords | None = None,
+        cameras_summary: Sequence[Mapping[str, Any]],
+        doorbell_reply_phrases: Sequence[str] | None = None,
         screensaver_cameras: str = "",
     ) -> tuple[int, tuple[str, ...]]:
         """Pack chunked `cameras_catalog` frames."""
@@ -3916,7 +3933,7 @@ class LatterCoordinator:
 
     def pack_remote_catalog_frames(
         self,
-        slots_meta: ProtoRecords,
+        slots_meta: Sequence[Mapping[str, Any]],
     ) -> tuple[int, tuple[str, ...]]:
         """Pack chunked `remote_catalog` frames."""
         return self._packer.pack_remote_catalog(slots_meta)
@@ -4260,7 +4277,7 @@ class LatterCoordinator:
 
     @callback
     def apply_calendar_snapshot(
-        self, records: ProtoRecords, raw_rows: list[dict[str, Any]]
+        self, records: list[dict[str, Any]], raw_rows: list[dict[str, Any]]
     ) -> None:
         apply_coordinator_calendar_snapshot(self, records, raw_rows)
 
@@ -4297,7 +4314,7 @@ class LatterCoordinator:
 
     @callback
     def apply_weather_snapshot(
-        self, weather_ent: str | None, snap: tuple[ProtoRecords, dict[str, Any]] | None
+        self, weather_ent: str | None, snap: tuple[list[dict[str, Any]], dict[str, Any]] | None
     ) -> None:
         apply_coordinator_weather_snapshot(self, weather_ent, snap)
 
@@ -4460,6 +4477,7 @@ class LatterCoordinator:
 
         await self._url_signer.async_prime_lan_base_url()
         self._apply_stored_runtime(await self._runtime.async_load())
+        self.refresh_pin_session_key()
         self._sync_outdated_firmware_issue()
         self.reconcile_capability_entities()
         self._structural_snapshot = self._capture_structural_snapshot()
@@ -4739,7 +4757,6 @@ class LatterCoordinator:
         self._area_follow.cancel()
         self.invalidate_bound_entity_cache()
         self._doorbell_ring_cooldown_until.clear()
-        self._pin_key_delivered = False
         if (dd := peek_domain_data(self.hass)) is not None:
             dd.slot_push_failures.pop(self.subentry_id, None)
             dd.slot_push_last_warn.pop(self.subentry_id, None)

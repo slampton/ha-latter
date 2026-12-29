@@ -49,7 +49,7 @@ export function renderDeviceOfflineBanner(store: StudioStore): TemplateResult | 
 
 /**
  * Shared warning banner rendered on Device Overview & Device Tools when
- * `live.firmware_outdated` is true (reported `core_rev < min_firmware_core_rev`).
+ * `live.firmware_outdated` is true (reported `proto_rev < min_protocol_rev`).
  */
 export function renderFirmwareOutdatedBanner(
   store: StudioStore,
@@ -59,9 +59,12 @@ export function renderFirmwareOutdatedBanner(
   if (cfg.kind === "ble_tag") return nothing;
   const live = data?.live;
   if (!live?.firmware_outdated) return nothing;
-  const reported = String(live.core_rev || "").trim();
-  const required = data?.system_info?.min_firmware_core_rev
-    ? String(data.system_info.min_firmware_core_rev)
+  const reported =
+    live.proto_rev !== null && live.proto_rev !== undefined
+      ? String(live.proto_rev)
+      : String(live.core_rev || "").trim();
+  const required = data?.system_info?.min_protocol_rev
+    ? String(data.system_info.min_protocol_rev)
     : "";
   const bodyText =
     reported && required

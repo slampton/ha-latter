@@ -195,6 +195,11 @@ export function localizeRepairIssue(
       ? t("issue.outdated_firmware_detail", { detail })
       : t("issue.outdated_firmware");
   }
+  if (cleanKey === "integration_update_recommended") {
+    return detail
+      ? t("issue.integration_update_recommended_detail", { detail })
+      : t("issue.integration_update_recommended");
+  }
   const catalogKey = `issue.${cleanKey}` as StudioTranslationKey;
   if (catalogKey in EN_STRINGS) {
     return t(catalogKey, placeholders);

@@ -23,8 +23,9 @@ from custom_components.latter.const import (
     CONF_NATIVE_BLE_TRACKING,
     CONF_SYNC_DEVICE_AREA,
     DOMAIN,
-    MIN_FIRMWARE_CORE_REV,
+    MIN_PROTOCOL_REV,
     STUDIO_REV,
+    SUPPORTED_PROTOCOL_REV,
     WALLPAPER_MAX_DIM,
 )
 from custom_components.latter.diagnostics import async_get_config_entry_diagnostics
@@ -34,12 +35,9 @@ from custom_components.latter.groups.device_groups import (
 )
 from custom_components.latter.protocol_codec import (
     DomainPayloadPacker,
-    ProtoRecords,
-    build_proto_records,
-    encode_proto_records,
+    clean_proto_text,
+    encode_proto_json,
     pack_device_prefs_fields,
-    sanitize_proto_subfield,
-    unescape_proto_subfield,
 )
 from custom_components.latter.protocol_specs import (
     DEVICE_PREF_SPEC_MAP,
@@ -49,7 +47,9 @@ from custom_components.latter.protocol_specs import (
     WORLD_CLOCK_ZONES,
 )
 from custom_components.latter.repairs_keys import (
+    ISSUE_INTEGRATION_UPDATE_RECOMMENDED,
     ISSUE_OUTDATED_FIRMWARE,
+    integration_update_recommended_issue_id,
     outdated_firmware_issue_id,
 )
 from custom_components.latter.services.rpc_receiver import (
@@ -72,6 +72,7 @@ from custom_components.latter.studio.settings_cleaners import (
 )
 from tests.helpers import (
     LATTER_DIR,
+    TEST_CORE_REV,
     call_ws,
     find_entity_instance,
     fire_latter_rpc,
@@ -114,52 +115,28 @@ def test_studio_contract_split_and_pref_ui_merge() -> None:
     assert GLASS_STYLE_OPTIONS == ("Auto", "Clear", "Dark")
 
 
-def test_proto_subfield_escaping_symmetry_and_no_double_escape() -> None:
-    """Verify `sanitize_proto_subfield` escapes `\\`, `|`, `;`, strips control chars, and never double-escapes `ProtoRecords`."""
-    raw = "A\\B|C;D\x1eE\x1fF\nG"
-    escaped = sanitize_proto_subfield(raw)
-    assert escaped == "A\\\\B\\pC\\sD E F G"
-    assert unescape_proto_subfield(escaped) == "A\\B|C;D E F G"
+def test_proto_compact_json_sanitization_and_shortcuts_packing() -> None:
+    """Verify `clean_proto_text` strips control chars while preserving punctuation verbatim in JSON."""
+    raw = 'A\\B|C;D"E\x1eF\x1fG\nH'
+    cleaned = clean_proto_text(raw)
+    assert cleaned == 'A\\B|C;D"E F G H'
+    assert "\x1e" not in cleaned
+    assert "\x1f" not in cleaned
 
-    # Control characters \x1e / \x1f never appear in output
-    assert "\x1e" not in escaped
-    assert "\x1f" not in escaped
-    assert "|" not in escaped
-    assert ";" not in escaped
+    capped = clean_proto_text("a|b\\c;d", 4)
+    assert capped == "a|b\\"
 
-    # Logical length cap respects unescaped logical characters and never ends on dangling backslash
-    capped = sanitize_proto_subfield("a|b\\c;d", max_len=4)
-    assert unescape_proto_subfield(capped) == "a|b\\"
-    assert capped == "a\\pb\\\\"
+    items = [
+        {"k": "entity", "t": "light.k1", "l": "Alpha | Beta; C\\D"},
+        {"k": "entity", "t": "light.k2", "l": 'Second "Entry"'},
+    ]
+    encoded = encode_proto_json(items)
+    assert json.loads(encoded) == items
 
-    # Pre-sanitized ProtoRecords (including slices!) must NOT be double-escaped when encoded or packed
-    recs = build_proto_records(
-        [
-            ("k1", "Alpha | Beta; C\\D"),
-            ("k2", "Second | Entry"),
-            ("k3", "Third ; Entry"),
-        ],
-        (16, 48),
-        5,
-    )
-    assert isinstance(recs, ProtoRecords)
-    encoded_full = encode_proto_records(recs)
-    assert encoded_full == "k1|Alpha \\p Beta\\s C\\\\D\x1ek2|Second \\p Entry\x1ek3|Third \\s Entry"
-    assert "\\\\p" not in encoded_full
-    assert "\\\\s" not in encoded_full
-
-    sliced = recs[0:2]
-    assert isinstance(sliced, ProtoRecords)
-    encoded_slice = encode_proto_records(sliced)
-    assert encoded_slice == "k1|Alpha \\p Beta\\s C\\\\D\x1ek2|Second \\p Entry"
-
-    # Raw (unsanitized) tuples passed directly to encode_proto_records ARE escaped once
-    raw_encoded = encode_proto_records([("id1", "X|Y;Z\\W")])
-    assert raw_encoded == "id1|X\\pY\\sZ\\\\W"
-
-    # Packing through DomainPayloadPacker preserves single escaping (shortcuts has 6 body fields)
-    _rev, packed = DomainPayloadPacker(epoch=3).pack("shortcuts", 0, 1, sliced, 0, "", "")
-    assert packed.split("\x1f")[5] == encoded_slice
+    _rev, packed = DomainPayloadPacker(epoch=3).pack("shortcuts", 0, 1, items, 0, [], {})
+    env = json.loads(packed)
+    assert env["v"] == 1 and env["e"] == 3
+    assert env["d"]["dock_items"] == items
 
 
 def test_rpc_deduplicator_atomic_frames_boot_rollover_and_16k_limit() -> None:
@@ -187,23 +164,27 @@ def test_rpc_deduplicator_atomic_frames_boot_rollover_and_16k_limit() -> None:
 async def test_outdated_firmware_repair_non_blocking_and_auto_clearing(
     hass: Any, setup_latter_hub: Any
 ) -> None:
-    """Verify outdated `core_rev` raises non-fixable warning Repair, keeps syncing, and auto-clears on upgrade/unload."""
+    """Verify `proto_rev` compatibility Repairs (outdated & newer-than-integration) auto-clear and stay non-blocking."""
     entry, _sys_obj, coord = await setup_latter_hub(hass, with_device=True)
     iss_reg = ir.async_get(hass)
     issue_id = outdated_firmware_issue_id(coord.subentry_id)
+    newer_issue_id = integration_update_recommended_issue_id(coord.subentry_id)
 
     # Starts up-to-date
-    assert coord.core_rev == str(MIN_FIRMWARE_CORE_REV)
+    assert coord.core_rev == str(TEST_CORE_REV)
+    assert coord.firmware_protocol_rev == SUPPORTED_PROTOCOL_REV
     assert coord.firmware_outdated is False
+    assert coord.firmware_newer_than_integration is False
     assert iss_reg.async_get_issue(DOMAIN, issue_id) is None
+    assert iss_reg.async_get_issue(DOMAIN, newer_issue_id) is None
 
-    # Legacy `sdk`-only manifest (no `core_rev`) is NOT read as `core_rev` (Zero-Legacy)
+    # Legacy `sdk`-only manifest (no `core_rev` or `proto_rev`) is NOT read as `core_rev` (Zero-Legacy)
     coord._runtime.hello_manifest = {"v": 2, "w": 466, "h": 466, "sdk": 2026010101}
     assert coord.core_rev == ""
     assert coord.firmware_outdated is False
 
-    # Outdated `core_rev` via `device_hello` raises non-fixable warning Repair AND still syncs domains
-    old_rev = MIN_FIRMWARE_CORE_REV - 1
+    # Outdated `proto_rev` via `device_hello` raises non-fixable warning Repair AND still syncs domains
+    old_proto = MIN_PROTOCOL_REV - 1
     calls = get_service_calls(hass)
     calls.clear()
     await coord.async_handle_device_hello(
@@ -219,13 +200,15 @@ async def test_outdated_firmware_repair_non_blocking_and_auto_clearing(
                 "audio": 1,
                 "mic": 1,
                 "spk": 1,
-                "core_rev": old_rev,
+                "core_rev": TEST_CORE_REV - 1,
+                "proto_rev": old_proto,
             }
         ),
     )
     await flush_debouncers(hass)
 
-    assert coord.core_rev == str(old_rev)
+    assert coord.core_rev == str(TEST_CORE_REV - 1)
+    assert coord.firmware_protocol_rev == old_proto
     assert coord.firmware_outdated is True
     issue = iss_reg.async_get_issue(DOMAIN, issue_id)
     assert issue is not None
@@ -234,33 +217,59 @@ async def test_outdated_firmware_repair_non_blocking_and_auto_clearing(
     assert issue.translation_key == ISSUE_OUTDATED_FIRMWARE
     assert issue.translation_placeholders == {
         "device": coord.device_title,
-        "core_rev": str(old_rev),
-        "min_core_rev": str(MIN_FIRMWARE_CORE_REV),
+        "proto_rev": str(old_proto),
+        "min_proto_rev": str(MIN_PROTOCOL_REV),
     }
 
     # Best-effort domain sync STILL ran despite outdated firmware
     push_calls = [c for c in calls if c.service.endswith("_latter_push_v1")]
     assert len(push_calls) >= 1
 
-    # Studio payload & diagnostics expose `min_firmware_core_rev`, `core_rev`, `firmware_outdated`, and issue row
+    # Studio payload & diagnostics expose `min_protocol_rev`, `supported_protocol_rev`, `proto_rev`, `firmware_outdated`, and issue row
     sys_section = build_system_section(hass, coord.subentry_id)
-    assert sys_section["system_info"]["min_firmware_core_rev"] == MIN_FIRMWARE_CORE_REV
+    assert sys_section["system_info"]["min_protocol_rev"] == MIN_PROTOCOL_REV
+    assert sys_section["system_info"]["supported_protocol_rev"] == SUPPORTED_PROTOCOL_REV
     assert "min_firmware_sdk_rev" not in sys_section["system_info"]
     assert any(
         iss["kind"] == ISSUE_OUTDATED_FIRMWARE
-        and f"{old_rev} < {MIN_FIRMWARE_CORE_REV}" in iss["detail"]
+        and f"{old_proto} < {MIN_PROTOCOL_REV}" in iss["detail"]
         for iss in sys_section["issues"]
     )
     studio_payload = build_studio_state_payload(hass, coord)
     dev_live = studio_payload["live"]
-    assert dev_live["core_rev"] == str(old_rev)
+    assert dev_live["core_rev"] == str(TEST_CORE_REV - 1)
+    assert dev_live["proto_rev"] == old_proto
     assert dev_live["firmware_outdated"] is True
     assert "sdk_rev" not in dev_live
     diag = await async_get_config_entry_diagnostics(hass, entry)
-    assert diag["devices"][coord.subentry_id]["runtime"]["core_rev"] == str(old_rev)
+    assert diag["devices"][coord.subentry_id]["runtime"]["core_rev"] == str(TEST_CORE_REV - 1)
     assert diag["devices"][coord.subentry_id]["runtime"]["firmware_outdated"] is True
 
-    # Upgrade to >= MIN_FIRMWARE_CORE_REV auto-clears the Repair
+    # Firmware reporting newer `proto_rev > SUPPORTED_PROTOCOL_REV` clears outdated_firmware and raises integration_update_recommended
+    future_proto = SUPPORTED_PROTOCOL_REV + 1
+    await coord.async_handle_device_hello(
+        boot_id="boot_future",
+        manifest_raw=json.dumps(
+            {
+                "v": 2,
+                "contract": 1,
+                "w": 466,
+                "h": 466,
+                "shape": "circle",
+                "display": 1,
+                "core_rev": TEST_CORE_REV,
+                "proto_rev": future_proto,
+            }
+        ),
+    )
+    assert coord.firmware_outdated is False
+    assert coord.firmware_newer_than_integration is True
+    assert iss_reg.async_get_issue(DOMAIN, issue_id) is None
+    newer_issue = iss_reg.async_get_issue(DOMAIN, newer_issue_id)
+    assert newer_issue is not None
+    assert newer_issue.translation_key == ISSUE_INTEGRATION_UPDATE_RECOMMENDED
+
+    # Upgrade to matching SUPPORTED_PROTOCOL_REV auto-clears both Repairs
     await coord.async_handle_device_hello(
         boot_id="boot_upgraded",
         manifest_raw=json.dumps(
@@ -274,17 +283,22 @@ async def test_outdated_firmware_repair_non_blocking_and_auto_clearing(
                 "audio": 1,
                 "mic": 1,
                 "spk": 1,
-                "core_rev": MIN_FIRMWARE_CORE_REV,
+                "core_rev": TEST_CORE_REV,
+                "proto_rev": SUPPORTED_PROTOCOL_REV,
             }
         ),
     )
     assert coord.firmware_outdated is False
+    assert coord.firmware_newer_than_integration is False
     assert iss_reg.async_get_issue(DOMAIN, issue_id) is None
+    assert iss_reg.async_get_issue(DOMAIN, newer_issue_id) is None
 
     # Re-trigger outdated issue, then verify unload preserves it across config-entry reloads ([B-4])
     await coord.async_handle_device_hello(
         boot_id="boot_downgraded",
-        manifest_raw=json.dumps({"v": 2, "w": 466, "h": 466, "display": 1, "core_rev": old_rev}),
+        manifest_raw=json.dumps(
+            {"v": 2, "w": 466, "h": 466, "display": 1, "core_rev": TEST_CORE_REV, "proto_rev": old_proto}
+        ),
     )
     assert iss_reg.async_get_issue(DOMAIN, issue_id) is not None
     assert await hass.config_entries.async_unload(entry.entry_id) is True
@@ -294,7 +308,7 @@ async def test_outdated_firmware_repair_non_blocking_and_auto_clearing(
 async def test_reconnect_storm_deduplicated_across_rpc_receiver_and_device_hello(
     hass: Any, setup_latter_hub: Any
 ) -> None:
-    """Verify a single ESPHome reconnect does NOT rotate PIN key or republish all 7 domains twice."""
+    """Verify a single ESPHome reconnect derives PIN key locally (no set_pin_key RPC) and publishes each domain once."""
     entry, _sys_obj, coord = await setup_latter_hub(hass, with_device=True)
     compact_manifest = json.dumps(
         {
@@ -305,7 +319,8 @@ async def test_reconnect_storm_deduplicated_across_rpc_receiver_and_device_hello
             "display": 1,
             "stationary": 0,
             "battery": 1,
-            "core_rev": MIN_FIRMWARE_CORE_REV,
+            "core_rev": TEST_CORE_REV,
+            "proto_rev": SUPPORTED_PROTOCOL_REV,
         },
         separators=(",", ":"),
     )
@@ -338,7 +353,8 @@ async def test_reconnect_storm_deduplicated_across_rpc_receiver_and_device_hello
         if c.service.endswith("_latter_device_command")
         and str(c.data.get("command") or "").startswith("set_pin_key:")
     ]
-    assert len(pin_key_calls) == 1
+    assert pin_key_calls == []
+    assert len(coord.pin_session_key_id) == 8
     pushed_domains = [
         str(c.data.get("domain"))
         for c in calls
@@ -389,7 +405,7 @@ async def test_reconnect_storm_deduplicated_across_rpc_receiver_and_device_hello
         if c.service.endswith("_latter_device_command")
         and str(c.data.get("command") or "").startswith("set_pin_key:")
     ]
-    assert len(pin_key_calls_b) == 1
+    assert pin_key_calls_b == []
     pushed_domains_b = [
         str(c.data.get("domain"))
         for c in calls
@@ -450,11 +466,16 @@ async def test_glass_style_end_to_end_pref_select_wire_and_studio(
     assert packed_fields[38:42] == (True, True, True, True)  # wire 41..44: home_show_{date,time,weather,battery}
     assert packed_fields[44] == "Current Weather"  # wire 47: home_weather_tap_action
     _seq, prefs_payload = coord.get_device_prefs_payload()
-    wire_parts = str(prefs_payload["payload"]).split("\x1f")
-    assert len(wire_parts) == 97  # 3 header fields + 94 pref fields
-    assert wire_parts[34] == "Dark"
-    assert wire_parts[41:45] == ["1", "1", "1", "1"]
-    assert wire_parts[47] == "Current Weather"
+    wire_d = json.loads(str(prefs_payload["payload"]))["d"]
+    assert len(wire_d) == 94
+    assert wire_d["glass_style"] == "Dark"
+    assert (
+        wire_d["home_show_date"],
+        wire_d["home_show_time"],
+        wire_d["home_show_weather"],
+        wire_d["home_show_battery"],
+    ) == (True, True, True, True)
+    assert wire_d["home_weather_tap_action"] == "Current Weather"
 
     # Studio payload and WS save_device_config / apply_batch_control
     conn = make_ws_connection(hass)
@@ -525,7 +546,8 @@ async def test_hardware_capability_entity_pruning_and_manifest_v1(
                 "imu": 0,
                 "battery": 0,
                 "stationary": 1,
-                "core_rev": MIN_FIRMWARE_CORE_REV,
+                "core_rev": 2026122803,
+                "proto_rev": SUPPORTED_PROTOCOL_REV,
             }
         ),
     )
@@ -566,7 +588,8 @@ def test_compute_hardware_defaults_stationary_and_portable_edges() -> None:
             "shape": "square",
             "stationary": 1,
             "battery": 0,
-            "core_rev": MIN_FIRMWARE_CORE_REV,
+            "core_rev": 2026122803,
+            "proto_rev": SUPPORTED_PROTOCOL_REV,
         },
         esp_area_id="",
     )
@@ -584,7 +607,8 @@ def test_compute_hardware_defaults_stationary_and_portable_edges() -> None:
             "shape": "square",
             "stationary": 1,
             "battery": 0,
-            "core_rev": MIN_FIRMWARE_CORE_REV,
+            "core_rev": 2026122803,
+            "proto_rev": SUPPORTED_PROTOCOL_REV,
         },
         esp_area_id="office",
     )
@@ -602,7 +626,8 @@ def test_compute_hardware_defaults_stationary_and_portable_edges() -> None:
             "shape": "circle",
             "stationary": 0,
             "battery": 1,
-            "core_rev": MIN_FIRMWARE_CORE_REV,
+            "core_rev": 2026122803,
+            "proto_rev": SUPPORTED_PROTOCOL_REV,
         },
         esp_area_id="",
     )
@@ -643,7 +668,8 @@ async def test_reconnect_deferral_hello_fallback_and_unload_cleanup(
             "audio": 1,
             "mic": 1,
             "spk": 1,
-            "core_rev": MIN_FIRMWARE_CORE_REV,
+            "core_rev": TEST_CORE_REV,
+            "proto_rev": SUPPORTED_PROTOCOL_REV,
             "video": {"hw_jpeg": 1, "max_w": 768, "max_h": 592, "max_fps": 10, "grid_fps": 5},
         },
         separators=(",", ":"),
@@ -671,7 +697,7 @@ async def test_reconnect_deferral_hello_fallback_and_unload_cleanup(
                 "boot_id": "cafe4401",
                 "manifest": full_manifest,
                 "prefs_seq": 6,
-                "dirty_prefs": "night_brightness=55",
+                "dirty_prefs": json.dumps({"night_brightness": 55}),
             },
         )
         await hass.async_block_till_done()
@@ -690,16 +716,16 @@ async def test_reconnect_deferral_hello_fallback_and_unload_cleanup(
     ]
     prefs_pushes = [c for c in pushed_after_hello if c.data.get("domain") == "device_prefs"]
     assert len(prefs_pushes) == 1
-    prefs_parts = str(prefs_pushes[0].data.get("payload") or "").split("\x1f")
-    assert prefs_parts[3] == "7"
-    assert prefs_parts[15] == "55"
+    prefs_env = json.loads(str(prefs_pushes[0].data.get("payload") or "{}"))
+    assert prefs_env["d"]["prefs_seq"] == 7
+    assert prefs_env["d"]["night_brightness"] == 55
     pin_pushes = [
         c
         for c in calls
         if c.service.endswith("_latter_device_command")
         and str(c.data.get("command") or "").startswith("set_pin_key:")
     ]
-    assert len(pin_pushes) == 1
+    assert pin_pushes == []
 
     # 2) Fallback republish when NO `device_hello` arrives after disconnect -> reconnect
     with patch("custom_components.latter.coordinator.core.async_call_later", return_value=lambda: None):

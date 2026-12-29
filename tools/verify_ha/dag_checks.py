@@ -18,6 +18,7 @@ STDLIB_LEAF_MODULES: Final[frozenset[str]] = frozenset(
         "protocol_specs.py",
         "protocol_codec.py",
         "protocol_policy.py",
+        "protocol_shortcuts.py",
         "presence/ble_math.py",
         "studio/settings_cleaners.py",
     }

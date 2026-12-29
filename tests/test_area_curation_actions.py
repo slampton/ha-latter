@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
 from homeassistant.components.lock.const import LockEntityFeature
@@ -300,7 +301,7 @@ async def test_context_builder_curated_entities_and_area_actions(
 
     area_state, area_attrs = coord.get_area_telemetry_payload()
     assert area_state == "Living Room"
-    assert area_attrs["payload"].startswith("v1\x1f")
+    assert json.loads(area_attrs["payload"])["v"] == 1
 
     # Mock target services and record calls across all action domains
     for svc_dom, svcs in {
@@ -459,7 +460,7 @@ async def test_home_hub_strict_shared_entities_no_auto_discovery(
     assert empty_attrs["locks"] == []
     assert empty_attrs["garages"] == []
     assert empty_attrs["vacuums"] == []
-    assert rc_empty_attrs["payload"].split("\x1f")[7] == ""
+    assert json.loads(rc_empty_attrs["payload"])["d"].get("home_categories", "") == ""
 
     # Unassigned home_hub.alarm must NOT command unconfigured HA entities
     dispatched: list[tuple[str, str, dict[str, Any]]] = []
@@ -484,7 +485,7 @@ async def test_home_hub_strict_shared_entities_no_auto_discovery(
     assert coord.get_device_runtime_config_payload()[1]["home_categories"] == "alarm"
     cam_attrs = coord.get_cameras_catalog_payload()[1]
     assert "/api/latter/camera_stream/" in cam_attrs["camera_stream_url"]
-    assert cam_attrs["cameras_summary"][0][0] == "camera.unassigned_cam"
+    assert cam_attrs["cameras_summary"][0]["id"] == "camera.unassigned_cam"
 
     global_cfg[CONF_THERMOSTAT_ENTITIES] = ["climate.unassigned_hvac"]
     coord.invalidate_domains("device_runtime_config", "home_hub_catalog", "home_hub_live")
@@ -592,7 +593,7 @@ async def test_wrapped_pin_enforced_on_area_and_shortcut_rpc(
         }
     )
     await hass.async_block_till_done()
-    assert await coord.async_provision_pin_session_key() is True
+    assert coord.refresh_pin_session_key() is True
     assert coord.pin_session_key_id and coord.pin_session_key_bytes
 
     # 1. Unwrapped plaintext PIN on `area_action` is rejected

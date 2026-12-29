@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 import hashlib
 import hmac
+import json
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, PropertyMock, patch
@@ -15,7 +16,12 @@ from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.util import dt as dt_util
 import pytest
 
-from custom_components.latter import protocol_codec, protocol_policy, protocol_specs
+from custom_components.latter import (
+    protocol_codec,
+    protocol_policy,
+    protocol_shortcuts,
+    protocol_specs,
+)
 from custom_components.latter.areas import actions as area_actions
 from custom_components.latter.areas.catalogs import (
     get_area_entities,
@@ -73,25 +79,19 @@ from tests.helpers import (
 
 
 def test_protocol_codec_escaping_records_and_dirty_prefs() -> None:
-    """Exercise Protocol v1 subfield escaping, numeric edge guards, record caps, and dirty prefs parsing."""
-    assert protocol_codec.escape_proto_subfield(None) == ""
-    assert protocol_codec.escape_proto_subfield(True) == "1"
-    assert protocol_codec.escape_proto_subfield(False) == "0"
-    escaped = protocol_codec.escape_proto_subfield("a\\b|c;d\ne")
-    assert escaped == "a\\\\b\\pc\\sd e"
-    assert protocol_codec.unescape_proto_subfield(escaped) == "a\\b|c;d e"
-
-    assert protocol_codec.sanitize_proto_subfield(None) == ""
-    assert protocol_codec.sanitize_proto_subfield(True) == "1"
-    assert protocol_codec.sanitize_proto_subfield(False) == "0"
-    assert protocol_codec.sanitize_proto_field(float("nan")) == ""
-    assert protocol_codec.sanitize_proto_field(float("inf")) == ""
+    """Exercise Protocol v1 JSON text sanitization, numeric edge guards, record caps, and dirty prefs parsing."""
+    assert protocol_codec.clean_proto_text(None) == ""
+    assert protocol_codec.clean_proto_text(True) == "1"
+    assert protocol_codec.clean_proto_text(False) == "0"
+    assert protocol_codec.clean_proto_text("a\\b|c;d\ne") == "a\\b|c;d e"
+    assert protocol_codec.clean_proto_text(float("nan")) == ""
+    assert protocol_codec.clean_proto_text(float("inf")) == ""
 
     # Numeric coercion guards across forecast, weather, thermostat, camera, and active_media packers
     fc = protocol_codec.forecast_records(
         [{"day": "MON", "condition": "sunny", "high": "bad", "low": float("nan")}]
     )
-    assert list(fc) == [("MON", "sunny", "", "")]
+    assert fc == [{"d": "MON", "c": "sunny"}]
 
     weather_fields = protocol_codec.pack_weather_forecast_fields(
         condition="sunny",
@@ -99,8 +99,8 @@ def test_protocol_codec_escaping_records_and_dirty_prefs() -> None:
         humidity=float("inf"),
         wind_speed=12.5,
     )
-    assert weather_fields[1] == ""
-    assert weather_fields[2] == ""
+    assert weather_fields[1] is None
+    assert weather_fields[2] is None
     assert weather_fields[3] == 12.5
 
     therms_meta = protocol_codec.thermostat_meta_records(
@@ -119,25 +119,25 @@ def test_protocol_codec_escaping_records_and_dirty_prefs() -> None:
             },
         ]
     )
-    assert therms_meta[0] == ("climate.zone1", "Zone 1", "kitchen", "0")
-    assert therms_meta[1] == ("climate.zone2", "Zone 2", "office", "0")
+    assert therms_meta[0] == {"id": "climate.zone1", "n": "Zone 1", "a": "kitchen", "c": 0}
+    assert therms_meta[1] == {"id": "climate.zone2", "n": "Zone 2", "a": "office", "c": 0}
     therms_state = protocol_codec.thermostat_state_records(
         [
             {"state": "heat", "target_temp": float("nan"), "current_temp": "bad_temp"},
             {"state": "cool", "target_temp": 70.0, "current_temp": 72.3},
         ]
     )
-    assert therms_state[0] == ("heat", "", "")
-    assert therms_state[1] == ("cool", "70", "72.3")
+    assert therms_state[0] == {"s": "heat"}
+    assert therms_state[1] == {"s": "cool", "t": 70, "c": 72.3}
 
     bad_vol: Any = "bad_vol"
     media_fields = protocol_codec.pack_active_media_fields(
         state="playing",
         volume=bad_vol,
     )
-    assert media_fields[6] == ""
+    assert media_fields[6] is None
     nan_vol: Any = float("nan")
-    assert protocol_codec.pack_active_media_fields(volume=nan_vol)[6] == ""
+    assert protocol_codec.pack_active_media_fields(volume=nan_vol)[6] is None
 
     # Calendar sources (skip blank entity_id + enforce CALENDAR_SOURCES_MAX cap on valid items)
     sources = [
@@ -149,7 +149,7 @@ def test_protocol_codec_escaping_records_and_dirty_prefs() -> None:
     ]
     cal_srcs = protocol_codec.calendar_sources_records(sources)
     assert len(cal_srcs) == protocol_codec.CALENDAR_SOURCES_MAX
-    assert cal_srcs[0][0] == "calendar.cal_0"
+    assert cal_srcs[0]["id"] == "calendar.cal_0"
 
     # Calendar locations cap
     locs = protocol_codec.calendar_locations_records(
@@ -180,11 +180,12 @@ def test_protocol_codec_escaping_records_and_dirty_prefs() -> None:
         req_id=3,
     )
     assert len(chunks) == 1
-    parts = chunks[0]["events"].split(protocol_codec.FIELD_SEP)
-    assert parts[0] == "2026-11-20"
-    assert parts[7] == ""
-    assert parts[9] == ""
-    assert parts[10] == "1"
+    ev_list = json.loads(chunks[0]["events"])
+    assert len(ev_list) == 1
+    assert ev_list[0]["s"] == "2026-11-20"
+    assert ev_list[0].get("r", "") == ""
+    assert ev_list[0].get("l", "") == ""
+    assert ev_list[0]["d"] == "1"
 
     # pack_device_prefs_fields fallback on invalid launcher CSVs and invalid custom hex
     pref_fields = protocol_codec.pack_device_prefs_fields(
@@ -208,31 +209,44 @@ def test_protocol_codec_escaping_records_and_dirty_prefs() -> None:
     assert by_name["games_items"] == protocol_specs.DEFAULT_GAMES_ITEMS
     assert by_name["camera_doorbell_popup"] == "Snapshot"
 
-    # parse_dirty_prefs_records edge branches
-    raw_dirty = protocol_codec.RECORD_SEP.join(
-        [
-            "malformed_without_equals",
-            "theme_color_hex=#12abef",
-            "theme_color_hex=invalid_hex",
-            "alarms_summary=bad_alarm_string",
-            "alert_volume=nan",
-            "volume_step_size=not_a_number",
-            "calendar_lookahead_days=12",
-        ]
+    # parse_dirty_prefs_records edge branches (compact JSON object)
+    raw_dirty = json.dumps(
+        {
+            "theme_color_hex": "#12abef",
+            "alarms_summary": "bad_alarm_string",
+            "alert_volume": "nan",
+            "volume_step_size": "not_a_number",
+            "calendar_lookahead_days": 12,
+        }
     )
     parsed = protocol_codec.parse_dirty_prefs_records(raw_dirty)
     assert parsed == {
         "device_custom_color": "#12ABEF",
         "calendar_lookahead_days": 14,
     }
+    assert protocol_codec.parse_dirty_prefs_records("not-json") == {}
+    assert protocol_codec.parse_dirty_prefs_records("[1,2,3]") == {}
+    assert protocol_codec.parse_dirty_prefs_records(json.dumps({"theme_color_hex": "invalid_hex"})) == {}
     assert protocol_codec._parse_dirty_text_spec_value("unhandled_text_key", "abc") is None
 
 
 def test_protocol_codec_timezone_dst_fallback_and_offset_abbr() -> None:
-    """Exercise TZ catalog DST fallback rules (us, eu, eg, au, au30, nz, none) and UTC offset formatting."""
-    assert protocol_codec.format_tz_record("") == ""
-    assert protocol_codec.format_tz_record("UTC") == "UTC|UTC|UTC|0|0"
-    assert protocol_codec.format_tz_record("Etc/UTC") == "Etc/UTC|UTC|UTC|0|0"
+    """Exercise TZ catalog DST fallback rules and UTC offset formatting."""
+    assert protocol_codec.format_tz_record("") is None
+    assert protocol_codec.format_tz_record("UTC") == {
+        "z": "UTC",
+        "c": "UTC",
+        "a": "UTC",
+        "o": 0,
+        "d": 0,
+    }
+    assert protocol_codec.format_tz_record("Etc/UTC") == {
+        "z": "Etc/UTC",
+        "c": "UTC",
+        "a": "UTC",
+        "o": 0,
+        "d": 0,
+    }
 
     assert protocol_codec._format_utc_offset_abbr(0) == "UTC"
     assert protocol_codec._format_utc_offset_abbr(60) == "UTC+1"
@@ -240,7 +254,7 @@ def test_protocol_codec_timezone_dst_fallback_and_offset_abbr() -> None:
     assert protocol_codec._format_utc_offset_abbr(330) == "UTC+5:30"
     assert protocol_codec._format_utc_offset_abbr(-210) == "UTC-3:30"
 
-    # Removed DST fallback: missing zoneinfo yields "" while real ZoneInfo resolves offsets & DST
+    # Removed DST fallback: missing zoneinfo yields None while real ZoneInfo resolves offsets & DST
     summer_utc = datetime(2026, 7, 15, 12, 0, tzinfo=UTC)
     winter_utc = datetime(2026, 1, 15, 12, 0, tzinfo=UTC)
 
@@ -248,61 +262,100 @@ def test_protocol_codec_timezone_dst_fallback_and_offset_abbr() -> None:
         "custom_components.latter.protocol_codec.get_cached_zoneinfo",
         return_value=None,
     ):
-        assert protocol_codec.format_tz_record("Unknown/NoSuchZone", summer_utc) == ""
-        assert protocol_codec.format_tz_record("America/New_York", summer_utc) == ""
+        assert protocol_codec.format_tz_record("Unknown/NoSuchZone", summer_utc) is None
+        assert protocol_codec.format_tz_record("America/New_York", summer_utc) is None
 
-    assert (
-        protocol_codec.format_tz_record("America/New_York", summer_utc)
-        == "America/New_York|New York|EDT|-240|1"
-    )
-    assert (
-        protocol_codec.format_tz_record("America/New_York", winter_utc)
-        == "America/New_York|New York|EST|-300|0"
-    )
-    assert (
-        protocol_codec.format_tz_record("Europe/London", summer_utc)
-        == "Europe/London|London|BST|60|1"
-    )
-    assert (
-        protocol_codec.format_tz_record("Europe/London", winter_utc)
-        == "Europe/London|London|GMT|0|0"
-    )
-    assert (
-        protocol_codec.format_tz_record("Africa/Cairo", summer_utc)
-        == "Africa/Cairo|Cairo|EEST|180|1"
-    )
-    assert (
-        protocol_codec.format_tz_record("Africa/Cairo", winter_utc)
-        == "Africa/Cairo|Cairo|EET|120|0"
-    )
-    assert (
-        protocol_codec.format_tz_record("Australia/Sydney", winter_utc)
-        == "Australia/Sydney|Sydney|AEDT|660|1"
-    )
-    assert (
-        protocol_codec.format_tz_record("Australia/Sydney", summer_utc)
-        == "Australia/Sydney|Sydney|AEST|600|0"
-    )
-    assert (
-        protocol_codec.format_tz_record("Australia/Lord_Howe", winter_utc)
-        == "Australia/Lord_Howe|Lord Howe|LHDT|660|1"
-    )
-    assert (
-        protocol_codec.format_tz_record("Australia/Lord_Howe", summer_utc)
-        == "Australia/Lord_Howe|Lord Howe|LHST|630|0"
-    )
-    assert (
-        protocol_codec.format_tz_record("Pacific/Auckland", winter_utc)
-        == "Pacific/Auckland|Auckland|NZDT|780|1"
-    )
-    assert (
-        protocol_codec.format_tz_record("Pacific/Auckland", summer_utc)
-        == "Pacific/Auckland|Auckland|NZST|720|0"
-    )
-    assert (
-        protocol_codec.format_tz_record("Asia/Tokyo", summer_utc)
-        == "Asia/Tokyo|Tokyo|JST|540|0"
-    )
+    assert protocol_codec.format_tz_record("America/New_York", summer_utc) == {
+        "z": "America/New_York",
+        "c": "New York",
+        "a": "EDT",
+        "o": -240,
+        "d": 1,
+    }
+    assert protocol_codec.format_tz_record("America/New_York", winter_utc) == {
+        "z": "America/New_York",
+        "c": "New York",
+        "a": "EST",
+        "o": -300,
+        "d": 0,
+    }
+    assert protocol_codec.format_tz_record("Europe/London", summer_utc) == {
+        "z": "Europe/London",
+        "c": "London",
+        "a": "BST",
+        "o": 60,
+        "d": True,
+    }
+    assert protocol_codec.format_tz_record("Europe/London", winter_utc) == {
+        "z": "Europe/London",
+        "c": "London",
+        "a": "GMT",
+        "o": 0,
+        "d": False,
+    }
+    assert protocol_codec.format_tz_record("Africa/Cairo", summer_utc) == {
+        "z": "Africa/Cairo",
+        "c": "Cairo",
+        "a": "EEST",
+        "o": 180,
+        "d": True,
+    }
+    assert protocol_codec.format_tz_record("Africa/Cairo", winter_utc) == {
+        "z": "Africa/Cairo",
+        "c": "Cairo",
+        "a": "EET",
+        "o": 120,
+        "d": False,
+    }
+    assert protocol_codec.format_tz_record("Australia/Sydney", winter_utc) == {
+        "z": "Australia/Sydney",
+        "c": "Sydney",
+        "a": "AEDT",
+        "o": 660,
+        "d": True,
+    }
+    assert protocol_codec.format_tz_record("Australia/Sydney", summer_utc) == {
+        "z": "Australia/Sydney",
+        "c": "Sydney",
+        "a": "AEST",
+        "o": 600,
+        "d": False,
+    }
+    assert protocol_codec.format_tz_record("Australia/Lord_Howe", winter_utc) == {
+        "z": "Australia/Lord_Howe",
+        "c": "Lord Howe",
+        "a": "LHDT",
+        "o": 660,
+        "d": True,
+    }
+    assert protocol_codec.format_tz_record("Australia/Lord_Howe", summer_utc) == {
+        "z": "Australia/Lord_Howe",
+        "c": "Lord Howe",
+        "a": "LHST",
+        "o": 630,
+        "d": False,
+    }
+    assert protocol_codec.format_tz_record("Pacific/Auckland", winter_utc) == {
+        "z": "Pacific/Auckland",
+        "c": "Auckland",
+        "a": "NZDT",
+        "o": 780,
+        "d": True,
+    }
+    assert protocol_codec.format_tz_record("Pacific/Auckland", summer_utc) == {
+        "z": "Pacific/Auckland",
+        "c": "Auckland",
+        "a": "NZST",
+        "o": 720,
+        "d": False,
+    }
+    assert protocol_codec.format_tz_record("Asia/Tokyo", summer_utc) == {
+        "z": "Asia/Tokyo",
+        "c": "Tokyo",
+        "a": "JST",
+        "o": 540,
+        "d": False,
+    }
 
 
 def test_protocol_specs_lookahead_tz_cache_and_humanize() -> None:
@@ -557,8 +610,8 @@ def test_protocol_specs_world_clocks_alarms_shortcuts_and_prefs() -> None:
     norm_placed_dup = protocol_specs.normalize_pinned_items(placed_dup, strict=True)
     assert len(norm_placed_dup) == 2
     assert norm_placed_dup[0]["accent"] == "#38BDF8"
-    wire_recs = protocol_policy.shortcut_records(norm_placed_dup)
-    assert wire_recs[0][8] == "#38BDF8"
+    wire_recs = protocol_shortcuts.shortcut_records(norm_placed_dup)
+    assert wire_recs[0]["ac"] == "#38BDF8"
 
     many_dock = [
         {"kind": "entity", "target": f"switch.s{i}", "action": "toggle"}
@@ -600,64 +653,64 @@ def test_protocol_specs_world_clocks_alarms_shortcuts_and_prefs() -> None:
 def test_protocol_policy_icons_states_pin_wrap_lockout_and_verify() -> None:
     """Exercise shortcut icons/states, PIN wrap validation, crafted MAC payload guards, lockout reset, and policy checks."""
     assert (
-        protocol_policy.resolve_shortcut_entity_icon(
+        protocol_shortcuts.resolve_shortcut_entity_icon(
             "cover", device_class="door", state="open"
         )
         == "mdi:door-open"
     )
     assert (
-        protocol_policy.resolve_shortcut_entity_icon(
+        protocol_shortcuts.resolve_shortcut_entity_icon(
             "cover", device_class="door", state="closed"
         )
         == "mdi:door-closed"
     )
 
     assert (
-        protocol_policy.resolve_shortcut_live_state("alarm_control_panel", "disarmed")
+        protocol_shortcuts.resolve_shortcut_live_state("alarm_control_panel", "disarmed")
         == 0
     )
     assert (
-        protocol_policy.resolve_shortcut_live_state("alarm_control_panel", "armed_away")
+        protocol_shortcuts.resolve_shortcut_live_state("alarm_control_panel", "armed_away")
         == 1
     )
-    assert protocol_policy.resolve_shortcut_live_state("climate", "off") == 0
-    assert protocol_policy.resolve_shortcut_live_state("climate", "heat") == 1
-    assert protocol_policy.resolve_shortcut_live_state("water_heater", "eco") == 1
-    assert protocol_policy.resolve_shortcut_live_state("script", "unknown") == 0
-    assert protocol_policy.resolve_shortcut_live_state("light", "unknown") == -1
-    assert protocol_policy.resolve_shortcut_live_state("automation", "on") == -1
+    assert protocol_shortcuts.resolve_shortcut_live_state("climate", "off") == 0
+    assert protocol_shortcuts.resolve_shortcut_live_state("climate", "heat") == 1
+    assert protocol_shortcuts.resolve_shortcut_live_state("water_heater", "eco") == 1
+    assert protocol_shortcuts.resolve_shortcut_live_state("script", "unknown") == 0
+    assert protocol_shortcuts.resolve_shortcut_live_state("light", "unknown") == -1
+    assert protocol_shortcuts.resolve_shortcut_live_state("automation", "on") == -1
     assert (
-        protocol_policy.resolve_shortcut_live_state(
+        protocol_shortcuts.resolve_shortcut_live_state(
             "automation", "on", action="trigger"
         )
         == -1
     )
     assert (
-        protocol_policy.resolve_shortcut_live_state(
+        protocol_shortcuts.resolve_shortcut_live_state(
             "automation", "unavailable", action="trigger"
         )
         == 2
     )
     assert (
-        protocol_policy.resolve_shortcut_live_state(
+        protocol_shortcuts.resolve_shortcut_live_state(
             "automation", "on", action="toggle"
         )
         == 1
     )
     assert (
-        protocol_policy.resolve_shortcut_live_state(
+        protocol_shortcuts.resolve_shortcut_live_state(
             "automation", "off", action="toggle"
         )
         == 0
     )
     assert (
-        protocol_policy.resolve_shortcut_live_state(
+        protocol_shortcuts.resolve_shortcut_live_state(
             "automation", "unknown", action="toggle"
         )
         == 0
     )
 
-    recs = protocol_policy.shortcut_records(
+    recs = protocol_shortcuts.shortcut_records(
         [
             {
                 "kind": "entity",
@@ -684,94 +737,89 @@ def test_protocol_policy_icons_states_pin_wrap_lockout_and_verify() -> None:
             },
         ]
     )
-    assert len(recs[0]) == 15
-    assert recs[0][6:] == ("-1", "", "", "", "", "", "", "", "")
-    assert recs[1] == (
-        "route",
-        "weather:moon",
-        "",
-        "Moon",
-        "",
-        "0",
-        "-1",
-        "inverted",
-        "gold",
-        "",
-        "",
-        "",
-        "",
-        "",
-        "",
-    )
-    assert recs[2][6:] == ("1", "", "", "", "", "", "", "", "")
+    assert recs[0] == {
+        "k": "entity",
+        "t": "light.a",
+        "a": "toggle",
+    }
+    assert recs[1] == {
+        "k": "route",
+        "t": "weather:moon",
+        "l": "Moon",
+        "bs": "inverted",
+        "ac": "gold",
+    }
+    assert recs[2]["s"] == 1
+    assert recs[2].get("bs", "") == ""
+    assert recs[2].get("ac", "") == ""
 
     # New Phase 1 Pinned shortcuts: value_text formatting, icons, live states, and kind="page"
-    assert protocol_policy.resolve_shortcut_value_text("sensor", "72.4", unit="°F") == "72.4 °F"
-    assert protocol_policy.resolve_shortcut_value_text("sensor", "68.0", unit="%") == "68%"
-    assert protocol_policy.resolve_shortcut_value_text("counter", "42") == "42"
-    assert protocol_policy.resolve_shortcut_value_text("sensor", "unavailable", unit="°F") == ""
+    assert protocol_shortcuts.resolve_shortcut_value_text("sensor", "72.4", unit="°F") == "72.4 °F"
+    assert protocol_shortcuts.resolve_shortcut_value_text("sensor", "68.0", unit="%") == "68%"
+    assert protocol_shortcuts.resolve_shortcut_value_text("counter", "42") == "42"
+    assert protocol_shortcuts.resolve_shortcut_value_text("sensor", "unavailable", unit="°F") == ""
     assert (
-        protocol_policy.resolve_shortcut_value_text(
+        protocol_shortcuts.resolve_shortcut_value_text(
             "binary_sensor", "on", {"device_class": "motion"}
         )
         == "Motion"
     )
     assert (
-        protocol_policy.resolve_shortcut_value_text(
+        protocol_shortcuts.resolve_shortcut_value_text(
             "binary_sensor", "off", {"device_class": "door"}
         )
         == "Closed"
     )
     assert (
-        protocol_policy.resolve_shortcut_value_text(
+        protocol_shortcuts.resolve_shortcut_value_text(
             "binary_sensor", "on", {"device_class": "moisture"}
         )
         == "Wet"
     )
-    assert protocol_policy.resolve_shortcut_value_text("person", "home") == "Home"
-    assert protocol_policy.resolve_shortcut_value_text("device_tracker", "not_home") == "Away"
-    assert protocol_policy.resolve_shortcut_value_text("person", "Office") == "Office"
+    assert protocol_shortcuts.resolve_shortcut_value_text("person", "home") == "Home"
+    assert protocol_shortcuts.resolve_shortcut_value_text("device_tracker", "not_home") == "Away"
+    assert protocol_shortcuts.resolve_shortcut_value_text("person", "Office") == "Office"
     assert (
-        protocol_policy.resolve_shortcut_value_text(
+        protocol_shortcuts.resolve_shortcut_value_text(
             "weather", "sunny", {"temperature": 72.3}
         )
         == "Sunny · 72°"
     )
     assert (
-        protocol_policy.resolve_shortcut_value_text(
+        protocol_shortcuts.resolve_shortcut_value_text(
             "climate", "heat", {"temperature": 70}
         )
         == "Heat · 70°"
     )
-    assert protocol_policy.resolve_shortcut_value_text("climate", "off", {"temperature": 70}) == "Off"
-    assert protocol_policy.resolve_shortcut_value_text("light", "on", {"brightness": 128}) == "50%"
-    assert protocol_policy.resolve_shortcut_value_text("light", "off", {"brightness": 128}) == ""
-    assert protocol_policy.resolve_shortcut_value_text("cover", "open", {"current_position": 45}) == "45%"
-    assert protocol_policy.resolve_shortcut_value_text("cover", "closed", {"current_position": 0}) == "Closed"
-    assert protocol_policy.resolve_shortcut_value_text("fan", "on", {"percentage": 75}) == "75%"
-    assert protocol_policy.resolve_shortcut_value_text("lock", "locked") == "Locked"
-    assert protocol_policy.resolve_shortcut_value_text("alarm_control_panel", "armed_away") == "Armed Away"
-    assert protocol_policy.resolve_shortcut_value_text("select", "Eco Mode") == "Eco Mode"
-    assert protocol_policy.resolve_shortcut_value_text("media_player", "playing") == "Playing"
+    assert protocol_shortcuts.resolve_shortcut_value_text("climate", "off", {"temperature": 70}) == "Off"
+    assert protocol_shortcuts.resolve_shortcut_value_text("light", "on", {"brightness": 128}) == "50%"
+    assert protocol_shortcuts.resolve_shortcut_value_text("light", "off", {"brightness": 128}) == ""
+    assert protocol_shortcuts.resolve_shortcut_value_text("cover", "open", {"current_position": 45}) == "45%"
+    assert protocol_shortcuts.resolve_shortcut_value_text("cover", "closed", {"current_position": 0}) == "Closed"
+    assert protocol_shortcuts.resolve_shortcut_value_text("fan", "on", {"percentage": 75}) == "75%"
+    assert protocol_shortcuts.resolve_shortcut_value_text("lock", "locked") == "Locked"
+    assert protocol_shortcuts.resolve_shortcut_value_text("alarm_control_panel", "armed_away") == "Armed Away"
+    assert protocol_shortcuts.resolve_shortcut_value_text("select", "Eco Mode") == "Eco Mode"
+    assert protocol_shortcuts.resolve_shortcut_value_text("media_player", "playing") == "Playing"
 
-    assert protocol_policy.resolve_shortcut_entity_icon("sensor", device_class="temperature") == "mdi:thermometer"
-    assert protocol_policy.resolve_shortcut_entity_icon("sensor", device_class="carbon_dioxide") == "mdi:molecule-co-2"
-    assert protocol_policy.resolve_shortcut_entity_icon("sensor") == "mdi:gauge"
-    assert protocol_policy.resolve_shortcut_entity_icon("binary_sensor", device_class="door", state="on") == "mdi:door-open"
-    assert protocol_policy.resolve_shortcut_entity_icon("binary_sensor", device_class="door", state="off") == "mdi:door-closed"
-    assert protocol_policy.resolve_shortcut_entity_icon("person") == "mdi:account"
-    assert protocol_policy.resolve_shortcut_entity_icon("device_tracker") == "mdi:crosshairs-gps"
-    assert protocol_policy.resolve_shortcut_entity_icon("weather") == "mdi:weather-partly-cloudy"
-    assert protocol_policy.resolve_shortcut_entity_icon("number") == "mdi:ray-vertex"
-    assert protocol_policy.resolve_shortcut_entity_icon("counter") == "mdi:counter"
+    assert protocol_shortcuts.resolve_shortcut_entity_icon("sensor", device_class="temperature") == "mdi:thermometer"
+    assert protocol_shortcuts.resolve_shortcut_entity_icon("sensor", device_class="carbon_dioxide") == "mdi:molecule-co-2"
+    assert protocol_shortcuts.resolve_shortcut_entity_icon("sensor") == "mdi:gauge"
+    assert protocol_shortcuts.resolve_shortcut_entity_icon("binary_sensor", device_class="door", state="on") == "mdi:door-open"
+    assert protocol_shortcuts.resolve_shortcut_entity_icon("binary_sensor", device_class="door", state="off") == "mdi:door-closed"
+    assert protocol_shortcuts.resolve_shortcut_entity_icon("person") == "mdi:account"
+    assert protocol_shortcuts.resolve_shortcut_entity_icon("device_tracker") == "mdi:crosshairs-gps"
+    assert protocol_shortcuts.resolve_shortcut_entity_icon("weather") == "mdi:weather-partly-cloudy"
+    assert protocol_shortcuts.resolve_shortcut_entity_icon("number") == "mdi:ray-vertex"
+    assert protocol_shortcuts.resolve_shortcut_entity_icon("counter") == "mdi:counter"
 
-    assert protocol_policy.resolve_shortcut_live_state("binary_sensor", "on") == 1
-    assert protocol_policy.resolve_shortcut_live_state("binary_sensor", "off") == 0
-    assert protocol_policy.resolve_shortcut_live_state("person", "home") == 1
-    assert protocol_policy.resolve_shortcut_live_state("person", "not_home") == 0
-    assert protocol_policy.resolve_shortcut_live_state("sensor", "72.4") == -1
-    assert protocol_policy.resolve_shortcut_live_state("sensor", "unavailable") == 2
-    assert protocol_policy.resolve_shortcut_live_state("weather", None) == 2
+    assert protocol_shortcuts.resolve_shortcut_live_state("binary_sensor", "on") == 1
+    assert protocol_shortcuts.resolve_shortcut_live_state("binary_sensor", "off") == 0
+    assert protocol_shortcuts.resolve_shortcut_live_state("person", "home") == 1
+    assert protocol_shortcuts.resolve_shortcut_live_state("person", "not_home") == 0
+    assert protocol_shortcuts.resolve_shortcut_live_state("sensor", "72.4") == -1
+    assert protocol_shortcuts.resolve_shortcut_live_state("sensor", "unavailable") == 2
+    assert protocol_shortcuts.resolve_shortcut_live_state("weather", None) == 2
 
     assert protocol_specs.SHORTCUT_DOMAIN_ACTIONS["climate"][0] == "inspect"
     assert protocol_specs.normalize_pinned_items(
@@ -819,7 +867,7 @@ def test_protocol_policy_icons_states_pin_wrap_lockout_and_verify() -> None:
     with pytest.raises(ValueError, match="Page jump"):
         protocol_specs.normalize_dock_items([{"kind": "page", "target": "1"}], strict=True)
 
-    # Grid field branches in protocol_specs & protocol_policy
+    # Grid field branches in protocol_specs & protocol_shortcuts
     assert protocol_specs._parse_grid_int("") is None
     assert protocol_specs._parse_grid_int("   ") is None
     assert protocol_specs._parse_grid_int("3") == 3
@@ -831,16 +879,18 @@ def test_protocol_policy_icons_states_pin_wrap_lockout_and_verify() -> None:
         )[0].get("page")
         is None
     )
-    assert protocol_policy.pinned_page_title_records({"1": "One", "0": "Zero"}) == (
-        ("0", "Zero"),
-        ("1", "One"),
-    )
+    assert protocol_shortcuts.pinned_page_title_records({"1": "One", "0": "Zero"}) == {
+        "0": "Zero",
+        "1": "One",
+    }
 
     non_str_pin: Any = 1234
     assert protocol_policy.is_valid_pin_digits(None) is False
     assert protocol_policy.is_valid_pin_digits(non_str_pin) is False
 
-    kid, key_bytes = protocol_policy.mint_pin_session_key()
+    kid, key_bytes = protocol_policy.derive_pin_session_key(
+        bytes(range(1, 33)), "boot-test-policy"
+    )
     with pytest.raises(ValueError, match="key_id"):
         protocol_policy.wrap_pin_code("bad_kid", key_bytes, 1, "lock.a", "unlock", "1234")
     with pytest.raises(ValueError, match="key_bytes"):
@@ -1518,7 +1568,7 @@ async def test_areas_registry_curation_catalogs_and_sync_edges(hass: Any) -> Non
     # get_area_climates_summary (unavail skipped, hidden skipped, prefix stripped, capped at 16)
     area_climates = get_area_climates_summary(hass, "office")
     assert len(area_climates) == 7
-    assert area_climates[0][1] == "Zone 0"
+    assert area_climates[0]["n"] == "Zone 0"
 
     # areas/sync.py edge branches (lines 37, 40-46)
     assert sync_esphome_device_area(hass, "", "kitchen") is None
@@ -1977,7 +2027,7 @@ async def test_pinned_inspector_hydration_and_noop_shortcut_actions(
     cold_slots = get_single_entity_slot(hass, "climate.cold_cellar")
     assert cold_slots[0]["kelvin"] == -5
     cold_rows = _pack_browse_slot_rows(cold_slots, "climate", include_levels=True)
-    assert cold_rows[0].split("\x1f")[8] == "-5"
+    assert cold_rows[0]["k"] == -5
 
     light_slots = get_single_entity_slot(hass, "light.desk_lamp")
     assert len(light_slots) == 1
@@ -2136,11 +2186,11 @@ async def test_uncapped_system_lists_and_domain_invalidation_isolation(
         _, hub_live_attrs = coord.get_home_hub_live_payload()
         _, cam_cat_attrs = coord.get_cameras_catalog_payload()
 
-        assert len(area_attrs["payload"].split("\x1f")) == 14
-        assert len(hub_cat_attrs["frames"][0].split("\x1f")) == 11
+        assert json.loads(area_attrs["payload"])["d"]["area_id"] == "living_room"
+        assert "thermostats_meta" in json.loads(hub_cat_attrs["frames"][0])["d"]
         assert len(hub_cat_attrs["frames"]) > 1
-        assert len(hub_live_attrs["payload"].split("\x1f")) == 9
-        assert len(cam_cat_attrs["frames"][0].split("\x1f")) == 10
+        assert "locks_state" in json.loads(hub_live_attrs["payload"])["d"]
+        assert "cameras_summary" in json.loads(cam_cat_attrs["frames"][0])["d"]
         assert len(cam_cat_attrs["frames"]) > 1
         assert len(hub_cat_attrs["thermostats"]) == 20
         assert len(hub_cat_attrs["locks"]) == 20

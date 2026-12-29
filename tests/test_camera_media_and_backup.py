@@ -57,8 +57,9 @@ from custom_components.latter.const import (
     CONF_WALLPAPER_CYCLE_MINUTES,
     CONF_WALLPAPER_MODE,
     CONF_WALLPAPER_SOURCE,
-    MIN_FIRMWARE_CORE_REV,
+    MIN_PROTOCOL_REV,
     STUDIO_REV,
+    SUPPORTED_PROTOCOL_REV,
 )
 from custom_components.latter.doorbell import (
     async_reset_doorbell_session,
@@ -177,7 +178,7 @@ async def test_p0_1_configured_unlock_entity_requires_pin_on_rpc(
 ) -> None:
     """Configured garage_entities & camera_configs[*].unlock_entity require perimeter PIN."""
     assert STUDIO_REV == 90
-    assert MIN_FIRMWARE_CORE_REV == 2026122803
+    assert MIN_PROTOCOL_REV <= SUPPORTED_PROTOCOL_REV
     assert (
         is_sensitive_perimeter_action(
             "switch",
@@ -1159,8 +1160,8 @@ async def test_camera_view_screensaver_contract_and_wire_encoding(
         )
         assert coord.build_screensaver_cameras_wire() == "camera.back|camera.garage,camera.front"
         _cam_st, cam_attrs = coord.get_cameras_catalog_payload()
-        fields = str(cam_attrs["frames"][0]).split("\x1f")
-        assert len(fields) == 10
-        assert fields[9] == "camera.back|camera.garage,camera.front"
+        cam_d = json.loads(str(cam_attrs["frames"][0]))["d"]
+        assert len(cam_d) == 7
+        assert cam_d["screensaver_cameras"] == "camera.back|camera.garage,camera.front"
     finally:
         assert await hass.config_entries.async_unload(entry.entry_id) is True

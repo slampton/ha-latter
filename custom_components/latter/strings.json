@@ -342,7 +342,11 @@
     },
     "outdated_firmware": {
       "title": "Firmware update required for {device}",
-      "description": "**{device}** is running Latter Core rev **{core_rev}**, which is older than the minimum rev **{min_core_rev}** expected by this version of Latter. Domain sync continues on a best-effort basis, but some features may be unavailable until you update its firmware in ESPHome Device Builder. This warning clears automatically once updated firmware connects."
+      "description": "**{device}** reports Protocol v1 revision **{proto_rev}**, which is older than the minimum revision **{min_proto_rev}** required by this version of Latter. Update its firmware in ESPHome Device Builder. This warning clears automatically once updated firmware connects."
+    },
+    "integration_update_recommended": {
+      "title": "Latter integration update recommended for {device}",
+      "description": "**{device}** reports Protocol v1 revision **{proto_rev}**, which is newer than revision **{supported_proto_rev}** supported by this version of the Latter integration. Update the Latter integration in HACS to unlock all firmware capabilities."
     }
   },
   "exceptions": {
@@ -365,7 +369,7 @@
       "message": "Target Latter device {target_device} could not be resolved."
     },
     "factory_reset_unsupported": {
-      "message": "{device} doesn't offer Reset to defaults. Update its firmware to Latter Core rev {core_rev} or later."
+      "message": "{device} doesn't offer Reset to defaults. Update its firmware to Latter Protocol rev {proto_rev} or later."
     },
     "factory_reset_failed": {
       "message": "{device} didn't accept Reset to defaults: {error}"

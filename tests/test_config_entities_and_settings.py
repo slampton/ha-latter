@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
@@ -318,7 +319,7 @@ async def test_verify_settings_pin_rpc_ok_denied_locked_and_no_pin(
     # 2. Configure Device PIN and mint session key -> valid wrapped PIN returns ok
     pin_hash = hash_security_pin("2468")
     coord.update_device_config({**coord.device_data, CONF_SECURITY_PIN_HASH: pin_hash})
-    assert await coord.async_provision_pin_session_key() is True
+    assert coord.refresh_pin_session_key() is True
     nonce = 0
 
     def _wrap(pin: str) -> str:
@@ -373,10 +374,9 @@ async def test_dnd_allow_critical_and_doorbell_reply_phrases_wire_and_backup(
 
     coord.invalidate_domains("cameras_catalog")
     _st, cam_attrs = coord.get_cameras_catalog_payload()
-    wire = cam_attrs["frames"][0].split("\x1f")
-    assert len(wire) == 10
-    assert "Coming right out!" in wire[8]
-    assert "Leave on bench" in wire[8]
+    cam_d = json.loads(cam_attrs["frames"][0])["d"]
+    assert "Coming right out!" in cam_d["doorbell_reply_phrases"]
+    assert "Leave on bench" in cam_d["doorbell_reply_phrases"]
 
     bundle = build_backup_bundle(hass, "system", [coord])
     assert bundle["global_config"][CONF_DOORBELL_REPLY_PHRASES] == custom_phrases

@@ -1,15 +1,16 @@
-"""Pure-stdlib Protocol v1 payload packer, multi-tier delimiter escaping, and record formatters."""
+"""Pure-stdlib Protocol v1 compact JSON payload packer and domain record builders."""
 
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping, Sequence
 from datetime import UTC, date, datetime, timedelta
 import hashlib
+import json
 import logging
 import math
 import re
 import secrets
-from typing import Any, Final, SupportsIndex, overload
+from typing import Any, Final
 import unicodedata
 
 from .protocol_specs import (
@@ -35,9 +36,6 @@ from .protocol_specs import (
     snap_calendar_lookahead_days,
 )
 
-FIELD_SEP: Final = "\x1f"
-RECORD_SEP: Final = "\x1e"
-SUBFIELD_SEP: Final = "|"
 SHORTCUTS_CHUNK_SIZE: Final = PROTOCOL_LIMITS["shortcuts_chunk_size"]
 HOME_HUB_CHUNK_SIZE: Final = PROTOCOL_LIMITS["home_hub_chunk_size"]
 HOME_HUB_MAX_CHUNKS: Final = PROTOCOL_LIMITS["home_hub_max_chunks"]
@@ -60,7 +58,7 @@ _MAX_PERCENT: Final = 100
 _COLOR_PALETTE_MOD: Final = 6
 _EPOCH_BITS: Final = 31
 
-_PROTO_FIELD_UNSAFE_RE: Final = re.compile(r"[\x00-\x1f\x7f\u2028\u2029]")
+_PROTO_CTRL_RE: Final = re.compile(r"[\x00-\x1f\x7f\u2028\u2029]")
 _SWITCH_TRUE_TOKENS: Final[frozenset[str]] = frozenset({"1", "true", "on", "yes"})
 _SWITCH_FALSE_TOKENS: Final[frozenset[str]] = frozenset({"0", "false", "off", "no"})
 
@@ -106,15 +104,22 @@ CALENDAR_WINDOW_DESC_MAX: Final = PROTOCOL_LIMITS["calendar_window_desc_max_byte
 _DEVICE_PREFS_BODY_NAMES: Final[tuple[str, ...]] = tuple(
     str(f["name"]) for f in PROTOCOL_V1_DATA["domains"]["device_prefs"]["fields"]
 )
-_DOMAIN_FIELD_COUNTS: Final[dict[str, int]] = {
-    dom: len(spec.get("fields", ()))
+_DOMAIN_FIELD_NAMES: Final[dict[str, tuple[str, ...]]] = {
+    dom: tuple(str(f["name"]) for f in spec.get("fields", ()))
     for dom, spec in PROTOCOL_V1_DATA.get("domains", {}).items()
     if isinstance(spec, Mapping)
 }
-_UNESCAPE_MAP: Final[dict[str, str]] = {"\\": "\\", "p": "|", "s": ";"}
+_DOMAIN_FIELD_COUNTS: Final[dict[str, int]] = {
+    dom: len(names) for dom, names in _DOMAIN_FIELD_NAMES.items()
+}
 
 _LOGGER = logging.getLogger(__name__)
 _PROTO_TRUNCATION_COUNTS: dict[str, int] = {}
+
+_ASCII_CTRL_TRANS: Final[dict[int, str]] = {
+    **{c: " " for c in range(_CTRL_MAX_ORD + 1)},
+    _DEL_ORD: " ",
+}
 
 
 def record_proto_truncation(context: str, dropped_count: int = 1) -> None:
@@ -139,6 +144,11 @@ def get_proto_truncation_stats() -> dict[str, int]:
 def reset_proto_truncation_stats() -> None:
     """Clear accumulated Protocol v1 truncation counters (used by tests)."""
     _PROTO_TRUNCATION_COUNTS.clear()
+
+
+def encode_proto_json(obj: Any) -> str:
+    """Serialize `obj` to compact UTF-8 RFC 8259 JSON with zero extraneous whitespace."""
+    return json.dumps(obj, separators=(",", ":"), ensure_ascii=False)
 
 
 def parse_opt_bool(val: object) -> bool | None:
@@ -228,154 +238,77 @@ def utf8_safe_truncate(s: str | None, max_bytes: int) -> str:
     return raw[:max_bytes].decode("utf-8", errors="ignore")
 
 
-def escape_proto_subfield(val: object) -> str:
-    """Escape `\\` -> `\\\\`, `|` -> `\\p`, `;` -> `\\s` after stripping control characters."""
-    if val is None:
-        return ""
-    if isinstance(val, bool):
-        return "1" if val else "0"
-    clean = _PROTO_FIELD_UNSAFE_RE.sub(" ", str(val))
-    return clean.replace("\\", "\\\\").replace("|", "\\p").replace(";", "\\s")
-
-
-def unescape_proto_subfield(val: str | None) -> str:
-    """Decode a subfield encoded with `escape_proto_subfield` (`\\\\` -> `\\`, `\\p` -> `|`, `\\s` -> `;`)."""
-    if not val:
-        return ""
-    s = str(val)
-    if "\\" not in s:
-        return s
-    out: list[str] = []
-    i = 0
-    n = len(s)
-    while i < n:
-        ch = s[i]
-        if ch == "\\" and i + 1 < n and (mapped := _UNESCAPE_MAP.get(s[i + 1])) is not None:
-            out.append(mapped)
-            i += 2
-            continue
-        out.append(ch)
-        i += 1
-    return "".join(out)
-
-
-class ProtoRecords(tuple[Sequence[Any], ...]):
-    """A Protocol v1 `records` field: a tuple of records, each a sequence of subfields."""
-
-    _sanitized: bool = False
-
-    @classmethod
-    def from_sanitized(cls, rows: Iterable[Sequence[str]]) -> ProtoRecords:
-        """Build `ProtoRecords` whose subfields are already escaped via `sanitize_proto_subfield`."""
-        inst = cls(rows)
-        inst._sanitized = True
-        return inst
-
-    @overload
-    def __getitem__(self, key: SupportsIndex, /) -> Sequence[Any]: ...
-
-    @overload
-    def __getitem__(self, key: slice[Any, Any, Any], /) -> ProtoRecords: ...
-
-    def __getitem__(self, key: SupportsIndex | slice[Any, Any, Any], /) -> Any:
-        result = super().__getitem__(key)
-        if isinstance(key, slice):
-            return ProtoRecords.from_sanitized(result) if self._sanitized else ProtoRecords(result)
-        return result
-
-
-_ASCII_CTRL_TRANS: Final[dict[int, str]] = {
-    **{c: " " for c in range(_CTRL_MAX_ORD + 1)},
-    _DEL_ORD: " ",
-}
-
-
 def _is_control_or_sep_char(ch: str) -> bool:
     code = ord(ch)
     return code <= _CTRL_MAX_ORD or code == _DEL_ORD or unicodedata.category(ch) in ("Cc", "Zl", "Zp")
 
 
-def sanitize_proto_subfield(val: object, max_len: int | None = None) -> str:
-    """Return one escaped, delimiter-safe records subfield (`\\` -> `\\\\`, `|` -> `\\p`, `;` -> `\\s`)."""
+def clean_proto_text(val: object, max_bytes: int | None = None) -> str:
+    """Strip control/line-separator characters, collapse whitespace, and UTF-8-bound a JSON text value."""
     if val is None:
         return ""
     if isinstance(val, bool):
         return "1" if val else "0"
+    if isinstance(val, float) and not math.isfinite(val):
+        return ""
     text = str(val)
     if text.isascii():
         s = " ".join(text.translate(_ASCII_CTRL_TRANS).split())
     else:
         s = " ".join("".join(" " if _is_control_or_sep_char(ch) else ch for ch in text).split())
-    if max_len is not None and len(s.encode("utf-8")) > max_len:
-        s = utf8_safe_truncate(s, max_len).rstrip()
-    return s.replace("\\", "\\\\").replace("|", "\\p").replace(";", "\\s")
+    if max_bytes is not None and len(s.encode("utf-8")) > max_bytes:
+        s = utf8_safe_truncate(s, max_bytes).rstrip()
+    return s
 
 
-def encode_proto_records(records: Iterable[Sequence[object]]) -> str:
-    """Encode records as `0x1E`-joined records of `|`-joined, sanitized subfields."""
-    if isinstance(records, ProtoRecords) and records._sanitized:
-        return RECORD_SEP.join(SUBFIELD_SEP.join(str(sub) for sub in rec) for rec in records)
-    return RECORD_SEP.join(
-        SUBFIELD_SEP.join(sanitize_proto_subfield(sub) for sub in rec) for rec in records
-    )
+def _clean_json_scalar(val: object) -> Any:
+    """Sanitize a scalar or nested JSON value for Protocol v1 frames (preserving native JSON types)."""
+    if val is None or isinstance(val, bool):
+        return val
+    if isinstance(val, int):
+        return val
+    if isinstance(val, float):
+        return val if math.isfinite(val) else None
+    if isinstance(val, str):
+        return _PROTO_CTRL_RE.sub(" ", val)
+    if isinstance(val, Mapping):
+        return {str(k): _clean_json_scalar(v) for k, v in val.items()}
+    if isinstance(val, (list, tuple)):
+        return [_clean_json_scalar(item) for item in val]
+    return _PROTO_CTRL_RE.sub(" ", str(val))
 
 
-def build_proto_records(
-    rows: Iterable[Sequence[object]],
-    caps: Sequence[int | None],
-    max_records: int,
-    *,
-    context: str = "",
-) -> ProtoRecords:
-    """Return up to `max_records` sanitized records; `caps[i]` caps subfield `i` (`None` = uncapped)."""
-    out: list[tuple[str, ...]] = []
-    dropped = 0
-    for row in rows:
-        if len(out) >= max_records:
-            dropped += 1
-            continue
-        out.append(
-            tuple(
-                sanitize_proto_subfield(val, cap)
-                for val, cap in zip(row, caps, strict=True)
-            )
-        )
-    if dropped > 0:
-        record_proto_truncation(context or "proto_records", dropped)
-    return ProtoRecords.from_sanitized(out)
-
-
-def _whole_number(val: object) -> str:
+def _whole_number_opt(val: object) -> int | None:
     if val is None or isinstance(val, bool) or not isinstance(val, (int, float, str)):
-        return ""
+        return None
     try:
         fval = float(val)
-        return str(round(fval)) if math.isfinite(fval) else ""
+        return round(fval) if math.isfinite(fval) else None
     except (TypeError, ValueError, OverflowError):
-        return ""
+        return None
 
 
-def _finite_float_field(val: object) -> float | str:
+def _finite_float_opt(val: object) -> float | None:
     if val is None or isinstance(val, bool) or val == "" or not isinstance(val, (int, float, str)):
-        return ""
+        return None
     try:
         fval = float(val)
     except (TypeError, ValueError, OverflowError):
-        return ""
-    return fval if math.isfinite(fval) else ""
+        return None
+    return fval if math.isfinite(fval) else None
 
 
-def _temp_tenths(val: object) -> str:
+def _temp_tenths_opt(val: object) -> int | float | None:
     if val is None or isinstance(val, bool) or not isinstance(val, (int, float, str)):
-        return ""
+        return None
     try:
         fval = float(val)
         if not math.isfinite(fval):
-            return ""
+            return None
         val_f = round(fval, 1)
-        return str(int(val_f)) if val_f.is_integer() else f"{val_f:.1f}"
+        return int(val_f) if val_f.is_integer() else val_f
     except (TypeError, ValueError, OverflowError):
-        return ""
+        return None
 
 
 def _int_or_zero(val: object) -> int:
@@ -387,66 +320,79 @@ def _int_or_zero(val: object) -> int:
         return 0
 
 
-def alarm_meta_records(alarms: Iterable[Mapping[str, Any]]) -> ProtoRecords:
-    """Metadata records for Home Hub security alarm panels (`entity_id|name|area_id|caps`)."""
-    rows = (
-        (
-            a.get("entity_id"),
-            a.get("name"),
-            a.get("area_id"),
-            _int_or_zero(a.get("alarm_caps", a.get("caps"))),
+def alarm_meta_records(alarms: Iterable[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """Metadata records for Home Hub security alarm panels."""
+    out: list[dict[str, Any]] = []
+    dropped = 0
+    for a in alarms:
+        if len(out) >= ALARMS_PANELS_MAX:
+            dropped += 1
+            continue
+        out.append(
+            {
+                "id": clean_proto_text(a.get("entity_id")),
+                "n": clean_proto_text(a.get("name"), HUB_ENTITY_NAME_MAX),
+                "a": clean_proto_text(a.get("area_id")),
+                "c": _int_or_zero(a.get("alarm_caps", a.get("caps"))),
+            }
         )
-        for a in alarms
-    )
-    return build_proto_records(
-        rows,
-        (None, HUB_ENTITY_NAME_MAX, None, None),
-        ALARMS_PANELS_MAX,
-        context="home_hub_catalog.alarms",
-    )
+    if dropped > 0:
+        record_proto_truncation("home_hub_catalog.alarms", dropped)
+    return out
 
 
-def alarm_state_records(alarms: Iterable[Mapping[str, Any]]) -> ProtoRecords:
-    """Live state records for Home Hub security alarm panels (`state`)."""
-    rows = ((a.get("state"),) for a in alarms)
-    return build_proto_records(
-        rows,
-        (HUB_ENTITY_STATE_MAX,),
-        ALARMS_PANELS_MAX,
-        context="home_hub_live.alarms",
-    )
+def alarm_state_records(alarms: Iterable[Mapping[str, Any]]) -> list[str]:
+    """Live state records for Home Hub security alarm panels."""
+    out: list[str] = []
+    dropped = 0
+    for a in alarms:
+        if len(out) >= ALARMS_PANELS_MAX:
+            dropped += 1
+            continue
+        out.append(clean_proto_text(a.get("state"), HUB_ENTITY_STATE_MAX))
+    if dropped > 0:
+        record_proto_truncation("home_hub_live.alarms", dropped)
+    return out
 
 
-def thermostat_meta_records(thermostats: Iterable[Mapping[str, Any]]) -> ProtoRecords:
-    """Metadata records for Home Hub thermostats (`entity_id|name|area_id|caps`)."""
-    rows = (
-        (t.get("entity_id"), t.get("name"), t.get("area_id"), _int_or_zero(t.get("caps")))
-        for t in thermostats
-    )
-    return build_proto_records(
-        rows,
-        (None, HUB_ENTITY_NAME_MAX, None, None),
-        THERMOSTATS_MAX_RECORDS,
-        context="home_hub_catalog.thermostats",
-    )
-
-
-def thermostat_state_records(thermostats: Iterable[Mapping[str, Any]]) -> ProtoRecords:
-    """Live state records for Home Hub thermostats (`state|target_temp|current_temp`)."""
-    rows = (
-        (
-            t.get("state"),
-            _temp_tenths(t.get("target_temp")),
-            _temp_tenths(t.get("current_temp")),
+def thermostat_meta_records(thermostats: Iterable[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """Metadata records for Home Hub thermostats."""
+    out: list[dict[str, Any]] = []
+    dropped = 0
+    for t in thermostats:
+        if len(out) >= THERMOSTATS_MAX_RECORDS:
+            dropped += 1
+            continue
+        out.append(
+            {
+                "id": clean_proto_text(t.get("entity_id")),
+                "n": clean_proto_text(t.get("name"), HUB_ENTITY_NAME_MAX),
+                "a": clean_proto_text(t.get("area_id")),
+                "c": _int_or_zero(t.get("caps")),
+            }
         )
-        for t in thermostats
-    )
-    return build_proto_records(
-        rows,
-        (HUB_ENTITY_STATE_MAX, None, None),
-        THERMOSTATS_MAX_RECORDS,
-        context="home_hub_live.thermostats",
-    )
+    if dropped > 0:
+        record_proto_truncation("home_hub_catalog.thermostats", dropped)
+    return out
+
+
+def thermostat_state_records(thermostats: Iterable[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """Live state records for Home Hub thermostats (`{s, t, c}`)."""
+    out: list[dict[str, Any]] = []
+    dropped = 0
+    for t in thermostats:
+        if len(out) >= THERMOSTATS_MAX_RECORDS:
+            dropped += 1
+            continue
+        rec: dict[str, Any] = {"s": clean_proto_text(t.get("state"), HUB_ENTITY_STATE_MAX)}
+        if (tgt := _temp_tenths_opt(t.get("target_temp"))) is not None:
+            rec["t"] = tgt
+        if (cur := _temp_tenths_opt(t.get("current_temp"))) is not None:
+            rec["c"] = cur
+        out.append(rec)
+    if dropped > 0:
+        record_proto_truncation("home_hub_live.thermostats", dropped)
+    return out
 
 
 def entry_meta_records(
@@ -454,15 +400,24 @@ def entry_meta_records(
     max_records: int,
     *,
     context: str = "home_hub_catalog.entries",
-) -> ProtoRecords:
-    """Metadata records for Home Hub locks or garage doors (`entity_id|name|area_id`)."""
-    rows = ((e.get("entity_id"), e.get("name"), e.get("area_id")) for e in entries)
-    return build_proto_records(
-        rows,
-        (None, HUB_ENTITY_NAME_MAX, None),
-        max_records,
-        context=context,
-    )
+) -> list[dict[str, Any]]:
+    """Metadata records for Home Hub locks or garage doors."""
+    out: list[dict[str, Any]] = []
+    dropped = 0
+    for e in entries:
+        if len(out) >= max_records:
+            dropped += 1
+            continue
+        out.append(
+            {
+                "id": clean_proto_text(e.get("entity_id")),
+                "n": clean_proto_text(e.get("name"), HUB_ENTITY_NAME_MAX),
+                "a": clean_proto_text(e.get("area_id")),
+            }
+        )
+    if dropped > 0:
+        record_proto_truncation(context, dropped)
+    return out
 
 
 def entry_state_records(
@@ -470,122 +425,161 @@ def entry_state_records(
     max_records: int,
     *,
     context: str = "home_hub_live.entries",
-) -> ProtoRecords:
-    """Live state records for Home Hub locks or garage doors (`state`)."""
-    rows = ((e.get("state"),) for e in entries)
-    return build_proto_records(
-        rows,
-        (HUB_ENTITY_STATE_MAX,),
-        max_records,
-        context=context,
-    )
+) -> list[str]:
+    """Live state records for Home Hub locks or garage doors."""
+    out: list[str] = []
+    dropped = 0
+    for e in entries:
+        if len(out) >= max_records:
+            dropped += 1
+            continue
+        out.append(clean_proto_text(e.get("state"), HUB_ENTITY_STATE_MAX))
+    if dropped > 0:
+        record_proto_truncation(context, dropped)
+    return out
 
 
-def vacuum_meta_records(vacuums: Iterable[Mapping[str, Any]]) -> ProtoRecords:
-    """Metadata records for Home Hub robot vacuums (`entity_id|name|area_id|caps`)."""
-    rows = (
-        (v.get("entity_id"), v.get("name"), v.get("area_id"), _int_or_zero(v.get("caps")))
-        for v in vacuums
-    )
-    return build_proto_records(
-        rows,
-        (None, HUB_ENTITY_NAME_MAX, None, None),
-        VACUUMS_MAX_RECORDS,
-        context="home_hub_catalog.vacuums",
-    )
-
-
-def vacuum_state_records(vacuums: Iterable[Mapping[str, Any]]) -> ProtoRecords:
-    """Live state records for Home Hub robot vacuums (`state`)."""
-    rows = ((v.get("state"),) for v in vacuums)
-    return build_proto_records(
-        rows,
-        (HUB_ENTITY_STATE_MAX,),
-        VACUUMS_MAX_RECORDS,
-        context="home_hub_live.vacuums",
-    )
-
-
-def area_climate_records(climates: Iterable[Mapping[str, Any]]) -> ProtoRecords:
-    """Records for active-Area climate entities (`entity_id|name|state|target_temp|current_temp|caps`)."""
-    rows = (
-        (
-            c.get("entity_id"), c.get("name"), c.get("state"),
-            _temp_tenths(c.get("target_temp")), _temp_tenths(c.get("current_temp")), _int_or_zero(c.get("caps")),
+def vacuum_meta_records(vacuums: Iterable[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """Metadata records for Home Hub robot vacuums."""
+    out: list[dict[str, Any]] = []
+    dropped = 0
+    for v in vacuums:
+        if len(out) >= VACUUMS_MAX_RECORDS:
+            dropped += 1
+            continue
+        out.append(
+            {
+                "id": clean_proto_text(v.get("entity_id")),
+                "n": clean_proto_text(v.get("name"), HUB_ENTITY_NAME_MAX),
+                "a": clean_proto_text(v.get("area_id")),
+                "c": _int_or_zero(v.get("caps")),
+            }
         )
-        for c in climates
-    )
-    return build_proto_records(
-        rows,
-        (None, HUB_ENTITY_NAME_MAX, HUB_ENTITY_STATE_MAX, None, None, None),
-        AREA_CLIMATES_MAX_RECORDS,
-        context="area_telemetry.climates",
-    )
+    if dropped > 0:
+        record_proto_truncation("home_hub_catalog.vacuums", dropped)
+    return out
 
 
-def camera_records(cameras: Iterable[Mapping[str, Any]]) -> ProtoRecords:
-    """Records for configured cameras, in configured order (`entity_id|name|area_id|caps|unlock_entity`)."""
-    rows = (
-        (c.get("entity_id"), c.get("name"), c.get("area_id"), _int_or_zero(c.get("caps")), c.get("unlock_entity") or "")
-        for c in cameras
-    )
-    return build_proto_records(
-        rows,
-        (None, CAMERA_NAME_MAX, None, None, None),
-        CAMERAS_MAX_RECORDS,
-        context="cameras_catalog.summary",
-    )
+def vacuum_state_records(vacuums: Iterable[Mapping[str, Any]]) -> list[str]:
+    """Live state records for Home Hub robot vacuums."""
+    out: list[str] = []
+    dropped = 0
+    for v in vacuums:
+        if len(out) >= VACUUMS_MAX_RECORDS:
+            dropped += 1
+            continue
+        out.append(clean_proto_text(v.get("state"), HUB_ENTITY_STATE_MAX))
+    if dropped > 0:
+        record_proto_truncation("home_hub_live.vacuums", dropped)
+    return out
 
 
-def broadcast_phrase_records(phrases: Iterable[object]) -> ProtoRecords:
+def area_climate_records(climates: Iterable[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """Records for active-Area climate entities (`{id, n, s, t, c, caps}`)."""
+    out: list[dict[str, Any]] = []
+    dropped = 0
+    for c in climates:
+        if len(out) >= AREA_CLIMATES_MAX_RECORDS:
+            dropped += 1
+            continue
+        rec: dict[str, Any] = {
+            "id": clean_proto_text(c.get("entity_id")),
+            "n": clean_proto_text(c.get("name"), HUB_ENTITY_NAME_MAX),
+            "s": clean_proto_text(c.get("state"), HUB_ENTITY_STATE_MAX),
+            "caps": _int_or_zero(c.get("caps")),
+        }
+        if (tgt := _temp_tenths_opt(c.get("target_temp"))) is not None:
+            rec["t"] = tgt
+        if (cur := _temp_tenths_opt(c.get("current_temp"))) is not None:
+            rec["c"] = cur
+        out.append(rec)
+    if dropped > 0:
+        record_proto_truncation("area_telemetry.climates", dropped)
+    return out
+
+
+def camera_records(cameras: Iterable[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """Records for configured cameras in configured order (`{id, n, a, c, u}`)."""
+    out: list[dict[str, Any]] = []
+    dropped = 0
+    for c in cameras:
+        if len(out) >= CAMERAS_MAX_RECORDS:
+            dropped += 1
+            continue
+        rec: dict[str, Any] = {
+            "id": clean_proto_text(c.get("entity_id")),
+            "n": clean_proto_text(c.get("name"), CAMERA_NAME_MAX),
+            "a": clean_proto_text(c.get("area_id")),
+            "c": _int_or_zero(c.get("caps")),
+        }
+        if unlock := clean_proto_text(c.get("unlock_entity")):
+            rec["u"] = unlock
+        out.append(rec)
+    if dropped > 0:
+        record_proto_truncation("cameras_catalog.summary", dropped)
+    return out
+
+
+def broadcast_phrase_records(phrases: Iterable[object]) -> list[str]:
     """Pack ordered Quick Broadcast phrases for `home_hub_catalog.broadcast_phrases`."""
-    rows: list[tuple[str]] = []
+    out: list[str] = []
     seen: set[str] = set()
+    dropped = 0
     for item in phrases:
-        clean = str(item or "").strip()
+        clean = clean_proto_text(item, BROADCAST_PHRASE_MAX_LEN)
         if clean and clean not in seen:
             seen.add(clean)
-            rows.append((clean,))
-    return build_proto_records(
-        rows,
-        (BROADCAST_PHRASE_MAX_LEN,),
-        BROADCAST_PHRASES_MAX_RECORDS,
-        context="home_hub_catalog.broadcast_phrases",
-    )
+            if len(out) >= BROADCAST_PHRASES_MAX_RECORDS:
+                dropped += 1
+                continue
+            out.append(clean)
+    if dropped > 0:
+        record_proto_truncation("home_hub_catalog.broadcast_phrases", dropped)
+    return out
 
 
-def doorbell_reply_phrase_records(phrases: Iterable[object]) -> ProtoRecords:
+def doorbell_reply_phrase_records(phrases: Iterable[object]) -> list[str]:
     """Pack ordered Doorbell Quick Reply phrases for `cameras_catalog.doorbell_reply_phrases`."""
-    rows: list[tuple[str]] = []
+    out: list[str] = []
     seen: set[str] = set()
+    dropped = 0
     for item in phrases:
-        clean = str(item or "").strip()
+        clean = clean_proto_text(item, DOORBELL_REPLY_PHRASE_MAX_LEN)
         if clean and clean not in seen:
             seen.add(clean)
-            rows.append((clean,))
-    return build_proto_records(
-        rows,
-        (DOORBELL_REPLY_PHRASE_MAX_LEN,),
-        DOORBELL_REPLY_PHRASES_MAX_RECORDS,
-        context="cameras_catalog.doorbell_reply_phrases",
-    )
+            if len(out) >= DOORBELL_REPLY_PHRASES_MAX_RECORDS:
+                dropped += 1
+                continue
+            out.append(clean)
+    if dropped > 0:
+        record_proto_truncation("cameras_catalog.doorbell_reply_phrases", dropped)
+    return out
 
 
-def remote_meta_records(slots: Iterable[Mapping[str, Any]]) -> ProtoRecords:
-    """Metadata records for configured remote slots (`index|label|entity_id|kind|area_id`)."""
-    rows: list[tuple[object, ...]] = []
+def remote_meta_records(slots: Iterable[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """Metadata records for configured remote slots (`{i, n, id, k, a}`)."""
+    out: list[dict[str, Any]] = []
+    dropped = 0
     for s in slots:
-        entity_id = str(s.get("entity_id") or "")
+        entity_id = clean_proto_text(s.get("entity_id"))
         kind = entity_id.split(".", 1)[0] if "." in entity_id else ""
         if kind not in REMOTE_KINDS:
             raise ValueError(f"A remote slot needs a remote or media_player entity, got {entity_id!r}")
-        rows.append((int(s["index"]), s.get("label"), entity_id, kind, s.get("area_id")))
-    return build_proto_records(
-        rows,
-        (None, REMOTE_LABEL_MAX, None, None, None),
-        REMOTE_MAX_RECORDS,
-        context="remote_catalog.slots",
-    )
+        if len(out) >= REMOTE_MAX_RECORDS:
+            dropped += 1
+            continue
+        out.append(
+            {
+                "i": int(s["index"]),
+                "n": clean_proto_text(s.get("label"), REMOTE_LABEL_MAX),
+                "id": entity_id,
+                "k": kind,
+                "a": clean_proto_text(s.get("area_id")),
+            }
+        )
+    if dropped > 0:
+        record_proto_truncation("remote_catalog.slots", dropped)
+    return out
 
 
 _REMOTE_OFF_STATES: Final[frozenset[str]] = frozenset(
@@ -604,18 +598,26 @@ def remote_slot_states_bits(slots: Iterable[Mapping[str, Any]]) -> str:
     return "".join(bits)
 
 
-def forecast_records(days: Iterable[Mapping[str, Any]]) -> ProtoRecords:
-    """Daily forecast records: `day` (`MON..SUN`), `condition`, `high` and `low` as whole degrees."""
-    rows = (
-        (d.get("day"), d.get("condition"), _whole_number(d.get("high")), _whole_number(d.get("low")))
-        for d in days
-    )
-    return build_proto_records(
-        rows,
-        (3, FORECAST_COND_MAX, None, None),
-        FORECAST_MAX_RECORDS,
-        context="weather_forecast.days",
-    )
+def forecast_records(days: Iterable[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """Daily forecast records (`{d, c, h, l}`) with whole-degree highs/lows."""
+    out: list[dict[str, Any]] = []
+    dropped = 0
+    for d in days:
+        if len(out) >= FORECAST_MAX_RECORDS:
+            dropped += 1
+            continue
+        rec: dict[str, Any] = {
+            "d": clean_proto_text(d.get("day"), 3),
+            "c": clean_proto_text(d.get("condition"), FORECAST_COND_MAX),
+        }
+        if (hi := _whole_number_opt(d.get("high"))) is not None:
+            rec["h"] = hi
+        if (lo := _whole_number_opt(d.get("low"))) is not None:
+            rec["l"] = lo
+        out.append(rec)
+    if dropped > 0:
+        record_proto_truncation("weather_forecast.days", dropped)
+    return out
 
 
 def normalize_temp_unit(unit: object) -> str:
@@ -634,7 +636,7 @@ def pack_weather_forecast_fields(
     wind_bearing: Any = None,
     high: Any = None,
     low: Any = None,
-    forecast_5d: ProtoRecords | None = None,
+    forecast_5d: Sequence[Mapping[str, Any]] | None = None,
     sun_state: Any = "",
     sun_elevation: Any = None,
     sun_azimuth: Any = None,
@@ -643,19 +645,19 @@ def pack_weather_forecast_fields(
     moon_phase: Any = "",
     temp_unit: Any = "",
 ) -> tuple[Any, ...]:
-    """Return the 15 ordered body fields (`indices 3..17`) for Protocol v1 `weather_forecast`."""
+    """Return the 15 ordered body fields for Protocol v1 `weather_forecast`."""
     return (
         ha_value(condition),
-        _finite_float_field(temperature),
-        _finite_float_field(humidity),
-        _finite_float_field(wind_speed),
-        _finite_float_field(wind_bearing),
-        _finite_float_field(high),
-        _finite_float_field(low),
-        forecast_5d if isinstance(forecast_5d, ProtoRecords) else ProtoRecords(),
+        _finite_float_opt(temperature),
+        _finite_float_opt(humidity),
+        _finite_float_opt(wind_speed),
+        _finite_float_opt(wind_bearing),
+        _finite_float_opt(high),
+        _finite_float_opt(low),
+        list(forecast_5d) if forecast_5d else [],
         ha_value(sun_state),
-        _finite_float_field(sun_elevation),
-        _finite_float_field(sun_azimuth),
+        _finite_float_opt(sun_elevation),
+        _finite_float_opt(sun_azimuth),
         ha_value(sun_next_rising),
         ha_value(sun_next_setting),
         ha_value(moon_phase),
@@ -668,20 +670,20 @@ MEDIA_CAP_VOLUME_HALF_STEP: Final[int] = 2048
 
 def format_proto_volume_field(
     volume: int | float | None, *, half_step: bool = False
-) -> int | str:
-    """Format a `0..100` volume value for Protocol v1 (`'61'` or `'61.0'`/`'61.5'` when `half_step`)."""
+) -> int | float | None:
+    """Format a `0..100` volume value for Protocol v1 JSON (`61`, `61.5`, or `None` when absent)."""
     if volume is None or isinstance(volume, bool):
-        return ""
+        return None
     try:
         fvol = float(volume)
     except (TypeError, ValueError, OverflowError):
-        return ""
+        return None
     if not math.isfinite(fvol):
-        return ""
+        return None
     clamped = max(0.0, min(float(_MAX_PERCENT), fvol))
     if half_step:
         half_units = max(0, min(_MAX_PERCENT * 2, math.floor(clamped * 2.0 + 0.5)))
-        return f"{half_units // 2}.{5 if (half_units & 1) else 0}"
+        return half_units / 2.0
     return max(0, min(_MAX_PERCENT, math.floor(clamped + 0.5)))
 
 
@@ -708,11 +710,11 @@ def pack_active_media_fields(
     media_caps: int = 0,
     is_default_speaker: bool = False,
 ) -> tuple[Any, ...]:
-    """Return the 21 ordered body fields (`indices 3..23`) for Protocol v1 `active_media`."""
+    """Return the 21 ordered body fields for Protocol v1 `active_media`."""
     caps_int = max(0, int(media_caps or 0))
     return (
         ha_value(state), ha_value(title), ha_value(artist), ha_value(album),
-        _finite_float_field(duration), _finite_float_field(position),
+        _finite_float_opt(duration), _finite_float_opt(position),
         format_proto_volume_field(volume, half_step=bool(caps_int & MEDIA_CAP_VOLUME_HALF_STEP)),
         ha_value(media_type), ha_value(art_url), ha_value(active_speaker), ha_value(speaker_name),
         ha_value(last_speaker), ha_value(local_speaker), bool(is_local), bool(shuffle),
@@ -735,9 +737,11 @@ def calendar_time_label(local_start: datetime, today: date, all_day: bool) -> st
     return month_day if all_day else f"{month_day} {time_str}"
 
 
-def calendar_agenda_records(events: Iterable[Mapping[str, Any]], today: date) -> ProtoRecords:
-    """Return `calendar_agenda.summary` records for events already sorted by start."""
-    out: list[tuple[str, str, str, str]] = []
+def calendar_agenda_records(
+    events: Iterable[Mapping[str, Any]], today: date
+) -> list[dict[str, Any]]:
+    """Return `calendar_agenda.summary` JSON records (`{t, ti, l, ad}`) for sorted events."""
+    out: list[dict[str, Any]] = []
     dropped = 0
     for ev in events:
         if len(out) >= CALENDAR_MAX_RECORDS:
@@ -745,67 +749,61 @@ def calendar_agenda_records(events: Iterable[Mapping[str, Any]], today: date) ->
             continue
         all_day = bool(ev.get("all_day"))
         out.append(
-            (
-                sanitize_proto_subfield(calendar_time_label(ev["start_dt"], today, all_day), CALENDAR_TIME_MAX),
-                sanitize_proto_subfield(ev.get("summary"), CALENDAR_TITLE_MAX),
-                sanitize_proto_subfield(ev.get("location"), CALENDAR_LOCATION_MAX),
-                "1" if all_day else "0",
-            )
+            {
+                "t": clean_proto_text(calendar_time_label(ev["start_dt"], today, all_day), CALENDAR_TIME_MAX),
+                "ti": clean_proto_text(ev.get("summary"), CALENDAR_TITLE_MAX),
+                "l": clean_proto_text(ev.get("location"), CALENDAR_LOCATION_MAX),
+                "ad": all_day,
+            }
         )
     if dropped > 0:
         record_proto_truncation("calendar_agenda.summary", dropped)
-    return ProtoRecords.from_sanitized(out)
+    return out
 
 
-def calendar_sources_records(sources: Iterable[Mapping[str, Any]]) -> ProtoRecords:
-    """Records for configured/discovered calendars (`entity_id|label|color_idx|can_create|can_delete`)."""
-    rows: list[tuple[object, ...]] = []
+def calendar_sources_records(sources: Iterable[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """Records for configured/discovered calendars (`{id, l, ci, cc, cd}`)."""
+    out: list[dict[str, Any]] = []
+    dropped = 0
     for idx, src in enumerate(sources):
-        ent_id = str(src.get("entity_id") or "").strip()
+        ent_id = clean_proto_text(src.get("entity_id"))
         if not ent_id:
             continue
+        if len(out) >= CALENDAR_SOURCES_MAX:
+            dropped += 1
+            continue
         default_lbl = ent_id.split(".", 1)[-1].replace("_", " ").title()
-        label = str(src.get("label") or default_lbl).strip()
-        color_idx = int(src.get("color_idx", idx % _COLOR_PALETTE_MOD)) % _COLOR_PALETTE_MOD
-        can_create = "1" if bool(src.get("can_create", False)) else "0"
-        can_delete = "1" if bool(src.get("can_delete", False)) else "0"
-        rows.append((ent_id, label, str(color_idx), can_create, can_delete))
-    return build_proto_records(
-        rows,
-        (None, CALENDAR_SOURCE_LABEL_MAX, 1, 1, 1),
-        CALENDAR_SOURCES_MAX,
-        context="calendar_agenda.sources",
-    )
+        label = clean_proto_text(src.get("label") or default_lbl, CALENDAR_SOURCE_LABEL_MAX)
+        out.append(
+            {
+                "id": ent_id,
+                "l": label,
+                "ci": int(src.get("color_idx", idx % _COLOR_PALETTE_MOD)) % _COLOR_PALETTE_MOD,
+                "cc": bool(src.get("can_create", False)),
+                "cd": bool(src.get("can_delete", False)),
+            }
+        )
+    if dropped > 0:
+        record_proto_truncation("calendar_agenda.sources", dropped)
+    return out
 
 
-def calendar_locations_records(locations: Iterable[object]) -> ProtoRecords:
-    """Single-subfield `0x1E`-joined location suggestions (`zone.*` friendly names + recent locations)."""
-    rows: list[tuple[str]] = []
+def calendar_locations_records(locations: Iterable[object]) -> list[str]:
+    """Deduplicated location suggestions (`zone.*` friendly names + recent locations)."""
+    out: list[str] = []
     seen: set[str] = set()
     dropped = 0
     for raw in locations:
-        clean = sanitize_proto_subfield(raw, CALENDAR_LOCATION_ITEM_MAX)
+        clean = clean_proto_text(raw, CALENDAR_LOCATION_ITEM_MAX)
         if clean and (key := clean.lower()) not in seen:
             seen.add(key)
-            if len(rows) >= CALENDAR_LOCATIONS_MAX:
+            if len(out) >= CALENDAR_LOCATIONS_MAX:
                 dropped += 1
                 continue
-            rows.append((clean,))
+            out.append(clean)
     if dropped > 0:
         record_proto_truncation("calendar_agenda.locations", dropped)
-    return ProtoRecords.from_sanitized(rows)
-
-
-def _sanitize_window_field(val: object, max_len: int | None = None) -> str:
-    """Sanitize a `latter_set_calendar_view` `0x1F`-delimited event field while preserving literal `|`."""
-    if val is None:
-        return ""
-    if isinstance(val, bool):
-        return "1" if val else "0"
-    s = " ".join("".join(" " if _is_control_or_sep_char(ch) else ch for ch in str(val)).split())
-    if max_len is not None and len(s.encode("utf-8")) > max_len:
-        return utf8_safe_truncate(s, max_len).rstrip()
-    return s
+    return out
 
 
 def pack_calendar_window_chunks(
@@ -817,41 +815,46 @@ def pack_calendar_window_chunks(
     push_seq: int = 0,
     chunk_size: int = CALENDAR_WINDOW_CHUNK_SIZE,
 ) -> list[dict[str, Any]]:
-    """Pack up to 128 structured calendar events into `latter_set_calendar_view` action chunk dicts."""
+    """Pack up to 128 structured calendar events into compact JSON `latter_set_calendar_view` chunks."""
     eff_chunk_size = max(1, min(_MAX_CAL_CHUNK_SIZE, int(chunk_size)))
     if len(events) > CALENDAR_WINDOW_MAX_EVENTS:
         record_proto_truncation(
             "calendar_window.events", len(events) - CALENDAR_WINDOW_MAX_EVENTS
         )
-    encoded_records: list[str] = []
+    encoded_records: list[dict[str, Any]] = []
     for ev in events[:CALENDAR_WINDOW_MAX_EVENTS]:
-        start_ymd = _sanitize_window_field(ev.get("start_ymd"), 10)
-        end_ymd = _sanitize_window_field(ev.get("end_ymd") or start_ymd, 10)
+        start_ymd = clean_proto_text(ev.get("start_ymd"), 10)
+        end_ymd = clean_proto_text(ev.get("end_ymd") or start_ymd, 10)
         if not start_ymd:
             continue
         all_day = bool(ev.get("all_day"))
         start_min = -1 if all_day else max(-1, min(_MAX_MINUTE_IN_DAY, int(ev.get("start_min", 0))))
         end_min = -1 if all_day else max(-1, min(_MIDNIGHT_END_MINUTE, int(ev.get("end_min", -1))))
         cal_idx = max(0, min(_MAX_CAL_IDX, int(ev.get("cal_idx", 0))))
-        uid = _sanitize_window_field(ev.get("uid"), CALENDAR_WINDOW_UID_MAX)
-        rec_id = _sanitize_window_field(ev.get("recurrence_id"), CALENDAR_WINDOW_UID_MAX)
-        title = _sanitize_window_field(ev.get("summary") or "Event", CALENDAR_WINDOW_TITLE_MAX) or "Event"
-        loc = _sanitize_window_field(ev.get("location"), CALENDAR_WINDOW_LOCATION_MAX)
-        desc = _sanitize_window_field(ev.get("description"), CALENDAR_WINDOW_DESC_MAX)
-        encoded_records.append(
-            FIELD_SEP.join(
-                (
-                    start_ymd, end_ymd, str(start_min), str(end_min), "1" if all_day else "0",
-                    str(cal_idx), uid, rec_id, title, loc, desc,
-                )
-            )
-        )
+        rec: dict[str, Any] = {
+            "s": start_ymd,
+            "e": end_ymd,
+            "sm": start_min,
+            "em": end_min,
+            "ad": all_day,
+            "ci": cal_idx,
+            "t": clean_proto_text(ev.get("summary") or "Event", CALENDAR_WINDOW_TITLE_MAX) or "Event",
+        }
+        if uid := clean_proto_text(ev.get("uid"), CALENDAR_WINDOW_UID_MAX):
+            rec["u"] = uid
+        if rec_id := clean_proto_text(ev.get("recurrence_id"), CALENDAR_WINDOW_UID_MAX):
+            rec["r"] = rec_id
+        if loc := clean_proto_text(ev.get("location"), CALENDAR_WINDOW_LOCATION_MAX):
+            rec["l"] = loc
+        if desc := clean_proto_text(ev.get("description"), CALENDAR_WINDOW_DESC_MAX):
+            rec["d"] = desc
+        encoded_records.append(rec)
 
     chunk_count = max(1, math.ceil(len(encoded_records) / eff_chunk_size))
     clean_req = max(0, int(req_id))
     clean_push_seq = max(0, int(push_seq))
-    clean_ws = _sanitize_window_field(window_start, 10)
-    clean_we = _sanitize_window_field(window_end, 10)
+    clean_ws = clean_proto_text(window_start, 10)
+    clean_we = clean_proto_text(window_end, 10)
     return [
         {
             "req_id": clean_req,
@@ -860,27 +863,16 @@ def pack_calendar_window_chunks(
             "chunk_count": chunk_count,
             "window_start": clean_ws,
             "window_end": clean_we,
-            "events": RECORD_SEP.join(encoded_records[idx * eff_chunk_size : (idx + 1) * eff_chunk_size]),
+            "events": encode_proto_json(
+                encoded_records[idx * eff_chunk_size : (idx + 1) * eff_chunk_size]
+            ),
         }
         for idx in range(chunk_count)
     ]
 
 
-def sanitize_proto_field(val: object) -> str:
-    """Convert a field value to a delimiter-safe Protocol v1 string (`ProtoRecords` encoded as records)."""
-    if val is None:
-        return ""
-    if isinstance(val, ProtoRecords):
-        return encode_proto_records(val)
-    if isinstance(val, bool):
-        return "1" if val else "0"
-    if isinstance(val, float) and not math.isfinite(val):
-        return ""
-    return _PROTO_FIELD_UNSAFE_RE.sub(" ", str(val))
-
-
 class DomainPayloadPacker:
-    """Content-hashed per-domain Protocol v1 payload packer (`'v1\\x1f<epoch>\\x1f<rev>\\x1f...'`)."""
+    """Content-hashed per-domain Protocol v1 compact JSON packer (`{"v":1,"e":...,"r":...,"d":{...}}`)."""
 
     def __init__(self, epoch: int | None = None) -> None:
         """Initialize the packer with a 31-bit session epoch."""
@@ -903,77 +895,93 @@ class DomainPayloadPacker:
             self.rev = max(self.rev, cur_rev)
         return cur_rev
 
+    def _envelope(self, rev: int, data_obj: Mapping[str, Any]) -> str:
+        return encode_proto_json({"v": 1, "e": self.epoch, "r": rev, "d": data_obj})
+
     def pack(self, domain: str, *fields: object) -> tuple[int, str]:
-        """Pack domain fields with content-hashed per-domain revision and schema arity check."""
-        expected_len = _DOMAIN_FIELD_COUNTS.get(domain)
-        if expected_len is not None and len(fields) != expected_len:
+        """Pack domain fields as compact JSON with content-hashed per-domain revision and arity check."""
+        field_names = _DOMAIN_FIELD_NAMES.get(domain)
+        if field_names is not None and len(fields) != len(field_names):
             raise ValueError(
-                f"Protocol v1 domain {domain!r} expects {expected_len} body fields, got {len(fields)}"
+                f"Protocol v1 domain {domain!r} expects {len(field_names)} body fields, got {len(fields)}"
             )
-        body = FIELD_SEP.join(sanitize_proto_field(f) for f in fields)
-        digest = hashlib.sha256(body.encode("utf-8")).hexdigest()[:16]
+        names = field_names if field_names is not None else tuple(f"f{i}" for i in range(len(fields)))
+        keep_empty = domain == "device_prefs"
+        data_obj: dict[str, Any] = {}
+        for name, raw_val in zip(names, fields, strict=True):
+            cleaned = _clean_json_scalar(raw_val)
+            if keep_empty:
+                data_obj[name] = "" if cleaned is None else cleaned
+            elif cleaned not in (None, "", [], {}):
+                data_obj[name] = cleaned
+        body_json = encode_proto_json(data_obj)
+        digest = hashlib.sha256(body_json.encode("utf-8")).hexdigest()[:16]
         cur_rev = self._bump_or_keep_rev(domain, digest)
-        return cur_rev, f"v1\x1f{self.epoch}\x1f{cur_rev}\x1f{body}"
+        return cur_rev, self._envelope(cur_rev, data_obj)
 
     def pack_shortcuts(
         self,
-        dock_records: ProtoRecords,
-        pinned_records: ProtoRecords,
-        pinned_page_titles: Iterable[Sequence[object]] = (),
+        dock_records: Sequence[Mapping[str, Any]],
+        pinned_records: Sequence[Mapping[str, Any]],
+        pinned_page_titles: Mapping[str, str] | None = None,
         *,
         chunk_size: int = SHORTCUTS_CHUNK_SIZE,
     ) -> tuple[int, tuple[str, ...]]:
         """Pack chunked `shortcuts` frames sharing one content-hashed revision across all chunks."""
         eff_chunk_size = max(1, int(chunk_size))
-        dock_blob = encode_proto_records(dock_records)
-        pinned_full_blob = encode_proto_records(pinned_records)
-        pinned_titles_blob = encode_proto_records(pinned_page_titles)
-        digest = hashlib.sha256(
-            f"{dock_blob}\x1f{pinned_full_blob}\x1f{pinned_titles_blob}".encode()
-        ).hexdigest()[:16]
+        dock_list = list(dock_records)
+        pinned_list = list(pinned_records)
+        titles_dict = dict(pinned_page_titles) if pinned_page_titles else {}
+        digest_src = encode_proto_json({"dk": dock_list, "pn": pinned_list, "pt": titles_dict})
+        digest = hashlib.sha256(digest_src.encode("utf-8")).hexdigest()[:16]
         cur_rev = self._bump_or_keep_rev("shortcuts", digest)
-        pinned_total = len(pinned_records)
+        pinned_total = len(pinned_list)
         chunk_count = max(1, math.ceil(pinned_total / eff_chunk_size))
-        frames = [
-            f"v1\x1f{self.epoch}\x1f{cur_rev}\x1f"
-            + FIELD_SEP.join(
-                (
-                    str(chunk_idx),
-                    str(chunk_count),
-                    dock_blob if chunk_idx == 0 else "",
-                    str(pinned_total),
-                    encode_proto_records(pinned_records[chunk_idx * eff_chunk_size : (chunk_idx + 1) * eff_chunk_size]),
-                    pinned_titles_blob if chunk_idx == 0 else "",
-                )
-            )
-            for chunk_idx in range(chunk_count)
-        ]
+        frames: list[str] = []
+        for chunk_idx in range(chunk_count):
+            data_obj: dict[str, Any] = {
+                "chunk_index": chunk_idx,
+                "chunk_count": chunk_count,
+                "pinned_total": pinned_total,
+            }
+            if chunk_idx == 0:
+                if dock_list:
+                    data_obj["dock_items"] = dock_list
+                if titles_dict:
+                    data_obj["pinned_page_titles"] = titles_dict
+            chunk_slice = pinned_list[chunk_idx * eff_chunk_size : (chunk_idx + 1) * eff_chunk_size]
+            if chunk_slice:
+                data_obj["pinned_items"] = chunk_slice
+            frames.append(self._envelope(cur_rev, data_obj))
         return cur_rev, tuple(frames)
 
     def pack_home_hub_catalog(
         self,
-        alarms_meta: ProtoRecords,
-        thermostats_meta: ProtoRecords,
-        locks_meta: ProtoRecords,
-        garages_meta: ProtoRecords,
-        vacuums_meta: ProtoRecords,
-        broadcast_phrases: ProtoRecords | None = None,
+        alarms_meta: Sequence[Mapping[str, Any]],
+        thermostats_meta: Sequence[Mapping[str, Any]],
+        locks_meta: Sequence[Mapping[str, Any]],
+        garages_meta: Sequence[Mapping[str, Any]],
+        vacuums_meta: Sequence[Mapping[str, Any]],
+        broadcast_phrases: Sequence[str] | None = None,
         *,
         chunk_size: int = HOME_HUB_CHUNK_SIZE,
     ) -> tuple[int, tuple[str, ...]]:
         """Pack chunked `home_hub_catalog` frames sharing one content-hashed revision."""
         eff_chunk = max(1, int(chunk_size))
-        lists = (alarms_meta, thermostats_meta, locks_meta, garages_meta, vacuums_meta)
-        phrases_blob = encode_proto_records(broadcast_phrases or ProtoRecords())
-        full_blobs = [encode_proto_records(lst) for lst in lists]
-        digest = hashlib.sha256(
-            FIELD_SEP.join((*full_blobs, phrases_blob)).encode("utf-8")
-        ).hexdigest()[:16]
+        lists = (
+            list(alarms_meta),
+            list(thermostats_meta),
+            list(locks_meta),
+            list(garages_meta),
+            list(vacuums_meta),
+        )
+        phrases_list = list(broadcast_phrases) if broadcast_phrases else []
+        digest_src = encode_proto_json({"l": lists, "bp": phrases_list})
+        digest = hashlib.sha256(digest_src.encode("utf-8")).hexdigest()[:16]
         cur_rev = self._bump_or_keep_rev("home_hub_catalog", digest)
 
-        # Distribute records sequentially across chunks of <= eff_chunk combined entities
-        chunk_buckets: list[list[list[Sequence[Any]]]] = []
-        cur_bucket: list[list[Sequence[Any]]] = [[], [], [], [], []]
+        chunk_buckets: list[list[list[Mapping[str, Any]]]] = []
+        cur_bucket: list[list[Mapping[str, Any]]] = [[], [], [], [], []]
         cur_used = 0
         for list_idx, rec_list in enumerate(lists):
             for rec in rec_list:
@@ -986,87 +994,96 @@ class DomainPayloadPacker:
         if cur_used > 0 or not chunk_buckets:
             chunk_buckets.append(cur_bucket)
 
+        keys = (
+            "alarms_meta",
+            "thermostats_meta",
+            "locks_meta",
+            "garages_meta",
+            "vacuums_meta",
+        )
         chunk_count = len(chunk_buckets)
-        frames = [
-            f"v1\x1f{self.epoch}\x1f{cur_rev}\x1f"
-            + FIELD_SEP.join(
-                (
-                    str(cidx),
-                    str(chunk_count),
-                    *(encode_proto_records(ProtoRecords.from_sanitized(b)) for b in bucket),
-                    phrases_blob if cidx == 0 else "",
-                )
-            )
-            for cidx, bucket in enumerate(chunk_buckets)
-        ]
+        frames: list[str] = []
+        for cidx, bucket in enumerate(chunk_buckets):
+            data_obj: dict[str, Any] = {
+                "chunk_index": cidx,
+                "chunk_count": chunk_count,
+                **{k: recs for k, recs in zip(keys, bucket, strict=True) if recs},
+            }
+            if cidx == 0 and phrases_list:
+                data_obj["broadcast_phrases"] = phrases_list
+            frames.append(self._envelope(cur_rev, data_obj))
         return cur_rev, tuple(frames)
 
     def pack_cameras_catalog(
         self,
         camera_snapshot_url: str,
         camera_stream_url: str,
-        cameras_summary: ProtoRecords,
-        doorbell_reply_phrases: ProtoRecords | None = None,
+        cameras_summary: Sequence[Mapping[str, Any]],
+        doorbell_reply_phrases: Sequence[str] | None = None,
         screensaver_cameras: str = "",
         *,
         chunk_size: int = CAMERAS_CHUNK_SIZE,
     ) -> tuple[int, tuple[str, ...]]:
         """Pack chunked `cameras_catalog` frames sharing one content-hashed revision."""
         eff_chunk = max(1, int(chunk_size))
-        snap_s = sanitize_proto_field(camera_snapshot_url)
-        stream_s = sanitize_proto_field(camera_stream_url)
-        cams_full = encode_proto_records(cameras_summary)
-        replies_blob = encode_proto_records(doorbell_reply_phrases or ProtoRecords())
-        ss_s = sanitize_proto_field(screensaver_cameras)
-        digest = hashlib.sha256(
-            FIELD_SEP.join((snap_s, stream_s, cams_full, replies_blob, ss_s)).encode("utf-8")
-        ).hexdigest()[:16]
+        snap_s = clean_proto_text(camera_snapshot_url)
+        stream_s = clean_proto_text(camera_stream_url)
+        cams_list = list(cameras_summary)
+        replies_list = list(doorbell_reply_phrases) if doorbell_reply_phrases else []
+        ss_s = clean_proto_text(screensaver_cameras)
+        digest_src = encode_proto_json(
+            {"sn": snap_s, "st": stream_s, "cs": cams_list, "dr": replies_list, "sc": ss_s}
+        )
+        digest = hashlib.sha256(digest_src.encode("utf-8")).hexdigest()[:16]
         cur_rev = self._bump_or_keep_rev("cameras_catalog", digest)
 
-        chunk_count = max(1, math.ceil(len(cameras_summary) / eff_chunk))
-        frames = [
-            f"v1\x1f{self.epoch}\x1f{cur_rev}\x1f"
-            + FIELD_SEP.join(
-                (
-                    str(cidx),
-                    str(chunk_count),
-                    snap_s if cidx == 0 else "",
-                    stream_s if cidx == 0 else "",
-                    encode_proto_records(cameras_summary[cidx * eff_chunk : (cidx + 1) * eff_chunk]),
-                    replies_blob if cidx == 0 else "",
-                    ss_s if cidx == 0 else "",
-                )
-            )
-            for cidx in range(chunk_count)
-        ]
+        chunk_count = max(1, math.ceil(len(cams_list) / eff_chunk))
+        frames: list[str] = []
+        for cidx in range(chunk_count):
+            data_obj: dict[str, Any] = {
+                "chunk_index": cidx,
+                "chunk_count": chunk_count,
+            }
+            if cidx == 0:
+                if snap_s:
+                    data_obj["camera_snapshot_url"] = snap_s
+                if stream_s:
+                    data_obj["camera_stream_url"] = stream_s
+                if replies_list:
+                    data_obj["doorbell_reply_phrases"] = replies_list
+                if ss_s:
+                    data_obj["screensaver_cameras"] = ss_s
+            chunk_slice = cams_list[cidx * eff_chunk : (cidx + 1) * eff_chunk]
+            if chunk_slice:
+                data_obj["cameras_summary"] = chunk_slice
+            frames.append(self._envelope(cur_rev, data_obj))
         return cur_rev, tuple(frames)
 
     def pack_remote_catalog(
         self,
-        slots_meta: ProtoRecords,
+        slots_meta: Sequence[Mapping[str, Any]],
         *,
         chunk_size: int = REMOTE_CHUNK_SIZE,
     ) -> tuple[int, tuple[str, ...]]:
         """Pack chunked `remote_catalog` frames sharing one content-hashed revision."""
         eff_chunk = max(1, int(chunk_size))
-        slots_full = encode_proto_records(slots_meta)
-        digest = hashlib.sha256(slots_full.encode("utf-8")).hexdigest()[:16]
+        slots_list = list(slots_meta)
+        digest = hashlib.sha256(encode_proto_json(slots_list).encode("utf-8")).hexdigest()[:16]
         cur_rev = self._bump_or_keep_rev("remote_catalog", digest)
 
-        total_count = len(slots_meta)
+        total_count = len(slots_list)
         chunk_count = max(1, math.ceil(total_count / eff_chunk))
-        frames = [
-            f"v1\x1f{self.epoch}\x1f{cur_rev}\x1f"
-            + FIELD_SEP.join(
-                (
-                    str(cidx),
-                    str(chunk_count),
-                    str(total_count),
-                    encode_proto_records(slots_meta[cidx * eff_chunk : (cidx + 1) * eff_chunk]),
-                )
-            )
-            for cidx in range(chunk_count)
-        ]
+        frames: list[str] = []
+        for cidx in range(chunk_count):
+            data_obj: dict[str, Any] = {
+                "chunk_index": cidx,
+                "chunk_count": chunk_count,
+                "total_count": total_count,
+            }
+            chunk_slice = slots_list[cidx * eff_chunk : (cidx + 1) * eff_chunk]
+            if chunk_slice:
+                data_obj["slots_meta"] = chunk_slice
+            frames.append(self._envelope(cur_rev, data_obj))
         return cur_rev, tuple(frames)
 
     def pack_device_prefs_patch(
@@ -1077,27 +1094,24 @@ class DomainPayloadPacker:
         changes: Mapping[str, object],
     ) -> tuple[int, str]:
         """Pack an incremental `device_prefs_patch` frame sharing `device_prefs`'s monotonic `rev`."""
-        pairs = [
-            f"{str(k).strip()}={sanitize_proto_field(v)}"
+        clean_changes = {
+            str(k).strip(): ("" if (c := _clean_json_scalar(v)) is None else c)
             for k, v in sorted(changes.items())
             if str(k).strip()
-        ]
-        changes_blob = RECORD_SEP.join(pairs)
-        body = FIELD_SEP.join(
-            (
-                str(max(0, int(prefs_seq))),
-                str(max(0, int(acked_boot_id))),
-                str(max(0, int(acked_client_seq))),
-                changes_blob,
-            )
-        )
+        }
+        data_obj: dict[str, Any] = {
+            "prefs_seq": max(0, int(prefs_seq)),
+            "acked_boot_id": max(0, int(acked_boot_id)),
+            "acked_client_seq": max(0, int(acked_client_seq)),
+            "changes": clean_changes,
+        }
         cur_rev = max(1, self._domain_revs.get("device_prefs", 1)) + 1
         self._domain_revs["device_prefs"] = cur_rev
         self._domain_revs["device_prefs_patch"] = cur_rev
         # Sentinel digest guarantees the next full `device_prefs` snapshot advances `rev` past this patch.
         self._domain_hashes["device_prefs"] = "__patch__"
         self.rev = max(self.rev, cur_rev)
-        return cur_rev, f"v1\x1f{self.epoch}\x1f{cur_rev}\x1f{body}"
+        return cur_rev, self._envelope(cur_rev, data_obj)
 
     def force_republish_all_domains(self) -> None:
         """Bump per-domain revisions across all Protocol v1 domains so a reconnected device receives a full snapshot."""
@@ -1165,7 +1179,7 @@ def pack_device_prefs_fields(
     acked_boot_id: int = 0,
     acked_client_seq: int = 0,
 ) -> tuple[Any, ...]:
-    """Return the ordered body fields (`indices 3..96`) for Protocol v1 `device_prefs`."""
+    """Return the ordered body fields for Protocol v1 `device_prefs`."""
     home_enabled = bool(resolve_device_pref_value(cfg, "home_screen_enabled"))
     clean_hex = str(custom_color_hex or "").strip().upper()
     if clean_hex and not HEX_RGB_RE.fullmatch(clean_hex):
@@ -1174,8 +1188,8 @@ def pack_device_prefs_fields(
         "prefs_seq": max(0, int(prefs_seq)),
         "ble_beacon_enabled": bool(native_ble_tracking),
         "theme_color_hex": clean_hex,
-        "acked_boot_id": str(max(0, int(acked_boot_id))),
-        "acked_client_seq": str(max(0, int(acked_client_seq))),
+        "acked_boot_id": max(0, int(acked_boot_id)),
+        "acked_client_seq": max(0, int(acked_client_seq)),
     }
     if do_not_disturb is not None:
         overrides["do_not_disturb"] = bool(do_not_disturb)
@@ -1203,8 +1217,8 @@ def build_device_prefs_map(
     custom_color_hex: str,
     supports_hw_jpeg: bool = True,
     do_not_disturb: bool | None = None,
-) -> dict[str, str]:
-    """Return `{pref_key: sanitized_wire_value}` for all patchable `device_prefs` fields."""
+) -> dict[str, Any]:
+    """Return `{pref_key: wire_value}` for all patchable `device_prefs` fields."""
     fields = pack_device_prefs_fields(
         0,
         cfg,
@@ -1214,33 +1228,36 @@ def build_device_prefs_map(
         do_not_disturb=do_not_disturb,
     )
     return {
-        name: sanitize_proto_field(val)
+        name: ("" if (c := _clean_json_scalar(val)) is None else c)
         for name, val in zip(_DEVICE_PREFS_BODY_NAMES, fields, strict=True)
         if name not in _DEVICE_PREFS_META_FIELDS
     }
 
 
-def _parse_strict_switch_token(val: str) -> bool | None:
-    low = val.lower()
+def _parse_strict_switch_token(val: object) -> bool | None:
+    if isinstance(val, bool):
+        return val
+    low = str(val).strip().lower()
     if low in _SWITCH_TRUE_TOKENS:
         return True
     return False if low in _SWITCH_FALSE_TOKENS else None
 
 
-def _parse_dirty_special_key(key: str, val: str, out: dict[str, Any]) -> bool:
+def _parse_dirty_special_key(key: str, val: object, out: dict[str, Any]) -> bool:
     if key == "ble_beacon_enabled":
         sw_val = _parse_strict_switch_token(val)
         if sw_val is not None:
             out["native_ble_tracking"] = sw_val
         return True
     if key == "theme_color_hex":
-        if HEX_RGB_RE.fullmatch(val):
-            out["device_custom_color"] = val.upper()
+        s = str(val).strip()
+        if HEX_RGB_RE.fullmatch(s):
+            out["device_custom_color"] = s.upper()
         return True
     if key in ("tools_items", "games_items"):
         norm = normalize_tools_items if key == "tools_items" else normalize_games_items
         try:
-            out[key] = norm(val)
+            out[key] = norm(str(val).strip())
         except ValueError:
             pass
         return True
@@ -1260,7 +1277,9 @@ def _parse_dirty_text_spec_value(key: str, val: str) -> str | None:
     return None
 
 
-def _parse_dirty_number_spec_value(spec: DevicePrefSpec, val: str) -> int | None:
+def _parse_dirty_number_spec_value(spec: DevicePrefSpec, val: object) -> int | None:
+    if isinstance(val, bool) or not isinstance(val, (int, float, str)):
+        return None
     try:
         fval = float(val)
         if not math.isfinite(fval):
@@ -1279,27 +1298,42 @@ def _parse_dirty_number_spec_value(spec: DevicePrefSpec, val: str) -> int | None
     return ival
 
 
-def _parse_dirty_spec_value(spec: DevicePrefSpec, val: str) -> bool | int | str | None:
+def _parse_dirty_spec_value(spec: DevicePrefSpec, val: object) -> bool | int | str | None:
     if spec.domain == "switch":
         return _parse_strict_switch_token(val)
     if spec.domain == "select":
-        return val if val in spec.options else None
+        s = str(val).strip()
+        return s if s in spec.options else None
     if spec.domain == "text":
-        return _parse_dirty_text_spec_value(spec.key, val)
+        return _parse_dirty_text_spec_value(spec.key, str(val).strip())
     return _parse_dirty_number_spec_value(spec, val)
 
 
-def parse_dirty_prefs_records(raw: str | None) -> dict[str, Any]:
-    """Parse `0x1E`-delimited `key=val` preference records from `device_hello` or `set_device_prefs`."""
+def parse_dirty_prefs_records(raw: str | Mapping[str, Any] | None) -> dict[str, Any]:
+    """Parse compact JSON `{"key": val, ...}` dirty preference map from `device_hello` or `set_device_prefs`."""
     out: dict[str, Any] = {}
-    text = str(raw or "")
-    if not text:
+    if not raw:
         return out
-    for rec in text.split(RECORD_SEP):
-        if "=" not in rec:
+    parsed_obj: Any
+    if isinstance(raw, Mapping):
+        parsed_obj = raw
+    else:
+        text = str(raw).strip()
+        if not text.startswith("{"):
+            return out
+        try:
+            parsed_obj = json.loads(text)
+        except ValueError:
+            return out
+    if not isinstance(parsed_obj, Mapping):
+        return out
+    for raw_key, raw_val in parsed_obj.items():
+        if raw_val is None or isinstance(raw_val, (dict, list)):
             continue
-        raw_key, raw_val = rec.split("=", 1)
-        key, val = raw_key.strip(), raw_val.strip()
+        key = str(raw_key).strip()
+        if not key:
+            continue
+        val: object = raw_val.strip() if isinstance(raw_val, str) else raw_val
         if _parse_dirty_special_key(key, val, out):
             continue
         spec = DEVICE_PREF_SPEC_MAP.get(key)
@@ -1322,15 +1356,18 @@ def _format_utc_offset_abbr(offset_min: int) -> str:
 
 
 def format_tz_record(
-    iana: str, now_utc: datetime | None = None, custom_label: str | None = None
-) -> str:
-    """Format `<iana>|<label>|<abbr>|<utc_offset_min>|<is_dst>` for `device_runtime_config`."""
-    clean_iana = sanitize_proto_field(iana).strip()
+    iana: str,
+    now_utc: datetime | None = None,
+    custom_label: str | None = None,
+    *,
+    label_key: str = "c",
+) -> dict[str, Any] | None:
+    """Format `{z, c|l, a, o, d}` JSON object for `device_runtime_config`."""
+    clean_iana = clean_proto_text(iana)
     if not clean_iana:
-        return ""
-    safe_iana = escape_proto_subfield(clean_iana)
+        return None
     if clean_iana in UTC_ZONE_ALIASES:
-        return f"{safe_iana}|UTC|UTC|0|0"
+        return {"z": clean_iana, label_key: "UTC", "a": "UTC", "o": 0, "d": False}
 
     now = (now_utc or datetime.now(UTC)).astimezone(UTC)
     cat_entry = WORLD_CLOCK_CATALOG_MAP.get(clean_iana)
@@ -1343,33 +1380,42 @@ def format_tz_record(
             if cat_entry is not None and "city" in cat_entry
             else clean_iana.rsplit("/", 1)[-1].replace("_", " ")
         )
-        city = sanitize_clock_label(raw_city) or safe_iana
-    safe_city = escape_proto_subfield(city)
+        city = sanitize_clock_label(raw_city) or clean_iana
 
     tz = get_cached_zoneinfo(clean_iana)
     if tz is None:
-        return ""
+        return None
     local_dt = now.astimezone(tz)
     off_td = local_dt.utcoffset() or timedelta(0)
     dst_td = local_dt.dst() or timedelta(0)
     off_min = round(off_td.total_seconds() / _MINUTES_PER_HOUR)
     is_dst = dst_td.total_seconds() != 0
-    raw_abbr = _PROTO_FIELD_UNSAFE_RE.sub("", local_dt.tzname() or "").replace("|", "").replace(";", "").strip()
+    raw_abbr = _PROTO_CTRL_RE.sub("", local_dt.tzname() or "").strip()
     if (not raw_abbr or raw_abbr[0] in "+-") and cat_entry is not None:
         raw_abbr = str(cat_entry["dst_abbr" if is_dst else "std_abbr"])
-    abbr = escape_proto_subfield(raw_abbr or _format_utc_offset_abbr(off_min))
-    return f"{safe_iana}|{safe_city}|{abbr}|{off_min}|{'1' if is_dst else '0'}"
+    abbr = raw_abbr or _format_utc_offset_abbr(off_min)
+    return {
+        "z": clean_iana,
+        label_key: city,
+        "a": abbr,
+        "o": off_min,
+        "d": is_dst,
+    }
 
 
 def build_time_zone_payloads(
-    hass_time_zone: str | None, world_clocks_spec: str | None, now_utc: datetime | None = None
-) -> tuple[str, str]:
-    """Build `(local_tz_info, world_clocks_summary)` for Protocol v1 `device_runtime_config`."""
+    hass_time_zone: str | None,
+    world_clocks_spec: str | None,
+    now_utc: datetime | None = None,
+) -> tuple[dict[str, Any] | None, list[dict[str, Any]]]:
+    """Build `(local_tz_info, world_clocks_summary)` JSON structures for `device_runtime_config`."""
     now = (now_utc or datetime.now(UTC)).astimezone(UTC)
-    local_tz_info = format_tz_record(str(hass_time_zone or "").strip(), now)
+    local_tz_info = format_tz_record(
+        str(hass_time_zone or "").strip(), now, label_key="c"
+    )
     world_records = [
         rec
         for lbl, zone_id in parse_world_clocks_spec(world_clocks_spec, strict=False)
-        if (rec := format_tz_record(zone_id, now, custom_label=lbl))
+        if (rec := format_tz_record(zone_id, now, custom_label=lbl, label_key="l")) is not None
     ]
-    return local_tz_info, ";".join(world_records)
+    return local_tz_info, world_records

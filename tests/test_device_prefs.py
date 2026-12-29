@@ -55,8 +55,12 @@ async def test_device_hello_cases_a_b_and_c(
         boot_id="boot_a",
         manifest_raw=manifest_raw,
         prefs_seq=0,
-        dirty_prefs="\x1e".join(
-            ["alert_volume=65", "ble_beacon_enabled=0", "screensaver_style=Starfield"]
+        dirty_prefs=json.dumps(
+            {
+                "alert_volume": 65,
+                "ble_beacon_enabled": 0,
+                "screensaver_style": "Starfield",
+            }
         ),
     )
     assert coord.prefs_seq >= 1
@@ -79,7 +83,9 @@ async def test_device_hello_cases_a_b_and_c(
         boot_id="boot_a",
         manifest_raw=manifest_raw,
         prefs_seq=seq_after_adopt,
-        dirty_prefs="\x1e".join(["accent_color=Pink", "wake_word_mode=Disabled"]),
+        dirty_prefs=json.dumps(
+            {"accent_color": "Pink", "wake_word_mode": "Disabled"}
+        ),
     )
     assert coord.prefs_seq == max(ha_seq, seq_after_adopt) + 1
     assert coord.get_device_pref("accent_color") == "Pink"
@@ -93,7 +99,7 @@ async def test_device_hello_cases_a_b_and_c(
         boot_id="boot_replacement",
         manifest_raw=manifest_raw,
         prefs_seq=0,
-        dirty_prefs="accent_color=Green",
+        dirty_prefs=json.dumps({"accent_color": "Green"}),
     )
     await hass.async_block_till_done()
     assert coord.prefs_seq == seq_before_replace
@@ -132,7 +138,7 @@ async def test_online_set_device_prefs_rpc_and_diagnostic_sensor(
         "set_device_prefs",
         {
             "base_seq": coord.prefs_seq,
-            "changes": "clock_face=Hybrid Ring",
+            "changes": json.dumps({"clock_face": "Hybrid Ring"}),
         },
     )
     assert coord.get_device_pref("clock_face") == "Hybrid Ring"
@@ -145,7 +151,7 @@ async def test_online_set_device_prefs_rpc_and_diagnostic_sensor(
         "set_device_prefs",
         {
             "base_seq": coord.prefs_seq,
-            "changes": "\x1e".join(["tap_to_wake=Disabled", "alert_volume=70"]),
+            "changes": json.dumps({"tap_to_wake": "Disabled", "alert_volume": 70}),
         },
     )
     assert coord.get_device_pref("tap_to_wake") == "Disabled"
@@ -159,7 +165,7 @@ async def test_online_set_device_prefs_rpc_and_diagnostic_sensor(
     _seq, payload_attrs = coord.get_device_prefs_payload()
     assert payload_attrs["device_group"] == "custom"
     assert payload_attrs["alert_volume"] == 70
-    assert payload_attrs["payload"].startswith("v1\x1f")
+    assert json.loads(payload_attrs["payload"])["v"] == 1
 
     assert await hass.config_entries.async_unload(entry.entry_id) is True
 
@@ -929,9 +935,9 @@ async def test_tools_games_prefs_and_stopwatch_live_device_actions(
     assert sys_dev_by_id[ble_coord.subentry_id]["has_imu"] is False
     assert coord.prefs_seq > seq_before
     _eff_seq, prefs_payload = coord.get_device_prefs_payload()
-    wire_tokens = prefs_payload["payload"].split("\x1f")
-    assert wire_tokens[95] == "dice,flashlight,coin_flip"
-    assert wire_tokens[96] == "blocks,bricks"
+    wire_d = json.loads(prefs_payload["payload"])["d"]
+    assert wire_d["tools_items"] == "dice,flashlight,coin_flip"
+    assert wire_d["games_items"] == "blocks,bricks"
 
     # Reject empty tools_items or games_items
     await call_ws(
@@ -954,8 +960,11 @@ async def test_tools_games_prefs_and_stopwatch_live_device_actions(
         "set_device_prefs",
         {
             "base_seq": coord.prefs_seq,
-            "changes": "\x1e".join(
-                ["tools_items=stopwatch,calculator", "games_items=marbles,bricks"]
+            "changes": json.dumps(
+                {
+                    "tools_items": "stopwatch,calculator",
+                    "games_items": "marbles,bricks",
+                }
             ),
         },
     )

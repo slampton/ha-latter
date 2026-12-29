@@ -1,565 +1,19 @@
-"""Pure-stdlib shortcut icon/state policies and PBKDF2 / PIN session-key security."""
+"""Pure-stdlib perimeter security policy, HKDF-SHA256 PIN wrap/unwrap, and persistent lockout."""
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Mapping
 import hashlib
 import hmac
-import math
 import re
 import secrets
 import time
 from typing import Any, Final
 
-from .protocol_codec import ProtoRecords, build_proto_records, parse_opt_float
-from .protocol_specs import (
-    MAX_GRID_COLS,
-    MAX_GRID_PAGES,
-    MAX_GRID_ROWS,
-    MAX_PINNED_ITEMS,
-    MAX_PINNED_PAGE_TITLES,
-    PINNED_PAGE_TITLE_MAX,
-    PROTOCOL_LIMITS,
-    SHORTCUT_LABEL_MAX,
-    SHORTCUT_VALUE_TEXT_MAX,
-    normalize_activity_sources,
-    normalize_mdi_icon,
-    normalize_pinned_page_titles,
-    normalize_shortcut_accent,
-    normalize_shortcut_badge_style,
-    sanitize_shortcut_label,
-)
+from .protocol_specs import PROTOCOL_LIMITS
 
 # ---------------------------------------------------------------------------
-# Universal Shortcut Engine, Home Dock & Activity Card Policies
-# ---------------------------------------------------------------------------
-
-_STATIC_DOMAIN_ICONS: Final[dict[str, str]] = {
-    "light": "mdi:lightbulb",
-    "fan": "mdi:fan",
-    "valve": "mdi:pipe-valve",
-    "scene": "mdi:palette",
-    "script": "mdi:script-text-play",
-    "automation": "mdi:robot",
-    "button": "mdi:gesture-tap-button",
-    "input_button": "mdi:gesture-tap-button",
-    "alarm_control_panel": "mdi:shield-home",
-    "vacuum": "mdi:robot-vacuum",
-    "lawn_mower": "mdi:robot-mower",
-    "climate": "mdi:thermostat",
-    "humidifier": "mdi:air-humidifier",
-    "siren": "mdi:bullhorn",
-    "water_heater": "mdi:water-boiler",
-    "select": "mdi:form-select",
-    "input_select": "mdi:form-select",
-    "person": "mdi:account",
-    "device_tracker": "mdi:crosshairs-gps",
-    "weather": "mdi:weather-partly-cloudy",
-    "number": "mdi:ray-vertex",
-    "input_number": "mdi:ray-vertex",
-    "counter": "mdi:counter",
-}
-
-_STATIC_SENSOR_CLASS_ICONS: Final[dict[str, str]] = {
-    "temperature": "mdi:thermometer",
-    "humidity": "mdi:water-percent",
-    "battery": "mdi:battery",
-    "power": "mdi:flash",
-    "energy": "mdi:lightning-bolt",
-    "illuminance": "mdi:brightness-6",
-    "pressure": "mdi:gauge",
-    "atmospheric_pressure": "mdi:gauge",
-    "carbon_dioxide": "mdi:molecule-co-2",
-    "gas": "mdi:meter-gas",
-    "wind_speed": "mdi:weather-windy",
-    "monetary": "mdi:currency-usd",
-}
-
-_STATIC_BINARY_SENSOR_CLASS_ICONS: Final[dict[str, str]] = {
-    "motion": "mdi:motion-sensor",
-    "occupancy": "mdi:home-account",
-    "presence": "mdi:home-account",
-    "smoke": "mdi:smoke-detector-variant",
-    "plug": "mdi:power-plug",
-    "problem": "mdi:alert-circle",
-}
-
-_STATIC_COVER_CLASS_ICONS: Final[dict[str, str]] = {
-    "gate": "mdi:gate",
-    "curtain": "mdi:curtains",
-    "blind": "mdi:blinds-horizontal",
-    "shade": "mdi:blinds-horizontal",
-    "shutter": "mdi:blinds-horizontal",
-}
-
-_STATELESS_SHORTCUT_DOMAINS: Final[frozenset[str]] = frozenset(
-    {
-        "scene",
-        "button",
-        "input_button",
-        "select",
-        "input_select",
-        "sensor",
-        "weather",
-        "number",
-        "input_number",
-        "counter",
-    }
-)
-
-_ACTIVE_DOMAIN_STATES: Final[dict[str, frozenset[str]]] = {
-    "cover": frozenset({"open", "opening"}),
-    "valve": frozenset({"open", "opening"}),
-    "lock": frozenset({"unlocked", "unlocking", "open", "opening"}),
-    "vacuum": frozenset({"cleaning", "mowing", "returning"}),
-    "lawn_mower": frozenset({"cleaning", "mowing", "returning"}),
-    "media_player": frozenset({"playing", "buffering"}),
-    "person": frozenset({"home"}),
-    "device_tracker": frozenset({"home"}),
-}
-
-_BINARY_SENSOR_LABELS: Final[dict[str, tuple[str, str]]] = {
-    "motion": ("Motion", "Clear"),
-    "door": ("Open", "Closed"),
-    "window": ("Open", "Closed"),
-    "garage_door": ("Open", "Closed"),
-    "opening": ("Open", "Closed"),
-    "moisture": ("Wet", "Dry"),
-    "occupancy": ("Detected", "Clear"),
-    "presence": ("Detected", "Clear"),
-    "smoke": ("Detected", "Clear"),
-    "gas": ("Detected", "Clear"),
-    "co": ("Detected", "Clear"),
-    "lock": ("Unlocked", "Locked"),
-    "plug": ("On", "Off"),
-    "power": ("On", "Off"),
-    "battery": ("Low", "Normal"),
-    "problem": ("Problem", "OK"),
-    "tamper": ("Problem", "OK"),
-    "safety": ("Problem", "OK"),
-}
-
-_WEATHER_CONDITION_LABELS: Final[dict[str, str]] = {
-    "clear-night": "Clear",
-    "cloudy": "Cloudy",
-    "exceptional": "Alert",
-    "fog": "Fog",
-    "hail": "Hail",
-    "lightning": "Lightning",
-    "lightning-rainy": "Storm",
-    "partlycloudy": "Partly Cloudy",
-    "pouring": "Pouring",
-    "rainy": "Rainy",
-    "snowy": "Snowy",
-    "snowy-rainy": "Sleet",
-    "sunny": "Sunny",
-    "windy": "Windy",
-    "windy-variant": "Windy",
-}
-
-_CLIMATE_MODE_LABELS: Final[dict[str, str]] = {
-    "heat": "Heat",
-    "cool": "Cool",
-    "heat_cool": "Auto",
-    "auto": "Auto",
-    "fan_only": "Fan",
-    "dry": "Dry",
-}
-
-_SIMPLE_STATE_LABELS: Final[dict[str, dict[str, str]]] = {
-    "cover": {
-        "open": "Open",
-        "closed": "Closed",
-        "opening": "Opening",
-        "closing": "Closing",
-    },
-    "lock": {
-        "locked": "Locked",
-        "unlocked": "Unlocked",
-        "locking": "Locking",
-        "unlocking": "Unlocking",
-        "jammed": "Jammed",
-    },
-    "alarm_control_panel": {
-        "disarmed": "Disarmed",
-        "armed_home": "Armed Home",
-        "armed_away": "Armed Away",
-        "armed_night": "Armed Night",
-        "armed_vacation": "Armed Vacation",
-        "triggered": "Triggered",
-        "pending": "Pending",
-        "arming": "Arming",
-    },
-    "media_player": {
-        "playing": "Playing",
-        "paused": "Paused",
-        "off": "Off",
-        "buffering": "Buffering",
-    },
-}
-
-
-def _resolve_cover_shortcut_icon(dclass: str, st: str) -> str:
-    if dclass == "garage":
-        return "mdi:garage-open" if st in ("open", "opening") else "mdi:garage"
-    if dclass == "door":
-        return "mdi:door-open" if st in ("open", "opening") else "mdi:door-closed"
-    return _STATIC_COVER_CLASS_ICONS.get(dclass, "mdi:window-shutter")
-
-
-def _resolve_binary_sensor_shortcut_icon(dclass: str, st: str) -> str:
-    is_on = st == "on"
-    if dclass == "door":
-        return "mdi:door-open" if is_on else "mdi:door-closed"
-    if dclass == "window":
-        return "mdi:window-open-variant" if is_on else "mdi:window-closed-variant"
-    if dclass == "garage_door":
-        return "mdi:garage-open" if is_on else "mdi:garage"
-    if dclass == "lock":
-        return "mdi:lock-open" if is_on else "mdi:lock"
-    if dclass == "moisture":
-        return "mdi:water-alert" if is_on else "mdi:water"
-    if dclass == "battery":
-        return "mdi:battery-alert" if is_on else "mdi:battery"
-    return _STATIC_BINARY_SENSOR_CLASS_ICONS.get(dclass, "mdi:radiobox-marked")
-
-
-def resolve_shortcut_entity_icon(
-    domain: str,
-    *,
-    device_class: str = "",
-    entity_icon: str = "",
-    state: str = "",
-) -> str:
-    """Return the canonical `mdi:<slug>` icon for an entity shortcut when no custom override is set."""
-    explicit = normalize_mdi_icon(entity_icon, strict=False)
-    if explicit:
-        return explicit
-    dom = str(domain or "").strip().lower()
-    dclass = str(device_class or "").strip().lower()
-    st = str(state or "").strip().lower()
-    if dom in ("switch", "input_boolean"):
-        return "mdi:power-plug" if dclass == "outlet" else "mdi:toggle-switch"
-    if dom == "cover":
-        return _resolve_cover_shortcut_icon(dclass, st)
-    if dom == "lock":
-        return (
-            "mdi:lock-open"
-            if st in ("unlocked", "unlocking", "open", "opening")
-            else "mdi:lock"
-        )
-    if dom == "media_player":
-        return "mdi:television" if dclass in ("tv", "receiver") else "mdi:speaker"
-    if dom == "sensor":
-        return _STATIC_SENSOR_CLASS_ICONS.get(dclass, "mdi:gauge")
-    if dom == "binary_sensor":
-        return _resolve_binary_sensor_shortcut_icon(dclass, st)
-    return _STATIC_DOMAIN_ICONS.get(dom, "mdi:flash")
-
-
-def _format_numeric_value_text(
-    raw_str: str,
-    attrs: Mapping[str, Any],
-    unit: str,
-    *,
-    display_precision: int | None = None,
-) -> str:
-    eff_unit = str(unit or attrs.get("unit_of_measurement") or "").strip()
-    num = parse_opt_float(raw_str)
-    val_str = raw_str
-    if num is not None:
-        if display_precision is not None and not isinstance(display_precision, bool):
-            prec = max(0, int(display_precision))
-            if prec == 0:
-                val_str = str(round(num))
-            else:
-                rounded = round(num, prec) + 0.0
-                val_str = f"{rounded:.{prec}f}"
-        elif num.is_integer() and "." in raw_str:
-            val_str = str(round(num))
-    if not eff_unit:
-        return val_str
-    sep = "" if eff_unit in ("%", "°") else " "
-    return f"{val_str}{sep}{eff_unit}"
-
-
-def _format_climate_value_text(st_low: str, attrs: Mapping[str, Any]) -> str:
-    if st_low == "off":
-        return "Off"
-    mode_lbl = _CLIMATE_MODE_LABELS.get(st_low, st_low.replace("_", " ").title())
-    tgt = parse_opt_float(attrs.get("temperature"))
-    if tgt is None:
-        low_f = parse_opt_float(attrs.get("target_temp_low"))
-        high_f = parse_opt_float(attrs.get("target_temp_high"))
-        if low_f is not None and high_f is not None:
-            tgt = (low_f + high_f) / 2.0
-    if tgt is not None:
-        return f"{mode_lbl} · {round(tgt)}°"
-    cur = parse_opt_float(attrs.get("current_temperature"))
-    if cur is not None:
-        return f"{round(cur)}°"
-    return mode_lbl
-
-
-def _format_weather_value_text(st_low: str, attrs: Mapping[str, Any]) -> str:
-    cond = _WEATHER_CONDITION_LABELS.get(
-        st_low, st_low.replace("-", " ").replace("_", " ").title()
-    )
-    temp = parse_opt_float(attrs.get("temperature"))
-    if temp is not None:
-        return f"{cond} · {round(temp)}°"
-    return cond
-
-
-def _format_level_domain_value_text(
-    dom: str, st_low: str, attrs: Mapping[str, Any]
-) -> str:
-    if dom == "light":
-        if st_low != "on":
-            return ""
-        bri = parse_opt_float(attrs.get("brightness"))
-        if bri is None or bri < 0 or bri > 255:
-            return ""
-        pct = max(1, min(100, round((bri / 255.0) * 100))) if bri > 0 else 0
-        return f"{pct}%"
-    if dom == "fan":
-        if st_low != "on":
-            return ""
-        pct_f = parse_opt_float(attrs.get("percentage"))
-        if pct_f is None:
-            return ""
-        pct_i = round(pct_f)
-        return f"{pct_i}%" if 1 <= pct_i <= 100 else ""
-    if dom == "cover":
-        pos_f = parse_opt_float(attrs.get("current_position"))
-        if pos_f is not None:
-            pos_i = round(pos_f)
-            if 1 <= pos_i <= 99:
-                return f"{pos_i}%"
-        return _SIMPLE_STATE_LABELS["cover"].get(st_low, "")
-    return ""
-
-
-def resolve_shortcut_value_text(
-    domain: str,
-    raw_state: str | None,
-    attributes: Mapping[str, Any] | None = None,
-    *,
-    unit: str = "",
-    display_precision: int | None = None,
-) -> str:
-    """Format a concise live value readout (`<= 24` chars) for a shortcut entity tile."""
-    if raw_state is None:
-        return ""
-    raw_str = str(raw_state).strip()
-    st_low = raw_str.lower()
-    if st_low in ("", "unknown", "unavailable"):
-        return ""
-    dom = str(domain or "").strip().lower()
-    attrs = attributes or {}
-    text = ""
-    if dom in ("sensor", "number", "input_number", "counter"):
-        text = _format_numeric_value_text(
-            raw_str, attrs, unit, display_precision=display_precision
-        )
-    elif dom == "binary_sensor":
-        if st_low in ("on", "off"):
-            dclass = str(attrs.get("device_class") or "").strip().lower()
-            on_lbl, off_lbl = _BINARY_SENSOR_LABELS.get(dclass, ("On", "Off"))
-            text = on_lbl if st_low == "on" else off_lbl
-    elif dom in ("person", "device_tracker"):
-        if st_low == "home":
-            text = "Home"
-        elif st_low == "not_home":
-            text = "Away"
-        else:
-            text = raw_str if any(c.isupper() for c in raw_str) else raw_str.title()
-    elif dom == "weather":
-        text = _format_weather_value_text(st_low, attrs)
-    elif dom == "climate":
-        text = _format_climate_value_text(st_low, attrs)
-    elif dom in ("light", "fan", "cover"):
-        text = _format_level_domain_value_text(dom, st_low, attrs)
-    elif dom in ("select", "input_select"):
-        text = raw_str
-    elif dom in _SIMPLE_STATE_LABELS:
-        text = _SIMPLE_STATE_LABELS[dom].get(st_low, "")
-    return sanitize_shortcut_label(text, max_chars=SHORTCUT_VALUE_TEXT_MAX)
-
-
-def _resolve_known_domain_live_state(dom: str, st: str) -> int:
-    if dom in ("alarm_control_panel",):
-        return 0 if st == "disarmed" else 1
-    if dom in ("climate", "water_heater"):
-        return 0 if st == "off" else 1
-    active_set = _ACTIVE_DOMAIN_STATES.get(dom)
-    if active_set is not None:
-        return 1 if st in active_set else 0
-    return 1 if st == "on" else 0
-
-
-def resolve_shortcut_live_state(
-    domain: str, raw_state: str | None, *, action: str = ""
-) -> int:
-    """Map an HA entity state to compact shortcut wire state (`-1` stateless, `0` off, `1` on, `2` unavailable)."""
-    if raw_state is None:
-        return 2
-    st = str(raw_state).strip().lower()
-    if st == "unavailable":
-        return 2
-    dom = str(domain or "").strip().lower()
-    act = str(action or "").strip().lower()
-    if dom in _STATELESS_SHORTCUT_DOMAINS or (
-        dom == "automation" and act not in ("toggle", "turn_on", "turn_off")
-    ):
-        return -1
-    if st in ("", "unknown"):
-        return 0 if dom in ("script", "automation") else -1
-    return _resolve_known_domain_live_state(dom, st)
-
-
-def _coerce_shortcut_state(kind: str, raw_state: object) -> int:
-    if (
-        kind != "entity"
-        or raw_state is None
-        or isinstance(raw_state, bool)
-        or not isinstance(raw_state, (int, float, str))
-    ):
-        return -1
-    try:
-        f_state = float(raw_state)
-        state_val = int(f_state) if math.isfinite(f_state) else -1
-    except (TypeError, ValueError, OverflowError):
-        return -1
-    return state_val if state_val in (-1, 0, 1, 2) else -1
-
-
-def _shortcut_grid_wire_fields(
-    item: Mapping[str, Any],
-) -> tuple[str, str, str, str, str]:
-    raw_p, raw_c, raw_r = item.get("page"), item.get("col"), item.get("row")
-    if (
-        isinstance(raw_p, int)
-        and not isinstance(raw_p, bool)
-        and isinstance(raw_c, int)
-        and not isinstance(raw_c, bool)
-        and isinstance(raw_r, int)
-        and not isinstance(raw_r, bool)
-        and 0 <= raw_p < MAX_GRID_PAGES
-        and 0 <= raw_c < MAX_GRID_COLS
-        and 0 <= raw_r < MAX_GRID_ROWS
-    ):
-        page_str, col_str, row_str = str(raw_p), str(raw_c), str(raw_r)
-    else:
-        page_str, col_str, row_str = "", "", ""
-
-    raw_cs = item.get("col_span")
-    col_span_str = (
-        str(raw_cs)
-        if isinstance(raw_cs, int)
-        and not isinstance(raw_cs, bool)
-        and 1 < raw_cs <= MAX_GRID_COLS
-        else ""
-    )
-    raw_rs = item.get("row_span")
-    row_span_str = (
-        str(raw_rs)
-        if isinstance(raw_rs, int)
-        and not isinstance(raw_rs, bool)
-        and 1 < raw_rs <= MAX_GRID_ROWS
-        else ""
-    )
-    return (page_str, col_str, row_str, col_span_str, row_span_str)
-
-
-def shortcut_records(
-    items: Iterable[Mapping[str, Any]], *, max_records: int = MAX_PINNED_ITEMS
-) -> ProtoRecords:
-    """Encode resolved shortcut items (`kind|target|action|label|icon|confirm|state|badge_style|accent|page|col|row|col_span|row_span|value_text`) into `ProtoRecords`."""
-    rows: list[tuple[object, ...]] = []
-    for it in items:
-        kind = str(it.get("kind") or "")
-        target = str(it.get("target") or "")
-        action = str(it.get("action") or "") if kind == "entity" else ""
-        label = str(it.get("label") or "")
-        icon = str(it.get("icon") or "")
-        confirm = "1" if (kind == "entity" and bool(it.get("confirm"))) else "0"
-        state_val = _coerce_shortcut_state(kind, it.get("state"))
-        badge_style = normalize_shortcut_badge_style(
-            it.get("badge_style"), strict=False
-        )
-        accent = normalize_shortcut_accent(it.get("accent"), strict=False)
-        page_str, col_str, row_str, col_span_str, row_span_str = (
-            _shortcut_grid_wire_fields(it)
-        )
-        value_text = (
-            sanitize_shortcut_label(
-                it.get("value_text"), max_chars=SHORTCUT_VALUE_TEXT_MAX
-            )
-            if kind == "entity"
-            else ""
-        )
-        rows.append(
-            (
-                kind,
-                target,
-                action,
-                label,
-                icon,
-                confirm,
-                str(state_val),
-                badge_style,
-                accent,
-                page_str,
-                col_str,
-                row_str,
-                col_span_str,
-                row_span_str,
-                value_text,
-            )
-        )
-    return build_proto_records(
-        rows,
-        (
-            None,
-            None,
-            None,
-            SHORTCUT_LABEL_MAX,
-            None,
-            1,
-            2,
-            16,
-            16,
-            2,
-            1,
-            1,
-            1,
-            1,
-            SHORTCUT_VALUE_TEXT_MAX,
-        ),
-        max_records,
-    )
-
-
-def pinned_page_title_records(titles: Mapping[str, str]) -> ProtoRecords:
-    """Encode normalized Pinned App page titles (`page_index|title`) into `ProtoRecords`."""
-    clean = normalize_pinned_page_titles(titles, strict=False)
-    rows = [(page_str, title) for page_str, title in clean.items()]
-    return build_proto_records(
-        rows,
-        (2, PINNED_PAGE_TITLE_MAX),
-        MAX_PINNED_PAGE_TITLES,
-    )
-
-
-def activity_payload(card_on: bool, sources: str) -> tuple[int, str]:
-    """Return `(activity_card, activity_sources)` for Protocol v1."""
-    clean = normalize_activity_sources(sources)
-    return (1 if card_on and clean else 0), clean
-
-
-# ---------------------------------------------------------------------------
-# 3-Tier Perimeter Security Policy, PIN Session-Key Wrap & Brute-Force Lockout
+# 3-Tier Perimeter Security Policy, HKDF-SHA256 PIN Wrap & Brute-Force Lockout
 # ---------------------------------------------------------------------------
 
 SECURITY_PIN_POLICIES: Final[tuple[str, ...]] = (
@@ -586,6 +40,7 @@ _MAX_PBKDF2_ITERS: Final[int] = 1_000_000
 _MIN_SALT_BYTES: Final[int] = 8
 _DK_BYTES: Final[int] = 32
 _MAX_BACKOFF_EXP: Final[int] = 20
+_MAX_BOOT_ID_LEN: Final[int] = 64
 
 _LOWER_HEX_RE: Final = re.compile(r"^[0-9a-f]+$")
 _GARAGE_COVER_CLASSES: Final[frozenset[str]] = frozenset({"garage", "gate", "door"})
@@ -681,9 +136,30 @@ def is_wrapped_pin_code(code: str | None) -> bool:
     return isinstance(code, str) and code.strip().startswith(PIN_WRAP_PREFIX)
 
 
-def mint_pin_session_key() -> tuple[str, bytes]:
-    """Mint a random 8-hex `key_id` and 32-byte HMAC-SHA256 session key for bound PIN transport."""
-    return secrets.token_hex(4), secrets.token_bytes(PIN_SESSION_KEY_BYTES)
+def _has_forbidden_pin_bind_chars(val: str) -> bool:
+    """Return True when `val` contains `|` or ASCII control characters that could spoof MAC fields."""
+    return any(ch == "|" or ord(ch) < 0x20 or ord(ch) == 0x7F for ch in val)
+
+
+def derive_pin_session_key(psk: bytes, boot_id: str) -> tuple[str, bytes]:
+    """Derive `(key_id, key_bytes)` via RFC 5869 HKDF-SHA256 from ESPHome's 32-byte Noise PSK and `boot_id`."""
+    raw_psk = bytes(psk)
+    if len(raw_psk) != PIN_SESSION_KEY_BYTES or not any(raw_psk):
+        raise ValueError(
+            f"ESPHome Noise PSK must be {PIN_SESSION_KEY_BYTES} non-zero bytes"
+        )
+    clean_boot = str(boot_id or "").strip()
+    if (
+        not clean_boot
+        or len(clean_boot) > _MAX_BOOT_ID_LEN
+        or _has_forbidden_pin_bind_chars(clean_boot)
+    ):
+        raise ValueError("Device boot_id must be a non-empty valid token")
+    salt = f"latter:pin-session:v1|{clean_boot}".encode()
+    prk = hmac.new(salt, raw_psk, hashlib.sha256).digest()
+    key_bytes = hmac.new(prk, b"key\x01", hashlib.sha256).digest()
+    key_id = hmac.new(prk, b"kid\x01", hashlib.sha256).digest()[:4].hex()
+    return key_id, key_bytes
 
 
 def _validate_pin_key_material(key_id: str, key_bytes: bytes) -> tuple[str, bytes]:
@@ -696,11 +172,6 @@ def _validate_pin_key_material(key_id: str, key_bytes: bytes) -> tuple[str, byte
             f"PIN session key_bytes must be {PIN_SESSION_KEY_BYTES} bytes"
         )
     return kid, raw_key
-
-
-def _has_forbidden_pin_bind_chars(val: str) -> bool:
-    """Return True when `val` contains `|` or ASCII control characters that could spoof MAC fields."""
-    return any(ch == "|" or ord(ch) < 0x20 or ord(ch) == 0x7F for ch in val)
 
 
 def wrap_pin_code(
@@ -797,7 +268,6 @@ def unwrap_pin_code(
     ).hexdigest()[:_WIRE_MAC_HEX_LEN]
     if not hmac.compare_digest(wire_mac, expected_mac):
         raise PinWrapError("bad_mac", "PIN session MAC verification failed")
-
     ct_bytes = bytes.fromhex(ct_hex)
     keystream = hmac.new(
         raw_key,
@@ -817,7 +287,7 @@ def unwrap_pin_code(
 
 
 class PinLockoutTracker:
-    """Pure-stdlib exponential-backoff brute-force lockout tracker for PIN verification."""
+    """Pure-stdlib exponential-backoff brute-force lockout tracker with wall-clock persistence."""
 
     def __init__(
         self,
@@ -826,17 +296,22 @@ class PinLockoutTracker:
         base_cooldown_s: float = 60.0,
         max_cooldown_s: float = 900.0,
         clock: Callable[[], float] = time.monotonic,
+        wall_clock: Callable[[], float] = time.time,
     ) -> None:
-        """Initialize lockout thresholds and monotonic clock source."""
+        """Initialize lockout thresholds and monotonic + wall-clock sources."""
         self.max_failures: int = max(1, int(max_failures))
         self.base_cooldown_s: float = max(1.0, float(base_cooldown_s))
         self.max_cooldown_s: float = max(self.base_cooldown_s, float(max_cooldown_s))
         self._clock: Callable[[], float] = clock
+        self._wall_clock: Callable[[], float] = wall_clock
         self._failures: dict[str, int] = {}
         self._locked_until: dict[str, float] = {}
 
     def _now(self, now: float | None) -> float:
         return float(now) if now is not None else float(self._clock())
+
+    def _now_wall(self, now_wall: float | None) -> float:
+        return float(now_wall) if now_wall is not None else float(self._wall_clock())
 
     def remaining_cooldown(
         self, scope: str = "global", *, now: float | None = None
@@ -890,6 +365,61 @@ class PinLockoutTracker:
             self._locked_until.clear()
             return
         self.record_success(scope)
+
+    def export_state(
+        self, *, now: float | None = None, now_wall: float | None = None
+    ) -> dict[str, dict[str, float | int]]:
+        """Serialize active failure counts and wall-clock cooldown deadlines for `.storage` persistence."""
+        mono_t = self._now(now)
+        wall_t = self._now_wall(now_wall)
+        out: dict[str, dict[str, float | int]] = {}
+        for scope in sorted(set(self._failures) | set(self._locked_until)):
+            fails = max(0, int(self._failures.get(scope, 0)))
+            rem = self.remaining_cooldown(scope, now=mono_t)
+            if fails == 0 and rem <= 0.0:
+                continue
+            out[scope] = {
+                "failures": fails,
+                "locked_until_wall": round(wall_t + rem, 3) if rem > 0.0 else 0.0,
+            }
+        return out
+
+    def load_state(
+        self,
+        data: Mapping[str, Any] | None,
+        *,
+        now: float | None = None,
+        now_wall: float | None = None,
+    ) -> None:
+        """Restore persisted lockout state, clamping wall-clock skew safely at `max_cooldown_s`."""
+        self._failures.clear()
+        self._locked_until.clear()
+        if not isinstance(data, Mapping):
+            return
+        mono_t = self._now(now)
+        wall_t = self._now_wall(now_wall)
+        for raw_scope, raw_entry in data.items():
+            if not isinstance(raw_entry, Mapping):
+                continue
+            scope = str(raw_scope or "").strip()
+            if not scope:
+                continue
+            raw_fails = raw_entry.get("failures", 0)
+            fails = (
+                max(0, int(raw_fails))
+                if isinstance(raw_fails, int) and not isinstance(raw_fails, bool)
+                else 0
+            )
+            raw_until = raw_entry.get("locked_until_wall", 0.0)
+            rem = 0.0
+            if isinstance(raw_until, (int, float)) and not isinstance(raw_until, bool):
+                delta = float(raw_until) - wall_t
+                if delta > 0.0:
+                    rem = min(self.max_cooldown_s, delta)
+            if fails > 0:
+                self._failures[scope] = fails
+            if rem > 0.0:
+                self._locked_until[scope] = mono_t + rem
 
 
 def hash_security_pin(pin: str) -> str:

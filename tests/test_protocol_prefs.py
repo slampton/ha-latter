@@ -8,7 +8,12 @@ from types import SimpleNamespace
 from typing import Any, ClassVar
 import unittest
 
-from custom_components.latter import protocol_codec, protocol_policy, protocol_specs
+from custom_components.latter import (
+    protocol_codec,
+    protocol_policy,
+    protocol_shortcuts,
+    protocol_specs,
+)
 from custom_components.latter.groups import device_groups as reset_policy
 from custom_components.latter.studio import settings_cleaners as studio_scope
 from tests.conftest import LATTER_DIR
@@ -16,7 +21,12 @@ from tests.conftest import LATTER_DIR
 HA_PROTO_JSON = LATTER_DIR / "protocol_v1.json"
 DomainPayloadPacker = protocol_codec.DomainPayloadPacker
 _PAYLOADS_MOD = SimpleNamespace(
-    **(vars(protocol_specs) | vars(protocol_codec) | vars(protocol_policy))
+    **(
+        vars(protocol_specs)
+        | vars(protocol_codec)
+        | vars(protocol_policy)
+        | vars(protocol_shortcuts)
+    )
 )
 
 
@@ -152,31 +162,31 @@ class TestDevicePrefsProtocol(unittest.TestCase):
 
         packer = _PAYLOADS_MOD.DomainPayloadPacker()
         _rev, wire = packer.pack("device_prefs", *fields)
-        wire_parts = wire.split("\x1f")
-        self.assertEqual(len(wire_parts), 3 + len(spec_fields))
-        self.assertEqual(wire_parts[3 + idx_by_name["ble_beacon_enabled"]], "1")
-        self.assertEqual(wire_parts[3 + idx_by_name["clock_face"]], "Chronograph")
+        wire_d = json.loads(wire)["d"]
+        self.assertEqual(len(wire_d), len(spec_fields))
+        self.assertIs(wire_d["ble_beacon_enabled"], True)
+        self.assertEqual(wire_d["clock_face"], "Chronograph")
 
     def test_parse_dirty_prefs_records_validates_and_maps_ble_beacon(self) -> None:
-        raw = "\x1e".join(
-            [
-                "alert_volume=65",
-                "ble_beacon_enabled=0",
-                "screensaver_mode=Always",
-                "screensaver_photo_clock=1",
-                "weather_app_background=0",
-                "accent_color=NotARealProfile",
-                "clock_face=Hybrid Ring",
-                "home_clock_tap_action=Clock Face",
-                "local_clock_label=  Harbor Studio  ",
-                "show_utc_clock=1",
-                "do_not_disturb=1",
-                "world_clocks=London|Europe/London;Kyoto|Asia/Tokyo",
-                "alarms_summary=06:47|1|1;08:30|0|2;09:15|1|3",
-                "tools_items=dice,flashlight,dice",
-                "games_items=blocks,bricks",
-                "invalid_empty_tools=",
-            ]
+        raw = json.dumps(
+            {
+                "alert_volume": 65,
+                "ble_beacon_enabled": 0,
+                "screensaver_mode": "Always",
+                "screensaver_photo_clock": 1,
+                "weather_app_background": 0,
+                "accent_color": "NotARealProfile",
+                "clock_face": "Hybrid Ring",
+                "home_clock_tap_action": "Clock Face",
+                "local_clock_label": "  Harbor Studio  ",
+                "show_utc_clock": 1,
+                "do_not_disturb": 1,
+                "world_clocks": "London|Europe/London;Kyoto|Asia/Tokyo",
+                "alarms_summary": "06:47|1|1;08:30|0|2;09:15|1|3",
+                "tools_items": "dice,flashlight,dice",
+                "games_items": "blocks,bricks",
+                "invalid_empty_tools": "",
+            }
         )
         parsed = _PAYLOADS_MOD.parse_dirty_prefs_records(raw)
         self.assertEqual(
@@ -198,7 +208,7 @@ class TestDevicePrefsProtocol(unittest.TestCase):
                 "games_items": "blocks,bricks",
             },
         )
-        bad_raw = "\x1e".join(["tools_items=", "games_items=not_a_game"])
+        bad_raw = json.dumps({"tools_items": "", "games_items": "not_a_game"})
         self.assertEqual(_PAYLOADS_MOD.parse_dirty_prefs_records(bad_raw), {})
 
     def test_power_profile_retired_and_activity_sources_in_scope(self) -> None:
@@ -306,13 +316,13 @@ class TestDevicePrefsProtocol(unittest.TestCase):
         self.assertEqual(packed[idx_by_name["ww_cutoff_hey_mycroft"]], 254)
 
         dirty_parsed = _PAYLOADS_MOD.parse_dirty_prefs_records(
-            "\x1e".join(
-                [
-                    "ww_sens_okay_nabu=Custom",
-                    "ww_cutoff_okay_nabu=240",
-                    "ww_cutoff_hey_jarvis=50",
-                    "ww_cutoff_hey_mycroft=255",
-                ]
+            json.dumps(
+                {
+                    "ww_sens_okay_nabu": "Custom",
+                    "ww_cutoff_okay_nabu": 240,
+                    "ww_cutoff_hey_jarvis": 50,
+                    "ww_cutoff_hey_mycroft": 255,
+                }
             )
         )
         self.assertEqual(
@@ -352,7 +362,7 @@ class TestDevicePrefsProtocol(unittest.TestCase):
         self.assertEqual(cleaned_bri["night_brightness"], 1)
         self.assertEqual(cleaned_bri["bedtime_brightness"], 12)
         parsed_bri = _PAYLOADS_MOD.parse_dirty_prefs_records(
-            "\x1e".join(["manual_brightness=55", "bedtime_brightness=8"])
+            json.dumps({"manual_brightness": 55, "bedtime_brightness": 8})
         )
         self.assertEqual(parsed_bri, {"manual_brightness": 55, "bedtime_brightness": 8})
 
@@ -381,11 +391,17 @@ class TestDevicePrefsProtocol(unittest.TestCase):
             ]
         )
         self.assertEqual(len(srcs), 2)
-        self.assertEqual(srcs[0], ("calendar.family", "Family \\p Shared", "0", "1", "1"))
-        self.assertEqual(srcs[1], ("calendar.holidays", "Holidays", "3", "0", "0"))
+        self.assertEqual(
+            srcs[0],
+            {"id": "calendar.family", "l": "Family | Shared", "ci": 0, "cc": 1, "cd": 1},
+        )
+        self.assertEqual(
+            srcs[1],
+            {"id": "calendar.holidays", "l": "Holidays", "ci": 3, "cc": 0, "cd": 0},
+        )
 
         locs = _PAYLOADS_MOD.calendar_locations_records(["Home", "Downtown HQ", "home", "", "  Gym  "])
-        self.assertEqual(list(locs), [("Home",), ("Downtown HQ",), ("Gym",)])
+        self.assertEqual(locs, ["Home", "Downtown HQ", "Gym"])
 
         win_events = [
             {
@@ -412,7 +428,7 @@ class TestDevicePrefsProtocol(unittest.TestCase):
         self.assertNotIn("map_url", chunks[0])
         self.assertIn("Sync | #0", chunks[0]["events"])
         self.assertEqual(chunks[1]["chunk_index"], 1)
-        self.assertEqual(len(chunks[1]["events"].split("\x1e")), 3)
+        self.assertEqual(len(json.loads(chunks[1]["events"])), 3)
 
     def test_area_categories_parse_and_normalize(self) -> None:
         self.assertEqual(_PAYLOADS_MOD.parse_area_categories(None), [])
@@ -585,17 +601,18 @@ class TestDevicePrefsProtocol(unittest.TestCase):
             "Westminster|Europe/London;Bengaluru|Asia/Kolkata;Hanoi|Asia/Bangkok;Bangkok|Asia/Bangkok;UTC|UTC",
             now_utc=summer_utc,
         )
-        self.assertEqual(local_summer, "America/Los_Angeles|Los Angeles|PDT|-420|1")
+        self.assertEqual(
+            local_summer,
+            {"z": "America/Los_Angeles", "c": "Los Angeles", "a": "PDT", "o": -420, "d": True},
+        )
         self.assertEqual(
             wc_summer,
-            ";".join(
-                [
-                    "Europe/London|Westminster|BST|60|1",
-                    "Asia/Kolkata|Bengaluru|IST|330|0",
-                    "Asia/Bangkok|Hanoi|ICT|420|0",
-                    "Asia/Bangkok|Bangkok|ICT|420|0",
-                ]
-            ),
+            [
+                {"z": "Europe/London", "l": "Westminster", "a": "BST", "o": 60, "d": True},
+                {"z": "Asia/Kolkata", "l": "Bengaluru", "a": "IST", "o": 330, "d": False},
+                {"z": "Asia/Bangkok", "l": "Hanoi", "a": "ICT", "o": 420, "d": False},
+                {"z": "Asia/Bangkok", "l": "Bangkok", "a": "ICT", "o": 420, "d": False},
+            ],
         )
 
         winter_utc = datetime(2026, 1, 15, 18, 0, 0, tzinfo=UTC)
@@ -604,8 +621,14 @@ class TestDevicePrefsProtocol(unittest.TestCase):
             "|Australia/Sydney",
             now_utc=winter_utc,
         )
-        self.assertEqual(local_winter, "America/Los_Angeles|Los Angeles|PST|-480|0")
-        self.assertEqual(wc_winter, "Australia/Sydney|Sydney|AEDT|660|1")
+        self.assertEqual(
+            local_winter,
+            {"z": "America/Los_Angeles", "c": "Los Angeles", "a": "PST", "o": -480, "d": False},
+        )
+        self.assertEqual(
+            wc_winter,
+            [{"z": "Australia/Sydney", "l": "Sydney", "a": "AEDT", "o": 660, "d": True}],
+        )
 
 
 class TestShortcutsProtocolAndPolicy(unittest.TestCase):
@@ -774,34 +797,40 @@ class TestShortcutsProtocolAndPolicy(unittest.TestCase):
         self.assertEqual(len(frames1), 2)
 
         # Chunk 0 carries dock_items + first 18 pinned items + pinned_page_titles; Chunk 1 carries empty dock_items + remaining 7 pinned items + empty titles
-        parts0 = frames1[0].split("\x1f")
-        parts1 = frames1[1].split("\x1f")
-        self.assertEqual(len(parts0), 9)
-        self.assertEqual(len(parts1), 9)
-        self.assertEqual(parts0[:5], ["v1", "777", "1", "0", "2"])
-        self.assertEqual(parts1[:5], ["v1", "777", "1", "1", "2"])
-        dock_wire_rows = parts0[5].split("\x1e")
-        self.assertEqual(dock_wire_rows[0], "route|app:pinned||||0|-1||||||||")
+        env0 = json.loads(frames1[0])
+        env1 = json.loads(frames1[1])
+        self.assertEqual((env0["v"], env0["e"], env0["r"]), (1, 777, 1))
+        self.assertEqual((env1["v"], env1["e"], env1["r"]), (1, 777, 1))
+        self.assertEqual((env0["d"]["chunk_index"], env0["d"]["chunk_count"]), (0, 2))
+        self.assertEqual((env1["d"]["chunk_index"], env1["d"]["chunk_count"]), (1, 2))
+        dock_wire_rows = env0["d"]["dock_items"]
+        self.assertEqual(dock_wire_rows[0]["k"], "route")
+        self.assertEqual(dock_wire_rows[0]["t"], "app:pinned")
         self.assertEqual(
             dock_wire_rows[1],
-            "entity|scene.movie_night|turn_on|Movie|mdi:movie-open|1|-1|inverted|gold||||||",
+            {
+                "k": "entity",
+                "t": "scene.movie_night",
+                "a": "turn_on",
+                "l": "Movie",
+                "i": "mdi:movie-open",
+                "cf": 1,
+                "bs": "inverted",
+                "ac": "gold",
+            },
         )
-        self.assertEqual(parts1[5], "")
-        self.assertEqual(parts0[6], "25")
-        self.assertEqual(parts1[6], "25")
-        pinned_wire_rows0 = parts0[7].split("\x1e")
-        self.assertEqual(len(pinned_wire_rows0), 18)
-        self.assertEqual(
-            pinned_wire_rows0[0],
-            "entity|switch.zone_0|toggle|Zone 0|mdi:toggle-switch|0|0|inverted|red||||||",
-        )
-        self.assertEqual(
-            pinned_wire_rows0[1],
-            "entity|switch.zone_1|toggle|Zone 1|mdi:toggle-switch|0|1|||0|1|0|2||",
-        )
-        self.assertEqual(len(parts1[7].split("\x1e")), 7)
-        self.assertEqual(parts0[8], "0|Favorites\x1e2|Office")
-        self.assertEqual(parts1[8], "")
+        self.assertEqual(env1["d"].get("dock_items", []), [])
+        self.assertEqual(env0["d"]["pinned_total"], 25)
+        self.assertEqual(env1["d"]["pinned_total"], 25)
+        pinned_wire_rows0 = env0["d"]["pinned_items"]
+        self.assertEqual(len(pinned_wire_rows0), _PAYLOADS_MOD.SHORTCUTS_CHUNK_SIZE)
+        self.assertEqual(pinned_wire_rows0[0]["t"], "switch.zone_0")
+        self.assertEqual(pinned_wire_rows0[0]["bs"], "inverted")
+        self.assertEqual(pinned_wire_rows0[0]["ac"], "red")
+        self.assertEqual((pinned_wire_rows0[1]["p"], pinned_wire_rows0[1]["c"], pinned_wire_rows0[1]["r"], pinned_wire_rows0[1]["cs"]), (0, 1, 0, 2))
+        self.assertEqual(len(env1["d"]["pinned_items"]), 25 - _PAYLOADS_MOD.SHORTCUTS_CHUNK_SIZE)
+        self.assertEqual(env0["d"]["pinned_page_titles"], {"0": "Favorites", "2": "Office"})
+        self.assertEqual(env1["d"].get("pinned_page_titles", {}), {})
 
         # Identical snapshot preserves rev; mutated state, accent, or page title increments rev across all chunks
         rev_same, _ = packer.pack_shortcuts(dock_recs, pinned_recs, pinned_page_titles=title_recs)
@@ -813,7 +842,7 @@ class TestShortcutsProtocolAndPolicy(unittest.TestCase):
             pinned_page_titles=title_recs,
         )
         self.assertEqual(rev2, 2)
-        self.assertTrue(all(f.startswith("v1\x1f777\x1f2\x1f") for f in frames2))
+        self.assertTrue(all((json.loads(f)["e"], json.loads(f)["r"]) == (777, 2) for f in frames2))
 
         pinned_items[0]["accent"] = "green"
         rev3, frames3 = packer.pack_shortcuts(
@@ -822,7 +851,7 @@ class TestShortcutsProtocolAndPolicy(unittest.TestCase):
             pinned_page_titles=title_recs,
         )
         self.assertEqual(rev3, 3)
-        self.assertIn("|inverted|green", frames3[0])
+        self.assertEqual(json.loads(frames3[0])["d"]["pinned_items"][0]["ac"], "green")
 
         rev4, frames4 = packer.pack_shortcuts(
             dock_recs,
@@ -830,8 +859,8 @@ class TestShortcutsProtocolAndPolicy(unittest.TestCase):
             pinned_page_titles=_PAYLOADS_MOD.pinned_page_title_records({"0": "Media Wall"}),
         )
         self.assertEqual(rev4, 4)
-        self.assertEqual(frames4[0].split("\x1f")[8], "0|Media Wall")
-        self.assertEqual(frames4[1].split("\x1f")[8], "")
+        self.assertEqual(json.loads(frames4[0])["d"]["pinned_page_titles"], {"0": "Media Wall"})
+        self.assertEqual(json.loads(frames4[1])["d"].get("pinned_page_titles", {}), {})
 
     def test_extended_prefs_and_doorbell_reply_wire_roundtrip(self) -> None:
         """0/6 alarms, nav_bar_overflow, screensaver clock toggles, ww_cutoff_*, and doorbell_reply_phrases pack cleanly."""
@@ -853,16 +882,16 @@ class TestShortcutsProtocolAndPolicy(unittest.TestCase):
         self.assertEqual(empty_fields[idx_by_name["ww_cutoff_okay_nabu"]], 195)
 
         dirty_roundtrip = _PAYLOADS_MOD.parse_dirty_prefs_records(
-            "\x1e".join(
-                [
-                    "alarms_summary=",
-                    "nav_bar_overflow=More Menu",
-                    "screensaver_clock_face=Hybrid Ring",
-                    "clock_show_weather=0",
-                    "clock_show_alarm=1",
-                    "ww_cutoff_okay_nabu=195",
-                    "ww_cutoff_hey_mycroft=220",
-                ]
+            json.dumps(
+                {
+                    "alarms_summary": "",
+                    "nav_bar_overflow": "More Menu",
+                    "screensaver_clock_face": "Hybrid Ring",
+                    "clock_show_weather": 0,
+                    "clock_show_alarm": 1,
+                    "ww_cutoff_okay_nabu": 195,
+                    "ww_cutoff_hey_mycroft": 220,
+                }
             )
         )
         self.assertEqual(
@@ -878,16 +907,16 @@ class TestShortcutsProtocolAndPolicy(unittest.TestCase):
             },
         )
         self.assertEqual(
-            _PAYLOADS_MOD.parse_dirty_prefs_records("screensaver_clock_face=Bogus Face"),
+            _PAYLOADS_MOD.parse_dirty_prefs_records(json.dumps({"screensaver_clock_face": "Bogus Face"})),
             {},
         )
-        dirty_six = _PAYLOADS_MOD.parse_dirty_prefs_records(f"alarms_summary={six_alarms}")
+        dirty_six = _PAYLOADS_MOD.parse_dirty_prefs_records(json.dumps({"alarms_summary": six_alarms}))
         self.assertEqual(dirty_six["alarms_summary"], six_alarms)
 
         reply_recs = _PAYLOADS_MOD.doorbell_reply_phrase_records(
             ["One moment; please!", "Leave | at \\ door"]
         )
         self.assertEqual(
-            [r[0] for r in reply_recs],
-            ["One moment\\s please!", "Leave \\p at \\\\ door"],
+            reply_recs,
+            ["One moment; please!", "Leave | at \\ door"],
         )

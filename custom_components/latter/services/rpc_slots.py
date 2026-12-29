@@ -45,7 +45,7 @@ from ..identity import esphome_service
 from ..media.linking import resolve_ma_counterpart_entity
 from ..media.tts_queue import async_announce_on_targets
 from ..presence.ble_fabric import get_ble_fabric
-from ..protocol_codec import parse_bool, parse_int, utf8_safe_truncate
+from ..protocol_codec import encode_proto_json, parse_bool, parse_int, utf8_safe_truncate
 from ..repairs_keys import slot_push_failing_issue_id
 
 _LOGGER = logging.getLogger(__name__)
@@ -136,80 +136,50 @@ async def require_admin_if_user_call(
 
 def _pack_browse_slot_rows(
     page_slice: list[dict[str, object]], mode: str, *, include_levels: bool
-) -> list[str]:
-    """Encode paginated slot dictionaries into `\x1f`-delimited wire rows."""
+) -> list[dict[str, object]]:
+    """Encode paginated slot dictionaries into compact JSON wire objects."""
     mode_low = str(mode).strip().lower()
     name_cap = _LONG_TEXT_CAP if mode_low == "bio" else _SHORT_TEXT_CAP
     byte_cap = _LONG_TEXT_CAP if name_cap >= _LONG_TEXT_CAP else _DEFAULT_BYTE_CAP
-    packed_rows: list[str] = []
+    packed_rows: list[dict[str, object]] = []
     for slot in page_slice:
-        s_name = _clean_slot_text(slot.get("name", ""), name_cap, byte_cap)
-        s_id = _clean_slot_text(slot.get("id", ""), _DEFAULT_BYTE_CAP, _DEFAULT_BYTE_CAP)
         s_type = _clean_slot_text(slot.get("type", mode), 32, 64)
-        s_act = 1 if bool(slot.get("active", False)) else 0
+        row: dict[str, object] = {
+            "n": _clean_slot_text(slot.get("name", ""), name_cap, byte_cap),
+            "id": _clean_slot_text(slot.get("id", ""), _DEFAULT_BYTE_CAP, _DEFAULT_BYTE_CAP),
+            "t": s_type,
+            "a": 1 if bool(slot.get("active", False)) else 0,
+        }
         s_lvl = parse_int(slot.get("level"), -1) if include_levels else -1
-        raw_qid = slot.get("queue_item_id")
-        s_col = _clean_slot_text(slot.get("color_hex", ""), 16, 16)
+        if s_lvl != -1:
+            row["lv"] = s_lvl
+        if s_qid := _clean_slot_text(slot.get("queue_item_id") or "", 128, 128):
+            row["qid"] = s_qid
+        if bool(slot.get("is_current", False)):
+            row["cur"] = 1
+        if s_col := _clean_slot_text(slot.get("color_hex", ""), 16, 16):
+            row["col"] = s_col
         raw_k = slot.get("kelvin")
-        s_kelvin = (
-            str(raw_k)
-            if isinstance(raw_k, int)
+        if (
+            isinstance(raw_k, int)
             and not isinstance(raw_k, bool)
             and (s_type == "climate" or raw_k > 0)
-            else ""
-        )
+        ):
+            row["k"] = raw_k
         raw_caps = slot.get("caps")
-        s_caps = (
-            str(raw_caps)
-            if isinstance(raw_caps, int) and not isinstance(raw_caps, bool) and raw_caps > 0
-            else ""
-        )
+        if isinstance(raw_caps, int) and not isinstance(raw_caps, bool) and raw_caps > 0:
+            row["caps"] = raw_caps
         raw_min_k = slot.get("min_kelvin")
-        s_min_k = (
-            str(raw_min_k)
-            if isinstance(raw_min_k, int) and not isinstance(raw_min_k, bool) and raw_min_k > 0
-            else ""
-        )
+        if isinstance(raw_min_k, int) and not isinstance(raw_min_k, bool) and raw_min_k > 0:
+            row["mk"] = raw_min_k
         raw_max_k = slot.get("max_kelvin")
-        s_max_k = (
-            str(raw_max_k)
-            if isinstance(raw_max_k, int) and not isinstance(raw_max_k, bool) and raw_max_k > 0
-            else ""
-        )
-        s_icon = _clean_slot_text(slot.get("icon", ""), 64, 64)
-        s_sub = _clean_slot_text(slot.get("subtitle", ""), 64, 96)
-        if s_icon or s_sub:
-            s_qid = _clean_slot_text(raw_qid or "", 128, 128)
-            s_cur = 1 if bool(slot.get("is_current", False)) else 0
-            packed_rows.append(
-                f"{s_name}\x1f{s_id}\x1f{s_type}\x1f{s_act}\x1f{s_lvl}"
-                f"\x1f{s_qid}\x1f{s_cur}\x1f{s_col}\x1f{s_kelvin}"
-                f"\x1f{s_caps}\x1f{s_min_k}\x1f{s_max_k}"
-                f"\x1f{s_icon}\x1f{s_sub}"
-            )
-        elif s_caps or s_min_k or s_max_k:
-            s_qid = _clean_slot_text(raw_qid or "", 128, 128)
-            s_cur = 1 if bool(slot.get("is_current", False)) else 0
-            packed_rows.append(
-                f"{s_name}\x1f{s_id}\x1f{s_type}\x1f{s_act}\x1f{s_lvl}"
-                f"\x1f{s_qid}\x1f{s_cur}\x1f{s_col}\x1f{s_kelvin}"
-                f"\x1f{s_caps}\x1f{s_min_k}\x1f{s_max_k}"
-            )
-        elif s_col or s_kelvin:
-            s_qid = _clean_slot_text(raw_qid or "", 128, 128)
-            s_cur = 1 if bool(slot.get("is_current", False)) else 0
-            packed_rows.append(
-                f"{s_name}\x1f{s_id}\x1f{s_type}\x1f{s_act}\x1f{s_lvl}"
-                f"\x1f{s_qid}\x1f{s_cur}\x1f{s_col}\x1f{s_kelvin}"
-            )
-        elif raw_qid is not None or "is_current" in slot:
-            s_qid = _clean_slot_text(raw_qid or "", 128, 128)
-            s_cur = 1 if bool(slot.get("is_current", False)) else 0
-            packed_rows.append(
-                f"{s_name}\x1f{s_id}\x1f{s_type}\x1f{s_act}\x1f{s_lvl}\x1f{s_qid}\x1f{s_cur}"
-            )
-        else:
-            packed_rows.append(f"{s_name}\x1f{s_id}\x1f{s_type}\x1f{s_act}\x1f{s_lvl}")
+        if isinstance(raw_max_k, int) and not isinstance(raw_max_k, bool) and raw_max_k > 0:
+            row["xk"] = raw_max_k
+        if s_icon := _clean_slot_text(slot.get("icon", ""), 64, 64):
+            row["i"] = s_icon
+        if s_sub := _clean_slot_text(slot.get("subtitle", ""), 64, 96):
+            row["sub"] = s_sub
+        packed_rows.append(row)
     return packed_rows
 
 
@@ -316,7 +286,7 @@ async def async_push_browse_slots(
         return
 
     area_id_str = str(opts.get("area_id") or "")
-    slots_blob = "\x1e".join(packed_rows)
+    slots_blob = encode_proto_json(packed_rows)
     slots_sig = (area_id_str, str(mode), clamped_page, total_pages, slots_blob)
     if (
         req_id == 0

@@ -89,7 +89,7 @@ async def test_three_tier_security_pin_policy_and_pbkdf2_verification(
         "require_pin", provided_code="2580", stored_pin_hash=pin_hash
     ) == (True, "")
 
-    assert await coord.async_provision_pin_session_key() is True
+    assert coord.refresh_pin_session_key() is True
     nonce_seq = 0
 
     def _wrap(ent: str, act: str, pin: str) -> str:
@@ -787,3 +787,178 @@ async def test_set_security_pin_inheritance_noop_clear_lockout_reset_and_ble_rej
     assert coord.pin_lockout.is_locked_out(coord.subentry_id) is False
 
     assert await hass.config_entries.async_unload(entry.entry_id) is True
+
+
+async def test_hkdf_pin_derivation_persistent_lockout_and_protocol_skew(
+    hass: Any, setup_latter_hub: Any
+) -> None:
+    """Verify HKDF-SHA256 PSK validation, persistent PIN lockout survival across restarts, and proto_rev skew repairs."""
+    import base64
+    import json
+
+    from custom_components.latter.const import DOMAIN, SUPPORTED_PROTOCOL_REV
+    from custom_components.latter.coordinator.runtime import (
+        apply_stored_runtime,
+        build_persisted_snapshot,
+    )
+    from custom_components.latter.identity import resolve_esphome_noise_psk
+    from custom_components.latter.protocol_policy import (
+        PinLockoutTracker,
+        derive_pin_session_key,
+    )
+    from custom_components.latter.repairs_keys import (
+        ISSUE_INTEGRATION_UPDATE_RECOMMENDED,
+        ISSUE_OUTDATED_FIRMWARE,
+        device_health_issue_id,
+    )
+
+    # 1. Pure HKDF-SHA256 derivation & rejection of invalid PSKs / boot IDs
+    valid_psk = bytes(range(1, 33))
+    kid1, key1 = derive_pin_session_key(valid_psk, "boot_alpha")
+    kid2, key2 = derive_pin_session_key(valid_psk, "boot_beta")
+    assert len(kid1) == 8 and len(key1) == 32
+    assert (kid1, key1) != (kid2, key2)
+    for bad_psk in (b"", b"\x01" * 16, b"\x00" * 32):
+        with pytest.raises(ValueError):
+            derive_pin_session_key(bad_psk, "boot_alpha")
+    for bad_boot in ("", "   ", "bad|pipe", "a" * 80):
+        with pytest.raises(ValueError):
+            derive_pin_session_key(valid_psk, bad_boot)
+
+    # 2. Pure PinLockoutTracker export/load persistence & wall-clock skew clamping
+    mono_t = [100.0]
+    wall_t = [1_700_000_000.0]
+    tracker = PinLockoutTracker(
+        max_failures=3,
+        base_cooldown_s=60.0,
+        max_cooldown_s=300.0,
+        clock=lambda: mono_t[0],
+        wall_clock=lambda: wall_t[0],
+    )
+    for _ in range(3):
+        tracker.record_failure("sub_1")
+    tracker.record_failure("sub_2")
+    exported = tracker.export_state()
+    assert exported["sub_1"]["failures"] == 3
+    assert exported["sub_1"]["locked_until_wall"] > wall_t[0]
+    assert exported["sub_2"]["failures"] == 1
+    assert exported["sub_2"]["locked_until_wall"] == 0.0
+
+    # Simulate HA restart 15 seconds later: lockout survives with ~45 s remaining!
+    mono_t[0] = 5.0
+    wall_t[0] = 1_700_000_015.0
+    restored = PinLockoutTracker(
+        max_failures=3,
+        base_cooldown_s=60.0,
+        max_cooldown_s=300.0,
+        clock=lambda: mono_t[0],
+        wall_clock=lambda: wall_t[0],
+    )
+    restored.load_state(exported)
+    assert restored.failure_count("sub_1") == 3
+    assert 40.0 <= restored.remaining_cooldown("sub_1") <= 50.0
+    assert restored.failure_count("sub_2") == 1
+    assert restored.is_locked_out("sub_2") is False
+    # Malformed / future-skewed persistence data is clamped cleanly
+    restored.load_state(
+        {
+            "bad_entry": "not-a-dict",
+            "": {"failures": 2},
+            "skewed": {
+                "failures": True,
+                "locked_until_wall": wall_t[0] + 99_999.0,
+            },
+        }
+    )
+    assert restored.remaining_cooldown("skewed") == 300.0
+    assert restored.failure_count("skewed") == 0
+    restored.load_state(None)
+    assert restored.export_state() == {}
+
+    # 3. Coordinator runtime snapshot round-trip + resolve_esphome_noise_psk edge cases + protocol_rev skew repairs
+    entry, _sys_obj, coord = await setup_latter_hub(hass)
+    try:
+        assert resolve_esphome_noise_psk(hass, None) is None
+        assert resolve_esphome_noise_psk(hass, "nonexistent_dev_id") is None
+        assert resolve_esphome_noise_psk(hass, coord.esphome_device_id) is not None
+
+        esp_entry = hass.config_entries.async_get_entry(
+            dr.async_get(hass).async_get(coord.esphome_device_id).config_entry_id
+        )
+        assert esp_entry is not None
+        orig_psk = esp_entry.data.get("noise_psk")
+        for bad_val in ("", "not-base64!!!", base64.b64encode(b"\x00" * 32).decode("ascii"), base64.b64encode(b"\x01" * 16).decode("ascii")):
+            hass.config_entries.async_update_entry(
+                esp_entry, data={**esp_entry.data, "noise_psk": bad_val}
+            )
+            assert resolve_esphome_noise_psk(hass, coord.esphome_device_id) is None
+            assert coord.refresh_pin_session_key() is False
+        hass.config_entries.async_update_entry(
+            esp_entry, data={**esp_entry.data, "noise_psk": orig_psk}
+        )
+        assert coord.refresh_pin_session_key() is True
+
+        # Lockout persists via runtime snapshot across coordinator restart
+        for _ in range(5):
+            coord.pin_lockout.record_failure(coord.subentry_id)
+        snap = build_persisted_snapshot(
+            coord,
+            runtime=coord._runtime,
+            persisted_media_position=0.0,
+            entered_hibernate=False,
+            matched_ble_addresses=[],
+        )
+        assert coord.subentry_id in snap["pin_lockout"]
+        coord.pin_lockout.reset()
+        assert coord.pin_lockout.is_locked_out(coord.subentry_id) is False
+        apply_stored_runtime(
+            coord,
+            snap,
+            runtime=coord._runtime,
+            set_persisted_media_position=lambda _v: None,
+            set_entered_hibernate=lambda _v: None,
+            set_matched_ble_addresses=lambda _v: None,
+        )
+        assert coord.pin_lockout.is_locked_out(coord.subentry_id) is True
+
+        # Bidirectional protocol_rev skew: newer firmware raises `integration_update_recommended`, compatible clears it
+        issue_reg = ir.async_get(hass)
+        future_id = device_health_issue_id(
+            ISSUE_INTEGRATION_UPDATE_RECOMMENDED, coord.subentry_id
+        )
+        outdated_id = device_health_issue_id(ISSUE_OUTDATED_FIRMWARE, coord.subentry_id)
+        await coord.async_handle_device_hello(
+            boot_id="boot_future_proto",
+            manifest_raw=json.dumps(
+                {
+                    "v": 2,
+                    "w": 466,
+                    "h": 466,
+                    "shape": "circle",
+                    "core_rev": 2026122803,
+                    "proto_rev": SUPPORTED_PROTOCOL_REV + 1,
+                    "proto_caps": 3,
+                }
+            ),
+        )
+        assert issue_reg.async_get_issue(DOMAIN, future_id) is not None
+        assert issue_reg.async_get_issue(DOMAIN, outdated_id) is None
+
+        await coord.async_handle_device_hello(
+            boot_id="boot_matching_proto",
+            manifest_raw=json.dumps(
+                {
+                    "v": 2,
+                    "w": 466,
+                    "h": 466,
+                    "shape": "circle",
+                    "core_rev": 2026122803,
+                    "proto_rev": SUPPORTED_PROTOCOL_REV,
+                    "proto_caps": 3,
+                }
+            ),
+        )
+        assert issue_reg.async_get_issue(DOMAIN, future_id) is None
+        assert issue_reg.async_get_issue(DOMAIN, outdated_id) is None
+    finally:
+        assert await hass.config_entries.async_unload(entry.entry_id) is True

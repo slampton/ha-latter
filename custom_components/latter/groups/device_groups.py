@@ -71,7 +71,7 @@ from ..const import (
     DEFAULT_WALLPAPER_MODE,
     DOMAIN,
     MAX_SCREENSAVER_CAMERA_GRID,
-    MIN_FIRMWARE_CORE_REV,
+    MIN_PROTOCOL_REV,
 )
 from ..hub_registry import (
     get_domain_data,
@@ -129,7 +129,7 @@ BLE_TAG_IDENTITY_KEYS: Final[tuple[str, ...]] = (
     "ble_target_address",
 )
 
-FACTORY_RESET_MIN_CORE_REV: Final = MIN_FIRMWARE_CORE_REV
+FACTORY_RESET_MIN_PROTOCOL_REV: Final = MIN_PROTOCOL_REV
 
 _FLAG_ERRORS: Final[dict[str, str]] = {
     "reset_nothing_selected": "Select what to reset: the device settings, the Latter options, or both.",
@@ -895,12 +895,12 @@ async def async_reset_device(
         if reset_action is None:
             raise ServiceValidationError(
                 f"{coordinator.device_title} doesn't offer Reset to defaults. Update its firmware "
-                f"to Latter Core rev {FACTORY_RESET_MIN_CORE_REV} or later.",
+                f"to Latter Protocol rev {FACTORY_RESET_MIN_PROTOCOL_REV} or later.",
                 translation_domain=DOMAIN,
                 translation_key="factory_reset_unsupported",
                 translation_placeholders={
                     "device": coordinator.device_title,
-                    "core_rev": str(FACTORY_RESET_MIN_CORE_REV),
+                    "proto_rev": str(FACTORY_RESET_MIN_PROTOCOL_REV),
                 },
             )
 

@@ -22,7 +22,7 @@ from ..protocol_codec import (
     pack_device_prefs_fields,
     pack_weather_forecast_fields,
 )
-from ..protocol_policy import (
+from ..protocol_shortcuts import (
     pinned_page_title_records,
     resolve_shortcut_entity_icon,
     resolve_shortcut_live_state,

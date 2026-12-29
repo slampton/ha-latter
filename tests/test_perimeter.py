@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
 from homeassistant.exceptions import ServiceValidationError
@@ -156,28 +157,24 @@ async def test_home_hub_rebuild_alarm_caps_separate_pins_climate_cover_and_categ
     assert hh_cat_attrs["thermostats"][0]["caps"] == 79
     assert hh_cat_attrs["vacuums"][0]["caps"] == 11
     assert rc_attrs["home_categories"] == "alarm,intercom,thermostat,entry,vacuum"
-    rc_fields = rc_attrs["payload"].split("\x1f")
-    assert len(rc_fields) == 10
-    assert rc_fields[7] == "alarm,intercom,thermostat,entry,vacuum"
-    hh_cat_fields = hh_cat_attrs["frames"][0].split("\x1f")
-    assert len(hh_cat_fields) == 11  # 3 header fields + 8 body fields (indices 3..10)
-    assert "alarm_control_panel.home_alarm|Home Security||13" in hh_cat_fields[5]
-    assert "climate.main_thermostat|Main Thermostat||79" in hh_cat_fields[6]
-    assert "lock.front_door|Front Door|" in hh_cat_fields[7]
-    assert "cover.main_garage|Main Garage|" in hh_cat_fields[8]
-    assert "vacuum.robo_vac|Robo Vac||11" in hh_cat_fields[9]
-    hh_live_fields = hh_live_attrs["payload"].split("\x1f")
-    assert len(hh_live_fields) == 9  # 3 header + 6 body (catalog_rev + 5 live records)
-    assert hh_live_fields[4] == "armed_away"
-    assert "heat|70|68.5" in hh_live_fields[5]
-    assert hh_live_fields[6] == "locked"
-    assert hh_live_fields[7] == "closed"
-    assert hh_live_fields[8] == "docked"
+    rc_d = json.loads(rc_attrs["payload"])["d"]
+    assert rc_d["home_categories"] == "alarm,intercom,thermostat,entry,vacuum"
+    hh_cat_d = json.loads(hh_cat_attrs["frames"][0])["d"]
+    assert {"id": "alarm_control_panel.home_alarm", "n": "Home Security", "a": "", "c": 13} in hh_cat_d["alarms_meta"]
+    assert {"id": "climate.main_thermostat", "n": "Main Thermostat", "a": "", "c": 79} in hh_cat_d["thermostats_meta"]
+    assert {"id": "lock.front_door", "n": "Front Door", "a": ""} in hh_cat_d["locks_meta"]
+    assert {"id": "cover.main_garage", "n": "Main Garage", "a": ""} in hh_cat_d["garages_meta"]
+    assert {"id": "vacuum.robo_vac", "n": "Robo Vac", "a": "", "c": 11} in hh_cat_d["vacuums_meta"]
+    hh_live_d = json.loads(hh_live_attrs["payload"])["d"]
+    assert hh_live_d["alarms_state"] == ["armed_away"]
+    assert {"s": "heat", "t": 70, "c": 68.5} in hh_live_d["thermostats_state"]
+    assert hh_live_d["locks_state"] == ["locked"]
+    assert hh_live_d["garages_state"] == ["closed"]
+    assert hh_live_d["vacuums_state"] == ["docked"]
 
     _cam_st, cam_attrs = coord.get_cameras_catalog_payload()
-    cam_fields = cam_attrs["frames"][0].split("\x1f")
-    assert len(cam_fields) == 10
-    assert "/api/latter/camera_stream/" in cam_fields[6]
+    cam_d = json.loads(cam_attrs["frames"][0])["d"]
+    assert "/api/latter/camera_stream/" in cam_d["camera_stream_url"]
 
     # Custom category ordering is preserved
     hub_sum = get_home_hub_summary(
@@ -235,7 +232,7 @@ async def test_home_hub_rebuild_alarm_caps_separate_pins_climate_cover_and_categ
 
     # 2. Separate PINs on home_hub.alarm:
     # Arming requires ZERO PIN when code_arm_required=False and omits "code"
-    assert await coord.async_provision_pin_session_key() is True
+    assert coord.refresh_pin_session_key() is True
     hub_nonce = 0
 
     def _wrap_hub(ent: str, act: str, pin: str) -> str:

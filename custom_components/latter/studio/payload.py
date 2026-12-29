@@ -87,8 +87,9 @@ from ..const import (
     DEFAULT_DEVICE_GROUP,
     DOMAIN,
     INTEGRATION_VERSION,
-    MIN_FIRMWARE_CORE_REV,
+    MIN_PROTOCOL_REV,
     STUDIO_REV,
+    SUPPORTED_PROTOCOL_REV,
 )
 from ..coordinator import LatterCoordinator
 from ..doorbell import resolve_doorbell_ring_entities
@@ -132,7 +133,7 @@ from ..presence.ble_registry import (
     count_area_ble_proxies,
     get_area_signatures_summary,
 )
-from ..protocol_policy import resolve_shortcut_entity_icon
+from ..protocol_shortcuts import resolve_shortcut_entity_icon
 from ..protocol_specs import (
     ACTIVITY_SOURCES_CATALOG,
     AREA_CATEGORIES_CATALOG,
@@ -841,11 +842,17 @@ def build_issues(
             placeholders.get("reason")
             or placeholders.get("missing_list")
             or (
-                f"Core rev {placeholders['core_rev']} < {placeholders['min_core_rev']}"
+                f"Protocol rev {placeholders['proto_rev']} < {placeholders['min_proto_rev']}"
                 if kind == "outdated_firmware"
-                and "core_rev" in placeholders
-                and "min_core_rev" in placeholders
-                else ""
+                and "proto_rev" in placeholders
+                and "min_proto_rev" in placeholders
+                else (
+                    f"Protocol rev {placeholders['proto_rev']} > {placeholders['supported_proto_rev']}"
+                    if kind == "integration_update_recommended"
+                    and "proto_rev" in placeholders
+                    and "supported_proto_rev" in placeholders
+                    else ""
+                )
             )
         )
         out.append(
@@ -2155,7 +2162,8 @@ def build_system_section(
                 or ""
             ),
             "integration_version": INTEGRATION_VERSION,
-            "min_firmware_core_rev": MIN_FIRMWARE_CORE_REV,
+            "min_protocol_rev": MIN_PROTOCOL_REV,
+            "supported_protocol_rev": SUPPORTED_PROTOCOL_REV,
             "studio_rev": STUDIO_REV,
         },
         "system_devices": system_devices,
@@ -2465,7 +2473,12 @@ def _build_device_live_payload(
         ),
         "device_sw_version": fw_version,
         "core_rev": str(coordinator.hardware_manifest.get("core_rev") or ""),
+        "proto_rev": coordinator.firmware_protocol_rev,
+        "proto_caps": coordinator.firmware_proto_caps,
         "firmware_outdated": bool(coordinator.firmware_outdated),
+        "firmware_newer_than_integration": bool(
+            coordinator.firmware_newer_than_integration
+        ),
         "fw_update_entity": fw_update_entity,
         "fw_update_available": any(it.get("state") == "on" for it in update_items),
         "effective_security_pin_policy": coordinator.security_pin_policy,

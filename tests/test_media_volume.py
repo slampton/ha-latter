@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from types import SimpleNamespace
 from typing import Any
 
@@ -42,7 +43,6 @@ from custom_components.latter.media.state_payload import (
     MEDIA_CAP_VOLUME_SET,
     build_active_media_payload,
 )
-from custom_components.latter.protocol_codec import FIELD_SEP
 from custom_components.latter.protocol_specs import PROTOCOL_V1_DATA
 from tests.helpers import (
     add_mock_entry,
@@ -265,19 +265,19 @@ async def test_active_media_21_fields_and_mute_shuffle_repeat_favorite_commands(
     )
     assert attrs["media_caps"] == expected_caps
 
-    wire_fields = attrs["payload"].split(FIELD_SEP)
-    assert (
-        len(wire_fields)
-        == 3 + len(PROTOCOL_V1_DATA["domains"]["active_media"]["fields"])
-        == 24
-    )
-    assert wire_fields[17] == "0"  # shuffle
-    assert wire_fields[18] == "off"  # repeat
-    assert wire_fields[19] == "1"  # muted (from volume_override AVR!)
-    assert wire_fields[20] == "0"  # favorite
-    assert wire_fields[21] == "15"  # queue_count
-    assert wire_fields[22] == str(expected_caps)  # media_caps
-    assert wire_fields[23] in ("0", "1")  # is_default_speaker
+    wire_env = json.loads(attrs["payload"])
+    wire_d = wire_env["d"]
+    assert set(wire_d.keys()) <= {
+        f["name"] for f in PROTOCOL_V1_DATA["domains"]["active_media"]["fields"]
+    }
+    assert len(PROTOCOL_V1_DATA["domains"]["active_media"]["fields"]) == 21
+    assert wire_d["shuffle"] is False
+    assert wire_d["repeat"] == "off"
+    assert wire_d["muted"] is True  # from volume_override AVR!
+    assert wire_d["favorite"] is False
+    assert wire_d["queue_count"] == 15
+    assert wire_d["media_caps"] == expected_caps
+    assert isinstance(wire_d["is_default_speaker"], bool)
 
     # 1. mute_toggle targets the configured volume_override entity (living_room_avr)
     await sys_obj.rpc_dispatcher.async_dispatch(
@@ -463,7 +463,7 @@ async def test_half_step_volume_capability_persistence_serialization_and_immedia
         coord.cached_media_payload = None
         _, attrs_int = build_active_media_payload(coord)
         assert (attrs_int["media_caps"] & MEDIA_CAP_VOLUME_HALF_STEP) == 0
-        assert attrs_int["payload"].split(FIELD_SEP)[9] == "61"
+        assert json.loads(attrs_int["payload"])["d"]["volume"] == 61
 
         # Observing a .5 step (0.615) latches half-step capability and triggers immediate push
         immediate_pushes: list[tuple[tuple[str, ...], bool]] = []
@@ -495,7 +495,7 @@ async def test_half_step_volume_capability_persistence_serialization_and_immedia
         _, attrs_half = build_active_media_payload(coord)
         assert (attrs_half["media_caps"] & MEDIA_CAP_VOLUME_HALF_STEP) != 0
         assert attrs_half["volume"] == 0.615
-        assert attrs_half["payload"].split(FIELD_SEP)[9] == "61.5"
+        assert json.loads(attrs_half["payload"])["d"]["volume"] == 61.5
 
         # Returning to an integer (0.61) keeps .0 formatting once half-step is known
         hass.states.async_set(
@@ -512,7 +512,7 @@ async def test_half_step_volume_capability_persistence_serialization_and_immedia
         coord.cached_media_payload = None
         _, attrs_zero = build_active_media_payload(coord)
         assert (attrs_zero["media_caps"] & MEDIA_CAP_VOLUME_HALF_STEP) != 0
-        assert attrs_zero["payload"].split(FIELD_SEP)[9] == "61.0"
+        assert json.loads(attrs_zero["payload"])["d"]["volume"] == 61.0
 
         # Runtime snapshot persists & restores learned half-step entities across restarts
         snap = build_persisted_snapshot(

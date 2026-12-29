@@ -38,7 +38,6 @@ TEXT_EXTS: Final[frozenset[str]] = frozenset(
     {".py", ".json", ".yaml", ".yml", ".js", ".ts", ".mjs", ".md", ".toml"}
 )
 
-MIN_CORE_REV_FLOOR: Final = 2026010101
 MIN_STUDIO_REV_FLOOR: Final = 1
 MIN_OPEN_ARGS: Final = 2
 
@@ -269,6 +268,7 @@ _CANONICAL_EXTRA_ISSUE_KEYS: Final[frozenset[str]] = frozenset(
         "missing_mapped_entity",
         "ble_no_proxies",
         "outdated_firmware",
+        "integration_update_recommended",
     }
 )
 
@@ -552,25 +552,8 @@ def check_translations_and_quality(
 def _check_sibling_core_lockstep(
     sibling_core: Path,
     ha_ver: str,
-    ha_core_rev: int,
     failures: list[str],
 ) -> None:
-    sibling_inc = sibling_core / "include"
-    if sibling_inc.is_dir():
-        core_revs = [
-            int(m_rev.group(1))
-            for hfile in sorted(sibling_inc.rglob("*.h"))
-            for m_rev in re.finditer(
-                r"(?m)^\s*#\s*define\s+LATTER_CORE_REV\s+(\d+)L?\b",
-                hfile.read_text(encoding="utf-8", errors="replace"),
-            )
-        ]
-        if core_revs and set(core_revs) != {ha_core_rev}:
-            failures.append(
-                f"[VERSION LOCKSTEP] MIN_FIRMWARE_CORE_REV ({ha_core_rev}) != "
-                f"esphome-latter-core LATTER_CORE_REV ({sorted(set(core_revs))})"
-            )
-
     sibling_sys_core = sibling_core / "modules" / "system_core.yaml"
     if sibling_sys_core.is_file():
         m_core = re.search(
@@ -648,20 +631,22 @@ def _check_version_and_core_rev_lockstep(
             f"floor ({MIN_STUDIO_REV_FLOOR})"
         )
 
-    m_core = re.search(
-        r"(?m)^\s*MIN_FIRMWARE_CORE_REV(?:\s*:\s*[^=\r\n]+)?\s*=\s*(\d+)\b", const_txt
-    )
-    if not m_core:
-        failures.append("[VERSION LOCKSTEP] const.py missing MIN_FIRMWARE_CORE_REV")
-        return
-
-    ha_core_rev = int(m_core.group(1))
-    if ha_core_rev < MIN_CORE_REV_FLOOR:
+    if "MIN_PROTOCOL_REV" not in const_txt or "SUPPORTED_PROTOCOL_REV" not in const_txt:
         failures.append(
-            f"[VERSION LOCKSTEP] MIN_FIRMWARE_CORE_REV ({ha_core_rev}) < "
-            f"floor ({MIN_CORE_REV_FLOOR})"
+            "[VERSION LOCKSTEP] const.py missing MIN_PROTOCOL_REV / SUPPORTED_PROTOCOL_REV"
         )
-    _check_sibling_core_lockstep(root.parent / "esphome-latter-core", ha_ver, ha_core_rev, failures)
+    else:
+        proto_path = root / "custom_components" / "latter" / "protocol_v1.json"
+        if proto_path.is_file():
+            proto_data = json.loads(proto_path.read_text(encoding="utf-8"))
+            p_rev = int(proto_data.get("protocol_rev", 0))
+            p_min = int(proto_data.get("min_protocol_rev", 0))
+            if p_rev < 1 or p_min < 1 or p_min > p_rev:
+                failures.append(
+                    f"[VERSION LOCKSTEP] protocol_v1.json invalid protocol_rev={p_rev}, "
+                    f"min_protocol_rev={p_min}"
+                )
+    _check_sibling_core_lockstep(root.parent / "esphome-latter-core", ha_ver, failures)
 
 
 def _extract_css_blocks(source: str) -> list[str]:

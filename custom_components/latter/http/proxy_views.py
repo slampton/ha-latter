@@ -82,11 +82,30 @@ def parse_render_params(
     return parse_dimensions_and_shape(request, default_w, default_h, **opts)
 
 
-def is_private_or_loopback_client(request: web.Request) -> bool:
-    """Return True when `request.remote` is absent (in-process test) or a private/loopback/link-local LAN IP."""
-    host_str = str(getattr(request, "remote", None) or "").strip()
+_PRIVATE_V4_NETS: tuple[ipaddress.IPv4Network, ...] = (
+    ipaddress.IPv4Network("10.0.0.0/8"),
+    ipaddress.IPv4Network("172.16.0.0/12"),
+    ipaddress.IPv4Network("192.168.0.0/16"),
+    ipaddress.IPv4Network("100.64.0.0/10"),
+    ipaddress.IPv4Network("127.0.0.0/8"),
+    ipaddress.IPv4Network("169.254.0.0/16"),
+)
+_PRIVATE_V6_NETS: tuple[ipaddress.IPv6Network, ...] = (
+    ipaddress.IPv6Network("::1/128"),
+    ipaddress.IPv6Network("fc00::/7"),
+    ipaddress.IPv6Network("fe80::/10"),
+)
+
+
+def _is_private_or_loopback_ip(raw_host: str) -> bool:
+    """Return True when `raw_host` parses as an RFC 1918/ULA, CGNAT, loopback, or link-local IP."""
+    host_str = raw_host.strip()
     if not host_str:
-        return True
+        return False
+    if host_str.startswith("[") and "]" in host_str:
+        host_str = host_str[1 : host_str.index("]")]
+    elif host_str.count(":") == 1 and "." in host_str:
+        host_str = host_str.split(":", 1)[0]
     if "%" in host_str:
         host_str = host_str.split("%", 1)[0]
     try:
@@ -95,7 +114,24 @@ def is_private_or_loopback_client(request: web.Request) -> bool:
         return False
     if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
         ip = ip.ipv4_mapped
-    return bool(ip.is_private or ip.is_loopback or ip.is_link_local)
+    if isinstance(ip, ipaddress.IPv4Address):
+        return any(ip in net for net in _PRIVATE_V4_NETS)
+    return any(ip in net for net in _PRIVATE_V6_NETS)
+
+
+def is_private_or_loopback_client(request: web.Request) -> bool:
+    """Fail-closed check requiring `request.remote` (and leftmost `X-Forwarded-For`, if any) to be local/LAN."""
+    host_str = str(getattr(request, "remote", None) or "").strip()
+    if not host_str or not _is_private_or_loopback_ip(host_str):
+        return False
+    headers = getattr(request, "headers", None)
+    if headers:
+        raw_xff = headers.get("X-Forwarded-For") or headers.get("x-forwarded-for")
+        if raw_xff:
+            first_hop = str(raw_xff).split(",", 1)[0].strip()
+            if not first_hop or not _is_private_or_loopback_ip(first_hop):
+                return False
+    return True
 
 
 def _if_none_match_matches(request: web.Request, etag: str) -> bool:

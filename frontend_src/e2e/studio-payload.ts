@@ -161,7 +161,8 @@ export function buildPayloadFromHub(
     system_info: {
       ha_version: "2026.12.2",
       integration_version: "0.9.0",
-      min_firmware_core_rev: 2026121901,
+      min_protocol_rev: 1,
+      supported_protocol_rev: 1,
       studio_rev: hub.studioRev,
     },
     internal_logs: includeLogs

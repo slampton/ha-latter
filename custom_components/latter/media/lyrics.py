@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from collections import OrderedDict
 from collections.abc import Iterable, Sequence
+import json
 import logging
 import math
 import re
@@ -16,9 +17,8 @@ from homeassistant.core import HomeAssistant
 
 from ..identity import esphome_service
 from ..protocol_codec import (
-    escape_proto_subfield,
+    encode_proto_json,
     parse_round_int,
-    unescape_proto_subfield,
     utf8_safe_truncate,
 )
 from ..protocol_specs import PROTOCOL_LIMITS
@@ -248,6 +248,26 @@ def _strip_title_tags(title: str) -> str:
     )
 
 
+def _parse_search_fields(search: str) -> tuple[str, str, str]:
+    """Parse a JSON array `[title, artist[, album]]` or plain title search string."""
+    trimmed = str(search or "").strip()
+    if not trimmed:
+        return "", "", ""
+    if trimmed.startswith("["):
+        try:
+            parsed = json.loads(trimmed)
+        except (TypeError, ValueError):
+            parsed = None
+        if isinstance(parsed, list):
+            parts = [str(p or "").strip() for p in parsed]
+            return (
+                parts[0] if len(parts) >= 1 else "",
+                parts[1] if len(parts) >= _SEARCH_ARTIST_IDX else "",
+                parts[2] if len(parts) >= _SEARCH_ALBUM_IDX else "",
+            )
+    return trimmed, "", ""
+
+
 def _normalize_search_metadata(
     hass: HomeAssistant,
     speaker: str,
@@ -255,10 +275,7 @@ def _normalize_search_metadata(
     fallbacks: tuple[str, str, str],
 ) -> tuple[str, str, str, str, str, str]:
     fallback_title, fallback_artist, fallback_album = fallbacks
-    parts = [unescape_proto_subfield(p.strip()) for p in search.split("|")]
-    title = parts[0] if len(parts) >= 1 and parts[0] else ""
-    artist = parts[1] if len(parts) >= _SEARCH_ARTIST_IDX and parts[1] else ""
-    album = parts[2] if len(parts) >= _SEARCH_ALBUM_IDX and parts[2] else ""
+    title, artist, album = _parse_search_fields(search)
 
     if not title or not artist or not album:
         cur_title, cur_artist, cur_album = resolve_speaker_playing_metadata(hass, speaker)
@@ -462,12 +479,12 @@ async def _search_library_track_lyrics(
 
 
 def build_lyrics_track_key(title: str, artist: str) -> str:
-    """Build an escaped `title|artist` track key matching firmware `build_music_track_key()`."""
+    """Build a compact JSON `[title, artist]` track key matching firmware `build_music_track_key()`."""
     clean_title = utf8_safe_truncate(str(title or "").strip(), _MAX_TRACK_TITLE_BYTES)
     if not clean_title:
         return ""
     clean_artist = utf8_safe_truncate(str(artist or "").strip(), _MAX_TRACK_ARTIST_BYTES)
-    return f"{escape_proto_subfield(clean_title)}|{escape_proto_subfield(clean_artist)}"
+    return encode_proto_json([clean_title, clean_artist])
 
 
 async def _async_fetch_track_lyrics_uncached(
@@ -740,7 +757,7 @@ async def async_push_music_lyrics(
         return False
 
     clean_key = _UNSAFE_CTRL_RE.sub(" ", str(track_key or "")).strip()
-    encoded_rows: list[str] = []
+    encoded_rows: list[list[Any]] = []
     for row in list(lines)[:MAX_LYRIC_LINES]:
         t_ms = parse_round_int(row.get("t_ms", -1), -1)
         txt = utf8_safe_truncate(
@@ -748,7 +765,7 @@ async def async_push_music_lyrics(
             _MAX_LYRIC_LINE_BYTES,
         )
         if txt:
-            encoded_rows.append(f"{t_ms}\x1f{txt}")
+            encoded_rows.append([t_ms, txt])
 
     chunk_count = max(1, math.ceil(len(encoded_rows) / LYRICS_CHUNK_SIZE))
     safe_req_id = max(0, parse_round_int(req_id, 0))
@@ -775,7 +792,7 @@ async def async_push_music_lyrics(
                         "chunk_count": int(chunk_count),
                         "track_key": clean_key,
                         "synced": bool(synced and encoded_rows),
-                        "lines": "\x1e".join(chunk_slice),
+                        "lines": encode_proto_json(chunk_slice),
                     },
                     blocking=True,
                 )

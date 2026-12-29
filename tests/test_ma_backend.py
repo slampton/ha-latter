@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from types import SimpleNamespace
 from typing import Any
 
@@ -21,7 +22,6 @@ from custom_components.latter.media.linking import (
     resolve_ma_counterpart_with_source,
 )
 from custom_components.latter.media.playback import execute_coordinator_media_command
-from custom_components.latter.protocol_codec import FIELD_SEP, RECORD_SEP
 from custom_components.latter.services.rpc_slots import async_push_browse_slots
 from custom_components.latter.studio.payload import build_studio_state_payload
 from tests.helpers import (
@@ -473,10 +473,10 @@ async def test_b1_b2_b4_b6_b7_shuffle_and_browse_cache(
             hass, coord, mode="speakers", page=1, items=spk_rows, req_id=77
         )
         assert len(pushed) == 1
-        packed_rows = [r.split(FIELD_SEP) for r in pushed[0]["slots"].split(RECORD_SEP)]
-        kitchen_packed = next(r for r in packed_rows if r[1] == "media_player.ma_kitchen")
-        assert kitchen_packed[2] == "speaker_grouped"
-        assert kitchen_packed[4] == "62"
+        packed_rows = json.loads(pushed[0]["slots"])
+        kitchen_packed = next(r for r in packed_rows if r["id"] == "media_player.ma_kitchen")
+        assert kitchen_packed["t"] == "speaker_grouped"
+        assert kitchen_packed["lv"] == 62
     finally:
         clear_ma_counterpart_cache(hass)
         ma_lyrics.clear_lyrics_cache()

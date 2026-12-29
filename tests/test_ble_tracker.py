@@ -17,9 +17,9 @@ from custom_components.latter.const import (
     CONF_SYSTEM_BLE_UUID,
     DEFAULT_BLE_BEACON_UUID,
     DOMAIN,
-    MIN_FIRMWARE_CORE_REV,
     SUBENTRY_BLE_TAG,
     SUBENTRY_DEVICE,
+    SUPPORTED_PROTOCOL_REV,
     derive_device_beacon_uuid,
 )
 from custom_components.latter.hub_registry import get_global_config
@@ -742,7 +742,7 @@ async def test_derive_device_beacon_uuid_rotation_and_override_precedence(
         "77",
         '{"v":2,"contract":1,"board":"waveshare_s3_175c","w":466,"h":466,"shape":"circle",'
         '"display":1,"touch":1,"audio":1,"mic":1,"spk":1,"imu":1,"battery":1,"stationary":0,"wearable":0,'
-        f'"beacon":{{"uuid":"{sys_uuid_a}","major":1,"minor":1}},"core_rev":{MIN_FIRMWARE_CORE_REV}}}',
+        f'"beacon":{{"uuid":"{sys_uuid_a}","major":1,"minor":1}},"core_rev":2026122803,"proto_rev":{SUPPORTED_PROTOCOL_REV}}}',
     )
     await hass.async_block_till_done()
     c1 = entry.runtime_data.coordinators["sub_p1"]
@@ -1041,7 +1041,8 @@ async def test_identical_p4_c6_devices_isolated_by_derived_uuid_and_suppressed_f
         "chip": "ESP32-P4",
         "psram_mb": 32,
         "beacon": {"major": 1, "minor": 4},
-        "core_rev": MIN_FIRMWARE_CORE_REV,
+        "core_rev": 2026122803,
+        "proto_rev": SUPPORTED_PROTOCOL_REV,
     }
     for sub_id in ("sub_r1", "sub_r2"):
         await seed_device_hello_manifest(hass, sub_id, p4_manifest)

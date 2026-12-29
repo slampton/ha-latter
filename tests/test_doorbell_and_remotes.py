@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from datetime import timedelta
+import json
 from typing import Any
 
 from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN
@@ -798,7 +799,7 @@ async def test_remotes_volume_targets_and_flags(
         assert num_attrs["vol_target_name"] == "AVR Vol"
         assert num_attrs["vol_pct"] == 40
         assert num_attrs["vol_caps"] == (REM_VOL_SET | REM_VOL_STEP | REM_VOL_HAS_LEVEL)
-        assert num_attrs["payload"].split("\x1f")[8] == "40"
+        assert json.loads(num_attrs["payload"])["d"]["vol_pct"] == 40
 
         # Half-step number target (`step=0.5`) advertises REM_VOL_HALF_STEP and `.0`/`.5` wire format
         hass.states.async_set("number.avr_half_vol", "40.5", {"min": 0, "max": 100, "step": 0.5, "friendly_name": "AVR Half"})
@@ -809,7 +810,7 @@ async def test_remotes_volume_targets_and_flags(
         assert half_num_attrs["vol_caps"] == (
             REM_VOL_SET | REM_VOL_STEP | REM_VOL_HAS_LEVEL | REM_VOL_HALF_STEP
         )
-        assert half_num_attrs["payload"].split("\x1f")[8] == "40.5"
+        assert json.loads(half_num_attrs["payload"])["d"]["vol_pct"] == 40.5
 
         # `input_number` without explicit `step` defaults to 5% of span and clamps to `min`
         hass.states.async_set("input_number.amp_vol", "2", {"min": 0, "max": 100})
@@ -1118,7 +1119,7 @@ async def test_active_remote_session_pins_area_across_screen_off_drift_and_wake(
         _, wake_attrs = build_remote_live_payload(coord)
         assert wake_attrs["configured_count"] == 2
         assert wake_attrs["session_active"] is True
-        assert wake_attrs["payload"].split("\x1f")[12] == "1"
+        assert json.loads(wake_attrs["payload"])["d"]["session_active"] is True
 
         # Remote commands still execute against pinned slot 2 while BLE active Area is Office
         await async_execute_remote_action(hass, coord, slot=2, action="command", command="select")
@@ -1181,7 +1182,7 @@ async def test_active_remote_session_pins_area_across_screen_off_drift_and_wake(
         assert deleted_attrs["configured_count"] == 0
         assert deleted_attrs["slot_states"] == ""
         assert deleted_attrs["session_active"] is True
-        assert deleted_attrs["payload"].split("\x1f")[12] == "1"
+        assert json.loads(deleted_attrs["payload"])["d"]["session_active"] is True
 
         # 7. Leaving PageId::REMOTE in Office clears pin -> Home Dock hides Remote
         coord.async_set_active_area(living.id, sync_device_registry=False)
