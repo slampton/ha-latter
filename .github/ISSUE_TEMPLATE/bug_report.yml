@@ -27,7 +27,7 @@ body:
     attributes:
       label: Home Assistant, ESPHome, and Music Assistant versions
       description: Include your Home Assistant Core, ESPHome (if applicable), and Music Assistant (if installed) versions.
-      placeholder: "HA 2026.12.2, ESPHome 2026.12.1, Music Assistant 2.11.1 (or N/A)"
+      placeholder: "HA 2026.12.4, ESPHome 2026.12.3, Music Assistant 2.11.3 (or N/A)"
     validations:
       required: true
 
