@@ -57,6 +57,8 @@ def _seed_stale_media_caches(coord: Any) -> None:
     coord._transfer_hold_album = "Stale Album"
     coord._transfer_hold_duration = 180.0
     coord._transfer_hold_track_key = "Stale Track|Stale Artist|Stale Album"
+    coord._transfer_hold_source_speaker = "media_player.stale_source"
+    coord._transfer_hold_in_flight = True
     coord._lyrics_watch_active = True
     coord._lyrics_watch_expires_mono = time.monotonic() + 60.0
     coord._last_pushed_lyrics_key = "Stale Track|Stale Artist"
@@ -70,6 +72,8 @@ def _assert_media_caches_cleared(coord: Any, *, check_transfer_hold: bool = True
         assert coord._transfer_hold_spinup_until == 0.0
         assert coord._transfer_hold_title == ""
         assert coord._transfer_hold_track_key == ""
+        assert coord._transfer_hold_source_speaker == ""
+        assert coord._transfer_hold_in_flight is False
         assert coord._lyrics_watch_active is False
         assert coord._last_pushed_lyrics_key == ""
 

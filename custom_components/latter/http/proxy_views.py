@@ -7,12 +7,14 @@ import hashlib
 from http import HTTPStatus
 import ipaddress
 import logging
+import time
 from typing import TypedDict, Unpack
 
 from aiohttp import ClientTimeout, web
 from homeassistant.components.media_player.const import (
     DATA_COMPONENT as MEDIA_PLAYER_DATA_COMPONENT,
 )
+from homeassistant.const import STATE_IDLE, STATE_OFF
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
@@ -172,13 +174,53 @@ def build_cached_jpeg_response(
     )
 
 
+def _effective_artwork_speaker(
+    hass: HomeAssistant, coordinator: LatterCoordinator
+) -> str:
+    """Return the speaker to read artwork from, avoiding stale target queues mid-transfer."""
+    active = coordinator.active_speaker
+    src = coordinator.transfer_hold_source_speaker
+    hold_key = coordinator.transfer_hold_track_key
+    now_m = time.monotonic()
+    if not (
+        src
+        and src != active
+        and hold_key
+        and now_m < float(coordinator.transfer_hold_until)
+        and (
+            coordinator.transfer_hold_in_flight
+            or now_m < float(coordinator.transfer_hold_spinup_until)
+        )
+    ):
+        return active
+    st_obj = hass.states.get(active)
+    if st_obj is None:
+        return src
+    attrs = st_obj.attributes
+    title = str(attrs.get("media_title") or "")
+    artist = str(
+        attrs.get("media_artist")
+        or attrs.get("media_series_title")
+        or attrs.get("media_album_artist")
+        or ""
+    )
+    album = str(attrs.get("media_album_name") or "")
+    cur_key = f"{title}|{artist}|{album}" if title else ""
+    if cur_key != hold_key and (
+        st_obj.state in (STATE_IDLE, STATE_OFF) or coordinator.transfer_hold_in_flight
+    ):
+        return src
+    return active
+
+
 def _resolve_artwork_candidates_and_path(
     hass: HomeAssistant, coordinator: LatterCoordinator
 ) -> tuple[list[str], str | None]:
     """Return `(candidate_speakers, fallback_pic_path)` for `coordinator`."""
-    ma_counterpart = resolve_ma_counterpart_entity(hass, coordinator.active_speaker)
+    eff_speaker = _effective_artwork_speaker(hass, coordinator)
+    ma_counterpart = resolve_ma_counterpart_entity(hass, eff_speaker)
     candidates: list[str] = []
-    for spk in (coordinator.active_speaker, ma_counterpart):
+    for spk in (eff_speaker, ma_counterpart):
         if spk and spk not in candidates:
             candidates.append(spk)
 

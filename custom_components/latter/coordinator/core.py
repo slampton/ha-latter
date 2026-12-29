@@ -911,6 +911,8 @@ class LatterCoordinator:
         self._transfer_hold_album: str = ""
         self._transfer_hold_duration: float = 0.0
         self._transfer_hold_track_key: str = ""
+        self._transfer_hold_source_speaker: str = ""
+        self._transfer_hold_in_flight: bool = False
 
     def _init_feeds_and_alerts(self) -> None:
         self.forecast_records: list[dict[str, Any]] = []
@@ -1448,6 +1450,22 @@ class LatterCoordinator:
         self._transfer_hold_track_key = value
 
     @property
+    def transfer_hold_source_speaker(self) -> str:
+        return self._transfer_hold_source_speaker
+
+    @transfer_hold_source_speaker.setter
+    def transfer_hold_source_speaker(self, value: str) -> None:
+        self._transfer_hold_source_speaker = value
+
+    @property
+    def transfer_hold_in_flight(self) -> bool:
+        return self._transfer_hold_in_flight
+
+    @transfer_hold_in_flight.setter
+    def transfer_hold_in_flight(self, value: bool) -> None:
+        self._transfer_hold_in_flight = bool(value)
+
+    @property
     def pin_session_key_id(self) -> str:
         return self._pin_key_id
 
@@ -1818,6 +1836,8 @@ class LatterCoordinator:
                 self._transfer_hold_album = ""
                 self._transfer_hold_duration = 0.0
                 self._transfer_hold_track_key = ""
+                self._transfer_hold_source_speaker = ""
+                self._transfer_hold_in_flight = False
             if reset_lyrics:
                 self._lyrics_watch_active = False
                 self._lyrics_watch_expires_mono = 0.0

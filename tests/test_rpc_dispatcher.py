@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from datetime import timedelta
 import json
+import time
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntryState
@@ -273,14 +274,32 @@ async def test_remote_speaker_queue_transfer_spinup_hold_pause_and_empty_queue_r
             "media_position": 18.0,
             "media_content_id": "library://track/42",
             "media_content_type": "music",
+            "entity_picture": "/api/media_player_proxy/track_42",
             "volume_level": 0.65,
         },
     )
-    # Remote target speaker starts idle while Music Assistant spins up the transferred stream
+    # Capture pre-transfer local artwork URL so we can verify speaker-scoped cache busting
+    coord.cached_media_payload = None
+    _, attrs_before_xfer = build_active_media_payload(coord)
+    pre_xfer_art_url = attrs_before_xfer["art_url"]
+    assert pre_xfer_art_url
+
+    # Remote target speaker starts idle STILL holding its previous queue's track & artwork
     hass.states.async_set(
         "media_player.garage_hifi",
         "idle",
-        {"friendly_name": "Garage HiFi", "volume_level": 0.50},
+        {
+            "friendly_name": "Garage HiFi",
+            "media_title": "Old Queued Track",
+            "media_artist": "Old Artist",
+            "media_album_name": "Old Album",
+            "entity_picture": "/api/media_player_proxy/old_queued_art",
+            "volume_level": 0.50,
+        },
+    )
+
+    from custom_components.latter.http.proxy_views import (
+        _resolve_artwork_candidates_and_path,
     )
 
     set_coordinator_active_speaker(
@@ -288,11 +307,49 @@ async def test_remote_speaker_queue_transfer_spinup_hold_pause_and_empty_queue_r
     )
     await hass.async_block_till_done()
 
+    # While target speaker is still idle with its stale pre-transfer queue, payload & artwork
+    # proxy must mask the stale track/art instead of leaking Old Queued Track's cover art.
     coord.cached_media_payload = None
     state_during_spinup, attrs_during_spinup = build_active_media_payload(coord)
     assert state_during_spinup == "playing"
     assert attrs_during_spinup["title"] == "Up From The Sea"
     assert attrs_during_spinup["is_local"] is False
+    assert attrs_during_spinup["art_url"] == pre_xfer_art_url
+    cands_spinup, pic_spinup = _resolve_artwork_candidates_and_path(hass, coord)
+    assert cands_spinup[0] == coord.local_speaker
+    assert pic_spinup == "/api/media_player_proxy/track_42"
+
+    # Once target speaker starts playing the transferred track (even with identical upstream
+    # entity_picture URL), art_url gets a distinct speaker-scoped digest and proxy serves target.
+    hass.states.async_set(
+        "media_player.garage_hifi",
+        "playing",
+        {
+            "friendly_name": "Garage HiFi",
+            "media_title": "Up From The Sea",
+            "media_artist": "Swervedriver",
+            "media_album_name": "99th Dream",
+            "entity_picture": "/api/media_player_proxy/track_42",
+            "volume_level": 0.50,
+        },
+    )
+    coord.cached_media_payload = None
+    state_post_xfer, attrs_post_xfer = build_active_media_payload(coord)
+    assert state_post_xfer == "playing"
+    assert attrs_post_xfer["title"] == "Up From The Sea"
+    assert attrs_post_xfer["art_url"]
+    assert attrs_post_xfer["art_url"] != pre_xfer_art_url
+    cands_post, pic_post = _resolve_artwork_candidates_and_path(hass, coord)
+    assert cands_post[0] == "media_player.garage_hifi"
+    assert pic_post == "/api/media_player_proxy/track_42"
+
+    # Re-arm spinup guard and verify Pause while spinning up still clears hold & calls media_pause
+    hass.states.async_set(
+        "media_player.garage_hifi",
+        "idle",
+        {"friendly_name": "Garage HiFi", "volume_level": 0.50},
+    )
+    coord.transfer_hold_spinup_until = time.monotonic() + 10.0
 
     # User taps Pause while remote speaker is still spinning up -> clears spinup hold & calls media_pause
     await execute_coordinator_media_command(coord, "pause")

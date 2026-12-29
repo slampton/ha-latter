@@ -877,6 +877,7 @@ def _populate_transfer_hold_state(
         if coordinator.transfer_hold_title
         else ""
     )
+    coordinator.transfer_hold_source_speaker = prev_speaker
     return p_attrs
 
 
@@ -926,20 +927,25 @@ def _start_active_speaker_queue_transfer(
     )
 
     gen = coordinator.next_queue_transfer_gen()
+    coordinator.transfer_hold_in_flight = True
 
     async def _do_transfer() -> None:
-        await async_execute_ma_queue_transfer(
-            coordinator.hass,
-            coordinator.local_speaker,
-            prev_speaker,
-            speaker_entity_id,
-            was_playing,
-            handoff_pos,
-            media_cid,
-            media_ctype,
-        )
-        if coordinator.queue_transfer_gen == gen:
-            coordinator.async_notify_listeners()
+        try:
+            await async_execute_ma_queue_transfer(
+                coordinator.hass,
+                coordinator.local_speaker,
+                prev_speaker,
+                speaker_entity_id,
+                was_playing,
+                handoff_pos,
+                media_cid,
+                media_ctype,
+            )
+        finally:
+            if coordinator.queue_transfer_gen == gen:
+                coordinator.transfer_hold_in_flight = False
+                coordinator.cached_media_payload = None
+                coordinator.async_notify_listeners()
 
     task = coordinator.create_background_task(
         _do_transfer(), f"latter_queue_transfer_{coordinator.device_slug}"

@@ -284,17 +284,15 @@ def _build_idle_media_payload(
 
 def _apply_transfer_and_idle_fallbacks(
     coordinator: Any, snap: SpeakerMediaSnapshot, now_m: float
-) -> bool:
+) -> tuple[bool, bool]:
+    was_idle_or_off = snap.state in (STATE_IDLE, STATE_OFF)
     if coordinator.transfer_hold_spinup_until > 0.0:
         if (
             snap.state in (STATE_PLAYING, STATE_PAUSED)
             or now_m >= coordinator.transfer_hold_spinup_until
         ):
             coordinator.transfer_hold_spinup_until = 0.0
-        elif snap.state in (
-            STATE_IDLE,
-            STATE_OFF,
-        ):
+        elif was_idle_or_off:
             snap.state = STATE_PLAYING
             if hasattr(coordinator, "schedule_transfer_spinup_refresh"):
                 coordinator.schedule_transfer_spinup_refresh(
@@ -302,15 +300,22 @@ def _apply_transfer_and_idle_fallbacks(
                 )
 
     in_transfer_window = bool(now_m < float(coordinator.transfer_hold_until))
+    stale_target_masked = False
     if in_transfer_window:
         cur_track_key = f"{snap.title}|{snap.artist}|{snap.album}" if snap.title else ""
         hold_key = coordinator.transfer_hold_track_key
-        if not snap.title and coordinator.transfer_hold_title:
+        target_still_stale = bool(
+            hold_key
+            and cur_track_key != hold_key
+            and (was_idle_or_off or coordinator.transfer_hold_in_flight)
+        )
+        if coordinator.transfer_hold_title and (not snap.title or target_still_stale):
             snap.title = coordinator.transfer_hold_title
             snap.artist = coordinator.transfer_hold_artist or snap.artist
             snap.album = coordinator.transfer_hold_album or snap.album
             snap.duration = coordinator.transfer_hold_duration or snap.duration
             cur_track_key = f"{snap.title}|{snap.artist}|{snap.album}"
+            stale_target_masked = target_still_stale
         if (
             (not hold_key or cur_track_key == hold_key)
             and snap.position < 1.0
@@ -329,7 +334,7 @@ def _apply_transfer_and_idle_fallbacks(
         snap.duration = coordinator.last_media_duration
         snap.position = coordinator.last_media_position
         snap.media_type = coordinator.last_media_type
-    return in_transfer_window
+    return in_transfer_window, stale_target_masked
 
 
 def _resolve_artwork_proxy_url(
@@ -337,7 +342,19 @@ def _resolve_artwork_proxy_url(
     snap: SpeakerMediaSnapshot,
     *,
     in_transfer_window: bool,
+    stale_target_masked: bool = False,
 ) -> str:
+    if snap.state == STATE_OFF or not snap.title:
+        return ""
+    track_key = f"{snap.title}|{snap.artist}|{snap.album}"
+    hold_track_key = coordinator.transfer_hold_track_key
+    if stale_target_masked:
+        if (
+            track_key == coordinator.last_art_track_key
+            or (bool(hold_track_key) and track_key == hold_track_key)
+        ) and coordinator.last_art_proxy_url:
+            return str(coordinator.last_art_proxy_url)
+        return ""
     raw_pic = str(
         snap.attrs.get("entity_picture_local")
         or snap.attrs.get("entity_picture")
@@ -347,14 +364,14 @@ def _resolve_artwork_proxy_url(
         or snap.m_attrs.get("media_image_url")
         or ""
     )
-    track_key = f"{snap.title}|{snap.artist}|{snap.album}"
-    hold_track_key = coordinator.transfer_hold_track_key
-    if snap.state == STATE_OFF or not snap.title:
-        return ""
     if raw_pic:
         coordinator.last_valid_raw_pic = raw_pic
         coordinator.last_art_track_key = track_key
-        proxy_url = str(coordinator.build_proxy_art_url(f"{track_key}|{raw_pic}"))
+        proxy_url = str(
+            coordinator.build_proxy_art_url(
+                f"{coordinator.active_speaker}|{track_key}|{raw_pic}"
+            )
+        )
         coordinator.last_art_proxy_url = proxy_url
         return proxy_url
     if (
@@ -428,13 +445,18 @@ def build_active_media_payload(
     if snap.state_obj is None:
         return _build_idle_media_payload(coordinator, snap, vol_target, fallback_spk_name)
 
-    in_transfer_window = _apply_transfer_and_idle_fallbacks(coordinator, snap, now_m)
+    in_transfer_window, stale_target_masked = _apply_transfer_and_idle_fallbacks(
+        coordinator, snap, now_m
+    )
     volume = read_volume_from_target(coordinator.hass, vol_target, snap.attrs)
     if volume is None and snap.m_attrs:
         volume = read_volume_from_target(coordinator.hass, vol_target, snap.m_attrs)
 
     art_url = _resolve_artwork_proxy_url(
-        coordinator, snap, in_transfer_window=in_transfer_window
+        coordinator,
+        snap,
+        in_transfer_window=in_transfer_window,
+        stale_target_masked=stale_target_masked,
     )
     speaker_name = (
         coordinator.device_title
