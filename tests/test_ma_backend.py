@@ -255,7 +255,7 @@ async def test_b1_b2_b4_b6_b7_shuffle_and_browse_cache(
     entry, _sys_obj, coord = await setup_latter_hub(hass)
     assert coord is not None
     ma_browse.clear_browse_cache(hass)
-    ma_lyrics.clear_lyrics_cache()
+    ma_lyrics.clear_lyrics_cache(hass)
     try:
         queue_obj = SimpleNamespace(
             shuffle_enabled=False,
@@ -479,7 +479,7 @@ async def test_b1_b2_b4_b6_b7_shuffle_and_browse_cache(
         assert kitchen_packed["lv"] == 62
     finally:
         clear_ma_counterpart_cache(hass)
-        ma_lyrics.clear_lyrics_cache()
+        ma_lyrics.clear_lyrics_cache(hass)
         assert await hass.config_entries.async_unload(entry.entry_id) is True
 
 

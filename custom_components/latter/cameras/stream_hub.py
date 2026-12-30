@@ -539,6 +539,8 @@ class LatterCameraStreamHub:
                     circular_mask=False,
                     fast_live=True,
                     exact_size=cached_dims,
+                    budget=self._media_budget,
+                    image_cache=self._image_cache,
                 )
             )
             if cached_dims is None and ingest.latest_seq > 0 and _still_needed():
@@ -777,6 +779,8 @@ class LatterCameraStreamHub:
                     rot=target_rot,
                     circular_mask=False,
                     fast_live=True,
+                    budget=self._media_budget,
+                    image_cache=self._image_cache,
                 )
             )
         except Exception as err:  # noqa: BLE001
@@ -930,6 +934,8 @@ class LatterCameraStreamHub:
                     rot=target_rot,
                     circular_mask=False,
                     fast_live=True,
+                    budget=self._media_budget,
+                    image_cache=self._image_cache,
                 )
             )
             ingest.publish(encoded, profile, is_baseline_420=True)
@@ -990,6 +996,8 @@ class LatterCameraStreamHub:
                 circular_mask=sub.circular_mask,
                 fast_live=True,
                 exact_size=cached_dims,
+                budget=self._media_budget,
+                image_cache=self._image_cache,
             )
         )
 
@@ -1047,6 +1055,8 @@ class LatterCameraStreamHub:
                     rot=rot_deg,
                     circular_mask=use_mask,
                     fast_live=True,
+                    budget=self._media_budget,
+                    image_cache=self._image_cache,
                 )
             )
         except Exception as err:

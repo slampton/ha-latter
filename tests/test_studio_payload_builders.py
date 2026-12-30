@@ -334,10 +334,16 @@ async def test_payload_locale_overlays_and_preload_paths(
     (locales_dir / "bad.json").write_text("{malformed json", encoding="utf-8")
     (locales_dir / "list.json").write_text('["not_a_dict"]', encoding="utf-8")
 
+    from custom_components.latter.hub_registry import (
+        get_domain_data,
+        reset_domain_runtime_caches,
+    )
+
+    domain_data = get_domain_data(hass)
     orig_lang = hass.config.language
-    orig_cache = dict(common_mod._LOCALE_OVERLAYS_CACHE)
-    orig_loaded = common_mod._LOCALES_LOADED
-    orig_scheduled = common_mod._LOCALES_PRELOAD_SCHEDULED
+    orig_cache = dict(domain_data.studio_locale_overlays)
+    orig_loaded = domain_data.studio_locales_loaded
+    orig_scheduled = domain_data.studio_locales_preload_scheduled
     monkeypatch.setattr(common_mod, "__file__", str(tmp_path / "domains" / "common.py"))
 
     try:
@@ -346,19 +352,20 @@ async def test_payload_locale_overlays_and_preload_paths(
         assert loaded == {"fr": {"hello": "Bonjour"}, "pt-br": {"save": "Salvar"}}
 
         # 2. Worker-thread call (no running event loop) loads synchronously via except RuntimeError branch
-        common_mod._LOCALE_OVERLAYS_CACHE.clear()
-        common_mod._LOCALES_LOADED = False
-        common_mod._LOCALES_PRELOAD_SCHEDULED = False
+        domain_data.studio_locale_overlays.clear()
+        domain_data.studio_locales_loaded = False
+        domain_data.studio_locales_preload_scheduled = False
         await hass.async_add_executor_job(
             common_mod._schedule_locale_preload_if_needed, hass
         )
-        assert common_mod._LOCALES_LOADED is True
-        assert common_mod._LOCALE_OVERLAYS_CACHE["fr"] == {"hello": "Bonjour"}
+        assert domain_data.studio_locales_loaded is True
+        assert common_mod.studio_locales_loaded(hass) is True
+        assert domain_data.studio_locale_overlays["fr"] == {"hello": "Bonjour"}
 
         # 3. Event-loop resolve when unloaded schedules via hass.async_create_task and coalesces re-entry
-        common_mod._LOCALE_OVERLAYS_CACHE.clear()
-        common_mod._LOCALES_LOADED = False
-        common_mod._LOCALES_PRELOAD_SCHEDULED = False
+        domain_data.studio_locale_overlays.clear()
+        domain_data.studio_locales_loaded = False
+        domain_data.studio_locales_preload_scheduled = False
         hass.config.language = "fr"
         preload_gate = asyncio.Event()
         orig_exec = hass.async_add_executor_job
@@ -370,13 +377,13 @@ async def test_payload_locale_overlays_and_preload_paths(
         with monkeypatch.context() as mp_gate:
             mp_gate.setattr(hass, "async_add_executor_job", _gated_exec)
             assert common_mod.resolve_studio_locale_strings(hass) == {}
-            assert common_mod._LOCALES_PRELOAD_SCHEDULED is True
+            assert domain_data.studio_locales_preload_scheduled is True
             # Re-entry while preload is already scheduled returns early
             common_mod._schedule_locale_preload_if_needed(hass)
             preload_gate.set()
             await hass.async_block_till_done()
-        assert common_mod._LOCALES_LOADED is True
-        assert common_mod._LOCALES_PRELOAD_SCHEDULED is False
+        assert domain_data.studio_locales_loaded is True
+        assert domain_data.studio_locales_preload_scheduled is False
 
         # 4. Exact language match, base language fallback, unknown language miss, and English short-circuit
         hass.config.language = "pt-BR"
@@ -388,31 +395,38 @@ async def test_payload_locale_overlays_and_preload_paths(
         hass.config.language = "en-US"
         assert common_mod.resolve_studio_locale_strings(hass) == {}
 
-        # 5. Executor preload exception handling resets _LOCALES_PRELOAD_SCHEDULED cleanly
-        common_mod._LOCALES_PRELOAD_SCHEDULED = True
+        # 5. Executor preload exception handling resets studio_locales_preload_scheduled cleanly
+        domain_data.studio_locales_preload_scheduled = True
         with patch.object(
             common_mod, "load_studio_locales_sync", side_effect=RuntimeError("disk error")
         ):
-            await common_mod._async_preload_studio_locales(hass)
-        assert common_mod._LOCALES_PRELOAD_SCHEDULED is False
+            await common_mod.async_preload_studio_locales(hass)
+        assert domain_data.studio_locales_preload_scheduled is False
 
         # 6. Event-loop fallback when hass lacks async_create_task schedules on running_loop
-        common_mod._LOCALES_LOADED = False
-        common_mod._LOCALES_PRELOAD_SCHEDULED = False
+        domain_data.studio_locales_loaded = False
+        domain_data.studio_locales_preload_scheduled = False
         with patch.object(common_mod, "hasattr", create=True, return_value=False):
             common_mod._schedule_locale_preload_if_needed(hass)
-        pending = list(common_mod._LOCALES_PRELOAD_TASKS)
+        pending = list(domain_data.studio_locales_preload_tasks)
         assert len(pending) == 1
         await asyncio.gather(*pending)
         await hass.async_block_till_done()
-        assert common_mod._LOCALES_LOADED is True
-        assert not common_mod._LOCALES_PRELOAD_TASKS
+        assert domain_data.studio_locales_loaded is True
+        assert not domain_data.studio_locales_preload_tasks
+
+        # 7. reset_domain_runtime_caches clears overlays, loaded flag, and cancels pending tasks
+        reset_domain_runtime_caches(hass)
+        assert domain_data.studio_locale_overlays == {}
+        assert domain_data.studio_locales_loaded is False
+        assert domain_data.studio_locales_preload_scheduled is False
+        assert common_mod.studio_locales_loaded(hass) is False
     finally:
         hass.config.language = orig_lang
-        common_mod._LOCALE_OVERLAYS_CACHE.clear()
-        common_mod._LOCALE_OVERLAYS_CACHE.update(orig_cache)
-        common_mod._LOCALES_LOADED = orig_loaded
-        common_mod._LOCALES_PRELOAD_SCHEDULED = orig_scheduled
+        domain_data.studio_locale_overlays.clear()
+        domain_data.studio_locale_overlays.update(orig_cache)
+        domain_data.studio_locales_loaded = orig_loaded
+        domain_data.studio_locales_preload_scheduled = orig_scheduled
 
 
 async def test_payload_combined_system_and_studio_logs(hass: Any) -> None:

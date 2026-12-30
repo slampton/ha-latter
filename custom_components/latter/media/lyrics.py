@@ -22,6 +22,7 @@ from ..protocol_codec import (
     utf8_safe_truncate,
 )
 from ..protocol_specs import PROTOCOL_LIMITS
+from ..site_runtime import get_site_runtime, peek_site_runtime
 from .linking import resolve_ma_counterpart_entity
 from .ma_backend import (
     async_fetch_native_get_queue_dict,
@@ -49,8 +50,6 @@ _SEARCH_ARTIST_IDX: Final[int] = 2
 _SEARCH_ALBUM_IDX: Final[int] = 3
 _FRAC_TWO_DIGITS: Final[int] = 2
 
-BROWSE_LYRICS_BIO_CACHE: OrderedDict[str, dict[str, Any]] = OrderedDict()
-_INFLIGHT_LYRICS: dict[str, asyncio.Task[tuple[bool, list[dict[str, Any]]]]] = {}
 _LRC_TAG_RE: Final = re.compile(r"\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?\]")
 _LRC_WORD_TAG_RE: Final = re.compile(r"<\d{1,3}:\d{2}(?:[.:]\d{1,3})?>")
 _LRC_META_TAG_RE: Final = re.compile(
@@ -61,28 +60,43 @@ _LRC_EMPTY_MARKER_RE: Final = re.compile(r"^[\s♪♫♬♩·•…\-\u2013\u201
 _UNSAFE_CTRL_RE: Final = re.compile(r"[\x00-\x1f\x7f\u2028\u2029]+")
 
 
-def clear_lyrics_cache() -> None:
-    """Clear the bounded 64-entry LRU lyrics and artist/album metadata cache."""
-    BROWSE_LYRICS_BIO_CACHE.clear()
-    _INFLIGHT_LYRICS.clear()
+def get_lyrics_bio_cache(hass: HomeAssistant) -> OrderedDict[str, dict[str, Any]]:
+    """Return the Site-scoped 64-entry LRU lyrics and artist/album metadata cache."""
+    return get_site_runtime(hass).lyrics_bio_cache
 
 
-def cache_get(cache_key: str) -> dict[str, Any] | None:
-    """Fetch an entry from the bounded 64-entry LRU lyrics/bio cache."""
-    cached = BROWSE_LYRICS_BIO_CACHE.get(cache_key)
+def clear_lyrics_cache(hass: HomeAssistant) -> None:
+    """Clear the Site-scoped 64-entry LRU lyrics and artist/album metadata cache."""
+    site = peek_site_runtime(hass)
+    if site is None:
+        return
+    site.lyrics_bio_cache.clear()
+    site.inflight_lyrics.clear()
+
+
+def cache_get(hass: HomeAssistant, cache_key: str) -> dict[str, Any] | None:
+    """Fetch an entry from the Site-scoped 64-entry LRU lyrics/bio cache."""
+    site = peek_site_runtime(hass)
+    if site is None:
+        return None
+    cache = site.lyrics_bio_cache
+    cached = cache.get(cache_key)
     if cached is not None:
-        BROWSE_LYRICS_BIO_CACHE.move_to_end(cache_key)
+        cache.move_to_end(cache_key)
     return cached
 
 
-def cache_put(cache_key: str, entry: dict[str, Any] | None = None) -> dict[str, Any]:
-    """Insert or touch an entry in the bounded 64-entry LRU lyrics/bio cache."""
+def cache_put(
+    hass: HomeAssistant, cache_key: str, entry: dict[str, Any] | None = None
+) -> dict[str, Any]:
+    """Insert or touch an entry in the Site-scoped 64-entry LRU lyrics/bio cache."""
+    cache = get_site_runtime(hass).lyrics_bio_cache
     if entry is not None:
-        BROWSE_LYRICS_BIO_CACHE[cache_key] = entry
-    bucket = BROWSE_LYRICS_BIO_CACHE.setdefault(cache_key, {})
-    BROWSE_LYRICS_BIO_CACHE.move_to_end(cache_key)
-    while len(BROWSE_LYRICS_BIO_CACHE) > _MAX_LYRICS_CACHE_ENTRIES:
-        BROWSE_LYRICS_BIO_CACHE.popitem(last=False)
+        cache[cache_key] = entry
+    bucket = cache.setdefault(cache_key, {})
+    cache.move_to_end(cache_key)
+    while len(cache) > _MAX_LYRICS_CACHE_ENTRIES:
+        cache.popitem(last=False)
     return bucket
 
 
@@ -534,7 +548,7 @@ async def _async_fetch_track_lyrics_uncached(
             )
 
     synced, parsed_lines = parse_lrc_lyrics(raw_lyrics, max_lines=MAX_LYRIC_LINES)
-    cache_entry = cache_put(cache_key)
+    cache_entry = cache_put(hass, cache_key)
     if parsed_lines:
         cache_entry.pop("lyrics_miss_until", None)
         cache_entry["lyrics_payload"] = {"synced": synced, "lines": parsed_lines}
@@ -569,13 +583,14 @@ async def async_fetch_track_lyrics(
 
     cap = max(1, int(max_lines))
     now_m = time.monotonic()
-    if (cached := cache_get(cache_key)) is not None:
+    if (cached := cache_get(hass, cache_key)) is not None:
         if isinstance(payload := cached.get("lyrics_payload"), dict):
             return track_key, bool(payload.get("synced")), list(payload.get("lines") or [])[:cap]
         if now_m < float(cached.get("lyrics_miss_until") or 0.0):
             return track_key, False, []
 
-    inflight = _INFLIGHT_LYRICS.get(cache_key)
+    inflight_map = get_site_runtime(hass).inflight_lyrics
+    inflight = inflight_map.get(cache_key)
     if inflight is None or inflight.done():
         inflight = hass.async_create_task(
             _async_fetch_track_lyrics_uncached(
@@ -583,12 +598,12 @@ async def async_fetch_track_lyrics(
             ),
             f"latter_lyrics_fetch_{cache_key}",
         )
-        _INFLIGHT_LYRICS[cache_key] = inflight
+        inflight_map[cache_key] = inflight
         try:
             synced, parsed_lines = await asyncio.shield(inflight)
         finally:
-            if _INFLIGHT_LYRICS.get(cache_key) is inflight:
-                _INFLIGHT_LYRICS.pop(cache_key, None)
+            if inflight_map.get(cache_key) is inflight:
+                inflight_map.pop(cache_key, None)
     else:
         synced, parsed_lines = await asyncio.shield(inflight)
     return track_key, synced, list(parsed_lines)[:cap]
@@ -662,6 +677,7 @@ def _inject_audio_format_line(lines: Sequence[str], audio_format: str) -> list[s
 
 
 def _format_and_cache_bio_lines(
+    hass: HomeAssistant,
     cache_key: str,
     bio_data: tuple[str, str, int | None, str, str],
 ) -> list[str]:
@@ -680,7 +696,7 @@ def _format_and_cache_bio_lines(
     ]
     base_lines.extend(rich_paragraphs)
 
-    cache_entry = cache_put(cache_key)
+    cache_entry = cache_put(hass, cache_key)
     if rich_paragraphs or release_year is not None:
         cache_entry.pop("bio_miss_until", None)
         cache_entry.pop("bio_fallback", None)
@@ -713,7 +729,7 @@ async def browse_track_bio(
     audio_format = read_live_ma_queue_state_sync(hass, ma_target).audio_format if ma_target else ""
 
     now_m = time.monotonic()
-    if (cached := cache_get(cache_key)) is not None:
+    if (cached := cache_get(hass, cache_key)) is not None:
         if cached.get("bio"):
             return _text_rows(_inject_audio_format_line(cached["bio"], audio_format))
         if now_m < float(cached.get("bio_miss_until") or 0.0) and isinstance(
@@ -734,6 +750,7 @@ async def browse_track_bio(
         hass, config_entry_id, artist, clean_album, (raw_album_bio, release_year)
     )
     bio_lines = _format_and_cache_bio_lines(
+        hass,
         cache_key,
         (raw_artist_bio, raw_album_bio, release_year, raw_lyrics, audio_format),
     )

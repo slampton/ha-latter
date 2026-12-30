@@ -42,7 +42,7 @@ from custom_components.latter.const import (
     SUPPORTED_PROTOCOL_REV,
 )
 from custom_components.latter.hub_registry import get_global_config
-from custom_components.latter.media import browse as _browse_mod, lyrics as _lyrics_mod
+from custom_components.latter.media import lyrics as _lyrics_mod
 from custom_components.latter.media.browse import clear_browse_cache
 from custom_components.latter.media.linking import (
     clear_ma_counterpart_cache,
@@ -232,19 +232,11 @@ async def test_all_domain_services_ma_link_and_browse_lru(
     hass: Any, setup_latter_hub: Any
 ) -> None:
     """Exercise device_hello, media/MA container fallback, volume override, music_browse, and area_browse/area_action."""
-    # Verify bounded 64-entry LRU cache on browse lyrics/bio
-    clear_browse_cache()
-    cache_dict = (
-        vars(_lyrics_mod).get("BROWSE_LYRICS_BIO_CACHE")
-        if "BROWSE_LYRICS_BIO_CACHE" in vars(_lyrics_mod)
-        else vars(_browse_mod)["BROWSE_LYRICS_BIO_CACHE"]
-    )
-    cache_put = (
-        vars(_lyrics_mod).get("cache_put")
-        or vars(_browse_mod)["cache_put"]
-    )
+    # Verify bounded 64-entry Site-scoped LRU cache on browse lyrics/bio
+    clear_browse_cache(hass)
+    cache_dict = _lyrics_mod.get_lyrics_bio_cache(hass)
     for i in range(80):
-        cache_put(f"song_{i}", {"lines": [f"Line {i}"]})
+        _lyrics_mod.cache_put(hass, f"song_{i}", {"lines": [f"Line {i}"]})
     assert len(cache_dict) == 64
     assert "song_0" not in cache_dict
     assert "song_79" in cache_dict

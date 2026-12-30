@@ -13,7 +13,6 @@ import logging
 import math
 import time
 from typing import Any, Final
-from weakref import WeakKeyDictionary
 
 from homeassistant.components.websocket_api import async_register_command
 from homeassistant.components.websocket_api.connection import ActiveConnection
@@ -80,13 +79,13 @@ from .domains.common import (
 from .domains.groups import compute_controls_signature
 from .domains.system import (
     build_base_entity_catalog,
-    build_studio_state_payload,
     build_system_section,
     tailor_catalog_for_coordinator,
 )
 from .schema_helpers import non_bool_int as _non_bool_int
 from .state_gates import (
     COMMAND_POLICIES,
+    DEFAULT_STUDIO_ACTOR,
     HASH_GATED_SECTIONS,
     HEAVY_SUBSCRIPTION_SECTIONS,
     TOKEN_GATED_SECTIONS,
@@ -96,7 +95,9 @@ from .state_gates import (
     SectionHashGate,
     SectionTokenGate,
     SubscriptionTokenSnapshot,
+    actor_allows_site,
     is_catalog_relevant_registry_event,
+    normalize_actor_site_scope,
     quantize_rssi_bucket,
 )
 
@@ -277,24 +278,22 @@ class _SharedSystemMemo:
                 self.invalidate_if_populated()
 
 
-_SHARED_SYSTEM_MEMOS: WeakKeyDictionary[HomeAssistant, _SharedSystemMemo] = (
-    WeakKeyDictionary()
-)
-
-
 def _get_shared_memo(hass: HomeAssistant) -> _SharedSystemMemo:
-    memo = _SHARED_SYSTEM_MEMOS.get(hass)
-    if memo is None:
+    domain_data = get_domain_data(hass)
+    memo = domain_data.studio_shared_memo
+    if not isinstance(memo, _SharedSystemMemo):
         memo = _SharedSystemMemo()
-        _SHARED_SYSTEM_MEMOS[hass] = memo
+        domain_data.studio_shared_memo = memo
     return memo
 
 
 def invalidate_shared_studio_memo(hass: HomeAssistant) -> None:
     """Invalidate the per-`hass` shared Studio memo after any mutating bus command."""
-    memo = _SHARED_SYSTEM_MEMOS.get(hass)
-    if memo is not None:
-        memo.invalidate()
+    domain_data = peek_domain_data(hass)
+    if domain_data is not None and isinstance(
+        domain_data.studio_shared_memo, _SharedSystemMemo
+    ):
+        domain_data.studio_shared_memo.invalidate()
 
 
 def _actor_from_ws_connection(
@@ -447,24 +446,32 @@ def _register_ble_survey_listener(
     msg_id: int,
     survey_sub_id: str,
     ble_fabric: Any,
+    *,
+    actor: ActorContext = DEFAULT_STUDIO_ACTOR,
 ) -> tuple[Callable[[], None], Callable[[], None]]:
-    """Attach a scoped 4 Hz coalesced BLE survey listener and return `(unsub, cancel_timer)`."""
+    """Attach a site-scoped 4 Hz coalesced BLE survey listener and return `(unsub, cancel_timer)`."""
     survey_timer_cancel: list[Any] = [None]
     pending_tracker: list[Any] = [None]
+
+    def _survey_allowed() -> bool:
+        survey_coord = resolve_target_coordinator(hass, survey_sub_id)
+        return survey_coord is not None and actor_allows_site(
+            actor, survey_coord.site_id
+        )
 
     @callback
     def _flush_pending_survey(_now: Any = None) -> None:
         survey_timer_cancel[0] = None
         tracker = pending_tracker[0]
         pending_tracker[0] = None
-        if tracker is None or hass.is_stopping:
+        if tracker is None or hass.is_stopping or not _survey_allowed():
             return
         delta = build_survey_delta_payload(tracker)
         connection.send_message(event_message(msg_id, delta))
 
     @callback
     def _on_survey_delta(tracker: Any) -> None:
-        if hass.is_stopping:
+        if hass.is_stopping or not _survey_allowed():
             return
         pending_tracker[0] = tracker
         if survey_timer_cancel[0] is None:
@@ -589,7 +596,7 @@ def _capture_token_snapshot(
         subentry_id=target.subentry_id if target is not None else "",
         display_shape=target.display_shape if target is not None else "",
         language=studio_language(hass),
-        locales_loaded=studio_locales_loaded(),
+        locales_loaded=studio_locales_loaded(hass),
         registry_rev=effective_reg_rev,
         ble_dirty_rev=ble_dirty_rev,
         coordinator_ids=tuple(c.subentry_id for c in all_coords),
@@ -619,8 +626,12 @@ def _build_shared_subscribe_payload(
     online_by_sub: Mapping[str, bool],
     lookups_by_sub: Mapping[str, Any],
     survey_subentry_id: str = "",
+    actor: ActorContext | None = None,
 ) -> dict[str, Any]:
     """Build a subscription state payload sharing System/Catalog sections across concurrent tabs."""
+    eff_actor = actor if actor is not None else DEFAULT_STUDIO_ACTOR
+    eff_site = normalize_actor_site_scope(eff_actor)
+    audit_site_id = None if eff_site == "*" else eff_site
     now = time.monotonic()
     skip_set = frozenset(skip_sections)
     sys_skip = frozenset(
@@ -638,6 +649,7 @@ def _build_shared_subscribe_payload(
     include_discovered_ble = "discovered_ble_devices" not in sys_skip
     include_ble_sigs = "ble_area_signatures" not in sys_skip
     sys_key = (
+        eff_site,
         memo.generation,
         snap.system_config_rev,
         snap.wallpaper_token,
@@ -667,6 +679,7 @@ def _build_shared_subscribe_payload(
             online_by_sub=online_by_sub,
             lookups_by_sub=lookups_by_sub,
             survey_subentry_id=survey_subentry_id,
+            audit_site_id=audit_site_id,
         )
         now = time.monotonic()
         sys_section = _memo_put(memo.system_cache, sys_key, now, built_sys)
@@ -700,17 +713,21 @@ def _build_shared_subscribe_payload(
             memo.catalog_cache[base_cat_key] = base_catalog
         catalog_override = tailor_catalog_for_coordinator(hass, base_catalog, target)
 
-    return build_studio_state_payload(
-        hass,
-        target,
-        include_catalog=include_catalog,
-        include_logs=include_logs,
-        skip_sections=skip_set,
-        online_by_sub=online_by_sub,
-        lookups_by_sub=lookups_by_sub,
-        system_section_override=sys_section,
-        presence_grid_override=presence_grid,
-        catalog_override=catalog_override,
+    return get_query_bus(hass).query(
+        "studio_state",
+        {
+            "coordinator": target,
+            "include_catalog": include_catalog,
+            "include_logs": include_logs,
+            "skip_sections": skip_set,
+            "online_by_sub": online_by_sub,
+            "lookups_by_sub": lookups_by_sub,
+            "system_section_override": sys_section,
+            "presence_grid_override": presence_grid,
+            "catalog_override": catalog_override,
+            "survey_subentry_id": survey_subentry_id,
+        },
+        actor=eff_actor,
     )
 
 
@@ -718,9 +735,11 @@ def _sync_subscribed_coordinators(
     hass: HomeAssistant,
     coord_unsubs: dict[int, Any],
     schedule_push: Callable[[], None],
+    *,
+    actor: ActorContext = DEFAULT_STUDIO_ACTOR,
 ) -> bool:
-    """Reconcile coordinator listeners in `coord_unsubs`, returning True when roster changed."""
-    current = list(iter_coordinators(hass))
+    """Reconcile site-scoped coordinator listeners in `coord_unsubs`, returning True on roster change."""
+    current = _scoped_subscribe_coordinators(hass, actor)
     current_ids = {id(c) for c in current}
     changed = False
     for cid in list(coord_unsubs):
@@ -754,15 +773,19 @@ def _rebind_subscribed_entity_states(
     sub_id: str | None,
     state_unsub: list[Any],
     schedule_push: Callable[[], None],
+    *,
+    actor: ActorContext = DEFAULT_STUDIO_ACTOR,
 ) -> None:
-    """Rebind `async_track_state_change_event` across watched Device entities."""
+    """Rebind `async_track_state_change_event` across watched site-scoped Device entities."""
     if callable(state_unsub[0]):
         state_unsub[0]()
         state_unsub[0] = None
     target = resolve_target_coordinator(hass, sub_id) if sub_id else None
+    if target is not None and not actor_allows_site(actor, target.site_id):
+        target = None
     entity_ids = sorted({
         e.entity_id
-        for c in iter_coordinators(hass)
+        for c in _scoped_subscribe_coordinators(hass, actor)
         for e in device_entities(hass, c.esphome_device_id)
         if (
             (target is not None and c is target)
@@ -887,6 +910,8 @@ def _attach_subscription_listeners(
     schedule_push: Callable[[], None],
     registry_changed: Callable[[Any], None],
     unsubs: list[Any],
+    *,
+    actor: ActorContext = DEFAULT_STUDIO_ACTOR,
 ) -> None:
     """Attach occupancy, Studio subscriber, optional 4 Hz BLE survey, and registry listeners."""
     ble_fabric = get_ble_fabric(hass)
@@ -895,7 +920,7 @@ def _attach_subscription_listeners(
     if survey_sub_id:
         unsubs.extend(
             _register_ble_survey_listener(
-                hass, connection, msg_id, survey_sub_id, ble_fabric
+                hass, connection, msg_id, survey_sub_id, ble_fabric, actor=actor
             )
         )
 
@@ -952,6 +977,78 @@ def _parse_subscribe_initial_skip(
     return clean_skip_init, init_skip, want_init_catalog
 
 
+def _scoped_subscribe_coordinators(
+    hass: HomeAssistant, actor: ActorContext
+) -> list[LatterCoordinator]:
+    return [
+        c for c in iter_coordinators(hass) if actor_allows_site(actor, c.site_id)
+    ]
+
+
+def _resolve_live_subscribe_targets(
+    hass: HomeAssistant,
+    actor: ActorContext,
+    sub_id: str | None,
+    survey_sub_id: str,
+) -> tuple[list[LatterCoordinator], LatterCoordinator | None, str]:
+    """Return `(scoped_coords, target, survey_sub_id)` filtered to `actor.site_scope`."""
+    all_coords = _scoped_subscribe_coordinators(hass, actor)
+    target = resolve_target_coordinator(hass, sub_id)
+    if target is not None and not actor_allows_site(actor, target.site_id):
+        target = None
+    eff_survey_sub_id = survey_sub_id
+    if eff_survey_sub_id:
+        survey_coord = resolve_target_coordinator(hass, eff_survey_sub_id)
+        if survey_coord is not None and not actor_allows_site(
+            actor, survey_coord.site_id
+        ):
+            eff_survey_sub_id = ""
+    return all_coords, target, eff_survey_sub_id
+
+
+def _dispatch_live_subscribe_push(
+    hass: HomeAssistant,
+    connection: ActiveConnection,
+    msg_id: int,
+    target: LatterCoordinator | None,
+    *,
+    all_coords: list[LatterCoordinator],
+    snap: SubscriptionTokenSnapshot,
+    memo: _SharedSystemMemo,
+    include_catalog: bool,
+    include_logs: bool,
+    skip_sections: Collection[str],
+    online_by_sub: Mapping[str, bool],
+    lookups_by_sub: Mapping[str, Any],
+    survey_subentry_id: str,
+    actor: ActorContext,
+    section_gate: SectionHashGate,
+    token_gate: SectionTokenGate,
+) -> None:
+    """Build, hash-filter, commit, and emit a debounced subscription push safely."""
+    try:
+        payload = _build_shared_subscribe_payload(
+            hass,
+            target,
+            all_coords=all_coords,
+            snap=snap,
+            memo=memo,
+            include_catalog=include_catalog,
+            include_logs=include_logs,
+            skip_sections=skip_sections,
+            online_by_sub=online_by_sub,
+            lookups_by_sub=lookups_by_sub,
+            survey_subentry_id=survey_subentry_id,
+            actor=actor,
+        )
+    except StudioCommandError:
+        return
+    section_gate.filter_sections(payload, keys=HASH_GATED_SECTIONS)
+    section_gate.filter_live_key(payload, "area_presence_grid")
+    token_gate.commit(snap, skip_sections)
+    connection.send_message(event_message(msg_id, payload))
+
+
 @require_admin
 @websocket_command({
     vol.Required("type"): "latter/system/subscribe",
@@ -973,6 +1070,7 @@ async def ws_handle_subscribe(
     """Subscribe to live Latter Studio state and scoped 4 Hz BLE survey updates."""
     if not _check_studio_rev(connection, msg):
         return
+    actor = _actor_from_ws_connection(connection, msg)
     sub_id = msg.get("subentry_id")
     survey_sub_id = str(msg.get("survey_subentry_id") or "").strip()
     include_logs = bool(msg.get("include_logs", False))
@@ -996,24 +1094,29 @@ async def ws_handle_subscribe(
     )
     section_gate = SectionHashGate()
 
-    init_coords = list(iter_coordinators(hass))
+    init_coords = _scoped_subscribe_coordinators(hass, actor)
     init_target = resolve_target_coordinator(hass, sub_id)
     init_snap, init_online, init_lookups = _capture_token_snapshot(
         hass, init_coords, init_target, memo=memo
     )
-    initial_payload = _build_shared_subscribe_payload(
-        hass,
-        init_target,
-        all_coords=init_coords,
-        snap=init_snap,
-        memo=memo,
-        include_catalog=want_init_catalog,
-        include_logs=include_logs,
-        skip_sections=init_skip,
-        online_by_sub=init_online,
-        lookups_by_sub=init_lookups,
-        survey_subentry_id=survey_sub_id,
-    )
+    try:
+        initial_payload = _build_shared_subscribe_payload(
+            hass,
+            init_target,
+            all_coords=init_coords,
+            snap=init_snap,
+            memo=memo,
+            include_catalog=want_init_catalog,
+            include_logs=include_logs,
+            skip_sections=init_skip,
+            online_by_sub=init_online,
+            lookups_by_sub=init_lookups,
+            survey_subentry_id=survey_sub_id,
+            actor=actor,
+        )
+    except StudioCommandError as err:
+        connection.send_error(msg["id"], err.code, str(err))
+        return
     token_gate.record_initial(
         init_snap, initial_payload, skipped_initial=clean_skip_init
     )
@@ -1027,10 +1130,15 @@ async def ws_handle_subscribe(
     @callback
     def _push_now(_now: Any = None) -> None:
         debounce_cancel[0] = None
-        if _sync_subscribed_coordinators(hass, coord_unsubs, _schedule_push):
-            _rebind_subscribed_entity_states(hass, sub_id, state_unsub, _schedule_push)
-        all_coords = list(iter_coordinators(hass))
-        target = resolve_target_coordinator(hass, sub_id)
+        if _sync_subscribed_coordinators(
+            hass, coord_unsubs, _schedule_push, actor=actor
+        ):
+            _rebind_subscribed_entity_states(
+                hass, sub_id, state_unsub, _schedule_push, actor=actor
+            )
+        all_coords, target, eff_survey_sub_id = _resolve_live_subscribe_targets(
+            hass, actor, sub_id, survey_sub_id
+        )
         snap, online_by_sub, lookups_by_sub = _capture_token_snapshot(
             hass, all_coords, target, memo=memo
         )
@@ -1041,8 +1149,10 @@ async def ws_handle_subscribe(
             last_vol_ov_sig[0] = snap.volume_overrides_sig
             catalog_gate.mark_dirty()
         skip = token_gate.compute_skip_sections(snap)
-        payload = _build_shared_subscribe_payload(
+        _dispatch_live_subscribe_push(
             hass,
+            connection,
+            msg["id"],
             target,
             all_coords=all_coords,
             snap=snap,
@@ -1052,12 +1162,11 @@ async def ws_handle_subscribe(
             skip_sections=skip,
             online_by_sub=online_by_sub,
             lookups_by_sub=lookups_by_sub,
-            survey_subentry_id=survey_sub_id,
+            survey_subentry_id=eff_survey_sub_id,
+            actor=actor,
+            section_gate=section_gate,
+            token_gate=token_gate,
         )
-        section_gate.filter_sections(payload, keys=HASH_GATED_SECTIONS)
-        section_gate.filter_live_key(payload, "area_presence_grid")
-        token_gate.commit(snap, skip)
-        connection.send_message(event_message(msg["id"], payload))
 
     @callback
     def _schedule_push() -> None:
@@ -1069,11 +1178,15 @@ async def ws_handle_subscribe(
 
     @callback
     def _track_coordinators() -> None:
-        _sync_subscribed_coordinators(hass, coord_unsubs, _schedule_push)
+        _sync_subscribed_coordinators(
+            hass, coord_unsubs, _schedule_push, actor=actor
+        )
 
     @callback
     def _track_device_states() -> None:
-        _rebind_subscribed_entity_states(hass, sub_id, state_unsub, _schedule_push)
+        _rebind_subscribed_entity_states(
+            hass, sub_id, state_unsub, _schedule_push, actor=actor
+        )
 
     @callback
     def _track_illuminance_states() -> None:
@@ -1113,7 +1226,14 @@ async def ws_handle_subscribe(
     _track_device_states()
     _track_illuminance_states()
     _attach_subscription_listeners(
-        hass, connection, msg["id"], survey_sub_id, _schedule_push, _registry_changed, unsubs
+        hass,
+        connection,
+        msg["id"],
+        survey_sub_id,
+        _schedule_push,
+        _registry_changed,
+        unsubs,
+        actor=actor,
     )
 
     connection.subscriptions[msg["id"]] = _bind_subscription_cleanup(
@@ -1156,8 +1276,8 @@ async def _async_handle_ws_command_impl(
             cmd,
             body,
             scope=scope,
-            subentry_id=msg.get("subentry_id"),
-            coordinator=selected,
+            subentry_id=msg.get("subentry_id") if scope == "device" else None,
+            coordinator=selected if scope == "device" else None,
             actor=actor,
         )
     except StudioCommandError as err:
@@ -1177,22 +1297,24 @@ async def _async_handle_ws_command_impl(
     skip_sections = _command_response_skip_sections(cmd, body)
     if post_selected is not selected:
         skip_sections = skip_sections - {"device_photo_previews"}
-    connection.send_result(
-        msg["id"],
-        {
-            **build_studio_state_payload(
-                hass,
-                post_selected,
-                include_catalog=False,
-                include_logs=(cmd == "clear_internal_logs"),
-                skip_sections=skip_sections,
-                survey_subentry_id=(
+    try:
+        state_payload = get_query_bus(hass).query(
+            "studio_state",
+            {
+                "coordinator": post_selected,
+                "include_catalog": False,
+                "include_logs": (cmd == "clear_internal_logs"),
+                "skip_sections": skip_sections,
+                "survey_subentry_id": (
                     None if cmd == "set_ble_scanner_offset" else ""
                 ),
-            ),
-            **extra,
-        },
-    )
+            },
+            actor=actor,
+        )
+    except StudioCommandError as err:
+        connection.send_error(msg["id"], err.code, str(err))
+        return
+    connection.send_result(msg["id"], {**state_payload, **extra})
 
 
 @require_admin
@@ -1307,13 +1429,24 @@ async def ws_handle_system_import(
     payload: dict[str, Any] = {"bundle": msg["bundle"]}
     if msg.get("expected_config_rev") is not None:
         payload["expected_config_rev"] = msg["expected_config_rev"]
+    actor = _actor_from_ws_connection(connection, msg)
     try:
         extra = await async_execute_studio_command(
             hass,
             "import_system_backup",
             payload,
             scope="system",
-            actor=_actor_from_ws_connection(connection, msg),
+            actor=actor,
+        )
+        state_payload = get_query_bus(hass).query(
+            "studio_state",
+            {
+                "subentry_id": msg.get("subentry_id"),
+                "include_catalog": False,
+                "skip_sections": _RESTORE_OR_RESET_SKIP_SECTIONS,
+                "survey_subentry_id": "",
+            },
+            actor=actor,
         )
     except StudioCommandError as err:
         connection.send_error(msg["id"], err.code, str(err))
@@ -1321,13 +1454,7 @@ async def ws_handle_system_import(
     connection.send_result(
         msg["id"],
         {
-            **build_studio_state_payload(
-                hass,
-                resolve_target_coordinator(hass, msg.get("subentry_id")),
-                include_catalog=False,
-                skip_sections=_RESTORE_OR_RESET_SKIP_SECTIONS,
-                survey_subentry_id="",
-            ),
+            **state_payload,
             "restore_summary": extra.get("restore_summary"),
             "per_device_outcomes": extra.get("per_device_outcomes", []),
         },
@@ -1352,6 +1479,7 @@ async def ws_handle_device_import(
     payload: dict[str, Any] = {"bundle": msg["bundle"]}
     if msg.get("expected_config_rev") is not None:
         payload["expected_config_rev"] = msg["expected_config_rev"]
+    actor = _actor_from_ws_connection(connection, msg)
     try:
         extra = await async_execute_studio_command(
             hass,
@@ -1359,7 +1487,17 @@ async def ws_handle_device_import(
             payload,
             scope="device",
             subentry_id=msg["subentry_id"],
-            actor=_actor_from_ws_connection(connection, msg),
+            actor=actor,
+        )
+        state_payload = get_query_bus(hass).query(
+            "studio_state",
+            {
+                "subentry_id": msg["subentry_id"],
+                "include_catalog": False,
+                "skip_sections": _RESTORE_OR_RESET_SKIP_SECTIONS,
+                "survey_subentry_id": "",
+            },
+            actor=actor,
         )
     except StudioCommandError as err:
         connection.send_error(msg["id"], err.code, str(err))
@@ -1367,13 +1505,7 @@ async def ws_handle_device_import(
     connection.send_result(
         msg["id"],
         {
-            **build_studio_state_payload(
-                hass,
-                resolve_target_coordinator(hass, msg["subentry_id"]),
-                include_catalog=False,
-                skip_sections=_RESTORE_OR_RESET_SKIP_SECTIONS,
-                survey_subentry_id="",
-            ),
+            **state_payload,
             "restore_summary": extra.get("restore_summary"),
             "per_device_outcomes": extra.get("per_device_outcomes", []),
         },
@@ -1402,6 +1534,7 @@ async def ws_handle_device_reset(
     }
     if msg.get("expected_config_rev") is not None:
         payload["expected_config_rev"] = msg["expected_config_rev"]
+    actor = _actor_from_ws_connection(connection, msg)
     try:
         await async_execute_studio_command(
             hass,
@@ -1409,21 +1542,22 @@ async def ws_handle_device_reset(
             payload,
             scope="device",
             subentry_id=msg["subentry_id"],
-            actor=_actor_from_ws_connection(connection, msg),
+            actor=actor,
+        )
+        state_payload = get_query_bus(hass).query(
+            "studio_state",
+            {
+                "subentry_id": msg["subentry_id"],
+                "include_catalog": False,
+                "skip_sections": _RESTORE_OR_RESET_SKIP_SECTIONS,
+                "survey_subentry_id": "",
+            },
+            actor=actor,
         )
     except StudioCommandError as err:
         connection.send_error(msg["id"], err.code, str(err))
         return
-    connection.send_result(
-        msg["id"],
-        build_studio_state_payload(
-            hass,
-            resolve_target_coordinator(hass, msg["subentry_id"]),
-            include_catalog=False,
-            skip_sections=_RESTORE_OR_RESET_SKIP_SECTIONS,
-            survey_subentry_id="",
-        ),
-    )
+    connection.send_result(msg["id"], state_payload)
 
 
 @callback

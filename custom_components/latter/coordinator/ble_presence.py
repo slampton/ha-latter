@@ -225,6 +225,7 @@ class CoordinatorPresence:
         self.last_esp_area: str = ""
         self.last_latter_area: str = ""
         self.cached_effective_ble_category: str | None = None
+        self.cached_ble_model: tuple[str, str, float, str] | None = None
         self.last_area_filter: str = "scene"
         self.last_area_page: int = 1
         self.on_area_changed_push_slots: Callable[[Any], Any] | None = None
@@ -880,6 +881,7 @@ class CoordinatorPresence:
     @callback
     def cleanup(self) -> None:
         """Stop BLE tracking and cancel all Area/dwell listeners on unload."""
+        self.cached_ble_model = None
         self.area_follow.cancel()
         self.cancel_media_handoff_dwell()
         self.replace_area_debounce_unsub(None)

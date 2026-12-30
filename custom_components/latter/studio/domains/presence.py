@@ -10,7 +10,6 @@ import math
 import re
 import time
 from typing import Any, Final
-from weakref import WeakKeyDictionary
 
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import (
@@ -109,7 +108,6 @@ _SPARSE_POS_MEAN_CUTOFF: Final = 12
 _MIN_POS_MEAN_SAMPLES: Final = 4
 _IBEACON_PREFIX: Final = "ibeacon:"
 
-_BLE_MODEL_CACHE: WeakKeyDictionary[Any, tuple[str, str, float, str]] = WeakKeyDictionary()
 _BLE_MODEL_TTL_CONCRETE_S: Final = 60.0
 _BLE_MODEL_TTL_FALLBACK_S: Final = 5.0
 _BLE_GENERIC_MODEL_LABELS: Final[frozenset[str]] = frozenset(
@@ -125,14 +123,14 @@ _BLE_GENERIC_MODEL_LABELS: Final[frozenset[str]] = frozenset(
 def _cached_ble_target_model(
     hass: HomeAssistant, coord: LatterCoordinator, target_addr: str
 ) -> str:
-    """Return cached BLE tag model label, avoiding redundant full Bluetooth scanner scans."""
+    """Return cached BLE tag model label on `coord.presence`, avoiding redundant BT scans."""
     cur_mac = ""
     if "." in target_addr:
         st = hass.states.get(target_addr)
         if st is not None:
             cur_mac = str(st.attributes.get("current_address") or "").strip().upper()
     now_mono = time.monotonic()
-    cached = _BLE_MODEL_CACHE.get(coord)
+    cached = coord.presence.cached_ble_model
     if (
         cached is not None
         and cached[0] == target_addr
@@ -146,10 +144,7 @@ def _cached_ble_target_model(
         if label in _BLE_GENERIC_MODEL_LABELS
         else _BLE_MODEL_TTL_CONCRETE_S
     )
-    try:
-        _BLE_MODEL_CACHE[coord] = (target_addr, cur_mac, now_mono + ttl, label)
-    except TypeError:
-        pass
+    coord.presence.cached_ble_model = (target_addr, cur_mac, now_mono + ttl, label)
     return label
 
 
@@ -893,6 +888,8 @@ async def _cmd_add_ble_device(
     extra: dict[str, Any],
     _actor: ActorContext = DEFAULT_STUDIO_ACTOR,
 ) -> None:
+    async with get_system_config_lock(hass):
+        check_expected_system_rev_locked(hass, body)
     system_entries = hass.config_entries.async_entries(DOMAIN)
     if not system_entries:
         raise StudioCommandError("not_found", "Latter System entry is not set up")

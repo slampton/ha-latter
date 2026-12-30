@@ -11,13 +11,13 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 
-from .audit_log import peek_audit_store
+from .audit_log import iter_audit_stores
 from .coordinator import LatterCoordinator, resolve_coordinator
 from .hub_registry import LatterSystemHub, get_latter_system
 from .media.ma_backend import probe_ma_capabilities
 from .presence.ble_registry import get_all_scanners_diagnostic_map
 from .protocol_codec import get_proto_truncation_stats
-from .site_runtime import get_site_runtime
+from .site_runtime import get_site_runtime, iter_site_runtimes
 
 REDACTED = "**REDACTED**"
 
@@ -220,6 +220,16 @@ async def async_get_config_entry_diagnostics(
         }
 
     site = get_site_runtime(hass)
+    merged_truncs: dict[str, int] = {}
+    for s_rt in iter_site_runtimes(hass):
+        for tk, tv in get_proto_truncation_stats(tracker=s_rt.proto_truncations).items():
+            merged_truncs[tk] = merged_truncs.get(tk, 0) + tv
+    all_audit_entries = [
+        rec
+        for store in iter_audit_stores(hass)
+        for rec in store.entries(limit=50)
+    ]
+    all_audit_entries.sort(key=lambda r: r.get("ts") or "")
     payload: dict[str, Any] = {
         "entry": {
             "title": entry.title,
@@ -229,16 +239,10 @@ async def async_get_config_entry_diagnostics(
             "subentry_count": len(entry.subentries),
         },
         "system_config": dict(sys_obj.config),
-        "proto_truncated_records": get_proto_truncation_stats(
-            tracker=site.proto_truncations
-        ),
+        "proto_truncated_records": merged_truncs,
         "media_budget": site.media_budget.snapshot(),
         "ma_capabilities": probe_ma_capabilities(hass).as_dict(),
-        "security_audit_log": (
-            audit_store.entries(limit=50)
-            if (audit_store := peek_audit_store(hass)) is not None
-            else []
-        ),
+        "security_audit_log": all_audit_entries[-50:],
         "ble_scanners": get_all_scanners_diagnostic_map(hass),
         "devices": {
             sub_id: _build_coordinator_diagnostics(coord)

@@ -873,12 +873,17 @@ def reset_subentry_data(
     return out
 
 
+class DeviceResetConflictError(ValueError):
+    """Raised when `expected_rev` mismatches the live Device revision under `config_lock`."""
+
+
 async def async_reset_device(
     hass: HomeAssistant,
     coordinator: LatterCoordinator,
     *,
     device_settings: bool = True,
     latter_options: bool = True,
+    expected_rev: int | None = None,
 ) -> None:
     """Reset a Latter Device's on-device NVS preferences and/or Home Assistant Latter options."""
     error_key = reset_flags_error(
@@ -908,38 +913,53 @@ async def async_reset_device(
                 },
             )
 
-    if latter_options:
+    async with coordinator.config_lock:
+        if (
+            expected_rev is not None
+            and int(expected_rev) != coordinator.prefs.device_config_rev
+        ):
+            raise DeviceResetConflictError(
+                "Settings changed in another session; refreshed latest state."
+            )
+        if latter_options:
 
-        def _build_reset_data(current: dict[str, Any]) -> dict[str, Any]:
-            if coordinator.is_ble_tag:
-                defaults = ble_tag_option_defaults(
-                    coordinator.device_slug,
-                    str(current.get(CONF_BLE_TARGET_ADDRESS) or ""),
-                )
-                identity_keys = BLE_TAG_IDENTITY_KEYS
-            else:
-                defaults = device_option_defaults(
-                    hass,
-                    get_bound_esphome_device(hass, coordinator.esphome_device_id),
-                    coordinator.hardware_manifest,
-                )
-                identity_keys = DEVICE_IDENTITY_KEYS
-            return reset_subentry_data(current, defaults, identity_keys)
+            def _build_reset_data(current: dict[str, Any]) -> dict[str, Any]:
+                if coordinator.is_ble_tag:
+                    defaults = ble_tag_option_defaults(
+                        coordinator.device_slug,
+                        str(current.get(CONF_BLE_TARGET_ADDRESS) or ""),
+                    )
+                    identity_keys = BLE_TAG_IDENTITY_KEYS
+                else:
+                    defaults = device_option_defaults(
+                        hass,
+                        get_bound_esphome_device(hass, coordinator.esphome_device_id),
+                        coordinator.hardware_manifest,
+                    )
+                    identity_keys = DEVICE_IDENTITY_KEYS
+                return reset_subentry_data(current, defaults, identity_keys)
 
-        await coordinator.async_mutate_device_config(
-            _build_reset_data, apply_options=True
-        )
-        _LOGGER.info("Reset the Latter options of '%s' to defaults", coordinator.device_slug)
-    elif device_settings and not coordinator.is_ble_tag:
+            await coordinator.prefs.async_mutate_device_config_locked(
+                _build_reset_data, apply_options=True
+            )
+            _LOGGER.info(
+                "Reset the Latter options of '%s' to defaults",
+                coordinator.device_slug,
+            )
+        elif device_settings and not coordinator.is_ble_tag:
 
-        def _strip_device_prefs(current: dict[str, Any]) -> dict[str, Any] | None:
-            stripped = {
-                k: v for k, v in current.items() if k not in DEVICE_PREF_KEYS
-            }
-            return stripped if stripped != current else None
+            def _strip_device_prefs(
+                current: dict[str, Any],
+            ) -> dict[str, Any] | None:
+                stripped = {
+                    k: v for k, v in current.items() if k not in DEVICE_PREF_KEYS
+                }
+                return stripped if stripped != current else None
 
-        if await coordinator.async_mutate_device_config(_strip_device_prefs):
-            coordinator.async_notify_listeners()
+            if await coordinator.prefs.async_mutate_device_config_locked(
+                _strip_device_prefs
+            ):
+                coordinator.async_notify_listeners()
 
     if reset_action is not None:
         try:

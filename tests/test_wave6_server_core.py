@@ -431,7 +431,7 @@ async def test_favorite_rollback_lyrics_singleflight_and_dynamic_bio_format(
     assert coord.media.favorite_overrides == {}
 
     # Lyrics singleflight deduplicates concurrent misses
-    lyrics_mod.clear_lyrics_cache()
+    lyrics_mod.clear_lyrics_cache(hass)
     fetch_calls = 0
 
     async def _slow_get_lyrics(_hass: Any, _item: Any) -> str:
@@ -459,11 +459,13 @@ async def test_favorite_rollback_lyrics_singleflight_and_dynamic_bio_format(
     assert r1[1] is True and r2[1] is True
 
     # Dynamic Format injection does not leak across speakers
-    lyrics_mod.clear_lyrics_cache()
+    lyrics_mod.clear_lyrics_cache(hass)
     lyrics_mod._format_and_cache_bio_lines(
-        "time|pink floyd|dsotm", ("Artist bio", "", 1973, "", "FLAC 24/96")
+        hass,
+        "time|pink floyd|dsotm",
+        ("Artist bio", "", 1973, "", "FLAC 24/96"),
     )
-    cached = lyrics_mod.cache_get("time|pink floyd|dsotm")
+    cached = lyrics_mod.cache_get(hass, "time|pink floyd|dsotm")
     assert cached is not None
     assert not any(ln.startswith("Format: ") for ln in cached["bio"])
 

@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Mapping
+import contextlib
+import copy
 import re
 import secrets
 from typing import Any, Final
@@ -67,6 +69,13 @@ _MAC_RE: Final = re.compile(r"^(?:[0-9a-fA-F]{2}[:\-]){5}[0-9a-fA-F]{2}$|^[0-9a-
 
 class BackupConflictError(ValueError):
     """Raised when `expected_config_rev` mismatches the live revision during backup restore."""
+
+
+def normalize_backup_site_id(raw: Any) -> str:
+    """Normalize a backup `site_id` value into a safe lowercase identifier."""
+    raw_site = str(raw).strip().lower()
+    clean_site = re.sub(r"[^a-z0-9_-]+", "_", raw_site).strip("_-")[:_MAX_SITE_ID_LEN]
+    return clean_site or DEFAULT_SITE_ID
 
 
 def _normalize_mac(raw: str) -> str:
@@ -238,12 +247,23 @@ def _build_restored_device_config(
             merged.pop(nullable_ble_key, None)
 
     if CONF_SITE_ID in cfg_copy and cfg_copy[CONF_SITE_ID] is not None:
-        raw_site = str(cfg_copy[CONF_SITE_ID]).strip().lower()
-        clean_site = re.sub(r"[^a-z0-9_-]+", "_", raw_site).strip("_-")[:_MAX_SITE_ID_LEN]
-        merged[CONF_SITE_ID] = clean_site or DEFAULT_SITE_ID
+        merged[CONF_SITE_ID] = normalize_backup_site_id(cfg_copy[CONF_SITE_ID])
     if preserve_slug:
         merged[CONF_DEVICE_SLUG] = coord.device_slug
     return merged
+
+
+def _extract_snapshot_device_config(
+    dev_snap: Mapping[str, Any], *, label: str = ""
+) -> dict[str, Any]:
+    """Return validated `device_config` dict from a backup snapshot, raising `ValueError` if malformed."""
+    raw_cfg = dev_snap.get("device_config")
+    if raw_cfg is None:
+        return {}
+    if not isinstance(raw_cfg, Mapping):
+        prefix = f"Backup bundle device '{label}'" if label else "Backup bundle device"
+        raise ValueError(f"{prefix} 'device_config' must be an object")
+    return dict(raw_cfg)
 
 
 async def _async_apply_device_snapshot_locked(
@@ -254,7 +274,7 @@ async def _async_apply_device_snapshot_locked(
     preserve_slug: bool = True,
 ) -> None:
     """Restore a pre-validated device snapshot assuming caller already holds `coord.config_lock`."""
-    incoming_cfg = dict(dev_snap.get("device_config") or {})
+    incoming_cfg = _extract_snapshot_device_config(dev_snap)
     await coord.prefs.async_mutate_device_config_locked(
         lambda _cur: _build_restored_device_config(
             coord, incoming_cfg, preserve_slug=preserve_slug
@@ -281,7 +301,7 @@ async def _async_apply_device_snapshot_to_coordinator(
     preserve_slug: bool = True,
     expected_device_rev: int | None = None,
 ) -> None:
-    """Restore a pre-validated device snapshot onto a target `LatterCoordinator`."""
+    """Restore a pre-validated device snapshot onto `coord` under `config_lock` with rollback."""
     async with coord.config_lock:
         if expected_device_rev is not None and int(expected_device_rev) != int(
             coord.prefs.device_config_rev
@@ -289,9 +309,21 @@ async def _async_apply_device_snapshot_to_coordinator(
             raise BackupConflictError(
                 "Settings changed in another session; refreshed latest state."
             )
-        await _async_apply_device_snapshot_locked(
-            hass, coord, dev_snap, preserve_slug=preserve_slug
+        _build_restored_device_config(
+            coord,
+            _extract_snapshot_device_config(dev_snap),
+            preserve_slug=preserve_slug,
         )
+        prev_snap = coord.prefs.capture_rollback_snapshot()
+        try:
+            await _async_apply_device_snapshot_locked(
+                hass, coord, dev_snap, preserve_slug=preserve_slug
+            )
+        except Exception:
+            await coord.prefs.async_restore_rollback_snapshot_locked(
+                prev_snap, sync_ble=True
+            )
+            raise
 
 
 def _preclean_system_global_config(global_cfg_in: dict[str, Any]) -> dict[str, Any]:
@@ -308,36 +340,39 @@ def _preclean_system_global_config(global_cfg_in: dict[str, Any]) -> dict[str, A
         raise ValueError(str(err)) from err
 
 
-async def _async_commit_system_global_config(
+async def _async_commit_system_global_config_locked(
     hass: HomeAssistant,
     sanitized_sys: dict[str, Any] | None,
-    *,
-    expected_system_rev: int | None = None,
 ) -> None:
-    """Phase 2 atomic persistence of pre-cleaned System `global_config` with rev guard."""
-    async with get_system_config_lock(hass):
-        if expected_system_rev is not None and int(
-            expected_system_rev
-        ) != get_system_config_rev(hass):
-            raise BackupConflictError(
-                "Settings changed in another session; refreshed latest state."
-            )
-        if sanitized_sys is None:
-            return
-        domain_data = get_domain_data(hass)
-        global_cfg = domain_data.global_config
-        for k in GLOBAL_CONFIG_KEYS:
-            if k != CONF_SECURITY_PIN_HASH and k in sanitized_sys:
-                global_cfg[k] = sanitized_sys[k]
-        global_cfg[CONF_SYSTEM_CONFIG_REV] = get_system_config_rev(hass) + 1
-        domain_data.device_groups_cache = None
-        if (sys_obj := get_latter_system(hass)) is not None:
-            sys_obj.config = global_cfg
-        if domain_data.global_store is not None:
-            await domain_data.global_store.async_save(global_cfg)
-    mark_studio_ble_dirty(hass)
+    """Phase 2 persistence of pre-cleaned System `global_config` assuming caller holds `system_config_lock`."""
+    if sanitized_sys is None:
+        return
+    domain_data = get_domain_data(hass)
+    global_cfg = domain_data.global_config
+    for k in GLOBAL_CONFIG_KEYS:
+        if k != CONF_SECURITY_PIN_HASH and k in sanitized_sys:
+            global_cfg[k] = sanitized_sys[k]
+    global_cfg[CONF_SYSTEM_CONFIG_REV] = get_system_config_rev(hass) + 1
+    domain_data.device_groups_cache = None
     if (sys_obj := get_latter_system(hass)) is not None:
-        sys_obj.bind_feed_listeners()
+        sys_obj.config = global_cfg
+    if domain_data.global_store is not None:
+        await domain_data.global_store.async_save(global_cfg)
+
+
+async def _async_rollback_system_global_config_locked(
+    hass: HomeAssistant, prev_global_cfg: dict[str, Any]
+) -> None:
+    """Restore `global_config` in memory and on disk assuming caller holds `system_config_lock`."""
+    domain_data = get_domain_data(hass)
+    domain_data.global_config.clear()
+    domain_data.global_config.update(prev_global_cfg)
+    domain_data.device_groups_cache = None
+    if (sys_obj := get_latter_system(hass)) is not None:
+        sys_obj.config = domain_data.global_config
+    if domain_data.global_store is not None:
+        with contextlib.suppress(Exception):
+            await domain_data.global_store.async_save(domain_data.global_config)
 
 
 def _index_backup_device_snapshots(
@@ -355,6 +390,7 @@ def _index_backup_device_snapshots(
         bkey = str(raw_key)
         if not isinstance(snap, dict):
             raise ValueError(f"Backup bundle device entry '{bkey}' must be an object")
+        _extract_snapshot_device_config(snap, label=bkey)
         uid = str(snap.get("unique_id") or "").strip()
         mac = _normalize_mac(str(snap.get("mac") or ""))
         if not mac and bkey.startswith("mac:"):
@@ -469,6 +505,125 @@ def _validate_system_bundle_phase1(
     return sanitized_sys, planned_devices, skipped_outcomes
 
 
+async def _async_restore_system_bundle(
+    hass: HomeAssistant,
+    bundle: dict[str, Any],
+    coordinators: list[Any],
+    *,
+    expected_system_rev: int | None = None,
+    expected_device_revs: Mapping[str, int] | None = None,
+) -> dict[str, Any]:
+    """Acquire `system_config_lock` + sorted target `config_lock`s, validate, commit, or rollback."""
+    ordered_input = sorted(coordinators, key=lambda c: str(c.subentry_id))
+    has_photo_keys = any(
+        k in bundle
+        for k in ("photo_collections", "photo_metadata", "preset_collections")
+    )
+    async with contextlib.AsyncExitStack() as stack:
+        await stack.enter_async_context(get_system_config_lock(hass))
+        for coord in ordered_input:
+            await stack.enter_async_context(coord.config_lock)
+
+        if expected_system_rev is not None and int(
+            expected_system_rev
+        ) != get_system_config_rev(hass):
+            raise BackupConflictError(
+                "Settings changed in another session; refreshed latest state."
+            )
+        sanitized_sys, planned_devices, tail_outcomes = _validate_system_bundle_phase1(
+            hass,
+            bundle,
+            ordered_input,
+            expected_device_revs=expected_device_revs,
+        )
+
+        prev_global_cfg = copy.deepcopy(get_domain_data(hass).global_config)
+        prev_photo_meta = (
+            export_photo_library_metadata(hass) if has_photo_keys else None
+        )
+        coord_rollbacks = [
+            (coord, coord.prefs.capture_rollback_snapshot())
+            for coord, _snap, _bkey, _mby in planned_devices
+        ]
+        mutated_global = False
+        mutated_photos = False
+        mutated_coords: list[tuple[Any, dict[str, Any]]] = []
+        try:
+            if sanitized_sys is not None:
+                mutated_global = True
+                await _async_commit_system_global_config_locked(hass, sanitized_sys)
+            if has_photo_keys:
+                mutated_photos = True
+                await hass.async_add_executor_job(
+                    restore_photo_library_metadata,
+                    hass,
+                    bundle.get("photo_collections"),
+                    bundle.get("photo_metadata"),
+                    bundle.get("preset_collections"),
+                )
+            for (coord, snap, _bkey, _mby), (_rc, prev_snap) in zip(
+                planned_devices, coord_rollbacks, strict=True
+            ):
+                mutated_coords.append((coord, prev_snap))
+                await _async_apply_device_snapshot_locked(
+                    hass, coord, snap, preserve_slug=True
+                )
+        except Exception:
+            for prev_coord, prev_snap in reversed(mutated_coords):
+                await prev_coord.prefs.async_restore_rollback_snapshot_locked(
+                    prev_snap, sync_ble=True
+                )
+            if mutated_photos and prev_photo_meta is not None:
+                with contextlib.suppress(Exception):
+                    await hass.async_add_executor_job(
+                        restore_photo_library_metadata,
+                        hass,
+                        prev_photo_meta.get("photo_collections"),
+                        prev_photo_meta.get("photo_metadata"),
+                        prev_photo_meta.get("preset_collections"),
+                    )
+            if mutated_global:
+                await _async_rollback_system_global_config_locked(
+                    hass, prev_global_cfg
+                )
+            raise
+
+    restored_outcomes = [
+        {
+            "subentry_id": coord.subentry_id,
+            "device_slug": coord.device_slug,
+            "backup_key": bkey,
+            "matched_by": matched_by,
+            "status": "restored",
+        }
+        for coord, _snap, bkey, matched_by in planned_devices
+    ]
+    mark_studio_ble_dirty(hass)
+    sys_obj = get_latter_system(hass)
+    if sys_obj is not None:
+        sys_obj.bind_feed_listeners()
+        await sys_obj.async_refresh_weather_forecast(coalesce=False)
+        await sys_obj.async_refresh_calendar_agenda(coalesce=False)
+    ordered_coords = sorted(
+        coordinators, key=lambda c: bool(getattr(c, "is_ble_tag", False))
+    )
+    if ordered_coords:
+        await asyncio.gather(
+            *(
+                coord.async_on_global_config_updated(
+                    skip_shared_feed_refresh=(sys_obj is not None or idx > 0)
+                )
+                for idx, coord in enumerate(ordered_coords)
+            )
+        )
+    notify_studio_subscribers(hass)
+    return {
+        "scope": "system",
+        "restored_devices": len(restored_outcomes),
+        "per_device_outcomes": [*restored_outcomes, *tail_outcomes],
+    }
+
+
 async def async_restore_backup_bundle(
     hass: HomeAssistant,
     bundle: dict[str, Any],
@@ -479,117 +634,32 @@ async def async_restore_backup_bundle(
     expected_device_rev: int | None = None,
     expected_device_revs: Mapping[str, int] | None = None,
 ) -> dict[str, Any]:
-    """Restore a System or Device backup bundle atomically (Phase 1 validate, Phase 2 commit)."""
+    """Restore a System or Device backup bundle atomically (Phase 1 validate, Phase 2 commit/rollback)."""
     if not isinstance(bundle, dict) or bundle.get("schema") != "latter.backup.v1":
         raise ValueError("Invalid Latter backup bundle schema")
 
     scope = str(bundle.get("scope") or "device")
     if scope == "system":
-        sanitized_sys, planned_devices, tail_outcomes = _validate_system_bundle_phase1(
+        return await _async_restore_system_bundle(
             hass,
             bundle,
             coordinators,
+            expected_system_rev=expected_system_rev,
             expected_device_revs=expected_device_revs,
         )
-        if sanitized_sys is not None or expected_system_rev is not None:
-            await _async_commit_system_global_config(
-                hass, sanitized_sys, expected_system_rev=expected_system_rev
-            )
-        if any(
-            k in bundle
-            for k in ("photo_collections", "photo_metadata", "preset_collections")
-        ):
-            await hass.async_add_executor_job(
-                restore_photo_library_metadata,
-                hass,
-                bundle.get("photo_collections"),
-                bundle.get("photo_metadata"),
-                bundle.get("preset_collections"),
-            )
-        restored_outcomes: list[dict[str, Any]] = []
-        if len(planned_devices) > 1:
-            await asyncio.gather(
-                *(
-                    _async_apply_device_snapshot_to_coordinator(
-                        hass,
-                        coord,
-                        snap,
-                        preserve_slug=True,
-                        expected_device_rev=(
-                            expected_device_revs.get(coord.subentry_id)
-                            if expected_device_revs is not None
-                            else None
-                        ),
-                    )
-                    for coord, snap, _bkey, _mby in planned_devices
-                )
-            )
-        elif planned_devices:
-            coord, snap, _bkey, _mby = planned_devices[0]
-            await _async_apply_device_snapshot_to_coordinator(
-                hass,
-                coord,
-                snap,
-                preserve_slug=True,
-                expected_device_rev=(
-                    expected_device_revs.get(coord.subentry_id)
-                    if expected_device_revs is not None
-                    else None
-                ),
-            )
-        for coord, _snap, bkey, matched_by in planned_devices:
-            restored_outcomes.append(
-                {
-                    "subentry_id": coord.subentry_id,
-                    "device_slug": coord.device_slug,
-                    "backup_key": bkey,
-                    "matched_by": matched_by,
-                    "status": "restored",
-                }
-            )
-        sys_obj = get_latter_system(hass)
-        if sys_obj is not None:
-            await sys_obj.async_refresh_weather_forecast(coalesce=False)
-            await sys_obj.async_refresh_calendar_agenda(coalesce=False)
-        ordered_coords = sorted(
-            coordinators, key=lambda c: bool(getattr(c, "is_ble_tag", False))
-        )
-        if ordered_coords:
-            await asyncio.gather(
-                *(
-                    coord.async_on_global_config_updated(
-                        skip_shared_feed_refresh=(sys_obj is not None or idx > 0)
-                    )
-                    for idx, coord in enumerate(ordered_coords)
-                )
-            )
-        notify_studio_subscribers(hass)
-        return {
-            "scope": "system",
-            "restored_devices": len(restored_outcomes),
-            "per_device_outcomes": [*restored_outcomes, *tail_outcomes],
-        }
 
     dev_snap = bundle.get("device")
     if not isinstance(dev_snap, dict):
         raise ValueError("Backup bundle is missing 'device' payload")
     if target_coordinator is None:
         raise ValueError("A Device backup must be restored onto a selected Device")
-    _build_restored_device_config(
+    await _async_apply_device_snapshot_to_coordinator(
+        hass,
         target_coordinator,
-        dict(dev_snap.get("device_config") or {}),
+        dev_snap,
         preserve_slug=True,
+        expected_device_rev=expected_device_rev,
     )
-    async with target_coordinator.config_lock:
-        if expected_device_rev is not None and int(expected_device_rev) != int(
-            target_coordinator.prefs.device_config_rev
-        ):
-            raise BackupConflictError(
-                "Settings changed in another session; refreshed latest state."
-            )
-        await _async_apply_device_snapshot_locked(
-            hass, target_coordinator, dev_snap, preserve_slug=True
-        )
     notify_studio_subscribers(hass)
     return {
         "scope": "device",

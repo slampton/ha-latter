@@ -13,7 +13,7 @@ from homeassistant.core import HomeAssistant
 from ..const import DOMAIN, INTEGRATION_VERSION
 from ..hub_registry import get_domain_data, peek_domain_data
 from .commands import async_register_studio_ws_commands
-from .domains.common import load_studio_locales_sync, log_studio_event
+from .domains.common import async_preload_studio_locales, log_studio_event
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -86,7 +86,7 @@ async def async_register_studio_panel(hass: HomeAssistant) -> None:
     """Register Latter Studio static assets, admin WebSocket commands, and `panel_custom` sidebar panel."""
     domain_data = get_domain_data(hass)
     icon_url = await async_register_studio_icon_module(hass)
-    await hass.async_add_executor_job(load_studio_locales_sync)
+    await async_preload_studio_locales(hass)
     async_register_studio_ws_commands(hass)
 
     frontend_dir, versioned_prefix = await _async_ensure_static_dir(hass)

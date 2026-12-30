@@ -905,17 +905,17 @@ class LatterWallpaperUploadView(HomeAssistantView):
                 status=HTTPStatus.REQUEST_ENTITY_TOO_LARGE,
             )
 
-        site = _get_wallpaper_transcode_site(self.hass)
-        async with site.media_budget.acquire_async("image"):
-            form, err_resp = await _async_parse_upload_multipart(self.hass, request)
-            if err_resp is not None or form is None or form.temp_path is None:
-                return err_resp or web.json_response(
-                    {"error": "Multipart 'file' field is missing or empty"},
-                    status=HTTPStatus.BAD_REQUEST,
-                )
+        form, err_resp = await _async_parse_upload_multipart(self.hass, request)
+        if err_resp is not None or form is None or form.temp_path is None:
+            return err_resp or web.json_response(
+                {"error": "Multipart 'file' field is missing or empty"},
+                status=HTTPStatus.BAD_REQUEST,
+            )
 
-            temp_path = form.temp_path
-            try:
+        temp_path = form.temp_path
+        site = _get_wallpaper_transcode_site(self.hass)
+        try:
+            async with site.media_budget.acquire_async("image"):
                 saved_photo = await self.hass.async_add_executor_job(
                     lambda: save_uploaded_photo_file(
                         self.hass,
@@ -928,16 +928,16 @@ class LatterWallpaperUploadView(HomeAssistantView):
                         collection_id=form.collection_id,
                     )
                 )
-            except Exception as err:  # noqa: BLE001
-                _LOGGER.debug("Photo multipart upload failed: %s", err)
-                return web.json_response(
-                    {"error": f"Invalid image upload: {err}"},
-                    status=HTTPStatus.UNPROCESSABLE_ENTITY,
-                )
-            finally:
-                await self.hass.async_add_executor_job(
-                    _close_and_unlink_upload_temp_sync, None, temp_path
-                )
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.debug("Photo multipart upload failed: %s", err)
+            return web.json_response(
+                {"error": f"Invalid image upload: {err}"},
+                status=HTTPStatus.UNPROCESSABLE_ENTITY,
+            )
+        finally:
+            await self.hass.async_add_executor_job(
+                _close_and_unlink_upload_temp_sync, None, temp_path
+            )
 
         source_id = str(saved_photo["id"])
         out_filename = str(saved_photo["filename"])

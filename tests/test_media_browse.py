@@ -212,8 +212,8 @@ async def test_lyrics_fetch_local_ma_synced_preference_chunk_push_cache_and_unwr
     hass: Any, setup_latter_hub: Any
 ) -> None:
     """`lyrics_fetch` resolves local MA synced LRC over plain lyrics (Zero-WAN), caches in LRU, and auto-pushes on track change."""
-    ma_browse.clear_browse_cache()
-    ma_lyrics.clear_lyrics_cache()
+    ma_browse.clear_browse_cache(hass)
+    ma_lyrics.clear_lyrics_cache(hass)
     entry, sys_obj, coord = await setup_latter_hub(hass)
     assert coord is not None
     _seed_music_assistant(hass)
@@ -456,8 +456,8 @@ async def test_lyrics_client_1_6_0_slim_queue_provider_bypass_and_bio_hydration(
     hass: Any, setup_latter_hub: Any
 ) -> None:
     """Mirror live HA 2026.11.3 (`music-assistant-client==1.6.0`) + MA Server `2.10.13` (`schema_version=65`)."""
-    ma_browse.clear_browse_cache()
-    ma_lyrics.clear_lyrics_cache()
+    ma_browse.clear_browse_cache(hass)
+    ma_lyrics.clear_lyrics_cache(hass)
     entry, _sys_obj, _coord = await setup_latter_hub(hass)
     ma_entry, _ = _seed_music_assistant(hass, with_runtime_mass=False)
 
@@ -626,7 +626,7 @@ async def test_lyrics_client_1_6_0_slim_queue_provider_bypass_and_bio_hydration(
     assert "American rock band formed in Berkeley." in bio_texts
 
     # 3. MA 2.10.13 library 30-day skip bypasses via `provider_mappings` -> `get_track` -> `metadata/get_track_lyrics`
-    ma_lyrics.clear_lyrics_cache()
+    ma_lyrics.clear_lyrics_cache(hass)
     queue_resp_item = {
         "media_type": "track",
         "uri": "library://track/99",
@@ -641,7 +641,7 @@ async def test_lyrics_client_1_6_0_slim_queue_provider_bypass_and_bio_hydration(
     assert ("2795989", "tidal--37riBsf4") in get_track_calls
 
     # 4. Full in-memory `player_queues.get(qid)` fast path skips `get_queue` & `get_item_by_uri`
-    ma_lyrics.clear_lyrics_cache()
+    ma_lyrics.clear_lyrics_cache(hass)
     q_calls_before = get_queue_calls
     item_calls_before = len(get_item_calls)
     mem_queue_obj["item"] = SimpleNamespace(
@@ -672,5 +672,5 @@ async def test_lyrics_client_1_6_0_slim_queue_provider_bypass_and_bio_hydration(
     assert synced4 is False
     assert lines4 == []
 
-    ma_lyrics.clear_lyrics_cache()
+    ma_lyrics.clear_lyrics_cache(hass)
     assert await hass.config_entries.async_unload(entry.entry_id) is True

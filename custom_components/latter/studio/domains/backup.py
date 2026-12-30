@@ -20,7 +20,7 @@ from ..schema_helpers import (
     str_cap as _str_cap,
     strict_schema as _schema,
 )
-from ..state_gates import DEFAULT_STUDIO_ACTOR, ActorContext
+from ..state_gates import DEFAULT_STUDIO_ACTOR, ActorContext, actor_allows_site
 from .common import (
     CommandHandler,
     StudioCommandError,
@@ -35,12 +35,15 @@ async def _cmd_export_system_backup(
     body: dict[str, Any],
     _global_cfg: dict[str, Any],
     extra: dict[str, Any],
-    _actor: ActorContext = DEFAULT_STUDIO_ACTOR,
+    actor: ActorContext = DEFAULT_STUDIO_ACTOR,
 ) -> None:
+    scoped_coords = [
+        c for c in iter_coordinators(hass) if actor_allows_site(actor, c.site_id)
+    ]
     bundle = build_backup_bundle(
         hass=hass,
         scope="system",
-        coordinators=list(iter_coordinators(hass)),
+        coordinators=scoped_coords,
         name=str(body.get("name") or ""),
     )
     extra["bundle"] = bundle
@@ -72,7 +75,7 @@ async def _cmd_import_system_backup(
     body: dict[str, Any],
     _global_cfg: dict[str, Any],
     extra: dict[str, Any],
-    _actor: ActorContext = DEFAULT_STUDIO_ACTOR,
+    actor: ActorContext = DEFAULT_STUDIO_ACTOR,
 ) -> None:
     bundle = body.get("bundle")
     if not isinstance(bundle, dict) or str(bundle.get("scope") or "") != "system":
@@ -87,11 +90,14 @@ async def _cmd_import_system_backup(
         if isinstance(raw_dev_revs, Mapping)
         else None
     )
+    scoped_coords = [
+        c for c in iter_coordinators(hass) if actor_allows_site(actor, c.site_id)
+    ]
     try:
         summary = await async_restore_backup_bundle(
             hass,
             bundle=bundle,
-            coordinators=list(iter_coordinators(hass)),
+            coordinators=scoped_coords,
             target_coordinator=None,
             expected_system_rev=int(expected_rev) if expected_rev is not None else None,
             expected_device_revs=expected_dev_revs,

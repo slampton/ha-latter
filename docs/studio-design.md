@@ -260,7 +260,7 @@ Standing decisions stay in force until a new entry supersedes them. Changing one
 | D-018 | Navigation | View names are unqualified single/short terms within their scope (`Overview`, `Display`, `Interface`, `Audio`, `Power`, `Presence`, `System`). | Active (D-020, D-026) |
 | D-019 | Zero-Legacy | No startup migration shims or `BUILTIN_GROUP_PRESET_VERSION` overwrite loops. | Active (D-083) |
 | D-021 | Device Groups | 4 built-in sleep-safe Power & Wake Device Groups (`Pocket Carry`, `Handhelds`, `Wearables`, `Wall & Desk Panels`) + automatic `Custom` divergence + opt-in Display/Interface scopes + `select.<slug>_device_group`. | Active (D-048, D-050, D-055, D-067, D-107, supersedes D-049) |
-| D-023 | Architecture | WebSocket-only control plane (`studio_rev` gated on all endpoints), scoped HMAC HTTP views, zero window globals, snapshot-isolated Device switching, perimeter security PIN policy. | Active (D-065, D-093) |
+| D-023 | Architecture | WebSocket-only control plane (`studio_rev` gated on all endpoints), scoped HMAC HTTP views, zero window globals, snapshot-isolated Device switching, perimeter security PIN policy. | Active (D-065, D-093, D-110) |
 | D-025 | Uploads | Multipart wallpaper uploads require authenticated HA admin Bearer token (`POST /api/latter/wallpaper/upload`). | Active |
 | D-031 | Entities | 3-tier entity model & sleep-safe subentry prefs (`EntityCategory.CONFIG` / `DIAGNOSTIC`, zero 1 Hz coordinator ticks via `LatterTimerEndsSensor`). | Active (D-065, D-077, D-087) |
 | D-032 | Presence | Static Assigned Area vs BLE Roaming; two-way HA Device Area sync strictly via `areas/sync.py:sync_esphome_device_area`. | Active |
@@ -273,7 +273,7 @@ Standing decisions stay in force until a new entry supersedes them. Changing one
 | D-060 | Standalone | Studio works standalone with 0 displays for BLE presence; HA integration `Configure` opens Studio directly (`config_panel_domain`); subentry `Reconfigure` handles hardware rebind. | Active |
 | D-061 | i18n & RTL | Hybrid typed `src/i18n/` catalog, HA **Sentence case** (supersedes D-011/D-013), locale formatting, and logical RTL CSS everywhere. | Active |
 | D-064 | Controls | Shared `renderConfirmDialog`, pointer + keyboard (`↑`/`↓`) `renderSortableList` / `renderPillList`, WAI-ARIA `renderEntityCombobox`, bottom-of-screen top-layer `Saved` popover. | Active (D-093, D-098) |
-| D-065 | Subscriptions | Event-first `latter/system/subscribe`, on-demand `600 s` camera preview signing, `4 Hz` scoped `ble_survey_delta`, 9-section `SectionTokenGate` / `SectionHashGate`. | Active (D-087) |
+| D-065 | Subscriptions | Event-first `latter/system/subscribe`, on-demand `600 s` camera preview signing, `4 Hz` scoped `ble_survey_delta`, 9-section `SectionTokenGate` / `SectionHashGate`. | Active (D-087, D-110) |
 | D-068 | Bedtime | End-to-end `Bedtime mode` card (`Device → Power`), 24-hour `<select>` schedule pickers, `1–100%` brightness & `bedtime_brightness` sliders. | Active (D-070) |
 | D-071 | Cameras | Dedicated `Cameras` native app (`app:cameras`), `hw_jpeg`-gated video prefs, per-camera labels/action/unlock bindings, Pinned camera, zero-resize shared 2×2 `stream_hub`. | Active (D-073, D-091) |
 | D-072 | Photos | Dedicated `System → Photos` library & collections, interactive cropper, async HA `/media` import, `Photo Frame` & `Camera View` screensaver controls. | Active (D-099, D-104) |
@@ -285,7 +285,7 @@ Standing decisions stay in force until a new entry supersedes them. Changing one
 | D-080 | MDI Picker | Solid route preview parity + upgraded MDI picker (weight filter & lazy synonym search). | Active |
 | D-081 | Music/MA | `MaBackendAdapter` (native HA `music_assistant` pagination/shuffle/`start_item`), live MA link status, `music_auto_open`, external default-speaker tracking. | Active (D-089, D-106) |
 | D-082 | Games | Hardware-matched `imu` / `no_imu` capability gating and dynamic group IMU derivation. | Active |
-| D-083 | Contracts | Split `protocol_v1.json` (wire) vs `studio_contract.json` (HA/Studio UI metadata), `MIN_PROTOCOL_REV`/`SUPPORTED_PROTOCOL_REV` auto-clearing `outdated_firmware` & `integration_update_recommended` repairs, transport-agnostic `async_execute_studio_command()` seam, `1920/1280` media caps. | Active (D-084, D-103) |
+| D-083 | Contracts | Split `protocol_v1.json` (wire) vs `studio_contract.json` (HA/Studio UI metadata), `MIN_PROTOCOL_REV`/`SUPPORTED_PROTOCOL_REV` auto-clearing `outdated_firmware` & `integration_update_recommended` repairs, transport-agnostic `async_execute_studio_command()` seam, `1920/1280` media caps. | Active (D-084, D-103, D-110) |
 | D-087 | Pi 4 Perf | Recorder `_unrecorded_attributes` on presence/occupancy entities, targeted O(1) BLE matchers, shared 2×2 camera grids, lazy drawers & LRU caches. | Active (D-093) |
 | D-088 | Web Standards | Baseline Widely Available (`ES2023`): native `<dialog closedby>` + `isDialogSuspended()`, `[popover]`, `<search>`, semantic `<h1..h3>`, WCAG 2.2 AA & `@media (forced-colors: active)`. | Active (D-093) |
 | D-090 | Settings Sync | 1:1 System/Device category alignment, `GROUP_DRIFT_EXEMPT_KEYS`, 3-state PIN inheritance (`Device override` / `Using System PIN` / `Not set`), per-model wake-word cutoffs + `Active` badge. | Active (D-093, D-096) |

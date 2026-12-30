@@ -525,6 +525,7 @@ def build_system_section(
     lookups_by_sub: Mapping[str, _DeviceEntityLookup] | None = None,
     registries: tuple[ar.AreaRegistry, dr.DeviceRegistry, er.EntityRegistry] | None = None,
     survey_subentry_id: str | None = None,
+    audit_site_id: str | None = None,
 ) -> dict[str, Any]:
     """Build the System-scoped part of the Studio payload (no Device needed)."""
     device_groups = get_device_groups_readonly(hass)
@@ -576,7 +577,9 @@ def build_system_section(
     raw_global_cfg = peek_global_config(hass)
     section: dict[str, Any] = {
         "internal_logs": (
-            get_combined_system_and_studio_logs(hass) if include_logs else []
+            get_combined_system_and_studio_logs(hass, site_id=audit_site_id)
+            if include_logs
+            else []
         ),
         "system_info": {
             "ha_version": str(
@@ -872,8 +875,10 @@ def build_partial_studio_state_payload(
     coordinator: LatterCoordinator | None,
     sections: Collection[str],
     *,
+    all_coords: list[LatterCoordinator] | None = None,
     include_logs: bool = False,
     include_catalog: bool = False,
+    audit_site_id: str | None = None,
 ) -> dict[str, Any]:
     """Build a lightweight partial `get_state` response containing only requested top-level slices."""
     requested = {str(s).strip() for s in sections if str(s or "").strip()}
@@ -889,7 +894,9 @@ def build_partial_studio_state_payload(
         "partial_sections": True,
     }
     if include_logs or "system_log" in requested or "internal_logs" in requested:
-        out["internal_logs"] = get_combined_system_and_studio_logs(hass)
+        out["internal_logs"] = get_combined_system_and_studio_logs(
+            hass, site_id=audit_site_id
+        )
 
     needs_coords = bool(
         requested
@@ -900,8 +907,16 @@ def build_partial_studio_state_payload(
             "system_controls",
         }
     )
-    all_coords = list(iter_coordinators(hass)) if needs_coords else []
-    _populate_partial_system_slices(hass, out, requested, all_coords, target_sub_id)
+    coords = (
+        (
+            list(all_coords)
+            if all_coords is not None
+            else list(iter_coordinators(hass))
+        )
+        if needs_coords
+        else []
+    )
+    _populate_partial_system_slices(hass, out, requested, coords, target_sub_id)
     if "device_photo_previews" in requested:
         if coordinator is None:
             out["device_photo_previews"] = None

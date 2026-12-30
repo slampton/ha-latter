@@ -25,7 +25,9 @@ from ..feeds import (
     init_weather_attributes,
 )
 from ..media.state_payload import build_active_media_payload
+from ..protocol_codec import bind_proto_truncation_tracker
 from ..remotes import build_remote_catalog_payload, build_remote_live_payload
+from ..site_runtime import get_site_runtime
 from .protocol_transport import (
     build_device_prefs_payload,
     build_shortcuts_payload,
@@ -159,12 +161,18 @@ class DomainCacheStore:
                 f"latter_push_v1_republish_{self._coord.device_slug}",
             )
 
+    def _trunc_tracker(self) -> Any:
+        return get_site_runtime(
+            self._coord.hass, self._coord.site_id
+        ).proto_truncations
+
     def get_shortcuts_payload(self) -> tuple[int, tuple[str, ...]]:
         """Return cached or freshly packed `shortcuts` domain frames."""
         cached: tuple[int, tuple[str, ...]] | None = self.get_payload("shortcuts")
         if cached is not None:
             return cached
-        res = build_shortcuts_payload(self._coord, self._coord.transport.packer)
+        with bind_proto_truncation_tracker(self._trunc_tracker()):
+            res = build_shortcuts_payload(self._coord, self._coord.transport.packer)
         self.set_payload("shortcuts", res, rev=res[0])
         return res
 
@@ -184,7 +192,8 @@ class DomainCacheStore:
 
     def get_remote_catalog_payload(self) -> tuple[str | None, dict[str, Any]]:
         """Build or return cached `remote_catalog` domain payload."""
-        return build_remote_catalog_payload(self._coord)
+        with bind_proto_truncation_tracker(self._trunc_tracker()):
+            return build_remote_catalog_payload(self._coord)
 
     def get_remote_live_payload(self) -> tuple[str | None, dict[str, Any]]:
         """Build or return cached `remote_live` domain payload."""
@@ -192,7 +201,8 @@ class DomainCacheStore:
 
     def get_area_telemetry_payload(self) -> tuple[str, dict[str, Any]]:
         """Build or return cached `area_telemetry` domain payload."""
-        return build_area_telemetry_payload(self._coord)
+        with bind_proto_truncation_tracker(self._trunc_tracker()):
+            return build_area_telemetry_payload(self._coord)
 
     def get_device_media_urls_payload(self) -> tuple[str, dict[str, Any]]:
         """Build or return cached `device_media_urls` domain payload."""
@@ -204,15 +214,18 @@ class DomainCacheStore:
 
     def get_home_hub_catalog_payload(self) -> tuple[str, dict[str, Any]]:
         """Build or return cached `home_hub_catalog` domain payload."""
-        return build_home_hub_catalog_payload(self._coord)
+        with bind_proto_truncation_tracker(self._trunc_tracker()):
+            return build_home_hub_catalog_payload(self._coord)
 
     def get_home_hub_live_payload(self) -> tuple[str, dict[str, Any]]:
         """Build or return cached `home_hub_live` domain payload."""
-        return build_home_hub_live_payload(self._coord)
+        with bind_proto_truncation_tracker(self._trunc_tracker()):
+            return build_home_hub_live_payload(self._coord)
 
     def get_cameras_catalog_payload(self) -> tuple[str, dict[str, Any]]:
         """Build or return cached `cameras_catalog` domain payload."""
-        return build_cameras_catalog_payload(self._coord)
+        with bind_proto_truncation_tracker(self._trunc_tracker()):
+            return build_cameras_catalog_payload(self._coord)
 
     def get_cameras_live_payload(self) -> tuple[str, dict[str, Any]]:
         """Build or return cached `cameras_live` domain payload."""

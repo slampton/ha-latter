@@ -68,6 +68,8 @@ async def _cmd_rotate_signing_key(
 async def _cmd_set_device_security_pin(
     hass: HomeAssistant, target_sub_id: str, body: dict[str, Any]
 ) -> None:
+    async with get_system_config_lock(hass):
+        check_expected_system_rev_locked(hass, body)
     target_coord = find_by_subentry_id(iter_coordinators(hass), target_sub_id)
     if target_coord is None:
         raise StudioCommandError(

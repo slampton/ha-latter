@@ -1584,7 +1584,8 @@ async def test_browse_active_queue_error_and_fallback_branches(hass: Any) -> Non
 
 def test_lyrics_pure_parsers_extractors_and_bio_formatting() -> None:
     """Exercise `extract_item_dict`, `extract_artist_name`, LRC edge cases, meta/year extraction, and bio caching."""
-    ma_lyrics.clear_lyrics_cache()
+    fake_hass: Any = SimpleNamespace(data={})
+    ma_lyrics.clear_lyrics_cache(fake_hass)
     try:
         class _AsDictObj:
             def as_dict(self) -> dict[str, Any]:
@@ -1650,11 +1651,12 @@ def test_lyrics_pure_parsers_extractors_and_bio_formatting() -> None:
 
         # `_format_and_cache_bio_lines`: empty bio caches fallback cleanly + bonus lyrics caching
         lines = ma_lyrics._format_and_cache_bio_lines(
+            fake_hass,
             "unknown_key",
             ("", "", None, "[00:02.00]Cached from bio", ""),
         )
         assert lines == []
-        cached = ma_lyrics.cache_get("unknown_key")
+        cached = ma_lyrics.cache_get(fake_hass, "unknown_key")
         assert cached is not None
         assert cached["bio_fallback"] == []
         assert cached["bio_miss_until"] > 0
@@ -1663,12 +1665,12 @@ def test_lyrics_pure_parsers_extractors_and_bio_formatting() -> None:
             "Cached from bio"
         ]
     finally:
-        ma_lyrics.clear_lyrics_cache()
+        ma_lyrics.clear_lyrics_cache(fake_hass)
 
 
 async def test_lyrics_ma_queue_controller_library_cache_and_bio(hass: Any) -> None:
     """Cover `call_ma_get_library`, queue item reading, MA controller lyrics, caching, and bio lookup."""
-    ma_lyrics.clear_lyrics_cache()
+    ma_lyrics.clear_lyrics_cache(hass)
     try:
         # 1. `async_call_ma_get_library` without service, then raising with `favorite=True`
         assert await ma_backend.async_call_ma_get_library(hass, "missing", "track") == []
@@ -1932,7 +1934,7 @@ async def test_lyrics_ma_queue_controller_library_cache_and_bio(hass: Any) -> No
         assert fb_1 == fb_2 == []
     finally:
         clear_ma_counterpart_cache(hass)
-        ma_lyrics.clear_lyrics_cache()
+        ma_lyrics.clear_lyrics_cache(hass)
 
 
 async def test_lyrics_push_missing_service_failure_and_multichunk(
@@ -2017,7 +2019,7 @@ async def test_lyrics_schema_fallback_send_command_and_artist_disambiguation(
     hass: Any,
 ) -> None:
     """Cover `InvalidServerVersion` fallback, `send_command` item/track hydration, and artist matching."""
-    ma_lyrics.clear_lyrics_cache()
+    ma_lyrics.clear_lyrics_cache(hass)
     try:
         # 1. `InvalidServerVersion` on `metadata.get_track_lyrics` falls back to `send_command("metadata/get_track_lyrics")`
         async def _raise_schema(_track: Any) -> Any:
@@ -2207,7 +2209,7 @@ async def test_lyrics_schema_fallback_send_command_and_artist_disambiguation(
         assert lines_d == [{"t_ms": 9000, "text": "Matched fallback"}]
     finally:
         clear_ma_counterpart_cache(hass)
-        ma_lyrics.clear_lyrics_cache()
+        ma_lyrics.clear_lyrics_cache(hass)
 
 
 async def _async_return(val: Any) -> Any:

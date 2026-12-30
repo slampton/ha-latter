@@ -750,7 +750,7 @@ async def test_playback_queue_state_listeners_and_coordinator_commands(
         assert coord.media.lyrics_watch_active is True
         assert len(lyrics_push_calls) >= 1
     finally:
-        clear_lyrics_cache()
+        clear_lyrics_cache(hass)
         clear_ma_counterpart_cache(hass)
         await flush_debouncers(hass)
         assert await hass.config_entries.async_unload(entry.entry_id) is True

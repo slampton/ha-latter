@@ -1040,7 +1040,9 @@ class CoordinatorTransport:
             ):
                 return
             with bind_proto_truncation_tracker(
-                get_site_runtime(self._coord.hass).proto_truncations
+                get_site_runtime(
+                    self._coord.hass, self._coord.site_id
+                ).proto_truncations
             ):
                 force_full_prefs = False
                 if force_domains:
@@ -1152,7 +1154,9 @@ class CoordinatorTransport:
         if push_seq != self.cal_view_push_seq or self._coord.is_cleaned_up:
             return
         with bind_proto_truncation_tracker(
-            get_site_runtime(self._coord.hass).proto_truncations
+            get_site_runtime(
+                self._coord.hass, self._coord.site_id
+            ).proto_truncations
         ):
             chunks = pack_calendar_window_chunks(
                 window_events,

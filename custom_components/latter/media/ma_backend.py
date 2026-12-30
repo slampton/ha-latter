@@ -402,12 +402,13 @@ def probe_ma_capabilities(
     prior_errors = (
         dict(site.ma_capability_report.runtime_errors)
         if (
-            site.ma_probed_client_id == client_id
+            not force
+            and site.ma_probed_client_id == client_id
             and isinstance(site.ma_capability_report, MaCapabilityReport)
         )
         else {}
     )
-    if site.ma_probed_client_id != client_id:
+    if force or site.ma_probed_client_id != client_id:
         site.ma_logged_degraded_keys.clear()
     report = MaCapabilityReport(
         connected=True,
@@ -466,6 +467,26 @@ def _record_ma_capability_error(
         )
 
 
+def _clear_ma_capability_error(hass: HomeAssistant, cap_key: str) -> None:
+    """Clear a transient runtime MA capability error after a subsequent call succeeds."""
+    site = peek_site_runtime(hass)
+    if site is None or not isinstance(site.ma_capability_report, MaCapabilityReport):
+        return
+    report = site.ma_capability_report
+    if cap_key not in report.runtime_errors:
+        return
+    updated_errors = {k: v for k, v in report.runtime_errors.items() if k != cap_key}
+    updated_report = MaCapabilityReport(
+        connected=report.connected,
+        capabilities=dict(report.capabilities),
+        degraded=report.degraded,
+        runtime_errors=updated_errors,
+    )
+    site.ma_capability_report = updated_report
+    site.ma_logged_degraded_keys.discard(f"runtime:{cap_key}")
+    _sync_ma_capabilities_repair(hass, updated_report)
+
+
 def get_ma_mass_client(hass: HomeAssistant) -> Any | None:
     """Resolve the active Music Assistant runtime client and run the connect-time capability probe once."""
     mass = _resolve_raw_mass_client(hass)
@@ -487,7 +508,9 @@ def lookup_mass_player(hass: HomeAssistant, player_id: str) -> Any | None:
     if hasattr(players, "get"):
         try:
             if (found := players.get(player_id)) is not None:
+                _clear_ma_capability_error(hass, "players_lookup")
                 return found
+            _clear_ma_capability_error(hass, "players_lookup")
         except (AttributeError, KeyError, TypeError, ValueError, RuntimeError) as err:
             _record_ma_capability_error(
                 hass, "players_lookup", f"players.get({player_id})", err
@@ -560,6 +583,7 @@ def read_live_ma_queue_state_sync(
     queue_id = resolve_ma_queue_id_sync(hass, ma_target, mass) or ma_target
     try:
         q_obj = pqs.get(queue_id)
+        _clear_ma_capability_error(hass, "queue_state")
     except (AttributeError, KeyError, TypeError, ValueError, RuntimeError) as err:
         _record_ma_capability_error(
             hass, "queue_state", f"player_queues.get({queue_id})", err
@@ -640,6 +664,7 @@ async def _async_apply_mass_favorite(
     try:
         # MA 2.11.3 (#9423): True likes, None clears (False would record a dislike).
         await set_fav(item_uri, True if target_fav else None)
+        _clear_ma_capability_error(hass, "item_favorite")
         return True
     except Exception as err:  # noqa: BLE001
         _record_ma_capability_error(
@@ -734,14 +759,17 @@ async def async_queue_mutate(
     try:
         if action in ("queue_play", "play_index") and hasattr(pqs, "play_index"):
             await pqs.play_index(queue_id, clean_qid)
+            _clear_ma_capability_error(hass, "queue_mutations")
             return True
         if action in ("queue_delete", "delete_item") and hasattr(pqs, "delete_item"):
             await pqs.delete_item(queue_id, item_id_or_index=clean_qid)
+            _clear_ma_capability_error(hass, "queue_mutations")
             return True
         if action in ("queue_move", "move_item") and hasattr(pqs, "move_item") and pos_shift is not None:
             raw_shift_str = str(pos_shift).strip().lower()
             if raw_shift_str == "next":
                 await pqs.move_item(queue_id, clean_qid, pos_shift=0)
+                _clear_ma_capability_error(hass, "queue_mutations")
                 return True
             try:
                 shift_int = int(raw_shift_str)
@@ -749,6 +777,7 @@ async def async_queue_mutate(
                 return False
             if shift_int != 0:
                 await pqs.move_item(queue_id, clean_qid, pos_shift=shift_int)
+                _clear_ma_capability_error(hass, "queue_mutations")
                 return True
     except Exception as err:  # noqa: BLE001
         _record_ma_capability_error(
@@ -856,6 +885,7 @@ async def async_hydrate_item_by_uri(
         return None
     try:
         raw = await get_by_uri(uri)
+        _clear_ma_capability_error(hass, "item_hydration")
     except Exception as err:  # noqa: BLE001
         _record_ma_capability_error(
             hass, "item_hydration", f"get_item_by_uri({uri})", err
@@ -877,6 +907,7 @@ async def async_fetch_provider_track(
         return None
     try:
         raw = await get_track(item_id, provider_instance)
+        _clear_ma_capability_error(hass, "item_hydration")
     except Exception as err:  # noqa: BLE001
         _record_ma_capability_error(
             hass, "item_hydration", f"get_track({provider_instance}/{item_id})", err
@@ -896,7 +927,9 @@ async def async_get_track_lyrics_raw(
     get_lyr = getattr(getattr(mass, "metadata", None), "get_track_lyrics", None)
     if callable(get_lyr):
         try:
-            return await get_lyr(track_item)
+            res = await get_lyr(track_item)
+            _clear_ma_capability_error(hass, "track_lyrics")
+            return res
         except Exception as err:  # noqa: BLE001
             _record_ma_capability_error(
                 hass, "track_lyrics", "metadata.get_track_lyrics", err
@@ -905,7 +938,9 @@ async def async_get_track_lyrics_raw(
     send_cmd = getattr(mass, "send_command", None)
     if callable(send_cmd):
         try:
-            return await send_cmd("metadata/get_track_lyrics", track=track_item)
+            res = await send_cmd("metadata/get_track_lyrics", track=track_item)
+            _clear_ma_capability_error(hass, "track_lyrics")
+            return res
         except Exception as err:  # noqa: BLE001
             _record_ma_capability_error(
                 hass, "track_lyrics", "send_command(metadata/get_track_lyrics)", err
@@ -931,6 +966,7 @@ async def async_get_library_items_rich(
     if method_name and callable(fn := getattr(music, method_name, None)):
         try:
             res = await fn(search=search, limit=limit)
+            _clear_ma_capability_error(hass, "library_and_recents")
             if isinstance(res, Sequence) and not isinstance(res, (str, bytes)) and res:
                 return [extract_item_dict(x) for x in res]
         except Exception as err:  # noqa: BLE001
@@ -1004,6 +1040,7 @@ async def _async_query_mass_recently_played(
         return []
     try:
         raw_items = await recent_fn(limit=limit)
+        _clear_ma_capability_error(hass, "library_and_recents")
     except Exception as err:  # noqa: BLE001
         _record_ma_capability_error(
             hass, "library_and_recents", "music.recently_played", err

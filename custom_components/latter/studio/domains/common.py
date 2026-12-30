@@ -17,7 +17,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
 
-from ...audit_log import peek_audit_store
+from ...audit_log import iter_audit_stores
 from ...const import (
     CONF_BROADCAST_SPEAKER_ENTITIES,
     CONF_CAMERA_CAROUSEL_ENTITIES,
@@ -88,11 +88,6 @@ _CONN_SENSOR_SUFFIXES: Final[tuple[str, ...]] = (
     "_wi_fi_signal",
     "_ip_address",
 )
-
-_LOCALE_OVERLAYS_CACHE: dict[str, dict[str, str]] = {}
-_LOCALES_LOADED: bool = False
-_LOCALES_PRELOAD_SCHEDULED: bool = False
-_LOCALES_PRELOAD_TASKS: set[asyncio.Task[None]] = set()
 
 
 class CommandHandler(Protocol):
@@ -187,8 +182,7 @@ def build_device_entity_lookups(
 
 
 def load_studio_locales_sync() -> dict[str, dict[str, str]]:
-    """Load optional `<lang>.json` Studio translation overlays from `studio/locales/` (executor)."""
-    global _LOCALES_LOADED
+    """Read optional `<lang>.json` Studio translation overlays from `studio/locales/` (executor)."""
     locales_dir = Path(__file__).resolve().parent.parent / "locales"
     loaded: dict[str, dict[str, str]] = {}
     if locales_dir.is_dir():
@@ -206,44 +200,58 @@ def load_studio_locales_sync() -> dict[str, dict[str, str]]:
                     for k, v in raw.items()
                     if isinstance(k, str) and isinstance(v, str)
                 }
-    _LOCALE_OVERLAYS_CACHE.clear()
-    _LOCALE_OVERLAYS_CACHE.update(loaded)
-    _LOCALES_LOADED = True
     return loaded
 
 
-async def _async_preload_studio_locales(hass: HomeAssistant) -> None:
-    """Populate `_LOCALE_OVERLAYS_CACHE` on the executor without blocking the event loop."""
-    global _LOCALES_PRELOAD_SCHEDULED
+def _store_loaded_studio_locales(
+    hass: HomeAssistant, loaded: dict[str, dict[str, str]]
+) -> None:
+    """Apply loaded Studio locale overlays onto `LatterDomainData`."""
+    domain_data = get_domain_data(hass)
+    domain_data.studio_locale_overlays.clear()
+    domain_data.studio_locale_overlays.update(loaded)
+    domain_data.studio_locales_loaded = True
+
+
+async def async_preload_studio_locales(hass: HomeAssistant) -> None:
+    """Populate `LatterDomainData.studio_locale_overlays` on the executor without blocking the loop."""
+    domain_data = get_domain_data(hass)
     try:
-        await hass.async_add_executor_job(load_studio_locales_sync)
+        loaded = await hass.async_add_executor_job(load_studio_locales_sync)
+        _store_loaded_studio_locales(hass, loaded)
     except Exception as err:  # noqa: BLE001
         _LOGGER.debug("Studio locale overlay preload skipped: %s", err)
     finally:
-        _LOCALES_PRELOAD_SCHEDULED = False
+        cur_task = asyncio.current_task()
+        if cur_task is not None:
+            domain_data.studio_locales_preload_tasks.discard(cur_task)
+        if not domain_data.studio_locales_preload_tasks:
+            domain_data.studio_locales_preload_scheduled = False
 
 
 def _schedule_locale_preload_if_needed(hass: HomeAssistant) -> None:
     """Ensure Studio locale overlays load off the event loop when not yet cached."""
-    global _LOCALES_PRELOAD_SCHEDULED
+    domain_data = get_domain_data(hass)
     try:
         running_loop = asyncio.get_running_loop()
     except RuntimeError:
-        load_studio_locales_sync()
+        _store_loaded_studio_locales(hass, load_studio_locales_sync())
         return
 
-    if _LOCALES_PRELOAD_SCHEDULED:
+    if domain_data.studio_locales_preload_scheduled:
         return
-    _LOCALES_PRELOAD_SCHEDULED = True
+    domain_data.studio_locales_preload_scheduled = True
     if hasattr(hass, "async_create_task"):
-        hass.async_create_task(
-            _async_preload_studio_locales(hass),
+        task: Any = hass.async_create_task(
+            async_preload_studio_locales(hass),
             "latter_studio_locales_preload",
         )
     else:
-        task = running_loop.create_task(_async_preload_studio_locales(hass))
-        _LOCALES_PRELOAD_TASKS.add(task)
-        task.add_done_callback(_LOCALES_PRELOAD_TASKS.discard)
+        task = running_loop.create_task(async_preload_studio_locales(hass))
+    if isinstance(task, asyncio.Task):
+        tasks = domain_data.studio_locales_preload_tasks
+        tasks.add(task)
+        task.add_done_callback(tasks.discard)
 
 
 def studio_language(hass: HomeAssistant) -> str:
@@ -256,9 +264,10 @@ def studio_language(hass: HomeAssistant) -> str:
     )
 
 
-def studio_locales_loaded() -> bool:
-    """Return True once non-English Studio locale overlays have been loaded."""
-    return _LOCALES_LOADED
+def studio_locales_loaded(hass: HomeAssistant) -> bool:
+    """Return True once non-English Studio locale overlays have been loaded on `hass`."""
+    domain_data = peek_domain_data(hass)
+    return bool(domain_data.studio_locales_loaded) if domain_data is not None else False
 
 
 def resolve_studio_locale_strings(hass: HomeAssistant) -> dict[str, str]:
@@ -266,15 +275,16 @@ def resolve_studio_locale_strings(hass: HomeAssistant) -> dict[str, str]:
     lang = studio_language(hass)
     if not lang or lang == "en" or lang.startswith("en-"):
         return {}
-    if not _LOCALES_LOADED:
+    domain_data = get_domain_data(hass)
+    if not domain_data.studio_locales_loaded:
         _schedule_locale_preload_if_needed(hass)
-        if not _LOCALES_LOADED:
+        if not domain_data.studio_locales_loaded:
             return {}
-    exact = _LOCALE_OVERLAYS_CACHE.get(lang)
+    exact = domain_data.studio_locale_overlays.get(lang)
     if exact is not None:
         return dict(exact)
     base = lang.split("-", 1)[0]
-    fallback = _LOCALE_OVERLAYS_CACHE.get(base)
+    fallback = domain_data.studio_locale_overlays.get(base)
     return dict(fallback) if fallback is not None else {}
 
 
@@ -321,13 +331,15 @@ def _extract_system_log_entry(rec: Any) -> dict[str, str] | None:
     }
 
 
-def get_combined_system_and_studio_logs(hass: HomeAssistant) -> list[dict[str, str]]:
+def get_combined_system_and_studio_logs(
+    hass: HomeAssistant, *, site_id: str | None = None
+) -> list[dict[str, str]]:
     """Combine Studio events, persisted security/admin audit rows, and HA `system_log` records."""
     domain_data = peek_domain_data(hass)
     combined: list[dict[str, str]] = (
         list(domain_data.internal_logs) if domain_data is not None else []
     )
-    if (audit_store := peek_audit_store(hass)) is not None:
+    for audit_store in iter_audit_stores(hass, site_id=site_id):
         combined.extend(audit_store.as_internal_log_rows())
     try:
         sys_log = hass.data.get(SYSTEM_LOG_DOMAIN)

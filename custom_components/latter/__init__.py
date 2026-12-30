@@ -34,7 +34,12 @@ from homeassistant.helpers.event import async_call_later
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.typing import ConfigType
 
-from .audit_log import AUDIT_STORAGE_KEY_PREFIX, AUDIT_STORAGE_VERSION, get_audit_store
+from .audit_log import (
+    AUDIT_STORAGE_KEY_PREFIX,
+    AUDIT_STORAGE_VERSION,
+    audit_storage_key_for_site,
+    get_audit_store,
+)
 from .cameras.audio_streams import async_shutdown_doorbell_streams
 from .const import (
     CONF_AREA_CLIMATE_CONFIG,
@@ -43,8 +48,10 @@ from .const import (
     CONF_AREA_PINNED_ENTITIES,
     CONF_BLE_AREA_SIGNATURES,
     CONF_ESPHOME_DEVICE_ID,
+    CONF_SITE_ID,
     CONF_SYSTEM_BLE_UUID,
     DEFAULT_BLE_BEACON_UUID,
+    DEFAULT_SITE_ID,
     DEVICE_SUBENTRY_TYPES,
     DOMAIN,
     GLOBAL_STORAGE_KEY,
@@ -96,6 +103,7 @@ from .identity import (
 )
 from .media.browse import clear_browse_cache
 from .media.linking import async_heal_coordinator_ma_links, clear_ma_counterpart_cache
+from .media.ma_backend import probe_ma_capabilities
 from .media.playback import bind_coordinator_speaker_listener
 from .presence.ble_fabric import async_stop_ble_fabric, get_ble_fabric
 from .protocol_specs import warm_timezone_cache
@@ -109,7 +117,11 @@ from .services.rpc_receiver import (
     ensure_rpc_event_router,
 )
 from .services.rpc_slots import async_push_active_area_entities
-from .site_runtime import clear_site_http_caches
+from .site_runtime import (
+    clear_site_http_caches,
+    iter_site_runtimes,
+    normalize_site_id,
+)
 from .studio.bus import CommandBus, QueryBus, create_studio_buses
 from .studio.commands import invalidate_shared_studio_memo
 from .studio.panel import (
@@ -681,10 +693,15 @@ async def async_setup_entry(hass: HomeAssistant, entry: LatterConfigEntry) -> bo
         await _async_init_entry_coordinators(
             hass, entry, sys_obj, domain_data.hmac_secret
         )
+        for coord in list(sys_obj.coordinators.values()):
+            site_audit = get_audit_store(hass, coord.site_id)
+            if not site_audit.loaded:
+                await site_audit.async_load()
         seed_bedtime_schedule_trackers(sys_obj)
 
         await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
+        probe_ma_capabilities(hass)
         async_heal_coordinator_ma_links(hass)
         for coordinator in list(sys_obj.coordinators.values()):
             coordinator.async_sync_ha_device_name()
@@ -819,6 +836,21 @@ async def async_unload_entry(hass: HomeAssistant, entry: LatterConfigEntry) -> b
     return bool(unload_ok)
 
 
+def _discover_persisted_audit_storage_keys(storage_dir: Path) -> set[str]:
+    """Return any persisted site-scoped `latter.audit_log.*` filenames in `.storage`."""
+    prefix = f"{AUDIT_STORAGE_KEY_PREFIX}."
+    if not storage_dir.is_dir():
+        return set()
+    try:
+        return {
+            p.name
+            for p in storage_dir.iterdir()
+            if p.is_file() and p.name.startswith(prefix)
+        }
+    except OSError:
+        return set()
+
+
 async def async_remove_entry(hass: HomeAssistant, entry: LatterConfigEntry) -> None:
     """Clean up runtime stores, Site config, Photo Library, Studio panel, repairs, and services on uninstall."""
     for sub_id in entry.subentries:
@@ -830,16 +862,34 @@ async def async_remove_entry(hass: HomeAssistant, entry: LatterConfigEntry) -> N
     if not hass.config_entries.async_entries(DOMAIN):
         await async_unload_services(hass)
         domain_data = peek_domain_data(hass)
+        site_ids: set[str] = {DEFAULT_SITE_ID}
+        for sub in entry.subentries.values():
+            raw_site = sub.data.get(CONF_SITE_ID)
+            if raw_site:
+                site_ids.add(normalize_site_id(str(raw_site)))
+        for site in iter_site_runtimes(hass):
+            site_ids.add(normalize_site_id(site.site_id))
+        audit_keys: set[str] = {
+            audit_storage_key_for_site(site_id) for site_id in site_ids
+        }
+        audit_keys.update(
+            await hass.async_add_executor_job(
+                _discover_persisted_audit_storage_keys,
+                Path(hass.config.path(".storage")),
+            )
+        )
         async with get_system_config_lock(hass):
             await Store[dict[str, Any]](
                 hass, STORAGE_VERSION, GLOBAL_STORAGE_KEY
             ).async_remove()
-            await Store[dict[str, Any]](
-                hass, AUDIT_STORAGE_VERSION, AUDIT_STORAGE_KEY_PREFIX
-            ).async_remove()
+            for storage_key in sorted(audit_keys):
+                await Store[dict[str, Any]](
+                    hass, AUDIT_STORAGE_VERSION, storage_key
+                ).async_remove()
             if domain_data is not None:
                 domain_data.global_store = None
                 domain_data.global_config.clear()
+                domain_data.sites.clear()
         wallpaper_root = Path(hass.config.path(*PRIVATE_DIR_PARTS))
         await hass.async_add_executor_job(shutil.rmtree, wallpaper_root, True)
     _async_scan_all_esphome_devices_for_discovery(hass)

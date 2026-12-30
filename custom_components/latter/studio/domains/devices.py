@@ -79,6 +79,7 @@ from ...const import (
 )
 from ...coordinator import LatterCoordinator
 from ...groups.device_groups import (
+    DeviceResetConflictError,
     active_group_keys,
     async_reset_device,
     coordinator_supports_group_key,
@@ -139,6 +140,7 @@ from ..state_gates import (
     ALLOWED_DEVICE_ACTIONS,
     DEFAULT_STUDIO_ACTOR,
     DEVICE_ENTITY_VERBS,
+    SENSITIVE_PERIMETER_CONFIG_KEYS,
     ActorContext,
     allowed_entity_targets,
     checked_entity_verb,
@@ -968,6 +970,8 @@ def _merge_group_baseline_for_device(
     target_grp: dict[str, Any],
     new_grp_id: str,
     explicit_other_updates: dict[str, Any],
+    *,
+    allow_sensitive: bool = True,
 ) -> tuple[dict[str, Any], bool]:
     """Merge `target_grp`'s active baseline with `explicit_other_updates` for one atomic save."""
     dev_cfg = target_grp.get("device_config") or {}
@@ -977,6 +981,7 @@ def _merge_group_baseline_for_device(
             key not in dev_cfg
             or dev_cfg[key] is None
             or not coordinator_supports_group_key(coordinator, key)
+            or (not allow_sensitive and key in SENSITIVE_PERIMETER_CONFIG_KEYS)
         ):
             continue
         baseline_raw[key] = dev_cfg[key]
@@ -1010,7 +1015,7 @@ async def _cmd_save_device_config(
     body: dict[str, Any],
     global_cfg: dict[str, Any],
     _extra: dict[str, Any],
-    _actor: ActorContext = DEFAULT_STUDIO_ACTOR,
+    actor: ActorContext = DEFAULT_STUDIO_ACTOR,
 ) -> None:
     if coordinator is None:
         raise StudioCommandError("not_found", "Device required")
@@ -1046,7 +1051,12 @@ async def _cmd_save_device_config(
         did_save = False
         if group_changed and target_grp is not None and not coordinator.is_ble_tag:
             combined, wp_override = _merge_group_baseline_for_device(
-                coordinator, current, target_grp, new_grp_id, explicit_other_updates
+                coordinator,
+                current,
+                target_grp,
+                new_grp_id,
+                explicit_other_updates,
+                allow_sensitive=actor.can_modify_perimeter,
             )
             if combined != current or wp_override:
                 if wp_override:
@@ -1452,14 +1462,6 @@ async def _cmd_reset_device(
     if coordinator is None:
         raise StudioCommandError("not_found", "Device required")
     expected_rev = body.get("expected_config_rev")
-    if (
-        expected_rev is not None
-        and int(expected_rev) != coordinator.prefs.device_config_rev
-    ):
-        raise StudioCommandError(
-            "conflict",
-            "Settings changed in another session; refreshed latest state.",
-        )
     device_settings = bool(body.get("device_settings", True))
     latter_options = bool(body.get("latter_options", True))
     try:
@@ -1468,7 +1470,10 @@ async def _cmd_reset_device(
             coordinator,
             device_settings=device_settings,
             latter_options=latter_options,
+            expected_rev=int(expected_rev) if expected_rev is not None else None,
         )
+    except DeviceResetConflictError as err:
+        raise StudioCommandError("conflict", str(err)) from err
     except ServiceValidationError as err:
         raise StudioCommandError("invalid_format", str(err)) from err
     except HomeAssistantError as err:
@@ -1566,6 +1571,8 @@ async def _cmd_remove_device(
     extra: dict[str, Any],
     _actor: ActorContext = DEFAULT_STUDIO_ACTOR,
 ) -> None:
+    async with get_system_config_lock(hass):
+        check_expected_system_rev_locked(hass, body)
     target_coord = find_by_subentry_id(
         iter_coordinators(hass), str(body.get("subentry_id") or "")
     )
@@ -1631,6 +1638,8 @@ async def _cmd_add_latter_device(
     extra: dict[str, Any],
     _actor: ActorContext = DEFAULT_STUDIO_ACTOR,
 ) -> None:
+    async with get_system_config_lock(hass):
+        check_expected_system_rev_locked(hass, body)
     system_entries = hass.config_entries.async_entries(DOMAIN)
     if not system_entries:
         raise StudioCommandError("not_found", "Latter System entry is not set up")

@@ -790,7 +790,7 @@ async def test_rpc_dispatcher_perimeter_media_browse_area_and_palette_edges(
     hass: Any, setup_latter_hub: Any, caplog: Any
 ) -> None:
     """Exercise all remaining rpc_dispatcher branches across security, media, browse, area, calendar, and palettes."""
-    clear_browse_cache()
+    clear_browse_cache(hass)
     entry, sys_obj, coord = await setup_latter_hub(hass)
     dispatcher = sys_obj.rpc_dispatcher
 

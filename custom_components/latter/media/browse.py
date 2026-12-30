@@ -100,8 +100,8 @@ def invalidate_browse_cache(hass: HomeAssistant, mode: str | None = None) -> Non
 
 def clear_browse_cache(hass: HomeAssistant | None = None) -> None:
     """Clear the bounded LRU browse & lyrics caches on unload."""
-    clear_lyrics_cache()
     if hass is not None:
+        clear_lyrics_cache(hass)
         invalidate_browse_cache(hass)
 
 

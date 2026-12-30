@@ -20,6 +20,7 @@ from .hub_registry import (
 from .protocol_codec import (
     CALENDAR_SOURCES_MAX,
     CALENDAR_WINDOW_MAX_EVENTS,
+    bind_proto_truncation_tracker,
     calendar_agenda_records,
     calendar_locations_records,
     calendar_sources_records,
@@ -31,6 +32,7 @@ from .protocol_codec import (
     parse_opt_float,
     parse_opt_round_int,
 )
+from .site_runtime import get_site_runtime
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -328,7 +330,8 @@ async def async_fetch_raw_calendar_events(
                 break
 
     today = now_local.date()
-    records = calendar_agenda_records(unique_events, today)
+    with bind_proto_truncation_tracker(get_site_runtime(hass).proto_truncations):
+        records = calendar_agenda_records(unique_events, today)
     raw_rows: list[dict[str, Any]] = [
         {
             "time_label": str(rec.get("t") or ""),
@@ -543,7 +546,10 @@ async def async_fetch_weather_snapshot(
             else _parse_forecast_days(forecasts)
         )
         if days:
-            fc_recs = forecast_records(days)
+            with bind_proto_truncation_tracker(
+                get_site_runtime(hass).proto_truncations
+            ):
+                fc_recs = forecast_records(days)
             today_high = days[0].get("high")
             today_low = days[0].get("low")
         elif prev_forecasts is not None and prev_forecasts[0]:

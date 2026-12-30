@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable, Mapping
+import contextlib
 import re
 from typing import Any, Final, TypedDict, Unpack
 
@@ -89,6 +90,7 @@ from ..state_gates import (
     DEFAULT_STUDIO_ACTOR,
     SENSITIVE_PERIMETER_CONFIG_KEYS,
     ActorContext,
+    actor_allows_site,
     find_by_subentry_id,
 )
 from .common import (
@@ -1047,7 +1049,11 @@ async def _cmd_update_group_baseline(
         if grp is None:
             raise StudioCommandError("not_found", f"Unknown Device Group '{g_id}'")
 
-        all_coords = list(iter_coordinators(hass))
+        all_coords = [
+            c
+            for c in iter_coordinators(hass)
+            if actor_allows_site(actor, c.site_id)
+        ]
         member_targets = [
             c for c in all_coords if not c.is_ble_tag and c.device_group == g_id
         ]
@@ -1286,42 +1292,37 @@ def _stage_batch_merge(
     return dev_cleaned, merged, wp_override
 
 
-async def _async_apply_batch_to_coordinator(
+async def _async_apply_batch_to_coordinator_locked(
     coord: LatterCoordinator,
-    filtered: dict[str, Any],
-    global_cfg: dict[str, Any],
-    *,
-    expected_rev: int | None = None,
+    staged: tuple[dict[str, Any], dict[str, Any], bool] | None,
+    prev_snap: dict[str, Any],
+    mutated_records: list[tuple[LatterCoordinator, dict[str, Any]]],
 ) -> dict[str, Any]:
-    """Commit validated batch settings to a single `coord` under `config_lock` and return outcome."""
-    async with coord.config_lock:
-        if expected_rev is not None and int(expected_rev) != coord.prefs.device_config_rev:
-            raise StudioCommandError(
-                "conflict",
-                "Settings changed in another session; refreshed latest state.",
-            )
-        staged = _stage_batch_merge(coord, filtered, global_cfg)
-        if staged is None:
-            return {
-                "subentry_id": coord.subentry_id,
-                "device_slug": coord.device_slug,
-                "status": "skipped",
-                "changed_keys": [],
-            }
-        dev_cleaned, merged, wp_override = staged
-        if merged != coord.device_data or wp_override:
-            if wp_override:
-                wp_val = str(merged.get(CONF_WALLPAPER_SOURCE) or "").strip()
-                coord.visuals.current_wallpaper = wp_val
-                coord.visuals.set_configured_wallpaper_source(wp_val)
-            coord.update_device_config(merged)
-            await coord.async_apply_options()
-            return {
-                "subentry_id": coord.subentry_id,
-                "device_slug": coord.device_slug,
-                "status": "updated",
-                "changed_keys": sorted(dev_cleaned.keys()),
-            }
+    """Commit pre-staged batch settings assuming caller holds `coord.config_lock`."""
+    if staged is None:
+        return {
+            "subentry_id": coord.subentry_id,
+            "device_slug": coord.device_slug,
+            "status": "skipped",
+            "changed_keys": [],
+        }
+    dev_cleaned, merged, wp_override = staged
+    if merged != coord.device_data or wp_override:
+        mutated_records.append((coord, prev_snap))
+        if wp_override:
+            wp_val = str(merged.get(CONF_WALLPAPER_SOURCE) or "").strip()
+            coord.visuals.current_wallpaper = wp_val
+            coord.visuals.set_configured_wallpaper_source(wp_val)
+        await coord.prefs.async_mutate_device_config_locked(
+            lambda _cur: merged,
+            apply_options=True,
+        )
+        return {
+            "subentry_id": coord.subentry_id,
+            "device_slug": coord.device_slug,
+            "status": "updated",
+            "changed_keys": sorted(dev_cleaned.keys()),
+        }
     return {
         "subentry_id": coord.subentry_id,
         "device_slug": coord.device_slug,
@@ -1343,7 +1344,9 @@ async def _cmd_apply_batch_device_setting(
             check_expected_system_rev_locked(hass, body)
     allow_sensitive = actor.can_modify_perimeter
     raw_target = str(body.get("target") or "all").strip() or "all"
-    all_coords_full = list(iter_coordinators(hass))
+    all_coords_full = [
+        c for c in iter_coordinators(hass) if actor_allows_site(actor, c.site_id)
+    ]
     all_coords = [c for c in all_coords_full if not c.is_ble_tag]
     per_device = _extract_per_device_batch_patches(
         body, all_coords, global_cfg, allow_sensitive=allow_sensitive
@@ -1371,33 +1374,59 @@ async def _cmd_apply_batch_device_setting(
         else:
             planned[sub_id] = (c, dict(dev_patch))
 
-    # Phase 1: atomic staged validation + optimistic rev check across ALL targets before any write
-    for sub_id, (c, patch) in planned.items():
-        if (exp_rev := expected_dev_revs.get(sub_id)) is not None and exp_rev != c.prefs.device_config_rev:
-            raise StudioCommandError(
-                "conflict",
-                "Settings changed in another session; refreshed latest state.",
-            )
-        _stage_batch_merge(c, patch, global_cfg)
+    ordered_plan = sorted(planned.items(), key=lambda kv: kv[0])
+    outcomes: list[dict[str, Any]] = []
+    async with contextlib.AsyncExitStack() as stack:
+        for _sub_id, (c, _patch) in ordered_plan:
+            await stack.enter_async_context(c.config_lock)
 
-    # Phase 2: locked commit across all staged coordinators
-    outcomes: list[dict[str, Any]] = (
-        list(
-            await asyncio.gather(
-                *(
-                    _async_apply_batch_to_coordinator(
-                        c,
-                        patch,
-                        global_cfg,
-                        expected_rev=expected_dev_revs.get(sub_id),
-                    )
-                    for sub_id, (c, patch) in planned.items()
+        # Phase 1: locked validation + optimistic rev checks + rollback snapshots before ANY write
+        staged_plan: list[
+            tuple[
+                LatterCoordinator,
+                tuple[dict[str, Any], dict[str, Any], bool] | None,
+                dict[str, Any],
+            ]
+        ] = []
+        for sub_id, (c, patch) in ordered_plan:
+            if (
+                exp_rev := expected_dev_revs.get(sub_id)
+            ) is not None and exp_rev != c.prefs.device_config_rev:
+                raise StudioCommandError(
+                    "conflict",
+                    "Settings changed in another session; refreshed latest state.",
                 )
-            )
+            staged = _stage_batch_merge(c, patch, global_cfg)
+            staged_plan.append((c, staged, c.prefs.capture_rollback_snapshot()))
+
+        # Phase 2: locked parallel commit with atomic rollback if any coordinator fails mid-commit
+        mutated_records: list[tuple[LatterCoordinator, dict[str, Any]]] = []
+        results = await asyncio.gather(
+            *(
+                _async_apply_batch_to_coordinator_locked(
+                    c, staged, prev_snap, mutated_records
+                )
+                for c, staged, prev_snap in staged_plan
+            ),
+            return_exceptions=True,
         )
-        if planned
-        else []
-    )
+        first_err = next(
+            (res for res in results if isinstance(res, BaseException)), None
+        )
+        if first_err is not None:
+            if mutated_records:
+                await asyncio.gather(
+                    *(
+                        prev_coord.prefs.async_restore_rollback_snapshot_locked(
+                            prev_snap
+                        )
+                        for prev_coord, prev_snap in reversed(mutated_records)
+                    ),
+                    return_exceptions=True,
+                )
+            raise first_err
+        outcomes.extend(res for res in results if not isinstance(res, BaseException))
+
     updated_count = sum(1 for row in outcomes if row.get("status") == "updated")
     extra["per_device_outcomes"] = outcomes
     extra["updated_devices"] = updated_count

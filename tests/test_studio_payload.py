@@ -450,8 +450,8 @@ async def test_studio_payload_skip_sections_and_single_pass_optimizations(
         system_domain.build_studio_state_payload(hass, coord, include_catalog=False)
     assert grp_calls == [coord.subentry_id]
 
-    # 3) BLE tag model description is cached across repeated pushes (zero repeated BT scans)
-    presence_domain._BLE_MODEL_CACHE.clear()
+    # 3) BLE tag model description is cached on coord.presence across repeated pushes (zero repeated BT scans)
+    tag_coord.presence.cached_ble_model = None
     with patch.object(
         presence_domain, "describe_ble_target_model", return_value="Apple AirTag"
     ) as mock_desc:

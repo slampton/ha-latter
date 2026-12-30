@@ -65,6 +65,10 @@ class SiteRuntime:
     ma_capability_report: Any = None
     ma_probed_client_id: int = 0
     ma_logged_degraded_keys: set[str] = field(default_factory=set)
+    lyrics_bio_cache: OrderedDict[str, dict[str, Any]] = field(
+        default_factory=OrderedDict
+    )
+    inflight_lyrics: dict[str, Any] = field(default_factory=dict)
     audit_store: Any = None
 
     def reset(self) -> None:
@@ -77,6 +81,8 @@ class SiteRuntime:
         self.ma_capability_report = None
         self.ma_probed_client_id = 0
         self.ma_logged_degraded_keys.clear()
+        self.lyrics_bio_cache.clear()
+        self.inflight_lyrics.clear()
 
 
 def normalize_site_id(site_id: str | None) -> str:
@@ -107,6 +113,18 @@ def peek_site_runtime(
         return None
     site = domain_data.sites.get(normalize_site_id(site_id))
     return site if isinstance(site, SiteRuntime) else None
+
+
+def iter_site_runtimes(hass: HomeAssistant) -> list[SiteRuntime]:
+    """Return all initialized `SiteRuntime` instances sorted deterministically by `site_id`."""
+    domain_data = peek_domain_data(hass)
+    if domain_data is None:
+        return []
+    return [
+        site
+        for _key, site in sorted(domain_data.sites.items())
+        if isinstance(site, SiteRuntime)
+    ]
 
 
 def clear_site_http_caches(

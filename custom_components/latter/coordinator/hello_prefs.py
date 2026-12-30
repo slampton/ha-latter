@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable, Mapping
+import contextlib
+import copy
 from datetime import datetime, timedelta
 import json
 import time
@@ -1204,6 +1206,53 @@ class CoordinatorPrefs:
         if apply_options:
             await self._coord.async_apply_options()
         return True
+
+    def capture_rollback_snapshot(self) -> dict[str, Any]:
+        """Capture pre-commit config, revision, wallpaper, and runtime state for atomic rollback."""
+        return {
+            "device_data": copy.deepcopy(self._coord.device_data),
+            "device_config_rev": self.device_config_rev,
+            "prefs_seq": self.prefs_seq,
+            "prefs_key_seq": dict(self.prefs_key_seq),
+            "applied_options_snapshot": copy.deepcopy(self.applied_options_snapshot),
+            "current_wallpaper": self._coord.visuals.current_wallpaper,
+            "configured_wallpaper_source": self._coord.visuals.configured_wallpaper_source,
+            "active_area_id": self._coord.presence.active_area_id,
+            "active_remote_slot": self._coord.media.active_remote_slot,
+        }
+
+    async def async_restore_rollback_snapshot_locked(
+        self,
+        snap: Mapping[str, Any],
+        *,
+        sync_ble: bool = False,
+    ) -> None:
+        """Restore coordinator state back to `snap` assuming caller holds `self.config_lock`."""
+        self._coord.visuals.current_wallpaper = str(snap["current_wallpaper"])
+        self._coord.visuals.set_configured_wallpaper_source(
+            str(snap["configured_wallpaper_source"])
+        )
+        await self.async_mutate_device_config_locked(
+            lambda _cur: copy.deepcopy(snap["device_data"]),
+            bump_prefs_seq=False,
+            preserve_group=True,
+            mark_applied=False,
+        )
+        self.device_config_rev = int(snap["device_config_rev"])
+        self.prefs_seq = int(snap["prefs_seq"])
+        self.prefs_key_seq = dict(snap["prefs_key_seq"])
+        self._coord.presence.active_area_id = snap["active_area_id"]
+        self._coord.media.active_remote_slot = int(snap["active_remote_slot"])
+        try:
+            with contextlib.suppress(Exception):
+                await self._coord.async_apply_options()
+            if sync_ble:
+                with contextlib.suppress(Exception):
+                    self._coord.sync_ble_tracker()
+        finally:
+            self.applied_options_snapshot = copy.deepcopy(
+                snap["applied_options_snapshot"]
+            )
 
     async def async_mutate_device_config(
         self,

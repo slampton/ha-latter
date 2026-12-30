@@ -11,7 +11,12 @@ from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
 from .const import DEFAULT_SITE_ID
-from .site_runtime import get_site_runtime, normalize_site_id, peek_site_runtime
+from .site_runtime import (
+    get_site_runtime,
+    iter_site_runtimes,
+    normalize_site_id,
+    peek_site_runtime,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -38,7 +43,8 @@ class AuditEntryDict(TypedDict):
     message: str
 
 
-def _storage_key_for_site(site_id: str) -> str:
+def audit_storage_key_for_site(site_id: str) -> str:
+    """Return the Home Assistant storage key for `site_id`'s audit log."""
     norm = normalize_site_id(site_id)
     return (
         AUDIT_STORAGE_KEY_PREFIX
@@ -84,7 +90,7 @@ class SecurityAuditStore:
         self._max_entries = max(1, int(max_entries))
         self._entries: deque[AuditEntryDict] = deque(maxlen=self._max_entries)
         self._store: Store[dict[str, Any]] = Store(
-            hass, AUDIT_STORAGE_VERSION, _storage_key_for_site(self.site_id)
+            hass, AUDIT_STORAGE_VERSION, audit_storage_key_for_site(self.site_id)
         )
         self._dirty: bool = False
         self._closed: bool = False
@@ -224,3 +230,18 @@ def peek_audit_store(
     if site is None:
         return None
     return site.audit_store if isinstance(site.audit_store, SecurityAuditStore) else None
+
+
+def iter_audit_stores(
+    hass: HomeAssistant, *, site_id: str | None = None
+) -> list[SecurityAuditStore]:
+    """Return initialized `SecurityAuditStore` instances (filtered to `site_id` unless None/`'*'`)."""
+    raw_site = str(site_id or "").strip()
+    if raw_site and raw_site != "*":
+        store = peek_audit_store(hass, raw_site)
+        return [store] if store is not None else []
+    return [
+        site.audit_store
+        for site in iter_site_runtimes(hass)
+        if isinstance(site.audit_store, SecurityAuditStore)
+    ]

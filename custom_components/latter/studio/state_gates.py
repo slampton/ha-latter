@@ -470,13 +470,50 @@ class TargetNotAllowed(ValueError):
     """A Studio command, query, entity, or verb is denied by policy or target bounds."""
 
 
+def _mapping_touches_sensitive_perimeter(mapping: Any) -> bool:
+    return isinstance(mapping, Mapping) and bool(
+        SENSITIVE_PERIMETER_CONFIG_KEYS & mapping.keys()
+    )
+
+
+def _bundle_touches_sensitive_perimeter(raw_bundle: Any) -> bool:
+    if not isinstance(raw_bundle, Mapping):
+        return False
+    dev_snap = raw_bundle.get("device")
+    if isinstance(dev_snap, Mapping) and _mapping_touches_sensitive_perimeter(
+        dev_snap.get("device_config")
+    ):
+        return True
+    devs_map = raw_bundle.get("devices")
+    if isinstance(devs_map, Mapping) and any(
+        isinstance(snap, Mapping)
+        and _mapping_touches_sensitive_perimeter(snap.get("device_config"))
+        for snap in devs_map.values()
+    ):
+        return True
+    raw_global = raw_bundle.get("global_config")
+    if isinstance(raw_global, Mapping):
+        if _mapping_touches_sensitive_perimeter(raw_global):
+            return True
+        raw_groups = raw_global.get("device_groups")
+        if isinstance(raw_groups, list) and any(
+            isinstance(grp, Mapping)
+            and _mapping_touches_sensitive_perimeter(grp.get("device_config"))
+            for grp in raw_groups
+        ):
+            return True
+    return False
+
+
 def _payload_touches_sensitive_perimeter(payload: Mapping[str, Any] | None) -> bool:
     """Return True if a command payload attempts to mutate perimeter security keys."""
     if not isinstance(payload, Mapping):
         return False
+    raw_key = str(payload.get("key") or "").strip()
+    if raw_key and raw_key in SENSITIVE_PERIMETER_CONFIG_KEYS:
+        return True
     for container_key in ("config", "baseline", "settings"):
-        sub = payload.get(container_key)
-        if isinstance(sub, Mapping) and (SENSITIVE_PERIMETER_CONFIG_KEYS & sub.keys()):
+        if _mapping_touches_sensitive_perimeter(payload.get(container_key)):
             return True
     raw_copy_keys = payload.get("copy_keys")
     if isinstance(raw_copy_keys, (list, tuple, set)) and any(
@@ -484,27 +521,26 @@ def _payload_touches_sensitive_perimeter(payload: Mapping[str, Any] | None) -> b
     ):
         return True
     raw_per_dev = payload.get("per_device_patches")
-    if isinstance(raw_per_dev, Mapping):
-        for patch in raw_per_dev.values():
-            if isinstance(patch, Mapping) and (SENSITIVE_PERIMETER_CONFIG_KEYS & patch.keys()):
-                return True
-    raw_bundle = payload.get("bundle")
-    if isinstance(raw_bundle, Mapping):
-        dev_snap = raw_bundle.get("device")
-        if isinstance(dev_snap, Mapping):
-            dcfg = dev_snap.get("device_config")
-            if isinstance(dcfg, Mapping) and (SENSITIVE_PERIMETER_CONFIG_KEYS & dcfg.keys()):
-                return True
-        devs_map = raw_bundle.get("devices")
-        if isinstance(devs_map, Mapping):
-            for snap in devs_map.values():
-                if isinstance(snap, Mapping):
-                    dcfg = snap.get("device_config")
-                    if isinstance(dcfg, Mapping) and (
-                        SENSITIVE_PERIMETER_CONFIG_KEYS & dcfg.keys()
-                    ):
-                        return True
-    return False
+    if isinstance(raw_per_dev, Mapping) and any(
+        _mapping_touches_sensitive_perimeter(patch)
+        for patch in raw_per_dev.values()
+    ):
+        return True
+    return _bundle_touches_sensitive_perimeter(payload.get("bundle"))
+
+
+def normalize_actor_site_scope(actor: ActorContext) -> str:
+    """Return normalized `actor.site_scope` (`'*'` or lowercase site ID, defaulting to `DEFAULT_SITE_ID`)."""
+    return str(actor.site_scope or DEFAULT_SITE_ID).strip().lower() or DEFAULT_SITE_ID
+
+
+def actor_allows_site(actor: ActorContext, site_id: str | None) -> bool:
+    """Return True when `actor.site_scope` covers `site_id` (wildcard `'*'` matches all Sites)."""
+    actor_site = normalize_actor_site_scope(actor)
+    if actor_site == "*":
+        return True
+    norm_target = str(site_id or DEFAULT_SITE_ID).strip().lower() or DEFAULT_SITE_ID
+    return norm_target == actor_site
 
 
 class Authorizer:
@@ -523,13 +559,12 @@ class Authorizer:
             raise TargetNotAllowed(
                 f"Role '{actor.role}' cannot execute '{policy.name}' (requires '{policy.min_role}')"
             )
-        actor_site = str(actor.site_scope or DEFAULT_SITE_ID).strip().lower()
-        if actor_site != "*" and target_site_id is not None:
+        if target_site_id is not None and not actor_allows_site(actor, target_site_id):
+            actor_site = normalize_actor_site_scope(actor)
             norm_target = str(target_site_id or DEFAULT_SITE_ID).strip().lower() or DEFAULT_SITE_ID
-            if norm_target != actor_site:
-                raise TargetNotAllowed(
-                    f"Actor site scope '{actor_site}' cannot target site '{norm_target}'"
-                )
+            raise TargetNotAllowed(
+                f"Actor site scope '{actor_site}' cannot target site '{norm_target}'"
+            )
         if actor.origin == "mcp" and not policy.mcp_exposed:
             raise TargetNotAllowed(
                 f"Command '{policy.name}' is restricted to interactive admin sessions"
@@ -562,13 +597,12 @@ class Authorizer:
             raise TargetNotAllowed(
                 f"Role '{actor.role}' cannot query '{query_name}' (requires '{min_role}')"
             )
-        actor_site = str(actor.site_scope or DEFAULT_SITE_ID).strip().lower()
-        if actor_site != "*" and target_site_id is not None:
+        if target_site_id is not None and not actor_allows_site(actor, target_site_id):
+            actor_site = normalize_actor_site_scope(actor)
             norm_target = str(target_site_id or DEFAULT_SITE_ID).strip().lower() or DEFAULT_SITE_ID
-            if norm_target != actor_site:
-                raise TargetNotAllowed(
-                    f"Actor site scope '{actor_site}' cannot query site '{norm_target}'"
-                )
+            raise TargetNotAllowed(
+                f"Actor site scope '{actor_site}' cannot query site '{norm_target}'"
+            )
 
 
 def command_scope(cmd: str) -> Scope:

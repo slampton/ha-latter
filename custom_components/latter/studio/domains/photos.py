@@ -67,7 +67,11 @@ from ..schema_helpers import (
     strict_schema as _schema,
 )
 from ..state_gates import DEFAULT_STUDIO_ACTOR, ActorContext
-from .common import CommandHandler, StudioCommandError
+from .common import (
+    CommandHandler,
+    StudioCommandError,
+    check_expected_system_rev_locked,
+)
 
 _ENTITY_ID_MAX_LEN: Final = int(STUDIO_LIMITS["entity_id_max_len"])
 _MEDIA_THUMB_DIM: Final = 160
@@ -432,6 +436,15 @@ async def _prune_deleted_collection_from_coordinators(
 # ---------------------------------------------------------------------------
 
 
+async def _async_check_photo_system_rev(
+    hass: HomeAssistant, body: dict[str, Any]
+) -> None:
+    """Re-verify `expected_config_rev` under `system_config_lock` before mutating photo state."""
+    if body.get("expected_config_rev") is not None:
+        async with get_system_config_lock(hass):
+            check_expected_system_rev_locked(hass, body)
+
+
 async def _cmd_create_photo_collection(
     hass: HomeAssistant,
     _coordinator: LatterCoordinator | None,
@@ -440,6 +453,7 @@ async def _cmd_create_photo_collection(
     extra: dict[str, Any],
     _actor: ActorContext = DEFAULT_STUDIO_ACTOR,
 ) -> None:
+    await _async_check_photo_system_rev(hass, body)
     raw_name = str(body.get("name") or "").strip()
     if not raw_name:
         raise StudioCommandError("invalid_format", "Collection name is required")
@@ -459,6 +473,7 @@ async def _cmd_rename_photo_collection(
     extra: dict[str, Any],
     _actor: ActorContext = DEFAULT_STUDIO_ACTOR,
 ) -> None:
+    await _async_check_photo_system_rev(hass, body)
     col_id = str(body.get("collection_id") or "").strip()
     raw_name = str(body.get("name") or "").strip()
     if not col_id or not raw_name:
@@ -484,6 +499,7 @@ async def _cmd_delete_photo_collection(
     _extra: dict[str, Any],
     _actor: ActorContext = DEFAULT_STUDIO_ACTOR,
 ) -> None:
+    await _async_check_photo_system_rev(hass, body)
     col_id = str(body.get("collection_id") or "").strip()
     if not col_id:
         raise StudioCommandError("invalid_format", "collection_id is required")
@@ -503,6 +519,7 @@ async def _cmd_update_photo_metadata(
     extra: dict[str, Any],
     _actor: ActorContext = DEFAULT_STUDIO_ACTOR,
 ) -> None:
+    await _async_check_photo_system_rev(hass, body)
     photo_id = str(body.get("photo_id") or "").strip()
     if not photo_id:
         raise StudioCommandError("invalid_format", "photo_id is required")
@@ -553,6 +570,7 @@ async def _cmd_bulk_update_photos(
     extra: dict[str, Any],
     _actor: ActorContext = DEFAULT_STUDIO_ACTOR,
 ) -> None:
+    await _async_check_photo_system_rev(hass, body)
     photo_ids = body.get("photo_ids")
     if not isinstance(photo_ids, list) or not photo_ids:
         raise StudioCommandError("invalid_format", "photo_ids must be a non-empty list")
@@ -594,6 +612,7 @@ async def _cmd_delete_photo(
     _extra: dict[str, Any],
     _actor: ActorContext = DEFAULT_STUDIO_ACTOR,
 ) -> None:
+    await _async_check_photo_system_rev(hass, body)
     photo_id = str(body.get("photo_id") or "").strip()
     if not photo_id:
         raise StudioCommandError("invalid_format", "photo_id is required")
@@ -683,6 +702,7 @@ async def _cmd_import_media_photos(
     extra: dict[str, Any],
     _actor: ActorContext = DEFAULT_STUDIO_ACTOR,
 ) -> None:
+    await _async_check_photo_system_rev(hass, body)
     root = str(body.get("root") or "").strip()
     paths = body.get("paths")
     if not root:

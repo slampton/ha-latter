@@ -802,6 +802,11 @@ class LatterDomainData:
     registered_panel_url: str | None = None
     command_bus: Any = None
     query_bus: Any = None
+    studio_shared_memo: Any = None
+    studio_locale_overlays: dict[str, dict[str, str]] = field(default_factory=dict)
+    studio_locales_loaded: bool = False
+    studio_locales_preload_scheduled: bool = False
+    studio_locales_preload_tasks: set[asyncio.Task[None]] = field(default_factory=set)
     internal_logs: list[dict[str, str]] = field(default_factory=list)
     studio_subscribers: list[Callable[[], None]] = field(default_factory=list)
     studio_ble_dirty_rev: int = 0
@@ -891,6 +896,14 @@ def reset_domain_runtime_caches(hass: HomeAssistant) -> None:
     domain_data.bound_esphome_ids_cache = None
     domain_data.bound_esphome_ids_cache_rev = -1
     domain_data.device_groups_cache = None
+    domain_data.studio_shared_memo = None
+    for task in list(domain_data.studio_locales_preload_tasks):
+        if not task.done():
+            task.cancel()
+    domain_data.studio_locales_preload_tasks.clear()
+    domain_data.studio_locale_overlays.clear()
+    domain_data.studio_locales_loaded = False
+    domain_data.studio_locales_preload_scheduled = False
     domain_data.ma_queue_counts.clear()
     domain_data.fusion_index.clear()
     domain_data.ble_scanner_cache_active = False

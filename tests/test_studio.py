@@ -69,7 +69,10 @@ class TestPayloadDiet(unittest.TestCase):
         self.assertIn("include_catalog=catalog_gate.take()", cmds)
         for event in ("EVENT_ENTITY_REGISTRY_UPDATED", "EVENT_DEVICE_REGISTRY_UPDATED", "EVENT_AREA_REGISTRY_UPDATED"):
             self.assertIn(event, cmds)
-        self.assertGreaterEqual(cmds.count("include_catalog=False"), 3)
+        self.assertGreaterEqual(
+            cmds.count("include_catalog=False") + cmds.count('"include_catalog": False'),
+            4,
+        )
         self.assertIn("_track_coordinators()", cmds)
         self.assertIn("_track_device_states()", cmds)
         self.assertIn("_cmd_set_device_photo_pool(", cmds)
@@ -864,13 +867,14 @@ class TestSectionTokenGateAndMemo(unittest.TestCase):
             counts["cat"] += 1
             return {"areas": []}
 
-        def _build_payload(*_args: Any, **kwargs: Any) -> dict[str, Any]:
+        def _build_payload(_query_name: str, params: dict[str, Any], **_kwargs: Any) -> dict[str, Any]:
             return {
-                "sys": kwargs.get("system_section_override"),
-                "pres": kwargs.get("presence_grid_override"),
-                "cat": kwargs.get("catalog_override"),
+                "sys": params.get("system_section_override"),
+                "pres": params.get("presence_grid_override"),
+                "cat": params.get("catalog_override"),
             }
 
+        fake_qbus = type("_FakeQBus", (), {"query": staticmethod(_build_payload)})()
         fake_hass: Any = object()
         with (
             patch.object(studio_cmds.time, "monotonic", side_effect=lambda: clock[0]),
@@ -882,7 +886,7 @@ class TestSectionTokenGateAndMemo(unittest.TestCase):
                 "tailor_catalog_for_coordinator",
                 side_effect=lambda _hass, _coord, base: base,
             ),
-            patch.object(studio_cmds, "build_studio_state_payload", side_effect=_build_payload),
+            patch.object(studio_cmds, "get_query_bus", return_value=fake_qbus),
         ):
             studio_cmds._build_shared_subscribe_payload(
                 fake_hass,

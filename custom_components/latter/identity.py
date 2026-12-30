@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 from collections.abc import Iterable, Mapping
+import re
 from typing import Any, Final
 
 from homeassistant.config_entries import ConfigEntry
@@ -198,6 +199,7 @@ LATTER_CONTRACT_ACTION_SUFFIXES: Final[tuple[str, ...]] = (
     "_latter_device_command",
 )
 _LATTER_PROJECT_PREFIX: Final = "latter."
+_LATTER_SW_PROJECT_RE: Final = re.compile(r"(?:^|[\s(/_-])latter\.[a-z0-9_-]+")
 
 
 def _esphome_entry_for_device(
@@ -357,7 +359,7 @@ def is_latter_compatible_esphome_device(
         return True
 
     sw_ver = str(device.sw_version or "").strip().lower()
-    return _LATTER_PROJECT_PREFIX in sw_ver
+    return bool(_LATTER_SW_PROJECT_RE.search(sw_ver))
 
 
 def find_esphome_device_by_mac(
