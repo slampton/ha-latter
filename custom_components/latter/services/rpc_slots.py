@@ -295,6 +295,11 @@ async def async_push_browse_slots(
     ):
         return
 
+    if is_area_slots and hasattr(coord, "async_push_non_core_icons"):
+        slot_icons = [str(r["i"]) for r in packed_rows if r.get("i")]
+        if slot_icons:
+            await coord.async_push_non_core_icons(slot_icons)
+
     push_seq = coord.next_slots_push_seq()
     payload: dict[str, object] = {
         "is_area_slots": is_area_slots,

@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from datetime import timedelta
+import json
 import logging
 from typing import TYPE_CHECKING, Any, Final
 
@@ -15,6 +16,7 @@ from homeassistant.util import dt as dt_util
 from ..feeds import async_fetch_calendar_window
 from ..hub_registry import resolve_entity_display_name
 from ..identity import esphome_service
+from ..mdi_pack import resolve_non_core_icon_bytecodes
 from ..protocol_codec import (
     DomainPayloadPacker,
     build_device_prefs_map,
@@ -449,6 +451,91 @@ async def async_push_chunked_domain_frames(
     return True
 
 
+def _collect_dirty_proto_icon_slugs(
+    priority_pairs: Sequence[tuple[str, str]],
+    shortcuts_frames: Sequence[str],
+) -> list[str]:
+    """Collect `mdi:*` slugs referenced by `area_telemetry` and `shortcuts` wire frames."""
+    slugs: list[str] = []
+    for dom, payload in priority_pairs:
+        if dom != "area_telemetry" or not payload:
+            continue
+        try:
+            data = json.loads(payload).get("d")
+        except ValueError:
+            continue
+        if isinstance(data, Mapping) and (icon := str(data.get("area_icon") or "").strip()):
+            slugs.append(icon)
+    for frame in shortcuts_frames:
+        if not frame:
+            continue
+        try:
+            data = json.loads(frame).get("d")
+        except ValueError:
+            continue
+        if not isinstance(data, Mapping):
+            continue
+        for key in ("dock_items", "pinned_items"):
+            items = data.get(key)
+            if not isinstance(items, list):
+                continue
+            slugs.extend(
+                icon
+                for rec in items
+                if isinstance(rec, Mapping) and (icon := str(rec.get("i") or "").strip())
+            )
+    return slugs
+
+
+async def async_push_non_core_icons(
+    coord: LatterCoordinator,
+    slugs: Iterable[str],
+    *,
+    svc: str | None = None,
+    packer: DomainPayloadPacker | None = None,
+) -> bool:
+    """Push uncached non-core MDI bytecodes to `esphome.<svc>` (`domain='icon_pack'`)."""
+    if (
+        coord.is_ble_tag
+        or coord.is_hibernating
+        or coord.is_transport_unavailable()
+        or not coord.supports_icon_cache
+    ):
+        return True
+    icon_map = resolve_non_core_icon_bytecodes(
+        slugs, already_pushed=coord.pushed_icon_hashes
+    )
+    if not icon_map:
+        return True
+    eff_svc = svc or esphome_service(
+        coord.hass, coord.esphome_device_id, "latter_push_v1"
+    )
+    if not eff_svc:
+        return False
+    eff_packer = packer if packer is not None else DomainPayloadPacker()
+    _, frames = eff_packer.pack_icon_pack(icon_map)
+    for frame in frames:
+        if coord.is_transport_unavailable():
+            return False
+        try:
+            await coord.hass.services.async_call(
+                "esphome",
+                eff_svc,
+                {"domain": "icon_pack", "payload": frame},
+                blocking=True,
+            )
+            data = json.loads(frame).get("d")
+            icons_obj = data.get("icons") if isinstance(data, Mapping) else None
+            if isinstance(icons_obj, Mapping):
+                for hex_h in icons_obj:
+                    coord.pushed_icon_hashes.add(int(hex_h, 16))
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.debug("esphome.%s (icon_pack) failed: %s", eff_svc, err)
+            if coord.is_transport_unavailable():
+                return False
+    return True
+
+
 async def async_push_dirty_proto_domains(
     coord: LatterCoordinator,
     *,
@@ -512,12 +599,19 @@ async def async_push_dirty_proto_domains(
             ):
                 return
 
-        if not await async_push_domain_pairs(
-            coord, svc, collect_priority_domain_pairs(coord), last_pushed
+        priority_pairs = collect_priority_domain_pairs(coord)
+        _, shortcuts_frames = coord.get_shortcuts_payload()
+        icon_slugs = _collect_dirty_proto_icon_slugs(priority_pairs, shortcuts_frames)
+        if icon_slugs and not await async_push_non_core_icons(
+            coord, icon_slugs, svc=svc, packer=packer
         ):
             return
 
-        _, shortcuts_frames = coord.get_shortcuts_payload()
+        if not await async_push_domain_pairs(
+            coord, svc, priority_pairs, last_pushed
+        ):
+            return
+
         if not await async_push_chunked_domain_frames(
             coord, svc, "shortcuts", shortcuts_frames, last_pushed
         ):

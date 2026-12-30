@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable, Coroutine, Mapping, Sequence
+from collections.abc import Callable, Coroutine, Iterable, Mapping, Sequence
 from datetime import date, datetime, timedelta
 import logging
 import time
@@ -161,6 +161,7 @@ from ..const import (
     GLOBAL_CONFIG_KEYS,
     INTEGRATION_VERSION,
     MIN_PROTOCOL_REV,
+    PROTOCOL_CAP_BITS,
     SUBENTRY_BLE_TAG,
     SUPPORTED_PROTOCOL_REV,
     WALLPAPER_MAX_DIM,
@@ -323,6 +324,7 @@ from .protocol_transport import (
     async_push_beacon_uuid as async_push_coordinator_beacon_uuid,
     async_push_calendar_window as async_push_coordinator_calendar_window,
     async_push_dirty_proto_domains as async_push_coordinator_dirty_proto_domains,
+    async_push_non_core_icons as async_push_coordinator_non_core_icons,
     build_device_prefs_payload,
     build_shortcuts_payload,
     repack_cached_weather_domain,
@@ -871,6 +873,7 @@ class LatterCoordinator:
         self._doorbell_ring_cooldown_until: dict[str, float] = {}
         self._ble_tracker: LatterNativeBleTracker | None = None
         self._last_pushed_proto: dict[str, str] = {}
+        self._pushed_icon_hashes: set[int] = set()
         self.active_speaker: str = (
             str(self.get_opt(CONF_DEFAULT_SPEAKER) or "").strip() or self.local_speaker
         )
@@ -2211,6 +2214,24 @@ class LatterCoordinator:
         if self.is_ble_tag:
             return 0
         return parse_firmware_proto_caps(self.hardware_manifest)
+
+    @property
+    def supports_icon_cache(self) -> bool:
+        """Return True when the bound firmware advertises dynamic MDI icon cache support."""
+        if self.is_ble_tag:
+            return False
+        bit = PROTOCOL_CAP_BITS.get("icon_cache")
+        return bit is not None and bool(self.firmware_proto_caps & (1 << bit))
+
+    @property
+    def pushed_icon_hashes(self) -> set[int]:
+        """Return integer MDI icon hashes already pushed to this Device in the current boot."""
+        return self._pushed_icon_hashes
+
+    @callback
+    def clear_pushed_icon_hashes(self) -> None:
+        """Reset the per-boot dynamic MDI icon cache ledger."""
+        self._pushed_icon_hashes.clear()
 
     @property
     def firmware_outdated(self) -> bool:
@@ -3962,11 +3983,20 @@ class LatterCoordinator:
     def clear_last_pushed_proto(self) -> None:
         """Clear last-pushed Protocol v1 domain digest cache."""
         self._last_pushed_proto.clear()
+        self.clear_pushed_icon_hashes()
         self.clear_sent_prefs_state()
 
     async def async_push_beacon_uuid(self) -> None:
         """Push the configured System/Device BLE Beacon UUID to ESPHome."""
         await async_push_coordinator_beacon_uuid(self)
+
+    async def async_push_non_core_icons(self, slugs: Iterable[str]) -> bool:
+        """Push non-core MDI vector bytecodes for `slugs` into the Device's PSRAM LRU cache."""
+        if self._cleaned_up:
+            return False
+        return await async_push_coordinator_non_core_icons(
+            self, slugs, packer=self._packer
+        )
 
     async def async_push_dirty_proto_domains(
         self, *, force_domains: set[str] | None = None
@@ -3988,6 +4018,7 @@ class LatterCoordinator:
         self._notify_debouncer.async_cancel()
         self._packer.force_republish_all_domains()
         self._last_pushed_proto.clear()
+        self.clear_pushed_icon_hashes()
         self.clear_sent_prefs_state()
         self._cached_media_payload = None
         self._cached_media_anchor = None

@@ -556,6 +556,7 @@ async def async_handle_device_hello(
         if is_new_boot:
             cancel_notify_debouncer()
             coord.clear_last_pushed_proto()
+            coord.clear_pushed_icon_hashes()
             coord.clear_last_pushed_beacon_uuid()
             coord.clear_last_pushed_area_slots_sig()
             coord.force_republish_all_domains()

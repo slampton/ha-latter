@@ -52,6 +52,7 @@ class TestProtocolV1Contract(unittest.TestCase):
             "device_prefs": 94,
             "device_prefs_patch": 4,
             "shortcuts": 6,
+            "icon_pack": 1,
         }
         domains = self.schema.get("domains", {})
         self.assertEqual(set(domains.keys()), set(expected_counts.keys()))
@@ -297,6 +298,7 @@ class TestStructuredJsonFields(unittest.TestCase):
                 ("shortcuts", "dock_items"),
                 ("shortcuts", "pinned_items"),
                 ("shortcuts", "pinned_page_titles"),
+                ("icon_pack", "icons"),
             },
         )
         ctx_src = read_py_tree("areas")

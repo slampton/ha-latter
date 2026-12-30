@@ -24,7 +24,7 @@ async def test_diagnostics_redacts_secrets_pins_ble_uuids_macs_and_signed_urls(
     hass: Any, setup_latter_hub: Any
 ) -> None:
     """Ensure zero leakage of HMAC keys, PIN hashes, BLE UUIDs, MAC addresses, or signed URLs."""
-    pin_hash = hash_security_pin("4321")
+    pin_hash = hash_security_pin("432198")
     entry, _sys_obj, coord = await setup_latter_hub(
         hass,
         with_device=True,
@@ -51,7 +51,7 @@ async def test_diagnostics_redacts_secrets_pins_ble_uuids_macs_and_signed_urls(
 
     assert secret_hex not in serialized
     assert pin_hash not in serialized
-    assert "4321" not in serialized
+    assert "432198" not in serialized
     assert ble_uuid not in serialized
     assert "E2C56DB5-DFFB-48D2-B060-D0F5A71096E1" not in serialized
     assert "11:22:33:44:55:66" not in serialized

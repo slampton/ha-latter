@@ -77,6 +77,8 @@ export const PROTOCOL_LIMITS = {
   notify_duration_default_s: 8,
   notify_title_max_bytes: 64,
   notify_message_max_bytes: 160,
+  icon_pack_chunk_size: 16,
+  icon_pack_max_bytes: 1024,
 } as const;
 
 export const STUDIO_LIMITS = {

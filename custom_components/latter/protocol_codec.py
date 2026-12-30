@@ -43,6 +43,7 @@ CAMERAS_CHUNK_SIZE: Final = PROTOCOL_LIMITS["cameras_chunk_size"]
 CAMERAS_MAX_CHUNKS: Final = PROTOCOL_LIMITS["cameras_max_chunks"]
 REMOTE_CHUNK_SIZE: Final = PROTOCOL_LIMITS["remote_chunk_size"]
 REMOTE_MAX_CHUNKS: Final = PROTOCOL_LIMITS["remote_max_chunks"]
+ICON_PACK_CHUNK_SIZE: Final = PROTOCOL_LIMITS["icon_pack_chunk_size"]
 ALARMS_PANELS_MAX: Final = PROTOCOL_LIMITS["alarms_panels_max"]
 ALERT_QUEUE_MAX: Final = PROTOCOL_LIMITS["alert_queue_max"]
 
@@ -1084,6 +1085,31 @@ class DomainPayloadPacker:
             if chunk_slice:
                 data_obj["slots_meta"] = chunk_slice
             frames.append(self._envelope(cur_rev, data_obj))
+        return cur_rev, tuple(frames)
+
+    def pack_icon_pack(
+        self,
+        icon_map: Mapping[str, str],
+        *,
+        chunk_size: int = ICON_PACK_CHUNK_SIZE,
+    ) -> tuple[int, tuple[str, ...]]:
+        """Pack chunked `icon_pack` frames (`{"icons": {hex_hash: b64_bytecode}}`)."""
+        eff_chunk = max(1, int(chunk_size))
+        items = sorted(
+            (str(k).strip().lower(), str(v).strip())
+            for k, v in icon_map.items()
+            if str(k).strip() and str(v).strip()
+        )
+        if not items:
+            return self._domain_revs.get("icon_pack", 1), ()
+        frames: list[str] = []
+        cur_rev = self._domain_revs.get("icon_pack", 1)
+        for idx in range(0, len(items), eff_chunk):
+            batch = dict(items[idx : idx + eff_chunk])
+            cur_rev = max(1, self._domain_revs.get("icon_pack", 1)) + 1
+            self._domain_revs["icon_pack"] = cur_rev
+            self.rev = max(self.rev, cur_rev)
+            frames.append(self._envelope(cur_rev, {"icons": batch}))
         return cur_rev, tuple(frames)
 
     def pack_device_prefs_patch(
