@@ -135,6 +135,7 @@ class CallParticipant:
     muted: bool = False
     talking: bool = False
     aec_available: bool = False
+    ws_url: str = ""
     ws: Any = None
     rx_queue: asyncio.Queue[bytes] = field(
         default_factory=lambda: asyncio.Queue(maxsize=INTERCOM_RX_QUEUE_MAX)

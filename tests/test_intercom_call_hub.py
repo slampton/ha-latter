@@ -248,11 +248,23 @@ async def test_call_hub_device_area_hunt_group_and_watchdogs(
         assert "sig=" not in diag_str
         assert any(c["call_id"] == cid for c in diag.get("active_calls", ()))
 
-        # Mute & PTT controls
-        await hub.async_set_mute(desk, cid, muted=True)
-        assert hub.build_device_call_view(desk).muted is True
-        await hub.async_set_ptt(pocket, cid, talking=True)
-        assert hub.build_device_call_view(pocket).talking is True
+        # Mute & PTT controls + wall-clock advance must keep signed ws_url byte-identical
+        # so the firmware never reconnects mid-call due to a rotating `exp`/`sig`.
+        import time as time_mod
+
+        orig_time = time_mod.time
+        try:
+            time_mod.time = lambda: orig_time() + 25.0  # type: ignore[assignment]
+            await hub.async_set_mute(desk, cid, muted=True)
+            v_d_muted = hub.build_device_call_view(desk)
+            assert v_d_muted.muted is True
+            assert v_d_muted.ws_url == v_d.ws_url
+            await hub.async_set_ptt(pocket, cid, talking=True)
+            v_p_ptt = hub.build_device_call_view(pocket)
+            assert v_p_ptt.talking is True
+            assert v_p_ptt.ws_url == v_p.ws_url
+        finally:
+            time_mod.time = orig_time
 
         # Hangup ends session for both sides
         await hub.async_hangup_call(pocket, cid)

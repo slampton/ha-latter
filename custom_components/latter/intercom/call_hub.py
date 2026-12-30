@@ -310,11 +310,16 @@ class CallHub:
             peer_area = caller.area_name if caller else ""
             dev_state = "active" if sess.state == "active" else "ringing_in"
 
-        ws_url = (
-            coord.transport.build_intercom_ws_url(sess.call_id)
-            if dev_state == "active"
-            else ""
-        )
+        if dev_state == "active":
+            # Cache the signed WS URL per participant for the call's lifetime
+            # (MAX_CALL_DURATION_S = 300 s < ON_DEMAND_TTL_SECONDS = 600 s) so
+            # mute/PTT/domain rebuilds never rotate `exp`/`sig` and tear down
+            # the live audio socket mid-sentence.
+            if not part.ws_url:
+                part.ws_url = coord.transport.build_intercom_ws_url(sess.call_id)
+            ws_url = part.ws_url
+        else:
+            ws_url = ""
         return DeviceCallView(
             call_id=sess.call_id,
             state=dev_state,
