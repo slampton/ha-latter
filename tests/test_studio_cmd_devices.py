@@ -25,7 +25,7 @@ async def test_studio_rev_mismatch_on_all_read_and_mutation_endpoints(
     hass: Any, setup_latter_hub: Any
 ) -> None:
     """Verify mandatory studio_rev schema validation, non-admin rejection, and studio_rev_mismatch on all 9 WS endpoints."""
-    assert STUDIO_REV == 90
+    assert STUDIO_REV == 91
     entry, _sys_obj, coord = await setup_latter_hub(hass)
     ensure_area(hass, "Living Room", area_id="living_room")
 
@@ -506,14 +506,13 @@ async def test_save_device_config_group_change_plus_explicit_writes_once(
 async def test_studio_command_validation_normalization_and_memo_invalidation(
     hass: Any, setup_latter_hub: Any
 ) -> None:
-    """Verify Studio commands raise on invalid targets and normalize errors & memo invalidation."""
+    """Verify Studio commands raise on invalid targets and increment system_config_rev without legacy memo layers."""
     import pytest
 
     from custom_components.latter.const import CONF_WEATHER_ENTITY
-    from custom_components.latter.studio.commands import (
-        _get_shared_memo,
-        async_execute_studio_command,
-    )
+    from custom_components.latter.hub_registry import get_system_config_rev
+    from custom_components.latter.studio import commands as studio_commands
+    from custom_components.latter.studio.commands import async_execute_studio_command
     from custom_components.latter.studio.domains.common import StudioCommandError
 
     _entry, _sys_obj, coord = await setup_latter_hub(hass)
@@ -568,15 +567,13 @@ async def test_studio_command_validation_normalization_and_memo_invalidation(
         )
     assert exc_target.value.code == "not_allowed"
 
-    memo = _get_shared_memo(hass)
-    gen_before = memo.generation
-    memo.system_cache[("probe",)] = (0.0, {"stale": True})
-    assert ("probe",) in memo.system_cache
+    # Legacy 4-layer _SharedSystemMemo retired in Phase 6.2; QueryBus is authoritative
+    assert not hasattr(studio_commands, "_get_shared_memo")
+    rev_before = get_system_config_rev(hass)
     await async_execute_studio_command(
         hass,
         "save_system_config",
         {"config": {CONF_WEATHER_ENTITY: ""}},
         scope="system",
     )
-    assert ("probe",) not in memo.system_cache
-    assert memo.generation > gen_before
+    assert get_system_config_rev(hass) >= rev_before

@@ -649,39 +649,6 @@ def _check_version_and_core_rev_lockstep(
     _check_sibling_core_lockstep(root.parent / "esphome-latter-core", ha_ver, failures)
 
 
-def _extract_css_blocks(source: str) -> list[str]:
-    return [
-        m.group(1)
-        for m in re.finditer(r"(?:style\.textContent\s*=\s*`|\bcss`)([\s\S]*?)`", source)
-    ]
-
-
-def _strip_host_block(css_text: str) -> str:
-    out: list[str] = []
-    i = 0
-    n = len(css_text)
-    while i < n:
-        m = re.search(r":host(?:\([^)]*\))?\s*\{", css_text[i:])
-        if not m:
-            out.append(css_text[i:])
-            break
-        start = i + m.start()
-        out.append(css_text[i:start])
-        depth = 0
-        j = i + m.end() - 1
-        while j < n:
-            if css_text[j] == "{":
-                depth += 1
-            elif css_text[j] == "}":
-                depth -= 1
-                if depth == 0:
-                    j += 1
-                    break
-            j += 1
-        i = j
-    return "".join(out)
-
-
 def _check_xhr_in_ts_file(rel: str, stxt: str, failures: list[str]) -> None:
     if rel != XHR_ALLOWED_TS_REL_PATH:
         failures.append(
@@ -711,13 +678,21 @@ def _check_xhr_in_ts_file(rel: str, stxt: str, failures: list[str]) -> None:
             )
 
 
-def _check_xhr_in_bundle(rel: str, stxt: str, failures: list[str]) -> None:
-    if rel != STUDIO_MAIN_BUNDLE_REL_PATH:
+def _is_allowed_xhr_bundle(rel: str) -> bool:
+    if rel == STUDIO_MAIN_BUNDLE_REL_PATH:
+        return True
+    return rel.startswith("custom_components/latter/frontend/latter-studio-chunk-") and rel.endswith(
+        ".js"
+    )
+
+
+def _check_xhr_in_bundle(rel: str, stxt: str, failures: list[str]) -> int:
+    if not _is_allowed_xhr_bundle(rel):
         failures.append(
             f"[STUDIO NO REST] {rel} references XMLHttpRequest outside "
-            f"{STUDIO_MAIN_BUNDLE_REL_PATH}"
+            f"{STUDIO_MAIN_BUNDLE_REL_PATH} / split chunks"
         )
-        return
+        return 0
 
     xhr_news = len(re.findall(r"\bnew\s+XMLHttpRequest\b", stxt))
     has_upload_path = (
@@ -728,45 +703,35 @@ def _check_xhr_in_bundle(rel: str, stxt: str, failures: list[str]) -> None:
             f"[STUDIO NO REST] {rel} must have at most 1 XMLHttpRequest "
             f"with {STUDIO_UPLOAD_PATH!r} present"
         )
+    return xhr_news
 
 
-def _check_studio_xhr_and_css(
+def _check_studio_xhr_boundaries(
     root: Path,
     studio_sources: list[Path],
     failures: list[str],
 ) -> None:
+    """Enforce single-XHR upload boundary across TS source and built bundles.
+
+    CSS token, inline-style, fetch/REST, and HA-internals checks are canonically owned
+    by the TypeScript AST verifier in `frontend_src/build/guardrails.mjs`.
+    """
+    total_bundle_xhrs = 0
     for sf in studio_sources:
         stxt = sf.read_text(encoding="utf-8")
         rel = sf.relative_to(root).as_posix()
         is_built_bundle = rel.startswith("custom_components/latter/frontend/")
-        if re.search(r"\bfetch\s*\(|\bsendBeacon\s*\(|\bnew\s+EventSource\s*\(", stxt):
-            failures.append(
-                f"[STUDIO NO REST] {rel} uses forbidden fetch/sendBeacon/EventSource; "
-                "Studio must use websocket_api (hass.callWS)"
-            )
-        if "hassTokens" in stxt or "hass-subpage" in stxt or "shadowRoot.querySelector" in stxt:
-            failures.append(
-                f"[STUDIO INTERNALS] {rel} accesses forbidden HA frontend internals"
-            )
-        if is_built_bundle:
-            if "XMLHttpRequest" in stxt:
-                _check_xhr_in_bundle(rel, stxt, failures)
+        if "XMLHttpRequest" not in stxt:
             continue
-
-        if "XMLHttpRequest" in stxt:
+        if is_built_bundle:
+            total_bundle_xhrs += _check_xhr_in_bundle(rel, stxt, failures)
+        else:
             _check_xhr_in_ts_file(rel, stxt, failures)
-        failures.extend(
-            f"[STUDIO INLINE STYLES] {rel} uses non-token inline style: "
-            f"{bad_style.group(0)[:60]}"
-            for bad_style in re.finditer(r'\bstyle="(?!\s*--|\s*\$\{)[^"]+"', stxt)
+    if total_bundle_xhrs > 1:
+        failures.append(
+            f"[STUDIO NO REST] built Studio bundles contain {total_bundle_xhrs} "
+            f"XMLHttpRequest constructors (max 1 bound to POST {STUDIO_UPLOAD_PATH})"
         )
-        for css_block in _extract_css_blocks(stxt):
-            css_no_comments = re.sub(r"/\*[\s\S]*?\*/", "", css_block)
-            body_css = _strip_host_block(css_no_comments)
-            if re.search(r"\bfont-size\s*:\s*(?!var\(|inherit\b|100%\b)", body_css):
-                failures.append(f"[STUDIO TOKENS] {rel} uses literal font-size outside :host")
-            if re.search(r"#[0-9a-fA-F]{3,8}\b|\brgba?\s*\(", body_css):
-                failures.append(f"[STUDIO TOKENS] {rel} uses color literal outside :host")
 
 
 def _check_brotli_sibling(
@@ -863,7 +828,13 @@ def _check_studio_bundles_and_gzip(
         if not isinstance(en_locale, dict) or not en_locale:
             failures.append("[STUDIO I18N] studio/locales/en.json must be a non-empty object")
 
-    for js_bundle in (studio_js, studio_mdi_js, studio_icons_js):
+    frontend_dir = studio_js.parent
+    split_chunks = (
+        sorted(frontend_dir.glob("latter-studio-chunk-*.js"))
+        if frontend_dir.is_dir()
+        else []
+    )
+    for js_bundle in (studio_js, *split_chunks, studio_mdi_js, studio_icons_js):
         if not js_bundle.is_file():
             continue
         raw_bytes = js_bundle.read_bytes()
@@ -916,7 +887,13 @@ def _check_studio_artifacts(root: Path, failures: list[str]) -> None:
         root, studio_js, studio_mdi_js, studio_icons_js, studio_en_json, failures
     )
 
-    studio_sources = [p for p in (studio_js, studio_mdi_js) if p.is_file()]
+    frontend_dir = studio_js.parent
+    split_chunks = (
+        sorted(frontend_dir.glob("latter-studio-chunk-*.js"))
+        if frontend_dir.is_dir()
+        else []
+    )
+    studio_sources = [p for p in (studio_js, *split_chunks, studio_mdi_js) if p.is_file()]
     frontend_src_dir = root / "frontend_src" / "src"
     if frontend_src_dir.is_dir():
         studio_sources.extend(
@@ -924,7 +901,7 @@ def _check_studio_artifacts(root: Path, failures: list[str]) -> None:
             for p in iter_repo_files(frontend_src_dir)
             if p.suffix == ".ts" and not p.name.endswith(".d.ts")
         )
-    _check_studio_xhr_and_css(root, studio_sources, failures)
+    _check_studio_xhr_boundaries(root, studio_sources, failures)
 
 
 def _collect_latter_ast_exports(

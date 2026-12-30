@@ -9,6 +9,8 @@
   },
   "scripts": {
     "build": "node --no-warnings build.mjs",
+    "watch": "node --no-warnings build.mjs --watch",
+    "dev": "node --no-warnings dev-preview.mjs",
     "typecheck": "node --no-warnings build.mjs --typecheck",
     "check": "node --no-warnings build.mjs --check",
     "test:unit": "node --no-warnings --import ./src/lib/node-ts-loader.mjs --test test/unit/*.test.ts",

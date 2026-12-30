@@ -47,52 +47,59 @@ export const VIEW_TITLE_KEYS: Readonly<Record<StudioViewId, StudioTranslationKey
   system: "view.device_system",
 };
 
-export const CALENDAR_LOOKAHEAD_OPTIONS: ReadonlyArray<{ value: number; label: string }> = [
-  { value: 7, label: "7 days" },
-  { value: 14, label: "14 days" },
-  { value: 30, label: "30 days" },
-  { value: 60, label: "60 days" },
+export const CALENDAR_LOOKAHEAD_VALUES: ReadonlyArray<number> = [7, 14, 30, 60];
+
+export const SECURITY_PIN_POLICY_VALUES: ReadonlyArray<SecurityPinPolicy> = [
+  "auto",
+  "allow",
+  "require_pin",
+  "block",
 ];
 
-export const SECURITY_PIN_POLICY_OPTIONS: ReadonlyArray<{
-  value: SecurityPinPolicy;
-  label: string;
-}> = [
-  { value: "auto", label: "Auto (recommended)" },
-  { value: "allow", label: "Allow without PIN" },
-  { value: "require_pin", label: "Require PIN" },
-  { value: "block", label: "Block unlock & disarm" },
-];
+export const WALLPAPER_ROTATION_VALUES: ReadonlyArray<number> = [0, 5, 15, 30, 60, 360, 1440];
 
-export const WALLPAPER_ROTATION_OPTIONS: ReadonlyArray<{ value: number; label: string }> = [
-  { value: 0, label: "Do not rotate" },
-  { value: 5, label: "Every 5 minutes" },
-  { value: 15, label: "Every 15 minutes" },
-  { value: 30, label: "Every 30 minutes" },
-  { value: 60, label: "Every hour" },
-  { value: 360, label: "Every 6 hours" },
-  { value: 1440, label: "Once a day" },
-];
-
-export const SCREENSAVER_ROTATION_OPTIONS: ReadonlyArray<{ value: number; label: string }> = [
-  { value: 0, label: "Do not rotate" },
-  { value: 1, label: "Every minute" },
-  { value: 5, label: "Every 5 minutes" },
-  { value: 15, label: "Every 15 minutes" },
-  { value: 30, label: "Every 30 minutes" },
-  { value: 60, label: "Every hour" },
-  { value: 360, label: "Every 6 hours" },
-  { value: 1440, label: "Once a day" },
-];
+export const SCREENSAVER_ROTATION_VALUES: ReadonlyArray<number> = [0, 1, 5, 15, 30, 60, 360, 1440];
 
 export function localizedRotationLabel(
-  translate: (key: StudioTranslationKey) => string,
+  translate: (key: StudioTranslationKey, vars?: Readonly<Record<string, string | number>>) => string,
   minutes: number,
-  fallback: string,
+  fallback?: string,
 ): string {
   const key = `dev_display.rot_${minutes}` as StudioTranslationKey;
-  const translated = translate(key);
-  return translated === key ? fallback : translated;
+  if (key in EN_STRINGS) {
+    return translate(key);
+  }
+  return fallback ?? translate("dev_display.rot_custom_minutes", { minutes });
+}
+
+export function localizedCalendarLookaheadOptions(
+  translate: (key: StudioTranslationKey, vars?: Readonly<Record<string, string | number>>) => string,
+): ReadonlyArray<{ value: number; label: string }> {
+  return CALENDAR_LOOKAHEAD_VALUES.map((days) => ({
+    value: days,
+    label: translate("dev_display.cal_days", { days }),
+  }));
+}
+
+export function localizedSecurityPinPolicyOptions(
+  translate: (key: StudioTranslationKey, vars?: Readonly<Record<string, string | number>>) => string,
+): ReadonlyArray<{ value: SecurityPinPolicy; label: string }> {
+  return [
+    { value: "auto", label: translate("security.pin_policy_auto") },
+    { value: "allow", label: translate("security.pin_policy_allow") },
+    { value: "require_pin", label: translate("security.pin_policy_require_pin") },
+    { value: "block", label: translate("security.pin_policy_block") },
+  ];
+}
+
+export function localizedRotationOptions(
+  translate: (key: StudioTranslationKey, vars?: Readonly<Record<string, string | number>>) => string,
+  values: ReadonlyArray<number>,
+): ReadonlyArray<{ value: number; label: string }> {
+  return values.map((minutes) => ({
+    value: minutes,
+    label: localizedRotationLabel(translate, minutes),
+  }));
 }
 
 type HassI18nCapable = HomeAssistant & {

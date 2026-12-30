@@ -56,7 +56,7 @@ from custom_components.latter.protocol_specs import PROTOCOL_LIMITS, STUDIO_LIMI
 from custom_components.latter.remotes import _PAYLOAD_CACHE_TTL_S as REMOTE_CACHE_TTL_S
 from custom_components.latter.studio.domains.common import CATALOG_RELEVANT_DOMAINS
 from custom_components.latter.studio.state_gates import (
-    SectionHashGate,
+    ResourceChangeGate,
     is_catalog_relevant_registry_event,
     quantize_rssi_bucket,
 )
@@ -586,15 +586,14 @@ async def test_wave_b_photo_pagination_controls_gating_catalog_filter_and_rssi_d
         )
         assert [item["id"] for item in conn.results[-1][1]["items"]] == [uploaded["id"]]
 
-        # 2) subscribe opt-in include_controls=True includes system_controls; False omits it
+        # 2) Resource-scoped subscribe with "groups" includes system_controls; without omits it
         sub_conn = make_ws_connection(hass)
         await call_ws(
             hass,
             sub_conn,
             10,
             "latter/system/subscribe",
-            subentry_id=coord.subentry_id,
-            include_controls=True,
+            resources=["system", f"device/{coord.subentry_id}", "groups"],
             studio_rev=STUDIO_REV,
         )
         assert "system_controls" in sub_conn.messages[0]["event"]
@@ -616,20 +615,19 @@ async def test_wave_b_photo_pagination_controls_gating_catalog_filter_and_rssi_d
             CATALOG_RELEVANT_DOMAINS,
         ) is True
 
-        # 4) 3 dBm Wi-Fi RSSI deadband in SectionHashGate & live WS entity listener
+        # 4) 3 dBm Wi-Fi RSSI deadband in ResourceChangeGate & live WS entity listener
         assert quantize_rssi_bucket(-61) == -60
         assert quantize_rssi_bucket(-60) == -60
         assert quantize_rssi_bucket(-65) == -66
-        hgate = SectionHashGate()
+        hgate = ResourceChangeGate()
         hgate.record_initial(
             {"system_devices": [{"subentry_id": "sub_a", "wifi_rssi": -61}]},
-            keys=("system_devices",),
         )
         same_bucket = {"system_devices": [{"subentry_id": "sub_a", "wifi_rssi": -60}]}
-        hgate.filter_sections(same_bucket, keys=("system_devices",))
+        assert hgate.filter_unchanged(same_bucket) is False
         assert "system_devices" not in same_bucket
         cross_bucket = {"system_devices": [{"subentry_id": "sub_a", "wifi_rssi": -65}]}
-        hgate.filter_sections(cross_bucket, keys=("system_devices",))
+        assert hgate.filter_unchanged(cross_bucket) is True
         assert "system_devices" in cross_bucket
 
         # Live _wi_fi_signal state change within same 3 dBm bucket (-61 -> -60) does NOT wake subscriber!

@@ -357,7 +357,7 @@ async def test_photo_mutations_notify_studio_subscribers_without_waking_occupanc
         conn,
         40,
         "latter/system/subscribe",
-        subentry_id=coord.subentry_id,
+        resources=["system", f"device/{coord.subentry_id}", "photos"],
         studio_rev=STUDIO_REV,
     )
     conn.messages.clear()

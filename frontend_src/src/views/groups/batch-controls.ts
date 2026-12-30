@@ -9,13 +9,11 @@ import {
   type ComboboxOptionItem,
   renderCard,
   renderEntityCombobox,
-  renderHourSelectControl,
-  renderRangeControl,
   renderSettingsRow,
 } from "../../components/controls.js";
+import { renderUnifiedBatchPrimitiveControl } from "../../components/settings-renderer.js";
 import { WAKE_WORD_BY_CUTOFF_KEY } from "../../constants.js";
 import {
-  CALENDAR_LOOKAHEAD_OPTIONS,
   localizedRotationLabel,
   type StudioTranslationKey,
 } from "../../i18n/index.js";
@@ -27,13 +25,10 @@ import type {
   SystemDeviceEntry,
 } from "../../types.js";
 import {
-  defaultLocaleTimeFormat,
   entityLabel,
   fmtNumber,
-  formatWakeWordCutoff,
   formatWakeWordPresetOption,
   isValidHexColor,
-  snapCalendarLookaheadDays,
 } from "../../utils/format.js";
 
 const BATCH_CATEGORY_META: ReadonlyArray<{
@@ -204,6 +199,7 @@ function renderBatchControlRow(
       comboOptions.push({ id: curState, name: cached?.name || curState });
     }
     const comboValue = mixed && !staged ? "" : curState ? curState : "__off__";
+    const canWriteGroups = store.can("groups.write");
     control = html`<div class="input-action-row">
       ${statusBadge}
       ${renderEntityCombobox({
@@ -216,6 +212,7 @@ function renderBatchControlRow(
             ? store.t("batch.mixed_badge")
             : optLabels[""] || store.t("groups.pool_off"),
         allowClear: false,
+        disabled: !canWriteGroups,
         maxResults: 80,
         host: store.host,
         overlay: store.localeOverlay,
@@ -225,6 +222,7 @@ function renderBatchControlRow(
       })}
       <button
         type="button"
+        ?disabled=${!canWriteGroups}
         @click=${() =>
           store.entity.openPhotoPickerModal(
             excludeDynamic ? "batch_screensaver" : "batch_wallpaper",
@@ -239,141 +237,33 @@ function renderBatchControlRow(
         ${store.t("photo_picker.choose_photo_btn")}
       </button>
     </div>`;
-  } else if (fc.domain === "select" && fc.options && fc.options.length) {
-    const filteredOptions = fc.options.filter((opt) => {
-      if (prefKey === "camera_default_view" && opt === "Pinned") return false;
-      return true;
+  } else if (
+    fc.domain === "select" ||
+    fc.domain === "switch" ||
+    fc.domain === "number"
+  ) {
+    const primitive = renderUnifiedBatchPrimitiveControl({
+      store,
+      fc,
+      prefKey,
+      label,
+      curState,
+      mixed,
+      staged,
+      statusBadge,
+      formatOptionLabel: (opt) => formatBatchSelectOptionLabel(store, prefKey, opt, optLabels),
     });
-    if (!filteredOptions.length) return nothing;
-    const selectValue = mixed && !staged ? "__mixed__" : curState;
-    const needsFallbackOpt =
-      !(mixed && !staged) && Boolean(selectValue) && !filteredOptions.includes(selectValue);
-    control = html`${statusBadge}
-      <select
-        aria-label=${label}
-        .value=${live(selectValue)}
-        @change=${(ev: Event) => {
-          const val = (ev.currentTarget as HTMLSelectElement).value;
-          if (val !== "__mixed__" && prefKey) {
-            store.groups.stageBatchSetting(prefKey, val);
-          }
-        }}
-      >
-        ${mixed && !staged
-          ? html`<option value="__mixed__" .selected=${live(true)} disabled>
-              ${store.t("batch.mixed_badge")}
-            </option>`
-          : nothing}
-        ${needsFallbackOpt
-          ? html`<option value=${selectValue} .selected=${live(true)} disabled>
-              ${formatBatchSelectOptionLabel(store, prefKey, selectValue, optLabels)}
-            </option>`
-          : nothing}
-        ${filteredOptions.map((opt) => {
-          const optText = formatBatchSelectOptionLabel(store, prefKey, opt, optLabels);
-          return html`<option
-            value=${opt}
-            .selected=${live(!(mixed && !staged) && opt === curState)}
-          >
-            ${optText}
-          </option>`;
-        })}
-      </select>`;
-  } else if (fc.domain === "switch") {
-    const checked = !mixed && curState === "on";
-    control = html`${statusBadge}
-      <input
-        type="checkbox"
-        role="switch"
-        aria-label=${label}
-        .checked=${live(checked)}
-        @change=${(ev: Event) => {
-          if (prefKey) {
-            store.groups.stageBatchSetting(
-              prefKey,
-              (ev.currentTarget as HTMLInputElement).checked,
-            );
-          }
-        }}
-        class="switch"
-      />`;
-  } else if (fc.domain === "number" && prefKey === "calendar_lookahead_days") {
-    const snapped = String(snapCalendarLookaheadDays(curState));
-    const selectValue = mixed && !staged ? "__mixed__" : snapped;
-    control = html`${statusBadge}
-      <select
-        aria-label=${label}
-        .value=${live(selectValue)}
-        @change=${(ev: Event) => {
-          const raw = (ev.currentTarget as HTMLSelectElement).value;
-          if (raw !== "__mixed__" && prefKey) {
-            store.groups.stageBatchSetting(prefKey, Number(raw) || 30);
-          }
-        }}
-      >
-        ${mixed && !staged
-          ? html`<option value="__mixed__" .selected=${live(true)} disabled>
-              ${store.t("batch.mixed_badge")}
-            </option>`
-          : nothing}
-        ${CALENDAR_LOOKAHEAD_OPTIONS.map((opt) => {
-          const valStr = String(opt.value);
-          return html`<option
-            value=${valStr}
-            .selected=${live(!(mixed && !staged) && valStr === snapped)}
-          >
-            ${store.t("dev_display.cal_days", { days: fmtNumber(opt.value, store.hass, 0) })}
-          </option>`;
-        })}
-      </select>`;
-  } else if (fc.domain === "number") {
-    const min = fc.min ?? 0;
-    const max = fc.max ?? 100;
-    const step = fc.step ?? 1;
-    const numVal = Number.isFinite(Number(curState)) ? Number(curState) : min;
-    const formatRangeValue =
-      prefKey in WAKE_WORD_BY_CUTOFF_KEY
-        ? formatWakeWordCutoff
-        : prefKey === "screensaver_brightness"
-          ? (v: number) =>
-              v <= 0 ? store.t("common.auto") : `${fmtNumber(v, store.hass, 0)}%`
-          : undefined;
-    control =
-      fc.unit === ":00"
-        ? html`${statusBadge}
-            ${renderHourSelectControl({
-              ariaLabel: label,
-              value: numVal,
-              is24h: defaultLocaleTimeFormat(store.hass).startsWith("24"),
-              hass: store.hass,
-              mixed: mixed && !staged,
-              mixedLabel: store.t("batch.mixed_badge"),
-              onCommit: (raw) => {
-                if (prefKey) store.groups.stageBatchSetting(prefKey, raw);
-              },
-            })}`
-        : html`${statusBadge}
-            ${renderRangeControl({
-              ariaLabel: label,
-              value: numVal,
-              min,
-              max,
-              step,
-              unit: fc.unit,
-              is24h: defaultLocaleTimeFormat(store.hass).startsWith("24"),
-              formatValue: formatRangeValue,
-              hass: store.hass,
-              onCommit: (raw) => {
-                if (prefKey) store.groups.stageBatchSetting(prefKey, raw);
-              },
-            })}`;
+    if (!primitive) return nothing;
+    control = primitive;
   } else if (fc.domain === "color") {
+    const canWriteGroups = store.can("groups.write");
     const hexVal = isValidHexColor(curState) ? curState.toUpperCase() : "#3898FF";
     control = html`${statusBadge}
       <div class="color-inline-group">
         <input
           type="color"
           aria-label=${label}
+          ?disabled=${!canWriteGroups}
           .value=${live(hexVal)}
           @change=${(ev: Event) =>
             store.groups.stageBatchColor(fc, (ev.currentTarget as HTMLInputElement).value)}
@@ -386,6 +276,7 @@ function renderBatchControlRow(
           autocorrect="off"
           autocapitalize="none"
           aria-label=${store.t("dialogs.cw_hex_aria")}
+          ?disabled=${!canWriteGroups}
           .value=${focusSafe(mixed && !staged ? "" : hexVal)}
           @change=${(ev: Event) => {
             const el = ev.currentTarget as HTMLInputElement;
@@ -421,6 +312,7 @@ function renderBatchControlRow(
           <button
             type="button"
             aria-pressed=${isMixed ? "mixed" : isOn ? "true" : "false"}
+            ?disabled=${!store.can("groups.write")}
             @click=${() => store.groups.stageBatchPillToggle(fc, pill.token)}
             class="pill-toggle"
           >
@@ -584,6 +476,7 @@ export function renderBatchControlsCard(
       <div class="input-action-row">
         <button
           type="button"
+          ?disabled=${!store.can("groups.write")}
           @click=${() =>
             requestBatchListPush(
               store,
@@ -600,6 +493,7 @@ export function renderBatchControlsCard(
         </button>
         <button
           type="button"
+          ?disabled=${!store.can("groups.write")}
           @click=${() =>
             requestBatchListPush(
               store,
@@ -616,6 +510,7 @@ export function renderBatchControlsCard(
         </button>
         <button
           type="button"
+          ?disabled=${!store.can("groups.write")}
           @click=${() =>
             requestBatchListPush(
               store,
@@ -799,7 +694,7 @@ export function renderBatchControlsCard(
           <button
             type="button"
             id="btn-batch-apply"
-            ?disabled=${!hasDraft || store.groups.batchBusy}
+            ?disabled=${!hasDraft || store.groups.batchBusy || !store.can("groups.write")}
             @click=${() => store.groups.requestApplyBatchDraft()}
             class="btn btn-primary"
           >

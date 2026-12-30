@@ -169,38 +169,14 @@ export function resolvePoolPhotos(
   return [];
 }
 
-export interface PhotoImageCacheEvictor {
-  evict(url: string): void;
-  clear(): void;
-}
-
-let photoImageEvictor: PhotoImageCacheEvictor | null = null;
-
-export function registerPhotoImageEvictor(evictor: PhotoImageCacheEvictor | null): void {
-  photoImageEvictor = evictor;
-}
-
-export function evictPhotoImageCache(url: string): void {
-  if (url) {
-    photoImageEvictor?.evict(url);
-  }
-}
-
-export function clearPhotoImageCache(): void {
-  photoImageEvictor?.clear();
-}
-
 function revokeStagedUrls(files: readonly StagedUploadPhoto[]): void {
   const canRevoke = typeof URL !== "undefined" && typeof URL.revokeObjectURL === "function";
   for (const f of files) {
-    if (f.objectUrl) {
-      evictPhotoImageCache(f.objectUrl);
-      if (canRevoke) {
-        try {
-          URL.revokeObjectURL(f.objectUrl);
-        } catch {
-          // Ignore revoke errors in test shims.
-        }
+    if (f.objectUrl && canRevoke) {
+      try {
+        URL.revokeObjectURL(f.objectUrl);
+      } catch {
+        // Ignore revoke errors in test shims.
       }
     }
   }
@@ -605,14 +581,6 @@ export function openPhotoEditModalOp(store: StudioStoreContext, photo: PhotoItem
 export function closePhotoEditModalOp(store: StudioStoreContext): void {
   if (store.photoEditModal.busy) return;
   store.modalError = "";
-  const photo =
-    store.photoEditModal.photo ??
-    store.photoKnownMetaCache.get(store.photoEditModal.photoId) ??
-    null;
-  const srcUrl = photo?.orig_url || photo?.thumb_url || "";
-  if (srcUrl) {
-    evictPhotoImageCache(srcUrl);
-  }
   store.photoEditModal = emptyPhotoEditModalState();
   store.host.requestUpdate();
 }
@@ -643,10 +611,6 @@ export async function savePhotoEditModalOp(store: StudioStoreContext): Promise<v
       payload,
       store.activeSubentryId || null,
     );
-    const srcUrl = photo?.orig_url || photo?.thumb_url || "";
-    if (srcUrl) {
-      evictPhotoImageCache(srcUrl);
-    }
     if (res?.photo) {
       cacheKnownPhotos(store, [res.photo]);
     }
@@ -785,21 +749,11 @@ export function requestDeletePhotoCollectionOp(
   });
 }
 
-function evictPhotoUrlsById(store: StudioStoreContext, photoIds: readonly string[]): void {
-  for (const pid of photoIds) {
-    const photo = store.photoKnownMetaCache.get(pid);
-    if (!photo) continue;
-    if (photo.orig_url) evictPhotoImageCache(photo.orig_url);
-    if (photo.thumb_url) evictPhotoImageCache(photo.thumb_url);
-  }
-}
-
 export async function deletePhotoOp(store: StudioStoreContext, photoId: string): Promise<void> {
   const cleanId = String(photoId || "").trim();
   if (!cleanId) return;
   await store.runGuardedCommand(`delete_photo:${cleanId}`, async () => {
     try {
-      evictPhotoUrlsById(store, [cleanId]);
       const res = await store.ws.runSystemCommand(
         "delete_photo",
         { photo_id: cleanId },
@@ -850,9 +804,6 @@ export async function bulkUpdatePhotosOp(
   if (options.deletePhotos) payload.delete = true;
   await store.runGuardedCommand("bulk_update_photos", async () => {
     try {
-      if (options.deletePhotos) {
-        evictPhotoUrlsById(store, ids);
-      }
       const res = await store.ws.runSystemCommand(
         "bulk_update_photos",
         payload,

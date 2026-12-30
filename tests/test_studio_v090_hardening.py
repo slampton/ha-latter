@@ -57,9 +57,7 @@ from custom_components.latter.presence import (
 from custom_components.latter.presence.ble_fabric import get_ble_fabric
 from custom_components.latter.services.rpc_slots import async_push_browse_slots
 from custom_components.latter.site_runtime import get_site_runtime
-from custom_components.latter.studio import commands as studio_commands
 from custom_components.latter.studio.commands import (
-    _SharedSystemMemo,
     async_execute_studio_command,
 )
 from custom_components.latter.studio.domains import presence as studio_presence_domain
@@ -67,8 +65,8 @@ from custom_components.latter.studio.domains.common import StudioCommandError
 from custom_components.latter.studio.state_gates import (
     SENSITIVE_PERIMETER_CONFIG_KEYS,
     ActorContext,
-    SectionTokenGate,
-    SubscriptionTokenSnapshot,
+    ResourceChangeGate,
+    parse_subscription_resources,
 )
 from custom_components.latter.wallpapers import pools as wp_pools_mod
 from custom_components.latter.wallpapers.media_import import async_import_media_photos
@@ -457,50 +455,37 @@ async def test_h1_h3_h4_m1_scoped_get_state_subscribe_memo_and_controls(
         assert tag_row["pinned_count"] == 0
         assert dev_row["ble_survey_rows"] == []
 
-        # 5) Subscribe with include_catalog=False, include_discovered_ble=False, skip_initial_sections=["locale_strings"]
+        # 5) Resource-scoped subscribe with include_catalog=False, include_locale=False
         conn.messages.clear()
         await call_ws(
             hass,
             conn,
             10,
             "latter/system/subscribe",
-            subentry_id=coord.subentry_id,
+            resources=["system", f"device/{coord.subentry_id}"],
             include_catalog=False,
-            include_discovered_ble=False,
-            skip_initial_sections=["locale_strings"],
+            include_locale=False,
             studio_rev=STUDIO_REV,
         )
         init_evt = conn.messages[-1]["event"]
         assert "catalog" not in init_evt
         assert "discovered_ble_devices" not in init_evt
         assert "locale_strings" not in init_evt
+        assert "session" in init_evt
+        assert init_evt["session"]["role"] == "admin"
+        assert "system.write" in init_evt["session"]["permissions"]
         assert "device_groups" in init_evt
         assert "system_config" in init_evt
         assert "config" in init_evt
         assert "capabilities" in init_evt
         assert "device_prefs" in init_evt
 
-        # Entity tick omits ALL unchanged rev-stable sections AND does not wipe memo.catalog_cache
-        memo = studio_commands._get_shared_memo(hass)
-        memo.catalog_cache[(999, ())] = {"sentinel": True}
+        # Unchanged entity tick is completely suppressed by ResourceChangeGate
         conn.messages.clear()
         coord.async_update_listeners()
         async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=1))
         await hass.async_block_till_done()
-        assert (999, ()) in memo.catalog_cache
-        push_evt = conn.messages[-1]["event"]
-        for skipped in (
-            "catalog",
-            "discovered_ble_devices",
-            "locale_strings",
-            "device_groups",
-            "system_config",
-            "config",
-            "capabilities",
-            "device_prefs",
-        ):
-            assert skipped not in push_evt
-        assert "area_presence_grid" not in (push_evt.get("live") or {})
+        assert conn.messages == []
 
         # Registry update wakes catalog_gate even when initial subscribe passed include_catalog=False
         conn.messages.clear()
@@ -511,26 +496,22 @@ async def test_h1_h3_h4_m1_scoped_get_state_subscribe_memo_and_controls(
         cat_push = conn.messages[-1]["event"]
         assert "catalog" in cat_push
 
-        # 6) Second concurrent subscriber within memo TTL shares cached system_section
+        # 6) Second subscriber targeting photos resource receives photo_collections & session
         conn2 = make_ws_connection(hass)
-        with patch.object(
-            studio_commands,
-            "build_system_section",
-            wraps=studio_commands.build_system_section,
-        ) as spy_sys:
-            await call_ws(
-                hass,
-                conn2,
-                20,
-                "latter/system/subscribe",
-                subentry_id=coord.subentry_id,
-                include_catalog=False,
-                include_discovered_ble=False,
-                skip_initial_sections=["locale_strings"],
-                studio_rev=STUDIO_REV,
-            )
-            # Memo hit -> build_system_section called 0 times when matching initial cache key
-            assert spy_sys.call_count <= 1
+        await call_ws(
+            hass,
+            conn2,
+            20,
+            "latter/system/subscribe",
+            resources=["system", "photos"],
+            include_catalog=False,
+            include_locale=False,
+            studio_rev=STUDIO_REV,
+        )
+        init_evt2 = conn2.messages[-1]["event"]
+        assert "photo_collections" in init_evt2
+        assert "config" not in init_evt2
+        assert init_evt2["subscribed_resources"] == ["system", "photos"]
         for unsub in list(conn.subscriptions.values()):
             unsub()
         for unsub in list(conn2.subscriptions.values()):
@@ -546,17 +527,12 @@ async def test_h3_h4_area_index_rev_ble_rev_split_readonly_groups_and_single_fus
     """Verify live AreaStateIndex.registry_rev invalidation, ble_occupancy_rev/ble_distance_rev split, readonly groups, and single fusion scan."""
     _entry, _sys_obj, _coord = await setup_latter_hub(hass)
 
-    # 1) Offline registry mutation advances AreaStateIndex.registry_rev and clears lookup_cache
+    # 1) Offline registry mutation advances AreaStateIndex.registry_rev
     idx = get_area_state_index(hass)
     rev_before = idx.registry_rev
-    memo = _SharedSystemMemo()
-    memo.sync_effective_registry_rev(rev_before)
-    memo.lookup_cache[(rev_before, "dev_1")] = object()
     ensure_area(hass, "Garage", area_id="garage")
     await hass.async_block_till_done()
     assert idx.registry_rev > rev_before
-    memo.sync_effective_registry_rev(idx.registry_rev)
-    assert memo.lookup_cache == {}
 
     # 2) ble_distance_rev increments without bumping ble_occupancy_rev or studio_ble_dirty_rev
     fabric = get_ble_fabric(hass)
@@ -602,88 +578,48 @@ async def test_h3_h4_area_index_rev_ble_rev_split_readonly_groups_and_single_fus
     assert spy_fusion.call_count == area_count
 
 
-def test_h4_section_token_gate_rev_stable_sections() -> None:
-    """SectionTokenGate gates device_groups, system_config, config, capabilities, device_prefs, and area_presence_grid."""
-    base: dict[str, Any] = {
-        "wallpaper_token": 1,
-        "hmac_secret": b"k",
-        "utc_day": 20000,
-        "system_config_rev": 1,
-        "subentry_id": "sub_a",
-        "display_shape": "circle",
-        "language": "en",
-        "locales_loaded": True,
-        "registry_rev": 5,
-        "ble_dirty_rev": 1,
-        "coordinator_ids": ("sub_a",),
-        "controls_signature": (),
-        "ble_discovery_bucket": 10,
-        "volume_overrides_sig": (),
-        "ble_proxy_areas": frozenset(),
-        "device_config_rev": 3,
-        "ble_occupancy_rev": 7,
-        "lux_sig": (("sensor.lux_a", "100"),),
-        "capabilities_sig": (True, True, True),
-        "active_wallpaper_id": "preset:ocean_waves",
+def test_h4_resource_change_gate_rev_stable_slices() -> None:
+    """ResourceChangeGate suppresses unchanged rev-stable slices and passes through mutated slices only."""
+    spec = parse_subscription_resources(["system", "site/primary", "device/sub_a", "presence"])
+    assert spec.site_id == "primary"
+    assert spec.device_subentry_id == "sub_a"
+    assert spec.include_presence is True
+
+    gate = ResourceChangeGate()
+    baseline = {
+        "device_groups": [{"id": "wall_panels"}],
+        "system_config": {"weather_entity": "weather.home"},
+        "config": {"device_group": "wall_panels"},
+        "capabilities": {"has_imu": False},
+        "device_prefs": [{"key": "manual_brightness", "value": 80}],
+        "live": {"area_presence_grid": [{"area_id": "kitchen", "lux": "100"}]},
     }
+    gate.record_initial(baseline)
 
-    def _snap(**overrides: Any) -> SubscriptionTokenSnapshot:
-        return SubscriptionTokenSnapshot(**(base | overrides))
+    # Identical payload emits nothing
+    same = {k: (dict(v) if isinstance(v, dict) else list(v)) for k, v in baseline.items()}
+    assert gate.filter_unchanged(same) is False
+    assert same == {}
 
-    gate = SectionTokenGate()
-    snap0 = _snap()
-    gate.record_initial(
-        snap0,
-        {
-            "device_groups": [],
-            "system_config": {},
-            "config": {},
-            "capabilities": {},
-            "device_prefs": [],
-            "live": {"area_presence_grid": []},
-        },
-        skipped_initial={"locale_strings"},
-    )
-    skip0 = gate.compute_skip_sections(snap0)
-    for k in (
-        "device_groups",
-        "system_config",
-        "config",
-        "capabilities",
-        "device_prefs",
-        "area_presence_grid",
-        "locale_strings",
-        "discovered_ble_devices",
-    ):
-        assert k in skip0
+    # Device pref mutation emits only device_prefs
+    dev_mut = {
+        **baseline,
+        "device_prefs": [{"key": "manual_brightness", "value": 60}],
+    }
+    assert gate.filter_unchanged(dev_mut) is True
+    assert list(dev_mut.keys()) == ["device_prefs"]
 
-    # device_config_rev bump dirties config + device_prefs, keeps system_config/device_groups/capabilities skipped
-    skip_dev = gate.compute_skip_sections(_snap(device_config_rev=4))
-    assert "config" not in skip_dev
-    assert "device_prefs" not in skip_dev
-    assert "system_config" in skip_dev
-    assert "device_groups" in skip_dev
-    assert "capabilities" in skip_dev
-
-    # system_config_rev bump dirties device_groups + system_config + area_presence_grid + config (has_security_pin)
-    skip_sys = gate.compute_skip_sections(_snap(system_config_rev=2))
-    assert "device_groups" not in skip_sys
-    assert "system_config" not in skip_sys
-    assert "area_presence_grid" not in skip_sys
-    assert "config" not in skip_sys
-    assert "capabilities" in skip_sys
-    assert "device_prefs" in skip_sys
-
-    # ble_occupancy_rev / lux_sig bump dirties area_presence_grid only
-    assert "area_presence_grid" not in gate.compute_skip_sections(
-        _snap(ble_occupancy_rev=8)
-    )
-    assert "area_presence_grid" not in gate.compute_skip_sections(
-        _snap(lux_sig=(("sensor.lux_a", "250"),))
-    )
-    assert "capabilities" not in gate.compute_skip_sections(
-        _snap(capabilities_sig=(False, True, True))
-    )
+    # Illuminance / occupancy change emits only live
+    lux_mut = {
+        **baseline,
+        "device_prefs": [{"key": "manual_brightness", "value": 60}],
+        "live": {"area_presence_grid": [{"area_id": "kitchen", "lux": "250"}]},
+    }
+    assert gate.filter_unchanged(lux_mut) is True
+    assert list(lux_mut.keys()) == ["live"]
+    cap_mut = {**lux_mut, "capabilities": {"has_imu": True}}
+    assert gate.filter_unchanged(cap_mut) is True
+    assert list(cap_mut.keys()) == ["capabilities"]
 
 
 # ---------------------------------------------------------------------------

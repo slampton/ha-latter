@@ -82,9 +82,8 @@ async def test_studio_logs_gating_and_ble_survey_delta_stream(
         conn,
         12,
         "latter/system/subscribe",
-        subentry_id=coord.subentry_id,
+        resources=["system", f"device/{coord.subentry_id}", "presence"],
         survey_subentry_id=coord.subentry_id,
-        include_logs=False,
         studio_rev=STUDIO_REV,
     )
     assert 12 in conn.subscriptions
@@ -651,7 +650,7 @@ async def test_proto_subscribe_diet_and_optimistic_concurrency(
         conn,
         10,
         "latter/system/subscribe",
-        subentry_id=coord.subentry_id,
+        resources=["system", f"device/{coord.subentry_id}", "presence", "photos"],
         studio_rev=STUDIO_REV,
     )
     assert conn.results[-1] == (10, {"subscribed": True})
@@ -659,6 +658,7 @@ async def test_proto_subscribe_diet_and_optimistic_concurrency(
     initial_evt = conn.messages[0]["event"]
     assert initial_evt["type"] == "state"
     assert "catalog" in initial_evt
+    assert "session" in initial_evt
     assert "photo_collections" in initial_evt
     assert "photo_library_counts" in initial_evt
     assert "wallpaper_token" in initial_evt
@@ -676,29 +676,11 @@ async def test_proto_subscribe_diet_and_optimistic_concurrency(
         m for m in conn.messages if m["event"].get("type") == "ble_survey_delta"
     ] == []
 
-    # Subsequent live state push omits catalog AND omits unchanged heavy hashed sections!
+    # Subsequent live state push with no state changes is suppressed completely by ResourceChangeGate
     coord.async_update_listeners()
     async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=1))
     await hass.async_block_till_done()
-    state_pushes = [
-        m["event"] for m in conn.messages if m["event"].get("type") == "state"
-    ]
-    assert len(state_pushes) >= 1
-    push_evt = state_pushes[-1]
-    for omitted_key in (
-        "catalog",
-        "discovered_ble_devices",
-        "system_wallpapers",
-        "photo_collections",
-        "ble_area_signatures",
-        "wallpapers",
-        "device_photo_previews",
-        "system_controls",
-        "discovered_latter_devices",
-        "ignored_latter_devices",
-        "locale_strings",
-    ):
-        assert omitted_key not in push_evt
+    assert conn.messages == []
 
     # Irrelevant entity registry updates (e.g., icon-only change) are ignored and do NOT trigger push/catalog rebuild
     from homeassistant.helpers import entity_registry as er
@@ -749,7 +731,7 @@ async def test_proto_subscribe_diet_and_optimistic_concurrency(
         conn_survey,
         20,
         "latter/system/subscribe",
-        subentry_id=coord.subentry_id,
+        resources=["system", f"device/{coord.subentry_id}", "presence"],
         survey_subentry_id=coord.subentry_id,
         studio_rev=STUDIO_REV,
     )

@@ -15,6 +15,7 @@ from tests.helpers.paths import (
     NODE_BIN,
     REPO_ROOT,
     read_py_tree,
+    read_studio_js_bundle,
     read_ts_tree,
     run_studio_node_esm,
 )
@@ -238,6 +239,7 @@ __all__ = [
     "hass_config_dir",
     "make_esphome_device",
     "read_py_tree",
+    "read_studio_js_bundle",
     "read_ts_tree",
     "run_studio_node_esm",
     "setup_latter_hub",

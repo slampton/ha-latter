@@ -17,11 +17,11 @@ import {
   renderSettingsRow,
   renderSwitchRow,
 } from "../components/controls.js";
+import { renderRotationSelectRow } from "../components/settings-renderer.js";
 import { PROTOCOL_LIMITS } from "../constants.js";
 import {
-  localizedRotationLabel,
-  SCREENSAVER_ROTATION_OPTIONS,
-  WALLPAPER_ROTATION_OPTIONS,
+  SCREENSAVER_ROTATION_VALUES,
+  WALLPAPER_ROTATION_VALUES,
 } from "../i18n/index.js";
 import { html, live, nothing, type TemplateResult } from "../lib/lit.js";
 import { resolveCollectionDisplayName } from "../state/photo-ops.js";
@@ -300,18 +300,20 @@ export function renderDeviceDisplayView(store: StudioStore): TemplateResult {
   const glassStyleSpec = store.entity.getPrefSpec("glass_style");
   const glassStyleSupported = !glassStyleSpec || isCatalogItemSupported(glassStyleSpec, caps);
   const glassStylePref = glassStyleSupported ? store.entity.getPref("glass_style") : undefined;
+  const canWrite = store.can("devices.write");
+  const canOperate = store.can("devices.operate");
   const glassStyleOptions =
     glassStylePref?.options && glassStylePref.options.length > 0
       ? glassStylePref.options
       : glassStyleSpec?.options && glassStyleSpec.options.length > 0
         ? glassStyleSpec.options
-        : ["Auto", "Clear", "Dark"];
+        : [];
   const rawGlassStyle = String(
-    glassStylePref?.value ?? cfg.glass_style ?? glassStyleSpec?.default ?? "Auto",
+    glassStylePref?.value ?? cfg.glass_style ?? glassStyleSpec?.default ?? "",
   );
   const glassStyleValue = glassStyleOptions.includes(rawGlassStyle)
     ? rawGlassStyle
-    : String(glassStyleSpec?.default ?? "Auto");
+    : String(glassStyleSpec?.default ?? glassStyleOptions[0] ?? "");
   const rawThemeHex = defaultThemeHex(store.host);
   const safeThemeHex = isValidHexColor(rawThemeHex)
     ? rawThemeHex.toUpperCase()
@@ -382,9 +384,13 @@ export function renderDeviceDisplayView(store: StudioStore): TemplateResult {
       ? wpScrimPref.options
       : wpScrimSpec?.options && wpScrimSpec.options.length > 0
         ? wpScrimSpec.options
-        : ["Light", "Medium", "Dark"];
-  const rawWpScrim = String(wpScrimPref?.value ?? cfg.wallpaper_scrim ?? wpScrimSpec?.default ?? "Medium");
-  const wpScrimVal = wpScrimOptions.includes(rawWpScrim) ? rawWpScrim : "Medium";
+        : [];
+  const rawWpScrim = String(
+    wpScrimPref?.value ?? cfg.wallpaper_scrim ?? wpScrimSpec?.default ?? "",
+  );
+  const wpScrimVal = wpScrimOptions.includes(rawWpScrim)
+    ? rawWpScrim
+    : String(wpScrimSpec?.default ?? wpScrimOptions[0] ?? "");
 
   return html`<section id="view-display">
     ${renderDeviceOfflineBanner(store)}
@@ -448,6 +454,7 @@ export function renderDeviceDisplayView(store: StudioStore): TemplateResult {
                           id: "cfg-ss-clock_show_alarm",
                           label: store.tPrefLabel("clock_show_alarm"),
                           description: store.t("dev_display.ss_clock_show_alarm_desc"),
+                          disabled: !canWrite,
                           checked: clockShowAlarmOn,
                           onChange: (checked) =>
                             store.entity.stageDeviceSetting(
@@ -462,6 +469,7 @@ export function renderDeviceDisplayView(store: StudioStore): TemplateResult {
                           id: "cfg-screensaver_auto_brightness",
                           label: store.t("dev_display.screensaver_auto_brightness_label"),
                           description: store.t("dev_display.screensaver_auto_brightness_desc"),
+                          disabled: !canWrite,
                           checked: ssAutoBrightness,
                           onChange: (checked) =>
                             store.entity.stageDeviceSetting(
@@ -474,6 +482,7 @@ export function renderDeviceDisplayView(store: StudioStore): TemplateResult {
                           ? renderRangeRow({
                               id: "cfg-screensaver_brightness",
                               label: store.tPrefLabel("screensaver_brightness"),
+                              disabled: !canWrite,
                               value: ssBrightVal,
                               min: 1,
                               max: 100,
@@ -524,6 +533,7 @@ export function renderDeviceDisplayView(store: StudioStore): TemplateResult {
                           <button
                             type="button"
                             id="btn-choose-ss-photos"
+                            ?disabled=${!canWrite}
                             @click=${() => store.entity.openPhotoPickerModal("screensaver")}
                             class="btn btn-secondary btn-compact"
                           >
@@ -533,42 +543,20 @@ export function renderDeviceDisplayView(store: StudioStore): TemplateResult {
                       </div>
 
                       <div class="settings-list">
-                        ${renderSettingsRow({
+                        ${renderRotationSelectRow({
+                          store,
+                          controlId: "cfg-screensaver_cycle_minutes",
                           label: store.tPrefLabel("screensaver_cycle_minutes"),
-                          forId: "cfg-screensaver_cycle_minutes",
-                          control: html`<select
-                            id="cfg-screensaver_cycle_minutes"
-                            .value=${live(String(ssCycle))}
-                            @change=${(ev: Event) =>
-                              void store.entity.setScreensaverRotation(
-                                Number((ev.currentTarget as HTMLSelectElement).value) || 0,
-                              )}
-                          >
-                            ${!SCREENSAVER_ROTATION_OPTIONS.some((opt) => opt.value === ssCycle)
-                              ? html`<option value=${String(ssCycle)} .selected=${live(true)} disabled>
-                                  ${localizedRotationLabel(
-                                    (k) => store.t(k),
-                                    ssCycle,
-                                    store.t("dev_display.rot_custom_minutes", {
-                                      minutes: fmtNumber(ssCycle, store.hass, 0),
-                                    }),
-                                  )}
-                                </option>`
-                              : nothing}
-                            ${SCREENSAVER_ROTATION_OPTIONS.map(
-                              (opt) => html`<option
-                                value=${String(opt.value)}
-                                .selected=${live(opt.value === ssCycle)}
-                              >
-                                ${localizedRotationLabel((k) => store.t(k), opt.value, opt.label)}
-                              </option>`,
-                            )}
-                          </select>`,
+                          value: ssCycle,
+                          values: SCREENSAVER_ROTATION_VALUES,
+                          disabled: !canWrite,
+                          onChange: (mins) => void store.entity.setScreensaverRotation(mins),
                         })}
                         ${renderSwitchRow({
                           id: "cfg-screensaver_shuffle",
                           label: store.tPrefLabel("screensaver_shuffle"),
                           description: store.t("dev_display.screensaver_shuffle_desc"),
+                          disabled: !canWrite,
                           checked: ssShuffle,
                           onChange: (checked) =>
                             void store.entity.setScreensaverRotation(ssCycle, checked),
@@ -579,6 +567,7 @@ export function renderDeviceDisplayView(store: StudioStore): TemplateResult {
                               id: "cfg-screensaver_photo_clock",
                               label: store.tPrefLabel("screensaver_photo_clock"),
                               description: store.t("dev_display.screensaver_photo_clock_desc"),
+                              disabled: !canWrite,
                               checked: ssPhotoClockOn,
                               onChange: (checked) =>
                                 store.entity.stageDeviceSetting(
@@ -616,6 +605,7 @@ export function renderDeviceDisplayView(store: StudioStore): TemplateResult {
                           forId: "cfg-screensaver_camera_layout",
                           control: html`<select
                             id="cfg-screensaver_camera_layout"
+                            ?disabled=${!canWrite}
                             .value=${live(ssCamLayoutVal)}
                             @change=${(ev: Event) =>
                               store.entity.stageDeviceSetting(
@@ -640,6 +630,7 @@ export function renderDeviceDisplayView(store: StudioStore): TemplateResult {
                               forId: "cfg-screensaver_camera_entity",
                               control: html`<select
                                 id="cfg-screensaver_camera_entity"
+                                ?disabled=${!canWrite}
                                 .value=${live(ssSingleCamVal)}
                                 @change=${(ev: Event) =>
                                   store.entity.stageDeviceSetting(
@@ -669,6 +660,7 @@ export function renderDeviceDisplayView(store: StudioStore): TemplateResult {
                                 forId: "cfg-screensaver_camera_grid_mode",
                                 control: html`<select
                                   id="cfg-screensaver_camera_grid_mode"
+                                  ?disabled=${!canWrite}
                                   .value=${live(ssGridCustomMode ? "custom" : "auto")}
                                   @change=${(ev: Event) => {
                                     const mode = (ev.currentTarget as HTMLSelectElement).value;
@@ -716,6 +708,7 @@ export function renderDeviceDisplayView(store: StudioStore): TemplateResult {
                                         forId: `cfg-screensaver_camera_grid_${slotIdx}`,
                                         control: html`<select
                                           id=${`cfg-screensaver_camera_grid_${slotIdx}`}
+                                          ?disabled=${!canWrite}
                                           .value=${live(slotVal)}
                                           @change=${(ev: Event) => {
                                             const picked = (
@@ -776,6 +769,7 @@ export function renderDeviceDisplayView(store: StudioStore): TemplateResult {
                           id: "cfg-screensaver_camera_clock",
                           label: store.tPrefLabel("screensaver_camera_clock"),
                           description: store.t("dev_display.screensaver_camera_clock_desc"),
+                          disabled: !canWrite,
                           checked: ssCamClockOn,
                           onChange: (checked) =>
                             store.entity.stageDeviceSetting(
@@ -801,7 +795,7 @@ export function renderDeviceDisplayView(store: StudioStore): TemplateResult {
                         control: html`<button
                           type="button"
                           id="btn-screensaver-preview"
-                          ?disabled=${isOffline}
+                          ?disabled=${isOffline || !canOperate}
                           @click=${() => {
                             const actionCmd = ssActive
                               ? "deactivate_screensaver"
@@ -949,6 +943,7 @@ export function renderDeviceDisplayView(store: StudioStore): TemplateResult {
               control: html`<span class="swatch" style=${swatchStyle} aria-hidden="true"></span>
                 <select
                   id="dev-custom-color-select"
+                  ?disabled=${!canWrite}
                   .value=${live(curHex)}
                   @change=${(ev: Event) => {
                     const val = (ev.currentTarget as HTMLSelectElement).value;
@@ -977,6 +972,7 @@ export function renderDeviceDisplayView(store: StudioStore): TemplateResult {
                 </select>
                 <button
                   type="button"
+                  ?disabled=${!canWrite}
                   @click=${() => store.tools.openColorWheelModal("device")}
                   class="btn btn-secondary btn-compact"
                 >
@@ -984,27 +980,19 @@ export function renderDeviceDisplayView(store: StudioStore): TemplateResult {
                 </button>`,
             })}
             ${glassStyleSupported && (glassStylePref || glassStyleSpec)
-              ? renderSettingsRow({
-                  label: store.tPrefLabel("glass_style", glassStyleSpec?.label),
-                  forId: "cfg-glass_style",
-                  description: store.t("dev_display.glass_style_desc"),
-                  control: html`<select
-                    id="cfg-glass_style"
-                    .value=${live(glassStyleValue)}
-                    @change=${(ev: Event) =>
-                      store.entity.stageDeviceSetting(
-                        "glass_style",
-                        (ev.currentTarget as HTMLSelectElement).value,
-                        "cfg-glass_style",
-                      )}
-                  >
-                    ${glassStyleOptions.map(
-                      (opt) => html`<option value=${opt} .selected=${live(opt === glassStyleValue)}>
-                        ${store.tPrefOption("glass_style", opt)}
-                      </option>`,
-                    )}
-                  </select>`,
-                })
+              ? renderPrefControlRow(
+                  store,
+                  glassStylePref ?? {
+                    key: "glass_style",
+                    label: glassStyleSpec?.label || "Glass style",
+                    section: "display",
+                    group_tier: glassStyleSpec?.group_tier ?? "display",
+                    domain: "select",
+                    value: glassStyleValue,
+                    options: [...glassStyleOptions],
+                  },
+                  { description: store.t("dev_display.glass_style_desc") },
+                )
               : nothing}`,
         })}
 
@@ -1050,6 +1038,7 @@ export function renderDeviceDisplayView(store: StudioStore): TemplateResult {
                 <button
                   type="button"
                   id="btn-choose-wallpaper"
+                  ?disabled=${!canWrite}
                   @click=${() => store.entity.openPhotoPickerModal("wallpaper")}
                   class="btn btn-primary btn-compact"
                 >
@@ -1059,6 +1048,7 @@ export function renderDeviceDisplayView(store: StudioStore): TemplateResult {
                   ? html`<button
                       type="button"
                       id="btn-turn-off-wp"
+                      ?disabled=${!canWrite}
                       @click=${() =>
                         void store.entity.setDevicePhotoPool(
                           { target: "wallpaper", mode: "off", cycleMinutes: 0 },
@@ -1074,65 +1064,36 @@ export function renderDeviceDisplayView(store: StudioStore): TemplateResult {
 
             ${wpMode === "collection" || wpMode === "custom" || wpCycle > 0
               ? html`<div class="settings-list">
-                  ${renderSettingsRow({
-                    id: "wp-rotation-row",
+                  ${renderRotationSelectRow({
+                    store,
+                    rowId: "wp-rotation-row",
+                    controlId: "cfg-wallpaper_cycle_minutes",
                     label: store.t("dev_display.rotation_interval_label"),
-                    forId: "cfg-wallpaper_cycle_minutes",
-                    control: html`<select
-                      id="cfg-wallpaper_cycle_minutes"
-                      .value=${live(String(wpCycle))}
-                      @change=${(ev: Event) =>
-                        void store.entity.setWallpaperRotation(
-                          Number((ev.currentTarget as HTMLSelectElement).value) || 0,
-                        )}
-                    >
-                      ${!WALLPAPER_ROTATION_OPTIONS.some((opt) => opt.value === wpCycle)
-                        ? html`<option value=${String(wpCycle)} .selected=${live(true)} disabled>
-                            ${localizedRotationLabel(
-                              (k) => store.t(k),
-                              wpCycle,
-                              store.t("dev_display.rot_custom_minutes", {
-                                minutes: fmtNumber(wpCycle, store.hass, 0),
-                              }),
-                            )}
-                          </option>`
-                        : nothing}
-                      ${WALLPAPER_ROTATION_OPTIONS.map(
-                        (opt) => html`<option
-                          value=${String(opt.value)}
-                          .selected=${live(opt.value === wpCycle)}
-                        >
-                          ${localizedRotationLabel((k) => store.t(k), opt.value, opt.label)}
-                        </option>`,
-                      )}
-                    </select>`,
+                    value: wpCycle,
+                    values: WALLPAPER_ROTATION_VALUES,
+                    disabled: !canWrite,
+                    onChange: (mins) => void store.entity.setWallpaperRotation(mins),
                   })}
                 </div>`
               : nothing}
 
             <div class="settings-list">
-              ${renderSettingsRow({
-                id: "wp-scrim-row",
-                label: store.tPrefLabel("wallpaper_scrim", wpScrimSpec?.label),
-                description: store.t("dev_display.wallpaper_scrim_desc"),
-                forId: "cfg-wallpaper_scrim",
-                control: html`<select
-                  id="cfg-wallpaper_scrim"
-                  .value=${live(wpScrimVal)}
-                  @change=${(ev: Event) =>
-                    store.entity.stageDeviceSetting(
-                      "wallpaper_scrim",
-                      (ev.currentTarget as HTMLSelectElement).value,
-                      "cfg-wallpaper_scrim",
-                    )}
-                >
-                  ${wpScrimOptions.map(
-                    (opt) => html`<option value=${opt} .selected=${live(opt === wpScrimVal)}>
-                      ${store.tPrefOption("wallpaper_scrim", opt)}
-                    </option>`,
-                  )}
-                </select>`,
-              })}
+              ${renderPrefControlRow(
+                store,
+                wpScrimPref ?? {
+                  key: "wallpaper_scrim",
+                  label: wpScrimSpec?.label || "Wallpaper contrast scrim",
+                  section: "display",
+                  group_tier: wpScrimSpec?.group_tier ?? "display",
+                  domain: "select",
+                  value: wpScrimVal,
+                  options: [...wpScrimOptions],
+                },
+                {
+                  rowId: "wp-scrim-row",
+                  description: store.t("dev_display.wallpaper_scrim_desc"),
+                },
+              )}
             </div>
 
             ${wpOverrideNote

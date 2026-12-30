@@ -3,7 +3,7 @@
  * Renders ONLY the currently active Studio view and gates Device routes via `store.deviceHasView`.
  */
 
-import type { TemplateResult } from "../lib/lit.js";
+import { html, type TemplateResult } from "../lib/lit.js";
 import type { StudioStore } from "../state/store.js";
 import { renderDeviceAudioView } from "./device-audio-view.js";
 import { renderDeviceDisplayView } from "./device-display-view.js";
@@ -17,10 +17,19 @@ import { renderDevicesListView } from "./devices-list-view.js";
 import { renderSystemGroupsView } from "./system-groups-view.js";
 import { renderSystemOverviewView } from "./system-overview-view.js";
 import { renderSystemPhotosView } from "./system-photos-view.js";
-import { renderSystemPresenceView } from "./system-presence-view.js";
 import { renderSystemRemotesView } from "./system-remotes-view.js";
 import { renderSystemSharedView } from "./system-shared-view.js";
 import { renderSystemToolsView } from "./system-tools-view.js";
+
+let presenceViewChunkRequested = false;
+
+function ensureSystemPresenceIsland(): void {
+  if (presenceViewChunkRequested) return;
+  presenceViewChunkRequested = true;
+  void import("./system-presence-view.js").catch(() => {
+    presenceViewChunkRequested = false;
+  });
+}
 
 export function renderActiveView(store: StudioStore): TemplateResult {
   if (store.currentScope === "system") {
@@ -34,7 +43,8 @@ export function renderActiveView(store: StudioStore): TemplateResult {
       case "system_sync":
         return renderSystemGroupsView(store);
       case "area_tracking":
-        return renderSystemPresenceView(store);
+        ensureSystemPresenceIsland();
+        return html`<latter-system-presence-view .store=${store}></latter-system-presence-view>`;
       case "system_tools":
         return renderSystemToolsView(store);
       case "system_overview":

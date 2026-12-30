@@ -23,11 +23,9 @@ from custom_components.latter.media import linking as ma_link
 from custom_components.latter.presence import ble_math
 from custom_components.latter.services import rpc_receiver as rpc_protocol
 from custom_components.latter.studio import state_gates as studio_scope
-from tests.conftest import LATTER_DIR, read_ts_tree
+from tests.conftest import LATTER_DIR, read_studio_js_bundle, read_ts_tree
 
 configuration.set_hypothesis_home_dir(Path(tempfile.gettempdir()) / "latter_hypothesis")
-
-STUDIO_JS = LATTER_DIR / "frontend" / "latter-studio.js"
 
 issue_ids = health
 AreaFollowDwell = ble_math.AreaFollowDwell
@@ -332,7 +330,7 @@ class TestStudioTargeting(unittest.TestCase):
             _ts_command_set(schema_ts, "DEVICE_WS_COMMANDS"), set(studio_scope.DEVICE_COMMANDS)
         )
         all_ts = read_ts_tree(".")
-        bundle_js = STUDIO_JS.read_text(encoding="utf-8")
+        bundle_js = read_studio_js_bundle()
         sent = set(re.findall(r'command:\s*"([a-z_]+)"', all_ts)) | set(
             re.findall(r'command:\s*"([a-z_]+)"', bundle_js)
         )

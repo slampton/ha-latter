@@ -3,8 +3,7 @@
  * (`components/controls/entity-adapters.ts`, `D-061`, `D-062`).
  */
 
-import { WAKE_WORD_BY_CUTOFF_KEY } from "../../constants.js";
-import { t, tPrefLabel, tPrefOption } from "../../i18n/index.js";
+import { t } from "../../i18n/index.js";
 import { focusSafe, html, live, nothing, type TemplateResult } from "../../lib/lit.js";
 import type { StudioStore } from "../../state/store.js";
 import type { CatalogChoice, DevicePrefItem, EspHomeEntityItem } from "../../types.js";
@@ -12,16 +11,17 @@ import {
   compareLocaleText,
   entityLabel,
   fmtNumber,
-  formatWakeWordCutoff,
-  formatWakeWordPresetOption,
 } from "../../utils/format.js";
+import {
+  renderUnifiedDevicePrefRow,
+  type UnifiedDevicePrefRowOptions,
+} from "../settings-renderer.js";
 import {
   isDeviceTime24h,
   renderSelectOptions,
   renderTrashIconButton,
 } from "./aria-helpers.js";
 import {
-  renderHourSelectRow,
   renderRangeControl,
   renderSettingsRow,
 } from "./rows.js";
@@ -118,7 +118,8 @@ export function renderNativeControlRow(
   const label = entityLabel(item.name || item.entity_id);
   const dom = item.domain;
   const st = String(item.state ?? "");
-  const unavailable = st === "unavailable" || st === "unknown";
+  const unavailable =
+    st === "unavailable" || st === "unknown" || !store.can("devices.operate");
 
   if (dom === "switch") {
     const isOn = st === "on";
@@ -215,7 +216,7 @@ export function renderNativeControlRow(
   }
 
   if (dom === "button") {
-    const buttonUnavailable = st === "unavailable";
+    const buttonUnavailable = st === "unavailable" || !store.can("devices.operate");
     const toastMsg = label.toLowerCase().includes("restart")
       ? t("sync.restarting_device", undefined, overlay)
       : t("sync.triggered_action", { label }, overlay);
@@ -256,7 +257,7 @@ export function renderNativeControlRow(
         ${hasUpdate
           ? html`<button
               type="button"
-              ?disabled=${isDeviceOffline}
+              ?disabled=${isDeviceOffline || !store.can("devices.operate")}
               @click=${() => void store.entity.espAction(item.entity_id, "install")}
               class="btn btn-primary btn-compact"
             >
@@ -278,11 +279,7 @@ export function renderNativeControlRow(
   </div>`;
 }
 
-export interface PrefControlRowOptions {
-  labelOverride?: string | undefined;
-  description?: string | undefined;
-  idPrefix?: string | undefined;
-}
+export type PrefControlRowOptions = UnifiedDevicePrefRowOptions;
 
 export function renderPrefControlRow(
   store: StudioStore,
@@ -290,131 +287,11 @@ export function renderPrefControlRow(
   labelOrOpts?: string | PrefControlRowOptions,
   descriptionArg?: string,
 ): TemplateResult | typeof nothing {
-  const isOpts = Boolean(labelOrOpts && typeof labelOrOpts === "object");
-  const labelOverride = isOpts
-    ? (labelOrOpts as PrefControlRowOptions).labelOverride
-    : (labelOrOpts as string | undefined);
-  const description = isOpts
-    ? (labelOrOpts as PrefControlRowOptions).description
-    : descriptionArg;
-  const idPrefix = isOpts
-    ? ((labelOrOpts as PrefControlRowOptions).idPrefix ?? "cfg-")
-    : "cfg-";
-  const controlId = `${idPrefix}${pref.key}`;
-
-  const overlay = getLocaleOverlay(store);
-  const label =
-    labelOverride || tPrefLabel(pref.key, pref.label || entityLabel(pref.key), overlay);
-  const dom = pref.domain;
-  const val = pref.value;
-
-  if (dom === "switch") {
-    const isOn = Boolean(val);
-    const onToggle = (ev: Event): void => {
-      const checked = (ev.currentTarget as HTMLInputElement).checked;
-      store.entity.stageDeviceSetting(pref.key, checked, controlId);
-    };
-    return renderSettingsRow({
-      label,
-      forId: controlId,
-      description,
-      control: html`<input
-        type="checkbox"
-        id=${controlId}
-        role="switch"
-        .checked=${live(isOn)}
-        @change=${onToggle}
-        class="switch"
-      />`,
-    });
-  }
-
-  if (dom === "select") {
-    const opts = pref.options || [];
-    const st = String(val ?? "");
-    const hasCurrentOpt = opts.includes(st);
-    const onChange = (ev: Event): void => {
-      const nextVal = (ev.currentTarget as HTMLSelectElement).value;
-      store.entity.stageDeviceSetting(pref.key, nextVal, controlId);
-    };
-    return renderSettingsRow({
-      label,
-      forId: controlId,
-      description,
-      control: html`<select id=${controlId} .value=${live(st)} @change=${onChange}>
-        ${!hasCurrentOpt && st !== ""
-          ? html`<option value=${st} .selected=${live(true)} disabled>
-              ${formatWakeWordPresetOption(pref.key, st, tPrefOption(pref.key, st, overlay))}
-            </option>`
-          : nothing}
-        ${opts.map(
-          (opt) =>
-            html`<option value=${opt} .selected=${live(opt === st)}>
-              ${formatWakeWordPresetOption(pref.key, opt, tPrefOption(pref.key, opt, overlay))}
-            </option>`,
-        )}
-      </select>`,
-    });
-  }
-
-  if (dom === "number") {
-    const min = pref.min ?? 0;
-    const max = pref.max ?? 100;
-    const step = pref.step ?? 1;
-    const numVal = Number.isFinite(Number(val)) ? Number(val) : min;
-    if (pref.unit === ":00") {
-      return renderHourSelectRow({
-        id: controlId,
-        label,
-        description,
-        value: numVal,
-        is24h: isDeviceTime24h(store),
-        hass: store.hass,
-        onCommit: (raw) => store.entity.stageDeviceSetting(pref.key, raw, controlId),
-      });
-    }
-    if (max - min <= 250) {
-      return renderSettingsRow({
-        label,
-        forId: controlId,
-        description,
-        control: renderRangeControl({
-          id: controlId,
-          value: numVal,
-          min,
-          max,
-          step,
-          unit: pref.unit,
-          is24h: isDeviceTime24h(store),
-          formatValue: pref.key in WAKE_WORD_BY_CUTOFF_KEY ? formatWakeWordCutoff : undefined,
-          hass: store.hass,
-          onCommit: (raw) => store.entity.stageDeviceSetting(pref.key, raw, controlId),
-        }),
-      });
-    }
-    return renderSettingsRow({
-      label,
-      forId: controlId,
-      description,
-      control: html`<input
-          type="number"
-          id=${controlId}
-          min=${String(min)}
-          max=${String(max)}
-          step=${String(step)}
-          .value=${focusSafe(String(numVal))}
-          @change=${(ev: Event) => {
-            const raw = Number((ev.currentTarget as HTMLInputElement).value);
-            if (Number.isFinite(raw)) {
-              store.entity.stageDeviceSetting(pref.key, raw, controlId);
-            }
-          }}
-        />
-        ${pref.unit ? html`<span class="help-text">${pref.unit}</span>` : nothing}`,
-    });
-  }
-
-  return nothing;
+  const opts: UnifiedDevicePrefRowOptions =
+    labelOrOpts && typeof labelOrOpts === "object"
+      ? labelOrOpts
+      : { labelOverride: labelOrOpts, description: descriptionArg };
+  return renderUnifiedDevicePrefRow(store, pref, opts);
 }
 
 type QuickActionKind =
@@ -535,6 +412,7 @@ export function renderQuickActionGrid(
   if (!buttons.length) return nothing;
   const overlay = getLocaleOverlay(store);
   const ordered = sortQuickActionButtons(buttons);
+  const canOperate = store.can("devices.operate");
   return html`<div
     class="quick-action-grid"
     role="group"
@@ -543,7 +421,8 @@ export function renderQuickActionGrid(
     ${ordered.map((item) => {
       const kind = quickActionKind(item);
       const label = entityLabel(item.name || item.entity_id);
-      const buttonUnavailable = forceDisabled || String(item.state ?? "") === "unavailable";
+      const buttonUnavailable =
+        forceDisabled || !canOperate || String(item.state ?? "") === "unavailable";
       const toastMsg =
         kind === "restart"
           ? t("sync.restarting_device", undefined, overlay)

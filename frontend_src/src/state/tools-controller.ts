@@ -62,7 +62,6 @@ export class ToolsController implements ToolsControllerContract {
   closeConfirm(): void {
     if (this.store.confirmModal.busy) return;
     this.store.modalError = "";
-    this.store.cancelActiveSortableDrag();
     this.store.confirmModal = emptyConfirmModalState();
     this.store.host.requestUpdate();
   }

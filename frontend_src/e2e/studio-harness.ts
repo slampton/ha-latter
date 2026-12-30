@@ -22,8 +22,19 @@ import { buildPayloadFromHub } from "./studio-payload.js";
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const FRONTEND_OUT_DIR = path.resolve(__dirname, "..", "..", "custom_components", "latter", "frontend");
-const STUDIO_BUNDLE_JS = fs.readFileSync(path.join(FRONTEND_OUT_DIR, "latter-studio.js"), "utf8");
-const STUDIO_MDI_JS = fs.readFileSync(path.join(FRONTEND_OUT_DIR, "latter-studio-mdi.js"), "utf8");
+const SAFE_FRONTEND_JS_RE = /^[a-zA-Z0-9._-]+\.js$/;
+const FRONTEND_JS_CACHE = new Map<string, string>();
+
+function readFrontendBundleJs(filename: string): string | null {
+  if (!SAFE_FRONTEND_JS_RE.test(filename)) return null;
+  const cached = FRONTEND_JS_CACHE.get(filename);
+  if (cached !== undefined) return cached;
+  const abs = path.join(FRONTEND_OUT_DIR, filename);
+  if (!fs.existsSync(abs)) return null;
+  const text = fs.readFileSync(abs, "utf8");
+  FRONTEND_JS_CACHE.set(filename, text);
+  return text;
+}
 
 // Valid 1x1 teal PNG for thumbnail/crop `<img>` & `<canvas>` loads (`naturalWidth === 1`)
 const TINY_PNG_BUF = Buffer.from(
@@ -641,11 +652,20 @@ export async function mountStudio(
 
   const onSubscribe = (msg: Record<string, unknown>): unknown => {
     wsCalls.push(structuredClone(msg));
-    lastSubentryId = (msg.subentry_id as string | null) ?? null;
+    const resources = Array.isArray(msg.resources)
+      ? msg.resources.map((r) => String(r))
+      : [];
+    const devResource = resources.find((r) => r.startsWith("device/"));
+    lastSubentryId =
+      (msg.subentry_id as string | null) ??
+      (devResource ? devResource.slice(7) : null);
     return buildPayloadFromHub(hub, lastSubentryId, {
-      includeLogs: Boolean(msg.include_logs),
+      includeLogs: resources.length > 0 ? resources.includes("logs") : Boolean(msg.include_logs),
       includeCatalog: msg.include_catalog !== false,
-      includeDiscoveredBle: msg.include_discovered_ble !== false,
+      includeDiscoveredBle:
+        resources.length > 0
+          ? resources.includes("discovered")
+          : msg.include_discovered_ble !== false,
     });
   };
   const onCallWS = (msg: Record<string, unknown>): unknown => {
@@ -674,21 +694,17 @@ export async function mountStudio(
   await page.route("http://studio.local/**", async (route) => {
     const req = route.request();
     const url = new URL(req.url());
-    if (url.pathname === "/latter_ui_0_9_0/latter-studio.js") {
-      await route.fulfill({
-        status: 200,
-        contentType: "application/javascript; charset=utf-8",
-        body: STUDIO_BUNDLE_JS,
-      });
-      return;
-    }
-    if (url.pathname === "/latter_ui_0_9_0/latter-studio-mdi.js") {
-      await route.fulfill({
-        status: 200,
-        contentType: "application/javascript; charset=utf-8",
-        body: STUDIO_MDI_JS,
-      });
-      return;
+    if (url.pathname.startsWith("/latter_ui_0_9_0/")) {
+      const fname = url.pathname.slice("/latter_ui_0_9_0/".length);
+      const jsBody = readFrontendBundleJs(fname);
+      if (jsBody !== null) {
+        await route.fulfill({
+          status: 200,
+          contentType: "application/javascript; charset=utf-8",
+          body: jsBody,
+        });
+        return;
+      }
     }
     if (url.pathname === "/api/latter/wallpaper/upload" && req.method() === "POST") {
       const authHeader = req.headers()["authorization"] || "";

@@ -19,6 +19,41 @@ export type {
 
 export type StudioScope = "device" | "system";
 
+export type ScopeKind = "system" | "site" | "device";
+
+export interface ScopeContext {
+  scope: ScopeKind;
+  site_id: string;
+  subentry_id?: string;
+}
+
+export type StudioPermission =
+  | "system.read"
+  | "logs.read"
+  | "backup.manage"
+  | "devices.operate"
+  | "system.write"
+  | "devices.write"
+  | "groups.write"
+  | "presence.write"
+  | "photos.write"
+  | "intercom.test"
+  | "security.admin";
+
+export interface StudioSiteInfo {
+  id: string;
+  name: string;
+  is_default?: boolean;
+  device_count?: number;
+}
+
+export interface StudioSessionInfo {
+  role: "admin" | "operator" | "viewer" | string;
+  permissions: StudioPermission[];
+  sites: StudioSiteInfo[];
+  active_site_id: string;
+}
+
 export type DeviceViewId =
   | "select_device_prompt"
   | "discovered_devices"
@@ -693,6 +728,8 @@ export interface DevicePrefItem {
   max?: number | null;
   step?: number | null;
   unit?: string;
+  min_protocol_rev?: number;
+  required_cap?: string;
 }
 
 export interface DeviceGroup {
@@ -801,6 +838,8 @@ export interface StudioStatePayload {
   studio_rev?: number;
   system_config_rev: number;
   device_config_rev: number;
+  session?: StudioSessionInfo;
+  subscribed_resources?: string[];
   system_info?: SystemInfo;
   locale_strings?: Record<string, string>;
   internal_logs: LogEntry[];

@@ -25,11 +25,9 @@ from custom_components.latter.studio.settings_cleaners import (
     clean_system_settings,
 )
 from custom_components.latter.studio.state_gates import (
-    HEAVY_SUBSCRIPTION_SECTIONS,
     ActorContext,
-    SectionHashGate,
-    SectionTokenGate,
-    SubscriptionTokenSnapshot,
+    ResourceChangeGate,
+    parse_subscription_resources,
 )
 from custom_components.latter.wallpapers.models import _MAX_CROP_ZOOM, normalize_crop
 
@@ -113,81 +111,37 @@ def test_clean_entity_id_and_settings_cleaners_reject_malformed_ids_and_scope_ig
     assert backup_out["ignored_discovered_devices"] == ["esp_dev_1", "esp_dev_2"]
 
 
-def test_section_token_gate_ble_signatures_and_wallpapers_precision() -> None:
-    """SectionTokenGate skips ble_area_signatures on ble_dirty_rev and wallpapers on unrelated fields."""
-    base: dict[str, Any] = {
-        "wallpaper_token": 1,
-        "hmac_secret": b"secret_a",
-        "utc_day": 20000,
-        "system_config_rev": 1,
-        "subentry_id": "sub_a",
-        "display_shape": "circle",
-        "language": "en",
-        "locales_loaded": True,
-        "registry_rev": 3,
-        "ble_dirty_rev": 1,
-        "coordinator_ids": ("sub_a",),
-        "controls_signature": (),
-        "ble_discovery_bucket": 10,
-        "volume_overrides_sig": (),
-        "ble_proxy_areas": frozenset({"living_room"}),
-    }
+def test_resource_subscription_spec_and_change_gate_precision() -> None:
+    """ResourceSubscriptionSpec isolates slices and ResourceChangeGate deduplicates unchanged live state."""
+    spec = parse_subscription_resources(["system", "device/sub_a", "presence"])
+    assert spec.include_system is True
+    assert spec.device_subentry_id == "sub_a"
+    assert spec.include_presence is True
+    assert spec.include_discovered is False
+    assert spec.include_groups is False
 
-    def _snap(**overrides: Any) -> SubscriptionTokenSnapshot:
-        return SubscriptionTokenSnapshot(**(base | overrides))
-
-    gate = SectionTokenGate(include_discovered_ble=True, include_controls=True)
-    snap0 = _snap()
-    gate.record_initial(snap0, {k: [] for k in (*HEAVY_SUBSCRIPTION_SECTIONS, "device_photo_previews")})
-
-    # ble_dirty_rev bump dirties discovered_ble_devices when opted in, NOT ble_area_signatures
-    skip_ble_dirty = gate.compute_skip_sections(_snap(ble_dirty_rev=2))
-    assert "ble_area_signatures" in skip_ble_dirty
-    assert "discovered_ble_devices" not in skip_ble_dirty
-
-    # Opt-out default always skips discovered_ble_devices and system_controls
-    gate_opt_out = SectionTokenGate()
-    gate_opt_out.record_initial(snap0, {})
-    opt_out_skip = gate_opt_out.compute_skip_sections(_snap(ble_dirty_rev=2, system_config_rev=9))
-    assert "discovered_ble_devices" in opt_out_skip
-    assert "system_controls" in opt_out_skip
-
-    # ble_proxy_areas change dirties ble_area_signatures
-    skip_proxy_areas = gate.compute_skip_sections(
-        _snap(ble_proxy_areas=frozenset({"living_room", "kitchen"}))
-    )
-    assert "ble_area_signatures" not in skip_proxy_areas
-
-    # subentry_id change invalidates per-device photo previews; unrelated ble_dirty_rev keeps it skipped
-    assert "device_photo_previews" not in gate.compute_skip_sections(_snap(subentry_id="sub_b"))
-    assert "device_photo_previews" in gate.compute_skip_sections(_snap(ble_dirty_rev=9))
-
-
-def test_section_hash_gate_live_area_presence_grid_dedup() -> None:
-    """SectionHashGate.record_initial_live_key / filter_live_key strips unchanged live.area_presence_grid."""
-    gate = SectionHashGate()
+    gate = ResourceChangeGate()
     grid_v1 = [{"area_id": "living_room", "occupied": True, "occupants": ["pocket_dev"]}]
     grid_v2 = [{"area_id": "living_room", "occupied": False, "occupants": []}]
 
     initial = {"live": {"active_area_id": "living_room", "area_presence_grid": grid_v1}}
-    gate.record_initial_live_key(initial, "area_presence_grid")
+    gate.record_initial(initial)
     assert "area_presence_grid" in initial["live"]
 
-    # Unchanged grid is stripped while sibling live keys survive
+    # Unchanged live slice is stripped cleanly
     push_same = {"live": {"active_area_id": "living_room", "area_presence_grid": list(grid_v1)}}
-    gate.filter_live_key(push_same, "area_presence_grid")
-    assert "area_presence_grid" not in push_same["live"]
-    assert push_same["live"]["active_area_id"] == "living_room"
+    assert gate.filter_unchanged(push_same) is False
+    assert "live" not in push_same
 
-    # Changed grid is sent and becomes the new baseline
+    # Changed live slice passes through and updates digest
     push_changed = {"live": {"active_area_id": "living_room", "area_presence_grid": grid_v2}}
-    gate.filter_live_key(push_changed, "area_presence_grid")
+    assert gate.filter_unchanged(push_changed) is True
     assert push_changed["live"]["area_presence_grid"] == grid_v2
 
-    # Subsequent identical push strips grid_v2 again
-    push_same_v2 = {"live": {"area_presence_grid": list(grid_v2)}}
-    gate.filter_live_key(push_same_v2, "area_presence_grid")
-    assert "area_presence_grid" not in push_same_v2["live"]
+    # Subsequent identical push strips live again
+    push_same_v2 = {"live": {"active_area_id": "living_room", "area_presence_grid": list(grid_v2)}}
+    assert gate.filter_unchanged(push_same_v2) is False
+    assert "live" not in push_same_v2
 
 
 def test_alarms_trailing_semicolon_and_crop_zoom_cap() -> None:
@@ -198,7 +152,7 @@ def test_alarms_trailing_semicolon_and_crop_zoom_cap() -> None:
 
     assert _MAX_CROP_ZOOM == 3.0
     assert normalize_crop(0.5, 0.5, 5.0).zoom == 3.0
-    assert STUDIO_REV == 90
+    assert STUDIO_REV == 91
 
 
 async def test_wave7_command_guards_concurrency_and_square_wallpaper_dedup(

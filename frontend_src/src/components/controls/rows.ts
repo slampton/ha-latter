@@ -30,7 +30,7 @@ import {
 
 const ACTIVE_RANGE_DRAGS = new WeakMap<HTMLInputElement, number>();
 
-class RangeDragSafeDirective extends Directive {
+export class RangeDragSafeDirective extends Directive {
   constructor(partInfo: PartInfo) {
     super(partInfo);
     if (partInfo.type !== PartType.PROPERTY) {
@@ -54,7 +54,7 @@ class RangeDragSafeDirective extends Directive {
   }
 }
 
-class RangeReadoutSafeDirective extends Directive {
+export class RangeReadoutSafeDirective extends Directive {
   constructor(partInfo: PartInfo) {
     super(partInfo);
     if (partInfo.type !== PartType.PROPERTY) {

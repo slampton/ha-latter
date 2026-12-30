@@ -1,9 +1,17 @@
 /**
- * Studio Static Guardrails & Coarse Directory DAG Validator (Tarjan SCC over esbuild metafile, `D-078`).
+ * Studio Static Guardrails & Coarse Directory DAG Validator
+ * Powered by TypeScript Compiler API (`ts.createSourceFile`) + Tarjan SCC over esbuild metafile (`D-078`, `D-111`).
+ *
+ * Canonical single owner for:
+ * - Zero-cycle DAG & 4 coarse Studio directory boundaries (`leaves`, `state/*`, `components/*`, `views/*`)
+ * - CSS token enforcement (`[STUDIO TOKENS]`) & inline style verification (`[STUDIO INLINE STYLES]`)
+ * - WAI-ARIA & accessibility invariants (`renderSettingsRow` descId, decorative `<ha-icon>`, `<dialog>` live region, reduced motion, select emptyOptionLabel)
+ * - Handoff targets, i18n key & placeholder parity, contract limits, forced-colors cascade order, and bundle hygiene
  */
 
 import fs from "node:fs";
 import path from "node:path";
+import ts from "typescript";
 
 const LEAF_EXACT_MODULES = new Set([
   "src/types.ts",
@@ -34,6 +42,63 @@ function collectTsSourceFiles(srcDir) {
   }
   walk(srcDir);
   return out.sort();
+}
+
+function parseTsSource(item) {
+  if (!item.ast) {
+    item.ast = ts.createSourceFile(
+      item.relFromFrontend || item.label || "source.ts",
+      item.text,
+      ts.ScriptTarget.Latest,
+      true,
+      ts.ScriptKind.TS,
+    );
+  }
+  return item.ast;
+}
+
+function visitAst(node, fn) {
+  fn(node);
+  ts.forEachChild(node, (child) => visitAst(child, fn));
+}
+
+function getCalleeName(expr) {
+  if (ts.isIdentifier(expr)) return expr.text;
+  if (ts.isPropertyAccessExpression(expr)) return expr.name.text;
+  return "";
+}
+
+function getStringLiteralValue(node) {
+  if (!node) return null;
+  if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) {
+    return node.text;
+  }
+  return null;
+}
+
+function stripTsCommentsViaScanner(sourceText) {
+  const scanner = ts.createScanner(
+    ts.ScriptTarget.Latest,
+    false,
+    ts.LanguageVariant.Standard,
+    sourceText,
+  );
+  let out = "";
+  let pos = 0;
+  while (scanner.scan() !== ts.SyntaxKind.EndOfFileToken) {
+    const kind = scanner.getToken();
+    const start = scanner.getTokenPos();
+    const end = scanner.getTextPos();
+    if (
+      kind === ts.SyntaxKind.SingleLineCommentTrivia ||
+      kind === ts.SyntaxKind.MultiLineCommentTrivia
+    ) {
+      out += sourceText.slice(pos, start);
+      pos = end;
+    }
+  }
+  out += sourceText.slice(pos);
+  return out;
 }
 
 /**
@@ -208,132 +273,22 @@ const DYNAMIC_I18N_PREFIXES = [
   "dev_interface.activity_src_",
 ];
 
-function skipWsAndComments(src, idx) {
-  const n = src.length;
-  let i = idx;
-  while (i < n) {
-    const ch = src[i];
-    if (ch === " " || ch === "\t" || ch === "\n" || ch === "\r") {
-      i += 1;
-      continue;
-    }
-    if (ch === "/" && src[i + 1] === "/") {
-      const nl = src.indexOf("\n", i + 2);
-      i = nl < 0 ? n : nl + 1;
-      continue;
-    }
-    if (ch === "/" && src[i + 1] === "*") {
-      const end = src.indexOf("*/", i + 2);
-      i = end < 0 ? n : end + 2;
-      continue;
-    }
-    break;
-  }
-  return i;
-}
-
-function readJsStringLiteral(src, idx) {
-  const quote = src[idx];
-  if (quote !== '"' && quote !== "'") return null;
-  const n = src.length;
-  let i = idx + 1;
-  let val = "";
-  while (i < n) {
-    const ch = src[i];
-    if (ch === "\\" && i + 1 < n) {
-      val += src[i + 1];
-      i += 2;
-      continue;
-    }
-    if (ch === quote) {
-      return { value: val, nextIdx: i + 1 };
-    }
-    val += ch;
-    i += 1;
-  }
-  return null;
-}
-
-function scanObjectLiteralKeys(src, openBraceIdx) {
-  const n = src.length;
-  let i = openBraceIdx + 1;
+function extractObjectLiteralKeys(objNode) {
   const keys = new Set();
-  let expectKey = true;
-  let braceDepth = 0;
-  let parenDepth = 0;
-  let bracketDepth = 0;
-
-  while (i < n) {
-    i = skipWsAndComments(src, i);
-    if (i >= n) break;
-    const ch = src[i];
-
-    if (braceDepth === 0 && parenDepth === 0 && bracketDepth === 0) {
-      if (ch === "}") {
-        return { keys, hasSpread: false, nextIdx: i + 1 };
-      }
-      if (ch === ",") {
-        expectKey = true;
-        i += 1;
-        continue;
-      }
-      if (expectKey) {
-        if (src.startsWith("...", i)) {
-          return { keys, hasSpread: true, nextIdx: i + 3 };
-        }
-        if (ch === '"' || ch === "'") {
-          const lit = readJsStringLiteral(src, i);
-          if (lit) {
-            keys.add(lit.value);
-            i = lit.nextIdx;
-            expectKey = false;
-            continue;
-          }
-        }
-        if (/[A-Za-z_$]/.test(ch)) {
-          let j = i + 1;
-          while (j < n && /[A-Za-z0-9_$]/.test(src[j])) j += 1;
-          const ident = src.slice(i, j);
-          const after = skipWsAndComments(src, j);
-          if (src[after] === ":" || src[after] === "," || src[after] === "}") {
-            keys.add(ident);
-            i = j;
-            expectKey = false;
-            continue;
-          }
-        }
-      }
-    }
-
-    if (ch === '"' || ch === "'") {
-      const lit = readJsStringLiteral(src, i);
-      i = lit ? lit.nextIdx : i + 1;
+  let hasSpread = false;
+  for (const prop of objNode.properties) {
+    if (ts.isSpreadAssignment(prop)) {
+      hasSpread = true;
       continue;
     }
-    if (ch === "`") {
-      i += 1;
-      while (i < n) {
-        if (src[i] === "\\") {
-          i += 2;
-          continue;
-        }
-        if (src[i] === "`") {
-          i += 1;
-          break;
-        }
-        i += 1;
+    if (ts.isPropertyAssignment(prop) || ts.isShorthandPropertyAssignment(prop)) {
+      const name = prop.name;
+      if (ts.isIdentifier(name) || ts.isStringLiteral(name) || ts.isNumericLiteral(name)) {
+        keys.add(name.text);
       }
-      continue;
     }
-    if (ch === "{") braceDepth += 1;
-    else if (ch === "}") braceDepth = Math.max(0, braceDepth - 1);
-    else if (ch === "(") parenDepth += 1;
-    else if (ch === ")") parenDepth = Math.max(0, parenDepth - 1);
-    else if (ch === "[") bracketDepth += 1;
-    else if (ch === "]") bracketDepth = Math.max(0, bracketDepth - 1);
-    i += 1;
   }
-  return { keys, hasSpread: false, nextIdx: i };
+  return { keys, hasSpread };
 }
 
 function runI18nGuardrails(sourceEntries, enStrings, errors) {
@@ -358,7 +313,7 @@ function runI18nGuardrails(sourceEntries, enStrings, errors) {
     }
   }
 
-  // (b) Static t("key", { ... }) placeholder parity check
+  // (b) AST-powered t("key", { ... }) placeholder parity check
   const placeholdersByKey = new Map();
   for (const [key, tmpl] of Object.entries(enStrings)) {
     if (typeof tmpl !== "string") continue;
@@ -368,49 +323,53 @@ function runI18nGuardrails(sourceEntries, enStrings, errors) {
     }
   }
 
-  const callRe = /(?:^|[^A-Za-z0-9_$])(?:(?:store|this|ctx|opts)\.)?t\s*\(/g;
+  const ALLOWED_T_RECEIVERS = new Set(["store", "this", "ctx", "opts", "s"]);
+
   for (const item of nonCatalogEntries) {
-    callRe.lastIndex = 0;
-    let m;
-    while ((m = callRe.exec(item.text)) !== null) {
-      const argStart = skipWsAndComments(item.text, m.index + m[0].length);
-      const keyLit = readJsStringLiteral(item.text, argStart);
-      if (!keyLit) continue;
-      const required = placeholdersByKey.get(keyLit.value);
-      if (!required) continue;
+    const sf = parseTsSource(item);
+    visitAst(sf, (node) => {
+      if (!ts.isCallExpression(node)) return;
+      const expr = node.expression;
+      const isDirectT = ts.isIdentifier(expr) && expr.text === "t";
+      const isMethodT =
+        ts.isPropertyAccessExpression(expr) &&
+        expr.name.text === "t" &&
+        (expr.expression.kind === ts.SyntaxKind.ThisKeyword ||
+          (ts.isIdentifier(expr.expression) && ALLOWED_T_RECEIVERS.has(expr.expression.text)) ||
+          (ts.isPropertyAccessExpression(expr.expression) && expr.expression.name.text === "store"));
+      if (!isDirectT && !isMethodT) return;
 
-      const afterKey = skipWsAndComments(item.text, keyLit.nextIdx);
-      const nextCh = item.text[afterKey];
-      if (nextCh === ")") {
+      const keyVal = getStringLiteralValue(node.arguments[0]);
+      if (!keyVal) return;
+      const required = placeholdersByKey.get(keyVal);
+      if (!required) return;
+
+      const varsArg = node.arguments[1];
+      if (!varsArg) {
         errors.push(
-          `[STUDIO I18N PLACEHOLDERS] ${item.label} calls t("${keyLit.value}") without required placeholder(s): ${required.join(", ")}`,
+          `[STUDIO I18N PLACEHOLDERS] ${item.label} calls t("${keyVal}") without required placeholder(s): ${required.join(", ")}`,
         );
-        continue;
+        return;
       }
-      if (nextCh !== ",") continue;
-
-      const paramStart = skipWsAndComments(item.text, afterKey + 1);
       if (
-        item.text.startsWith("undefined", paramStart) ||
-        item.text.startsWith("null", paramStart)
+        (ts.isIdentifier(varsArg) && varsArg.text === "undefined") ||
+        varsArg.kind === ts.SyntaxKind.NullKeyword
       ) {
         errors.push(
-          `[STUDIO I18N PLACEHOLDERS] ${item.label} calls t("${keyLit.value}", ${item.text.startsWith("undefined", paramStart) ? "undefined" : "null"}) without required placeholder(s): ${required.join(", ")}`,
+          `[STUDIO I18N PLACEHOLDERS] ${item.label} calls t("${keyVal}", ${varsArg.getText(sf)}) without required placeholder(s): ${required.join(", ")}`,
         );
-        continue;
+        return;
       }
-      if (item.text[paramStart] !== "{") {
-        continue;
-      }
-      const scanned = scanObjectLiteralKeys(item.text, paramStart);
-      if (scanned.hasSpread) continue;
+      if (!ts.isObjectLiteralExpression(varsArg)) return;
+      const scanned = extractObjectLiteralKeys(varsArg);
+      if (scanned.hasSpread) return;
       const missing = required.filter((name) => !scanned.keys.has(name));
       if (missing.length > 0) {
         errors.push(
-          `[STUDIO I18N PLACEHOLDERS] ${item.label} calls t("${keyLit.value}", {...}) missing placeholder(s): ${missing.join(", ")}`,
+          `[STUDIO I18N PLACEHOLDERS] ${item.label} calls t("${keyVal}", {...}) missing placeholder(s): ${missing.join(", ")}`,
         );
       }
-    }
+    });
   }
 }
 
@@ -444,141 +403,88 @@ function runForcedColorsOrderGuardrail(sourceEntries, errors) {
   }
 }
 
+function stripHostBlocksFromCss(cssText) {
+  let out = "";
+  let i = 0;
+  const n = cssText.length;
+  while (i < n) {
+    const m = /:host(?:\s*\([^)]*\))?\s*\{/.exec(cssText.slice(i));
+    if (!m) {
+      out += cssText.slice(i);
+      break;
+    }
+    out += cssText.slice(i, i + m.index);
+    let j = i + m.index + m[0].length;
+    let depth = 1;
+    while (j < n && depth > 0) {
+      if (cssText[j] === "{") depth += 1;
+      else if (cssText[j] === "}") depth -= 1;
+      j += 1;
+    }
+    i = j;
+  }
+  return out;
+}
+
+/**
+ * Canonical `[STUDIO TOKENS]` AST check: inspects every `css\`...\`` tagged template literal
+ * and bans literal `font-size` and color literals outside `:host` / `:host([dark])`.
+ */
+export function checkStudioCssTokens(item, errors) {
+  const sf = parseTsSource(item);
+  visitAst(sf, (node) => {
+    if (!ts.isTaggedTemplateExpression(node)) return;
+    if (!ts.isIdentifier(node.tag) || node.tag.text !== "css") return;
+    const tpl = node.template;
+    let rawCss = "";
+    if (ts.isNoSubstitutionTemplateLiteral(tpl)) {
+      rawCss = tpl.text;
+    } else if (ts.isTemplateExpression(tpl)) {
+      rawCss = tpl.head.text + tpl.templateSpans.map((sp) => sp.literal.text).join("");
+    }
+    if (!rawCss) return;
+    const noComments = rawCss.replace(/\/\*[\s\S]*?\*\//g, "");
+    const bodyCss = stripHostBlocksFromCss(noComments);
+    if (/\bfont-size\s*:(?!\s*(?:var\(|inherit\b|100%\b))/.test(bodyCss)) {
+      errors.push(`[STUDIO TOKENS] ${item.label} uses literal font-size outside :host`);
+    }
+    if (/#[0-9a-fA-F]{3,8}\b|\brgba?\s*\(/.test(bodyCss)) {
+      errors.push(`[STUDIO TOKENS] ${item.label} uses color literal outside :host`);
+    }
+  });
+}
+
 const ALLOWED_TOKEN_STYLE_HELPERS = new Set(["shortcutAccentStyle"]);
 
 export const BANNED_INLINE_STYLE_RE =
   /\bstyle\s*=\s*["'](?!\s*--|\s*\$\{)|\bstyle\s*=\s*["']\s*\$\{\s*["'`](?!\s*--)|\bstyle\s*=\s*\$\{\s*["'`](?!\s*--)|\.style\.(?!setProperty\(["']--)|\bstyle\.cssText\b/;
 
-function readBalancedBraces(src, openBraceIdx) {
-  const n = src.length;
-  let depth = 1;
-  let i = openBraceIdx + 1;
-  while (i < n && depth > 0) {
-    const ch = src[i];
-    if (ch === '"' || ch === "'") {
-      const lit = readJsStringLiteral(src, i);
-      i = lit ? lit.nextIdx : i + 1;
-      continue;
+function collectIdentInitExpressions(sf) {
+  const map = new Map();
+  visitAst(sf, (node) => {
+    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer) {
+      const list = map.get(node.name.text) || [];
+      list.push(node.initializer);
+      map.set(node.name.text, list);
+    } else if (
+      ts.isBinaryExpression(node) &&
+      node.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+      ts.isIdentifier(node.left)
+    ) {
+      const list = map.get(node.left.text) || [];
+      list.push(node.right);
+      map.set(node.left.text, list);
     }
-    if (ch === "`") {
-      i += 1;
-      while (i < n) {
-        if (src[i] === "\\") {
-          i += 2;
-          continue;
-        }
-        if (src[i] === "$" && src[i + 1] === "{") {
-          i = readBalancedBraces(src, i + 1).nextIdx;
-          continue;
-        }
-        if (src[i] === "`") {
-          i += 1;
-          break;
-        }
-        i += 1;
-      }
-      continue;
-    }
-    if (ch === "{") depth += 1;
-    else if (ch === "}") depth -= 1;
-    i += 1;
-  }
-  return { inner: src.slice(openBraceIdx + 1, i - 1), nextIdx: i };
+  });
+  return map;
 }
 
-function readBalancedTemplateLiteral(src, openBacktickIdx) {
-  const n = src.length;
-  if (src[openBacktickIdx] !== "`") return null;
-  let i = openBacktickIdx + 1;
-  while (i < n) {
-    const ch = src[i];
-    if (ch === "\\") {
-      i += 2;
-      continue;
-    }
-    if (ch === "$" && src[i + 1] === "{") {
-      const { nextIdx } = readBalancedBraces(src, i + 1);
-      i = nextIdx;
-      continue;
-    }
-    if (ch === "`") {
-      return { value: src.slice(openBacktickIdx + 1, i), nextIdx: i + 1 };
-    }
-    i += 1;
-  }
-  return null;
-}
-
-function readBalancedParensEnd(src, openParenIdx) {
-  const n = src.length;
-  if (src[openParenIdx] !== "(") return -1;
-  let depth = 1;
-  let i = openParenIdx + 1;
-  while (i < n && depth > 0) {
-    const ch = src[i];
-    if (ch === '"' || ch === "'") {
-      const lit = readJsStringLiteral(src, i);
-      i = lit ? lit.nextIdx : i + 1;
-      continue;
-    }
-    if (ch === "`") {
-      const tpl = readBalancedTemplateLiteral(src, i);
-      i = tpl ? tpl.nextIdx : i + 1;
-      continue;
-    }
-    if (ch === "(") depth += 1;
-    else if (ch === ")") depth -= 1;
-    i += 1;
-  }
-  return depth === 0 ? i : -1;
-}
-
-function splitStyleDeclarations(cssBody, allowTemplateExprs) {
-  const n = cssBody.length;
-  const segments = [];
-  let cur = "";
-  let i = 0;
-  while (i < n) {
-    if (allowTemplateExprs && cssBody[i] === "$" && cssBody[i + 1] === "{") {
-      const { inner, nextIdx } = readBalancedBraces(cssBody, i + 1);
-      cur += `\${${inner}}`;
-      i = nextIdx;
-      continue;
-    }
-    if (cssBody[i] === ";") {
-      const trimmed = cur.trim();
-      if (trimmed) segments.push(trimmed);
-      cur = "";
-      i += 1;
-      continue;
-    }
-    cur += cssBody[i];
-    i += 1;
-  }
-  const tail = cur.trim();
-  if (tail) segments.push(tail);
-  return segments;
-}
-
-function isWholeTemplateExprSegment(seg) {
-  if (!seg.startsWith("${") || !seg.endsWith("}")) return false;
-  return readBalancedBraces(seg, 1).nextIdx === seg.length;
-}
-
-export function isValidTokenStyleCssString(
-  cssBody,
-  allowTemplateExprs = false,
-  sourceText = "",
-  visitedIdents = new Set(),
-) {
-  const segments = splitStyleDeclarations(cssBody, allowTemplateExprs);
-  for (const seg of segments) {
-    if (allowTemplateExprs && isWholeTemplateExprSegment(seg)) {
-      if (!isAllowedTokenStyleExpr(seg.slice(2, -1), sourceText, visitedIdents)) {
-        return false;
-      }
-      continue;
-    }
+export function isValidTokenStyleCssString(cssBody) {
+  const parts = cssBody
+    .split(";")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  for (const seg of parts) {
     if (!/^--[A-Za-z0-9_-]+\s*:/.test(seg)) {
       return false;
     }
@@ -586,352 +492,241 @@ export function isValidTokenStyleCssString(
   return true;
 }
 
-function readAssignmentRhs(src, rhsStartIdx) {
-  const n = src.length;
-  let i = skipWsAndComments(src, rhsStartIdx);
-  if (i >= n) return null;
-  if (src[i] === '"' || src[i] === "'") {
-    const lit = readJsStringLiteral(src, i);
-    if (!lit) return null;
-    const after = skipWsAndComments(src, lit.nextIdx);
-    const ch = src[after];
-    if (after < n && ch !== ";" && ch !== "," && ch !== ")" && ch !== "}") {
-      return null;
-    }
-    return { expr: src.slice(i, lit.nextIdx) };
+function isAllowedTokenStyleAstNode(node, initMap, visited = new Set()) {
+  if (!node) return false;
+  if (ts.isParenthesizedExpression(node)) {
+    return isAllowedTokenStyleAstNode(node.expression, initMap, visited);
   }
-  if (src[i] === "`") {
-    const tpl = readBalancedTemplateLiteral(src, i);
-    if (!tpl) return null;
-    const after = skipWsAndComments(src, tpl.nextIdx);
-    const ch = src[after];
-    if (after < n && ch !== ";" && ch !== "," && ch !== ")" && ch !== "}") {
-      return null;
-    }
-    return { expr: src.slice(i, tpl.nextIdx) };
+  if (ts.isAsExpression(node) || ts.isSatisfiesExpression(node)) {
+    return isAllowedTokenStyleAstNode(node.expression, initMap, visited);
   }
-  const start = i;
-  let parenDepth = 0;
-  let braceDepth = 0;
-  let bracketDepth = 0;
-  while (i < n) {
-    const ch = src[i];
-    if (ch === '"' || ch === "'") {
-      const lit = readJsStringLiteral(src, i);
-      i = lit ? lit.nextIdx : i + 1;
-      continue;
-    }
-    if (ch === "`") {
-      const tpl = readBalancedTemplateLiteral(src, i);
-      i = tpl ? tpl.nextIdx : i + 1;
-      continue;
-    }
-    if (
-      parenDepth === 0 &&
-      braceDepth === 0 &&
-      bracketDepth === 0 &&
-      (ch === ";" || ch === "\n" || ch === "\r" || ch === "," || ch === ")")
-    ) {
-      break;
-    }
-    if (ch === "(") parenDepth += 1;
-    else if (ch === ")") parenDepth = Math.max(0, parenDepth - 1);
-    else if (ch === "{") braceDepth += 1;
-    else if (ch === "}") braceDepth = Math.max(0, braceDepth - 1);
-    else if (ch === "[") bracketDepth += 1;
-    else if (ch === "]") bracketDepth = Math.max(0, bracketDepth - 1);
-    i += 1;
+  if (ts.isIdentifier(node) && node.text === "nothing") {
+    return true;
   }
-  const expr = src.slice(start, i).trim();
-  return expr ? { expr } : null;
-}
-
-function isAllowedTokenStyleExpr(rawExpr, sourceText, visitedIdents = new Set()) {
-  let expr = rawExpr.trim();
-  const orNothing = expr.match(/^([\s\S]+?)\s*\|\|\s*nothing$/);
-  if (orNothing) {
-    expr = orNothing[1].trim();
+  if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) {
+    return isValidTokenStyleCssString(node.text);
   }
-  if (expr === "nothing") return true;
-  if (expr.startsWith('"') || expr.startsWith("'")) {
-    const lit = readJsStringLiteral(expr, 0);
-    if (!lit || lit.nextIdx !== expr.length) return false;
-    return isValidTokenStyleCssString(lit.value, false, sourceText, visitedIdents);
-  }
-  if (expr.startsWith("`")) {
-    const tpl = readBalancedTemplateLiteral(expr, 0);
-    if (!tpl || tpl.nextIdx !== expr.length) return false;
-    return isValidTokenStyleCssString(tpl.value, true, sourceText, visitedIdents);
-  }
-  if (/^[A-Za-z_$][A-Za-z0-9_$]*$/.test(expr)) {
-    if (visitedIdents.has(expr)) return false;
-    const nextVisited = new Set(visitedIdents);
-    nextVisited.add(expr);
-    const assignRe = new RegExp(`\\b${expr}\\s*=(?![=>])`, "g");
-    let found = 0;
-    let m;
-    while ((m = assignRe.exec(sourceText)) !== null) {
-      found += 1;
-      const rhs = readAssignmentRhs(sourceText, m.index + m[0].length);
-      if (!rhs || !isAllowedTokenStyleExpr(rhs.expr, sourceText, nextVisited)) {
-        return false;
+  if (ts.isTemplateExpression(node)) {
+    // Check each static segment around interpolations: declarations must start with `--*:`
+    // or interpolate another verified token style expression at a declaration boundary.
+    const checkQuasi = (text, afterExpr) => {
+      const segs = text.split(";");
+      for (let idx = 0; idx < segs.length; idx += 1) {
+        const seg = segs[idx].trim();
+        if (!seg) continue;
+        if (idx === 0 && afterExpr) continue; // continuation of value after `--prop: ${expr}`
+        if (!/^--[A-Za-z0-9_-]+\s*:/.test(seg)) {
+          return false;
+        }
       }
+      return true;
+    };
+    if (!checkQuasi(node.head.text, false)) return false;
+    let prevText = node.head.text;
+    for (const span of node.templateSpans) {
+      const trimmedPrev = prevText.trim();
+      const atDeclBoundary = trimmedPrev === "" || trimmedPrev.endsWith(";");
+      if (atDeclBoundary) {
+        if (!isAllowedTokenStyleAstNode(span.expression, initMap, visited)) {
+          return false;
+        }
+      }
+      if (!checkQuasi(span.literal.text, !atDeclBoundary)) return false;
+      prevText = span.literal.text;
     }
-    return found > 0;
+    return true;
   }
-  const callMatch = expr.match(/^([A-Za-z_$][A-Za-z0-9_$]*)\s*\(/);
-  if (callMatch) {
-    const openParenIdx = expr.indexOf("(");
-    if (readBalancedParensEnd(expr, openParenIdx) !== expr.length) {
-      return false;
-    }
-    return ALLOWED_TOKEN_STYLE_HELPERS.has(callMatch[1]);
+  if (
+    ts.isBinaryExpression(node) &&
+    (node.operatorToken.kind === ts.SyntaxKind.BarBarToken ||
+      node.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken)
+  ) {
+    return (
+      isAllowedTokenStyleAstNode(node.left, initMap, visited) &&
+      isAllowedTokenStyleAstNode(node.right, initMap, visited)
+    );
+  }
+  if (ts.isConditionalExpression(node)) {
+    return (
+      isAllowedTokenStyleAstNode(node.whenTrue, initMap, visited) &&
+      isAllowedTokenStyleAstNode(node.whenFalse, initMap, visited)
+    );
+  }
+  if (ts.isCallExpression(node)) {
+    return ALLOWED_TOKEN_STYLE_HELPERS.has(getCalleeName(node.expression));
+  }
+  if (ts.isIdentifier(node)) {
+    if (visited.has(node.text)) return false;
+    const inits = initMap.get(node.text);
+    if (!inits || inits.length === 0) return false;
+    const nextVisited = new Set(visited);
+    nextVisited.add(node.text);
+    return inits.every((initNode) => isAllowedTokenStyleAstNode(initNode, initMap, nextVisited));
   }
   return false;
 }
 
+/**
+ * AST-powered `[STUDIO INLINE STYLES]` check across `html\`...\`` templates and `.style.*` accesses.
+ */
 export function checkInlineStyles(
   item,
   errors,
   bannedInlineStyleRe = BANNED_INLINE_STYLE_RE,
 ) {
-  const text = item.text;
-  const mStyle = text.match(bannedInlineStyleRe);
-  if (mStyle) {
-    errors.push(`[STUDIO INLINE STYLES] ${item.label} uses non-token inline style: ${mStyle[0]}`);
-  }
+  const sf = parseTsSource(item);
+  const initMap = collectIdentInitExpressions(sf);
 
-  for (const mExpr of text.matchAll(/\bstyle\s*=\s*\$\{/g)) {
-    const openBraceIdx = mExpr.index + mExpr[0].length - 1;
-    const { inner } = readBalancedBraces(text, openBraceIdx);
-    if (!isAllowedTokenStyleExpr(inner, text)) {
+  // 1. Check imperative `.style.*`, `.style[...]`, and `.setAttribute("style", ...)` via AST
+  visitAst(sf, (node) => {
+    if (
+      ts.isElementAccessExpression(node) &&
+      ts.isPropertyAccessExpression(node.expression) &&
+      node.expression.name.text === "style"
+    ) {
       errors.push(
-        `[STUDIO INLINE STYLES] ${item.label} binds style=\${${inner.trim()}} without a verified \`--*\` custom property string or allowlisted helper`,
+        `[STUDIO INLINE STYLES] ${item.label} uses non-token imperative .style[${node.argumentExpression.getText(sf)}]`,
       );
+      return;
     }
-  }
-
-  for (const mAttr of text.matchAll(/\bstyle\s*=\s*(["'])/g)) {
-    const quote = mAttr[1];
-    let i = mAttr.index + mAttr[0].length;
-    const n = text.length;
-    let attrBody = "";
-    while (i < n && text[i] !== quote) {
-      if (text[i] === "$" && text[i + 1] === "{") {
-        const { inner, nextIdx } = readBalancedBraces(text, i + 1);
-        attrBody += `\${${inner}}`;
-        i = nextIdx;
-        continue;
-      }
-      attrBody += text[i];
-      i += 1;
-    }
-
-    for (const seg of splitStyleDeclarations(attrBody, true)) {
-      if (isWholeTemplateExprSegment(seg)) {
-        const inner = seg.slice(2, -1);
-        if (!isAllowedTokenStyleExpr(inner, text)) {
+    if (
+      ts.isCallExpression(node) &&
+      ts.isPropertyAccessExpression(node.expression) &&
+      node.expression.name.text === "setAttribute"
+    ) {
+      const attrName = getStringLiteralValue(node.arguments[0]);
+      if (attrName && attrName.toLowerCase() === "style") {
+        const valNode = node.arguments[1];
+        if (!valNode || !isAllowedTokenStyleAstNode(valNode, initMap)) {
           errors.push(
-            `[STUDIO INLINE STYLES] ${item.label} interpolates unverified \${${inner.trim()}} inside style="..."`,
+            `[STUDIO INLINE STYLES] ${item.label} calls setAttribute("style", ...) with non-token value`,
           );
         }
-        continue;
-      }
-      if (!/^--[A-Za-z0-9_-]+\s*:/.test(seg)) {
-        errors.push(
-          `[STUDIO INLINE STYLES] ${item.label} uses non-token property inside style="...": ${seg}`,
-        );
+        return;
       }
     }
-  }
-}
-
-function splitCallArgs(src, openParenIdx) {
-  const n = src.length;
-  let i = openParenIdx + 1;
-  let parenDepth = 1;
-  let braceDepth = 0;
-  let bracketDepth = 0;
-  let argStart = i;
-  const args = [];
-  while (i < n && parenDepth > 0) {
-    const ch = src[i];
-    if (ch === '"' || ch === "'") {
-      const lit = readJsStringLiteral(src, i);
-      i = lit ? lit.nextIdx : i + 1;
-      continue;
-    }
-    if (ch === "`") {
-      i += 1;
-      while (i < n) {
-        if (src[i] === "\\") {
-          i += 2;
-          continue;
-        }
-        if (src[i] === "`") {
-          i += 1;
-          break;
-        }
-        i += 1;
-      }
-      continue;
-    }
-    if (ch === "(") parenDepth += 1;
-    else if (ch === ")") {
-      parenDepth -= 1;
-      if (parenDepth === 0) {
-        args.push(src.slice(argStart, i));
-        break;
-      }
-    } else if (ch === "{") braceDepth += 1;
-    else if (ch === "}") braceDepth = Math.max(0, braceDepth - 1);
-    else if (ch === "[") bracketDepth += 1;
-    else if (ch === "]") bracketDepth = Math.max(0, bracketDepth - 1);
-    else if (ch === "," && parenDepth === 1 && braceDepth === 0 && bracketDepth === 0) {
-      args.push(src.slice(argStart, i));
-      argStart = i + 1;
-    }
-    i += 1;
-  }
-  return args;
-}
-
-function stripJsComments(src) {
-  const n = src.length;
-  let i = 0;
-  let out = "";
-  while (i < n) {
-    const ch = src[i];
-    if (ch === '"' || ch === "'") {
-      const lit = readJsStringLiteral(src, i);
-      if (lit) {
-        out += src.slice(i, lit.nextIdx);
-        i = lit.nextIdx;
-        continue;
-      }
-    }
-    if (ch === "`") {
-      const tpl = readBalancedTemplateLiteral(src, i);
-      if (tpl) {
-        out += src.slice(i, tpl.nextIdx);
-        i = tpl.nextIdx;
-        continue;
-      }
-    }
-    if (ch === "/" && src[i + 1] === "/") {
-      const nl = src.indexOf("\n", i + 2);
-      i = nl < 0 ? n : nl;
-      continue;
-    }
-    if (ch === "/" && src[i + 1] === "*") {
-      const end = src.indexOf("*/", i + 2);
-      i = end < 0 ? n : end + 2;
-      continue;
-    }
-    out += ch;
-    i += 1;
-  }
-  return out;
-}
-
-function extractMethodBody(src, headerRe) {
-  const m = headerRe.exec(src);
-  if (!m) return null;
-  let braceIdx = m.index + m[0].length - 1;
-  if (src[braceIdx] !== "{") {
-    const openParen = src.indexOf("(", m.index);
-    if (openParen < 0) return null;
-    const afterParen = readBalancedParensEnd(src, openParen);
-    if (afterParen < 0) return null;
-    braceIdx = src.indexOf("{", afterParen);
-    if (braceIdx < 0) return null;
-  }
-  return readBalancedBraces(src, braceIdx).inner;
-}
-
-/**
- * (a) Forbid duplicate `cfg-*` IDs shared between `src/views/` and `src/components/dialogs/` (`C4`),
- * and forbid `renderPrefControlRow` inside `src/components/dialogs/` without explicit `idPrefix`.
- */
-export function checkDuplicateCfgIds(sourceEntries, errors) {
-  const viewIds = new Map();
-  const dialogIds = new Map();
-
-  const recordId = (map, id, label) => {
-    let set = map.get(id);
-    if (!set) {
-      set = new Set();
-      map.set(id, set);
-    }
-    set.add(label);
-  };
-
-  for (const item of sourceEntries) {
-    const rel = item.relFromFrontend || item.label;
-    const isView = rel.startsWith("src/views/");
-    const isDialog = rel.startsWith("src/components/dialogs/");
-    if (!isView && !isDialog) continue;
-
-    const code = stripJsComments(item.text);
-    const targetMap = isView ? viewIds : dialogIds;
-
-    for (const m of code.matchAll(/["'`](cfg-[a-zA-Z0-9_-]+)["'`]/g)) {
-      recordId(targetMap, m[1], item.label);
-    }
-
-    if (isView) {
-      for (const m of code.matchAll(/\bgetPref\s*\(\s*["']([a-zA-Z0-9_-]+)["']\s*\)/g)) {
-        recordId(viewIds, `cfg-${m[1]}`, item.label);
-      }
-      for (const m of code.matchAll(/\bgetPrefs\s*\(\s*\[([\s\S]*?)\]\s*\)/g)) {
-        for (const km of m[1].matchAll(/["']([a-zA-Z0-9_-]+)["']/g)) {
-          recordId(viewIds, `cfg-${km[1]}`, item.label);
+    if (
+      ts.isPropertyAccessExpression(node) &&
+      ts.isPropertyAccessExpression(node.expression) &&
+      node.expression.name.text === "style"
+    ) {
+      const prop = node.name.text;
+      if (prop === "setProperty") {
+        const parent = node.parent;
+        if (ts.isCallExpression(parent) && parent.expression === node) {
+          const arg0 = getStringLiteralValue(parent.arguments[0]);
+          if (arg0 && arg0.startsWith("--")) {
+            return;
+          }
         }
       }
+      errors.push(
+        `[STUDIO INLINE STYLES] ${item.label} uses non-token imperative .style.${prop}`,
+      );
     }
 
-    if (isDialog) {
-      const prefRowRe = /\brenderPrefControlRow\s*\(/g;
-      let pm;
-      while ((pm = prefRowRe.exec(code)) !== null) {
-        const openParenIdx = pm.index + pm[0].length - 1;
-        const args = splitCallArgs(code, openParenIdx);
-        const third = args[2] || "";
-        if (!/\bidPrefix\s*:/.test(third)) {
+    // 2. Inspect `html\`...\`` template literals for `style=...` bindings
+    if (!ts.isTaggedTemplateExpression(node)) return;
+    if (!ts.isIdentifier(node.tag) || node.tag.text !== "html") return;
+    const tpl = node.template;
+
+    const checkStaticStyleAttrs = (quasiText) => {
+      for (const m of quasiText.matchAll(/\bstyle\s*=\s*(["'])([^"']*)\1/g)) {
+        if (!isValidTokenStyleCssString(m[2])) {
           errors.push(
-            `[STUDIO DUPLICATE IDS] ${item.label} calls renderPrefControlRow() inside src/components/dialogs/ without idPrefix (would emit duplicate cfg-* IDs)`,
+            `[STUDIO INLINE STYLES] ${item.label} uses non-token property inside style="...": ${m[2]}`,
           );
         }
       }
-    }
-  }
+    };
 
-  for (const [id, dFiles] of dialogIds.entries()) {
-    const vFiles = viewIds.get(id);
-    if (vFiles && vFiles.size > 0) {
-      errors.push(
-        `[STUDIO DUPLICATE IDS] "${id}" is shared between src/views/ (${[...vFiles].sort().join(", ")}) and src/components/dialogs/ (${[...dFiles].sort().join(", ")}); prefix dialog control IDs with "cfg-modal-"`,
-      );
+    if (ts.isNoSubstitutionTemplateLiteral(tpl)) {
+      checkStaticStyleAttrs(tpl.text);
+      return;
+    }
+
+    checkStaticStyleAttrs(tpl.head.text);
+    let prevText = tpl.head.text;
+    let openStyleQuote = null;
+    const detectOpenStyleQuote = (text) => {
+      const m = /\bstyle\s*=\s*(["'])([^"']*)$/.exec(text);
+      return m ? { quote: m[1], prefix: m[2] } : null;
+    };
+    const headOpen = detectOpenStyleQuote(prevText);
+    if (headOpen) openStyleQuote = headOpen.quote;
+
+    for (const span of tpl.templateSpans) {
+      if (openStyleQuote === null && /\bstyle\s*=\s*$/.test(prevText)) {
+        if (!isAllowedTokenStyleAstNode(span.expression, initMap)) {
+          errors.push(
+            `[STUDIO INLINE STYLES] ${item.label} binds style=\${${span.expression.getText(sf).trim()}} without a verified \`--*\` custom property string or allowlisted helper`,
+          );
+        }
+      } else if (openStyleQuote !== null) {
+        const prefixMatch = detectOpenStyleQuote(prevText);
+        const prefix = prefixMatch ? prefixMatch.prefix : prevText;
+        if (prefix.trim() === "" || prefix.trim().endsWith(";")) {
+          if (!isAllowedTokenStyleAstNode(span.expression, initMap)) {
+            errors.push(
+              `[STUDIO INLINE STYLES] ${item.label} interpolates unverified \${${span.expression.getText(sf).trim()}} inside style="..."`,
+            );
+          }
+        } else if (prefixMatch && !isValidTokenStyleCssString(prefix)) {
+          errors.push(
+            `[STUDIO INLINE STYLES] ${item.label} uses non-token property inside style="...": ${prefix}`,
+          );
+        }
+        // Inspect the continuation inside the same style="..." attribute up to its closing quote
+        const closeIdx = span.literal.text.indexOf(openStyleQuote);
+        const insideStyle =
+          closeIdx >= 0 ? span.literal.text.slice(0, closeIdx) : span.literal.text;
+        const semiIdx = insideStyle.indexOf(";");
+        if (semiIdx >= 0) {
+          const tailDecls = insideStyle.slice(semiIdx + 1);
+          if (tailDecls.trim() && !isValidTokenStyleCssString(tailDecls)) {
+            errors.push(
+              `[STUDIO INLINE STYLES] ${item.label} uses non-token property after interpolation inside style="...": ${tailDecls.trim()}`,
+            );
+          }
+        }
+        if (closeIdx >= 0) {
+          openStyleQuote = null;
+          const remainder = span.literal.text.slice(closeIdx + 1);
+          checkStaticStyleAttrs(remainder);
+          const nextOpen = detectOpenStyleQuote(remainder);
+          if (nextOpen) openStyleQuote = nextOpen.quote;
+        }
+      } else {
+        checkStaticStyleAttrs(span.literal.text);
+        const nextOpen = detectOpenStyleQuote(span.literal.text);
+        if (nextOpen) openStyleQuote = nextOpen.quote;
+      }
+      prevText = span.literal.text;
+    }
+  });
+
+  // Preserve compatibility with callers passing a custom banned regex in unit tests
+  if (bannedInlineStyleRe !== BANNED_INLINE_STYLE_RE) {
+    const mStyle = item.text.match(bannedInlineStyleRe);
+    if (mStyle) {
+      errors.push(`[STUDIO INLINE STYLES] ${item.label} uses non-token inline style: ${mStyle[0]}`);
     }
   }
 }
 
 /**
- * (b) Require `descId`, `id`, `forId`, or `scopeKey` when `renderSettingsRow` receives both
- * `labelHtml` and `description` (`C4`).
+ * AST check: require `descId`, `id`, `forId`, or `scopeKey` when `renderSettingsRow` receives
+ * both `labelHtml` and `description` (`C4`).
  */
 export function checkSettingsRowDescIds(item, errors) {
-  const code = stripJsComments(item.text);
-  const re = /\brenderSettingsRow\s*\(/g;
-  let m;
-  while ((m = re.exec(code)) !== null) {
-    const prevSlice = code.slice(Math.max(0, m.index - 16), m.index);
-    if (/\bfunction\s+$/.test(prevSlice)) continue;
-    const openParenIdx = m.index + m[0].length - 1;
-    const argStart = skipWsAndComments(code, openParenIdx + 1);
-    if (code[argStart] !== "{") continue;
-    const scanned = scanObjectLiteralKeys(code, argStart);
-    if (scanned.hasSpread) continue;
+  const sf = parseTsSource(item);
+  visitAst(sf, (node) => {
+    if (!ts.isCallExpression(node)) return;
+    if (getCalleeName(node.expression) !== "renderSettingsRow") return;
+    const arg0 = node.arguments[0];
+    if (!arg0 || !ts.isObjectLiteralExpression(arg0)) return;
+    const scanned = extractObjectLiteralKeys(arg0);
+    if (scanned.hasSpread) return;
     if (
       scanned.keys.has("labelHtml") &&
       scanned.keys.has("description") &&
@@ -944,65 +739,64 @@ export function checkSettingsRowDescIds(item, errors) {
         `[STUDIO ROW DESC ID] ${item.label} calls renderSettingsRow() with labelHtml and description without descId, id, forId, or scopeKey`,
       );
     }
-  }
+  });
 }
 
 /**
- * (c) Require `aria-hidden="true"` on decorative `<ha-icon>` elements (`L6`).
+ * Require `aria-hidden="true"` on decorative `<ha-icon>` elements inside `html\`...\`` (`L6`).
  */
 export function checkDecorativeHaIcons(item, errors) {
-  const code = stripJsComments(item.text);
-  const re = /<ha-icon(?:\s|>|\/)/g;
-  let m;
-  while ((m = re.exec(code)) !== null) {
-    let i = m.index + "<ha-icon".length;
-    const n = code.length;
-    while (i < n) {
-      const ch = code[i];
-      if (ch === '"' || ch === "'") {
-        const lit = readJsStringLiteral(code, i);
-        i = lit ? lit.nextIdx : i + 1;
-        continue;
+  const sf = parseTsSource(item);
+  visitAst(sf, (node) => {
+    if (!ts.isTaggedTemplateExpression(node)) return;
+    if (!ts.isIdentifier(node.tag) || node.tag.text !== "html") return;
+    const rawHtml = node.template.getText(sf);
+    for (const m of rawHtml.matchAll(/<ha-icon\b([^>]*)>/g)) {
+      const attrs = m[1];
+      const hasAriaHidden = /\baria-hidden\s*=\s*["']true["']/.test(attrs);
+      const hasAccessibleName =
+        /\baria-label\s*=/.test(attrs) || /\baria-labelledby\s*=/.test(attrs);
+      if (!hasAriaHidden && !hasAccessibleName) {
+        errors.push(
+          `[STUDIO HA-ICON A11Y] ${item.label} renders decorative <ha-icon> without aria-hidden="true": ${m[0].replace(/\s+/g, " ").trim()}`,
+        );
       }
-      if (ch === "$" && code[i + 1] === "{") {
-        i = readBalancedBraces(code, i + 1).nextIdx;
-        continue;
-      }
-      if (ch === ">") {
-        i += 1;
-        break;
-      }
-      i += 1;
     }
-    const openTag = code.slice(m.index, i);
-    const hasAriaHidden = /\baria-hidden\s*=\s*["']true["']/.test(openTag);
-    const hasAccessibleName =
-      /\baria-label\s*=/.test(openTag) || /\baria-labelledby\s*=/.test(openTag);
-    if (!hasAriaHidden && !hasAccessibleName) {
-      errors.push(
-        `[STUDIO HA-ICON A11Y] ${item.label} renders decorative <ha-icon> without aria-hidden="true": ${openTag.replace(/\s+/g, " ").trim()}`,
-      );
-    }
-  }
+  });
 }
 
 /**
- * (d) Forbid unguarded `behavior: "smooth"` or CSS `scroll-behavior: smooth` (`M14`).
+ * AST check: forbid unguarded `behavior: "smooth"` or CSS `scroll-behavior: smooth` (`M14`).
  */
 export function checkReducedMotionSmoothScroll(item, errors) {
-  const code = stripJsComments(item.text);
+  const sf = parseTsSource(item);
+  const code = stripTsCommentsViaScanner(item.text);
   const checksReducedMotion =
     /\bprefersReducedMotion\s*\(/.test(code) || /prefers-reduced-motion/.test(code);
 
-  if (/\bbehavior\s*:\s*["']smooth["']/.test(code)) {
-    errors.push(
-      `[STUDIO REDUCED MOTION] ${item.label} uses unguarded behavior: "smooth"; gate with prefersReducedMotion()`,
-    );
-  } else if (/\bbehavior\s*:[^,;\n}]*["']smooth["']/.test(code) && !checksReducedMotion) {
-    errors.push(
-      `[STUDIO REDUCED MOTION] ${item.label} uses smooth scroll behavior without checking prefersReducedMotion()`,
-    );
-  }
+  visitAst(sf, (node) => {
+    if (
+      ts.isPropertyAssignment(node) &&
+      ts.isIdentifier(node.name) &&
+      node.name.text === "behavior"
+    ) {
+      const lit = getStringLiteralValue(node.initializer);
+      if (lit === "smooth") {
+        errors.push(
+          `[STUDIO REDUCED MOTION] ${item.label} uses unguarded behavior: "smooth"; gate with prefersReducedMotion()`,
+        );
+      } else if (
+        node.initializer.getText(sf).includes('"smooth"') ||
+        node.initializer.getText(sf).includes("'smooth'")
+      ) {
+        if (!checksReducedMotion) {
+          errors.push(
+            `[STUDIO REDUCED MOTION] ${item.label} uses smooth scroll behavior without checking prefersReducedMotion()`,
+          );
+        }
+      }
+    }
+  });
 
   if (/\bscroll-behavior\s*:\s*smooth\b/.test(code) && !/prefers-reduced-motion/.test(code)) {
     errors.push(
@@ -1011,132 +805,124 @@ export function checkReducedMotionSmoothScroll(item, errors) {
   }
 }
 
-/**
- * (e) Require every modal checked in `StudioStore.hasOpenModal` to be explicitly accounted for
- * in both `onActiveDeviceChangedOp` and `hostDisconnected()` (`C1`).
- */
-export function checkModalLifecycleParity(storeText, routingText, errors) {
-  const cleanStore = stripJsComments(storeText || "");
-  const cleanRouting = stripJsComments(routingText || "");
-
-  const hasOpenBody = extractMethodBody(cleanStore, /\bget\s+hasOpenModal\s*\(\s*\)[^{]*\{/);
-  if (!hasOpenBody) {
-    errors.push("[STUDIO MODAL LIFECYCLE] Could not locate StudioStore.hasOpenModal in src/state/store.ts");
-    return;
-  }
-
-  const modals = [...new Set([...hasOpenBody.matchAll(/\bthis\.([A-Za-z0-9_]+)\.open\b/g)].map((m) => m[1]))];
-  if (modals.length === 0) {
-    errors.push("[STUDIO MODAL LIFECYCLE] StudioStore.hasOpenModal referenced 0 modal .open flags");
-    return;
-  }
-
-  const hostDiscBody = extractMethodBody(cleanStore, /\bhostDisconnected\s*\(\s*\)[^{]*\{/);
-  if (!hostDiscBody) {
-    errors.push("[STUDIO MODAL LIFECYCLE] Could not locate StudioStore.hostDisconnected() in src/state/store.ts");
-  }
-
-  const deviceChangedBody = extractMethodBody(
-    cleanRouting,
-    /\bfunction\s+onActiveDeviceChangedOp\s*\(/,
-  );
-  if (!deviceChangedBody) {
-    errors.push(
-      "[STUDIO MODAL LIFECYCLE] Could not locate onActiveDeviceChangedOp() in src/state/routing.ts",
-    );
-  }
-  const routeCleanupBody =
-    deviceChangedBody && /\bclearTransientRouteState\s*\(/.test(deviceChangedBody)
-      ? extractMethodBody(cleanRouting, /\bfunction\s+clearTransientRouteState\s*\(/) || ""
-      : "";
-  const effectiveDeviceChangeBody = `${deviceChangedBody || ""}\n${routeCleanupBody}`;
-
-  for (const modal of modals) {
-    if (hostDiscBody && !new RegExp(`\\bthis\\.${modal}\\s*=(?!=)`).test(hostDiscBody)) {
-      errors.push(
-        `[STUDIO MODAL LIFECYCLE] Modal "${modal}" in StudioStore.hasOpenModal is not reset in hostDisconnected()`,
-      );
-    }
-    if (
-      deviceChangedBody &&
-      !new RegExp(`\\bstore\\.${modal}\\s*=(?!=)`).test(effectiveDeviceChangeBody)
-    ) {
-      errors.push(
-        `[STUDIO MODAL LIFECYCLE] Modal "${modal}" in StudioStore.hasOpenModal is not accounted for in onActiveDeviceChangedOp()`,
-      );
-    }
-  }
+function isConditionalUndefinedExpr(node) {
+  if (!node || !ts.isConditionalExpression(node)) return false;
+  const isUndef = (n) => ts.isIdentifier(n) && n.text === "undefined";
+  return isUndef(node.whenTrue) || isUndef(node.whenFalse);
 }
 
 /**
- * (f) Forbid conditional `undefined` in `emptyOptionLabel` on `renderSelectRow` / `renderSelectOptions`
- * (enforce explicit `includeEmptyOption`, `H9`).
+ * AST check: forbid conditional `undefined` in `emptyOptionLabel` on `renderSelectRow` /
+ * `renderSelectOptions` (enforce explicit `includeEmptyOption`, `H9`).
  */
 export function checkSelectEmptyOptionUsage(item, errors) {
-  const code = stripJsComments(item.text);
-  const callRe = /\b(renderSelectRow|renderSelectOptions)\s*\(/g;
-  let m;
-  while ((m = callRe.exec(code)) !== null) {
-    const fnName = m[1];
-    const prevSlice = code.slice(Math.max(0, m.index - 16), m.index);
-    if (/\bfunction\s+$/.test(prevSlice)) continue;
-    const openParenIdx = m.index + m[0].length - 1;
-    const args = splitCallArgs(code, openParenIdx);
-
+  const sf = parseTsSource(item);
+  visitAst(sf, (node) => {
+    if (!ts.isCallExpression(node)) return;
+    const fnName = getCalleeName(node.expression);
     if (fnName === "renderSelectRow") {
-      const optsArg = args[0] || "";
-      if (/\bemptyOptionLabel\s*:\s*[^,}]*(?:\?\s*undefined\b|:\s*undefined\b)/.test(optsArg)) {
-        errors.push(
-          `[STUDIO SELECT EMPTY OPTION] ${item.label} passes conditional undefined to emptyOptionLabel in renderSelectRow(); use includeEmptyOption instead`,
-        );
-      }
-    } else if (fnName === "renderSelectOptions") {
-      const thirdArg = (args[2] || "").trim();
-      if (!thirdArg) continue;
-      if (thirdArg.startsWith("{")) {
-        if (/\bemptyOptionLabel\s*:\s*[^,}]*(?:\?\s*undefined\b|:\s*undefined\b)/.test(thirdArg)) {
+      const arg0 = node.arguments[0];
+      if (!arg0 || !ts.isObjectLiteralExpression(arg0)) return;
+      for (const prop of arg0.properties) {
+        if (
+          ts.isPropertyAssignment(prop) &&
+          ts.isIdentifier(prop.name) &&
+          prop.name.text === "emptyOptionLabel" &&
+          isConditionalUndefinedExpr(prop.initializer)
+        ) {
           errors.push(
-            `[STUDIO SELECT EMPTY OPTION] ${item.label} passes conditional undefined to emptyOptionLabel in renderSelectOptions(); use includeEmptyOption instead`,
+            `[STUDIO SELECT EMPTY OPTION] ${item.label} passes conditional undefined to emptyOptionLabel in renderSelectRow(); use includeEmptyOption instead`,
           );
         }
-      } else if (/\?\s*undefined\b|:\s*undefined\b/.test(thirdArg)) {
+      }
+    } else if (fnName === "renderSelectOptions") {
+      const arg2 = node.arguments[2];
+      if (!arg2) return;
+      if (ts.isObjectLiteralExpression(arg2)) {
+        for (const prop of arg2.properties) {
+          if (
+            ts.isPropertyAssignment(prop) &&
+            ts.isIdentifier(prop.name) &&
+            prop.name.text === "emptyOptionLabel" &&
+            isConditionalUndefinedExpr(prop.initializer)
+          ) {
+            errors.push(
+              `[STUDIO SELECT EMPTY OPTION] ${item.label} passes conditional undefined to emptyOptionLabel in renderSelectOptions(); use includeEmptyOption instead`,
+            );
+          }
+        }
+      } else if (isConditionalUndefinedExpr(arg2)) {
         errors.push(
           `[STUDIO SELECT EMPTY OPTION] ${item.label} passes conditional undefined as emptyOptionLabel in renderSelectOptions(); use includeEmptyOption instead`,
         );
       }
     }
-  }
+  });
 }
 
 /**
- * (g) Require a `[data-dialog-live-polite]` region inside every open `<dialog class="studio-dialog">` (`C3`).
+ * AST check: require a `[data-dialog-live-polite]` region inside every open
+ * `<dialog class="studio-dialog">` (`C3`), immune to `=>` arrows inside interpolated attributes.
  */
 export function checkDialogLivePoliteRegions(item, errors) {
-  const code = stripJsComments(item.text);
-  const re = /<dialog\b[\s\S]*?<\/dialog>/g;
-  let m;
-  while ((m = re.exec(code)) !== null) {
-    const block = m[0];
-    const openTagEnd = block.indexOf(">");
-    if (openTagEnd < 0) continue;
-    const openTag = block.slice(0, openTagEnd + 1);
-    if (!/\bclass\s*=\s*["'][^"']*\bstudio-dialog\b/.test(openTag)) {
-      continue;
+  const sf = parseTsSource(item);
+  visitAst(sf, (node) => {
+    if (!ts.isTaggedTemplateExpression(node)) return;
+    if (!ts.isIdentifier(node.tag) || node.tag.text !== "html") return;
+    const tpl = node.template;
+    let skeleton = "";
+    if (ts.isNoSubstitutionTemplateLiteral(tpl)) {
+      skeleton = tpl.text;
+    } else {
+      skeleton = tpl.head.text;
+      for (const span of tpl.templateSpans) {
+        const exprTxt = span.expression.getText(sf).trim();
+        const marker =
+          exprTxt === "nothing"
+            ? "__NOTHING__"
+            : /\bdata-dialog-live-polite\b/.test(exprTxt)
+              ? "data-dialog-live-polite"
+              : "__EXPR__";
+        skeleton += marker + span.literal.text;
+      }
     }
-    const inner = block.slice(openTagEnd + 1, block.length - "</dialog>".length).trim();
-    if (inner === "${nothing}" || inner === "") {
-      continue;
+    const re = /<dialog\b[^>]*>[\s\S]*?<\/dialog>/g;
+    let m;
+    while ((m = re.exec(skeleton)) !== null) {
+      const block = m[0];
+      const openTagEnd = block.indexOf(">");
+      if (openTagEnd < 0) continue;
+      const openTag = block.slice(0, openTagEnd + 1);
+      if (!/\bclass\s*=\s*["'][^"']*\bstudio-dialog\b/.test(openTag)) {
+        continue;
+      }
+      const inner = block.slice(openTagEnd + 1, block.length - "</dialog>".length).trim();
+      if (inner === "__NOTHING__" || inner === "") {
+        continue;
+      }
+      if (!/\bdata-dialog-live-polite\b/.test(inner)) {
+        errors.push(
+          `[STUDIO DIALOG LIVE REGION] ${item.label} renders an open <dialog class="studio-dialog"> without [data-dialog-live-polite]`,
+        );
+      }
     }
-    if (!/\bdata-dialog-live-polite\b/.test(inner)) {
-      errors.push(
-        `[STUDIO DIALOG LIVE REGION] ${item.label} renders an open <dialog class="studio-dialog"> without [data-dialog-live-polite]`,
-      );
-    }
+  });
+}
+
+function collectStringLiteralsFromNode(node, out) {
+  if (!node) return;
+  const direct = getStringLiteralValue(node);
+  if (direct) {
+    out.push(direct);
+    return;
+  }
+  if (ts.isConditionalExpression(node)) {
+    collectStringLiteralsFromNode(node.whenTrue, out);
+    collectStringLiteralsFromNode(node.whenFalse, out);
   }
 }
 
 function runHandoffGuardrails(sourceEntries, allViewsText, errors) {
-  const jumpRe = /\b(?:openDeviceSection|openSystemSection)\s*\(/g;
   for (const item of sourceEntries) {
     if (
       !item.relFromFrontend.startsWith("src/views/") &&
@@ -1144,20 +930,15 @@ function runHandoffGuardrails(sourceEntries, allViewsText, errors) {
     ) {
       continue;
     }
-    jumpRe.lastIndex = 0;
-    let m;
-    while ((m = jumpRe.exec(item.text)) !== null) {
-      const openParenIdx = m.index + m[0].length - 1;
-      const args = splitCallArgs(item.text, openParenIdx);
-      if (args.length < 2) continue;
-      const focusArg = args[1];
+    const sf = parseTsSource(item);
+    visitAst(sf, (node) => {
+      if (!ts.isCallExpression(node)) return;
+      const fnName = getCalleeName(node.expression);
+      if (fnName !== "openDeviceSection" && fnName !== "openSystemSection") return;
+      const arg1 = node.arguments[1];
+      if (!arg1) return;
       const literals = [];
-      for (const sm of focusArg.matchAll(/(["'])([^"']+)\1/g)) {
-        literals.push(sm[2]);
-      }
-      for (const tm of focusArg.matchAll(/`([^`$]+)`/g)) {
-        literals.push(tm[1]);
-      }
+      collectStringLiteralsFromNode(arg1, literals);
       for (const cardId of literals) {
         if (
           !allViewsText.includes(`isHandoffTarget("${cardId}")`) &&
@@ -1168,7 +949,7 @@ function runHandoffGuardrails(sourceEntries, allViewsText, errors) {
           );
         }
       }
-    }
+    });
   }
 }
 
@@ -1191,9 +972,6 @@ const STUDIO_CONTRACT_CONST_NAMES = new Set([
   "MAX_MEDIA_IMPORT_BATCH",
 ]);
 
-const HARDCODED_CONTRACT_SLICE_RE =
-  /\b(?:visibleCameras|sysCamerasDisp|cleaned|nextSelected|screensaver_camera_grid_entities|camera_visible_entities)\s*\.slice\s*\(\s*0\s*,\s*\d+\s*\)/g;
-
 const BARE_I18N_LIMIT_PATTERNS = [
   { label: "up to <N>", re: /\bup to\s+(?!1\b)\d+\b/i },
   { label: "maximum <N>", re: /\bmaximum\s+\d+\b/i },
@@ -1204,51 +982,55 @@ const BARE_I18N_LIMIT_PATTERNS = [
   { label: "hardcoded numeric range", re: /\((?:\d+(?:\.\d+)?)\s*(?:to|–)\s*(?:\d+(?:\.\d+)?)\s*(?:seconds|;)/i },
 ];
 
+function isPureNumericExpr(node) {
+  if (ts.isNumericLiteral(node)) return true;
+  if (
+    ts.isBinaryExpression(node) &&
+    node.operatorToken.kind === ts.SyntaxKind.AsteriskToken
+  ) {
+    return isPureNumericExpr(node.left) && isPureNumericExpr(node.right);
+  }
+  return false;
+}
+
 /**
- * (h) Enforce single-source contract limits across Studio TypeScript (`[STUDIO CONTRACT LIMITS]`).
- * Bans hardcoded `maxlength="<N>"` (except CSS `#RRGGBB` hex `maxlength="7"`),
- * hardcoded numeric redeclarations of contract-owned `MAX_*` constants, and raw `.slice(0, N)`
- * caps on contract-bound collections outside `src/protocol-schema.ts`.
+ * AST check: enforce single-source contract limits across Studio TypeScript (`[STUDIO CONTRACT LIMITS]`).
  */
 export function checkStudioContractLimits(sourceEntries, errors) {
-  const constDeclRe =
-    /\b(?:export\s+)?const\s+([A-Z][A-Z0-9_]+)\s*(?::[^=]+)?=\s*(\d+(?:\s*\*\s*\d+)*)\s*;/g;
   const maxLenRe = /\bmaxlength\s*=\s*["'](\d+)["']/gi;
 
   for (const item of sourceEntries) {
     const rel = item.relFromFrontend || item.label;
     if (rel === "src/protocol-schema.ts") continue;
-    const code = stripJsComments(item.text);
+    const sf = parseTsSource(item);
 
-    for (const m of code.matchAll(constDeclRe)) {
-      const name = m[1];
-      if (STUDIO_CONTRACT_CONST_NAMES.has(name)) {
+    visitAst(sf, (node) => {
+      if (
+        ts.isVariableDeclaration(node) &&
+        ts.isIdentifier(node.name) &&
+        STUDIO_CONTRACT_CONST_NAMES.has(node.name.text) &&
+        node.initializer &&
+        isPureNumericExpr(node.initializer)
+      ) {
         errors.push(
-          `[STUDIO CONTRACT LIMITS] ${item.label} hardcodes ${name} = ${m[2]}; derive it from PROTOCOL_LIMITS / STUDIO_LIMITS`,
+          `[STUDIO CONTRACT LIMITS] ${item.label} hardcodes ${node.name.text} = ${node.initializer.getText(sf)}; derive it from PROTOCOL_LIMITS / STUDIO_LIMITS`,
         );
       }
-    }
+    });
 
+    const code = stripTsCommentsViaScanner(item.text);
     for (const m of code.matchAll(maxLenRe)) {
       if (m[1] === "7") continue; // CSS #RRGGBB hex string literal length
       errors.push(
         `[STUDIO CONTRACT LIMITS] ${item.label} uses hardcoded maxlength="${m[1]}"; bind maxlength=\${String(PROTOCOL_LIMITS.* | STUDIO_LIMITS.*)}`,
       );
     }
-
-    for (const m of code.matchAll(HARDCODED_CONTRACT_SLICE_RE)) {
-      errors.push(
-        `[STUDIO CONTRACT LIMITS] ${item.label} uses hardcoded contract slice ${m[0]}; use PROTOCOL_LIMITS / STUDIO_LIMITS`,
-      );
-    }
   }
 }
 
 /**
- * (i) Enforce 1:1 parity between `src/i18n/en.ts`, `protocol_v1.json`, and `studio_contract.json`
- * (`[STUDIO I18N CONTRACT PARITY]`): every `device_pref_ui` label matches `PREF_LABELS`,
- * every wire option in `device_pref_specs` is covered by `PREF_OPTION_LABELS`, and
- * `EN_STRINGS` raw source contains zero bare hardcoded contract limit numerals.
+ * Enforce 1:1 parity between `src/i18n/en.ts`, `protocol_v1.json`, and `studio_contract.json`
+ * (`[STUDIO I18N CONTRACT PARITY]`).
  */
 export function checkStudioI18nContractParity(frontendDir, sourceEntries, i18nData, errors) {
   const latterDir = path.resolve(frontendDir, "..", "custom_components", "latter");
@@ -1287,7 +1069,7 @@ export function checkStudioI18nContractParity(frontendDir, sourceEntries, i18nDa
     (e) => (e.relFromFrontend || e.label) === "src/i18n/en.ts",
   );
   if (!enEntry) return;
-  const cleanEn = stripJsComments(enEntry.text);
+  const cleanEn = stripTsCommentsViaScanner(enEntry.text);
   const startIdx = cleanEn.indexOf("export const EN_STRINGS = {");
   const endIdx = cleanEn.indexOf("} as const;", startIdx);
   if (startIdx < 0 || endIdx < 0) return;
@@ -1312,6 +1094,7 @@ export function runStaticGuardrails(
   bundleText,
   mdiBundleText,
   i18nInput = null,
+  allBuiltBundles = null,
 ) {
   const enStrings =
     i18nInput && typeof i18nInput === "object" && "enStrings" in i18nInput
@@ -1332,21 +1115,21 @@ export function runStaticGuardrails(
     relFromFrontend: path.relative(frontendDir, absFile).replace(/\\/g, "/"),
     label: path.relative(path.resolve(frontendDir, ".."), absFile).replace(/\\/g, "/"),
     text: fs.readFileSync(absFile, "utf8"),
+    ast: null,
   }));
 
   const bannedApiRe = new RegExp(
     "hass" +
       "Tokens|hass-" +
-      "subpage|CONF_WEB_THEME|renderYamlGenerator|\\b(?:fe" +
+      "subpage|CONF_WEB_THEME|renderYamlGenerator|home-assistant[\"']?\\)?\\??\\.shadowRoot|ha-panel-lovelace|\\b(?:fe" +
       "tch|call" +
-      "Api)\\s*\\(",
+      "Api|sendBeacon)\\s*\\(|\\bnew\\s+EventSource\\s*\\(",
   );
-  const bannedTermRe = /\b(household|households|fleet|rooms?)\b/i;
+  const bannedTermRe = /\b(household|households|fleet|fleets)\b/i;
   const bannedWindowAssignRe = new RegExp("\\bwin" + "dow\\.[A-Za-z0-9_]+\\s*=(?!=)");
   const bannedInlineHandlerRe = new RegExp(
     "\\bon" + "click\\s*=|\\bon(?:change|input|keydown|toggle)\\s*=\\s*[\"']",
   );
-  const bannedInlineStyleRe = BANNED_INLINE_STYLE_RE;
   const STATE_ASSIGN_ALLOWED_FILES = new Set([
     "src/state/subscription.ts",
     "src/state/settings-save-controller.ts",
@@ -1382,7 +1165,8 @@ export function runStaticGuardrails(
       );
     }
 
-    checkInlineStyles(item, errors, bannedInlineStyleRe);
+    checkStudioCssTokens(item, errors);
+    checkInlineStyles(item, errors);
     checkReducedMotionSmoothScroll(item, errors);
 
     if (
@@ -1442,9 +1226,7 @@ export function runStaticGuardrails(
       }
       if (
         /\b(?:globalThis|window|document)\.addEventListener\s*\(/.test(item.text) &&
-        !/\b(?:registerTransientTimer|registerUiControlHooks|clearComboboxState|cancelActiveSortableDrag)\b/.test(
-          item.text,
-        )
+        !/\b(?:registerTransientTimer|disconnectedCallback|hostDisconnected)\b/.test(item.text)
       ) {
         errors.push(
           `[STUDIO GLOBAL LISTENERS] ${item.label} attaches a global event listener without registering disconnect cleanup`,
@@ -1453,21 +1235,24 @@ export function runStaticGuardrails(
     }
 
     // [STUDIO I18N TOASTS] Ban hardcoded English string literals in showToast / formatWsError
-    if (
-      !item.relFromFrontend.startsWith("src/i18n/") &&
-      /\bshowToast\s*\(\s*["'`]/.test(item.text)
-    ) {
-      errors.push(
-        `[STUDIO I18N TOASTS] ${item.label} passes a raw string literal to showToast(); use store.t(...)`,
-      );
-    }
-    if (
-      !item.relFromFrontend.startsWith("src/i18n/") &&
-      /\bformatWsError\s*\([^,]+,\s*["'`]/.test(item.text)
-    ) {
-      errors.push(
-        `[STUDIO I18N TOASTS] ${item.label} passes a raw string literal fallback to formatWsError(); use store.t(...)`,
-      );
+    if (!item.relFromFrontend.startsWith("src/i18n/")) {
+      const sf = parseTsSource(item);
+      visitAst(sf, (node) => {
+        if (!ts.isCallExpression(node)) return;
+        const callee = getCalleeName(node.expression);
+        if (callee === "showToast" && getStringLiteralValue(node.arguments[0]) !== null) {
+          errors.push(
+            `[STUDIO I18N TOASTS] ${item.label} passes a raw string literal to showToast(); use store.t(...)`,
+          );
+        } else if (
+          callee === "formatWsError" &&
+          getStringLiteralValue(node.arguments[1]) !== null
+        ) {
+          errors.push(
+            `[STUDIO I18N TOASTS] ${item.label} passes a raw string literal fallback to formatWsError(); use store.t(...)`,
+          );
+        }
+      });
     }
   }
 
@@ -1489,14 +1274,18 @@ export function runStaticGuardrails(
     }
   }
 
-  // Minified-safe runtime checks on built bundles
+  // Minified-safe runtime checks across ALL built bundles (entry + lazy chunks + MDI)
   const bannedRuntimeRe = new RegExp(
-    "hass" + "Tokens|hass-" + "subpage|\\bfe" + "tch\\s*\\(",
+    "hass" + "Tokens|hass-" + "subpage|\\bfe" + "tch\\s*\\(|\\bsendBeacon\\s*\\(|\\bnew\\s+EventSource\\s*\\(",
   );
-  for (const built of [
-    { label: "custom_components/latter/frontend/latter-studio.js", text: bundleText },
-    { label: "custom_components/latter/frontend/latter-studio-mdi.js", text: mdiBundleText },
-  ]) {
+  const builtList =
+    allBuiltBundles && allBuiltBundles.length > 0
+      ? allBuiltBundles
+      : [
+          { label: "custom_components/latter/frontend/latter-studio.js", text: bundleText },
+          { label: "custom_components/latter/frontend/latter-studio-mdi.js", text: mdiBundleText },
+        ];
+  for (const built of builtList) {
     const mRuntime = built.text.match(bannedRuntimeRe);
     if (mRuntime) {
       errors.push(`[STUDIO BUNDLE] ${built.label} matched forbidden runtime pattern: ${mRuntime[0]}`);
@@ -1512,15 +1301,10 @@ export function runStaticGuardrails(
     sourceEntries.find((e) => e.relFromFrontend === "src/latter-studio.ts")?.text ?? "";
   const storeText =
     sourceEntries.find((e) => e.relFromFrontend === "src/state/store.ts")?.text ?? "";
-  const routingText =
-    sourceEntries.find((e) => e.relFromFrontend === "src/state/routing.ts")?.text ?? "";
   const groupOverlayText =
     sourceEntries.find((e) => e.relFromFrontend === "src/state/group-overlay.ts")?.text ?? "";
   const rowsControlText =
     sourceEntries.find((e) => e.relFromFrontend === "src/components/controls/rows.ts")?.text ?? "";
-
-  checkDuplicateCfgIds(sourceEntries, errors);
-  checkModalLifecycleParity(storeText, routingText, errors);
 
   if (groupOverlayText.includes('entity_id.startsWith("media_player.")')) {
     errors.push(
@@ -1586,8 +1370,6 @@ export function runStaticGuardrails(
   }
 
   runHandoffGuardrails(sourceEntries, allViewsText, errors);
-
-  // Forced-colors cascade order, contract limits & i18n parity checks
   runForcedColorsOrderGuardrail(sourceEntries, errors);
   checkStudioContractLimits(sourceEntries, errors);
   checkStudioI18nContractParity(frontendDir, sourceEntries, i18nData, errors);

@@ -489,13 +489,13 @@ test.describe("WCAG 2.2 AA axe-core, Light/Dark Themes, Mobile 360x800 & RTL E2E
       .getByRole("button", { name: "Configure" })
       .click();
     await expect(page.locator(".pinned-grid-tile.tile-inverted").first()).toBeVisible();
-    const tileBorder = await page.evaluate(() => {
-      const sr = document.querySelector("latter-studio")!.shadowRoot!;
-      const el = sr.querySelector(".pinned-grid-tile.tile-inverted") as HTMLElement | null;
-      if (!el) return null;
-      const cs = getComputedStyle(el);
-      return { style: cs.borderTopStyle, width: parseFloat(cs.borderTopWidth || "0") };
-    });
+    const tileBorder = await page
+      .locator(".pinned-grid-tile.tile-inverted")
+      .first()
+      .evaluate((el) => {
+        const cs = getComputedStyle(el as HTMLElement);
+        return { style: cs.borderTopStyle, width: parseFloat(cs.borderTopWidth || "0") };
+      });
     expect(tileBorder?.style).not.toBe("none");
     expect(tileBorder?.width ?? 0).toBeGreaterThanOrEqual(1);
     await page.locator("#latter-app-config-modal").getByRole("button", { name: "Done" }).click();
@@ -643,5 +643,81 @@ test.describe("WCAG 2.2 AA axe-core, Light/Dark Themes, Mobile 360x800 & RTL E2E
     await page.setViewportSize({ width: 360, height: 800 });
     await page.waitForTimeout(25);
     await expectZeroHorizontalOverflow(page, "RTL 360x800 :: Device Interface");
+  });
+
+  test("Phase 6: lazy custom-element islands mount with open Shadow DOM, viewer RBAC locks writes, and multi-site scope re-subscribes", async ({
+    page,
+  }) => {
+    // 1. Mount default admin session on System Presence -> lazy <latter-system-presence-view> island mounts
+    await mountStudio(page, { path: "/latter/system/presence" });
+    await expect(page.locator("latter-system-presence-view")).toBeVisible();
+    const hasPresenceShadow = await page
+      .locator("latter-system-presence-view")
+      .evaluate((el) => Boolean(el.shadowRoot));
+    expect(hasPresenceShadow).toBe(true);
+    await expectZeroAxeViolations(page, "Phase 6 :: Lazy <latter-system-presence-view>");
+
+    // 2. Navigate to Device Interface -> encapsulated <latter-sortable-list> + lazy <latter-pinned-grid-editor>
+    await page.evaluate(() => {
+      window.history.pushState(null, "", "/latter/devices/sub_desk/interface");
+      window.dispatchEvent(new Event("location-changed"));
+    });
+    await expect(page.locator("latter-sortable-list").first()).toBeVisible();
+    const hasSortableShadow = await page
+      .locator("latter-sortable-list")
+      .first()
+      .evaluate((el) => Boolean(el.shadowRoot));
+    expect(hasSortableShadow).toBe(true);
+
+    await page
+      .locator("#dock-shortcuts-container .dock-row")
+      .filter({ hasText: "Pinned" })
+      .getByRole("button", { name: "Configure" })
+      .click();
+    await expect(page.locator("latter-pinned-grid-editor")).toBeVisible();
+    const hasGridShadow = await page
+      .locator("latter-pinned-grid-editor")
+      .evaluate((el) => Boolean(el.shadowRoot));
+    expect(hasGridShadow).toBe(true);
+    await expectZeroAxeViolations(page, "Phase 6 :: Lazy <latter-pinned-grid-editor>");
+    await page.locator("#latter-app-config-modal").getByRole("button", { name: "Done" }).click();
+
+    // 3. Viewer RBAC + multi-site selector
+    const ctrl = await mountStudio(page, {
+      path: "/latter/system/tools",
+      customizeHub: (hub) => {
+        hub.session = {
+          role: "viewer",
+          permissions: ["system.read"],
+          sites: [
+            { id: "primary", name: "Primary", is_default: true },
+            { id: "annex", name: "Annex", is_default: false },
+          ],
+          active_site_id: "primary",
+        };
+      },
+    });
+    await expect(page.locator("#studio-readonly-banner")).toBeVisible();
+    await expect(page.locator("#card-system-logs")).toHaveCount(0);
+    await expect(page.locator("#hdr-site-select")).toBeVisible();
+    await page.locator("#hdr-site-select").selectOption("annex");
+    await expect
+      .poll(() =>
+        ctrl.wsCalls.some(
+          (c) =>
+            c.type === "latter/system/subscribe" &&
+            c.site_id === "annex" &&
+            Array.isArray(c.resources) &&
+            (c.resources as string[]).includes("site/annex"),
+        ),
+      )
+      .toBe(true);
+
+    await page.evaluate(() => {
+      window.history.pushState(null, "", "/latter/devices/sub_desk/display");
+      window.dispatchEvent(new Event("location-changed"));
+    });
+    await expect(page.locator("#cfg-glass_style")).toBeDisabled();
+    await expectZeroAxeViolations(page, "Phase 6 :: Viewer RBAC & Multi-site");
   });
 });

@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+from collections.abc import Mapping
 import json
 from pathlib import Path
 import sys
@@ -19,12 +20,29 @@ _REQUIRED_STUDIO_TOP_KEYS: Final[frozenset[str]] = frozenset(
         "world_clock_zones",
         "world_clock_aliases",
         "device_pref_ui",
+        "group_archetypes",
     }
 )
 _STUDIO_ONLY_TOP_KEYS: Final[frozenset[str]] = _REQUIRED_STUDIO_TOP_KEYS - {"limits"}
 _UNUSED_TS_DEFAULTS: Final[frozenset[str]] = frozenset({"activity_card"})
 _REQUIRED_PREF_UI_KEYS: Final[frozenset[str]] = frozenset(
     {"label", "section", "group_tier", "unit"}
+)
+_OPTIONAL_PREF_UI_KEYS: Final[frozenset[str]] = frozenset(
+    {"min_protocol_rev", "required_cap"}
+)
+_ALLOWED_ARCHETYPE_KEYS: Final[frozenset[str]] = frozenset(
+    {
+        "is_round",
+        "has_imu",
+        "has_battery",
+        "has_ble_beacon",
+        "is_roaming_device",
+        "hw_jpeg",
+        "default_hw_jpeg",
+        "grid_cols",
+        "grid_rows",
+    }
 )
 _VALID_GROUP_TIERS: Final[frozenset[str | None]] = frozenset(
     {"behavior", "display", "interface", None}
@@ -48,6 +66,7 @@ def _ts_json(val: Any) -> str:
 def _validate_pref_ui_coverage(
     device_pref_specs: list[dict[str, Any]],
     device_pref_ui: dict[str, Any],
+    protocol_caps: Mapping[str, Any] | None = None,
 ) -> None:
     if not isinstance(device_pref_specs, list) or not device_pref_specs:
         raise ValueError("protocol_v1.json['device_pref_specs'] must be a non-empty list")
@@ -74,14 +93,15 @@ def _validate_pref_ui_coverage(
             f"studio_contract.json['device_pref_ui'] (missing={missing_ui}, extra={extra_ui})"
         )
 
+    valid_caps = set(protocol_caps.keys()) if isinstance(protocol_caps, dict) else set()
     for key in spec_keys:
         ui = device_pref_ui[key]
         if not isinstance(ui, dict):
             raise ValueError(f"studio_contract.json['device_pref_ui'][{key!r}] must be an object")
         ui_fields = set(ui.keys())
-        if ui_fields != _REQUIRED_PREF_UI_KEYS:
-            missing_f = sorted(_REQUIRED_PREF_UI_KEYS - ui_fields)
-            extra_f = sorted(ui_fields - _REQUIRED_PREF_UI_KEYS)
+        missing_f = sorted(_REQUIRED_PREF_UI_KEYS - ui_fields)
+        extra_f = sorted(ui_fields - (_REQUIRED_PREF_UI_KEYS | _OPTIONAL_PREF_UI_KEYS))
+        if missing_f or extra_f:
             raise ValueError(
                 f"studio_contract.json['device_pref_ui'][{key!r}] field mismatch "
                 f"(missing={missing_f}, extra={extra_f})"
@@ -97,6 +117,29 @@ def _validate_pref_ui_coverage(
             )
         if not isinstance(ui["unit"], str):
             raise ValueError(f"device_pref_ui[{key!r}].unit must be a string")
+        if "min_protocol_rev" in ui:
+            mrev = ui["min_protocol_rev"]
+            if isinstance(mrev, bool) or not isinstance(mrev, int) or mrev < 1:
+                raise ValueError(f"device_pref_ui[{key!r}].min_protocol_rev must be int >= 1")
+        if "required_cap" in ui:
+            rcap = ui["required_cap"]
+            if not isinstance(rcap, str) or (valid_caps and rcap not in valid_caps):
+                raise ValueError(
+                    f"device_pref_ui[{key!r}].required_cap {rcap!r} not in protocol capabilities"
+                )
+
+
+def _validate_group_archetypes(group_archetypes: Any) -> None:
+    if not isinstance(group_archetypes, dict) or not group_archetypes:
+        raise ValueError("studio_contract.json['group_archetypes'] must be a non-empty object")
+    for arch_id, spec in group_archetypes.items():
+        if not isinstance(arch_id, str) or not arch_id.strip():
+            raise ValueError("studio_contract.json['group_archetypes'] contains an empty key")
+        if not isinstance(spec, dict):
+            raise ValueError(f"group_archetypes[{arch_id!r}] must be an object")
+        extra = sorted(set(spec.keys()) - _ALLOWED_ARCHETYPE_KEYS)
+        if extra:
+            raise ValueError(f"group_archetypes[{arch_id!r}] has unknown keys: {extra}")
 
 
 def _validate_catalog_ui_coverage(
@@ -374,9 +417,11 @@ def validate_contracts(
         studio_data["catalog_ui"],
     )
     _validate_shortcut_domain_actions(studio_data["shortcut_domain_actions"])
+    _validate_group_archetypes(studio_data["group_archetypes"])
     _validate_pref_ui_coverage(
         protocol_schema.get("device_pref_specs", []),
         studio_data["device_pref_ui"],
+        protocol_schema.get("capabilities"),
     )
 
 
@@ -456,6 +501,32 @@ def _append_world_clocks_ts(lines: list[str], world_clock_zones: list[dict[str, 
     lines.extend(["];", ""])
 
 
+def _append_group_archetypes_ts(
+    lines: list[str],
+    group_archetypes: dict[str, dict[str, Any]],
+) -> None:
+    lines.extend(
+        [
+            "export interface GroupArchetypeCapabilitySpec {",
+            "  readonly is_round?: boolean | null;",
+            "  readonly has_imu?: boolean | null;",
+            "  readonly has_battery?: boolean | null;",
+            "  readonly has_ble_beacon?: boolean | null;",
+            "  readonly is_roaming_device?: boolean | null;",
+            "  readonly hw_jpeg?: boolean | null;",
+            "  readonly default_hw_jpeg?: boolean;",
+            "  readonly grid_cols?: number;",
+            "  readonly grid_rows?: number;",
+            "}",
+            "",
+            "export const GROUP_ARCHETYPE_CAPABILITIES: Readonly<Record<string, GroupArchetypeCapabilitySpec>> = {",
+        ]
+    )
+    for arch_id, spec in group_archetypes.items():
+        lines.append(f"  {_ts_json(arch_id)}: {_ts_json(spec)},")
+    lines.extend(["};", ""])
+
+
 def _append_device_pref_specs_ts(
     lines: list[str],
     device_pref_specs: list[dict[str, Any]],
@@ -476,6 +547,8 @@ def _append_device_pref_specs_ts(
             "  step: number | null;",
             "  unit: string;",
             "  capability: string;",
+            "  min_protocol_rev?: number;",
+            "  required_cap?: string;",
             "}",
             "",
             "export const DEVICE_PREF_SPECS_CATALOG: ReadonlyArray<DevicePrefSpecItem> = [",
@@ -485,13 +558,19 @@ def _append_device_pref_specs_ts(
         key = str(p["key"])
         ui = device_pref_ui[key]
         opts_ts = "[" + ", ".join(_ts_json(o) for o in (p.get("options") or [])) + "]"
+        extras: list[str] = []
+        if "min_protocol_rev" in ui:
+            extras.append(f"min_protocol_rev: {int(ui['min_protocol_rev'])}")
+        if "required_cap" in ui:
+            extras.append(f"required_cap: {_ts_json(str(ui['required_cap']))}")
+        extra_str = (", " + ", ".join(extras)) if extras else ""
         lines.append(
             f"  {{key: {_ts_json(key)}, label: {_ts_json(ui['label'])}, domain: {_ts_json(p['domain'])}, "
             f"default: {_ts_json(p['default'])}, section: {_ts_json(ui['section'])}, "
             f"group_tier: {_ts_json(ui['group_tier'])}, "
             f"options: {opts_ts}, min: {_ts_json(p.get('min'))}, max: {_ts_json(p.get('max'))}, "
             f"step: {_ts_json(p.get('step'))}, unit: {_ts_json(ui['unit'])}, "
-            f"capability: {_ts_json(p['capability'])} }},"
+            f"capability: {_ts_json(p['capability'])}{extra_str} }},"
         )
     lines.extend(
         [
@@ -568,6 +647,15 @@ def build_typescript_schema(
         "// AUTO-GENERATED FROM protocol_v1.json + studio_contract.json BY tools/gen_studio_schema.py — DO NOT EDIT MANUALLY.",
         "",
         f"export const STUDIO_REV = {int(studio_contract['studio_rev'])};",
+        f"export const PROTOCOL_REV = {int(protocol_schema.get('protocol_rev', 1))};",
+        f"export const MIN_PROTOCOL_REV = {int(protocol_schema.get('min_protocol_rev', 1))};",
+        "",
+        "export const PROTOCOL_CAP_BITS = {",
+        *(
+            f"  {_ts_json(str(k))}: {int(v)},"
+            for k, v in (protocol_schema.get("capabilities") or {}).items()
+        ),
+        "} as const;",
         "",
     ]
     _append_limits_and_wake_words_ts(
@@ -607,6 +695,7 @@ def build_typescript_schema(
 
     _append_catalogs_ts(lines, catalogs, catalog_ui)
     _append_shortcut_domain_actions_ts(lines, studio_data["shortcut_domain_actions"])
+    _append_group_archetypes_ts(lines, studio_data["group_archetypes"])
     _append_world_clocks_ts(lines, world_clock_zones)
     _append_device_pref_specs_ts(lines, device_pref_specs, device_pref_ui)
 

@@ -9,11 +9,10 @@
  */
 
 import { renderConfirmDialog } from "./components/controls.js";
-import { clearComboboxState } from "./components/controls/combobox.js";
-import { cancelActiveSortableDrag } from "./components/controls/sortable-lists.js";
 import { renderStudioDialogs, syncStudioDialogs } from "./components/dialogs.js";
 import { DEVICE_VIEW_SLUGS, SYSTEM_VIEW_SLUGS } from "./constants.js";
 import type { StudioTranslationKey } from "./i18n/index.js";
+import { ContextProvider } from "./lib/context.js";
 import {
   html,
   LitElement,
@@ -22,7 +21,7 @@ import {
   type PropertyValues,
   type TemplateResult,
 } from "./lib/lit.js";
-import { StudioStore } from "./state/store.js";
+import { StudioStore, studioStoreContext } from "./state/store.js";
 import { STUDIO_STYLES } from "./styles/tokens.js";
 import type { DeviceViewId, HassRoute, HomeAssistant, SystemViewId } from "./types.js";
 import { renderActiveView } from "./views/index.js";
@@ -73,11 +72,17 @@ export class LatterStudio extends LitElement {
   constructor() {
     super();
     this.store = new StudioStore(this);
-    this.store.registerUiControlHooks({
-      cancelSortableDrag: cancelActiveSortableDrag,
-      clearCombobox: clearComboboxState,
-    });
+    new ContextProvider(this, studioStoreContext, this.store);
     this.addController(this.store);
+  }
+
+  override requestUpdate(
+    name?: PropertyKey,
+    oldValue?: unknown,
+    options?: unknown,
+  ): void {
+    super.requestUpdate(name, oldValue, options as never);
+    this.store?.notifySubscribers();
   }
 
   private _upgradeProperty(prop: "hass" | "narrow" | "route" | "panel"): void {
@@ -255,12 +260,7 @@ export class LatterStudio extends LitElement {
     const modalSig = this._computeModalOpenSig();
     const modalSigChanged = modalSig !== this._lastModalOpenSig;
     this._lastModalOpenSig = modalSig;
-    if (
-      modalSigChanged ||
-      this.store.colorWheelModal.open ||
-      this.store.photoUploadModal.open ||
-      this.store.photoEditModal.open
-    ) {
+    if (modalSigChanged || this.store.colorWheelModal.open) {
       syncStudioDialogs(root, this.store, { syncOpenStates: modalSigChanged });
     }
 
@@ -513,6 +513,7 @@ export class LatterStudio extends LitElement {
       (d) => d.subentry_id === this.store.activeSubentryId,
     );
     const showHeaderUpdate =
+      this.store.can("devices.operate") &&
       this.store.currentScope === "device" &&
       this.store.deviceSelected &&
       !this.store.deviceLoading &&
@@ -521,6 +522,11 @@ export class LatterStudio extends LitElement {
       this.store.currentViewId !== "discovered_devices" &&
       curDevEntry?.is_online !== false &&
       Boolean(data?.live?.fw_update_available && data?.live?.fw_update_entity);
+    const sessionSites = data?.session?.sites || [];
+    const isReadOnlySession =
+      Boolean(data?.session) &&
+      !this.store.can("system.write") &&
+      !this.store.can("devices.write");
 
     const subtitle = this.store.pageSubtitle;
     const cm = this.store.confirmModal;
@@ -591,6 +597,24 @@ export class LatterStudio extends LitElement {
           <span class="titlebar-title">${this.store.t("shell.title")}</span>
         </div>
         <div class="titlebar-actions">
+          ${sessionSites.length > 1
+            ? html`<select
+                id="hdr-site-select"
+                aria-label=${this.store.t("shell.site_selector")}
+                .value=${live(this.store.scopeContext.site_id)}
+                @change=${(ev: Event) =>
+                  this.store.setSiteScope((ev.currentTarget as HTMLSelectElement).value)}
+              >
+                ${sessionSites.map(
+                  (site) => html`<option
+                    value=${site.id}
+                    .selected=${live(site.id === this.store.scopeContext.site_id)}
+                  >
+                    ${site.name}
+                  </option>`,
+                )}
+              </select>`
+            : nothing}
           ${showHeaderUpdate
             ? html`<button
                 type="button"
@@ -603,6 +627,12 @@ export class LatterStudio extends LitElement {
             : nothing}
         </div>
       </header>
+
+      ${isReadOnlySession
+        ? html`<div id="studio-readonly-banner" role="status" class="alert alert-info">
+            ${this.store.t("session.read_only_hint")}
+          </div>`
+        : nothing}
 
       <div ?inert=${modalOpen} class="app-shell">
         ${this._renderSidebar()}

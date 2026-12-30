@@ -8,14 +8,14 @@ import unittest
 
 from tests.conftest import (
     FRONTEND_SRC,
-    LATTER_DIR,
     NODE_BIN as NODE,
     read_py_tree,
+    read_studio_js_bundle,
     read_ts_tree,
     run_studio_node_esm as _run_node_esm,
 )
 
-STUDIO_JS = (LATTER_DIR / "frontend" / "latter-studio.js").read_text(encoding="utf-8")
+STUDIO_JS = read_studio_js_bundle()
 
 
 @unittest.skipUnless(NODE, "node is not installed")
@@ -401,7 +401,6 @@ async def test_studio_payload_skip_sections_and_single_pass_optimizations(
         presence as presence_domain,
         system as system_domain,
     )
-    from custom_components.latter.studio.state_gates import HEAVY_SUBSCRIPTION_SECTIONS
 
     entry, sys_obj, coord = await setup_latter_hub(hass, with_device=True, with_ble_tag=True)
     assert coord is not None
@@ -419,7 +418,16 @@ async def test_studio_payload_skip_sections_and_single_pass_optimizations(
 
     # 1) Skipping all heavy sections + device_photo_previews omits them, skips build_photo_pool_preview,
     #    yet still computes active thumb URL and cleans favorite/screensaver ID lists.
-    all_skipped = (*HEAVY_SUBSCRIPTION_SECTIONS, "device_photo_previews")
+    all_skipped = (
+        "discovered_ble_devices",
+        "discovered_latter_devices",
+        "ignored_latter_devices",
+        "ble_area_signatures",
+        "photo_collections",
+        "system_controls",
+        "locale_strings",
+        "device_photo_previews",
+    )
     with patch.object(
         photos_domain, "build_photo_pool_preview", side_effect=AssertionError("should not be called")
     ):

@@ -34,7 +34,11 @@ export function renderSystemToolsView(store: StudioStore): TemplateResult {
     ? String(camConfigs[primaryCamera]?.label || "").trim() ||
       formatCatalogEntityLabel(primaryCamMeta?.name, primaryCamera)
     : "";
-  const canTestDoorbell = Boolean(primaryCamera && latterDevices.length > 0);
+  const canTestIntercom = store.can("intercom.test");
+  const canReadLogs = store.can("logs.read");
+  const canManageBackup = store.can("backup.manage");
+  const canAdminSecurity = store.can("security.admin");
+  const canTestDoorbell = Boolean(canTestIntercom && primaryCamera && latterDevices.length > 0);
   const doorbellTestDescription = !primaryCamera
     ? store.t("tools_sys.doorbell_desc_no_cam")
     : !latterDevices.length
@@ -240,7 +244,7 @@ export function renderSystemToolsView(store: StudioStore): TemplateResult {
               <button
                 type="button"
                 id="btn-send-announcement"
-                ?disabled=${store.isCommandPending("send_announcement")}
+                ?disabled=${!canTestIntercom || store.isCommandPending("send_announcement")}
                 @click=${() => void store.tools.sendAnnouncement()}
                 class="btn btn-primary"
               >
@@ -335,7 +339,8 @@ export function renderSystemToolsView(store: StudioStore): TemplateResult {
             })}`,
         })}
 
-        <details
+        ${canReadLogs
+          ? html`<details
           id="card-system-logs"
           ?open=${store.logsOpen}
           @toggle=${(ev: Event) => {
@@ -396,6 +401,7 @@ export function renderSystemToolsView(store: StudioStore): TemplateResult {
                   <button
                     type="button"
                     id="btn-clear-internal-logs"
+                    ?disabled=${!canAdminSecurity}
                     @click=${() => void store.tools.clearInternalLogs()}
                     class="btn btn-text btn-compact"
                   >
@@ -417,7 +423,8 @@ export function renderSystemToolsView(store: StudioStore): TemplateResult {
                 >${store.tools.formatVisibleLogs()}</pre>
               </div>`
             : nothing}
-        </details>
+        </details>`
+          : nothing}
       </div>
 
       <div class="column">
@@ -454,6 +461,7 @@ export function renderSystemToolsView(store: StudioStore): TemplateResult {
                 <button
                   type="button"
                   id="btn-download-backup"
+                  ?disabled=${!canManageBackup}
                   @click=${() => void store.tools.exportBackup()}
                   class="btn btn-secondary"
                 >
@@ -505,7 +513,7 @@ export function renderSystemToolsView(store: StudioStore): TemplateResult {
               <button
                 type="button"
                 id="btn-restore-backup"
-                ?disabled=${!store.selectedBackupFile}
+                ?disabled=${!canManageBackup || !store.selectedBackupFile}
                 @click=${() => void store.tools.requestRestoreFromUploadedFile()}
                 class="btn btn-primary"
               >
@@ -573,7 +581,7 @@ export function renderSystemToolsView(store: StudioStore): TemplateResult {
                 <button
                   type="button"
                   id="btn-save-security-pin"
-                  ?disabled=${store.pinBusy || !store.systemPinDraft.trim()}
+                  ?disabled=${!canAdminSecurity || store.pinBusy || !store.systemPinDraft.trim()}
                   @click=${() => void store.tools.saveSecurityPin("system")}
                   class="btn btn-primary btn-compact"
                 >
@@ -583,7 +591,7 @@ export function renderSystemToolsView(store: StudioStore): TemplateResult {
                   ? html`<button
                       type="button"
                       id="btn-clear-security-pin"
-                      ?disabled=${store.pinBusy}
+                      ?disabled=${!canAdminSecurity || store.pinBusy}
                       @click=${() => store.tools.requestClearSecurityPin("system")}
                       class="btn btn-danger btn-compact"
                     >
@@ -601,6 +609,7 @@ export function renderSystemToolsView(store: StudioStore): TemplateResult {
               control: html`<button
                 type="button"
                 id="btn-rotate-signing-key"
+                ?disabled=${!canAdminSecurity}
                 @click=${() => store.tools.requestRotateSigningKey()}
                 class="btn btn-secondary btn-compact"
               >

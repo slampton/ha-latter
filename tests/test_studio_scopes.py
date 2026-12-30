@@ -19,7 +19,7 @@ from custom_components.latter.studio import (
     settings_cleaners as settings,
     state_gates as scope,
 )
-from tests.conftest import LATTER_DIR, read_py_tree, read_ts_tree
+from tests.conftest import LATTER_DIR, read_py_tree, read_studio_js_bundle, read_ts_tree
 
 groups = device_groups
 reset_policy = device_groups
@@ -107,7 +107,7 @@ class TestShortcutPolicy(unittest.TestCase):
         self.assertEqual(protocol_specs.DEFAULT_DOCK_ROUTES, default_routes)
         self.assertEqual(latter_const.DEFAULT_DOCK_ROUTES, default_routes)
         protocol_ts = read_ts_tree("protocol-schema.ts")
-        bundle_js = (LATTER_DIR / "frontend" / "latter-studio.js").read_text(encoding="utf-8")
+        bundle_js = read_studio_js_bundle()
         for route in protocol_json["catalogs"]["shortcut_routes"]:
             self.assertIn(f'token: "{route["token"]}"', protocol_ts)
             self.assertIn(f'"{route["token"]}"', bundle_js)
@@ -719,33 +719,17 @@ class TestEntityActionRestrictions(unittest.TestCase):
             with self.assertRaises(settings.SettingsScopeError):
                 settings.clean_system_settings(bad_sys)
 
-    def test_section_token_gate_ble_discovery_bucket(self) -> None:
-        """SectionTokenGate invalidates discovered_ble_devices on 10s bucket when opted in, and always skips when opted out."""
-        gate = scope.SectionTokenGate(include_discovered_ble=True)
-        base_kw = dict(
-            wallpaper_token=1,
-            hmac_secret=b"k",
-            utc_day=100,
-            system_config_rev=1,
-            subentry_id="sub_1",
-            display_shape="circle",
-            language="en",
-            locales_loaded=True,
-            registry_rev=1,
-            ble_dirty_rev=1,
-            coordinator_ids=("sub_1",),
-            controls_signature=(),
-        )
-        snap1 = scope.SubscriptionTokenSnapshot(**base_kw, ble_discovery_bucket=10)
-        gate.record_initial(snap1, {"discovered_ble_devices": []})
-        self.assertIn("discovered_ble_devices", gate.compute_skip_sections(snap1))
+    def test_resource_subscription_spec_discovered_gating(self) -> None:
+        """parse_subscription_resources enables discovered/groups/presence only when explicitly subscribed."""
+        spec_all = scope.parse_subscription_resources(["system", "discovered", "groups", "presence"])
+        self.assertTrue(spec_all.include_discovered)
+        self.assertTrue(spec_all.include_groups)
+        self.assertTrue(spec_all.include_presence)
 
-        snap2 = scope.SubscriptionTokenSnapshot(**base_kw, ble_discovery_bucket=11)
-        self.assertNotIn("discovered_ble_devices", gate.compute_skip_sections(snap2))
-
-        gate_default = scope.SectionTokenGate()
-        gate_default.record_initial(snap1, {})
-        self.assertIn("discovered_ble_devices", gate_default.compute_skip_sections(snap2))
+        spec_min = scope.parse_subscription_resources(["system"])
+        self.assertFalse(spec_min.include_discovered)
+        self.assertFalse(spec_min.include_groups)
+        self.assertFalse(spec_min.include_presence)
 
 
 if __name__ == "__main__":

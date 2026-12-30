@@ -150,6 +150,8 @@ export class StudioWsClient {
   async getState(
     options: {
       subentryId?: string | null;
+      siteId?: string | null;
+      resources?: readonly string[];
       includeLogs?: boolean;
       includeCatalog?: boolean;
       sections?: readonly string[];
@@ -161,6 +163,12 @@ export class StudioWsClient {
       include_logs: Boolean(options.includeLogs),
       studio_rev: STUDIO_REV,
     };
+    if (options.siteId) {
+      msg.site_id = options.siteId;
+    }
+    if (options.resources && options.resources.length > 0) {
+      msg.resources = [...options.resources];
+    }
     if (options.includeCatalog !== undefined) {
       msg.include_catalog = Boolean(options.includeCatalog);
     }
@@ -172,13 +180,12 @@ export class StudioWsClient {
 
   async subscribe(
     options: {
+      resources?: readonly string[];
+      siteId?: string | null;
       subentryId?: string | null;
       surveySubentryId?: string | null;
-      includeLogs?: boolean;
       includeCatalog?: boolean;
-      includeDiscoveredBle?: boolean;
-      includeControls?: boolean;
-      skipInitialSections?: readonly string[];
+      includeLocale?: boolean;
     },
     onEvent: (payload: unknown) => void,
   ): Promise<() => void> {
@@ -188,24 +195,25 @@ export class StudioWsClient {
     }
     const msg: Record<string, unknown> = {
       type: "latter/system/subscribe",
-      subentry_id: options.subentryId || null,
-      include_logs: Boolean(options.includeLogs),
       studio_rev: STUDIO_REV,
     };
+    if (options.resources && options.resources.length > 0) {
+      msg.resources = [...options.resources];
+    }
+    if (options.siteId) {
+      msg.site_id = options.siteId;
+    }
+    if (options.subentryId) {
+      msg.subentry_id = options.subentryId;
+    }
     if (options.surveySubentryId) {
       msg.survey_subentry_id = options.surveySubentryId;
     }
     if (options.includeCatalog !== undefined) {
       msg.include_catalog = Boolean(options.includeCatalog);
     }
-    if (options.includeDiscoveredBle !== undefined) {
-      msg.include_discovered_ble = Boolean(options.includeDiscoveredBle);
-    }
-    if (options.includeControls !== undefined) {
-      msg.include_controls = Boolean(options.includeControls);
-    }
-    if (options.skipInitialSections && options.skipInitialSections.length > 0) {
-      msg.skip_initial_sections = [...options.skipInitialSections];
+    if (options.includeLocale !== undefined) {
+      msg.include_locale = Boolean(options.includeLocale);
     }
     const subPromise = hass.connection.subscribeMessage(onEvent, msg);
     let timedOut = false;

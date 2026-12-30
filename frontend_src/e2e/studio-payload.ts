@@ -1,5 +1,5 @@
 /**
- * `STUDIO_REV = 86` `StudioStatePayload` Builder for Playwright E2E.
+ * `STUDIO_REV = 91` `StudioStatePayload` Builder for Playwright E2E.
  *
  * Separated from `studio-fixtures.ts` to keep fixture definitions and payload assembly modular.
  */
@@ -158,6 +158,8 @@ export function buildPayloadFromHub(
     studio_rev: hub.studioRev,
     system_config_rev: hub.systemConfigRev,
     device_config_rev: rec ? rec.deviceConfigRev : 0,
+    session: structuredClone(hub.session),
+    subscribed_resources: ["system", ...(rec ? [`device/${activeId}`] : [])],
     system_info: {
       ha_version: "2026.12.2",
       integration_version: "0.9.0",

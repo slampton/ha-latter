@@ -23,7 +23,7 @@ from custom_components.latter.studio import (
     settings_cleaners as settings,
     state_gates as scope,
 )
-from tests.conftest import LATTER_DIR, REPO_ROOT, read_py_tree
+from tests.conftest import LATTER_DIR, REPO_ROOT, read_py_tree, read_studio_js_bundle
 
 FRONTEND_SRC_DIR = REPO_ROOT / "frontend_src" / "src"
 
@@ -66,15 +66,15 @@ class TestPayloadDiet(unittest.TestCase):
         payload_src = read_py_tree("studio/domains/system.py", "studio/domains/devices.py")
         self.assertIn('    if include_catalog:\n        base["catalog"]', payload_src)
         cmds = read_py_tree("studio/commands.py", "studio/bus.py", "studio/domains")
-        self.assertIn("include_catalog=catalog_gate.take()", cmds)
+        self.assertIn('"include_catalog": catalog_gate.take()', cmds)
         for event in ("EVENT_ENTITY_REGISTRY_UPDATED", "EVENT_DEVICE_REGISTRY_UPDATED", "EVENT_AREA_REGISTRY_UPDATED"):
             self.assertIn(event, cmds)
         self.assertGreaterEqual(
             cmds.count("include_catalog=False") + cmds.count('"include_catalog": False'),
             4,
         )
-        self.assertIn("_track_coordinators()", cmds)
-        self.assertIn("_track_device_states()", cmds)
+        self.assertIn("_sync_subscribed_coordinators(", cmds)
+        self.assertIn("_rebind_subscribed_entity_states(", cmds)
         self.assertIn("_cmd_set_device_photo_pool(", cmds)
         views_src = read_py_tree("http")
         self.assertIn("esphome_inspector", payload_src)
@@ -231,7 +231,7 @@ class TestViewLayout(unittest.TestCase):
         self.assertNotIn("TRACKER_KIND_TOKENS", ts_src)
         self.assertIn("ignoreDiscoveredDevice", discovered_view)
         self.assertIn("unignoreDiscoveredDevice", discovered_view)
-        self.assertEqual(latter_const.STUDIO_REV, 90)
+        self.assertEqual(latter_const.STUDIO_REV, 91)
         self.assertNotIn("hold_crown_power_off", ts_src)
         self.assertIn(f"const STUDIO_REV = {latter_const.STUDIO_REV};", ts_src)
         self.assertIn(".card.handoff-active", ts_src)
@@ -565,8 +565,7 @@ class TestViewLayout(unittest.TestCase):
             for path in LATTER_DIR.rglob("*.py"):
                 self.assertNotIn(gone, path.read_text(encoding="utf-8"), f"{gone} in {path.name}")
         self.assertNotIn("brand-logo", _read_frontend_ts())
-        studio_js = (LATTER_DIR / "frontend" / "latter-studio.js").read_text(encoding="utf-8")
-        self.assertNotIn("brand-logo", studio_js)
+        self.assertNotIn("brand-logo", read_studio_js_bundle())
 
     def test_brand_images_are_valid_png(self) -> None:
         raw_by_name: dict[str, bytes] = {}
@@ -698,237 +697,91 @@ class TestActivityCard(unittest.TestCase):
             self.assertIn(f'label: "{label}"', ts_src)
 
 
-class TestSectionTokenGateAndMemo(unittest.TestCase):
-    """Pure-Python unit tests for O(1) SectionTokenGate, slim command skips, and SharedSystemMemo."""
+class TestResourceGatesAndSession(unittest.TestCase):
+    """Pure-Python unit tests for resource-scoped subscriptions, ResourceChangeGate, and RBAC session permissions."""
 
-    def _make_snap(self, **overrides: object) -> catalog_gate.SubscriptionTokenSnapshot:
-        base: dict[str, object] = {
-            "wallpaper_token": 1,
-            "hmac_secret": b"secret_a",
-            "utc_day": 20000,
-            "system_config_rev": 3,
-            "subentry_id": "sub_a",
-            "display_shape": "circle",
-            "language": "en",
-            "locales_loaded": True,
-            "registry_rev": 0,
-            "ble_dirty_rev": 0,
-            "coordinator_ids": ("sub_a",),
-            "controls_signature": (("sub_a", 5, True, True, True, "preset:ocean_waves"),),
-        }
-        base.update(overrides)
-        return catalog_gate.SubscriptionTokenSnapshot(**base)  # type: ignore[arg-type]
-
-    def test_section_token_gate_invalidation_and_skip_matrix(self) -> None:
-        gate = catalog_gate.SectionTokenGate(
-            include_discovered_ble=True, include_controls=True
+    def test_parse_subscription_resources_and_validation(self) -> None:
+        spec = catalog_gate.parse_subscription_resources(
+            ["system", "site/primary", "device/sub_a", "presence", "photos"]
         )
-        snap0 = self._make_snap()
+        self.assertTrue(spec.include_system)
+        self.assertEqual(spec.site_id, "primary")
+        self.assertEqual(spec.device_subentry_id, "sub_a")
+        self.assertTrue(spec.include_presence)
+        self.assertTrue(spec.include_photos)
+        self.assertFalse(spec.include_discovered)
+        self.assertFalse(spec.include_groups)
+        self.assertFalse(spec.include_logs)
+
+        default_spec = catalog_gate.parse_subscription_resources(
+            None, fallback_subentry_id="sub_b"
+        )
+        self.assertTrue(default_spec.include_system)
+        self.assertEqual(default_spec.device_subentry_id, "sub_b")
+
+        for bad in (["bogus"], ["device/"], ["site/a", "site/b"], ["device/a", "device/b"]):
+            with self.assertRaises(ValueError):
+                catalog_gate.parse_subscription_resources(bad)
+
+    def test_resource_change_gate_and_actor_permissions(self) -> None:
+        gate = catalog_gate.ResourceChangeGate()
         init_payload: dict[str, object] = {
-            k: [] for k in catalog_gate.TOKEN_GATED_SECTIONS
+            "type": "state",
+            "system_config_rev": 1,
+            "system_devices": [{"subentry_id": "sub_a", "wifi_rssi": -61}],
+            "photo_collections": [{"id": "col_1"}],
+            "live": {"area_presence_grid": [{"area_id": "kitchen"}]},
         }
-        init_payload["live"] = {"area_presence_grid": []}
-        gate.record_initial(snap0, init_payload)
+        gate.record_initial(init_payload)
 
-        # Unchanged snapshot skips every token-gated section before build
-        self.assertEqual(
-            gate.compute_skip_sections(snap0),
-            set(catalog_gate.TOKEN_GATED_SECTIONS),
+        # Unchanged payload (including 3 dBm RSSI deadband) is fully suppressed
+        same: dict[str, object] = {
+            "type": "state",
+            "system_config_rev": 1,
+            "system_devices": [{"subentry_id": "sub_a", "wifi_rssi": -60}],
+            "photo_collections": [{"id": "col_1"}],
+            "live": {"area_presence_grid": [{"area_id": "kitchen"}]},
+        }
+        self.assertFalse(gate.filter_unchanged(same))
+        self.assertNotIn("system_devices", same)
+        self.assertNotIn("photo_collections", same)
+
+        # Mutated slice survives while unchanged slices are stripped
+        changed: dict[str, object] = {
+            "type": "state",
+            "system_config_rev": 2,
+            "system_devices": [{"subentry_id": "sub_a", "wifi_rssi": -60}],
+            "photo_collections": [{"id": "col_1"}, {"id": "col_2"}],
+            "live": {"area_presence_grid": [{"area_id": "kitchen"}]},
+        }
+        self.assertTrue(gate.filter_unchanged(changed))
+        self.assertIn("photo_collections", changed)
+        self.assertNotIn("system_devices", changed)
+
+        # RBAC permission sets by role & origin
+        admin_perms = catalog_gate.compute_actor_permissions(
+            catalog_gate.ActorContext(role="admin", origin="studio")
         )
+        self.assertIn("security.admin", admin_perms)
+        self.assertIn("logs.read", admin_perms)
+        self.assertIn("system.write", admin_perms)
 
-        # Opt-out default always skips discovered_ble_devices and system_controls
-        gate_default = catalog_gate.SectionTokenGate()
-        gate_default.record_initial(snap0, init_payload)
-        default_skip = gate_default.compute_skip_sections(
-            self._make_snap(ble_dirty_rev=99, ble_discovery_bucket=99, wallpaper_token=99)
+        mcp_perms = catalog_gate.compute_actor_permissions(
+            catalog_gate.ActorContext(role="admin", origin="mcp")
         )
-        self.assertIn("discovered_ble_devices", default_skip)
-        self.assertIn("system_controls", default_skip)
+        self.assertNotIn("security.admin", mcp_perms)
+        self.assertIn("devices.write", mcp_perms)
 
-        # UTC day rollover & HMAC rotation invalidate only signed device photo previews
-        for changed in (self._make_snap(utc_day=20001), self._make_snap(hmac_secret=b"secret_b")):
-            skip = gate.compute_skip_sections(changed)
-            self.assertNotIn("device_photo_previews", skip)
-            self.assertIn("photo_collections", skip)
-            self.assertIn("locale_strings", skip)
-
-        # Wallpaper snapshot token invalidates photo/preview/controls/config only
-        wp_skip = gate.compute_skip_sections(self._make_snap(wallpaper_token=2))
-        for dirty in ("photo_collections", "device_photo_previews", "system_controls", "config"):
-            self.assertNotIn(dirty, wp_skip)
-        for clean in ("discovered_ble_devices", "ble_area_signatures", "locale_strings"):
-            self.assertIn(clean, wp_skip)
-
-        # Selected subentry change invalidates device_photo_previews, while unrelated system_config_rev keeps it skipped
-        self.assertNotIn(
-            "device_photo_previews",
-            gate.compute_skip_sections(self._make_snap(subentry_id="sub_b")),
+        op_perms = catalog_gate.compute_actor_permissions(
+            catalog_gate.ActorContext(role="operator", origin="studio")
         )
-        self.assertIn(
-            "device_photo_previews",
-            gate.compute_skip_sections(self._make_snap(system_config_rev=4)),
+        self.assertIn("devices.operate", op_perms)
+        self.assertNotIn("system.write", op_perms)
+
+        viewer_perms = catalog_gate.compute_actor_permissions(
+            catalog_gate.ActorContext(role="viewer", origin="studio")
         )
-
-        # Language or locale load flip invalidates locale_strings only
-        lang_skip = gate.compute_skip_sections(self._make_snap(language="es"))
-        self.assertNotIn("locale_strings", lang_skip)
-        self.assertIn("device_photo_previews", lang_skip)
-
-        # Commit records newly built sections so subsequent identical push skips them again
-        gate.commit(self._make_snap(language="es"), lang_skip)
-        self.assertIn("locale_strings", gate.compute_skip_sections(self._make_snap(language="es")))
-
-        # mark_dirty clears selective and all tokens
-        gate.mark_dirty("system_controls")
-        self.assertFalse(gate.has_sent("system_controls"))
-        self.assertTrue(gate.has_sent("locale_strings"))
-        gate.mark_dirty()
-        self.assertEqual(gate.compute_skip_sections(snap0), set())
-
-    def test_command_response_skip_sections_and_shared_memo(self) -> None:
-        from custom_components.latter.studio import commands as studio_cmds
-
-        # Non-wallpaper device config save skips photo previews + unrelated heavy sections, keeps system_controls
-        skip_plain = studio_cmds._command_response_skip_sections(
-            "save_device_config", {"config": {"backlight": 80}}
-        )
-        self.assertNotIn("system_controls", skip_plain)
-        self.assertIn("device_photo_previews", skip_plain)
-        self.assertIn("discovered_ble_devices", skip_plain)
-        self.assertIn("locale_strings", skip_plain)
-
-        # Wallpaper, screensaver, or group device config save keeps device_photo_previews + system_controls
-        for key in (
-            "wallpaper_source",
-            "device_group",
-            "wallpaper_favorites",
-            "screensaver_photo_source",
-        ):
-            skip_wp = studio_cmds._command_response_skip_sections(
-                "save_device_config", {"config": {key: "val"}}
-            )
-            self.assertNotIn("device_photo_previews", skip_wp)
-            self.assertNotIn("system_controls", skip_wp)
-
-        # Signature & photo commands keep only their mutated sections
-        self.assertNotIn(
-            "ble_area_signatures",
-            studio_cmds._command_response_skip_sections("capture_ble_area_signature", {}),
-        )
-        del_skip = studio_cmds._command_response_skip_sections("delete_photo", {})
-        for kept in ("photo_collections", "device_photo_previews", "system_controls"):
-            self.assertNotIn(kept, del_skip)
-        self.assertIn("discovered_ble_devices", del_skip)
-
-        # SharedSystemMemo deduplicates identical event objects across concurrent tabs and respects TTL
-        self.assertGreater(studio_cmds._SHARED_SNAPSHOT_TTL_S, 0.05)
-        self.assertLess(studio_cmds._SHARED_SNAPSHOT_TTL_S, studio_cmds._PUSH_DEBOUNCE_S)
-        memo = studio_cmds._SharedSystemMemo()
-        ev = object()
-        memo.record_registry_event(ev)
-        memo.record_registry_event(ev)
-        self.assertEqual(memo.registry_rev, 1)
-
-        studio_cmds._memo_put(memo.system_cache, ("k",), 100.0, {"ok": True})
-        hit = studio_cmds._memo_get(
-            memo.system_cache, ("k",), 100.0 + studio_cmds._SHARED_SNAPSHOT_TTL_S * 0.5
-        )
-        self.assertEqual(hit, {"ok": True})
-        self.assertIsNone(
-            studio_cmds._memo_get(
-                memo.system_cache, ("k",), 100.0 + studio_cmds._SHARED_SNAPSHOT_TTL_S + 0.05
-            )
-        )
-        memo.invalidate_if_populated()
-        self.assertEqual(memo.system_cache, {})
-        self.assertGreaterEqual(memo.generation, 2)
-
-    def test_shared_subscribe_payload_stamps_memo_post_build(self) -> None:
-        from typing import Any
-        from unittest.mock import patch
-
-        from custom_components.latter.studio import commands as studio_cmds
-
-        memo = studio_cmds._SharedSystemMemo()
-        snap = self._make_snap()
-        clock = [100.0]
-        counts = {"sys": 0, "pres": 0, "cat": 0}
-
-        def _slow_build_sys(*_args: Any, **_kwargs: Any) -> dict[str, Any]:
-            counts["sys"] += 1
-            clock[0] += studio_cmds._SHARED_SNAPSHOT_TTL_S + 0.1
-            return {"system_devices": []}
-
-        def _build_pres(*_args: Any, **_kwargs: Any) -> list[dict[str, Any]]:
-            counts["pres"] += 1
-            return []
-
-        def _build_cat(*_args: Any, **_kwargs: Any) -> dict[str, Any]:
-            counts["cat"] += 1
-            return {"areas": []}
-
-        def _build_payload(_query_name: str, params: dict[str, Any], **_kwargs: Any) -> dict[str, Any]:
-            return {
-                "sys": params.get("system_section_override"),
-                "pres": params.get("presence_grid_override"),
-                "cat": params.get("catalog_override"),
-            }
-
-        fake_qbus = type("_FakeQBus", (), {"query": staticmethod(_build_payload)})()
-        fake_hass: Any = object()
-        with (
-            patch.object(studio_cmds.time, "monotonic", side_effect=lambda: clock[0]),
-            patch.object(studio_cmds, "build_system_section", side_effect=_slow_build_sys),
-            patch.object(studio_cmds, "get_all_areas_presence_summary", side_effect=_build_pres),
-            patch.object(studio_cmds, "build_base_entity_catalog", side_effect=_build_cat),
-            patch.object(
-                studio_cmds,
-                "tailor_catalog_for_coordinator",
-                side_effect=lambda _hass, _coord, base: base,
-            ),
-            patch.object(studio_cmds, "get_query_bus", return_value=fake_qbus),
-        ):
-            studio_cmds._build_shared_subscribe_payload(
-                fake_hass,
-                None,
-                all_coords=[],
-                snap=snap,
-                memo=memo,
-                include_catalog=True,
-                include_logs=False,
-                skip_sections=(),
-                online_by_sub={},
-                lookups_by_sub={},
-            )
-            clock[0] += 0.05
-            studio_cmds._build_shared_subscribe_payload(
-                fake_hass,
-                None,
-                all_coords=[],
-                snap=snap,
-                memo=memo,
-                include_catalog=True,
-                include_logs=False,
-                skip_sections=(),
-                online_by_sub={},
-                lookups_by_sub={},
-            )
-            self.assertEqual(counts, {"sys": 1, "pres": 1, "cat": 1})
-
-            clock[0] += studio_cmds._SHARED_SNAPSHOT_TTL_S + 0.05
-            studio_cmds._build_shared_subscribe_payload(
-                fake_hass,
-                None,
-                all_coords=[],
-                snap=snap,
-                memo=memo,
-                include_catalog=True,
-                include_logs=False,
-                skip_sections=(),
-                online_by_sub={},
-                lookups_by_sub={},
-            )
-            self.assertEqual(counts["sys"], 2)
+        self.assertEqual(viewer_perms, ["system.read"])
 
 
 if __name__ == "__main__":

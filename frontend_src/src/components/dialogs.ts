@@ -5,7 +5,7 @@
  * - Uses native `showModal()` lifecycle and per-store `colorWheelModal.painted` state (no module globals)
  */
 
-import { html, type TemplateResult } from "../lib/lit.js";
+import { html, nothing, type TemplateResult } from "../lib/lit.js";
 import type { StudioStore } from "../state/store.js";
 import {
   renderAppConfigDialog,
@@ -23,14 +23,27 @@ import {
 } from "./dialogs/device-modals.js";
 import { renderMediaImportDialog } from "./dialogs/media-import-modal.js";
 import { renderPhotoPickerDialog } from "./dialogs/photo-picker-modal.js";
-import {
-  renderPhotoEditDialog,
-  renderPhotoUploadDialog,
-  syncPhotoCropCanvases,
-} from "./dialogs/photo-upload-modal.js";
-import { renderShortcutDialog } from "./dialogs/shortcut-modal.js";
 
 export { renderAppConfigModalBody };
+
+let photoDialogsChunkRequested = false;
+let shortcutModalChunkRequested = false;
+
+function ensurePhotoDialogsIsland(): void {
+  if (photoDialogsChunkRequested) return;
+  photoDialogsChunkRequested = true;
+  void import("./islands/latter-photo-dialogs.js").catch(() => {
+    photoDialogsChunkRequested = false;
+  });
+}
+
+function ensureShortcutModalIsland(): void {
+  if (shortcutModalChunkRequested) return;
+  shortcutModalChunkRequested = true;
+  void import("./islands/latter-shortcut-modal.js").catch(() => {
+    shortcutModalChunkRequested = false;
+  });
+}
 
 interface DialogFocusFrame {
   id: string;
@@ -87,7 +100,7 @@ export function syncStudioDialogs(
 ): void {
   if (options?.syncOpenStates !== false) {
     const confirmOpen = Boolean(store.confirmModal.open);
-    const pairs: Array<[string, boolean]> = [
+    const hostPairs: Array<[string, boolean]> = [
       ["latter-confirm-modal", confirmOpen],
       ["latter-reset-modal", store.resetModal.open],
       ["latter-add-dev-modal", store.addBleModal.open],
@@ -95,15 +108,18 @@ export function syncStudioDialogs(
       ["latter-save-group-modal", store.saveGroupModal.open],
       ["latter-app-config-modal", store.appConfigModal.open],
       ["latter-camera-config-modal", store.cameraConfigModal.open],
-      ["latter-shortcut-modal", store.shortcutModal.open],
-      ["latter-photo-upload-modal", store.photoUploadModal.open],
-      ["latter-photo-edit-modal", store.photoEditModal.open],
       ["latter-media-import-modal", store.mediaImportModal.open],
       ["latter-photo-picker-modal", store.photoPickerModal.open],
     ];
+    const allPairs: Array<[string, boolean]> = [
+      ...hostPairs,
+      ["latter-shortcut-modal", store.shortcutModal.open],
+      ["latter-photo-upload-modal", store.photoUploadModal.open],
+      ["latter-photo-edit-modal", store.photoEditModal.open],
+    ];
 
     let nextActiveId: string | null = null;
-    for (const [id, wantOpen] of pairs) {
+    for (const [id, wantOpen] of allPairs) {
       const effectiveOpen = confirmOpen ? id === "latter-confirm-modal" : wantOpen;
       if (effectiveOpen) {
         nextActiveId = id;
@@ -138,8 +154,8 @@ export function syncStudioDialogs(
       focusStack.length = 0;
     }
 
-    // Pass 1: close any open dialog that should now be closed BEFORE opening another modal.
-    for (const [id, wantOpen] of pairs) {
+    // Pass 1: close any open host dialog that should now be closed BEFORE opening another modal.
+    for (const [id, wantOpen] of hostPairs) {
       const effectiveOpen = confirmOpen ? id === "latter-confirm-modal" : wantOpen;
       if (effectiveOpen) continue;
       const dlg = renderRoot.getElementById(id) as HTMLDialogElement | null;
@@ -155,8 +171,8 @@ export function syncStudioDialogs(
       }
     }
 
-    // Pass 2: open the active dialog natively via `showModal()` (never > 1 open simultaneously).
-    for (const [id, wantOpen] of pairs) {
+    // Pass 2: open the active host dialog natively via `showModal()` (never > 1 open simultaneously).
+    for (const [id, wantOpen] of hostPairs) {
       const effectiveOpen = confirmOpen ? id === "latter-confirm-modal" : wantOpen;
       if (!effectiveOpen) continue;
       const dlg = renderRoot.getElementById(id) as HTMLDialogElement | null;
@@ -172,12 +188,28 @@ export function syncStudioDialogs(
       }
     }
 
-    // Pass 3: restore focus across stacked/suspended modal returns and root modal dismissal (`M10`).
+    // Pass 3: restore focus across stacked/suspended modal returns (including islands) and root modal dismissal (`M10`).
     if (restoreTarget && restoreTarget.isConnected) {
       if (restoreInsideDialogId) {
-        const parentDlg = renderRoot.getElementById(
+        let parentDlg = renderRoot.getElementById(
           restoreInsideDialogId,
         ) as HTMLDialogElement | null;
+        if (!parentDlg) {
+          for (const tag of [
+            "latter-shortcut-modal",
+            "latter-photo-upload-dialog",
+            "latter-photo-edit-dialog",
+          ]) {
+            const island = renderRoot.querySelector(tag);
+            const hit = island?.shadowRoot?.getElementById(
+              restoreInsideDialogId,
+            ) as HTMLDialogElement | null;
+            if (hit) {
+              parentDlg = hit;
+              break;
+            }
+          }
+        }
         if (parentDlg && parentDlg.contains(restoreTarget)) {
           focusElementSafe(restoreTarget);
         }
@@ -188,10 +220,15 @@ export function syncStudioDialogs(
   }
 
   syncColorWheelCanvas(renderRoot, store);
-  syncPhotoCropCanvases(renderRoot, store);
 }
 
 export function renderStudioDialogs(store: StudioStore): TemplateResult {
+  if (store.shortcutModal.open) {
+    ensureShortcutModalIsland();
+  }
+  if (store.photoUploadModal.open || store.photoEditModal.open) {
+    ensurePhotoDialogsIsland();
+  }
   return html`
     ${renderResetDeviceDialog(store)}
     ${renderAddBleDialog(store)}
@@ -199,9 +236,15 @@ export function renderStudioDialogs(store: StudioStore): TemplateResult {
     ${renderSaveGroupDialog(store)}
     ${renderAppConfigDialog(store)}
     ${renderCameraConfigDialog(store)}
-    ${renderShortcutDialog(store)}
-    ${renderPhotoUploadDialog(store)}
-    ${renderPhotoEditDialog(store)}
+    ${store.shortcutModal.open
+      ? html`<latter-shortcut-modal .store=${store}></latter-shortcut-modal>`
+      : nothing}
+    ${store.photoUploadModal.open
+      ? html`<latter-photo-upload-dialog .store=${store}></latter-photo-upload-dialog>`
+      : nothing}
+    ${store.photoEditModal.open
+      ? html`<latter-photo-edit-dialog .store=${store}></latter-photo-edit-dialog>`
+      : nothing}
     ${renderMediaImportDialog(store)}
     ${renderPhotoPickerDialog(store)}
   `;

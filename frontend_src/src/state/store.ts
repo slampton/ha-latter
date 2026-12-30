@@ -26,9 +26,12 @@ import type {
   HomeAssistant,
   PhotoItem,
   PhotoLibraryPageResult,
+  ScopeContext,
   ShortcutAccent,
   ShortcutBadgeStyle,
+  StudioPermission,
   StudioScope,
+  StudioSessionInfo,
   StudioStatePayload,
   StudioViewId,
   SystemViewId,
@@ -48,7 +51,6 @@ import { GroupsController } from "./groups-controller.js";
 import {
   abortActivePhotoUploadOp,
   bumpMediaBrowseSeqOp,
-  clearPhotoImageCache,
   revokeAllStagedPhotoUploads,
 } from "./photo-ops.js";
 import {
@@ -79,6 +81,7 @@ import {
 } from "./shortcuts-ops.js";
 import {
   type BatchPillState,
+  checkPrefProtocolSupport,
   type ConfirmModalState,
   type DevicePendingBucket,
   emptyConfirmModalState,
@@ -96,6 +99,7 @@ import {
   type StagedUploadPhoto,
   STRING_LIST_MAX_ITEMS,
   type StringListKey,
+  studioStoreContext,
   type StudioStoreContext,
   type TokenListKey,
   type TokenListOps,
@@ -105,6 +109,7 @@ import { ToolsController } from "./tools-controller.js";
 
 export {
   type BatchPillState,
+  checkPrefProtocolSupport,
   computeExpandedDevicePatch,
   computePinnedTotalPages,
   type ConfirmModalState,
@@ -130,6 +135,7 @@ export {
   type StagedUploadPhoto,
   STRING_LIST_MAX_ITEMS,
   type StringListKey,
+  studioStoreContext,
   type TokenListKey,
   type TokenListOps,
   ToolsController,
@@ -155,6 +161,7 @@ export class StudioStore implements ReactiveController, StudioStoreContext {
   currentScope: StudioScope = "device";
   currentViewId: StudioViewId = "select_device_prompt";
   activeSubentryId = "";
+  activeSiteId = "primary";
   deviceSelected = false;
   deviceLoading = false;
 
@@ -184,8 +191,7 @@ export class StudioStore implements ReactiveController, StudioStoreContext {
   private toastPaused = false;
   private toastPendingAutoDismiss = false;
   private readonly transientTimers = new Map<string, () => void>();
-  private onCancelSortableDrag: (() => void) | null = null;
-  private onClearCombobox: ((id?: string) => void) | null = null;
+  private readonly updateSubscribers = new Set<() => void>();
 
   // Local 1 Hz clock tick strictly for active Device Overview timer/stopwatch
   liveClockNowMs = Date.now();
@@ -402,6 +408,53 @@ export class StudioStore implements ReactiveController, StudioStoreContext {
     return raw && typeof raw === "object" ? raw : null;
   }
 
+  get session(): StudioSessionInfo | null {
+    return this.state?.session ?? null;
+  }
+
+  get scopeContext(): ScopeContext {
+    const site_id =
+      String(this.activeSiteId || this.state?.session?.active_site_id || "primary")
+        .trim()
+        .toLowerCase() || "primary";
+    if (this.currentScope === "device" && this.deviceSelected && this.activeSubentryId) {
+      return {
+        scope: "device",
+        site_id,
+        subentry_id: this.activeSubentryId,
+      };
+    }
+    return {
+      scope: site_id !== "primary" ? "site" : "system",
+      site_id,
+    };
+  }
+
+  can(perm: StudioPermission): boolean {
+    const sess = this.state?.session;
+    if (!sess) return true;
+    return Array.isArray(sess.permissions) && sess.permissions.includes(perm);
+  }
+
+  setSiteScope(siteId: string): void {
+    const clean = String(siteId || "primary").trim().toLowerCase() || "primary";
+    if (clean === this.activeSiteId) return;
+    this.activeSiteId = clean;
+    if (this.currentScope === "device" && this.deviceSelected) {
+      this.deviceSelected = false;
+      this.activeSubentryId = "";
+      this.currentViewId = "select_device_prompt";
+    }
+    this.host.requestUpdate();
+    if (this.host.isConnected && !this.studioRevMismatch) {
+      void this.ensureSubscription(true);
+    }
+  }
+
+  subscribeBleSurveyDelta(listener: (delta: BleSurveyDeltaEvent) => void): () => void {
+    return this.sub.subscribeBleSurveyDelta(listener);
+  }
+
   t(key: StudioTranslationKey, vars?: Readonly<Record<string, string | number>>): string {
     return t(key, vars, this.localeOverlay);
   }
@@ -445,20 +498,21 @@ export class StudioStore implements ReactiveController, StudioStoreContext {
     }
   }
 
-  registerUiControlHooks(hooks: {
-    cancelSortableDrag: () => void;
-    clearCombobox: (id?: string) => void;
-  }): void {
-    this.onCancelSortableDrag = hooks.cancelSortableDrag;
-    this.onClearCombobox = hooks.clearCombobox;
+  subscribe(listener: () => void): () => void {
+    this.updateSubscribers.add(listener);
+    return () => {
+      this.updateSubscribers.delete(listener);
+    };
   }
 
-  cancelActiveSortableDrag(): void {
-    this.onCancelSortableDrag?.();
-  }
-
-  clearComboboxState(id?: string): void {
-    this.onClearCombobox?.(id);
+  notifySubscribers(): void {
+    for (const listener of this.updateSubscribers) {
+      try {
+        listener();
+      } catch {
+        // Isolate island render errors from the shared store host.
+      }
+    }
   }
 
   syncDiscoveredBlePollTimer(): void {
@@ -557,8 +611,6 @@ export class StudioStore implements ReactiveController, StudioStoreContext {
       clearInterval(this.liveClockTimer);
       this.liveClockTimer = null;
     }
-    this.cancelActiveSortableDrag();
-    this.clearComboboxState();
     this.entity.clearCameraPreviewCache();
     this.bleSurveyFrozen.clear();
     this.discoveredBleSeenCache.clear();
@@ -603,7 +655,6 @@ export class StudioStore implements ReactiveController, StudioStoreContext {
     this.photoKnownMetaCache.clear();
     this.returnToPinnedModal = false;
     bumpMediaBrowseSeqOp();
-    clearPhotoImageCache();
     this.sub.detachConnectionListener();
     this.entity.clearPendingEntityStates();
     void this.entity.flushAllPendingSettings();
@@ -860,7 +911,8 @@ export class StudioStore implements ReactiveController, StudioStoreContext {
     return (
       this.currentScope === "system" &&
       this.currentViewId === "system_tools" &&
-      this.logsOpen
+      this.logsOpen &&
+      this.can("logs.read")
     );
   }
 

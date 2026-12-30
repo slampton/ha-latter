@@ -43,6 +43,17 @@ def read_ts_tree(*rel_paths: str) -> str:
     return "\n".join(chunks)
 
 
+def read_studio_js_bundle() -> str:
+    """Concatenate UTF-8 text of the built Studio entry bundle and all code-split lazy chunks."""
+    frontend_out = LATTER_DIR / "frontend"
+    files = sorted(
+        p
+        for p in frontend_out.glob("latter-studio*.js")
+        if p.name != "latter-studio-mdi.js"
+    )
+    return "\n".join(p.read_text(encoding="utf-8") for p in files)
+
+
 def run_studio_node_esm(module_js: str) -> Any:
     """Execute a pure ESM snippet against TypeScript Studio modules via `node-ts-loader.mjs`."""
     if not NODE_BIN:

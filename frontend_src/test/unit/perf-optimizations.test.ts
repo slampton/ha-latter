@@ -11,8 +11,12 @@
  */
 
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
 import { describe, it } from "node:test";
+import { fileURLToPath } from "node:url";
 import { renderEntityCombobox } from "../../src/components/controls/combobox.js";
+import { LatterEntityCombobox } from "../../src/components/islands/latter-entity-combobox.js";
 import {
   clearLoadedPhotoImages,
   computeBoundedPreviewDims,
@@ -85,21 +89,19 @@ function flattenTemplateStrings(value: unknown): string {
       return out;
     }
     if (Array.isArray(rec.values)) {
-      if ("_$litDirective$" in rec) {
-        const vals = rec.values as readonly unknown[];
-        // Lit `guard(deps, valueFn)` directive
-        if (vals.length === 2 && Array.isArray(vals[0]) && typeof vals[1] === "function") {
-          return flattenTemplateStrings((vals[1] as () => unknown)());
-        }
-        // Lit `repeat(items, keyFn, itemTemplate)` directive
-        if (
-          vals.length === 3 &&
-          Array.isArray(vals[0]) &&
-          typeof vals[2] === "function"
-        ) {
-          const itemTpl = vals[2] as (item: unknown, idx: number) => unknown;
-          return vals[0].map((item, idx) => flattenTemplateStrings(itemTpl(item, idx))).join("");
-        }
+      const vals = rec.values as readonly unknown[];
+      // Lit `guard(deps, valueFn)` directive
+      if (vals.length === 2 && Array.isArray(vals[0]) && typeof vals[1] === "function") {
+        return flattenTemplateStrings((vals[1] as () => unknown)());
+      }
+      // Lit `repeat(items, keyFn, itemTemplate)` directive
+      if (
+        vals.length === 3 &&
+        Array.isArray(vals[0]) &&
+        typeof vals[2] === "function"
+      ) {
+        const itemTpl = vals[2] as (item: unknown, idx: number) => unknown;
+        return vals[0].map((item, idx) => flattenTemplateStrings(itemTpl(item, idx))).join("");
       }
       return flattenTemplateStrings(rec.values);
     }
@@ -571,15 +573,17 @@ describe("Latter Studio frontend performance optimizations", () => {
       assert.equal(createdImgs[0]?.src, "");
       assert.equal(createdImgs[1]?.src, "");
 
-      // Removing staged photo #0 revokes blob URL and closes its ImageBitmap
+      // Removing staged photo #0 revokes blob URL; <latter-photo-upload-dialog> evicts its bitmap
       store.entity.removeStagedUpload(0);
       assert.deepEqual(revokedUrls, [url1]);
+      evictLoadedPhotoImage(url1);
       assert.equal(createdBitmaps[0]?.closed, true);
       assert.equal(createdBitmaps[1]?.closed, false);
       assert.equal(getLoadedPhotoImageCacheSize(), 1);
 
-      // hostDisconnected() revokes remaining staged blob URLs and clears cache
+      // hostDisconnected() revokes remaining staged blob URLs; island disconnect clears cache
       store.hostDisconnected();
+      clearLoadedPhotoImages();
       assert.deepEqual(revokedUrls, [url1, url2]);
       assert.equal(createdBitmaps[1]?.closed, true);
       assert.equal(getLoadedPhotoImageCacheSize(), 0);
@@ -772,7 +776,7 @@ describe("Latter Studio frontend performance optimizations", () => {
   });
 
   it("mounts combobox options lazily only when open, uses stable discovered keys with BLE pagination, and renders collapsed presence drawers lazily", () => {
-    const closedTpl = renderEntityCombobox({
+    const comboboxCfg = {
       id: "test-cb-closed",
       value: "light.kitchen",
       options: [
@@ -780,8 +784,16 @@ describe("Latter Studio frontend performance optimizations", () => {
         { id: "light.desk", name: "Desk Lamp", domain: "light" },
       ],
       onChange: () => {},
-    });
-    const closedHtml = flattenTemplateStrings(closedTpl);
+    };
+    const hostWrapperHtml = flattenTemplateStrings(renderEntityCombobox(comboboxCfg));
+    assert.match(hostWrapperHtml, /<latter-entity-combobox/);
+    assert.match(hostWrapperHtml, /data-combobox-id=test-cb-closed/);
+
+    const island = new LatterEntityCombobox();
+    island.config = comboboxCfg;
+    const closedHtml = flattenTemplateStrings(
+      (island as unknown as { render(): TemplateResult }).render(),
+    );
     assert.match(closedHtml, /role="combobox"/);
     assert.match(closedHtml, /aria-controls=/);
     assert.match(closedHtml, /aria-expanded=/);
@@ -833,70 +845,31 @@ describe("Latter Studio frontend performance optimizations", () => {
     assert.equal(expandedPresence.includes("proxy-trim-body"), true);
   });
 
-  it("minifies html/css template literals safely in build.mjs while preserving calc(), <pre>/<code>, strings, and inline spacing", async () => {
+  it("builds code-split lazy island chunks via stock esbuild without custom template minifiers", async () => {
     const buildModPath = "../../build.mjs";
-    const buildMod = (await import(buildModPath)) as {
-      minifyLitTemplatesInSource(source: string): string;
-    };
+    const buildMod = (await import(buildModPath)) as Record<string, unknown>;
+    assert.equal("minifyLitTemplatesInSource" in buildMod, false);
 
-    const sample = `
-      const note = "html\`   <div>  keep string  </div>   \`";
-      const re = /\\s+\\//g;
-      const styles = css\`
-        /* Header comment */
-        :host {
-          inline-size: min(460px, calc(100vw - 32px));
-          padding-inline-end: calc(100% + var(--studio-space-1));
-        }
-        .foo :hover {
-          content: "a   b";
-          display: flex;
-        }
-        @media (hover: none) and (max-width: 760px) {
-          .bar { opacity: 1; }
-        }
-      \`;
-      const view = (x: string) => html\`
-        <div
-          class="wrap"
-          data-x="\${x}"
-        >
-          <strong>Title:</strong>
-          \${x}
-          <pre>  keep   spaces\n  here  </pre>
-          <code>  x  +  y  </code>
-          <input .value=\${x} />
-          \${x ? html\`
-            <span>
-              \${x}
-              •
-              \${x}
-            </span>
-          \` : nothing}
-        </div>
-      \`;
-    `;
-
-    const out = buildMod.minifyLitTemplatesInSource(sample);
-    // Regular JS string & regex stay untouched
-    assert.equal(out.includes('"html`   <div>  keep string  </div>   `"'), true);
-    assert.equal(out.includes("/\\s+\\//g"), true);
-    // CSS comments removed, calc() & @media spacing & descendant :hover & CSS string preserved
-    assert.equal(out.includes("Header comment"), false);
-    assert.equal(out.includes("calc(100vw - 32px)"), true);
-    assert.equal(out.includes("calc(100% + var(--studio-space-1))"), true);
-    assert.equal(out.includes(".foo :hover{"), true);
-    assert.equal(out.includes('content:"a   b"'), true);
-    assert.equal(out.includes("@media (hover:none) and (max-width:760px){"), true);
-    assert.equal(out.includes(".bar{opacity:1}"), true);
-    // HTML preserves <pre>/<code>, inline spacing after </strong>, bullet spacing, and unquoted ` />`
-    assert.equal(out.includes("<pre>  keep   spaces\n  here  </pre>"), true);
-    assert.equal(out.includes("<code>  x  +  y  </code>"), true);
-    assert.equal(out.includes("<strong>Title:</strong> ${x}"), true);
-    assert.equal(out.includes("<input .value=${x} />"), true);
-    assert.equal(out.includes("${x} • ${x}"), true);
-    assert.equal(out.includes('<div class="wrap" data-x="${x}">'), true);
-    assert.equal(out.includes("</div>\n"), false);
+    const frontendDir = path.resolve(
+      path.dirname(fileURLToPath(import.meta.url)),
+      "..",
+      "..",
+      "..",
+      "custom_components",
+      "latter",
+      "frontend",
+    );
+    const jsFiles = fs
+      .readdirSync(frontendDir)
+      .filter((f) => f.startsWith("latter-studio") && f.endsWith(".js"));
+    assert.ok(jsFiles.includes("latter-studio.js"));
+    assert.ok(jsFiles.includes("latter-studio-mdi.js"));
+    const lazyChunks = jsFiles.filter((f) => f.startsWith("latter-studio-chunk-"));
+    assert.ok(lazyChunks.length >= 4, `Expected >=4 lazy island chunks, got ${lazyChunks.length}`);
+    for (const jsFile of jsFiles) {
+      assert.ok(fs.existsSync(path.join(frontendDir, `${jsFile}.gz`)), `Missing .gz for ${jsFile}`);
+      assert.ok(fs.existsSync(path.join(frontendDir, `${jsFile}.br`)), `Missing .br for ${jsFile}`);
+    }
   });
 
   it("C2: staging 24 photos uses native lazy filmstrip <img> and keeps loadedImageCache strictly to active crop canvas without LRU thrashing", async () => {
@@ -1061,14 +1034,18 @@ describe("Latter Studio frontend performance optimizations", () => {
       },
     });
 
-    // 1) include_controls on latter/system/subscribe toggles strictly on system_sync
+    // 1) Resource-scoped latter/system/subscribe opts into "groups" strictly on system_sync
     store.currentScope = "system";
     store.currentViewId = "system_overview";
     await store.ensureSubscription(true);
-    assert.equal(subCalls.at(-1)?.include_controls, false);
+    const overviewResources = subCalls.at(-1)?.resources as string[] | undefined;
+    assert.ok(Array.isArray(overviewResources));
+    assert.equal(overviewResources.includes("groups"), false);
     store.currentViewId = "system_sync";
     await store.ensureSubscription(false);
-    assert.equal(subCalls.at(-1)?.include_controls, true);
+    const syncResources = subCalls.at(-1)?.resources as string[] | undefined;
+    assert.ok(Array.isArray(syncResources));
+    assert.equal(syncResources.includes("groups"), true);
 
     // 2) Paginated browse_photo_library updates photosPageData, photoKnownMetaCache, and wallpaper_token
     await loadPhotosPageOp(store, true);

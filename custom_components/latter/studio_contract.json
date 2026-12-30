@@ -1,6 +1,6 @@
 {
   "studio_contract": {
-    "studio_rev": 90,
+    "studio_rev": 91,
     "admin_ui_only_commands": [
       "set_security_pin",
       "rotate_signing_key",
@@ -1817,6 +1817,49 @@
       "section": "display",
       "group_tier": "display",
       "unit": ""
+    }
+  },
+  "group_archetypes": {
+    "pocket_carry": {
+      "is_round": true,
+      "has_imu": true,
+      "has_battery": true,
+      "has_ble_beacon": true,
+      "is_roaming_device": true,
+      "hw_jpeg": false,
+      "grid_cols": 2,
+      "grid_rows": 3
+    },
+    "handhelds": {
+      "is_round": false,
+      "has_imu": null,
+      "has_battery": true,
+      "has_ble_beacon": true,
+      "is_roaming_device": true,
+      "hw_jpeg": null,
+      "default_hw_jpeg": true,
+      "grid_cols": 2,
+      "grid_rows": 3
+    },
+    "wearables": {
+      "is_round": false,
+      "has_imu": true,
+      "has_battery": true,
+      "has_ble_beacon": true,
+      "is_roaming_device": true,
+      "hw_jpeg": false,
+      "grid_cols": 2,
+      "grid_rows": 3
+    },
+    "wall_panels": {
+      "is_round": false,
+      "has_imu": false,
+      "has_battery": false,
+      "has_ble_beacon": true,
+      "is_roaming_device": false,
+      "hw_jpeg": true,
+      "grid_cols": 3,
+      "grid_rows": 3
     }
   }
 }

@@ -8,11 +8,13 @@
 import type { StudioWsClient } from "../api/ws-client.js";
 import {
   type DevicePrefSpecItem,
+  PROTOCOL_CAP_BITS,
   PROTOCOL_LIMITS,
   STUDIO_LIMITS,
   VIRTUAL_COLLECTION_ALL,
 } from "../constants.js";
-import type { StudioTranslationKey } from "../i18n/index.js";
+import { type StudioTranslationKey, t } from "../i18n/index.js";
+import { createContext } from "../lib/context.js";
 import type { ReactiveControllerHost } from "../lib/lit.js";
 import type { MdiIconStyleFilter } from "../mdi-catalog.js";
 import type {
@@ -25,6 +27,7 @@ import type {
   DeviceViewId,
   DiscoveredBleCandidate,
   HomeAssistant,
+  LiveDeviceTelemetry,
   MediaBrowseFolder,
   MediaBrowseImage,
   MediaBrowseRoot,
@@ -32,16 +35,64 @@ import type {
   PhotoItem,
   PhotoLibraryPageResult,
   PhotoPoolTarget,
+  ScopeContext,
   ShortcutAccent,
   ShortcutBadgeStyle,
   ShortcutItem,
+  StudioPermission,
   StudioScope,
+  StudioSessionInfo,
   StudioStatePayload,
   StudioViewId,
   SystemConfig,
   SystemViewId,
 } from "../types.js";
 import { DEFAULT_PHOTO_CROP } from "../utils/crop-math.js";
+
+export interface PrefProtocolSupportResult {
+  supported: boolean;
+  hint?: string;
+}
+
+/**
+ * Gate a Device preference row against the active Device's negotiated `proto_rev` & `proto_caps`.
+ * When `live.proto_rev` is unknown (offline / pre-hello), never falsely disables controls.
+ */
+export function checkPrefProtocolSupport(
+  spec: { min_protocol_rev?: number | undefined; required_cap?: string | undefined } | undefined,
+  live: LiveDeviceTelemetry | undefined,
+  overlay?: Readonly<Record<string, string>> | null,
+): PrefProtocolSupportResult {
+  if (!spec || !live) return { supported: true };
+  const devRev = live.proto_rev;
+  if (typeof devRev !== "number" || !Number.isFinite(devRev) || devRev <= 0) {
+    return { supported: true };
+  }
+  if (typeof spec.min_protocol_rev === "number" && devRev < spec.min_protocol_rev) {
+    return {
+      supported: false,
+      hint: t("protocol.requires_rev", { rev: spec.min_protocol_rev }, overlay),
+    };
+  }
+  const reqCap = spec.required_cap;
+  if (
+    reqCap &&
+    Object.hasOwn(PROTOCOL_CAP_BITS, reqCap) &&
+    typeof live.proto_caps === "number" &&
+    Number.isFinite(live.proto_caps)
+  ) {
+    const bitPos = PROTOCOL_CAP_BITS[reqCap as keyof typeof PROTOCOL_CAP_BITS];
+    const mask = 1n << BigInt(bitPos);
+    const capsMask = BigInt(Math.trunc(live.proto_caps));
+    if ((capsMask & mask) === 0n) {
+      return {
+        supported: false,
+        hint: t("protocol.requires_capability", { capability: reqCap }, overlay),
+      };
+    }
+  }
+  return { supported: true };
+}
 
 /**
  * Single canonical trait-driven capability gate.
@@ -495,6 +546,9 @@ export interface StudioStoreContext {
   currentScope: StudioScope;
   currentViewId: StudioViewId;
   activeSubentryId: string;
+  activeSiteId: string;
+  readonly scopeContext: ScopeContext;
+  readonly session: StudioSessionInfo | null;
   deviceSelected: boolean;
   deviceLoading: boolean;
 
@@ -700,6 +754,9 @@ export interface StudioStoreContext {
   t(key: StudioTranslationKey, vars?: Readonly<Record<string, string | number>>): string;
   tPrefLabel(key: string, fallback?: string): string;
   tPrefOption(prefKey: string, opt: string): string;
+  can(perm: StudioPermission): boolean;
+  setSiteScope(siteId: string): void;
+  subscribeBleSurveyDelta(listener: (delta: BleSurveyDeltaEvent) => void): () => void;
   openConfirm(opts: OpenConfirmOptions): void;
   closeConfirm(): void;
   runConfirmedAction(): Promise<void>;
@@ -708,8 +765,8 @@ export interface StudioStoreContext {
   pruneKnownDeviceConfigRevs(validIds: ReadonlySet<string>): void;
   syncLiveClockTimer(): void;
   syncDiscoveredBlePollTimer(): void;
-  clearComboboxState(id?: string): void;
-  cancelActiveSortableDrag(): void;
+  subscribe(listener: () => void): () => void;
+  notifySubscribers(): void;
   registerTransientTimer(key: string, cancel: () => void): void;
   cancelTransientTimer(key: string): void;
   clearTransientTimers(): void;
@@ -777,3 +834,5 @@ export interface StudioStoreContext {
   ensureDefaultDoorbellTester(): void;
   ensureValidBatchTargetFilter(): void;
 }
+
+export const studioStoreContext = createContext<StudioStoreContext>("latter-studio-store");

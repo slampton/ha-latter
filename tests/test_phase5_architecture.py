@@ -1340,7 +1340,7 @@ async def test_phase5_query_bus_site_isolation_and_ws_routing(
         hass, conn, 10, "latter/system/subscribe", subentry_id=coord1.subentry_id, studio_rev=STUDIO_REV
     )
     assert res_sub and res_sub["success"] is True
-    assert queried_names[-1] == "studio_state"
+    assert queried_names[-1] == "resource_snapshot"
     # Clean up subscription
     if 10 in conn.subscriptions:
         conn.subscriptions.pop(10)()
@@ -1356,7 +1356,7 @@ async def test_phase5_query_bus_site_isolation_and_ws_routing(
         studio_rev=STUDIO_REV,
     )
     assert res_cmd and res_cmd["success"] is True
-    assert queried_names[-1] == "studio_state"
+    assert queried_names[-1] == "resource_snapshot"
 
     dev_bundle = build_backup_bundle(hass, "device", [coord1], target_coordinator=coord1)
     res_dimp = await call_ws(
@@ -1369,7 +1369,7 @@ async def test_phase5_query_bus_site_isolation_and_ws_routing(
         studio_rev=STUDIO_REV,
     )
     assert res_dimp and res_dimp["success"] is True
-    assert queried_names[-1] == "studio_state"
+    assert queried_names[-1] == "resource_snapshot"
 
     sys_bundle = build_backup_bundle(hass, "system", [coord1])
     res_simp = await call_ws(
@@ -1382,7 +1382,7 @@ async def test_phase5_query_bus_site_isolation_and_ws_routing(
         studio_rev=STUDIO_REV,
     )
     assert res_simp and res_simp["success"] is True
-    assert queried_names[-1] == "studio_state"
+    assert queried_names[-1] == "resource_snapshot"
 
     res_rst = await call_ws(
         hass,
@@ -1395,7 +1395,7 @@ async def test_phase5_query_bus_site_isolation_and_ws_routing(
         studio_rev=STUDIO_REV,
     )
     assert res_rst and res_rst["success"] is True
-    assert queried_names[-1] == "studio_state"
+    assert queried_names[-1] == "resource_snapshot"
 
     assert await hass.config_entries.async_unload(entry.entry_id) is True
 
@@ -1727,7 +1727,7 @@ async def test_phase5_edge_cases_malformed_bundles_photo_target_and_subscribe_mi
         conn,
         21,
         "latter/system/subscribe",
-        subentry_id=coord1.subentry_id,
+        resources=["system", f"device/{coord1.subentry_id}", "presence"],
         survey_subentry_id=coord1.subentry_id,
         studio_rev=STUDIO_REV,
     )
@@ -1756,13 +1756,18 @@ async def test_phase5_edge_cases_malformed_bundles_photo_target_and_subscribe_mi
         m.get("event", {}).get("type") == "ble_survey_delta"
         for m in conn.messages[before_msgs:]
     )
-    # _resolve_live_subscribe_targets degrades both target and survey_subentry_id cleanly
-    scoped_after, target_after, survey_after = studio_cmds._resolve_live_subscribe_targets(
-        hass, primary_admin, coord1.subentry_id, coord1.subentry_id
+    # _live_spec_for_actor degrades both target and survey_subentry_id cleanly
+    from custom_components.latter.studio.state_gates import parse_subscription_resources
+
+    orig_spec = parse_subscription_resources(
+        ["system", f"device/{coord1.subentry_id}", "presence"]
     )
-    assert scoped_after == []
-    assert target_after is None
+    degraded_spec, survey_after = studio_cmds._live_spec_for_actor(
+        hass, primary_admin, orig_spec, coord1.subentry_id
+    )
+    assert degraded_spec.device_subentry_id is None
     assert survey_after == ""
+    assert studio_cmds._scoped_subscribe_coordinators(hass, primary_admin, None) == []
     if 21 in conn.subscriptions:
         conn.subscriptions.pop(21)()
 

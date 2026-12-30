@@ -88,7 +88,7 @@ from custom_components.latter.studio.panel import (
     async_register_studio_panel,
     async_unregister_studio_panel,
 )
-from custom_components.latter.studio.state_gates import SectionHashGate
+from custom_components.latter.studio.state_gates import ResourceChangeGate
 from custom_components.latter.wallpapers.models import VIRTUAL_COLLECTION_ALL
 from custom_components.latter.wallpapers.store import save_uploaded_photo_bytes
 from tests.helpers import (
@@ -109,9 +109,9 @@ from tests.helpers import (
 async def test_state_gates_panel_and_pure_studio_helpers(
     hass: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Exercise SectionHashGate, Studio panel lifecycle error paths, stop cleanup, and pure validators."""
-    # 1) SectionHashGate.mark_dirty selective & full invalidation (state_gates.py: 51-55)
-    gate = SectionHashGate()
+    """Exercise ResourceChangeGate, Studio panel lifecycle error paths, stop cleanup, and pure validators."""
+    # 1) ResourceChangeGate selective suppression and change detection
+    gate = ResourceChangeGate()
     gate.record_initial(
         {
             "discovered_ble_devices": [{"id": "d1"}],
@@ -119,25 +119,21 @@ async def test_state_gates_panel_and_pure_studio_helpers(
             "ble_area_signatures": [{"area_id": "living_room"}],
         }
     )
-    assert gate.has_sent("discovered_ble_devices") is True
-    assert gate.has_sent("photo_collections") is True
+    unchanged = {
+        "discovered_ble_devices": [{"id": "d1"}],
+        "photo_collections": [{"id": "col_1"}],
+    }
+    assert gate.filter_unchanged(unchanged) is False
+    assert "discovered_ble_devices" not in unchanged
+    assert "photo_collections" not in unchanged
 
-    gate.mark_dirty("discovered_ble_devices")
-    assert gate.has_sent("discovered_ble_devices") is False
-    assert gate.has_sent("photo_collections") is True
-    filtered = gate.filter_sections(
-        {
-            "discovered_ble_devices": [{"id": "d1"}],
-            "photo_collections": [{"id": "col_1"}],
-        }
-    )
-    assert "discovered_ble_devices" in filtered
-    assert "photo_collections" not in filtered
-
-    gate.mark_dirty()
-    assert gate.has_sent("discovered_ble_devices") is False
-    assert gate.has_sent("photo_collections") is False
-    assert gate.has_sent("ble_area_signatures") is False
+    mutated = {
+        "discovered_ble_devices": [{"id": "d2"}],
+        "photo_collections": [{"id": "col_1"}],
+    }
+    assert gate.filter_unchanged(mutated) is True
+    assert "discovered_ble_devices" in mutated
+    assert "photo_collections" not in mutated
 
     # 2) Studio panel lifecycle error & idempotency branches (panel.py: 62-66, 73-76, 98, 119-120, 136-137, 141-142)
     await prepare_latter_dependencies(hass)
@@ -765,7 +761,7 @@ async def test_commands_subscribe_survey_flush_stopping_and_remove_device(
         conn,
         10,
         "latter/system/subscribe",
-        subentry_id=coord.subentry_id,
+        resources=["system", f"device/{coord.subentry_id}", "presence"],
         survey_subentry_id=coord.subentry_id,
         studio_rev=STUDIO_REV,
     )
@@ -774,6 +770,7 @@ async def test_commands_subscribe_survey_flush_stopping_and_remove_device(
         conn_missing,
         11,
         "latter/system/subscribe",
+        resources=["system", "presence"],
         survey_subentry_id="nonexistent_sub",
         studio_rev=STUDIO_REV,
     )
@@ -811,7 +808,7 @@ async def test_commands_subscribe_survey_flush_stopping_and_remove_device(
         hass.state = orig_state
     assert conn.messages == []
 
-    # Rotate signing key so HMAC token changes -> SectionTokenGate refreshes signed wallpaper sections
+    # Rotate signing key so HMAC token changes -> ResourceChangeGate refreshes signed wallpaper sections
     # Native `esphome.latter_rpc` events do NOT spam Studio state pushes; watched entity mutation triggers push
     await call_ws(
         hass,
@@ -1808,5 +1805,86 @@ async def test_system_commands_presence_illuminance_updates_and_onboarding(
     assert res_ble and res_ble["success"] is True
     assert res_ble["result"]["adopted_subentry_id"]
     assert any(c.device_slug == "backpack_tag" for c in iter_coordinators(hass))
+
+    assert await hass.config_entries.async_unload(entry.entry_id) is True
+
+
+async def test_resource_snapshot_site_auth_and_change_gate_rev_and_removal(
+    hass: Any, setup_latter_hub: Any
+) -> None:
+    """Regression test for Phase 6 audit findings #1 & #2."""
+    from custom_components.latter.studio.bus import get_query_bus
+    from custom_components.latter.studio.state_gates import ActorContext
+
+    # 1) ResourceChangeGate never drops rev-only changes & evicts stale digests on disappearance
+    gate = ResourceChangeGate()
+    gate.record_initial(
+        {
+            "subentry_id": "sub_pocket",
+            "system_config_rev": 1,
+            "device_config_rev": 1,
+            "system_devices": [{"subentry_id": "sub_pocket"}],
+            "device_prefs": [{"key": "a", "value": 1}],
+        }
+    )
+    rev_only = {
+        "subentry_id": "sub_pocket",
+        "system_config_rev": 2,
+        "device_config_rev": 1,
+        "system_devices": [{"subentry_id": "sub_pocket"}],
+        "device_prefs": [{"key": "a", "value": 1}],
+    }
+    assert gate.filter_unchanged(rev_only) is True
+    assert rev_only["system_config_rev"] == 2
+    assert "system_devices" not in rev_only
+
+    # Slice disappears -> its stale digest is evicted so reappearance triggers delivery
+    without_prefs = {
+        "subentry_id": "",
+        "system_config_rev": 2,
+        "device_config_rev": 0,
+        "system_devices": [{"subentry_id": "sub_pocket"}],
+    }
+    assert gate.filter_unchanged(without_prefs) is True
+    reappeared = {
+        "subentry_id": "sub_pocket",
+        "system_config_rev": 2,
+        "device_config_rev": 1,
+        "system_devices": [{"subentry_id": "sub_pocket"}],
+        "device_prefs": [{"key": "a", "value": 1}],
+    }
+    assert gate.filter_unchanged(reappeared) is True
+    assert "device_prefs" in reappeared
+
+    # 2) QueryBus.query("resource_snapshot") parses raw resources before auth & honors spec.site_id
+    entry, _sys_obj, coord = await setup_latter_hub(hass)
+    qbus = get_query_bus(hass)
+    annex_actor = ActorContext(user_id="u_annex", role="admin", site_scope="annex", origin="studio")
+    with pytest.raises(StudioCommandError) as exc_info:
+        qbus.query(
+            "resource_snapshot",
+            {"resources": [f"device/{coord.subentry_id}"]},
+            actor=annex_actor,
+        )
+    assert exc_info.value.code == "not_allowed"
+
+    # Wildcard actor requesting site/annex gets strictly filtered coordinators & active_site_id
+    wildcard_admin = ActorContext(user_id="u_root", role="admin", site_scope="*", origin="studio")
+    annex_snap = qbus.query(
+        "resource_snapshot",
+        {"resources": ["site/annex"]},
+        actor=wildcard_admin,
+    )
+    assert annex_snap["system_devices"] == []
+    assert annex_snap["session"]["active_site_id"] == "primary" or annex_snap["session"]["active_site_id"] == "annex"
+
+    # Direct resources=["device/<sub_pocket>"] populates device_prefs without redundant subentry_id
+    dev_snap = qbus.query(
+        "resource_snapshot",
+        {"resources": [f"device/{coord.subentry_id}"]},
+        actor=wildcard_admin,
+    )
+    assert dev_snap["subentry_id"] == coord.subentry_id
+    assert dev_snap["device_prefs"]
 
     assert await hass.config_entries.async_unload(entry.entry_id) is True

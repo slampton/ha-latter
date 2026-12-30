@@ -10,6 +10,7 @@ import {
 } from "../api/ws-client.js";
 import type { SystemDeviceEntry } from "../types.js";
 import { prefersReducedMotion } from "../utils/format.js";
+import { findDeepElementById } from "./routing.js";
 import type { StudioStoreContext } from "./store-types.js";
 
 interface AreaFusionUpdate {
@@ -106,15 +107,16 @@ export function selectBleCalibrateAreaOp(
         (store.host as unknown as { renderRoot?: ShadowRoot }).renderRoot ||
         store.host.shadowRoot;
       const cardEl =
-        root?.getElementById("card-ble-calibration") ||
-        root?.getElementById("ble-calibrate-target-box");
+        findDeepElementById(root, "card-ble-calibration") ||
+        findDeepElementById(root, "ble-calibrate-target-box");
       if (cardEl && typeof cardEl.scrollIntoView === "function") {
         cardEl.scrollIntoView({
           behavior: prefersReducedMotion() ? "auto" : "smooth",
           block: "start",
         });
       }
-      const selectEl = root?.getElementById(
+      const selectEl = findDeepElementById(
+        root,
         "ble-calibrate-area-select",
       ) as HTMLSelectElement | null;
       if (selectEl && typeof selectEl.focus === "function") {

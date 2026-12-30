@@ -17,7 +17,7 @@ import {
   renderSwitchRow,
 } from "../components/controls.js";
 import { PROTOCOL_LIMITS } from "../constants.js";
-import { SECURITY_PIN_POLICY_OPTIONS, t } from "../i18n/index.js";
+import { localizedSecurityPinPolicyOptions, t } from "../i18n/index.js";
 import { focusSafe, html, nothing, type TemplateResult } from "../lib/lit.js";
 import type { StudioStore } from "../state/store.js";
 import type {
@@ -381,10 +381,14 @@ export function renderDeviceSystemView(store: StudioStore): TemplateResult {
     "security_pin_policy",
     effectivePinPolicy,
   );
-  const localizedPinPolicyOptions = SECURITY_PIN_POLICY_OPTIONS.map((opt) => ({
+  const localizedPinPolicyOptions = localizedSecurityPinPolicyOptions((k, vars) =>
+    store.t(k, vars),
+  ).map((opt) => ({
     value: opt.value,
-    label: store.tPrefOption("security_pin_policy", opt.value),
+    label: store.tPrefOption("security_pin_policy", opt.value) || opt.label,
   }));
+  const canAdminSecurity = store.can("security.admin");
+  const canWriteDevices = store.can("devices.write");
   const settingsAccessPref = store.entity.getPref("settings_access_policy");
   const settingsAccessSpec = store.entity.getPrefSpec("settings_access_policy");
   const settingsAccessOptions =
@@ -392,12 +396,13 @@ export function renderDeviceSystemView(store: StudioStore): TemplateResult {
       ? settingsAccessPref.options
       : settingsAccessSpec?.options && settingsAccessSpec.options.length > 0
         ? settingsAccessSpec.options
-        : ["Open", "Require PIN", "Studio Only"];
+        : [];
   const curSettingsAccessPolicy = String(
     settingsAccessPref?.value ??
       cfg.settings_access_policy ??
       settingsAccessSpec?.default ??
-      "Open",
+      settingsAccessOptions[0] ??
+      "",
   );
   const showSettingsAccessPolicy = !isBleOnly;
   const hasDevicePin = store.hasDeviceSecurityPin;
@@ -559,6 +564,7 @@ export function renderDeviceSystemView(store: StudioStore): TemplateResult {
                         description: store.t("dev_tools.profiler_desc"),
                         disabled:
                           isOffline ||
+                          !store.can("devices.operate") ||
                           store.entity.isDeviceActionPending("set_profiler_on") ||
                           store.entity.isDeviceActionPending("set_profiler_off"),
                         checked: profilerOn,
@@ -574,7 +580,7 @@ export function renderDeviceSystemView(store: StudioStore): TemplateResult {
                         control: html`<button
                           type="button"
                           id="btn-refresh-telemetry"
-                          ?disabled=${isOffline}
+                          ?disabled=${isOffline || !store.can("devices.operate")}
                           @click=${() =>
                             void store.entity.runDeviceAction(
                               "request_telemetry",
@@ -630,6 +636,7 @@ export function renderDeviceSystemView(store: StudioStore): TemplateResult {
                     label: store.tPrefLabel("security_pin_policy"),
                     description: html`${store.t("dev_tools.pin_policy_desc_prefix")}
                       <strong>${effectivePinPolicyLabel}</strong>.`,
+                    disabled: !canWriteDevices,
                     value: curPinPolicy,
                     rawOptions: localizedPinPolicyOptions,
                     onChange: (val) =>
@@ -647,6 +654,7 @@ export function renderDeviceSystemView(store: StudioStore): TemplateResult {
                           settingsAccessSpec?.label,
                         ),
                         description: store.t("dev_system.settings_access_policy_desc"),
+                        disabled: !canWriteDevices,
                         value: settingsAccessOptions.includes(curSettingsAccessPolicy)
                           ? curSettingsAccessPolicy
                           : settingsAccessOptions[0] || "Open",
@@ -725,7 +733,7 @@ export function renderDeviceSystemView(store: StudioStore): TemplateResult {
                       </button>
                       <button
                         type="button"
-                        ?disabled=${store.pinBusy || !store.devicePinDraft.trim()}
+                        ?disabled=${!canAdminSecurity || store.pinBusy || !store.devicePinDraft.trim()}
                         @click=${() => void store.tools.saveSecurityPin("device")}
                         class="btn btn-primary btn-compact"
                       >
@@ -734,7 +742,7 @@ export function renderDeviceSystemView(store: StudioStore): TemplateResult {
                       ${hasDevicePin
                         ? html`<button
                             type="button"
-                            ?disabled=${store.pinBusy}
+                            ?disabled=${!canAdminSecurity || store.pinBusy}
                             @click=${() => store.tools.requestClearSecurityPin("device")}
                             class="btn btn-danger btn-compact"
                           >
@@ -778,6 +786,7 @@ export function renderDeviceSystemView(store: StudioStore): TemplateResult {
                     <button
                       type="button"
                       id="btn-download-device-backup"
+                      ?disabled=${!store.can("backup.manage")}
                       @click=${() => void store.tools.exportBackup(store.activeSubentryId)}
                       class="btn btn-text"
                     >
@@ -798,6 +807,7 @@ export function renderDeviceSystemView(store: StudioStore): TemplateResult {
                 : store.t("dev_tools.reset_defaults_desc"),
               control: html`<button
                 type="button"
+                ?disabled=${!canAdminSecurity}
                 @click=${() => store.tools.openResetDeviceModal()}
                 class="btn btn-danger"
               >
@@ -811,6 +821,7 @@ export function renderDeviceSystemView(store: StudioStore): TemplateResult {
                 : store.t("dev_tools.remove_device_desc"),
               control: html`<button
                 type="button"
+                ?disabled=${!canAdminSecurity}
                 @click=${() =>
                   store.tools.requestRemoveDevice(
                     store.activeSubentryId,

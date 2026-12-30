@@ -1,0 +1,30 @@
+{
+  "area_presence_grid": [],
+  "ble_area_signatures": [
+    {
+      "area_id": "harbor_studio",
+      "area_name": "Harbor Studio",
+      "captured_at": "",
+      "floor_id": "main_floor",
+      "has_ble_proxy": false,
+      "has_signature": false,
+      "max_spots": 6,
+      "sample_count": 0,
+      "scanner_count": 0,
+      "spot_count": 0
+    },
+    {
+      "area_id": "kitchen",
+      "area_name": "Kitchen",
+      "captured_at": "",
+      "floor_id": "main_floor",
+      "has_ble_proxy": false,
+      "has_signature": false,
+      "max_spots": 6,
+      "sample_count": 0,
+      "scanner_count": 0,
+      "spot_count": 0
+    }
+  ],
+  "discovered_ble_devices": []
+}

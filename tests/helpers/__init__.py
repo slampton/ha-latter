@@ -12,6 +12,7 @@ from tests.helpers.paths import (
     NODE_BIN,
     REPO_ROOT,
     read_py_tree,
+    read_studio_js_bundle,
     read_ts_tree,
     run_studio_node_esm,
 )
@@ -75,6 +76,7 @@ __all__ = [
     "REPO_ROOT",
     *_LAZY_EXPORTS.keys(),
     "read_py_tree",
+    "read_studio_js_bundle",
     "read_ts_tree",
     "run_studio_node_esm",
 ]

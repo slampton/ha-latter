@@ -82,11 +82,13 @@ declare module "node:fs" {
   namespace fs {
     function readFileSync(path: string, encoding: "utf8" | "utf-8"): string;
     function readFileSync(path: string): Buffer;
+    function readdirSync(path: string): string[];
     function existsSync(path: string): boolean;
     function unlinkSync(path: string): void;
   }
   export default fs;
   export const readFileSync: typeof fs.readFileSync;
+  export const readdirSync: typeof fs.readdirSync;
   export const existsSync: typeof fs.existsSync;
   export const unlinkSync: typeof fs.unlinkSync;
 }

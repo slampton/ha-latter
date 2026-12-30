@@ -50,8 +50,6 @@ function clearTransientRouteState(
   store.systemPinDraft = "";
   store.modalError = "";
   store.clearFieldError();
-  store.cancelActiveSortableDrag();
-  store.clearComboboxState();
   if (store.confirmModal.open && !store.confirmModal.busy) {
     store.confirmModal = emptyConfirmModalState();
   }
@@ -244,6 +242,28 @@ function scrollIntoViewAsync(
   });
 }
 
+export function findDeepElementById(
+  root: ShadowRoot | null | undefined,
+  id: string,
+): HTMLElement | null {
+  if (!root || !id) return null;
+  const direct = typeof root.getElementById === "function" ? root.getElementById(id) : null;
+  if (direct) return direct;
+  if (typeof root.querySelectorAll !== "function") return null;
+  const queue: Element[] = Array.from(root.querySelectorAll("*"));
+  for (let i = 0; i < queue.length; i += 1) {
+    const el = queue[i];
+    const sr = el?.shadowRoot;
+    if (!sr) continue;
+    const hit = typeof sr.getElementById === "function" ? sr.getElementById(id) : null;
+    if (hit) return hit;
+    if (typeof sr.querySelectorAll === "function") {
+      queue.push(...Array.from(sr.querySelectorAll("*")));
+    }
+  }
+  return null;
+}
+
 export function hostUpdatedDomOp(store: StudioStoreContext, rt: RoutingRuntime): void {
   if (store.pendingDomRevert) {
     const rev = store.pendingDomRevert;
@@ -251,7 +271,7 @@ export function hostUpdatedDomOp(store: StudioStoreContext, rt: RoutingRuntime):
     const root = (store.host as unknown as { renderRoot?: ShadowRoot }).renderRoot;
     if (root) {
       for (const [id, val] of Object.entries(rev.controlIds)) {
-        const el = root.getElementById(id) as HTMLInputElement | HTMLSelectElement | null;
+        const el = findDeepElementById(root, id) as HTMLInputElement | HTMLSelectElement | null;
         if (!el) continue;
         if (typeof val === "boolean" && "checked" in el) {
           (el as HTMLInputElement).checked = val;
@@ -263,11 +283,23 @@ export function hostUpdatedDomOp(store: StudioStoreContext, rt: RoutingRuntime):
   }
   if (store.pendingScrollCardId) {
     const cardId = store.pendingScrollCardId;
-    store.pendingScrollCardId = "";
     const root =
       (store.host as unknown as { renderRoot?: ShadowRoot }).renderRoot ||
       store.host.shadowRoot;
-    const target = root?.getElementById(cardId) as HTMLElement | null;
+    const target = findDeepElementById(root, cardId);
+    const presenceIsland =
+      typeof root?.querySelector === "function"
+        ? root.querySelector("latter-system-presence-view")
+        : null;
+    const awaitingLazyIsland =
+      !target &&
+      Boolean(
+        presenceIsland &&
+          (!presenceIsland.shadowRoot || presenceIsland.shadowRoot.childElementCount === 0),
+      );
+    if (!awaitingLazyIsland) {
+      store.pendingScrollCardId = "";
+    }
     if (target && typeof target.scrollIntoView === "function") {
       const myGen = ++rt.scrollGen;
       const reducedMotion = prefersReducedMotion();
@@ -342,6 +374,11 @@ export function onMainFocusInOp(
   ) {
     return;
   }
+  for (const node of path) {
+    if (node instanceof Element && node.id && store.handoffTargetIds.has(node.id)) {
+      return;
+    }
+  }
   let cur: Element | null = target;
   while (cur) {
     if (cur.id && store.handoffTargetIds.has(cur.id)) {
@@ -379,7 +416,6 @@ export function onActiveDeviceChangedOp(
     store.worldClockNewZone = "";
     store.worldClockRowKeys = [];
     store.overviewAlarmsOpen = false;
-    store.cancelActiveSortableDrag();
     store.appConfigModal = { open: false, app: null };
     store.cancelTransientTimer("pinned_grid_drag");
     store.pinnedActivePage = 0;

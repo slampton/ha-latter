@@ -1061,7 +1061,6 @@ export class EntityController implements EntityControllerContract {
 
   closeAppConfigModal(): void {
     this.store.modalError = "";
-    this.store.cancelActiveSortableDrag();
     this.store.cancelTransientTimer("pinned_grid_drag");
     this.store.appConfigModal = { open: false, app: null };
     this.store.pinnedExtraPages = 0;

@@ -14,6 +14,12 @@ import {
   renderSwitchRow,
 } from "../../components/controls.js";
 import {
+  deriveGroupCapabilities,
+  renderUnifiedGroupLabeledSelect,
+  renderUnifiedGroupSelect,
+  renderUnifiedGroupSwitch,
+} from "../../components/settings-renderer.js";
+import {
   ACTIVITY_SOURCES_CATALOG,
   AREA_CATEGORIES_CATALOG,
   type CatalogItem,
@@ -32,11 +38,11 @@ import {
   VIRTUAL_COLLECTION_UPLOADS,
 } from "../../constants.js";
 import {
-  CALENDAR_LOOKAHEAD_OPTIONS,
-  localizedRotationLabel,
-  SCREENSAVER_ROTATION_OPTIONS,
-  SECURITY_PIN_POLICY_OPTIONS,
-  WALLPAPER_ROTATION_OPTIONS,
+  CALENDAR_LOOKAHEAD_VALUES,
+  localizedRotationOptions,
+  localizedSecurityPinPolicyOptions,
+  SCREENSAVER_ROTATION_VALUES,
+  WALLPAPER_ROTATION_VALUES,
 } from "../../i18n/index.js";
 import { focusSafe, html, live, nothing, type TemplateResult } from "../../lib/lit.js";
 import { isCatalogItemSupported, type StudioStore } from "../../state/store.js";
@@ -52,6 +58,8 @@ import {
   isValidHexColor,
   snapCalendarLookaheadDays,
 } from "../../utils/format.js";
+
+export { deriveGroupCapabilities };
 
 interface BaselineSectionHelpers {
   readonly caps: DeviceCapabilities;
@@ -83,199 +91,9 @@ interface BaselineSectionHelpers {
   requestCopyKeys(copyKeys: string[], listLabel: string): void;
 }
 
-function deriveMembersHasImu(members: readonly SystemDeviceEntry[]): boolean | undefined {
-  if (members.length === 0) return undefined;
-  const hasImu = members.some((m) => m.has_imu === true);
-  const noImu = members.some((m) => m.has_imu === false);
-  return hasImu && !noImu ? true : !hasImu && noImu ? false : undefined;
-}
-
-export function deriveGroupCapabilities(
-  group: DeviceGroup,
-  members: readonly SystemDeviceEntry[],
-): DeviceCapabilities {
-  if (group.id === "pocket_carry") {
-    return {
-      is_round: true,
-      has_imu: true,
-      has_battery: true,
-      has_ble_beacon: true,
-      is_roaming_device: true,
-      hw_jpeg: false,
-      grid_cols: 2,
-      grid_rows: 3,
-    };
-  }
-  if (group.id === "handhelds") {
-    const imu = deriveMembersHasImu(members);
-    return {
-      is_round: false,
-      ...(imu !== undefined ? { has_imu: imu } : {}),
-      has_battery: true,
-      has_ble_beacon: true,
-      is_roaming_device: true,
-      hw_jpeg: members.length > 0 ? members.some((m) => m.hw_jpeg === true) : true,
-      grid_cols: 2,
-      grid_rows: 3,
-    };
-  }
-  if (group.id === "wearables") {
-    return {
-      is_round: false,
-      has_imu: true,
-      has_battery: true,
-      has_ble_beacon: true,
-      is_roaming_device: true,
-      hw_jpeg: false,
-      grid_cols: 2,
-      grid_rows: 3,
-    };
-  }
-  if (group.id === "wall_panels") {
-    return {
-      is_round: false,
-      has_imu: false,
-      has_battery: false,
-      has_ble_beacon: true,
-      is_roaming_device: false,
-      hw_jpeg: true,
-      grid_cols: 3,
-      grid_rows: 3,
-    };
-  }
-  if (members.length > 0) {
-    const isRound = members.some((m) => typeof m.is_round === "boolean")
-      ? members.some((m) => m.is_round === true)
-      : undefined;
-    const imu = deriveMembersHasImu(members);
-    return {
-      ...(isRound !== undefined ? { is_round: isRound } : {}),
-      ...(imu !== undefined ? { has_imu: imu } : {}),
-      has_battery: members.some((m) => m.has_battery !== false),
-      has_ble_beacon: members.some((m) => m.has_ble !== false),
-      is_roaming_device: members.some((m) => m.is_roaming !== false),
-      hw_jpeg: members.some((m) => m.hw_jpeg === true),
-    };
-  }
-  return { hw_jpeg: true };
-}
-
-function renderSpecSelect(
-  store: StudioStore,
-  group: DeviceGroup,
-  key: string,
-  currentVal: unknown,
-  caps: DeviceCapabilities,
-  excludeOptions?: readonly string[],
-): TemplateResult | typeof nothing {
-  const spec = store.entity.getPrefSpec(key);
-  if (!spec || !isCatalogItemSupported(spec, caps)) {
-    return nothing;
-  }
-  const rawOptions = spec.options || [];
-  const options =
-    excludeOptions && excludeOptions.length > 0
-      ? rawOptions.filter((opt) => !excludeOptions.includes(opt))
-      : rawOptions;
-  if (options.length === 0) return nothing;
-  const specDef = String(spec.default ?? options[0]);
-  const fallbackVal = options.includes(specDef) ? specDef : String(options[0]);
-  const cur =
-    typeof currentVal === "string" && options.includes(currentVal) ? currentVal : fallbackVal;
-  const label = store.tPrefLabel(key, spec.label);
-  return renderSettingsRow({
-    label,
-    control: html`<select
-      aria-label=${store.t("groups.for_group_aria", { label, group: group.name })}
-      .value=${live(cur)}
-      @change=${(ev: Event) =>
-        void store.groups.updateGroupBaseline(group.id, {
-          [key]: (ev.currentTarget as HTMLSelectElement).value,
-        })}
-    >
-      ${options.map(
-        (opt) => html`<option value=${opt} .selected=${live(opt === cur)}>
-          ${store.tPrefOption(key, opt)}
-        </option>`,
-      )}
-    </select>`,
-  });
-}
-
-function renderSpecSwitch(
-  store: StudioStore,
-  group: DeviceGroup,
-  key: string,
-  currentVal: unknown,
-  caps: DeviceCapabilities,
-  extraGate = true,
-): TemplateResult | typeof nothing {
-  if (!extraGate) return nothing;
-  const spec = store.entity.getPrefSpec(key);
-  if (spec && !isCatalogItemSupported(spec, caps)) {
-    return nothing;
-  }
-  const defaultBool = spec ? Boolean(spec.default) : true;
-  const checked =
-    currentVal !== undefined && currentVal !== null ? Boolean(currentVal) : defaultBool;
-  const label = store.tPrefLabel(key, spec?.label);
-  return renderSwitchRow({
-    label,
-    ariaLabel: store.t("groups.for_group_aria", { label, group: group.name }),
-    checked,
-    onChange: (next) => void store.groups.updateGroupBaseline(group.id, { [key]: next }),
-  });
-}
-
-function renderBaselineLabeledSelect(
-  store: StudioStore,
-  group: DeviceGroup,
-  key: string,
-  currentVal: unknown,
-  options: ReadonlyArray<{ value: string; label: string }>,
-  defaultVal: string,
-  asNumber = false,
-): TemplateResult {
-  const curStr =
-    currentVal !== undefined && currentVal !== null ? String(currentVal) : defaultVal;
-  const hasOption = options.some((o) => o.value === curStr);
-  const isOutOfBand =
-    !hasOption && currentVal !== undefined && currentVal !== null && curStr !== "";
-  const cur = hasOption || isOutOfBand ? curStr : defaultVal;
-  const fallbackLabel =
-    isOutOfBand && key.endsWith("_cycle_minutes") && Number.isFinite(Number(cur))
-      ? localizedRotationLabel(
-          (k) => store.t(k),
-          Number(cur),
-          store.t("dev_display.rot_custom_minutes", {
-            minutes: fmtNumber(Number(cur), store.hass, 0),
-          }),
-        )
-      : cur;
-  const label = store.tPrefLabel(key);
-  return renderSettingsRow({
-    label,
-    control: html`<select
-      aria-label=${store.t("groups.for_group_aria", { label, group: group.name })}
-      .value=${live(cur)}
-      @change=${(ev: Event) => {
-        const raw = (ev.currentTarget as HTMLSelectElement).value;
-        const val = asNumber ? Number(raw) || 0 : raw;
-        void store.groups.updateGroupBaseline(group.id, { [key]: val });
-      }}
-    >
-      ${isOutOfBand
-        ? html`<option value=${cur} .selected=${live(true)} disabled>${fallbackLabel}</option>`
-        : nothing}
-      ${options.map(
-        (opt) =>
-          html`<option value=${opt.value} .selected=${live(opt.value === cur)}>
-            ${opt.label}
-          </option>`,
-      )}
-    </select>`,
-  });
-}
+const renderSpecSelect = renderUnifiedGroupSelect;
+const renderSpecSwitch = renderUnifiedGroupSwitch;
+const renderBaselineLabeledSelect = renderUnifiedGroupLabeledSelect;
 
 function renderBaselinePills(
   store: StudioStore,
@@ -325,6 +143,7 @@ function renderBaselinePills(
     void store.groups.updateGroupBaseline(group.id, { [key]: ordered.join(",") });
   };
 
+  const canWriteGroups = store.can("groups.write");
   return renderSettingsRow({
     label,
     stacked: true,
@@ -339,6 +158,7 @@ function renderBaselinePills(
           <button
             type="button"
             aria-pressed=${on ? "true" : "false"}
+            ?disabled=${!canWriteGroups}
             @click=${() => toggleTok(item.token)}
             class="pill-toggle"
           >
@@ -507,14 +327,14 @@ function renderBaselineDisplaySection(
     cfg.screensaver_photo_collection,
   );
   const ssPoolOptions = buildCompactPoolComboboxOptions(ssPoolCurrent);
-  const rotationOptions: Array<{ value: string; label: string }> = WALLPAPER_ROTATION_OPTIONS.map(
-    (o) => ({ value: String(o.value), label: localizedRotationLabel((k) => store.t(k), o.value, o.label) }),
-  );
-  const ssRotationOptions: Array<{ value: string; label: string }> =
-    SCREENSAVER_ROTATION_OPTIONS.map((o) => ({
-      value: String(o.value),
-      label: localizedRotationLabel((k) => store.t(k), o.value, o.label),
-    }));
+  const rotationOptions: Array<{ value: string; label: string }> = localizedRotationOptions(
+    (k, vars) => store.t(k, vars),
+    WALLPAPER_ROTATION_VALUES,
+  ).map((o) => ({ value: String(o.value), label: o.label }));
+  const ssRotationOptions: Array<{ value: string; label: string }> = localizedRotationOptions(
+    (k, vars) => store.t(k, vars),
+    SCREENSAVER_ROTATION_VALUES,
+  ).map((o) => ({ value: String(o.value), label: o.label }));
 
   const openGroupPoolPicker = (target: "group_wallpaper" | "group_screensaver"): void => {
     const isSs = target === "group_screensaver";
@@ -548,7 +368,6 @@ function renderBaselineDisplaySection(
     <div class="card-content settings-list">
       ${renderSettingsRow({
         label: store.t("groups.wallpaper_pool_label"),
-        forId: `grp-${gid}-wallpaper-pool`,
         control: html`<div class="input-action-row">
           ${renderEntityCombobox({
             id: `grp-${gid}-wallpaper-pool`,
@@ -559,6 +378,7 @@ function renderBaselineDisplaySection(
               group: group.name,
             }),
             allowClear: false,
+            disabled: !store.can("groups.write"),
             maxResults: 80,
             host: store.host,
             overlay: store.localeOverlay,
@@ -587,6 +407,7 @@ function renderBaselineDisplaySection(
           })}
           <button
             type="button"
+            ?disabled=${!store.can("groups.write")}
             @click=${() => openGroupPoolPicker("group_wallpaper")}
             class="btn btn-secondary btn-compact"
           >
@@ -648,7 +469,6 @@ function renderBaselineDisplaySection(
       ${groupSsStyle === "Photo Frame"
         ? html`${renderSettingsRow({
               label: store.t("groups.screensaver_pool_label"),
-              forId: `grp-${gid}-screensaver-pool`,
               control: html`<div class="input-action-row">
                 ${renderEntityCombobox({
                   id: `grp-${gid}-screensaver-pool`,
@@ -659,6 +479,7 @@ function renderBaselineDisplaySection(
                     group: group.name,
                   }),
                   allowClear: false,
+                  disabled: !store.can("groups.write"),
                   maxResults: 80,
                   host: store.host,
                   overlay: store.localeOverlay,
@@ -912,10 +733,10 @@ function renderBaselineInterfaceSection(
 
   const gid = group.id;
   const cfg = group.device_config || {};
-  const lookaheadOptions: Array<{ value: string; label: string }> = CALENDAR_LOOKAHEAD_OPTIONS.map(
-    (o) => ({
-      value: String(o.value),
-      label: store.t("dev_display.cal_days", { days: fmtNumber(o.value, store.hass, 0) }),
+  const lookaheadOptions: Array<{ value: string; label: string }> = CALENDAR_LOOKAHEAD_VALUES.map(
+    (days) => ({
+      value: String(days),
+      label: store.t("dev_display.cal_days", { days: fmtNumber(days, store.hass, 0) }),
     }),
   );
   const remoteGroups = store.state?.system_config?.remote_groups || [];
@@ -957,11 +778,11 @@ function renderBaselineInterfaceSection(
   const groupPinnedCam = sysCameras.includes(groupPinnedCamRaw) ? groupPinnedCamRaw : "";
   const groupPinnedLabel = groupPinnedCam ? groupCamLabel(groupPinnedCam) : "";
   const camViewSpec = store.entity.getPrefSpec("camera_default_view");
-  const camViewOpts = camViewSpec?.options || ["Grid", "Single", "Carousel", "Pinned"];
+  const camViewOpts = camViewSpec?.options || [];
   const groupCamViewRaw =
     typeof cfg.camera_default_view === "string" && camViewOpts.includes(cfg.camera_default_view)
       ? cfg.camera_default_view
-      : String(camViewSpec?.default ?? "Grid");
+      : String(camViewSpec?.default ?? camViewOpts[0] ?? "Grid");
   const groupCamViewCur =
     groupCamViewRaw === "Pinned" && !groupPinnedCam ? "Grid" : groupCamViewRaw;
 
@@ -1137,9 +958,9 @@ function renderBaselineInterfaceSection(
       ${h.renderLabeledSelect(
         "security_pin_policy",
         String(cfg.security_pin_policy || "auto"),
-        SECURITY_PIN_POLICY_OPTIONS.map((opt) => ({
+        localizedSecurityPinPolicyOptions((k, vars) => store.t(k, vars)).map((opt) => ({
           value: opt.value,
-          label: store.tPrefOption("security_pin_policy", opt.value),
+          label: store.tPrefOption("security_pin_policy", opt.value) || opt.label,
         })),
         "auto",
       )}
@@ -1347,6 +1168,7 @@ export function renderGroupBaselineDrawer(
               ),
           };
 
+          const canWriteGroups = store.can("groups.write");
           return html`<div class="card-content stack">
             <div class="settings-list">
               ${renderSwitchRow({
@@ -1357,6 +1179,7 @@ export function renderGroupBaselineDrawer(
                   label: store.t("groups.include_display"),
                   group: group.name,
                 }),
+                disabled: !canWriteGroups,
                 checked: includeDisplay,
                 onChange: (checked) =>
                   void store.groups.updateGroupScope(gid, { include_display: checked }),
@@ -1369,6 +1192,7 @@ export function renderGroupBaselineDrawer(
                   label: store.t("groups.include_interface"),
                   group: group.name,
                 }),
+                disabled: !canWriteGroups,
                 checked: includeInterface,
                 onChange: (checked) =>
                   void store.groups.updateGroupScope(gid, { include_interface: checked }),

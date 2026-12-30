@@ -124,7 +124,6 @@ from .site_runtime import (
     normalize_site_id,
 )
 from .studio.bus import CommandBus, QueryBus, create_studio_buses
-from .studio.commands import invalidate_shared_studio_memo
 from .studio.panel import (
     async_register_studio_icon_module,
     async_register_studio_panel,
@@ -164,9 +163,7 @@ class LatterAppContainer:
         if isinstance(existing, cls):
             return existing
         hub_hooks = build_hub_feed_hooks(rpc_dispatcher_factory=LatterRpcDispatcher)
-        cmd_bus, qry_bus = create_studio_buses(
-            hass, on_mutation=invalidate_shared_studio_memo
-        )
+        cmd_bus, qry_bus = create_studio_buses(hass)
         container = cls(
             hass=hass,
             hub_hooks=hub_hooks,

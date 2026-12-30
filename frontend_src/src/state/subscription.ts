@@ -40,6 +40,7 @@ export class SubscriptionController {
   private reconnectAttempt = 0;
   private boundConnection: HassConnection | null = null;
   private forceFullInitialOnNextSubscribe = false;
+  private readonly bleSurveyDeltaListeners = new Set<(delta: BleSurveyDeltaEvent) => void>();
 
   private readonly onConnectionReady = (): void => {
     if (this.store.studioRevMismatch || !this.store.host.isConnected) return;
@@ -97,24 +98,63 @@ export class SubscriptionController {
     this.subscribedKey = "";
   }
 
-  desiredSubscriptionKey(): string {
+  subscribeBleSurveyDelta(listener: (delta: BleSurveyDeltaEvent) => void): () => void {
+    this.bleSurveyDeltaListeners.add(listener);
+    return () => {
+      this.bleSurveyDeltaListeners.delete(listener);
+    };
+  }
+
+  desiredResources(): string[] {
+    const resources: string[] = ["system"];
+    const siteId = String(this.store.activeSiteId || "primary").trim().toLowerCase();
+    if (siteId) {
+      resources.push(`site/${siteId}`);
+    }
     const sub = this.store.deviceSelected ? this.store.activeSubentryId || "" : "";
+    if (sub) {
+      resources.push(`device/${sub}`);
+    }
+    const scope = this.store.currentScope;
+    const view = this.store.currentViewId;
+    if (
+      (scope === "system" && view === "area_tracking") ||
+      (scope === "device" && view === "presence")
+    ) {
+      resources.push("presence");
+    }
+    if (
+      (scope === "system" && (view === "photos" || view === "system_sync")) ||
+      (scope === "device" && view === "display") ||
+      this.store.photoPickerModal.open
+    ) {
+      resources.push("photos");
+    }
+    if (
+      view === "discovered_devices" ||
+      view === "select_device_prompt" ||
+      view === "system_overview"
+    ) {
+      resources.push("discovered");
+    }
+    if (scope === "system" && view === "system_sync") {
+      resources.push("groups");
+    }
+    if (this.store.shouldIncludeLogs() && this.store.can("logs.read")) {
+      resources.push("logs");
+    }
+    return resources;
+  }
+
+  desiredSubscriptionKey(): string {
+    const resources = this.desiredResources();
     const survey =
       this.store.currentScope === "system" &&
       this.store.currentViewId === "area_tracking" &&
       this.store.bleLiveStreamActive
         ? this.store.bleSurveySubentryId || ""
         : "";
-    const logs = this.store.shouldIncludeLogs() ? "1" : "0";
-    const discBle =
-      this.store.currentScope === "device" && this.store.currentViewId === "discovered_devices"
-        ? "1"
-        : "0";
-    const includeControls =
-      this.store.currentScope === "system" && this.store.currentViewId === "system_sync"
-        ? "1"
-        : "0";
-    return `${sub}|${survey}|${logs}|${discBle}|${includeControls}`;
+    return `${resources.join(",")}|${survey}`;
   }
 
   async ensureSubscription(forceResubscribe = false): Promise<void> {
@@ -132,6 +172,8 @@ export class SubscriptionController {
     const myGen = ++this.subGen;
     this.inFlightSubKey = nextKey;
     this.subscribedKey = nextKey;
+    const resources = this.desiredResources();
+    const siteId = String(this.store.activeSiteId || "primary").trim().toLowerCase() || null;
     const targetSubId = this.store.deviceSelected ? this.store.activeSubentryId || null : null;
     const surveyId =
       this.store.currentScope === "system" &&
@@ -139,26 +181,20 @@ export class SubscriptionController {
       this.store.bleLiveStreamActive
         ? this.store.bleSurveySubentryId || null
         : null;
-    const includeLogs = this.store.shouldIncludeLogs();
-    const includeDiscoveredBle =
-      this.store.currentScope === "device" && this.store.currentViewId === "discovered_devices";
-    const includeControls =
-      this.store.currentScope === "system" && this.store.currentViewId === "system_sync";
+    const includeLogs = resources.includes("logs");
     const canReuseStatic = !forceResubscribe && !this.forceFullInitialOnNextSubscribe;
     const includeCatalog = !(canReuseStatic && Boolean(this.store.state?.catalog));
-    const skipInitialSections =
-      canReuseStatic && this.store.state?.locale_strings ? ["locale_strings"] : undefined;
+    const includeLocale = !(canReuseStatic && Boolean(this.store.state?.locale_strings));
 
     try {
       const unsub = await this.store.ws.subscribe(
         {
+          resources,
+          siteId,
           subentryId: targetSubId,
           surveySubentryId: surveyId,
-          includeLogs,
           includeCatalog,
-          includeDiscoveredBle,
-          includeControls,
-          ...(skipInitialSections ? { skipInitialSections } : {}),
+          includeLocale,
         },
         (eventPayload) => {
           if (myGen !== this.subGen || !eventPayload) return;
@@ -223,6 +259,7 @@ export class SubscriptionController {
     try {
       const payload = await this.store.ws.getState({
         subentryId: targetSubId,
+        siteId: this.store.activeSiteId || null,
         includeLogs,
         includeCatalog: false,
         sections,
@@ -258,6 +295,8 @@ export class SubscriptionController {
     try {
       const payload = await this.store.ws.getState({
         subentryId: targetSubId,
+        siteId: this.store.activeSiteId || null,
+        resources: this.desiredResources(),
         includeLogs,
       });
       if (reqSeq < this.lastAppliedReqSeq) return;
@@ -367,6 +406,16 @@ export class SubscriptionController {
       system_devices: nextDevices,
       live: nextLive,
     };
+    if (this.bleSurveyDeltaListeners.size > 0) {
+      for (const listener of this.bleSurveyDeltaListeners) {
+        try {
+          listener(delta);
+        } catch {
+          // Isolate island subscriber errors from the shared WS stream.
+        }
+      }
+      return;
+    }
     this.store.host.requestUpdate();
   }
 
@@ -408,6 +457,8 @@ export class SubscriptionController {
   ): Pick<
     StudioStatePayload,
     | "studio_rev"
+    | "session"
+    | "subscribed_resources"
     | "system_info"
     | "locale_strings"
     | "has_security_pin"
@@ -425,6 +476,8 @@ export class SubscriptionController {
     | "internal_logs"
   > {
     const studioRev = incoming.studio_rev ?? prev?.studio_rev;
+    const session = incoming.session ?? prev?.session;
+    const subscribedResources = incoming.subscribed_resources ?? prev?.subscribed_resources;
     const systemInfo = incoming.system_info ?? prev?.system_info;
     const localeStrings = incoming.locale_strings ?? prev?.locale_strings;
     const hasSecurityPin = incoming.has_security_pin ?? prev?.has_security_pin;
@@ -440,6 +493,10 @@ export class SubscriptionController {
     const catalog = incoming.catalog ?? prev?.catalog;
     return {
       ...(studioRev !== undefined ? { studio_rev: studioRev } : {}),
+      ...(session !== undefined ? { session } : {}),
+      ...(subscribedResources !== undefined
+        ? { subscribed_resources: subscribedResources }
+        : {}),
       ...(systemInfo !== undefined ? { system_info: systemInfo } : {}),
       ...(localeStrings !== undefined ? { locale_strings: localeStrings } : {}),
       ...(hasSecurityPin !== undefined ? { has_security_pin: hasSecurityPin } : {}),
@@ -812,12 +869,12 @@ export class SubscriptionController {
       const keepPrevDevice = prev && prev.subentry_id === this.store.activeSubentryId;
       const sysMerged: StudioStatePayload = {
         ...(keepPrevDevice ? prev : incoming),
-        version: incoming.version,
-        system_config_rev: incoming.system_config_rev,
-        issues: incoming.issues,
-        ble_proxy_count: incoming.ble_proxy_count,
-        device_groups: incoming.device_groups,
-        system_config: incoming.system_config,
+        version: incoming.version ?? prev?.version ?? "",
+        system_config_rev: incoming.system_config_rev ?? prev?.system_config_rev ?? 0,
+        issues: incoming.issues ?? prev?.issues ?? [],
+        ble_proxy_count: incoming.ble_proxy_count ?? prev?.ble_proxy_count ?? 0,
+        device_groups: incoming.device_groups ?? prev?.device_groups ?? [],
+        system_config: incoming.system_config ?? prev?.system_config,
         ...systemFields,
         subentry_id: keepPrevDevice ? prev.subentry_id : "",
         title: keepPrevDevice ? prev.title : "",
@@ -883,14 +940,34 @@ export class SubscriptionController {
     const merged: StudioStatePayload = {
       ...(sameDeviceAsPrev && prev ? prev : {}),
       ...incoming,
+      title: incoming.title ?? (sameDeviceAsPrev ? prev?.title : undefined) ?? "",
       version: incoming.version ?? prev?.version ?? "",
       system_config_rev: incoming.system_config_rev ?? prev?.system_config_rev ?? 0,
+      device_config_rev:
+        incoming.device_config_rev ?? (sameDeviceAsPrev ? prev?.device_config_rev : undefined) ?? 0,
       issues: incoming.issues ?? prev?.issues ?? [],
       ble_proxy_count: incoming.ble_proxy_count ?? prev?.ble_proxy_count ?? 0,
       device_groups: incoming.device_groups ?? prev?.device_groups ?? [],
       system_config: incoming.system_config ?? prev?.system_config,
       capabilities: incoming.capabilities ?? (sameDeviceAsPrev ? prev?.capabilities : undefined) ?? {},
       config: incoming.config ?? (sameDeviceAsPrev ? prev?.config : undefined) ?? {},
+      esphome:
+        incoming.esphome ??
+        (sameDeviceAsPrev ? prev?.esphome : undefined) ??
+        { device: {}, sections: [] },
+      quick_actions:
+        incoming.quick_actions ?? (sameDeviceAsPrev ? prev?.quick_actions : undefined) ?? [],
+      speaker_volume:
+        incoming.speaker_volume !== undefined
+          ? incoming.speaker_volume
+          : sameDeviceAsPrev
+            ? (prev?.speaker_volume ?? null)
+            : null,
+      ...(incoming.links !== undefined
+        ? { links: incoming.links }
+        : sameDeviceAsPrev && prev?.links !== undefined
+          ? { links: prev.links }
+          : {}),
       ...systemFields,
       live: mergedLive,
       device_prefs:

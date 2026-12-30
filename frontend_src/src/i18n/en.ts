@@ -2163,6 +2163,16 @@ export const EN_STRINGS = {
   "shared.area_domain_media_player": "Speaker",
   "shortcuts.max_dock_error": "App Dock supports up to {max} shortcuts",
   "shortcuts.max_pinned_error": "Pinned app supports up to {max} shortcuts",
+
+  // Phase 6: Protocol rev / capability gating, RBAC session, and option labels
+  "protocol.requires_rev": "Requires firmware protocol v{rev}",
+  "protocol.requires_capability": "Requires firmware capability: {capability}",
+  "shell.site_selector": "Site",
+  "session.read_only_hint": "Read-only session — admin access required to make changes.",
+  "security.pin_policy_auto": "Auto (recommended)",
+  "security.pin_policy_allow": "Allow without PIN",
+  "security.pin_policy_require_pin": "Require PIN",
+  "security.pin_policy_block": "Block unlock & disarm",
 } as const;
 
 export type StudioTranslationKey = keyof typeof EN_STRINGS;

@@ -1,6 +1,18 @@
 // AUTO-GENERATED FROM protocol_v1.json + studio_contract.json BY tools/gen_studio_schema.py — DO NOT EDIT MANUALLY.
 
-export const STUDIO_REV = 90;
+export const STUDIO_REV = 91;
+export const PROTOCOL_REV = 1;
+export const MIN_PROTOCOL_REV = 1;
+
+export const PROTOCOL_CAP_BITS = {
+  "json_v1": 0,
+  "hkdf_pin": 1,
+  "icon_cache": 2,
+  "multi_touch": 3,
+  "camera_roi": 4,
+  "two_way_audio": 5,
+  "games": 6,
+} as const;
 
 export const PROTOCOL_LIMITS = {
   rpc_max_payload_bytes: 16384,
@@ -406,6 +418,25 @@ export const SHORTCUT_DOMAIN_ACTIONS: Readonly<Record<string, ReadonlyArray<stri
   "input_number": ["none"],
 };
 
+export interface GroupArchetypeCapabilitySpec {
+  readonly is_round?: boolean | null;
+  readonly has_imu?: boolean | null;
+  readonly has_battery?: boolean | null;
+  readonly has_ble_beacon?: boolean | null;
+  readonly is_roaming_device?: boolean | null;
+  readonly hw_jpeg?: boolean | null;
+  readonly default_hw_jpeg?: boolean;
+  readonly grid_cols?: number;
+  readonly grid_rows?: number;
+}
+
+export const GROUP_ARCHETYPE_CAPABILITIES: Readonly<Record<string, GroupArchetypeCapabilitySpec>> = {
+  "pocket_carry": {"is_round": true, "has_imu": true, "has_battery": true, "has_ble_beacon": true, "is_roaming_device": true, "hw_jpeg": false, "grid_cols": 2, "grid_rows": 3},
+  "handhelds": {"is_round": false, "has_imu": null, "has_battery": true, "has_ble_beacon": true, "is_roaming_device": true, "hw_jpeg": null, "default_hw_jpeg": true, "grid_cols": 2, "grid_rows": 3},
+  "wearables": {"is_round": false, "has_imu": true, "has_battery": true, "has_ble_beacon": true, "is_roaming_device": true, "hw_jpeg": false, "grid_cols": 2, "grid_rows": 3},
+  "wall_panels": {"is_round": false, "has_imu": false, "has_battery": false, "has_ble_beacon": true, "is_roaming_device": false, "hw_jpeg": true, "grid_cols": 3, "grid_rows": 3},
+};
+
 export interface WorldClockZoneItem {
   iana: string;
   label: string;
@@ -477,6 +508,8 @@ export interface DevicePrefSpecItem {
   step: number | null;
   unit: string;
   capability: string;
+  min_protocol_rev?: number;
+  required_cap?: string;
 }
 
 export const DEVICE_PREF_SPECS_CATALOG: ReadonlyArray<DevicePrefSpecItem> = [

@@ -12,12 +12,11 @@ interface GuardrailEntry {
 }
 
 interface GuardrailMod {
+  checkStudioCssTokens(item: GuardrailEntry, errors: string[]): void;
   checkInlineStyles(item: GuardrailEntry, errors: string[]): void;
-  checkDuplicateCfgIds(entries: GuardrailEntry[], errors: string[]): void;
   checkSettingsRowDescIds(item: GuardrailEntry, errors: string[]): void;
   checkDecorativeHaIcons(item: GuardrailEntry, errors: string[]): void;
   checkReducedMotionSmoothScroll(item: GuardrailEntry, errors: string[]): void;
-  checkModalLifecycleParity(storeText: string, routingText: string, errors: string[]): void;
   checkSelectEmptyOptionUsage(item: GuardrailEntry, errors: string[]): void;
   checkDialogLivePoliteRegions(item: GuardrailEntry, errors: string[]): void;
   checkStudioContractLimits(entries: GuardrailEntry[], errors: string[]): void;
@@ -86,6 +85,20 @@ describe("Studio build guardrails ([STUDIO INLINE STYLES], HS-23)", () => {
       "must reject style = ${arbitraryFn()}",
     );
 
+    // 6. Audit finding #8: non-token tail after interpolation, bracket `.style[...]`, and `setAttribute("style", ...)`
+    assert.ok(
+      runCheck('const tpl = html`<div style="--x: ${val}; color: red"></div>`;').length > 0,
+      'must reject style="--x: ${val}; color: red"',
+    );
+    assert.ok(
+      runCheck('el.style["color"] = "red";').length > 0,
+      'must reject el.style["color"] = "red"',
+    );
+    assert.ok(
+      runCheck('el.setAttribute("style", "color: red");').length > 0,
+      'must reject el.setAttribute("style", "color: red")',
+    );
+
     // Valid token-only custom-property styles pass cleanly
     assert.deepEqual(
       runCheck(`
@@ -102,53 +115,36 @@ describe("Studio build guardrails ([STUDIO INLINE STYLES], HS-23)", () => {
     );
   });
 
-  it("enforces Wave 3 static guardrails (C1, C3, C4, H9, M14, L6)", async () => {
+  it("enforces AST-based static guardrails (CSS tokens, row desc IDs, a11y, reduced motion, selects, dialogs, contract limits)", async () => {
     const modPath = "../../build/guardrails.mjs";
     const g = (await import(modPath)) as GuardrailMod;
 
-    // (a) Duplicate cfg-* IDs between src/views/ and src/components/dialogs/ (C4)
-    const dupErrors: string[] = [];
-    g.checkDuplicateCfgIds(
-      [
-        {
-          label: "frontend_src/src/views/device-interface-view.ts",
-          relFromFrontend: "src/views/device-interface-view.ts",
-          text: 'const id = "cfg-time_format";',
-        },
-        {
-          label: "frontend_src/src/components/dialogs/app-config.ts",
-          relFromFrontend: "src/components/dialogs/app-config.ts",
-          text: 'const id = "cfg-time_format"; renderPrefControlRow(store, pref);',
-        },
-      ],
-      dupErrors,
+    // (a) AST CSS token check ([STUDIO TOKENS]): rejects raw font-size inside css`...`, ignores regular strings/comments
+    const tokErr: string[] = [];
+    g.checkStudioCssTokens(
+      {
+        label: "frontend_src/src/styles/synthetic.ts",
+        relFromFrontend: "src/styles/synthetic.ts",
+        text: 'const s = css`.bad { font-size: 14px; }`;',
+      },
+      tokErr,
     );
-    assert.ok(
-      dupErrors.some((e) => e.includes("[STUDIO DUPLICATE IDS]") && e.includes("cfg-time_format")),
-      "must reject duplicate cfg-* ID shared between views and dialogs",
-    );
-    assert.ok(
-      dupErrors.some((e) => e.includes("renderPrefControlRow")),
-      "must reject renderPrefControlRow without idPrefix inside dialogs",
-    );
+    assert.equal(tokErr.length, 1);
+    assert.match(tokErr[0]!, /STUDIO TOKENS/);
 
-    const dupClean: string[] = [];
-    g.checkDuplicateCfgIds(
-      [
-        {
-          label: "frontend_src/src/views/device-interface-view.ts",
-          relFromFrontend: "src/views/device-interface-view.ts",
-          text: 'const id = "cfg-time_format";',
-        },
-        {
-          label: "frontend_src/src/components/dialogs/app-config.ts",
-          relFromFrontend: "src/components/dialogs/app-config.ts",
-          text: 'const id = "cfg-modal-time_format"; renderPrefControlRow(store, pref, { idPrefix: "cfg-modal-" });',
-        },
-      ],
-      dupClean,
+    const tokOk: string[] = [];
+    g.checkStudioCssTokens(
+      {
+        label: "frontend_src/src/styles/synthetic.ts",
+        relFromFrontend: "src/styles/synthetic.ts",
+        text: `
+          const note = "font-size: 14px; in a plain string is ignored";
+          const s = css\`:host { font-size: var(--studio-fs-body); } button { font-size: inherit; }\`;
+        `,
+      },
+      tokOk,
     );
-    assert.deepEqual(dupClean, []);
+    assert.deepEqual(tokOk, []);
 
     // (b) renderSettingsRow with labelHtml + description without descId/id/forId/scopeKey (C4)
     const rowErr: string[] = [];
@@ -230,56 +226,6 @@ describe("Studio build guardrails ([STUDIO INLINE STYLES], HS-23)", () => {
     );
     assert.deepEqual(smoothOk, []);
 
-    // (e) Modal lifecycle parity between hasOpenModal, onActiveDeviceChangedOp, and hostDisconnected() (C1)
-    const modalErr: string[] = [];
-    g.checkModalLifecycleParity(
-      `
-        class StudioStore {
-          get hasOpenModal(): boolean {
-            return Boolean(this.confirmModal.open || this.orphanModal.open);
-          }
-          hostDisconnected(): void {
-            this.confirmModal = empty();
-          }
-        }
-      `,
-      `
-        export function onActiveDeviceChangedOp(store) {
-          store.confirmModal = empty();
-        }
-      `,
-      modalErr,
-    );
-    assert.equal(modalErr.length, 2);
-    assert.ok(modalErr.some((e) => e.includes("orphanModal") && e.includes("hostDisconnected")));
-    assert.ok(modalErr.some((e) => e.includes("orphanModal") && e.includes("onActiveDeviceChangedOp")));
-
-    const modalOk: string[] = [];
-    g.checkModalLifecycleParity(
-      `
-        class StudioStore {
-          get hasOpenModal(): boolean {
-            return Boolean(this.confirmModal.open || this.addBleModal.open);
-          }
-          hostDisconnected(): void {
-            this.confirmModal = empty();
-            this.addBleModal = empty();
-          }
-        }
-      `,
-      `
-        function clearTransientRouteState(store) {
-          store.addBleModal = empty();
-        }
-        export function onActiveDeviceChangedOp(store) {
-          store.confirmModal = empty();
-          clearTransientRouteState(store, false);
-        }
-      `,
-      modalOk,
-    );
-    assert.deepEqual(modalOk, []);
-
     // (f) Forbid emptyOptionLabel: ... ? undefined : ... on renderSelectRow / renderSelectOptions (H9)
     const selErr: string[] = [];
     g.checkSelectEmptyOptionUsage(
@@ -309,12 +255,12 @@ describe("Studio build guardrails ([STUDIO INLINE STYLES], HS-23)", () => {
     );
     assert.deepEqual(selOk, []);
 
-    // (g) Require [data-dialog-live-polite] inside open <dialog class="studio-dialog"> (C3)
+    // (g) Require [data-dialog-live-polite] inside open <dialog class="studio-dialog"> (C3, immune to => in attrs)
     const dlgErr: string[] = [];
     g.checkDialogLivePoliteRegions(
       {
         label: "synthetic.ts",
-        text: 'return html`<dialog id="m" class="studio-dialog"><div class="dialog-body">Hi</div></dialog>`;',
+        text: 'return html`<dialog id="m" @cancel=${() => close()} class="studio-dialog"><div class="dialog-body">Hi</div></dialog>`;',
       },
       dlgErr,
     );
@@ -344,13 +290,12 @@ describe("Studio build guardrails ([STUDIO INLINE STYLES], HS-23)", () => {
           text: `
             const MAX_PINNED_ITEMS = 96;
             const tpl = html\`<input maxlength="64" />\`;
-            const cams = visibleCameras.slice(0, 4);
           `,
         },
       ],
       limErr,
     );
-    assert.equal(limErr.length, 3);
+    assert.equal(limErr.length, 2);
     assert.ok(limErr.every((e) => e.includes("[STUDIO CONTRACT LIMITS]")));
 
     const limOk: string[] = [];

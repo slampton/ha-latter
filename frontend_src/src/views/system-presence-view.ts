@@ -5,9 +5,18 @@
 
 import { guard } from "lit/directives/guard.js";
 import { renderCard, renderRangeRow, renderSettingsRow } from "../components/controls.js";
+import { StudioIslandElement } from "../components/islands/studio-island-base.js";
 import { STUDIO_LIMITS } from "../constants.js";
 import { focusSafe, html, live, nothing, repeat, type TemplateResult } from "../lib/lit.js";
 import type { StudioStore } from "../state/store.js";
+import { ISLAND_BASE_STYLES } from "../styles/island-base.js";
+import {
+  CARD_STYLES,
+  CONTROL_STYLES,
+  DATA_STYLES,
+  FORCED_COLORS_STYLES,
+  LAYOUT_STYLES,
+} from "../styles/tokens.js";
 import type {
   AreaClimateSensorChoice,
   AreaIlluminanceSensorChoice,
@@ -441,6 +450,7 @@ export function renderSystemPresenceView(store: StudioStore): TemplateResult {
             ${sig?.has_signature
               ? html`<button
                   type="button"
+                  ?disabled=${!store.can("presence.write")}
                   aria-label=${store.t("presence_sys.clear_signature_aria", {
                     area: areaName,
                   })}
@@ -514,6 +524,7 @@ export function renderSystemPresenceView(store: StudioStore): TemplateResult {
                 : undefined,
               control: html`<select
                 aria-label=${store.t("presence_sys.presence_mode_aria", { area: areaName })}
+                ?disabled=${!store.can("presence.write")}
                 .value=${live(curMode)}
                 @change=${(ev: Event) =>
                   void store.groups.setAreaFusion(areaId, {
@@ -1120,7 +1131,7 @@ export function renderSystemPresenceView(store: StudioStore): TemplateResult {
       headerActions: hasAnyLuxSensor
         ? html`<button
             type="button"
-            ?disabled=${store.groups.isCalibratingIlluminance()}
+            ?disabled=${!store.can("presence.write") || store.groups.isCalibratingIlluminance()}
             class="btn btn-secondary btn-compact"
             @click=${() => void store.groups.calibrateAreaIlluminance()}
           >
@@ -1339,7 +1350,8 @@ export function renderSystemPresenceView(store: StudioStore): TemplateResult {
                         <button
                           id="btn-capture-area-signature"
                           type="button"
-                          ?disabled=${!activeSurveyDev ||
+                          ?disabled=${!store.can("presence.write") ||
+                          !activeSurveyDev ||
                           !targetAreaId ||
                           store.isCommandPending("capture_ble_area_signature")}
                           @click=${() =>
@@ -1460,6 +1472,7 @@ export function renderSystemPresenceView(store: StudioStore): TemplateResult {
                                         <div class="input-action-row">
                                           <button
                                             type="button"
+                                            ?disabled=${!store.can("presence.write")}
                                             aria-label=${store.t("presence_sys.minus_one_db_aria", {
                                               proxy: scannerBadge,
                                             })}
@@ -1474,6 +1487,7 @@ export function renderSystemPresenceView(store: StudioStore): TemplateResult {
                                           </button>
                                           <button
                                             type="button"
+                                            ?disabled=${!store.can("presence.write")}
                                             aria-label=${store.t("presence_sys.plus_one_db_aria", {
                                               proxy: scannerBadge,
                                             })}
@@ -1488,6 +1502,7 @@ export function renderSystemPresenceView(store: StudioStore): TemplateResult {
                                           </button>
                                           <button
                                             type="button"
+                                            ?disabled=${!store.can("presence.write")}
                                             aria-label=${store.t("presence_sys.reset_trim_aria", {
                                               proxy: scannerBadge,
                                             })}
@@ -1731,4 +1746,57 @@ export function renderSystemPresenceView(store: StudioStore): TemplateResult {
       </div>
     </div>
   </section>`;
+}
+
+/**
+ * Lazy-Loaded Encapsulated BLE & Area Presence View Island (`<latter-system-presence-view>`, `D-111`).
+ *
+ * Subscribes directly to the store's 4 Hz BLE survey delta channel so live RSSI updates
+ * re-render ONLY this island with zero root `<latter-studio>` renders.
+ */
+export class LatterSystemPresenceView extends StudioIslandElement {
+  static override styles = [
+    ISLAND_BASE_STYLES,
+    LAYOUT_STYLES,
+    CARD_STYLES,
+    CONTROL_STYLES,
+    DATA_STYLES,
+    FORCED_COLORS_STYLES,
+  ];
+
+  private bleDeltaUnsub: (() => void) | null = null;
+
+  protected override onStoreBound(store: StudioStore | null): void {
+    this.bleDeltaUnsub?.();
+    this.bleDeltaUnsub = null;
+    if (!store || !this.isConnected) return;
+    this.bleDeltaUnsub = store.subscribeBleSurveyDelta(() => {
+      this.requestUpdate();
+    });
+  }
+
+  override disconnectedCallback(): void {
+    this.bleDeltaUnsub?.();
+    this.bleDeltaUnsub = null;
+    super.disconnectedCallback();
+  }
+
+  protected override firstUpdated(): void {
+    if (this.store?.pendingScrollCardId) {
+      this.store.host.requestUpdate();
+    }
+  }
+
+  protected override render(): TemplateResult | typeof nothing {
+    const s = this.store;
+    if (!s) return nothing;
+    return renderSystemPresenceView(s);
+  }
+}
+
+if (
+  typeof customElements !== "undefined" &&
+  !customElements.get("latter-system-presence-view")
+) {
+  customElements.define("latter-system-presence-view", LatterSystemPresenceView);
 }

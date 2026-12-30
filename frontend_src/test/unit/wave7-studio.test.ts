@@ -9,14 +9,16 @@
 
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { renderRangeControl } from "../../src/components/controls/rows.js";
 import {
-  focusSafe,
+  RangeDragSafeDirective,
+  RangeReadoutSafeDirective,
+  renderRangeControl,
+} from "../../src/components/controls/rows.js";
+import {
+  FocusSafeDirective,
   noChange,
   PartType,
   repeat,
-  type DirectiveClass,
-  type DirectiveResult,
   type Part,
   type PartInfo,
   type PropertyPart,
@@ -154,17 +156,21 @@ describe("Wave 7 Studio unit tests", () => {
       },
       callWS: async <T = unknown>() => makePayload() as T,
     };
-    store.setHass(hass);
     store.currentScope = "system";
     store.currentViewId = "area_tracking";
     store.bleLiveStreamActive = true;
     store.bleSurveySubentryId = "";
     store.deviceSelected = false;
+    store.setHass(hass);
 
     // Initial subscribe before any payload arrives has no survey_subentry_id yet.
     await store.ensureSubscription();
     assert.equal(subscribeMessages.length, 1);
     assert.equal(subscribeMessages[0]?.["survey_subentry_id"], undefined);
+    assert.ok(
+      Array.isArray(subscribeMessages[0]?.["resources"]) &&
+        (subscribeMessages[0]?.["resources"] as string[]).includes("presence"),
+    );
 
     // First payload resolves bleSurveySubentryId -> ingestPayload reconciles desired subscription.
     store.ingestPayload(makePayload({ subentry_id: "sub-1" }), false);
@@ -291,13 +297,8 @@ describe("Wave 7 Studio unit tests", () => {
   });
 
   it("FocusSafeDirective syncs via host.requestUpdate() once on blur and repeat() avoids __dup_ collisions", () => {
-    // 1. FocusSafeDirective blur sync
-    const res = focusSafe("initial") as DirectiveResult<DirectiveClass> & {
-      _$litDirective$: new (partInfo: PartInfo) => {
-        update(part: Part, props: [unknown]): unknown;
-      };
-    };
-    const inst = new res._$litDirective$({ type: PartType.PROPERTY, name: "value" } as PartInfo);
+    // 1. FocusSafeDirective blur sync (tested via public exported class, zero Lit internals)
+    const inst = new FocusSafeDirective({ type: PartType.PROPERTY, name: "value" } as PartInfo);
 
     let blurHandler: (() => void) | null = null;
     let listenerOpts: AddEventListenerOptions | undefined;
@@ -384,16 +385,6 @@ describe("Wave 7 Studio unit tests", () => {
     }) as { values?: readonly unknown[] };
 
     const vals = tpl.values ?? [];
-    const readoutDir = vals[0] as DirectiveResult<DirectiveClass> & {
-      _$litDirective$: new (partInfo: PartInfo) => {
-        update(part: PropertyPart, props: [string]): unknown;
-      };
-    };
-    const rangeDir = vals[9] as DirectiveResult<DirectiveClass> & {
-      _$litDirective$: new (partInfo: PartInfo) => {
-        update(part: PropertyPart, props: [string]): unknown;
-      };
-    };
     const handlePointerDown = vals[10] as (ev: { currentTarget: unknown }) => void;
     const handleLiveInput = vals[15] as (ev: { currentTarget: unknown }) => void;
     const handleCommit = vals[16] as (ev: { currentTarget: unknown }) => void;
@@ -402,11 +393,11 @@ describe("Wave 7 Studio unit tests", () => {
     assert.equal(typeof handleLiveInput, "function");
     assert.equal(typeof handleCommit, "function");
 
-    const readoutInst = new readoutDir._$litDirective$({
+    const readoutInst = new RangeReadoutSafeDirective({
       type: PartType.PROPERTY,
       name: "textContent",
     } as PartInfo);
-    const rangeInst = new rangeDir._$litDirective$({
+    const rangeInst = new RangeDragSafeDirective({
       type: PartType.PROPERTY,
       name: "value",
     } as PartInfo);

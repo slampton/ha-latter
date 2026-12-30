@@ -48,11 +48,14 @@ from .state_gates import (
     ActorContext,
     Authorizer,
     CommandPolicy,
+    ResourceSubscriptionSpec,
     Scope,
     TargetNotAllowed,
     UnknownStudioCommand,
     actor_allows_site,
+    compute_actor_permissions,
     normalize_actor_site_scope,
+    parse_subscription_resources,
 )
 
 _SITE_SCOPED_FANOUT_COMMANDS: Final[frozenset[str]] = frozenset(
@@ -86,11 +89,22 @@ def _effective_query_site_filter(
     raw_param_site = str(params.get("site_id") or "").strip().lower()
     if raw_param_site and raw_param_site != "*":
         return normalize_site_id(raw_param_site)
+    spec = params.get("resource_spec")
+    if isinstance(spec, ResourceSubscriptionSpec) and spec.site_id:
+        return normalize_site_id(spec.site_id)
     return None if actor_site == "*" else actor_site
 
 
 def _query_requests_logs(qname: str, eff_params: Mapping[str, Any]) -> bool:
     """Return True when a Studio read query requests admin-only audit/system logs."""
+    if qname == "resource_snapshot":
+        spec = eff_params.get("resource_spec")
+        if isinstance(spec, ResourceSubscriptionSpec):
+            return spec.include_logs
+        raw_res = eff_params.get("resources")
+        if isinstance(raw_res, Collection) and not isinstance(raw_res, (str, bytes)):
+            return any(str(r or "").strip() == "logs" for r in raw_res)
+        return False
     if qname not in ("studio_state", "studio_partial_state", "system"):
         return False
     if bool(eff_params.get("include_logs", False)):
@@ -104,6 +118,49 @@ def _query_requests_logs(qname: str, eff_params: Mapping[str, Any]) -> bool:
                 str(s or "").strip() in _LOG_QUERY_SECTIONS for s in raw_sections
             )
     return False
+
+
+def build_actor_session(
+    hass: HomeAssistant,
+    actor: ActorContext,
+    authorizer: Authorizer | None = None,
+    *,
+    active_site_id: str | None = None,
+) -> dict[str, Any]:
+    """Build the Studio `session` metadata payload (`role`, `permissions`, `sites`)."""
+    site_ids: list[str] = []
+    if actor_allows_site(actor, DEFAULT_SITE_ID):
+        site_ids.append(DEFAULT_SITE_ID)
+    for coord in iter_coordinators(hass):
+        sid = _target_site_for_coordinator(coord)
+        if sid not in site_ids and actor_allows_site(actor, sid):
+            site_ids.append(sid)
+    actor_site = normalize_actor_site_scope(actor)
+    if actor_site != "*" and actor_site not in site_ids:
+        site_ids.append(actor_site)
+    if not site_ids:
+        site_ids.append(DEFAULT_SITE_ID)
+
+    eff_active = active_site_id or (
+        DEFAULT_SITE_ID if actor_site == "*" else actor_site
+    )
+    if eff_active not in site_ids:
+        eff_active = site_ids[0]
+
+    sites = [
+        {
+            "id": sid,
+            "name": "Primary" if sid == DEFAULT_SITE_ID else sid.replace("_", " ").title(),
+            "is_default": sid == DEFAULT_SITE_ID,
+        }
+        for sid in site_ids
+    ]
+    return {
+        "role": actor.role,
+        "permissions": compute_actor_permissions(actor, authorizer),
+        "sites": sites,
+        "active_site_id": eff_active,
+    }
 
 
 def _target_site_for_coordinator(coordinator: LatterCoordinator | None) -> str:
@@ -431,6 +488,9 @@ class QueryBus:
             return raw_coord
         if raw_coord is not None and hasattr(raw_coord, "subentry_id"):
             return raw_coord  # type: ignore[no-any-return]
+        spec = params.get("resource_spec")
+        if isinstance(spec, ResourceSubscriptionSpec) and spec.device_subentry_id:
+            return resolve_target_coordinator(self._hass, spec.device_subentry_id)
         return resolve_target_coordinator(self._hass, params.get("subentry_id"))
 
     def _query_devices(
@@ -531,6 +591,7 @@ class QueryBus:
         target: LatterCoordinator | None,
         scoped_coords: list[LatterCoordinator],
         audit_site_id: str | None,
+        actor: ActorContext,
     ) -> dict[str, Any]:
         sys_override = params.get("system_section_override")
         if sys_override is None and audit_site_id is not None:
@@ -545,7 +606,7 @@ class QueryBus:
                 survey_subentry_id=params.get("survey_subentry_id", ""),
                 audit_site_id=audit_site_id,
             )
-        return build_studio_state_payload(
+        payload = build_studio_state_payload(
             self._hass,
             target,
             include_catalog=bool(params.get("include_catalog", True)),
@@ -558,6 +619,94 @@ class QueryBus:
             catalog_override=params.get("catalog_override"),
             survey_subentry_id=params.get("survey_subentry_id", ""),
         )
+        payload["session"] = build_actor_session(
+            self._hass, actor, self._authorizer, active_site_id=audit_site_id
+        )
+        return payload
+
+    def _query_resource_snapshot(
+        self,
+        params: Mapping[str, Any],
+        target: LatterCoordinator | None,
+        scoped_coords: list[LatterCoordinator],
+        audit_site_id: str | None,
+        actor: ActorContext,
+    ) -> dict[str, Any]:
+        raw_spec = params.get("resource_spec")
+        if isinstance(raw_spec, ResourceSubscriptionSpec):
+            spec = raw_spec
+        else:
+            try:
+                spec = parse_subscription_resources(
+                    params.get("resources"),
+                    fallback_subentry_id=params.get("subentry_id"),
+                    fallback_site_id=params.get("site_id"),
+                )
+            except ValueError as err:
+                raise StudioCommandError("invalid_format", str(err)) from err
+
+        eff_target = (
+            target
+            if spec.device_subentry_id is not None
+            else None
+        )
+        skip_sections: set[str] = set()
+        if not bool(params.get("include_locale", True)):
+            skip_sections.add("locale_strings")
+        if not spec.include_discovered:
+            skip_sections.update(
+                {
+                    "discovered_latter_devices",
+                    "ignored_latter_devices",
+                    "discovered_ble_devices",
+                }
+            )
+        if not spec.include_groups:
+            skip_sections.add("system_controls")
+        if not spec.include_presence:
+            skip_sections.add("ble_area_signatures")
+            if eff_target is None and not spec.include_system:
+                skip_sections.add("area_presence_grid")
+        if not spec.include_photos:
+            skip_sections.add("photo_collections")
+        if eff_target is None:
+            skip_sections.update(
+                {"capabilities", "config", "device_prefs", "device_photo_previews"}
+            )
+
+        survey_sub_id = (
+            str(params.get("survey_subentry_id") or "").strip()
+            if spec.include_presence
+            else ""
+        )
+        if params.get("survey_subentry_id") is None and spec.include_presence:
+            survey_sub_id_arg: str | None = None
+        else:
+            survey_sub_id_arg = survey_sub_id
+
+        sys_section = build_system_section(
+            self._hass,
+            eff_target.subentry_id if eff_target is not None else "",
+            all_coords=scoped_coords,
+            include_logs=spec.include_logs,
+            skip_sections=skip_sections,
+            survey_subentry_id=survey_sub_id_arg,
+            audit_site_id=audit_site_id,
+        )
+        payload = build_studio_state_payload(
+            self._hass,
+            eff_target,
+            include_catalog=bool(params.get("include_catalog", False)),
+            include_logs=spec.include_logs,
+            skip_sections=skip_sections,
+            system_section_override=sys_section,
+            survey_subentry_id=survey_sub_id_arg,
+        )
+        payload["subscribed_resources"] = list(spec.resources)
+        payload["session"] = build_actor_session(
+            self._hass, actor, self._authorizer, active_site_id=audit_site_id
+        )
+        return payload
 
     def _dispatch_read(
         self,
@@ -572,7 +721,10 @@ class QueryBus:
         )
         handlers: dict[str, Callable[[], dict[str, Any]]] = {
             "studio_state": lambda: self._query_studio_state(
-                params, target, scoped_coords, audit_site_id
+                params, target, scoped_coords, audit_site_id, actor
+            ),
+            "resource_snapshot": lambda: self._query_resource_snapshot(
+                params, target, scoped_coords, audit_site_id, actor
             ),
             "studio_partial_state": lambda: build_partial_studio_state_payload(
                 self._hass,
@@ -646,6 +798,13 @@ class QueryBus:
                 survey_site = _target_site_for_coordinator(survey_coord)
                 if survey_site not in target_sites:
                     target_sites.append(survey_site)
+        spec = eff_params.get("resource_spec")
+        if (
+            isinstance(spec, ResourceSubscriptionSpec)
+            and spec.site_id
+            and spec.site_id not in target_sites
+        ):
+            target_sites.append(spec.site_id)
         raw_site = str(eff_params.get("site_id") or "").strip()
         if raw_site and raw_site not in target_sites:
             target_sites.append(raw_site)
@@ -660,8 +819,20 @@ class QueryBus:
     ) -> dict[str, Any]:
         """Authorize and execute a typed Studio read query."""
         qname = str(query_name or "").strip()
-        eff_params = params if params is not None else {}
+        eff_params: Mapping[str, Any] = params if params is not None else {}
         eff_actor = actor if actor is not None else DEFAULT_STUDIO_ACTOR
+        if qname == "resource_snapshot" and not isinstance(
+            eff_params.get("resource_spec"), ResourceSubscriptionSpec
+        ):
+            try:
+                parsed_spec = parse_subscription_resources(
+                    eff_params.get("resources"),
+                    fallback_subentry_id=eff_params.get("subentry_id"),
+                    fallback_site_id=eff_params.get("site_id"),
+                )
+            except ValueError as err:
+                raise StudioCommandError("invalid_format", str(err)) from err
+            eff_params = {**eff_params, "resource_spec": parsed_spec}
         target = self._resolve_target(eff_params)
         target_sites = self._resolve_query_target_sites(eff_params, target)
         try:
@@ -743,6 +914,7 @@ def get_query_bus(hass: HomeAssistant) -> QueryBus:
 __all__ = [
     "CommandBus",
     "QueryBus",
+    "build_actor_session",
     "create_studio_buses",
     "get_command_bus",
     "get_query_bus",

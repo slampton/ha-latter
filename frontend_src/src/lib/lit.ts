@@ -110,7 +110,7 @@ export function isActivelyFocusedTextControl(el: Element | null | undefined): bo
   return typeof document !== "undefined" && document.activeElement === el;
 }
 
-class FocusSafeDirective extends Directive {
+export class FocusSafeDirective extends Directive {
   private _initialized = false;
   private _blurPending = false;
 

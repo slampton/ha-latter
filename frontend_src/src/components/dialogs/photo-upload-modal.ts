@@ -7,7 +7,7 @@
 
 import { STUDIO_LIMITS } from "../../constants.js";
 import { focusSafe, html, live, nothing, repeat, type TemplateResult } from "../../lib/lit.js";
-import { isPhotoUploaded, registerPhotoImageEvictor } from "../../state/photo-ops.js";
+import { isPhotoUploaded } from "../../state/photo-ops.js";
 import type { StudioStore } from "../../state/store.js";
 import type { CropPreviewAspect, PhotoCrop } from "../../types.js";
 import {
@@ -126,11 +126,6 @@ export function clearLoadedPhotoImages(): void {
 export function getLoadedPhotoImageCacheSize(): number {
   return loadedImageCache.size;
 }
-
-registerPhotoImageEvictor({
-  evict: evictLoadedPhotoImage,
-  clear: clearLoadedPhotoImages,
-});
 
 function notifyPreviewListeners(entry: CachedPhotoPreview): void {
   const callbacks = Array.from(entry.listeners);

@@ -106,9 +106,23 @@ class AutoDescribeDirective extends Directive {
     const apply = (): boolean => {
       const target =
         container.querySelector(
-          "input:not([type='hidden']), select, textarea, [role='combobox']",
+          "input:not([type='hidden']), select, textarea, [role='combobox'], latter-entity-combobox, latter-sortable-list",
         ) ?? container.querySelector("[role='group'], button:not([tabindex='-1'])");
       if (!target) return false;
+      const tag = target.tagName.toLowerCase();
+      if (tag === "latter-entity-combobox" || tag === "latter-sortable-list") {
+        const rootNode = typeof container.getRootNode === "function" ? container.getRootNode() : null;
+        const descEl =
+          rootNode && typeof (rootNode as ShadowRoot).getElementById === "function"
+            ? (rootNode as ShadowRoot).getElementById(descId)
+            : null;
+        const descText = (descEl?.textContent || "").replace(/\s+/g, " ").trim();
+        (target as unknown as { descriptionText?: string }).descriptionText = descText;
+        this.wiredContainer = container;
+        this.wiredTarget = target;
+        this.wiredDescId = descId;
+        return true;
+      }
       const existingAttr = target.getAttribute("aria-describedby");
       if (!existingAttr) {
         target.setAttribute("aria-describedby", descId);

@@ -739,9 +739,9 @@ export function renderShortcutDialog(store: StudioStore): TemplateResult {
                 </select>
               </div>
               <div class="stacked-field">
-                <label for="shortcut-entity-select">
+                <span class="field-label">
                   ${store.t("dialogs.shortcut_entity_label")}
-                </label>
+                </span>
                 ${renderEntityCombobox({
                   id: "shortcut-entity-select",
                   value: scModal.entityTarget,

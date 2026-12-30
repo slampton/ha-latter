@@ -16,9 +16,7 @@ import {
   HOME_CATEGORIES_CATALOG,
   TOOLS_ITEMS_CATALOG,
 } from "../../constants.js";
-import {
-  CALENDAR_LOOKAHEAD_OPTIONS,
-} from "../../i18n/index.js";
+import { CALENDAR_LOOKAHEAD_VALUES } from "../../i18n/index.js";
 import { html, nothing, type TemplateResult } from "../../lib/lit.js";
 import {
   isCatalogItemSupported,
@@ -41,8 +39,17 @@ import {
   renderSettingsRow,
   renderSwitchRow,
 } from "../controls.js";
-import { renderPinnedGridEditor } from "./pinned-grid-editor.js";
 import { commitPendingWorldClock, renderTimeAppConfigBody } from "./world-clocks.js";
+
+let pinnedGridChunkRequested = false;
+
+function ensurePinnedGridIsland(): void {
+  if (pinnedGridChunkRequested) return;
+  pinnedGridChunkRequested = true;
+  void import("../islands/latter-pinned-grid-editor.js").catch(() => {
+    pinnedGridChunkRequested = false;
+  });
+}
 
 export function buildOrderedPillItems(
   catalog: ReadonlyArray<CatalogItem>,
@@ -140,7 +147,8 @@ export function renderAppConfigModalBody(store: StudioStore): TemplateResult | t
 
   if (app === "pinned") {
     donePrimary = false;
-    body = renderPinnedGridEditor(store);
+    ensurePinnedGridIsland();
+    body = html`<latter-pinned-grid-editor .store=${store}></latter-pinned-grid-editor>`;
   } else if (app === "home_hub") {
     const enabledHomeCats = store.entity.getEnabledHomeCategories();
     const pillItems = buildOrderedPillItems(HOME_CATEGORIES_CATALOG, enabledHomeCats, caps);
@@ -623,10 +631,10 @@ export function renderAppConfigModalBody(store: StudioStore): TemplateResult | t
         label: store.t("dialogs.calendar_lookahead_label"),
         description: store.t("dialogs.calendar_lookahead_desc"),
         value: String(lookaheadDays),
-        rawOptions: CALENDAR_LOOKAHEAD_OPTIONS.map((o) => ({
-          value: String(o.value),
+        rawOptions: CALENDAR_LOOKAHEAD_VALUES.map((days) => ({
+          value: String(days),
           label: store.t("dev_display.cal_days", {
-            days: fmtNumber(o.value, store.hass, 0),
+            days: fmtNumber(days, store.hass, 0),
           }),
         })),
         onChange: (val) =>

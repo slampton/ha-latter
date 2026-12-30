@@ -1,5 +1,5 @@
 /**
- * Rich, Zero-PII `STUDIO_REV = 86` Multi-Device Hub Fixture Builder for Playwright E2E.
+ * Rich, Zero-PII `STUDIO_REV = 91` Multi-Device Hub Fixture Builder for Playwright E2E.
  *
  * Derives `device_prefs` directly from `DEVICE_PREF_SPECS_CATALOG` + `isCatalogItemSupported`
  * so E2E fixtures stay 100% aligned with `protocol/latter_v1.json` across P4 & S3 archetypes.
@@ -24,6 +24,7 @@ import type {
   PhotoCollection,
   PhotoItem,
   ShortcutItem,
+  StudioSessionInfo,
   StudioStatePayload,
   SystemConfig,
   SystemDeviceEntry,
@@ -45,6 +46,7 @@ export interface MockDeviceRecord {
 export interface MockHubState {
   studioRev: number;
   systemConfigRev: number;
+  session: StudioSessionInfo;
   systemConfig: SystemConfig;
   hasSecurityPin: boolean;
   devices: Record<string, MockDeviceRecord>;
@@ -445,6 +447,24 @@ export function createDefaultMockHubState(): MockHubState {
   return {
     studioRev: STUDIO_REV,
     systemConfigRev: 5,
+    session: {
+      role: "admin",
+      permissions: [
+        "system.read",
+        "logs.read",
+        "backup.manage",
+        "devices.operate",
+        "system.write",
+        "devices.write",
+        "groups.write",
+        "presence.write",
+        "photos.write",
+        "intercom.test",
+        "security.admin",
+      ],
+      sites: [{ id: "primary", name: "Primary", is_default: true }],
+      active_site_id: "primary",
+    },
     hasSecurityPin: true,
     deviceOrder: ["sub_desk", "sub_pocket", "sub_wrist", "sub_phone_alex"],
     devices,

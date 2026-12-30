@@ -72,7 +72,7 @@ class TestLiveConditionalRows(unittest.TestCase):
             cmds,
             r"async_track_state_change_event\(\s*hass,\s*entity_ids,\s*_entity_changed\s*\)",
         )
-        self.assertIn("_track_device_states()", cmds)
+        self.assertIn("_rebind_subscribed_entity_states(", cmds)
 
 
 @unittest.skipUnless(NODE, "node is not installed")
@@ -551,15 +551,13 @@ async def test_studio_ws_get_state_and_subscribe_catalog_diet(
     assert initial_events
     assert "catalog" in initial_events[0]["event"]
 
-    # Subsequent coordinator notify omits catalog (diet)
+    # Subsequent coordinator notify with unchanged state is suppressed (diet); real state change omits catalog
     conn.sent.clear()
     coord.async_update_listeners()
     await flush_debouncers(hass)
     async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=1))
     await hass.async_block_till_done()
-    diet_events = [m for m in conn.sent if m.get("id") == 2 and m.get("type") == "event"]
-    assert diet_events
-    assert "catalog" not in diet_events[-1]["event"]
+    assert [m for m in conn.sent if m.get("id") == 2 and m.get("type") == "event"] == []
 
     # Unrelated system_config_rev bump (non-volume_overrides) must NOT dirty CatalogGate
     from custom_components.latter.hub_sync import async_save_global_config
@@ -586,19 +584,16 @@ async def test_studio_ws_get_state_and_subscribe_catalog_diet(
     assert await hass.config_entries.async_unload(entry.entry_id) is True
 
 
-async def test_studio_ws_multi_tab_shared_system_snapshot(
+async def test_studio_ws_multi_tab_resource_isolation(
     hass: Any, setup_latter_hub: Any
 ) -> None:
-    """Verify concurrent Studio tabs share a single `build_system_section` build per tick while preserving per-tab `is_current`."""
+    """Verify concurrent Studio tabs with distinct resource subscriptions each receive accurate `is_current` and scoped slices."""
     from datetime import timedelta
-    from unittest.mock import patch
 
     from homeassistant.util import dt as dt_util
     from pytest_homeassistant.common import async_fire_time_changed
 
     from custom_components.latter.const import STUDIO_REV
-    from custom_components.latter.studio import commands as studio_cmds
-    from custom_components.latter.studio.domains.system import build_system_section
     from tests.helpers.ble_and_ws import call_ws, make_ws_connection
     from tests.helpers.ha_setup import flush_debouncers
 
@@ -613,7 +608,7 @@ async def test_studio_ws_multi_tab_shared_system_snapshot(
         conn_a,
         101,
         "latter/system/subscribe",
-        subentry_id=coord.subentry_id,
+        resources=["system", f"device/{coord.subentry_id}"],
         studio_rev=STUDIO_REV,
     )
     await call_ws(
@@ -621,31 +616,22 @@ async def test_studio_ws_multi_tab_shared_system_snapshot(
         conn_b,
         102,
         "latter/system/subscribe",
-        subentry_id=tag_coord.subentry_id,
+        resources=["system", f"device/{tag_coord.subentry_id}"],
         studio_rev=STUDIO_REV,
     )
     await hass.async_block_till_done()
     conn_a.sent.clear()
     conn_b.sent.clear()
 
-    sys_build_calls = 0
+    coord.update_device_config(
+        {**coord.device_data, "device_group": "wall_panels"},
+        bump_prefs_seq=False,
+    )
+    coord.async_update_listeners()
+    await flush_debouncers(hass)
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=1))
+    await hass.async_block_till_done()
 
-    def _spy_build_sys(*args: Any, **kwargs: Any) -> dict[str, Any]:
-        nonlocal sys_build_calls
-        sys_build_calls += 1
-        return build_system_section(*args, **kwargs)
-
-    with patch.object(studio_cmds, "build_system_section", side_effect=_spy_build_sys):
-        coord.update_device_config(
-            {**coord.device_data, "device_group": "wall_panels"},
-            bump_prefs_seq=False,
-        )
-        coord.async_update_listeners()
-        await flush_debouncers(hass)
-        async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=1))
-        await hass.async_block_till_done()
-
-    assert sys_build_calls == 1
     ev_a = next(m["event"] for m in conn_a.sent if m.get("id") == 101 and m.get("type") == "event")
     ev_b = next(m["event"] for m in conn_b.sent if m.get("id") == 102 and m.get("type") == "event")
     cur_a = {d["subentry_id"]: d["is_current"] for d in ev_a["system_devices"]}

@@ -802,7 +802,6 @@ class LatterDomainData:
     registered_panel_url: str | None = None
     command_bus: Any = None
     query_bus: Any = None
-    studio_shared_memo: Any = None
     studio_locale_overlays: dict[str, dict[str, str]] = field(default_factory=dict)
     studio_locales_loaded: bool = False
     studio_locales_preload_scheduled: bool = False
@@ -896,7 +895,6 @@ def reset_domain_runtime_caches(hass: HomeAssistant) -> None:
     domain_data.bound_esphome_ids_cache = None
     domain_data.bound_esphome_ids_cache_rev = -1
     domain_data.device_groups_cache = None
-    domain_data.studio_shared_memo = None
     for task in list(domain_data.studio_locales_preload_tasks):
         if not task.done():
             task.cancel()
