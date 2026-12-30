@@ -20,6 +20,7 @@ from .hub_registry import (
 from .protocol_codec import (
     CALENDAR_SOURCES_MAX,
     CALENDAR_WINDOW_MAX_EVENTS,
+    FORECAST_MAX_RECORDS,
     bind_proto_truncation_tracker,
     calendar_agenda_records,
     calendar_locations_records,
@@ -549,7 +550,7 @@ async def async_fetch_weather_snapshot(
             with bind_proto_truncation_tracker(
                 get_site_runtime(hass).proto_truncations
             ):
-                fc_recs = forecast_records(days)
+                fc_recs = forecast_records(days[:FORECAST_MAX_RECORDS])
             today_high = days[0].get("high")
             today_low = days[0].get("low")
         elif prev_forecasts is not None and prev_forecasts[0]:

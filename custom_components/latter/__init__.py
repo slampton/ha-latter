@@ -101,6 +101,7 @@ from .identity import (
     is_latter_compatible_esphome_device,
     iter_devices,
 )
+from .mdi_pack import warm_mdi_catalog
 from .media.browse import clear_browse_cache
 from .media.linking import async_heal_coordinator_ma_links, clear_ma_counterpart_cache
 from .media.ma_backend import probe_ma_capabilities
@@ -539,6 +540,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         warm_timezone_cache,
         [str(getattr(getattr(hass, "config", None), "time_zone", "") or "")],
     )
+    await hass.async_add_executor_job(warm_mdi_catalog)
     await _async_ensure_global_store(hass)
     await get_area_state_index(hass).async_start()
     ensure_rpc_event_router(hass)
@@ -659,6 +661,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: LatterConfigEntry) -> bo
         warm_timezone_cache,
         [str(getattr(getattr(hass, "config", None), "time_zone", "") or "")],
     )
+    await hass.async_add_executor_job(warm_mdi_catalog)
     await _async_ensure_global_store(hass)
     await get_audit_store(hass).async_load()
     await get_area_state_index(hass).async_start()

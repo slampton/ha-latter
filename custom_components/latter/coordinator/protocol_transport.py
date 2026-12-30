@@ -27,7 +27,11 @@ from ..identity import (
     esphome_service,
     resolve_esphome_noise_psk,
 )
-from ..mdi_pack import resolve_non_core_icon_bytecodes
+from ..mdi_pack import (
+    get_mdi_catalog,
+    resolve_non_core_icon_bytecodes,
+    warm_mdi_catalog,
+)
 from ..media.playback import enforce_local_speaker_if_remote_idle
 from ..protocol_codec import (
     DomainPayloadPacker,
@@ -978,6 +982,8 @@ class CoordinatorTransport:
             or not self._coord.supports_icon_cache
         ):
             return True
+        if not get_mdi_catalog().is_loaded:
+            await self._coord.hass.async_add_executor_job(warm_mdi_catalog)
         icon_map = resolve_non_core_icon_bytecodes(
             slugs, already_pushed=self.pushed_icon_hashes
         )

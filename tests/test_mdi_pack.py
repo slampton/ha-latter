@@ -9,6 +9,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+from custom_components.latter import mdi_pack
 from custom_components.latter.const import PROTOCOL_CAP_BITS
 from custom_components.latter.coordinator.protocol_transport import (
     CoordinatorTransport,
@@ -20,6 +21,7 @@ from custom_components.latter.mdi_pack import (
     is_core_mdi_icon,
     mdi_icon_hash,
     resolve_non_core_icon_bytecodes,
+    warm_mdi_catalog,
 )
 from custom_components.latter.protocol_codec import DomainPayloadPacker
 
@@ -104,11 +106,18 @@ def test_collect_dirty_proto_icon_slugs_extracts_area_and_shortcuts() -> None:
 
 
 @pytest.mark.asyncio
-async def test_async_push_non_core_icons_gates_and_deduplicates() -> None:
-    """`async_push_non_core_icons` respects `supports_icon_cache` and deduplicates per boot."""
+async def test_async_push_non_core_icons_gates_and_deduplicates(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`async_push_non_core_icons` offloads cold catalog load to executor, gates, and deduplicates."""
+    cold_catalog = MdiCatalog()
+    assert not cold_catalog.is_loaded
+    monkeypatch.setattr(mdi_pack, "_DEFAULT_CATALOG", cold_catalog)
+
     hass = MagicMock()
     hass.services = MagicMock()
     hass.services.async_call = AsyncMock()
+    hass.async_add_executor_job = AsyncMock(side_effect=lambda fn, *args: fn(*args))
 
     cap_bit = 1 << PROTOCOL_CAP_BITS["icon_cache"]
     coord = SimpleNamespace(
@@ -127,11 +136,14 @@ async def test_async_push_non_core_icons_gates_and_deduplicates() -> None:
         is_transport_unavailable=lambda: False,
     )
 
-    # First call pushes exotic icon once
+    # First call offloads cold catalog preload to executor and pushes exotic icon once
     ok = await CoordinatorTransport.async_push_non_core_icons(
         transport, ["mdi:abacus", "mdi:lightbulb"], svc="desk_latter_push_v1"
     )
     assert ok is True
+    assert cold_catalog.is_loaded
+    assert hass.async_add_executor_job.await_count == 1
+    assert hass.async_add_executor_job.await_args.args == (warm_mdi_catalog,)
     assert hass.services.async_call.await_count == 1
     call_args = hass.services.async_call.await_args
     assert call_args.args[0] == "esphome"
@@ -139,18 +151,20 @@ async def test_async_push_non_core_icons_gates_and_deduplicates() -> None:
     assert call_args.args[2]["domain"] == "icon_pack"
     assert mdi_icon_hash("mdi:abacus") in transport.pushed_icon_hashes
 
-    # Second call with same slug is deduplicated (0 additional calls)
+    # Second call with same slug skips executor preload and is deduplicated (0 additional calls)
     ok2 = await CoordinatorTransport.async_push_non_core_icons(
         transport, ["mdi:abacus"], svc="desk_latter_push_v1"
     )
     assert ok2 is True
+    assert hass.async_add_executor_job.await_count == 1
     assert hass.services.async_call.await_count == 1
 
-    # Clearing pushed_icon_hashes (reboot) causes re-push
+    # Clearing pushed_icon_hashes (reboot) causes re-push without reloading catalog
     transport.pushed_icon_hashes.clear()
     await CoordinatorTransport.async_push_non_core_icons(
         transport, ["mdi:abacus"], svc="desk_latter_push_v1"
     )
+    assert hass.async_add_executor_job.await_count == 1
     assert hass.services.async_call.await_count == 2
 
     # Legacy/no-cache firmware skips cleanly

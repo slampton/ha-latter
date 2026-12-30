@@ -76,6 +76,7 @@ from custom_components.latter.const import (
 from custom_components.latter.coordinator import runtime as coordinator_runtime
 from custom_components.latter.groups import device_groups
 from custom_components.latter.protocol_specs import DEVICE_PREF_SPECS, DevicePrefSpec
+from custom_components.latter.site_runtime import get_site_runtime
 from custom_components.latter.studio.settings_cleaners import SettingsScopeError
 from custom_components.latter.wallpapers import (
     media_import as wp_import,
@@ -453,6 +454,33 @@ async def test_feeds_parsing_weather_calendar_and_coordinator_fallbacks(
         await feeds_mod.async_refresh_coordinator_weather(coord)
         assert coord.domain_cache.weather_attributes["weather_entity"] == "weather.home"
         assert coord.domain_cache.weather_attributes["high"] == 74.2
+
+    # 8-day weather providers slice cleanly to FORECAST_MAX_RECORDS (5) without spurious truncation warnings
+    mock_service(
+        hass,
+        "weather",
+        "get_forecasts",
+        lambda _call: {
+            "weather.home": {
+                "forecast": [
+                    {
+                        "datetime": f"2026-11-{20 + idx:02d}T12:00:00+00:00",
+                        "condition": "sunny",
+                        "temperature": 70 + idx,
+                        "templow": 50 + idx,
+                    }
+                    for idx in range(8)
+                ]
+            }
+        },
+        supports_response=SupportsResponse.ONLY,
+    )
+    site_trunc = get_site_runtime(hass).proto_truncations
+    site_trunc.reset()
+    snap_8d = await feeds_mod.async_fetch_weather_snapshot(hass, "weather.home")
+    assert snap_8d is not None
+    assert len(snap_8d[0]) == 5
+    assert site_trunc.stats() == {}
 
     await flush_debouncers(hass)
     assert await hass.config_entries.async_unload(entry.entry_id) is True

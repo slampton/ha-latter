@@ -19,6 +19,7 @@ from collections.abc import Iterable
 import hashlib
 from pathlib import Path
 import struct
+import threading
 from typing import Final
 
 _CATALOG_MAGIC: Final = b"LMDI"
@@ -88,6 +89,7 @@ class MdiCatalog:
 
     def __init__(self, path: Path = _DEFAULT_CATALOG_PATH) -> None:
         self._path = path
+        self._load_lock = threading.Lock()
         self._loaded = False
         self._mdi_ver = ""
         self._icon_count = 0
@@ -102,60 +104,77 @@ class MdiCatalog:
         self._comp_blob: bytes = b""
         self._decoded_lru: OrderedDict[int, bytes] = OrderedDict()
 
+    @property
+    def is_loaded(self) -> bool:
+        """Return True once the binary catalog has been read and indexed."""
+        return self._loaded
+
+    def preload(self) -> bool:
+        """Read, SHA-256 verify, and index `mdi_catalog.bin` (safe to run on an executor thread)."""
+        return self._ensure_loaded()
+
     def _ensure_loaded(self) -> bool:
         if self._loaded:
             return self._icon_count > 0
-        self._loaded = True
-        if not self._path.is_file():
-            return False
-        raw = self._path.read_bytes()
-        if len(raw) < _HEADER_SIZE:
-            return False
-        (
-            magic,
-            version,
-            bucket_icons,
-            icon_count,
-            core_count,
-            bucket_count,
-            _max_bucket_uncomp,
-            expected_sha,
-            raw_ver,
-        ) = struct.unpack_from(_HEADER_FMT, raw, 0)
-        if magic != _CATALOG_MAGIC or version != _CATALOG_VERSION or icon_count <= 0:
-            return False
-        payload = raw[_HEADER_SIZE:]
-        if hashlib.sha256(payload).digest() != expected_sha:
-            raise ValueError(f"Corrupt MDI catalog SHA-256 in {self._path}")
+        with self._load_lock:
+            if self._loaded:
+                return self._icon_count > 0
+            if not self._path.is_file():
+                self._loaded = True
+                return False
+            raw = self._path.read_bytes()
+            if len(raw) < _HEADER_SIZE:
+                self._loaded = True
+                return False
+            (
+                magic,
+                version,
+                bucket_icons,
+                icon_count,
+                core_count,
+                bucket_count,
+                _max_bucket_uncomp,
+                expected_sha,
+                raw_ver,
+            ) = struct.unpack_from(_HEADER_FMT, raw, 0)
+            if magic != _CATALOG_MAGIC or version != _CATALOG_VERSION or icon_count <= 0:
+                self._loaded = True
+                return False
+            payload = raw[_HEADER_SIZE:]
+            if hashlib.sha256(payload).digest() != expected_sha:
+                self._loaded = True
+                raise ValueError(f"Corrupt MDI catalog SHA-256 in {self._path}")
 
-        off = 0
-        hashes = struct.unpack_from(f"<{icon_count}I", payload, off)
-        off += icon_count * 4
-        ids = struct.unpack_from(f"<{icon_count}H", payload, off)
-        off += icon_count * 2
-        lengths = struct.unpack_from(f"<{icon_count}H", payload, off)
-        off += icon_count * 2
-        bitset_len = (icon_count + 7) // 8
-        bitset = payload[off : off + bitset_len]
-        off += bitset_len
-        offsets = struct.unpack_from(f"<{bucket_count + 1}I", payload, off)
-        off += (bucket_count + 1) * 4
-        comp_blob = payload[off:]
-        if offsets[-1] != len(comp_blob):
-            raise ValueError(f"MDI catalog blob size mismatch in {self._path}")
+            off = 0
+            hashes = struct.unpack_from(f"<{icon_count}I", payload, off)
+            off += icon_count * 4
+            ids = struct.unpack_from(f"<{icon_count}H", payload, off)
+            off += icon_count * 2
+            lengths = struct.unpack_from(f"<{icon_count}H", payload, off)
+            off += icon_count * 2
+            bitset_len = (icon_count + 7) // 8
+            bitset = payload[off : off + bitset_len]
+            off += bitset_len
+            offsets = struct.unpack_from(f"<{bucket_count + 1}I", payload, off)
+            off += (bucket_count + 1) * 4
+            comp_blob = payload[off:]
+            if offsets[-1] != len(comp_blob):
+                self._loaded = True
+                raise ValueError(f"MDI catalog blob size mismatch in {self._path}")
 
-        self._mdi_ver = raw_ver.split(b"\x00", 1)[0].decode("ascii", errors="ignore")
-        self._icon_count = icon_count
-        self._core_count = core_count
-        self._bucket_icons = bucket_icons
-        self._bucket_count = bucket_count
-        self._sorted_hashes = hashes
-        self._sorted_ids = ids
-        self._byte_lengths = lengths
-        self._core_bitset = bitset
-        self._bucket_offsets = offsets
-        self._comp_blob = comp_blob
-        return True
+            self._mdi_ver = raw_ver.split(b"\x00", 1)[0].decode("ascii", errors="ignore")
+            self._icon_count = icon_count
+            self._core_count = core_count
+            self._bucket_icons = bucket_icons
+            self._bucket_count = bucket_count
+            self._sorted_hashes = hashes
+            self._sorted_ids = ids
+            self._byte_lengths = lengths
+            self._core_bitset = bitset
+            self._bucket_offsets = offsets
+            self._comp_blob = comp_blob
+            self._loaded = True
+            return True
 
     @property
     def icon_count(self) -> int:
@@ -275,6 +294,11 @@ def get_mdi_catalog() -> MdiCatalog:
     if _DEFAULT_CATALOG is None:
         _DEFAULT_CATALOG = MdiCatalog()
     return _DEFAULT_CATALOG
+
+
+def warm_mdi_catalog() -> bool:
+    """Preload `mdi_catalog.bin` off the event loop via `hass.async_add_executor_job`."""
+    return get_mdi_catalog().preload()
 
 
 def is_core_mdi_icon(slug: str) -> bool:
