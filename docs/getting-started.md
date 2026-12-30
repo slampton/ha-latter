@@ -22,7 +22,9 @@ Prefer compiling locally? See the [Flashing guide](https://github.com/slampton/e
 
 ## 2. Add It to Home Assistant Through ESPHome
 
-Once on Wi-Fi, Home Assistant shows **Discovered: ESPHome**. Web Installer firmware automatically appends a 6-character MAC suffix (`<name>-<mac6>`) so multiple identical Devices can be added side-by-side without mDNS or entity-name collisions. Click **Add**, and assign the device to the Area where it lives (or usually docks).
+Once on Wi-Fi, Home Assistant shows **Discovered: ESPHome**. Web Installer firmware automatically appends a 6-character MAC suffix (`<name>-<mac6>`) so multiple identical Devices can be added side-by-side without mDNS or entity-name collisions. Click **Add**, and assign the Device to the Area where it lives (or usually docks). If you want a custom name, rename the **Device** itself (pencil icon on the ESPHome device page) rather than only the integration entry title.
+
+On first pairing of a Web Installer Device, Home Assistant provisions a unique Noise encryption key and resets the initial connection (~5 seconds). If Home Assistant's **Voice satellite setup** popup briefly shows *"Restarting voice assistant"* and errors out during that handoff, close the popup—the Device is already online and encrypted, and you can finish setting its Area and name on the ESPHome device page.
 
 > **Leave extra permissions off:** Latter communicates over bound Zero-Privilege `esphome.latter_rpc` events and `esphome.<node>_latter_push_v1`. Leave *"Allow the device to perform Home Assistant actions"* **unchecked**.
 

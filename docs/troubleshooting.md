@@ -2,6 +2,12 @@
 
 ## Setup
 
+**Voice satellite setup says "Restarting voice assistant" and errors out when adding a Web Installer Device**
+
+Web Installer firmware ships with runtime Noise encryption provisioning (`api: encryption:` without a hardcoded key). On first pairing, Home Assistant pushes a unique encryption key and ESPHome drops the initial keyless session after ~100 ms to activate it; Home Assistant reconnects encrypted automatically ~5 seconds later. Home Assistant's **Voice satellite setup** dialog can race that ~5-second reconnect while `assist_satellite` temporarily unloads, display *"Restarting voice assistant"*, and show an error banner even though pairing succeeded.
+
+Close the popup and open **Settings → Devices & Services → ESPHome**: the Device should already be online and encrypted with its `assist_satellite.*` entity `idle`. Set its Area and custom name via the **pencil icon** on the Device page (renaming only the top-level ESPHome entry leaves the Device named `<name>-<mac6>`), then adopt it in **Latter Studio → Devices → Discovered**. If you re-flashed a board that was previously paired under a different name, also remove any stale offline Sendspin player from Music Assistant.
+
 **"Discovered: Latter" never appears**
 
 Latter discovers devices from Home Assistant's device and service registries, not from the network. Check these in order:
