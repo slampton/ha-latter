@@ -196,16 +196,17 @@ def _build_idle_media_payload(
     vol_target: str,
     fallback_spk_name: str,
 ) -> tuple[str | None, dict[str, Any]]:
-    idle_title = coordinator.last_media_title
-    idle_artist = coordinator.last_media_artist
-    idle_album = coordinator.last_media_album
+    media = coordinator.media
+    idle_title = media.last_media_title
+    idle_artist = media.last_media_artist
+    idle_album = media.last_media_album
     idle_dur = (
-        round(coordinator.last_media_duration, 1)
-        if coordinator.last_media_duration > 0
+        round(media.last_media_duration, 1)
+        if media.last_media_duration > 0
         else None
     )
-    idle_pos = round(coordinator.last_media_position, 1)
-    idle_type = coordinator.last_media_type if coordinator.last_media_title else ""
+    idle_pos = round(media.last_media_position, 1)
+    idle_type = media.last_media_type if media.last_media_title else ""
     idle_vol = read_volume_from_target(coordinator.hass, vol_target, {})
     idle_half_step = (not snap.is_local_flag) and resolve_volume_half_step_cap(
         coordinator.hass, vol_target, idle_vol
@@ -223,8 +224,8 @@ def _build_idle_media_payload(
         vol_target,
         volume_half_step=idle_half_step,
     )
-    is_default_flag = is_default_speaker_entity(coordinator, coordinator.active_speaker)
-    med_rev, med_payload = coordinator.pack_domain_payload(
+    is_default_flag = is_default_speaker_entity(coordinator, media.active_speaker)
+    med_rev, med_payload = coordinator.transport.pack_domain_payload(
         "active_media",
         *pack_active_media_fields(
             "",
@@ -236,9 +237,9 @@ def _build_idle_media_payload(
             idle_vol_pct,
             idle_type,
             "",
-            coordinator.active_speaker,
+            media.active_speaker,
             fallback_spk_name,
-            coordinator.last_speaker,
+            media.last_speaker,
             coordinator.local_speaker,
             bool(snap.is_local_flag),
             False,
@@ -262,9 +263,9 @@ def _build_idle_media_payload(
             "volume": idle_vol_r,
             "media_type": idle_type,
             "art_url": "",
-            "active_speaker": coordinator.active_speaker,
+            "active_speaker": media.active_speaker,
             "speaker_name": fallback_spk_name,
-            "last_speaker": coordinator.last_speaker,
+            "last_speaker": media.last_speaker,
             "local_speaker": coordinator.local_speaker,
             "is_local": bool(snap.is_local_flag),
             "is_default_speaker": bool(is_default_flag),
@@ -278,62 +279,64 @@ def _build_idle_media_payload(
             "payload": med_payload,
         },
     )
-    coordinator.cached_media_payload = (time.monotonic(), res)
+    coordinator.domain_cache.set_payload(
+        "active_media", (time.monotonic(), res), rev=med_rev
+    )
     return res
 
 
 def _apply_transfer_and_idle_fallbacks(
     coordinator: Any, snap: SpeakerMediaSnapshot, now_m: float
 ) -> tuple[bool, bool]:
+    media = coordinator.media
     was_idle_or_off = snap.state in (STATE_IDLE, STATE_OFF)
-    if coordinator.transfer_hold_spinup_until > 0.0:
+    if media.transfer_hold_spinup_until > 0.0:
         if (
             snap.state in (STATE_PLAYING, STATE_PAUSED)
-            or now_m >= coordinator.transfer_hold_spinup_until
+            or now_m >= media.transfer_hold_spinup_until
         ):
-            coordinator.transfer_hold_spinup_until = 0.0
+            media.transfer_hold_spinup_until = 0.0
         elif was_idle_or_off:
             snap.state = STATE_PLAYING
-            if hasattr(coordinator, "schedule_transfer_spinup_refresh"):
-                coordinator.schedule_transfer_spinup_refresh(
-                    (coordinator.transfer_hold_spinup_until - now_m) + 0.05
-                )
+            media.schedule_transfer_spinup_refresh(
+                (media.transfer_hold_spinup_until - now_m) + 0.05
+            )
 
-    in_transfer_window = bool(now_m < float(coordinator.transfer_hold_until))
+    in_transfer_window = bool(now_m < float(media.transfer_hold_until))
     stale_target_masked = False
     if in_transfer_window:
         cur_track_key = f"{snap.title}|{snap.artist}|{snap.album}" if snap.title else ""
-        hold_key = coordinator.transfer_hold_track_key
+        hold_key = media.transfer_hold_track_key
         target_still_stale = bool(
             hold_key
             and cur_track_key != hold_key
-            and (was_idle_or_off or coordinator.transfer_hold_in_flight)
+            and (was_idle_or_off or media.transfer_hold_in_flight)
         )
-        if coordinator.transfer_hold_title and (not snap.title or target_still_stale):
-            snap.title = coordinator.transfer_hold_title
-            snap.artist = coordinator.transfer_hold_artist or snap.artist
-            snap.album = coordinator.transfer_hold_album or snap.album
-            snap.duration = coordinator.transfer_hold_duration or snap.duration
+        if media.transfer_hold_title and (not snap.title or target_still_stale):
+            snap.title = media.transfer_hold_title
+            snap.artist = media.transfer_hold_artist or snap.artist
+            snap.album = media.transfer_hold_album or snap.album
+            snap.duration = media.transfer_hold_duration or snap.duration
             cur_track_key = f"{snap.title}|{snap.artist}|{snap.album}"
             stale_target_masked = target_still_stale
         if (
             (not hold_key or cur_track_key == hold_key)
             and snap.position < 1.0
-            and coordinator.transfer_hold_position > 1.0
+            and media.transfer_hold_position > 1.0
         ):
-            snap.position = coordinator.transfer_hold_position
+            snap.position = media.transfer_hold_position
     elif (
         not snap.title
         and snap.state == STATE_IDLE
-        and coordinator.last_media_title
+        and media.last_media_title
         and bool(snap.is_local_flag)
     ):
-        snap.title = coordinator.last_media_title
-        snap.artist = coordinator.last_media_artist
-        snap.album = coordinator.last_media_album
-        snap.duration = coordinator.last_media_duration
-        snap.position = coordinator.last_media_position
-        snap.media_type = coordinator.last_media_type
+        snap.title = media.last_media_title
+        snap.artist = media.last_media_artist
+        snap.album = media.last_media_album
+        snap.duration = media.last_media_duration
+        snap.position = media.last_media_position
+        snap.media_type = media.last_media_type
     return in_transfer_window, stale_target_masked
 
 
@@ -346,14 +349,15 @@ def _resolve_artwork_proxy_url(
 ) -> str:
     if snap.state == STATE_OFF or not snap.title:
         return ""
+    media = coordinator.media
     track_key = f"{snap.title}|{snap.artist}|{snap.album}"
-    hold_track_key = coordinator.transfer_hold_track_key
+    hold_track_key = media.transfer_hold_track_key
     if stale_target_masked:
         if (
-            track_key == coordinator.last_art_track_key
+            track_key == media.last_art_track_key
             or (bool(hold_track_key) and track_key == hold_track_key)
-        ) and coordinator.last_art_proxy_url:
-            return str(coordinator.last_art_proxy_url)
+        ) and media.last_art_proxy_url:
+            return str(media.last_art_proxy_url)
         return ""
     raw_pic = str(
         snap.attrs.get("entity_picture_local")
@@ -365,21 +369,21 @@ def _resolve_artwork_proxy_url(
         or ""
     )
     if raw_pic:
-        coordinator.last_valid_raw_pic = raw_pic
-        coordinator.last_art_track_key = track_key
+        media.last_valid_raw_pic = raw_pic
+        media.last_art_track_key = track_key
         proxy_url = str(
-            coordinator.build_proxy_art_url(
-                f"{coordinator.active_speaker}|{track_key}|{raw_pic}"
+            coordinator.transport.build_proxy_art_url(
+                f"{media.active_speaker}|{track_key}|{raw_pic}"
             )
         )
-        coordinator.last_art_proxy_url = proxy_url
+        media.last_art_proxy_url = proxy_url
         return proxy_url
     if (
-        track_key == coordinator.last_art_track_key
+        track_key == media.last_art_track_key
         or (in_transfer_window and bool(hold_track_key) and track_key == hold_track_key)
-    ) and coordinator.last_art_proxy_url:
-        return str(coordinator.last_art_proxy_url)
-    coordinator.last_valid_raw_pic = ""
+    ) and media.last_art_proxy_url:
+        return str(media.last_art_proxy_url)
+    media.last_valid_raw_pic = ""
     return ""
 
 
@@ -423,22 +427,23 @@ def build_active_media_payload(
     """Compute state and Protocol v1 `active_media` payload for one coordinator."""
     now_m = time.monotonic()
     cached: tuple[float, tuple[str | None, dict[str, Any]]] | None = (
-        coordinator.cached_media_payload
+        coordinator.domain_cache.get_payload("active_media")
     )
     if cached is not None and (now_m - cached[0]) < _CACHE_TTL_S:
         return cached[1]
 
+    media = coordinator.media
     ma_counterpart = resolve_ma_counterpart_entity(
-        coordinator.hass, coordinator.active_speaker
+        coordinator.hass, media.active_speaker
     )
     snap = resolve_speaker_media_snapshot(coordinator, ma_counterpart=ma_counterpart)
-    vol_target = coordinator.get_volume_target_entity(coordinator.active_speaker)
+    vol_target = coordinator.prefs.get_volume_target_entity(media.active_speaker)
     fallback_spk_name = (
         coordinator.device_title
         if snap.is_local_flag
         else (
-            coordinator.active_speaker.split(".", 1)[-1].replace("_", " ").title()
-            if coordinator.active_speaker
+            media.active_speaker.split(".", 1)[-1].replace("_", " ").title()
+            if media.active_speaker
             else ""
         )
     )
@@ -497,7 +502,7 @@ def build_active_media_payload(
                 live_q_uri,
                 str(snap.m_attrs.get("media_content_id") or "").strip(),
                 str(snap.attrs.get("media_content_id") or "").strip(),
-                coordinator.last_media_uri.strip(),
+                media.last_media_uri.strip(),
             )
             if cand_cid and not is_ephemeral_announcement_uri(cand_cid)
         ),
@@ -536,7 +541,7 @@ def build_active_media_payload(
     if raw_pos_val is None:
         raw_pos_val = snap.m_attrs.get("media_position")
     raw_pos = parse_float(raw_pos_val, 0.0)
-    is_default_flag = is_default_speaker_entity(coordinator, coordinator.active_speaker)
+    is_default_flag = is_default_speaker_entity(coordinator, media.active_speaker)
     media_anchor = (
         snap.state,
         snap.title,
@@ -548,9 +553,9 @@ def build_active_media_payload(
         vol_pct,
         snap.media_type,
         art_url,
-        coordinator.active_speaker,
+        media.active_speaker,
         speaker_name,
-        coordinator.last_speaker,
+        media.last_speaker,
         coordinator.local_speaker,
         snap.is_local_flag,
         is_default_flag,
@@ -561,14 +566,14 @@ def build_active_media_payload(
         queue_count,
         media_caps,
     )
-    prev_anchor = coordinator.cached_media_anchor
+    prev_anchor = coordinator.domain_cache.cached_media_anchor
     if prev_anchor is not None and prev_anchor[0] == media_anchor:
         pos_r = prev_anchor[1]
     else:
         pos_r = round(snap.position, 1)
-        coordinator.cached_media_anchor = (media_anchor, pos_r)
+        coordinator.domain_cache.cached_media_anchor = (media_anchor, pos_r)
 
-    med_rev, med_payload = coordinator.pack_domain_payload(
+    med_rev, med_payload = coordinator.transport.pack_domain_payload(
         "active_media",
         *pack_active_media_fields(
             snap.state,
@@ -580,9 +585,9 @@ def build_active_media_payload(
             vol_pct,
             snap.media_type,
             art_url,
-            coordinator.active_speaker,
+            media.active_speaker,
             speaker_name,
-            coordinator.last_speaker,
+            media.last_speaker,
             coordinator.local_speaker,
             bool(snap.is_local_flag),
             shuffle_flag,
@@ -606,9 +611,9 @@ def build_active_media_payload(
             "volume": vol_r,
             "media_type": snap.media_type,
             "art_url": art_url,
-            "active_speaker": coordinator.active_speaker,
+            "active_speaker": media.active_speaker,
             "speaker_name": speaker_name,
-            "last_speaker": coordinator.last_speaker,
+            "last_speaker": media.last_speaker,
             "local_speaker": coordinator.local_speaker,
             "is_local": bool(snap.is_local_flag),
             "is_default_speaker": bool(is_default_flag),
@@ -622,5 +627,7 @@ def build_active_media_payload(
             "payload": med_payload,
         },
     )
-    coordinator.cached_media_payload = (time.monotonic(), res)
+    coordinator.domain_cache.set_payload(
+        "active_media", (time.monotonic(), res), rev=med_rev
+    )
     return res

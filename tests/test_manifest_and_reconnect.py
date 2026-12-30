@@ -62,7 +62,7 @@ from custom_components.latter.studio.commands import (
     StudioCommandError,
     async_execute_studio_command,
 )
-from custom_components.latter.studio.payload import (
+from custom_components.latter.studio.domains.system import (
     build_studio_state_payload,
     build_system_section,
 )
@@ -179,7 +179,7 @@ async def test_outdated_firmware_repair_non_blocking_and_auto_clearing(
     assert iss_reg.async_get_issue(DOMAIN, newer_issue_id) is None
 
     # Legacy `sdk`-only manifest (no `core_rev` or `proto_rev`) is NOT read as `core_rev` (Zero-Legacy)
-    coord._runtime.hello_manifest = {"v": 2, "w": 466, "h": 466, "sdk": 2026010101}
+    coord.runtime.hello_manifest = {"v": 2, "w": 466, "h": 466, "sdk": 2026010101}
     assert coord.core_rev == ""
     assert coord.firmware_outdated is False
 
@@ -327,7 +327,7 @@ async def test_reconnect_storm_deduplicated_across_rpc_receiver_and_device_hello
     calls = get_service_calls(hass)
 
     # Case A: unavailable -> available (transport reconnect) followed immediately by cold-boot device_hello
-    with patch("custom_components.latter.coordinator.core.async_call_later", return_value=lambda: None):
+    with patch("custom_components.latter.coordinator.protocol_transport.async_call_later", return_value=lambda: None):
         set_esphome_available(hass, coord.device_slug, False)
         await hass.async_block_till_done()
         calls.clear()
@@ -354,7 +354,7 @@ async def test_reconnect_storm_deduplicated_across_rpc_receiver_and_device_hello
         and str(c.data.get("command") or "").startswith("set_pin_key:")
     ]
     assert pin_key_calls == []
-    assert len(coord.pin_session_key_id) == 8
+    assert len(coord.transport.pin_key_id) == 8
     pushed_domains = [
         str(c.data.get("domain"))
         for c in calls
@@ -382,7 +382,7 @@ async def test_reconnect_storm_deduplicated_across_rpc_receiver_and_device_hello
     assert pushed_domains.index("shortcuts") < pushed_domains.index("active_media")
 
     # Case B: second cold boot (`deadbeef02`) republishes all domains cleanly once
-    with patch("custom_components.latter.coordinator.core.async_call_later", return_value=lambda: None):
+    with patch("custom_components.latter.coordinator.protocol_transport.async_call_later", return_value=lambda: None):
         set_esphome_available(hass, coord.device_slug, False)
         await hass.async_block_till_done()
         calls.clear()
@@ -454,18 +454,18 @@ async def test_glass_style_end_to_end_pref_select_wire_and_studio(
     assert hass.states.get(f"select.{slug}_glass_style").state == "Dark"
 
     packed_fields = pack_device_prefs_fields(
-        max(1, coord.prefs_seq),
+        max(1, coord.prefs.prefs_seq),
         coord.device_data,
-        native_ble_tracking=coord.native_ble_tracking_enabled,
-        custom_color_hex=coord.device_custom_color,
+        native_ble_tracking=coord.presence.native_ble_tracking_enabled,
+        custom_color_hex=coord.prefs.device_custom_color,
         supports_hw_jpeg=coord.supports_hw_jpeg,
-        do_not_disturb=coord.do_not_disturb,
+        do_not_disturb=coord.prefs.do_not_disturb,
     )
     assert len(packed_fields) == 94  # indices 3..96 inclusive
     assert packed_fields[31] == "Dark"  # wire index 34: glass_style
     assert packed_fields[38:42] == (True, True, True, True)  # wire 41..44: home_show_{date,time,weather,battery}
     assert packed_fields[44] == "Current Weather"  # wire 47: home_weather_tap_action
-    _seq, prefs_payload = coord.get_device_prefs_payload()
+    _seq, prefs_payload = coord.domain_cache.get_device_prefs_payload()
     wire_d = json.loads(str(prefs_payload["payload"]))["d"]
     assert len(wire_d) == 94
     assert wire_d["glass_style"] == "Dark"
@@ -645,14 +645,14 @@ async def test_reconnect_deferral_hello_fallback_and_unload_cleanup(
 
     assert RECONNECT_DEFER_SECONDS == 0.5
     entry, _sys_obj, coord = await setup_latter_hub(hass, with_device=True)
-    receiver = coord.rpc_receiver
+    receiver = coord.transport.rpc_receiver
     assert receiver is not None
     calls = get_service_calls(hass)
 
     # Seed baseline HA pref state (`night_brightness=35` at `prefs_seq=5`)
     await coord.async_update_device_prefs({"night_brightness": 35})
-    coord.prefs_seq = 5
-    coord.prefs_key_seq.clear()
+    coord.prefs.prefs_seq = 5
+    coord.prefs.prefs_key_seq.clear()
     await flush_debouncers(hass)
 
     full_manifest = json.dumps(
@@ -676,7 +676,7 @@ async def test_reconnect_deferral_hello_fallback_and_unload_cleanup(
     )
 
     # 1) Disconnect -> reconnect arms deferral timer without pushing stale `device_prefs`; atomic `device_hello` cancels timer & merges dirty_prefs
-    with patch("custom_components.latter.coordinator.core.async_call_later", return_value=lambda: None):
+    with patch("custom_components.latter.coordinator.protocol_transport.async_call_later", return_value=lambda: None):
         set_esphome_available(hass, coord.device_slug, False)
         await hass.async_block_till_done()
         calls.clear()
@@ -704,7 +704,7 @@ async def test_reconnect_deferral_hello_fallback_and_unload_cleanup(
         await flush_debouncers(hass)
         assert receiver._unsub_reconnect_timer is None
         assert coord.get_device_pref("night_brightness") == 55
-        assert coord.prefs_seq == 7
+        assert coord.prefs.prefs_seq == 7
 
         # Advancing clock well past 0.5s must not fire any duplicate reconnect push
         async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=2))
@@ -728,7 +728,7 @@ async def test_reconnect_deferral_hello_fallback_and_unload_cleanup(
     assert pin_pushes == []
 
     # 2) Fallback republish when NO `device_hello` arrives after disconnect -> reconnect
-    with patch("custom_components.latter.coordinator.core.async_call_later", return_value=lambda: None):
+    with patch("custom_components.latter.coordinator.protocol_transport.async_call_later", return_value=lambda: None):
         set_esphome_available(hass, coord.device_slug, False)
         await hass.async_block_till_done()
         calls.clear()
@@ -782,7 +782,7 @@ async def test_reconnect_deferral_hello_fallback_and_unload_cleanup(
             "device_prefs",
         } <= reboot_domains
 
-        coord.on_transport_reconnected()
+        coord.transport.on_transport_reconnected()
         await hass.async_block_till_done()
         await flush_debouncers(hass)
         calls.clear()

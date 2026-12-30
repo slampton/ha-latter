@@ -73,13 +73,13 @@ class LatterBleDeviceTracker(TrackerEntity):
     @property
     def in_zones(self) -> list[str] | None:
         """Return `['zone.home']` when home, `[]` when away, or `None` when disabled/awaiting initial fix."""
-        if not self.coordinator.native_ble_tracking_enabled:
+        if not self.coordinator.presence.native_ble_tracking_enabled:
             return None
         if not self.coordinator.is_ble_tag and self.coordinator.is_device_online():
             return ["zone.home"]
         if self.coordinator.is_device_away():
             return []
-        tracker = self.coordinator.ble_tracker
+        tracker = self.coordinator.presence.ble_tracker
         if tracker is not None and (tracker.packets_seen > 0 or tracker.current_area_id):
             return ["zone.home"]
         if not self.coordinator.is_ble_tag and self.coordinator.esphome_device_id:

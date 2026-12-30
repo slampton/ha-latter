@@ -43,7 +43,7 @@ from custom_components.latter.services.rpc_receiver import (
     RpcDeduplicator,
     parse_rpc_frame,
 )
-from custom_components.latter.studio.payload import build_studio_state_payload
+from custom_components.latter.studio.domains.system import build_studio_state_payload
 from tests.helpers import (
     add_mock_entry,
     fire_latter_rpc,
@@ -96,11 +96,11 @@ async def test_rpc_event_dispatch_dedup_and_target_pinning(
     await hass.async_block_till_done()
 
     # Device A moved to kitchen; Device B stayed in bedroom!
-    assert coord_a.active_area_id == "kitchen"
-    assert coord_b.active_area_id == "bedroom"
+    assert coord_a.presence.active_area_id == "kitchen"
+    assert coord_b.presence.active_area_id == "bedroom"
 
     # 2. Replay of exact same (boot_id, seq) is ignored
-    coord_a.active_area_id = "living_room"
+    coord_a.presence.active_area_id = "living_room"
     fire_latter_rpc(
         hass,
         str(coord_a.esphome_device_id),
@@ -110,7 +110,7 @@ async def test_rpc_event_dispatch_dedup_and_target_pinning(
         {"target_device": "panel_b", "area_id": "kitchen"},
     )
     await hass.async_block_till_done()
-    assert coord_a.active_area_id == "living_room"
+    assert coord_a.presence.active_area_id == "living_room"
 
     # 3. Atomic RPC frame with `latter.` prefix executes area_action
     calls = get_service_calls(hass)
@@ -179,7 +179,7 @@ async def test_rpc_event_dispatch_dedup_and_target_pinning(
 
     # Pushing while unavailable is skipped cleanly without calling ESPHome services
     push_count_offline = len(calls)
-    await coord_a.async_push_dirty_proto_domains()
+    await coord_a.transport.async_push_dirty_proto_domains()
     assert len(calls) == push_count_offline
 
     set_esphome_available(hass, "pocket_assistant", True)
@@ -210,9 +210,9 @@ async def test_rpc_event_dispatch_dedup_and_target_pinning(
         raise HomeAssistantError("Not connected to panel_b")
 
     mock_service(hass, "esphome", "panel_b_latter_push_v1", _failing_push)
-    coord_b._last_pushed_proto.clear()
-    await coord_b.async_push_dirty_proto_domains()
-    assert coord_b._last_pushed_proto == {}
+    coord_b.transport.last_pushed_proto.clear()
+    await coord_b.transport.async_push_dirty_proto_domains()
+    assert coord_b.transport.last_pushed_proto == {}
 
     # 6. Malformed / oversize / unauthorized service RPCs are rejected safely
     assert parse_rpc_frame("not_a_valid_frame") is None
@@ -256,7 +256,7 @@ async def test_remote_speaker_queue_transfer_spinup_hold_pause_and_empty_queue_r
         unique_id="ma_garage_hifi",
         config_entry=ma_entry,
     )
-    async_set_ma_player_link(hass, coord, "media_player.pocket_assistant")
+    await async_set_ma_player_link(hass, coord, "media_player.pocket_assistant")
     hass.states.async_set(
         coord.local_speaker,
         "playing",
@@ -279,7 +279,7 @@ async def test_remote_speaker_queue_transfer_spinup_hold_pause_and_empty_queue_r
         },
     )
     # Capture pre-transfer local artwork URL so we can verify speaker-scoped cache busting
-    coord.cached_media_payload = None
+    coord.domain_cache.clear("active_media")
     _, attrs_before_xfer = build_active_media_payload(coord)
     pre_xfer_art_url = attrs_before_xfer["art_url"]
     assert pre_xfer_art_url
@@ -309,7 +309,7 @@ async def test_remote_speaker_queue_transfer_spinup_hold_pause_and_empty_queue_r
 
     # While target speaker is still idle with its stale pre-transfer queue, payload & artwork
     # proxy must mask the stale track/art instead of leaking Old Queued Track's cover art.
-    coord.cached_media_payload = None
+    coord.domain_cache.clear("active_media")
     state_during_spinup, attrs_during_spinup = build_active_media_payload(coord)
     assert state_during_spinup == "playing"
     assert attrs_during_spinup["title"] == "Up From The Sea"
@@ -333,7 +333,7 @@ async def test_remote_speaker_queue_transfer_spinup_hold_pause_and_empty_queue_r
             "volume_level": 0.50,
         },
     )
-    coord.cached_media_payload = None
+    coord.domain_cache.clear("active_media")
     state_post_xfer, attrs_post_xfer = build_active_media_payload(coord)
     assert state_post_xfer == "playing"
     assert attrs_post_xfer["title"] == "Up From The Sea"
@@ -349,11 +349,11 @@ async def test_remote_speaker_queue_transfer_spinup_hold_pause_and_empty_queue_r
         "idle",
         {"friendly_name": "Garage HiFi", "volume_level": 0.50},
     )
-    coord.transfer_hold_spinup_until = time.monotonic() + 10.0
+    coord.media.transfer_hold_spinup_until = time.monotonic() + 10.0
 
     # User taps Pause while remote speaker is still spinning up -> clears spinup hold & calls media_pause
     await execute_coordinator_media_command(coord, "pause")
-    assert coord.transfer_hold_spinup_until == 0.0
+    assert coord.media.transfer_hold_spinup_until == 0.0
     assert any(
         c.domain == "media_player"
         and c.service == "media_pause"
@@ -362,9 +362,9 @@ async def test_remote_speaker_queue_transfer_spinup_hold_pause_and_empty_queue_r
     )
 
     # Empty MA queue on media_play is caught cleanly (never raises uncaught HomeAssistantError) and falls back to play_media
-    coord.resuming_guard_until = 0.0
-    coord.last_media_uri = "library://album/4"
-    coord.last_media_type = "album"
+    coord.media.resuming_guard_until = 0.0
+    coord.media.last_media_uri = "library://album/4"
+    coord.media.last_media_type = "album"
 
     play_media_calls: list[dict[str, Any]] = []
 
@@ -457,7 +457,7 @@ async def test_orphaned_unavailable_ma_link_self_heals_and_guards_ambiguous_twin
         == "media_player.pocket_assistant_2"
     )
     assert coord.get_opt(CONF_MA_PLAYER_ENTITY) == "media_player.pocket_assistant_2"
-    assert coord.tracked_ma_counterpart == "media_player.pocket_assistant_2"
+    assert coord.media.tracked_ma_counterpart == "media_player.pocket_assistant_2"
     assert suggest_ma_player_for(hass, coord) == "media_player.pocket_assistant_2"
 
     ma_play_calls: list[dict[str, Any]] = []
@@ -561,14 +561,14 @@ async def test_idle_play_resumes_displayed_track_via_ma_library_when_uri_missing
     hass.states.async_set(
         "media_player.pocket_assistant_2", "idle", {"friendly_name": "Pocket Assistant"}
     )
-    async_set_ma_player_link(hass, coord, "media_player.pocket_assistant_2")
+    await async_set_ma_player_link(hass, coord, "media_player.pocket_assistant_2")
 
-    coord.local_needs_cold_resume = False
-    coord.resuming_guard_until = 0.0
-    coord.last_media_uri = ""
-    coord.last_media_title = "Up From The Sea"
-    coord.last_media_artist = "Swervedriver"
-    coord.last_media_type = "track"
+    coord.media.local_needs_cold_resume = False
+    coord.media.resuming_guard_until = 0.0
+    coord.media.last_media_uri = ""
+    coord.media.last_media_title = "Up From The Sea"
+    coord.media.last_media_artist = "Swervedriver"
+    coord.media.last_media_type = "track"
 
     ma_play_calls: list[dict[str, Any]] = []
     mock_service(
@@ -650,11 +650,11 @@ async def test_cold_boot_resume_and_album_drilldown_preserve_remaining_tracks_an
             "media_duration": 215.0,
         },
     )
-    async_set_ma_player_link(hass, coord, "media_player.pocket_assistant_ma")
+    await async_set_ma_player_link(hass, coord, "media_player.pocket_assistant_ma")
     await hass.async_block_till_done()
 
     # 1. Voice Assistant TTS stream on local ESPHome media_player must NEVER overwrite last_media_uri
-    assert coord.last_media_uri == "library://track/42"
+    assert coord.media.last_media_uri == "library://track/42"
     hass.states.async_set(
         coord.local_speaker,
         "playing",
@@ -665,8 +665,8 @@ async def test_cold_boot_resume_and_album_drilldown_preserve_remaining_tracks_an
         },
     )
     await hass.async_block_till_done()
-    assert coord.last_media_uri == "library://track/42"
-    assert coord.last_media_duration == 215.0
+    assert coord.media.last_media_uri == "library://track/42"
+    assert coord.media.last_media_duration == 215.0
 
     hass.states.async_set(
         coord.local_speaker, "idle", {"friendly_name": "Pocket Assistant Music"}
@@ -751,18 +751,18 @@ async def test_cold_boot_resume_and_album_drilldown_preserve_remaining_tracks_an
         await asyncio.sleep(0)
         hass.states.async_set(coord.local_speaker, "playing", {})
 
-    coord.local_needs_cold_resume = True
-    coord.resuming_guard_until = 0.0
+    coord.media.local_needs_cold_resume = True
+    coord.media.resuming_guard_until = 0.0
     flip_task = asyncio.create_task(_flip_playing_shortly())
     await execute_coordinator_media_command(coord, "play")
     await flip_task
     assert ma_play_calls == []
-    assert coord.local_needs_cold_resume is False
+    assert coord.media.local_needs_cold_resume is False
 
     # 3. Cold-boot Play when media_play raises empty-queue error: uses native start_item on album URI
     hass.states.async_set(coord.local_speaker, "idle", {})
-    coord.local_needs_cold_resume = True
-    coord.resuming_guard_until = 0.0
+    coord.media.local_needs_cold_resume = True
+    coord.media.resuming_guard_until = 0.0
 
     def _fail_media_play(_call: Any) -> None:
         raise HomeAssistantError("Queue is empty")

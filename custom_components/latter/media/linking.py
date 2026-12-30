@@ -51,13 +51,20 @@ _MA_OFFLINE_CACHE_TTL_SECONDS: Final[float] = 120.0
 _CACHE_TUPLE_LEN: Final[int] = 4
 _ESPHOME_DATA_KEY: Final[HassKey[Any]] = HassKey("esphome")
 type CandidateRow = tuple["RegistryEntry", "DeviceEntry | None", set[str], set[str], set[str]]
-_SPEAKER_REBIND_CALLBACK: Callable[[Any], None] | None = None
 
 
-def register_speaker_rebind_callback(cb: Callable[[Any], None]) -> None:
-    """Register the coordinator speaker-listener rebind callback without introducing an import cycle."""
-    global _SPEAKER_REBIND_CALLBACK
-    _SPEAKER_REBIND_CALLBACK = cb
+def _rebind_coordinator_speaker_listener(
+    hass: HomeAssistant, coordinator: Any
+) -> None:
+    """Invoke coordinator's explicit speaker-listener rebind hook (no module-global registry)."""
+    rebind_method = getattr(coordinator, "rebind_speaker_listener", None)
+    if callable(rebind_method):
+        rebind_method()
+        return
+    domain_data = peek_domain_data(hass)
+    cb = domain_data.speaker_rebind_callback if domain_data is not None else None
+    if cb is not None and hasattr(coordinator, "replace_speaker_state_unsub"):
+        cb(coordinator)
 
 
 @dataclass(slots=True)
@@ -773,24 +780,22 @@ def async_refresh_ma_link(hass: HomeAssistant, coordinator: Any) -> str:
         domain_data.ma_counterpart_cache.clear()
     local_spk = str(getattr(coordinator, "local_speaker", "") or "")
     resolved = (resolve_ma_counterpart_entity(hass, local_spk) or "") if local_spk else ""
-    if (
-        _SPEAKER_REBIND_CALLBACK is not None
-        and hasattr(coordinator, "replace_speaker_state_unsub")
-        and getattr(coordinator, "active_speaker", None)
-    ):
-        _SPEAKER_REBIND_CALLBACK(coordinator)
+    media = getattr(coordinator, "media", coordinator)
+    if getattr(media, "active_speaker", None):
+        _rebind_coordinator_speaker_listener(hass, coordinator)
     return resolved
 
 
-@callback
-def async_set_ma_player_link(hass: HomeAssistant, coordinator: Any, ma_entity_id: str) -> None:
-    """Save the Device's Music Assistant player link to its subentry and re-resolve."""
-    coordinator.persist_device_config_fields(
-        {CONF_MA_PLAYER_ENTITY: ma_entity_id},
+async def async_set_ma_player_link(
+    hass: HomeAssistant, coordinator: Any, ma_entity_id: str
+) -> None:
+    """Save the Device's Music Assistant player link under `config_lock` and re-resolve."""
+    await coordinator.async_mutate_device_config(
+        lambda cur: {**cur, CONF_MA_PLAYER_ENTITY: ma_entity_id},
         bump_prefs_seq=True,
-        task_name=f"latter_set_ma_link_{getattr(coordinator, 'subentry_id', 'device')}",
-        on_applied=lambda: async_refresh_ma_link(hass, coordinator),
+        mark_applied=True,
     )
+    async_refresh_ma_link(hass, coordinator)
 
 
 @callback
@@ -831,12 +836,19 @@ def _heal_single_coordinator_ma_link(
         )
     )
     should_clear_saved = bool(saved_incompatible and not resolved_ma)
+
+    def _after_ma_heal() -> None:
+        async_refresh_ma_link(hass, coord)
+        if hasattr(coord, "async_notify_listeners"):
+            coord.async_notify_listeners()
+
     if should_persist and resolved_ma:
         _LOGGER.info("Updated Music Assistant player link for '%s': %s", getattr(coord, "device_slug", local_spk), resolved_ma)
-        coord.persist_device_config_fields(
+        coord.prefs.schedule_device_config_mutation(
             {CONF_MA_PLAYER_ENTITY: resolved_ma},
             bump_prefs_seq=False,
             task_name=f"latter_heal_ma_link_{getattr(coord, 'subentry_id', 'device')}",
+            on_applied=_after_ma_heal,
         )
     elif should_clear_saved:
         _LOGGER.info(
@@ -844,21 +856,21 @@ def _heal_single_coordinator_ma_link(
             getattr(coord, "device_slug", local_spk),
             saved_ma,
         )
-        coord.persist_device_config_fields(
+        coord.prefs.schedule_device_config_mutation(
             {CONF_MA_PLAYER_ENTITY: ""},
             bump_prefs_seq=False,
             task_name=f"latter_clear_ma_link_{getattr(coord, 'subentry_id', 'device')}",
+            on_applied=_after_ma_heal,
         )
 
-    active_spk = str(getattr(coord, "active_speaker", "") or "")
+    media = getattr(coord, "media", coord)
+    active_spk = str(getattr(media, "active_speaker", "") or "")
     desired_tracked_ma = resolve_ma_counterpart_entity(hass, active_spk) if active_spk else None
     if (
         active_spk
-        and _SPEAKER_REBIND_CALLBACK is not None
-        and hasattr(coord, "replace_speaker_state_unsub")
-        and getattr(coord, "tracked_ma_counterpart", None) != desired_tracked_ma
+        and getattr(media, "tracked_ma_counterpart", None) != desired_tracked_ma
     ):
-        _SPEAKER_REBIND_CALLBACK(coord)
+        _rebind_coordinator_speaker_listener(hass, coord)
         if hasattr(coord, "async_notify_listeners"):
             coord.async_notify_listeners()
     elif (should_persist or should_clear_saved) and hasattr(coord, "async_notify_listeners"):

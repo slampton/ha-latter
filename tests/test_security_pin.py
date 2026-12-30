@@ -74,8 +74,8 @@ async def test_three_tier_security_pin_policy_and_pbkdf2_verification(
     get_global_config(hass)[CONF_SECURITY_PIN_HASH] = pin_hash
 
     # Stationary hardware manifest with "auto" -> requires PIN on unlock/disarm/open_cover(garage)
-    coord._runtime.hello_manifest = {**coord.hardware_manifest, "stationary": 1}
-    assert coord.security_pin_policy == "require_pin"
+    coord.runtime.hello_manifest = {**coord.hardware_manifest, "stationary": 1}
+    assert coord.prefs.security_pin_policy == "require_pin"
 
     # Closing/locking/arming verbs NEVER require a PIN
     assert is_sensitive_perimeter_action("lock", "lock") is False
@@ -89,15 +89,15 @@ async def test_three_tier_security_pin_policy_and_pbkdf2_verification(
         "require_pin", provided_code="2580", stored_pin_hash=pin_hash
     ) == (True, "")
 
-    assert coord.refresh_pin_session_key() is True
+    assert coord.transport.refresh_pin_session_key() is True
     nonce_seq = 0
 
     def _wrap(ent: str, act: str, pin: str) -> str:
         nonlocal nonce_seq
         nonce_seq += 1
         return wrap_pin_code(
-            coord.pin_session_key_id,
-            coord.pin_session_key_bytes,
+            coord.transport.pin_key_id,
+            coord.transport.pin_key_bytes,
             nonce_seq,
             ent,
             act,
@@ -436,7 +436,7 @@ async def test_firmware_flash_and_reboot_stagger_never_flashes_transient_ma_repa
     assert not any("link_ma_player" in k[1] for k in issue_reg.issues)
 
     # 3) Also test a manually-linked non-MAC MA speaker (`media_player.site_hifi`) bouncing across reboot:
-    async_set_ma_player_link(hass, coord, "media_player.site_hifi")
+    await async_set_ma_player_link(hass, coord, "media_player.site_hifi")
     hass.states.async_set("media_player.site_hifi", "unavailable", {})
     await hass.async_block_till_done()
     assert (
@@ -672,7 +672,7 @@ async def test_sendspin_uses_config_entry_id_and_caches_ma_misses(
     monkeypatch.setattr(
         state_payload_mod, "resolve_ma_counterpart_entity", _counting_resolve
     )
-    coord.cached_media_payload = None
+    coord.domain_cache.clear("active_media")
     _state1, _attrs1 = build_active_media_payload(coord)
     _state2, _attrs2 = build_active_media_payload(coord)
     assert resolve_calls == 1
@@ -686,7 +686,7 @@ async def test_set_security_pin_inheritance_noop_clear_lockout_reset_and_ble_rej
     """Verify has_device_security_pin vs System fallback, no-op clear, lockout reset, and BLE tag rejection."""
     from custom_components.latter.const import STUDIO_REV
     from custom_components.latter.hub_registry import get_system_config_rev
-    from custom_components.latter.studio.payload import build_studio_state_payload
+    from custom_components.latter.studio.domains.system import build_studio_state_payload
     from tests.helpers import call_ws, make_ws_connection
 
     entry, sys_obj, coord = await setup_latter_hub(
@@ -710,7 +710,7 @@ async def test_set_security_pin_inheritance_noop_clear_lockout_reset_and_ble_rej
 
     # 2) No-op clear when already unset does not bump config rev or write ""
     sys_rev_0 = get_system_config_rev(hass)
-    dev_rev_0 = coord.device_config_rev
+    dev_rev_0 = coord.prefs.device_config_rev
     await call_ws(
         hass,
         conn,
@@ -734,7 +734,7 @@ async def test_set_security_pin_inheritance_noop_clear_lockout_reset_and_ble_rej
         studio_rev=STUDIO_REV,
     )
     assert not conn.errors
-    assert coord.device_config_rev == dev_rev_0
+    assert coord.prefs.device_config_rev == dev_rev_0
 
     # 3) System PIN set -> device inherits has_security_pin=True while has_device_security_pin=False
     await call_ws(
@@ -753,8 +753,8 @@ async def test_set_security_pin_inheritance_noop_clear_lockout_reset_and_ble_rej
 
     # 4) Lock out device (5 tries), then update Device PIN -> lockout cleared & has_device_security_pin=True
     for _ in range(6):
-        coord.pin_lockout.record_failure(coord.subentry_id)
-    assert coord.pin_lockout.is_locked_out(coord.subentry_id) is True
+        coord.prefs.pin_lockout.record_failure(coord.subentry_id)
+    assert coord.prefs.pin_lockout.is_locked_out(coord.subentry_id) is True
 
     await call_ws(
         hass,
@@ -766,14 +766,14 @@ async def test_set_security_pin_inheritance_noop_clear_lockout_reset_and_ble_rej
         studio_rev=STUDIO_REV,
     )
     assert not conn.errors
-    assert coord.pin_lockout.is_locked_out(coord.subentry_id) is False
+    assert coord.prefs.pin_lockout.is_locked_out(coord.subentry_id) is False
     payload_override = build_studio_state_payload(hass, coord, include_catalog=False)
     assert payload_override["config"]["has_security_pin"] is True
     assert payload_override["config"]["has_device_security_pin"] is True
 
     # 5) System PIN clear resets all per-Device trackers too
     for _ in range(6):
-        coord.pin_lockout.record_failure(coord.subentry_id)
+        coord.prefs.pin_lockout.record_failure(coord.subentry_id)
     await call_ws(
         hass,
         conn,
@@ -784,7 +784,7 @@ async def test_set_security_pin_inheritance_noop_clear_lockout_reset_and_ble_rej
         studio_rev=STUDIO_REV,
     )
     assert not conn.errors
-    assert coord.pin_lockout.is_locked_out(coord.subentry_id) is False
+    assert coord.prefs.pin_lockout.is_locked_out(coord.subentry_id) is False
 
     assert await hass.config_entries.async_unload(entry.entry_id) is True
 
@@ -892,34 +892,21 @@ async def test_hkdf_pin_derivation_persistent_lockout_and_protocol_skew(
                 esp_entry, data={**esp_entry.data, "noise_psk": bad_val}
             )
             assert resolve_esphome_noise_psk(hass, coord.esphome_device_id) is None
-            assert coord.refresh_pin_session_key() is False
+            assert coord.transport.refresh_pin_session_key() is False
         hass.config_entries.async_update_entry(
             esp_entry, data={**esp_entry.data, "noise_psk": orig_psk}
         )
-        assert coord.refresh_pin_session_key() is True
+        assert coord.transport.refresh_pin_session_key() is True
 
         # Lockout persists via runtime snapshot across coordinator restart
         for _ in range(5):
-            coord.pin_lockout.record_failure(coord.subentry_id)
-        snap = build_persisted_snapshot(
-            coord,
-            runtime=coord._runtime,
-            persisted_media_position=0.0,
-            entered_hibernate=False,
-            matched_ble_addresses=[],
-        )
+            coord.prefs.pin_lockout.record_failure(coord.subentry_id)
+        snap = build_persisted_snapshot(coord)
         assert coord.subentry_id in snap["pin_lockout"]
-        coord.pin_lockout.reset()
-        assert coord.pin_lockout.is_locked_out(coord.subentry_id) is False
-        apply_stored_runtime(
-            coord,
-            snap,
-            runtime=coord._runtime,
-            set_persisted_media_position=lambda _v: None,
-            set_entered_hibernate=lambda _v: None,
-            set_matched_ble_addresses=lambda _v: None,
-        )
-        assert coord.pin_lockout.is_locked_out(coord.subentry_id) is True
+        coord.prefs.pin_lockout.reset()
+        assert coord.prefs.pin_lockout.is_locked_out(coord.subentry_id) is False
+        apply_stored_runtime(coord, snap)
+        assert coord.prefs.pin_lockout.is_locked_out(coord.subentry_id) is True
 
         # Bidirectional protocol_rev skew: newer firmware raises `integration_update_recommended`, compatible clears it
         issue_reg = ir.async_get(hass)

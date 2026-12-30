@@ -259,6 +259,65 @@ def _validate_limits_parity(
             raise ValueError(f"Cross-contract limit check failed: {msg}")
 
 
+_REQUIRED_COMMAND_POLICY_KEYS: Final[frozenset[str]] = frozenset(
+    {
+        "scope",
+        "domain",
+        "min_role",
+        "privacy_scope",
+        "requires_rev",
+        "audit",
+        "mcp_exposed",
+        "read_only",
+    }
+)
+_VALID_POLICY_DOMAINS: Final[frozenset[str]] = frozenset(
+    {"system", "devices", "groups", "presence", "photos", "security", "intercom", "backup"}
+)
+_VALID_POLICY_ROLES: Final[frozenset[str]] = frozenset({"admin", "operator", "viewer"})
+_VALID_PRIVACY_SCOPES: Final[frozenset[str]] = frozenset(
+    {"standard", "perimeter_checked", "sensitive_admin"}
+)
+
+
+def _validate_command_policies(studio_contract: dict[str, Any]) -> None:
+    policies = studio_contract.get("command_policies")
+    if not isinstance(policies, dict) or not policies:
+        raise ValueError("studio_contract.json['studio_contract']['command_policies'] must be a non-empty object")
+    sys_set = set(studio_contract["system_commands"])
+    dev_set = set(studio_contract["device_commands"])
+    lifecycle_set = set(studio_contract.get("lifecycle_commands", ()))
+    expected = sys_set | dev_set | lifecycle_set
+    if set(policies.keys()) != expected:
+        missing = sorted(expected - set(policies.keys()))
+        extra = sorted(set(policies.keys()) - expected)
+        raise ValueError(
+            "1:1 mismatch between command_policies and system/device/lifecycle commands "
+            f"(missing={missing}, extra={extra})"
+        )
+    admin_only = set(studio_contract["admin_ui_only_commands"])
+    for cmd, pol in policies.items():
+        if not isinstance(pol, dict) or set(pol.keys()) != _REQUIRED_COMMAND_POLICY_KEYS:
+            raise ValueError(f"command_policies[{cmd!r}] must declare exact keys {sorted(_REQUIRED_COMMAND_POLICY_KEYS)}")
+        if pol["scope"] not in ("system", "device"):
+            raise ValueError(f"command_policies[{cmd!r}].scope invalid: {pol['scope']!r}")
+        if cmd in sys_set and pol["scope"] != "system":
+            raise ValueError(f"command_policies[{cmd!r}] must have scope='system'")
+        if cmd in dev_set and pol["scope"] != "device":
+            raise ValueError(f"command_policies[{cmd!r}] must have scope='device'")
+        if pol["domain"] not in _VALID_POLICY_DOMAINS:
+            raise ValueError(f"command_policies[{cmd!r}].domain invalid: {pol['domain']!r}")
+        if pol["min_role"] not in _VALID_POLICY_ROLES:
+            raise ValueError(f"command_policies[{cmd!r}].min_role invalid: {pol['min_role']!r}")
+        if pol["privacy_scope"] not in _VALID_PRIVACY_SCOPES:
+            raise ValueError(f"command_policies[{cmd!r}].privacy_scope invalid: {pol['privacy_scope']!r}")
+        for bkey in ("requires_rev", "audit", "mcp_exposed", "read_only"):
+            if not isinstance(pol[bkey], bool):
+                raise ValueError(f"command_policies[{cmd!r}].{bkey} must be bool")
+        if cmd in admin_only and (pol["privacy_scope"] != "sensitive_admin" or pol["mcp_exposed"]):
+            raise ValueError(f"command_policies[{cmd!r}] is in admin_ui_only_commands so must have privacy_scope='sensitive_admin' and mcp_exposed=false")
+
+
 def validate_contracts(
     protocol_schema: dict[str, Any],
     studio_data: dict[str, Any],
@@ -284,6 +343,7 @@ def validate_contracts(
         "allowed_device_actions",
         "system_commands",
         "device_commands",
+        "lifecycle_commands",
         "admin_ui_only_commands",
         "group_drift_exempt_keys",
     ):
@@ -301,6 +361,7 @@ def validate_contracts(
             f"{unknown_admin_only}"
         )
 
+    _validate_command_policies(studio_contract)
     if not isinstance(studio_data["ha_services"], dict) or not studio_data["ha_services"]:
         raise ValueError("studio_contract.json['ha_services'] must be a non-empty object")
     if not isinstance(studio_data["world_clock_zones"], list) or not studio_data["world_clock_zones"]:

@@ -119,14 +119,14 @@ async def test_hub_sync_helpers_rotation_listeners_and_fallbacks(
     rt = hub_sync._get_feed_runtime(sys_obj)
 
     # Lazy UrlSigner creation inside _get_feed_runtime when both _url_signer and factory are None (line 129)
-    orig_factory = hub_registry._HUB_HOOKS.url_signer_factory
+    orig_factory = sys_obj.hooks.url_signer_factory
     try:
         sys_obj.url_signer = None
-        hub_registry._HUB_HOOKS.url_signer_factory = None
+        sys_obj.hooks.url_signer_factory = None
         hub_sync._get_feed_runtime(sys_obj)
         assert sys_obj.url_signer is not None
     finally:
-        hub_registry._HUB_HOOKS.url_signer_factory = orig_factory
+        sys_obj.hooks.url_signer_factory = orig_factory
 
     # Rotate hub HMAC secret
     old_secret = sys_obj.hmac_secret
@@ -171,7 +171,7 @@ async def test_hub_sync_helpers_rotation_listeners_and_fallbacks(
     await hass.async_block_till_done()
     assert sys_obj.weather_snapshot is not None
     assert sys_obj.weather_snapshot[1]["sun_state"] == "below_horizon"
-    assert coord.weather_attributes["sun_state"] == "below_horizon"
+    assert coord.domain_cache.weather_attributes["sun_state"] == "below_horizon"
 
     # Rebind to nonexistent weather entity -> unsubscribes previous listener (223-224),
     # then sky-only fallback when snap is None (383-401), then coalesce early return (379)
@@ -181,7 +181,7 @@ async def test_hub_sync_helpers_rotation_listeners_and_fallbacks(
     await hub_sync.async_refresh_hub_weather(sys_obj)
     assert sys_obj.weather_snapshot is not None
     assert sys_obj.weather_snapshot[1]["condition"] == ""
-    assert coord.weather_attributes["weather_entity"] == ""
+    assert coord.domain_cache.weather_attributes["weather_entity"] == ""
     await hub_sync.async_refresh_hub_weather(sys_obj, coalesce=True)
 
     # Calendar refresh error path restores calendar_last_fetch_mono and re-raises (lines 435-438)
@@ -422,9 +422,9 @@ async def test_feeds_parsing_weather_calendar_and_coordinator_fallbacks(
     )
 
     # apply_coordinator_weather_snapshot early return when weather_ent set and snap is None (line 630)
-    prev_attrs = dict(coord.weather_attributes)
+    prev_attrs = dict(coord.domain_cache.weather_attributes)
     feeds_mod.apply_coordinator_weather_snapshot(coord, "weather.home", None)
-    assert coord.weather_attributes == prev_attrs
+    assert coord.domain_cache.weather_attributes == prev_attrs
 
     # Coordinator calendar/weather refresh when coordinator is not in sys_obj.coordinators (lines 491, 670)
     sys_obj.config[CONF_CALENDAR_ENTITIES] = ["calendar.site"]
@@ -432,27 +432,27 @@ async def test_feeds_parsing_weather_calendar_and_coordinator_fallbacks(
     popped = sys_obj.coordinators.pop(coord.subentry_id)
     try:
         await feeds_mod.async_refresh_coordinator_calendar(coord, days=30)
-        assert len(coord.calendar_events) == 3
+        assert len(coord.domain_cache.calendar_events) == 3
         await feeds_mod.async_refresh_coordinator_weather(coord)
-        assert coord.weather_attributes["weather_entity"] == "weather.home"
+        assert coord.domain_cache.weather_attributes["weather_entity"] == "weather.home"
     finally:
         sys_obj.coordinators[coord.subentry_id] = popped
 
     # Non-30-day calendar refresh bypasses hub feed (lines 493-498)
     await feeds_mod.async_refresh_coordinator_calendar(coord, days=7)
-    assert len(coord.calendar_events) == 3
+    assert len(coord.domain_cache.calendar_events) == 3
 
     # Weather refresh without system hub: empty weather_entity (672-675), then populated weather_entity (676-677)
     with monkeypatch.context() as mp:
         mp.setattr(feeds_mod, "get_latter_system", lambda _h: None)
         sys_obj.config[CONF_WEATHER_ENTITY] = ""
         await feeds_mod.async_refresh_coordinator_weather(coord)
-        assert coord.weather_attributes["weather_entity"] == ""
+        assert coord.domain_cache.weather_attributes["weather_entity"] == ""
 
         sys_obj.config[CONF_WEATHER_ENTITY] = "weather.home"
         await feeds_mod.async_refresh_coordinator_weather(coord)
-        assert coord.weather_attributes["weather_entity"] == "weather.home"
-        assert coord.weather_attributes["high"] == 74.2
+        assert coord.domain_cache.weather_attributes["weather_entity"] == "weather.home"
+        assert coord.domain_cache.weather_attributes["high"] == 74.2
 
     await flush_debouncers(hass)
     assert await hass.config_entries.async_unload(entry.entry_id) is True
@@ -463,8 +463,9 @@ async def test_wallpapers_store_models_and_pools_edge_cases(
 ) -> None:
     """Cover wallpapers models, store parsing/errors/restore, and pool resolver edge cases in isolation."""
     monkeypatch.setattr(hass.config, "config_dir", str(tmp_path))
-    orig_snap = wp_store._PHOTO_LIBRARY_SNAPSHOT
-    orig_root = wp_store._LOADED_WALLPAPER_ROOT
+    runtime = wp_store.get_photo_library_runtime(hass)
+    orig_snap = runtime.snapshot
+    orig_root = runtime.loaded_root
     try:
         # wallpapers/models.py (lines 207, 210-211, 279, 429)
         crop_defaults = wp_models.normalize_crop(None, True, "not-a-float")
@@ -540,22 +541,22 @@ async def test_wallpapers_store_models_and_pools_edge_cases(
                 raise OSError("read-only fs")
 
             mp.setattr(wp_store, "_write_index_atomic", _raise_oserror)
-            loaded = wp_store._load_photo_library_sync(root)
+            loaded = wp_store._load_photo_library_sync(runtime, root)
             assert "photo:good_1234" in loaded.photos
             assert "photo:bad_5678" not in loaded.photos
 
         # ensure_loaded_locked reloads when switching to a different root (line 291)
         alt_root = tmp_path / "alt_wallpapers"
         alt_root.mkdir(parents=True, exist_ok=True)
-        with wp_store.LIBRARY_LOCK:
-            alt_snap = wp_store.ensure_loaded_locked(alt_root)
+        with runtime.lock:
+            alt_snap = wp_store.ensure_loaded_locked(runtime, alt_root)
         assert alt_snap.photos == {}
         # Switch back to hass root
-        wp_store._load_photo_library_sync(root)
+        wp_store._load_photo_library_sync(runtime, root)
         corrupt_jpg.unlink(missing_ok=True)
         valid_jpg.unlink(missing_ok=True)
         (root / wp_models.INDEX_FILENAME).unlink(missing_ok=True)
-        wp_store._load_photo_library_sync(root)
+        wp_store._load_photo_library_sync(runtime, root)
 
         # encode_original_jpeg 0x0 image error (line 310)
         with monkeypatch.context() as mp:
@@ -625,7 +626,7 @@ async def test_wallpapers_store_models_and_pools_edge_cases(
             hass, [pid, "preset:ocean_waves"], remove_collection=col1["id"]
         )
         assert bulk_rem["updated"] == 2
-        assert "preset:ocean_waves" not in wp_store.get_photo_library_snapshot().preset_collections
+        assert "preset:ocean_waves" not in wp_store.get_photo_library_snapshot(hass).preset_collections
 
         # Restore metadata edge cases: unknown/bad entry (813), crop change LRU evict (832, 896),
         # non-list collections_in (870-871), non-mapping photo_metadata_in (848-852), non-mapping preset_collections_in (879)
@@ -640,7 +641,7 @@ async def test_wallpapers_store_models_and_pools_edge_cases(
             },
             preset_collections_in=None,
         )
-        snap_after = wp_store.get_photo_library_snapshot()
+        snap_after = wp_store.get_photo_library_snapshot(hass)
         assert snap_after.photos[pid].crop == wp_models.PhotoCrop(0.2, 0.8, 2.0)
         assert snap_after.preset_collections["preset:ocean_waves"] == (col1["id"],)
 
@@ -651,7 +652,7 @@ async def test_wallpapers_store_models_and_pools_edge_cases(
             photo_metadata_in=None,
             preset_collections_in=None,
         )
-        snap_pruned = wp_store.get_photo_library_snapshot()
+        snap_pruned = wp_store.get_photo_library_snapshot(hass)
         assert snap_pruned.photos[pid].collections == ()
         assert dict(snap_pruned.preset_collections) == {}
 
@@ -660,23 +661,25 @@ async def test_wallpapers_store_models_and_pools_edge_cases(
             wp_models.PhotoCollectionRecord(id=f"col_{i:04d}", name=f"Album {i}")
             for i in range(wp_models.MAX_COLLECTIONS)
         )
-        with wp_store.LIBRARY_LOCK:
-            wp_store.commit_snapshot_locked(root, wp_models.PhotoLibrarySnapshot(collections=full_cols))
+        with runtime.lock:
+            wp_store.commit_snapshot_locked(
+                runtime, root, wp_models.PhotoLibrarySnapshot(collections=full_cols)
+            )
         with pytest.raises(ValueError, match=f"At most {wp_models.MAX_COLLECTIONS}"):
             wp_store.create_collection(hass, "One Too Many")
 
         # wallpapers/pools.py edge cases (lines 149, 166, 195, 233)
-        wp_store._PHOTO_LIBRARY_SNAPSHOT = wp_models.PhotoLibrarySnapshot(
+        runtime.snapshot = wp_models.PhotoLibrarySnapshot(
             photo_order=("photo:missing_9999",)
         )
-        catalog = wp_pools.list_wallpaper_catalog("pocket")
+        catalog = wp_pools.list_wallpaper_catalog(hass, "pocket")
         assert all(item["id"] != "photo:missing_9999" for item in catalog)
-        assert wp_pools.resolve_photo_pool("collection", "", "", [], include_dynamic=True) == []
-        assert wp_pools.resolve_photo_pool("collection", "", "col_unknown", [], include_dynamic=True) == []
-        assert wp_pools.resolve_photo_pool("bogus_mode", "", "", [], include_dynamic=True) == []
+        assert wp_pools.resolve_photo_pool("collection", "", "", [], include_dynamic=True, hass=hass) == []
+        assert wp_pools.resolve_photo_pool("collection", "", "col_unknown", [], include_dynamic=True, hass=hass) == []
+        assert wp_pools.resolve_photo_pool("bogus_mode", "", "", [], include_dynamic=True, hass=hass) == []
     finally:
-        wp_store._PHOTO_LIBRARY_SNAPSHOT = orig_snap
-        wp_store._LOADED_WALLPAPER_ROOT = orig_root
+        runtime.snapshot = orig_snap
+        runtime.loaded_root = orig_root
 
 
 async def test_wallpapers_media_import_edge_cases(
@@ -684,11 +687,12 @@ async def test_wallpapers_media_import_edge_cases(
 ) -> None:
     """Cover media_import path normalization, symlink/stat/read errors, dedup re-tagging, and commit fallbacks."""
     monkeypatch.setattr(hass.config, "config_dir", str(tmp_path / "cfg"))
-    orig_snap = wp_store._PHOTO_LIBRARY_SNAPSHOT
-    orig_root = wp_store._LOADED_WALLPAPER_ROOT
+    runtime = wp_store.get_photo_library_runtime(hass)
+    orig_snap = runtime.snapshot
+    orig_root = runtime.loaded_root
     try:
         wp_root = wp_models.get_wallpaper_root(hass)
-        wp_store._load_photo_library_sync(wp_root)
+        wp_store._load_photo_library_sync(runtime, wp_root)
 
         # _normalize_media_relpath (lines 43, 47)
         assert wp_import._normalize_media_relpath("/etc/passwd") is None
@@ -836,7 +840,7 @@ async def test_wallpapers_media_import_edge_cases(
         )
         assert second_imp["imported"] == 0
         assert second_imp["skipped"] == 1
-        assert set(wp_store.get_photo_library_snapshot().photos[imported_pid].collections) == {
+        assert set(wp_store.get_photo_library_snapshot(hass).photos[imported_pid].collections) == {
             col_a["id"],
             col_b["id"],
         }
@@ -848,6 +852,7 @@ async def test_wallpapers_media_import_edge_cases(
         assert staged_orphan.is_file()
         with pytest.raises(ValueError, match="Unknown collection"):
             wp_import._commit_prepared_media_batch(
+                runtime,
                 wp_root,
                 "local",
                 "col_nope",
@@ -857,9 +862,10 @@ async def test_wallpapers_media_import_edge_cases(
         assert not staged_orphan.exists()
 
         # Unused staged file for an already-imported SHA is unlinked during dedup skip
-        valid_sha = wp_store.get_photo_library_snapshot().photos[imported_pid].content_sha256
+        valid_sha = wp_store.get_photo_library_snapshot(hass).photos[imported_pid].content_sha256
         staged_dup = wp_import._stage_encoded_original(orig_dir, valid_bytes)
         imp_dup, skip_dup, tagged_dup, _, _ = wp_import._commit_prepared_media_batch(
+            runtime,
             wp_root,
             "local",
             col_a["id"],
@@ -884,6 +890,7 @@ async def test_wallpapers_media_import_edge_cases(
         fresh_path.write_bytes(fresh_bytes)
         corrupt_path = media_dir / "corrupt.jpg"
         imp_cnt, skip_cnt, tagged_cnt, commit_fails, created = wp_import._commit_prepared_media_batch(
+            runtime,
             wp_root,
             "local",
             col_a["id"],
@@ -920,8 +927,8 @@ async def test_wallpapers_media_import_edge_cases(
         assert delay_calls == [45.0, 45.0]
         assert flush_calls == [{"k": 3}]
     finally:
-        wp_store._PHOTO_LIBRARY_SNAPSHOT = orig_snap
-        wp_store._LOADED_WALLPAPER_ROOT = orig_root
+        runtime.snapshot = orig_snap
+        runtime.loaded_root = orig_root
 
 
 async def test_device_groups_and_config_defaults_edge_cases(
@@ -1129,7 +1136,9 @@ async def test_device_groups_and_config_defaults_edge_cases(
     # _apply_wallpaper_override_and_timers invokes set_configured_wallpaper_source
     recorded_wp: list[str] = []
     plain_target = SimpleNamespace(
-        current_wallpaper="", set_configured_wallpaper_source=recorded_wp.append
+        visuals=SimpleNamespace(
+            current_wallpaper="", set_configured_wallpaper_source=recorded_wp.append
+        )
     )
     device_groups._apply_wallpaper_override_and_timers(
         plain_target, {CONF_WALLPAPER_SOURCE: "preset:ocean_waves"}, wp_override=True
@@ -1235,19 +1244,19 @@ async def test_hub_registry_and_identity_edge_cases(
     assert hub_registry.get_system_config_rev(hass) == 1
 
     # Unhooked fallback paths on LatterSystemHub
-    orig_cleanup_hook = hub_registry._HUB_HOOKS.cleanup_feeds
-    orig_cal_hook = hub_registry._HUB_HOOKS.refresh_calendar
+    orig_cleanup_hook = sys_obj.hooks.cleanup_feeds
+    orig_cal_hook = sys_obj.hooks.refresh_calendar
     try:
-        hub_registry._HUB_HOOKS.refresh_calendar = None
+        sys_obj.hooks.refresh_calendar = None
         cal_recs, cal_rows = await sys_obj.async_refresh_calendar_agenda()
         assert cal_recs == sys_obj.calendar_records
         assert cal_rows == sys_obj.calendar_raw_rows
 
-        hub_registry._HUB_HOOKS.cleanup_feeds = None
+        sys_obj.hooks.cleanup_feeds = None
         sys_obj.async_cleanup_feeds()
     finally:
-        hub_registry._HUB_HOOKS.cleanup_feeds = orig_cleanup_hook
-        hub_registry._HUB_HOOKS.refresh_calendar = orig_cal_hook
+        sys_obj.hooks.cleanup_feeds = orig_cleanup_hook
+        sys_obj.hooks.refresh_calendar = orig_cal_hook
 
     # hub_registry & identity.py registry/discovery helpers
     ent_reg = er.async_get(hass)
@@ -1307,7 +1316,7 @@ async def test_hub_registry_and_identity_edge_cases(
         == "sensor.custom_alias_entity"
     )
 
-    # Model-only compatible ESPHome device without registered contract services (line 380)
+    # Freeform model substring alone is no longer accepted without contract service, hello manifest, or latter.* project signature
     model_only_dev = register_device(
         hass,
         config_entry_id="esp_entry_model_only",
@@ -1317,7 +1326,20 @@ async def test_hub_registry_and_identity_edge_cases(
         model="Latter Prototype Display",
         entry_domain="esphome",
     )
-    assert identity_mod.is_latter_compatible_esphome_device(hass, model_only_dev) is True
+    assert identity_mod.is_latter_compatible_esphome_device(hass, model_only_dev) is False
+
+    # Explicit latter.* firmware project signature in sw_version IS accepted
+    project_sig_dev = register_device(
+        hass,
+        config_entry_id="esp_entry_project_sig",
+        identifiers={("esphome", "aa:bb:cc:dd:ff:98")},
+        connections={(dr.CONNECTION_NETWORK_MAC, "aa:bb:cc:dd:ff:98")},
+        name="Project Signed Display",
+        model="ESP32-S3",
+        sw_version="2026.12.3 (latter.pocket-assistant-175c 0.9.0)",
+        entry_domain="esphome",
+    )
+    assert identity_mod.is_latter_compatible_esphome_device(hass, project_sig_dev) is True
 
     # find_esphome_device_by_mac hit and miss (lines 393-399)
     found_by_mac = identity_mod.find_esphome_device_by_mac(hass, "aa:bb:cc:dd:ee:01")
@@ -1486,7 +1508,7 @@ async def test_init_lifecycle_discovery_and_rollback_edge_cases(
         await real_coord_setup(self)
 
     with monkeypatch.context() as mp:
-        mp.setattr(coordinator_runtime, "_RPC_RECEIVER_FACTORY", None)
+        mp.setattr(domain_data, "rpc_receiver_factory", None)
         mp.setattr(latter_init.LatterCoordinator, "async_setup", _fail_on_second_setup)
         with pytest.raises(RuntimeError, match="boom on second subentry"):
             await latter_init._async_init_entry_coordinators(
@@ -1518,8 +1540,8 @@ async def test_backup_sensor_and_binary_sensor_edge_cases(
 
     # backup.py: _serialize_device_snapshot tools/games fallback (168, 170) & device backup validation (225)
     dev_snap = backup_mod._serialize_device_snapshot(hass, coord)
-    assert dev_snap["device_config"]["tools_items"] == coord.tools_items_csv
-    assert dev_snap["device_config"]["games_items"] == coord.games_items_csv
+    assert dev_snap["device_config"]["tools_items"] == coord.prefs.tools_items_csv
+    assert dev_snap["device_config"]["games_items"] == coord.prefs.games_items_csv
 
     with pytest.raises(ValueError, match="needs a target Device"):
         backup_mod.build_backup_bundle(hass, "device", [coord], target_coordinator=None)

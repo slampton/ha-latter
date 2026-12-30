@@ -219,7 +219,7 @@ class TestDevicePrefsProtocol(unittest.TestCase):
             "docked_screensaver",
             "hold_crown_power_off",
         ):
-            self.assertNotIn(retired_key, studio_scope.DEVICE_PREF_KEYS)
+            self.assertNotIn(retired_key, protocol_specs.DEVICE_PREF_KEYS)
             self.assertNotIn(retired_key, studio_scope.DEVICE_SETTING_KEYS)
             with self.assertRaises(studio_scope.SettingsScopeError):
                 studio_scope.clean_device_settings({retired_key: "1"})

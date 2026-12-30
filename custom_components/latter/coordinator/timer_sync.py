@@ -73,12 +73,12 @@ def _extract_timer_ids(resp: Any, tl_entity: str) -> list[str]:
 
 
 def _evict_slot_timer_id(coord: LatterCoordinator, slot: int, timer_id: str) -> None:
-    coord.slot_timer_ids.pop(slot, None)
+    coord.prefs.slot_timer_ids.pop(slot, None)
     if not timer_id:
         return
-    stale_slots = [k for k, v in coord.slot_timer_ids.items() if v == timer_id]
+    stale_slots = [k for k, v in coord.prefs.slot_timer_ids.items() if v == timer_id]
     for k in stale_slots:
-        coord.slot_timer_ids.pop(k, None)
+        coord.prefs.slot_timer_ids.pop(k, None)
 
 
 async def _async_start_timer(
@@ -118,7 +118,7 @@ async def _async_start_timer(
         return
     created_id = _extract_created_timer_id(resp, tl_entity)
     if created_id and not coord.is_cleaned_up and coord.last_boot_id == start_boot_id:
-        coord.slot_timer_ids[slot] = created_id
+        coord.prefs.slot_timer_ids[slot] = created_id
 
 
 async def _async_mutate_timer(
@@ -129,7 +129,7 @@ async def _async_mutate_timer(
     timer_id: str,
     delta_sec: int,
 ) -> None:
-    eff_id = timer_id.strip() or coord.slot_timer_ids.get(slot, "")
+    eff_id = timer_id.strip() or coord.prefs.slot_timer_ids.get(slot, "")
     if action == "cancel":
         _evict_slot_timer_id(coord, slot, eff_id)
     if not eff_id:
@@ -192,7 +192,7 @@ async def async_execute_timer_action(
     if norm_action not in ("start", "pause", "resume", "cancel", "add_time"):
         return
 
-    async with coord.timer_sync_lock:
+    async with coord.prefs.timer_sync_lock:
         tl_entity = resolve_bound_timer_list_entity(
             coord.hass, coord.esphome_device_id
         )
@@ -210,9 +210,9 @@ async def async_execute_timer_action(
 
 async def async_cancel_all_bound_timers(coord: LatterCoordinator) -> None:
     """Cancel all active and paused timers on the bound `timer_list` entity."""
-    async with coord.timer_sync_lock:
-        remembered_ids = list(coord.slot_timer_ids.values())
-        coord.slot_timer_ids.clear()
+    async with coord.prefs.timer_sync_lock:
+        remembered_ids = list(coord.prefs.slot_timer_ids.values())
+        coord.prefs.slot_timer_ids.clear()
 
         tl_entity = resolve_bound_timer_list_entity(
             coord.hass, coord.esphome_device_id

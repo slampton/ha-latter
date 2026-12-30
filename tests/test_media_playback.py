@@ -297,7 +297,7 @@ async def test_desk_720x720_native_album_art_dimensions_and_http_proxy(
     entry, _sys_obj, coord = await setup_latter_hub(hass, stationary=1)
     assert coord is not None
 
-    coord._runtime.hello_manifest = {
+    coord.runtime.hello_manifest = {
         "v": 2,
         "contract": 1,
         "board": "desk_p4_board",
@@ -309,7 +309,7 @@ async def test_desk_720x720_native_album_art_dimensions_and_http_proxy(
     assert coord.art_dimensions == (720, 720)
 
     # High-res 1200x1200 and 1280x800 tablet manifests stay native under WALLPAPER_MAX_DIM=1280
-    coord._runtime.hello_manifest = {
+    coord.runtime.hello_manifest = {
         "v": 2,
         "contract": 1,
         "w": 1200,
@@ -319,7 +319,7 @@ async def test_desk_720x720_native_album_art_dimensions_and_http_proxy(
     }
     assert coord.art_dimensions == (1200, 1200)
 
-    coord._runtime.hello_manifest = {
+    coord.runtime.hello_manifest = {
         "v": 2,
         "contract": 1,
         "w": 1280,
@@ -332,7 +332,7 @@ async def test_desk_720x720_native_album_art_dimensions_and_http_proxy(
     assert coord.wallpaper_dimensions == (1280, 800)
 
     # 320x480 portrait Remote gets square 320x320 album art and 320x480 full wallpaper
-    coord._runtime.hello_manifest = {
+    coord.runtime.hello_manifest = {
         "v": 2,
         "contract": 1,
         "w": 320,
@@ -345,7 +345,7 @@ async def test_desk_720x720_native_album_art_dimensions_and_http_proxy(
     assert coord.wallpaper_dimensions == (320, 480)
 
     # Oversized 1920x1200 manifest scales wallpaper to 1280x800 and square album art to 800x800
-    coord._runtime.hello_manifest = {
+    coord.runtime.hello_manifest = {
         "v": 2,
         "contract": 1,
         "w": 1920,
@@ -357,7 +357,7 @@ async def test_desk_720x720_native_album_art_dimensions_and_http_proxy(
     assert coord.wallpaper_dimensions == (1280, 800)
 
     # Restore 720x720 Desk manifest and verify signed art_url + HTTP baseline JPEG output
-    coord._runtime.hello_manifest = {
+    coord.runtime.hello_manifest = {
         "v": 2,
         "contract": 1,
         "w": 720,
@@ -376,7 +376,7 @@ async def test_desk_720x720_native_album_art_dimensions_and_http_proxy(
             "volume_level": 0.5,
         },
     )
-    coord.cached_media_payload = None
+    coord.domain_cache.clear("active_media")
     _st, attrs = build_active_media_payload(coord)
     art_url = attrs["art_url"]
     assert "w=720&h=720" in art_url
@@ -465,7 +465,7 @@ async def test_default_speaker_auto_open_persistence_listener_and_lyrics_push(
     await hass.async_block_till_done()
 
     assert resolve_default_speaker_entity(coord) == desk_spk
-    assert coord.active_speaker == desk_spk
+    assert coord.media.active_speaker == desk_spk
     assert is_default_speaker_entity(coord, desk_spk) is True
     assert is_default_speaker_entity(coord, other_spk) is False
     assert is_default_speaker_entity(coord, coord.local_speaker) is False
@@ -479,18 +479,18 @@ async def test_default_speaker_auto_open_persistence_listener_and_lyrics_push(
 
     # 1. Idle external default_speaker MUST NOT be clobbered back to local_speaker on boot/reconnect
     enforce_local_speaker_if_remote_idle(coord, "ha_startup")
-    assert coord.active_speaker == desk_spk
+    assert coord.media.active_speaker == desk_spk
 
     # Payload exposes is_default_speaker=True (wire field 23 = "1") for desk_spk
-    coord.cached_media_payload = None
+    coord.domain_cache.clear("active_media")
     _st, attrs = build_active_media_payload(coord)
     assert attrs["is_default_speaker"] is True
     assert json.loads(attrs["payload"])["d"]["is_default_speaker"] is True
 
     # 2. Idle non-default speaker resets back to configured default_speaker (not local_speaker)
-    coord.active_speaker = other_spk
+    coord.media.active_speaker = other_spk
     enforce_local_speaker_if_remote_idle(coord, "device_reconnect")
-    assert coord.active_speaker == desk_spk
+    assert coord.media.active_speaker == desk_spk
 
     # 3. While active_speaker is an idle non-default speaker, starting playback on default_speaker
     #    switches active_speaker back to default_speaker and pushes lyrics proactively!
@@ -510,9 +510,9 @@ async def test_default_speaker_auto_open_persistence_listener_and_lyrics_push(
     monkeypatch.setattr(media_playback, "async_fetch_and_push_music_lyrics", _fake_push_lyrics)
     monkeypatch.setattr(coord, "is_transport_unavailable", lambda: False)
 
-    coord.active_speaker = other_spk
+    coord.media.active_speaker = other_spk
     bind_coordinator_speaker_listener(coord)
-    coord.cached_media_payload = None
+    coord.domain_cache.clear("active_media")
     _st2, attrs2 = build_active_media_payload(coord)
     assert attrs2["is_default_speaker"] is False
     assert json.loads(attrs2["payload"])["d"]["is_default_speaker"] is False
@@ -528,7 +528,7 @@ async def test_default_speaker_auto_open_persistence_listener_and_lyrics_push(
         },
     )
     await hass.async_block_till_done()
-    assert coord.active_speaker == other_spk
+    assert coord.media.active_speaker == other_spk
 
     # Real music starting on default speaker switches active_speaker -> desk_spk & pushes lyrics
     hass.states.async_set(desk_spk, "idle", {"friendly_name": "Office Sonos"})
@@ -544,7 +544,7 @@ async def test_default_speaker_auto_open_persistence_listener_and_lyrics_push(
         },
     )
     await hass.async_block_till_done()
-    assert coord.active_speaker == desk_spk
+    assert coord.media.active_speaker == desk_spk
     assert pushed_lyrics == ['0:["Time","Pink Floyd"]']
 
     # 4. Track change on default speaker with music_auto_open == "Lyrics" pushes next track's lyrics
@@ -578,7 +578,7 @@ async def test_default_speaker_auto_open_persistence_listener_and_lyrics_push(
     await hass.async_block_till_done()
     assert len(pushed_lyrics) == count_same
 
-    coord.lyrics_watch_active = True
+    coord.media.lyrics_watch_active = True
     hass.states.async_set(
         desk_spk,
         "playing",
@@ -592,7 +592,7 @@ async def test_default_speaker_auto_open_persistence_listener_and_lyrics_push(
     )
     await hass.async_block_till_done()
     assert len(pushed_lyrics) == count_same
-    coord.lyrics_watch_active = False
+    coord.media.lyrics_watch_active = False
 
     # Podcast skips proactive lyrics push
     count_before = len(pushed_lyrics)
@@ -610,7 +610,7 @@ async def test_default_speaker_auto_open_persistence_listener_and_lyrics_push(
     assert len(pushed_lyrics) == count_before
 
     # Screen Off (display_power_state == 2) skips proactive lyrics push
-    coord.display_power_state = 2
+    coord.prefs.display_power_state = 2
     hass.states.async_set(
         desk_spk,
         "playing",
@@ -625,7 +625,7 @@ async def test_default_speaker_auto_open_persistence_listener_and_lyrics_push(
     assert len(pushed_lyrics) == count_before
 
     # Bedtime active skips proactive lyrics push even if display_power_state == 1
-    coord.display_power_state = 1
+    coord.prefs.display_power_state = 1
     await coord.async_update_device_prefs({"bedtime_active": True})
     hass.states.async_set(
         desk_spk,
@@ -643,10 +643,10 @@ async def test_default_speaker_auto_open_persistence_listener_and_lyrics_push(
     # 5. If active_speaker is actively playing, default_speaker starting does NOT steal active_speaker;
     #    and if music_auto_open == "Off", default_speaker starting does NOT steal active_speaker.
     await coord.async_update_device_prefs({"bedtime_active": False})
-    coord.display_power_state = 0
+    coord.prefs.display_power_state = 0
     hass.states.async_set(desk_spk, "idle", {"friendly_name": "Office Sonos"})
     hass.states.async_set(other_spk, "playing", {"friendly_name": "Kitchen Speaker", "media_title": "Jazz"})
-    coord.active_speaker = other_spk
+    coord.media.active_speaker = other_spk
     bind_coordinator_speaker_listener(coord)
     hass.states.async_set(
         desk_spk,
@@ -654,7 +654,7 @@ async def test_default_speaker_auto_open_persistence_listener_and_lyrics_push(
         {"friendly_name": "Office Sonos", "media_title": "Rock", "media_artist": "Band"},
     )
     await hass.async_block_till_done()
-    assert coord.active_speaker == other_spk
+    assert coord.media.active_speaker == other_spk
 
     # Already-playing default_speaker updating track (playing -> playing) does not steal active_speaker
     hass.states.async_set(other_spk, "idle", {"friendly_name": "Kitchen Speaker"})
@@ -664,7 +664,7 @@ async def test_default_speaker_auto_open_persistence_listener_and_lyrics_push(
         {"friendly_name": "Office Sonos", "media_title": "Rock 2", "media_artist": "Band"},
     )
     await hass.async_block_till_done()
-    assert coord.active_speaker == other_spk
+    assert coord.media.active_speaker == other_spk
 
     # Unrelated device pref updates preserve active_speaker; when music_auto_open == "Off",
     # default_speaker starting still switches idle active_speaker back without pushing lyrics
@@ -672,7 +672,7 @@ async def test_default_speaker_auto_open_persistence_listener_and_lyrics_push(
     cnt_before_off = len(pushed_lyrics)
     await coord.async_update_device_prefs({CONF_MUSIC_AUTO_OPEN: "Off"})
     await hass.async_block_till_done()
-    assert coord.active_speaker == other_spk
+    assert coord.media.active_speaker == other_spk
     hass.states.async_set(desk_spk, "idle", {"friendly_name": "Office Sonos"})
     await hass.async_block_till_done()
     hass.states.async_set(
@@ -681,17 +681,17 @@ async def test_default_speaker_auto_open_persistence_listener_and_lyrics_push(
         {"friendly_name": "Office Sonos", "media_title": "Jazz 2", "media_artist": "Trio"},
     )
     await hass.async_block_till_done()
-    assert coord.active_speaker == desk_spk
+    assert coord.media.active_speaker == desk_spk
     assert len(pushed_lyrics) == cnt_before_off
 
     # 6. Passive lyrics_watch_active gating: skips podcasts, Bedtime, non-awake display,
     #    auto-clears on screensaver/screen-off, and auto-expires after 20 min without a fetch.
-    coord.active_speaker = desk_spk
+    coord.media.active_speaker = desk_spk
     bind_coordinator_speaker_listener(coord)
-    coord.display_power_state = 0
+    coord.prefs.display_power_state = 0
     await coord.async_update_device_prefs({"bedtime_active": False, CONF_MUSIC_AUTO_OPEN: "Off"})
-    coord.lyrics_watch_active = True
-    assert coord.lyrics_watch_active is True
+    coord.media.lyrics_watch_active = True
+    assert coord.media.lyrics_watch_active is True
 
     # Podcast skipped even while lyrics_watch_active is True
     cnt_watch = len(pushed_lyrics)
@@ -725,7 +725,7 @@ async def test_default_speaker_auto_open_persistence_listener_and_lyrics_push(
     await coord.async_update_device_prefs({"bedtime_active": False})
 
     # Awake music track pushes while lyrics_watch_active is fresh (without extending watch TTL)
-    prev_exp = coord._lyrics_watch_expires_mono
+    prev_exp = coord.media._lyrics_watch_expires_mono
     hass.states.async_set(
         desk_spk,
         "playing",
@@ -738,18 +738,20 @@ async def test_default_speaker_auto_open_persistence_listener_and_lyrics_push(
     )
     await hass.async_block_till_done()
     assert pushed_lyrics[-1] == '0:["Breathe","Pink Floyd"]'
-    assert coord._lyrics_watch_expires_mono == prev_exp
+    assert coord.media._lyrics_watch_expires_mono == prev_exp
 
     # Entering screensaver via display_state RPC clears lyrics_watch_active immediately
-    coord.apply_display_state(1, 50, True)
-    assert coord.display_power_state == 1
-    assert coord.lyrics_watch_active is False
+    coord.prefs.apply_display_state(1, 50, True)
+    assert coord.prefs.display_power_state == 1
+    assert coord.media.lyrics_watch_active is False
 
     # 20-minute TTL auto-expires lyrics_watch_active without a fresh device lyrics_fetch
-    coord.display_power_state = 0
-    coord.lyrics_watch_active = True
-    coord._lyrics_watch_expires_mono -= coord._LYRICS_WATCH_TTL_S + 1.0
-    assert coord.lyrics_watch_active is False
+    coord.prefs.display_power_state = 0
+    coord.media.lyrics_watch_active = True
+    from custom_components.latter.coordinator.media_state import LYRICS_WATCH_TTL_S
+
+    coord.media._lyrics_watch_expires_mono -= LYRICS_WATCH_TTL_S + 1.0
+    assert coord.media.lyrics_watch_active is False
 
     assert await hass.config_entries.async_unload(entry.entry_id) is True
 
@@ -791,12 +793,12 @@ async def test_optimistic_favorite_double_tap_pops_override(
             await coord.async_execute_media_command(
                 "favorite_toggle", speaker="media_player.ma_fav_spk"
             )
-            assert coord.media_favorite_overrides["library://track/77"] == (False, True)
+            assert coord.media.favorite_overrides["library://track/77"] == (False, True)
 
             await coord.async_execute_media_command(
                 "favorite_toggle", speaker="media_player.ma_fav_spk"
             )
-            assert "library://track/77" not in coord.media_favorite_overrides
+            assert "library://track/77" not in coord.media.favorite_overrides
     finally:
         clear_ma_counterpart_cache(hass)
 
@@ -829,7 +831,7 @@ async def test_speakerless_default_speaker_falls_back_to_active_area_speaker(
         "idle",
         {"friendly_name": "Garage HiFi", "mass_player_type": "player"},
     )
-    coord.active_area_id = garage.id
+    coord.presence.active_area_id = garage.id
     coord.update_device_config(
         {**coord.device_data, CONF_DEFAULT_SPEAKER: ""},
         bump_prefs_seq=False,
@@ -837,7 +839,7 @@ async def test_speakerless_default_speaker_falls_back_to_active_area_speaker(
     )
     monkeypatch.setattr(type(coord), "local_speaker", property(lambda _self: ""))
     try:
-        assert coord.resolve_area_fallback_speaker() == "media_player.garage_hifi"
+        assert coord.media.resolve_area_fallback_speaker() == "media_player.garage_hifi"
         assert resolve_default_speaker_entity(coord) == "media_player.garage_hifi"
     finally:
         clear_ma_counterpart_cache(hass)

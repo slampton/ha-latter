@@ -399,21 +399,21 @@ async def test_rpc_slots_calendar_window_and_crud_edge_cases(
         "pocket_assistant_latter_set_calendar_view",
         lambda call: cal_view_calls.append(dict(call.data)),
     )
-    await coord.async_push_calendar_window(req_id=1)
-    assert coord.last_cal_window is not None
-    assert coord.last_cal_window[0] == today - timedelta(days=35)
-    assert coord.last_cal_window[1] == today + timedelta(days=62)
+    await coord.transport.async_push_calendar_window(req_id=1)
+    assert coord.transport.last_cal_window is not None
+    assert coord.transport.last_cal_window[0] == today - timedelta(days=35)
+    assert coord.transport.last_cal_window[1] == today + timedelta(days=62)
 
     far_start = today + timedelta(days=200)
-    await coord.async_push_calendar_window(
+    await coord.transport.async_push_calendar_window(
         req_id=2, start_date_raw=far_start.isoformat(), end_date_raw=""
     )
-    assert coord.last_cal_window == (far_start, far_start + timedelta(days=62))
+    assert coord.transport.last_cal_window == (far_start, far_start + timedelta(days=62))
 
-    await coord.async_push_calendar_window(
+    await coord.transport.async_push_calendar_window(
         req_id=3, start_date_raw="2026-01-01", end_date_raw="2027-01-01"
     )
-    assert coord.last_cal_window == (
+    assert coord.transport.last_cal_window == (
         date(2026, 1, 1),
         date(2026, 1, 1) + timedelta(days=180),
     )
@@ -424,11 +424,11 @@ async def test_rpc_slots_calendar_window_and_crud_edge_cases(
         raise RuntimeError("calendar view push failed")
 
     mock_service(hass, "esphome", "pocket_assistant_latter_set_calendar_view", _fail_cal_view)
-    await coord.async_push_calendar_window(req_id=4)
+    await coord.transport.async_push_calendar_window(req_id=4)
 
     # 3. Missing calendar view service returns early cleanly
     hass.services.async_remove("esphome", "pocket_assistant_latter_set_calendar_view")
-    await coord.async_push_calendar_window(req_id=5)
+    await coord.transport.async_push_calendar_window(req_id=5)
     mock_service(hass, "esphome", "pocket_assistant_latter_set_calendar_view")
 
     # 4. Calendar CRUD: read-only rejection and no-writable-calendar early return
@@ -568,7 +568,7 @@ async def test_rpc_slots_calendar_window_and_crud_edge_cases(
         "pocket_assistant_latter_set_calendar_view",
         lambda call: cal_view_after.append(dict(call.data)),
     )
-    coord.last_cal_window = (date(2026, 11, 1), date(2026, 12, 1))
+    coord.transport.last_cal_window = (date(2026, 11, 1), date(2026, 12, 1))
     await async_execute_calendar_create_event(
         hass,
         coord,
@@ -580,8 +580,8 @@ async def test_rpc_slots_calendar_window_and_crud_edge_cases(
             "end_date": "2027-02-16",
         },
     )
-    assert coord.last_cal_window is not None
-    assert coord.last_cal_window[0] <= date(2027, 2, 15) <= coord.last_cal_window[1]
+    assert coord.transport.last_cal_window is not None
+    assert coord.transport.last_cal_window[0] <= date(2027, 2, 15) <= coord.transport.last_cal_window[1]
     assert len(cal_view_after) >= 1
 
     # 7. Periodic / config-change hub calendar refresh pushes updated windows to online displays
@@ -634,7 +634,7 @@ async def test_intercom_broadcast_speaker_matching_and_public_actions_edge_cases
         area_id="living_room",
     )
     hass.states.async_set(ma_ent.entity_id, "idle", {"friendly_name": "Pocket Sendspin"})
-    async_set_ma_player_link(hass, coord, ma_ent.entity_id)
+    await async_set_ma_player_link(hass, coord, ma_ent.entity_id)
 
     # Register a second ESPHome media_player on the same MAC/device so entity_id != local_speaker
     aux_ent = register_entity(
@@ -680,9 +680,9 @@ async def test_intercom_broadcast_speaker_matching_and_public_actions_edge_cases
 
     # 4. Zero occupied areas: notify skips cleanly and intercom_broadcast returns reason="no_occupied_areas"
     fabric = get_ble_fabric(hass)
-    assert coord._ble_tracker is not None
-    coord._ble_tracker.current_area_id = None
-    coord._ble_tracker.is_away = True
+    assert coord.presence.ble_tracker is not None
+    coord.presence.ble_tracker.current_area_id = None
+    coord.presence.ble_tracker.is_away = True
     fabric.notify_occupancy_listeners()
     assert resolve_occupied_area_ids(hass, "occupied_areas", "occupied_areas") == set()
 
@@ -742,8 +742,8 @@ async def test_intercom_broadcast_speaker_matching_and_public_actions_edge_cases
         {"target_device": coord.device_slug, "title": "Alert", "message": "Door open"},
         blocking=True,
     )
-    assert coord.alert_title == "Alert"
-    assert coord.alert_message == "Door open"
+    assert coord.intercom.alert_title == "Alert"
+    assert coord.intercom.alert_message == "Door open"
 
     # public_actions: set_active_area updates active_area_id and rejects whitespace-only area_id
     await hass.services.async_call(
@@ -752,7 +752,7 @@ async def test_intercom_broadcast_speaker_matching_and_public_actions_edge_cases
         {"target_device": coord.device_slug, "area_id": "kitchen"},
         blocking=True,
     )
-    assert coord.active_area_id == "kitchen"
+    assert coord.presence.active_area_id == "kitchen"
     with pytest.raises(vol.Invalid):
         await hass.services.async_call(
             DOMAIN,
@@ -760,7 +760,7 @@ async def test_intercom_broadcast_speaker_matching_and_public_actions_edge_cases
             {"target_device": coord.device_slug, "area_id": "   "},
             blocking=True,
         )
-    assert coord.active_area_id == "kitchen"
+    assert coord.presence.active_area_id == "kitchen"
 
     # require_admin_if_user_call with no user_id (internal/automation Context) succeeds cleanly
     reset_calls: list[dict[str, Any]] = []
@@ -812,7 +812,7 @@ async def test_rpc_dispatcher_perimeter_media_browse_area_and_palette_edges(
             coord, "alarm_control_panel.main", "disarm", provided_code="abcd"
         )
     assert exc_bad_fmt.value.translation_key == "security_pin_invalid"
-    coord.pin_lockout.reset()
+    coord.prefs.pin_lockout.reset()
 
     # Non-dotted entity or unset alarm_entities returns early cleanly
     await async_enforce_perimeter_security_policy(coord, "nodot", "unlock")
@@ -835,9 +835,9 @@ async def test_rpc_dispatcher_perimeter_media_browse_area_and_palette_edges(
         RPC_SET_ACTIVE_SPEAKER,
         {"entity_id": "media_player.office_speaker", "transfer_queue": "false"},
     )
-    assert coord.active_speaker == "media_player.office_speaker"
+    assert coord.media.active_speaker == "media_player.office_speaker"
     await dispatcher.async_dispatch(coord, RPC_SET_ACTIVE_SPEAKER, {"entity_id": ""})
-    assert coord.active_speaker == "media_player.office_speaker"
+    assert coord.media.active_speaker == "media_player.office_speaker"
 
     # 4. remote_action hold_secs clamping (> 5.0 -> 5.0)
     remote_calls: list[dict[str, Any]] = []
@@ -869,10 +869,10 @@ async def test_rpc_dispatcher_perimeter_media_browse_area_and_palette_edges(
     } in remote_calls
 
     # 5. media_volume: empty active_speaker returns early; negative volume_level normalizes to None
-    prev_spk = coord.active_speaker
-    coord.active_speaker = ""
+    prev_spk = coord.media.active_speaker
+    coord.media.active_speaker = ""
     await dispatcher.async_dispatch(coord, RPC_MEDIA_VOLUME, {"action": "up"})
-    coord.active_speaker = prev_spk
+    coord.media.active_speaker = prev_spk
     vol_up_calls: list[dict[str, Any]] = []
     mock_service(
         hass,
@@ -881,7 +881,7 @@ async def test_rpc_dispatcher_perimeter_media_browse_area_and_palette_edges(
         lambda call: vol_up_calls.append(dict(call.data)),
     )
     hass.states.async_set(
-        coord.active_speaker,
+        coord.media.active_speaker,
         "playing",
         {"volume_level": 0.4, "supported_features": 1024},
     )
@@ -937,8 +937,8 @@ async def test_rpc_dispatcher_perimeter_media_browse_area_and_palette_edges(
         },
         supports_response=SupportsResponse.ONLY,
     )
-    async_set_ma_player_link(hass, coord, ma_q_ent.entity_id)
-    coord.active_speaker = coord.local_speaker
+    await async_set_ma_player_link(hass, coord, ma_q_ent.entity_id)
+    coord.media.active_speaker = coord.local_speaker
     clear_ma_counterpart_cache(hass)
 
     # Non-qualifying queue count (1 item with stored count 10 > len(items)) returns None
@@ -974,7 +974,7 @@ async def test_rpc_dispatcher_perimeter_media_browse_area_and_palette_edges(
     await dispatcher.async_dispatch(
         coord, RPC_MUSIC_BROWSE, {"mode": "lyrics_fetch", "search": "Blue Train"}
     )
-    assert coord.lyrics_watch_active is True
+    assert coord.media.lyrics_watch_active is True
     assert len(lyric_pushes) >= 1
 
     # 7. area_browse on an empty Area emits mode="area_empty"
@@ -994,7 +994,7 @@ async def test_rpc_dispatcher_perimeter_media_browse_area_and_palette_edges(
         RPC_AREA_ACTION,
         {"area_id": "kitchen", "entity_id": light_ent.entity_id, "action": "toggle"},
     )
-    assert coord.active_area_id == "kitchen"
+    assert coord.presence.active_area_id == "kitchen"
 
     await hass.async_block_till_done()
     calls_before_empty = len(get_service_calls(hass))
@@ -1053,7 +1053,7 @@ async def test_rpc_receiver_registry_remove_state_remove_and_dispatch_error(
     from tests.helpers import fire_latter_rpc
 
     entry, _sys_obj, coord = await setup_latter_hub(hass)
-    receiver = coord._rpc_receiver
+    receiver = coord.transport.rpc_receiver
     assert receiver is not None
     dev_id = receiver.bound_esphome_device_id
     assert dev_id == coord.esphome_device_id

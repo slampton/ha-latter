@@ -119,9 +119,9 @@ async def test_studio_commands_photo_library_pools_and_media_import(
         "set_device_photo_pool",
         {"target": "wallpaper", "mode": "single", "source_id": dev_wp_id},
     )
-    assert coord.wallpaper_mode == "single"
-    assert coord.wallpaper_source == dev_wp_id
-    assert "mode=wallpaper" in coord.build_wallpaper_url()
+    assert coord.visuals.wallpaper_mode == "single"
+    assert coord.visuals.wallpaper_source == dev_wp_id
+    assert "mode=wallpaper" in coord.visuals.build_wallpaper_url()
 
     # Select Day & Night Sky -> native sentinel `latter://day_night_sky` pushed in `device_media_urls`
     await _dev_cmd(
@@ -132,8 +132,8 @@ async def test_studio_commands_photo_library_pools_and_media_import(
             "source_id": DAY_NIGHT_SKY_PRESET_ID,
         },
     )
-    assert coord.build_wallpaper_url() == DAY_NIGHT_SKY_NATIVE_URL
-    _, media_attrs = coord.get_device_media_urls_payload()
+    assert coord.visuals.build_wallpaper_url() == DAY_NIGHT_SKY_NATIVE_URL
+    _, media_attrs = coord.domain_cache.get_device_media_urls_payload()
     assert media_attrs["wallpaper_url"] == DAY_NIGHT_SKY_NATIVE_URL
     assert media_attrs["screensaver_photo_url"] == ""
 
@@ -159,15 +159,15 @@ async def test_studio_commands_photo_library_pools_and_media_import(
             "shuffle": True,
         },
     )
-    assert coord.screensaver_photo_mode == "custom"
-    assert coord.screensaver_shuffle is True
-    assert coord.screensaver_cycle_minutes == 5
-    assert coord._unsub_screensaver_timer is not None
+    assert coord.visuals.screensaver_photo_mode == "custom"
+    assert coord.visuals.screensaver_shuffle is True
+    assert coord.visuals.screensaver_cycle_minutes == 5
+    assert coord.visuals._unsub_screensaver_timer is not None
     assert ss_pool_state["config"]["screensaver_photo_ids"] == [
         "preset:ocean_waves",
         dev_wp_id,
     ]
-    _, media_attrs_ss = coord.get_device_media_urls_payload()
+    _, media_attrs_ss = coord.domain_cache.get_device_media_urls_payload()
     assert "mode=screensaver" in media_attrs_ss["screensaver_photo_url"]
     assert (
         json.loads(media_attrs_ss["payload"])["d"]["screensaver_photo_url"]
@@ -210,8 +210,8 @@ async def test_studio_commands_photo_library_pools_and_media_import(
 
     # Deleting `dev_wp_id` prunes it cleanly from the Device's screensaver custom pool
     await _sys_cmd("delete_photo", {"photo_id": dev_wp_id})
-    assert dev_wp_id not in coord.screensaver_photo_ids
-    assert coord.screensaver_photo_ids == ["preset:ocean_waves"]
+    assert dev_wp_id not in coord.visuals.screensaver_photo_ids
+    assert coord.visuals.screensaver_photo_ids == ["preset:ocean_waves"]
 
     # Wallpaper pool rotation state machine: custom -> collection -> delete collection prunes -> off
     rot_state = await _dev_cmd(
@@ -223,9 +223,9 @@ async def test_studio_commands_photo_library_pools_and_media_import(
             "cycle_minutes": 5,
         },
     )
-    assert coord.wallpaper_cycle_minutes == 5
-    assert coord.wallpaper_source == "preset:ocean_waves"
-    assert coord._unsub_wallpaper_timer is not None
+    assert coord.visuals.wallpaper_cycle_minutes == 5
+    assert coord.visuals.wallpaper_source == "preset:ocean_waves"
+    assert coord.visuals._unsub_wallpaper_timer is not None
     assert rot_state["config"]["wallpaper_favorites"] == [
         "preset:ocean_waves",
         "preset:mars_crater",
@@ -247,15 +247,15 @@ async def test_studio_commands_photo_library_pools_and_media_import(
             "cycle_minutes": 15,
         },
     )
-    assert coord.wallpaper_mode == "collection"
-    assert coord.wallpaper_collection == col_id
-    assert coord.wallpaper_source == "preset:forest_mountains"
+    assert coord.visuals.wallpaper_mode == "collection"
+    assert coord.visuals.wallpaper_collection == col_id
+    assert coord.visuals.wallpaper_source == "preset:forest_mountains"
 
     # Deleting the active collection cleanly resets wallpaper pool to off
     await _sys_cmd("delete_photo_collection", {"collection_id": col_id})
-    assert coord.wallpaper_mode == "off"
-    assert coord.wallpaper_collection == ""
-    assert coord.wallpaper_source == ""
+    assert coord.visuals.wallpaper_mode == "off"
+    assert coord.visuals.wallpaper_collection == ""
+    assert coord.visuals.wallpaper_source == ""
 
     # HA `/media` browse & import WS commands
     def _seed_media_file() -> Path:
@@ -312,9 +312,9 @@ async def test_studio_commands_photo_library_pools_and_media_import(
     final_off = await _dev_cmd(
         "set_device_photo_pool", {"target": "wallpaper", "mode": "off"}
     )
-    assert coord.wallpaper_source == ""
-    assert coord.wallpaper_cycle_minutes == 0
-    assert coord._unsub_wallpaper_timer is None
+    assert coord.visuals.wallpaper_source == ""
+    assert coord.visuals.wallpaper_cycle_minutes == 0
+    assert coord.visuals._unsub_wallpaper_timer is None
     assert final_off["config"]["wallpaper_cycle_minutes"] == 0
 
     assert await hass.config_entries.async_unload(entry.entry_id) is True

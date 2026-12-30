@@ -29,9 +29,7 @@ from ..const import (
 )
 from ..coordinator import resolve_coordinator
 from ..hub_registry import (
-    get_domain_data,
     get_latter_system,
-    get_wallpaper_transcode_sem,
     notify_studio_subscribers,
 )
 from ..media_cache import (
@@ -39,17 +37,15 @@ from ..media_cache import (
     MAX_MULTIPART_TEXT_BYTES,
     MAX_THUMB_CACHE_ENTRIES,
     THUMB_CACHE_MAX_DIM,
-    THUMB_LRU_CACHE,
-    WALLPAPER_TRANSCODE_SEMAPHORE,
     ImageCacheKey,
-    cache_for_dims,
-    cache_get,
-    cache_put,
+    ImageCacheStore,
+    MediaBudgetManager,
+    build_circular_mask_surfaces,
     exif_transpose_if_needed,
     flatten_image_to_rgb,
-    get_circular_mask_surfaces,
     validate_pil_image_dimensions,
 )
+from ..site_runtime import SiteRuntime, get_site_runtime
 from ..wallpapers.media_import import resolve_media_path
 from ..wallpapers.models import (
     IMAGE_SUFFIXES,
@@ -101,10 +97,8 @@ def _consume_unretrieved_exception(task: asyncio.Task[bytes]) -> None:
         task.exception()
 
 
-def _get_wallpaper_transcode_state(
-    hass: HomeAssistant,
-) -> tuple[asyncio.Semaphore, dict[ImageCacheKey, _InflightTranscode]]:
-    return get_wallpaper_transcode_sem(hass), get_domain_data(hass).inflight_wallpaper_transcodes
+def _get_wallpaper_transcode_site(hass: HomeAssistant) -> SiteRuntime:
+    return get_site_runtime(hass)
 
 
 async def _async_coalesced_transcode(
@@ -112,15 +106,16 @@ async def _async_coalesced_transcode(
     cache_key: ImageCacheKey,
     produce: Callable[[], Awaitable[bytes]],
 ) -> bytes:
-    """Coalesce duplicate concurrent transcodes on per-hass state with ref-counted cancellation."""
+    """Coalesce duplicate concurrent transcodes on Site-scoped state with ref-counted cancellation."""
     loop = asyncio.get_running_loop()
-    sem, inflight = _get_wallpaper_transcode_state(hass)
+    site = _get_wallpaper_transcode_site(hass)
+    inflight = site.inflight_wallpaper_transcodes
     entry = inflight.get(cache_key)
     if entry is None or entry.task.done() or entry.task.get_loop() is not loop:
 
         async def _run_guarded() -> bytes:
             try:
-                async with sem:
+                async with site.media_budget.acquire_async("image"):
                     return await produce()
             finally:
                 if inflight.get(cache_key) is new_entry:
@@ -149,6 +144,8 @@ class _PhotoTranscodeOpts(TypedDict, total=False):
     crop_y: float
     crop_zoom: float
     original_aspect: bool
+    budget: MediaBudgetManager | None
+    image_cache: ImageCacheStore | None
 
 
 class _PresetRenderOpts(TypedDict, total=False):
@@ -158,6 +155,8 @@ class _PresetRenderOpts(TypedDict, total=False):
     darken: float
     mode: str
     is_night: bool
+    budget: MediaBudgetManager | None
+    image_cache: ImageCacheStore | None
 
 
 @dataclass(slots=True)
@@ -226,8 +225,11 @@ def _transcode_photo_to_baseline_jpeg(
     crop_y = opts.get("crop_y", 0.5)
     crop_zoom = opts.get("crop_zoom", 1.0)
     original_aspect = opts.get("original_aspect", False)
+    budget = opts.get("budget")
+    image_cache = opts.get("image_cache")
 
-    with WALLPAPER_TRANSCODE_SEMAPHORE, Image.open(io.BytesIO(raw_bytes)) as img:
+    gate = budget.acquire_pillow_sync() if budget is not None else contextlib.nullcontext()
+    with gate, Image.open(io.BytesIO(raw_bytes)) as img:
         validate_pil_image_dimensions(img)
         _apply_photo_jpeg_draft(
             img, width, height, crop_zoom, original_aspect=original_aspect
@@ -249,7 +251,9 @@ def _transcode_photo_to_baseline_jpeg(
             if darken < 1.0:
                 fitted = ImageEnhance.Brightness(fitted).enhance(darken)
             if circular_mask:
-                mask, black_bg = get_circular_mask_surfaces(width, height)
+                mask, black_bg = build_circular_mask_surfaces(
+                    width, height, image_cache=image_cache
+                )
                 fitted = Image.composite(fitted, black_bg, mask)
 
         out = io.BytesIO()
@@ -264,9 +268,16 @@ def _transcode_photo_to_baseline_jpeg(
         return out.getvalue()
 
 
-def _transcode_media_preview_jpeg(file_path: Path, width: int, height: int) -> bytes:
+def _transcode_media_preview_jpeg(
+    file_path: Path,
+    width: int,
+    height: int,
+    *,
+    budget: MediaBudgetManager | None = None,
+) -> bytes:
     """Read an HA `/media` image (`<= 15 MB`), EXIF-transpose, and encode a thumbnail Baseline JPEG."""
-    with WALLPAPER_TRANSCODE_SEMAPHORE:
+    gate = budget.acquire_pillow_sync() if budget is not None else contextlib.nullcontext()
+    with gate:
         size = file_path.stat().st_size
         if size <= 0 or size > MAX_WALLPAPER_UPLOAD_BYTES:
             raise ValueError("Media file exceeds 15 MB preview cap")
@@ -336,8 +347,11 @@ def _render_preset_to_baseline_jpeg(
     darken = opts.get("darken", _WALLPAPER_DARKEN_FACTOR)
     mode = opts.get("mode", "wallpaper")
     is_night = opts.get("is_night", False)
+    budget = opts.get("budget")
+    image_cache = opts.get("image_cache")
 
-    with WALLPAPER_TRANSCODE_SEMAPHORE:
+    gate = budget.acquire_pillow_sync() if budget is not None else contextlib.nullcontext()
+    with gate:
         fitted = render_builtin_preset_image(
             preset_id, width, height, mode=mode, is_night=is_night
         )
@@ -349,7 +363,9 @@ def _render_preset_to_baseline_jpeg(
         if eff_darken < 1.0:
             fitted = ImageEnhance.Brightness(fitted).enhance(eff_darken)
         if circular_mask:
-            mask, black_bg = get_circular_mask_surfaces(width, height)
+            mask, black_bg = build_circular_mask_surfaces(
+                width, height, image_cache=image_cache
+            )
             fitted = Image.composite(fitted, black_bg, mask)
         out = io.BytesIO()
         fitted.save(
@@ -431,7 +447,8 @@ async def _async_serve_media_preview(
         False,
         1.0,
     )
-    cached_m = cache_get(THUMB_LRU_CACHE, m_key)
+    site = get_site_runtime(hass)
+    cached_m = site.image_cache.get(site.image_cache.thumbs, m_key)
     if cached_m is not None:
         return build_cached_jpeg_response(request, cached_m, hit=True)
 
@@ -440,10 +457,12 @@ async def _async_serve_media_preview(
             hass,
             m_key,
             lambda: hass.async_add_executor_job(
-                _transcode_media_preview_jpeg,
-                resolved_path,
-                width,
-                height,
+                lambda: _transcode_media_preview_jpeg(
+                    resolved_path,
+                    width,
+                    height,
+                    budget=site.media_budget,
+                )
             ),
         )
     except FileNotFoundError:
@@ -453,7 +472,9 @@ async def _async_serve_media_preview(
         return web.Response(
             status=HTTPStatus.UNPROCESSABLE_ENTITY, text="Media preview error"
         )
-    cache_put(THUMB_LRU_CACHE, m_key, jpeg_bytes, MAX_THUMB_CACHE_ENTRIES)
+    site.image_cache.put(
+        site.image_cache.thumbs, m_key, jpeg_bytes, MAX_THUMB_CACHE_ENTRIES
+    )
     return build_cached_jpeg_response(request, jpeg_bytes, hit=False)
 
 
@@ -467,9 +488,9 @@ def _resolve_wallpaper_target(
     coordinator = resolve_coordinator(hass, target_device)
     if coordinator is not None:
         fallback_src = (
-            coordinator.screensaver_photo_source
+            coordinator.visuals.screensaver_photo_source
             if mode_raw == "screensaver"
-            else coordinator.wallpaper_source
+            else coordinator.visuals.wallpaper_source
         )
         wp_source = str(request.query.get("src") or fallback_src).strip()
         if not wp_source:
@@ -483,7 +504,7 @@ def _resolve_wallpaper_target(
             def_h,
             default_circle=(coordinator.display_shape == "circle"),
         )
-        verified = coordinator.verify_resource(
+        verified = coordinator.transport.verify_resource(
             f"wallpaper:{wp_source}|{width}|{height}|{shape_str}|{mode_raw}",
             sig=request.query.get("sig"),
         )
@@ -524,6 +545,7 @@ async def _async_render_wallpaper_source(
     is_night: bool,
 ) -> tuple[bytes | None, web.Response | None]:
     """Render a preset or transcode a photo library item into Baseline JPEG."""
+    site = get_site_runtime(hass)
     if spec.wp_source.startswith("preset:"):
         try:
             jpeg_bytes = await _async_coalesced_transcode(
@@ -538,6 +560,8 @@ async def _async_render_wallpaper_source(
                         darken=darken_factor,
                         mode=spec.mode_raw,
                         is_night=is_night,
+                        budget=site.media_budget,
+                        image_cache=site.image_cache,
                     )
                 ),
             )
@@ -551,7 +575,7 @@ async def _async_render_wallpaper_source(
 
     if parse_photo_source(spec.wp_source) is not None:
         wp_root = get_wallpaper_root(hass)
-        crop = get_photo_crop(spec.wp_source)
+        crop = get_photo_crop(hass, spec.wp_source)
         try:
             jpeg_bytes = await _async_coalesced_transcode(
                 hass,
@@ -568,6 +592,8 @@ async def _async_render_wallpaper_source(
                         crop_y=crop.y,
                         crop_zoom=crop.zoom,
                         original_aspect=(spec.mode_raw == "original"),
+                        budget=site.media_budget,
+                        image_cache=site.image_cache,
                     )
                 ),
             )
@@ -635,14 +661,15 @@ class LatterWallpaperProxyView(HomeAssistantView):
         if mode_raw == "original":
             cache_tag = f"wp:{spec.wp_source}:orig"
         elif parse_photo_source(spec.wp_source) is not None:
-            crop_hash = get_photo_crop(spec.wp_source).crop_hash()
+            crop_hash = get_photo_crop(self.hass, spec.wp_source).crop_hash()
             cache_tag = f"wp:{spec.wp_source}:{crop_hash}"
         elif spec.wp_source == DAY_NIGHT_SKY_PRESET_ID and mode_raw == "screensaver":
             cache_tag = f"wp:{spec.wp_source}:{'night' if is_night else 'day'}"
 
-        cache_bucket, cache_limit = cache_for_dims(spec.width, spec.height)
+        img_cache = get_site_runtime(self.hass).image_cache
+        cache_bucket, cache_limit = img_cache.cache_for_dims(spec.width, spec.height)
         cache_key = (cache_tag, spec.width, spec.height, spec.is_circle, darken_factor)
-        cached_bytes = cache_get(cache_bucket, cache_key)
+        cached_bytes = img_cache.get(cache_bucket, cache_key)
         if cached_bytes is not None:
             return build_cached_jpeg_response(request, cached_bytes, hit=True)
 
@@ -652,7 +679,7 @@ class LatterWallpaperProxyView(HomeAssistantView):
         if render_err is not None or jpeg_bytes is None:
             return render_err or web.Response(status=HTTPStatus.UNPROCESSABLE_ENTITY)
 
-        cache_put(cache_bucket, cache_key, jpeg_bytes, cache_limit)
+        img_cache.put(cache_bucket, cache_key, jpeg_bytes, cache_limit)
         return build_cached_jpeg_response(request, jpeg_bytes, hit=False)
 
 
@@ -878,8 +905,8 @@ class LatterWallpaperUploadView(HomeAssistantView):
                 status=HTTPStatus.REQUEST_ENTITY_TOO_LARGE,
             )
 
-        sem, _ = _get_wallpaper_transcode_state(self.hass)
-        async with sem:
+        site = _get_wallpaper_transcode_site(self.hass)
+        async with site.media_budget.acquire_async("image"):
             form, err_resp = await _async_parse_upload_multipart(self.hass, request)
             if err_resp is not None or form is None or form.temp_path is None:
                 return err_resp or web.json_response(
@@ -922,6 +949,7 @@ class LatterWallpaperUploadView(HomeAssistantView):
         )
         photo_entry = (
             build_single_wallpaper_catalog_item(
+                self.hass,
                 "system",
                 source_id,
                 sign_resource=sys_signer,
@@ -929,7 +957,7 @@ class LatterWallpaperUploadView(HomeAssistantView):
             )
             or saved_photo
         )
-        photo_collections = list_photo_collections()
+        photo_collections = list_photo_collections(self.hass)
 
         rebind_collection_pool_coordinators(self.hass)
         notify_studio_subscribers(self.hass)
@@ -942,6 +970,6 @@ class LatterWallpaperUploadView(HomeAssistantView):
                 "filename": out_filename,
                 "photo": photo_entry,
                 "photo_collections": photo_collections,
-                "wallpaper_token": wallpaper_snapshot_token(),
+                "wallpaper_token": wallpaper_snapshot_token(self.hass),
             }
         )

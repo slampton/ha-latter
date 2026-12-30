@@ -150,7 +150,7 @@ def _seed_ma_player(
 
 def test_media_cache_validation_mask_eviction_and_transcode_transforms() -> None:
     """Cover image dimension validation, circular mask eviction, rotations, darken, and circular mask."""
-    media_cache.clear_http_caches()
+    img_store = media_cache.ImageCacheStore()
     try:
         # Dimension ceiling rejection (width > MAX_IMAGE_SIDE and zero-width)
         with pytest.raises(ValueError, match="safety ceiling"):
@@ -162,20 +162,20 @@ def test_media_cache_validation_mask_eviction_and_transcode_transforms() -> None
         media_cache.validate_pil_image_dimensions(Image.new("RGB", (16, 16)))
 
         # Fill circular mask cache to _MAX_MASK_CACHE_ENTRIES (16), touch (16, 16), then evict LRU
-        first_surfaces = media_cache.get_circular_mask_surfaces(16, 16)
+        first_surfaces = img_store.get_circular_mask_surfaces(16, 16)
         for idx in range(1, 16):
-            media_cache.get_circular_mask_surfaces(16 + idx, 16 + idx)
-        cached_surfaces = media_cache.get_circular_mask_surfaces(16, 16)
+            img_store.get_circular_mask_surfaces(16 + idx, 16 + idx)
+        cached_surfaces = img_store.get_circular_mask_surfaces(16, 16)
         assert cached_surfaces[0] is first_surfaces[0]
         assert cached_surfaces[1] is first_surfaces[1]
-        assert len(media_cache._CIRCULAR_MASK_CACHE) == 16
+        assert len(img_store.circular_masks) == 16
 
         # 17th unique size evicts only the least-recently-used entry (17, 17), keeping touched (16, 16)
-        media_cache.get_circular_mask_surfaces(48, 48)
-        assert len(media_cache._CIRCULAR_MASK_CACHE) == 16
-        assert (48, 48) in media_cache._CIRCULAR_MASK_CACHE
-        assert (16, 16) in media_cache._CIRCULAR_MASK_CACHE
-        assert (17, 17) not in media_cache._CIRCULAR_MASK_CACHE
+        img_store.get_circular_mask_surfaces(48, 48)
+        assert len(img_store.circular_masks) == 16
+        assert (48, 48) in img_store.circular_masks
+        assert (16, 16) in img_store.circular_masks
+        assert (17, 17) not in img_store.circular_masks
 
         # Asymmetric 128x64 source: left half red (240, 20, 20), right half blue (20, 20, 240)
         from custom_components.latter.cameras.transcode import transcode_camera_frame
@@ -216,7 +216,9 @@ def test_media_cache_validation_mask_eviction_and_transcode_transforms() -> None
         # Transparent RGBA PNG composites cleanly onto black in transcode_to_baseline_jpeg
         rgba_src = Image.new("RGBA", (32, 32), (240, 20, 20, 0))
         rgba_src.paste(Image.new("RGBA", (16, 32), (20, 220, 20, 255)), (16, 0))
-        jpg_rgba = media_cache.transcode_to_baseline_jpeg(_encode_png(rgba_src), 32, 32)
+        jpg_rgba = media_cache.transcode_to_baseline_jpeg(
+            _encode_png(rgba_src), 32, 32, image_cache=img_store
+        )
         with Image.open(io.BytesIO(jpg_rgba)) as img_rgba:
             assert img_rgba.size == (32, 32)
             bg_px = img_rgba.getpixel((4, 16))
@@ -227,9 +229,11 @@ def test_media_cache_validation_mask_eviction_and_transcode_transforms() -> None
 
         # Darkening + circular mask compositing on a bright uniform 48x48 source
         bright_png = _encode_png(Image.new("RGB", (48, 48), (220, 220, 220)))
-        jpg_bright = media_cache.transcode_to_baseline_jpeg(bright_png, 48, 48, darken=1.0)
+        jpg_bright = media_cache.transcode_to_baseline_jpeg(
+            bright_png, 48, 48, darken=1.0, image_cache=img_store
+        )
         jpg_dark_circle = media_cache.transcode_to_baseline_jpeg(
-            bright_png, 48, 48, circular_mask=True, darken=0.4
+            bright_png, 48, 48, circular_mask=True, darken=0.4, image_cache=img_store
         )
         with Image.open(io.BytesIO(jpg_bright)) as img_b, Image.open(
             io.BytesIO(jpg_dark_circle)
@@ -245,7 +249,7 @@ def test_media_cache_validation_mask_eviction_and_transcode_transforms() -> None
             assert sum(center_dc) < sum(center_b) * 0.6
             assert sum(corner_dc) < 30
     finally:
-        media_cache.clear_http_caches()
+        img_store.clear()
 
 
 async def test_playback_volume_parsers_repeat_and_favorite_helpers(hass: Any) -> None:
@@ -307,12 +311,12 @@ async def test_playback_volume_parsers_repeat_and_favorite_helpers(hass: Any) ->
     assert resolve_raw_source_favorite({"favorite": 0}, {}, True) is False
 
     # _async_apply_mass_favorite edge branches (single-call MA 2.11.3 set_item_favorite)
-    assert await _async_apply_mass_favorite(None, "library://track/1", target_fav=True) is False
+    assert await _async_apply_mass_favorite(hass, None, "library://track/1", target_fav=True) is False
     assert (
-        await _async_apply_mass_favorite(SimpleNamespace(), "", target_fav=True) is False
+        await _async_apply_mass_favorite(hass, SimpleNamespace(), "", target_fav=True) is False
     )
     assert (
-        await _async_apply_mass_favorite(SimpleNamespace(), "library://track/1", target_fav=True)
+        await _async_apply_mass_favorite(hass, SimpleNamespace(), "library://track/1", target_fav=True)
         is False
     )
 
@@ -325,19 +329,19 @@ async def test_playback_volume_parsers_repeat_and_favorite_helpers(hass: Any) ->
     ctrl_set = SimpleNamespace(set_item_favorite=_set_fav)
     assert (
         await _async_apply_mass_favorite(
-            ctrl_set, "spotify://track/abc", target_fav=True
+            hass, ctrl_set, "spotify://track/abc", target_fav=True
         )
         is True
     )
     assert (
         await _async_apply_mass_favorite(
-            ctrl_set, "spotify://track/abc", target_fav=False
+            hass, ctrl_set, "spotify://track/abc", target_fav=False
         )
         is True
     )
     assert (
         await _async_apply_mass_favorite(
-            ctrl_set, "builtin://radio/http://media.example.com/stream.mp3", target_fav=False
+            hass, ctrl_set, "builtin://radio/http://media.example.com/stream.mp3", target_fav=False
         )
         is True
     )
@@ -354,7 +358,7 @@ async def test_playback_volume_parsers_repeat_and_favorite_helpers(hass: Any) ->
     ctrl_boom = SimpleNamespace(set_item_favorite=_set_boom)
     assert (
         await _async_apply_mass_favorite(
-            ctrl_boom, "library://track/1", target_fav=True
+            hass, ctrl_boom, "library://track/1", target_fav=True
         )
         is False
     )
@@ -386,9 +390,9 @@ async def test_playback_queue_state_listeners_and_coordinator_commands(
         assert pause_calls == []
 
         # 2. Blank active speaker is ignored without mutating coordinator.active_speaker
-        orig_spk = coord.active_speaker
+        orig_spk = coord.media.active_speaker
         set_coordinator_active_speaker(coord, "   ")
-        assert coord.active_speaker == orig_spk
+        assert coord.media.active_speaker == orig_spk
 
         # 2b. Switching active speaker with transfer_queue=False never leaks previous speaker's
         #     playing track onto the newly selected idle speaker via transfer_hold_*
@@ -409,15 +413,15 @@ async def test_playback_queue_state_listeners_and_coordinator_commands(
             STATE_IDLE,
             {"friendly_name": "Living Room TV", "volume_level": 0.4},
         )
-        coord.transfer_hold_until = time.monotonic() + 15.0
-        coord.transfer_hold_spinup_until = time.monotonic() + 15.0
+        coord.media.transfer_hold_until = time.monotonic() + 15.0
+        coord.media.transfer_hold_spinup_until = time.monotonic() + 15.0
         set_coordinator_active_speaker(
             coord, "media_player.living_room_tv", transfer_queue=False
         )
-        assert coord.active_speaker == "media_player.living_room_tv"
-        assert coord.last_speaker == "media_player.pocket_assistant_music"
-        assert coord.transfer_hold_until == 0.0
-        assert coord.transfer_hold_spinup_until == 0.0
+        assert coord.media.active_speaker == "media_player.living_room_tv"
+        assert coord.media.last_speaker == "media_player.pocket_assistant_music"
+        assert coord.media.transfer_hold_until == 0.0
+        assert coord.media.transfer_hold_spinup_until == 0.0
         st_tv, attrs_tv = build_active_media_payload(coord)
         assert st_tv == STATE_IDLE
         assert attrs_tv["active_speaker"] == "media_player.living_room_tv"
@@ -453,7 +457,7 @@ async def test_playback_queue_state_listeners_and_coordinator_commands(
         )
         await flush_debouncers(hass)
         build_active_media_payload(coord)
-        assert coord.cached_media_payload is not None
+        assert coord.domain_cache.get_payload("active_media") is not None
         with (
             patch.object(
                 coord, "schedule_debounced_notify", wraps=coord.schedule_debounced_notify
@@ -470,24 +474,24 @@ async def test_playback_queue_state_listeners_and_coordinator_commands(
             await hass.async_block_till_done()
             assert mock_debounced.call_count == 1
             assert mock_full_notify.call_count == 0
-            assert coord.cached_media_payload is None
+            assert coord.domain_cache.get_payload("active_media") is None
         await flush_debouncers(hass)
 
         # 5. resolve_effective_favorite clears BOTH media_uri and title|artist keys once source updates,
         # and favorite overrides stay bounded at <= 32 entries (FIFO); offline MA TTL is 120s.
         assert linking_mod._MA_OFFLINE_CACHE_TTL_SECONDS == 120.0
-        coord.media_favorite_overrides["library://track/77"] = (True, False)
-        coord.media_favorite_overrides["song|artist"] = (True, False)
+        coord.media.favorite_overrides["library://track/77"] = (True, False)
+        coord.media.favorite_overrides["song|artist"] = (True, False)
         assert (
             resolve_effective_favorite(coord, "Song", "Artist", "library://track/77", True)
             is True
         )
-        assert "library://track/77" not in coord.media_favorite_overrides
-        assert "song|artist" not in coord.media_favorite_overrides
+        assert "library://track/77" not in coord.media.favorite_overrides
+        assert "song|artist" not in coord.media.favorite_overrides
 
-        coord.media_favorite_overrides.clear()
+        coord.media.favorite_overrides.clear()
         for idx in range(40):
-            coord.media_favorite_overrides[f"library://track/old_{idx}"] = (True, False)
+            coord.media.favorite_overrides[f"library://track/old_{idx}"] = (True, False)
         hass.states.async_set(
             "media_player.pocket_assistant_music",
             STATE_PLAYING,
@@ -497,21 +501,23 @@ async def test_playback_queue_state_listeners_and_coordinator_commands(
                 "media_content_id": "library://track/cap_new",
             },
         )
-        coord.active_speaker = "media_player.pocket_assistant_music"
+        coord.media.active_speaker = "media_player.pocket_assistant_music"
         with patch(
             "custom_components.latter.media.playback.async_set_favorite",
             AsyncMock(return_value=True),
         ):
             await execute_coordinator_media_command(coord, "favorite_toggle")
-        assert len(coord.media_favorite_overrides) <= 32
-        assert "library://track/old_0" not in coord.media_favorite_overrides
-        assert "library://track/cap_new" in coord.media_favorite_overrides
+        assert len(coord.media.favorite_overrides) <= 32
+        assert "library://track/old_0" not in coord.media.favorite_overrides
+        assert "library://track/cap_new" in coord.media.favorite_overrides
         btn_press_calls.clear()
 
         # Pause command syncs persisted media position cleanly
-        coord.last_media_position = 51.0
+        from custom_components.latter.coordinator.runtime import build_persisted_snapshot
+
+        coord.media.last_media_position = 51.0
         await execute_coordinator_media_command(coord, "pause")
-        assert coord._build_persisted_snapshot()["last_media_position"] == 51.0
+        assert build_persisted_snapshot(coord)["last_media_position"] == 51.0
         pause_calls.clear()
 
         # 6. read_live_ma_queue_state: raising pqs.get -> fallback tuple; list items + top-level favorite
@@ -619,11 +625,11 @@ async def test_playback_queue_state_listeners_and_coordinator_commands(
         await execute_coordinator_media_command(coord, "favorite_toggle")
 
         # 9. play respects resuming_guard_until early return
-        coord.resuming_guard_until = time.monotonic() + 60.0
+        coord.media.resuming_guard_until = time.monotonic() + 60.0
         await execute_coordinator_media_command(coord, "play")
         await hass.async_block_till_done()
         assert play_calls == []
-        coord.resuming_guard_until = 0.0
+        coord.media.resuming_guard_until = 0.0
 
         # 10. toggle dispatches pause when playing and play when paused
         await execute_coordinator_media_command(coord, "toggle")
@@ -728,11 +734,11 @@ async def test_playback_queue_state_listeners_and_coordinator_commands(
         }
 
         # 13. clear_queue resets spinup guard, zeroes cached MA queue count, and calls clear_playlist
-        coord.transfer_hold_spinup_until = time.monotonic() + 10.0
+        coord.media.transfer_hold_spinup_until = time.monotonic() + 10.0
         get_domain_data(hass).ma_queue_counts["media_player.ma_pocket"] = 9
         await execute_coordinator_media_command(coord, "clear_queue")
         await hass.async_block_till_done()
-        assert coord.transfer_hold_spinup_until == 0.0
+        assert coord.media.transfer_hold_spinup_until == 0.0
         assert get_domain_data(hass).ma_queue_counts["media_player.ma_pocket"] == 0
         assert len(clear_calls) == 1
         assert clear_calls[0].data == {"entity_id": "media_player.ma_pocket"}
@@ -741,7 +747,7 @@ async def test_playback_queue_state_listeners_and_coordinator_commands(
         await execute_coordinator_media_command(
             coord, "lyrics_fetch", media_id="Fav Song|Fav Artist"
         )
-        assert coord.lyrics_watch_active is True
+        assert coord.media.lyrics_watch_active is True
         assert len(lyrics_push_calls) >= 1
     finally:
         clear_lyrics_cache()
@@ -806,7 +812,7 @@ async def test_state_payload_caps_fallbacks_artwork_and_queue_count(
     try:
         # 1. Spinup guard clears on playing; int queue_count, datetime position_updated_at, speaker shuffle, art cache
         updated_dt = dt_util.utcnow()
-        coord.transfer_hold_spinup_until = time.monotonic() + 15.0
+        coord.media.transfer_hold_spinup_until = time.monotonic() + 15.0
         hass.states.async_set(
             "media_player.pocket_assistant_music",
             STATE_PLAYING,
@@ -825,10 +831,10 @@ async def test_state_payload_caps_fallbacks_artwork_and_queue_count(
                 "is_volume_muted": True,
             },
         )
-        coord.cached_media_payload = None
+        coord.domain_cache.clear("active_media")
         st1, attrs1 = build_active_media_payload(coord)
         assert st1 == STATE_PLAYING
-        assert coord.transfer_hold_spinup_until == 0.0
+        assert coord.media.transfer_hold_spinup_until == 0.0
         assert attrs1["queue_count"] == 7
         assert attrs1["position_updated_at"] == int(updated_dt.timestamp())
         assert attrs1["shuffle"] is True
@@ -852,7 +858,7 @@ async def test_state_payload_caps_fallbacks_artwork_and_queue_count(
                 "items": ["q1", "q2", "q3"],
             },
         )
-        coord.cached_media_payload = None
+        coord.domain_cache.clear("active_media")
         _st2, attrs2 = build_active_media_payload(coord)
         assert attrs2["art_url"] == first_art_url
         assert attrs2["queue_count"] == 3
@@ -870,24 +876,24 @@ async def test_state_payload_caps_fallbacks_artwork_and_queue_count(
                 "volume_level": 0.55,
             },
         )
-        coord.cached_media_payload = None
+        coord.domain_cache.clear("active_media")
         _st2b, attrs2b = build_active_media_payload(coord)
         assert attrs2b["position_updated_at"] == 0
 
         # 3. Idle local speaker without title restores last_media_* snapshot fields
-        coord.transfer_hold_until = 0.0
-        coord.last_media_title = "Remembered Song"
-        coord.last_media_artist = "Remembered Artist"
-        coord.last_media_album = "Remembered Album"
-        coord.last_media_duration = 215.0
-        coord.last_media_position = 64.0
-        coord.last_media_type = "podcast"
+        coord.media.transfer_hold_until = 0.0
+        coord.media.last_media_title = "Remembered Song"
+        coord.media.last_media_artist = "Remembered Artist"
+        coord.media.last_media_album = "Remembered Album"
+        coord.media.last_media_duration = 215.0
+        coord.media.last_media_position = 64.0
+        coord.media.last_media_type = "podcast"
         hass.states.async_set(
             "media_player.pocket_assistant_music",
             STATE_IDLE,
             {"volume_level": 0.5},
         )
-        coord.cached_media_payload = None
+        coord.domain_cache.clear("active_media")
         st3, attrs3 = build_active_media_payload(coord)
         assert st3 == STATE_IDLE
         assert attrs3["title"] == "Remembered Song"
@@ -917,7 +923,7 @@ async def test_state_payload_caps_fallbacks_artwork_and_queue_count(
         )
         await hass.async_block_till_done()
         get_domain_data(hass).ma_counterpart_cache.clear()
-        coord.cached_media_payload = None
+        coord.domain_cache.clear("active_media")
         _st4, attrs4 = build_active_media_payload(coord)
         assert attrs4["volume"] == 0.37
         assert attrs4["muted"] is True
@@ -1212,12 +1218,12 @@ async def test_linking_hub_peers_pending_sendspin_cache_and_healing(
         )
         assert suggest_ma_player_for(hass, coord) == "media_player.ma_pocket"
 
-        coord.tracked_ma_counterpart = None
+        coord.media.tracked_ma_counterpart = None
         with patch.object(
             coord, "async_notify_listeners", wraps=coord.async_notify_listeners
         ) as mock_notify:
             async_heal_coordinator_ma_links(hass)
-            assert coord.tracked_ma_counterpart == "media_player.ma_pocket"
+            assert coord.media.tracked_ma_counterpart == "media_player.ma_pocket"
             assert mock_notify.call_count >= 1
         await flush_debouncers(hass)
 
@@ -1499,25 +1505,25 @@ async def test_ma_211_non_speaker_filtering_and_nullable_favorite(hass: Any) -> 
     assert ent_reg.async_get("media_player.ma_knob") is not None
 
     # Tri-state nullable favorite (MA 2.11.0): un-liking transitions True -> None (neutral)
-    coord = SimpleNamespace(media_favorite_overrides={})
-    coord.media_favorite_overrides["library://track/99"] = (False, True)
-    coord.media_favorite_overrides["song|artist"] = (False, True)
+    coord = SimpleNamespace(media=SimpleNamespace(favorite_overrides={}))
+    coord.media.favorite_overrides["library://track/99"] = (False, True)
+    coord.media.favorite_overrides["song|artist"] = (False, True)
     # Still True on server -> keep optimistic False
     assert resolve_effective_favorite(coord, "Song", "Artist", "library://track/99", True) is False
-    assert "library://track/99" in coord.media_favorite_overrides
+    assert "library://track/99" in coord.media.favorite_overrides
     # Server confirms neutral None -> clears both override keys and returns False
     assert resolve_effective_favorite(coord, "Song", "Artist", "library://track/99", None) is False
-    assert "library://track/99" not in coord.media_favorite_overrides
-    assert "song|artist" not in coord.media_favorite_overrides
+    assert "library://track/99" not in coord.media.favorite_overrides
+    assert "song|artist" not in coord.media.favorite_overrides
     # External re-like in MA UI now immediately reflects True
     assert resolve_effective_favorite(coord, "Song", "Artist", "library://track/99", True) is True
 
     # Optimistic like from neutral None stays True while server still reports None, clears on True
-    coord.media_favorite_overrides["library://track/100"] = (True, None)
+    coord.media.favorite_overrides["library://track/100"] = (True, None)
     assert resolve_effective_favorite(coord, "New", "Artist", "library://track/100", None) is True
-    assert "library://track/100" in coord.media_favorite_overrides
+    assert "library://track/100" in coord.media.favorite_overrides
     assert resolve_effective_favorite(coord, "New", "Artist", "library://track/100", True) is True
-    assert "library://track/100" not in coord.media_favorite_overrides
+    assert "library://track/100" not in coord.media.favorite_overrides
 
 
 async def test_radio_stream_song_vs_station_favorite_lifecycle(
@@ -1616,7 +1622,7 @@ async def test_radio_stream_song_vs_station_favorite_lifecycle(
         assert len(btn_press_calls) == 1
         assert btn_press_calls[0].data == {"entity_id": "button.ma_radio_favorite_now_playing"}
         assert fav_set_calls == []
-        assert "library://radio/14" not in coord.media_favorite_overrides
+        assert "library://radio/14" not in coord.media.favorite_overrides
 
         _st, payload_liked = build_active_media_payload(coord)
         assert payload_liked["favorite"] is True

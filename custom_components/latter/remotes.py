@@ -488,7 +488,8 @@ def _resolve_slot_platform(hass: HomeAssistant, slot_info: Mapping[str, str]) ->
 def _resolve_slot_volume_target(coord: Any, slot_info: Mapping[str, str]) -> tuple[str, str]:
     remote_ent = str(slot_info.get("remote_entity") or "")
     mp_ent = str(slot_info.get("media_player_entity") or "")
-    vol_overrides = getattr(coord, "volume_overrides", None) or {}
+    prefs = getattr(coord, "prefs", coord)
+    vol_overrides = getattr(prefs, "volume_overrides", None) or {}
     vol_override = str(vol_overrides.get(mp_ent) or vol_overrides.get(remote_ent) or "").strip()
     eff_vol_target = vol_override or (mp_ent if mp_ent.startswith("media_player.") else "")
     return eff_vol_target, vol_override
@@ -623,11 +624,11 @@ def build_remote_catalog_payload(
 ) -> tuple[str | None, dict[str, Any]]:
     """Compute chunked metadata catalog for Protocol v1 `remote_catalog`."""
     now_m = time.monotonic()
-    cached = coordinator.cached_remote_catalog_payload
+    cached = coordinator.domain_cache.get_payload("remote_catalog")
     if cached is not None and (now_m - cached[0]) < _PAYLOAD_CACHE_TTL_S:
         cached_res: tuple[str | None, dict[str, Any]] = cached[1]
         return cached_res
-    slots = coordinator.get_remote_slots()
+    slots = coordinator.media.get_remote_slots()
     slot_rows: list[dict[str, Any]] = []
     for idx, slot in enumerate(slots, start=1):
         ent = (
@@ -646,7 +647,9 @@ def build_remote_catalog_payload(
             )
     populated_count = len(slot_rows)
     slots_meta = remote_meta_records(slot_rows) if populated_count else []
-    cat_rev, cat_frames = coordinator.pack_remote_catalog_frames(slots_meta)
+    cat_rev, cat_frames = coordinator.transport.pack_remote_catalog_frames(
+        slots_meta
+    )
     state_str = (slot_rows[0]["label"] or None) if populated_count else None
     attrs: dict[str, Any] = {
         "configured_count": populated_count,
@@ -656,7 +659,9 @@ def build_remote_catalog_payload(
         "frames": cat_frames,
     }
     res = (state_str, attrs)
-    coordinator.cached_remote_catalog_payload = (time.monotonic(), res)
+    coordinator.domain_cache.set_payload(
+        "remote_catalog", (time.monotonic(), res), rev=cat_rev
+    )
     return res
 
 
@@ -665,14 +670,14 @@ def build_remote_live_payload(
 ) -> tuple[str | None, dict[str, Any]]:
     """Compute live remote slot power states and volume telemetry for Protocol v1 `remote_live`."""
     now_m = time.monotonic()
-    cached = coordinator.cached_remote_live_payload
+    cached = coordinator.domain_cache.get_payload("remote_live")
     if cached is not None and (now_m - cached[0]) < _PAYLOAD_CACHE_TTL_S:
         cached_res: tuple[str | None, dict[str, Any]] = cached[1]
         return cached_res
 
-    _, cat_attrs = coordinator.get_remote_catalog_payload()
+    _, cat_attrs = coordinator.domain_cache.get_remote_catalog_payload()
     cat_rev = int(cat_attrs.get("rev") or 0)
-    slots = coordinator.get_remote_slots()
+    slots = coordinator.media.get_remote_slots()
     slot_rows: list[dict[str, Any]] = []
     for slot in slots:
         ent = (
@@ -683,7 +688,9 @@ def build_remote_live_payload(
         if ent.startswith(("remote.", "media_player.")):
             slot_rows.append({"entity_id": ent, "state": ha_value(slot["state"])})
     populated_count = len(slot_rows)
-    clamped_active = max(1, min(max(1, len(slots)), coordinator.active_remote_slot))
+    clamped_active = max(
+        1, min(max(1, len(slots)), coordinator.media.active_remote_slot)
+    )
     active_slot = clamped_active if populated_count else None
     slot_states = remote_slot_states_bits(slot_rows) if populated_count else ""
     state_str = (slots[clamped_active - 1]["name"] or None) if populated_count else None
@@ -696,11 +703,11 @@ def build_remote_live_payload(
         remote_caps = _resolve_active_remote_caps(hass, active_info)
     else:
         vol_target_name, vol_pct, vol_muted, vol_caps, remote_caps = "", None, False, 0, 0
-    session_active = bool(getattr(coordinator, "remote_session_active", False))
+    session_active = bool(coordinator.media.remote_session_active)
     wire_vol_pct = format_proto_volume_field(
         vol_pct, half_step=bool(vol_caps & REM_VOL_HALF_STEP)
     )
-    rem_rev, rem_payload = coordinator.pack_domain_payload(
+    rem_rev, rem_payload = coordinator.transport.pack_domain_payload(
         "remote_live",
         cat_rev,
         active_slot,
@@ -728,7 +735,9 @@ def build_remote_live_payload(
         "payload": rem_payload,
     }
     res = (state_str, attrs)
-    coordinator.cached_remote_live_payload = (time.monotonic(), res)
+    coordinator.domain_cache.set_payload(
+        "remote_live", (time.monotonic(), res), rev=rem_rev
+    )
     return res
 
 
@@ -959,12 +968,14 @@ async def async_execute_remote_action(
     text: str | None = None,
 ) -> None:
     """Execute a unified TV/AV remote slot switch, power, volume, text, navigation, or long-press command."""
-    slots = coord.get_remote_slots()
+    slots = coord.media.get_remote_slots()
     if not slots:
         return
-    slot_num = max(1, min(len(slots), int(slot or coord.active_remote_slot or 1)))
-    if slot_num != coord.active_remote_slot:
-        coord.active_remote_slot = slot_num
+    slot_num = max(
+        1, min(len(slots), int(slot or coord.media.active_remote_slot or 1))
+    )
+    if slot_num != coord.media.active_remote_slot:
+        coord.media.active_remote_slot = slot_num
         coord.invalidate_domains("remote_live", persist=True)
 
     norm_action = str(action or "").strip().lower()

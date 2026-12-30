@@ -354,7 +354,7 @@ class LatterTimerActiveBinarySensor(_BaseLatterDeviceBinarySensor):
     @property
     def is_on(self) -> bool:
         """Return True while the countdown timer is actively ticking."""
-        return self.coordinator.timer_running
+        return self.coordinator.prefs.timer_running
 
 
 class LatterAlarmRingingBinarySensor(_BaseLatterDeviceBinarySensor):
@@ -369,4 +369,4 @@ class LatterAlarmRingingBinarySensor(_BaseLatterDeviceBinarySensor):
     @property
     def is_on(self) -> bool:
         """Return True while an alarm or expired timer alert is actively ringing."""
-        return self.coordinator.alarm_ringing
+        return self.coordinator.prefs.alarm_ringing

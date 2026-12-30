@@ -816,43 +816,50 @@ def _check_backup_system_key_parity(
     parsed_trees: dict[str, ast.Module],
     failures: list[str],
 ) -> None:
-    """Verify `SYSTEM_SETTING_KEYS | BACKUP_EXTRA_SYSTEM_KEYS == GLOBAL_CONFIG_KEYS` (PIN hash excluded)."""
-    const_tree = parsed_trees.get("custom_components/latter/const.py")
-    cleaners_tree = parsed_trees.get("custom_components/latter/studio/settings_cleaners.py")
-    if const_tree is None or cleaners_tree is None:
+    """Verify `setting_specs.py` is the single source of truth and never exports `security_pin_hash`."""
+    specs_tree = parsed_trees.get("custom_components/latter/setting_specs.py")
+    if specs_tree is None:
+        failures.append("[BACKUP PARITY] custom_components/latter/setting_specs.py is missing")
         return
 
-    const_map: dict[str, str] = {}
-    for node in const_tree.body:
-        if isinstance(node, (ast.Assign, ast.AnnAssign)) and isinstance(
-            node.value, ast.Constant
-        ) and isinstance(node.value.value, str):
-            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
-            for t in targets:
-                if isinstance(t, ast.Name):
-                    const_map[t.id] = node.value.value
-
     global_keys: set[str] = set()
-    for node in const_tree.body:
-        if not isinstance(node, (ast.Assign, ast.AnnAssign)) or node.value is None:
-            continue
-        targets = node.targets if isinstance(node, ast.Assign) else [node.target]
-        if any(isinstance(t, ast.Name) and t.id == "GLOBAL_CONFIG_KEYS" for t in targets):
-            for elt in ast.walk(node.value):
-                if isinstance(elt, ast.Name) and elt.id in const_map:
-                    global_keys.add(const_map[elt.id])
-                elif isinstance(elt, ast.Constant) and isinstance(elt.value, str):
-                    global_keys.add(elt.value)
+    sys_setting_keys: set[str] = set()
+    backup_extra_keys: set[str] = set()
+    for node in ast.walk(specs_tree):
+        if (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id == "SettingSpec"
+            and len(node.args) >= 3
+            and isinstance(node.args[0], ast.Constant)
+            and isinstance(node.args[0].value, str)
+            and isinstance(node.args[1], ast.Constant)
+            and node.args[1].value == "system"
+        ):
+            key = node.args[0].value
+            kw_map = {kw.arg: kw.value for kw in node.keywords if kw.arg}
+            exportable = not (
+                isinstance(kw_map.get("exportable"), ast.Constant)
+                and kw_map["exportable"].value is False
+            )
+            backup_extra = (
+                isinstance(kw_map.get("backup_extra"), ast.Constant)
+                and kw_map["backup_extra"].value is True
+            )
+            if exportable:
+                global_keys.add(key)
+                if backup_extra:
+                    backup_extra_keys.add(key)
+                else:
+                    sys_setting_keys.add(key)
 
-    sys_entity_keys = _extract_string_tuple_assign(cleaners_tree, "SYSTEM_ENTITY_KEYS")
-    sys_setting_keys = _extract_string_tuple_assign(cleaners_tree, "SYSTEM_SETTING_KEYS") | sys_entity_keys
-    backup_extra_keys = _extract_string_tuple_assign(cleaners_tree, "BACKUP_EXTRA_SYSTEM_KEYS")
     covered = sys_setting_keys | backup_extra_keys
-
     if "security_pin_hash" in covered or "security_pin_hash" in global_keys:
         failures.append(
             "[BACKUP PARITY] security_pin_hash must never appear in GLOBAL_CONFIG_KEYS or backup cleaners"
         )
+    if not global_keys:
+        failures.append("[BACKUP PARITY] setting_specs.py defines zero exportable system keys")
     missing = global_keys - covered
     extra = covered - global_keys
     if missing or extra:
@@ -860,6 +867,22 @@ def _check_backup_system_key_parity(
             "[BACKUP PARITY] SYSTEM_SETTING_KEYS | BACKUP_EXTRA_SYSTEM_KEYS != GLOBAL_CONFIG_KEYS "
             f"(missing={sorted(missing)}, extra={sorted(extra)})"
         )
+    for rel, mod_name in (
+        ("custom_components/latter/const.py", "setting_specs"),
+        ("custom_components/latter/studio/settings_cleaners.py", "setting_specs"),
+        ("custom_components/latter/backup.py", "setting_specs"),
+        ("custom_components/latter/studio/state_gates.py", "setting_specs"),
+    ):
+        tree = parsed_trees.get(rel)
+        if tree is None:
+            continue
+        imported = any(
+            isinstance(n, ast.ImportFrom) and n.module == mod_name for n in tree.body
+        )
+        if not imported:
+            failures.append(
+                f"[BACKUP PARITY] {rel} must import unified key sets from setting_specs.py"
+            )
 
 
 _CORE_REV_LITERAL_RE: Final = re.compile(r"\b2026\d{6}\b")
@@ -968,9 +991,9 @@ def _check_ble_hotpath_and_yaml_rev(
 
 _STUDIO_ENTITY_CLEANER_RELS: Final[tuple[str, ...]] = (
     "custom_components/latter/studio/settings_cleaners.py",
-    "custom_components/latter/studio/system_commands.py",
-    "custom_components/latter/studio/device_commands.py",
 )
+
+_STUDIO_ENTITY_CLEANER_PREFIX: Final = "custom_components/latter/studio/domains/"
 
 _BANNED_ENTITY_DOMAIN_PREFIXES: Final[frozenset[str]] = frozenset(
     {
@@ -1000,10 +1023,14 @@ def _check_studio_entity_cleaners(
     failures: list[str],
 ) -> None:
     """Ban raw `.startswith('<domain>.')` entity checks in Studio cleaners/commands."""
-    for rel in _STUDIO_ENTITY_CLEANER_RELS:
-        tree = parsed_trees.get(rel)
-        if tree is None:
-            continue
+    target_rels = sorted(
+        rel
+        for rel in parsed_trees
+        if rel in _STUDIO_ENTITY_CLEANER_RELS
+        or rel.startswith(_STUDIO_ENTITY_CLEANER_PREFIX)
+    )
+    for rel in target_rels:
+        tree = parsed_trees[rel]
         for node in ast.walk(tree):
             if (
                 not isinstance(node, ast.Call)

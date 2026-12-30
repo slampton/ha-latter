@@ -594,8 +594,8 @@ def apply_coordinator_calendar_snapshot(
     coordinator: Any, records: list[dict[str, Any]], raw_rows: list[dict[str, Any]]
 ) -> None:
     """Apply a Site-level calendar agenda snapshot."""
-    coordinator.calendar_records = records
-    coordinator.calendar_events = build_calendar_browse_items(raw_rows)
+    coordinator.domain_cache.calendar_records = records
+    coordinator.domain_cache.calendar_events = build_calendar_browse_items(raw_rows)
     coordinator.invalidate_domains("calendar_agenda")
 
 
@@ -616,10 +616,10 @@ async def async_refresh_coordinator_calendar(
             apply_coordinator_calendar_snapshot(coordinator, records, raw_rows)
         return
     records, events = await async_fetch_calendar_agenda(
-        coordinator.hass, coordinator.calendar_entities, days=days
+        coordinator.hass, coordinator.prefs.calendar_entities, days=days
     )
-    coordinator.calendar_records = records
-    coordinator.calendar_events = events
+    coordinator.domain_cache.calendar_records = records
+    coordinator.domain_cache.calendar_events = events
     coordinator.invalidate_domains("calendar_agenda")
 
 
@@ -723,26 +723,29 @@ async def async_fetch_calendar_window(
 
 def build_calendar_agenda_payload(coordinator: Any) -> tuple[int, dict[str, Any]]:
     """Return upcoming event count and Protocol v1 `calendar_agenda` payload."""
-    count = len(coordinator.calendar_events)
+    cache = coordinator.domain_cache
+    count = len(cache.calendar_events)
     recent_locs = [
         str(ev.get("location") or "")
-        for ev in coordinator.calendar_events
+        for ev in cache.calendar_events
         if isinstance(ev, dict) and ev.get("location")
     ]
     sources_recs, locations_recs = build_calendar_sources_and_locations(
-        coordinator.hass, coordinator.calendar_entities, recent_locations=recent_locs
+        coordinator.hass,
+        coordinator.prefs.calendar_entities,
+        recent_locations=recent_locs,
     )
-    cal_rev, cal_payload = coordinator.pack_domain_payload(
+    cal_rev, cal_payload = coordinator.transport.pack_domain_payload(
         "calendar_agenda",
-        coordinator.calendar_records,
+        cache.calendar_records,
         count,
         sources_recs,
         locations_recs,
     )
     return count, {
         "event_count": count,
-        "events": coordinator.calendar_events,
-        "calendars": coordinator.calendar_entities,
+        "events": cache.calendar_events,
+        "calendars": coordinator.prefs.calendar_entities,
         "rev": cal_rev,
         "payload": cal_payload,
     }
@@ -755,6 +758,7 @@ def apply_coordinator_weather_snapshot(
     snap: tuple[list[dict[str, Any]], dict[str, Any]] | None,
 ) -> None:
     """Apply a Site-level weather forecast snapshot and pack `weather_forecast`."""
+    cache = coordinator.domain_cache
     if not weather_ent:
         sky = snap[1] if snap is not None and isinstance(snap[1], dict) else {}
         sun_state = str(sky.get("sun_state") or "")
@@ -764,16 +768,16 @@ def apply_coordinator_weather_snapshot(
         sun_set = str(sky.get("sun_next_setting") or "")
         moon_ph = str(sky.get("moon_phase") or "")
         temp_unit = _resolve_hass_temp_unit(getattr(coordinator, "hass", None), sky.get("temp_unit"))
-        coordinator.forecast_records = []
-        w_rev, w_payload = coordinator.pack_domain_payload(
+        cache.forecast_records = []
+        w_rev, w_payload = coordinator.transport.pack_domain_payload(
             "weather_forecast",
             *pack_weather_forecast_fields(
                 "", None, None, None, None, None, None,
-                coordinator.forecast_records,
+                cache.forecast_records,
                 sun_state, sun_elev, sun_azim, sun_rise, sun_set, moon_ph, temp_unit,
             ),
         )
-        coordinator.weather_attributes = {
+        cache.weather_attributes = {
             "condition": "",
             "temperature": None,
             "humidity": None,
@@ -799,8 +803,8 @@ def apply_coordinator_weather_snapshot(
         return
     records, w_fields = snap
     temp_unit = _resolve_hass_temp_unit(getattr(coordinator, "hass", None), w_fields.get("temp_unit"))
-    coordinator.forecast_records = records
-    w_rev, w_payload = coordinator.pack_domain_payload(
+    cache.forecast_records = records
+    w_rev, w_payload = coordinator.transport.pack_domain_payload(
         "weather_forecast",
         *pack_weather_forecast_fields(
             w_fields["condition"],
@@ -810,7 +814,7 @@ def apply_coordinator_weather_snapshot(
             w_fields["wind_bearing"],
             w_fields["high"],
             w_fields["low"],
-            coordinator.forecast_records,
+            cache.forecast_records,
             w_fields.get("sun_state", ""),
             w_fields.get("sun_elevation"),
             w_fields.get("sun_azimuth"),
@@ -820,7 +824,7 @@ def apply_coordinator_weather_snapshot(
             temp_unit,
         ),
     )
-    coordinator.weather_attributes = {
+    cache.weather_attributes = {
         **w_fields,
         "temp_unit": temp_unit,
         "weather_entity": weather_ent,
@@ -838,7 +842,7 @@ async def async_refresh_coordinator_weather(coordinator: Any) -> None:
         if coordinator.subentry_id not in sys_obj.coordinators:
             apply_coordinator_weather_snapshot(coordinator, sys_obj.weather_entity, sys_obj.weather_snapshot)
         return
-    weather_ent = coordinator.weather_entity
+    weather_ent = coordinator.prefs.weather_entity
     if not weather_ent:
         apply_coordinator_weather_snapshot(coordinator, None, None)
         return

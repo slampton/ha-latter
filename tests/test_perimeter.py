@@ -99,8 +99,8 @@ async def test_home_hub_rebuild_alarm_caps_separate_pins_climate_cover_and_categ
 
     # Set Latter System Security PIN to "2580" and stationary require_pin policy
     global_cfg[CONF_SECURITY_PIN_HASH] = hash_security_pin("2580")
-    coord._runtime.hello_manifest = {**coord.hardware_manifest, "stationary": 1}
-    assert coord.security_pin_policy == "require_pin"
+    coord.runtime.hello_manifest = {**coord.hardware_manifest, "stationary": 1}
+    assert coord.prefs.security_pin_policy == "require_pin"
 
     # Verify alarm_caps bitmask = 1 (disarm code) | 4 (arm_home) | 8 (arm_away) = 13
     alarms_sum = get_home_alarms_summary(hass, ["alarm_control_panel.home_alarm"])
@@ -150,9 +150,9 @@ async def test_home_hub_rebuild_alarm_caps_separate_pins_climate_cover_and_categ
         "cameras_catalog",
         "cameras_live",
     )
-    _hh_st, hh_cat_attrs = coord.get_home_hub_catalog_payload()
-    _hhl_st, hh_live_attrs = coord.get_home_hub_live_payload()
-    _rc_st, rc_attrs = coord.get_device_runtime_config_payload()
+    _hh_st, hh_cat_attrs = coord.domain_cache.get_home_hub_catalog_payload()
+    _hhl_st, hh_live_attrs = coord.domain_cache.get_home_hub_live_payload()
+    _rc_st, rc_attrs = coord.domain_cache.get_device_runtime_config_payload()
     assert hh_cat_attrs["alarms"][0]["alarm_caps"] == 13
     assert hh_cat_attrs["thermostats"][0]["caps"] == 79
     assert hh_cat_attrs["vacuums"][0]["caps"] == 11
@@ -172,7 +172,7 @@ async def test_home_hub_rebuild_alarm_caps_separate_pins_climate_cover_and_categ
     assert hh_live_d["garages_state"] == ["closed"]
     assert hh_live_d["vacuums_state"] == ["docked"]
 
-    _cam_st, cam_attrs = coord.get_cameras_catalog_payload()
+    _cam_st, cam_attrs = coord.domain_cache.get_cameras_catalog_payload()
     cam_d = json.loads(cam_attrs["frames"][0])["d"]
     assert "/api/latter/camera_stream/" in cam_d["camera_stream_url"]
 
@@ -194,7 +194,7 @@ async def test_home_hub_rebuild_alarm_caps_separate_pins_climate_cover_and_categ
         )
         == "vacuum,intercom,alarm,entry,thermostat"
     )
-    assert coord.home_categories_csv == "alarm,intercom,thermostat,entry,vacuum"
+    assert coord.prefs.home_categories_csv == "alarm,intercom,thermostat,entry,vacuum"
     assert CONF_HOME_CATEGORIES == "home_categories"
 
     # Register service recorders
@@ -232,14 +232,14 @@ async def test_home_hub_rebuild_alarm_caps_separate_pins_climate_cover_and_categ
 
     # 2. Separate PINs on home_hub.alarm:
     # Arming requires ZERO PIN when code_arm_required=False and omits "code"
-    assert coord.refresh_pin_session_key() is True
+    assert coord.transport.refresh_pin_session_key() is True
     hub_nonce = 0
 
     def _wrap_hub(ent: str, act: str, pin: str) -> str:
         nonlocal hub_nonce
         hub_nonce += 1
         return wrap_pin_code(
-            coord.pin_session_key_id, coord.pin_session_key_bytes, hub_nonce, ent, act, pin
+            coord.transport.pin_key_id, coord.transport.pin_key_bytes, hub_nonce, ent, act, pin
         )
 
     await _sys_obj.rpc_dispatcher.async_dispatch(

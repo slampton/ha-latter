@@ -25,13 +25,10 @@ from ..const import API_ARTWORK_PROXY_PATH
 from ..coordinator import LatterCoordinator, resolve_coordinator
 from ..media.linking import resolve_ma_counterpart_entity
 from ..media_cache import (
-    ARTWORK_LRU_CACHE,
     MAX_ART_CACHE_ENTRIES,
     MAX_UPSTREAM_IMAGE_BYTES,
-    async_transcode_to_baseline_jpeg,
-    cache_get,
-    cache_put,
 )
+from ..site_runtime import async_transcode_to_baseline_jpeg, get_site_runtime
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -178,18 +175,19 @@ def _effective_artwork_speaker(
     hass: HomeAssistant, coordinator: LatterCoordinator
 ) -> str:
     """Return the speaker to read artwork from, avoiding stale target queues mid-transfer."""
-    active = coordinator.active_speaker
-    src = coordinator.transfer_hold_source_speaker
-    hold_key = coordinator.transfer_hold_track_key
+    media = coordinator.media
+    active = media.active_speaker
+    src = media.transfer_hold_source_speaker
+    hold_key = media.transfer_hold_track_key
     now_m = time.monotonic()
     if not (
         src
         and src != active
         and hold_key
-        and now_m < float(coordinator.transfer_hold_until)
+        and now_m < float(media.transfer_hold_until)
         and (
-            coordinator.transfer_hold_in_flight
-            or now_m < float(coordinator.transfer_hold_spinup_until)
+            media.transfer_hold_in_flight
+            or now_m < float(media.transfer_hold_spinup_until)
         )
     ):
         return active
@@ -207,7 +205,7 @@ def _effective_artwork_speaker(
     album = str(attrs.get("media_album_name") or "")
     cur_key = f"{title}|{artist}|{album}" if title else ""
     if cur_key != hold_key and (
-        st_obj.state in (STATE_IDLE, STATE_OFF) or coordinator.transfer_hold_in_flight
+        st_obj.state in (STATE_IDLE, STATE_OFF) or media.transfer_hold_in_flight
     ):
         return src
     return active
@@ -238,8 +236,8 @@ def _resolve_artwork_candidates_and_path(
         if cand_pic:
             pic_path = str(cand_pic)
             break
-    if not pic_path and coordinator.last_valid_raw_pic:
-        pic_path = str(coordinator.last_valid_raw_pic)
+    if not pic_path and coordinator.media.last_valid_raw_pic:
+        pic_path = str(coordinator.media.last_valid_raw_pic)
     return candidates, pic_path
 
 
@@ -279,7 +277,8 @@ async def _async_try_entity_media_image(
                     tok = f"{title}|{artist}|{album}"
         if tok:
             ent_cache_key = (f"ent:{spk}:{tok}", width, height, circular, 1.0)
-            cached_ent = cache_get(ARTWORK_LRU_CACHE, ent_cache_key)
+            img_cache = get_site_runtime(hass).image_cache
+            cached_ent = img_cache.get(img_cache.artwork, ent_cache_key)
             if cached_ent is not None:
                 return (
                     None,
@@ -373,7 +372,8 @@ async def _async_fetch_local_ha_artwork(
     width, height, circular = dims
     pic_url = f"{base_url.rstrip('/')}{raw_pic}"
     cache_key = (pic_url, width, height, circular, 1.0)
-    cached_bytes = cache_get(ARTWORK_LRU_CACHE, cache_key)
+    img_cache = get_site_runtime(hass).image_cache
+    cached_bytes = img_cache.get(img_cache.artwork, cache_key)
     if cached_bytes is not None:
         return None, None, build_cached_jpeg_response(request, cached_bytes, hit=True)
     raw_bytes, err_resp = await _async_download_local_artwork_bytes(hass, pic_url)
@@ -391,7 +391,7 @@ async def _async_serve_speaker_artwork(
     width, height, circular, shape_str = parse_render_params(
         request, coordinator, default_circle=None
     )
-    if not coordinator.verify_resource(
+    if not coordinator.transport.verify_resource(
         f"artwork|{width}|{height}|{shape_str}",
         sig=request.query.get("sig"),
     ):
@@ -429,7 +429,8 @@ async def _async_serve_speaker_artwork(
         )
 
     if cache_key is not None:
-        cache_put(ARTWORK_LRU_CACHE, cache_key, jpeg_bytes, MAX_ART_CACHE_ENTRIES)
+        img_cache = get_site_runtime(hass).image_cache
+        img_cache.put(img_cache.artwork, cache_key, jpeg_bytes, MAX_ART_CACHE_ENTRIES)
     return build_cached_jpeg_response(request, jpeg_bytes, hit=False)
 
 

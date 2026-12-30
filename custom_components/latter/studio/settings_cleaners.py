@@ -38,7 +38,6 @@ from ..presence.ble_math import (
 )
 from ..protocol_policy import SECURITY_PIN_POLICIES
 from ..protocol_specs import (
-    DEVICE_PREF_KEYS,
     DEVICE_PREF_SPECS,
     HEX_RGB_RE,
     PROTOCOL_LIMITS,
@@ -59,6 +58,14 @@ from ..protocol_specs import (
     resolve_device_pref_value,
     sanitize_clock_label,
     snap_calendar_lookahead_days,
+)
+from ..setting_specs import (
+    BACKUP_EXTRA_SYSTEM_KEYS as BACKUP_EXTRA_SYSTEM_KEYS,
+    DEVICE_BOOL_KEYS as DEVICE_BOOL_KEYS,
+    DEVICE_SETTING_KEYS as DEVICE_SETTING_KEYS,
+    DEVICE_TEXT_KEYS as DEVICE_TEXT_KEYS,
+    SYSTEM_ENTITY_KEYS as SYSTEM_ENTITY_KEYS,
+    SYSTEM_SETTING_KEYS as SYSTEM_SETTING_KEYS,
 )
 
 # ---------------------------------------------------------------------------
@@ -149,59 +156,8 @@ type SettingValue = (
 )
 
 # ---------------------------------------------------------------------------
-# System & Device Settings Scopes & Constants
+# System & Device Settings Limits & Constants (keys derived from setting_specs.py)
 # ---------------------------------------------------------------------------
-
-SYSTEM_ENTITY_KEYS: Final[tuple[str, ...]] = (
-    "weather_entity",
-    "tts_entity",
-)
-SYSTEM_SETTING_KEYS: Final[tuple[str, ...]] = (
-    *SYSTEM_ENTITY_KEYS,
-    "alarm_entities",
-    "thermostat_entities", "lock_entities", "garage_entities", "vacuum_entities",
-    "broadcast_speakers", "broadcast_phrases", "doorbell_reply_phrases",
-    "camera_entities", "camera_configs",
-    "remotes_list", "remote_groups", "volume_overrides", "calendar_entities",
-    "custom_colors", "doorbell_noise_reduction", "ble_attenuation",
-    "ble_max_radius_m", "ble_max_velocity_mps", "ble_away_timeout_s",
-    "area_pinned_entities",
-)
-BACKUP_EXTRA_SYSTEM_KEYS: Final[tuple[str, ...]] = (
-    "ble_scanner_offsets",
-    "ble_area_signatures",
-    "device_groups",
-    "area_fusion_config",
-    "area_illuminance_config",
-    "area_climate_config",
-    "system_ble_uuid",
-    "ignored_discovered_devices",
-)
-
-DEVICE_TEXT_KEYS: Final[tuple[str, ...]] = (
-    "device_group", "device_remote_group", "default_speaker", "ma_player_entity",
-    "default_area", "ble_beacon_uuid", "ble_target_address", "ble_category",
-    "assigned_person", "area_categories", "home_categories", "tools_items",
-    "games_items", "activity_sources", "wallpaper_mode", "wallpaper_source",
-    "wallpaper_collection", "screensaver_photo_mode", "screensaver_photo_source",
-    "screensaver_photo_collection", "security_pin_policy",
-)
-DEVICE_BOOL_KEYS: Final[tuple[str, ...]] = (
-    "native_ble_tracking", "ble_auto_switch", "sync_device_area",
-    "area_handoff", "activity_card", "screensaver_shuffle",
-)
-DEVICE_SETTING_KEYS: Final[tuple[str, ...]] = (
-    *DEVICE_TEXT_KEYS,
-    *DEVICE_BOOL_KEYS,
-    "dock_items", "pinned_items", "pinned_page_titles", "broadcast_speaker_entities",
-    "camera_visible_entities", "camera_carousel_entities", "camera_pinned_entity",
-    "screensaver_camera_entity", "screensaver_camera_grid_entities",
-    "wallpaper_favorites", "wallpaper_cycle_minutes",
-    "screensaver_photo_ids", "screensaver_cycle_minutes",
-    "device_custom_color", "area_follow_dwell_s", "ble_ref_power",
-    "ble_device_attenuation", "ble_device_max_radius_m", "ble_device_away_timeout_s",
-    *DEVICE_PREF_KEYS,
-)
 
 PHOTO_POOL_MODES: Final[tuple[str, ...]] = ("off", "single", "collection", "custom")
 MAX_PHOTO_POOL_IDS: Final[int] = int(STUDIO_LIMITS["photo_pool_ids_max"])

@@ -242,7 +242,7 @@ async def test_active_media_21_fields_and_mute_shuffle_repeat_favorite_commands(
     )
 
     await hass.async_block_till_done()
-    coord.cached_media_payload = None
+    coord.domain_cache.clear("active_media")
     state_str, attrs = build_active_media_payload(coord)
     assert state_str == "playing"
     assert attrs["muted"] is True
@@ -324,7 +324,7 @@ async def test_active_media_21_fields_and_mute_shuffle_repeat_favorite_commands(
     mass.player_queues.queue_state_obj.is_dynamic = True
     mass.player_queues.queue_state_obj.shuffle_enabled = True
     mass.player_queues.queue_state_obj.repeat_mode = SimpleNamespace(value="off")
-    coord.cached_media_payload = None
+    coord.domain_cache.clear("active_media")
     _dyn_st, dyn_attrs = build_active_media_payload(coord)
     assert dyn_attrs["media_caps"] == (
         expected_caps & ~(MEDIA_CAP_SHUFFLE_SET | MEDIA_CAP_REPEAT_SET)
@@ -343,7 +343,7 @@ async def test_active_media_21_fields_and_mute_shuffle_repeat_favorite_commands(
     assert repeat_calls == []
     mass.player_queues.queue_state_obj.is_dynamic = False
     mass.player_queues.queue_state_obj.shuffle_enabled = False
-    coord.cached_media_payload = None
+    coord.domain_cache.clear("active_media")
     _restored_st, restored_attrs = build_active_media_payload(coord)
     assert restored_attrs["media_caps"] == expected_caps
 
@@ -354,7 +354,7 @@ async def test_active_media_21_fields_and_mute_shuffle_repeat_favorite_commands(
         {"command": "favorite_toggle", "media_id": ""},
     )
     assert mass.music.fav_set_calls == [("library://track/843", True)]
-    coord.cached_media_payload = None
+    coord.domain_cache.clear("active_media")
     _st2, attrs2 = build_active_media_payload(coord)
     assert attrs2["favorite"] is True
 
@@ -371,15 +371,15 @@ async def test_active_media_21_fields_and_mute_shuffle_repeat_favorite_commands(
         ("library://track/843", True),
         ("library://track/843", None),
     ]
-    coord.cached_media_payload = None
+    coord.domain_cache.clear("active_media")
     _st3, attrs3 = build_active_media_payload(coord)
     assert attrs3["favorite"] is False
 
     # When player has no URI or title, plain media_id="Track Title" acts as title fallback via async_lookup_ma_track_uri
     mass.music.fav_set_calls.clear()
     mass.player_queues.queue_state_obj.current_item = None
-    coord.last_media_uri = ""
-    coord.last_media_title = ""
+    coord.media.last_media_uri = ""
+    coord.media.last_media_title = ""
     hass.states.async_set(
         "media_player.ma_pocket",
         "idle",
@@ -460,7 +460,7 @@ async def test_half_step_volume_capability_persistence_serialization_and_immedia
         bind_coordinator_speaker_listener(coord)
 
         # Whole-integer device does NOT expose half-step capability -> integer wire format "61"
-        coord.cached_media_payload = None
+        coord.domain_cache.clear("active_media")
         _, attrs_int = build_active_media_payload(coord)
         assert (attrs_int["media_caps"] & MEDIA_CAP_VOLUME_HALF_STEP) == 0
         assert json.loads(attrs_int["payload"])["d"]["volume"] == 61
@@ -491,7 +491,7 @@ async def test_half_step_volume_capability_persistence_serialization_and_immedia
             doms == ("active_media",) and imm for doms, imm in immediate_pushes
         )
 
-        coord.cached_media_payload = None
+        coord.domain_cache.clear("active_media")
         _, attrs_half = build_active_media_payload(coord)
         assert (attrs_half["media_caps"] & MEDIA_CAP_VOLUME_HALF_STEP) != 0
         assert attrs_half["volume"] == 0.615
@@ -509,31 +509,18 @@ async def test_half_step_volume_capability_persistence_serialization_and_immedia
             },
         )
         await hass.async_block_till_done()
-        coord.cached_media_payload = None
+        coord.domain_cache.clear("active_media")
         _, attrs_zero = build_active_media_payload(coord)
         assert (attrs_zero["media_caps"] & MEDIA_CAP_VOLUME_HALF_STEP) != 0
         assert json.loads(attrs_zero["payload"])["d"]["volume"] == 61.0
 
         # Runtime snapshot persists & restores learned half-step entities across restarts
-        snap = build_persisted_snapshot(
-            coord,
-            runtime=coord._runtime,
-            persisted_media_position=0.0,
-            entered_hibernate=False,
-            matched_ble_addresses=[],
-        )
+        snap = build_persisted_snapshot(coord)
         assert "media_player.avr_main" in snap["half_step_volume_entities"]
         domain_data = peek_domain_data(hass)
         assert domain_data is not None
         domain_data.half_step_volume_entities.clear()
-        apply_stored_runtime(
-            coord,
-            snap,
-            runtime=coord._runtime,
-            set_persisted_media_position=lambda _v: None,
-            set_entered_hibernate=lambda _v: None,
-            set_matched_ble_addresses=lambda _v: None,
-        )
+        apply_stored_runtime(coord, snap)
         assert "media_player.avr_main" in domain_data.half_step_volume_entities
 
         # Explicit number entity with step=0.5 exposes half-step even at whole values

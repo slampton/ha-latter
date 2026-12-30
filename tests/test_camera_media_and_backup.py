@@ -80,13 +80,13 @@ from custom_components.latter.hub_registry import (
     is_media_position_only_tick,
 )
 from custom_components.latter.media_cache import (
-    clear_http_caches,
     exif_transpose_if_needed,
     flatten_image_to_rgb,
 )
 from custom_components.latter.protocol_policy import is_sensitive_perimeter_action
 from custom_components.latter.services import rpc_dispatcher
 from custom_components.latter.services.rpc_dispatcher import async_dispatch_bound_rpc
+from custom_components.latter.site_runtime import clear_site_http_caches
 from custom_components.latter.studio.settings_cleaners import (
     BACKUP_EXTRA_SYSTEM_KEYS,
     clean_system_settings,
@@ -368,7 +368,7 @@ async def test_p0_3_p1_4_p1_5_p1_8_p1_9_p1_10_p1_11_f10_cameras_and_doorbell(
         assert r_art_wan.status == 403
 
         snap_view = LatterCameraSnapshotView(hass)
-        valid_sig_front = coord.sign_payload_resource("camera:camera.front_door|320|240|contain|0")
+        valid_sig_front = coord.transport.sign_payload_resource("camera:camera.front_door|320|240|contain|0")
         r_snap_wan = await snap_view.get(
             _make_get_request(
                 f"/api/latter/camera/{coord.device_slug}?entity_id=camera.front_door&w=320&h=240&sig={valid_sig_front}",
@@ -379,7 +379,7 @@ async def test_p0_3_p1_4_p1_5_p1_8_p1_9_p1_10_p1_11_f10_cameras_and_doorbell(
         assert r_snap_wan.status == 403
 
         # Device snapshot enforces _allowed_camera_entities_for_device even with a valid signature
-        valid_sig_secret = coord.sign_payload_resource("camera:camera.secret_cam|320|240|contain|0")
+        valid_sig_secret = coord.transport.sign_payload_resource("camera:camera.secret_cam|320|240|contain|0")
         r_snap_unauth = await snap_view.get(
             _make_get_request(
                 f"/api/latter/camera/{coord.device_slug}?entity_id=camera.secret_cam&w=320&h=240&sig={valid_sig_secret}",
@@ -391,7 +391,7 @@ async def test_p0_3_p1_4_p1_5_p1_8_p1_9_p1_10_p1_11_f10_cameras_and_doorbell(
 
         # F10: LatterCameraGridView ?single_frame=1 returns a single image/jpeg baseline 2x2 frame
         grid_view = LatterCameraGridView(hass)
-        stream_sig = parse_qs(urlsplit(coord.build_camera_stream_url()).query)["sig"][0]
+        stream_sig = parse_qs(urlsplit(coord.transport.build_camera_stream_url()).query)["sig"][0]
         r_grid_snap = await grid_view.get(
             _make_get_request(
                 f"/api/latter/camera_grid/{coord.device_slug}?cameras=camera.front_door&w=480&h=288&single_frame=1&sig={stream_sig}",
@@ -406,9 +406,9 @@ async def test_p0_3_p1_4_p1_5_p1_8_p1_9_p1_10_p1_11_f10_cameras_and_doorbell(
             assert grid_im.info.get("progressive", 0) == 0
 
         # CameraAudioStreamManager on_ended resets doorbell_talk_state on natural audio finish
-        coord.doorbell_talk_state = "listening"
+        coord.intercom.doorbell_talk_state = "listening"
         audio_view = LatterCameraAudioStreamView(hass)
-        audio_sig = coord.sign_on_demand_resource("camera_audio:camera.front_door|off|flac")
+        audio_sig = coord.transport.sign_on_demand_resource("camera_audio:camera.front_door|off|flac")
         audio_url = (
             f"/api/latter/camera_audio/{coord.device_slug}"
             f"?entity_id=camera.front_door&nr=off&fmt=flac&sig={audio_sig}"
@@ -434,18 +434,18 @@ async def test_p0_3_p1_4_p1_5_p1_8_p1_9_p1_10_p1_11_f10_cameras_and_doorbell(
             mp.setattr(web.StreamResponse, "write", _noop_write)
             r_aud = await audio_view.get(_make_get_request(audio_url), coord.device_slug)
         assert r_aud.status == 200
-        assert coord.doorbell_talk_state == "idle"
+        assert coord.intercom.doorbell_talk_state == "idle"
 
         # reset_doorbell_session stops active audio proc; intercom allowlist + resume_listen
         audio_mgr = get_camera_audio_manager(hass)
         fake_proc = _FakeSubproc()
         await audio_mgr.async_register_process(coord.subentry_id, fake_proc)  # type: ignore[arg-type]
-        coord.doorbell_talk_state = "listening"
-        coord.doorbell_reply_resume_listen = True
+        coord.intercom.doorbell_talk_state = "listening"
+        coord.intercom.doorbell_reply_resume_listen = True
         await async_reset_doorbell_session(hass, coord)
         assert fake_proc.terminated is True
-        assert coord.doorbell_talk_state == "idle"
-        assert coord.doorbell_reply_resume_listen is False
+        assert coord.intercom.doorbell_talk_state == "idle"
+        assert coord.intercom.doorbell_reply_resume_listen is False
 
         intercom_calls: list[dict[str, Any]] = []
 
@@ -479,7 +479,7 @@ async def test_p0_3_p1_4_p1_5_p1_8_p1_9_p1_10_p1_11_f10_cameras_and_doorbell(
             assert intercom_calls[0]["resume_listen"] is True
 
         # Stateless async_speak_to_doorbell_speaker boosts quiet door speaker + sends TTS without mutating intercom state
-        coord.doorbell_talk_state = "idle"
+        coord.intercom.doorbell_talk_state = "idle"
         calls = get_service_calls(hass)
         calls.clear()
         hass.states.async_set("tts.piper", "idle")
@@ -488,7 +488,7 @@ async def test_p0_3_p1_4_p1_5_p1_8_p1_9_p1_10_p1_11_f10_cameras_and_doorbell(
             hass, "media_player.front_door_speaker", "Hello there", tts_lead_in=True
         )
         assert prev_vol == pytest.approx(0.1)
-        assert coord.doorbell_talk_state == "idle"
+        assert coord.intercom.doorbell_talk_state == "idle"
         assert any(
             c.domain == "media_player" and c.service == "volume_set" for c in calls
         )
@@ -583,7 +583,7 @@ async def test_p1_3_l1_wallpapers_singleflight_crop_cache_and_media_import(
         created_ids.append(pid)
 
         wp_view = LatterWallpaperProxyView(hass)
-        clear_http_caches()
+        clear_site_http_caches(hass)
         transcode_calls = 0
         orig_transcode = wallpaper_views._transcode_photo_to_baseline_jpeg
 
@@ -592,7 +592,7 @@ async def test_p1_3_l1_wallpapers_singleflight_crop_cache_and_media_import(
             transcode_calls += 1
             return orig_transcode(*args, **kwargs)
 
-        sig = coord.sign_payload_resource(f"wallpaper:{pid}|240|240|square|wallpaper")
+        sig = coord.transport.sign_payload_resource(f"wallpaper:{pid}|240|240|square|wallpaper")
         req_url = f"/api/latter/wallpaper/{coord.device_slug}?src={pid}&w=240&h=240&shape=square&mode=wallpaper&sig={sig}"
         with monkeypatch.context() as mp:
             mp.setattr(wallpaper_views, "_transcode_photo_to_baseline_jpeg", _slow_transcode)
@@ -616,7 +616,7 @@ async def test_p1_3_l1_wallpapers_singleflight_crop_cache_and_media_import(
         idx_raw["photos"][pid]["height"] = 0
         idx_path.write_text(json.dumps(idx_raw), encoding="utf-8")
         await async_refresh_wallpaper_cache(hass)
-        repaired = get_photo_library_snapshot().photos.get(pid)
+        repaired = get_photo_library_snapshot(hass).photos.get(pid)
         assert repaired is not None
         assert repaired.width == 400 and repaired.height == 300
 
@@ -642,7 +642,7 @@ async def test_p1_3_l1_wallpapers_singleflight_crop_cache_and_media_import(
         )
         assert conn.errors and conn.errors[-1][1] == "invalid_format"
         assert all(
-            c.name != "Should Not Exist" for c in get_photo_library_snapshot().collections
+            c.name != "Should Not Exist" for c in get_photo_library_snapshot(hass).collections
         )
 
         col_a = create_collection(hass, "Trips")
@@ -661,7 +661,7 @@ async def test_p1_3_l1_wallpapers_singleflight_crop_cache_and_media_import(
         assert res_imp2["imported"] == 0
         assert res_imp2["skipped"] == 1
         assert res_imp2["tagged_duplicates"] == 1
-        lake_rec = get_photo_library_snapshot().photos.get(lake_id)
+        lake_rec = get_photo_library_snapshot(hass).photos.get(lake_id)
         assert lake_rec is not None and col_b["id"] in lake_rec.collections
 
         # Deleting a photo resets wallpaper_cycle_minutes=0 when single-photo device falls back,
@@ -712,7 +712,7 @@ async def test_p1_3_l1_wallpapers_singleflight_crop_cache_and_media_import(
     finally:
         for pid in created_ids:
             delete_photo(hass, pid)
-        clear_http_caches()
+        clear_site_http_caches(hass)
         assert await hass.config_entries.async_unload(entry.entry_id) is True
 
 
@@ -782,7 +782,7 @@ async def test_l3_backup_full_roundtrip_pruning_and_atomic_rejection(
                 CONF_BLE_DEVICE_AWAY_TIMEOUT_S: 180,
             }
         )
-        coord.active_area_id = valid_area.id
+        coord.presence.active_area_id = valid_area.id
 
         col_keep = create_collection(hass, "KeepMe")
         col_drop = create_collection(hass, "DropMe")
@@ -798,7 +798,10 @@ async def test_l3_backup_full_roundtrip_pruning_and_atomic_rejection(
         assert CONF_SECURITY_PIN_HASH not in bundle.get("global_config", {})
         assert "hmac_secret_hex" not in bundle.get("global_config", {})
         assert bundle["global_config"][CONF_BLE_SCANNER_OFFSETS] == {"AA:BB:CC:DD:EE:01": -3.5}
-        dev_snap = bundle["devices"][coord.device_slug]
+        bkey = next(iter(bundle["devices"].keys()))
+        dev_snap = bundle["devices"][bkey]
+        assert dev_snap["device_slug"] == coord.device_slug
+        assert dev_snap["unique_id"] == (coord.live_subentry().unique_id or "")
         assert dev_snap["device_config"][CONF_SITE_ID] == "primary_site"
         assert dev_snap["device_config"][CONF_BLE_DEVICE_ATTENUATION] == 3.2
         assert dev_snap["device_config"][CONF_BLE_DEVICE_MAX_RADIUS_M] == 9.5
@@ -807,7 +810,7 @@ async def test_l3_backup_full_roundtrip_pruning_and_atomic_rejection(
         # Atomic phase-1 rejection: invalid device setting rejects whole bundle with ZERO mutation
         bad_bundle = json.loads(json.dumps(bundle))
         bad_bundle["global_config"][CONF_BLE_SCANNER_OFFSETS] = {"AA:BB:CC:DD:EE:01": 9.0}
-        bad_bundle["devices"][coord.device_slug]["device_config"]["wallpaper_mode"] = "bogus_mode"
+        bad_bundle["devices"][bkey]["device_config"]["wallpaper_mode"] = "bogus_mode"
         with pytest.raises(ValueError):
             await async_restore_backup_bundle(hass, bad_bundle, [coord])
         assert get_global_config(hass)[CONF_BLE_SCANNER_OFFSETS] == {"AA:BB:CC:DD:EE:01": -3.5}
@@ -819,8 +822,8 @@ async def test_l3_backup_full_roundtrip_pruning_and_atomic_rejection(
             c for c in restore_bundle["photo_collections"] if c["id"] == col_keep["id"]
         ]
         restore_bundle["photo_metadata"].pop(p2["id"], None)
-        restore_bundle["devices"][coord.device_slug]["active_area_id"] = "nonexistent_area_999"
-        restore_bundle["devices"][coord.device_slug]["active_remote_slot"] = True
+        restore_bundle["devices"][bkey]["active_area_id"] = "nonexistent_area_999"
+        restore_bundle["devices"][bkey]["active_remote_slot"] = True
         restore_bundle["global_config"][CONF_SECURITY_PIN_HASH] = "pbkdf2_sha256$600000$rogue$deadbeef"
 
         # Mutate live state before restore to prove restore puts it back
@@ -835,12 +838,13 @@ async def test_l3_backup_full_roundtrip_pruning_and_atomic_rejection(
 
         summary = await async_restore_backup_bundle(hass, restore_bundle, [coord])
         assert summary["scope"] == "system"
+        assert summary["per_device_outcomes"][0]["status"] == "restored"
         assert get_global_config(hass)[CONF_SECURITY_PIN_HASH] == "pbkdf2_sha256$600000$abcd$ef01"
         assert get_global_config(hass)[CONF_BLE_SCANNER_OFFSETS] == {"AA:BB:CC:DD:EE:01": -3.5}
         assert coord.device_data[CONF_SITE_ID] == "primary_site"
         assert coord.device_data[CONF_BLE_DEVICE_ATTENUATION] == 3.2
-        assert coord.active_area_id == valid_area.id
-        p2_after = get_photo_library_snapshot().photos.get(p2["id"])
+        assert coord.presence.active_area_id == valid_area.id
+        p2_after = get_photo_library_snapshot(hass).photos.get(p2["id"])
         assert p2_after is not None and col_drop["id"] not in p2_after.collections
 
         # Verify device-scoped backup preserves CONF_WALLPAPER_COLLECTION
@@ -852,7 +856,7 @@ async def test_l3_backup_full_roundtrip_pruning_and_atomic_rejection(
     finally:
         for pid in created_ids:
             delete_photo(hass, pid)
-        clear_http_caches()
+        clear_site_http_caches(hass)
         assert await hass.config_entries.async_unload(entry.entry_id) is True
 
 
@@ -965,13 +969,13 @@ async def test_etag_and_if_none_match_on_artwork_and_wallpaper_views(
     hass: Any, setup_latter_hub: Any
 ) -> None:
     """Artwork and wallpaper views emit strong ETag headers and return 304 Not Modified on If-None-Match."""
-    clear_http_caches()
+    clear_site_http_caches(hass)
     entry, _sys_obj, coord = await setup_latter_hub(hass)
     try:
         # Wallpaper preset view
         wp_view = LatterWallpaperProxyView(hass)
         wp_src = "preset:forest_mountains"
-        wp_sig = coord.sign_payload_resource(f"wallpaper:{wp_src}|120|120|square|wallpaper")
+        wp_sig = coord.transport.sign_payload_resource(f"wallpaper:{wp_src}|120|120|square|wallpaper")
         wp_url = (
             f"/api/latter/wallpaper/{coord.device_slug}"
             f"?src={wp_src}&w=120&h=120&shape=square&mode=wallpaper&sig={wp_sig}"
@@ -1014,7 +1018,7 @@ async def test_etag_and_if_none_match_on_artwork_and_wallpaper_views(
 
         # Artwork proxy view via media_player entity
         spk = "media_player.etag_speaker"
-        coord.active_speaker = spk
+        coord.media.active_speaker = spk
         hass.states.async_set(
             spk,
             "playing",
@@ -1030,7 +1034,7 @@ async def test_etag_and_if_none_match_on_artwork_and_wallpaper_views(
             get_entity=lambda eid: _FakeEnt() if eid == spk else None
         )
         art_view = LatterArtworkTranscoderView(hass)
-        art_sig = coord.sign_payload_resource("artwork|96|96|square")
+        art_sig = coord.transport.sign_payload_resource("artwork|96|96|square")
         art_url = f"/api/latter/artwork/{coord.device_slug}?w=96&h=96&shape=square&sig={art_sig}"
 
         r_art_miss = await art_view.get(_make_get_request(art_url), coord.device_slug)
@@ -1047,7 +1051,7 @@ async def test_etag_and_if_none_match_on_artwork_and_wallpaper_views(
         assert r_art_304.headers.get("ETag") == art_etag
         assert r_art_304.headers.get("X-Latter-Cache") == "HIT"
     finally:
-        clear_http_caches()
+        clear_site_http_caches(hass)
         assert await hass.config_entries.async_unload(entry.entry_id) is True
 
 
@@ -1068,8 +1072,10 @@ async def test_camera_view_screensaver_contract_and_wire_encoding(
     )
     from custom_components.latter.protocol_specs import DEVICE_PREF_SPEC_MAP
     from custom_components.latter.select import _DISPLAY_TIER_B_SELECTS
-    from custom_components.latter.studio.device_commands import validate_device_camera_lists
-    from custom_components.latter.studio.payload import StudioCommandError
+    from custom_components.latter.studio.domains.common import (
+        StudioCommandError,
+        validate_device_camera_lists,
+    )
     from custom_components.latter.studio.settings_cleaners import (
         SettingsScopeError,
         clean_device_settings,
@@ -1158,8 +1164,8 @@ async def test_camera_view_screensaver_contract_and_wire_encoding(
                 CONF_SCREENSAVER_CAMERA_GRID_ENTITIES: ["camera.garage", "camera.front"],
             }
         )
-        assert coord.build_screensaver_cameras_wire() == "camera.back|camera.garage,camera.front"
-        _cam_st, cam_attrs = coord.get_cameras_catalog_payload()
+        assert coord.prefs.build_screensaver_cameras_wire() == "camera.back|camera.garage,camera.front"
+        _cam_st, cam_attrs = coord.domain_cache.get_cameras_catalog_payload()
         cam_d = json.loads(str(cam_attrs["frames"][0]))["d"]
         assert len(cam_d) == 7
         assert cam_d["screensaver_cameras"] == "camera.back|camera.garage,camera.front"

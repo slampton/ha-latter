@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Awaitable, Callable, Iterable
+from dataclasses import dataclass
 import logging
 from pathlib import Path
 import secrets
@@ -14,6 +15,7 @@ import uuid
 from homeassistant.config_entries import (
     SOURCE_INTEGRATION_DISCOVERY,
     ConfigEntry,
+    ConfigSubentry,
 )
 from homeassistant.const import (
     EVENT_HOMEASSISTANT_STARTED,
@@ -32,6 +34,7 @@ from homeassistant.helpers.event import async_call_later
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.typing import ConfigType
 
+from .audit_log import AUDIT_STORAGE_KEY_PREFIX, AUDIT_STORAGE_VERSION, get_audit_store
 from .cameras.audio_streams import async_shutdown_doorbell_streams
 from .const import (
     CONF_AREA_CLIMATE_CONFIG,
@@ -51,7 +54,7 @@ from .const import (
     STORAGE_VERSION,
     STORED_GLOBAL_CONFIG_KEYS,
 )
-from .coordinator import LatterCoordinator, register_rpc_receiver_factory
+from .coordinator import LatterCoordinator
 from .doorbell import bind_coordinator_doorbell_listener
 from .http.camera_views import (
     LatterCameraAudioStreamView,
@@ -61,9 +64,9 @@ from .http.camera_views import (
     async_shutdown_camera_feeds,
 )
 from .http.proxy_views import LatterArtworkTranscoderView
-from .http.signing import register_crop_hash_resolver
 from .http.wallpaper_views import LatterWallpaperProxyView, LatterWallpaperUploadView
 from .hub_registry import (
+    HubRuntimeHooks,
     LatterDomainData,
     LatterSystemHub,
     async_stop_area_state_index,
@@ -75,10 +78,13 @@ from .hub_registry import (
     iter_coordinators,
     notify_studio_subscribers,
     peek_domain_data,
-    register_hub_hooks,
     reset_domain_runtime_caches,
 )
-from .hub_sync import attach_hub_sync_methods, seed_bedtime_schedule_trackers
+from .hub_sync import (
+    attach_hub_sync_methods,
+    build_hub_feed_hooks,
+    seed_bedtime_schedule_trackers,
+)
 from .identity import (
     LATTER_CONTRACT_ACTION_SUFFIXES,
     device_unique_id,
@@ -90,8 +96,8 @@ from .identity import (
 )
 from .media.browse import clear_browse_cache
 from .media.linking import async_heal_coordinator_ma_links, clear_ma_counterpart_cache
-from .media_cache import clear_http_caches
-from .presence.ble_fabric import async_stop_ble_fabric
+from .media.playback import bind_coordinator_speaker_listener
+from .presence.ble_fabric import async_stop_ble_fabric, get_ble_fabric
 from .protocol_specs import warm_timezone_cache
 from .repairs import async_delete_device_issues
 from .services.public_actions import async_setup_services, async_unload_services
@@ -103,13 +109,16 @@ from .services.rpc_receiver import (
     ensure_rpc_event_router,
 )
 from .services.rpc_slots import async_push_active_area_entities
+from .site_runtime import clear_site_http_caches
+from .studio.bus import CommandBus, QueryBus, create_studio_buses
+from .studio.commands import invalidate_shared_studio_memo
 from .studio.panel import (
     async_register_studio_icon_module,
     async_register_studio_panel,
     async_unregister_studio_panel,
 )
 from .wallpapers.models import PRIVATE_DIR_PARTS
-from .wallpapers.store import async_refresh_wallpaper_cache, get_photo_crop_hash
+from .wallpapers.store import async_refresh_wallpaper_cache
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -121,9 +130,70 @@ type LatterConfigEntry = ConfigEntry[LatterRuntimeData]
 PING_ACTION = "latter_ping"
 _SECRET_HEX_LEN = 64
 
-register_crop_hash_resolver(get_photo_crop_hash)
-register_hub_hooks(rpc_dispatcher_factory=LatterRpcDispatcher)
-register_rpc_receiver_factory(LatterRpcReceiver)
+
+@dataclass(slots=True)
+class LatterAppContainer:
+    """Explicit composition root wiring cross-tier factories without process-global registries."""
+
+    hass: HomeAssistant
+    hub_hooks: HubRuntimeHooks
+    rpc_receiver_factory: Callable[[HomeAssistant, Any], Any]
+    ble_fabric_factory: Callable[[HomeAssistant], Any]
+    speaker_rebind_callback: Callable[[Any], None]
+    command_bus: CommandBus
+    query_bus: QueryBus
+
+    @classmethod
+    def ensure(cls, hass: HomeAssistant) -> LatterAppContainer:
+        """Build (or reuse) the explicit composition root on `LatterDomainData`."""
+        domain_data = get_domain_data(hass)
+        existing = domain_data.app_container
+        if isinstance(existing, cls):
+            return existing
+        hub_hooks = build_hub_feed_hooks(rpc_dispatcher_factory=LatterRpcDispatcher)
+        cmd_bus, qry_bus = create_studio_buses(
+            hass, on_mutation=invalidate_shared_studio_memo
+        )
+        container = cls(
+            hass=hass,
+            hub_hooks=hub_hooks,
+            rpc_receiver_factory=LatterRpcReceiver,
+            ble_fabric_factory=get_ble_fabric,
+            speaker_rebind_callback=bind_coordinator_speaker_listener,
+            command_bus=cmd_bus,
+            query_bus=qry_bus,
+        )
+        domain_data.app_container = container
+        domain_data.hub_hooks = hub_hooks
+        domain_data.rpc_receiver_factory = container.rpc_receiver_factory
+        domain_data.ble_fabric_factory = container.ble_fabric_factory
+        domain_data.speaker_rebind_callback = container.speaker_rebind_callback
+        domain_data.command_bus = cmd_bus
+        domain_data.query_bus = qry_bus
+        return container
+
+    def create_coordinator(
+        self,
+        entry: LatterConfigEntry,
+        subentry: ConfigSubentry,
+        hmac_secret: bytes,
+    ) -> LatterCoordinator:
+        """Construct a `LatterCoordinator` with explicit dependency injection."""
+        domain_data = get_domain_data(self.hass)
+        rpc_factory = domain_data.rpc_receiver_factory
+        coordinator = LatterCoordinator(
+            hass=self.hass,
+            entry=entry,
+            hmac_secret=hmac_secret,
+            subentry=subentry,
+            rpc_receiver_factory=rpc_factory,
+        )
+        if coordinator.transport.rpc_receiver is None and not coordinator.is_ble_tag:
+            LatterRpcReceiver(self.hass, coordinator)
+        coordinator.presence.on_area_changed_push_slots = (
+            lambda c: async_push_active_area_entities(self.hass, c)
+        )
+        return coordinator
 
 
 @callback
@@ -228,6 +298,7 @@ async def _async_ensure_global_store(hass: HomeAssistant) -> dict[str, Any]:
         if changed and domain_data.global_store is not None:
             await domain_data.global_store.async_save(global_cfg)
 
+    LatterAppContainer.ensure(hass)
     sys_obj = get_latter_system(hass)
     if sys_obj is not None:
         attach_hub_sync_methods(sys_obj)
@@ -351,7 +422,7 @@ def _register_domain_bus_listeners(
         if is_own_area_write_event(hass, event):
             cur_area = str(dev.area_id or "").strip() if dev is not None else ""
             for coord in iter_coordinators(hass):
-                coord.async_record_own_area_write(dev_id, cur_area)
+                coord.presence.async_record_own_area_write(dev_id, cur_area)
             return
         if dev is None:
             return
@@ -432,9 +503,24 @@ def _cancel_delayed_discovery_scan(domain_data: LatterDomainData) -> None:
         prev_timer()
 
 
+async def _async_flush_all_audit_stores(
+    hass: HomeAssistant, *, close: bool = False
+) -> None:
+    """Flush and optionally close all site-scoped `SecurityAuditStore` instances."""
+    domain_data = peek_domain_data(hass)
+    if domain_data is None:
+        return
+    for site in list(domain_data.sites.values()):
+        audit_store = getattr(site, "audit_store", None)
+        flush_fn = getattr(audit_store, "async_flush", None)
+        if callable(flush_fn):
+            await flush_fn(close=close)
+
+
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Set up the Latter domain, register services, and scan for Latter-compatible ESPHome devices."""
     _ = config
+    LatterAppContainer.ensure(hass)
     domain_data = get_domain_data(hass)
     await async_register_studio_icon_module(hass)
     await hass.async_add_executor_job(
@@ -482,9 +568,10 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
                     unsub()
             await async_shutdown_camera_feeds(hass)
             await async_shutdown_doorbell_streams(hass)
+            await _async_flush_all_audit_stores(hass, close=True)
             clear_browse_cache(hass)
             clear_ma_counterpart_cache(hass)
-            clear_http_caches()
+            clear_site_http_caches(hass)
             async_stop_rpc_event_router(hass)
             async_stop_ble_fabric(hass)
             async_stop_area_state_index(hass)
@@ -523,20 +610,11 @@ async def _async_init_entry_coordinators(
         for sub in entry.subentries.values()
         if sub.subentry_type in DEVICE_SUBENTRY_TYPES
     ]
+    container = LatterAppContainer.ensure(hass)
     initialized_coords: list[LatterCoordinator] = []
     try:
         for sub in device_subentries:
-            coordinator = LatterCoordinator(
-                hass=hass,
-                entry=entry,
-                hmac_secret=hmac_secret,
-                subentry=sub,
-            )
-            if coordinator.rpc_receiver is None and not coordinator.is_ble_tag:
-                LatterRpcReceiver(hass, coordinator)
-            coordinator.on_area_changed_push_slots = (
-                lambda c: async_push_active_area_entities(hass, c)
-            )
+            coordinator = container.create_coordinator(entry, sub, hmac_secret)
             sys_obj.coordinators[coordinator.subentry_id] = coordinator
             try:
                 await coordinator.async_setup()
@@ -550,7 +628,7 @@ async def _async_init_entry_coordinators(
                 INTEGRATION_VERSION,
                 coordinator.device_slug,
                 coordinator.subentry_id,
-                coordinator.active_speaker,
+                coordinator.media.active_speaker,
             )
     except Exception:
         for prev_coord in initialized_coords:
@@ -562,6 +640,7 @@ async def _async_init_entry_coordinators(
 
 async def async_setup_entry(hass: HomeAssistant, entry: LatterConfigEntry) -> bool:
     """Set up the Latter System hub entry and all configured Device subentries."""
+    LatterAppContainer.ensure(hass)
     domain_data = get_domain_data(hass)
     domain_data.bound_esphome_ids_cache = None
     await hass.async_add_executor_job(
@@ -569,6 +648,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: LatterConfigEntry) -> bo
         [str(getattr(getattr(hass, "config", None), "time_zone", "") or "")],
     )
     await _async_ensure_global_store(hass)
+    await get_audit_store(hass).async_load()
     await get_area_state_index(hass).async_start()
     ensure_rpc_event_router(hass)
     await async_setup_services(hass)
@@ -723,9 +803,10 @@ async def async_unload_entry(hass: HomeAssistant, entry: LatterConfigEntry) -> b
         if not other_loaded:
             await async_shutdown_camera_feeds(hass)
             await async_shutdown_doorbell_streams(hass)
+            await _async_flush_all_audit_stores(hass, close=True)
             clear_browse_cache(hass)
             clear_ma_counterpart_cache(hass)
-            clear_http_caches()
+            clear_site_http_caches(hass)
             async_stop_area_state_index(hass)
             async_stop_ble_fabric(hass)
             async_unregister_studio_panel(hass)
@@ -752,6 +833,9 @@ async def async_remove_entry(hass: HomeAssistant, entry: LatterConfigEntry) -> N
         async with get_system_config_lock(hass):
             await Store[dict[str, Any]](
                 hass, STORAGE_VERSION, GLOBAL_STORAGE_KEY
+            ).async_remove()
+            await Store[dict[str, Any]](
+                hass, AUDIT_STORAGE_VERSION, AUDIT_STORAGE_KEY_PREFIX
             ).async_remove()
             if domain_data is not None:
                 domain_data.global_store = None

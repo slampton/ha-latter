@@ -1208,26 +1208,27 @@ def resolve_active_area_entry(coordinator: Any) -> ar.AreaEntry | None:
             coordinator.esphome_device_id
         )
         esp_default = str(esp_dev.area_id or "").strip() if esp_dev else ""
-    ble_tracker = coordinator.ble_tracker
+    pres = coordinator.presence
+    ble_tracker = pres.ble_tracker
     if (
         not coordinator.is_ble_tag
-        and coordinator.native_ble_tracking_enabled
-        and coordinator.ble_auto_switch_enabled
+        and pres.native_ble_tracking_enabled
+        and pres.ble_auto_switch_enabled
         and ble_tracker is not None
         and ble_tracker.is_away
     ):
         return None
     ble_area_id = (
         ble_tracker.current_area_id
-        if (coordinator.native_ble_tracking_enabled and ble_tracker is not None)
+        if (pres.native_ble_tracking_enabled and ble_tracker is not None)
         else None
     )
     if coordinator.is_ble_tag:
-        eff_id = ble_area_id or coordinator.active_area_id or explicit_default
+        eff_id = ble_area_id or pres.active_area_id or explicit_default
     else:
-        ble_fallback = ble_area_id if coordinator.ble_auto_switch_enabled else None
+        ble_fallback = ble_area_id if pres.ble_auto_switch_enabled else None
         eff_id = (
-            coordinator.active_area_id
+            pres.active_area_id
             or ble_fallback
             or explicit_default
             or esp_default
@@ -1269,7 +1270,8 @@ def _person_coordinator_sort_key(
     has_recent_phone_switch: bool = False,
 ) -> tuple[bool, bool, int, float, float, int, str]:
     """Build deterministic carry-priority sort key preventing multi-device 1 Hz ping-pong."""
-    bt = getattr(coord, "ble_tracker", None)
+    pres = getattr(coord, "presence", coord)
+    bt = getattr(pres, "ble_tracker", None)
     last_pkt = (
         float(getattr(bt, "last_packet_monotonic", 0.0) or 0.0)
         if bt is not None
@@ -1325,7 +1327,10 @@ def resolve_person_primary_coordinator(
     p_coords = [
         v
         for v in source_coords
-        if str(getattr(v, "assigned_person", "") or "").strip().lower() == target_low
+        if str(
+            getattr(getattr(v, "presence", v), "assigned_person", "") or ""
+        ).strip().lower()
+        == target_low
     ]
     if not p_coords:
         return None
@@ -1345,7 +1350,7 @@ def resolve_person_primary_coordinator(
     now_mono = time.monotonic()
     has_recent_phone_switch = any(
         int(getattr(c, "person_carry_rank", 0)) == _CARRY_RANK_PHONE
-        and (bt := getattr(c, "ble_tracker", None)) is not None
+        and (bt := getattr(getattr(c, "presence", c), "ble_tracker", None)) is not None
         and float(getattr(bt, "last_switch_monotonic", 0.0) or 0.0) > 0.0
         and (now_mono - float(getattr(bt, "last_switch_monotonic", 0.0) or 0.0))
         <= _RECENT_PHONE_SWITCH_WINDOW_S

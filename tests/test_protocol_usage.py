@@ -283,8 +283,8 @@ async def test_live_hub_registers_only_seven_public_services_and_private_rpc_dis
         "display_state",
         {"power_state": 1, "brightness_pct": 45, "screensaver_active": True},
     )
-    assert coord.screensaver_active is True
-    assert coord.display_brightness_pct == 45
+    assert coord.prefs.screensaver_active is True
+    assert coord.prefs.display_brightness_pct == 45
     assert await hass.config_entries.async_unload(entry.entry_id) is True
 
 

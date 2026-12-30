@@ -158,9 +158,9 @@ async def test_person_multi_device_carry_priority_and_area_deduplication(
 
     t0 = time.monotonic()
     # Phone is in Kitchen; USB-docked Pocket Assistant advertises AFTER Phone from Bedroom
-    assert phone.ble_tracker is not None and pocket.ble_tracker is not None
-    phone.ble_tracker.ingest_proxy_observation("AA:BB:CC:00:00:22", -55, t0, "Kitchen Proxy")
-    pocket.ble_tracker.ingest_proxy_observation(
+    assert phone.presence.ble_tracker is not None and pocket.presence.ble_tracker is not None
+    phone.presence.ble_tracker.ingest_proxy_observation("AA:BB:CC:00:00:22", -55, t0, "Kitchen Proxy")
+    pocket.presence.ble_tracker.ingest_proxy_observation(
         "AA:BB:CC:00:00:33", -50, t0 + 0.4, "Bedroom Proxy"
     )
 
@@ -181,11 +181,11 @@ async def test_person_multi_device_carry_priority_and_area_deduplication(
 
     # Equal-rank phones: Work Phone switches into Living Room AFTER Phone settled in Kitchen.
     # Even when Phone continues emitting 1 Hz packets in Kitchen, Person stays locked to Living Room (no ping-pong)!
-    assert work_phone.ble_tracker is not None
-    work_phone.ble_tracker.ingest_proxy_observation(
+    assert work_phone.presence.ble_tracker is not None
+    work_phone.presence.ble_tracker.ingest_proxy_observation(
         "AA:BB:CC:00:00:11", -56, t0 + 2.0, "Living Room Proxy"
     )
-    phone.ble_tracker.ingest_proxy_observation(
+    phone.presence.ble_tracker.ingest_proxy_observation(
         "AA:BB:CC:00:00:22", -55, t0 + 2.5, "Kitchen Proxy"
     )
     p_area2, p_attrs2 = resolve_person_area_and_distance(hass, "person.alex")
@@ -205,7 +205,7 @@ async def test_partial_calibration_signature_fairness_multi_spot_and_dynamic_are
     ensure_area(hass, "Guest Bath", area_id="guest_bath", floor_id=f1.floor_id)
 
     entry, _sys_obj, coord = await setup_latter_hub(hass, stationary=0)
-    tracker = coord.ble_tracker
+    tracker = coord.presence.ble_tracker
     assert tracker is not None
 
     # Before signature capture, Guest Bath has no dynamic Area occupancy/occupants entities
@@ -329,7 +329,7 @@ async def test_dump_ble_diagnostics_per_device_overrides_and_unrecorded_timestam
         stationary=0,
         extra_device_data={CONF_ASSIGNED_PERSON: "person.alex"},
     )
-    tracker = coord.ble_tracker
+    tracker = coord.presence.ble_tracker
     assert tracker is not None
 
     # Save per-device BLE overrides via Studio WS
@@ -351,12 +351,12 @@ async def test_dump_ble_diagnostics_per_device_overrides_and_unrecorded_timestam
         studio_rev=STUDIO_REV,
     )
     assert not conn.errors
-    assert coord.ble_device_attenuation == 3.1
-    assert coord.ble_attenuation == 3.1
-    assert coord.ble_device_max_radius_m == 8.5
-    assert coord.ble_max_radius_m == 8.5
-    assert coord.ble_device_away_timeout_s == 420
-    assert coord.ble_away_timeout_s == 420
+    assert coord.presence.ble_device_attenuation == 3.1
+    assert coord.presence.ble_attenuation == 3.1
+    assert coord.presence.ble_device_max_radius_m == 8.5
+    assert coord.presence.ble_max_radius_m == 8.5
+    assert coord.presence.ble_device_away_timeout_s == 420
+    assert coord.presence.ble_away_timeout_s == 420
 
     # Feed live observations so packet_rate_hz, last_seen, and area_last_seen populate
     t0 = time.monotonic()
@@ -424,10 +424,10 @@ async def test_dump_ble_diagnostics_per_device_overrides_and_unrecorded_timestam
         studio_rev=STUDIO_REV,
     )
     assert not conn.errors
-    assert coord.ble_device_attenuation is None
-    assert coord.ble_attenuation == 2.2
-    assert coord.ble_max_radius_m == 12.0
-    assert coord.ble_away_timeout_s == 180
+    assert coord.presence.ble_device_attenuation is None
+    assert coord.presence.ble_attenuation == 2.2
+    assert coord.presence.ble_max_radius_m == 12.0
+    assert coord.presence.ble_away_timeout_s == 180
 
     assert await hass.config_entries.async_unload(entry.entry_id) is True
 

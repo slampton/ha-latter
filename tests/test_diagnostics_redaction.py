@@ -43,8 +43,8 @@ async def test_diagnostics_redacts_secrets_pins_ble_uuids_macs_and_signed_urls(
     global_cfg["scanner_note"] = "Heard on Proxy [AABBCCDDEEFF]"
 
     # Seed calendar PII (valid 4-tuple) on coordinator to confirm summaries/locations never leak
-    coord.calendar_events = [{"summary": "Private Doctor Visit", "location": "123 Secret St"}]
-    coord.calendar_records = [("10:00", "Private Doctor Visit", "123 Secret St", "0")]
+    coord.domain_cache.calendar_events = [{"summary": "Private Doctor Visit", "location": "123 Secret St"}]
+    coord.domain_cache.calendar_records = [("10:00", "Private Doctor Visit", "123 Secret St", "0")]
 
     entry_diag = await async_get_config_entry_diagnostics(hass, entry)
     serialized = json.dumps(entry_diag)

@@ -617,9 +617,10 @@ def _collect_candidate_device_ids(
             cand_dev_ids.append(reg_ent.device_id)
         for val in iter_coordinators(hass):
             local_spk = getattr(val, "local_speaker", None)
+            val_media = getattr(val, "media", val)
             matches_coord = (
                 local_spk == target
-                or getattr(val, "active_speaker", None) == target
+                or getattr(val_media, "active_speaker", None) == target
                 or bool(local_spk and resolve_ma_counterpart_entity(hass, str(local_spk)) == target)
             )
             if (

@@ -423,12 +423,12 @@ async def test_navigate_multi_target_all_occupied_person_and_offline_skip(
     desk_coord = entry.runtime_data.coordinators["sub_desk"]
     pocket_coord = entry.runtime_data.coordinators["sub_pocket"]
     tag_coord = entry.runtime_data.coordinators["sub_tag"]
-    if pocket_coord._ble_tracker is not None:
-        pocket_coord._ble_tracker.current_area_id = None
-        pocket_coord._ble_tracker.is_away = True
-    if tag_coord._ble_tracker is not None:
-        tag_coord._ble_tracker.current_area_id = None
-        tag_coord._ble_tracker.is_away = True
+    if pocket_coord.presence.ble_tracker is not None:
+        pocket_coord.presence.ble_tracker.current_area_id = None
+        pocket_coord.presence.ble_tracker.is_away = True
+    if tag_coord.presence.ble_tracker is not None:
+        tag_coord.presence.ble_tracker.current_area_id = None
+        tag_coord.presence.ble_tracker.is_away = True
     fabric.notify_occupancy_listeners()
 
     await hass.services.async_call(
@@ -441,10 +441,10 @@ async def test_navigate_multi_target_all_occupied_person_and_offline_skip(
     assert recorded["bedroom_panel"] == []
 
     # Mark office occupied via tag_coord; only desk_panel (in office) receives command
-    assert tag_coord._ble_tracker is not None
-    tag_coord._ble_tracker.current_area_id = "office"
-    tag_coord._ble_tracker.is_away = False
-    desk_coord.active_area_id = "office"
+    assert tag_coord.presence.ble_tracker is not None
+    tag_coord.presence.ble_tracker.current_area_id = "office"
+    tag_coord.presence.ble_tracker.is_away = False
+    desk_coord.presence.active_area_id = "office"
     fabric.notify_occupancy_listeners()
 
     await hass.services.async_call(

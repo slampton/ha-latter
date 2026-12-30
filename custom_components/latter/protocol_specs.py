@@ -74,6 +74,14 @@ STUDIO_LIMITS: Final[dict[str, int | float]] = {
 
 SYSTEM_COMMANDS: Final[frozenset[str]] = frozenset(STUDIO_CONTRACT["system_commands"])
 DEVICE_COMMANDS: Final[frozenset[str]] = frozenset(STUDIO_CONTRACT["device_commands"])
+LIFECYCLE_COMMANDS: Final[frozenset[str]] = frozenset(
+    STUDIO_CONTRACT.get("lifecycle_commands", ())
+)
+COMMAND_POLICIES_RAW: Final[dict[str, dict[str, Any]]] = {
+    str(k): dict(v)
+    for k, v in STUDIO_CONTRACT.get("command_policies", {}).items()
+    if isinstance(v, dict)
+}
 ALLOWED_DEVICE_ACTIONS: Final[tuple[str, ...]] = tuple(
     STUDIO_CONTRACT["allowed_device_actions"]
 )

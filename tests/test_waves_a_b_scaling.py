@@ -54,7 +54,7 @@ from custom_components.latter.protocol_codec import (
 from custom_components.latter.protocol_policy import hash_security_pin, wrap_pin_code
 from custom_components.latter.protocol_specs import PROTOCOL_LIMITS, STUDIO_LIMITS
 from custom_components.latter.remotes import _PAYLOAD_CACHE_TTL_S as REMOTE_CACHE_TTL_S
-from custom_components.latter.studio.payload import CATALOG_RELEVANT_DOMAINS
+from custom_components.latter.studio.domains.common import CATALOG_RELEVANT_DOMAINS
 from custom_components.latter.studio.state_gates import (
     SectionHashGate,
     is_catalog_relevant_registry_event,
@@ -91,39 +91,39 @@ async def test_wave_a_selective_domain_caches_and_stream_limits(
     entry, _sys_obj, coord = await setup_latter_hub(hass)
     try:
         # Warm split area, home_hub, media, and remote caches
-        coord.get_area_telemetry_payload()
-        coord.get_home_hub_catalog_payload()
-        coord.get_home_hub_live_payload()
-        coord.get_active_media_payload()
-        coord.get_remote_catalog_payload()
-        coord.get_remote_live_payload()
+        coord.domain_cache.get_area_telemetry_payload()
+        coord.domain_cache.get_home_hub_catalog_payload()
+        coord.domain_cache.get_home_hub_live_payload()
+        coord.domain_cache.get_active_media_payload()
+        coord.domain_cache.get_remote_catalog_payload()
+        coord.domain_cache.get_remote_live_payload()
 
-        assert coord.cached_area_telemetry_payload is not None
-        assert coord.cached_home_hub_catalog_payload is not None
-        assert coord.cached_home_hub_live_payload is not None
-        assert coord.cached_media_payload is not None
-        assert coord.cached_remote_catalog_payload is not None
-        assert coord.cached_remote_live_payload is not None
+        assert coord.domain_cache.get_payload("area_telemetry") is not None
+        assert coord.domain_cache.get_payload("home_hub_catalog") is not None
+        assert coord.domain_cache.get_payload("home_hub_live") is not None
+        assert coord.domain_cache.get_payload("active_media") is not None
+        assert coord.domain_cache.get_payload("remote_catalog") is not None
+        assert coord.domain_cache.get_payload("remote_live") is not None
 
         # Media-only invalidation keeps area, home_hub, and remote caches warm!
         coord.invalidate_domains("active_media")
-        assert coord.cached_media_payload is None
-        assert coord.cached_area_telemetry_payload is not None
-        assert coord.cached_home_hub_catalog_payload is not None
-        assert coord.cached_home_hub_live_payload is not None
-        assert coord.cached_remote_catalog_payload is not None
-        assert coord.cached_remote_live_payload is not None
+        assert coord.domain_cache.get_payload("active_media") is None
+        assert coord.domain_cache.get_payload("area_telemetry") is not None
+        assert coord.domain_cache.get_payload("home_hub_catalog") is not None
+        assert coord.domain_cache.get_payload("home_hub_live") is not None
+        assert coord.domain_cache.get_payload("remote_catalog") is not None
+        assert coord.domain_cache.get_payload("remote_live") is not None
 
         # Shortcuts-only invalidation leaves area/home_hub/remote caches untouched
         coord.invalidate_domains("shortcuts")
-        assert coord.cached_area_telemetry_payload is not None
-        assert coord.cached_home_hub_catalog_payload is not None
-        assert coord.cached_remote_live_payload is not None
+        assert coord.domain_cache.get_payload("area_telemetry") is not None
+        assert coord.domain_cache.get_payload("home_hub_catalog") is not None
+        assert coord.domain_cache.get_payload("remote_live") is not None
 
         # Area telemetry invalidation clears area cache without nuking remote cache
         coord.invalidate_domains("area_telemetry")
-        assert coord.cached_area_telemetry_payload is None
-        assert coord.cached_remote_live_payload is not None
+        assert coord.domain_cache.get_payload("area_telemetry") is None
+        assert coord.domain_cache.get_payload("remote_live") is not None
     finally:
         assert await hass.config_entries.async_unload(entry.entry_id) is True
 
@@ -260,8 +260,8 @@ async def test_wave_a_per_device_pin_lockout_isolation(
                 {**c.device_data, CONF_SECURITY_PIN_POLICY: "require_pin"}
             )
             if not c.last_boot_id:
-                c._runtime.last_boot_id = f"boot_{c.subentry_id}"
-            assert c.refresh_pin_session_key() is True
+                c.runtime.last_boot_id = f"boot_{c.subentry_id}"
+            assert c.transport.refresh_pin_session_key() is True
 
         hass.states.async_set("lock.front_door", "locked", {"friendly_name": "Front Door"})
         unlocks: list[dict[str, Any]] = []
@@ -270,8 +270,8 @@ async def test_wave_a_per_device_pin_lockout_isolation(
         # Exhaust lockout on Device A (6 consecutive failures -> locked out)
         for nonce in range(1, 7):
             bad_code = wrap_pin_code(
-                coord_a.pin_session_key_id,
-                coord_a.pin_session_key_bytes,
+                coord_a.transport.pin_key_id,
+                coord_a.transport.pin_key_bytes,
                 nonce,
                 "lock.front_door",
                 "unlock",
@@ -283,13 +283,13 @@ async def test_wave_a_per_device_pin_lockout_isolation(
                     RPC_AREA_ACTION,
                     {"entity_id": "lock.front_door", "action": "unlock", "code": bad_code},
                 )
-        assert coord_a.pin_lockout.is_locked_out(coord_a.subentry_id) is True
+        assert coord_a.prefs.pin_lockout.is_locked_out(coord_a.subentry_id) is True
 
         # Device B sharing the exact same System PIN is NOT locked out and unlocks cleanly!
-        assert coord_b.pin_lockout.is_locked_out(coord_b.subentry_id) is False
+        assert coord_b.prefs.pin_lockout.is_locked_out(coord_b.subentry_id) is False
         good_b = wrap_pin_code(
-            coord_b.pin_session_key_id,
-            coord_b.pin_session_key_bytes,
+            coord_b.transport.pin_key_id,
+            coord_b.transport.pin_key_bytes,
             1,
             "lock.front_door",
             "unlock",
@@ -314,7 +314,7 @@ async def test_wave_a_per_device_pin_lockout_isolation(
             studio_rev=STUDIO_REV,
         )
         assert not conn.errors
-        assert coord_a.pin_lockout.is_locked_out(coord_a.subentry_id) is False
+        assert coord_a.prefs.pin_lockout.is_locked_out(coord_a.subentry_id) is False
     finally:
         assert await hass.config_entries.async_unload(entry.entry_id) is True
 
@@ -489,8 +489,12 @@ async def test_wave_a_tts_resolution_and_truncation_diagnostics(
         assert any(t["id"] == "tts.piper" for t in catalog["tts_engines"])
 
         # 5) Runtime truncation telemetry emits deduplicated warning & surfaces in Diagnostics
-        reset_proto_truncation_stats()
-        with caplog.at_level(logging.WARNING):
+        from custom_components.latter.protocol_codec import bind_proto_truncation_tracker
+        from custom_components.latter.site_runtime import get_site_runtime
+
+        site_tracker = get_site_runtime(hass).proto_truncations
+        reset_proto_truncation_stats(tracker=site_tracker)
+        with bind_proto_truncation_tracker(site_tracker), caplog.at_level(logging.WARNING):
             overflow_cams = [
                 {
                     "entity_id": f"camera.cam_{i}",
@@ -518,7 +522,7 @@ async def test_wave_a_tts_resolution_and_truncation_diagnostics(
                 "2026-12-28",
                 "2027-01-11",
             )
-        stats = get_proto_truncation_stats()
+        stats = get_proto_truncation_stats(tracker=site_tracker)
         assert stats["cameras_catalog.summary"] == 5
         assert stats["calendar_window.events"] == 4
         diag = await async_get_config_entry_diagnostics(hass, entry)

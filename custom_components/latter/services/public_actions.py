@@ -94,10 +94,13 @@ def _resolve_display_targets(
             for c in all_coords
             if (
                 kind == "person"
-                and c.assigned_person.lower() == target_low
+                and c.presence.assigned_person.lower() == target_low
                 and not c.is_device_away()
             )
-            or (c.active_area_id and c.active_area_id in occupied_areas)
+            or (
+                c.presence.active_area_id
+                and c.presence.active_area_id in occupied_areas
+            )
         ], kind
     return [resolve_coordinator_from_call(hass, call)], kind
 
@@ -112,7 +115,7 @@ async def _async_deliver_notify_to_coord(
     )
     in_dnd = bool(
         not coord.is_ble_tag
-        and coord.do_not_disturb
+        and coord.prefs.do_not_disturb
     )
     dnd_allow_crit = bool(coord.get_device_pref("dnd_allow_critical"))
     prio = env.priority if env.priority in ("normal", "warning", "critical") else "normal"
@@ -132,7 +135,10 @@ async def _async_deliver_notify_to_coord(
         camera_entity=env.cam_ent,
     )
 
-    is_reachable = not coord.is_hibernating and not coord.is_transport_unavailable()
+    is_reachable = (
+        not coord.transport.is_hibernating
+        and not coord.is_transport_unavailable()
+    )
     esp_notify_svc = (
         esphome_service(hass, coord.esphome_device_id, "latter_show_notification")
         if is_reachable
@@ -149,9 +155,9 @@ async def _async_deliver_notify_to_coord(
                     "priority": env.priority,
                     "duration": env.duration,
                     "chime": coord_chime,
-                    "camera_url": coord.alert_camera_url,
-                    "camera_entity": coord.alert_camera_entity,
-                    "alert_id": coord.alert_id,
+                    "camera_url": coord.intercom.alert_camera_url,
+                    "camera_entity": coord.intercom.alert_camera_entity,
+                    "alert_id": coord.intercom.alert_id,
                 },
                 blocking=True,
             )
@@ -332,15 +338,16 @@ def _build_ble_scanners_diagnostic(
 
 def _build_ble_device_diagnostic(coord: LatterCoordinator) -> JsonObjectType:
     area_name, attrs = coord.get_current_area_and_distance()
-    bt = coord.ble_tracker
+    pres = coord.presence
+    bt = pres.ble_tracker
     scanner_rows: list[JsonValueType] = (
         list(bt.get_scanner_calibration_telemetry()) if bt is not None else []
     )
     return {
         "title": coord.device_title,
         "kind": "ble_tag" if coord.is_ble_tag else "device",
-        "native_ble_tracking": coord.native_ble_tracking_enabled,
-        "assigned_person": coord.assigned_person,
+        "native_ble_tracking": pres.native_ble_tracking_enabled,
+        "assigned_person": pres.assigned_person,
         "person_carry_rank": coord.person_carry_rank,
         "is_usb_docked": coord.is_usb_docked,
         "area_id": str(attrs.get("area_id") or ""),
@@ -354,9 +361,9 @@ def _build_ble_device_diagnostic(coord: LatterCoordinator) -> JsonObjectType:
         "rssi": attrs.get("rssi"),
         "raw_rssi": attrs.get("raw_rssi"),
         "ref_power_dbm": attrs.get("ref_power_dbm"),
-        "attenuation": coord.ble_attenuation,
-        "max_radius_m": coord.ble_max_radius_m,
-        "away_timeout_s": coord.ble_away_timeout_s,
+        "attenuation": pres.ble_attenuation,
+        "max_radius_m": pres.ble_max_radius_m,
+        "away_timeout_s": pres.ble_away_timeout_s,
         "packets_seen": int(bt.packets_seen) if bt is not None else 0,
         "last_seen": str(attrs.get("last_seen") or ""),
         "area_last_seen": str(attrs.get("area_last_seen") or ""),
@@ -384,9 +391,10 @@ async def _async_handle_dump_ble_diagnostics(call: ServiceCall) -> ServiceRespon
     }
     person_ids = sorted(
         {
-            coord.assigned_person
+            coord.presence.assigned_person
             for coord in coords
-            if coord.assigned_person and coord.assigned_person.startswith("person.")
+            if coord.presence.assigned_person
+            and coord.presence.assigned_person.startswith("person.")
         }
     )
     persons_map: dict[str, JsonValueType] = {}

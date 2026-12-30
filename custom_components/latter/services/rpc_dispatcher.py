@@ -157,7 +157,7 @@ def _check_pin_not_locked_out(
     now_m: float | None = None,
 ) -> None:
     """Raise `security_pin_locked_out` when this Device's PIN cooldown is active."""
-    if coord.pin_lockout.is_locked_out(coord.subentry_id, now=now_m):
+    if coord.prefs.pin_lockout.is_locked_out(coord.subentry_id, now=now_m):
         raise ServiceValidationError(
             "Too many failed security PIN attempts; temporarily locked out.",
             translation_domain=DOMAIN,
@@ -174,7 +174,7 @@ def _record_pin_failure_and_raise(
     now_m: float | None = None,
 ) -> NoReturn:
     """Record a failed PIN attempt strictly isolated to `coord.subentry_id` and raise."""
-    dev_rem = coord.pin_lockout.record_failure(coord.subentry_id, now=now_m)
+    dev_rem = coord.prefs.pin_lockout.record_failure(coord.subentry_id, now=now_m)
     coord.schedule_persist_runtime_state()
     final_key = "security_pin_locked_out" if dev_rem > 0.0 else err_key
     raise ServiceValidationError(
@@ -186,7 +186,7 @@ def _record_pin_failure_and_raise(
 
 def _record_pin_success(_hass: HomeAssistant, coord: LatterCoordinator) -> None:
     """Clear the failure streak for `coord.subentry_id`."""
-    coord.pin_lockout.record_success(coord.subentry_id)
+    coord.prefs.pin_lockout.record_success(coord.subentry_id)
     coord.schedule_persist_runtime_state()
 
 
@@ -213,7 +213,7 @@ async def _async_execute_area_action_with_alarm_lockout(
         )
     except (HomeAssistantError, ServiceValidationError):
         if is_alarm_with_code:
-            coord.pin_lockout.record_failure(coord.subentry_id)
+            coord.prefs.pin_lockout.record_failure(coord.subentry_id)
             coord.schedule_persist_runtime_state()
         raise
     if is_alarm_with_code:
@@ -234,8 +234,8 @@ def unwrap_rpc_pin_code(
     if not code_str:
         return None
     _check_pin_not_locked_out(hass, coord, now_m=now_m)
-    key_id = coord.pin_session_key_id
-    key_bytes = coord.pin_session_key_bytes
+    key_id = coord.transport.pin_key_id
+    key_bytes = coord.transport.pin_key_bytes
     if not is_wrapped_pin_code(code_str) or not key_id or not key_bytes:
         _record_pin_failure_and_raise(
             hass,
@@ -248,7 +248,7 @@ def unwrap_rpc_pin_code(
         pin_digits, nonce = unwrap_pin_code(
             key_id,
             key_bytes,
-            coord.pin_last_nonce,
+            coord.transport.pin_last_nonce,
             raw_entity_id.strip(),
             raw_action.strip(),
             code_str,
@@ -261,7 +261,7 @@ def unwrap_rpc_pin_code(
             f"Rejected wrapped security PIN from '{coord.device_slug}' ({err.reason}): {err}",
             now_m=now_m,
         )
-    coord.record_pin_nonce(nonce)
+    coord.transport.record_pin_nonce(nonce)
     return pin_digits
 
 
@@ -301,7 +301,7 @@ async def _async_verify_stored_policy_pin(
     hass = coord.hass
     if eff_policy != "block":
         _check_pin_not_locked_out(hass, coord)
-    stored_hash = coord.security_pin_hash or None
+    stored_hash = coord.prefs.security_pin_hash or None
     allowed, err_key = await hass.async_add_executor_job(
         lambda: check_perimeter_action_allowed(
             eff_policy,
@@ -334,7 +334,7 @@ async def _async_enforce_alarm_panel_policy(
     provided_code: str | None,
 ) -> None:
     """Enforce `alarm_control_panel` disarm/arm PIN rules and native `code_format` passthrough."""
-    eff_policy = coord.security_pin_policy
+    eff_policy = coord.prefs.security_pin_policy
     code_fmt = (
         str(st.attributes.get("code_format") or "").strip().lower()
         if st is not None
@@ -383,7 +383,7 @@ async def async_enforce_perimeter_security_policy(
     if resolved_ent == "home_hub.alarm" or (
         not resolved_ent and act in _ALL_ALARM_VERBS
     ):
-        resolved_ent = coord.primary_alarm_entity or ""
+        resolved_ent = coord.prefs.primary_alarm_entity or ""
     if not resolved_ent or "." not in resolved_ent:
         return
 
@@ -399,9 +399,9 @@ async def async_enforce_perimeter_security_policy(
     dclass = str(st.attributes.get("device_class") or "") if st is not None else ""
     configured_unlocks = {
         str(cfg.get("unlock_entity") or "").strip()
-        for cfg in (coord.camera_configs or {}).values()
+        for cfg in (coord.prefs.camera_configs or {}).values()
         if isinstance(cfg, dict) and str(cfg.get("unlock_entity") or "").strip()
-    } | set(coord.garage_entities or ())
+    } | set(coord.prefs.garage_entities or ())
     if not is_sensitive_perimeter_action(
         dom,
         act,
@@ -413,7 +413,7 @@ async def async_enforce_perimeter_security_policy(
         return
 
     await _async_verify_stored_policy_pin(
-        coord, resolved_ent, act, coord.security_pin_policy, provided_code
+        coord, resolved_ent, act, coord.prefs.security_pin_policy, provided_code
     )
 
 
@@ -466,12 +466,12 @@ class LatterRpcDispatcher:
     async def _rpc_device_telemetry(
         self, coord: LatterCoordinator, data: dict[str, object]
     ) -> None:
-        coord.apply_device_telemetry(data)
+        coord.prefs.apply_device_telemetry(data)
 
     async def _rpc_display_state(
         self, coord: LatterCoordinator, data: dict[str, object]
     ) -> None:
-        coord.apply_display_state(
+        coord.prefs.apply_display_state(
             data.get("power_state"),
             data.get("brightness_pct"),
             data.get("screensaver_active"),
@@ -541,7 +541,7 @@ class LatterRpcDispatcher:
     async def _rpc_timer_alarm_state(
         self, coord: LatterCoordinator, data: dict[str, object]
     ) -> None:
-        coord.handle_timer_alarm_state(
+        coord.prefs.handle_timer_alarm_state(
             timer_running=parse_bool(data.get("timer_running"), default=False),
             timer_paused=parse_bool(data.get("timer_paused"), default=False),
             remaining_sec=max(0, parse_int(data.get("remaining_sec"), 0)),
@@ -556,7 +556,7 @@ class LatterRpcDispatcher:
     async def _rpc_timer_action(
         self, coord: LatterCoordinator, data: dict[str, object]
     ) -> None:
-        await coord.async_handle_timer_action(
+        await coord.prefs.async_handle_timer_action(
             action=str(data.get("action") or "").strip().lower(),
             slot=max(0, min(5, parse_int(data.get("slot"), 0))),
             timer_id=str(data.get("timer_id") or "").strip(),
@@ -569,7 +569,7 @@ class LatterRpcDispatcher:
         self, coord: LatterCoordinator, data: dict[str, object]
     ) -> None:
         """Verify an encrypted Settings PIN submission and reply with `settings_unlock:<status>`."""
-        if not coord.security_pin_hash:
+        if not coord.prefs.security_pin_hash:
             await coord.async_send_device_command(
                 "settings_unlock:no_pin", raise_if_offline=False
             )
@@ -634,10 +634,10 @@ class LatterRpcDispatcher:
     async def _rpc_media_volume(
         self, coord: LatterCoordinator, data: dict[str, object]
     ) -> None:
-        speaker = str(data.get("entity_id") or coord.active_speaker).strip()
+        speaker = str(data.get("entity_id") or coord.media.active_speaker).strip()
         if not speaker:
             return
-        vol_target = coord.get_volume_target_entity(speaker)
+        vol_target = coord.prefs.get_volume_target_entity(speaker)
         action = str(data.get("action") or "set").strip().lower()
         parsed_pct = parse_opt_float(data.get("volume_level"))
         if parsed_pct is not None and parsed_pct < 0.0:
@@ -655,9 +655,10 @@ class LatterRpcDispatcher:
         *,
         limit: int = _QUEUE_PAGE_STRIDE,
     ) -> list[dict[str, object]]:
+        media = coord.media
         local_speaker = coord.local_speaker
-        speaker = str(data.get("speaker") or coord.active_speaker or local_speaker)
-        last_speaker = str(data.get("last_speaker") or coord.last_speaker or speaker)
+        speaker = str(data.get("speaker") or media.active_speaker or local_speaker)
+        last_speaker = str(data.get("last_speaker") or media.last_speaker or speaker)
         return await async_browse_media_items(
             hass=self.hass,
             mode=mode,
@@ -669,9 +670,9 @@ class LatterRpcDispatcher:
             album_sort=str(data.get("album_sort") or "name"),
             artist_album_sort=str(data.get("artist_album_sort") or "year"),
             podcast_sort=str(data.get("podcast_sort") or "newest"),
-            fallback_title=coord.last_media_title,
-            fallback_artist=coord.last_media_artist,
-            fallback_album=coord.last_media_album,
+            fallback_title=media.last_media_title,
+            fallback_artist=media.last_media_artist,
+            fallback_album=media.last_media_album,
             offset=offset,
             limit=limit,
         )
@@ -725,13 +726,13 @@ class LatterRpcDispatcher:
                 (str(it["container_type"]) for it in items if isinstance(it, dict) and it.get("container_type")),
                 "podcast" if mode_norm == "podcast_episodes" else "album",
             )
-            coord.browsed_container = (
+            coord.media.browsed_container = (
                 (container_id, container_type, child_uris)
                 if (container_id and child_uris)
                 else None
             )
         elif mode_norm not in ("speakers", "lyrics_fetch", "bio"):
-            coord.browsed_container = None
+            coord.media.browsed_container = None
 
     async def _rpc_music_browse(
         self, coord: LatterCoordinator, data: dict[str, object]
@@ -741,7 +742,9 @@ class LatterRpcDispatcher:
         page = max(1, parse_int(data.get("page"), 1))
         page_size = parse_int(data.get("page_size"), coord.list_slot_capacity)
         speaker = str(
-            data.get("speaker") or coord.active_speaker or coord.local_speaker
+            data.get("speaker")
+            or coord.media.active_speaker
+            or coord.local_speaker
         )
         search = str(data.get("search") or "")
         mode_norm = mode.strip().lower()
@@ -808,7 +811,8 @@ class LatterRpcDispatcher:
             coord.list_slot_capacity if mode == "areas" else coord.card_slot_capacity
         )
         page_size = parse_int(data.get("page_size"), default_ps)
-        area_id = str(data.get("area_id") or coord.active_area_id or "")
+        pres = coord.presence
+        area_id = str(data.get("area_id") or pres.active_area_id or "")
         domain_filter = str(data.get("domain_filter") or "").strip()
         local_speaker = coord.local_speaker
 
@@ -816,7 +820,7 @@ class LatterRpcDispatcher:
             entity_id = domain_filter.lower()
             configured_entities = {
                 str(sc.get("target") or "").strip().lower()
-                for sc_list in (coord.pinned_items, coord.dock_items)
+                for sc_list in (coord.prefs.pinned_items, coord.prefs.dock_items)
                 for sc in sc_list
                 if sc.get("kind") == "entity"
             }
@@ -836,30 +840,30 @@ class LatterRpcDispatcher:
             )
             return
 
-        if area_id and area_id != coord.active_area_id:
+        if area_id and area_id != pres.active_area_id:
             coord.async_set_active_area(
                 area_id, handoff_media=False, sync_device_registry=False
             )
 
-        eff_area_id = area_id or coord.active_area_id
+        eff_area_id = area_id or pres.active_area_id
         if mode == "entities" and not domain_filter:
             avail = get_area_available_domains(
                 self.hass,
                 area_id=eff_area_id,
                 local_speaker=local_speaker,
-                area_categories=coord.area_categories_csv,
+                area_categories=coord.prefs.area_categories_csv,
             )
             avail_tokens = [t for t in avail.split(",") if t]
             domain_filter = avail_tokens[0] if avail_tokens else ""
 
         if mode == "entities":
-            coord.last_area_filter = domain_filter
-            coord.last_area_page = page
+            pres.last_area_filter = domain_filter
+            pres.last_area_page = page
 
         if mode == "areas":
             items = get_areas_summary(
                 self.hass,
-                active_area_id=coord.active_area_id,
+                active_area_id=pres.active_area_id,
                 local_speaker=local_speaker,
             )
             slot_mode = "areas"
@@ -897,7 +901,7 @@ class LatterRpcDispatcher:
         self, coord: LatterCoordinator, data: dict[str, object]
     ) -> None:
         area_id = data.get("area_id")
-        if area_id and str(area_id) != coord.active_area_id:
+        if area_id and str(area_id) != coord.presence.active_area_id:
             coord.async_set_active_area(
                 str(area_id), handoff_media=False, sync_device_registry=False
             )
@@ -918,7 +922,7 @@ class LatterRpcDispatcher:
         if entity_id == "home_hub.alarm" or (
             not entity_id and action in _ALL_ALARM_VERBS
         ):
-            entity_id = coord.primary_alarm_entity or ""
+            entity_id = coord.prefs.primary_alarm_entity or ""
         if not entity_id:
             return
 
@@ -955,7 +959,7 @@ class LatterRpcDispatcher:
                 code=code,
             ),
         )
-        coord.replace_area_debounce_unsub(None)
+        coord.presence.replace_area_debounce_unsub(None)
         coord.invalidate_domains(
             "area_telemetry",
             "home_hub_catalog",
@@ -990,7 +994,7 @@ class LatterRpcDispatcher:
                 exclude_subentry_id=coord.subentry_id,
             )
 
-        await coord.async_push_calendar_window(
+        await coord.transport.async_push_calendar_window(
             req_id=req_id,
             days=days,
             start_date_raw=str(data.get("start_date") or "").strip(),
@@ -1041,8 +1045,8 @@ class LatterRpcDispatcher:
             "status": "ok",
             "device_slug": coord.device_slug,
             "action": action,
-            "doorbell_talk_state": coord.doorbell_talk_state,
-            "doorbell_noise_reduction": coord.doorbell_noise_reduction,
+            "doorbell_talk_state": coord.intercom.doorbell_talk_state,
+            "doorbell_noise_reduction": coord.intercom.doorbell_noise_reduction,
             **info,
         }
 
@@ -1111,7 +1115,7 @@ class LatterRpcDispatcher:
 
         allowed_pairs = {
             (str(sc.get("target") or "").lower(), str(sc.get("action") or "").lower())
-            for sc_list in (coord.dock_items, coord.pinned_items)
+            for sc_list in (coord.prefs.dock_items, coord.prefs.pinned_items)
             for sc in sc_list
             if sc.get("kind") == "entity"
         }

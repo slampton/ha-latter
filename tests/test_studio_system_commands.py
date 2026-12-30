@@ -35,48 +35,60 @@ from custom_components.latter.hub_registry import (
 )
 from custom_components.latter.presence.ble_fabric import get_ble_fabric
 from custom_components.latter.studio import (
-    commands as studio_commands,
-    device_commands,
     panel as studio_panel,
     settings_cleaners,
-    system_commands,
 )
+from custom_components.latter.studio.bus import get_command_bus
 from custom_components.latter.studio.commands import (
-    _async_dispatch_scoped_command,
     _bind_subscription_cleanup,
+    async_execute_studio_command,
 )
-from custom_components.latter.studio.device_commands import (
+from custom_components.latter.studio.domains import (
     DEVICE_COMMAND_SCHEMAS,
+    SYSTEM_COMMAND_SCHEMAS,
+    common as common_domain,
+    devices as devices_domain,
+    groups as groups_domain,
+    intercom as intercom_domain,
+    presence as presence_domain,
+    security as security_domain,
+)
+from custom_components.latter.studio.domains.common import (
+    StudioCommandError,
+    evaluate_bedtime_if_ready,
+)
+from custom_components.latter.studio.domains.devices import (
     MAX_PHOTO_POOL_IDS,
+    _cmd_add_latter_device,
     _cmd_device_action,
     _cmd_esphome_entity_action,
     _cmd_save_device_config,
     _cmd_set_device_photo_pool,
     _optional_level,
     _validate_photo_pool_selection,
-    evaluate_bedtime_if_ready,
 )
+from custom_components.latter.studio.domains.groups import (
+    _apply_group_config_updates,
+    _apply_group_scope_and_seed,
+)
+from custom_components.latter.studio.domains.intercom import _cmd_mint_camera_preview_url
+from custom_components.latter.studio.domains.photos import (
+    _prune_deleted_photos_from_coordinators,
+)
+from custom_components.latter.studio.domains.presence import (
+    _cmd_add_ble_device,
+    _cmd_set_ble_scanner_offset,
+    _ensure_ble_target_unique,
+    _normalize_ble_target_key,
+    compute_illuminance_calibration_from_stats,
+)
+from custom_components.latter.studio.domains.security import _cmd_rotate_signing_key
 from custom_components.latter.studio.panel import (
     async_register_studio_icon_module,
     async_register_studio_panel,
     async_unregister_studio_panel,
 )
-from custom_components.latter.studio.payload import StudioCommandError
 from custom_components.latter.studio.state_gates import SectionHashGate
-from custom_components.latter.studio.system_commands import (
-    SYSTEM_COMMAND_SCHEMAS,
-    _apply_group_config_updates,
-    _apply_group_scope_and_seed,
-    _cmd_add_ble_device,
-    _cmd_add_latter_device,
-    _cmd_mint_camera_preview_url,
-    _cmd_rotate_signing_key,
-    _cmd_set_ble_scanner_offset,
-    _ensure_ble_target_unique,
-    _normalize_ble_target_key,
-    _prune_deleted_photos_from_coordinators,
-    compute_illuminance_calibration_from_stats,
-)
 from custom_components.latter.wallpapers.models import VIRTUAL_COLLECTION_ALL
 from custom_components.latter.wallpapers.store import save_uploaded_photo_bytes
 from tests.helpers import (
@@ -211,9 +223,9 @@ async def test_state_gates_panel_and_pure_studio_helpers(
     assert domain_data.registered_panel_url is None
     assert domain_data.studio_icon_js_url is None
 
-    # 3) commands.py direct dispatch unknown command (126) & HA-stop cleanup callback (376-377)
+    # 3) CommandBus direct dispatch unknown command & HA-stop cleanup callback
     with pytest.raises(StudioCommandError) as exc_cmd:
-        await _async_dispatch_scoped_command(hass, "system", None, "no_such_cmd", {})
+        await async_execute_studio_command(hass, "no_such_cmd", {}, scope="system")
     assert exc_cmd.value.code == "unknown_command"
 
     cleaned: list[str] = []
@@ -236,7 +248,7 @@ async def test_state_gates_panel_and_pure_studio_helpers(
     bedtime_mock = AsyncMock()
     sentinel_sys = SimpleNamespace(async_evaluate_bedtime_schedules=bedtime_mock)
     with monkeypatch.context() as mp:
-        mp.setattr(device_commands, "get_latter_system", lambda _h: sentinel_sys)
+        mp.setattr(common_domain, "get_latter_system", lambda _h: sentinel_sys)
         await evaluate_bedtime_if_ready(hass)
     bedtime_mock.assert_awaited_once_with()
 
@@ -259,20 +271,20 @@ async def test_state_gates_panel_and_pure_studio_helpers(
 
     with pytest.raises(StudioCommandError) as exc_pool_type:
         _validate_photo_pool_selection(
-            {"photo_ids": "not_a_list"}, target="wallpaper", mode="custom"
+            hass, {"photo_ids": "not_a_list"}, target="wallpaper", mode="custom"
         )
     assert exc_pool_type.value.code == "invalid_format"
 
     fake_ids = [f"photo:item_{i:03d}" for i in range(MAX_PHOTO_POOL_IDS + 1)]
     with monkeypatch.context() as mp:
         mp.setattr(
-            device_commands,
+            devices_domain,
             "known_wallpaper_ids",
-            lambda include_dynamic=True: set(fake_ids),
+            lambda _hass=None, include_dynamic=True: set(fake_ids),
         )
         with pytest.raises(StudioCommandError) as exc_pool_max:
             _validate_photo_pool_selection(
-                {"photo_ids": fake_ids}, target="wallpaper", mode="custom"
+                hass, {"photo_ids": fake_ids}, target="wallpaper", mode="custom"
             )
     assert exc_pool_max.value.code == "invalid_format"
 
@@ -291,7 +303,7 @@ async def test_state_gates_panel_and_pure_studio_helpers(
     rotate_mock = AsyncMock()
     rotate_sys = SimpleNamespace(async_rotate_hmac_secret=rotate_mock)
     with monkeypatch.context() as mp:
-        mp.setattr(system_commands, "get_latter_system", lambda _h: rotate_sys)
+        mp.setattr(security_domain, "get_latter_system", lambda _h: rotate_sys)
         await _cmd_rotate_signing_key(hass, None, {}, {}, {})
     rotate_mock.assert_awaited_once_with()
 
@@ -458,7 +470,7 @@ async def test_device_commands_and_ws_endpoint_errors(
         },
     )
     assert res and res["success"] is True
-    assert coord.current_wallpaper == "preset:ocean_waves"
+    assert coord.visuals.current_wallpaper == "preset:ocean_waves"
     res = await _ws(
         "latter/device/command",
         command="save_device_config",
@@ -466,19 +478,19 @@ async def test_device_commands_and_ws_endpoint_errors(
         payload={"config": {"wallpaper_cycle_minutes": 0}},
     )
     assert res and res["success"] is True
-    assert coord.configured_wallpaper_source == "preset:ocean_waves"
-    assert coord.wallpaper_cycle_minutes == 0
+    assert coord.visuals.configured_wallpaper_source == "preset:ocean_waves"
+    assert coord.visuals.wallpaper_cycle_minutes == 0
 
     # ma_player_entity change triggers async_refresh_ma_link (line 237)
     ma_refreshes: list[str] = []
-    orig_ma_refresh = device_commands.async_refresh_ma_link
+    orig_ma_refresh = devices_domain.async_refresh_ma_link
 
     def _spy_ma_refresh(h: Any, c: Any) -> Any:
         ma_refreshes.append(c.subentry_id)
         return orig_ma_refresh(h, c)
 
     with monkeypatch.context() as mp:
-        mp.setattr(device_commands, "async_refresh_ma_link", _spy_ma_refresh)
+        mp.setattr(devices_domain, "async_refresh_ma_link", _spy_ma_refresh)
         res = await _ws(
             "latter/device/command",
             command="save_device_config",
@@ -553,7 +565,7 @@ async def test_device_commands_and_ws_endpoint_errors(
 
     with monkeypatch.context() as mp:
         mp.setattr(
-            device_commands,
+            devices_domain,
             "async_execute_area_action",
             AsyncMock(side_effect=ServiceValidationError("bad option")),
         )
@@ -568,7 +580,7 @@ async def test_device_commands_and_ws_endpoint_errors(
 
     with monkeypatch.context() as mp:
         mp.setattr(
-            device_commands,
+            devices_domain,
             "async_execute_area_action",
             AsyncMock(side_effect=HomeAssistantError("service failed")),
         )
@@ -649,10 +661,10 @@ async def test_device_commands_and_ws_endpoint_errors(
             payload=mode_payload,
         )
         assert res and res["success"] is True
-        assert coord.screensaver_photo_mode == expected_mode
-        assert coord.current_screensaver_photo == expected_src
+        assert coord.visuals.screensaver_photo_mode == expected_mode
+        assert coord.visuals.current_screensaver_photo == expected_src
         if expected_col:
-            assert coord.screensaver_photo_collection == expected_col
+            assert coord.visuals.screensaver_photo_collection == expected_col
 
     # 5) commands.py WS endpoint error paths (520, 535-538, 635-640, 664-666, 692-697, 716-721, 724-729, 750-755, 763-768)
     await _ws(
@@ -666,7 +678,7 @@ async def test_device_commands_and_ws_endpoint_errors(
 
     with monkeypatch.context() as mp:
         mp.setitem(
-            system_commands.SYSTEM_COMMAND_HANDLERS,
+            get_command_bus(hass)._handlers,
             "clear_internal_logs",
             AsyncMock(side_effect=RuntimeError("unexpected boom")),
         )
@@ -721,7 +733,7 @@ async def test_device_commands_and_ws_endpoint_errors(
 
     with monkeypatch.context() as mp:
         mp.setattr(
-            studio_commands,
+            devices_domain,
             "async_reset_device",
             AsyncMock(side_effect=HomeAssistantError("reset backend error")),
         )
@@ -770,9 +782,9 @@ async def test_commands_subscribe_survey_flush_stopping_and_remove_device(
 
     # Rapid survey burst: zero pre-coalesce work, time advance flushes single compact delta
     # conn_missing ignores delta cleanly
-    assert coord._ble_tracker is not None
-    fabric.emit_survey_delta(coord._ble_tracker)
-    fabric.emit_survey_delta(coord._ble_tracker)
+    assert coord.presence.ble_tracker is not None
+    fabric.emit_survey_delta(coord.presence.ble_tracker)
+    fabric.emit_survey_delta(coord.presence.ble_tracker)
     assert conn_missing.messages == []
     assert conn.messages == []
 
@@ -793,7 +805,7 @@ async def test_commands_subscribe_survey_flush_stopping_and_remove_device(
     orig_state = hass.state
     hass.state = CoreState.stopping
     try:
-        fabric.emit_survey_delta(coord._ble_tracker)
+        fabric.emit_survey_delta(coord.presence.ble_tracker)
         coord.async_notify_listeners()
     finally:
         hass.state = orig_state
@@ -969,7 +981,6 @@ async def test_system_commands_groups_batch_pin_doorbell_and_announcements(
 
     with pytest.raises(StudioCommandError) as exc_ck_type:
         _apply_group_scope_and_seed(
-            hass,
             {"id": "studio_group", "device_config": {}},
             {"source_subentry_id": coord.subentry_id, "copy_keys": "not_a_list"},
             [coord],
@@ -977,7 +988,7 @@ async def test_system_commands_groups_batch_pin_doorbell_and_announcements(
     assert exc_ck_type.value.code == "invalid_format"
 
     with monkeypatch.context() as mp:
-        mp.setattr(system_commands, "clean_device_settings", lambda *_a, **_kw: {})
+        mp.setattr(groups_domain, "clean_device_settings", lambda *_a, **_kw: {})
         assert (
             _apply_group_config_updates(
                 {"id": "studio_group", "device_config": {}},
@@ -1048,8 +1059,8 @@ async def test_system_commands_groups_batch_pin_doorbell_and_announcements(
     )
     assert res_src_batch and res_src_batch["success"] is True
     assert wall_coord.get_device_pref("alert_volume") == 66
-    assert wall_coord.wallpaper_mode == "single"
-    assert wall_coord.current_wallpaper == "preset:ocean_waves"
+    assert wall_coord.visuals.wallpaper_mode == "single"
+    assert wall_coord.visuals.current_wallpaper == "preset:ocean_waves"
 
     # target="online" (481) and target="stationary" with roaming-only key sync_device_area hitting line 502
     res_online = await _sys(
@@ -1069,7 +1080,7 @@ async def test_system_commands_groups_batch_pin_doorbell_and_announcements(
         {"target": "all", "config": {"wallpaper_source": ""}},
     )
     assert res_wp_off and res_wp_off["success"] is True
-    assert coord.wallpaper_mode == "off"
+    assert coord.visuals.wallpaper_mode == "off"
 
     res_wp_col = await _sys(
         "apply_batch_device_setting",
@@ -1082,8 +1093,8 @@ async def test_system_commands_groups_batch_pin_doorbell_and_announcements(
         },
     )
     assert res_wp_col and res_wp_col["success"] is True
-    assert coord.wallpaper_mode == "collection"
-    assert coord.screensaver_photo_mode == "collection"
+    assert coord.visuals.wallpaper_mode == "collection"
+    assert coord.visuals.screensaver_photo_mode == "collection"
 
     # 4) set_security_pin errors (584, 596-597, 619-620)
     for bad_pin, expected_code in (
@@ -1172,14 +1183,14 @@ async def test_system_commands_groups_batch_pin_doorbell_and_announcements(
     speak_mock = AsyncMock()
     with monkeypatch.context() as mp:
         mp.setattr(
-            system_commands,
+            intercom_domain,
             "resolve_doorbell_targets",
             lambda _h, _c, _ov: {
                 "door_speaker": "media_player.front_door_speaker",
                 "tts_lead_in": True,
             },
         )
-        mp.setattr(system_commands, "async_speak_to_doorbell_speaker", speak_mock)
+        mp.setattr(intercom_domain, "async_speak_to_doorbell_speaker", speak_mock)
         res_db = await _sys(
             "test_doorbell_speaker",
             {
@@ -1368,8 +1379,8 @@ async def test_system_commands_photos_collections_pruning_and_media_errors(
         )
     )["success"] is True
     assert (await _sys("delete_photo", {"photo_id": p1}))["success"] is True
-    assert coord.wallpaper_mode == "off"
-    assert coord.configured_wallpaper_source == ""
+    assert coord.visuals.wallpaper_mode == "off"
+    assert coord.visuals.configured_wallpaper_source == ""
 
     # Pruning Scenario B: wallpaper mode=custom [p2] -> bulk delete prunes favorites & resets to off (707-708, 716-720, 949)
     assert (
@@ -1386,9 +1397,9 @@ async def test_system_commands_photos_collections_pruning_and_media_errors(
     assert (
         await _sys("bulk_update_photos", {"photo_ids": [p2], "delete": True})
     )["success"] is True
-    assert coord.wallpaper_mode == "off"
-    assert coord.wallpaper_favorites == []
-    assert coord.wallpaper_cycle_minutes == 0
+    assert coord.visuals.wallpaper_mode == "off"
+    assert coord.visuals.wallpaper_favorites == []
+    assert coord.visuals.wallpaper_cycle_minutes == 0
 
     # Pruning Scenario C: wallpaper mode=collection -> bulk add rebinds collection coordinators (804-806), delete active current_wallpaper clears it (722-723)
     assert (
@@ -1403,9 +1414,9 @@ async def test_system_commands_photos_collections_pruning_and_media_errors(
             {"photo_ids": ["preset:ocean_waves"], "add_collection": col_a},
         )
     )["success"] is True
-    coord.current_wallpaper = p3
+    coord.visuals.current_wallpaper = p3
     assert (await _sys("delete_photo", {"photo_id": p3}))["success"] is True
-    assert coord.current_wallpaper != p3
+    assert coord.visuals.current_wallpaper != p3
 
     # Pruning Scenario D: screensaver mode=single [p4] -> delete resets screensaver to off (733-736)
     assert (
@@ -1415,8 +1426,8 @@ async def test_system_commands_photos_collections_pruning_and_media_errors(
         )
     )["success"] is True
     assert (await _sys("delete_photo", {"photo_id": p4}))["success"] is True
-    assert coord.screensaver_photo_mode == "off"
-    assert coord.current_screensaver_photo == ""
+    assert coord.visuals.screensaver_photo_mode == "off"
+    assert coord.visuals.current_screensaver_photo == ""
 
     # Pruning Scenario E: screensaver mode=collection [col_a] -> delete collection skips BLE tag (769) & resets screensaver (786-789)
     assert (
@@ -1426,7 +1437,7 @@ async def test_system_commands_photos_collections_pruning_and_media_errors(
         )
     )["success"] is True
     assert (await _sys("delete_photo_collection", {"collection_id": col_a}))["success"] is True
-    assert coord.screensaver_photo_mode == "off"
+    assert coord.visuals.screensaver_photo_mode == "off"
     assert coord.device_data[CONF_SCREENSAVER_PHOTO_COLLECTION] == ""
 
     # Media browse/import & camera preview error paths (990-991, 1016, 1018, 1030-1031, 1045-1046, 1067, 1071)
@@ -1590,7 +1601,7 @@ async def test_system_commands_presence_illuminance_updates_and_onboarding(
         # Timeout on recorder stats query returns command_failed
         with monkeypatch.context() as mp:
             mp.setattr(
-                system_commands,
+                presence_domain,
                 "_async_fetch_illuminance_stats",
                 AsyncMock(side_effect=TimeoutError()),
             )
@@ -1601,7 +1612,7 @@ async def test_system_commands_presence_illuminance_updates_and_onboarding(
         # Empty stats -> skipped (1333-1334) and not calibrated (1351)
         with monkeypatch.context() as mp:
             mp.setattr(
-                system_commands,
+                presence_domain,
                 "_async_fetch_illuminance_stats",
                 AsyncMock(return_value={kit_lux: []}),
             )
@@ -1624,7 +1635,7 @@ async def test_system_commands_presence_illuminance_updates_and_onboarding(
         ]
         with monkeypatch.context() as mp:
             mp.setattr(
-                system_commands,
+                presence_domain,
                 "_async_fetch_illuminance_stats",
                 AsyncMock(return_value={kit_lux: kit_stats, lr_lux: []}),
             )
@@ -1650,7 +1661,7 @@ async def test_system_commands_presence_illuminance_updates_and_onboarding(
         assert conn.errors[-1][1] == expected_code
         conn.errors.clear()
 
-    # Disable BLE tracking on coord so coord.ble_tracker is None -> not_supported (1387)
+    # Disable BLE tracking on coord so coord.presence.ble_tracker is None -> not_supported (1387)
     msg_id += 1
     await call_ws(
         hass,
@@ -1663,7 +1674,7 @@ async def test_system_commands_presence_illuminance_updates_and_onboarding(
         studio_rev=STUDIO_REV,
     )
     assert not conn.errors
-    assert coord.ble_tracker is None
+    assert coord.presence.ble_tracker is None
     await _sys(
         "capture_ble_area_signature",
         {"area_id": "living_room", "survey_subentry_id": coord.subentry_id},

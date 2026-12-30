@@ -80,15 +80,21 @@ from custom_components.latter.coordinator.core import (
     _normalize_hmac_secret,
     match_coordinator_target,
 )
+from custom_components.latter.coordinator.device_sync import init_startup_speaker_and_area
 from custom_components.latter.coordinator.hello_prefs import (
     _parse_nonneg_kb,
     apply_device_health_update,
+    compute_changed_pref_keys,
 )
 from custom_components.latter.coordinator.protocol_transport import (
     async_push_chunked_domain_frames,
     resolve_shortcut_wire_items,
 )
-from custom_components.latter.coordinator.runtime import LatterDeviceRuntime
+from custom_components.latter.coordinator.runtime import (
+    LatterDeviceRuntime,
+    apply_stored_runtime,
+    build_persisted_snapshot,
+)
 from custom_components.latter.coordinator.timer_sync import async_execute_timer_action
 from custom_components.latter.groups.device_groups import get_device_groups
 from custom_components.latter.hub_registry import get_area_state_index, get_global_config
@@ -121,8 +127,8 @@ def _update_subentry_fields(
 ) -> None:
     """Update raw subentry fields directly on HA ConfigEntries without triggering background reloads."""
     merged = {**coord.device_data, **updates}
-    hass.config_entries.async_update_subentry(entry, coord._live_subentry(), data=merged)
-    coord._applied_options_snapshot = coord._capture_options_snapshot()
+    hass.config_entries.async_update_subentry(entry, coord.live_subentry(), data=merged)
+    coord.prefs.applied_options_snapshot = coord.prefs.capture_options_snapshot()
 
 
 async def test_area_follow_controller_dwell_pending_ignore_and_commit(
@@ -256,8 +262,8 @@ async def test_core_pure_helpers_and_option_fallbacks(
     assert _parse_nonneg_kb(-10) is None
     assert _parse_nonneg_kb("not_a_number") is None
 
-    # `_compute_changed_pref_keys` invalid CSV fallbacks for tools_items & games_items
-    changed_invalid = LatterCoordinator._compute_changed_pref_keys(
+    # `compute_changed_pref_keys` invalid CSV fallbacks for tools_items & games_items
+    changed_invalid = compute_changed_pref_keys(
         {CONF_TOOLS_ITEMS: "invalid_tool", CONF_GAMES_ITEMS: "invalid_game"},
         {CONF_TOOLS_ITEMS: "also_invalid", CONF_GAMES_ITEMS: "still_invalid"},
     )
@@ -268,10 +274,10 @@ async def test_core_pure_helpers_and_option_fallbacks(
 
     # `_initial_brightness_pct` invalid float fallback
     with patch(
-        "custom_components.latter.coordinator.core.resolve_device_pref_value",
+        "custom_components.latter.coordinator.hello_prefs.resolve_device_pref_value",
         return_value="not_a_number",
     ):
-        assert coord._initial_brightness_pct() == 80
+        assert coord.prefs._initial_brightness_pct() == 80
 
     # `create_background_task` uses `entry.async_create_background_task`
     bg_task = coord.create_background_task(asyncio.sleep(0), "cov_bg_task")
@@ -280,21 +286,21 @@ async def test_core_pure_helpers_and_option_fallbacks(
 
     # `replace_area_listener_unsubs` partial update & no-arg full clear
     unsub_log: list[str] = []
-    coord.replace_area_listener_unsubs(alarm=lambda: unsub_log.append("alarm"))
-    coord.replace_area_listener_unsubs()
+    coord.presence.replace_area_listener_unsubs(alarm=lambda: unsub_log.append("alarm"))
+    coord.presence.replace_area_listener_unsubs()
     assert unsub_log == ["alarm"]
 
     # `replace_doorbell_ring_unsub` invokes previous callback on replacement
     ring_unsubs: list[str] = []
-    coord.replace_doorbell_ring_unsub(lambda: ring_unsubs.append("first"))
-    coord.replace_doorbell_ring_unsub(lambda: ring_unsubs.append("second"))
-    coord.replace_doorbell_ring_unsub(None)
+    coord.intercom.replace_doorbell_ring_unsub(lambda: ring_unsubs.append("first"))
+    coord.intercom.replace_doorbell_ring_unsub(lambda: ring_unsubs.append("second"))
+    coord.intercom.replace_doorbell_ring_unsub(None)
     assert ring_unsubs == ["first", "second"]
 
     # `url_signer`, `epoch`, `get_lan_base_url`
-    assert coord.url_signer is coord._url_signer
-    assert coord.epoch == coord._packer.epoch
-    assert coord.get_lan_base_url().startswith("http")
+    assert coord.transport.url_signer is coord.transport.url_signer
+    assert coord.transport.epoch == coord.transport.packer.epoch
+    assert coord.transport.get_lan_base_url().startswith("http")
 
     # `device_mac` fallback via bound ESPHome device connections when `mac` omitted in subentry
     orig_mac = coord.device_data.get("mac")
@@ -303,8 +309,8 @@ async def test_core_pure_helpers_and_option_fallbacks(
     _update_subentry_fields(hass, entry, coord, {"mac": orig_mac})
 
     # Manifest-backed slot capacity & media dimension fallbacks
-    orig_hello = dict(coord._runtime.hello_manifest)
-    coord._runtime.hello_manifest = {
+    orig_hello = dict(coord.runtime.hello_manifest)
+    coord.runtime.hello_manifest = {
         "w": 466,
         "h": 466,
         "slot_count": "bad_int",
@@ -313,12 +319,12 @@ async def test_core_pure_helpers_and_option_fallbacks(
     assert coord.list_slot_capacity == DEFAULT_LIST_SLOT_COUNT
     assert coord.card_slot_capacity == DEFAULT_CARD_SLOT_COUNT
 
-    coord._runtime.hello_manifest = {"w": "bad_w", "h": "bad_h"}
+    coord.runtime.hello_manifest = {"w": "bad_w", "h": "bad_h"}
     assert coord.art_dimensions == (DEFAULT_ART_SIZE, DEFAULT_ART_SIZE)
 
-    coord._runtime.hello_manifest = {"w": 32, "h": 32}
+    coord.runtime.hello_manifest = {"w": 32, "h": 32}
     assert coord.wallpaper_dimensions == (DEFAULT_ART_SIZE, DEFAULT_ART_SIZE)
-    coord._runtime.hello_manifest = orig_hello
+    coord.runtime.hello_manifest = orig_hello
 
     # Invalid CSV option fallbacks
     _update_subentry_fields(
@@ -335,13 +341,13 @@ async def test_core_pure_helpers_and_option_fallbacks(
             CONF_AREA_FOLLOW_DWELL_S: "bad_dwell",
         },
     )
-    assert coord.area_categories_csv == DEFAULT_AREA_CATEGORIES
-    assert coord.home_categories_csv == DEFAULT_HOME_CATEGORIES
-    assert coord.tools_items_csv == DEFAULT_TOOLS_ITEMS
-    assert coord.games_items_csv == DEFAULT_GAMES_ITEMS
-    assert coord.activity_sources_csv == DEFAULT_ACTIVITY_SOURCES
-    assert coord.ble_ref_power is None
-    assert coord.area_follow_dwell_s == DEFAULT_AREA_FOLLOW_DWELL_S
+    assert coord.prefs.area_categories_csv == DEFAULT_AREA_CATEGORIES
+    assert coord.prefs.home_categories_csv == DEFAULT_HOME_CATEGORIES
+    assert coord.prefs.tools_items_csv == DEFAULT_TOOLS_ITEMS
+    assert coord.prefs.games_items_csv == DEFAULT_GAMES_ITEMS
+    assert coord.prefs.activity_sources_csv == DEFAULT_ACTIVITY_SOURCES
+    assert coord.presence.ble_ref_power is None
+    assert coord.presence.area_follow_dwell_s == DEFAULT_AREA_FOLLOW_DWELL_S
 
     # Global config malformed values & weather_entity getter
     gcfg = get_global_config(hass)
@@ -356,16 +362,16 @@ async def test_core_pure_helpers_and_option_fallbacks(
     gcfg[CONF_BLE_MAX_VELOCITY_MPS] = "bad"
     gcfg[CONF_BLE_AWAY_TIMEOUT_S] = "bad"
 
-    assert coord.custom_colors == []
-    assert coord.broadcast_phrases == []
-    assert coord.remote_groups == []
-    assert coord.weather_entity == "weather.home"
-    assert coord.ble_scanner_offsets == {}
-    assert coord.ble_area_signatures == {}
-    assert coord.ble_attenuation == DEFAULT_BLE_ATTENUATION
-    assert coord.ble_max_radius_m == DEFAULT_BLE_MAX_RADIUS_M
-    assert coord.ble_max_velocity_mps == DEFAULT_BLE_MAX_VELOCITY_MPS
-    assert coord.ble_away_timeout_s == DEFAULT_BLE_AWAY_TIMEOUT_S
+    assert coord.prefs.custom_colors == []
+    assert coord.prefs.broadcast_phrases == []
+    assert coord.prefs.remote_groups == []
+    assert coord.prefs.weather_entity == "weather.home"
+    assert coord.presence.ble_scanner_offsets == {}
+    assert coord.presence.ble_area_signatures == {}
+    assert coord.presence.ble_attenuation == DEFAULT_BLE_ATTENUATION
+    assert coord.presence.ble_max_radius_m == DEFAULT_BLE_MAX_RADIUS_M
+    assert coord.presence.ble_max_velocity_mps == DEFAULT_BLE_MAX_VELOCITY_MPS
+    assert coord.presence.ble_away_timeout_s == DEFAULT_BLE_AWAY_TIMEOUT_S
 
     # `ble_scanner_offsets` blank key + invalid numeric value + valid offset
     gcfg[CONF_BLE_SCANNER_OFFSETS] = {
@@ -374,10 +380,10 @@ async def test_core_pure_helpers_and_option_fallbacks(
         "AA:BB:CC:00:00:22": 0.0,
         "AA:BB:CC:00:00:33": 4.5,
     }
-    assert coord.ble_scanner_offsets == {"AA:BB:CC:00:00:33": 4.5}
+    assert coord.presence.ble_scanner_offsets == {"AA:BB:CC:00:00:33": 4.5}
 
     gcfg[CONF_WEATHER_ENTITY] = ""
-    assert coord.weather_entity is None
+    assert coord.prefs.weather_entity is None
 
     assert await hass.config_entries.async_unload(entry.entry_id) is True
 
@@ -401,13 +407,13 @@ async def test_wallpaper_and_screensaver_pools_timers_and_apply_options(
             CONF_SCREENSAVER_CYCLE_MINUTES: "bad_mins",
         },
     )
-    assert coord.wallpaper_mode == "off"
-    assert coord.wallpaper_cycle_minutes == 0
-    assert coord.screensaver_cycle_minutes == DEFAULT_SCREENSAVER_CYCLE_MINUTES
+    assert coord.visuals.wallpaper_mode == "off"
+    assert coord.visuals.wallpaper_cycle_minutes == 0
+    assert coord.visuals.screensaver_cycle_minutes == DEFAULT_SCREENSAVER_CYCLE_MINUTES
 
     # `set_configured_wallpaper_source` records configured source
-    coord.set_configured_wallpaper_source("preset:ocean_waves")
-    assert coord._configured_wallpaper_source == "preset:ocean_waves"
+    coord.visuals.set_configured_wallpaper_source("preset:ocean_waves")
+    assert coord.visuals.configured_wallpaper_source_applied == "preset:ocean_waves"
 
     # `wallpaper_source` fallback to `cfg_src` then `pool[0]`
     _update_subentry_fields(
@@ -420,20 +426,20 @@ async def test_wallpaper_and_screensaver_pools_timers_and_apply_options(
             CONF_WALLPAPER_SOURCE: "preset:ocean_waves",
         },
     )
-    coord.current_wallpaper = "preset:stale_missing"
-    assert coord.wallpaper_source == "preset:ocean_waves"
+    coord.visuals.current_wallpaper = "preset:stale_missing"
+    assert coord.visuals.wallpaper_source == "preset:ocean_waves"
 
     _update_subentry_fields(hass, entry, coord, {CONF_WALLPAPER_SOURCE: "preset:nonexistent"})
-    assert coord.wallpaper_source == coord.resolve_wallpaper_rotation_pool()[0]
+    assert coord.visuals.wallpaper_source == coord.visuals.resolve_wallpaper_rotation_pool()[0]
 
     # `ensure_active_wallpaper_for_rotation` clears stale wallpaper when pool is empty
     _update_subentry_fields(hass, entry, coord, {CONF_WALLPAPER_MODE: "off"})
-    coord.current_wallpaper = "preset:ocean_waves"
-    assert coord.ensure_active_wallpaper_for_rotation() is False
-    assert coord.current_wallpaper == ""
+    coord.visuals.current_wallpaper = "preset:ocean_waves"
+    assert coord.visuals.ensure_active_wallpaper_for_rotation() is False
+    assert coord.visuals.current_wallpaper == ""
 
     # Screensaver photo source, URL, BLE tag guard, and stale pruning
-    assert ble_coord.ensure_active_screensaver_photo() is False
+    assert ble_coord.visuals.ensure_active_screensaver_photo() is False
     _update_subentry_fields(
         hass,
         entry,
@@ -444,11 +450,11 @@ async def test_wallpaper_and_screensaver_pools_timers_and_apply_options(
             CONF_SCREENSAVER_PHOTO_MODE: "off",
         },
     )
-    assert coord.screensaver_photo_frame_active is True
-    assert coord.build_screensaver_photo_url() == ""
-    coord.current_screensaver_photo = "preset:stale_photo"
-    assert coord.ensure_active_screensaver_photo() is False
-    assert coord.current_screensaver_photo == ""
+    assert coord.visuals.screensaver_photo_frame_active is True
+    assert coord.visuals.build_screensaver_photo_url() == ""
+    coord.visuals.current_screensaver_photo = "preset:stale_photo"
+    assert coord.visuals.ensure_active_screensaver_photo() is False
+    assert coord.visuals.current_screensaver_photo == ""
 
     _update_subentry_fields(
         hass,
@@ -460,10 +466,10 @@ async def test_wallpaper_and_screensaver_pools_timers_and_apply_options(
             CONF_SCREENSAVER_PHOTO_SOURCE: "preset:mars_crater",
         },
     )
-    coord.current_screensaver_photo = ""
-    assert coord.screensaver_photo_source == "preset:mars_crater"
-    assert coord.ensure_active_screensaver_photo() is True
-    assert coord.current_screensaver_photo == "preset:mars_crater"
+    coord.visuals.current_screensaver_photo = ""
+    assert coord.visuals.screensaver_photo_source == "preset:mars_crater"
+    assert coord.visuals.ensure_active_screensaver_photo() is True
+    assert coord.visuals.current_screensaver_photo == "preset:mars_crater"
 
     # `bind_screensaver_cycle_timer` inactive pruning & `mins <= 0` early return
     _update_subentry_fields(
@@ -472,9 +478,9 @@ async def test_wallpaper_and_screensaver_pools_timers_and_apply_options(
         coord,
         {"screensaver_style": "Clock", CONF_SCREENSAVER_PHOTO_MODE: "off"},
     )
-    coord.current_screensaver_photo = "preset:orphan"
-    coord.bind_screensaver_cycle_timer()
-    assert coord.current_screensaver_photo == ""
+    coord.visuals.current_screensaver_photo = "preset:orphan"
+    coord.visuals.bind_screensaver_cycle_timer()
+    assert coord.visuals.current_screensaver_photo == ""
 
     _update_subentry_fields(
         hass,
@@ -487,8 +493,8 @@ async def test_wallpaper_and_screensaver_pools_timers_and_apply_options(
             CONF_SCREENSAVER_CYCLE_MINUTES: 0,
         },
     )
-    coord.bind_screensaver_cycle_timer()
-    assert coord._unsub_screensaver_timer is None
+    coord.visuals.bind_screensaver_cycle_timer()
+    assert coord.visuals._unsub_screensaver_timer is None
 
     # Capture & invoke `_on_wallpaper_tick` and `_on_screensaver_tick` deterministically
     wp_ticks: list[Callable[[datetime], None]] = []
@@ -520,21 +526,21 @@ async def test_wallpaper_and_screensaver_pools_timers_and_apply_options(
         "custom_components.latter.coordinator.visuals.async_track_time_interval",
         side_effect=_capture_wp_interval,
     ):
-        coord.bind_wallpaper_cycle_timer()
+        coord.visuals.bind_wallpaper_cycle_timer()
     assert len(wp_ticks) == 1
-    first_wp = coord.current_wallpaper
+    first_wp = coord.visuals.current_wallpaper
     wp_ticks[0](dt_util.utcnow())
-    assert coord.current_wallpaper != first_wp
+    assert coord.visuals.current_wallpaper != first_wp
 
     # Trigger `ValueError` branch in `_on_wallpaper_tick` when `cur` is absent from `tick_pool`
     with patch.object(
-        coord,
+        coord.visuals,
         "resolve_wallpaper_rotation_pool",
         side_effect=[["preset:ocean_waves", "preset:mars_crater"], ["preset:wheat_field"]],
     ):
-        coord.current_wallpaper = "preset:wheat_field"
+        coord.visuals.current_wallpaper = "preset:wheat_field"
         wp_ticks[0](dt_util.utcnow())
-    assert coord.current_wallpaper == "preset:ocean_waves"
+    assert coord.visuals.current_wallpaper == "preset:ocean_waves"
 
     # Trigger `len(tick_pool) < 2` early return in `_on_wallpaper_tick`
     _update_subentry_fields(hass, entry, coord, {CONF_WALLPAPER_MODE: "off"})
@@ -557,32 +563,32 @@ async def test_wallpaper_and_screensaver_pools_timers_and_apply_options(
         "custom_components.latter.coordinator.visuals.async_track_time_interval",
         side_effect=_capture_ss_interval,
     ):
-        coord.bind_screensaver_cycle_timer()
+        coord.visuals.bind_screensaver_cycle_timer()
     assert len(ss_ticks) == 1
     # [B-4] Photo Frame rotation skips when display_power_state != 1 (not in screensaver)
-    coord.display_power_state = 0
-    before_idle = coord.current_screensaver_photo
+    coord.prefs.display_power_state = 0
+    before_idle = coord.visuals.current_screensaver_photo
     ss_ticks[0](dt_util.utcnow())
-    assert coord.current_screensaver_photo == before_idle
+    assert coord.visuals.current_screensaver_photo == before_idle
 
-    coord.display_power_state = 1
-    before_shuffle = coord.current_screensaver_photo
+    coord.prefs.display_power_state = 1
+    before_shuffle = coord.visuals.current_screensaver_photo
     ss_ticks[0](dt_util.utcnow())
-    assert coord.current_screensaver_photo != before_shuffle
+    assert coord.visuals.current_screensaver_photo != before_shuffle
 
     _update_subentry_fields(hass, entry, coord, {CONF_SCREENSAVER_SHUFFLE: False})
-    before_seq = coord.current_screensaver_photo
+    before_seq = coord.visuals.current_screensaver_photo
     ss_ticks[0](dt_util.utcnow())
-    assert coord.current_screensaver_photo != before_seq
+    assert coord.visuals.current_screensaver_photo != before_seq
 
     with patch.object(
-        coord,
+        coord.visuals,
         "resolve_screensaver_photo_pool",
         side_effect=[["preset:ocean_waves", "preset:mars_crater"], ["preset:wheat_field"]],
     ):
-        coord.current_screensaver_photo = "preset:wheat_field"
+        coord.visuals.current_screensaver_photo = "preset:wheat_field"
         ss_ticks[0](dt_util.utcnow())
-    assert coord.current_screensaver_photo == "preset:ocean_waves"
+    assert coord.visuals.current_screensaver_photo == "preset:ocean_waves"
 
     _update_subentry_fields(hass, entry, coord, {CONF_SCREENSAVER_PHOTO_MODE: "off"})
     ss_ticks[0](dt_util.utcnow())
@@ -603,11 +609,11 @@ async def test_wallpaper_and_screensaver_pools_timers_and_apply_options(
             CONF_SCREENSAVER_PHOTO_COLLECTION: "__defaults__",
         },
     )
-    coord._configured_wallpaper_source = "preset:forest_mountains"
-    coord.current_screensaver_photo = "preset:deleted_photo"
+    coord.visuals.configured_wallpaper_source_applied = "preset:forest_mountains"
+    coord.visuals.current_screensaver_photo = "preset:deleted_photo"
     await coord.async_apply_options()
-    assert coord.current_wallpaper == "preset:sahara_dunes"
-    assert coord.current_screensaver_photo in coord.resolve_screensaver_photo_pool()
+    assert coord.visuals.current_wallpaper == "preset:sahara_dunes"
+    assert coord.visuals.current_screensaver_photo in coord.visuals.resolve_screensaver_photo_pool()
 
     await flush_debouncers(hass)
     assert await hass.config_entries.async_unload(entry.entry_id) is True
@@ -622,14 +628,14 @@ async def test_area_ble_registry_sync_rename_and_reconnect_flows(
 
     # 1) `_async_on_native_ble_area_detected` when `ble_auto_switch_enabled=False`
     _update_subentry_fields(hass, entry, coord, {CONF_BLE_AUTO_SWITCH: False})
-    prev_area = coord.active_area_id
-    coord._async_on_native_ble_area_detected("kitchen", "AA:BB:CC:00:00:22")
-    assert coord.active_area_id == prev_area
+    prev_area = coord.presence.active_area_id
+    coord.presence.on_native_ble_area_detected("kitchen", "AA:BB:CC:00:00:22")
+    assert coord.presence.active_area_id == prev_area
     _update_subentry_fields(hass, entry, coord, {CONF_BLE_AUTO_SWITCH: True})
 
     # 2) `async_set_active_area` unknown Area early return & Media handoff with transfer_queue=True
     coord.async_set_active_area("nonexistent_area_999")
-    assert coord.active_area_id == prev_area
+    assert coord.presence.active_area_id == prev_area
 
     ma_entry = add_mock_entry(
         hass, entry_id="ma_handoff_entry", domain="music_assistant", title="Music Assistant"
@@ -668,11 +674,11 @@ async def test_area_ble_registry_sync_rename_and_reconnect_flows(
         },
     )
     await hass.async_block_till_done()
-    coord.active_speaker = "media_player.remote_playing_spk"
+    coord.media.active_speaker = "media_player.remote_playing_spk"
     coord.async_set_active_area("kitchen", handoff_media=True, sync_device_registry=True)
     await hass.async_block_till_done()
-    assert coord.active_area_id == "kitchen"
-    assert coord.active_speaker == "media_player.kitchen_ma_speaker"
+    assert coord.presence.active_area_id == "kitchen"
+    assert coord.media.active_speaker == "media_player.kitchen_ma_speaker"
 
     # 3) `async_sync_ha_device_name` missing device & blank name early returns
     with patch(
@@ -707,12 +713,12 @@ async def test_area_ble_registry_sync_rename_and_reconnect_flows(
     assert coord.get_opt(CONF_MA_PLAYER_ENTITY) == "media_player.ma_new"
 
     # Separate Area speaker rename exercises `active_speaker` runtime migration (2539-2541)
-    coord.active_speaker = "media_player.area_sonos_old"
-    assert coord.active_speaker == "media_player.area_sonos_old"
+    coord.media.active_speaker = "media_player.area_sonos_old"
+    assert coord.media.active_speaker == "media_player.area_sonos_old"
     assert coord.async_on_ha_entity_renamed(
         "media_player.area_sonos_old", "media_player.area_sonos_new"
     ) is True
-    assert coord.active_speaker == "media_player.area_sonos_new"
+    assert coord.media.active_speaker == "media_player.area_sonos_new"
 
     # 5) `async_on_ha_device_area_updated` BLE tag guard, unchanged guard, & no-lock dynamic fallback
     ble_coord.async_on_ha_device_area_updated("any_dev", "kitchen")
@@ -725,31 +731,31 @@ async def test_area_ble_registry_sync_rename_and_reconnect_flows(
         coord,
         {CONF_DEFAULT_AREA: "", CONF_NATIVE_BLE_TRACKING: True},
     )
-    if coord.ble_tracker is not None:
-        coord.ble_tracker.current_area_id = None
+    if coord.presence.ble_tracker is not None:
+        coord.presence.ble_tracker.current_area_id = None
     coord._last_esp_area = "kitchen"
     coord.async_on_ha_device_area_updated(str(coord.esphome_device_id), "bedroom")
-    assert coord.active_area_id == "bedroom"
+    assert coord.presence.active_area_id == "bedroom"
     coord.async_on_ha_device_area_updated(str(coord.esphome_device_id), "")
-    assert coord.active_area_id is None
+    assert coord.presence.active_area_id is None
 
     # 6) `is_transport_unavailable` fallback without `_rpc_receiver` (via `esphome_entry.runtime_data.available`)
     from tests.helpers import set_esphome_available
 
-    orig_ble_recv = ble_coord._rpc_receiver
-    orig_dev_recv = coord._rpc_receiver
+    orig_ble_recv = ble_coord.transport.rpc_receiver
+    orig_dev_recv = coord.transport.rpc_receiver
     try:
-        ble_coord._rpc_receiver = None
+        ble_coord.transport.rpc_receiver = None
         assert ble_coord.is_transport_unavailable() is False
 
-        coord._rpc_receiver = None
+        coord.transport.rpc_receiver = None
         set_esphome_available(hass, coord.device_slug, False)
         assert coord.is_transport_unavailable() is True
         set_esphome_available(hass, coord.device_slug, True)
         assert coord.is_transport_unavailable() is False
     finally:
-        ble_coord._rpc_receiver = orig_ble_recv
-        coord._rpc_receiver = orig_dev_recv
+        ble_coord.transport.rpc_receiver = orig_ble_recv
+        coord.transport.rpc_receiver = orig_dev_recv
 
     # 7) `apply_device_health_update` creates crash/rollback issues then clears them on clean boot
     iss_reg = ir.async_get(hass)
@@ -794,25 +800,25 @@ async def test_area_ble_registry_sync_rename_and_reconnect_flows(
         post_delay_cbs.append(action)
         return lambda: None
 
-    coord.active_area_id = "living_room"
-    assert coord.ble_tracker is not None
-    coord.ble_tracker.current_area_id = "kitchen"
+    coord.presence.active_area_id = "living_room"
+    assert coord.presence.ble_tracker is not None
+    coord.presence.ble_tracker.current_area_id = "kitchen"
     with patch(
-        "custom_components.latter.coordinator.core.async_call_later",
+        "custom_components.latter.coordinator.protocol_transport.async_call_later",
         side_effect=_capture_reconnect_later,
     ):
-        await coord._async_handle_reconnect()
+        await coord.transport.async_handle_reconnect()
     # Roaming wake burst holds previous Area until fresh post-delay BLE lock arrives ([A-10])
-    assert coord.active_area_id == "living_room"
+    assert coord.presence.active_area_id == "living_room"
     assert len(post_delay_cbs) == 1
 
     push_slots_spy = AsyncMock()
-    coord.on_area_changed_push_slots = push_slots_spy
-    coord.ble_tracker.current_area_id = "bedroom"
-    coord.ble_tracker._awaiting_fresh_wake_lock = False
+    coord.presence.on_area_changed_push_slots = push_slots_spy
+    coord.presence.ble_tracker.current_area_id = "bedroom"
+    coord.presence.ble_tracker._awaiting_fresh_wake_lock = False
     post_delay_cbs[0](dt_util.utcnow())
     await hass.async_block_till_done()
-    assert coord.active_area_id == "bedroom"
+    assert coord.presence.active_area_id == "bedroom"
     assert push_slots_spy.await_count >= 1
 
     await flush_debouncers(hass)
@@ -829,67 +835,67 @@ async def test_telemetry_prefs_timer_commands_proto_transport_and_target_matchin
     manifest_raw = json.dumps(coord.hardware_manifest)
 
     # 1) PIN session key guard for BLE tag + grid capability trait resolution & shortcuts cache invalidation
-    assert ble_coord.refresh_pin_session_key() is False
+    assert ble_coord.transport.refresh_pin_session_key() is False
     assert (ble_coord.screen_width, ble_coord.screen_height, ble_coord.screen_corner_r) == (0, 0, 0)
     assert (ble_coord.grid_cols, ble_coord.grid_rows) == (2, 3)
 
-    orig_manifest = coord._runtime.hello_manifest
+    orig_manifest = coord.runtime.hello_manifest
     try:
-        coord._runtime.hello_manifest = {"w": 1280, "h": 800, "shape": "square", "corner_r": 0, "grid_cols": 4, "grid_rows": 3}
+        coord.runtime.hello_manifest = {"w": 1280, "h": 800, "shape": "square", "corner_r": 0, "grid_cols": 4, "grid_rows": 3}
         assert (coord.screen_width, coord.screen_height, coord.screen_corner_r, coord.grid_cols, coord.grid_rows) == (1280, 800, 0, 4, 3)
-        coord._runtime.hello_manifest = {"w": 1024, "h": 600, "shape": "square"}
+        coord.runtime.hello_manifest = {"w": 1024, "h": 600, "shape": "square"}
         assert (coord.grid_cols, coord.grid_rows, coord.screen_corner_r) == (4, 3, 0)
-        coord._runtime.hello_manifest = {"w": 720, "h": 720, "shape": "square"}
+        coord.runtime.hello_manifest = {"w": 720, "h": 720, "shape": "square"}
         assert (coord.grid_cols, coord.grid_rows, coord.screen_corner_r) == (3, 3, 0)
-        coord._runtime.hello_manifest = {"w": 466, "h": 466, "shape": "circle"}
+        coord.runtime.hello_manifest = {"w": 466, "h": 466, "shape": "circle"}
         assert (coord.grid_cols, coord.grid_rows, coord.screen_corner_r) == (2, 3, 233)
-        coord._runtime.hello_manifest = {"w": 410, "h": 502, "shape": "rect", "wearable": 1}
+        coord.runtime.hello_manifest = {"w": 410, "h": 502, "shape": "rect", "wearable": 1}
         assert (coord.grid_cols, coord.grid_rows, coord.screen_corner_r) == (2, 3, 0)
-        coord._runtime.hello_manifest = {"w": 410, "h": 502, "shape": "rect", "wearable": 1, "corner_r": 116}
+        coord.runtime.hello_manifest = {"w": 410, "h": 502, "shape": "rect", "wearable": 1, "corner_r": 116}
         assert (coord.grid_cols, coord.grid_rows, coord.screen_corner_r) == (2, 3, 116)
-        coord._runtime.hello_manifest = {"w": 480, "h": 480, "shape": "square", "corner_r": 76}
+        coord.runtime.hello_manifest = {"w": 480, "h": 480, "shape": "square", "corner_r": 76}
         assert (coord.grid_cols, coord.grid_rows, coord.screen_corner_r) == (2, 3, 76)
-        coord._runtime.hello_manifest = None
+        coord.runtime.hello_manifest = None
         assert (coord.screen_width, coord.screen_height, coord.screen_corner_r, coord.grid_cols, coord.grid_rows) == (0, 0, 0, 2, 3)
     finally:
-        coord._runtime.hello_manifest = orig_manifest
+        coord.runtime.hello_manifest = orig_manifest
 
-    rev_before, _ = coord.get_shortcuts_payload()
+    rev_before, _ = coord.domain_cache.get_shortcuts_payload()
     coord.update_device_config({**coord.device_data, "pinned_page_titles": {"0": "Deck"}})
-    assert coord.pinned_page_titles == {"0": "Deck"}
-    rev_after, frames_after = coord.get_shortcuts_payload()
+    assert coord.prefs.pinned_page_titles == {"0": "Deck"}
+    rev_after, frames_after = coord.domain_cache.get_shortcuts_payload()
     assert rev_after == rev_before + 1
     assert json.loads(frames_after[0])["d"]["pinned_page_titles"] == {"0": "Deck"}
 
     # 2) `apply_display_state` & `_resolve_next_display_power` edge inputs
-    coord.display_power_state = 0
-    coord.display_brightness_pct = 75
-    coord.apply_display_state("not_numeric", "not_numeric")
-    assert coord.display_power_state == 0
-    assert coord.display_brightness_pct == 75
-    coord.apply_display_state(None, 60, screensaver_active="true")
-    assert coord.display_power_state == 1
-    assert coord.display_brightness_pct == 60
-    coord.apply_display_state(None, 55, screensaver_active="false")
-    assert coord.display_power_state == 0
-    coord.apply_display_state(0, 50, screensaver_active="1")
-    assert coord.display_power_state == 1
+    coord.prefs.display_power_state = 0
+    coord.prefs.display_brightness_pct = 75
+    coord.prefs.apply_display_state("not_numeric", "not_numeric")
+    assert coord.prefs.display_power_state == 0
+    assert coord.prefs.display_brightness_pct == 75
+    coord.prefs.apply_display_state(None, 60, screensaver_active="true")
+    assert coord.prefs.display_power_state == 1
+    assert coord.prefs.display_brightness_pct == 60
+    coord.prefs.apply_display_state(None, 55, screensaver_active="false")
+    assert coord.prefs.display_power_state == 0
+    coord.prefs.apply_display_state(0, 50, screensaver_active="1")
+    assert coord.prefs.display_power_state == 1
 
     # 3) `apply_device_telemetry` malformed link JSON & hibernate enter/exit transitions
-    coord.apply_device_telemetry({"link_json": "{not json", "int_ram_free_kb": "bad"})
-    assert coord.device_telemetry["link"] == {}
-    assert coord.device_telemetry["int_ram_free_kb"] is None
+    coord.prefs.apply_device_telemetry({"link_json": "{not json", "int_ram_free_kb": "bad"})
+    assert coord.prefs.device_telemetry["link"] == {}
+    assert coord.prefs.device_telemetry["int_ram_free_kb"] is None
 
-    coord.apply_device_telemetry({"link_json": json.dumps({"state": "hibernating"})})
-    assert coord._entered_hibernate is True
-    coord.apply_device_telemetry({"link_json": json.dumps({"state": "connected"})})
-    assert coord._entered_hibernate is False
+    coord.prefs.apply_device_telemetry({"link_json": json.dumps({"state": "hibernating"})})
+    assert coord.transport.entered_hibernate is True
+    coord.prefs.apply_device_telemetry({"link_json": json.dumps({"state": "connected"})})
+    assert coord.transport.entered_hibernate is False
 
     # 4) `_merge_hello_device_prefs` empty incoming_prefs with prefs_seq > 0 & `ble_beacon_enabled=0` flip
-    coord.prefs_seq = 2
-    coord.prefs_key_seq.clear()
-    assert coord._merge_hello_device_prefs(5, {}) is False
-    assert coord.prefs_seq == 5
+    coord.prefs.prefs_seq = 2
+    coord.prefs.prefs_key_seq.clear()
+    assert coord.prefs.merge_hello_device_prefs(5, {}) is False
+    assert coord.prefs.prefs_seq == 5
 
     await coord.async_handle_device_hello(
         boot_id="boot_ble_flip",
@@ -897,52 +903,52 @@ async def test_telemetry_prefs_timer_commands_proto_transport_and_target_matchin
         prefs_seq=6,
         dirty_prefs=json.dumps({"ble_beacon_enabled": 0}),
     )
-    assert coord.native_ble_tracking_enabled is False
-    assert coord.ble_tracker is None
+    assert coord.presence.native_ble_tracking_enabled is False
+    assert coord.presence.ble_tracker is None
 
     # 5) `async_update_device_prefs` empty no-op, force_bump/min_next_seq, screensaver bind, BLE re-enable
     assert await coord.async_update_device_prefs({}, force_bump=False) == {}
     cur_vol = coord.get_device_pref("alert_volume")
-    target_min_seq = coord.prefs_seq + 5
+    target_min_seq = coord.prefs.prefs_seq + 5
     await coord.async_update_device_prefs(
         {"alert_volume": cur_vol},
         min_next_seq=target_min_seq,
         force_bump=True,
     )
-    assert coord.prefs_seq >= target_min_seq
-    assert coord.prefs_key_seq["alert_volume"] == coord.prefs_seq
+    assert coord.prefs.prefs_seq >= target_min_seq
+    assert coord.prefs.prefs_key_seq["alert_volume"] == coord.prefs.prefs_seq
 
     await coord.async_update_device_prefs({"screensaver_style": "Photo Frame"})
     assert coord.get_device_pref("screensaver_style") == "Photo Frame"
 
     await coord.async_update_device_prefs({CONF_NATIVE_BLE_TRACKING: True})
-    assert coord.native_ble_tracking_enabled is True
-    assert coord.ble_tracker is not None
+    assert coord.presence.native_ble_tracking_enabled is True
+    assert coord.presence.ble_tracker is not None
 
     # `async_handle_set_device_prefs` empty changes early return
-    seq_before_empty = coord.prefs_seq
+    seq_before_empty = coord.prefs.prefs_seq
     await coord.async_handle_set_device_prefs(seq_before_empty, "")
-    assert coord.prefs_seq == seq_before_empty
+    assert coord.prefs.prefs_seq == seq_before_empty
     await hass.async_block_till_done()
 
     # 6) Timestamp-based timer anchor (`timer_ends_at_dt`) without any 1 Hz HA timer tick
     assert not hasattr(coord, "_unsub_timer_tick")
-    coord.handle_timer_alarm_state(True, False, 10, False)
-    assert isinstance(coord.timer_ends_at_dt, datetime)
-    assert coord.timer_ends_at_dt.tzinfo is not None
-    assert coord.timer_ends_at_utc != ""
+    coord.prefs.handle_timer_alarm_state(True, False, 10, False)
+    assert isinstance(coord.prefs.timer_ends_at_dt, datetime)
+    assert coord.prefs.timer_ends_at_dt.tzinfo is not None
+    assert coord.prefs.timer_ends_at_utc != ""
 
-    coord._timer_anchor_mono = time.monotonic() - 25.0
-    assert coord.current_timer_remaining_sec == 0
+    coord.prefs.timer_anchor_mono = time.monotonic() - 25.0
+    assert coord.prefs.current_timer_remaining_sec == 0
 
-    coord.handle_timer_alarm_state(False, True, 8, False)
-    assert coord.timer_ends_at_dt is None
-    assert coord.timer_ends_at_utc == ""
-    assert coord.current_timer_remaining_sec == 8
+    coord.prefs.handle_timer_alarm_state(False, True, 8, False)
+    assert coord.prefs.timer_ends_at_dt is None
+    assert coord.prefs.timer_ends_at_utc == ""
+    assert coord.prefs.current_timer_remaining_sec == 8
 
-    coord.handle_timer_alarm_state(False, False, 0, False)
-    assert coord.timer_ends_at_dt is None
-    assert coord.current_timer_remaining_sec == 0
+    coord.prefs.handle_timer_alarm_state(False, False, 0, False)
+    assert coord.prefs.timer_ends_at_dt is None
+    assert coord.prefs.current_timer_remaining_sec == 0
 
     # 7) `async_set_screen_light(turn_on=True, brightness_pct=None)` sends `wake_screen`
     calls = get_service_calls(hass)
@@ -974,13 +980,13 @@ async def test_telemetry_prefs_timer_commands_proto_transport_and_target_matchin
     rst_ent = f"button.{slug}_actions_restart_device"
     hass.states.async_set(rst_ent, "unknown")
     press_calls = mock_service(hass, "button", "press")
-    with patch("custom_components.latter.coordinator.core.esphome_service", return_value=None):
+    with patch("custom_components.latter.coordinator.protocol_transport.esphome_service", return_value=None):
         assert await coord.async_send_device_command("restart") is True
     assert press_calls and press_calls[-1].data[ATTR_ENTITY_ID] == rst_ent
 
     # 9) `async_push_beacon_uuid` swallows service failure
     mock_service(hass, "esphome", f"{slug}_latter_set_beacon_uuid", handler=_raise_cmd)
-    await coord.async_push_beacon_uuid()
+    await coord.transport.async_push_beacon_uuid()
     mock_service(hass, "esphome", f"{slug}_latter_set_beacon_uuid")
 
     # 10) `async_push_dirty_proto_domains` & `async_push_chunked_domain_frames` disconnect abort paths
@@ -994,10 +1000,10 @@ async def test_telemetry_prefs_timer_commands_proto_transport_and_target_matchin
 
     mock_service(hass, "esphome", push_svc, handler=_disconnect_after_first)
     set_esphome_available(hass, slug, True)
-    coord.clear_last_pushed_proto()
-    await coord.async_push_dirty_proto_domains()
+    coord.transport.clear_last_pushed_proto()
+    await coord.transport.async_push_dirty_proto_domains()
     # First domain (`device_prefs`) succeeded before transport flipped unavailable; loop aborted remaining domains
-    assert list(coord._last_pushed_proto.keys()) == ["device_prefs"]
+    assert list(coord.transport.last_pushed_proto.keys()) == ["device_prefs"]
 
     # Case B: service raises while ESPHome transport is unavailable
     def _disconnect_and_raise(_call: Any) -> None:
@@ -1006,28 +1012,28 @@ async def test_telemetry_prefs_timer_commands_proto_transport_and_target_matchin
 
     mock_service(hass, "esphome", push_svc, handler=_disconnect_and_raise)
     set_esphome_available(hass, slug, True)
-    coord.clear_last_pushed_proto()
-    await coord.async_push_dirty_proto_domains()
-    assert coord._last_pushed_proto == {}
+    coord.transport.clear_last_pushed_proto()
+    await coord.transport.async_push_dirty_proto_domains()
+    assert coord.transport.last_pushed_proto == {}
 
     # Case C: chunked frames abort when ESPHome transport flips unavailable before 2nd frame
     mock_service(hass, "esphome", push_svc, handler=_disconnect_after_first)
     set_esphome_available(hass, slug, True)
-    coord.clear_last_pushed_proto()
-    assert await async_push_chunked_domain_frames(coord, push_svc, "shortcuts", ("frame_1", "frame_2"), coord._last_pushed_proto) is False
-    assert coord._last_pushed_proto == {}
+    coord.transport.clear_last_pushed_proto()
+    assert await async_push_chunked_domain_frames(coord, push_svc, "shortcuts", ("frame_1", "frame_2"), coord.transport.last_pushed_proto) is False
+    assert coord.transport.last_pushed_proto == {}
     mock_service(hass, "esphome", push_svc, handler=_disconnect_and_raise)
     set_esphome_available(hass, slug, True)
-    coord.clear_last_pushed_proto()
-    assert await async_push_chunked_domain_frames(coord, push_svc, "shortcuts", ("frame_1",), coord._last_pushed_proto) is False
-    assert coord._last_pushed_proto == {}
+    coord.transport.clear_last_pushed_proto()
+    assert await async_push_chunked_domain_frames(coord, push_svc, "shortcuts", ("frame_1",), coord.transport.last_pushed_proto) is False
+    assert coord.transport.last_pushed_proto == {}
     set_esphome_available(hass, slug, True)
     mock_service(hass, "esphome", push_svc)
 
     # 11) `get_shortcuts_payload()` cache hit
     coord._cached_shortcuts_payload = None
-    first_sc = coord.get_shortcuts_payload()
-    second_sc = coord.get_shortcuts_payload()
+    first_sc = coord.domain_cache.get_shortcuts_payload()
+    second_sc = coord.domain_cache.get_shortcuts_payload()
     assert second_sc is first_sc
 
     # 11b) `resolve_shortcut_wire_items` keeps automation trigger stateless (-1) and toggle stateful (1)
@@ -1054,24 +1060,25 @@ async def test_telemetry_prefs_timer_commands_proto_transport_and_target_matchin
     assert resolved_auto[0]["state"] == -1
     assert resolved_auto[1]["state"] == 1
 
-    # 12) `_apply_stored_runtime` restores area, wallpaper, & screensaver photo
-    coord.active_area_id = None
-    coord._apply_stored_runtime(
+    # 12) `apply_stored_runtime` restores area, wallpaper, & screensaver photo
+    coord.presence.active_area_id = None
+    apply_stored_runtime(
+        coord,
         {
             "active_area_id": "kitchen",
             "current_wallpaper": "preset:ocean_waves",
             "current_screensaver_photo": "preset:mars_crater",
-        }
+        },
     )
-    assert coord.active_area_id == "kitchen"
-    assert coord.current_wallpaper == "preset:ocean_waves"
-    assert coord.current_screensaver_photo == "preset:mars_crater"
+    assert coord.presence.active_area_id == "kitchen"
+    assert coord.visuals.current_wallpaper == "preset:ocean_waves"
+    assert coord.visuals.current_screensaver_photo == "preset:mars_crater"
 
     # 13) `_async_on_core_config_update` triggered via real HA core config event
     hass.bus.async_fire(EVENT_CORE_CONFIG_UPDATE)
     await hass.async_block_till_done()
 
-    # 14) `_init_startup_speaker_and_area` clears unproxied stale area when proxies exist
+    # 14) `init_startup_speaker_and_area` clears unproxied stale area when proxies exist
     await seed_ble_proxies(hass)
     ensure_area(hass, "Garage", area_id="garage")
     _update_subentry_fields(
@@ -1080,26 +1087,26 @@ async def test_telemetry_prefs_timer_commands_proto_transport_and_target_matchin
         coord,
         {CONF_DEFAULT_AREA: "", CONF_NATIVE_BLE_TRACKING: True},
     )
-    coord.active_area_id = "garage"
-    coord._init_startup_speaker_and_area()
-    assert coord.active_area_id != "garage"
+    coord.presence.active_area_id = "garage"
+    init_startup_speaker_and_area(coord)
+    assert coord.presence.active_area_id != "garage"
 
     # 15) `_async_sync_startup_feeds` fallback when `get_latter_system` returns None
     with (
         patch("custom_components.latter.coordinator.core.get_latter_system", return_value=None),
-        patch.object(coord, "async_refresh_weather_forecast", new_callable=AsyncMock) as wx_mock,
-        patch.object(coord, "async_refresh_calendar_agenda", new_callable=AsyncMock) as cal_mock,
+        patch.object(coord.domain_cache, "async_refresh_weather_forecast", new_callable=AsyncMock) as wx_mock,
+        patch.object(coord.domain_cache, "async_refresh_calendar_agenda", new_callable=AsyncMock) as cal_mock,
     ):
         await coord._async_sync_startup_feeds()
     assert wx_mock.await_count == 1
     assert cal_mock.await_count == 1
 
-    # 17) `_on_ble_address_matched` blank & duplicate head address early returns
-    coord._on_ble_address_matched("   ")
-    coord._on_ble_address_matched("aa:bb:cc:11:22:33")
-    before_list = list(coord._matched_ble_addresses)
-    coord._on_ble_address_matched("AA:BB:CC:11:22:33")
-    assert coord._matched_ble_addresses == before_list
+    # 17) `on_ble_address_matched` blank & duplicate head address early returns
+    coord.presence.on_ble_address_matched("   ")
+    coord.presence.on_ble_address_matched("aa:bb:cc:11:22:33")
+    before_list = list(coord.presence.matched_ble_addresses)
+    coord.presence.on_ble_address_matched("AA:BB:CC:11:22:33")
+    assert coord.presence.matched_ble_addresses == before_list
 
     # 19) `match_coordinator_target` empty target & child device `via_device_id` match
     assert match_coordinator_target(hass, [coord], None) is coord
@@ -1116,21 +1123,21 @@ async def test_telemetry_prefs_timer_commands_proto_transport_and_target_matchin
 
     # 20) `async_cleanup` cancels in-flight `doorbell_reply_task`, then `async_setup` recreates `_rpc_receiver` & catches audit error
     reply_task = hass.async_create_task(asyncio.sleep(60), name="cov_doorbell_reply")
-    coord.doorbell_reply_task = reply_task
+    coord.intercom.doorbell_reply_task = reply_task
     coord.async_cleanup()
     await hass.async_block_till_done()
     assert reply_task.cancelled()
 
     from custom_components.latter.repairs import async_audit_coordinator_health
 
-    coord._rpc_receiver = None
+    coord.transport.rpc_receiver = None
     with patch(
         "custom_components.latter.coordinator.core.async_audit_coordinator_health",
         wraps=async_audit_coordinator_health,
     ) as setup_audit_spy:
         await coord.async_setup()
     assert setup_audit_spy.called
-    assert coord.rpc_receiver is not None
+    assert coord.transport.rpc_receiver is not None
 
     await flush_debouncers(hass)
     assert await hass.config_entries.async_unload(entry.entry_id) is True
@@ -1144,18 +1151,18 @@ async def test_coordinator_runtime_write_gating_options_race_and_caches(
     slug = coord.device_slug
 
     # 1) Runtime snapshot omits volatile `rev` and does not churn on live `last_media_position` ticks or `sun.sun` / weather refreshes
-    snap_initial = coord._build_persisted_snapshot()
+    snap_initial = build_persisted_snapshot(coord)
     assert "rev" not in snap_initial
-    coord._runtime.seed_snapshot(snap_initial)
-    with patch.object(coord._runtime.store, "async_delay_save") as delay_save_spy:
-        coord.last_media_position = 42.0
+    coord.runtime.seed_snapshot(snap_initial)
+    with patch.object(coord.runtime.store, "async_delay_save") as delay_save_spy:
+        coord.media.last_media_position = 42.0
         coord.apply_weather_snapshot(None, None)
         coord.async_notify_listeners()
-        assert coord._build_persisted_snapshot()["last_media_position"] == snap_initial["last_media_position"]
+        assert build_persisted_snapshot(coord)["last_media_position"] == snap_initial["last_media_position"]
         assert delay_save_spy.call_count == 0
 
-        coord.sync_persisted_media_position()
-        assert coord._build_persisted_snapshot()["last_media_position"] == 42.0
+        coord.media.sync_persisted_media_position()
+        assert build_persisted_snapshot(coord)["last_media_position"] == 42.0
         coord.schedule_persist_runtime_state()
         assert delay_save_spy.call_count == 1
 
@@ -1170,14 +1177,14 @@ async def test_coordinator_runtime_write_gating_options_race_and_caches(
         coord.update_device_config(dict(coord.device_data))
         assert sub_spy.call_count == 0
 
-    # 3) `async_update_device_prefs` refreshes `_applied_options_snapshot` so `_async_update_listener`
+    # 3) `async_update_device_prefs` refreshes `applied_options_snapshot` so `_async_update_listener`
     # does not trigger a redundant full `async_apply_options()` rebind on non-structural prefs.
     with patch.object(
         coord, "async_apply_options", wraps=coord.async_apply_options
     ) as apply_spy:
         await coord.async_update_device_prefs({"bedtime_active": True})
         await hass.async_block_till_done()
-        assert coord._applied_options_snapshot == coord._capture_options_snapshot()
+        assert coord.prefs.applied_options_snapshot == coord.prefs.capture_options_snapshot()
         assert apply_spy.call_count == 0
 
     # 4) Bound ESPHome entity map caches across repeated lookups and invalidates on registry_rev bump
@@ -1273,11 +1280,11 @@ async def test_coordinator_runtime_write_gating_options_race_and_caches(
         device_id=coord.esphome_device_id,
         unique_id=f"{slug}-timer_list",
     )
-    coord._runtime.last_boot_id = "boot_a"
-    coord.slot_timer_ids.clear()
+    coord.runtime.last_boot_id = "boot_a"
+    coord.prefs.slot_timer_ids.clear()
 
     def _create_timer_rotated(_call: Any) -> dict[str, Any]:
-        coord._runtime.last_boot_id = "boot_b"
+        coord.runtime.last_boot_id = "boot_b"
         return {tl_eid: {"timer_id": "stale_t1"}}
 
     mock_service(
@@ -1296,7 +1303,7 @@ async def test_coordinator_runtime_write_gating_options_race_and_caches(
         delta_sec=0,
         name="Pasta",
     )
-    assert coord.slot_timer_ids == {}
+    assert coord.prefs.slot_timer_ids == {}
 
     # Confirm `slug` sensor identity stayed intact through all checks
     assert hass.states.get(f"sensor.{slug}_timer_ends") is not None

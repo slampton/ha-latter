@@ -17,11 +17,20 @@ from custom_components.latter.services.rpc_dispatcher import LatterRpcDispatcher
 
 def _make_coord(*, active_speaker: str = "media_player.avr", vol_target: str = "") -> SimpleNamespace:
     return SimpleNamespace(
-        active_speaker=active_speaker,
-        get_volume_target_entity=lambda spk: vol_target or spk,
-        get_remote_slots=list,
-        active_remote_slot=1,
-        volume_overrides={},
+        media=SimpleNamespace(
+            active_speaker=active_speaker,
+            get_remote_slots=list,
+            active_remote_slot=1,
+        ),
+        prefs=SimpleNamespace(
+            get_volume_target_entity=lambda spk: vol_target or spk,
+            volume_overrides={},
+        ),
+        domain_cache=SimpleNamespace(
+            get_payload=lambda _dom: None,
+            set_payload=lambda _dom, _val, rev=None: None,
+            clear=lambda *_doms: None,
+        ),
         schedule_persist_runtime_state=MagicMock(),
         async_notify_listeners=MagicMock(),
     )
@@ -298,20 +307,30 @@ async def test_rpc_remote_action_volume_mute_dispatches_all_platforms(
     )
     dispatcher = LatterRpcDispatcher(hass)
     coord = SimpleNamespace(
-        active_speaker="",
-        get_volume_target_entity=lambda spk: spk,
-        get_remote_slots=lambda: [
-            {
-                "name": platform,
-                "remote_entity": remote_ent,
-                "media_player_entity": mp_ent,
-                "area_id": "living_area",
-                "state": "on",
-                "platform": platform,
-            }
-        ],
-        active_remote_slot=1,
-        volume_overrides=dict(overrides),
+        media=SimpleNamespace(
+            active_speaker="",
+            get_remote_slots=lambda: [
+                {
+                    "name": platform,
+                    "remote_entity": remote_ent,
+                    "media_player_entity": mp_ent,
+                    "area_id": "living_area",
+                    "state": "on",
+                    "platform": platform,
+                }
+            ],
+            active_remote_slot=1,
+            remote_session_active=False,
+        ),
+        prefs=SimpleNamespace(
+            get_volume_target_entity=lambda spk: spk,
+            volume_overrides=dict(overrides),
+        ),
+        domain_cache=SimpleNamespace(
+            get_payload=lambda _dom: None,
+            set_payload=lambda _dom, _val, rev=None: None,
+            clear=lambda *_doms: None,
+        ),
         schedule_persist_runtime_state=MagicMock(),
         async_notify_listeners=MagicMock(),
     )

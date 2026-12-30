@@ -13,19 +13,19 @@ import os
 from pathlib import Path
 import re
 import secrets
-import threading
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Final
 
 from PIL import Image
 
+from ..const import DEFAULT_SITE_ID
 from ..media_cache import (
-    WALLPAPER_TRANSCODE_SEMAPHORE,
-    evict_wallpaper_lru_cache,
+    MediaBudgetManager,
     exif_transpose_if_needed,
     flatten_image_to_rgb,
     validate_pil_image_dimensions,
 )
+from ..site_runtime import PhotoLibraryRuntime, get_site_runtime
 from .models import (
     COLLECTION_ID_RE,
     INDEX_FILENAME,
@@ -57,12 +57,16 @@ if TYPE_CHECKING:
 
 _LOGGER = logging.getLogger(__name__)
 
-LIBRARY_LOCK: Final = threading.RLock()
-_PHOTO_LIBRARY_SNAPSHOT: PhotoLibrarySnapshot = PhotoLibrarySnapshot()
-_LOADED_WALLPAPER_ROOT: Path | None = None
 _DEFAULT_FALLBACK_DIM: Final[int] = 960
 _ORIGINAL_JPEG_QUALITY: Final[int] = 92
 _MAX_STEM_LEN: Final[int] = 24
+
+
+def get_photo_library_runtime(
+    hass: HomeAssistant, *, site_id: str = DEFAULT_SITE_ID
+) -> PhotoLibraryRuntime:
+    """Return the Site-scoped `PhotoLibraryRuntime` (lock, snapshot, loaded root)."""
+    return get_site_runtime(hass, site_id).photo_library
 
 
 def originals_dir(root: Path) -> Path:
@@ -290,9 +294,10 @@ def _sweep_stale_temp_files(root: Path) -> None:
                     entry.unlink(missing_ok=True)
 
 
-def _load_photo_library_sync(root: Path) -> PhotoLibrarySnapshot:
-    global _PHOTO_LIBRARY_SNAPSHOT, _LOADED_WALLPAPER_ROOT
-    with LIBRARY_LOCK:
+def _load_photo_library_sync(
+    runtime: PhotoLibraryRuntime, root: Path
+) -> PhotoLibrarySnapshot:
+    with runtime.lock:
         resolved_root = root.resolve()
         _sweep_stale_temp_files(root)
         idx_file = _index_path(root)
@@ -310,24 +315,27 @@ def _load_photo_library_sync(root: Path) -> PhotoLibrarySnapshot:
                 _write_index_atomic(root, snap)
             except OSError as err:
                 _LOGGER.debug("Skipping index write during scan: %s", err)
-        _PHOTO_LIBRARY_SNAPSHOT = snap
-        _LOADED_WALLPAPER_ROOT = resolved_root
+        runtime.snapshot = snap
+        runtime.loaded_root = resolved_root
         return snap
 
 
-def ensure_loaded_locked(root: Path) -> PhotoLibrarySnapshot:
-    """Load `index.json` from disk when the in-memory snapshot doesn't match `root` yet."""
-    if root.resolve() != _LOADED_WALLPAPER_ROOT:
-        return _load_photo_library_sync(root)
-    return _PHOTO_LIBRARY_SNAPSHOT
+def ensure_loaded_locked(
+    runtime: PhotoLibraryRuntime, root: Path
+) -> PhotoLibrarySnapshot:
+    """Load `index.json` from disk when the Site's snapshot doesn't match `root` yet."""
+    if root.resolve() != runtime.loaded_root:
+        return _load_photo_library_sync(runtime, root)
+    return runtime.snapshot
 
 
-def commit_snapshot_locked(root: Path, new_snap: PhotoLibrarySnapshot) -> None:
-    """Atomically write `index.json` and swap `_PHOTO_LIBRARY_SNAPSHOT` under `LIBRARY_LOCK`."""
-    global _PHOTO_LIBRARY_SNAPSHOT, _LOADED_WALLPAPER_ROOT
+def commit_snapshot_locked(
+    runtime: PhotoLibraryRuntime, root: Path, new_snap: PhotoLibrarySnapshot
+) -> None:
+    """Atomically write `index.json` and swap `runtime.snapshot` under `runtime.lock`."""
     _write_index_atomic(root, new_snap)
-    _PHOTO_LIBRARY_SNAPSHOT = new_snap
-    _LOADED_WALLPAPER_ROOT = root.resolve()
+    runtime.snapshot = new_snap
+    runtime.loaded_root = root.resolve()
 
 
 def _encode_opened_original_image(img: Image.Image) -> tuple[bytes, int, int]:
@@ -353,20 +361,26 @@ def _encode_opened_original_image(img: Image.Image) -> tuple[bytes, int, int]:
     return out.getvalue(), w, h
 
 
-def encode_original_jpeg(raw_bytes: bytes) -> tuple[bytes, int, int]:
+def encode_original_jpeg(
+    raw_bytes: bytes, *, budget: MediaBudgetManager | None = None
+) -> tuple[bytes, int, int]:
     """Decode, EXIF-transpose, downscale to `<= 1600 px` long edge, and encode Baseline JPEG outside lock."""
-    with WALLPAPER_TRANSCODE_SEMAPHORE, Image.open(io.BytesIO(raw_bytes)) as img:
+    gate = budget.acquire_pillow_sync() if budget is not None else contextlib.nullcontext()
+    with gate, Image.open(io.BytesIO(raw_bytes)) as img:
         return _encode_opened_original_image(img)
 
 
-def encode_original_jpeg_file(file_path: Path) -> tuple[bytes, int, int]:
+def encode_original_jpeg_file(
+    file_path: Path, *, budget: MediaBudgetManager | None = None
+) -> tuple[bytes, int, int]:
     """Decode a photo from disk without buffering its raw bytes in RAM and encode Baseline JPEG."""
-    with WALLPAPER_TRANSCODE_SEMAPHORE, Image.open(file_path) as img:
+    gate = budget.acquire_pillow_sync() if budget is not None else contextlib.nullcontext()
+    with gate, Image.open(file_path) as img:
         return _encode_opened_original_image(img)
 
 
 def mint_unique_photo_id(stem_source: str, existing: Mapping[str, Any]) -> tuple[str, str]:
-    """Generate a unique `(photo_id, filename)` pair under `LIBRARY_LOCK`."""
+    """Generate a unique `(photo_id, filename)` pair under `PhotoLibraryRuntime.lock`."""
     stem = re.sub(r"[^a-z0-9_]+", "_", Path(stem_source or "photo").stem.lower()).strip("_")[
         :_MAX_STEM_LEN
     ]
@@ -392,33 +406,45 @@ def collection_counts(snap: PhotoLibrarySnapshot) -> dict[str, int]:
     return counts
 
 
-def get_photo_library_snapshot() -> PhotoLibrarySnapshot:
-    """Return the current immutable `PhotoLibrarySnapshot`."""
-    return _PHOTO_LIBRARY_SNAPSHOT
+def get_photo_library_snapshot(
+    hass: HomeAssistant, *, site_id: str = DEFAULT_SITE_ID
+) -> PhotoLibrarySnapshot:
+    """Return the Site's current immutable `PhotoLibrarySnapshot`."""
+    return get_photo_library_runtime(hass, site_id=site_id).snapshot
 
 
-def wallpaper_snapshot_token() -> int:
-    """Return an O(1) identity token for the current immutable photo library snapshot."""
-    return id(_PHOTO_LIBRARY_SNAPSHOT)
+def wallpaper_snapshot_token(
+    hass: HomeAssistant, *, site_id: str = DEFAULT_SITE_ID
+) -> int:
+    """Return an O(1) identity token for the Site's current immutable photo library snapshot."""
+    return get_photo_library_runtime(hass, site_id=site_id).token
 
 
-async def async_refresh_wallpaper_cache(hass: HomeAssistant) -> PhotoLibrarySnapshot:
-    """Populate the immutable Photo Library snapshot via awaited executor load."""
+async def async_refresh_wallpaper_cache(
+    hass: HomeAssistant, *, site_id: str = DEFAULT_SITE_ID
+) -> PhotoLibrarySnapshot:
+    """Populate the Site's immutable Photo Library snapshot via awaited executor load."""
+    runtime = get_photo_library_runtime(hass, site_id=site_id)
     snap: PhotoLibrarySnapshot = await hass.async_add_executor_job(
-        _load_photo_library_sync, get_wallpaper_root(hass)
+        _load_photo_library_sync, runtime, get_wallpaper_root(hass)
     )
     return snap
 
 
-def get_photo_crop(source_id: str) -> PhotoCrop:
+def get_photo_crop(
+    hass: HomeAssistant, source_id: str, *, site_id: str = DEFAULT_SITE_ID
+) -> PhotoCrop:
     """Return the stored `PhotoCrop` for `source_id`, or default centered `PhotoCrop()`."""
-    rec = _PHOTO_LIBRARY_SNAPSHOT.photos.get(str(source_id or "").strip())
+    snap = get_photo_library_snapshot(hass, site_id=site_id)
+    rec = snap.photos.get(str(source_id or "").strip())
     return rec.crop if rec is not None else PhotoCrop()
 
 
-def get_photo_crop_hash(source_id: str) -> str:
+def get_photo_crop_hash(
+    hass: HomeAssistant, source_id: str, *, site_id: str = DEFAULT_SITE_ID
+) -> str:
     """Return a short cache-bust hash reflecting the photo's current non-destructive crop."""
-    return get_photo_crop(source_id).crop_hash()
+    return get_photo_crop(hass, source_id, site_id=site_id).crop_hash()
 
 
 def create_collection(hass: HomeAssistant, name: str) -> dict[str, Any]:
@@ -427,8 +453,9 @@ def create_collection(hass: HomeAssistant, name: str) -> dict[str, Any]:
     if not clean_name:
         raise ValueError("Collection name is required")
     root = get_wallpaper_root(hass)
-    with LIBRARY_LOCK:
-        snap = ensure_loaded_locked(root)
+    runtime = get_photo_library_runtime(hass)
+    with runtime.lock:
+        snap = ensure_loaded_locked(runtime, root)
         if len(snap.collections) >= MAX_COLLECTIONS:
             raise ValueError(f"At most {MAX_COLLECTIONS} collections are supported")
         low_name = clean_name.lower()
@@ -445,7 +472,7 @@ def create_collection(hass: HomeAssistant, name: str) -> dict[str, Any]:
             photo_order=snap.photo_order,
             preset_collections=snap.preset_collections,
         )
-        commit_snapshot_locked(root, new_snap)
+        commit_snapshot_locked(runtime, root, new_snap)
         return {"id": rec.id, "name": rec.name, "count": 0}
 
 
@@ -456,8 +483,9 @@ def rename_collection(hass: HomeAssistant, collection_id: str, name: str) -> dic
     if not clean_name:
         raise ValueError("Collection name is required")
     root = get_wallpaper_root(hass)
-    with LIBRARY_LOCK:
-        snap = ensure_loaded_locked(root)
+    runtime = get_photo_library_runtime(hass)
+    with runtime.lock:
+        snap = ensure_loaded_locked(runtime, root)
         existing_col = next((c for c in snap.collections if c.id == cid), None)
         if existing_col is None:
             raise ValueError(f"Unknown collection '{cid}'")
@@ -476,7 +504,7 @@ def rename_collection(hass: HomeAssistant, collection_id: str, name: str) -> dic
             photo_order=snap.photo_order,
             preset_collections=snap.preset_collections,
         )
-        commit_snapshot_locked(root, new_snap)
+        commit_snapshot_locked(runtime, root, new_snap)
         return {"id": cid, "name": clean_name, "count": collection_counts(new_snap).get(cid, 0)}
 
 
@@ -500,8 +528,9 @@ def delete_collection(hass: HomeAssistant, collection_id: str) -> bool:
     """Delete a collection and remove its tag from every photo and preset."""
     cid = str(collection_id or "").strip()
     root = get_wallpaper_root(hass)
-    with LIBRARY_LOCK:
-        snap = ensure_loaded_locked(root)
+    runtime = get_photo_library_runtime(hass)
+    with runtime.lock:
+        snap = ensure_loaded_locked(runtime, root)
         if not any(c.id == cid for c in snap.collections):
             return False
         new_cols = tuple(c for c in snap.collections if c.id != cid)
@@ -524,7 +553,7 @@ def delete_collection(hass: HomeAssistant, collection_id: str) -> bool:
             photo_order=snap.photo_order,
             preset_collections=MappingProxyType(new_pcols),
         )
-        commit_snapshot_locked(root, new_snap)
+        commit_snapshot_locked(runtime, root, new_snap)
         return True
 
 
@@ -554,9 +583,11 @@ def update_photo_metadata(
     """Update a photo's name, non-destructive crop, or collections (presets support collections only)."""
     pid = str(photo_id or "").strip()
     root = get_wallpaper_root(hass)
+    site = get_site_runtime(hass)
+    runtime = site.photo_library
     crop_changed = False
-    with LIBRARY_LOCK:
-        snap = ensure_loaded_locked(root)
+    with runtime.lock:
+        snap = ensure_loaded_locked(runtime, root)
         valid_col_ids = {c.id for c in snap.collections}
         cleaned_cols = (
             _clean_collection_tag_list(collections, valid_col_ids)
@@ -575,6 +606,7 @@ def update_photo_metadata(
                 else:
                     new_pcols.pop(pid, None)
                 commit_snapshot_locked(
+                    runtime,
                     root,
                     PhotoLibrarySnapshot(
                         snap.collections, snap.photos, snap.photo_order, MappingProxyType(new_pcols)
@@ -619,6 +651,7 @@ def update_photo_metadata(
         if updated_rec != rec:
             new_photos = {**snap.photos, pid: updated_rec}
             commit_snapshot_locked(
+                runtime,
                 root,
                 PhotoLibrarySnapshot(
                     snap.collections, MappingProxyType(new_photos), snap.photo_order, snap.preset_collections
@@ -626,7 +659,7 @@ def update_photo_metadata(
             )
 
     if crop_changed:
-        evict_wallpaper_lru_cache(pid)
+        site.image_cache.evict_wallpaper(pid)
     return {
         "id": updated_rec.id,
         "name": updated_rec.name,
@@ -690,6 +723,8 @@ def bulk_update_photos(
 ) -> dict[str, Any]:
     """Batch-assign/remove a collection or batch-delete custom photos in one atomic index write."""
     root = get_wallpaper_root(hass)
+    site = get_site_runtime(hass)
+    runtime = site.photo_library
     target_ids = list(dict.fromkeys(str(p or "").strip() for p in (photo_ids or ()) if str(p or "").strip()))
     if not target_ids:
         return {"updated": 0, "deleted_ids": []}
@@ -697,8 +732,8 @@ def bulk_update_photos(
     deleted_ids: list[str] = []
     paths_to_unlink: list[Path] = []
     updated_count = 0
-    with LIBRARY_LOCK:
-        snap = ensure_loaded_locked(root)
+    with runtime.lock:
+        snap = ensure_loaded_locked(runtime, root)
         valid_col_ids = {c.id for c in snap.collections}
         add_cid = str(add_collection or "").strip()
         rem_cid = str(remove_collection or "").strip()
@@ -732,6 +767,7 @@ def bulk_update_photos(
                 with contextlib.suppress(OSError):
                     p_unlink.unlink(missing_ok=True)
             commit_snapshot_locked(
+                runtime,
                 root,
                 PhotoLibrarySnapshot(
                     snap.collections,
@@ -742,7 +778,7 @@ def bulk_update_photos(
             )
 
     for pid in deleted_ids:
-        evict_wallpaper_lru_cache(pid)
+        site.image_cache.evict_wallpaper(pid)
     return {"updated": updated_count, "deleted_ids": deleted_ids}
 
 
@@ -776,9 +812,11 @@ def _commit_encoded_upload(
     root = get_wallpaper_root(hass)
     orig_dir = originals_dir(root)
     orig_dir.mkdir(parents=True, exist_ok=True)
+    site = get_site_runtime(hass)
+    runtime = site.photo_library
 
-    with LIBRARY_LOCK:
-        snap = ensure_loaded_locked(root)
+    with runtime.lock:
+        snap = ensure_loaded_locked(runtime, root)
         if len(snap.photos) >= MAX_LIBRARY_PHOTOS:
             raise ValueError(
                 f"Photo library is full (maximum {MAX_LIBRARY_PHOTOS} photos)"
@@ -811,6 +849,7 @@ def _commit_encoded_upload(
         )
         try:
             commit_snapshot_locked(
+                runtime,
                 root,
                 PhotoLibrarySnapshot(
                     snap.collections,
@@ -824,7 +863,7 @@ def _commit_encoded_upload(
                 dest_path.unlink(missing_ok=True)
             raise
 
-    evict_wallpaper_lru_cache(photo_id)
+    site.image_cache.evict_wallpaper(photo_id)
     return {
         "id": rec.id,
         "filename": rec.filename,
@@ -868,7 +907,9 @@ def save_uploaded_photo_file(
     if size_bytes > MAX_WALLPAPER_UPLOAD_BYTES:
         raise ValueError("Photo upload exceeds 15 MB limit")
     content_sha256 = _sha256_file_stream(file_path)
-    encoded = encode_original_jpeg_file(file_path)
+    encoded = encode_original_jpeg_file(
+        file_path, budget=get_site_runtime(hass).media_budget
+    )
     return _commit_encoded_upload(
         hass,
         filename,
@@ -904,7 +945,9 @@ def save_uploaded_photo_bytes(
         raise ValueError("Photo upload exceeds 15 MB limit")
 
     content_sha256 = hashlib.sha256(raw_bytes).hexdigest()
-    encoded = encode_original_jpeg(raw_bytes)
+    encoded = encode_original_jpeg(
+        raw_bytes, budget=get_site_runtime(hass).media_budget
+    )
     return _commit_encoded_upload(
         hass,
         filename,
@@ -921,10 +964,17 @@ def save_uploaded_photo_bytes(
 
 
 def export_photo_library_metadata(
+    hass: HomeAssistant,
     snapshot: PhotoLibrarySnapshot | None = None,
+    *,
+    site_id: str = DEFAULT_SITE_ID,
 ) -> dict[str, Any]:
     """Export collections, photo names/crops/tags, and preset collection tags for System backups."""
-    snap = snapshot if snapshot is not None else _PHOTO_LIBRARY_SNAPSHOT
+    snap = (
+        snapshot
+        if snapshot is not None
+        else get_photo_library_snapshot(hass, site_id=site_id)
+    )
     return {
         "photo_collections": [c.as_dict() for c in snap.collections],
         "photo_metadata": {
@@ -1001,10 +1051,12 @@ def restore_photo_library_metadata(
 ) -> None:
     """Restore collections and photo/preset metadata onto existing library originals (executor)."""
     root = get_wallpaper_root(hass)
+    site = get_site_runtime(hass)
+    runtime = site.photo_library
     evict_ids: list[str] = []
 
-    with LIBRARY_LOCK:
-        snap = ensure_loaded_locked(root)
+    with runtime.lock:
+        snap = ensure_loaded_locked(runtime, root)
         if isinstance(collections_in, list):
             new_cols_list, valid_col_ids, _ = _parse_raw_collections(collections_in)
         else:
@@ -1024,6 +1076,7 @@ def restore_photo_library_metadata(
             }
 
         commit_snapshot_locked(
+            runtime,
             root,
             PhotoLibrarySnapshot(
                 collections=tuple(new_cols_list),
@@ -1034,4 +1087,4 @@ def restore_photo_library_metadata(
         )
 
     for pid in evict_ids:
-        evict_wallpaper_lru_cache(pid)
+        site.image_cache.evict_wallpaper(pid)

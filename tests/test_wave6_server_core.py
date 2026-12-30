@@ -67,7 +67,7 @@ from custom_components.latter.services.rpc_slots import (
     async_execute_calendar_create_event,
     async_execute_intercom_broadcast,
 )
-from custom_components.latter.studio.system_commands import _cmd_test_doorbell_speaker
+from custom_components.latter.studio.domains.intercom import _cmd_test_doorbell_speaker
 from custom_components.latter.wallpapers.models import MAX_LIBRARY_PHOTOS
 from custom_components.latter.wallpapers.store import save_uploaded_photo_bytes
 from tests.helpers.ha_setup import add_mock_entry, ensure_area, mock_service
@@ -172,15 +172,16 @@ def test_ffmpeg_cli_hardening_and_lru_cache_put() -> None:
     assert "-timeout" in audio_cmd
     assert "-rw_timeout" not in audio_cmd
 
-    # cache_put must refresh LRU recency on overwrite
+    # ImageCacheStore.put must refresh LRU recency on overwrite
+    store = media_cache_mod.ImageCacheStore()
     bucket: OrderedDict[Any, bytes] = OrderedDict()
     k1 = ("k1", 64, 64, False, 1.0)
     k2 = ("k2", 64, 64, False, 1.0)
     k3 = ("k3", 64, 64, False, 1.0)
-    media_cache_mod.cache_put(bucket, k1, b"v1", 2)
-    media_cache_mod.cache_put(bucket, k2, b"v2", 2)
-    media_cache_mod.cache_put(bucket, k1, b"v1b", 2)
-    media_cache_mod.cache_put(bucket, k3, b"v3", 2)
+    store.put(bucket, k1, b"v1", 2)
+    store.put(bucket, k2, b"v2", 2)
+    store.put(bucket, k1, b"v1b", 2)
+    store.put(bucket, k3, b"v3", 2)
     assert k1 in bucket
     assert k2 not in bucket
     assert k3 in bucket
@@ -290,17 +291,17 @@ async def test_ble_away_wifi_online_stays_home_unassigned_and_media_handoff_dwel
         },
     )
     # 1. Wi-Fi online + BLE away => Home, Area Unassigned
-    if coord.ble_tracker is not None:
-        coord.ble_tracker.is_away = True
-        coord.ble_tracker.current_area_id = None
+    if coord.presence.ble_tracker is not None:
+        coord.presence.ble_tracker.is_away = True
+        coord.presence.ble_tracker.current_area_id = None
     assert coord.is_device_away() is False
     area_name, attrs = coord.get_current_area_and_distance()
     assert area_name == "Unassigned"
     assert attrs["is_home"] is True
 
     # Reset BLE away
-    if coord.ble_tracker is not None:
-        coord.ble_tracker.is_away = False
+    if coord.presence.ble_tracker is not None:
+        coord.presence.ble_tracker.is_away = False
 
     # 2. BLE-driven media handoff dwells while playing on external speaker
     ensure_area(hass, "Kitchen", area_id="kitchen")
@@ -325,17 +326,17 @@ async def test_ble_away_wifi_online_stays_home_unassigned_and_media_handoff_dwel
     hass.states.async_set("media_player.kitchen_speaker", STATE_IDLE)
     await hass.async_block_till_done()
     coord.async_set_active_speaker("media_player.office_speaker", transfer_queue=False)
-    assert coord.active_speaker == "media_player.office_speaker"
+    assert coord.media.active_speaker == "media_player.office_speaker"
 
     coord.async_set_active_area("kitchen", sync_device_registry=True, ble_driven=True)
     # Must NOT immediately hijack playing speaker before dwell completes
-    assert coord.active_speaker == "media_player.office_speaker"
-    assert coord._unsub_media_handoff_dwell is not None
+    assert coord.media.active_speaker == "media_player.office_speaker"
+    assert coord.presence._unsub_media_handoff_dwell is not None
 
     # Returning to office cancels pending handoff dwell
     coord.async_set_active_area("living_room", sync_device_registry=True, ble_driven=True)
-    assert coord.active_speaker == "media_player.office_speaker"
-    assert coord._unsub_media_handoff_dwell is None
+    assert coord.media.active_speaker == "media_player.office_speaker"
+    assert coord.presence._unsub_media_handoff_dwell is None
 
     assert await hass.config_entries.async_unload(entry.entry_id) is True
 
@@ -427,7 +428,7 @@ async def test_favorite_rollback_lyrics_singleflight_and_dynamic_bio_format(
         await coord.async_execute_media_command(
             "favorite_toggle", speaker="media_player.office_speaker"
         )
-    assert coord.media_favorite_overrides == {}
+    assert coord.media.favorite_overrides == {}
 
     # Lyrics singleflight deduplicates concurrent misses
     lyrics_mod.clear_lyrics_cache()
@@ -502,14 +503,14 @@ async def test_doorbell_listen_rollback_remotes_power_and_calendar_iso(
 
     # 1. Missing play_media service rolls doorbell_talk_state back from listening -> idle
     hass.services.async_remove("media_player", "play_media")
-    coord.doorbell_saved_speaker_vol = ("media_player.door", 0.35)
+    coord.intercom.doorbell_saved_speaker_vol = ("media_player.door", 0.35)
     vol_calls: list[dict[str, Any]] = []
     mock_service(hass, "media_player", "volume_set", lambda c: vol_calls.append(dict(c.data)))
     await doorbell_mod._async_start_camera_audio_listen(
         hass, coord, coord.local_speaker, "camera.front_door"
     )
-    assert coord.doorbell_talk_state == "idle"
-    assert coord.doorbell_saved_speaker_vol is None
+    assert coord.intercom.doorbell_talk_state == "idle"
+    assert coord.intercom.doorbell_saved_speaker_vol is None
     assert any(c.get("volume_level") == 0.35 for c in vol_calls)
 
     # 2. Studio quick-reply propagates HomeAssistantError
@@ -560,7 +561,7 @@ async def test_doorbell_listen_rollback_remotes_power_and_calendar_iso(
     end_dt = start_dt + timedelta(hours=1)
     with (
         patch.object(coord, "async_refresh_calendar_agenda", AsyncMock()),
-        patch.object(coord, "async_push_calendar_window", AsyncMock()),
+        patch.object(coord.transport, "async_push_calendar_window", AsyncMock()),
     ):
         await async_execute_calendar_create_event(
             hass,

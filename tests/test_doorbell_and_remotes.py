@@ -333,30 +333,30 @@ async def test_doorbell_intercom_talk_reply_restore_and_task_fallbacks(
             noise_reduction="strong",
         )
         assert info_idx["camera_entity"] == "camera.side_gate"
-        assert coord.active_carousel_camera == "camera.side_gate"
-        assert coord.doorbell_noise_reduction == "strong"
-        assert coord.doorbell_talk_state == "listening"
+        assert coord.intercom.active_carousel_camera == "camera.side_gate"
+        assert coord.intercom.doorbell_noise_reduction == "strong"
+        assert coord.intercom.doorbell_talk_state == "listening"
 
         bad_index: Any = "not_a_number"
         info_bad = await async_execute_doorbell_intercom(
             hass, coord, action="listen_stop", camera_index=bad_index
         )
         assert info_bad["camera_entity"] == "camera.side_gate"
-        assert coord.doorbell_talk_state == "idle"
+        assert coord.intercom.doorbell_talk_state == "idle"
 
         # `listen_start` -> `listen_stop` with explicit camera_entity
         await async_execute_doorbell_intercom(
             hass, coord, action="listen_start", camera_entity="camera.front_door"
         )
-        assert coord.doorbell_talk_state == "listening"
+        assert coord.intercom.doorbell_talk_state == "listening"
         await async_execute_doorbell_intercom(hass, coord, action="listen_stop")
-        assert coord.doorbell_talk_state == "idle"
+        assert coord.intercom.doorbell_talk_state == "idle"
 
         # `_async_start_camera_audio_listen` early return when no cameras configured
         get_global_config(hass)[CONF_CAMERA_ENTITIES] = []
-        coord.active_carousel_camera = ""
+        coord.intercom.active_carousel_camera = ""
         await async_execute_doorbell_intercom(hass, coord, action="listen_start")
-        assert coord.doorbell_talk_state == "idle"
+        assert coord.intercom.doorbell_talk_state == "idle"
 
         # Restore cameras and trigger `media_player.play_media` ServiceNotFound exception path
         get_global_config(hass)[CONF_CAMERA_ENTITIES] = [
@@ -370,7 +370,7 @@ async def test_doorbell_intercom_talk_reply_restore_and_task_fallbacks(
                 hass, coord, action="listen_start", camera_entity="camera.front_door"
             )
             # Failed play_media rolls doorbell_talk_state back to idle instead of stranding listening ([A-18])
-            assert coord.doorbell_talk_state == "idle"
+            assert coord.intercom.doorbell_talk_state == "idle"
         finally:
             mock_service(
                 hass,
@@ -412,7 +412,7 @@ async def test_doorbell_intercom_talk_reply_restore_and_task_fallbacks(
             await async_execute_doorbell_intercom(
                 hass, coord, action="listen_start", camera_entity="camera.front_door"
             )
-            assert coord.doorbell_talk_state == "listening"
+            assert coord.intercom.doorbell_talk_state == "listening"
             await async_execute_doorbell_intercom(
                 hass,
                 coord,
@@ -420,8 +420,8 @@ async def test_doorbell_intercom_talk_reply_restore_and_task_fallbacks(
                 camera_entity="camera.front_door",
                 message="Coming now",
             )
-            assert coord.doorbell_talk_state == "talking"
-            assert coord.doorbell_reply_resume_listen is True
+            assert coord.intercom.doorbell_talk_state == "talking"
+            assert coord.intercom.doorbell_reply_resume_listen is True
             assert vol_calls == [
                 {"entity_id": "media_player.front_door_spk", "volume_level": 0.80}
             ]
@@ -429,7 +429,7 @@ async def test_doorbell_intercom_talk_reply_restore_and_task_fallbacks(
             assert tts_calls[0]["message"] == "... Coming now"
             assert tts_calls[0]["media_player_entity_id"] == ["media_player.front_door_spk"]
 
-            first_task = coord.doorbell_reply_task
+            first_task = coord.intercom.doorbell_reply_task
             assert first_task is not None
             await orig_sleep(0)
             assert not first_task.done()
@@ -448,21 +448,21 @@ async def test_doorbell_intercom_talk_reply_restore_and_task_fallbacks(
             )
             await orig_sleep(0)
             assert first_task.cancelled()
-            assert coord.doorbell_reply_resume_listen is True
+            assert coord.intercom.doorbell_reply_resume_listen is True
 
             # Release gate -> `_post_reply_restore` restores door speaker volume (0.12) & resumes listen_start
-            second_task = coord.doorbell_reply_task
+            second_task = coord.intercom.doorbell_reply_task
             assert second_task is not None
             reply_gate.set()
             await second_task
-            assert coord.doorbell_talk_state == "listening"
-            assert coord.doorbell_saved_speaker_vol is None
+            assert coord.intercom.doorbell_talk_state == "listening"
+            assert coord.intercom.doorbell_saved_speaker_vol is None
             assert {"entity_id": "media_player.front_door_spk", "volume_level": 0.12} in vol_calls
             assert len(play_calls) >= 1
 
             # Stop listening, then talk while idle -> `_post_reply_restore` returns to idle
             await async_execute_doorbell_intercom(hass, coord, action="listen_stop")
-            assert coord.doorbell_talk_state == "idle"
+            assert coord.intercom.doorbell_talk_state == "idle"
             mock_service(
                 hass,
                 "tts",
@@ -476,10 +476,10 @@ async def test_doorbell_intercom_talk_reply_restore_and_task_fallbacks(
                 camera_entity="camera.front_door",
                 message="Thank you",
             )
-            idle_restore_task = coord.doorbell_reply_task
+            idle_restore_task = coord.intercom.doorbell_reply_task
             assert idle_restore_task is not None
             await idle_restore_task
-            assert coord.doorbell_talk_state == "idle"
+            assert coord.intercom.doorbell_talk_state == "idle"
 
             # `_post_reply_restore` exits early when talk_state changed away from "talking"
             reply_gate.clear()
@@ -490,17 +490,17 @@ async def test_doorbell_intercom_talk_reply_restore_and_task_fallbacks(
                 camera_entity="camera.front_door",
                 message="Hold on",
             )
-            abort_task = coord.doorbell_reply_task
+            abort_task = coord.intercom.doorbell_reply_task
             assert abort_task is not None
             await orig_sleep(0)
-            coord.doorbell_talk_state = "idle"
+            coord.intercom.doorbell_talk_state = "idle"
             reply_gate.set()
             await abort_task
-            assert coord.doorbell_talk_state == "idle"
-            assert coord.doorbell_saved_speaker_vol == ("media_player.front_door_spk", 0.12)
+            assert coord.intercom.doorbell_talk_state == "idle"
+            assert coord.intercom.doorbell_saved_speaker_vol == ("media_player.front_door_spk", 0.12)
             vol_calls.clear()
             await doorbell_mod.async_reset_doorbell_session(hass, coord)
-            assert coord.doorbell_saved_speaker_vol is None
+            assert coord.intercom.doorbell_saved_speaker_vol is None
             assert vol_calls == [{"entity_id": "media_player.front_door_spk", "volume_level": 0.12}]
     finally:
         assert await hass.config_entries.async_unload(entry.entry_id) is True
@@ -515,7 +515,7 @@ async def test_doorbell_ring_listener_ble_tag_cooldown_invalid_and_push_error(
         # BLE tag coordinator returns early without binding ring listeners
         tag_coord = sys_obj.coordinators["sub_tag"]
         bind_coordinator_doorbell_listener(tag_coord)
-        assert tag_coord.doorbell_ring_map == {}
+        assert tag_coord.intercom.doorbell_ring_map == {}
 
         # Register porch (`event.` ring) and side (`binary_sensor.` ring) cameras
         porch_dev = register_device(
@@ -573,7 +573,7 @@ async def test_doorbell_ring_listener_ble_tag_cooldown_invalid_and_push_error(
         hass.states.async_set("binary_sensor.side_door_ring", "off")
 
         bind_coordinator_doorbell_listener(coord)
-        assert coord.doorbell_ring_map == {
+        assert coord.intercom.doorbell_ring_map == {
             "event.porch_door_ring": "camera.porch_door",
             "binary_sensor.side_door_ring": "camera.side_door",
         }
@@ -582,7 +582,7 @@ async def test_doorbell_ring_listener_ble_tag_cooldown_invalid_and_push_error(
         stale_ts = (dt_util.utcnow() - timedelta(minutes=5)).isoformat()
         hass.states.async_set("event.porch_door_ring", stale_ts)
         await hass.async_block_till_done()
-        assert coord.alert_id == 0
+        assert coord.intercom.alert_id == 0
 
         # Failing ESPHome popup service triggers debug error handler cleanly
         notify_attempts: list[dict[str, Any]] = []
@@ -604,8 +604,8 @@ async def test_doorbell_ring_listener_ble_tag_cooldown_invalid_and_push_error(
         if coord._background_tasks:
             await asyncio.gather(*list(coord._background_tasks), return_exceptions=True)
 
-        assert coord.alert_id == 1
-        assert coord.alert_camera_entity == "camera.porch_door"
+        assert coord.intercom.alert_id == 1
+        assert coord.intercom.alert_camera_entity == "camera.porch_door"
         assert len(notify_attempts) == 1
         assert notify_attempts[0]["priority"] == "critical"
 
@@ -613,14 +613,14 @@ async def test_doorbell_ring_listener_ble_tag_cooldown_invalid_and_push_error(
         fresh_ts_2 = (dt_util.utcnow() + timedelta(milliseconds=50)).isoformat()
         hass.states.async_set("event.porch_door_ring", fresh_ts_2)
         await hass.async_block_till_done()
-        assert coord.alert_id == 1
+        assert coord.intercom.alert_id == 1
 
         # Ring arriving after camera config & ring map cleared returns cleanly without dispatching
         get_global_config(hass)[CONF_CAMERA_ENTITIES] = []
-        coord.set_doorbell_ring_map({})
+        coord.intercom.set_doorbell_ring_map({})
         hass.states.async_set("binary_sensor.side_door_ring", "on")
         await hass.async_block_till_done()
-        assert coord.alert_id == 1
+        assert coord.intercom.alert_id == 1
     finally:
         assert await hass.config_entries.async_unload(entry.entry_id) is True
 
@@ -940,9 +940,9 @@ async def test_remotes_dispatch_media_volume_denon_webos_and_guards(
 
         # 3) `select_slot`, empty action, and `long_press` with blank command return early
         await async_execute_remote_action(hass, coord, slot=2, action="select_slot")
-        assert coord.active_remote_slot == 2
+        assert coord.media.active_remote_slot == 2
         await async_execute_remote_action(hass, coord, slot=1, action="")
-        assert coord.active_remote_slot == 1
+        assert coord.media.active_remote_slot == 1
         await async_execute_remote_action(hass, coord, slot=1, action="long_press", command="")
         await hass.async_block_till_done()
         assert calls_log == []
@@ -1098,23 +1098,23 @@ async def test_active_remote_session_pins_area_across_screen_off_drift_and_wake(
 
         # 1. User in Living Room selects slot 2 (LG TV) and opens PageId::REMOTE
         coord.async_set_active_area(living.id, sync_device_registry=False)
-        coord.active_remote_slot = 2
-        coord.apply_display_state(0, 80, False, remote_active="1")
-        assert coord.remote_session_active is True
-        assert coord.remote_session_area_id == living.id
+        coord.media.active_remote_slot = 2
+        coord.prefs.apply_display_state(0, 80, False, remote_active="1")
+        assert coord.media.remote_session_active is True
+        assert coord.media.remote_session_area_id == living.id
 
         # 2. Screen turns off -> BLE standby burst drifts to Office (no Remote Group) -> tap to wake
-        coord.apply_display_state(2, 80, False, remote_active="1")
+        coord.prefs.apply_display_state(2, 80, False, remote_active="1")
         coord.async_set_active_area(office.id, sync_device_registry=False, ble_driven=True)
-        coord.apply_display_state(0, 80, False, remote_active="1")
+        coord.prefs.apply_display_state(0, 80, False, remote_active="1")
         await hass.async_block_till_done()
 
-        assert coord.active_area_id == office.id
-        assert coord.get_effective_remote_entities_for_device() == [
+        assert coord.presence.active_area_id == office.id
+        assert coord.media.get_effective_remote_entities() == [
             "remote.shield_tv",
             "media_player.lg_tv",
         ]
-        assert coord.active_remote_slot == 2
+        assert coord.media.active_remote_slot == 2
         coord.invalidate_domains("remote_catalog", "remote_live")
         _, wake_attrs = build_remote_live_payload(coord)
         assert wake_attrs["configured_count"] == 2
@@ -1129,44 +1129,31 @@ async def test_active_remote_session_pins_area_across_screen_off_drift_and_wake(
         ]
 
         # 3. Manual Area switch from Garage -> Living Room -> Remote -> snapback to Garage stays pinned
-        coord.apply_display_state(0, 80, False, remote_active="0")
+        coord.prefs.apply_display_state(0, 80, False, remote_active="0")
         coord.async_set_active_area(garage.id, sync_device_registry=False)
-        assert coord.get_effective_remote_entities_for_device() == []
+        assert coord.media.get_effective_remote_entities() == []
         coord.async_set_active_area(living.id, sync_device_registry=False)
-        coord.apply_display_state(0, 80, False, remote_active="1")
+        coord.prefs.apply_display_state(0, 80, False, remote_active="1")
         coord.async_set_active_area(garage.id, sync_device_registry=False, ble_driven=True)
-        assert coord.get_effective_remote_entities_for_device() == [
+        assert coord.media.get_effective_remote_entities() == [
             "remote.shield_tv",
             "media_player.lg_tv",
         ]
 
         # 4. Walking into Bedroom (which has its own Remote Group) switches live & advances pin
         coord.async_set_active_area(bedroom.id, sync_device_registry=False, ble_driven=True)
-        assert coord.get_effective_remote_entities_for_device() == ["remote.bedroom_tv"]
-        assert coord.remote_session_area_id == bedroom.id
-        assert coord.active_remote_slot == 1
+        assert coord.media.get_effective_remote_entities() == ["remote.bedroom_tv"]
+        assert coord.media.remote_session_area_id == bedroom.id
+        assert coord.media.active_remote_slot == 1
 
         # 5. Runtime store persistence round-trip preserves active session across HA restart
-        snap = build_persisted_snapshot(
-            coord,
-            runtime=coord._runtime,
-            persisted_media_position=0.0,
-            entered_hibernate=False,
-            matched_ble_addresses=[],
-        )
+        snap = build_persisted_snapshot(coord)
         assert snap["remote_session_active"] is True
         assert snap["remote_session_area_id"] == bedroom.id
-        coord.restore_remote_session_state(False, "")
-        apply_stored_runtime(
-            coord,
-            snap,
-            runtime=coord._runtime,
-            set_persisted_media_position=lambda _v: None,
-            set_entered_hibernate=lambda _v: None,
-            set_matched_ble_addresses=lambda _v: None,
-        )
-        assert coord.remote_session_active is True
-        assert coord.remote_session_area_id == bedroom.id
+        coord.media.restore_remote_session_state(False, "")
+        apply_stored_runtime(coord, snap)
+        assert coord.media.remote_session_active is True
+        assert coord.media.remote_session_area_id == bedroom.id
 
         # 6. Studio deletes Bedroom group while on PageId::REMOTE -> empty payload + session_active=True
         global_cfg[CONF_REMOTE_GROUPS] = [
@@ -1186,13 +1173,13 @@ async def test_active_remote_session_pins_area_across_screen_off_drift_and_wake(
 
         # 7. Leaving PageId::REMOTE in Office clears pin -> Home Dock hides Remote
         coord.async_set_active_area(living.id, sync_device_registry=False)
-        coord.apply_display_state(0, 80, False, remote_active="1")
+        coord.prefs.apply_display_state(0, 80, False, remote_active="1")
         coord.async_set_active_area(office.id, sync_device_registry=False, ble_driven=True)
-        assert len(coord.get_effective_remote_entities_for_device()) == 2
-        coord.apply_display_state(0, 80, False, remote_active="0")
-        assert coord.remote_session_active is False
-        assert coord.remote_session_area_id == ""
-        assert coord.get_effective_remote_entities_for_device() == []
+        assert len(coord.media.get_effective_remote_entities()) == 2
+        coord.prefs.apply_display_state(0, 80, False, remote_active="0")
+        assert coord.media.remote_session_active is False
+        assert coord.media.remote_session_area_id == ""
+        assert coord.media.get_effective_remote_entities() == []
         coord.invalidate_domains("remote_catalog", "remote_live")
         _, exit_attrs = build_remote_live_payload(coord)
         assert exit_attrs["configured_count"] == 0
@@ -1200,10 +1187,10 @@ async def test_active_remote_session_pins_area_across_screen_off_drift_and_wake(
 
         # 8. Device reboot (`device_hello` with new boot_id) clears active remote session
         coord.async_set_active_area(living.id, sync_device_registry=False)
-        coord.apply_display_state(0, 80, False, remote_active="1")
-        assert coord.remote_session_active is True
+        coord.prefs.apply_display_state(0, 80, False, remote_active="1")
+        assert coord.media.remote_session_active is True
         await coord.async_handle_device_hello(boot_id="999888777", manifest_raw="")
-        assert coord.remote_session_active is False
-        assert coord.remote_session_area_id == ""
+        assert coord.media.remote_session_active is False
+        assert coord.media.remote_session_area_id == ""
     finally:
         assert await hass.config_entries.async_unload(entry.entry_id) is True

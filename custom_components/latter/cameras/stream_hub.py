@@ -21,8 +21,9 @@ from ..hub_registry import (
     peek_domain_data,
     resolve_entity_display_name,
 )
-from ..media_cache import get_async_transcode_semaphore
+from ..media_cache import ImageCacheStore, MediaBudgetManager
 from ..protocol_specs import STUDIO_LIMITS
+from ..site_runtime import get_site_runtime
 from .transcode import (
     FFMPEG_READ_CHUNK_BYTES,
     FFMPEG_READ_TIMEOUT_SECONDS,
@@ -136,13 +137,22 @@ class LatterCameraStreamHub:
         *,
         max_concurrent_ingests: int = MAX_CONCURRENT_VIDEO_INGESTS,
         idle_timeout_s: float = VIDEO_INGEST_IDLE_SECONDS,
+        media_budget: MediaBudgetManager | None = None,
+        image_cache: ImageCacheStore | None = None,
     ) -> None:
-        """Initialize the shared video hub with a dedicated video-only semaphore."""
+        """Initialize the shared video hub backed by the Site's unified `MediaBudgetManager`."""
         self.hass = hass
         self._max_concurrent_ingests = max(1, int(max_concurrent_ingests))
         self._idle_timeout_s = max(0.05, float(idle_timeout_s))
-        self._video_semaphore = asyncio.Semaphore(self._max_concurrent_ingests)
-        self._grid_compose_semaphore = asyncio.Semaphore(_MAX_CONCURRENT_GRID_COMPOSES)
+        self._media_budget = (
+            media_budget
+            if media_budget is not None
+            else MediaBudgetManager(
+                max_video=self._max_concurrent_ingests,
+                max_grid=_MAX_CONCURRENT_GRID_COMPOSES,
+            )
+        )
+        self._image_cache = image_cache
         self._ingests: dict[str, _CameraIngest] = {}
         self._subscribe_locks: dict[str, asyncio.Lock] = {}
         self._grid_producers: dict[_GridProducerKey, _GridProducer] = {}
@@ -200,7 +210,7 @@ class LatterCameraStreamHub:
         return len(handles)
 
     async def _async_transcode_bounded(self, fn: Any) -> bytes:
-        async with get_async_transcode_semaphore():
+        async with self._media_budget.acquire_async("image"):
             out: bytes = await self.hass.async_add_executor_job(fn)
             return out
 
@@ -270,7 +280,7 @@ class LatterCameraStreamHub:
         self, *, exclude_entity_id: str = ""
     ) -> None:
         attempted: set[int] = set()
-        while self._video_semaphore.locked():
+        while self._media_budget.is_exhausted("video"):
             idle_candidates = [
                 ing
                 for ing in list(self._ingests.values())
@@ -309,12 +319,13 @@ class LatterCameraStreamHub:
                 await self._async_evict_oldest_idle_ingest_if_locked(
                     exclude_entity_id=entity_id
                 )
-                try:
-                    await asyncio.wait_for(self._video_semaphore.acquire(), timeout=_SEMAPHORE_ACQUIRE_TIMEOUT_S)
-                except TimeoutError as err:
+                acquired = await self._media_budget.async_acquire(
+                    "video", timeout_s=_SEMAPHORE_ACQUIRE_TIMEOUT_S
+                )
+                if not acquired:
                     raise CameraIngestLimitError(
                         f"Maximum concurrent video ingests ({self._max_concurrent_ingests}) reached"
-                    ) from err
+                    )
                 ingest = _CameraIngest(
                     entity_id=entity_id, stream_w=sub.width, stream_h=sub.height,
                     stream_fps=sub.fps, stream_fit=sub.fit, stream_rot=sub.rot, sem_acquired=True,
@@ -413,7 +424,7 @@ class LatterCameraStreamHub:
 
         if ingest.sem_acquired:
             ingest.sem_acquired = False
-            self._video_semaphore.release()
+            self._media_budget.release("video")
 
         prev = ingest.next_frame_event
         ingest.next_frame_event = asyncio.Event()
@@ -638,7 +649,7 @@ class LatterCameraStreamHub:
                 self._ingests.pop(ingest.entity_id, None)
             if ingest.sem_acquired:
                 ingest.sem_acquired = False
-                self._video_semaphore.release()
+                self._media_budget.release("video")
             prev = ingest.next_frame_event
             ingest.next_frame_event = asyncio.Event()
             prev.set()
@@ -1312,7 +1323,7 @@ class LatterCameraStreamHub:
             if producer.fit_mode == "contain"
             else None
         )
-        async with self._grid_compose_semaphore:
+        async with self._media_budget.acquire_async("grid"):
             out: bytes = await self.hass.async_add_executor_job(
                 partial(
                     compose_grid_frame,
@@ -1322,6 +1333,7 @@ class LatterCameraStreamHub:
                     producer.out_h,
                     fit=producer.fit_mode,
                     exact_sizes=exact_sizes,
+                    budget=self._media_budget,
                 )
             )
             return out
@@ -1531,7 +1543,7 @@ class LatterCameraStreamHub:
             else None
         )
         try:
-            async with self._grid_compose_semaphore:
+            async with self._media_budget.acquire_async("grid"):
                 out: bytes = await self.hass.async_add_executor_job(
                     partial(
                         compose_grid_frame,
@@ -1541,6 +1553,7 @@ class LatterCameraStreamHub:
                         out_h,
                         fit=fit_mode,
                         exact_sizes=exact_sizes,
+                        budget=self._media_budget,
                     )
                 )
         except Exception as err:
@@ -1679,7 +1692,12 @@ def get_camera_stream_hub(hass: HomeAssistant) -> LatterCameraStreamHub:
     domain_data = get_domain_data(hass)
     hub = domain_data.camera_hub
     if not isinstance(hub, LatterCameraStreamHub):
-        hub = LatterCameraStreamHub(hass)
+        site = get_site_runtime(hass)
+        hub = LatterCameraStreamHub(
+            hass,
+            media_budget=site.media_budget,
+            image_cache=site.image_cache,
+        )
         domain_data.camera_hub = hub
     return hub
 

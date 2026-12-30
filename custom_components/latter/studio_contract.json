@@ -64,7 +64,446 @@
       "set_device_photo_pool",
       "save_device_config",
       "copy_pinned_from_device"
-    ]
+    ],
+    "lifecycle_commands": [
+      "export_system_backup",
+      "export_device_backup",
+      "import_system_backup",
+      "import_device_backup",
+      "reset_device"
+    ],
+    "command_policies": {
+      "save_system_config": {
+        "scope": "system",
+        "domain": "system",
+        "min_role": "admin",
+        "privacy_scope": "standard",
+        "requires_rev": true,
+        "audit": true,
+        "mcp_exposed": true,
+        "read_only": false
+      },
+      "check_system_updates": {
+        "scope": "system",
+        "domain": "system",
+        "min_role": "admin",
+        "privacy_scope": "standard",
+        "requires_rev": false,
+        "audit": false,
+        "mcp_exposed": true,
+        "read_only": true
+      },
+      "clear_internal_logs": {
+        "scope": "system",
+        "domain": "system",
+        "min_role": "admin",
+        "privacy_scope": "standard",
+        "requires_rev": false,
+        "audit": true,
+        "mcp_exposed": false,
+        "read_only": false
+      },
+      "add_latter_device": {
+        "scope": "system",
+        "domain": "devices",
+        "min_role": "admin",
+        "privacy_scope": "standard",
+        "requires_rev": true,
+        "audit": true,
+        "mcp_exposed": true,
+        "read_only": false
+      },
+      "remove_device": {
+        "scope": "system",
+        "domain": "devices",
+        "min_role": "admin",
+        "privacy_scope": "sensitive_admin",
+        "requires_rev": true,
+        "audit": true,
+        "mcp_exposed": false,
+        "read_only": false
+      },
+      "ignore_discovered_device": {
+        "scope": "system",
+        "domain": "devices",
+        "min_role": "admin",
+        "privacy_scope": "standard",
+        "requires_rev": true,
+        "audit": true,
+        "mcp_exposed": true,
+        "read_only": false
+      },
+      "unignore_discovered_device": {
+        "scope": "system",
+        "domain": "devices",
+        "min_role": "admin",
+        "privacy_scope": "standard",
+        "requires_rev": true,
+        "audit": true,
+        "mcp_exposed": true,
+        "read_only": false
+      },
+      "save_device_config": {
+        "scope": "device",
+        "domain": "devices",
+        "min_role": "admin",
+        "privacy_scope": "perimeter_checked",
+        "requires_rev": true,
+        "audit": true,
+        "mcp_exposed": true,
+        "read_only": false
+      },
+      "device_action": {
+        "scope": "device",
+        "domain": "devices",
+        "min_role": "operator",
+        "privacy_scope": "standard",
+        "requires_rev": false,
+        "audit": true,
+        "mcp_exposed": true,
+        "read_only": false
+      },
+      "esphome_entity_action": {
+        "scope": "device",
+        "domain": "devices",
+        "min_role": "operator",
+        "privacy_scope": "standard",
+        "requires_rev": false,
+        "audit": false,
+        "mcp_exposed": true,
+        "read_only": false
+      },
+      "set_device_photo_pool": {
+        "scope": "device",
+        "domain": "devices",
+        "min_role": "admin",
+        "privacy_scope": "standard",
+        "requires_rev": true,
+        "audit": false,
+        "mcp_exposed": true,
+        "read_only": false
+      },
+      "copy_pinned_from_device": {
+        "scope": "device",
+        "domain": "devices",
+        "min_role": "admin",
+        "privacy_scope": "standard",
+        "requires_rev": true,
+        "audit": true,
+        "mcp_exposed": true,
+        "read_only": false
+      },
+      "reset_device": {
+        "scope": "device",
+        "domain": "devices",
+        "min_role": "admin",
+        "privacy_scope": "sensitive_admin",
+        "requires_rev": true,
+        "audit": true,
+        "mcp_exposed": false,
+        "read_only": false
+      },
+      "create_device_group": {
+        "scope": "system",
+        "domain": "groups",
+        "min_role": "admin",
+        "privacy_scope": "perimeter_checked",
+        "requires_rev": true,
+        "audit": true,
+        "mcp_exposed": true,
+        "read_only": false
+      },
+      "delete_device_group": {
+        "scope": "system",
+        "domain": "groups",
+        "min_role": "admin",
+        "privacy_scope": "standard",
+        "requires_rev": true,
+        "audit": true,
+        "mcp_exposed": true,
+        "read_only": false
+      },
+      "update_group_baseline": {
+        "scope": "system",
+        "domain": "groups",
+        "min_role": "admin",
+        "privacy_scope": "perimeter_checked",
+        "requires_rev": true,
+        "audit": true,
+        "mcp_exposed": true,
+        "read_only": false
+      },
+      "apply_batch_device_setting": {
+        "scope": "system",
+        "domain": "groups",
+        "min_role": "admin",
+        "privacy_scope": "perimeter_checked",
+        "requires_rev": true,
+        "audit": true,
+        "mcp_exposed": true,
+        "read_only": false
+      },
+      "set_ble_scanner_offset": {
+        "scope": "system",
+        "domain": "presence",
+        "min_role": "admin",
+        "privacy_scope": "standard",
+        "requires_rev": true,
+        "audit": false,
+        "mcp_exposed": true,
+        "read_only": false
+      },
+      "set_area_fusion": {
+        "scope": "system",
+        "domain": "presence",
+        "min_role": "admin",
+        "privacy_scope": "standard",
+        "requires_rev": true,
+        "audit": false,
+        "mcp_exposed": true,
+        "read_only": false
+      },
+      "set_area_illuminance": {
+        "scope": "system",
+        "domain": "presence",
+        "min_role": "admin",
+        "privacy_scope": "standard",
+        "requires_rev": true,
+        "audit": false,
+        "mcp_exposed": true,
+        "read_only": false
+      },
+      "set_area_climate": {
+        "scope": "system",
+        "domain": "presence",
+        "min_role": "admin",
+        "privacy_scope": "standard",
+        "requires_rev": true,
+        "audit": false,
+        "mcp_exposed": true,
+        "read_only": false
+      },
+      "calibrate_area_illuminance": {
+        "scope": "system",
+        "domain": "presence",
+        "min_role": "admin",
+        "privacy_scope": "standard",
+        "requires_rev": true,
+        "audit": false,
+        "mcp_exposed": true,
+        "read_only": false
+      },
+      "capture_ble_area_signature": {
+        "scope": "system",
+        "domain": "presence",
+        "min_role": "admin",
+        "privacy_scope": "standard",
+        "requires_rev": true,
+        "audit": false,
+        "mcp_exposed": true,
+        "read_only": false
+      },
+      "clear_ble_area_signature": {
+        "scope": "system",
+        "domain": "presence",
+        "min_role": "admin",
+        "privacy_scope": "standard",
+        "requires_rev": true,
+        "audit": false,
+        "mcp_exposed": true,
+        "read_only": false
+      },
+      "add_ble_device": {
+        "scope": "system",
+        "domain": "presence",
+        "min_role": "admin",
+        "privacy_scope": "standard",
+        "requires_rev": true,
+        "audit": true,
+        "mcp_exposed": true,
+        "read_only": false
+      },
+      "create_photo_collection": {
+        "scope": "system",
+        "domain": "photos",
+        "min_role": "admin",
+        "privacy_scope": "standard",
+        "requires_rev": true,
+        "audit": false,
+        "mcp_exposed": true,
+        "read_only": false
+      },
+      "rename_photo_collection": {
+        "scope": "system",
+        "domain": "photos",
+        "min_role": "admin",
+        "privacy_scope": "standard",
+        "requires_rev": true,
+        "audit": false,
+        "mcp_exposed": true,
+        "read_only": false
+      },
+      "delete_photo_collection": {
+        "scope": "system",
+        "domain": "photos",
+        "min_role": "admin",
+        "privacy_scope": "standard",
+        "requires_rev": true,
+        "audit": true,
+        "mcp_exposed": true,
+        "read_only": false
+      },
+      "update_photo_metadata": {
+        "scope": "system",
+        "domain": "photos",
+        "min_role": "admin",
+        "privacy_scope": "standard",
+        "requires_rev": true,
+        "audit": false,
+        "mcp_exposed": true,
+        "read_only": false
+      },
+      "bulk_update_photos": {
+        "scope": "system",
+        "domain": "photos",
+        "min_role": "admin",
+        "privacy_scope": "standard",
+        "requires_rev": true,
+        "audit": true,
+        "mcp_exposed": true,
+        "read_only": false
+      },
+      "delete_photo": {
+        "scope": "system",
+        "domain": "photos",
+        "min_role": "admin",
+        "privacy_scope": "standard",
+        "requires_rev": true,
+        "audit": true,
+        "mcp_exposed": true,
+        "read_only": false
+      },
+      "browse_photo_library": {
+        "scope": "system",
+        "domain": "photos",
+        "min_role": "viewer",
+        "privacy_scope": "standard",
+        "requires_rev": false,
+        "audit": false,
+        "mcp_exposed": true,
+        "read_only": true
+      },
+      "browse_media_folder": {
+        "scope": "system",
+        "domain": "photos",
+        "min_role": "admin",
+        "privacy_scope": "standard",
+        "requires_rev": false,
+        "audit": false,
+        "mcp_exposed": true,
+        "read_only": true
+      },
+      "import_media_photos": {
+        "scope": "system",
+        "domain": "photos",
+        "min_role": "admin",
+        "privacy_scope": "standard",
+        "requires_rev": true,
+        "audit": true,
+        "mcp_exposed": true,
+        "read_only": false
+      },
+      "set_security_pin": {
+        "scope": "system",
+        "domain": "security",
+        "min_role": "admin",
+        "privacy_scope": "sensitive_admin",
+        "requires_rev": true,
+        "audit": true,
+        "mcp_exposed": false,
+        "read_only": false
+      },
+      "rotate_signing_key": {
+        "scope": "system",
+        "domain": "security",
+        "min_role": "admin",
+        "privacy_scope": "sensitive_admin",
+        "requires_rev": true,
+        "audit": true,
+        "mcp_exposed": false,
+        "read_only": false
+      },
+      "send_announcement": {
+        "scope": "system",
+        "domain": "intercom",
+        "min_role": "operator",
+        "privacy_scope": "standard",
+        "requires_rev": false,
+        "audit": true,
+        "mcp_exposed": true,
+        "read_only": false
+      },
+      "test_doorbell_speaker": {
+        "scope": "system",
+        "domain": "intercom",
+        "min_role": "operator",
+        "privacy_scope": "standard",
+        "requires_rev": false,
+        "audit": false,
+        "mcp_exposed": true,
+        "read_only": false
+      },
+      "mint_camera_preview_url": {
+        "scope": "system",
+        "domain": "intercom",
+        "min_role": "admin",
+        "privacy_scope": "sensitive_admin",
+        "requires_rev": false,
+        "audit": false,
+        "mcp_exposed": false,
+        "read_only": true
+      },
+      "export_system_backup": {
+        "scope": "system",
+        "domain": "backup",
+        "min_role": "admin",
+        "privacy_scope": "standard",
+        "requires_rev": false,
+        "audit": true,
+        "mcp_exposed": true,
+        "read_only": true
+      },
+      "export_device_backup": {
+        "scope": "device",
+        "domain": "backup",
+        "min_role": "admin",
+        "privacy_scope": "standard",
+        "requires_rev": false,
+        "audit": true,
+        "mcp_exposed": true,
+        "read_only": true
+      },
+      "import_system_backup": {
+        "scope": "system",
+        "domain": "backup",
+        "min_role": "admin",
+        "privacy_scope": "perimeter_checked",
+        "requires_rev": true,
+        "audit": true,
+        "mcp_exposed": true,
+        "read_only": false
+      },
+      "import_device_backup": {
+        "scope": "device",
+        "domain": "backup",
+        "min_role": "admin",
+        "privacy_scope": "perimeter_checked",
+        "requires_rev": true,
+        "audit": true,
+        "mcp_exposed": true,
+        "read_only": false
+      }
+    }
   },
   "limits": {
     "entity_id_max_len": 128,

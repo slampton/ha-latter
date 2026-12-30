@@ -142,14 +142,14 @@ async def test_studio_commands_device_groups_and_backup_restore(
             },
         },
     )
-    assert coord.tools_items_csv == "flashlight,calculator,dice"
-    assert coord.games_items_csv == "blocks,bricks"
-    assert len(coord.pinned_items) == 1
-    assert coord.pinned_items[0]["target"] == "weather:moon"
-    assert coord.pinned_items[0]["badge_style"] == "inverted"
-    assert coord.pinned_items[0]["accent"] == "gold"
-    assert coord.pinned_items[0]["col_span"] == 2
-    assert coord.pinned_page_titles == {"0": "Nightstand"}
+    assert coord.prefs.tools_items_csv == "flashlight,calculator,dice"
+    assert coord.prefs.games_items_csv == "blocks,bricks"
+    assert len(coord.prefs.pinned_items) == 1
+    assert coord.prefs.pinned_items[0]["target"] == "weather:moon"
+    assert coord.prefs.pinned_items[0]["badge_style"] == "inverted"
+    assert coord.prefs.pinned_items[0]["accent"] == "gold"
+    assert coord.prefs.pinned_items[0]["col_span"] == 2
+    assert coord.prefs.pinned_page_titles == {"0": "Nightstand"}
     assert coord.device_group == "guest_suites"
 
     # Non-group batch tweaks (`alert_volume`, `area_handoff`, `native_ble_tracking`) push without detaching;
@@ -279,10 +279,10 @@ async def test_studio_commands_device_groups_and_backup_restore(
         studio_rev=STUDIO_REV,
     )
     assert not conn.errors
-    assert coord.pinned_items[0]["badge_style"] == "inverted"
-    assert coord.pinned_items[0]["accent"] == "gold"
-    assert coord.pinned_items[0]["col_span"] == 2
-    assert coord.pinned_page_titles == {"0": "Nightstand"}
+    assert coord.prefs.pinned_items[0]["badge_style"] == "inverted"
+    assert coord.prefs.pinned_items[0]["accent"] == "gold"
+    assert coord.prefs.pinned_items[0]["col_span"] == 2
+    assert coord.prefs.pinned_page_titles == {"0": "Nightstand"}
 
     msg_seq += 1
     await call_ws(
@@ -386,7 +386,7 @@ async def test_multi_entity_home_hub_settings_and_strict_garage_cover_filtering(
         "cover.workshop_bay_garage",
     ]
     assert saved_sc["vacuum_entities"] == ["vacuum.main_floor", "vacuum.upstairs"]
-    assert coord.thermostat_entities == ["climate.downstairs", "climate.upstairs"]
+    assert coord.prefs.thermostat_entities == ["climate.downstairs", "climate.upstairs"]
 
     # Wrong domain inside thermostat_entities is rejected cleanly
     await call_ws(
@@ -559,7 +559,7 @@ async def test_group_baseline_reset_releases_system_lock_and_batch_setting_paral
         async_apply_group_baseline_to_coordinators,
     )
     from custom_components.latter.hub_registry import get_system_config_lock
-    from custom_components.latter.studio import system_commands as sys_cmds
+    from custom_components.latter.studio.domains import groups as sys_cmds
 
     entry, _sys_obj, coord1 = await setup_latter_hub(hass)
     assert coord1 is not None

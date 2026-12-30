@@ -1,23 +1,32 @@
-"""Unified push state coordinator package for Latter Devices and BLE Tags."""
+"""Per-Device coordinator package (`LatterCoordinator` facade + 6 stateful collaborators)."""
 
-from __future__ import annotations
-
-from .area_follow import LatterAreaFollowController
+from .ble_presence import CoordinatorPresence
 from .core import (
     LatterCoordinator,
+    esphome_runtime_entry_data,
     match_coordinator_target,
     resolve_coordinator,
 )
-from .runtime import (
-    LatterDeviceRuntime,
-    register_rpc_receiver_factory,
-)
+from .domain_cache import CachedDomain, DomainCacheStore
+from .hello_prefs import CoordinatorPrefs
+from .intercom_state import IntercomSession
+from .media_state import CoordinatorMedia
+from .protocol_transport import CoordinatorTransport
+from .runtime import LatterDeviceRuntime
+from .visuals import CoordinatorVisuals
 
 __all__ = [
-    "LatterAreaFollowController",
+    "CachedDomain",
+    "CoordinatorMedia",
+    "CoordinatorPrefs",
+    "CoordinatorPresence",
+    "CoordinatorTransport",
+    "CoordinatorVisuals",
+    "DomainCacheStore",
+    "IntercomSession",
     "LatterCoordinator",
     "LatterDeviceRuntime",
+    "esphome_runtime_entry_data",
     "match_coordinator_target",
-    "register_rpc_receiver_factory",
     "resolve_coordinator",
 ]

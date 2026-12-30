@@ -47,7 +47,7 @@ from custom_components.latter.sensor import (
     LatterPersonCurrentFloorSensor,
     format_bounded_occupant_names,
 )
-from custom_components.latter.studio.payload import build_studio_state_payload
+from custom_components.latter.studio.domains.system import build_studio_state_payload
 from tests.helpers.ha_setup import (
     add_mock_entry,
     ensure_area,
@@ -393,7 +393,9 @@ async def test_esphome_device_and_entity_rename_sync_and_heal(
     # Subentry title, child Latter Device name, coordinator.device_title, Studio payload & Media speaker_name all match
     assert coord.device_title == "Living Room Assistant"
     assert entry.subentries[coord.subentry_id].title == "Living Room Assistant"
-    latter_dev = coord._find_latter_device_entry()
+    from custom_components.latter.coordinator.device_sync import find_latter_device_entry
+
+    latter_dev = find_latter_device_entry(coord)
     assert latter_dev is not None and latter_dev.name == "Living Room Assistant"
 
     payload = build_studio_state_payload(hass, coord)
@@ -403,8 +405,8 @@ async def test_esphome_device_and_entity_rename_sync_and_heal(
 
     # Default speaker, active_speaker, last_speaker & bound RPC receiver all stayed intact across rename
     assert coord.get_opt(CONF_DEFAULT_SPEAKER) == "media_player.living_room_assistant_music"
-    assert coord.active_speaker == "media_player.living_room_assistant_music"
-    assert coord.rpc_receiver.bound_esphome_device_id == esp_dev_id
+    assert coord.media.active_speaker == "media_player.living_room_assistant_music"
+    assert coord.transport.rpc_receiver.bound_esphome_device_id == esp_dev_id
     _m_state, m_attrs = build_active_media_payload(coord)
     assert m_attrs["speaker_name"] == "Living Room Assistant"
     assert not any(
@@ -451,8 +453,8 @@ async def test_startup_heals_preexisting_stale_renamed_local_speaker(
     assert coord.device_title == "Living Room Assistant"
     assert entry.subentries["sub_renamed_lr"].title == "Living Room Assistant"
     assert coord.get_opt(CONF_DEFAULT_SPEAKER) == "media_player.living_room_assistant_music"
-    assert coord.active_speaker == "media_player.living_room_assistant_music"
-    assert coord.last_speaker == "media_player.living_room_assistant_music"
+    assert coord.media.active_speaker == "media_player.living_room_assistant_music"
+    assert coord.media.last_speaker == "media_player.living_room_assistant_music"
     assert not any(
         w["code"] == "missing_entity" for w in async_audit_coordinator_health(hass, coord)
     )

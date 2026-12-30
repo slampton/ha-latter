@@ -26,22 +26,24 @@ from custom_components.latter.repairs_keys import (
     outdated_firmware_issue_id,
 )
 from custom_components.latter.studio.commands import async_execute_studio_command
-from custom_components.latter.studio.payload import StudioCommandError
+from custom_components.latter.studio.domains.common import StudioCommandError
+from custom_components.latter.studio.state_gates import ActorContext
 from tests.helpers import TEST_CORE_REV
 
 
 async def test_studio_allow_sensitive_false_rejects_preview_and_perimeter_policy(
     hass: Any, setup_latter_hub: Any
 ) -> None:
-    """Automated sessions (`allow_sensitive=False`) reject camera preview minting and perimeter policy edits."""
+    """Automated MCP sessions reject camera preview minting and perimeter policy edits."""
     entry, _sys_obj, coord = await setup_latter_hub(hass, with_device=True)
+    mcp_actor = ActorContext(origin="mcp")
 
     with pytest.raises(StudioCommandError) as exc_preview:
         await async_execute_studio_command(
             hass,
             "mint_camera_preview_url",
             {"camera_entity": "camera.front_door"},
-            allow_sensitive=False,
+            actor=mcp_actor,
         )
     assert exc_preview.value.code == "not_allowed"
 
@@ -55,7 +57,7 @@ async def test_studio_allow_sensitive_false_rejects_preview_and_perimeter_policy
                 "save_device_config",
                 {"config": {policy_key: policy_val}},
                 subentry_id=coord.subentry_id,
-                allow_sensitive=False,
+                actor=mcp_actor,
             )
         assert exc_dev.value.code == "not_allowed"
 
@@ -64,7 +66,7 @@ async def test_studio_allow_sensitive_false_rejects_preview_and_perimeter_policy
                 hass,
                 "apply_batch_device_setting",
                 {"target": "all", "config": {policy_key: policy_val}},
-                allow_sensitive=False,
+                actor=mcp_actor,
             )
         assert exc_batch.value.code == "not_allowed"
 
@@ -73,7 +75,7 @@ async def test_studio_allow_sensitive_false_rejects_preview_and_perimeter_policy
                 hass,
                 "update_group_baseline",
                 {"group_id": "pocket_carry", "config": {policy_key: policy_val}},
-                allow_sensitive=False,
+                actor=mcp_actor,
             )
         assert exc_group.value.code == "not_allowed"
 
@@ -140,7 +142,7 @@ async def test_repair_issues_record_config_entry_id(
     assert crash_issue.config_entry_id == entry.entry_id
 
     # 3. hello_prefs.py: outdated_firmware (proto_rev < MIN_PROTOCOL_REV)
-    coord._runtime.hello_manifest = {"core_rev": TEST_CORE_REV, "proto_rev": 0}
+    coord.runtime.hello_manifest = {"core_rev": TEST_CORE_REV, "proto_rev": 0}
     sync_outdated_firmware_issue(coord)
     outdated_issue = issue_reg.async_get_issue(
         DOMAIN, outdated_firmware_issue_id(coord.subentry_id)

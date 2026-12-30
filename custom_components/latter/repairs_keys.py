@@ -15,6 +15,7 @@ ISSUE_BROWNOUT: Final = "device_brownout"
 ISSUE_ROLLED_BACK: Final = "firmware_rolled_back"
 ISSUE_OUTDATED_FIRMWARE: Final = "outdated_firmware"
 ISSUE_INTEGRATION_UPDATE_RECOMMENDED: Final = "integration_update_recommended"
+ISSUE_MA_CAPABILITIES_DEGRADED: Final = "ma_capabilities_degraded"
 
 DEVICE_HEALTH_ISSUE_KINDS: Final[tuple[str, ...]] = (
     ISSUE_CRASHED,
@@ -69,6 +70,11 @@ def outdated_firmware_issue_id(subentry_id: str) -> str:
 def integration_update_recommended_issue_id(subentry_id: str) -> str:
     """Issue: the Device firmware protocol_rev is newer than SUPPORTED_PROTOCOL_REV."""
     return f"integration_update_recommended_{subentry_id}"
+
+
+def ma_capabilities_degraded_issue_id() -> str:
+    """Issue: one or more Music Assistant private client capabilities are unavailable or degraded."""
+    return ISSUE_MA_CAPABILITIES_DEGRADED
 
 
 def device_health_issue_id(kind: str, subentry_id: str) -> str:

@@ -299,7 +299,7 @@ async def test_context_builder_curated_entities_and_area_actions(
     rem_state, rem_attrs = build_remote_live_payload(coord)
     assert rem_state == "Living TV" and "payload" in rem_attrs
 
-    area_state, area_attrs = coord.get_area_telemetry_payload()
+    area_state, area_attrs = coord.domain_cache.get_area_telemetry_payload()
     assert area_state == "Living Room"
     assert json.loads(area_attrs["payload"])["v"] == 1
 
@@ -452,8 +452,8 @@ async def test_home_hub_strict_shared_entities_no_auto_discovery(
     )
 
     coord.invalidate_domains("device_runtime_config", "home_hub_catalog", "home_hub_live")
-    _st, empty_attrs = coord.get_home_hub_catalog_payload()
-    _rc_st, rc_empty_attrs = coord.get_device_runtime_config_payload()
+    _st, empty_attrs = coord.domain_cache.get_home_hub_catalog_payload()
+    _rc_st, rc_empty_attrs = coord.domain_cache.get_device_runtime_config_payload()
     assert rc_empty_attrs["home_categories"] == ""
     assert empty_attrs["alarms"] == []
     assert empty_attrs["thermostats"] == []
@@ -478,19 +478,19 @@ async def test_home_hub_strict_shared_entities_no_auto_discovery(
 
     global_cfg[CONF_ALARM_ENTITIES] = ["alarm_control_panel.unassigned_alarm"]
     coord.invalidate_domains("device_runtime_config", "home_hub_catalog", "home_hub_live")
-    assert coord.get_device_runtime_config_payload()[1]["home_categories"] == "alarm"
+    assert coord.domain_cache.get_device_runtime_config_payload()[1]["home_categories"] == "alarm"
 
     global_cfg[CONF_CAMERA_ENTITIES] = ["camera.unassigned_cam"]
     coord.invalidate_domains("device_runtime_config", "home_hub_catalog", "cameras_catalog")
-    assert coord.get_device_runtime_config_payload()[1]["home_categories"] == "alarm"
-    cam_attrs = coord.get_cameras_catalog_payload()[1]
+    assert coord.domain_cache.get_device_runtime_config_payload()[1]["home_categories"] == "alarm"
+    cam_attrs = coord.domain_cache.get_cameras_catalog_payload()[1]
     assert "/api/latter/camera_stream/" in cam_attrs["camera_stream_url"]
     assert cam_attrs["cameras_summary"][0]["id"] == "camera.unassigned_cam"
 
     global_cfg[CONF_THERMOSTAT_ENTITIES] = ["climate.unassigned_hvac"]
     coord.invalidate_domains("device_runtime_config", "home_hub_catalog", "home_hub_live")
     assert (
-        coord.get_device_runtime_config_payload()[1]["home_categories"]
+        coord.domain_cache.get_device_runtime_config_payload()[1]["home_categories"]
         == "alarm,thermostat"
     )
 
@@ -498,21 +498,21 @@ async def test_home_hub_strict_shared_entities_no_auto_discovery(
     global_cfg[CONF_LOCK_ENTITIES] = ["lock.unassigned_lock"]
     coord.invalidate_domains("device_runtime_config", "home_hub_catalog", "home_hub_live")
     assert (
-        coord.get_device_runtime_config_payload()[1]["home_categories"]
+        coord.domain_cache.get_device_runtime_config_payload()[1]["home_categories"]
         == "alarm,thermostat,entry"
     )
     global_cfg.pop(CONF_LOCK_ENTITIES)
     global_cfg[CONF_GARAGE_ENTITIES] = ["cover.unassigned_garage"]
     coord.invalidate_domains("device_runtime_config", "home_hub_catalog", "home_hub_live")
     assert (
-        coord.get_device_runtime_config_payload()[1]["home_categories"]
+        coord.domain_cache.get_device_runtime_config_payload()[1]["home_categories"]
         == "alarm,thermostat,entry"
     )
 
     global_cfg[CONF_VACUUM_ENTITIES] = ["vacuum.unassigned_vac"]
     coord.invalidate_domains("device_runtime_config", "home_hub_catalog", "home_hub_live")
     assert (
-        coord.get_device_runtime_config_payload()[1]["home_categories"]
+        coord.domain_cache.get_device_runtime_config_payload()[1]["home_categories"]
         == "alarm,thermostat,entry,vacuum"
     )
     await async_execute_area_action(hass, "vacuum.unassigned_vac", "dock")
@@ -547,21 +547,21 @@ async def test_home_hub_strict_shared_entities_no_auto_discovery(
     coord = entry.runtime_data.coordinators["sub_pocket"]
     coord.invalidate_domains("device_runtime_config", "home_hub_catalog", "home_hub_live")
     assert (
-        coord.get_device_runtime_config_payload()[1]["home_categories"]
+        coord.domain_cache.get_device_runtime_config_payload()[1]["home_categories"]
         == "alarm,thermostat,entry,vacuum"
     )
 
     global_cfg[CONF_BROADCAST_SPEAKERS] = ["media_player.living_room_tv"]
     coord.invalidate_domains("device_runtime_config", "home_hub_catalog", "home_hub_live")
     assert (
-        coord.get_device_runtime_config_payload()[1]["home_categories"]
+        coord.domain_cache.get_device_runtime_config_payload()[1]["home_categories"]
         == "alarm,intercom,thermostat,entry,vacuum"
     )
 
     global_cfg.pop(CONF_BROADCAST_SPEAKERS)
     coord.invalidate_domains("device_runtime_config", "home_hub_catalog", "home_hub_live")
     assert (
-        coord.get_device_runtime_config_payload()[1]["home_categories"]
+        coord.domain_cache.get_device_runtime_config_payload()[1]["home_categories"]
         == "alarm,thermostat,entry,vacuum"
     )
 
@@ -593,8 +593,8 @@ async def test_wrapped_pin_enforced_on_area_and_shortcut_rpc(
         }
     )
     await hass.async_block_till_done()
-    assert coord.refresh_pin_session_key() is True
-    assert coord.pin_session_key_id and coord.pin_session_key_bytes
+    assert coord.transport.refresh_pin_session_key() is True
+    assert coord.transport.pin_key_id and coord.transport.pin_key_bytes
 
     # 1. Unwrapped plaintext PIN on `area_action` is rejected
     with pytest.raises(ServiceValidationError) as exc_plain:
@@ -608,8 +608,8 @@ async def test_wrapped_pin_enforced_on_area_and_shortcut_rpc(
 
     # 2. Valid wrapped PIN (`nonce=1`) on `area_action` succeeds
     wrapped_area = wrap_pin_code(
-        coord.pin_session_key_id,
-        coord.pin_session_key_bytes,
+        coord.transport.pin_key_id,
+        coord.transport.pin_key_bytes,
         1,
         "lock.front_door",
         "unlock",
@@ -634,8 +634,8 @@ async def test_wrapped_pin_enforced_on_area_and_shortcut_rpc(
 
     # 4. Fresh `nonce=2` wrapped PIN on `shortcut_action` succeeds
     wrapped_sc = wrap_pin_code(
-        coord.pin_session_key_id,
-        coord.pin_session_key_bytes,
+        coord.transport.pin_key_id,
+        coord.transport.pin_key_bytes,
         2,
         "lock.front_door",
         "unlock",

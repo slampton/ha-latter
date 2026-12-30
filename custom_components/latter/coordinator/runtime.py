@@ -1,4 +1,4 @@
-"""Per-Device persisted runtime store and RPC receiver factory registry."""
+"""Per-Device persisted runtime store (`LatterDeviceRuntime`) and snapshot helpers."""
 
 from __future__ import annotations
 
@@ -29,21 +29,6 @@ _MAX_HALF_STEP_ENTITIES: Final[int] = int(
 _PERSISTED_MATCHED_ADDRESSES: Final[int] = int(
     STUDIO_LIMITS["persisted_matched_ble_addresses_max"]
 )
-
-_RPC_RECEIVER_FACTORY: Callable[[HomeAssistant, Any], Any] | None = None
-
-
-def register_rpc_receiver_factory(
-    factory: Callable[[HomeAssistant, Any], Any],
-) -> None:
-    """Register the `LatterRpcReceiver` constructor from `services.rpc_receiver` (acyclic hook)."""
-    global _RPC_RECEIVER_FACTORY
-    _RPC_RECEIVER_FACTORY = factory
-
-
-def get_rpc_receiver_factory() -> Callable[[HomeAssistant, Any], Any] | None:
-    """Return the registered `LatterRpcReceiver` factory, if loaded."""
-    return _RPC_RECEIVER_FACTORY
 
 
 class LatterDeviceRuntime:
@@ -117,9 +102,6 @@ class LatterDeviceRuntime:
         """Stop future saves and cancel any pending delayed/final-write store callbacks."""
         self._closed = True
         self._dirty = False
-        # HA Core's Store exposes make_read_only() (stops disk writes) but lacks a public
-        # cancel_delay_save() hook, so cancel pending delay/final-write listeners defensively
-        # on dynamic subentry teardown to avoid dangling timer handles.
         for attr in (
             "_async_cleanup_delay_listener",
             "_async_cleanup_final_write_listener",
@@ -160,14 +142,7 @@ class LatterDeviceRuntime:
         return is_new_boot, parsed_manifest
 
 
-def build_persisted_snapshot(
-    coord: LatterCoordinator,
-    *,
-    runtime: LatterDeviceRuntime,
-    persisted_media_position: float,
-    entered_hibernate: bool,
-    matched_ble_addresses: list[str],
-) -> dict[str, Any]:
+def build_persisted_snapshot(coord: LatterCoordinator) -> dict[str, Any]:
     """Serialize `coord`'s semantic runtime state for `.storage/latter.runtime.<subentry_id>`."""
     domain_data = peek_domain_data(coord.hass)
     half_step_ents = (
@@ -175,45 +150,49 @@ def build_persisted_snapshot(
         if domain_data is not None and domain_data.half_step_volume_entities
         else []
     )
+    media = coord.media
+    prefs = coord.prefs
+    presence = coord.presence
+    visuals = coord.visuals
     return {
         "esphome_device_id": str(coord.esphome_device_id or ""),
-        "alert_id": coord.alert_id,
-        "active_speaker": coord.active_speaker,
-        "last_speaker": coord.last_speaker,
-        "active_area_id": coord.active_area_id or "",
-        "active_remote_slot": coord.active_remote_slot,
-        "remote_session_active": coord.remote_session_active,
-        "remote_session_area_id": coord.remote_session_area_id,
-        "current_wallpaper": coord.current_wallpaper,
-        "current_screensaver_photo": coord.current_screensaver_photo,
-        "last_media_uri": coord.last_media_uri,
-        "last_media_type": coord.last_media_type,
-        "last_media_title": coord.last_media_title,
-        "last_media_artist": coord.last_media_artist,
-        "last_media_album": coord.last_media_album,
-        "last_media_duration": round(coord.last_media_duration, 1),
-        "last_media_position": round(persisted_media_position, 1),
-        "last_device_health": coord.last_device_health,
-        "hello_manifest": runtime.hello_manifest,
-        "last_boot_id": runtime.last_boot_id,
-        "entered_hibernate": entered_hibernate,
-        "matched_ble_addresses": list(matched_ble_addresses[:_PERSISTED_MATCHED_ADDRESSES]),
+        "alert_id": coord.intercom.alert_id,
+        "active_speaker": media.active_speaker,
+        "last_speaker": media.last_speaker,
+        "active_area_id": presence.active_area_id or "",
+        "active_remote_slot": media.active_remote_slot,
+        "remote_session_active": media.remote_session_active,
+        "remote_session_area_id": media.remote_session_area_id,
+        "current_wallpaper": visuals.current_wallpaper,
+        "current_screensaver_photo": visuals.current_screensaver_photo,
+        "last_media_uri": media.last_media_uri,
+        "last_media_type": media.last_media_type,
+        "last_media_title": media.last_media_title,
+        "last_media_artist": media.last_media_artist,
+        "last_media_album": media.last_media_album,
+        "last_media_duration": round(media.last_media_duration, 1),
+        "last_media_position": round(media.persisted_media_position, 1),
+        "last_device_health": prefs.last_device_health,
+        "hello_manifest": coord.runtime.hello_manifest,
+        "last_boot_id": coord.runtime.last_boot_id,
+        "entered_hibernate": coord.transport.entered_hibernate,
+        "matched_ble_addresses": list(
+            presence.matched_ble_addresses[:_PERSISTED_MATCHED_ADDRESSES]
+        ),
         "half_step_volume_entities": half_step_ents,
-        "prefs_seq": coord.prefs_seq,
-        "prefs_key_seq": dict(coord.prefs_key_seq),
-        "device_config_rev": coord.device_config_rev,
-        "pin_lockout": coord.pin_lockout.export_state(),
+        "prefs_seq": prefs.prefs_seq,
+        "prefs_key_seq": dict(prefs.prefs_key_seq),
+        "device_config_rev": prefs.device_config_rev,
+        "pin_lockout": prefs.pin_lockout.export_state(),
     }
 
 
 def _apply_stored_media_and_visuals(
-    coord: LatterCoordinator,
-    stored: dict[str, Any],
-    *,
-    set_persisted_media_position: Callable[[float], None],
+    coord: LatterCoordinator, stored: dict[str, Any]
 ) -> None:
+    media = coord.media
     if saved_spk := str(stored.get("active_speaker") or "").strip():
-        coord.apply_active_speaker_change(
+        media.apply_active_speaker_change(
             saved_spk,
             update_last_speaker=False,
             clear_transfer_hold=False,
@@ -221,71 +200,67 @@ def _apply_stored_media_and_visuals(
             persist=False,
         )
     if saved_last := str(stored.get("last_speaker") or "").strip():
-        coord.last_speaker = saved_last
-    if (saved_area := str(stored.get("active_area_id") or "").strip()) and not coord.active_area_id:
-        coord.active_area_id = saved_area
+        media.last_speaker = saved_last
+    if (
+        saved_area := str(stored.get("active_area_id") or "").strip()
+    ) and not coord.presence.active_area_id:
+        coord.presence.active_area_id = saved_area
     saved_slot = stored.get("active_remote_slot")
     if isinstance(saved_slot, int) and 1 <= saved_slot <= _MAX_REMOTE_SLOTS:
-        coord.active_remote_slot = saved_slot
+        media.active_remote_slot = saved_slot
     if saved_wp := str(stored.get("current_wallpaper") or "").strip():
-        coord.current_wallpaper = saved_wp
+        coord.visuals.current_wallpaper = saved_wp
     if saved_ss := str(stored.get("current_screensaver_photo") or "").strip():
-        coord.current_screensaver_photo = saved_ss
-    coord.last_media_uri = str(stored.get("last_media_uri") or "")
-    coord.last_media_type = str(stored.get("last_media_type") or "music")
-    coord.last_media_title = str(stored.get("last_media_title") or "")
-    coord.last_media_artist = str(stored.get("last_media_artist") or "")
-    coord.last_media_album = str(stored.get("last_media_album") or "")
-    coord.last_media_duration = float(stored.get("last_media_duration") or 0.0)
-    coord.last_media_position = float(stored.get("last_media_position") or 0.0)
-    set_persisted_media_position(coord.last_media_position)
+        coord.visuals.current_screensaver_photo = saved_ss
+    media.last_media_uri = str(stored.get("last_media_uri") or "")
+    media.last_media_type = str(stored.get("last_media_type") or "music")
+    media.last_media_title = str(stored.get("last_media_title") or "")
+    media.last_media_artist = str(stored.get("last_media_artist") or "")
+    media.last_media_album = str(stored.get("last_media_album") or "")
+    media.last_media_duration = float(stored.get("last_media_duration") or 0.0)
+    media.last_media_position = float(stored.get("last_media_position") or 0.0)
+    media.persisted_media_position = media.last_media_position
 
 
 def apply_stored_runtime(
-    coord: LatterCoordinator,
-    stored: dict[str, Any],
-    *,
-    runtime: LatterDeviceRuntime,
-    set_persisted_media_position: Callable[[float], None],
-    set_entered_hibernate: Callable[[bool], None],
-    set_matched_ble_addresses: Callable[[list[str]], None],
+    coord: LatterCoordinator, stored: dict[str, Any]
 ) -> None:
-    """Restore persisted runtime state into `coord` and `runtime` on startup."""
+    """Restore persisted runtime state into `coord` and its collaborators on startup."""
     if not stored:
         return
-    coord.alert_id = max(0, int(stored.get("alert_id") or 0))
-    _apply_stored_media_and_visuals(
-        coord,
-        stored,
-        set_persisted_media_position=set_persisted_media_position,
-    )
+    coord.intercom.alert_id = max(0, int(stored.get("alert_id") or 0))
+    _apply_stored_media_and_visuals(coord, stored)
     saved_esp_id = str(stored.get("esphome_device_id") or "").strip()
     cur_esp_id = str(coord.esphome_device_id or "").strip()
-    hardware_replaced = bool(saved_esp_id and cur_esp_id and saved_esp_id != cur_esp_id)
+    hardware_replaced = bool(
+        saved_esp_id and cur_esp_id and saved_esp_id != cur_esp_id
+    )
     if not hardware_replaced:
         saved_health = stored.get("last_device_health")
-        coord.last_device_health = (
+        coord.prefs.last_device_health = (
             saved_health if isinstance(saved_health, dict) else None
         )
-        saved_manifest = normalize_hardware_manifest(stored.get("hello_manifest"))
+        saved_manifest = normalize_hardware_manifest(
+            stored.get("hello_manifest")
+        )
         if saved_manifest:
-            runtime.hello_manifest = saved_manifest
+            coord.runtime.hello_manifest = saved_manifest
         if saved_boot_id := str(stored.get("last_boot_id") or "").strip():
-            runtime.last_boot_id = saved_boot_id
-        set_entered_hibernate(bool(stored.get("entered_hibernate")))
-        coord.restore_remote_session_state(
+            coord.runtime.last_boot_id = saved_boot_id
+        coord.transport.entered_hibernate = bool(
+            stored.get("entered_hibernate")
+        )
+        coord.media.restore_remote_session_state(
             bool(stored.get("remote_session_active")),
             str(stored.get("remote_session_area_id") or "").strip(),
         )
         raw_matched = stored.get("matched_ble_addresses")
         if isinstance(raw_matched, list):
-            set_matched_ble_addresses(
-                [
-                    norm
-                    for item in raw_matched[:_PERSISTED_MATCHED_ADDRESSES]
-                    if (norm := str(item or "").strip().upper())
-                ]
-            )
+            coord.presence.matched_ble_addresses = [
+                norm
+                for item in raw_matched[:_PERSISTED_MATCHED_ADDRESSES]
+                if (norm := str(item or "").strip().upper())
+            ]
     raw_half_step = stored.get("half_step_volume_entities")
     if (
         isinstance(raw_half_step, list)
@@ -296,16 +271,19 @@ def apply_stored_runtime(
             if (
                 clean_ent
                 and "." in clean_ent
-                and len(domain_data.half_step_volume_entities) < _MAX_HALF_STEP_ENTITIES
+                and len(domain_data.half_step_volume_entities)
+                < _MAX_HALF_STEP_ENTITIES
             ):
                 domain_data.half_step_volume_entities.add(clean_ent)
-    coord.prefs_seq = max(0, int(stored.get("prefs_seq") or 0))
-    coord.device_config_rev = max(1, int(stored.get("device_config_rev") or 1))
+    coord.prefs.prefs_seq = max(0, int(stored.get("prefs_seq") or 0))
+    coord.prefs.device_config_rev = max(
+        1, int(stored.get("device_config_rev") or 1)
+    )
     raw_key_seq = stored.get("prefs_key_seq")
     if isinstance(raw_key_seq, dict):
-        coord.prefs_key_seq = {
+        coord.prefs.prefs_key_seq = {
             str(k): max(0, int(v))
             for k, v in raw_key_seq.items()
             if isinstance(v, (int, float))
         }
-    coord.pin_lockout.load_state(stored.get("pin_lockout"))
+    coord.prefs.pin_lockout.load_state(stored.get("pin_lockout"))

@@ -11,7 +11,9 @@ from typing import Final
 from homeassistant.core import HomeAssistant
 
 from ..hub_registry import get_domain_data, peek_domain_data
+from ..media_cache import MediaBudgetManager
 from ..protocol_specs import STUDIO_LIMITS
+from ..site_runtime import get_site_runtime
 from .transcode import async_terminate_ffmpeg_process
 
 _LOGGER = logging.getLogger(__name__)
@@ -24,11 +26,20 @@ AUDIO_SEM_ACQUIRE_TIMEOUT_S: Final[float] = 0.25
 
 
 class CameraAudioStreamManager:
-    """Own per-hass FFmpeg camera audio subprocesses, per-device locks, and concurrency semaphore."""
+    """Own per-hass FFmpeg camera audio subprocesses, per-device locks, and shared media budget."""
 
-    def __init__(self, max_concurrent: int = MAX_CONCURRENT_AUDIO_STREAMS) -> None:
+    def __init__(
+        self,
+        max_concurrent: int = MAX_CONCURRENT_AUDIO_STREAMS,
+        *,
+        media_budget: MediaBudgetManager | None = None,
+    ) -> None:
         """Initialize the per-hass camera audio stream manager."""
-        self.semaphore = asyncio.Semaphore(max(1, int(max_concurrent)))
+        self._media_budget = (
+            media_budget
+            if media_budget is not None
+            else MediaBudgetManager(max_audio=max(1, int(max_concurrent)))
+        )
         self._active: dict[
             str, tuple[asyncio.subprocess.Process, Callable[[], None] | None]
         ] = {}
@@ -77,15 +88,11 @@ class CameraAudioStreamManager:
         self, timeout_s: float = AUDIO_SEM_ACQUIRE_TIMEOUT_S
     ) -> bool:
         """Acquire one global FFmpeg camera audio slot within `timeout_s`, returning False if full."""
-        try:
-            await asyncio.wait_for(self.semaphore.acquire(), timeout=timeout_s)
-        except TimeoutError:
-            return False
-        return True
+        return await self._media_budget.async_acquire("audio", timeout_s=timeout_s)
 
     def release_slot(self) -> None:
         """Release one previously acquired global FFmpeg camera audio slot."""
-        self.semaphore.release()
+        self._media_budget.release("audio")
 
     async def async_register_process(
         self,
@@ -143,7 +150,9 @@ def get_camera_audio_manager(hass: HomeAssistant) -> CameraAudioStreamManager:
     domain_data = get_domain_data(hass)
     mgr = domain_data.camera_audio_manager
     if not isinstance(mgr, CameraAudioStreamManager):
-        mgr = CameraAudioStreamManager()
+        mgr = CameraAudioStreamManager(
+            media_budget=get_site_runtime(hass).media_budget
+        )
         domain_data.camera_audio_manager = mgr
     return mgr
 

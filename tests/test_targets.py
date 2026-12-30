@@ -233,8 +233,8 @@ class BleDeviceTrackerAndPersonTests(unittest.TestCase):
 
         coord_src = read_py_tree("coordinator")
         self.assertNotIn("DataUpdateCoordinator", coord_src)
-        self.assertTrue(callable(coordinator.LatterCoordinator._bind_all_listeners))
-        self.assertIn("self._doorbell_reply_task.cancel()", coord_src)
+        self.assertTrue(callable(coordinator.LatterCoordinator.bind_all_listeners))
+        self.assertIn("self.doorbell_reply_task.cancel()", coord_src)
 
     def test_coordinator_shared_site_feeds_and_area_state_index(self) -> None:
         coord_src = read_py_tree("coordinator")

@@ -22,6 +22,7 @@ from ..const import (
     normalize_noise_reduction,
 )
 from ..hub_registry import get_domain_data, peek_domain_data
+from ..site_runtime import peek_site_runtime
 
 SIG_BUCKET_SECONDS: Final[int] = 86400
 PAYLOAD_TTL_DAYS: Final[int] = 2
@@ -39,8 +40,6 @@ _PRIVACY_RESOURCE_PREFIXES: Final[tuple[str, ...]] = (
     "camera_stream:",
     "camera_audio:",
 )
-
-_CROP_HASH_RESOLVER: Callable[[str], str] | None = None
 
 
 def hkdf_sha256(
@@ -80,12 +79,6 @@ def _is_private_ip_literal(host: str) -> bool:
     except ValueError:
         return False
     return bool(ip.is_private or ip.is_loopback or ip.is_link_local)
-
-
-def register_crop_hash_resolver(resolver: Callable[[str], str]) -> None:
-    """Register the photo crop-hash resolver without importing `wallpapers` into `http.signing`."""
-    global _CROP_HASH_RESOLVER
-    _CROP_HASH_RESOLVER = resolver
 
 
 def day_bucketed_expiry(now_s: int, ttl_days: int) -> int:
@@ -142,14 +135,26 @@ class UrlSigner:
         hass: HomeAssistant,
         entry_id: str,
         hmac_secret: bytes,
+        *,
+        crop_hash_resolver: Callable[[str], str] | None = None,
     ) -> None:
         """Initialize the URL signer for a specific Latter device subentry or system scope."""
         self.hass = hass
         self.entry_id = entry_id
         self._hmac_secret = hmac_secret
+        self._crop_hash_resolver = crop_hash_resolver
         self._subkey_cache: dict[tuple[bytes, str, int], bytes] = {}
         self._cached_lan_base_url: str | None = None
         self._cached_lan_base_url_mono: float = 0.0
+
+    def _resolve_crop_hash(self, source_id: str) -> str:
+        if self._crop_hash_resolver is not None:
+            return self._crop_hash_resolver(source_id)
+        site = peek_site_runtime(self.hass)
+        if site is None:
+            return ""
+        rec = site.photo_library.snapshot.photos.get(source_id)
+        return rec.crop.crop_hash() if rec is not None else ""
 
     def invalidate_lan_base_url(self) -> None:
         """Invalidate the cached numeric LAN base URL when HA network config changes."""
@@ -380,9 +385,7 @@ class UrlSigner:
         sig = self.sign_payload_resource(
             f"wallpaper:{clean_src}|{width}|{height}|{shape}|{clean_mode}"
         )
-        c_hash = crop_hash or (
-            _CROP_HASH_RESOLVER(clean_src) if _CROP_HASH_RESOLVER is not None else ""
-        )
+        c_hash = crop_hash or self._resolve_crop_hash(clean_src)
         digest = hashlib.md5(
             f"{clean_src}|{shape}|{width}x{height}|{clean_mode}|{c_hash}".encode(),
             usedforsecurity=False,

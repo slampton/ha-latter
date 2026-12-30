@@ -43,13 +43,12 @@ from custom_components.latter.hub_registry import (
     get_global_config,
     get_latter_system,
     get_system_config_rev,
-    get_wallpaper_transcode_sem,
     prune_removed_entity_runtime_state,
 )
 from custom_components.latter.media_cache import (
-    TRANSCODE_SEMAPHORE,
-    WALLPAPER_TRANSCODE_SEMAPHORE,
-    get_async_transcode_semaphore,
+    DEFAULT_MAX_IMAGE_SLOTS,
+    DEFAULT_MAX_PILLOW_THREADS,
+    MediaBudgetManager,
 )
 from custom_components.latter.presence import (
     area_fusion as area_fusion_mod,
@@ -57,17 +56,17 @@ from custom_components.latter.presence import (
 )
 from custom_components.latter.presence.ble_fabric import get_ble_fabric
 from custom_components.latter.services.rpc_slots import async_push_browse_slots
-from custom_components.latter.studio import (
-    commands as studio_commands,
-    system_commands as studio_sys_cmds,
-)
+from custom_components.latter.site_runtime import get_site_runtime
+from custom_components.latter.studio import commands as studio_commands
 from custom_components.latter.studio.commands import (
     _SharedSystemMemo,
     async_execute_studio_command,
 )
-from custom_components.latter.studio.payload import StudioCommandError
+from custom_components.latter.studio.domains import presence as studio_presence_domain
+from custom_components.latter.studio.domains.common import StudioCommandError
 from custom_components.latter.studio.state_gates import (
     SENSITIVE_PERIMETER_CONFIG_KEYS,
+    ActorContext,
     SectionTokenGate,
     SubscriptionTokenSnapshot,
 )
@@ -163,15 +162,16 @@ class _MultipartRequest:
 
 @pytest.mark.asyncio
 async def test_h16_wall_panels_description_and_m7_semaphore_caps() -> None:
-    """Verify H16 wall_panels copy and M7 split Pillow semaphore caps."""
+    """Verify H16 wall_panels copy and unified MediaBudgetManager concurrency ceilings."""
     wall_panels = next(g for g in DEFAULT_DEVICE_GROUPS if g["id"] == "wall_panels")
     assert (
         wall_panels["description"]
         == "Stationary plugged-in panels with screen sleep off, wake word always on, and no hibernate."
     )
-    assert TRANSCODE_SEMAPHORE._value == 2
-    assert WALLPAPER_TRANSCODE_SEMAPHORE._value == 2
-    assert get_async_transcode_semaphore()._value == 2
+    budget = MediaBudgetManager()
+    assert budget.capacity_for("image") == DEFAULT_MAX_IMAGE_SLOTS == 2
+    assert budget.max_pillow_threads == DEFAULT_MAX_PILLOW_THREADS == 2
+    assert budget.max_total_async == 6
 
 
 def test_h2_url_signer_hkdf_subkey_cache(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -228,7 +228,9 @@ async def test_h6_sensitive_command_policy_copy_keys_patches_seeding_and_reset(
         mark_applied=True,
     )
 
-    # 1) copy_keys with perimeter key rejected under allow_sensitive=False
+    mcp_actor = ActorContext(origin="mcp")
+
+    # 1) copy_keys with perimeter key rejected under MCP actor
     with pytest.raises(StudioCommandError) as exc_copy_grp:
         await async_execute_studio_command(
             hass,
@@ -239,7 +241,7 @@ async def test_h6_sensitive_command_policy_copy_keys_patches_seeding_and_reset(
                 "copy_keys": [CONF_SECURITY_PIN_POLICY],
             },
             scope="system",
-            allow_sensitive=False,
+            actor=mcp_actor,
         )
     assert exc_copy_grp.value.code == "not_allowed"
 
@@ -253,11 +255,11 @@ async def test_h6_sensitive_command_policy_copy_keys_patches_seeding_and_reset(
                 "copy_keys": ["settings_access_policy"],
             },
             scope="system",
-            allow_sensitive=False,
+            actor=mcp_actor,
         )
     assert exc_copy_batch.value.code == "not_allowed"
 
-    # 2) per_device_patches with perimeter key rejected under allow_sensitive=False
+    # 2) per_device_patches with perimeter key rejected under MCP actor
     with pytest.raises(StudioCommandError) as exc_per_dev:
         await async_execute_studio_command(
             hass,
@@ -268,7 +270,7 @@ async def test_h6_sensitive_command_policy_copy_keys_patches_seeding_and_reset(
                 }
             },
             scope="system",
-            allow_sensitive=False,
+            actor=mcp_actor,
         )
     assert exc_per_dev.value.code == "not_allowed"
 
@@ -279,11 +281,11 @@ async def test_h6_sensitive_command_policy_copy_keys_patches_seeding_and_reset(
             "apply_batch_device_setting",
             {"target": "all", "config": {"backlight": 50}, "_allow_sensitive": True},
             scope="system",
-            allow_sensitive=False,
+            actor=mcp_actor,
         )
     assert exc_spoof.value.code == "invalid_format"
 
-    # 4) create_device_group seeding under allow_sensitive=False strips perimeter keys
+    # 4) create_device_group seeding under MCP actor strips perimeter keys
     await async_execute_studio_command(
         hass,
         "create_device_group",
@@ -294,7 +296,7 @@ async def test_h6_sensitive_command_policy_copy_keys_patches_seeding_and_reset(
             "include_interface": True,
         },
         scope="system",
-        allow_sensitive=False,
+        actor=mcp_actor,
     )
     raw_groups = get_global_config(hass).get("device_groups") or []
     raw_created = next(g for g in raw_groups if g["name"] == "Automated Seed")
@@ -305,7 +307,7 @@ async def test_h6_sensitive_command_policy_copy_keys_patches_seeding_and_reset(
     assert created_grp["device_config"].get(CONF_SECURITY_PIN_POLICY) != "block"
     assert created_grp["device_config"].get("settings_access_policy") != "require_pin"
 
-    # 5) update_group_baseline reset_to_default=True under allow_sensitive=False does NOT reset member perimeter policies
+    # 5) update_group_baseline reset_to_default=True under MCP actor does NOT reset member perimeter policies
     coord.update_device_config(
         {
             **coord.device_data,
@@ -320,7 +322,7 @@ async def test_h6_sensitive_command_policy_copy_keys_patches_seeding_and_reset(
         "update_group_baseline",
         {"group_id": "wall_panels", "reset_to_default": True},
         scope="system",
-        allow_sensitive=False,
+        actor=mcp_actor,
     )
     assert coord.device_data.get(CONF_SECURITY_PIN_POLICY) == "block"
     assert coord.device_data.get("settings_access_policy") == "require_pin"
@@ -695,13 +697,14 @@ async def test_h2_m7_catalog_cache_streaming_upload_media_import_and_orphan_guar
 ) -> None:
     """Verify list_wallpaper_catalog memoization, streaming upload temp cleanup, per-photo import semaphore, and orphan guards."""
     _entry, sys_obj, _coord = await setup_latter_hub(hass)
-    clear_wallpaper_catalog_cache()
+    clear_wallpaper_catalog_cache(hass)
 
     # 1) list_wallpaper_catalog memoization + caller mutation isolation
     with patch.object(
         signing_mod, "sign", wraps=signing_mod.sign
     ) as spy_sign:
         cat1 = list_wallpaper_catalog(
+            hass,
             "system",
             sign_resource=sys_obj.url_signer.sign_payload_resource,
             display_shape="square",
@@ -710,6 +713,7 @@ async def test_h2_m7_catalog_cache_streaming_upload_media_import_and_orphan_guar
         assert first_count > 0
         cat1[0]["collections"].append("mutated_locally")
         cat2 = list_wallpaper_catalog(
+            hass,
             "system",
             sign_resource=sys_obj.url_signer.sign_payload_resource,
             display_shape="square",
@@ -779,24 +783,29 @@ async def test_h2_m7_catalog_cache_streaming_upload_media_import_and_orphan_guar
 
     sem_events: list[str] = []
 
-    class _TrackingSem:
-        async def __aenter__(self) -> None:
+    class _TrackingBudget(MediaBudgetManager):
+        async def async_acquire(
+            self, kind: Any, *, timeout_s: float | None = None
+        ) -> bool:
             sem_events.append("enter")
+            return await super().async_acquire(kind, timeout_s=timeout_s)
 
-        async def __aexit__(self, *_exc: Any) -> None:
+        def release(self, kind: Any) -> None:
+            super().release(kind)
             sem_events.append("exit")
 
+    tracking_budget = _TrackingBudget()
     imp_res = await async_import_media_photos(
         hass,
         {"local": str(media_root)},
         "local",
         ["img_0.jpg", "img_1.jpg", "img_2.jpg"],
-        transcode_sem=_TrackingSem(),  # type: ignore[arg-type]
+        media_budget=tracking_budget,
     )
     try:
         assert imp_res["imported"] == 3
         assert sem_events == ["enter", "exit", "enter", "exit", "enter", "exit"]
-        assert get_wallpaper_transcode_sem(hass)._value == 2
+        assert get_site_runtime(hass).media_budget.snapshot()["total_async_active"] == 0
     finally:
         for p in imp_res["photos"]:
             delete_photo(hass, p["id"])
@@ -881,8 +890,8 @@ async def test_m5_apply_batch_device_setting_per_device_patches(
                 coord_b.subentry_id: {"tools_items": "stopwatch,calculator"},
             },
             "expected_device_revs": {
-                coord_a.subentry_id: coord_a.device_config_rev,
-                coord_b.subentry_id: coord_b.device_config_rev,
+                coord_a.subentry_id: coord_a.prefs.device_config_rev,
+                coord_b.subentry_id: coord_b.prefs.device_config_rev,
             },
             "expected_config_rev": get_system_config_rev(hass),
         },
@@ -919,9 +928,9 @@ async def test_m6_diff_gated_global_and_device_config_sync(
 
     # 1) Unrelated global key (`ignored_discovered_devices`) skips BLE, listeners, timers, and domain invalidation
     with (
-        patch.object(coord, "_bind_all_listeners") as spy_bind,
-        patch.object(coord, "bind_wallpaper_cycle_timer") as spy_wp,
-        patch.object(coord, "bind_screensaver_cycle_timer") as spy_ss,
+        patch.object(coord, "bind_all_listeners") as spy_bind,
+        patch.object(coord.visuals, "bind_wallpaper_cycle_timer") as spy_wp,
+        patch.object(coord.visuals, "bind_screensaver_cycle_timer") as spy_ss,
         patch.object(coord, "invalidate_domains") as spy_inv,
     ):
         await coord.async_on_global_config_updated({"ignored_discovered_devices"})
@@ -932,13 +941,13 @@ async def test_m6_diff_gated_global_and_device_config_sync(
 
     # 2) Device option edit (`home_show_date`) skips listeners/timers/BLE and invalidates ONLY DOMAIN_DEVICE_PREFS
     with (
-        patch.object(coord, "_bind_all_listeners") as spy_bind2,
-        patch.object(coord, "bind_wallpaper_cycle_timer") as spy_wp2,
-        patch.object(coord, "bind_screensaver_cycle_timer") as spy_ss2,
+        patch.object(coord, "bind_all_listeners") as spy_bind2,
+        patch.object(coord.visuals, "bind_wallpaper_cycle_timer") as spy_wp2,
+        patch.object(coord.visuals, "bind_screensaver_cycle_timer") as spy_ss2,
         patch.object(coord, "invalidate_domains") as spy_inv2,
     ):
         coord.update_device_config(
-            {**coord.device_data, "home_show_date": False}, defer_apply=True
+            {**coord.device_data, "home_show_date": False}
         )
         await coord.async_apply_options()
     assert spy_bind2.call_count == 0
@@ -987,9 +996,9 @@ async def test_m8_expected_config_rev_conflicts_across_all_site_mutations_and_im
         ("ignore_discovered_device", {"esphome_device_id": esp_extra.id}),
         ("unignore_discovered_device", {"esphome_device_id": esp_extra.id}),
     ]
-    assert coord.ble_tracker is not None
+    assert coord.presence.ble_tracker is not None
     with patch.object(
-        coord.ble_tracker,
+        coord.presence.ble_tracker,
         "capture_area_signature",
         return_value={"AA:BB:CC:DD:EE:FF": {"rssi": -55.0, "n": 3}},
     ):
@@ -1036,7 +1045,7 @@ async def test_m8_expected_config_rev_conflicts_across_all_site_mutations_and_im
         "latter/device/import",
         subentry_id=coord.subentry_id,
         bundle=dev_bundle,
-        expected_config_rev=coord.device_config_rev + 99,
+        expected_config_rev=coord.prefs.device_config_rev + 99,
         studio_rev=STUDIO_REV,
     )
     assert conn.errors[-1][:2] == (103, "conflict")
@@ -1085,7 +1094,7 @@ async def test_m8b_l8_l5_l4_preview_url_camera_prune_history_cap_and_runtime_pru
     assert "camera.deleted_cam" not in saved_cfgs
 
     # 3) L5: raw recorder history fallback window capped at 3 days
-    assert studio_sys_cmds._RECORDER_HISTORY_FALLBACK_DAYS == 3
+    assert studio_presence_domain._RECORDER_HISTORY_FALLBACK_DAYS == 3
     captured_windows: list[timedelta] = []
 
     def _fake_get_sig_states(
@@ -1109,7 +1118,7 @@ async def test_m8b_l8_l5_l4_preview_url_camera_prune_history_cap_and_runtime_pru
             return_value=fake_rec,
         ),
     ):
-        await studio_sys_cmds._async_fetch_illuminance_history_buckets(
+        await studio_presence_domain._async_fetch_illuminance_history_buckets(
             hass, ["sensor.living_lux"]
         )
     assert captured_windows == [timedelta(days=3)]
@@ -1161,13 +1170,13 @@ async def test_m8b_l8_l5_l4_preview_url_camera_prune_history_cap_and_runtime_pru
     # doorbell_ring_cooldown_until pruned of expired & unwatched entries on rebind & cleared on cleanup
     from custom_components.latter.doorbell import bind_coordinator_doorbell_listener
 
-    coord._doorbell_ring_cooldown_until["camera.expired"] = 0.0
-    coord._doorbell_ring_cooldown_until["camera.unwatched"] = 1e12
+    coord.intercom.doorbell_ring_cooldown_until["camera.expired"] = 0.0
+    coord.intercom.doorbell_ring_cooldown_until["camera.unwatched"] = 1e12
     dd.slot_push_last_warn[coord.subentry_id] = 5678.0
     bind_coordinator_doorbell_listener(coord)
-    assert "camera.expired" not in coord._doorbell_ring_cooldown_until
-    assert "camera.unwatched" not in coord._doorbell_ring_cooldown_until
-    coord._doorbell_ring_cooldown_until["camera.front_door"] = 1e12
+    assert "camera.expired" not in coord.intercom.doorbell_ring_cooldown_until
+    assert "camera.unwatched" not in coord.intercom.doorbell_ring_cooldown_until
+    coord.intercom.doorbell_ring_cooldown_until["camera.front_door"] = 1e12
     coord.async_cleanup()
-    assert coord._doorbell_ring_cooldown_until == {}
+    assert coord.intercom.doorbell_ring_cooldown_until == {}
     assert coord.subentry_id not in dd.slot_push_last_warn

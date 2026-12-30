@@ -65,7 +65,7 @@ class LatterScreenLight(LightEntity):
     @property
     def is_on(self) -> bool:
         """Return True while the screen is actively awake (`display_power_state == 0`)."""
-        return self.coordinator.display_power_state == 0
+        return self.coordinator.prefs.display_power_state == 0
 
     @property
     def brightness(self) -> int:
@@ -75,7 +75,7 @@ class LatterScreenLight(LightEntity):
             min(
                 _MAX_HA_BRIGHTNESS,
                 round(
-                    self.coordinator.display_brightness_pct
+                    self.coordinator.prefs.display_brightness_pct
                     * _MAX_HA_BRIGHTNESS
                     / _MAX_BRIGHTNESS_PCT
                 ),

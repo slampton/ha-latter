@@ -2,19 +2,18 @@
 
 from __future__ import annotations
 
-from collections import OrderedDict
 from collections.abc import Callable, Sequence
 import math
-import threading
 import time
 from typing import Any, Final
 from urllib.parse import quote
 
 from homeassistant.core import HomeAssistant
 
-from ..const import DEFAULT_DISPLAY_SHAPE, normalize_device_slug
+from ..const import DEFAULT_DISPLAY_SHAPE, DEFAULT_SITE_ID, normalize_device_slug
 from ..hub_registry import iter_coordinators
 from ..protocol_specs import STUDIO_LIMITS
+from ..site_runtime import get_site_runtime
 from .models import (
     BUILTIN_WALLPAPER_PRESETS,
     PRESET_BY_ID,
@@ -43,18 +42,17 @@ _VIRTUAL_COLLECTION_LABELS: Final[dict[str, str]] = {
     VIRTUAL_COLLECTION_UNCATEGORIZED: "Uncategorized",
 }
 
-_CATALOG_CACHE_LOCK: Final = threading.Lock()
 _MAX_CATALOG_CACHE_ENTRIES: Final = 8
 _SECONDS_PER_DAY: Final = 86400
-_WALLPAPER_CATALOG_CACHE: OrderedDict[
-    tuple[Any, ...], tuple[dict[str, Any], ...]
-] = OrderedDict()
 
 
-def clear_wallpaper_catalog_cache() -> None:
-    """Clear the memoized `list_wallpaper_catalog` LRU cache."""
-    with _CATALOG_CACHE_LOCK:
-        _WALLPAPER_CATALOG_CACHE.clear()
+def clear_wallpaper_catalog_cache(
+    hass: HomeAssistant, *, site_id: str = DEFAULT_SITE_ID
+) -> None:
+    """Clear the Site's memoized `list_wallpaper_catalog` LRU cache."""
+    site = get_site_runtime(hass, site_id)
+    with site.wallpaper_catalog_lock:
+        site.wallpaper_catalog_cache.clear()
 
 
 def _signer_cache_identity(
@@ -107,15 +105,30 @@ def _build_wallpaper_orig_url(
     )
 
 
+def _resolve_snapshot(
+    hass: HomeAssistant | None,
+    snapshot: PhotoLibrarySnapshot | None,
+    *,
+    site_id: str = DEFAULT_SITE_ID,
+) -> PhotoLibrarySnapshot:
+    if snapshot is not None:
+        return snapshot
+    if hass is not None:
+        return get_photo_library_snapshot(hass, site_id=site_id)
+    return PhotoLibrarySnapshot()
+
+
 def build_single_wallpaper_catalog_item(
+    hass: HomeAssistant,
     device_slug: str,
     photo_id: str,
     *,
     sign_resource: Callable[[str], str] | None = None,
     display_shape: str = DEFAULT_DISPLAY_SHAPE,
+    site_id: str = DEFAULT_SITE_ID,
 ) -> dict[str, Any] | None:
     """Sign and serialize a single uploaded photo catalog entry in O(1) without scanning the library."""
-    snap = get_photo_library_snapshot()
+    snap = get_photo_library_snapshot(hass, site_id=site_id)
     rec = snap.photos.get(str(photo_id or "").strip())
     if rec is None:
         return None
@@ -134,9 +147,14 @@ def build_single_wallpaper_catalog_item(
     )
 
 
-def ordered_wallpaper_ids(*, include_dynamic: bool = True) -> list[str]:
+def ordered_wallpaper_ids(
+    hass: HomeAssistant | None = None,
+    *,
+    include_dynamic: bool = True,
+    snapshot: PhotoLibrarySnapshot | None = None,
+) -> list[str]:
     """Return all library photo IDs in deterministic display order (defaults, then custom photos)."""
-    snap = get_photo_library_snapshot()
+    snap = _resolve_snapshot(hass, snapshot)
     preset_ids = [
         p["id"]
         for p in BUILTIN_WALLPAPER_PRESETS
@@ -145,22 +163,37 @@ def ordered_wallpaper_ids(*, include_dynamic: bool = True) -> list[str]:
     return preset_ids + list(snap.photo_order)
 
 
-def known_wallpaper_ids(*, include_dynamic: bool = True) -> set[str]:
+def known_wallpaper_ids(
+    hass: HomeAssistant | None = None,
+    *,
+    include_dynamic: bool = True,
+    snapshot: PhotoLibrarySnapshot | None = None,
+) -> set[str]:
     """Return the set of valid photo IDs (defaults + custom photos)."""
-    return set(ordered_wallpaper_ids(include_dynamic=include_dynamic))
+    return set(
+        ordered_wallpaper_ids(
+            hass, include_dynamic=include_dynamic, snapshot=snapshot
+        )
+    )
 
 
-def known_collection_ids(snapshot: PhotoLibrarySnapshot | None = None) -> set[str]:
+def known_collection_ids(
+    hass: HomeAssistant | None = None,
+    *,
+    snapshot: PhotoLibrarySnapshot | None = None,
+) -> set[str]:
     """Return valid user collection IDs (`col_*`)."""
-    snap = snapshot if snapshot is not None else get_photo_library_snapshot()
+    snap = _resolve_snapshot(hass, snapshot)
     return {c.id for c in snap.collections}
 
 
 def list_photo_collections(
+    hass: HomeAssistant | None = None,
+    *,
     snapshot: PhotoLibrarySnapshot | None = None,
 ) -> list[dict[str, Any]]:
     """Return all user photo collections with live item counts."""
-    snap = snapshot if snapshot is not None else get_photo_library_snapshot()
+    snap = _resolve_snapshot(hass, snapshot)
     counts = collection_counts(snap)
     return [{"id": c.id, "name": c.name, "count": counts.get(c.id, 0)} for c in snap.collections]
 
@@ -214,22 +247,25 @@ def rebind_collection_pool_coordinators(hass: HomeAssistant) -> None:
     """Refresh cycle timers on coordinators currently using a collection pool."""
     for coord in iter_coordinators(hass):
         if not coord.is_ble_tag and (
-            coord.wallpaper_mode == "collection"
-            or coord.screensaver_photo_mode == "collection"
+            coord.visuals.wallpaper_mode == "collection"
+            or coord.visuals.screensaver_photo_mode == "collection"
         ):
-            coord.bind_wallpaper_cycle_timer()
-            coord.bind_screensaver_cycle_timer()
+            coord.visuals.bind_wallpaper_cycle_timer()
+            coord.visuals.bind_screensaver_cycle_timer()
             coord.invalidate_domains("device_media_urls", persist=True)
 
 
 def list_wallpaper_catalog(
+    hass: HomeAssistant,
     device_slug: str,
     *,
     sign_resource: Callable[[str], str] | None = None,
     display_shape: str = DEFAULT_DISPLAY_SHAPE,
+    site_id: str = DEFAULT_SITE_ID,
 ) -> list[dict[str, Any]]:
     """Return built-in default presets + shared custom photos with signed Studio URLs & metadata."""
-    snap = get_photo_library_snapshot()
+    site = get_site_runtime(hass, site_id)
+    snap = site.photo_library.snapshot
     slug = normalize_device_slug(device_slug or "system")
     wp_shape = "square" if display_shape == "square" else "circle"
     cacheable, signer_ident = _signer_cache_identity(sign_resource)
@@ -239,10 +275,10 @@ def list_wallpaper_catalog(
         else None
     )
     if cache_key is not None:
-        with _CATALOG_CACHE_LOCK:
-            cached = _WALLPAPER_CATALOG_CACHE.get(cache_key)
+        with site.wallpaper_catalog_lock:
+            cached = site.wallpaper_catalog_cache.get(cache_key)
             if cached is not None:
-                _WALLPAPER_CATALOG_CACHE.move_to_end(cache_key)
+                site.wallpaper_catalog_cache.move_to_end(cache_key)
                 return _clone_catalog_items(cached)
 
     items: list[dict[str, Any]] = []
@@ -293,11 +329,11 @@ def list_wallpaper_catalog(
         )
     if cache_key is not None:
         frozen_items = tuple(_clone_catalog_items(items))
-        with _CATALOG_CACHE_LOCK:
-            _WALLPAPER_CATALOG_CACHE[cache_key] = frozen_items
-            _WALLPAPER_CATALOG_CACHE.move_to_end(cache_key)
-            while len(_WALLPAPER_CATALOG_CACHE) > _MAX_CATALOG_CACHE_ENTRIES:
-                _WALLPAPER_CATALOG_CACHE.popitem(last=False)
+        with site.wallpaper_catalog_lock:
+            site.wallpaper_catalog_cache[cache_key] = frozen_items
+            site.wallpaper_catalog_cache.move_to_end(cache_key)
+            while len(site.wallpaper_catalog_cache) > _MAX_CATALOG_CACHE_ENTRIES:
+                site.wallpaper_catalog_cache.popitem(last=False)
     return items
 
 
@@ -344,10 +380,11 @@ def resolve_photo_pool(
     custom_ids: Sequence[str],
     *,
     include_dynamic: bool,
+    hass: HomeAssistant | None = None,
     snapshot: PhotoLibrarySnapshot | None = None,
 ) -> list[str]:
     """Pure pool resolver for Wallpaper and Screensaver Photo Frame pools."""
-    snap = snapshot if snapshot is not None else get_photo_library_snapshot()
+    snap = _resolve_snapshot(hass, snapshot)
     clean_mode = str(mode or "off").strip().lower()
     if clean_mode == "off":
         return []
@@ -426,10 +463,11 @@ def _serialize_library_item(
 def photo_library_counts(
     snapshot: PhotoLibrarySnapshot | None = None,
     *,
+    hass: HomeAssistant | None = None,
     exclude_dynamic: bool = False,
 ) -> dict[str, int]:
     """Return photo counts for virtual and user collections in O(N) without HMAC signing."""
-    snap = snapshot if snapshot is not None else get_photo_library_snapshot()
+    snap = _resolve_snapshot(hass, snapshot)
     preset_ids = [
         p["id"]
         for p in BUILTIN_WALLPAPER_PRESETS
@@ -482,6 +520,7 @@ def _matches_photo_query(
 
 
 def browse_photo_library(
+    hass: HomeAssistant,
     device_slug: str = "system",
     *,
     sign_resource: Callable[[str], str] | None = None,
@@ -491,9 +530,10 @@ def browse_photo_library(
     query: str = "",
     exclude_dynamic: bool = False,
     ids: Sequence[str] | None = None,
+    site_id: str = DEFAULT_SITE_ID,
 ) -> dict[str, Any]:
     """Return one paginated, filtered slice of the photo library signing ONLY returned items."""
-    snap = get_photo_library_snapshot()
+    snap = get_photo_library_snapshot(hass, site_id=site_id)
     slug = normalize_device_slug(device_slug or "system")
     eff_page_size = max(1, min(MAX_PHOTO_LIBRARY_PAGE_SIZE, int(page_size or DEFAULT_PHOTO_LIBRARY_PAGE_SIZE)))
     counts = photo_library_counts(snap, exclude_dynamic=exclude_dynamic)
@@ -550,7 +590,7 @@ def browse_photo_library(
         "page_size": eff_page_size,
         "total_pages": total_pages,
         "counts": counts,
-        "wallpaper_token": wallpaper_snapshot_token(),
+        "wallpaper_token": wallpaper_snapshot_token(hass, site_id=site_id),
     }
 
 
@@ -564,10 +604,11 @@ def build_photo_pool_preview(
     device_slug: str = "system",
     sign_resource: Callable[[str], str] | None = None,
     preview_limit: int = 5,
+    hass: HomeAssistant | None = None,
     snapshot: PhotoLibrarySnapshot | None = None,
 ) -> dict[str, Any]:
     """Return compact resolved pool summary signing at most `preview_limit` square thumbs."""
-    snap = snapshot if snapshot is not None else get_photo_library_snapshot()
+    snap = _resolve_snapshot(hass, snapshot)
     clean_mode = str(mode or "off").strip().lower()
     col_key = str(collection_id or "").strip()
     col_name = _VIRTUAL_COLLECTION_LABELS.get(col_key, "")

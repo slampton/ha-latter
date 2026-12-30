@@ -573,7 +573,8 @@ def _matches_enforced_keys(
         want_v = base_dev[k]
         cur_v = resolve_behavior_key_value(dev_data, k)
         if k == CONF_WALLPAPER_SOURCE and use_runtime_wp:
-            cur_v = str(getattr(coordinator, "configured_wallpaper_source", cur_v) or "").strip()
+            vis = getattr(coordinator, "visuals", coordinator)
+            cur_v = str(getattr(vis, "configured_wallpaper_source", cur_v) or "").strip()
         if isinstance(want_v, bool):
             if bool(cur_v) != want_v:
                 return False
@@ -670,13 +671,15 @@ def seed_group_baseline_from_coordinator(
         if not coordinator_supports_group_key(coordinator, k):
             continue
         if k == CONF_WALLPAPER_SOURCE:
+            vis = getattr(coordinator, "visuals", coordinator)
             dev_cfg[k] = str(
-                getattr(coordinator, "configured_wallpaper_source", resolve_behavior_key_value(dev_data, k))
+                getattr(vis, "configured_wallpaper_source", resolve_behavior_key_value(dev_data, k))
                 or ""
             ).strip()
         elif k == CONF_DEVICE_CUSTOM_COLOR:
+            prefs = getattr(coordinator, "prefs", coordinator)
             dev_cfg[k] = str(
-                getattr(coordinator, "device_custom_color", resolve_behavior_key_value(dev_data, k))
+                getattr(prefs, "device_custom_color", resolve_behavior_key_value(dev_data, k))
                 or "#3898FF"
             ).strip().upper()
         else:
@@ -698,7 +701,8 @@ def _collect_coordinator_group_updates(
         want_v = dev_cfg[k]
         cur_v = resolve_behavior_key_value(cur_data, k)
         if k == CONF_WALLPAPER_SOURCE:
-            cur_v = str(getattr(coord, "configured_wallpaper_source", cur_v) or "").strip()
+            vis = getattr(coord, "visuals", coord)
+            cur_v = str(getattr(vis, "configured_wallpaper_source", cur_v) or "").strip()
         if not _same_control_val(cur_v, want_v) or k not in cur_data:
             updates[k] = want_v
     return updates
@@ -707,8 +711,8 @@ def _collect_coordinator_group_updates(
 def _apply_wallpaper_override_and_timers(coord: Any, merged: Mapping[str, Any], *, wp_override: bool) -> None:
     if wp_override:
         wp_val = str(merged.get(CONF_WALLPAPER_SOURCE) or "").strip()
-        coord.current_wallpaper = wp_val
-        coord.set_configured_wallpaper_source(wp_val)
+        coord.visuals.current_wallpaper = wp_val
+        coord.visuals.set_configured_wallpaper_source(wp_val)
 
 
 async def _async_apply_group_to_single_coord_locked(
@@ -737,7 +741,7 @@ async def _async_apply_group_to_single_coord_locked(
     applied_count = 0
     if merged != cur_data or wp_override:
         _apply_wallpaper_override_and_timers(coord, merged, wp_override=wp_override)
-        coord.update_device_config(merged, preserve_group=True, defer_apply=True)
+        coord.update_device_config(merged, preserve_group=True)
         await coord.async_apply_options()
         applied_count = len(cleaned)
         coord.async_update_listeners()

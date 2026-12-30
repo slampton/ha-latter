@@ -109,13 +109,13 @@ def test_transcode_contain_vs_fill_and_circular_mask(monkeypatch: pytest.MonkeyP
 
     # Confirm circular_mask is ONLY invoked for fit="fill", never for fit="contain"
     mask_calls: list[tuple[int, int]] = []
-    orig_mask = cameras_mod.get_circular_mask_surfaces
+    orig_mask = cameras_mod.build_circular_mask_surfaces
 
-    def _spy_mask(w: int, h: int) -> Any:
+    def _spy_mask(w: int, h: int, *, image_cache: Any = None) -> Any:
         mask_calls.append((w, h))
-        return orig_mask(w, h)
+        return orig_mask(w, h, image_cache=image_cache)
 
-    monkeypatch.setattr(cameras_mod, "get_circular_mask_surfaces", _spy_mask)
+    monkeypatch.setattr(cameras_mod, "build_circular_mask_surfaces", _spy_mask)
 
     transcode_camera_frame(raw_16x9, 466, 466, fit="contain", circular_mask=True)
     assert mask_calls == []

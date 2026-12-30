@@ -1227,24 +1227,63 @@ def _extract_ast_dict_str_keys(py_path: Path, var_name: str) -> set[str] | None:
     return None
 
 
-def _check_command_table_parity(
-    py_path: Path,
+def _extract_domain_dict_tables(domains_dir: Path) -> dict[str, set[str]]:
+    """Extract literal-key dicts from `studio/domains/*.py`, resolving `**SPREAD` refs."""
+    tables: dict[str, set[str]] = {}
+    spread_defs: list[tuple[str, list[str], set[str]]] = []
+    for py_path in sorted(domains_dir.glob("*.py")):
+        tree = ast.parse(py_path.read_text(encoding="utf-8"), filename=py_path.name)
+        for node in tree.body:
+            target_name: str | None = None
+            val_node: ast.expr | None = None
+            if isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+                target_name = node.target.id
+                val_node = node.value
+            elif (
+                isinstance(node, ast.Assign)
+                and len(node.targets) == 1
+                and isinstance(node.targets[0], ast.Name)
+            ):
+                target_name = node.targets[0].id
+                val_node = node.value
+            if target_name is None or not isinstance(val_node, ast.Dict):
+                continue
+            lit_keys: set[str] = set()
+            spreads: list[str] = []
+            for k, v in zip(val_node.keys, val_node.values, strict=True):
+                if k is None and isinstance(v, ast.Name):
+                    spreads.append(v.id)
+                elif isinstance(k, ast.Constant) and isinstance(k.value, str):
+                    lit_keys.add(k.value)
+            if spreads:
+                spread_defs.append((target_name, spreads, lit_keys))
+            elif lit_keys or target_name.endswith(("_HANDLERS", "_SCHEMAS")):
+                tables[target_name] = lit_keys
+    # Resolve spread tables (at most 3 passes for nested ALL_ <- SYSTEM_/DEVICE_/LIFECYCLE_ <- DOMAIN_)
+    for _ in range(3):
+        for name, spreads, lit_keys in spread_defs:
+            merged = set(lit_keys)
+            for ref in spreads:
+                merged |= tables.get(ref, set())
+            tables[name] = merged
+    return tables
+
+
+def _check_domain_command_table_parity(
+    tables: dict[str, set[str]],
     table_names: tuple[str, str],
     expected: set[str],
     contract_label: str,
     failures: list[str],
 ) -> None:
-    if not py_path.is_file():
-        failures.append(f"[STUDIO COMMANDS] Missing {py_path.name}")
-        return
     for var_name in table_names:
-        found = _extract_ast_dict_str_keys(py_path, var_name)
+        found = tables.get(var_name)
         if found is None:
-            failures.append(f"[STUDIO COMMANDS] {py_path.name} missing dict {var_name}")
+            failures.append(f"[STUDIO COMMANDS] studio/domains/ missing dict {var_name}")
             continue
         if found != expected:
             failures.append(
-                f"[STUDIO COMMANDS] {py_path.name}:{var_name} keys != "
+                f"[STUDIO COMMANDS] studio/domains:{var_name} keys != "
                 f"studio_contract[{contract_label!r}] "
                 f"(missing={sorted(expected - found)}, extra={sorted(found - expected)})"
             )
@@ -1263,20 +1302,42 @@ def _check_studio_commands(root: Path, failures: list[str]) -> None:
         return
     sys_cmds = {str(c) for c in sc.get("system_commands", ())}
     dev_cmds = {str(c) for c in sc.get("device_commands", ())}
+    life_cmds = {str(c) for c in sc.get("lifecycle_commands", ())}
+    policy_cmds = {str(c) for c in (sc.get("command_policies") or {})}
     allowed_actions = [str(a) for a in sc.get("allowed_device_actions", ())]
 
-    _check_command_table_parity(
-        latter_dir / "studio" / "system_commands.py",
+    domains_dir = latter_dir / "studio" / "domains"
+    if not domains_dir.is_dir():
+        failures.append("[STUDIO COMMANDS] Missing studio/domains/ package")
+        return
+    tables = _extract_domain_dict_tables(domains_dir)
+
+    _check_domain_command_table_parity(
+        tables,
         ("SYSTEM_COMMAND_HANDLERS", "SYSTEM_COMMAND_SCHEMAS"),
         sys_cmds,
         "system_commands",
         failures,
     )
-    _check_command_table_parity(
-        latter_dir / "studio" / "device_commands.py",
+    _check_domain_command_table_parity(
+        tables,
         ("DEVICE_COMMAND_HANDLERS", "DEVICE_COMMAND_SCHEMAS"),
         dev_cmds,
         "device_commands",
+        failures,
+    )
+    _check_domain_command_table_parity(
+        tables,
+        ("LIFECYCLE_COMMAND_HANDLERS", "LIFECYCLE_COMMAND_SCHEMAS"),
+        life_cmds,
+        "lifecycle_commands",
+        failures,
+    )
+    _check_domain_command_table_parity(
+        tables,
+        ("ALL_COMMAND_HANDLERS", "ALL_COMMAND_SCHEMAS"),
+        policy_cmds,
+        "command_policies",
         failures,
     )
 

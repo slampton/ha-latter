@@ -39,13 +39,13 @@ from .feeds import (
 )
 from .http.signing import UrlSigner
 from .hub_registry import (
+    HubRuntimeHooks,
     LatterSystemHub,
     get_domain_data,
     get_latter_system,
     get_system_config_rev,
     iter_coordinators,
     notify_studio_subscribers,
-    register_hub_hooks,
 )
 
 _SKY_TRACKED_ENTITIES: tuple[str, ...] = ("sun.sun", "sensor.moon_phase", "sensor.moon")
@@ -171,10 +171,10 @@ def _handle_core_config_updated(sys_obj: LatterSystemHub) -> None:
     for coord in list(sys_obj.coordinators.values()):
         if getattr(coord, "is_cleaned_up", False):
             continue
-        coord.url_signer.invalidate_lan_base_url()
+        coord.transport.url_signer.invalidate_lan_base_url()
         if not coord.is_ble_tag:
             coord.create_background_task(
-                coord.url_signer.async_prime_lan_base_url(),
+                coord.transport.url_signer.async_prime_lan_base_url(),
                 f"latter_lan_url_{coord.device_slug}",
             )
             coord.invalidate_domains("device_media_urls", "cameras_catalog", "active_media")
@@ -498,16 +498,18 @@ async def async_refresh_hub_calendar(
                 and coord.subentry_id == exclude_subentry_id
             ):
                 continue
-            win = getattr(coord, "last_cal_window", None)
-            push_win = getattr(coord, "async_push_calendar_window", None)
+            transport = getattr(coord, "transport", None)
+            win = getattr(transport, "last_cal_window", None)
+            push_win = getattr(transport, "async_push_calendar_window", None)
             if (
                 win is not None
                 and callable(push_win)
                 and not coord.is_transport_unavailable()
             ):
+                prefs = getattr(coord, "prefs", None)
                 ents = tuple(
                     str(e)
-                    for e in (getattr(coord, "calendar_entities", cur_entities) or ())
+                    for e in (getattr(prefs, "calendar_entities", cur_entities) or ())
                 )
                 wkey: tuple[Any, Any, tuple[str, ...]] = (win[0], win[1], ents)
                 eligible.append((coord, push_win, wkey))
@@ -552,8 +554,11 @@ async def async_refresh_hub_calendar(
     return records, raw_rows
 
 
-def _register_default_hub_hooks() -> None:
-    """Register `UrlSigner` and feed/schedule hooks onto `hub_registry`."""
+def build_hub_feed_hooks(
+    *,
+    rpc_dispatcher_factory: Callable[[Any], Any] | None = None,
+) -> HubRuntimeHooks:
+    """Build explicit `HubRuntimeHooks` wiring `UrlSigner`, feed sync, and bedtime schedules."""
 
     async def _eval_bedtime(sys_obj: LatterSystemHub, now: datetime | None) -> None:
         await async_evaluate_hub_bedtime_schedules(sys_obj, now=now)
@@ -574,8 +579,9 @@ def _register_default_hub_hooks() -> None:
             exclude_subentry_id=exclude_subentry_id,
         )
 
-    register_hub_hooks(
+    return HubRuntimeHooks(
         url_signer_factory=UrlSigner,
+        rpc_dispatcher_factory=rpc_dispatcher_factory,
         bind_feeds=bind_hub_feed_listeners,
         cleanup_feeds=async_cleanup_hub_feeds,
         evaluate_bedtime=_eval_bedtime,
@@ -584,12 +590,15 @@ def _register_default_hub_hooks() -> None:
     )
 
 
-_register_default_hub_hooks()
-
-
 def attach_hub_sync_methods(sys_obj: LatterSystemHub) -> LatterSystemHub:
-    """Ensure `hub_sync` hooks and runtime state are initialized on `sys_obj`."""
-    _register_default_hub_hooks()
+    """Ensure `hub_sync` hooks and runtime state are explicitly attached on `sys_obj`."""
+    feed_hooks = build_hub_feed_hooks(
+        rpc_dispatcher_factory=sys_obj.hooks.rpc_dispatcher_factory
+    )
+    sys_obj.hooks = feed_hooks
+    domain_data = get_domain_data(sys_obj.hass)
+    if domain_data.hub_hooks is None:
+        domain_data.hub_hooks = feed_hooks
     _get_feed_runtime(sys_obj)
     return sys_obj
 

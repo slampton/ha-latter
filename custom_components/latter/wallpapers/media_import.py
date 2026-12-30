@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-import asyncio
 from collections.abc import Iterable, Mapping, Sequence
 import contextlib
 from datetime import UTC, datetime
+from functools import partial
 import hashlib
 import os
 from pathlib import Path
@@ -14,6 +14,8 @@ import stat
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any
 
+from ..media_cache import MediaBudgetManager
+from ..site_runtime import PhotoLibraryRuntime, get_site_runtime
 from .models import (
     IMAGE_SUFFIXES,
     MAX_COLLECTION_NAME_LEN,
@@ -30,7 +32,6 @@ from .models import (
     humanize_filename_stem,
 )
 from .store import (
-    LIBRARY_LOCK,
     commit_snapshot_locked,
     encode_original_jpeg,
     ensure_loaded_locked,
@@ -176,6 +177,9 @@ def list_media_folder_sync(
     media_dirs: Mapping[str, str] | None,
     root: str = "",
     subpath: str = "",
+    *,
+    hass: HomeAssistant | None = None,
+    snapshot: PhotoLibrarySnapshot | None = None,
 ) -> dict[str, Any]:
     """List subfolders and supported image files strictly confined inside `hass.config.media_dirs`."""
     raw_dirs = media_dirs if isinstance(media_dirs, Mapping) else {}
@@ -202,7 +206,11 @@ def list_media_folder_sync(
     if target_dir is None or not target_dir.is_dir():
         raise ValueError("Media folder does not exist or is outside allowed media directory")
 
-    snap = get_photo_library_snapshot()
+    snap = (
+        snapshot
+        if snapshot is not None
+        else (get_photo_library_snapshot(hass) if hass is not None else PhotoLibrarySnapshot())
+    )
     imported_paths = {rec.media_source_path for rec in snap.photos.values() if rec.media_source_path}
     folders, images = _scan_media_directory_entries(
         target_dir, valid_dirs[selected_root], selected_root, norm_sub, imported_paths
@@ -265,6 +273,8 @@ def _prepare_single_media_item(
     relpath: str,
     orig_dir: Path,
     dedup_state: tuple[bool, set[str], set[str]],
+    *,
+    budget: MediaBudgetManager | None = None,
 ) -> tuple[_PreparedItem | None, str | None]:
     deduplicate, initial_shas, batch_seen_sha = dedup_state
     validated, err_msg = _validate_media_import_source(media_dirs, root_key, relpath)
@@ -276,7 +286,7 @@ def _prepare_single_media_item(
         return (relpath, norm_rel, resolved, content_sha256, None), None
 
     try:
-        jpeg_bytes, width, height = encode_original_jpeg(raw_bytes)
+        jpeg_bytes, width, height = encode_original_jpeg(raw_bytes, budget=budget)
         staged_path = _stage_encoded_original(orig_dir, jpeg_bytes)
     except Exception as err:  # noqa: BLE001
         return None, f"Invalid image: {err}"
@@ -321,12 +331,17 @@ def _promote_staged_original(
 
 
 def _stage_late_item_outside_lock(
-    orig_dir: Path, item: _PreparedItem
+    orig_dir: Path,
+    item: _PreparedItem,
+    *,
+    budget: MediaBudgetManager | None = None,
 ) -> tuple[_PreparedItem | None, dict[str, str] | None]:
-    """Encode and stage an item outside `LIBRARY_LOCK` when a raced duplicate vanished."""
+    """Encode and stage an item outside `PhotoLibraryRuntime.lock` when a raced duplicate vanished."""
     relpath, norm_rel, resolved, content_sha256, _opt_staged = item
     try:
-        jpeg_bytes, width, height = encode_original_jpeg(resolved.read_bytes())
+        jpeg_bytes, width, height = encode_original_jpeg(
+            resolved.read_bytes(), budget=budget
+        )
         staged_path = _stage_encoded_original(orig_dir, jpeg_bytes)
     except Exception as err:  # noqa: BLE001
         return None, {"path": relpath, "error": f"Invalid image: {err}"}
@@ -370,6 +385,7 @@ def _mint_pending_collection(snap: PhotoLibrarySnapshot, raw_name: str) -> Photo
 
 
 def _commit_media_pass_locked(
+    runtime: PhotoLibraryRuntime,
     wp_root: Path,
     orig_dir: Path,
     root_key: str,
@@ -382,8 +398,8 @@ def _commit_media_pass_locked(
     commit_failures: list[dict[str, str]],
     created_photos: list[dict[str, Any]],
 ) -> tuple[list[_PreparedItem], str]:
-    """Commit one pass of prepared media items under `LIBRARY_LOCK`; return `(retry, created_cid)`."""
-    snap = ensure_loaded_locked(wp_root)
+    """Commit one pass of prepared media items under `runtime.lock`; return `(retry, created_cid)`."""
+    snap = ensure_loaded_locked(runtime, wp_root)
     if cid and cid not in {c.id for c in snap.collections}:
         raise ValueError(f"Unknown collection '{cid}'")
     pending_col = (
@@ -460,6 +476,7 @@ def _commit_media_pass_locked(
             else snap.collections
         )
         commit_snapshot_locked(
+            runtime,
             wp_root,
             PhotoLibrarySnapshot(
                 next_collections,
@@ -474,6 +491,7 @@ def _commit_media_pass_locked(
 
 
 def _commit_prepared_media_batch(
+    runtime: PhotoLibraryRuntime,
     wp_root: Path,
     root_key: str,
     cid: str,
@@ -482,6 +500,7 @@ def _commit_prepared_media_batch(
     *,
     new_collection_name: str = "",
     created_collection_id_out: list[str] | None = None,
+    budget: MediaBudgetManager | None = None,
 ) -> tuple[int, int, int, list[dict[str, str]], list[dict[str, Any]]]:
     orig_dir = originals_dir(wp_root)
     totals = [0, 0, 0]
@@ -495,8 +514,9 @@ def _commit_prepared_media_batch(
 
     try:
         for _pass in range(2):
-            with LIBRARY_LOCK:
+            with runtime.lock:
                 unstaged_retry, created_cid = _commit_media_pass_locked(
+                    runtime,
                     wp_root,
                     orig_dir,
                     root_key,
@@ -519,7 +539,7 @@ def _commit_prepared_media_batch(
             pending_items = []
             for retry_item in unstaged_retry:
                 staged_item, stage_err = _stage_late_item_outside_lock(
-                    orig_dir, retry_item
+                    orig_dir, retry_item, budget=budget
                 )
                 if stage_err is not None:
                     commit_failures.append(stage_err)
@@ -558,8 +578,9 @@ def _init_media_import_batch_sync(
     if not path_list:
         return root_key, path_list, wp_root, orig_dir, cid, new_col_raw, set()
     orig_dir.mkdir(parents=True, exist_ok=True)
-    with LIBRARY_LOCK:
-        initial_snap = ensure_loaded_locked(wp_root)
+    runtime = get_site_runtime(hass).photo_library
+    with runtime.lock:
+        initial_snap = ensure_loaded_locked(runtime, wp_root)
         if cid and cid not in {c.id for c in initial_snap.collections}:
             raise ValueError(f"Unknown collection '{cid}'")
         if not cid and new_col_raw:
@@ -604,9 +625,11 @@ async def async_import_media_photos(
     deduplicate: bool = True,
     *,
     new_collection_name: str | None = None,
-    transcode_sem: asyncio.Semaphore | None = None,
+    media_budget: MediaBudgetManager | None = None,
 ) -> dict[str, Any]:
-    """Batch-import images from HA `/media`, acquiring/releasing `transcode_sem` per photo."""
+    """Batch-import images from HA `/media`, acquiring/releasing the Site's image budget per photo."""
+    site = get_site_runtime(hass)
+    eff_budget = media_budget if media_budget is not None else site.media_budget
     root_key, path_list, wp_root, orig_dir, cid, new_col_raw, initial_shas = (
         await hass.async_add_executor_job(
             _init_media_import_batch_sync,
@@ -626,24 +649,17 @@ async def async_import_media_photos(
     batch_seen_sha: set[str] = set()
     try:
         for relpath in path_list:
-            if transcode_sem is not None:
-                async with transcode_sem:
-                    item, err_msg = await hass.async_add_executor_job(
+            async with eff_budget.acquire_async("image"):
+                item, err_msg = await hass.async_add_executor_job(
+                    partial(
                         _prepare_single_media_item,
                         media_dirs,
                         root_key,
                         relpath,
                         orig_dir,
                         (deduplicate, initial_shas, batch_seen_sha),
+                        budget=eff_budget,
                     )
-            else:
-                item, err_msg = await hass.async_add_executor_job(
-                    _prepare_single_media_item,
-                    media_dirs,
-                    root_key,
-                    relpath,
-                    orig_dir,
-                    (deduplicate, initial_shas, batch_seen_sha),
                 )
             if err_msg is not None:
                 failed.append({"path": relpath, "error": err_msg})
@@ -668,6 +684,7 @@ async def async_import_media_photos(
     imported, skipped, tagged_duplicates, commit_failures, created_photos = (
         await hass.async_add_executor_job(
             lambda: _commit_prepared_media_batch(
+                site.photo_library,
                 wp_root,
                 root_key,
                 cid,
@@ -675,6 +692,7 @@ async def async_import_media_photos(
                 prepared_items,
                 new_collection_name=new_col_raw if not cid else "",
                 created_collection_id_out=created_col_ids,
+                budget=eff_budget,
             )
         )
     )
@@ -702,6 +720,7 @@ def import_media_photos_sync(
     new_collection_name: str | None = None,
 ) -> dict[str, Any]:
     """Batch-import images from HA `/media` into the Photo Library with lock-free staged disk writes."""
+    site = get_site_runtime(hass)
     root_key, path_list, wp_root, orig_dir, cid, new_col_raw, initial_shas = (
         _init_media_import_batch_sync(
             hass,
@@ -721,7 +740,12 @@ def import_media_photos_sync(
     try:
         for relpath in path_list:
             item, err_msg = _prepare_single_media_item(
-                media_dirs, root_key, relpath, orig_dir, (deduplicate, initial_shas, batch_seen_sha)
+                media_dirs,
+                root_key,
+                relpath,
+                orig_dir,
+                (deduplicate, initial_shas, batch_seen_sha),
+                budget=site.media_budget,
             )
             if err_msg is not None:
                 failed.append({"path": relpath, "error": err_msg})
@@ -741,6 +765,7 @@ def import_media_photos_sync(
     created_col_ids: list[str] = []
     imported, skipped, tagged_duplicates, commit_failures, created_photos = (
         _commit_prepared_media_batch(
+            site.photo_library,
             wp_root,
             root_key,
             cid,
@@ -748,6 +773,7 @@ def import_media_photos_sync(
             prepared_items,
             new_collection_name=new_col_raw if not cid else "",
             created_collection_id_out=created_col_ids,
+            budget=site.media_budget,
         )
     )
     failed.extend(commit_failures)

@@ -48,7 +48,7 @@ from custom_components.latter.presence.ble_registry import (
     has_configured_floors,
 )
 from custom_components.latter.protocol_specs import DEVICE_PREF_SPEC_MAP
-from custom_components.latter.studio.payload import build_studio_state_payload
+from custom_components.latter.studio.domains.system import build_studio_state_payload
 from custom_components.latter.studio.settings_cleaners import clean_device_settings
 from tests.helpers import (
     add_mock_entry,
@@ -141,13 +141,13 @@ async def test_sensor_fusion_modes_and_voice_follows_me_invariant(
         assert res["is_occupied"] is expected_occ
 
     # ble_and_sensor fails closed when physical sensor is unavailable or unknown, even with BLE present
-    assert coord.ble_tracker is not None
+    assert coord.presence.ble_tracker is not None
     t_ble = time.monotonic()
     for step in range(3):
-        coord.ble_tracker.ingest_proxy_observation(
+        coord.presence.ble_tracker.ingest_proxy_observation(
             "AA:BB:CC:00:00:22", -48, t_ble + step * 0.2, "Kitchen Proxy"
         )
-    assert coord.ble_tracker.current_area_id == "kitchen"
+    assert coord.presence.ble_tracker.current_area_id == "kitchen"
     assert fabric.get_area_occupancy("kitchen")["is_occupied"] is True
     for bad_st in ("unavailable", "unknown"):
         hass.states.async_set(
@@ -187,16 +187,16 @@ async def test_sensor_fusion_modes_and_voice_follows_me_invariant(
         "sensors": [kitchen_occ_eid],
     }
     fabric._invalidate_caches()
-    coord.ble_tracker.ingest_proxy_observation(
+    coord.presence.ble_tracker.ingest_proxy_observation(
         "AA:BB:CC:00:00:11", -35, t_ble + 20.0, "Living Room Proxy"
     )
-    coord.ble_tracker.ingest_proxy_observation(
+    coord.presence.ble_tracker.ingest_proxy_observation(
         "AA:BB:CC:00:00:11", -35, t_ble + 20.3, "Living Room Proxy"
     )
-    coord.ble_tracker.ingest_proxy_observation(
+    coord.presence.ble_tracker.ingest_proxy_observation(
         "AA:BB:CC:00:00:11", -35, t_ble + 20.6, "Living Room Proxy"
     )
-    assert coord.ble_tracker.current_area_id == "living_room"
+    assert coord.presence.ble_tracker.current_area_id == "living_room"
     assert fabric.get_area_occupancy("kitchen")["sensor_occupied"] is False
 
     # BLE distance sensor is disabled by default (Gold `entity-disabled-by-default`) and uses canonical meters (`m`, `distance_m`)
@@ -222,7 +222,7 @@ async def test_sensor_fusion_modes_and_voice_follows_me_invariant(
     assert esp_dev.area_id == "kitchen"
 
     # Away timeout MUST NOT clear ESPHome device area_id
-    tracker = coord.ble_tracker
+    tracker = coord.presence.ble_tracker
     assert tracker is not None
     tracker.check_away_timeout(time.monotonic() + AWAY_TIMEOUT_SECONDS + 30.0)
     assert tracker.is_away is True
@@ -327,7 +327,7 @@ async def test_static_assigned_area_startup_healing_live_reassignment_and_two_wa
     ent_reg = er.async_get(hass)
     desk_area_eid = ent_reg.async_get_entity_id("sensor", DOMAIN, "sub_desk_current_area")
     assert desk_area_eid is not None
-    assert coord.active_area_id == "living_room"
+    assert coord.presence.active_area_id == "living_room"
     assert coord.get_opt(CONF_DEFAULT_AREA) == "living_room"
     child_now = dev_reg.async_get(child_latter_dev.id)
     assert child_now is not None and child_now.area_id == "living_room"
@@ -344,7 +344,7 @@ async def test_static_assigned_area_startup_healing_live_reassignment_and_two_wa
     # 2) Live HA Device Registry reassignment on ESPHome Device updates active Area + child Latter device immediately
     dev_reg.async_update_device(esp_dev.id, area_id="kitchen")
     await flush_debouncers(hass)
-    assert coord.active_area_id == "kitchen"
+    assert coord.presence.active_area_id == "kitchen"
     assert coord.get_opt(CONF_DEFAULT_AREA) == "kitchen"
     child_now = dev_reg.async_get(child_latter_dev.id)
     assert child_now is not None and child_now.area_id == "kitchen"
@@ -355,13 +355,13 @@ async def test_static_assigned_area_startup_healing_live_reassignment_and_two_wa
     await flush_debouncers(hass)
     esp_now = dev_reg.async_get(esp_dev.id)
     assert esp_now is not None and esp_now.area_id == "garage"
-    assert coord.active_area_id == "garage"
+    assert coord.presence.active_area_id == "garage"
     assert coord.get_opt(CONF_DEFAULT_AREA) == "garage"
 
     # Unrelated Device Registry update (e.g., rename without area_id change) leaves active Area intact
     dev_reg.async_update_device(esp_dev.id, name_by_user="Desk Assistant Pro")
     await flush_debouncers(hass)
-    assert coord.active_area_id == "garage"
+    assert coord.presence.active_area_id == "garage"
 
     # 3) Two-way Studio Static Assigned Area update & clearing (Unassigned)
     cleaned_assign = clean_device_settings(
@@ -374,7 +374,7 @@ async def test_static_assigned_area_startup_healing_live_reassignment_and_two_wa
     child_now = dev_reg.async_get(child_latter_dev.id)
     assert esp_now is not None and esp_now.area_id == "living_room"
     assert child_now is not None and child_now.area_id == "living_room"
-    assert coord.active_area_id == "living_room"
+    assert coord.presence.active_area_id == "living_room"
     assert hass.states.get(desk_area_eid).state == "Living Area"
 
     studio_state = build_studio_state_payload(hass, coord)
@@ -393,7 +393,7 @@ async def test_static_assigned_area_startup_healing_live_reassignment_and_two_wa
     child_now = dev_reg.async_get(child_latter_dev.id)
     assert esp_now is not None and esp_now.area_id is None
     assert child_now is not None and child_now.area_id is None
-    assert coord.active_area_id is None
+    assert coord.presence.active_area_id is None
     assert hass.states.get(desk_area_eid).state == "Unassigned"
 
     # 4) Switching Static -> BLE Roaming auto-enables ble_auto_switch; switching back pins current active Area
@@ -404,7 +404,7 @@ async def test_static_assigned_area_startup_healing_live_reassignment_and_two_wa
     coord.update_device_config({**coord.device_data, **cleaned_roam})
     await coord.async_apply_options()
     coord.async_set_active_area("kitchen", sync_device_registry=False)
-    assert coord.active_area_id == "kitchen"
+    assert coord.presence.active_area_id == "kitchen"
 
     cleaned_pin = clean_device_settings(
         {"native_ble_tracking": False}, coord.device_data
@@ -480,8 +480,8 @@ async def test_zero_ms_private_ble_rpa_rotation_connectable_and_eddystone_uid(
     await hass.async_block_till_done()
 
     fabric = get_ble_fabric(hass)
-    phone_tracker = entry.runtime_data.coordinators["sub_phone_ble"].ble_tracker
-    eddy_tracker = entry.runtime_data.coordinators["sub_eddy_tag"].ble_tracker
+    phone_tracker = entry.runtime_data.coordinators["sub_phone_ble"].presence.ble_tracker
+    eddy_tracker = entry.runtime_data.coordinators["sub_eddy_tag"].presence.ble_tracker
     assert phone_tracker is not None and eddy_tracker is not None
 
     # 1) Initial RPA subscribed in O(1)
@@ -641,10 +641,10 @@ async def test_first_class_floor_entities_gated_on_configured_floors(
 
     # 3) Move watch to Upstairs `bedroom` via BLE -> watch & person floor sensors update to `Upper Level`!
     watch_coord = entry.runtime_data.coordinators["sub_watch"]
-    assert watch_coord.ble_tracker is not None
+    assert watch_coord.presence.ble_tracker is not None
     t0 = time.monotonic()
     for step in range(3):
-        watch_coord.ble_tracker.ingest_proxy_observation(
+        watch_coord.presence.ble_tracker.ingest_proxy_observation(
             "AA:BB:CC:00:00:33", -54, t0 + step * 0.2, "Bedroom Proxy"
         )
     await flush_debouncers(hass)
@@ -659,10 +659,10 @@ async def test_first_class_floor_entities_gated_on_configured_floors(
 
     # 4) BLE away while Wi-Fi online -> display stays Home/Unassigned; BLE tag & radio-offline display report Away
     pocket_coord = entry.runtime_data.coordinators["sub_pocket"]
-    pocket_coord.apply_device_telemetry({"link": {"state": "ok"}, "ble_active": True})
-    assert pocket_coord.ble_tracker is not None
-    pocket_coord.ble_tracker.check_away_timeout(t0 + AWAY_TIMEOUT_SECONDS + 30.0)
-    watch_coord.ble_tracker.check_away_timeout(t0 + AWAY_TIMEOUT_SECONDS + 30.0)
+    pocket_coord.prefs.apply_device_telemetry({"link": {"state": "ok"}, "ble_active": True})
+    assert pocket_coord.presence.ble_tracker is not None
+    pocket_coord.presence.ble_tracker.check_away_timeout(t0 + AWAY_TIMEOUT_SECONDS + 30.0)
+    watch_coord.presence.ble_tracker.check_away_timeout(t0 + AWAY_TIMEOUT_SECONDS + 30.0)
     await flush_debouncers(hass)
 
     from tests.helpers import set_esphome_available

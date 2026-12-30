@@ -47,6 +47,7 @@ def _make_jpeg(w: int = 120, h: int = 80, color: tuple[int, int, int] = (220, 14
 def _make_storage_ctx(config_dir: str) -> SimpleNamespace:
     return SimpleNamespace(
         config=SimpleNamespace(config_dir=config_dir),
+        data={},
         async_add_executor_job=lambda fn, *a: fn(*a),
     )
 
@@ -193,7 +194,9 @@ class TestPhotoLibraryAndCrop(unittest.TestCase):
         """Full Photo Library lifecycle: upload <=1600px, collections CRUD, metadata edit, bulk ops, pools, backup."""
         with tempfile.TemporaryDirectory() as tmp:
             ctx = _make_storage_ctx(tmp)
-            wp._load_photo_library_sync(wp.get_wallpaper_root(ctx))
+            wp._load_photo_library_sync(
+                wp.get_photo_library_runtime(ctx), wp.get_wallpaper_root(ctx)
+            )
 
             # 1) Collection CRUD
             col_family = wp.create_collection(ctx, "Family")
@@ -246,27 +249,27 @@ class TestPhotoLibraryAndCrop(unittest.TestCase):
 
             # 4) Pure pool resolver (include_dynamic=True vs False)
             self.assertEqual(
-                wp.resolve_photo_pool("off", rec1["id"], "", [], include_dynamic=True), []
+                wp.resolve_photo_pool("off", rec1["id"], "", [], include_dynamic=True, hass=ctx), []
             )
             self.assertEqual(
-                wp.resolve_photo_pool("single", wp.DAY_NIGHT_SKY_PRESET_ID, "", [], include_dynamic=True),
+                wp.resolve_photo_pool("single", wp.DAY_NIGHT_SKY_PRESET_ID, "", [], include_dynamic=True, hass=ctx),
                 [wp.DAY_NIGHT_SKY_PRESET_ID],
             )
             self.assertEqual(
-                wp.resolve_photo_pool("single", wp.DAY_NIGHT_SKY_PRESET_ID, "", [], include_dynamic=False),
+                wp.resolve_photo_pool("single", wp.DAY_NIGHT_SKY_PRESET_ID, "", [], include_dynamic=False, hass=ctx),
                 [],
             )
-            all_wp = wp.resolve_photo_pool("collection", "", wp.VIRTUAL_COLLECTION_ALL, [], include_dynamic=True)
-            all_ss = wp.resolve_photo_pool("collection", "", wp.VIRTUAL_COLLECTION_ALL, [], include_dynamic=False)
+            all_wp = wp.resolve_photo_pool("collection", "", wp.VIRTUAL_COLLECTION_ALL, [], include_dynamic=True, hass=ctx)
+            all_ss = wp.resolve_photo_pool("collection", "", wp.VIRTUAL_COLLECTION_ALL, [], include_dynamic=False, hass=ctx)
             self.assertIn(wp.DAY_NIGHT_SKY_PRESET_ID, all_wp)
             self.assertNotIn(wp.DAY_NIGHT_SKY_PRESET_ID, all_ss)
             self.assertIn(rec1["id"], all_ss)
             self.assertEqual(
-                wp.resolve_photo_pool("collection", "", wp.VIRTUAL_COLLECTION_UNCATEGORIZED, [], include_dynamic=True),
+                wp.resolve_photo_pool("collection", "", wp.VIRTUAL_COLLECTION_UNCATEGORIZED, [], include_dynamic=True, hass=ctx),
                 [rec2["id"]],
             )
             self.assertEqual(
-                wp.resolve_photo_pool("collection", "", col_travel["id"], [], include_dynamic=True),
+                wp.resolve_photo_pool("collection", "", col_travel["id"], [], include_dynamic=True, hass=ctx),
                 ["preset:forest_mountains", rec1["id"]],
             )
             self.assertEqual(
@@ -276,12 +279,13 @@ class TestPhotoLibraryAndCrop(unittest.TestCase):
                     "",
                     [wp.DAY_NIGHT_SKY_PRESET_ID, rec2["id"], "photo:missing_0000"],
                     include_dynamic=False,
+                    hass=ctx,
                 ),
                 [rec2["id"]],
             )
 
             # 5) Backup metadata export + restore round-trip
-            exported = wp.export_photo_library_metadata()
+            exported = wp.export_photo_library_metadata(ctx)
             self.assertEqual(len(exported["photo_collections"]), 2)
             self.assertEqual(exported["photo_metadata"][rec1["id"]]["name"], "Sunset Coast")
             self.assertEqual(exported["preset_collections"]["preset:forest_mountains"], [col_travel["id"]])
@@ -294,7 +298,7 @@ class TestPhotoLibraryAndCrop(unittest.TestCase):
                 exported["photo_metadata"],
                 exported["preset_collections"],
             )
-            self.assertEqual(wp.get_photo_library_snapshot().photos[rec1["id"]].name, "Sunset Coast")
+            self.assertEqual(wp.get_photo_library_snapshot(ctx).photos[rec1["id"]].name, "Sunset Coast")
 
             # 6) Bulk update & delete collection / photos
             bulk_add = wp.bulk_update_photos(
@@ -303,7 +307,7 @@ class TestPhotoLibraryAndCrop(unittest.TestCase):
             self.assertEqual(bulk_add["updated"], 1)
             self.assertTrue(wp.delete_collection(ctx, col_family["id"]))
             self.assertNotIn(
-                col_family["id"], wp.get_photo_library_snapshot().photos[rec2["id"]].collections
+                col_family["id"], wp.get_photo_library_snapshot(ctx).photos[rec2["id"]].collections
             )
             bulk_del = wp.bulk_update_photos(
                 ctx, [rec1["id"], rec2["id"], "preset:ocean_waves"], delete=True
@@ -312,7 +316,9 @@ class TestPhotoLibraryAndCrop(unittest.TestCase):
             self.assertFalse(wp.delete_photo(ctx, "preset:ocean_waves"))
 
             # Reload from disk confirms clean empty custom library
-            reloaded = wp._load_photo_library_sync(wp.get_wallpaper_root(ctx))
+            reloaded = wp._load_photo_library_sync(
+                wp.get_photo_library_runtime(ctx), wp.get_wallpaper_root(ctx)
+            )
             self.assertEqual(len(reloaded.photos), 0)
 
     def test_media_folder_browse_import_dedup_and_confinement(self) -> None:
@@ -344,10 +350,12 @@ class TestPhotoLibraryAndCrop(unittest.TestCase):
 
             media_dirs = {"local": str(media_root)}
             ctx = _make_storage_ctx(str(cfg_dir))
-            wp._load_photo_library_sync(wp.get_wallpaper_root(ctx))
+            wp._load_photo_library_sync(
+                wp.get_photo_library_runtime(ctx), wp.get_wallpaper_root(ctx)
+            )
 
             # Root listing shows subfolder, skips dotfiles
-            top = wp.list_media_folder_sync(media_dirs, "local", "")
+            top = wp.list_media_folder_sync(media_dirs, "local", "", hass=ctx)
             self.assertEqual(top["root"], "local")
             self.assertEqual([f["name"] for f in top["folders"]], ["vacation"])
             self.assertEqual(top["images"], [])
@@ -438,7 +446,9 @@ class TestPhotoLibraryAndCrop(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp:
             ctx = _make_storage_ctx(tmp)
-            wp._load_photo_library_sync(wp.get_wallpaper_root(ctx))
+            wp._load_photo_library_sync(
+                wp.get_photo_library_runtime(ctx), wp.get_wallpaper_root(ctx)
+            )
             raw = _make_jpeg(200, 150, (30, 60, 90))
             col = wp.create_collection(ctx, "Trips")
             saved = wp.save_uploaded_photo_bytes(
@@ -447,15 +457,15 @@ class TestPhotoLibraryAndCrop(unittest.TestCase):
             pid = saved["id"]
 
             # No-op rename & no-op metadata update must NOT bust wallpaper_snapshot_token
-            tok_before = wp.wallpaper_snapshot_token()
+            tok_before = wp.wallpaper_snapshot_token(ctx)
             wp.rename_collection(ctx, col["id"], "Trips")
-            self.assertEqual(wp.wallpaper_snapshot_token(), tok_before)
+            self.assertEqual(wp.wallpaper_snapshot_token(ctx), tok_before)
             wp.update_photo_metadata(
                 ctx, pid, name="Lake", crop={"x": 0.5, "y": 0.5, "zoom": 1.0}, collections=[col["id"]]
             )
-            self.assertEqual(wp.wallpaper_snapshot_token(), tok_before)
+            self.assertEqual(wp.wallpaper_snapshot_token(ctx), tok_before)
             wp.update_photo_metadata(ctx, "preset:ocean_waves", collections=[])
-            self.assertEqual(wp.wallpaper_snapshot_token(), tok_before)
+            self.assertEqual(wp.wallpaper_snapshot_token(ctx), tok_before)
 
             # _write_index_atomic removes temp file on os.replace failure
             wp_root = wp.get_wallpaper_root(ctx)
@@ -463,7 +473,7 @@ class TestPhotoLibraryAndCrop(unittest.TestCase):
                 patch.object(wp_store.os, "replace", side_effect=OSError("disk full")),
                 self.assertRaises(OSError),
             ):
-                wp_store._write_index_atomic(wp_root, wp.get_photo_library_snapshot())
+                wp_store._write_index_atomic(wp_root, wp.get_photo_library_snapshot(ctx))
             self.assertEqual([p for p in wp_root.iterdir() if p.name.endswith(".tmp")], [])
 
             # bulk_update_photos(delete=True) unlinks file BEFORE commit_snapshot_locked
@@ -474,9 +484,9 @@ class TestPhotoLibraryAndCrop(unittest.TestCase):
             file_existed_at_commit: list[bool] = []
             orig_commit = wp_store.commit_snapshot_locked
 
-            def _spy_commit(root_arg: Path, snap_arg: object) -> None:
+            def _spy_commit(runtime_arg: object, root_arg: Path, snap_arg: object) -> None:
                 file_existed_at_commit.append(photo_path.exists())
-                orig_commit(root_arg, snap_arg)  # type: ignore[arg-type]
+                orig_commit(runtime_arg, root_arg, snap_arg)  # type: ignore[arg-type]
 
             with patch.object(wp_store, "commit_snapshot_locked", side_effect=_spy_commit):
                 res_del = wp.bulk_update_photos(ctx, [pid], delete=True)
@@ -496,7 +506,9 @@ class TestPhotoLibraryAndCrop(unittest.TestCase):
             (media_root / "corrupt.jpg").write_bytes(b"not-a-valid-jpeg")
             (media_root / "good.jpg").write_bytes(_make_jpeg(160, 120, (80, 90, 100)))
             ctx = _make_storage_ctx(str(cfg))
-            wp._load_photo_library_sync(wp.get_wallpaper_root(ctx))
+            wp._load_photo_library_sync(
+                wp.get_photo_library_runtime(ctx), wp.get_wallpaper_root(ctx)
+            )
             media_dirs = {"local": str(media_root)}
 
             res_bad = wp.import_media_photos_sync(
@@ -509,15 +521,15 @@ class TestPhotoLibraryAndCrop(unittest.TestCase):
             self.assertEqual(res_bad["imported"], 0)
             self.assertEqual(len(res_bad["failed"]), 1)
             self.assertEqual(res_bad.get("collection_id"), "")
-            self.assertEqual(wp.get_photo_library_snapshot().collections, ())
+            self.assertEqual(wp.get_photo_library_snapshot(ctx).collections, ())
 
             commit_calls = 0
             orig_commit = wp_import.commit_snapshot_locked
 
-            def _count_commit(root_arg: Path, snap_arg: object) -> None:
+            def _count_commit(runtime_arg: object, root_arg: Path, snap_arg: object) -> None:
                 nonlocal commit_calls
                 commit_calls += 1
-                orig_commit(root_arg, snap_arg)  # type: ignore[arg-type]
+                orig_commit(runtime_arg, root_arg, snap_arg)  # type: ignore[arg-type]
 
             with patch.object(wp_import, "commit_snapshot_locked", side_effect=_count_commit):
                 res_ok = wp.import_media_photos_sync(
@@ -531,7 +543,7 @@ class TestPhotoLibraryAndCrop(unittest.TestCase):
             self.assertEqual(commit_calls, 1)
             cid = str(res_ok.get("collection_id") or "")
             self.assertTrue(cid.startswith("col_"))
-            self.assertEqual([c.name for c in wp.get_photo_library_snapshot().collections], ["Single Commit Album"])
+            self.assertEqual([c.name for c in wp.get_photo_library_snapshot(ctx).collections], ["Single Commit Album"])
             self.assertEqual(res_ok["photos"][0]["collections"], [cid])
 
     def test_url_signer_adversarial_cross_device_tamper_and_expiry(self) -> None:

@@ -70,9 +70,9 @@ from .identity import (
     esphome_node_name,
     find_device_entity_by_suffix,
     get_bound_esphome_device,
-    get_discovered_latter_devices,
     is_esphome_device,
     is_latter_compatible_esphome_device,
+    iter_unbound_latter_devices,
     normalize_hardware_manifest,
     peek_unbound_hello_manifest,
 )
@@ -82,8 +82,8 @@ from .repairs import async_delete_device_issues
 
 def _discover_unconfigured_latter_device_id(hass: HomeAssistant) -> str:
     """Return the ID of an ESPHome device running Latter that isn't bound yet (form default only), or ''."""
-    candidates = get_discovered_latter_devices(hass)
-    return str(candidates[0]["esphome_device_id"]) if candidates else ""
+    candidates = iter_unbound_latter_devices(hass)
+    return str(candidates[0].id) if candidates else ""
 
 
 def _discover_default_weather(hass: HomeAssistant) -> str | None:

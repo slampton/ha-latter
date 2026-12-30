@@ -30,14 +30,7 @@ from custom_components.latter.const import (
 )
 from custom_components.latter.doorbell import bind_coordinator_doorbell_listener
 from custom_components.latter.hub_registry import get_global_config
-from custom_components.latter.media_cache import (
-    ARTWORK_LRU_CACHE,
-    THUMB_LRU_CACHE,
-    cache_get,
-    cache_put,
-    evict_wallpaper_lru_cache,
-    get_circular_mask_surfaces,
-)
+from custom_components.latter.media_cache import ImageCacheStore
 from custom_components.latter.presence.area_fusion import (
     discover_area_fusion_sensors,
     evaluate_area_sensor_fusion,
@@ -174,9 +167,9 @@ async def test_pin_session_key_crypto_bounds_and_exponential_lockout(
         {**coord.device_data, CONF_SECURITY_PIN_POLICY: "require_pin"}
     )
 
-    assert coord.refresh_pin_session_key() is True
+    assert coord.transport.refresh_pin_session_key() is True
     clock_val = 5000.0
-    coord.pin_lockout._clock = lambda: clock_val
+    coord.prefs.pin_lockout._clock = lambda: clock_val
 
     # Plaintext PIN over RPC is rejected (counts as failure 1)
     with pytest.raises(ServiceValidationError) as exc_plain:
@@ -194,8 +187,8 @@ async def test_pin_session_key_crypto_bounds_and_exponential_lockout(
     # Attempts 2..4 with wrong wrapped PIN -> security_pin_invalid
     for nonce in (1, 2, 3):
         bad_wrapped = wrap_pin_code(
-            coord.pin_session_key_id,
-            coord.pin_session_key_bytes,
+            coord.transport.pin_key_id,
+            coord.transport.pin_key_bytes,
             nonce,
             "lock.front_door",
             "unlock",
@@ -215,8 +208,8 @@ async def test_pin_session_key_crypto_bounds_and_exponential_lockout(
 
     # 5th failure triggers security_pin_locked_out
     bad_wrapped_5 = wrap_pin_code(
-        coord.pin_session_key_id,
-        coord.pin_session_key_bytes,
+        coord.transport.pin_key_id,
+        coord.transport.pin_key_bytes,
         4,
         "lock.front_door",
         "unlock",
@@ -236,8 +229,8 @@ async def test_pin_session_key_crypto_bounds_and_exponential_lockout(
 
     # Even the VALID 12-digit PIN is blocked while locked out!
     valid_during_lockout = wrap_pin_code(
-        coord.pin_session_key_id,
-        coord.pin_session_key_bytes,
+        coord.transport.pin_key_id,
+        coord.transport.pin_key_bytes,
         5,
         "lock.front_door",
         "unlock",
@@ -259,8 +252,8 @@ async def test_pin_session_key_crypto_bounds_and_exponential_lockout(
     # Advance past 60s cooldown -> valid 12-digit wrapped PIN succeeds and resets failure count
     clock_val += 61.0
     valid_after_cooldown = wrap_pin_code(
-        coord.pin_session_key_id,
-        coord.pin_session_key_bytes,
+        coord.transport.pin_key_id,
+        coord.transport.pin_key_bytes,
         6,
         "lock.front_door",
         "unlock",
@@ -276,7 +269,7 @@ async def test_pin_session_key_crypto_bounds_and_exponential_lockout(
         },
     )
     assert unlocked_calls == [{"entity_id": "lock.front_door"}]
-    assert coord.pin_lockout.failure_count(coord.subentry_id) == 0
+    assert coord.prefs.pin_lockout.failure_count(coord.subentry_id) == 0
     assert await hass.config_entries.async_unload(entry.entry_id) is True
 
 
@@ -353,7 +346,8 @@ async def test_rpc_receiver_event_dedup_and_recorder_exclusion(
 
 
 def test_multithreaded_lru_cache_and_mask_concurrency_stress() -> None:
-    """Verify concurrent ARTWORK_LRU_CACHE / THUMB_LRU_CACHE reads, writes, and evictions never raise."""
+    """Verify concurrent ImageCacheStore artwork/thumb reads, writes, and evictions never raise."""
+    store = ImageCacheStore()
     errors: list[BaseException] = []
     barrier = threading.Barrier(8)
 
@@ -362,14 +356,14 @@ def test_multithreaded_lru_cache_and_mask_concurrency_stress() -> None:
             barrier.wait(timeout=5.0)
             for i in range(250):
                 key = (f"photo:photo_{i % 48}", 240, 240, tid % 2 == 0, 1.0)
-                cache_put(ARTWORK_LRU_CACHE, key, b"\xff\xd8\xff\xd9", limit=24)
-                cache_put(THUMB_LRU_CACHE, key, b"\xff\xd8\xff\xd9", limit=32)
-                _ = cache_get(ARTWORK_LRU_CACHE, key)
-                _ = cache_get(THUMB_LRU_CACHE, key)
+                store.put(store.artwork, key, b"\xff\xd8\xff\xd9", limit=24)
+                store.put(store.thumbs, key, b"\xff\xd8\xff\xd9", limit=32)
+                _ = store.get(store.artwork, key)
+                _ = store.get(store.thumbs, key)
                 if i % 7 == 0:
-                    evict_wallpaper_lru_cache(f"photo:photo_{i % 48}")
+                    store.evict_wallpaper(f"photo:photo_{i % 48}")
                 if i % 19 == 0:
-                    _ = get_circular_mask_surfaces(
+                    _ = store.get_circular_mask_surfaces(
                         64 + (tid % 3) * 16, 64 + (tid % 3) * 16
                     )
         except BaseException as exc:  # noqa: BLE001
@@ -413,9 +407,9 @@ async def test_own_occupancy_exclusion_and_ble_and_sensor_fail_closed(
     assert own_occ_eid not in avail
 
     # When BLE leaves living_room -> kitchen, living_room clears cleanly with zero self-latch!
-    assert coord.ble_tracker is not None
-    coord.ble_tracker.current_area_id = "kitchen"
-    coord.ble_tracker.is_away = False
+    assert coord.presence.ble_tracker is not None
+    coord.presence.ble_tracker.current_area_id = "kitchen"
+    coord.presence.ble_tracker.is_away = False
     fabric.notify_occupancy_listeners()
     await hass.async_block_till_done()
     assert hass.states.get(own_occ_eid).state == "off"
@@ -437,8 +431,8 @@ async def test_own_occupancy_exclusion_and_ble_and_sensor_fail_closed(
             "threshold_pct": 50,
         }
     }
-    coord.ble_tracker.current_area_id = "living_room"
-    coord.ble_tracker.is_away = False
+    coord.presence.ble_tracker.current_area_id = "living_room"
+    coord.presence.ble_tracker.is_away = False
 
     # Physical sensor ON + BLE present -> occupied
     hass.states.async_set(
@@ -579,7 +573,7 @@ async def test_broadcast_caller_exclusion_empty_pool_and_dnd_behavior(
     coord_desk.update_device_config(
         {**coord_desk.device_data, CONF_DO_NOT_DISTURB: True}
     )
-    assert coord_desk.do_not_disturb is True
+    assert coord_desk.prefs.do_not_disturb is True
 
     pocket_notifies.clear()
     desk_notifies.clear()

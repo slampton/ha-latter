@@ -34,7 +34,7 @@ from custom_components.latter.media.playback import (
 )
 from custom_components.latter.select import LatterDeviceGroupSelect
 from custom_components.latter.services.rpc_dispatcher import LatterRpcDispatcher
-from custom_components.latter.studio.device_commands import _cmd_esphome_entity_action
+from custom_components.latter.studio.domains.devices import _cmd_esphome_entity_action
 from tests.helpers import (
     get_service_calls,
     mock_service,
@@ -47,35 +47,37 @@ _LATTER_ROOT = Path(__file__).resolve().parent.parent / "custom_components" / "l
 
 def _seed_stale_media_caches(coord: Any) -> None:
     """Populate media caches, transfer hold, and lyrics watch state to prove atomic clearing."""
-    coord._cached_media_payload = (time.monotonic(), ("media_player.stale", {"title": "Old"}))
-    coord._cached_media_anchor = (("media_player.stale", "Old"), time.monotonic())
-    coord._transfer_hold_until = time.monotonic() + 30.0
-    coord._transfer_hold_spinup_until = time.monotonic() + 10.0
-    coord._transfer_hold_position = 42.0
-    coord._transfer_hold_title = "Stale Track"
-    coord._transfer_hold_artist = "Stale Artist"
-    coord._transfer_hold_album = "Stale Album"
-    coord._transfer_hold_duration = 180.0
-    coord._transfer_hold_track_key = "Stale Track|Stale Artist|Stale Album"
-    coord._transfer_hold_source_speaker = "media_player.stale_source"
-    coord._transfer_hold_in_flight = True
-    coord._lyrics_watch_active = True
-    coord._lyrics_watch_expires_mono = time.monotonic() + 60.0
-    coord._last_pushed_lyrics_key = "Stale Track|Stale Artist"
+    coord.domain_cache.set_payload(
+        "active_media", (time.monotonic(), ("media_player.stale", {"title": "Old"}))
+    )
+    coord.domain_cache.cached_media_anchor = (("media_player.stale", "Old"), time.monotonic())
+    coord.media.transfer_hold_until = time.monotonic() + 30.0
+    coord.media.transfer_hold_spinup_until = time.monotonic() + 10.0
+    coord.media.transfer_hold_position = 42.0
+    coord.media.transfer_hold_title = "Stale Track"
+    coord.media.transfer_hold_artist = "Stale Artist"
+    coord.media.transfer_hold_album = "Stale Album"
+    coord.media.transfer_hold_duration = 180.0
+    coord.media.transfer_hold_track_key = "Stale Track|Stale Artist|Stale Album"
+    coord.media.transfer_hold_source_speaker = "media_player.stale_source"
+    coord.media.transfer_hold_in_flight = True
+    coord.media.lyrics_watch_active = True
+    coord.media.lyrics_watch_expires_mono = time.monotonic() + 60.0
+    coord.media.last_pushed_lyrics_key = "Stale Track|Stale Artist"
 
 
 def _assert_media_caches_cleared(coord: Any, *, check_transfer_hold: bool = True) -> None:
-    assert coord._cached_media_payload is None
-    assert coord._cached_media_anchor is None
+    assert coord.domain_cache.get_payload("active_media") is None
+    assert coord.domain_cache.cached_media_anchor is None
     if check_transfer_hold:
-        assert coord._transfer_hold_until == 0.0
-        assert coord._transfer_hold_spinup_until == 0.0
-        assert coord._transfer_hold_title == ""
-        assert coord._transfer_hold_track_key == ""
-        assert coord._transfer_hold_source_speaker == ""
-        assert coord._transfer_hold_in_flight is False
-        assert coord._lyrics_watch_active is False
-        assert coord._last_pushed_lyrics_key == ""
+        assert coord.media.transfer_hold_until == 0.0
+        assert coord.media.transfer_hold_spinup_until == 0.0
+        assert coord.media.transfer_hold_title == ""
+        assert coord.media.transfer_hold_track_key == ""
+        assert coord.media.transfer_hold_source_speaker == ""
+        assert coord.media.transfer_hold_in_flight is False
+        assert coord.media.lyrics_watch_active is False
+        assert coord.media.last_pushed_lyrics_key == ""
 
 
 async def test_action_dispatch_water_heater_humidifier_number(
@@ -363,26 +365,28 @@ async def test_active_speaker_single_owner_invalidation(
         # 1) set_coordinator_active_speaker(transfer_queue=False) clears everything
         _seed_stale_media_caches(coord)
         set_coordinator_active_speaker(coord, "media_player.other", transfer_queue=False)
-        assert coord.active_speaker == "media_player.other"
-        assert coord.last_speaker == local_spk
+        assert coord.media.active_speaker == "media_player.other"
+        assert coord.media.last_speaker == local_spk
         _assert_media_caches_cleared(coord, check_transfer_hold=True)
 
         # 2) set_coordinator_active_speaker(transfer_queue=True) preserves new transfer hold
-        #    while still clearing _cached_media_payload and _cached_media_anchor
+        #    while still clearing active_media cache and cached_media_anchor
         coord.apply_active_speaker_change("media_player.playing_src", persist=False)
-        coord._cached_media_payload = (time.monotonic(), ("media_player.playing_src", {}))
-        coord._cached_media_anchor = (("media_player.playing_src", "Live Song"), time.monotonic())
+        coord.domain_cache.set_payload(
+            "active_media", (time.monotonic(), ("media_player.playing_src", {}))
+        )
+        coord.domain_cache.cached_media_anchor = (("media_player.playing_src", "Live Song"), time.monotonic())
         set_coordinator_active_speaker(coord, "media_player.third", transfer_queue=True)
-        assert coord.active_speaker == "media_player.third"
-        assert coord._cached_media_payload is None
-        assert coord._cached_media_anchor is None
-        assert coord._transfer_hold_until > 0.0
-        assert coord._transfer_hold_title == "Live Song"
+        assert coord.media.active_speaker == "media_player.third"
+        assert coord.domain_cache.get_payload("active_media") is None
+        assert coord.domain_cache.cached_media_anchor is None
+        assert coord.media.transfer_hold_until > 0.0
+        assert coord.media.transfer_hold_title == "Live Song"
 
         # 3) enforce_local_speaker_if_remote_idle clears all stale state
         _seed_stale_media_caches(coord)
         enforce_local_speaker_if_remote_idle(coord, "ownership_test")
-        assert coord.active_speaker == local_spk
+        assert coord.media.active_speaker == local_spk
         _assert_media_caches_cleared(coord, check_transfer_hold=True)
 
         # 4) _maybe_auto_switch_to_default_speaker clears transfer hold & lyrics watch too
@@ -395,7 +399,7 @@ async def test_active_speaker_single_owner_invalidation(
             State(local_spk, "playing", {"media_title": "New Track"}),
         )
         assert switched is True
-        assert coord.active_speaker == local_spk
+        assert coord.media.active_speaker == local_spk
         _assert_media_caches_cleared(coord, check_transfer_hold=True)
 
         # 5) async_apply_options changing CONF_DEFAULT_SPEAKER clears all stale state
@@ -404,7 +408,7 @@ async def test_active_speaker_single_owner_invalidation(
             lambda cur: {**cur, CONF_DEFAULT_SPEAKER: "media_player.other"},
             apply_options=True,
         )
-        assert coord.active_speaker == "media_player.other"
+        assert coord.media.active_speaker == "media_player.other"
         _assert_media_caches_cleared(coord, check_transfer_hold=True)
     finally:
         await hass.config_entries.async_unload(entry.entry_id)
@@ -571,7 +575,7 @@ async def test_rpc_area_action_reactive_and_doorbell_lock(
         await async_execute_doorbell_intercom(
             hass, coord, action="listen_start", camera_entity="camera.front_w3"
         )
-        assert coord.doorbell_talk_state == "listening"
+        assert coord.intercom.doorbell_talk_state == "listening"
         await async_execute_doorbell_intercom(
             hass,
             coord,
@@ -579,17 +583,17 @@ async def test_rpc_area_action_reactive_and_doorbell_lock(
             camera_entity="camera.front_w3",
             message="Hello",
         )
-        assert coord.doorbell_talk_state == "talking"
-        reply_task = coord.doorbell_reply_task
+        assert coord.intercom.doorbell_talk_state == "talking"
+        reply_task = coord.intercom.doorbell_reply_task
         assert reply_task is not None
 
         # Hold doorbell_talk_lock, wake restore, then transition to idle before releasing lock
-        async with coord.doorbell_talk_lock:
+        async with coord.intercom.doorbell_talk_lock:
             gate.set()
             await asyncio.sleep(0)
-            coord.doorbell_talk_state = "idle"
+            coord.intercom.doorbell_talk_state = "idle"
         await reply_task
-        assert coord.doorbell_talk_state == "idle"
+        assert coord.intercom.doorbell_talk_state == "idle"
     finally:
         await hass.config_entries.async_unload(entry.entry_id)
 
@@ -645,18 +649,20 @@ def _find_unlocked_update_calls(func: ast.AsyncFunctionDef) -> list[int]:
 
 _ALLOWED_SPEAKER_WRITERS: frozenset[tuple[str, str]] = frozenset(
     {
-        ("coordinator/core.py", "_init_telemetry_and_ble"),
-        ("coordinator/core.py", "apply_active_speaker_change"),
+        ("coordinator/media_state.py", "__init__"),
+        ("coordinator/media_state.py", "apply_active_speaker_change"),
     }
 )
 _ALLOWED_SUBENTRY_WRITERS: frozenset[tuple[str, str]] = frozenset(
     {
-        ("coordinator/core.py", "update_device_config"),
-        ("coordinator/core.py", "async_sync_ha_device_name"),
+        ("coordinator/hello_prefs.py", "update_device_config"),
+        ("coordinator/device_sync.py", "sync_ha_device_name"),
     }
 )
 _ALLOWED_LOCKED_CONFIG_HELPERS: frozenset[tuple[str, str]] = frozenset(
     {
+        ("backup.py", "_async_apply_device_snapshot_locked"),
+        ("coordinator/hello_prefs.py", "async_mutate_device_config_locked"),
         ("groups/device_groups.py", "_async_apply_group_to_single_coord_locked"),
     }
 )
@@ -797,7 +803,7 @@ def test_sync_ble_tracker_target_change_clears_matched_addresses() -> None:
 async def test_pinned_slots_task_uses_tracked_background_task() -> None:
     """`CONF_AREA_PINNED_ENTITIES` slot pushes use `create_background_task`, never untracked `hass.async_create_task`."""
     from custom_components.latter.const import CONF_AREA_PINNED_ENTITIES
-    from custom_components.latter.coordinator.core import LatterCoordinator
+    from custom_components.latter.coordinator.hello_prefs import CoordinatorPrefs
 
     created_tasks: list[str] = []
     push_calls: list[Any] = []
@@ -810,7 +816,7 @@ async def test_pinned_slots_task_uses_tracked_background_task() -> None:
         return asyncio.create_task(coro)
 
     fake_coord = SimpleNamespace(
-        _cleaned_up=False,
+        is_cleaned_up=False,
         is_ble_tag=False,
         device_slug="desk_panel",
         hass=SimpleNamespace(
@@ -818,18 +824,22 @@ async def test_pinned_slots_task_uses_tracked_background_task() -> None:
                 side_effect=AssertionError("Must not call untracked hass.async_create_task")
             )
         ),
-        _ble_tracker=None,
-        _bind_all_listeners=MagicMock(),
-        refresh_remote_session_pinning=MagicMock(),
-        async_push_beacon_uuid=AsyncMock(),
+        presence=SimpleNamespace(
+            ble_tracker=None,
+            on_area_changed_push_slots=_on_push,
+            sync_ble_tracker=MagicMock(),
+        ),
+        media=SimpleNamespace(refresh_remote_session_pinning=MagicMock()),
+        transport=SimpleNamespace(async_push_beacon_uuid=AsyncMock()),
+        bind_all_listeners=MagicMock(),
         async_notify_listeners=MagicMock(),
         invalidate_domains=MagicMock(),
-        on_area_changed_push_slots=_on_push,
         create_background_task=_create_bg,
     )
+    fake_prefs = SimpleNamespace(_coord=fake_coord)
 
-    await LatterCoordinator.async_on_global_config_updated(
-        fake_coord,  # type: ignore[arg-type]
+    await CoordinatorPrefs.async_on_global_config_updated(
+        fake_prefs,  # type: ignore[arg-type]
         {CONF_AREA_PINNED_ENTITIES},
         skip_shared_feed_refresh=True,
     )

@@ -228,8 +228,9 @@ def _ensure_person_sensors(
     floors_enabled = has_configured_floors(hass)
     cur_assignments = {
         coord.subentry_id: (
-            coord.assigned_person
-            if coord.assigned_person and coord.assigned_person.startswith("person.")
+            coord.presence.assigned_person
+            if coord.presence.assigned_person
+            and coord.presence.assigned_person.startswith("person.")
             else ""
         )
         for coord in coordinators
@@ -432,15 +433,17 @@ class LatterTimerEndsSensor(_BaseLatterSensor):
     @property
     def native_value(self) -> datetime | None:
         """Return timezone-aware UTC end timestamp while running, or `None` when paused/idle."""
-        return self.coordinator.timer_ends_at_dt
+        return self.coordinator.prefs.timer_ends_at_dt
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
         """Return timer lifecycle state and paused remaining seconds."""
-        running = self.coordinator.timer_running
-        paused = self.coordinator.timer_paused
+        running = self.coordinator.prefs.timer_running
+        paused = self.coordinator.prefs.timer_paused
         state = "running" if running else ("paused" if paused else "idle")
-        remaining = self.coordinator.current_timer_remaining_sec if paused else 0
+        remaining = (
+            self.coordinator.prefs.current_timer_remaining_sec if paused else 0
+        )
         return {
             "state": state,
             "paused_remaining_s": remaining,
@@ -668,7 +671,7 @@ class _BaseLatterPersonSensor(SensorEntity):
         desired = {
             coord.subentry_id: coord
             for coord in coordinators
-            if coord.assigned_person.lower() == target_low
+            if coord.presence.assigned_person.lower() == target_low
         }
         changed = False
         for stale_id in list(self._coord_unsubs):

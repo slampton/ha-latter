@@ -35,7 +35,7 @@ from custom_components.latter.presence.ble_registry import (
     get_area_signatures_summary,
     get_ble_proxy_area_ids,
 )
-from custom_components.latter.studio.payload import build_studio_state_payload
+from custom_components.latter.studio.domains.system import build_studio_state_payload
 from tests.helpers import (
     add_mock_entry,
     call_ws,
@@ -59,7 +59,7 @@ async def test_rayleigh_multipath_spike_fast_override_gate_and_velocity_clamping
     """Verify 3-sample median, >=2 packet FAST_OVERRIDE_DB gate, and max_velocity_mps damp multipath & body fades."""
     await seed_ble_proxies(hass)
     entry, _sys_obj, coord = await setup_latter_hub(hass, stationary=0)
-    tracker = coord.ble_tracker
+    tracker = coord.presence.ble_tracker
     assert tracker is not None
     tracker.update_manifest_beacon({"uuid": tracker.beacon_uuid, "major": 1, "minor": 1})
 
@@ -124,7 +124,7 @@ async def test_multi_scanner_same_area_aggregation_never_averages_down(
     )
 
     entry, _sys_obj, coord = await setup_latter_hub(hass, stationary=0)
-    tracker = coord.ble_tracker
+    tracker = coord.presence.ble_tracker
     assert tracker is not None
 
     t0 = time.monotonic()
@@ -186,16 +186,16 @@ async def test_multi_scanner_vector_signature_trilateration_and_proxyless_area(
         stationary=0,
     )
     tag_coord = sys_obj.coordinators["sub_tag"]
-    assert coord.ble_tracker is not None
-    assert tag_coord.ble_tracker is not None
+    assert coord.presence.ble_tracker is not None
+    assert tag_coord.presence.ble_tracker is not None
 
     # 1) Stand in `guest_bath` with handheld (`ble_ref_power` default -59 dBm @ 1m) and collect 3-scanner vector
     t0 = time.monotonic()
     for step in range(5):
         ts = t0 + step * 0.3
-        coord.ble_tracker.ingest_proxy_observation("AA:BB:CC:00:00:11", -68, ts, "Living Room Proxy")
-        coord.ble_tracker.ingest_proxy_observation("AA:BB:CC:00:00:22", -66, ts + 0.05, "Kitchen Proxy")
-        coord.ble_tracker.ingest_proxy_observation("AA:BB:CC:00:00:33", -74, ts + 0.10, "Bedroom Proxy")
+        coord.presence.ble_tracker.ingest_proxy_observation("AA:BB:CC:00:00:11", -68, ts, "Living Room Proxy")
+        coord.presence.ble_tracker.ingest_proxy_observation("AA:BB:CC:00:00:22", -66, ts + 0.05, "Kitchen Proxy")
+        coord.presence.ble_tracker.ingest_proxy_observation("AA:BB:CC:00:00:33", -74, ts + 0.10, "Bedroom Proxy")
 
     # Capture signature via real Studio WebSocket command
     conn = make_ws_connection(hass)
@@ -219,20 +219,20 @@ async def test_multi_scanner_vector_signature_trilateration_and_proxyless_area(
     # 2) Configure 2nd device (`keys_tag`) as a louder phone/tag with `ble_ref_power = -49` dBm (+10 dB vs -59 dBm)
     tag_coord.update_device_config({**tag_coord.device_data, "ble_ref_power": -49})
     await tag_coord.async_apply_options()
-    assert tag_coord.ble_tracker.effective_ref_power_dbm == -49.0
+    assert tag_coord.presence.ble_tracker.effective_ref_power_dbm == -49.0
 
     # Feed raw RSSI +10 dB louder at the exact same physical spot in `guest_bath`:
     # (-58, -56, -64 raw -> normalized to -68, -66, -74 @ -59 dBm!)
     t1 = time.monotonic() + 1.0
     for step in range(4):
         ts = t1 + step * 0.3
-        tag_coord.ble_tracker.ingest_proxy_observation("AA:BB:CC:00:00:11", -58, ts, "Living Room Proxy")
-        tag_coord.ble_tracker.ingest_proxy_observation("AA:BB:CC:00:00:22", -56, ts + 0.05, "Kitchen Proxy")
-        tag_coord.ble_tracker.ingest_proxy_observation("AA:BB:CC:00:00:33", -64, ts + 0.10, "Bedroom Proxy")
+        tag_coord.presence.ble_tracker.ingest_proxy_observation("AA:BB:CC:00:00:11", -58, ts, "Living Room Proxy")
+        tag_coord.presence.ble_tracker.ingest_proxy_observation("AA:BB:CC:00:00:22", -56, ts + 0.05, "Kitchen Proxy")
+        tag_coord.presence.ble_tracker.ingest_proxy_observation("AA:BB:CC:00:00:33", -64, ts + 0.10, "Bedroom Proxy")
 
-    assert tag_coord.ble_tracker.current_area_id == "guest_bath"
-    assert tag_coord.ble_tracker.match_method == "signature"
-    assert tag_coord.active_area_id == "guest_bath"
+    assert tag_coord.presence.ble_tracker.current_area_id == "guest_bath"
+    assert tag_coord.presence.ble_tracker.match_method == "signature"
+    assert tag_coord.presence.active_area_id == "guest_bath"
     await flush_debouncers(hass)
     tag_area_st = hass.states.get("sensor.keys_tag_current_area")
     assert tag_area_st is not None
@@ -240,16 +240,16 @@ async def test_multi_scanner_vector_signature_trilateration_and_proxyless_area(
     assert tag_area_st.attributes["match_method"] == "signature"
 
     # 3) Walk right up to Living Room proxy (-36 dBm raw -> -46 dBm normalized) -> distance model wins cleanly!
-    tag_coord.ble_tracker._last_switch_monotonic = t1 - 20.0
+    tag_coord.presence.ble_tracker._last_switch_monotonic = t1 - 20.0
     t2 = t1 + 5.0
     for step in range(4):
         ts = t2 + step * 0.3
-        tag_coord.ble_tracker.ingest_proxy_observation("AA:BB:CC:00:00:11", -36, ts, "Living Room Proxy")
-        tag_coord.ble_tracker.ingest_proxy_observation("AA:BB:CC:00:00:22", -66, ts + 0.05, "Kitchen Proxy")
-        tag_coord.ble_tracker.ingest_proxy_observation("AA:BB:CC:00:00:33", -74, ts + 0.10, "Bedroom Proxy")
+        tag_coord.presence.ble_tracker.ingest_proxy_observation("AA:BB:CC:00:00:11", -36, ts, "Living Room Proxy")
+        tag_coord.presence.ble_tracker.ingest_proxy_observation("AA:BB:CC:00:00:22", -66, ts + 0.05, "Kitchen Proxy")
+        tag_coord.presence.ble_tracker.ingest_proxy_observation("AA:BB:CC:00:00:33", -74, ts + 0.10, "Bedroom Proxy")
 
-    assert tag_coord.ble_tracker.current_area_id == "living_room"
-    assert tag_coord.ble_tracker.match_method == "distance"
+    assert tag_coord.presence.ble_tracker.current_area_id == "living_room"
+    assert tag_coord.presence.ble_tracker.match_method == "distance"
 
     assert await hass.config_entries.async_unload(entry.entry_id) is True
 
@@ -433,7 +433,7 @@ async def test_companion_app_ultralow_phone_nonconnectable_matcher_and_phone_cat
     }
     await phone_coord.async_on_global_config_updated({CONF_BLE_AREA_SIGNATURES})
 
-    tracker = phone_coord.ble_tracker
+    tracker = phone_coord.presence.ble_tracker
     assert tracker is not None
     assert tracker.effective_ref_power_dbm == -81.0
 
@@ -511,7 +511,7 @@ async def test_companion_app_ultralow_phone_nonconnectable_matcher_and_phone_cat
         studio_rev=STUDIO_REV,
     )
     assert not conn.errors
-    assert phone_coord.configured_ble_category == "ble_tag"
-    assert phone_coord.effective_ble_category == "ble_tag"
+    assert phone_coord.presence.configured_ble_category == "ble_tag"
+    assert phone_coord.presence.effective_ble_category == "ble_tag"
 
     assert await hass.config_entries.async_unload(entry.entry_id) is True

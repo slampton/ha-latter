@@ -97,16 +97,16 @@ from custom_components.latter.http.wallpaper_views import (
     _transcode_photo_to_baseline_jpeg,
 )
 from custom_components.latter.hub_registry import (
-    _MAX_WALLPAPER_TRANSCODES,
     get_domain_data,
     get_global_config,
     register_studio_subscriber,
 )
 from custom_components.latter.media_cache import (
+    DEFAULT_MAX_IMAGE_SLOTS,
     MAX_MULTIPART_PARTS,
     MAX_UPSTREAM_IMAGE_BYTES,
-    clear_http_caches,
 )
+from custom_components.latter.site_runtime import clear_site_http_caches
 from custom_components.latter.wallpapers.models import get_wallpaper_root
 from custom_components.latter.wallpapers.store import (
     async_refresh_wallpaper_cache,
@@ -539,7 +539,7 @@ async def test_proxy_views_artwork_and_client_ip_branches(
     hass: Any, setup_latter_hub: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Exercise query parsing, LAN IP classification, entity media_image cache/limits, and HTTP error paths."""
-    clear_http_caches()
+    clear_site_http_caches(hass)
     # 1) Pure helpers (fail-closed on missing remote or public X-Forwarded-For)
     assert parse_dimensions_and_shape(
         _make_get_request("/x?w=not_int&h=bad"), 466, 466
@@ -606,7 +606,7 @@ async def test_proxy_views_artwork_and_client_ip_branches(
     entry, _sys_obj, coord = await setup_latter_hub(hass)
     try:
         view = LatterArtworkTranscoderView(hass)
-        art_sig = coord.sign_payload_resource("artwork|466|466|square")
+        art_sig = coord.transport.sign_payload_resource("artwork|466|466|square")
 
         # Unknown target device -> 404; invalid signature -> 403
         r_unknown = await view.get(
@@ -624,8 +624,8 @@ async def test_proxy_views_artwork_and_client_ip_branches(
         assert r_bad_sig.status == 403
 
         # Missing speaker state + no fallback pic -> 404
-        hass.states.async_remove(coord.active_speaker)
-        coord.last_valid_raw_pic = ""
+        hass.states.async_remove(coord.media.active_speaker)
+        coord.media.last_valid_raw_pic = ""
         r_no_art = await view.get(
             _make_get_request(
                 f"/api/latter/artwork/{coord.device_slug}?w=466&h=466&sig={art_sig}"
@@ -634,10 +634,10 @@ async def test_proxy_views_artwork_and_client_ip_branches(
         )
         assert r_no_art.status == 404
 
-        # Fallback to coord.last_valid_raw_pic when speaker has no picture attr
-        coord.last_valid_raw_pic = "/api/media_player_proxy/fallback_art?t=1"
+        # Fallback to coord.media.last_valid_raw_pic when speaker has no picture attr
+        coord.media.last_valid_raw_pic = "/api/media_player_proxy/fallback_art?t=1"
         cands, pic_path = _resolve_artwork_candidates_and_path(hass, coord)
-        assert coord.active_speaker in cands
+        assert coord.media.active_speaker in cands
         assert pic_path == "/api/media_player_proxy/fallback_art?t=1"
 
         # Entity media_player.async_get_media_image paths
@@ -662,7 +662,7 @@ async def test_proxy_views_artwork_and_client_ip_branches(
             get_entity=lambda eid: (
                 _FakeEntityNoMethod()
                 if ent_mode["mode"] == "no_method"
-                else (_FakeMediaEntity() if eid == coord.active_speaker else None)
+                else (_FakeMediaEntity() if eid == coord.media.active_speaker else None)
             )
         )
 
@@ -672,7 +672,7 @@ async def test_proxy_views_artwork_and_client_ip_branches(
             # Oversize entity image -> 413 early response
             ent_mode["mode"] = "oversize"
             hass.states.async_set(
-                coord.active_speaker, "playing", {"media_title": "Big Cover"}
+                coord.media.active_speaker, "playing", {"media_title": "Big Cover"}
             )
             r_ent_413 = await view.get(
                 _make_get_request(
@@ -703,7 +703,7 @@ async def test_proxy_views_artwork_and_client_ip_branches(
             assert r_ent_hit.headers["X-Latter-Cache"] == "HIT"
 
             # Valid entity image without any state token -> hashes raw prefix
-            hass.states.async_set(coord.active_speaker, "playing", {})
+            hass.states.async_set(coord.media.active_speaker, "playing", {})
             r_ent_notok = await view.get(
                 _make_get_request(
                     f"/api/latter/artwork/{coord.device_slug}?w=466&h=466&sig={art_sig}"
@@ -716,7 +716,7 @@ async def test_proxy_views_artwork_and_client_ip_branches(
             # Entity raising error falls through to local HA HTTP fetch -> test 502 status
             ent_mode["mode"] = "raise"
             hass.states.async_set(
-                coord.active_speaker,
+                coord.media.active_speaker,
                 "playing",
                 {"entity_picture": "/api/media_player_proxy/status500"},
             )
@@ -739,7 +739,7 @@ async def test_proxy_views_artwork_and_client_ip_branches(
             # Entity without method falls through -> streamed > 8 MB without Content-Length -> 413
             ent_mode["mode"] = "no_method"
             hass.states.async_set(
-                coord.active_speaker,
+                coord.media.active_speaker,
                 "playing",
                 {"entity_picture": "/api/media_player_proxy/stream_oversize"},
             )
@@ -760,7 +760,7 @@ async def test_proxy_views_artwork_and_client_ip_branches(
 
             # session.get raising exception -> 502
             hass.states.async_set(
-                coord.active_speaker,
+                coord.media.active_speaker,
                 "playing",
                 {"entity_picture": "/api/media_player_proxy/net_err"},
             )
@@ -779,7 +779,7 @@ async def test_proxy_views_artwork_and_client_ip_branches(
 
             # Upstream returns non-image bytes -> 422 Pillow error
             hass.states.async_set(
-                coord.active_speaker,
+                coord.media.active_speaker,
                 "playing",
                 {"entity_picture": "/api/media_player_proxy/corrupt_img"},
             )
@@ -797,7 +797,7 @@ async def test_proxy_views_artwork_and_client_ip_branches(
             )
             assert r_422.status == 422
     finally:
-        clear_http_caches()
+        clear_site_http_caches(hass)
         assert await hass.config_entries.async_unload(entry.entry_id) is True
 
 
@@ -806,7 +806,7 @@ async def test_wallpaper_views_proxy_and_upload_edge_branches(
     hass: Any, setup_latter_hub: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Exercise wallpaper proxy error/cache paths, original aspect downscale, and multipart upload edges."""
-    clear_http_caches()
+    clear_site_http_caches(hass)
     wp_view = LatterWallpaperProxyView(hass)
     upload_view = LatterWallpaperUploadView(hass)
 
@@ -896,12 +896,14 @@ async def test_wallpaper_views_proxy_and_upload_edge_branches(
         sf_gate = threading.Event()
         sf_entered = threading.Event()
 
-        def _gated_singleflight(fp: Path, w: int, h: int) -> bytes:
+        def _gated_singleflight(
+            fp: Path, w: int, h: int, *, budget: Any = None
+        ) -> bytes:
             nonlocal singleflight_calls
             singleflight_calls += 1
             sf_entered.set()
             sf_gate.wait(timeout=2.0)
-            return orig_preview_fn(fp, w, h)
+            return orig_preview_fn(fp, w, h, budget=budget)
 
         sf_url = sys_obj.url_signer.build_media_preview_url("local", "batch_0.jpg", 160, 160)
         with monkeypatch.context() as mp:
@@ -922,7 +924,9 @@ async def test_wallpaper_views_proxy_and_upload_edge_branches(
         peak_conc = 0
         conc_lock = threading.Lock()
 
-        def _tracked_preview(fp: Path, w: int, h: int) -> bytes:
+        def _tracked_preview(
+            fp: Path, w: int, h: int, *, budget: Any = None
+        ) -> bytes:
             nonlocal active_conc, peak_conc
             with conc_lock:
                 active_conc += 1
@@ -931,7 +935,7 @@ async def test_wallpaper_views_proxy_and_upload_edge_branches(
                 import time as _time
 
                 _time.sleep(0.03)
-                return orig_preview_fn(fp, w, h)
+                return orig_preview_fn(fp, w, h, budget=budget)
             finally:
                 with conc_lock:
                     active_conc -= 1
@@ -946,7 +950,7 @@ async def test_wallpaper_views_proxy_and_upload_edge_branches(
                 *(wp_view.get(_make_get_request(u), "system") for u in distinct_urls)
             )
         assert all(r.status == 200 for r in res_conc)
-        assert peak_conc <= _MAX_WALLPAPER_TRANSCODES
+        assert peak_conc <= DEFAULT_MAX_IMAGE_SLOTS
 
         # Wallpaper proxy validation errors
         r_bad_mode = await wp_view.get(
@@ -1134,7 +1138,7 @@ async def test_wallpaper_views_proxy_and_upload_edge_branches(
         for pid in created_photo_ids:
             delete_photo(hass, pid)
         await async_refresh_wallpaper_cache(hass)
-        clear_http_caches()
+        clear_site_http_caches(hass)
         assert await hass.config_entries.async_unload(entry.entry_id) is True
 
 
@@ -1299,7 +1303,7 @@ async def test_camera_views_snapshot_stream_grid_and_audio(
         assert r_badsig.status == 403
 
         # Device snapshot errors: CameraFetchError (502) and CameraTranscodeError (422)
-        broken_sig = coord.sign_payload_resource(
+        broken_sig = coord.transport.sign_payload_resource(
             "camera:camera.broken|466|466|circle"
         )
         r_fetch_502 = await snap_view.get(
@@ -1310,7 +1314,7 @@ async def test_camera_views_snapshot_stream_grid_and_audio(
         )
         assert r_fetch_502.status == 502
 
-        corrupt_sig = coord.sign_payload_resource(
+        corrupt_sig = coord.transport.sign_payload_resource(
             "camera:camera.corrupt|466|466|circle"
         )
         r_trans_422 = await snap_view.get(
@@ -1397,9 +1401,9 @@ async def test_camera_views_snapshot_stream_grid_and_audio(
 
         # Empty camera allow-list -> 404 on stream, grid, and audio
         get_global_config(hass)[CONF_CAMERA_ENTITIES] = []
-        coord.active_carousel_camera = ""
+        coord.intercom.active_carousel_camera = ""
         max_w, max_h = coord.video_max_dims
-        empty_sig = coord.sign_payload_resource(
+        empty_sig = coord.transport.sign_payload_resource(
             f"camera_stream:{camera_allowlist_hash([])}|{max_w}|{max_h}|{coord.video_max_fps}"
         )
         r_empty_stream = await stream_view.get(
@@ -1434,12 +1438,12 @@ async def test_camera_views_snapshot_stream_grid_and_audio(
         assert r_empty_audio.status == 404
 
         # Manifest with video=null -> video_max_dims == (0, 0) -> 400
-        orig_hello_manifest = coord._runtime.hello_manifest
-        coord._runtime.hello_manifest = {"v": 1, "video": None, "w": 466, "h": 466}
+        orig_hello_manifest = coord.runtime.hello_manifest
+        coord.runtime.hello_manifest = {"v": 1, "video": None, "w": 466, "h": 466}
         headless_max_w, headless_max_h = coord.video_max_dims
         assert (headless_max_w, headless_max_h) == (0, 0)
-        headless_sig = coord.sign_payload_resource(
-            f"camera_stream:{camera_allowlist_hash(coord.visible_camera_entities)}"
+        headless_sig = coord.transport.sign_payload_resource(
+            f"camera_stream:{camera_allowlist_hash(coord.prefs.visible_camera_entities)}"
             f"|{headless_max_w}|{headless_max_h}|{coord.video_max_fps}"
         )
         r_headless = await stream_view.get(
@@ -1449,7 +1453,7 @@ async def test_camera_views_snapshot_stream_grid_and_audio(
             coord.device_slug,
         )
         assert r_headless.status == 400
-        coord._runtime.hello_manifest = orig_hello_manifest
+        coord.runtime.hello_manifest = orig_hello_manifest
 
         # _build_camera_audio_ffmpeg_cmd variants (RTSP/FLAC vs HTTP/WAV)
         cfg_rtsp = _AudioStreamConfig(
@@ -1485,7 +1489,7 @@ async def test_camera_views_snapshot_stream_grid_and_audio(
 
         # Audio stream view: semaphore 429, active stream replacement + piping, error exits
         get_global_config(hass)[CONF_CAMERA_ENTITIES] = ["camera.porch"]
-        audio_sig = coord.sign_on_demand_resource(
+        audio_sig = coord.transport.sign_on_demand_resource(
             "camera_audio:camera.porch|aggressive|flac"
         )
         audio_url = (
@@ -1506,7 +1510,7 @@ async def test_camera_views_snapshot_stream_grid_and_audio(
             )
 
             for _ in range(MAX_CONCURRENT_AUDIO_STREAMS):
-                await audio_mgr.semaphore.acquire()
+                assert await audio_mgr.async_acquire_slot() is True
             try:
                 r_audio_429 = await audio_view.get(
                     _make_get_request(audio_url), coord.device_slug
@@ -1514,7 +1518,7 @@ async def test_camera_views_snapshot_stream_grid_and_audio(
                 assert r_audio_429.status == 429
             finally:
                 for _ in range(MAX_CONCURRENT_AUDIO_STREAMS):
-                    audio_mgr.semaphore.release()
+                    audio_mgr.release_slot()
 
             # Happy path with pre-existing process replaced and audio chunks piped
             prev_proc = _FakeSubproc()
@@ -1608,15 +1612,15 @@ async def test_camera_views_snapshot_stream_grid_and_audio(
             # Occupy remaining slots for other devices; Device A occupies the final slot
             other_slots = MAX_CONCURRENT_AUDIO_STREAMS - 1
             for _ in range(other_slots):
-                await audio_mgr.semaphore.acquire()
+                assert await audio_mgr.async_acquire_slot() is True
             try:
                 t_first = asyncio.create_task(
                     audio_view.get(_make_get_request(audio_url), coord.device_slug)
                 )
                 await asyncio.wait_for(stream1_started.wait(), timeout=1.0)
                 await asyncio.sleep(0.01)
-                assert audio_mgr.semaphore.locked() is True
-                # Device A switches cameras -> reaps proc_first BEFORE acquiring semaphore -> 200 (not 429!)
+                assert audio_mgr._media_budget.is_exhausted("audio") is True
+                # Device A switches cameras -> reaps proc_first BEFORE acquiring slot -> 200 (not 429!)
                 r_switched = await audio_view.get(
                     _make_get_request(audio_url), coord.device_slug
                 )
@@ -1626,7 +1630,7 @@ async def test_camera_views_snapshot_stream_grid_and_audio(
                 await asyncio.wait_for(t_first, timeout=1.0)
             finally:
                 for _ in range(other_slots):
-                    audio_mgr.semaphore.release()
+                    audio_mgr.release_slot()
 
             # Cached off-loop shutil.which lookup when ffmpeg manager raises (stored on LatterDomainData)
             which_calls = 0
@@ -1689,7 +1693,7 @@ async def test_camera_views_real_aiohttp_mjpeg_and_audio_wire(
         client = await aiohttp_client(hass.http.app)
 
         # Single camera MJPEG stream over real HTTP (uses Tier 3 Snapshot mock)
-        stream_sig = parse_qs(urlsplit(coord.build_camera_stream_url()).query)["sig"][0]
+        stream_sig = parse_qs(urlsplit(coord.transport.build_camera_stream_url()).query)["sig"][0]
         async with client.get(
             f"/api/latter/camera_stream/{coord.device_slug}?entity_id=camera.porch&fps=15&sig={stream_sig}"
         ) as resp_s:
@@ -1707,7 +1711,7 @@ async def test_camera_views_real_aiohttp_mjpeg_and_audio_wire(
 
         # Audio WAV stream over real HTTP with fake FFmpeg subprocess
         streams["camera.porch"] = "rtsp://10.0.0.10/porch"
-        audio_sig = coord.sign_on_demand_resource("camera_audio:camera.porch|light|wav")
+        audio_sig = coord.transport.sign_on_demand_resource("camera_audio:camera.porch|light|wav")
         with monkeypatch.context() as mp:
             mp.setattr(
                 ha_ffmpeg,
@@ -1794,13 +1798,14 @@ async def test_stream_hub_rtsp_and_lifecycle_branches(
         hub._unsubscribe(ing2, sub2)
         await hub._async_stop_ingest(ing1)
 
-        # 5) _async_stop_ingest releases semaphore directly when _task is None
-        await hub._video_semaphore.acquire()
+        # 5) _async_stop_ingest releases video budget slot directly when _task is None
+        assert await hub._media_budget.async_acquire("video") is True
         orphan = CameraIngest(entity_id="camera.orphan", sem_acquired=True)
         hub._ingests["camera.orphan"] = orphan
         await hub._async_stop_ingest(orphan)
         assert orphan.sem_acquired is False
         assert "camera.orphan" not in hub._ingests
+        assert hub._media_budget.snapshot()["active"]["video"] == 0
 
         # 6) _async_prime_snapshot: missing async_get_image, empty content, and CancelledError
         prime_ing = CameraIngest(entity_id="camera.prime")

@@ -232,9 +232,10 @@ async def async_push_browse_slots(
     **opts: Unpack[BrowseSlotOptions],
 ) -> None:
     """Paginate items and push them to the Device's bound `esphome.<node>_latter_set_slots` action."""
+    transport = coord.transport
     if (
         getattr(coord, "is_cleaned_up", False)
-        or getattr(coord, "is_hibernating", False)
+        or transport.is_hibernating
         or (
             hasattr(coord, "is_transport_unavailable")
             and coord.is_transport_unavailable()
@@ -247,10 +248,9 @@ async def async_push_browse_slots(
     if (
         req_id == 0
         and is_area_slots
-        and hasattr(coord, "is_battery_display_off_deferral_active")
-        and coord.is_battery_display_off_deferral_active()
+        and coord.prefs.is_battery_display_off_deferral_active()
     ):
-        coord.deferred_area_slots_dirty = True
+        transport.deferred_area_slots_dirty = True
         return
 
     esphome_action = esphome_service(hass, coord.esphome_device_id, "latter_set_slots")
@@ -291,16 +291,16 @@ async def async_push_browse_slots(
     if (
         req_id == 0
         and is_area_slots
-        and getattr(coord, "last_pushed_area_slots_sig", None) == slots_sig
+        and transport.last_pushed_area_slots_sig == slots_sig
     ):
         return
 
-    if is_area_slots and hasattr(coord, "async_push_non_core_icons"):
+    if is_area_slots:
         slot_icons = [str(r["i"]) for r in packed_rows if r.get("i")]
         if slot_icons:
-            await coord.async_push_non_core_icons(slot_icons)
+            await transport.async_push_non_core_icons(slot_icons)
 
-    push_seq = coord.next_slots_push_seq()
+    push_seq = transport.next_slots_push_seq()
     payload: dict[str, object] = {
         "is_area_slots": is_area_slots,
         "req_id": req_id,
@@ -316,11 +316,11 @@ async def async_push_browse_slots(
     last_warn_ts = domain_data.slot_push_last_warn
     fail_key = coord.subentry_id
     try:
-        async with coord.slots_push_lock:
+        async with transport.slots_push_lock:
             if (
-                push_seq != coord.slots_push_seq
+                push_seq != transport.slots_push_seq
                 or getattr(coord, "is_cleaned_up", False)
-                or getattr(coord, "is_hibernating", False)
+                or transport.is_hibernating
                 or (
                     hasattr(coord, "is_transport_unavailable")
                     and coord.is_transport_unavailable()
@@ -331,12 +331,12 @@ async def async_push_browse_slots(
                 "esphome", esphome_action, payload, blocking=True
             )
             if is_area_slots:
-                coord.last_pushed_area_slots_sig = slots_sig
+                transport.last_pushed_area_slots_sig = slots_sig
         last_warn_ts.pop(fail_key, None)
         if fail_counts.pop(fail_key, 0) >= _SLOT_PUSH_REPAIR_THRESHOLD:
             ir.async_delete_issue(hass, DOMAIN, slot_push_failing_issue_id(fail_key))
     except Exception as err:  # noqa: BLE001
-        if getattr(coord, "is_hibernating", False) or (
+        if transport.is_hibernating or (
             hasattr(coord, "is_transport_unavailable")
             and coord.is_transport_unavailable()
         ):
@@ -457,10 +457,9 @@ def resolve_occupied_area_ids(
                 occupied_areas.add(area_entry.id)
     else:
         for c in iter_coordinators(hass):
-            if c.active_area_id and fabric.get_area_occupancy(c.active_area_id).get(
-                "is_occupied"
-            ):
-                occupied_areas.add(c.active_area_id)
+            area_id = c.presence.active_area_id
+            if area_id and fabric.get_area_occupancy(area_id).get("is_occupied"):
+                occupied_areas.add(area_id)
         for area_entry in area_reg.async_list_areas():
             if fabric.get_area_occupancy(area_entry.id).get("is_occupied"):
                 occupied_areas.add(area_entry.id)
@@ -476,21 +475,22 @@ async def async_push_active_area_entities(
         or esphome_service(hass, coord.esphome_device_id, "latter_set_slots") is None
     ):
         return
+    pres = coord.presence
     avail = get_area_available_domains(
         hass,
-        area_id=coord.active_area_id,
+        area_id=pres.active_area_id,
         local_speaker=coord.local_speaker,
-        area_categories=coord.area_categories_csv,
+        area_categories=coord.prefs.area_categories_csv,
     )
     avail_tokens = [t for t in avail.split(",") if t]
-    eff_filter = coord.last_area_filter
+    eff_filter = pres.last_area_filter
     if not eff_filter or eff_filter not in avail_tokens:
         eff_filter = avail_tokens[0] if avail_tokens else ""
-        coord.last_area_filter = eff_filter
+        pres.last_area_filter = eff_filter
     items = (
         get_area_entities(
             hass,
-            area_id=coord.active_area_id,
+            area_id=pres.active_area_id,
             domain_filter=eff_filter,
             local_speaker=coord.local_speaker,
         )
@@ -501,11 +501,11 @@ async def async_push_active_area_entities(
         hass=hass,
         coord=coord,
         mode=f"area_{eff_filter or 'empty'}",
-        page=coord.last_area_page or 1,
+        page=pres.last_area_page or 1,
         page_size=coord.card_slot_capacity,
         items=items,
         is_area_slots=True,
-        area_id=coord.active_area_id or "",
+        area_id=pres.active_area_id or "",
     )
 
 
@@ -552,7 +552,7 @@ async def async_execute_intercom_broadcast(
         if str(s or "").strip().startswith("media_player.")
     ]
     configured_pool = (
-        caller_coord.effective_broadcast_speakers
+        caller_coord.prefs.effective_broadcast_speakers
         if caller_coord is not None
         else system_broadcast_speakers
     )
@@ -605,7 +605,7 @@ def is_coord_in_quiet_mode(coord: LatterCoordinator) -> bool:
         return False
     if bool(coord.get_device_pref("bedtime_active")):
         return True
-    return bool(coord.do_not_disturb)
+    return bool(coord.prefs.do_not_disturb)
 
 
 _RRULE_RE = re.compile(
@@ -685,7 +685,7 @@ def _resolve_writable_calendar(
     hass: HomeAssistant, coord: LatterCoordinator, requested_cal: str
 ) -> str:
     """Resolve and validate the target writable calendar entity for `calendar_create_event`."""
-    valid_cals = discover_calendars(hass, coord.calendar_entities)
+    valid_cals = discover_calendars(hass, coord.prefs.calendar_entities)
     if requested_cal:
         if requested_cal not in valid_cals or not _is_calendar_writable(
             hass, requested_cal
@@ -779,9 +779,9 @@ async def async_execute_calendar_create_event(
         exclude_subentry_id=coord.subentry_id
     )
     win_start_raw, win_end_raw = _resolve_post_create_window(
-        coord.last_cal_window, dtstart_val, dtend_val
+        coord.transport.last_cal_window, dtstart_val, dtend_val
     )
-    await coord.async_push_calendar_window(
+    await coord.transport.async_push_calendar_window(
         start_date_raw=win_start_raw,
         end_date_raw=win_end_raw,
     )
@@ -795,7 +795,7 @@ async def async_execute_calendar_delete_event(
     uid = str(data.get("uid") or "").strip()
     recurrence_id = str(data.get("recurrence_id") or "").strip()
 
-    valid_cals = discover_calendars(hass, coord.calendar_entities)
+    valid_cals = discover_calendars(hass, coord.prefs.calendar_entities)
     if (
         not cal_entity
         or not uid
@@ -825,8 +825,8 @@ async def async_execute_calendar_delete_event(
     await coord.async_refresh_calendar_agenda(
         exclude_subentry_id=coord.subentry_id
     )
-    prev_win = coord.last_cal_window
-    await coord.async_push_calendar_window(
+    prev_win = coord.transport.last_cal_window
+    await coord.transport.async_push_calendar_window(
         start_date_raw=prev_win[0].isoformat() if prev_win else "",
         end_date_raw=prev_win[1].isoformat() if prev_win else "",
     )

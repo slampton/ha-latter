@@ -47,7 +47,7 @@ from ..const import (
 )
 from ..coordinator import LatterCoordinator, resolve_coordinator
 from ..hub_registry import get_latter_system
-from ..media_cache import clear_http_caches
+from ..site_runtime import clear_site_http_caches
 from .proxy_views import (
     is_private_or_loopback_client,
     parse_dimensions_and_shape,
@@ -93,17 +93,17 @@ class _AudioStreamConfig:
 
 def _allowed_camera_entities_for_device(coord: LatterCoordinator) -> set[str]:
     """Return canonical camera allow-list for `coord`: visible cameras plus active alert camera."""
-    allowed = set(coord.visible_camera_entities)
-    if coord.alert_camera_entity:
-        allowed.add(coord.alert_camera_entity)
+    allowed = set(coord.prefs.visible_camera_entities)
+    if coord.intercom.alert_camera_entity:
+        allowed.add(coord.intercom.alert_camera_entity)
     return allowed
 
 
 async def async_shutdown_camera_feeds(hass: HomeAssistant | None = None) -> None:
-    """Shut down shared camera video ingests and clear HTTP caches on integration unload."""
+    """Shut down shared camera video ingests and clear Site HTTP caches on integration unload."""
     if hass is not None:
         await async_shutdown_camera_stream_hub(hass)
-    clear_http_caches()
+        clear_site_http_caches(hass)
 
 
 def _build_silence_wav(
@@ -145,7 +145,7 @@ def _resolve_device_snapshot_target(
 ) -> tuple[_SnapshotTarget | None, web.Response | None]:
     """Validate signature and camera allow-list for a Device snapshot request."""
     cam_entity = str(
-        request.query.get("entity_id") or coordinator.camera_entity or ""
+        request.query.get("entity_id") or coordinator.prefs.camera_entity or ""
     ).strip()
     if not cam_entity or not cam_entity.startswith("camera."):
         return None, web.Response(
@@ -156,14 +156,14 @@ def _resolve_device_snapshot_target(
         coordinator,
         default_circle=(coordinator.display_shape == "circle"),
     )
-    visible_cams = coordinator.visible_camera_entities
+    visible_cams = coordinator.prefs.visible_camera_entities
     allowed_cams = _allowed_camera_entities_for_device(coordinator)
     allow_hash = camera_allowlist_hash(visible_cams)
     sig = request.query.get("sig")
-    allow_sig_ok = bool(visible_cams) and coordinator.verify_resource(
+    allow_sig_ok = bool(visible_cams) and coordinator.transport.verify_resource(
         f"camera_allow:{allow_hash}|{width}|{height}|{shape_str}", sig=sig
     )
-    single_sig_ok = coordinator.verify_resource(
+    single_sig_ok = coordinator.transport.verify_resource(
         f"camera:{cam_entity}|{width}|{height}|{shape_str}", sig=sig
     )
     if not (allow_sig_ok or single_sig_ok):
@@ -338,11 +338,11 @@ def _validate_video_stream_coord(
         return None, web.Response(
             status=HTTPStatus.NOT_FOUND, text="Unknown target device"
         )
-    allowed = coord.visible_camera_entities
+    allowed = coord.prefs.visible_camera_entities
     max_w, max_h = coord.video_max_dims
     max_fps = coord.video_max_fps
     allow_hash = camera_allowlist_hash(allowed)
-    if not coord.verify_resource(
+    if not coord.transport.verify_resource(
         f"camera_stream:{allow_hash}|{max_w}|{max_h}|{max_fps}",
         sig=request.query.get("sig"),
     ):
@@ -422,11 +422,11 @@ class LatterCameraStreamView(HomeAssistantView):
         if err_resp is not None or coord is None:
             return err_resp or web.Response(status=HTTPStatus.NOT_FOUND)
 
-        allowed = coord.visible_camera_entities
+        allowed = coord.prefs.visible_camera_entities
         allowed_set = _allowed_camera_entities_for_device(coord)
         cam_entity = (
             request.query.get("entity_id")
-            or coord.active_carousel_camera
+            or coord.intercom.active_carousel_camera
             or (allowed[0] if allowed else "")
         ).strip()
         if not cam_entity or not cam_entity.startswith("camera."):
@@ -501,7 +501,7 @@ class LatterCameraGridView(HomeAssistantView):
         if err_resp is not None or coord is None:
             return err_resp or web.Response(status=HTTPStatus.NOT_FOUND)
 
-        allowed = coord.visible_camera_entities
+        allowed = coord.prefs.visible_camera_entities
         allowed_set = set(allowed)
         requested = _parse_grid_requested_cameras(
             str(request.query.get("cameras") or "").strip(), allowed
@@ -528,7 +528,7 @@ class LatterCameraGridView(HomeAssistantView):
         )
         fit_mode = normalize_fit_mode(request.query.get("fit"))
 
-        cam_configs = coord.camera_configs
+        cam_configs = coord.prefs.camera_configs
         label_overrides = {
             cid: str(cfg.get("label") or "").strip()
             for cid, cfg in cam_configs.items()
@@ -598,8 +598,8 @@ def _validate_camera_audio_request(
 
     cam_ent = (
         request.query.get("entity_id")
-        or coord.active_carousel_camera
-        or coord.camera_entity
+        or coord.intercom.active_carousel_camera
+        or coord.prefs.camera_entity
         or ""
     ).strip()
     if not cam_ent:
@@ -608,10 +608,15 @@ def _validate_camera_audio_request(
         )
 
     raw_nr = (
-        (request.query.get("nr") or coord.doorbell_noise_reduction).strip().lower()
+        (
+            request.query.get("nr")
+            or coord.intercom.doorbell_noise_reduction
+        )
+        .strip()
+        .lower()
     )
     raw_fmt = (request.query.get("fmt") or "flac").strip().lower()
-    if not coord.verify_resource(
+    if not coord.transport.verify_resource(
         f"camera_audio:{cam_ent}|{raw_nr}|{raw_fmt}",
         sig=request.query.get("sig"),
     ):
@@ -796,12 +801,12 @@ class LatterCameraAudioStreamView(HomeAssistantView):
         if err_resp is not None or cfg is None:
             return err_resp or web.Response(status=HTTPStatus.NOT_FOUND)
 
-        cfg.coord.cancel_doorbell_listen_watchdog()
+        cfg.coord.intercom.cancel_doorbell_listen_watchdog()
         mgr = get_camera_audio_manager(self.hass)
 
         def _on_audio_ended() -> None:
-            if cfg.coord.doorbell_talk_state == "listening":
-                cfg.coord.doorbell_talk_state = "idle"
+            if cfg.coord.intercom.doorbell_talk_state == "listening":
+                cfg.coord.intercom.doorbell_talk_state = "idle"
                 cfg.coord.invalidate_domains("cameras_live")
 
         stream_url, ffmpeg_bin = await _async_resolve_stream_and_ffmpeg(

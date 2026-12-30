@@ -165,27 +165,19 @@ class BleFabricPort(Protocol):
         """Push live survey telemetry for `tracker` to active Studio subscribers."""
 
 
-_FABRIC_GETTER: Callable[[HomeAssistant], BleFabricPort] | None = None
-
-
-def register_ble_fabric_getter(
-    getter: Callable[[HomeAssistant], BleFabricPort],
-) -> None:
-    """Register the `LatterBleFabric` singleton accessor from `ble_fabric.py`."""
-    global _FABRIC_GETTER
-    _FABRIC_GETTER = getter
-
-
 def get_active_ble_fabric(
     hass: HomeAssistant, *, create: bool = False
 ) -> BleFabricPort | None:
-    """Return the active `LatterBleFabric` (creating it via registered getter when `create=True`)."""
+    """Return the active `LatterBleFabric` (creating it via wired `ble_fabric_factory` when `create=True`)."""
     domain_data = peek_domain_data(hass)
-    if domain_data is not None and domain_data.ble_fabric is not None:
+    if domain_data is None:
+        return None
+    if domain_data.ble_fabric is not None:
         fabric_existing: BleFabricPort = domain_data.ble_fabric
         return fabric_existing
-    if create and _FABRIC_GETTER is not None:
-        return _FABRIC_GETTER(hass)
+    if create and domain_data.ble_fabric_factory is not None:
+        created: BleFabricPort = domain_data.ble_fabric_factory(hass)
+        return created
     return None
 
 

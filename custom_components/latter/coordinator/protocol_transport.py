@@ -1,29 +1,43 @@
-"""Protocol v1 payload packing, dirty-domain push transport, beacon UUID, and calendar window pushes."""
+"""Protocol v1 payload packing, dirty-domain push transport, reconnects, signed URLs, and device commands."""
 
 from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from datetime import timedelta
+from datetime import date, datetime, timedelta
 import json
 import logging
+import time
 from typing import TYPE_CHECKING, Any, Final
 
-from homeassistant.core import HomeAssistant
+from homeassistant.const import ATTR_ENTITY_ID, STATE_UNAVAILABLE
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.event import async_call_later
 from homeassistant.util import dt as dt_util
 
+from ..const import DOMAIN
+from ..doorbell import async_reset_doorbell_session
 from ..feeds import async_fetch_calendar_window
-from ..hub_registry import resolve_entity_display_name
-from ..identity import esphome_service
+from ..http.signing import UrlSigner
+from ..hub_registry import peek_domain_data, resolve_entity_display_name
+from ..identity import (
+    esphome_config_entry_for_device,
+    esphome_service,
+    resolve_esphome_noise_psk,
+)
 from ..mdi_pack import resolve_non_core_icon_bytecodes
+from ..media.playback import enforce_local_speaker_if_remote_idle
 from ..protocol_codec import (
     DomainPayloadPacker,
+    bind_proto_truncation_tracker,
     build_device_prefs_map,
     pack_calendar_window_chunks,
     pack_device_prefs_fields,
     pack_weather_forecast_fields,
 )
+from ..protocol_policy import derive_pin_session_key
 from ..protocol_shortcuts import (
     pinned_page_title_records,
     resolve_shortcut_entity_icon,
@@ -36,11 +50,28 @@ from ..protocol_specs import (
     MAX_PINNED_ITEMS,
     sanitize_shortcut_label,
 )
+from ..site_runtime import get_site_runtime
+from .timer_sync import async_cancel_all_bound_timers
 
 if TYPE_CHECKING:
     from .core import LatterCoordinator
 
 _LOGGER = logging.getLogger(__name__)
+_MAX_PREFS_PATCH_KEYS: Final = 12
+
+
+def esphome_runtime_entry_data(
+    hass: HomeAssistant, esphome_device_id: str | None
+) -> tuple[bool | None, Any]:
+    """Return `(available, runtime_data)` from the bound ESPHome `ConfigEntry`, or `(None, None)`."""
+    if not esphome_device_id:
+        return None, None
+    ce = esphome_config_entry_for_device(hass, esphome_device_id)
+    rt = getattr(ce, "runtime_data", None) if ce is not None else None
+    avail = getattr(rt, "available", None) if rt is not None else None
+    if isinstance(avail, bool):
+        return avail, rt
+    return None, None
 
 
 def resolve_shortcut_wire_items(
@@ -86,7 +117,9 @@ def resolve_shortcut_wire_items(
         eff_icon = str(item.get("icon") or "") or resolve_shortcut_entity_icon(
             domain,
             device_class=(
-                str(st.attributes.get("device_class") or "") if st is not None else ""
+                str(st.attributes.get("device_class") or "")
+                if st is not None
+                else ""
             ),
             entity_icon=(
                 str(st.attributes.get("icon") or "") if st is not None else ""
@@ -144,14 +177,14 @@ def build_shortcuts_payload(
 ) -> tuple[int, tuple[str, ...]]:
     """Build and pack the Protocol v1 `shortcuts` domain frames."""
     dock_wire = resolve_shortcut_wire_items(
-        coord.hass, coord.dock_items, max_len=MAX_DOCK_ITEMS
+        coord.hass, coord.prefs.dock_items, max_len=MAX_DOCK_ITEMS
     )
     pinned_wire = resolve_shortcut_wire_items(
-        coord.hass, coord.pinned_items, max_len=MAX_PINNED_ITEMS
+        coord.hass, coord.prefs.pinned_items, max_len=MAX_PINNED_ITEMS
     )
     dock_recs = shortcut_records(dock_wire, max_records=MAX_DOCK_ITEMS)
     pinned_recs = shortcut_records(pinned_wire, max_records=MAX_PINNED_ITEMS)
-    title_recs = pinned_page_title_records(coord.pinned_page_titles)
+    title_recs = pinned_page_title_records(coord.prefs.pinned_page_titles)
     return packer.pack_shortcuts(
         dock_recs, pinned_recs, pinned_page_titles=title_recs
     )
@@ -165,18 +198,18 @@ def build_device_prefs_payload(
     acked_client_seq: int,
 ) -> tuple[int, dict[str, Any]]:
     """Build and pack the Protocol v1 `device_prefs` domain payload."""
-    eff_seq = max(1, coord.prefs_seq)
+    eff_seq = max(1, coord.prefs.prefs_seq)
     fields = pack_device_prefs_fields(
         eff_seq,
         raw_subentry_data,
-        native_ble_tracking=coord.native_ble_tracking_enabled,
-        custom_color_hex=coord.device_custom_color,
+        native_ble_tracking=coord.presence.native_ble_tracking_enabled,
+        custom_color_hex=coord.prefs.device_custom_color,
         supports_hw_jpeg=coord.supports_hw_jpeg,
-        do_not_disturb=coord.do_not_disturb,
+        do_not_disturb=coord.prefs.do_not_disturb,
         acked_boot_id=acked_boot_id,
         acked_client_seq=acked_client_seq,
     )
-    cur_rev, packed = coord.pack_domain_payload("device_prefs", *fields)
+    cur_rev, packed = coord.transport.pack_domain_payload("device_prefs", *fields)
     return (
         eff_seq,
         {
@@ -184,7 +217,7 @@ def build_device_prefs_payload(
             "device_group": coord.device_group,
             "wake_word_mode": coord.get_device_pref("wake_word_mode"),
             "alert_volume": coord.get_device_pref("alert_volume"),
-            "ble_beacon_enabled": coord.native_ble_tracking_enabled,
+            "ble_beacon_enabled": coord.presence.native_ble_tracking_enabled,
             "rev": cur_rev,
             "payload": packed,
         },
@@ -193,10 +226,10 @@ def build_device_prefs_payload(
 
 def repack_cached_weather_domain(coord: LatterCoordinator) -> None:
     """Re-pack cached weather attributes into a fresh Protocol v1 `weather_forecast` frame."""
-    wa = coord.weather_attributes
+    wa = coord.domain_cache.weather_attributes
     if not wa or "condition" not in wa:
         return
-    wa["rev"], wa["payload"] = coord.pack_domain_payload(
+    wa["rev"], wa["payload"] = coord.transport.pack_domain_payload(
         "weather_forecast",
         *pack_weather_forecast_fields(
             wa.get("condition"),
@@ -206,7 +239,7 @@ def repack_cached_weather_domain(coord: LatterCoordinator) -> None:
             wa.get("wind_bearing"),
             wa.get("high"),
             wa.get("low"),
-            coord.forecast_records,
+            coord.domain_cache.forecast_records,
             wa.get("sun_state"),
             wa.get("sun_elevation"),
             wa.get("sun_azimuth"),
@@ -218,25 +251,23 @@ def repack_cached_weather_domain(coord: LatterCoordinator) -> None:
     )
 
 
-_MAX_PREFS_PATCH_KEYS: Final = 12
-
-
 def collect_priority_chunked_domains(
     coord: LatterCoordinator,
 ) -> tuple[tuple[str, tuple[str, ...]], ...]:
     """Collect chunked catalog Protocol v1 domains (pushed strictly before live counterparts)."""
+    cache = coord.domain_cache
     return (
         (
             "home_hub_catalog",
-            tuple(coord.get_home_hub_catalog_payload()[1].get("frames") or ()),
+            tuple(cache.get_home_hub_catalog_payload()[1].get("frames") or ()),
         ),
         (
             "cameras_catalog",
-            tuple(coord.get_cameras_catalog_payload()[1].get("frames") or ()),
+            tuple(cache.get_cameras_catalog_payload()[1].get("frames") or ()),
         ),
         (
             "remote_catalog",
-            tuple(coord.get_remote_catalog_payload()[1].get("frames") or ()),
+            tuple(cache.get_remote_catalog_payload()[1].get("frames") or ()),
         ),
     )
 
@@ -245,30 +276,31 @@ def collect_priority_domain_pairs(
     coord: LatterCoordinator,
 ) -> tuple[tuple[str, str], ...]:
     """Collect priority single-frame Protocol v1 domain payloads (after catalogs)."""
+    cache = coord.domain_cache
     return (
         (
             "area_telemetry",
-            str(coord.get_area_telemetry_payload()[1].get("payload") or ""),
+            str(cache.get_area_telemetry_payload()[1].get("payload") or ""),
         ),
         (
             "device_media_urls",
-            str(coord.get_device_media_urls_payload()[1].get("payload") or ""),
+            str(cache.get_device_media_urls_payload()[1].get("payload") or ""),
         ),
         (
             "device_runtime_config",
-            str(coord.get_device_runtime_config_payload()[1].get("payload") or ""),
+            str(cache.get_device_runtime_config_payload()[1].get("payload") or ""),
         ),
         (
             "home_hub_live",
-            str(coord.get_home_hub_live_payload()[1].get("payload") or ""),
+            str(cache.get_home_hub_live_payload()[1].get("payload") or ""),
         ),
         (
             "cameras_live",
-            str(coord.get_cameras_live_payload()[1].get("payload") or ""),
+            str(cache.get_cameras_live_payload()[1].get("payload") or ""),
         ),
         (
             "remote_live",
-            str(coord.get_remote_live_payload()[1].get("payload") or ""),
+            str(cache.get_remote_live_payload()[1].get("payload") or ""),
         ),
     )
 
@@ -277,124 +309,57 @@ def collect_feed_domain_pairs(
     coord: LatterCoordinator,
 ) -> tuple[tuple[str, str], ...]:
     """Collect secondary telemetry/feed Protocol v1 domain payloads."""
+    cache = coord.domain_cache
     return (
-        ("weather_forecast", str(coord.weather_attributes.get("payload") or "")),
+        ("weather_forecast", str(cache.weather_attributes.get("payload") or "")),
         (
             "calendar_agenda",
-            str(coord.get_calendar_agenda_payload()[1].get("payload") or ""),
+            str(cache.get_calendar_agenda_payload()[1].get("payload") or ""),
         ),
         (
             "active_media",
-            str(coord.get_active_media_payload()[1].get("payload") or ""),
+            str(cache.get_active_media_payload()[1].get("payload") or ""),
         ),
     )
 
 
-async def async_push_device_prefs_or_patch(
-    coord: LatterCoordinator,
-    svc: str,
-    packer: DomainPayloadPacker,
-    last_pushed: dict[str, str],
-    *,
-    force_full: bool = False,
-) -> bool:
-    """Push either a full `device_prefs` snapshot or a compact `device_prefs_patch` delta."""
-    if coord.is_transport_unavailable():
-        return False
-
-    eff_seq = max(1, coord.prefs_seq)
-    ack_pair = coord.get_prefs_ack_pair()
-    cur_map = build_device_prefs_map(
-        coord.live_subentry_data(),
-        native_ble_tracking=coord.native_ble_tracking_enabled,
-        custom_color_hex=coord.device_custom_color,
-        supports_hw_jpeg=coord.supports_hw_jpeg,
-        do_not_disturb=coord.do_not_disturb,
-    )
-    prev_map = coord.last_sent_prefs_map
-    prev_epoch = coord.last_sent_prefs_epoch
-    prev_ack = coord.last_sent_prefs_ack
-    prev_seq = coord.last_sent_prefs_seq
-
-    can_patch = (
-        not force_full
-        and "device_prefs" in last_pushed
-        and prev_map is not None
-        and prev_epoch == packer.epoch
-    )
-    if can_patch and prev_map is not None:
-        diff = {k: v for k, v in cur_map.items() if prev_map.get(k) != v}
-        if not diff and ack_pair == prev_ack and eff_seq == prev_seq:
-            return True
-        if len(diff) <= _MAX_PREFS_PATCH_KEYS:
-            _, patch_payload = packer.pack_device_prefs_patch(
-                eff_seq, ack_pair[0], ack_pair[1], diff
+def _collect_dirty_proto_icon_slugs(
+    priority_pairs: Sequence[tuple[str, str]],
+    shortcuts_frames: Sequence[str],
+) -> list[str]:
+    """Collect `mdi:*` slugs referenced by `area_telemetry` and `shortcuts` wire frames."""
+    slugs: list[str] = []
+    for dom, payload in priority_pairs:
+        if dom != "area_telemetry" or not payload:
+            continue
+        try:
+            data = json.loads(payload).get("d")
+        except ValueError:
+            continue
+        if isinstance(data, Mapping) and (
+            icon := str(data.get("area_icon") or "").strip()
+        ):
+            slugs.append(icon)
+    for frame in shortcuts_frames:
+        if not frame:
+            continue
+        try:
+            data = json.loads(frame).get("d")
+        except ValueError:
+            continue
+        if not isinstance(data, Mapping):
+            continue
+        for key in ("dock_items", "pinned_items"):
+            items = data.get(key)
+            if not isinstance(items, list):
+                continue
+            slugs.extend(
+                icon
+                for rec in items
+                if isinstance(rec, Mapping)
+                and (icon := str(rec.get("i") or "").strip())
             )
-            try:
-                await coord.hass.services.async_call(
-                    "esphome",
-                    svc,
-                    {"domain": "device_prefs_patch", "payload": patch_payload},
-                    blocking=True,
-                )
-                coord.record_sent_prefs_state(cur_map, packer.epoch, ack_pair, eff_seq)
-                last_pushed["device_prefs_patch"] = patch_payload
-                return True
-            except Exception as err:  # noqa: BLE001
-                coord.clear_sent_prefs_state()
-                last_pushed.pop("device_prefs", None)
-                last_pushed.pop("device_prefs_patch", None)
-                _LOGGER.debug("esphome.%s (device_prefs_patch) failed: %s", svc, err)
-                return not coord.is_transport_unavailable()
-
-    # Full snapshot path (boot, reconnect, epoch change, forced resync, or > 12 changed keys)
-    full_payload = str(coord.get_device_prefs_payload()[1].get("payload") or "")
-    if not full_payload:
-        return True
-    if not force_full and last_pushed.get("device_prefs") == full_payload:
-        coord.record_sent_prefs_state(cur_map, packer.epoch, ack_pair, eff_seq)
-        return True
-    try:
-        await coord.hass.services.async_call(
-            "esphome",
-            svc,
-            {"domain": "device_prefs", "payload": full_payload},
-            blocking=True,
-        )
-        last_pushed["device_prefs"] = full_payload
-        coord.record_sent_prefs_state(cur_map, packer.epoch, ack_pair, eff_seq)
-        return True
-    except Exception as err:  # noqa: BLE001
-        coord.clear_sent_prefs_state()
-        last_pushed.pop("device_prefs", None)
-        _LOGGER.debug("esphome.%s (device_prefs) failed: %s", svc, err)
-        return not coord.is_transport_unavailable()
-
-
-async def async_push_beacon_uuid(coord: LatterCoordinator) -> None:
-    """Push the configured System/Device BLE Beacon UUID to ESPHome (cached per boot_id)."""
-    if (
-        coord.is_ble_tag
-        or coord.is_hibernating
-        or coord.is_transport_unavailable()
-        or not (
-            svc := esphome_service(
-                coord.hass, coord.esphome_device_id, "latter_set_beacon_uuid"
-            )
-        )
-    ):
-        return
-    uuid_key = (coord.last_boot_id, coord.ble_beacon_uuid)
-    if coord.last_pushed_beacon_uuid == uuid_key:
-        return
-    try:
-        await coord.hass.services.async_call(
-            "esphome", svc, {"uuid": coord.ble_beacon_uuid}, blocking=True
-        )
-        coord.last_pushed_beacon_uuid = uuid_key
-    except Exception as err:  # noqa: BLE001
-        coord.clear_last_pushed_beacon_uuid()
-        _LOGGER.debug("esphome.%s failed: %s", svc, err)
+    return slugs
 
 
 async def async_push_domain_pairs(
@@ -451,243 +416,841 @@ async def async_push_chunked_domain_frames(
     return True
 
 
-def _collect_dirty_proto_icon_slugs(
-    priority_pairs: Sequence[tuple[str, str]],
-    shortcuts_frames: Sequence[str],
-) -> list[str]:
-    """Collect `mdi:*` slugs referenced by `area_telemetry` and `shortcuts` wire frames."""
-    slugs: list[str] = []
-    for dom, payload in priority_pairs:
-        if dom != "area_telemetry" or not payload:
-            continue
-        try:
-            data = json.loads(payload).get("d")
-        except ValueError:
-            continue
-        if isinstance(data, Mapping) and (icon := str(data.get("area_icon") or "").strip()):
-            slugs.append(icon)
-    for frame in shortcuts_frames:
-        if not frame:
-            continue
-        try:
-            data = json.loads(frame).get("d")
-        except ValueError:
-            continue
-        if not isinstance(data, Mapping):
-            continue
-        for key in ("dock_items", "pinned_items"):
-            items = data.get(key)
-            if not isinstance(items, list):
-                continue
-            slugs.extend(
-                icon
-                for rec in items
-                if isinstance(rec, Mapping) and (icon := str(rec.get("i") or "").strip())
+class CoordinatorTransport:
+    """Owns Protocol v1 packing, push serialization, reconnects, HKDF PIN keys, and URL signing."""
+
+    def __init__(
+        self,
+        coord: LatterCoordinator,
+        secret_bytes: bytes,
+        *,
+        rpc_receiver_factory: Callable[[HomeAssistant, Any], Any] | None = None,
+    ) -> None:
+        """Initialize transport, packer, URL signer, and RPC receiver for `coord`."""
+        self._coord = coord
+        self.packer = DomainPayloadPacker()
+        self.url_signer = UrlSigner(coord.hass, coord.subentry_id, secret_bytes)
+        self.proto_push_lock = asyncio.Lock()
+        self.slots_push_lock = asyncio.Lock()
+        self.lyrics_push_lock = asyncio.Lock()
+        self.cal_view_push_lock = asyncio.Lock()
+        self.slots_push_seq: int = 0
+        self.lyrics_push_seq: int = 0
+        self.cal_view_push_seq: int = 0
+        self.last_pushed_proto: dict[str, str] = {}
+        self.pushed_icon_hashes: set[int] = set()
+        self.last_pushed_beacon_uuid: tuple[str, str] | None = None
+        self.last_pushed_area_slots_sig: tuple[Any, ...] | None = None
+        self.deferred_area_slots_dirty: bool = False
+        self.pin_key_id: str = ""
+        self.pin_key_bytes: bytes = b""
+        self.pin_last_nonce: int = 0
+        self.entered_hibernate: bool = False
+        self.transport_reconnect_sync_mono: float = 0.0
+        self.last_reconnect_snapshot: tuple[str | None, str] | None = None
+        self._unsub_reconnect_post_delay: Callable[[], None] | None = None
+        self.last_cal_window: tuple[date, date] | None = None
+
+        domain_data = peek_domain_data(coord.hass)
+        eff_rpc_factory = (
+            rpc_receiver_factory
+            if rpc_receiver_factory is not None
+            else (
+                domain_data.rpc_receiver_factory
+                if domain_data is not None
+                else None
             )
-    return slugs
+        )
+        self._rpc_receiver_factory = eff_rpc_factory
+        self.rpc_receiver: Any = None
 
+    @property
+    def epoch(self) -> int:
+        return self.packer.epoch
 
-async def async_push_non_core_icons(
-    coord: LatterCoordinator,
-    slugs: Iterable[str],
-    *,
-    svc: str | None = None,
-    packer: DomainPayloadPacker | None = None,
-) -> bool:
-    """Push uncached non-core MDI bytecodes to `esphome.<svc>` (`domain='icon_pack'`)."""
-    if (
-        coord.is_ble_tag
-        or coord.is_hibernating
-        or coord.is_transport_unavailable()
-        or not coord.supports_icon_cache
-    ):
-        return True
-    icon_map = resolve_non_core_icon_bytecodes(
-        slugs, already_pushed=coord.pushed_icon_hashes
-    )
-    if not icon_map:
-        return True
-    eff_svc = svc or esphome_service(
-        coord.hass, coord.esphome_device_id, "latter_push_v1"
-    )
-    if not eff_svc:
-        return False
-    eff_packer = packer if packer is not None else DomainPayloadPacker()
-    _, frames = eff_packer.pack_icon_pack(icon_map)
-    for frame in frames:
-        if coord.is_transport_unavailable():
+    @property
+    def is_hibernating(self) -> bool:
+        return self.entered_hibernate
+
+    @callback
+    def attach_rpc_receiver(self, receiver: Any) -> None:
+        """Attach an explicit `LatterRpcReceiver` instance."""
+        self.rpc_receiver = receiver
+
+    @callback
+    def ensure_rpc_receiver(self) -> None:
+        """Lazily instantiate the RPC receiver from constructor/container DI if not attached."""
+        if self.rpc_receiver is not None:
+            return
+        domain_data = peek_domain_data(self._coord.hass)
+        rpc_factory = self._rpc_receiver_factory or (
+            domain_data.rpc_receiver_factory if domain_data is not None else None
+        )
+        if rpc_factory is not None:
+            self.rpc_receiver = rpc_factory(self._coord.hass, self._coord)
+
+    def next_slots_push_seq(self) -> int:
+        self.slots_push_seq += 1
+        return self.slots_push_seq
+
+    def next_lyrics_push_seq(self) -> int:
+        self.lyrics_push_seq += 1
+        return self.lyrics_push_seq
+
+    def next_cal_view_push_seq(self) -> int:
+        self.cal_view_push_seq += 1
+        return self.cal_view_push_seq
+
+    def pack_domain_payload(self, domain: str, *fields: Any) -> tuple[int, str]:
+        """Pack a Protocol v1 domain payload and advance its domain revision."""
+        return self.packer.pack(domain, *fields)
+
+    def pack_home_hub_catalog_frames(
+        self,
+        alarms_meta: Sequence[Mapping[str, Any]],
+        thermostats_meta: Sequence[Mapping[str, Any]],
+        locks_meta: Sequence[Mapping[str, Any]],
+        garages_meta: Sequence[Mapping[str, Any]],
+        vacuums_meta: Sequence[Mapping[str, Any]],
+        broadcast_phrases: Sequence[str] | None = None,
+    ) -> tuple[int, tuple[str, ...]]:
+        """Pack chunked `home_hub_catalog` frames."""
+        return self.packer.pack_home_hub_catalog(
+            alarms_meta,
+            thermostats_meta,
+            locks_meta,
+            garages_meta,
+            vacuums_meta,
+            broadcast_phrases,
+        )
+
+    def pack_cameras_catalog_frames(
+        self,
+        camera_snapshot_url: str,
+        camera_stream_url: str,
+        cameras_summary: Sequence[Mapping[str, Any]],
+        doorbell_reply_phrases: Sequence[str] | None = None,
+        screensaver_cameras: str = "",
+    ) -> tuple[int, tuple[str, ...]]:
+        """Pack chunked `cameras_catalog` frames."""
+        return self.packer.pack_cameras_catalog(
+            camera_snapshot_url,
+            camera_stream_url,
+            cameras_summary,
+            doorbell_reply_phrases,
+            screensaver_cameras,
+        )
+
+    def pack_remote_catalog_frames(
+        self,
+        slots_meta: Sequence[Mapping[str, Any]],
+    ) -> tuple[int, tuple[str, ...]]:
+        """Pack chunked `remote_catalog` frames."""
+        return self.packer.pack_remote_catalog(slots_meta)
+
+    @callback
+    def clear_pushed_icon_hashes(self) -> None:
+        self.pushed_icon_hashes.clear()
+
+    @callback
+    def clear_last_pushed_beacon_uuid(self) -> None:
+        self.last_pushed_beacon_uuid = None
+
+    @callback
+    def clear_last_pushed_area_slots_sig(self) -> None:
+        self.last_pushed_area_slots_sig = None
+
+    @callback
+    def clear_last_pushed_proto(self) -> None:
+        """Clear last-pushed Protocol v1 domain digest cache."""
+        self.last_pushed_proto.clear()
+        self.pushed_icon_hashes.clear()
+        self._coord.prefs.clear_sent_prefs_state()
+
+    @callback
+    def take_reconnect_sync_mono(self) -> float:
+        prev = self.transport_reconnect_sync_mono
+        self.transport_reconnect_sync_mono = 0.0
+        return prev
+
+    @callback
+    def update_hmac_secret(self, new_secret: bytes) -> None:
+        self.url_signer = UrlSigner(
+            self._coord.hass, self._coord.subentry_id, new_secret
+        )
+        self._coord.media.last_art_proxy_url = ""
+
+    def sign_payload_resource(self, resource: str) -> str:
+        return self.url_signer.sign_payload_resource(resource)
+
+    def sign_on_demand_resource(self, resource: str) -> str:
+        return self.url_signer.sign_on_demand_resource(resource)
+
+    def verify_resource(self, resource: str, sig: str | None = None) -> bool:
+        return self.url_signer.verify_resource(resource, sig)
+
+    def get_lan_base_url(self) -> str:
+        return self.url_signer.get_lan_base_url()
+
+    def build_camera_snapshot_url(
+        self, camera_entity_id: str | None = None, cache_bust: str = ""
+    ) -> str:
+        width, height = self._coord.wallpaper_dimensions
+        return self.url_signer.build_camera_snapshot_url(
+            self._coord.device_slug,
+            (camera_entity_id or self._coord.prefs.camera_entity or "").strip(),
+            width,
+            height,
+            self._coord.display_shape,
+            cache_bust=cache_bust,
+        )
+
+    def build_camera_allowlist_snapshot_url(
+        self, camera_entity_id: str | None = None, cache_bust: str = ""
+    ) -> str:
+        width, height = self._coord.wallpaper_dimensions
+        return self.url_signer.build_camera_allowlist_snapshot_url(
+            self._coord.device_slug,
+            self._coord.prefs.visible_camera_entities,
+            (camera_entity_id or self._coord.prefs.camera_entity or "").strip(),
+            width,
+            height,
+            self._coord.display_shape,
+            cache_bust=cache_bust,
+        )
+
+    def build_camera_stream_url(self) -> str:
+        max_w, max_h = self._coord.video_max_dims
+        return self.url_signer.build_camera_stream_url(
+            self._coord.device_slug,
+            self._coord.prefs.visible_camera_entities,
+            max_w,
+            max_h,
+            self._coord.video_max_fps,
+        )
+
+    def build_camera_audio_url(
+        self,
+        camera_entity_id: str | None = None,
+        nr_level: str | None = None,
+        fmt: str = "flac",
+    ) -> str:
+        return self.url_signer.build_camera_audio_url(
+            self._coord.device_slug,
+            (camera_entity_id or self._coord.prefs.camera_entity or "").strip(),
+            nr_level or self._coord.intercom.doorbell_noise_reduction,
+            fmt,
+        )
+
+    def build_proxy_art_url(self, cache_bust: str) -> str:
+        width, height = self._coord.art_dimensions
+        return self.url_signer.build_proxy_art_url(
+            self._coord.device_slug,
+            width,
+            height,
+            self._coord.display_shape,
+            cache_bust,
+        )
+
+    def _esphome_runtime_available(self) -> bool | None:
+        rt_avail, _rt = esphome_runtime_entry_data(
+            self._coord.hass, self._coord.esphome_device_id
+        )
+        return rt_avail
+
+    def is_transport_unavailable(self) -> bool:
+        """Return True when the bound ESPHome API transport reports unavailable."""
+        if self.rpc_receiver is not None and hasattr(
+            self.rpc_receiver, "is_device_unavailable"
+        ):
+            return bool(self.rpc_receiver.is_device_unavailable())
+        rt_avail = self._esphome_runtime_available()
+        if rt_avail is not None:
+            return not rt_avail
+        return bool(self._coord.esphome_device_id)
+
+    def is_device_online(self) -> bool:
+        """Return True when the bound ESPHome Device has an active connection in Home Assistant."""
+        if self._coord.is_ble_tag or self.is_transport_unavailable():
             return False
+        rt_avail = self._esphome_runtime_available()
+        if rt_avail is not None:
+            return rt_avail and not self.entered_hibernate
+        return not self.entered_hibernate and (
+            self._coord.prefs.has_device_telemetry
+            or bool(self._coord.runtime.last_boot_id)
+        )
+
+    @property
+    def is_online(self) -> bool:
+        """Single canonical online predicate across ESPHome Devices and BLE Tags."""
+        if self._coord.is_ble_tag:
+            return not self._coord.presence.is_device_away()
+        return self.is_device_online()
+
+    @property
+    def radio_connected(self) -> bool:
+        """Return True when the bound ESPHome Device has an active online API connection and is not hibernating."""
+        return (
+            not self._coord.is_ble_tag
+            and not self.entered_hibernate
+            and self.is_device_online()
+        )
+
+    @callback
+    def refresh_pin_session_key(self) -> bool:
+        """Derive per-boot HMAC PIN session key in RAM from ESPHome Noise PSK + `last_boot_id`."""
+        if self._coord.is_ble_tag or self._coord.is_cleaned_up:
+            self.pin_key_id = ""
+            self.pin_key_bytes = b""
+            return False
+        boot_id = self._coord.last_boot_id
+        psk = resolve_esphome_noise_psk(
+            self._coord.hass, self._coord.esphome_device_id
+        )
+        if not boot_id or psk is None:
+            self.pin_key_id = ""
+            self.pin_key_bytes = b""
+            return False
+        key_id, key_bytes = derive_pin_session_key(psk, boot_id)
+        if key_id != self.pin_key_id or key_bytes != self.pin_key_bytes:
+            self.pin_key_id = key_id
+            self.pin_key_bytes = key_bytes
+            self.pin_last_nonce = 0
+        return True
+
+    @callback
+    def record_pin_nonce(self, nonce: int) -> None:
+        self.pin_last_nonce = nonce
+
+    @callback
+    def on_transport_disconnected(self) -> None:
+        """Handle bound ESPHome transport transitioning to unavailable."""
+        self.transport_reconnect_sync_mono = 0.0
+        self.last_reconnect_snapshot = None
+        self._coord.cancel_notify_debouncer()
+        self._coord.presence.replace_area_debounce_unsub(None)
+        self._coord.media.cancel_browse_tasks()
+        if self._unsub_reconnect_post_delay is not None:
+            self._unsub_reconnect_post_delay()
+            self._unsub_reconnect_post_delay = None
+        if self._coord.intercom.doorbell_talk_state != "idle":
+            self._coord.create_background_task(
+                async_reset_doorbell_session(self._coord.hass, self._coord),
+                f"latter_doorbell_reset_{self._coord.device_slug}",
+            )
+        self._coord.async_update_listeners()
+
+    @callback
+    def on_transport_reconnected(self) -> None:
+        """Handle bound ESPHome transport recovering without a simultaneous `device_hello`."""
+        self.transport_reconnect_sync_mono = time.monotonic()
+        self.clear_last_pushed_proto()
+        self.clear_last_pushed_beacon_uuid()
+        self.clear_last_pushed_area_slots_sig()
+        self.refresh_pin_session_key()
+        self._coord.domain_cache.force_republish_all()
+        self._coord.async_update_listeners()
+
+    async def async_finish_reconnect_post_delay(self) -> None:
+        """Reconcile speaker/BLE area after reconnect grace period."""
+        if (
+            self._coord.is_cleaned_up
+            or self.is_transport_unavailable()
+            or self.entered_hibernate
+        ):
+            return
+        prev_snap = self.last_reconnect_snapshot
+        self.last_reconnect_snapshot = None
+        enforce_local_speaker_if_remote_idle(
+            self._coord, "device_reconnect_post_delay"
+        )
+        pres = self._coord.presence
+        bt = pres.ble_tracker
+        if (
+            pres.ble_auto_switch_enabled
+            and bt is not None
+            and not bt.awaiting_fresh_wake_lock
+            and bt.current_area_id
+            and bt.current_area_id != pres.active_area_id
+        ):
+            pres.set_active_area(
+                bt.current_area_id,
+                handoff_media=False,
+                sync_device_registry=True,
+                ble_driven=True,
+            )
+        cur_snap = (pres.active_area_id, self._coord.media.active_speaker)
+        changed = prev_snap is None or cur_snap != prev_snap
+        if changed:
+            self._coord.async_notify_listeners()
+        if pres.on_area_changed_push_slots is not None and (
+            changed or self.last_pushed_area_slots_sig is None
+        ):
+            await pres.on_area_changed_push_slots(self._coord)
+
+    async def async_handle_reconnect(self) -> None:
+        """Reset wake BLE state and schedule or immediately execute post-reconnect sync."""
+        if self._unsub_reconnect_post_delay is not None:
+            self._unsub_reconnect_post_delay()
+            self._unsub_reconnect_post_delay = None
+        enforce_local_speaker_if_remote_idle(self._coord, "device_reconnect")
+        pres = self._coord.presence
+        if pres.ble_tracker is not None:
+            pres.ble_tracker.reset_for_device_wake()
+        self.last_reconnect_snapshot = (
+            pres.active_area_id,
+            self._coord.media.active_speaker,
+        )
+        self._coord.async_update_listeners()
+        if pres.ble_tracker is None:
+            await self.async_finish_reconnect_post_delay()
+            return
+
+        @callback
+        def _on_post_delay(_now: datetime) -> None:
+            self._unsub_reconnect_post_delay = None
+            self._coord.create_background_task(
+                self.async_finish_reconnect_post_delay(),
+                f"latter_reconnect_post_delay_{self._coord.device_slug}",
+            )
+
+        self._unsub_reconnect_post_delay = async_call_later(
+            self._coord.hass, 1.5, _on_post_delay
+        )
+
+    @callback
+    def maybe_finish_reconnect_post_delay_early(self) -> bool:
+        """Cancel the 1.5s BLE reconnect grace timer and push fresh area/media state immediately."""
+        if self._unsub_reconnect_post_delay is None or self._coord.is_cleaned_up:
+            return False
+        self._unsub_reconnect_post_delay()
+        self._unsub_reconnect_post_delay = None
+        self._coord.create_background_task(
+            self.async_finish_reconnect_post_delay(),
+            f"latter_reconnect_post_delay_{self._coord.device_slug}",
+        )
+        return True
+
+    async def async_flush_deferred_display_off_state(self) -> None:
+        """Flush domains and area slots deferred while a battery Device's display was off."""
+        if (
+            self._coord.is_cleaned_up
+            or self._coord.is_ble_tag
+            or self.is_transport_unavailable()
+            or self._coord.prefs.is_battery_display_off_deferral_active()
+        ):
+            return
+        await self.async_push_dirty_proto_domains()
+        if (
+            self.deferred_area_slots_dirty
+            and self._coord.presence.on_area_changed_push_slots is not None
+        ):
+            self.deferred_area_slots_dirty = False
+            await self._coord.presence.on_area_changed_push_slots(self._coord)
+
+    async def async_push_device_prefs_or_patch(
+        self, svc: str, *, force_full: bool = False
+    ) -> bool:
+        """Push either a full `device_prefs` snapshot or a compact `device_prefs_patch` delta."""
+        if self.is_transport_unavailable():
+            return False
+
+        prefs = self._coord.prefs
+        eff_seq = max(1, prefs.prefs_seq)
+        ack_pair = prefs.get_prefs_ack_pair()
+        cur_map = build_device_prefs_map(
+            self._coord.live_subentry_data(),
+            native_ble_tracking=self._coord.presence.native_ble_tracking_enabled,
+            custom_color_hex=prefs.device_custom_color,
+            supports_hw_jpeg=self._coord.supports_hw_jpeg,
+            do_not_disturb=prefs.do_not_disturb,
+        )
+        prev_map = prefs.last_sent_prefs_map
+        prev_epoch = prefs.last_sent_prefs_epoch
+        prev_ack = prefs.last_sent_prefs_ack
+        prev_seq = prefs.last_sent_prefs_seq
+
+        can_patch = (
+            not force_full
+            and "device_prefs" in self.last_pushed_proto
+            and prev_map is not None
+            and prev_epoch == self.packer.epoch
+        )
+        if can_patch and prev_map is not None:
+            diff = {k: v for k, v in cur_map.items() if prev_map.get(k) != v}
+            if not diff and ack_pair == prev_ack and eff_seq == prev_seq:
+                return True
+            if len(diff) <= _MAX_PREFS_PATCH_KEYS:
+                _, patch_payload = self.packer.pack_device_prefs_patch(
+                    eff_seq, ack_pair[0], ack_pair[1], diff
+                )
+                try:
+                    await self._coord.hass.services.async_call(
+                        "esphome",
+                        svc,
+                        {"domain": "device_prefs_patch", "payload": patch_payload},
+                        blocking=True,
+                    )
+                    prefs.record_sent_prefs_state(
+                        cur_map, self.packer.epoch, ack_pair, eff_seq
+                    )
+                    self.last_pushed_proto["device_prefs_patch"] = patch_payload
+                    return True
+                except Exception as err:  # noqa: BLE001
+                    prefs.clear_sent_prefs_state()
+                    self.last_pushed_proto.pop("device_prefs", None)
+                    self.last_pushed_proto.pop("device_prefs_patch", None)
+                    _LOGGER.debug(
+                        "esphome.%s (device_prefs_patch) failed: %s", svc, err
+                    )
+                    return not self.is_transport_unavailable()
+
+        full_payload = str(
+            self._coord.domain_cache.get_device_prefs_payload()[1].get("payload")
+            or ""
+        )
+        if not full_payload:
+            return True
+        if (
+            not force_full
+            and self.last_pushed_proto.get("device_prefs") == full_payload
+        ):
+            prefs.record_sent_prefs_state(
+                cur_map, self.packer.epoch, ack_pair, eff_seq
+            )
+            return True
         try:
-            await coord.hass.services.async_call(
+            await self._coord.hass.services.async_call(
                 "esphome",
-                eff_svc,
-                {"domain": "icon_pack", "payload": frame},
+                svc,
+                {"domain": "device_prefs", "payload": full_payload},
                 blocking=True,
             )
-            data = json.loads(frame).get("d")
-            icons_obj = data.get("icons") if isinstance(data, Mapping) else None
-            if isinstance(icons_obj, Mapping):
-                for hex_h in icons_obj:
-                    coord.pushed_icon_hashes.add(int(hex_h, 16))
+            self.last_pushed_proto["device_prefs"] = full_payload
+            prefs.record_sent_prefs_state(
+                cur_map, self.packer.epoch, ack_pair, eff_seq
+            )
+            return True
         except Exception as err:  # noqa: BLE001
-            _LOGGER.debug("esphome.%s (icon_pack) failed: %s", eff_svc, err)
-            if coord.is_transport_unavailable():
-                return False
-    return True
+            prefs.clear_sent_prefs_state()
+            self.last_pushed_proto.pop("device_prefs", None)
+            _LOGGER.debug("esphome.%s (device_prefs) failed: %s", svc, err)
+            return not self.is_transport_unavailable()
 
-
-async def async_push_dirty_proto_domains(
-    coord: LatterCoordinator,
-    *,
-    lock: asyncio.Lock,
-    packer: DomainPayloadPacker,
-    last_pushed: dict[str, str],
-    is_cleaned_up: Callable[[], bool],
-    invalidate_prefs_cache: Callable[[], None],
-    force_domains: set[str] | None = None,
-) -> None:
-    """Push dirty Protocol v1 domain frames serialized per Device, aborting on disconnect."""
-    if (
-        is_cleaned_up()
-        or coord.is_ble_tag
-        or coord.is_hibernating
-        or not (
-            svc := esphome_service(
-                coord.hass, coord.esphome_device_id, "latter_push_v1"
-            )
-        )
-    ):
-        return
-    if coord.is_transport_unavailable():
-        return
-    rpc_recv = coord.rpc_receiver
-    if rpc_recv is not None and rpc_recv.is_reconnect_deferred:
-        return
-
-    async with lock:
+    async def async_push_beacon_uuid(self) -> None:
+        """Push the configured System/Device BLE Beacon UUID to ESPHome (cached per boot_id)."""
         if (
-            is_cleaned_up()
-            or coord.is_hibernating
-            or coord.is_transport_unavailable()
-        ):
-            return
-        force_full_prefs = False
-        if force_domains:
-            for dom in force_domains:
-                packer.bump_domain_rev(dom)
-                last_pushed.pop(dom, None)
-                if dom in ("device_prefs", "device_prefs_patch"):
-                    force_full_prefs = True
-                    coord.clear_sent_prefs_state()
-                    invalidate_prefs_cache()
-
-        if coord.is_battery_display_off_deferral_active():
-            await async_push_device_prefs_or_patch(
-                coord, svc, packer, last_pushed, force_full=force_full_prefs
+            self._coord.is_ble_tag
+            or self.entered_hibernate
+            or self.is_transport_unavailable()
+            or not (
+                svc := esphome_service(
+                    self._coord.hass,
+                    self._coord.esphome_device_id,
+                    "latter_set_beacon_uuid",
+                )
             )
-            return
-
-        if not await async_push_device_prefs_or_patch(
-            coord, svc, packer, last_pushed, force_full=force_full_prefs
         ):
             return
+        beacon_uuid = self._coord.presence.ble_beacon_uuid
+        uuid_key = (self._coord.last_boot_id, beacon_uuid)
+        if self.last_pushed_beacon_uuid == uuid_key:
+            return
+        try:
+            await self._coord.hass.services.async_call(
+                "esphome", svc, {"uuid": beacon_uuid}, blocking=True
+            )
+            self.last_pushed_beacon_uuid = uuid_key
+        except Exception as err:  # noqa: BLE001
+            self.clear_last_pushed_beacon_uuid()
+            _LOGGER.debug("esphome.%s failed: %s", svc, err)
 
-        # Push chunked catalog domains strictly BEFORE their paired *_live domains
-        for cat_dom, cat_frames in collect_priority_chunked_domains(coord):
-            if not await async_push_chunked_domain_frames(
-                coord, svc, cat_dom, cat_frames, last_pushed
+    async def async_push_non_core_icons(
+        self, slugs: Iterable[str], *, svc: str | None = None
+    ) -> bool:
+        """Push uncached non-core MDI bytecodes to `esphome.<svc>` (`domain='icon_pack'`)."""
+        if (
+            self._coord.is_cleaned_up
+            or self._coord.is_ble_tag
+            or self.entered_hibernate
+            or self.is_transport_unavailable()
+            or not self._coord.supports_icon_cache
+        ):
+            return True
+        icon_map = resolve_non_core_icon_bytecodes(
+            slugs, already_pushed=self.pushed_icon_hashes
+        )
+        if not icon_map:
+            return True
+        eff_svc = svc or esphome_service(
+            self._coord.hass, self._coord.esphome_device_id, "latter_push_v1"
+        )
+        if not eff_svc:
+            return False
+        _, frames = self.packer.pack_icon_pack(icon_map)
+        for frame in frames:
+            if self.is_transport_unavailable():
+                return False
+            try:
+                await self._coord.hass.services.async_call(
+                    "esphome",
+                    eff_svc,
+                    {"domain": "icon_pack", "payload": frame},
+                    blocking=True,
+                )
+                data = json.loads(frame).get("d")
+                icons_obj = data.get("icons") if isinstance(data, Mapping) else None
+                if isinstance(icons_obj, Mapping):
+                    for hex_h in icons_obj:
+                        self.pushed_icon_hashes.add(int(hex_h, 16))
+            except Exception as err:  # noqa: BLE001
+                _LOGGER.debug("esphome.%s (icon_pack) failed: %s", eff_svc, err)
+                if self.is_transport_unavailable():
+                    return False
+        return True
+
+    async def async_push_dirty_proto_domains(
+        self, *, force_domains: set[str] | None = None
+    ) -> None:
+        """Push dirty Protocol v1 domain frames serialized per Device, aborting on disconnect."""
+        if (
+            self._coord.is_cleaned_up
+            or self._coord.is_ble_tag
+            or self.entered_hibernate
+            or not (
+                svc := esphome_service(
+                    self._coord.hass,
+                    self._coord.esphome_device_id,
+                    "latter_push_v1",
+                )
+            )
+        ):
+            return
+        if self.is_transport_unavailable():
+            return
+        if self.rpc_receiver is not None and self.rpc_receiver.is_reconnect_deferred:
+            return
+
+        async with self.proto_push_lock:
+            if (
+                self._coord.is_cleaned_up
+                or self.entered_hibernate
+                or self.is_transport_unavailable()
             ):
                 return
-
-        priority_pairs = collect_priority_domain_pairs(coord)
-        _, shortcuts_frames = coord.get_shortcuts_payload()
-        icon_slugs = _collect_dirty_proto_icon_slugs(priority_pairs, shortcuts_frames)
-        if icon_slugs and not await async_push_non_core_icons(
-            coord, icon_slugs, svc=svc, packer=packer
-        ):
-            return
-
-        if not await async_push_domain_pairs(
-            coord, svc, priority_pairs, last_pushed
-        ):
-            return
-
-        if not await async_push_chunked_domain_frames(
-            coord, svc, "shortcuts", shortcuts_frames, last_pushed
-        ):
-            return
-        await async_push_domain_pairs(
-            coord, svc, collect_feed_domain_pairs(coord), last_pushed
-        )
-
-
-async def async_push_calendar_window(
-    coord: LatterCoordinator,
-    *,
-    lock: asyncio.Lock,
-    is_cleaned_up: Callable[[], bool],
-    req_id: int = 0,
-    start_date_raw: str = "",
-    end_date_raw: str = "",
-    days: int = 30,
-    prefetched_events: Sequence[Mapping[str, Any]] | None = None,
-) -> None:
-    """Fetch a bounded date window of calendar events and push chunks to `latter_set_calendar_view`."""
-    if (
-        is_cleaned_up()
-        or coord.is_ble_tag
-        or coord.is_hibernating
-        or coord.is_transport_unavailable()
-    ):
-        return
-    today = dt_util.now().date()
-    start_d = dt_util.parse_date(start_date_raw) if start_date_raw else None
-    end_d = dt_util.parse_date(end_date_raw) if end_date_raw else None
-    if start_d is None:
-        start_d = today - timedelta(days=35)
-    if end_d is None or end_d < start_d:
-        end_d = today + timedelta(days=max(62, int(days or 30) + 7))
-        if end_d < start_d:
-            end_d = start_d + timedelta(days=62)
-    if (end_d - start_d).days > 180:
-        end_d = start_d + timedelta(days=180)
-    coord.last_cal_window = (start_d, end_d)
-
-    esphome_action = esphome_service(
-        coord.hass, coord.esphome_device_id, "latter_set_calendar_view"
-    )
-    if esphome_action is None:
-        return
-    push_seq = coord.next_cal_view_push_seq()
-    window_events: Sequence[Mapping[str, Any]] = (
-        prefetched_events
-        if prefetched_events is not None
-        else await async_fetch_calendar_window(
-            coord.hass, coord.calendar_entities, start_d, end_d
-        )
-    )
-    if push_seq != coord.cal_view_push_seq or is_cleaned_up():
-        return
-    chunks = pack_calendar_window_chunks(
-        window_events,
-        start_d.isoformat(),
-        end_d.isoformat(),
-        req_id=req_id,
-        push_seq=push_seq,
-    )
-    async with lock:
-        for chunk in chunks:
-            if (
-                push_seq != coord.cal_view_push_seq
-                or is_cleaned_up()
-                or coord.is_hibernating
-                or coord.is_transport_unavailable()
+            with bind_proto_truncation_tracker(
+                get_site_runtime(self._coord.hass).proto_truncations
             ):
-                break
-            try:
-                await coord.hass.services.async_call(
-                    "esphome", esphome_action, chunk, blocking=True
+                force_full_prefs = False
+                if force_domains:
+                    for dom in force_domains:
+                        self.packer.bump_domain_rev(dom)
+                        self.last_pushed_proto.pop(dom, None)
+                        if dom in ("device_prefs", "device_prefs_patch"):
+                            force_full_prefs = True
+                            self._coord.prefs.clear_sent_prefs_state()
+                            self._coord.domain_cache.clear("device_prefs")
+
+                if self._coord.prefs.is_battery_display_off_deferral_active():
+                    await self.async_push_device_prefs_or_patch(
+                        svc, force_full=force_full_prefs
+                    )
+                    return
+
+                if not await self.async_push_device_prefs_or_patch(
+                    svc, force_full=force_full_prefs
+                ):
+                    return
+
+                for cat_dom, cat_frames in collect_priority_chunked_domains(
+                    self._coord
+                ):
+                    if not await async_push_chunked_domain_frames(
+                        self._coord, svc, cat_dom, cat_frames, self.last_pushed_proto
+                    ):
+                        return
+
+                priority_pairs = collect_priority_domain_pairs(self._coord)
+                _, shortcuts_frames = self._coord.domain_cache.get_shortcuts_payload()
+                icon_slugs = _collect_dirty_proto_icon_slugs(
+                    priority_pairs, shortcuts_frames
                 )
-            except Exception as err:  # noqa: BLE001
-                _LOGGER.debug("esphome.%s failed: %s", esphome_action, err)
-                break
+                if icon_slugs and not await self.async_push_non_core_icons(
+                    icon_slugs, svc=svc
+                ):
+                    return
+
+                if not await async_push_domain_pairs(
+                    self._coord, svc, priority_pairs, self.last_pushed_proto
+                ):
+                    return
+
+                if not await async_push_chunked_domain_frames(
+                    self._coord,
+                    svc,
+                    "shortcuts",
+                    shortcuts_frames,
+                    self.last_pushed_proto,
+                ):
+                    return
+                await async_push_domain_pairs(
+                    self._coord,
+                    svc,
+                    collect_feed_domain_pairs(self._coord),
+                    self.last_pushed_proto,
+                )
+
+    async def async_push_calendar_window(
+        self,
+        *,
+        req_id: int = 0,
+        start_date_raw: str = "",
+        end_date_raw: str = "",
+        days: int = 30,
+        prefetched_events: Sequence[Mapping[str, Any]] | None = None,
+    ) -> None:
+        """Fetch a bounded date window of calendar events and push chunks to `latter_set_calendar_view`."""
+        if (
+            self._coord.is_cleaned_up
+            or self._coord.is_ble_tag
+            or self.entered_hibernate
+            or self.is_transport_unavailable()
+        ):
+            return
+        today = dt_util.now().date()
+        start_d = dt_util.parse_date(start_date_raw) if start_date_raw else None
+        end_d = dt_util.parse_date(end_date_raw) if end_date_raw else None
+        if start_d is None:
+            start_d = today - timedelta(days=35)
+        if end_d is None or end_d < start_d:
+            end_d = today + timedelta(days=max(62, int(days or 30) + 7))
+            if end_d < start_d:
+                end_d = start_d + timedelta(days=62)
+        if (end_d - start_d).days > 180:
+            end_d = start_d + timedelta(days=180)
+        self.last_cal_window = (start_d, end_d)
+
+        esphome_action = esphome_service(
+            self._coord.hass,
+            self._coord.esphome_device_id,
+            "latter_set_calendar_view",
+        )
+        if esphome_action is None:
+            return
+        push_seq = self.next_cal_view_push_seq()
+        window_events: Sequence[Mapping[str, Any]] = (
+            prefetched_events
+            if prefetched_events is not None
+            else await async_fetch_calendar_window(
+                self._coord.hass,
+                self._coord.prefs.calendar_entities,
+                start_d,
+                end_d,
+            )
+        )
+        if push_seq != self.cal_view_push_seq or self._coord.is_cleaned_up:
+            return
+        with bind_proto_truncation_tracker(
+            get_site_runtime(self._coord.hass).proto_truncations
+        ):
+            chunks = pack_calendar_window_chunks(
+                window_events,
+                start_d.isoformat(),
+                end_d.isoformat(),
+                req_id=req_id,
+                push_seq=push_seq,
+            )
+        async with self.cal_view_push_lock:
+            for chunk in chunks:
+                if (
+                    push_seq != self.cal_view_push_seq
+                    or self._coord.is_cleaned_up
+                    or self.entered_hibernate
+                    or self.is_transport_unavailable()
+                ):
+                    break
+                try:
+                    await self._coord.hass.services.async_call(
+                        "esphome", esphome_action, chunk, blocking=True
+                    )
+                except Exception as err:  # noqa: BLE001
+                    _LOGGER.debug("esphome.%s failed: %s", esphome_action, err)
+                    break
+
+    async def async_send_device_command(
+        self, command: str, *, raise_if_offline: bool = False
+    ) -> bool:
+        """Send an immediate action (`restart`, `find_my`, `activate_screensaver`, `trigger_va`, etc.) to the Device."""
+        cmd = str(command or "").strip().lower()
+        if self._coord.is_ble_tag:
+            if raise_if_offline:
+                raise HomeAssistantError(
+                    translation_domain=DOMAIN,
+                    translation_key="ble_tag_no_commands",
+                )
+            return False
+
+        wifi_st = self._coord.device_state(
+            "sensor", "_wi_fi_signal", "_ip_address"
+        )
+        wifi_offline = wifi_st is not None and wifi_st.state == STATE_UNAVAILABLE
+        svc = esphome_service(
+            self._coord.hass,
+            self._coord.esphome_device_id,
+            "latter_device_command",
+        )
+
+        if not wifi_offline and not self.is_transport_unavailable():
+            if svc:
+                try:
+                    await self._coord.hass.services.async_call(
+                        "esphome", svc, {"command": cmd}, blocking=True
+                    )
+                    self._coord.prefs.apply_device_command_side_effects(cmd)
+                    if cmd == "cancel_timer":
+                        await async_cancel_all_bound_timers(self._coord)
+                    return True
+                except Exception as err:
+                    if raise_if_offline:
+                        raise HomeAssistantError(
+                            translation_domain=DOMAIN,
+                            translation_key="device_command_failed",
+                            translation_placeholders={
+                                "command": cmd,
+                                "device": self._coord.device_title,
+                                "error": str(err),
+                            },
+                        ) from err
+                    return False
+            if cmd == "restart" and (
+                restart_ent := self._coord.device_entity(
+                    "button", "_actions_restart_device"
+                )
+            ):
+                rst_st = self._coord.hass.states.get(restart_ent)
+                if rst_st is None or rst_st.state != STATE_UNAVAILABLE:
+                    await self._coord.hass.services.async_call(
+                        "button",
+                        "press",
+                        {ATTR_ENTITY_ID: restart_ent},
+                        blocking=True,
+                    )
+                    return True
+
+        if raise_if_offline:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="device_offline_or_sleeping",
+                translation_placeholders={"device": self._coord.device_title},
+            )
+        return False
+
+    @callback
+    def cleanup(self) -> None:
+        """Stop RPC receiver and cancel reconnect post-delay timer."""
+        if self.rpc_receiver is not None:
+            self.rpc_receiver.stop()
+        if self._unsub_reconnect_post_delay is not None:
+            self._unsub_reconnect_post_delay()
+            self._unsub_reconnect_post_delay = None

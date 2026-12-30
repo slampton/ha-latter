@@ -42,13 +42,13 @@ from custom_components.latter.http.camera_views import (
     LatterCameraStreamView,
 )
 from custom_components.latter.hub_registry import get_global_config
-from custom_components.latter.studio.device_commands import _cmd_save_device_config
-from custom_components.latter.studio.payload import (
-    StudioCommandError,
+from custom_components.latter.studio.domains.common import StudioCommandError
+from custom_components.latter.studio.domains.devices import _cmd_save_device_config
+from custom_components.latter.studio.domains.system import (
+    _cmd_save_system_config,
     build_studio_state_payload,
 )
 from custom_components.latter.studio.settings_cleaners import SettingsScopeError
-from custom_components.latter.studio.system_commands import _cmd_save_system_config
 from tests.helpers import (
     install_camera_mocks,
     make_jpeg_bytes,
@@ -205,7 +205,7 @@ async def test_stage2_manifest_video_caps_studio_and_http_streaming(
         assert coord.video_grid_fps == 2
 
         # P4 AC manifest unlocks hw_jpeg=True, 800x480, 15/8 fps
-        coord._runtime.hello_manifest = {
+        coord.runtime.hello_manifest = {
             "v": 2,
             "contract": 1,
             "w": 800,
@@ -268,11 +268,11 @@ async def test_stage2_manifest_video_caps_studio_and_http_streaming(
             global_cfg,
             {},
         )
-        assert coord.visible_camera_entities == [
+        assert coord.prefs.visible_camera_entities == [
             "camera.front_door",
             "camera.backyard",
         ]
-        assert coord.carousel_camera_entities == ["camera.front_door"]
+        assert coord.prefs.carousel_camera_entities == ["camera.front_door"]
 
         # Reject camera not in System shared entities
         with pytest.raises(StudioCommandError):
@@ -313,10 +313,10 @@ async def test_stage2_manifest_video_caps_studio_and_http_streaming(
             chime=True,
             camera_entity="camera.front_door",
         )
-        assert coord.alert_camera_entity == "camera.front_door"
+        assert coord.intercom.alert_camera_entity == "camera.front_door"
         coord.invalidate_domains("cameras_catalog", "cameras_live")
 
-        _cam_st, cam_attrs = coord.get_cameras_catalog_payload()
+        _cam_st, cam_attrs = coord.domain_cache.get_cameras_catalog_payload()
         cam_d = json.loads(cam_attrs["frames"][0])["d"]
         # Non-doorbell cameras default Listen/Talk/Reply/Unlock OFF -> front_door has only in_carousel (8)
         assert "/api/latter/camera_stream/" in cam_d["camera_stream_url"]
@@ -344,7 +344,7 @@ async def test_stage2_manifest_video_caps_studio_and_http_streaming(
             {},
         )
         coord.invalidate_domains("cameras_catalog")
-        _st2, cam_attrs2 = coord.get_cameras_catalog_payload()
+        _st2, cam_attrs2 = coord.domain_cache.get_cameras_catalog_payload()
         cam_d2 = json.loads(cam_attrs2["frames"][0])["d"]
         # 1 (listen) | 8 (in_carousel) | 16 (reply) | 32 (unlock) = 57
         assert {
@@ -461,7 +461,7 @@ async def test_stage2_manifest_video_caps_studio_and_http_streaming(
             k: v[0]
             for k, v in parse_qs(
                 urlsplit(
-                    coord.get_cameras_catalog_payload()[1]["camera_snapshot_url"]
+                    coord.domain_cache.get_cameras_catalog_payload()[1]["camera_snapshot_url"]
                 ).query
             ).items()
         }
@@ -485,7 +485,7 @@ async def test_stage2_manifest_video_caps_studio_and_http_streaming(
             camera_entity="camera.backyard",
         )
         alert_qs = {
-            k: v[0] for k, v in parse_qs(urlsplit(coord.alert_camera_url).query).items()
+            k: v[0] for k, v in parse_qs(urlsplit(coord.intercom.alert_camera_url).query).items()
         }
         r_alert = await snap_view.get(
             SimpleNamespace(query=alert_qs, headers={}, remote="127.0.0.1"),
@@ -498,7 +498,7 @@ async def test_stage2_manifest_video_caps_studio_and_http_streaming(
         sys_devs = {d["subentry_id"]: d for d in payload["system_devices"]}
         assert sys_devs[coord.subentry_id]["hw_jpeg"] is True
 
-        coord._runtime.hello_manifest = {
+        coord.runtime.hello_manifest = {
             "v": 2,
             "contract": 1,
             "w": 466,
@@ -664,7 +664,7 @@ async def test_pinned_camera_config_group_backup_and_doorbell_scoping(
         assert (caps_pinned["caps"] & CAMERA_CAP_PINNED) == CAMERA_CAP_PINNED
 
         coord.invalidate_domains("cameras_catalog")
-        _, attrs = coord.get_cameras_catalog_payload()
+        _, attrs = coord.domain_cache.get_cameras_catalog_payload()
         cam_rows = json.loads(attrs["frames"][0])["d"]["cameras_summary"]
         assert len(cam_rows) == 1
         assert cam_rows[0]["id"] == "camera.front_door"
@@ -673,19 +673,19 @@ async def test_pinned_camera_config_group_backup_and_doorbell_scoping(
 
         # Doorbell listener is scoped to visible_camera_entities only (back_door is hidden)
         bind_coordinator_doorbell_listener(coord)
-        assert "binary_sensor.front_door_ring" in coord.doorbell_ring_map
-        assert "binary_sensor.back_door_ring" not in coord.doorbell_ring_map
+        assert "binary_sensor.front_door_ring" in coord.intercom.doorbell_ring_map
+        assert "binary_sensor.back_door_ring" not in coord.intercom.doorbell_ring_map
 
         # Ringing hidden back_door does NOT trigger notification
-        prev_alert_id = coord.alert_id
+        prev_alert_id = coord.intercom.alert_id
         hass.states.async_set("binary_sensor.back_door_ring", "on")
         await hass.async_block_till_done()
-        assert coord.alert_id == prev_alert_id
+        assert coord.intercom.alert_id == prev_alert_id
 
         # Ringing visible front_door uses custom camera label ("Visitor at Front Porch")
         hass.states.async_set("binary_sensor.front_door_ring", "on")
         await hass.async_block_till_done()
-        assert coord.alert_id == prev_alert_id + 1
-        assert coord.alert_message == "Visitor at Front Porch"
+        assert coord.intercom.alert_id == prev_alert_id + 1
+        assert coord.intercom.alert_message == "Visitor at Front Porch"
     finally:
         assert await hass.config_entries.async_unload(entry.entry_id) is True

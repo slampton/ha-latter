@@ -61,7 +61,7 @@ async def test_wave5_b1_rpc_event_keys_unbound_lru_and_fallback_availability(
     assert "esphome.latter_rpc" in fake_rec.exclude_event_types
 
     # Spoofed extra keys on `esphome.latter_rpc` must be silently ignored
-    orig_area = coord.active_area_id
+    orig_area = coord.presence.active_area_id
     spoof_body = json.dumps(
         {"s": "set_active_area", "d": {"area_id": "kitchen"}}, separators=(",", ":")
     )
@@ -74,7 +74,7 @@ async def test_wave5_b1_rpc_event_keys_unbound_lru_and_fallback_availability(
         },
     )
     await hass.async_block_till_done()
-    assert coord.active_area_id == orig_area
+    assert coord.presence.active_area_id == orig_area
 
     # Unbound `device_hello` LRU cache stays bounded to 32 entries
     for idx in range(36):
@@ -108,8 +108,8 @@ async def test_wave5_b1_rpc_event_keys_unbound_lru_and_fallback_availability(
     orig_rt = esp_entry.runtime_data
     try:
         esp_entry.runtime_data = None
-        assert coord.rpc_receiver is not None
-        coord.rpc_receiver.rebind()
+        assert coord.transport.rpc_receiver is not None
+        coord.transport.rpc_receiver.rebind()
         assert coord.is_transport_unavailable() is True
         esp_entry.runtime_data = SimpleNamespace(available=True)
         assert coord.is_transport_unavailable() is False
@@ -128,7 +128,7 @@ async def test_wave5_b2_same_boot_delta_sync_vs_cold_boot(
     manifest_raw = json.dumps(coord.hardware_manifest, separators=(",", ":"))
 
     with patch(
-        "custom_components.latter.coordinator.core.async_call_later",
+        "custom_components.latter.coordinator.protocol_transport.async_call_later",
         return_value=lambda: None,
     ):
         # Initial cold boot `b007aa01` pushes all domains and provisions PIN key
@@ -136,7 +136,7 @@ async def test_wave5_b2_same_boot_delta_sync_vs_cold_boot(
         await coord.async_handle_device_hello(
             boot_id="b007aa01",
             manifest_raw=manifest_raw,
-            prefs_seq=coord.prefs_seq,
+            prefs_seq=coord.prefs.prefs_seq,
             dirty_prefs="",
         )
         await flush_debouncers(hass)
@@ -146,7 +146,7 @@ async def test_wave5_b2_same_boot_delta_sync_vs_cold_boot(
             if c.service.endswith("_latter_push_v1")
         }
         assert {"area_telemetry", "device_media_urls", "device_runtime_config", "active_media", "weather_forecast", "device_prefs"} <= initial_domains
-        boot1_kid = coord.pin_session_key_id
+        boot1_kid = coord.transport.pin_key_id
         assert len(boot1_kid) == 8
 
         # Transient Wi-Fi drop + reconnect with SAME `boot_id` -> retains _last_pushed_proto AND keeps derived PIN key without any set_pin_key RPC!
@@ -164,7 +164,7 @@ async def test_wave5_b2_same_boot_delta_sync_vs_cold_boot(
             {
                 "boot_id": "b007aa01",
                 "manifest": manifest_raw,
-                "prefs_seq": coord.prefs_seq,
+                "prefs_seq": coord.prefs.prefs_seq,
                 "dirty_prefs": "",
             },
         )
@@ -179,7 +179,7 @@ async def test_wave5_b2_same_boot_delta_sync_vs_cold_boot(
         ]
         assert same_boot_pushes == []
         assert same_boot_pin_keys == []
-        assert coord.pin_session_key_id == boot1_kid
+        assert coord.transport.pin_key_id == boot1_kid
 
         # New `boot_id` (`b007aa02`) forces full snapshot push of all domains and derives a fresh HKDF key_id
         calls.clear()
@@ -192,7 +192,7 @@ async def test_wave5_b2_same_boot_delta_sync_vs_cold_boot(
             {
                 "boot_id": "b007aa02",
                 "manifest": manifest_raw,
-                "prefs_seq": coord.prefs_seq,
+                "prefs_seq": coord.prefs.prefs_seq,
                 "dirty_prefs": "",
             },
         )
@@ -204,7 +204,7 @@ async def test_wave5_b2_same_boot_delta_sync_vs_cold_boot(
             if c.service.endswith("_latter_push_v1")
         }
         assert {"area_telemetry", "device_media_urls", "device_runtime_config", "active_media", "weather_forecast", "device_prefs"} <= reboot_domains
-        assert coord.pin_session_key_id != boot1_kid
+        assert coord.transport.pin_key_id != boot1_kid
 
     assert await hass.config_entries.async_unload(entry.entry_id) is True
 
@@ -224,13 +224,13 @@ async def test_wave5_b4_battery_display_off_deferral_and_wake_flush(
         RPC_DISPLAY_STATE,
         {"power_state": 2, "brightness_pct": 0, "screensaver_active": False},
     )
-    assert coord.is_battery_display_off_deferral_active() is True
+    assert coord.prefs.is_battery_display_off_deferral_active() is True
     calls.clear()
 
     # Non-wake weather/media push is deferred while screen is off
     coord.cached_weather_payload = None
-    coord.clear_last_pushed_proto()
-    await coord.async_push_dirty_proto_domains()
+    coord.transport.clear_last_pushed_proto()
+    await coord.transport.async_push_dirty_proto_domains()
     pushed_while_off = [
         c.data.get("domain")
         for c in calls
@@ -250,7 +250,7 @@ async def test_wave5_b4_battery_display_off_deferral_and_wake_flush(
     )
     await hass.async_block_till_done()
     await flush_debouncers(hass)
-    assert coord.is_battery_display_off_deferral_active() is False
+    assert coord.prefs.is_battery_display_off_deferral_active() is False
     flushed_domains = {
         c.data.get("domain")
         for c in calls
@@ -265,12 +265,12 @@ async def test_wave5_a7_a8_zero_seq_dirty_merge_and_client_ack_guard(
 ) -> None:
     """Verify [A-7] prefs_seq==0 dirty merge and [A-8] record_pref_client_ack rejects client_seq==0."""
     entry, _sys_obj, coord = await setup_latter_hub(hass, with_device=True)
-    coord.prefs_seq = 0
-    coord.prefs_key_seq.clear()
+    coord.prefs.prefs_seq = 0
+    coord.prefs.prefs_key_seq.clear()
 
     # [A-8] client_seq == 0 returns False and does not clobber ack state
-    assert coord.record_pref_client_ack("1001", 0) is False
-    assert coord.record_pref_client_ack("1001", 5) is True
+    assert coord.prefs.record_pref_client_ack("1001", 0) is False
+    assert coord.prefs.record_pref_client_ack("1001", 5) is True
 
     # [A-7] prefs_seq == 0 with non-empty dirty_prefs merges offline edit instead of dropping it
     manifest_raw = json.dumps(coord.hardware_manifest, separators=(",", ":"))
@@ -282,7 +282,7 @@ async def test_wave5_a7_a8_zero_seq_dirty_merge_and_client_ack_guard(
         client_seq=3,
     )
     assert coord.get_device_pref("night_brightness") == 42
-    assert coord.prefs_seq >= 1
+    assert coord.prefs.prefs_seq >= 1
     assert await hass.config_entries.async_unload(entry.entry_id) is True
 
 
@@ -297,14 +297,14 @@ async def test_wave5_a12_a13_transactional_pin_key_and_isolated_lockout(
     assert esp_entry is not None
     orig_data = dict(esp_entry.data)
     hass.config_entries.async_update_entry(esp_entry, data={"device_name": coord.device_slug})
-    assert coord.refresh_pin_session_key() is False
-    assert coord.pin_session_key_id == ""
-    assert coord.pin_session_key_bytes == b""
+    assert coord.transport.refresh_pin_session_key() is False
+    assert coord.transport.pin_key_id == ""
+    assert coord.transport.pin_key_bytes == b""
 
     hass.config_entries.async_update_entry(esp_entry, data=orig_data)
-    assert coord.refresh_pin_session_key() is True
-    assert len(coord.pin_session_key_id) == 8
-    assert len(coord.pin_session_key_bytes) == 32
+    assert coord.transport.refresh_pin_session_key() is True
+    assert len(coord.transport.pin_key_id) == 8
+    assert len(coord.transport.pin_key_bytes) == 32
 
     # [A-13] Per-Device PIN failure does NOT increment System lockout tracker
     coord.update_device_config(
@@ -316,10 +316,10 @@ async def test_wave5_a12_a13_transactional_pin_key_and_isolated_lockout(
         bump_prefs_seq=False,
         mark_applied=True,
     )
-    assert coord.has_device_security_pin is True
+    assert coord.prefs.has_device_security_pin is True
     hass.states.async_set("lock.front_door", "locked", {"friendly_name": "Front Door"})
-    kid = coord.pin_session_key_id
-    kbytes = coord.pin_session_key_bytes
+    kid = coord.transport.pin_key_id
+    kbytes = coord.transport.pin_key_bytes
     assert kid and kbytes
     bad_wrapped = wrap_pin_code(kid, kbytes, 1, "lock.front_door", "unlock", "9999")
     with pytest.raises(ServiceValidationError) as err:
@@ -330,7 +330,7 @@ async def test_wave5_a12_a13_transactional_pin_key_and_isolated_lockout(
             {"entity_id": "lock.front_door", "action": "unlock", "code": bad_wrapped},
         )
     assert err.value.translation_key == "security_pin_invalid"
-    assert coord.pin_lockout.failure_count(coord.subentry_id) == 1
+    assert coord.prefs.pin_lockout.failure_count(coord.subentry_id) == 1
     assert not hasattr(sys_obj, "pin_lockout")
 
     # [A-13] Native alarm_control_panel service rejection increments lockout counter
@@ -353,7 +353,7 @@ async def test_wave5_a12_a13_transactional_pin_key_and_isolated_lockout(
             RPC_AREA_ACTION,
             {"entity_id": "alarm_control_panel.home", "action": "disarm", "code": alarm_wrapped},
         )
-    assert coord.pin_lockout.failure_count(coord.subentry_id) == 2
+    assert coord.prefs.pin_lockout.failure_count(coord.subentry_id) == 2
     assert await hass.config_entries.async_unload(entry.entry_id) is True
 
 

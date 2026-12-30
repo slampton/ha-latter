@@ -11,10 +11,13 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 
+from .audit_log import peek_audit_store
 from .coordinator import LatterCoordinator, resolve_coordinator
 from .hub_registry import LatterSystemHub, get_latter_system
+from .media.ma_backend import probe_ma_capabilities
 from .presence.ble_registry import get_all_scanners_diagnostic_map
 from .protocol_codec import get_proto_truncation_stats
+from .site_runtime import get_site_runtime
 
 REDACTED = "**REDACTED**"
 
@@ -135,21 +138,22 @@ def sanitize_diagnostics_payload(obj: Any, *, parent_key: str = "") -> Any:
 def _build_coordinator_diagnostics(coordinator: LatterCoordinator) -> dict[str, Any]:
     """Build diagnostic snapshot for a single `LatterCoordinator`."""
     cur_area_state, cur_area_attrs = coordinator.get_current_area_and_distance()
+    cache = coordinator.domain_cache
     if coordinator.is_ble_tag:
         sensors_diag: dict[str, Any] = {
             "current_area": {"state": cur_area_state, "attributes": cur_area_attrs},
         }
     else:
-        media_state, media_attrs = coordinator.get_active_media_payload()
-        area_state, area_attrs = coordinator.get_area_telemetry_payload()
-        media_urls_state, media_urls_attrs = coordinator.get_device_media_urls_payload()
-        runtime_cfg_state, runtime_cfg_attrs = coordinator.get_device_runtime_config_payload()
-        hub_cat_state, hub_cat_attrs = coordinator.get_home_hub_catalog_payload()
-        hub_live_state, hub_live_attrs = coordinator.get_home_hub_live_payload()
-        cam_cat_state, cam_cat_attrs = coordinator.get_cameras_catalog_payload()
-        cam_live_state, cam_live_attrs = coordinator.get_cameras_live_payload()
-        rem_cat_state, rem_cat_attrs = coordinator.get_remote_catalog_payload()
-        rem_live_state, rem_live_attrs = coordinator.get_remote_live_payload()
+        media_state, media_attrs = cache.get_active_media_payload()
+        area_state, area_attrs = cache.get_area_telemetry_payload()
+        media_urls_state, media_urls_attrs = cache.get_device_media_urls_payload()
+        runtime_cfg_state, runtime_cfg_attrs = cache.get_device_runtime_config_payload()
+        hub_cat_state, hub_cat_attrs = cache.get_home_hub_catalog_payload()
+        hub_live_state, hub_live_attrs = cache.get_home_hub_live_payload()
+        cam_cat_state, cam_cat_attrs = cache.get_cameras_catalog_payload()
+        cam_live_state, cam_live_attrs = cache.get_cameras_live_payload()
+        rem_cat_state, rem_cat_attrs = cache.get_remote_catalog_payload()
+        rem_live_state, rem_live_attrs = cache.get_remote_live_payload()
         sensors_diag = {
             "current_area": {"state": cur_area_state, "attributes": cur_area_attrs},
             "active_media": {"state": media_state, "attributes": media_attrs},
@@ -163,12 +167,12 @@ def _build_coordinator_diagnostics(coordinator: LatterCoordinator) -> dict[str, 
             "remote_catalog": {"state": rem_cat_state, "attributes": rem_cat_attrs},
             "remote_live": {"state": rem_live_state, "attributes": rem_live_attrs},
             "weather_forecast": {
-                "records": [list(rec) for rec in coordinator.forecast_records],
-                "attributes": coordinator.weather_attributes,
+                "records": [list(rec) for rec in cache.forecast_records],
+                "attributes": cache.weather_attributes,
             },
             "calendar_agenda": {
-                "records": [list(rec) for rec in coordinator.calendar_records],
-                "event_count": len(coordinator.calendar_events),
+                "records": [list(rec) for rec in cache.calendar_records],
+                "event_count": len(cache.calendar_events),
             },
         }
     return {
@@ -185,19 +189,19 @@ def _build_coordinator_diagnostics(coordinator: LatterCoordinator) -> dict[str, 
             "firmware_outdated": coordinator.firmware_outdated,
             "list_slot_capacity": coordinator.list_slot_capacity,
             "card_slot_capacity": coordinator.card_slot_capacity,
-            "area_categories": coordinator.area_categories_csv,
-            "home_categories": coordinator.home_categories_csv,
+            "area_categories": coordinator.prefs.area_categories_csv,
+            "home_categories": coordinator.prefs.home_categories_csv,
             "local_speaker": coordinator.local_speaker,
-            "active_speaker": coordinator.active_speaker,
-            "last_speaker": coordinator.last_speaker,
-            "active_area_id": coordinator.active_area_id,
-            "active_remote_slot": coordinator.active_remote_slot,
-            "volume_overrides": coordinator.volume_overrides,
-            "last_area_follow_write": coordinator.last_area_follow_write,
-            "has_security_pin": coordinator.has_security_pin,
+            "active_speaker": coordinator.media.active_speaker,
+            "last_speaker": coordinator.media.last_speaker,
+            "active_area_id": coordinator.presence.active_area_id,
+            "active_remote_slot": coordinator.media.active_remote_slot,
+            "volume_overrides": coordinator.prefs.volume_overrides,
+            "last_area_follow_write": coordinator.presence.last_area_follow_write,
+            "has_security_pin": coordinator.prefs.has_security_pin,
         },
-        "device_health": coordinator.last_device_health,
-        "device_telemetry": coordinator.device_telemetry,
+        "device_health": coordinator.prefs.last_device_health,
+        "device_telemetry": coordinator.prefs.device_telemetry,
         "sensors": sensors_diag,
     }
 
@@ -215,6 +219,7 @@ async def async_get_config_entry_diagnostics(
             )
         }
 
+    site = get_site_runtime(hass)
     payload: dict[str, Any] = {
         "entry": {
             "title": entry.title,
@@ -224,7 +229,16 @@ async def async_get_config_entry_diagnostics(
             "subentry_count": len(entry.subentries),
         },
         "system_config": dict(sys_obj.config),
-        "proto_truncated_records": get_proto_truncation_stats(),
+        "proto_truncated_records": get_proto_truncation_stats(
+            tracker=site.proto_truncations
+        ),
+        "media_budget": site.media_budget.snapshot(),
+        "ma_capabilities": probe_ma_capabilities(hass).as_dict(),
+        "security_audit_log": (
+            audit_store.entries(limit=50)
+            if (audit_store := peek_audit_store(hass)) is not None
+            else []
+        ),
         "ble_scanners": get_all_scanners_diagnostic_map(hass),
         "devices": {
             sub_id: _build_coordinator_diagnostics(coord)

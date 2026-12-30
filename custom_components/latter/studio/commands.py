@@ -1,4 +1,4 @@
-"""Admin-gated WebSocket API endpoints and scope-based command dispatch router for Latter Studio.
+"""Admin-gated WebSocket API adapter for Latter Studio, delegating to `CommandBus` and `QueryBus`.
 
 The websocket type is the scope (`studio/state_gates.py`): `latter/system/*` commands never act on the
 Studio's selected Device (a System command that acts on one Device names it in its own payload), and
@@ -30,7 +30,6 @@ from homeassistant.const import (
     STATE_UNKNOWN,
 )
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import (
     area_registry as ar,
     device_registry as dr,
@@ -42,19 +41,13 @@ from homeassistant.helpers.event import async_call_later, async_track_state_chan
 import probatio as vol
 
 from ..areas.registry import format_ambient_lux, get_tracked_illuminance_entity_ids
-from ..backup import (
-    BackupConflictError,
-    async_restore_backup_bundle,
-    build_backup_bundle,
-)
 from ..const import (
-    ADMIN_UI_ONLY_STUDIO_COMMANDS,
+    DEFAULT_SITE_ID,
     DOMAIN,
     INTEGRATION_VERSION,
     STUDIO_REV,
 )
 from ..coordinator import LatterCoordinator
-from ..groups.device_groups import async_reset_device
 from ..hub_registry import (
     get_area_state_index,
     get_domain_data,
@@ -75,46 +68,37 @@ from ..presence.ble_fabric import (
 )
 from ..presence.ble_registry import get_ble_proxy_area_ids
 from ..wallpapers.store import wallpaper_snapshot_token
-from .device_commands import (
-    DEVICE_COMMAND_HANDLERS,
-    DEVICE_COMMAND_SCHEMAS,
-    CommandHandler,
-    evaluate_bedtime_if_ready,
-)
-from .payload import (
+from .bus import get_command_bus, get_query_bus
+from .domains.common import (
     CATALOG_RELEVANT_DOMAINS,
     STUDIO_BULK_CONTROL_DOMAINS,
     StudioCommandError,
-    build_base_entity_catalog,
-    build_partial_studio_state_payload,
-    build_studio_state_payload,
-    build_system_section,
-    compute_controls_signature,
-    log_studio_event,
     resolve_target_coordinator,
     studio_language,
     studio_locales_loaded,
+)
+from .domains.groups import compute_controls_signature
+from .domains.system import (
+    build_base_entity_catalog,
+    build_studio_state_payload,
+    build_system_section,
     tailor_catalog_for_coordinator,
 )
 from .schema_helpers import non_bool_int as _non_bool_int
-from .settings_cleaners import SettingsScopeError
 from .state_gates import (
+    COMMAND_POLICIES,
     HASH_GATED_SECTIONS,
     HEAVY_SUBSCRIPTION_SECTIONS,
-    SENSITIVE_PERIMETER_CONFIG_KEYS,
     TOKEN_GATED_SECTIONS,
+    ActorContext,
     CatalogGate,
     Scope,
     SectionHashGate,
     SectionTokenGate,
     SubscriptionTokenSnapshot,
-    TargetNotAllowed,
-    UnknownStudioCommand,
-    command_scope,
     is_catalog_relevant_registry_event,
     quantize_rssi_bucket,
 )
-from .system_commands import SYSTEM_COMMAND_HANDLERS, SYSTEM_COMMAND_SCHEMAS
 
 _LOGGER = logging.getLogger(__name__)
 _SURVEY_COALESCE_INTERVAL_S: Final = 0.25
@@ -215,7 +199,6 @@ _RESTORE_OR_RESET_SKIP_SECTIONS: Final[frozenset[str]] = frozenset(
     }
 )
 
-
 _ALLOWED_GET_STATE_SECTIONS: Final[frozenset[str]] = frozenset(
     {
         "discovered_ble_devices",
@@ -307,6 +290,34 @@ def _get_shared_memo(hass: HomeAssistant) -> _SharedSystemMemo:
     return memo
 
 
+def invalidate_shared_studio_memo(hass: HomeAssistant) -> None:
+    """Invalidate the per-`hass` shared Studio memo after any mutating bus command."""
+    memo = _SHARED_SYSTEM_MEMOS.get(hass)
+    if memo is not None:
+        memo.invalidate()
+
+
+def _actor_from_ws_connection(
+    connection: ActiveConnection, msg: Mapping[str, Any]
+) -> ActorContext:
+    """Build an interactive Studio `ActorContext` from the authenticated WS connection."""
+    user = getattr(connection, "user", None)
+    user_id = str(getattr(user, "id", "") or "").strip() or None
+    raw_rev = msg.get("expected_config_rev")
+    expected_rev = (
+        int(raw_rev)
+        if isinstance(raw_rev, int) and not isinstance(raw_rev, bool)
+        else None
+    )
+    return ActorContext(
+        user_id=user_id,
+        role="admin",
+        site_scope=DEFAULT_SITE_ID,
+        origin="studio",
+        expected_rev=expected_rev,
+    )
+
+
 def _command_response_skip_sections(
     cmd: str, body: Mapping[str, Any]
 ) -> frozenset[str]:
@@ -334,98 +345,6 @@ def _check_studio_rev(
     return True
 
 
-async def _async_dispatch_scoped_command(
-    hass: HomeAssistant,
-    scope: Scope,
-    coordinator: LatterCoordinator | None,
-    cmd: str,
-    body: dict[str, Any],
-    *,
-    allow_sensitive: bool = True,
-) -> dict[str, Any]:
-    """Validate payload schema and dispatch `cmd` to `system_commands` or `device_commands`."""
-    handlers: dict[str, CommandHandler] = (
-        DEVICE_COMMAND_HANDLERS if scope == "device" else SYSTEM_COMMAND_HANDLERS
-    )
-    schemas: dict[str, vol.Schema] = (
-        DEVICE_COMMAND_SCHEMAS if scope == "device" else SYSTEM_COMMAND_SCHEMAS
-    )
-    handler = handlers.get(cmd)
-    if handler is None:
-        raise StudioCommandError("unknown_command", f"Unsupported Studio command: {cmd}")
-    schema = schemas.get(cmd)
-    if schema is not None:
-        try:
-            body = dict(schema(body))
-        except vol.Invalid as err:
-            raise StudioCommandError("invalid_format", str(err)) from err
-    if not allow_sensitive:
-        body["_allow_sensitive"] = False
-    extra: dict[str, Any] = {}
-    global_cfg = peek_global_config(hass)
-    await handler(hass, coordinator, body, global_cfg, extra)
-    return extra
-
-
-_READ_ONLY_STUDIO_COMMANDS: Final[frozenset[str]] = frozenset(
-    {"mint_camera_preview_url", "browse_media_folder", "browse_photo_library"}
-)
-
-
-_SENSITIVE_PERIMETER_CONFIG_KEYS: Final[frozenset[str]] = (
-    SENSITIVE_PERIMETER_CONFIG_KEYS
-)
-_PERIMETER_MUTATION_COMMANDS: Final[frozenset[str]] = frozenset(
-    {
-        "save_device_config",
-        "apply_batch_device_setting",
-        "update_group_baseline",
-        "create_device_group",
-    }
-)
-
-
-def _check_sensitive_command_policy(
-    cmd: str, payload: Mapping[str, Any] | None
-) -> None:
-    """Reject admin-UI-only commands and perimeter-policy mutations when allow_sensitive=False."""
-    if cmd in ADMIN_UI_ONLY_STUDIO_COMMANDS:
-        raise StudioCommandError(
-            "not_allowed",
-            f"Studio command '{cmd}' is restricted to interactive admin sessions",
-        )
-    if cmd not in _PERIMETER_MUTATION_COMMANDS or not isinstance(payload, Mapping):
-        return
-    for container_key in ("config", "baseline", "settings"):
-        sub = payload.get(container_key)
-        if isinstance(sub, Mapping) and (
-            _SENSITIVE_PERIMETER_CONFIG_KEYS & sub.keys()
-        ):
-            raise StudioCommandError(
-                "not_allowed",
-                "Perimeter security policy cannot be modified by automated sessions",
-            )
-    raw_copy_keys = payload.get("copy_keys")
-    if isinstance(raw_copy_keys, (list, tuple, set)) and any(
-        str(k or "").strip() in _SENSITIVE_PERIMETER_CONFIG_KEYS
-        for k in raw_copy_keys
-    ):
-        raise StudioCommandError(
-            "not_allowed",
-            "Perimeter security policy cannot be modified by automated sessions",
-        )
-    raw_per_dev = payload.get("per_device_patches")
-    if isinstance(raw_per_dev, Mapping):
-        for patch in raw_per_dev.values():
-            if isinstance(patch, Mapping) and (
-                _SENSITIVE_PERIMETER_CONFIG_KEYS & patch.keys()
-            ):
-                raise StudioCommandError(
-                    "not_allowed",
-                    "Perimeter security policy cannot be modified by automated sessions",
-                )
-
-
 async def async_execute_studio_command(
     hass: HomeAssistant,
     command: str,
@@ -434,48 +353,18 @@ async def async_execute_studio_command(
     scope: Scope | None = None,
     subentry_id: str | None = None,
     coordinator: LatterCoordinator | None = None,
-    allow_sensitive: bool = True,
+    actor: ActorContext | None = None,
 ) -> dict[str, Any]:
-    """Validate scope, target, and schema and execute a transport-agnostic Studio command."""
-    cmd = str(command or "").strip()
-    try:
-        cmd_scope = command_scope(cmd)
-    except UnknownStudioCommand:
-        raise StudioCommandError(
-            "unknown_command", f"Unsupported Studio command: {cmd}"
-        ) from None
-    if scope is not None and cmd_scope != scope:
-        raise StudioCommandError(
-            "wrong_scope", f"'{cmd}' is a {cmd_scope} command, not a {scope} command"
-        )
-    if not allow_sensitive:
-        _check_sensitive_command_policy(cmd, payload)
-    target = coordinator
-    if cmd_scope == "device" and target is None:
-        target = resolve_target_coordinator(hass, subentry_id)
-    if cmd_scope == "device" and target is None:
-        raise StudioCommandError(
-            "not_found", f"No Latter Device with subentry_id '{subentry_id}'"
-        )
-    try:
-        extra = await _async_dispatch_scoped_command(
-            hass,
-            cmd_scope,
-            target if cmd_scope == "device" else None,
-            cmd,
-            dict(payload or {}),
-            allow_sensitive=allow_sensitive,
-        )
-    except TargetNotAllowed as err:
-        raise StudioCommandError("not_allowed", str(err)) from err
-    except SettingsScopeError as err:
-        raise StudioCommandError("invalid_format", str(err)) from err
-    if cmd not in _READ_ONLY_STUDIO_COMMANDS:
-        _get_shared_memo(hass).invalidate()
-        extra.setdefault("system_config_rev", get_system_config_rev(hass))
-        if target is not None:
-            extra.setdefault("device_config_rev", target.device_config_rev)
-    return extra
+    """Execute a transport-agnostic Studio command through `CommandBus`."""
+    bus = get_command_bus(hass, on_mutation=invalidate_shared_studio_memo)
+    return await bus.async_execute(
+        command,
+        payload,
+        actor=actor,
+        scope=scope,
+        subentry_id=subentry_id,
+        coordinator=coordinator,
+    )
 
 
 @require_admin
@@ -493,13 +382,16 @@ async def ws_handle_get_state(
     connection: ActiveConnection,
     msg: dict[str, Any],
 ) -> None:
-    """Return the full or scoped-partial Latter Studio state payload."""
+    """Return the full or scoped-partial Latter Studio state payload via `QueryBus`."""
     if not _check_studio_rev(connection, msg):
         return
-    coord = resolve_target_coordinator(hass, msg.get("subentry_id"))
+    actor = _actor_from_ws_connection(connection, msg)
+    qbus = get_query_bus(hass)
     raw_sections = msg.get("sections")
     if isinstance(raw_sections, list) and raw_sections:
-        clean_sections = [str(s or "").strip() for s in raw_sections if str(s or "").strip()]
+        clean_sections = [
+            str(s or "").strip() for s in raw_sections if str(s or "").strip()
+        ]
         unknown = [s for s in clean_sections if s not in _ALLOWED_GET_STATE_SECTIONS]
         if unknown:
             connection.send_error(
@@ -508,33 +400,45 @@ async def ws_handle_get_state(
                 f"Unknown get_state section(s): {', '.join(unknown)}",
             )
             return
-        include_logs = bool(msg.get("include_logs", False)) or (
-            "system_log" in clean_sections
-        ) or ("internal_logs" in clean_sections)
+        include_logs = (
+            bool(msg.get("include_logs", False))
+            or ("system_log" in clean_sections)
+            or ("internal_logs" in clean_sections)
+        )
         include_catalog = bool(
             msg.get("include_catalog", "catalog" in clean_sections)
         )
-        connection.send_result(
-            msg["id"],
-            build_partial_studio_state_payload(
-                hass,
-                coord,
-                clean_sections,
-                include_logs=include_logs,
-                include_catalog=include_catalog,
-            ),
-        )
+        try:
+            res = qbus.query(
+                "studio_partial_state",
+                {
+                    "subentry_id": msg.get("subentry_id"),
+                    "sections": clean_sections,
+                    "include_logs": include_logs,
+                    "include_catalog": include_catalog,
+                },
+                actor=actor,
+            )
+        except StudioCommandError as err:
+            connection.send_error(msg["id"], err.code, str(err))
+            return
+        connection.send_result(msg["id"], res)
         return
-    connection.send_result(
-        msg["id"],
-        build_studio_state_payload(
-            hass,
-            coord,
-            include_catalog=bool(msg.get("include_catalog", True)),
-            include_logs=bool(msg.get("include_logs", False)),
-            survey_subentry_id="",
-        ),
-    )
+    try:
+        res = qbus.query(
+            "studio_state",
+            {
+                "subentry_id": msg.get("subentry_id"),
+                "include_catalog": bool(msg.get("include_catalog", True)),
+                "include_logs": bool(msg.get("include_logs", False)),
+                "survey_subentry_id": "",
+            },
+            actor=actor,
+        )
+    except StudioCommandError as err:
+        connection.send_error(msg["id"], err.code, str(err))
+        return
+    connection.send_result(msg["id"], res)
 
 
 def _register_ble_survey_listener(
@@ -678,7 +582,7 @@ def _capture_token_snapshot(
         registry_rev=effective_reg_rev,
     )
     snap = SubscriptionTokenSnapshot(
-        wallpaper_token=wallpaper_snapshot_token(),
+        wallpaper_token=wallpaper_snapshot_token(hass),
         hmac_secret=cur_sys.hmac_secret if cur_sys is not None else b"",
         utc_day=int(time.time() // _SECONDS_PER_DAY),
         system_config_rev=get_system_config_rev(hass),
@@ -693,11 +597,11 @@ def _capture_token_snapshot(
         ble_discovery_bucket=int(time.monotonic() // _BLE_DISCOVERY_BUCKET_S),
         volume_overrides_sig=_volume_overrides_signature(hass),
         ble_proxy_areas=frozenset(get_ble_proxy_area_ids(hass)),
-        device_config_rev=target.device_config_rev if target is not None else 0,
+        device_config_rev=target.prefs.device_config_rev if target is not None else 0,
         ble_occupancy_rev=ble_occ_rev,
         lux_sig=_illuminance_states_signature(hass),
         capabilities_sig=_coordinator_capabilities_signature(target),
-        active_wallpaper_id=target.wallpaper_source if target is not None else "",
+        active_wallpaper_id=target.visuals.wallpaper_source if target is not None else "",
     )
     return snap, online_by_sub, lookups
 
@@ -994,6 +898,7 @@ def _attach_subscription_listeners(
                 hass, connection, msg_id, survey_sub_id, ble_fabric
             )
         )
+
     @callback
     def _on_repairs_updated(event: Any) -> None:
         data = getattr(event, "data", None)
@@ -1238,12 +1143,13 @@ async def _async_handle_ws_command_impl(
     msg: dict[str, Any],
     scope: Scope,
 ) -> None:
-    """Run a Studio command on its own websocket type and answer with the Studio state."""
+    """Run a Studio command via `CommandBus` and answer with the refreshed Studio state."""
     if not _check_studio_rev(connection, msg):
         return
     cmd = str(msg["command"]).strip()
     body = dict(msg.get("payload") or {})
     selected = resolve_target_coordinator(hass, msg.get("subentry_id"))
+    actor = _actor_from_ws_connection(connection, msg)
     try:
         extra = await async_execute_studio_command(
             hass,
@@ -1252,6 +1158,7 @@ async def _async_handle_ws_command_impl(
             scope=scope,
             subentry_id=msg.get("subentry_id"),
             coordinator=selected,
+            actor=actor,
         )
     except StudioCommandError as err:
         connection.send_error(msg["id"], err.code, str(err))
@@ -1261,7 +1168,8 @@ async def _async_handle_ws_command_impl(
         connection.send_error(msg["id"], "command_failed", str(err))
         return
 
-    if cmd in _READ_ONLY_STUDIO_COMMANDS:
+    policy = COMMAND_POLICIES.get(cmd)
+    if policy is not None and policy.read_only:
         connection.send_result(msg["id"], extra)
         return
 
@@ -1334,13 +1242,21 @@ async def ws_handle_system_export(
     connection: ActiveConnection,
     msg: dict[str, Any],
 ) -> None:
-    """Export the System's non-secret settings and every Device's settings as JSON."""
+    """Export the System's non-secret settings and every Device's settings via `CommandBus`."""
     if not _check_studio_rev(connection, msg):
         return
-    bundle = build_backup_bundle(
-        hass=hass, scope="system", coordinators=iter_coordinators(hass)
-    )
-    connection.send_result(msg["id"], {"bundle": bundle})
+    try:
+        extra = await async_execute_studio_command(
+            hass,
+            "export_system_backup",
+            {},
+            scope="system",
+            actor=_actor_from_ws_connection(connection, msg),
+        )
+    except StudioCommandError as err:
+        connection.send_error(msg["id"], err.code, str(err))
+        return
+    connection.send_result(msg["id"], {"bundle": extra["bundle"]})
 
 
 @require_admin
@@ -1355,61 +1271,22 @@ async def ws_handle_device_export(
     connection: ActiveConnection,
     msg: dict[str, Any],
 ) -> None:
-    """Export one Device's non-secret settings as JSON."""
+    """Export one Device's non-secret settings via `CommandBus`."""
     if not _check_studio_rev(connection, msg):
         return
-    coord = resolve_target_coordinator(hass, msg["subentry_id"])
-    if coord is None:
-        connection.send_error(
-            msg["id"],
-            "not_found",
-            f"No Latter Device with subentry_id '{msg['subentry_id']}'",
-        )
-        return
-    bundle = build_backup_bundle(
-        hass=hass,
-        scope="device",
-        coordinators=iter_coordinators(hass),
-        target_coordinator=coord,
-    )
-    connection.send_result(msg["id"], {"bundle": bundle})
-
-
-async def _async_restore_bundle(
-    hass: HomeAssistant,
-    connection: ActiveConnection,
-    msg: dict[str, Any],
-    target: LatterCoordinator | None,
-) -> None:
-    """Restore a backup bundle and answer with the Studio state."""
-    expected_rev = msg.get("expected_config_rev")
     try:
-        await async_restore_backup_bundle(
+        extra = await async_execute_studio_command(
             hass,
-            bundle=msg["bundle"],
-            coordinators=iter_coordinators(hass),
-            target_coordinator=target,
-            expected_system_rev=expected_rev if target is None else None,
-            expected_device_rev=expected_rev if target is not None else None,
+            "export_device_backup",
+            {},
+            scope="device",
+            subentry_id=msg["subentry_id"],
+            actor=_actor_from_ws_connection(connection, msg),
         )
-    except BackupConflictError as err:
-        connection.send_error(msg["id"], "conflict", str(err))
+    except StudioCommandError as err:
+        connection.send_error(msg["id"], err.code, str(err))
         return
-    except ValueError as err:
-        connection.send_error(msg["id"], "invalid_format", str(err))
-        return
-    await evaluate_bedtime_if_ready(hass)
-    _get_shared_memo(hass).invalidate()
-    connection.send_result(
-        msg["id"],
-        build_studio_state_payload(
-            hass,
-            resolve_target_coordinator(hass, msg.get("subentry_id")),
-            include_catalog=False,
-            skip_sections=_RESTORE_OR_RESET_SKIP_SECTIONS,
-            survey_subentry_id="",
-        ),
-    )
+    connection.send_result(msg["id"], {"bundle": extra["bundle"]})
 
 
 @require_admin
@@ -1424,17 +1301,37 @@ async def _async_restore_bundle(
 async def ws_handle_system_import(
     hass: HomeAssistant, connection: ActiveConnection, msg: dict[str, Any]
 ) -> None:
-    """Restore a System backup (System settings and every Device it names)."""
+    """Restore a System backup via `CommandBus` and answer with refreshed Studio state."""
     if not _check_studio_rev(connection, msg):
         return
-    if str(msg["bundle"].get("scope") or "") != "system":
-        connection.send_error(
-            msg["id"],
-            "invalid_format",
-            "This is a Device backup: choose the Device to restore it onto",
+    payload: dict[str, Any] = {"bundle": msg["bundle"]}
+    if msg.get("expected_config_rev") is not None:
+        payload["expected_config_rev"] = msg["expected_config_rev"]
+    try:
+        extra = await async_execute_studio_command(
+            hass,
+            "import_system_backup",
+            payload,
+            scope="system",
+            actor=_actor_from_ws_connection(connection, msg),
         )
+    except StudioCommandError as err:
+        connection.send_error(msg["id"], err.code, str(err))
         return
-    await _async_restore_bundle(hass, connection, msg, None)
+    connection.send_result(
+        msg["id"],
+        {
+            **build_studio_state_payload(
+                hass,
+                resolve_target_coordinator(hass, msg.get("subentry_id")),
+                include_catalog=False,
+                skip_sections=_RESTORE_OR_RESET_SKIP_SECTIONS,
+                survey_subentry_id="",
+            ),
+            "restore_summary": extra.get("restore_summary"),
+            "per_device_outcomes": extra.get("per_device_outcomes", []),
+        },
+    )
 
 
 @require_admin
@@ -1449,25 +1346,38 @@ async def ws_handle_system_import(
 async def ws_handle_device_import(
     hass: HomeAssistant, connection: ActiveConnection, msg: dict[str, Any]
 ) -> None:
-    """Restore a Device backup onto the Device named by `subentry_id`."""
+    """Restore a Device backup via `CommandBus` and answer with refreshed Studio state."""
     if not _check_studio_rev(connection, msg):
         return
-    if str(msg["bundle"].get("scope") or "") != "device":
-        connection.send_error(
-            msg["id"],
-            "invalid_format",
-            "This is a System backup: restore it without choosing a Device",
+    payload: dict[str, Any] = {"bundle": msg["bundle"]}
+    if msg.get("expected_config_rev") is not None:
+        payload["expected_config_rev"] = msg["expected_config_rev"]
+    try:
+        extra = await async_execute_studio_command(
+            hass,
+            "import_device_backup",
+            payload,
+            scope="device",
+            subentry_id=msg["subentry_id"],
+            actor=_actor_from_ws_connection(connection, msg),
         )
+    except StudioCommandError as err:
+        connection.send_error(msg["id"], err.code, str(err))
         return
-    coord = resolve_target_coordinator(hass, msg["subentry_id"])
-    if coord is None:
-        connection.send_error(
-            msg["id"],
-            "not_found",
-            f"No Latter Device with subentry_id '{msg['subentry_id']}'",
-        )
-        return
-    await _async_restore_bundle(hass, connection, msg, coord)
+    connection.send_result(
+        msg["id"],
+        {
+            **build_studio_state_payload(
+                hass,
+                resolve_target_coordinator(hass, msg["subentry_id"]),
+                include_catalog=False,
+                skip_sections=_RESTORE_OR_RESET_SKIP_SECTIONS,
+                survey_subentry_id="",
+            ),
+            "restore_summary": extra.get("restore_summary"),
+            "per_device_outcomes": extra.get("per_device_outcomes", []),
+        },
+    )
 
 
 @require_admin
@@ -1476,53 +1386,39 @@ async def ws_handle_device_import(
     vol.Required("subentry_id"): str,
     vol.Optional("device_settings", default=True): bool,
     vol.Optional("latter_options", default=True): bool,
+    vol.Optional("expected_config_rev"): vol.Any(_non_bool_int, None),
     vol.Required("studio_rev"): int,
 })
 @async_response
 async def ws_handle_device_reset(
     hass: HomeAssistant, connection: ActiveConnection, msg: dict[str, Any]
 ) -> None:
-    """Reset a Device to defaults through the same path as `latter.reset_device`."""
+    """Reset a Device to defaults via `CommandBus` and answer with refreshed Studio state."""
     if not _check_studio_rev(connection, msg):
         return
-    coord = resolve_target_coordinator(hass, msg["subentry_id"])
-    if coord is None:
-        connection.send_error(
-            msg["id"],
-            "not_found",
-            f"No Latter Device with subentry_id '{msg['subentry_id']}'",
-        )
-        return
+    payload: dict[str, Any] = {
+        "device_settings": msg["device_settings"],
+        "latter_options": msg["latter_options"],
+    }
+    if msg.get("expected_config_rev") is not None:
+        payload["expected_config_rev"] = msg["expected_config_rev"]
     try:
-        await async_reset_device(
+        await async_execute_studio_command(
             hass,
-            coord,
-            device_settings=msg["device_settings"],
-            latter_options=msg["latter_options"],
+            "reset_device",
+            payload,
+            scope="device",
+            subentry_id=msg["subentry_id"],
+            actor=_actor_from_ws_connection(connection, msg),
         )
-    except ServiceValidationError as err:
-        connection.send_error(msg["id"], "invalid_format", str(err))
+    except StudioCommandError as err:
+        connection.send_error(msg["id"], err.code, str(err))
         return
-    except HomeAssistantError as err:
-        connection.send_error(msg["id"], "command_failed", str(err))
-        return
-    parts = [
-        p
-        for p, on in (
-            ("device settings", msg["device_settings"]),
-            ("Latter options", msg["latter_options"]),
-        )
-        if on
-    ]
-    log_studio_event(
-        hass, "INFO", coord.device_slug, f"Reset to defaults ({', '.join(parts)})"
-    )
-    _get_shared_memo(hass).invalidate()
     connection.send_result(
         msg["id"],
         build_studio_state_payload(
             hass,
-            coord,
+            resolve_target_coordinator(hass, msg["subentry_id"]),
             include_catalog=False,
             skip_sections=_RESTORE_OR_RESET_SKIP_SECTIONS,
             survey_subentry_id="",
@@ -1554,9 +1450,9 @@ def async_register_studio_ws_commands(hass: HomeAssistant) -> None:
 __all__ = [
     "STUDIO_REV",
     "StudioCommandError",
-    "_async_dispatch_scoped_command",
     "async_execute_studio_command",
     "async_register_studio_ws_commands",
+    "invalidate_shared_studio_memo",
     "ws_handle_device_command",
     "ws_handle_device_export",
     "ws_handle_device_import",

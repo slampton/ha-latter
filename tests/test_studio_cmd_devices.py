@@ -8,7 +8,7 @@ from homeassistant.helpers import device_registry as dr
 import pytest
 
 from custom_components.latter.const import STUDIO_REV
-from custom_components.latter.studio.payload import build_studio_state_payload
+from custom_components.latter.studio.domains.system import build_studio_state_payload
 from tests.helpers import (
     add_mock_entry,
     call_ws,
@@ -412,16 +412,16 @@ async def test_device_actions_telemetry_and_dnd_entities(
     )
 
     await screen_light.async_turn_on(brightness=128)
-    assert coord.display_power_state == 0
+    assert coord.prefs.display_power_state == 0
     await ss_switch.async_turn_on()
-    assert coord.screensaver_active is True
+    assert coord.prefs.screensaver_active is True
     await screen_light.async_turn_off()
-    assert coord.display_power_state == 2
+    assert coord.prefs.display_power_state == 2
     await dnd_switch.async_turn_on()
-    assert coord.do_not_disturb is True
-    coord.alarm_ringing = True
+    assert coord.prefs.do_not_disturb is True
+    coord.prefs.alarm_ringing = True
     await dismiss_btn.async_press()
-    assert coord.alarm_ringing is False
+    assert coord.prefs.alarm_ringing is False
 
     assert await hass.config_entries.async_unload(entry.entry_id) is True
 
@@ -435,7 +435,7 @@ async def test_save_device_config_group_change_plus_explicit_writes_once(
     entry, _sys_obj, coord = await setup_latter_hub(hass)
     assert coord is not None
     conn = make_ws_connection(hass)
-    orig_rev = coord.device_config_rev
+    orig_rev = coord.prefs.device_config_rev
 
     orig_update = coord.update_device_config
     orig_apply = coord.async_apply_options
@@ -477,7 +477,7 @@ async def test_save_device_config_group_change_plus_explicit_writes_once(
     assert res is not None and res["success"] is True
     assert update_calls == 1
     assert apply_calls == 1
-    assert coord.device_config_rev == orig_rev + 1
+    assert coord.prefs.device_config_rev == orig_rev + 1
     assert coord.device_data.get("day_brightness") == 72
     # Wall & Desk Panels baseline merged alongside explicit override
     assert coord.device_data.get("wake_word_mode") == "Always On"
@@ -514,7 +514,7 @@ async def test_studio_command_validation_normalization_and_memo_invalidation(
         _get_shared_memo,
         async_execute_studio_command,
     )
-    from custom_components.latter.studio.payload import StudioCommandError
+    from custom_components.latter.studio.domains.common import StudioCommandError
 
     _entry, _sys_obj, coord = await setup_latter_hub(hass)
 

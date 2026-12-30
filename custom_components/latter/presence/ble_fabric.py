@@ -62,7 +62,7 @@ from .ble_registry import (
     resolve_floor_info,
     set_scanner_area_cache_active,
 )
-from .ble_tracker import LatterNativeBleTracker, register_ble_fabric_getter
+from .ble_tracker import LatterNativeBleTracker
 
 __all__ = [
     "EDDYSTONE_SERVICE_DATA_UUID",
@@ -188,7 +188,12 @@ def _collect_area_tracker_occupants(
             continue
         occupants.append(slug)
         p_ent = (
-            str(getattr(coord, "assigned_person", "") or "").strip() if coord else ""
+            str(
+                getattr(getattr(coord, "presence", coord), "assigned_person", "")
+                or ""
+            ).strip()
+            if coord
+            else ""
         )
         if (
             p_ent
@@ -1051,9 +1056,6 @@ def get_ble_fabric(hass: HomeAssistant) -> LatterBleFabric:
     fabric = LatterBleFabric(hass)
     domain_data.ble_fabric = fabric
     return fabric
-
-
-register_ble_fabric_getter(get_ble_fabric)
 
 
 def get_all_areas_presence_summary(hass: HomeAssistant) -> list[dict[str, Any]]:

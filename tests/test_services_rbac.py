@@ -188,10 +188,10 @@ async def test_services_rbac_and_validation_errors(
         )
     assert exc_pin_req.value.translation_key == "security_pin_required"
 
-    assert coord.refresh_pin_session_key() is True
+    assert coord.transport.refresh_pin_session_key() is True
     wrapped_sc_pin = wrap_pin_code(
-        coord.pin_session_key_id,
-        coord.pin_session_key_bytes,
+        coord.transport.pin_key_id,
+        coord.transport.pin_key_bytes,
         1,
         "lock.front_door",
         "unlock",
@@ -470,7 +470,7 @@ async def test_all_domain_services_ma_link_and_browse_lru(
 
     hass.states.async_set("number.avr_volume", "40", {"min": 0, "max": 100, "step": 5})
     get_global_config(hass)[CONF_VOLUME_OVERRIDES] = [
-        {"speaker": coord.active_speaker, "target": "number.avr_volume"}
+        {"speaker": coord.media.active_speaker, "target": "number.avr_volume"}
     ]
     for vol_act in ("up", "down", "set", "mute"):
         await sys_obj.rpc_dispatcher.async_dispatch(
@@ -750,10 +750,10 @@ async def test_remote_calendar_notify_intercom_and_doorbell_services(
         {"mass_player_type": "player", "friendly_name": "Pocket Sendspin"},
     )
     fabric = get_ble_fabric(hass)
-    assert coord._ble_tracker is not None
-    coord._ble_tracker.current_area_id = "living_room"
-    coord._ble_tracker.is_away = False
-    coord.active_area_id = "living_room"
+    assert coord.presence.ble_tracker is not None
+    coord.presence.ble_tracker.current_area_id = "living_room"
+    coord.presence.ble_tracker.is_away = False
+    coord.presence.active_area_id = "living_room"
     fabric.notify_occupancy_listeners()
     get_global_config(hass)[CONF_BROADCAST_SPEAKERS] = [
         "media_player.pocket_sendspin"
@@ -835,7 +835,7 @@ async def test_volume_supported_features_and_remote_fallback(
 ) -> None:
     """Verify HA 2026.10+ VOLUME_SET/VOLUME_STEP/VOLUME_MUTE gating (webostv ARC, Spotify, remote fallback)."""
     entry, sys_obj, coord = await setup_latter_hub(hass)
-    coord.active_area_id = "living_room"
+    coord.presence.active_area_id = "living_room"
 
     calls_log: list[tuple[str, str, dict[str, Any]]] = []
     for dom, svcs in (

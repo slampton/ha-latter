@@ -72,7 +72,7 @@ async def test_ble_passive_matcher_rssi_hysteresis_and_cross_floor_penalty(
 
     fabric = get_ble_fabric(hass)
     assert fabric._unsub_ble is not None
-    tracker = coord.ble_tracker
+    tracker = coord.presence.ble_tracker
     assert tracker is not None
     tracker.update_manifest_beacon({"uuid": tracker.beacon_uuid, "major": 1, "minor": 1})
 
@@ -216,7 +216,7 @@ async def test_static_ibeacon_roaming_wake_sticky_hot_swap_and_ble_sleep_hold(
 
     expected_dev_uuid = derive_device_beacon_uuid(custom_uuid, "aa:bb:cc:dd:ee:01")
     fabric = get_ble_fabric(hass)
-    tracker = coord.ble_tracker
+    tracker = coord.presence.ble_tracker
     assert tracker is not None
     assert tracker.beacon_uuid == expected_dev_uuid
     assert tracker.beacon_uuid != custom_uuid
@@ -247,7 +247,7 @@ async def test_static_ibeacon_roaming_wake_sticky_hot_swap_and_ble_sleep_hold(
     )
     assert tracker.packets_seen == 1
     assert tracker.current_area_id == "living_room"
-    assert coord.active_area_id == "living_room"
+    assert coord.presence.active_area_id == "living_room"
 
     # Static payload roam to kitchen: habluetooth suppresses unchanged-payload matcher, raw address callback delivers!
     tracker._last_switch_monotonic = t0 - 10.0
@@ -263,7 +263,7 @@ async def test_static_ibeacon_roaming_wake_sticky_hot_swap_and_ble_sleep_hold(
             ),
         )
     assert tracker.current_area_id == "kitchen"
-    assert coord.active_area_id == "kitchen"
+    assert coord.presence.active_area_id == "kitchen"
 
     # 3) Sticky Area across device wake + max_radius_m gate (>12m ignored) + single-packet hot-swap to bedroom (-78 dBm)
     tracker.last_packet_monotonic = t0 - 20.0
@@ -300,13 +300,18 @@ async def test_static_ibeacon_roaming_wake_sticky_hot_swap_and_ble_sleep_hold(
         ),
     )
     assert tracker.current_area_id == "bedroom"
-    assert coord.active_area_id == "bedroom"
+    assert coord.presence.active_area_id == "bedroom"
 
     # 4) Persisted hello_manifest keeps is_roaming_device accurate across runtime snapshot restore
-    snap = coord._build_persisted_snapshot()
+    from custom_components.latter.coordinator.runtime import (
+        apply_stored_runtime,
+        build_persisted_snapshot,
+    )
+
+    snap = build_persisted_snapshot(coord)
     assert snap["hello_manifest"]["stationary"] == 0
-    coord._runtime.hello_manifest = {}
-    coord._apply_stored_runtime(snap)
+    coord.runtime.hello_manifest = {}
+    apply_stored_runtime(coord, snap)
     assert coord.is_roaming_device is True
 
     # 5) Intentional BLE sleep (screen-off on Wi-Fi -> device_telemetry ble_active == False) holds last Area past 180s
@@ -319,7 +324,7 @@ async def test_static_ibeacon_roaming_wake_sticky_hot_swap_and_ble_sleep_hold(
         original_name="Wi-Fi Signal",
     )
     hass.states.async_set("sensor.pocket_assistant_wi_fi_signal", "-58")
-    coord.apply_device_telemetry({"link_json": '{"state":"ok"}', "ble_active": False})
+    coord.prefs.apply_device_telemetry({"link_json": '{"state":"ok"}', "ble_active": False})
 
     t_hold = tracker.last_packet_monotonic + AWAY_TIMEOUT_SECONDS + 60.0
     tracker.check_away_timeout(t_hold)
@@ -329,7 +334,7 @@ async def test_static_ibeacon_roaming_wake_sticky_hot_swap_and_ble_sleep_hold(
     assert cur_name == "Bedroom"
 
     # Battery hibernation latch via device_telemetry RPC holds Area when Wi-Fi goes unavailable
-    coord.apply_device_telemetry({"link_json": '{"state":"hibernating"}'})
+    coord.prefs.apply_device_telemetry({"link_json": '{"state":"hibernating"}'})
     await hass.async_block_till_done()
     hass.states.async_set("sensor.pocket_assistant_wi_fi_signal", "unavailable")
     tracker.check_away_timeout(t_hold + 60.0)
@@ -338,7 +343,7 @@ async def test_static_ibeacon_roaming_wake_sticky_hot_swap_and_ble_sleep_hold(
 
     # Actively advertising unseen while still on Wi-Fi marks tracker away & Area Unassigned (staying Home, [B-3])
     hass.states.async_set("sensor.pocket_assistant_wi_fi_signal", "-60")
-    coord.apply_device_telemetry({"link_json": '{"state":"ok"}', "ble_active": True, "int_ram_free_kb": 120})
+    coord.prefs.apply_device_telemetry({"link_json": '{"state":"ok"}', "ble_active": True, "int_ram_free_kb": 120})
     await hass.async_block_till_done()
     tracker.check_away_timeout(t_hold + 120.0)
     assert tracker.is_away is True
@@ -460,24 +465,26 @@ async def test_coprocessor_ble_mac_persists_across_sleep_and_ble_radio_wake_grac
     coord = entry.runtime_data.coordinators["sub_remote_p4"]
     get_global_config(hass)[CONF_SYSTEM_BLE_UUID] = custom_uuid
     await coord.async_on_global_config_updated({CONF_SYSTEM_BLE_UUID})
-    assert coord.ble_tracker is not None
-    coord.ble_tracker.async_stop()
-    coord._ble_tracker = None
+    assert coord.presence.ble_tracker is not None
+    coord.presence.ble_tracker.async_stop()
+    coord.presence.ble_tracker = None
     coord.sync_ble_tracker()
 
     fabric = get_ble_fabric(hass)
-    tracker = coord.ble_tracker
+    tracker = coord.presence.ble_tracker
     assert tracker is not None
 
     # 1) Stale (>180s) scanner cache still seeds C6 BLE MAC for raw callback without scoring stale RSSI
     assert c6_ble_mac in tracker.matched_ble_addresses
     assert tracker.packets_seen == 0
     assert c6_ble_mac in fabric._adv_unsubs
-    snap = coord._build_persisted_snapshot()
+    from custom_components.latter.coordinator.runtime import build_persisted_snapshot
+
+    snap = build_persisted_snapshot(coord)
     assert snap["matched_ble_addresses"] == [c6_ble_mac]
 
     # 2) Screen-off BLE sleep > 180s MUST NOT evict C6 BLE MAC or unsubscribe per-address callback
-    coord.apply_device_telemetry({"link": {"state": "ok"}, "ble_active": False})
+    coord.prefs.apply_device_telemetry({"link": {"state": "ok"}, "ble_active": False})
     tracker.check_away_timeout(t0 + AWAY_TIMEOUT_SECONDS + 90.0)
     assert tracker.is_away is False
     assert c6_ble_mac in fabric._adv_unsubs
@@ -491,7 +498,7 @@ async def test_coprocessor_ble_mac_persists_across_sleep_and_ble_radio_wake_grac
         '"display":1,"touch":1,"audio":1,"mic":1,"spk":1,"imu":0,"battery":1,"stationary":0,"wearable":0,'
         f'"beacon":{{"uuid":"4C415454-4552-434F-5245-000000000220","major":1,"minor":4}},"core_rev":2026122803,"proto_rev":{SUPPORTED_PROTOCOL_REV}}}',
     )
-    coord.apply_device_telemetry({"link": {"state": "ok"}, "ble_active": True})
+    coord.prefs.apply_device_telemetry({"link": {"state": "ok"}, "ble_active": True})
     await hass.async_block_till_done()
     assert tracker.is_away is False
     assert coord.is_device_away() is False
@@ -536,7 +543,7 @@ async def test_wake_and_gap_multi_proxy_tcp_race_coalescing(
         sync_device_area=True,
         extra_device_data={"area_follow_dwell_s": 0},
     )
-    tracker = coord.ble_tracker
+    tracker = coord.presence.ble_tracker
     assert tracker is not None
     tracker.update_manifest_beacon({"uuid": tracker.beacon_uuid, "major": 1, "minor": 1})
 
@@ -574,7 +581,7 @@ async def test_wake_and_gap_multi_proxy_tcp_race_coalescing(
         ),
     )
     assert tracker.current_area_id == "living_room"
-    assert coord.active_area_id == "living_room"
+    assert coord.presence.active_area_id == "living_room"
     assert tracker._unsub_wake_coalesce is not None
     assert area_changes == []
 
@@ -591,7 +598,7 @@ async def test_wake_and_gap_multi_proxy_tcp_race_coalescing(
     await hass.async_block_till_done()
     assert tracker._unsub_wake_coalesce is None
     assert tracker.current_area_id == "living_room"
-    assert coord.active_area_id == "living_room"
+    assert coord.presence.active_area_id == "living_room"
     assert area_changes == []
 
     # 2) Genuine move on wake where living_room hears nothing: commits cleanly when ~0.35s settlement timer fires
@@ -613,7 +620,7 @@ async def test_wake_and_gap_multi_proxy_tcp_race_coalescing(
     await hass.async_block_till_done()
     assert tracker._unsub_wake_coalesce is None
     assert tracker.current_area_id == "bedroom"
-    assert coord.active_area_id == "bedroom"
+    assert coord.presence.active_area_id == "bedroom"
     assert area_changes == ["bedroom"]
 
     # 3) Genuine move on wake commits immediately on 2nd challenger packet without waiting for timer
@@ -644,7 +651,7 @@ async def test_wake_and_gap_multi_proxy_tcp_race_coalescing(
     await hass.async_block_till_done()
     assert tracker._unsub_wake_coalesce is None
     assert tracker.current_area_id == "kitchen"
-    assert coord.active_area_id == "kitchen"
+    assert coord.presence.active_area_id == "kitchen"
     assert area_changes == ["kitchen"]
 
     unsub_ev()
@@ -660,9 +667,9 @@ async def test_apply_device_telemetry_ble_active_rising_edge_only(
         hass,
         extra_device_data={CONF_NATIVE_BLE_TRACKING: True},
     )
-    tracker = coord.ble_tracker
+    tracker = coord.presence.ble_tracker
     assert tracker is not None
-    assert coord.device_telemetry["ble_active"] is None
+    assert coord.prefs.device_telemetry["ble_active"] is None
 
     # Seed an initial Area lock so we can verify away-detection is not extended by repeated True snapshots
     t0 = time.monotonic()
@@ -682,14 +689,14 @@ async def test_apply_device_telemetry_ble_active_rising_edge_only(
         tracker, "note_ble_radio_active", wraps=tracker.note_ble_radio_active
     ) as note_spy:
         # 1) None -> True rising edge triggers note_ble_radio_active once
-        coord.apply_device_telemetry({"ble_active": True, "int_ram_free_kb": 140})
-        assert coord.device_telemetry["ble_active"] is True
+        coord.prefs.apply_device_telemetry({"ble_active": True, "int_ram_free_kb": 140})
+        assert coord.prefs.device_telemetry["ble_active"] is True
         assert note_spy.call_count == 1
         first_wake_mono = tracker._ble_wake_monotonic
 
         # 2) Repeated True -> True snapshots must NOT re-trigger or extend away detection
-        coord.apply_device_telemetry({"ble_active": True, "int_ram_free_kb": 138})
-        coord.apply_device_telemetry({"ble_active": True, "int_ram_free_kb": 136})
+        coord.prefs.apply_device_telemetry({"ble_active": True, "int_ram_free_kb": 138})
+        coord.prefs.apply_device_telemetry({"ble_active": True, "int_ram_free_kb": 136})
         assert note_spy.call_count == 1
         assert tracker._ble_wake_monotonic == first_wake_mono
 
@@ -698,14 +705,14 @@ async def test_apply_device_telemetry_ble_active_rising_edge_only(
         assert tracker.is_away is True
 
         # 3) True -> False and False -> False do not trigger note_ble_radio_active
-        coord.apply_device_telemetry({"ble_active": False, "int_ram_free_kb": 135})
-        assert coord.device_telemetry["ble_active"] is False
-        coord.apply_device_telemetry({"ble_active": False, "int_ram_free_kb": 134})
+        coord.prefs.apply_device_telemetry({"ble_active": False, "int_ram_free_kb": 135})
+        assert coord.prefs.device_telemetry["ble_active"] is False
+        coord.prefs.apply_device_telemetry({"ble_active": False, "int_ram_free_kb": 134})
         assert note_spy.call_count == 1
 
         # 4) False -> True rising edge triggers note_ble_radio_active again
-        coord.apply_device_telemetry({"ble_active": True, "int_ram_free_kb": 133})
-        assert coord.device_telemetry["ble_active"] is True
+        coord.prefs.apply_device_telemetry({"ble_active": True, "int_ram_free_kb": 133})
+        assert coord.prefs.device_telemetry["ble_active"] is True
         assert note_spy.call_count == 2
         assert tracker.is_away is False
 

@@ -769,12 +769,13 @@ async def async_push_music_lyrics(
 
     chunk_count = max(1, math.ceil(len(encoded_rows) / LYRICS_CHUNK_SIZE))
     safe_req_id = max(0, parse_round_int(req_id, 0))
-    push_seq = coordinator.next_lyrics_push_seq()
+    transport = coordinator.transport
+    push_seq = transport.next_lyrics_push_seq()
     try:
-        async with coordinator.lyrics_push_lock:
+        async with transport.lyrics_push_lock:
             for chunk_idx in range(chunk_count):
                 if (
-                    push_seq != coordinator.lyrics_push_seq
+                    push_seq != transport.lyrics_push_seq
                     or getattr(coordinator, "is_cleaned_up", False)
                     or coordinator.is_transport_unavailable()
                 ):
@@ -815,21 +816,22 @@ async def async_fetch_and_push_music_lyrics(
     activate_watch: bool = True,
 ) -> tuple[str, bool, list[dict[str, Any]]]:
     """Fetch lyrics (cached in 64-entry LRU) and push them to `latter_set_music_lyrics`."""
+    media = coordinator.media
     eff_spk = str(
-        speaker or coordinator.active_speaker or coordinator.local_speaker
+        speaker or media.active_speaker or coordinator.local_speaker
     ).strip()
     track_key, synced, parsed_lines = await async_fetch_track_lyrics(
         hass,
         eff_spk,
         search,
-        fallback_title=coordinator.last_media_title,
-        fallback_artist=coordinator.last_media_artist,
-        fallback_album=coordinator.last_media_album,
+        fallback_title=media.last_media_title,
+        fallback_artist=media.last_media_artist,
+        fallback_album=media.last_media_album,
         max_lines=max_lines,
     )
     if activate_watch:
-        coordinator.lyrics_watch_active = True
-    coordinator.last_pushed_lyrics_key = track_key
+        media.lyrics_watch_active = True
+    media.last_pushed_lyrics_key = track_key
     await async_push_music_lyrics(
         hass,
         coordinator,

@@ -150,7 +150,7 @@ class LatterScreensaverSwitch(_BaseLatterSwitch):
     @property
     def is_on(self) -> bool:
         """Return True while the ambient screensaver is actively displayed."""
-        return self.coordinator.screensaver_active
+        return self.coordinator.prefs.screensaver_active
 
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Activate the ambient screensaver immediately."""
@@ -224,7 +224,7 @@ class LatterOptionSwitch(_BaseLatterSwitch):
     @property
     def is_on(self) -> bool:
         """Return the current coordinator option flag."""
-        return bool(getattr(self.coordinator, self._coord_attr))
+        return bool(getattr(self.coordinator.presence, self._coord_attr))
 
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Enable the Device option via the canonical Device settings path."""

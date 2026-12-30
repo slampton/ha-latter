@@ -13,6 +13,7 @@ FORBIDDEN_NON_STDLIB_ROOTS: Final[frozenset[str]] = frozenset(
 STDLIB_LEAF_MODULES: Final[frozenset[str]] = frozenset(
     {
         "const.py",
+        "setting_specs.py",
         "config_defaults.py",
         "repairs_keys.py",
         "protocol_specs.py",
@@ -46,6 +47,8 @@ INTEGRATION_ROOT_AND_PLATFORMS: Final[frozenset[str]] = ENTITY_PLATFORMS | froze
 DOMAIN_TIER_EXACT: Final[frozenset[str]] = frozenset(
     {
         "hub_registry.py",
+        "site_runtime.py",
+        "audit_log.py",
         "identity.py",
         "feeds.py",
         "remotes.py",
@@ -71,11 +74,9 @@ ORCHESTRATION_TIER_EXACT: Final[frozenset[str]] = frozenset(
         "hub_sync.py",
         "repairs.py",
         "diagnostics.py",
+        "studio/bus.py",
         "studio/panel.py",
-        "studio/payload.py",
         "studio/commands.py",
-        "studio/system_commands.py",
-        "studio/device_commands.py",
         "studio/schema_helpers.py",
     }
 )
@@ -83,6 +84,7 @@ ORCHESTRATION_TIER_EXACT: Final[frozenset[str]] = frozenset(
 ORCHESTRATION_TIER_PREFIXES: Final[tuple[str, ...]] = (
     "coordinator/",
     "services/",
+    "studio/domains/",
 )
 
 LATTER_PKG_PREFIX: Final = "custom_components.latter"

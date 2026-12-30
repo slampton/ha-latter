@@ -1598,9 +1598,9 @@ async def test_areas_telemetry_listeners_fallback_debounce_and_shortcuts(
     ensure_area(hass, "Empty Zone", area_id="empty_zone")
 
     # 1. Broadcast phrases fallback when coordinator.broadcast_phrases is not a list/tuple
-    coord.cached_home_hub_catalog_payload = None
+    coord.domain_cache.clear("home_hub_catalog")
     with patch.object(
-        type(coord), "broadcast_phrases", new_callable=PropertyMock, return_value=None
+        type(coord.prefs), "broadcast_phrases", new_callable=PropertyMock, return_value=None
     ):
         _name, attrs = build_home_hub_catalog_payload(coord)
     assert len(attrs["broadcast_phrases"]) == len(DEFAULT_BROADCAST_PHRASES)
@@ -1618,8 +1618,8 @@ async def test_areas_telemetry_listeners_fallback_debounce_and_shortcuts(
     await hass.async_block_till_done()
     bind_coordinator_area_listeners(coord)
 
-    coord.cached_area_telemetry_payload = (0.0, ("Living Room", {}))
-    coord.cached_media_payload = (0.0, ("idle", {}))
+    coord.domain_cache.set_payload("area_telemetry", (0.0, ("Living Room", {})))
+    coord.domain_cache.set_payload("active_media", (0.0, ("idle", {})))
     with patch.object(
         coord, "schedule_debounced_notify", wraps=coord.schedule_debounced_notify
     ) as notify_spy:
@@ -1644,8 +1644,8 @@ async def test_areas_telemetry_listeners_fallback_debounce_and_shortcuts(
         )
         await hass.async_block_till_done()
         assert notify_spy.call_count == 1
-        assert coord.cached_area_telemetry_payload is None
-        assert coord.cached_media_payload is not None
+        assert coord.domain_cache.get_payload("area_telemetry") is None
+        assert coord.domain_cache.get_payload("active_media") is not None
 
         # State removed (new_st is None) -> ignored
         hass.states.async_remove("sensor.explicit_lux_probe")
@@ -1783,7 +1783,7 @@ async def test_areas_telemetry_listeners_fallback_debounce_and_shortcuts(
         return lambda: None
 
     push_slots_mock = AsyncMock()
-    coord.on_area_changed_push_slots = push_slots_mock
+    coord.presence.on_area_changed_push_slots = push_slots_mock
 
     with patch(
         "custom_components.latter.areas.telemetry.async_call_later",
@@ -1811,8 +1811,8 @@ async def test_areas_telemetry_listeners_fallback_debounce_and_shortcuts(
         push_slots_mock.assert_awaited_once_with(coord)
 
         # Auto-discovered fallback lux listener fires targeted debounced area invalidation
-        coord.cached_area_telemetry_payload = (0.0, ("Living Room", {}))
-        coord.cached_media_payload = (0.0, ("idle", {}))
+        coord.domain_cache.set_payload("area_telemetry", (0.0, ("Living Room", {})))
+        coord.domain_cache.set_payload("active_media", (0.0, ("idle", {})))
         with patch.object(
             coord, "schedule_debounced_notify", wraps=coord.schedule_debounced_notify
         ) as lux_spy:
@@ -1823,8 +1823,8 @@ async def test_areas_telemetry_listeners_fallback_debounce_and_shortcuts(
             )
             await hass.async_block_till_done()
             assert lux_spy.call_count == 1
-            assert coord.cached_area_telemetry_payload is None
-            assert coord.cached_media_payload is not None
+            assert coord.domain_cache.get_payload("area_telemetry") is None
+            assert coord.domain_cache.get_payload("active_media") is not None
 
         # Empty Area still binds an O(1) indexed listener; unassigned coordinator returns None
         coord.async_set_active_area("empty_zone")
@@ -1834,7 +1834,7 @@ async def test_areas_telemetry_listeners_fallback_debounce_and_shortcuts(
         bind_coordinator_area_listeners(coord)
         await hass.async_block_till_done()
 
-        coord.active_area_id = None
+        coord.presence.active_area_id = None
         with patch(
             "custom_components.latter.areas.telemetry.resolve_active_area_entry",
             return_value=None,
@@ -1872,21 +1872,21 @@ async def test_areas_telemetry_sensor_filter_remotes_tick_away_skip_and_bound_id
     idx.rebuild()
     bind_coordinator_area_listeners(coord)
 
-    coord.cached_area_telemetry_payload = (0.0, ("Living Room", {}))
-    coord.cached_media_payload = (0.0, ("idle", {}))
+    coord.domain_cache.set_payload("area_telemetry", (0.0, ("Living Room", {})))
+    coord.domain_cache.set_payload("active_media", (0.0, ("idle", {})))
     with patch.object(
         coord, "schedule_debounced_notify", wraps=coord.schedule_debounced_notify
     ) as area_spy:
         hass.states.async_set("sensor.lr_plug_power", "18.5", {"device_class": "power"})
         await hass.async_block_till_done()
         assert area_spy.call_count == 0
-        assert coord.cached_area_telemetry_payload is not None
+        assert coord.domain_cache.get_payload("area_telemetry") is not None
 
         hass.states.async_set("sensor.lr_temp_probe", "22.0", {"device_class": "temperature"})
         await hass.async_block_till_done()
         assert area_spy.call_count == 1
-        assert coord.cached_area_telemetry_payload is None
-        assert coord.cached_media_payload is not None
+        assert coord.domain_cache.get_payload("area_telemetry") is None
+        assert coord.domain_cache.get_payload("active_media") is not None
 
     # 2) Remote listener ignores media_position-only ticks and invalidates ONLY cached_remote_live_payload on real change
     ensure_area(hass, "Media Den", area_id="media_den")
@@ -1898,7 +1898,7 @@ async def test_areas_telemetry_sensor_filter_remotes_tick_away_skip_and_bound_id
     )
     await hass.async_block_till_done()
     with patch.object(
-        coord,
+        coord.media,
         "get_remote_slots",
         return_value=[
             {
@@ -1910,8 +1910,8 @@ async def test_areas_telemetry_sensor_filter_remotes_tick_away_skip_and_bound_id
     ):
         bind_coordinator_area_listeners(coord)
 
-    coord.cached_remote_live_payload = (0.0, ("1", {}))
-    coord.cached_area_telemetry_payload = (0.0, ("Living Room", {}))
+    coord.domain_cache.set_payload("remote_live", (0.0, ("1", {})))
+    coord.domain_cache.set_payload("area_telemetry", (0.0, ("Living Room", {})))
     with patch.object(
         coord, "schedule_debounced_notify", wraps=coord.schedule_debounced_notify
     ) as rem_spy:
@@ -1922,7 +1922,7 @@ async def test_areas_telemetry_sensor_filter_remotes_tick_away_skip_and_bound_id
         )
         await hass.async_block_till_done()
         assert rem_spy.call_count == 0
-        assert coord.cached_remote_live_payload is not None
+        assert coord.domain_cache.get_payload("remote_live") is not None
 
         hass.states.async_set(
             "media_player.lr_tv",
@@ -1931,15 +1931,15 @@ async def test_areas_telemetry_sensor_filter_remotes_tick_away_skip_and_bound_id
         )
         await hass.async_block_till_done()
         assert rem_spy.call_count == 1
-        assert coord.cached_remote_live_payload is None
-        assert coord.cached_area_telemetry_payload is not None
+        assert coord.domain_cache.get_payload("remote_live") is None
+        assert coord.domain_cache.get_payload("area_telemetry") is not None
 
     # 3) Away/Unassigned (`eff_area_id == ""`) skips house-wide `get_area_entities()` scan
     if coord.esphome_device_id:
         dr.async_get(hass).async_update_device(coord.esphome_device_id, area_id=None)
     coord.update_device_config({**coord.device_data, CONF_DEFAULT_AREA: ""})
-    coord._clear_active_area()
-    coord.cached_area_telemetry_payload = None
+    coord.presence.clear_active_area()
+    coord.domain_cache.clear("area_telemetry")
     with patch(
         "custom_components.latter.areas.telemetry.get_area_entities",
         side_effect=AssertionError("should not scan house-wide entities when Unassigned"),
@@ -2181,10 +2181,10 @@ async def test_uncapped_system_lists_and_domain_invalidation_isolation(
             "cameras_catalog",
             "cameras_live",
         )
-        _, area_attrs = coord.get_area_telemetry_payload()
-        _, hub_cat_attrs = coord.get_home_hub_catalog_payload()
-        _, hub_live_attrs = coord.get_home_hub_live_payload()
-        _, cam_cat_attrs = coord.get_cameras_catalog_payload()
+        _, area_attrs = coord.domain_cache.get_area_telemetry_payload()
+        _, hub_cat_attrs = coord.domain_cache.get_home_hub_catalog_payload()
+        _, hub_live_attrs = coord.domain_cache.get_home_hub_live_payload()
+        _, cam_cat_attrs = coord.domain_cache.get_cameras_catalog_payload()
 
         assert json.loads(area_attrs["payload"])["d"]["area_id"] == "living_room"
         assert "thermostats_meta" in json.loads(hub_cat_attrs["frames"][0])["d"]
@@ -2200,18 +2200,18 @@ async def test_uncapped_system_lists_and_domain_invalidation_isolation(
         assert len(cam_cat_attrs["cameras_summary"]) == 25
 
         # Changing a Home Hub lock invalidates `home_hub_live` without dirtying `area_telemetry`, `home_hub_catalog`, or `cameras_catalog`
-        assert coord.cached_area_telemetry_payload is not None
-        assert coord.cached_home_hub_catalog_payload is not None
-        assert coord.cached_home_hub_live_payload is not None
-        assert coord.cached_cameras_catalog_payload is not None
+        assert coord.domain_cache.get_payload("area_telemetry") is not None
+        assert coord.domain_cache.get_payload("home_hub_catalog") is not None
+        assert coord.domain_cache.get_payload("home_hub_live") is not None
+        assert coord.domain_cache.get_payload("cameras_catalog") is not None
         bind_coordinator_area_listeners(coord)
         hass.states.async_set(
             "lock.door_0", "unlocked", {"friendly_name": "Door 0"}
         )
         await hass.async_block_till_done()
-        assert coord.cached_home_hub_live_payload is None
-        assert coord.cached_home_hub_catalog_payload is not None
-        assert coord.cached_area_telemetry_payload is not None
-        assert coord.cached_cameras_catalog_payload is not None
+        assert coord.domain_cache.get_payload("home_hub_live") is None
+        assert coord.domain_cache.get_payload("home_hub_catalog") is not None
+        assert coord.domain_cache.get_payload("area_telemetry") is not None
+        assert coord.domain_cache.get_payload("cameras_catalog") is not None
     finally:
         assert await hass.config_entries.async_unload(entry.entry_id) is True

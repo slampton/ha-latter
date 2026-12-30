@@ -126,7 +126,7 @@ def _is_area_control_change(changed_eid: str) -> bool:
 @callback
 def _invalidate_area_domain(coordinator: Any) -> None:
     """Invalidate ONLY the cached `area_telemetry` payload and schedule a debounced push."""
-    coordinator.cached_area_telemetry_payload = None
+    coordinator.domain_cache.clear("area_telemetry")
     coordinator.schedule_debounced_notify()
 
 
@@ -258,7 +258,8 @@ def _is_intercom_available(
     coordinator: Any,
 ) -> bool:
     if coordinator is not None:
-        eff_speakers = getattr(coordinator, "effective_broadcast_speakers", None)
+        prefs = getattr(coordinator, "prefs", coordinator)
+        eff_speakers = getattr(prefs, "effective_broadcast_speakers", None)
         if isinstance(eff_speakers, (list, tuple)):
             return bool(eff_speakers)
     hass_obj = hass or (
@@ -362,28 +363,29 @@ def get_area_climates_summary(
 
 
 def _build_broadcast_phrases_summary(coordinator: Any) -> list[str]:
-    phrases = getattr(coordinator, "broadcast_phrases", None)
+    prefs = getattr(coordinator, "prefs", coordinator)
+    phrases = getattr(prefs, "broadcast_phrases", None)
     if not isinstance(phrases, (list, tuple)):
         phrases = DEFAULT_BROADCAST_PHRASES
     return broadcast_phrase_records(phrases)
 
 
 def _build_doorbell_reply_phrases_summary(coordinator: Any) -> list[str]:
-    phrases = getattr(coordinator, "doorbell_reply_phrases", None)
+    prefs = getattr(coordinator, "prefs", coordinator)
+    phrases = getattr(prefs, "doorbell_reply_phrases", None)
     if not isinstance(phrases, (list, tuple)):
         phrases = DEFAULT_DOORBELL_REPLY_PHRASES
     return doorbell_reply_phrase_records(phrases)
 
 
 def _build_cameras_summary(coordinator: Any) -> list[dict[str, Any]]:
-    visible_cams = getattr(
-        coordinator, "visible_camera_entities", coordinator.camera_entities
-    )
-    carousel_cams = getattr(coordinator, "carousel_camera_entities", visible_cams)
-    pinned_cam = getattr(coordinator, "pinned_camera_entity", "")
-    ring_map = coordinator.doorbell_ring_map
-    vol_overrides = getattr(coordinator, "volume_overrides", None)
-    cam_configs = getattr(coordinator, "camera_configs", None) or {}
+    prefs = coordinator.prefs
+    visible_cams = prefs.visible_camera_entities
+    carousel_cams = prefs.carousel_camera_entities
+    pinned_cam = prefs.pinned_camera_entity
+    ring_map = coordinator.intercom.doorbell_ring_map
+    vol_overrides = prefs.volume_overrides
+    cam_configs = prefs.camera_configs
     rows: list[dict[str, Any]] = []
     for ent_id in visible_cams[:CAMERAS_MAX_RECORDS]:
         meta = resolve_camera_capabilities(
@@ -410,31 +412,32 @@ def _build_cameras_summary(coordinator: Any) -> list[dict[str, Any]]:
 def build_home_hub_catalog_payload(coordinator: Any) -> tuple[str, dict[str, Any]]:
     """Compute chunked state and attributes for Protocol v1 `home_hub_catalog`."""
     now_m = time.monotonic()
-    cached = coordinator.cached_home_hub_catalog_payload
+    cached = coordinator.domain_cache.get_payload("home_hub_catalog")
     if cached is not None and (now_m - cached[0]) < _AREA_CACHE_TTL_S:
         cached_payload: tuple[str, dict[str, Any]] = cached[1]
         return cached_payload
 
+    prefs = coordinator.prefs
     alarms = get_home_alarms_summary(
         coordinator.hass, coordinator.get_opt(CONF_ALARM_ENTITIES)
     )
     hub_info = get_home_hub_summary(
         coordinator.hass,
-        thermostat_entities=coordinator.thermostat_entities,
-        lock_entities=coordinator.lock_entities,
-        garage_entities=coordinator.garage_entities,
-        vacuum_entities=coordinator.vacuum_entities,
+        thermostat_entities=prefs.thermostat_entities,
+        lock_entities=prefs.lock_entities,
+        garage_entities=prefs.garage_entities,
+        vacuum_entities=prefs.vacuum_entities,
     )
     avail_home_cats = get_available_home_categories(
         alarms,
         hub_info,
-        home_categories=coordinator.home_categories_csv,
+        home_categories=prefs.home_categories_csv,
         coordinator=coordinator,
         hass=coordinator.hass,
     )
     alarms_meta = alarm_meta_records(alarms)
     broadcast_phrases = _build_broadcast_phrases_summary(coordinator)
-    cat_rev, frames = coordinator.pack_home_hub_catalog_frames(
+    cat_rev, frames = coordinator.transport.pack_home_hub_catalog_frames(
         alarms_meta,
         hub_info["thermostats_meta"],
         hub_info["locks_meta"],
@@ -459,7 +462,9 @@ def build_home_hub_catalog_payload(coordinator: Any) -> tuple[str, dict[str, Any
         "frames": frames,
     }
     res = (avail_home_cats or "unconfigured", hh_attrs)
-    coordinator.cached_home_hub_catalog_payload = (time.monotonic(), res)
+    coordinator.domain_cache.set_payload(
+        "home_hub_catalog", (time.monotonic(), res), rev=cat_rev
+    )
     return res
 
 
@@ -499,12 +504,12 @@ def _live_thermostat_rows_for_ids(
 def build_home_hub_live_payload(coordinator: Any) -> tuple[str, dict[str, Any]]:
     """Compute live state delta aligned 1:1 with the committed `home_hub_catalog`."""
     now_m = time.monotonic()
-    cached = coordinator.cached_home_hub_live_payload
+    cached = coordinator.domain_cache.get_payload("home_hub_live")
     if cached is not None and (now_m - cached[0]) < _AREA_CACHE_TTL_S:
         cached_payload: tuple[str, dict[str, Any]] = cached[1]
         return cached_payload
 
-    cat_state, cat_attrs = coordinator.get_home_hub_catalog_payload()
+    cat_state, cat_attrs = coordinator.domain_cache.get_home_hub_catalog_payload()
     cat_rev = int(cat_attrs.get("rev") or 0)
     hass = coordinator.hass
     alarms_live = alarm_state_records(_live_state_rows_for_ids(hass, cat_attrs.get("alarms") or ()))
@@ -524,7 +529,7 @@ def build_home_hub_live_payload(coordinator: Any) -> tuple[str, dict[str, Any]]:
     vacuums_live = vacuum_state_records(
         _live_state_rows_for_ids(hass, cat_attrs.get("vacuums") or ())
     )
-    live_rev, live_payload = coordinator.pack_domain_payload(
+    live_rev, live_payload = coordinator.transport.pack_domain_payload(
         "home_hub_live",
         cat_rev,
         alarms_live,
@@ -544,29 +549,34 @@ def build_home_hub_live_payload(coordinator: Any) -> tuple[str, dict[str, Any]]:
         "payload": live_payload,
     }
     res = (cat_state, attrs)
-    coordinator.cached_home_hub_live_payload = (time.monotonic(), res)
+    coordinator.domain_cache.set_payload(
+        "home_hub_live", (time.monotonic(), res), rev=live_rev
+    )
     return res
 
 
 def build_cameras_catalog_payload(coordinator: Any) -> tuple[str, dict[str, Any]]:
     """Compute chunked state and attributes for Protocol v1 `cameras_catalog`."""
     now_m = time.monotonic()
-    cached = coordinator.cached_cameras_catalog_payload
+    cached = coordinator.domain_cache.get_payload("cameras_catalog")
     if cached is not None and (now_m - cached[0]) < _AREA_CACHE_TTL_S:
         cached_payload: tuple[str, dict[str, Any]] = cached[1]
         return cached_payload
 
-    active_cam = coordinator.active_carousel_camera or coordinator.camera_entity
+    active_cam = (
+        coordinator.intercom.active_carousel_camera
+        or coordinator.prefs.camera_entity
+    )
     camera_snapshot_url = (
-        coordinator.build_camera_allowlist_snapshot_url(active_cam)
+        coordinator.transport.build_camera_allowlist_snapshot_url(active_cam)
         if active_cam
         else ""
     )
-    camera_stream_url = coordinator.build_camera_stream_url()
+    camera_stream_url = coordinator.transport.build_camera_stream_url()
     cameras_summary = _build_cameras_summary(coordinator)
     doorbell_reply_phrases = _build_doorbell_reply_phrases_summary(coordinator)
-    screensaver_cameras = coordinator.build_screensaver_cameras_wire()
-    cam_rev, cam_frames = coordinator.pack_cameras_catalog_frames(
+    screensaver_cameras = coordinator.prefs.build_screensaver_cameras_wire()
+    cam_rev, cam_frames = coordinator.transport.pack_cameras_catalog_frames(
         camera_snapshot_url,
         camera_stream_url,
         cameras_summary,
@@ -583,45 +593,52 @@ def build_cameras_catalog_payload(coordinator: Any) -> tuple[str, dict[str, Any]
         "frames": cam_frames,
     }
     res = (str(len(cameras_summary)), cam_attrs)
-    coordinator.cached_cameras_catalog_payload = (time.monotonic(), res)
+    coordinator.domain_cache.set_payload(
+        "cameras_catalog", (time.monotonic(), res), rev=cam_rev
+    )
     return res
 
 
 def build_cameras_live_payload(coordinator: Any) -> tuple[str, dict[str, Any]]:
     """Compute live doorbell talkback state for Protocol v1 `cameras_live`."""
     now_m = time.monotonic()
-    cached = coordinator.cached_cameras_live_payload
+    cached = coordinator.domain_cache.get_payload("cameras_live")
     if cached is not None and (now_m - cached[0]) < _AREA_CACHE_TTL_S:
         cached_payload: tuple[str, dict[str, Any]] = cached[1]
         return cached_payload
 
-    talk_state = coordinator.doorbell_talk_state
-    live_rev, live_payload = coordinator.pack_domain_payload("cameras_live", talk_state)
+    talk_state = coordinator.intercom.doorbell_talk_state
+    live_rev, live_payload = coordinator.transport.pack_domain_payload(
+        "cameras_live", talk_state
+    )
     attrs: dict[str, Any] = {
         "doorbell_talk_state": talk_state,
         "rev": live_rev,
         "payload": live_payload,
     }
     res = (talk_state, attrs)
-    coordinator.cached_cameras_live_payload = (time.monotonic(), res)
+    coordinator.domain_cache.set_payload(
+        "cameras_live", (time.monotonic(), res), rev=live_rev
+    )
     return res
 
 
 def build_area_telemetry_payload(coordinator: Any) -> tuple[str, dict[str, Any]]:
     """Compute high-churn Area telemetry for Protocol v1 `area_telemetry`."""
     now_m = time.monotonic()
-    cached = coordinator.cached_area_telemetry_payload
+    cached = coordinator.domain_cache.get_payload("area_telemetry")
     if cached is not None and (now_m - cached[0]) < _AREA_CACHE_TTL_S:
         cached_payload: tuple[str, dict[str, Any]] = cached[1]
         return cached_payload
 
+    pres = coordinator.presence
     area_entry = resolve_active_area_entry(coordinator)
     area_name = area_entry.name if area_entry else "Unassigned"
     area_icon = resolve_area_icon(area_entry)
     eff_area_id = (
         area_entry.id
         if area_entry
-        else ("" if coordinator.is_device_away() else (coordinator.active_area_id or ""))
+        else ("" if coordinator.is_device_away() else (pres.active_area_id or ""))
     )
 
     if eff_area_id:
@@ -636,7 +653,7 @@ def build_area_telemetry_payload(coordinator: Any) -> tuple[str, dict[str, Any]]
             area_id=eff_area_id,
             local_speaker=coordinator.local_speaker,
             entities=entities,
-            area_categories=coordinator.area_categories_csv,
+            area_categories=coordinator.prefs.area_categories_csv,
         )
     else:
         entities = []
@@ -648,20 +665,20 @@ def build_area_telemetry_payload(coordinator: Any) -> tuple[str, dict[str, Any]]
     )
     ambient_info = resolve_area_ambient_light(coordinator.hass, eff_area_id or None)
     eff_ambient = apply_ambient_light_deadband(
-        coordinator.last_ambient_light,
+        coordinator.domain_cache.last_ambient_light,
         eff_area_id,
         ambient_info["ambient_pct"],
         ambient_info["wire"],
     )
-    coordinator.last_ambient_light = eff_ambient
+    coordinator.domain_cache.last_ambient_light = eff_ambient
     area_ambient_wire = eff_ambient[2]
 
     area_climates_summary = get_area_climates_summary(
         coordinator.hass, eff_area_id or None, coordinator.local_speaker
     )
-    ble_tracker = coordinator.ble_tracker
+    ble_tracker = pres.ble_tracker
     ble_closest = ble_tracker.closest_scanner if ble_tracker else ""
-    area_rev, area_payload = coordinator.pack_domain_payload(
+    area_rev, area_payload = coordinator.transport.pack_domain_payload(
         "area_telemetry",
         eff_area_id,
         area_entry.name if area_entry else "",
@@ -696,21 +713,23 @@ def build_area_telemetry_payload(coordinator: Any) -> tuple[str, dict[str, Any]]
         "payload": area_payload,
     }
     res = (area_name, area_attrs)
-    coordinator.cached_area_telemetry_payload = (time.monotonic(), res)
+    coordinator.domain_cache.set_payload(
+        "area_telemetry", (time.monotonic(), res), rev=area_rev
+    )
     return res
 
 
 def build_device_media_urls_payload(coordinator: Any) -> tuple[str, dict[str, Any]]:
     """Compute signed wallpaper and Photo Frame URLs for Protocol v1 `device_media_urls`."""
     now_m = time.monotonic()
-    cached = coordinator.cached_device_media_urls_payload
+    cached = coordinator.domain_cache.get_payload("device_media_urls")
     if cached is not None and (now_m - cached[0]) < _AREA_CACHE_TTL_S:
         cached_payload: tuple[str, dict[str, Any]] = cached[1]
         return cached_payload
 
-    wallpaper_url = coordinator.build_wallpaper_url()
-    screensaver_photo_url = coordinator.build_screensaver_photo_url()
-    rev, payload = coordinator.pack_domain_payload(
+    wallpaper_url = coordinator.visuals.build_wallpaper_url()
+    screensaver_photo_url = coordinator.visuals.build_screensaver_photo_url()
+    rev, payload = coordinator.transport.pack_domain_payload(
         "device_media_urls",
         wallpaper_url,
         screensaver_photo_url,
@@ -722,30 +741,33 @@ def build_device_media_urls_payload(coordinator: Any) -> tuple[str, dict[str, An
         "payload": payload,
     }
     res = ("configured" if (wallpaper_url or screensaver_photo_url) else "empty", attrs)
-    coordinator.cached_device_media_urls_payload = (time.monotonic(), res)
+    coordinator.domain_cache.set_payload(
+        "device_media_urls", (time.monotonic(), res), rev=rev
+    )
     return res
 
 
 def build_device_runtime_config_payload(coordinator: Any) -> tuple[str, dict[str, Any]]:
     """Compute low-churn site/runtime config for Protocol v1 `device_runtime_config`."""
     now_m = time.monotonic()
-    cached = coordinator.cached_device_runtime_config_payload
+    cached = coordinator.domain_cache.get_payload("device_runtime_config")
     if cached is not None and (now_m - cached[0]) < _AREA_CACHE_TTL_S:
         cached_payload: tuple[str, dict[str, Any]] = cached[1]
         return cached_payload
 
-    eff_pin_policy = coordinator.security_pin_policy
-    _, hh_cat_attrs = coordinator.get_home_hub_catalog_payload()
+    prefs = coordinator.prefs
+    eff_pin_policy = prefs.security_pin_policy
+    _, hh_cat_attrs = coordinator.domain_cache.get_home_hub_catalog_payload()
     home_categories = str(hh_cat_attrs.get("home_categories") or "")
     local_tz_info, world_clocks_summary = build_time_zone_payloads(
         getattr(coordinator.hass.config, "time_zone", None),
         str(coordinator.get_opt(CONF_WORLD_CLOCKS, "") or ""),
     )
-    rev, payload = coordinator.pack_domain_payload(
+    rev, payload = coordinator.transport.pack_domain_payload(
         "device_runtime_config",
         coordinator.site_id,
         *activity_payload(
-            coordinator.activity_card_enabled, coordinator.activity_sources_csv
+            prefs.activity_card_enabled, prefs.activity_sources_csv
         ),
         eff_pin_policy,
         home_categories,
@@ -754,8 +776,8 @@ def build_device_runtime_config_payload(coordinator: Any) -> tuple[str, dict[str
     )
     attrs: dict[str, Any] = {
         "site_id": coordinator.site_id,
-        "activity_card": coordinator.activity_card_enabled,
-        "activity_sources": coordinator.activity_sources_csv,
+        "activity_card": prefs.activity_card_enabled,
+        "activity_sources": prefs.activity_sources_csv,
         "security_pin_policy": eff_pin_policy,
         "home_categories": home_categories,
         "local_tz_info": local_tz_info,
@@ -764,7 +786,9 @@ def build_device_runtime_config_payload(coordinator: Any) -> tuple[str, dict[str
         "payload": payload,
     }
     res = (coordinator.site_id or "primary", attrs)
-    coordinator.cached_device_runtime_config_payload = (time.monotonic(), res)
+    coordinator.domain_cache.set_payload(
+        "device_runtime_config", (time.monotonic(), res), rev=rev
+    )
     return res
 
 
@@ -778,7 +802,7 @@ def _build_active_area_listener(
     listen_area_id = (
         eff_area_entry.id
         if eff_area_entry is not None
-        else (coordinator.active_area_id or "")
+        else (coordinator.presence.active_area_id or "")
     )
     if not listen_area_id:
         return None
@@ -864,7 +888,7 @@ _SHORTCUT_WATCHED_ATTRS: Final[tuple[str, ...]] = (
 
 def _build_shortcuts_listener(coordinator: Any) -> Callable[[], None] | None:
     tracked_shortcuts: list[str] = []
-    for sc_list in (coordinator.dock_items, coordinator.pinned_items):
+    for sc_list in (coordinator.prefs.dock_items, coordinator.prefs.pinned_items):
         for sc in sc_list:
             if sc.get("kind") == "entity":
                 ent = str(sc.get("target") or "").strip()
@@ -902,7 +926,9 @@ def _build_shortcuts_listener(coordinator: Any) -> Callable[[], None] | None:
 @callback
 def bind_coordinator_area_listeners(coordinator: Any) -> None:
     """Bind active Area, Home Hub, Remote Slot, and Shortcut entity listeners on `coordinator`."""
-    coordinator.replace_area_listener_unsubs(
+    pres = coordinator.presence
+    prefs = coordinator.prefs
+    pres.replace_area_listener_unsubs(
         area_entities=None, alarm=None, remotes=None, shortcuts=None
     )
 
@@ -912,13 +938,13 @@ def bind_coordinator_area_listeners(coordinator: Any) -> None:
 
         @callback
         def _push_area_update(_now: datetime) -> None:
-            coordinator.replace_area_debounce_unsub(None)
-            if coordinator.on_area_changed_push_slots is not None:
-                coro = coordinator.on_area_changed_push_slots(coordinator)
+            pres.replace_area_debounce_unsub(None)
+            if pres.on_area_changed_push_slots is not None:
+                coro = pres.on_area_changed_push_slots(coordinator)
                 task_name = f"latter_area_slots_{coordinator.device_slug}"
                 coordinator.create_background_task(coro, task_name)
 
-        coordinator.replace_area_debounce_unsub(
+        pres.replace_area_debounce_unsub(
             async_call_later(coordinator.hass, _AREA_DEBOUNCE_S, _push_area_update)
         )
 
@@ -926,11 +952,11 @@ def bind_coordinator_area_listeners(coordinator: Any) -> None:
 
     tracked_hub: list[str] = []
     for cand in (
-        *coordinator.alarm_entities,
-        *coordinator.thermostat_entities,
-        *coordinator.lock_entities,
-        *coordinator.garage_entities,
-        *coordinator.vacuum_entities,
+        *prefs.alarm_entities,
+        *prefs.thermostat_entities,
+        *prefs.lock_entities,
+        *prefs.garage_entities,
+        *prefs.vacuum_entities,
     ):
         if cand and cand not in tracked_hub:
             tracked_hub.append(cand)
@@ -970,8 +996,8 @@ def bind_coordinator_area_listeners(coordinator: Any) -> None:
     )
 
     tracked_rem: list[str] = []
-    vol_overrides = getattr(coordinator, "volume_overrides", None) or {}
-    for slot in coordinator.get_remote_slots():
+    vol_overrides = prefs.volume_overrides or {}
+    for slot in coordinator.media.get_remote_slots():
         mp_ent = slot.get("media_player_entity") or ""
         rem_ent = slot.get("remote_entity") or ""
         ov_ent = vol_overrides.get(mp_ent) or vol_overrides.get(rem_ent) or ""
@@ -988,7 +1014,7 @@ def bind_coordinator_area_listeners(coordinator: Any) -> None:
             changed_eid = str(event.data.get("entity_id") or "")
             handle_volume_state_change(coordinator, changed_eid, "remote_live")
             return
-        coordinator.cached_remote_live_payload = None
+        coordinator.domain_cache.clear("remote_live")
         coordinator.schedule_debounced_notify()
 
     remotes_unsub: Callable[[], None] | None = (
@@ -1002,7 +1028,7 @@ def bind_coordinator_area_listeners(coordinator: Any) -> None:
     )
 
     shortcuts_unsub = _build_shortcuts_listener(coordinator)
-    coordinator.replace_area_listener_unsubs(
+    pres.replace_area_listener_unsubs(
         area_entities=area_unsub,
         alarm=alarm_unsub,
         remotes=remotes_unsub,

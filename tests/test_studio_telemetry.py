@@ -188,7 +188,7 @@ async def test_studio_telemetry_link_report_and_discovered_devices_payload(
         CONF_IGNORED_DISCOVERED_DEVICES,
     )
     from custom_components.latter.hub_registry import get_global_config
-    from custom_components.latter.studio.payload import build_studio_state_payload
+    from custom_components.latter.studio.domains.system import build_studio_state_payload
     from tests.helpers.ha_setup import ensure_area, register_entity
 
     ensure_area(hass, "Kitchen", area_id="kitchen")

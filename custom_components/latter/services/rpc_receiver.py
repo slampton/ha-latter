@@ -14,7 +14,7 @@ from homeassistant.helpers.event import async_call_later
 from homeassistant.helpers.recorder import DATA_INSTANCE as RECORDER_DATA_INSTANCE
 
 from ..const import LATTER_RPC_EVENT_TYPE, LATTER_RPC_PAYLOAD_KEY, RPC_DEVICE_HELLO
-from ..coordinator import LatterCoordinator, register_rpc_receiver_factory
+from ..coordinator import LatterCoordinator
 from ..coordinator.core import esphome_runtime_entry_data
 from ..hub_registry import LatterDomainData, get_domain_data, peek_domain_data
 from ..identity import normalize_hardware_manifest
@@ -223,7 +223,7 @@ class LatterRpcReceiver:
         self._was_unavailable: bool = False
         self._unsub_runtime_avail: Callable[[], None] | None = None
         self._unsub_reconnect_timer: Callable[[], None] | None = None
-        coordinator.attach_rpc_receiver(self)
+        coordinator.transport.attach_rpc_receiver(self)
 
     @property
     def bound_esphome_device_id(self) -> str | None:
@@ -296,7 +296,7 @@ class LatterRpcReceiver:
         self._unsub_reconnect_timer = None
         if self._was_unavailable or self.is_device_unavailable() or self.hass.is_stopping:
             return
-        self.coordinator.on_transport_reconnected()
+        self.coordinator.transport.on_transport_reconnected()
 
     @callback
     def _bind_availability_watchers(self, dev_id: str) -> None:
@@ -345,7 +345,7 @@ class LatterRpcReceiver:
                     "Latter device '%s' is unavailable",
                     self.coordinator.device_slug,
                 )
-            self.coordinator.on_transport_disconnected()
+            self.coordinator.transport.on_transport_disconnected()
             return
         if self._was_unavailable:
             self._was_unavailable = False
@@ -391,7 +391,7 @@ class LatterRpcReceiver:
         coro = self._async_safe_dispatch(svc_name, data)
         task_name = f"latter_rpc_{self.coordinator.device_slug}_{svc_name}"
         if svc_name in ("music_browse", "area_browse", "calendar_fetch"):
-            self.coordinator.replace_browse_task(svc_name, coro, task_name)
+            self.coordinator.media.replace_browse_task(svc_name, coro, task_name)
             return
         self.coordinator.create_background_task(coro, task_name)
 
@@ -409,6 +409,3 @@ class LatterRpcReceiver:
                 self.coordinator.device_slug,
                 err,
             )
-
-
-register_rpc_receiver_factory(LatterRpcReceiver)

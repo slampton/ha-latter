@@ -49,8 +49,8 @@ async def test_device_hello_cases_a_b_and_c(
     _register_wifi_sensor(hass, coord, "-48")
     manifest_raw = json.dumps(coord.hardware_manifest)
 
-    # Case A: Initial adoption (`coord.prefs_seq == 0`) seeds untouched keys while preserving onboarding `native_ble_tracking=True`
-    assert coord.prefs_seq == 0
+    # Case A: Initial adoption (`coord.prefs.prefs_seq == 0`) seeds untouched keys while preserving onboarding `native_ble_tracking=True`
+    assert coord.prefs.prefs_seq == 0
     await coord.async_handle_device_hello(
         boot_id="boot_a",
         manifest_raw=manifest_raw,
@@ -63,18 +63,18 @@ async def test_device_hello_cases_a_b_and_c(
             }
         ),
     )
-    assert coord.prefs_seq >= 1
+    assert coord.prefs.prefs_seq >= 1
     assert coord.get_device_pref("alert_volume") == 65
     assert coord.get_device_pref("screensaver_style") == "Starfield"
     # Pre-configured onboarding key (`native_ble_tracking=True`) is preserved over uncommissioned `ble_beacon_enabled=0`
-    assert coord.native_ble_tracking_enabled is True
+    assert coord.presence.native_ble_tracking_enabled is True
 
     # Edit `wake_word_mode` in HA while device is at `seq_after_adopt`
-    seq_after_adopt = coord.prefs_seq
+    seq_after_adopt = coord.prefs.prefs_seq
     await coord.async_update_device_prefs({"wake_word_mode": "Always On"})
-    ha_seq = coord.prefs_seq
+    ha_seq = coord.prefs.prefs_seq
     assert ha_seq > seq_after_adopt
-    assert coord.prefs_key_seq["wake_word_mode"] == ha_seq
+    assert coord.prefs.prefs_key_seq["wake_word_mode"] == ha_seq
 
     # Case C: Offline touchscreen edit at `base_seq = seq_after_adopt`:
     # - `accent_color` was NOT edited in HA after `seq_after_adopt` (`prefs_key_seq <= dev_seq`) -> touchscreen wins!
@@ -87,12 +87,12 @@ async def test_device_hello_cases_a_b_and_c(
             {"accent_color": "Pink", "wake_word_mode": "Disabled"}
         ),
     )
-    assert coord.prefs_seq == max(ha_seq, seq_after_adopt) + 1
+    assert coord.prefs.prefs_seq == max(ha_seq, seq_after_adopt) + 1
     assert coord.get_device_pref("accent_color") == "Pink"
     assert coord.get_device_pref("wake_word_mode") == "Always On"
 
-    # Case B: Replace Hardware / wiped ESP32 (`coord.prefs_seq > 0`, replacement board boots with `prefs_seq=0`)
-    seq_before_replace = coord.prefs_seq
+    # Case B: Replace Hardware / wiped ESP32 (`coord.prefs.prefs_seq > 0`, replacement board boots with `prefs_seq=0`)
+    seq_before_replace = coord.prefs.prefs_seq
     calls = get_service_calls(hass)
     calls.clear()
     await coord.async_handle_device_hello(
@@ -102,7 +102,7 @@ async def test_device_hello_cases_a_b_and_c(
         dirty_prefs=json.dumps({"accent_color": "Green"}),
     )
     await hass.async_block_till_done()
-    assert coord.prefs_seq == seq_before_replace
+    assert coord.prefs.prefs_seq == seq_before_replace
     assert coord.get_device_pref("accent_color") == "Pink"
     assert coord.get_device_pref("alert_volume") == 65
     pushed_domains = [
@@ -137,7 +137,7 @@ async def test_online_set_device_prefs_rpc_and_diagnostic_sensor(
         coord,
         "set_device_prefs",
         {
-            "base_seq": coord.prefs_seq,
+            "base_seq": coord.prefs.prefs_seq,
             "changes": json.dumps({"clock_face": "Hybrid Ring"}),
         },
     )
@@ -150,7 +150,7 @@ async def test_online_set_device_prefs_rpc_and_diagnostic_sensor(
         coord,
         "set_device_prefs",
         {
-            "base_seq": coord.prefs_seq,
+            "base_seq": coord.prefs.prefs_seq,
             "changes": json.dumps({"tap_to_wake": "Disabled", "alert_volume": 70}),
         },
     )
@@ -160,9 +160,9 @@ async def test_online_set_device_prefs_rpc_and_diagnostic_sensor(
 
     # Removed diagnostic `sensor.<slug>_device_prefs` stays absent (replaced by Studio `live`)
     assert hass.states.get(f"sensor.{coord.device_slug}_device_prefs") is None
-    assert coord.prefs_seq >= 2
+    assert coord.prefs.prefs_seq >= 2
 
-    _seq, payload_attrs = coord.get_device_prefs_payload()
+    _seq, payload_attrs = coord.domain_cache.get_device_prefs_payload()
     assert payload_attrs["device_group"] == "custom"
     assert payload_attrs["alert_volume"] == 70
     assert json.loads(payload_attrs["payload"])["v"] == 1
@@ -307,7 +307,7 @@ async def test_studio_device_action_and_sleep_safe_device_groups(
     )
     assert conn.errors == []
     assert coord.get_device_pref("weather_background") is False
-    assert coord.activity_sources_csv == "calendar,timers"
+    assert coord.prefs.activity_sources_csv == "calendar,timers"
     assert coord.get_device_pref("world_clocks") == "London|Europe/London"
 
     # Opt `pocket_carry` into `include_interface: True` and copy `world_clocks` via `copy_keys`
@@ -395,7 +395,7 @@ async def test_bedtime_mode_switch_group_preservation_schedule_and_quiet_notific
         },
         blocking=True,
     )
-    assert coord.alert_chime is False
+    assert coord.intercom.alert_chime is False
     esp_notify_calls = [
         c
         for c in calls
@@ -440,7 +440,7 @@ async def test_bedtime_mode_switch_group_preservation_schedule_and_quiet_notific
         },
         blocking=True,
     )
-    assert coord.alert_chime is True
+    assert coord.intercom.alert_chime is True
     esp_crit_calls = [
         c
         for c in calls
@@ -538,12 +538,12 @@ async def test_timer_alarm_state_event_driven_and_boot_reset(
     assert ends_dt is not None
     assert running_timer.attributes["state"] == "running"
     assert running_timer.attributes["paused_remaining_s"] == 0
-    assert coord.timer_ends_at_dt is not None
-    assert 118 <= coord.current_timer_remaining_sec <= 120
+    assert coord.prefs.timer_ends_at_dt is not None
+    assert 118 <= coord.prefs.current_timer_remaining_sec <= 120
 
     # Simulate 35s elapsed via per-instance anchor -> computed locally with zero Wi-Fi polling or 1 Hz HA tick
-    coord._timer_anchor_mono = time.monotonic() - 35.0
-    assert coord.current_timer_remaining_sec == 85
+    coord.prefs.timer_anchor_mono = time.monotonic() - 35.0
+    assert coord.prefs.current_timer_remaining_sec == 85
 
     # Pause freezes countdown, clears timestamp (`unknown`), and ringing sets alarm_ringing on
     await async_dispatch_bound_rpc(
@@ -552,7 +552,7 @@ async def test_timer_alarm_state_event_driven_and_boot_reset(
         "timer_alarm_state",
         {"timer_running": 0, "timer_paused": 1, "remaining_sec": 85, "ringing": 1},
     )
-    coord._timer_anchor_mono = time.monotonic() - 60.0
+    coord.prefs.timer_anchor_mono = time.monotonic() - 60.0
     coord.async_update_listeners()
     assert hass.states.get(f"binary_sensor.{slug}_timer_active").state == "off"
     assert hass.states.get(f"binary_sensor.{slug}_alarm_ringing").state == "on"
@@ -561,8 +561,8 @@ async def test_timer_alarm_state_event_driven_and_boot_reset(
     assert paused_timer.state == "unknown"
     assert paused_timer.attributes["state"] == "paused"
     assert paused_timer.attributes["paused_remaining_s"] == 85
-    assert coord.timer_ends_at_dt is None
-    assert coord.current_timer_remaining_sec == 85
+    assert coord.prefs.timer_ends_at_dt is None
+    assert coord.prefs.current_timer_remaining_sec == 85
 
     # Reboot (`is_new_boot`) clears stale timer and ringing state
     manifest_raw = json.dumps(coord.hardware_manifest)
@@ -574,7 +574,7 @@ async def test_timer_alarm_state_event_driven_and_boot_reset(
     assert reset_timer.state == "unknown"
     assert reset_timer.attributes["state"] == "idle"
     assert reset_timer.attributes["paused_remaining_s"] == 0
-    assert coord.timer_ends_at_dt is None
+    assert coord.prefs.timer_ends_at_dt is None
 
     assert await hass.config_entries.async_unload(entry.entry_id) is True
 
@@ -604,7 +604,7 @@ async def test_timer_action_rpc_and_cancel_timer_two_way_sync(
             "name": "Pasta",
         },
     )
-    assert coord.slot_timer_ids == {}
+    assert coord.prefs.slot_timer_ids == {}
 
     # 2. Register bound `timer_list.<slug>_timers` entity and mock HA 2026.12 `timer_list.*` services
     ent_reg = er.async_get(hass)
@@ -676,7 +676,7 @@ async def test_timer_action_rpc_and_cancel_timer_two_way_sync(
             "name": "Pasta",
         },
     )
-    assert coord.slot_timer_ids[0] == "01J_TIMER_1"
+    assert coord.prefs.slot_timer_ids[0] == "01J_TIMER_1"
     assert calls[-1] == (
         "create_timer",
         {"entity_id": tl_entity, "duration": 300, "name": "Pasta"},
@@ -753,11 +753,11 @@ async def test_timer_action_rpc_and_cancel_timer_two_way_sync(
             "name": "Pasta",
         },
     )
-    assert 0 not in coord.slot_timer_ids
+    assert 0 not in coord.prefs.slot_timer_ids
     raise_not_found = False
 
     # Explicit cancel
-    coord.slot_timer_ids[0] = "01J_TIMER_1"
+    coord.prefs.slot_timer_ids[0] = "01J_TIMER_1"
     await async_dispatch_bound_rpc(
         hass,
         coord,
@@ -771,7 +771,7 @@ async def test_timer_action_rpc_and_cancel_timer_two_way_sync(
             "name": "Pasta",
         },
     )
-    assert 0 not in coord.slot_timer_ids
+    assert 0 not in coord.prefs.slot_timer_ids
     assert calls[-1] == (
         "cancel_timer",
         {"entity_id": tl_entity, "timer_id": "01J_TIMER_1"},
@@ -779,9 +779,9 @@ async def test_timer_action_rpc_and_cancel_timer_two_way_sync(
 
     # Studio `cancel_timer` device command cancels all active/paused timers in HA `timer_list`
     calls.clear()
-    coord.slot_timer_ids[1] = "01J_TIMER_3"
+    coord.prefs.slot_timer_ids[1] = "01J_TIMER_3"
     assert await coord.async_send_device_command("cancel_timer") is True
-    assert coord.slot_timer_ids == {}
+    assert coord.prefs.slot_timer_ids == {}
     cancelled_ids = [
         c[1]["timer_id"] for c in calls if c[0] == "cancel_timer"
     ]
@@ -846,10 +846,10 @@ async def test_tier2_select_number_sleep_safe_and_buttons_online_vs_offline(
 
     assert dnd_sw.available is True
     await dnd_sw.async_turn_on()
-    assert coord.do_not_disturb is True
+    assert coord.prefs.do_not_disturb is True
     assert hass.states.get(f"switch.{slug}_do_not_disturb").state == "on"
     await dnd_sw.async_turn_off()
-    assert coord.do_not_disturb is False
+    assert coord.prefs.do_not_disturb is False
 
     # Radio-dependent controls report unavailable while sleeping; Find My raises HomeAssistantError
     assert find_btn.available is False
@@ -910,7 +910,7 @@ async def test_tools_games_prefs_and_stopwatch_live_device_actions(
     conn = make_ws_connection(hass)
 
     # 1) Save `tools_items` & `games_items` via Studio `save_device_config` -> bumps prefs_seq & packs proto indices 52..53
-    seq_before = coord.prefs_seq
+    seq_before = coord.prefs.prefs_seq
     await call_ws(
         hass,
         conn,
@@ -933,8 +933,8 @@ async def test_tools_games_prefs_and_stopwatch_live_device_actions(
     sys_dev_by_id = {d["subentry_id"]: d for d in st_after_save["system_devices"]}
     assert sys_dev_by_id[coord.subentry_id]["has_imu"] is coord.has_imu
     assert sys_dev_by_id[ble_coord.subentry_id]["has_imu"] is False
-    assert coord.prefs_seq > seq_before
-    _eff_seq, prefs_payload = coord.get_device_prefs_payload()
+    assert coord.prefs.prefs_seq > seq_before
+    _eff_seq, prefs_payload = coord.domain_cache.get_device_prefs_payload()
     wire_d = json.loads(prefs_payload["payload"])["d"]
     assert wire_d["tools_items"] == "dice,flashlight,coin_flip"
     assert wire_d["games_items"] == "blocks,bricks"
@@ -959,7 +959,7 @@ async def test_tools_games_prefs_and_stopwatch_live_device_actions(
         coord,
         "set_device_prefs",
         {
-            "base_seq": coord.prefs_seq,
+            "base_seq": coord.prefs.prefs_seq,
             "changes": json.dumps(
                 {
                     "tools_items": "stopwatch,calculator",
@@ -968,8 +968,8 @@ async def test_tools_games_prefs_and_stopwatch_live_device_actions(
             ),
         },
     )
-    assert coord.tools_items_csv == "stopwatch,calculator"
-    assert coord.games_items_csv == "marbles,bricks"
+    assert coord.prefs.tools_items_csv == "stopwatch,calculator"
+    assert coord.prefs.games_items_csv == "marbles,bricks"
 
     # Device Group with `include_interface: True` enforces `tools_items` & `games_items`
     await call_ws(
@@ -1004,8 +1004,8 @@ async def test_tools_games_prefs_and_stopwatch_live_device_actions(
         },
     )
     assert conn.errors == []
-    assert coord.tools_items_csv == "flashlight,dice"
-    assert coord.games_items_csv == "archery,bricks,drop_four"
+    assert coord.prefs.tools_items_csv == "flashlight,dice"
+    assert coord.prefs.games_items_csv == "archery,bricks,drop_four"
     assert coord.device_group == "arcade_stations"
 
     # 2) Stopwatch + Timer + Ringing live telemetry & UTC anchor timestamp (zero 1 Hz HA timer tick!)
@@ -1023,12 +1023,12 @@ async def test_tools_games_prefs_and_stopwatch_live_device_actions(
             "stopwatch_elapsed_sec": 15,
         },
     )
-    assert coord.timer_ends_at_dt is not None
-    assert coord.timer_ends_at_utc != ""
+    assert coord.prefs.timer_ends_at_dt is not None
+    assert coord.prefs.timer_ends_at_utc != ""
 
     shifted_anchor = time.monotonic() - 22.2
-    coord._timer_anchor_mono = shifted_anchor
-    coord._stopwatch_anchor_mono = shifted_anchor
+    coord.prefs.timer_anchor_mono = shifted_anchor
+    coord.prefs.stopwatch_anchor_mono = shifted_anchor
     await call_ws(
         hass,
         conn,
@@ -1091,13 +1091,13 @@ async def test_tools_games_prefs_and_stopwatch_live_device_actions(
             "stopwatch_elapsed_sec": 37,
         },
     )
-    assert coord.timer_ends_at_dt is None
-    assert coord.timer_ends_at_utc == ""
+    assert coord.prefs.timer_ends_at_dt is None
+    assert coord.prefs.timer_ends_at_utc == ""
     paused_anchor = time.monotonic() - 100.0
-    coord._timer_anchor_mono = paused_anchor
-    coord._stopwatch_anchor_mono = paused_anchor
-    assert coord.current_stopwatch_elapsed_sec == 37
-    assert coord.current_timer_remaining_sec == 67
+    coord.prefs.timer_anchor_mono = paused_anchor
+    coord.prefs.stopwatch_anchor_mono = paused_anchor
+    assert coord.prefs.current_stopwatch_elapsed_sec == 37
+    assert coord.prefs.current_timer_remaining_sec == 67
 
     # Stopwatch running alone uses `stopwatch_started_at` UTC ISO anchor for local Studio ticking without a 1 Hz HA timer tick (`D-065`)!
     await async_dispatch_bound_rpc(
@@ -1114,9 +1114,9 @@ async def test_tools_games_prefs_and_stopwatch_live_device_actions(
             "stopwatch_elapsed_sec": 37,
         },
     )
-    assert coord.stopwatch_started_at_utc != ""
-    assert coord.timer_ends_at_utc == ""
-    assert coord.timer_ends_at_dt is None
+    assert coord.prefs.stopwatch_started_at_utc != ""
+    assert coord.prefs.timer_ends_at_utc == ""
+    assert coord.prefs.timer_ends_at_dt is None
 
     # 3) Contextual `device_action` commands: `dismiss_ringing`, `cancel_timer`, `reset_stopwatch`
     calls = get_service_calls(hass)
@@ -1132,7 +1132,7 @@ async def test_tools_games_prefs_and_stopwatch_live_device_actions(
         payload={"action": "dismiss_ringing"},
     )
     assert conn.errors == []
-    assert coord.alarm_ringing is False
+    assert coord.prefs.alarm_ringing is False
     assert conn.results[-1][1]["live"]["alarm_ringing"] is False
     assert hass.states.get(f"binary_sensor.{slug}_alarm_ringing").state == "off"
 
@@ -1147,11 +1147,11 @@ async def test_tools_games_prefs_and_stopwatch_live_device_actions(
         payload={"action": "cancel_timer"},
     )
     assert conn.errors == []
-    assert coord.timer_running is False
-    assert coord.timer_paused is False
-    assert coord.current_timer_remaining_sec == 0
+    assert coord.prefs.timer_running is False
+    assert coord.prefs.timer_paused is False
+    assert coord.prefs.current_timer_remaining_sec == 0
     assert conn.results[-1][1]["live"]["timer_remaining_sec"] == 0
-    assert coord.timer_ends_at_dt is None
+    assert coord.prefs.timer_ends_at_dt is None
 
     await call_ws(
         hass,
@@ -1164,12 +1164,12 @@ async def test_tools_games_prefs_and_stopwatch_live_device_actions(
         payload={"action": "reset_stopwatch"},
     )
     assert conn.errors == []
-    assert coord.stopwatch_running is False
-    assert coord.stopwatch_paused is False
-    assert coord.current_stopwatch_elapsed_sec == 0
+    assert coord.prefs.stopwatch_running is False
+    assert coord.prefs.stopwatch_paused is False
+    assert coord.prefs.current_stopwatch_elapsed_sec == 0
     assert conn.results[-1][1]["live"]["stopwatch_elapsed_sec"] == 0
     assert conn.results[-1][1]["live"]["stopwatch_started_at"] == ""
-    assert coord.timer_ends_at_dt is None
+    assert coord.prefs.timer_ends_at_dt is None
 
     sent_cmds = [
         c.data.get("command")

@@ -30,13 +30,13 @@ from custom_components.latter.const import (
 )
 from custom_components.latter.hub_registry import get_global_config
 from custom_components.latter.presence.ble_fabric import get_all_areas_presence_summary
-from custom_components.latter.studio.payload import build_studio_state_payload
+from custom_components.latter.studio.domains.presence import (
+    compute_illuminance_calibration_from_stats,
+)
+from custom_components.latter.studio.domains.system import build_studio_state_payload
 from custom_components.latter.studio.settings_cleaners import (
     SettingsScopeError,
     clean_area_illuminance,
-)
-from custom_components.latter.studio.system_commands import (
-    compute_illuminance_calibration_from_stats,
 )
 from tests.helpers.ble_and_ws import call_ws, make_ws_connection
 from tests.helpers.ha_setup import ensure_area, register_entity
@@ -236,8 +236,8 @@ async def test_area_ambient_light_wire_packing_and_studio_command(
     assert amb["ambient_pct"] is not None
 
     coord.async_set_active_area("living_room")
-    coord.cached_area_telemetry_payload = None
-    _state, area_attrs = coord.get_area_telemetry_payload()
+    coord.domain_cache.clear("area_telemetry")
+    _state, area_attrs = coord.domain_cache.get_area_telemetry_payload()
     wire_d = json.loads(area_attrs["payload"])["d"]
     assert wire_d["area_id"] == "living_room"
     assert wire_d["area_ambient_light"] == f"{amb['ambient_pct']}|5.6"
@@ -262,7 +262,7 @@ async def test_area_ambient_light_wire_packing_and_studio_command(
 
     saved_cfg = get_global_config(hass)[CONF_AREA_ILLUMINANCE_CONFIG]
     assert saved_cfg["living_room"]["bright_lux"] == 35.0
-    _state2, area_attrs2 = coord.get_area_telemetry_payload()
+    _state2, area_attrs2 = coord.domain_cache.get_area_telemetry_payload()
     wire2_d = json.loads(area_attrs2["payload"])["d"]
     assert wire2_d["area_ambient_light"] == f"{normalize_ambient_lux(5.6, 0.0, 35.0)}|5.6"
 
@@ -277,7 +277,7 @@ async def test_area_ambient_light_wire_packing_and_studio_command(
         studio_rev=STUDIO_REV,
     )
     assert res2["success"] is True
-    _state3, area_attrs3 = coord.get_area_telemetry_payload()
+    _state3, area_attrs3 = coord.domain_cache.get_area_telemetry_payload()
     assert json.loads(area_attrs3["payload"])["d"].get("area_ambient_light", "") == ""
     assert await hass.config_entries.async_unload(entry.entry_id) is True
 

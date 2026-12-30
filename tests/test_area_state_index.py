@@ -319,18 +319,18 @@ async def test_calendar_feeds_and_doorbell_ring_reflex(
     wav_bytes = _build_silence_wav(100, 48000)
     assert wav_bytes[:4] == b"RIFF"
 
-    prev_alert_id = coord.alert_id
+    prev_alert_id = coord.intercom.alert_id
     # Motion sensor turning on MUST NOT trigger doorbell alert
     hass.states.async_set("binary_sensor.front_door_motion", "on")
     await hass.async_block_till_done()
-    assert coord.alert_id == prev_alert_id
+    assert coord.intercom.alert_id == prev_alert_id
 
     # Ring sensor turning on MUST wake display with critical Doorbell Ringing alert
     hass.states.async_set("binary_sensor.front_door_doorbell", "on")
     await hass.async_block_till_done()
-    assert coord.alert_id > prev_alert_id
-    assert coord.alert_title == "Doorbell Ringing"
-    assert "/api/latter/camera/" in coord.alert_camera_url
+    assert coord.intercom.alert_id > prev_alert_id
+    assert coord.intercom.alert_title == "Doorbell Ringing"
+    assert "/api/latter/camera/" in coord.intercom.alert_camera_url
 
     # Camera Audio Stream HTTP View auth & HMAC render-parameter binding (`camera_audio:<cam>|<nr>|<fmt>`)
     audio_view = LatterCameraAudioStreamView(hass)
@@ -345,7 +345,7 @@ async def test_calendar_feeds_and_doorbell_ring_reflex(
     )
     assert r_403.status == 403
 
-    unauth_sig = coord.sign_on_demand_resource("camera_audio:camera.secret_cam|strong|flac")
+    unauth_sig = coord.transport.sign_on_demand_resource("camera_audio:camera.secret_cam|strong|flac")
     r_unauth = await audio_view.get(
         _make_query_request(
             f"/api/latter/camera_audio/{coord.device_slug}?entity_id=camera.secret_cam&nr=strong&fmt=flac&sig={unauth_sig}"
@@ -355,7 +355,7 @@ async def test_calendar_feeds_and_doorbell_ring_reflex(
     assert r_unauth.status == 403
 
     # Query tampering on nr= or fmt= MUST be rejected with 403!
-    signed_flac_url = coord.build_camera_audio_url("camera.front_door_high", "strong", "flac")
+    signed_flac_url = coord.transport.build_camera_audio_url("camera.front_door_high", "strong", "flac")
     assert "&nr=strong&fmt=flac&" in signed_flac_url
     assert "&sig=" in signed_flac_url
     r_tampered_nr = await audio_view.get(
@@ -369,7 +369,7 @@ async def test_calendar_feeds_and_doorbell_ring_reflex(
     )
     assert r_tampered_fmt.status == 403
 
-    signed_wav_url = coord.build_camera_audio_url("camera.front_door_high", "strong", "wav")
+    signed_wav_url = coord.transport.build_camera_audio_url("camera.front_door_high", "strong", "wav")
     r_no_rtsp = await audio_view.get(_make_query_request(signed_wav_url), coord.device_slug)
     # Without RTSP stream URL configured, returns silent WAV fallback cleanly
     assert r_no_rtsp.status == 200
@@ -442,9 +442,9 @@ async def test_area_icon_resolution_wire_packing_and_live_registry_update(
     await hass.config.async_set_time_zone("America/Los_Angeles")
     coord.async_set_active_area("living")
     coord.invalidate_domains("area_telemetry", "device_runtime_config", "device_media_urls")
-    area_state, area_attrs = coord.get_area_telemetry_payload()
-    _, rc_attrs = coord.get_device_runtime_config_payload()
-    _, media_attrs = coord.get_device_media_urls_payload()
+    area_state, area_attrs = coord.domain_cache.get_area_telemetry_payload()
+    _, rc_attrs = coord.domain_cache.get_device_runtime_config_payload()
+    _, media_attrs = coord.domain_cache.get_device_media_urls_payload()
     assert area_state == "Living Area"
     assert area_attrs["area_icon"] == "mdi:sofa"
     wire_d = json.loads(area_attrs["payload"])["d"]
@@ -459,7 +459,7 @@ async def test_area_icon_resolution_wire_packing_and_live_registry_update(
     # Live Area registry icon edit invalidates cached payload and updates area_icon
     area_reg.async_update(living.id, icon="mdi:television-classic")
     await hass.async_block_till_done()
-    area_state_updated, area_attrs_updated = coord.get_area_telemetry_payload()
+    area_state_updated, area_attrs_updated = coord.domain_cache.get_area_telemetry_payload()
     assert area_state_updated == "Living Area"
     assert area_attrs_updated["area_icon"] == "mdi:television-classic"
     assert json.loads(area_attrs_updated["payload"])["d"]["area_icon"] == "mdi:television-classic"
@@ -469,13 +469,13 @@ async def test_area_icon_resolution_wire_packing_and_live_registry_update(
         dev_reg.async_update_device(coord.esphome_device_id, area_id=None)
     hass.config_entries.async_update_subentry(
         entry,
-        coord._live_subentry(),
+        coord.live_subentry(),
         data={**coord.device_data, CONF_DEFAULT_AREA: ""},
     )
     await hass.async_block_till_done()
-    coord._clear_active_area()
-    coord.cached_area_telemetry_payload = None
-    unassigned_state, unassigned_attrs = coord.get_area_telemetry_payload()
+    coord.presence.clear_active_area()
+    coord.domain_cache.clear("area_telemetry")
+    unassigned_state, unassigned_attrs = coord.domain_cache.get_area_telemetry_payload()
     assert unassigned_state == "Unassigned"
     assert unassigned_attrs["area_icon"] == ""
     assert json.loads(unassigned_attrs["payload"])["d"].get("area_icon", "") == ""

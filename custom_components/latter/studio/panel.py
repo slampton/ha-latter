@@ -13,7 +13,7 @@ from homeassistant.core import HomeAssistant
 from ..const import DOMAIN, INTEGRATION_VERSION
 from ..hub_registry import get_domain_data, peek_domain_data
 from .commands import async_register_studio_ws_commands
-from .payload import load_studio_locales_sync, log_studio_event
+from .domains.common import load_studio_locales_sync, log_studio_event
 
 _LOGGER = logging.getLogger(__name__)
 

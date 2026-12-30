@@ -347,6 +347,10 @@
     "integration_update_recommended": {
       "title": "Latter integration update recommended for {device}",
       "description": "**{device}** reports Protocol v1 revision **{proto_rev}**, which is newer than revision **{supported_proto_rev}** supported by this version of the Latter integration. Update the Latter integration in HACS to unlock all firmware capabilities."
+    },
+    "ma_capabilities_degraded": {
+      "title": "Music Assistant capabilities degraded",
+      "description": "Latter detected unavailable or failing Music Assistant client capabilities ({degraded_capabilities}). Basic playback remains available, while queue editing, lyrics, favorites, or rich library metadata may be limited until Music Assistant and Latter versions align."
     }
   },
   "exceptions": {

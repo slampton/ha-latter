@@ -32,7 +32,6 @@ from .const import (
 
 _LOGGER = logging.getLogger(__name__)
 _OWN_AREA_WRITE_TTL_S: Final = 30.0
-_MAX_WALLPAPER_TRANSCODES: Final = 2
 
 # ---------------------------------------------------------------------------
 # Reactive O(1) Per-Area & Per-Domain Entity State Index
@@ -588,42 +587,6 @@ class HubRuntimeHooks:
     ) = None
 
 
-_HUB_HOOKS = HubRuntimeHooks()
-
-
-def register_hub_hooks(
-    *,
-    url_signer_factory: Callable[[HomeAssistant, str, bytes], Any] | None = None,
-    rpc_dispatcher_factory: Callable[[HomeAssistant], Any] | None = None,
-    bind_feeds: Callable[[LatterSystemHub], None] | None = None,
-    cleanup_feeds: Callable[[LatterSystemHub], None] | None = None,
-    evaluate_bedtime: Callable[[LatterSystemHub, datetime | None], Awaitable[None]] | None = None,
-    refresh_weather: Callable[[LatterSystemHub, bool], Awaitable[None]] | None = None,
-    refresh_calendar: (
-        Callable[
-            [LatterSystemHub, int, bool, str | None],
-            Awaitable[tuple[list[dict[str, Any]], list[dict[str, Any]]]],
-        ]
-        | None
-    ) = None,
-) -> None:
-    """Register orchestration-tier factories and feed-sync callbacks without creating an import cycle."""
-    if url_signer_factory is not None:
-        _HUB_HOOKS.url_signer_factory = url_signer_factory
-    if rpc_dispatcher_factory is not None:
-        _HUB_HOOKS.rpc_dispatcher_factory = rpc_dispatcher_factory
-    if bind_feeds is not None:
-        _HUB_HOOKS.bind_feeds = bind_feeds
-    if cleanup_feeds is not None:
-        _HUB_HOOKS.cleanup_feeds = cleanup_feeds
-    if evaluate_bedtime is not None:
-        _HUB_HOOKS.evaluate_bedtime = evaluate_bedtime
-    if refresh_weather is not None:
-        _HUB_HOOKS.refresh_weather = refresh_weather
-    if refresh_calendar is not None:
-        _HUB_HOOKS.refresh_calendar = refresh_calendar
-
-
 class LatterSystemHub:
     """Represents the shared Latter System state across all configured devices."""
 
@@ -633,20 +596,28 @@ class LatterSystemHub:
         store: Store[dict[str, Any]],
         config: dict[str, Any],
         hmac_secret: bytes,
+        *,
+        hooks: HubRuntimeHooks | None = None,
     ) -> None:
-        """Initialize the shared `LatterSystemHub` instance."""
+        """Initialize the shared `LatterSystemHub` instance with explicit runtime hooks."""
         self.hass = hass
         self.store = store
         self.config = config
         self.hmac_secret = hmac_secret
+        resolved_hooks = hooks
+        if resolved_hooks is None:
+            domain_data = peek_domain_data(hass)
+            if domain_data is not None and domain_data.hub_hooks is not None:
+                resolved_hooks = domain_data.hub_hooks
+        self.hooks: HubRuntimeHooks = resolved_hooks or HubRuntimeHooks()
         self._url_signer: Any = (
-            _HUB_HOOKS.url_signer_factory(hass, "system", hmac_secret)
-            if _HUB_HOOKS.url_signer_factory is not None
+            self.hooks.url_signer_factory(hass, "system", hmac_secret)
+            if self.hooks.url_signer_factory is not None
             else None
         )
         self._rpc_dispatcher: Any = (
-            _HUB_HOOKS.rpc_dispatcher_factory(hass)
-            if _HUB_HOOKS.rpc_dispatcher_factory is not None
+            self.hooks.rpc_dispatcher_factory(hass)
+            if self.hooks.rpc_dispatcher_factory is not None
             else None
         )
         self.coordinators: dict[str, Any] = {}
@@ -658,11 +629,15 @@ class LatterSystemHub:
         self.calendar_raw_rows: list[dict[str, Any]] = []
         self.calendar_loaded: bool = False
 
+    def _effective_hooks(self) -> HubRuntimeHooks:
+        return self.hooks
+
     @property
     def url_signer(self) -> Any:
-        """Return the system-scoped `UrlSigner` instance (lazily constructed if factory registered later)."""
-        if self._url_signer is None and _HUB_HOOKS.url_signer_factory is not None:
-            self._url_signer = _HUB_HOOKS.url_signer_factory(
+        """Return the system-scoped `UrlSigner` instance (lazily constructed if factory wired)."""
+        hooks = self._effective_hooks()
+        if self._url_signer is None and hooks.url_signer_factory is not None:
+            self._url_signer = hooks.url_signer_factory(
                 self.hass, "system", self.hmac_secret
             )
         return self._url_signer
@@ -673,12 +648,10 @@ class LatterSystemHub:
 
     @property
     def rpc_dispatcher(self) -> Any:
-        """Return the singleton `LatterRpcDispatcher` instance (lazily constructed if factory registered later)."""
-        if (
-            self._rpc_dispatcher is None
-            and _HUB_HOOKS.rpc_dispatcher_factory is not None
-        ):
-            self._rpc_dispatcher = _HUB_HOOKS.rpc_dispatcher_factory(self.hass)
+        """Return the singleton `LatterRpcDispatcher` instance (lazily constructed if factory wired)."""
+        hooks = self._effective_hooks()
+        if self._rpc_dispatcher is None and hooks.rpc_dispatcher_factory is not None:
+            self._rpc_dispatcher = hooks.rpc_dispatcher_factory(self.hass)
         return self._rpc_dispatcher
 
     @rpc_dispatcher.setter
@@ -714,8 +687,9 @@ class LatterSystemHub:
         new_secret = bytes.fromhex(new_hex)
         async with get_system_config_lock(self.hass):
             self.hmac_secret = new_secret
-            if _HUB_HOOKS.url_signer_factory is not None:
-                self._url_signer = _HUB_HOOKS.url_signer_factory(
+            hooks = self._effective_hooks()
+            if hooks.url_signer_factory is not None:
+                self._url_signer = hooks.url_signer_factory(
                     self.hass, "system", new_secret
                 )
             if self._url_signer is not None:
@@ -736,37 +710,35 @@ class LatterSystemHub:
             await shutdown_audio()
         coords_snapshot = list(self.coordinators.values())
         for coord in coords_snapshot:
-            coord.update_hmac_secret(new_secret)
+            coord.transport.update_hmac_secret(new_secret)
             coord.force_republish_all_domains()
-            if not getattr(coord, "is_ble_tag", False) and hasattr(
-                coord, "refresh_pin_session_key"
-            ):
-                coord.refresh_pin_session_key()
+            if not getattr(coord, "is_ble_tag", False):
+                coord.transport.refresh_pin_session_key()
         notify_studio_subscribers(self.hass)
 
     @callback
     def bind_feed_listeners(self) -> None:
         """Bind or rebind System-level weather, sun/moon, and periodic feed listeners via `hub_sync`."""
-        if _HUB_HOOKS.bind_feeds is not None:
-            _HUB_HOOKS.bind_feeds(self)
+        if (fn := self._effective_hooks().bind_feeds) is not None:
+            fn(self)
 
     @callback
     def async_cleanup_feeds(self) -> None:
         """Unsubscribe System-level weather and calendar listeners/timers on unload."""
-        if _HUB_HOOKS.cleanup_feeds is not None:
-            _HUB_HOOKS.cleanup_feeds(self)
+        if (fn := self._effective_hooks().cleanup_feeds) is not None:
+            fn(self)
 
     async def async_evaluate_bedtime_schedules(
         self, *, now: datetime | None = None
     ) -> None:
         """Apply Bedtime Mode schedule boundary transitions via `hub_sync`."""
-        if _HUB_HOOKS.evaluate_bedtime is not None:
-            await _HUB_HOOKS.evaluate_bedtime(self, now)
+        if (fn := self._effective_hooks().evaluate_bedtime) is not None:
+            await fn(self, now)
 
     async def async_refresh_weather_forecast(self, *, coalesce: bool = False) -> None:
         """Fetch the daily forecast once for the Site and fan out to all display coordinators."""
-        if _HUB_HOOKS.refresh_weather is not None:
-            await _HUB_HOOKS.refresh_weather(self, coalesce)
+        if (fn := self._effective_hooks().refresh_weather) is not None:
+            await fn(self, coalesce)
 
     async def async_refresh_calendar_agenda(
         self,
@@ -776,10 +748,8 @@ class LatterSystemHub:
         exclude_subentry_id: str | None = None,
     ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
         """Fetch and deduplicate upcoming calendar events once for the Site and fan out."""
-        if _HUB_HOOKS.refresh_calendar is not None:
-            return await _HUB_HOOKS.refresh_calendar(
-                self, days, coalesce, exclude_subentry_id
-            )
+        if (fn := self._effective_hooks().refresh_calendar) is not None:
+            return await fn(self, days, coalesce, exclude_subentry_id)
         return self.calendar_records, self.calendar_raw_rows
 
 
@@ -793,6 +763,11 @@ class LatterDomainData:
     privacy_subkey_epoch: int = 1
     system_config_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     system_hub: LatterSystemHub | None = None
+    app_container: Any = None
+    hub_hooks: HubRuntimeHooks | None = None
+    rpc_receiver_factory: Callable[[HomeAssistant, Any], Any] | None = None
+    ble_fabric_factory: Callable[[HomeAssistant], Any] | None = None
+    speaker_rebind_callback: Callable[[Any], None] | None = None
 
     views_registered: bool = False
     discovery_unsubs: tuple[Callable[[], None], ...] | None = None
@@ -810,8 +785,7 @@ class LatterDomainData:
     camera_audio_manager: Any = None
     ffmpeg_bin_checked: bool = False
     cached_ffmpeg_bin: str | None = None
-    wallpaper_transcode_sem: asyncio.Semaphore | None = None
-    inflight_wallpaper_transcodes: dict[Any, Any] = field(default_factory=dict)
+    sites: dict[str, Any] = field(default_factory=dict)
     inflight_calendar_windows: dict[
         tuple[tuple[str, ...], str, str, int], asyncio.Task[list[dict[str, Any]]]
     ] = field(default_factory=dict)
@@ -826,6 +800,8 @@ class LatterDomainData:
     studio_static_prefixes: set[str] = field(default_factory=set)
     studio_icon_js_url: str | None = None
     registered_panel_url: str | None = None
+    command_bus: Any = None
+    query_bus: Any = None
     internal_logs: list[dict[str, str]] = field(default_factory=list)
     studio_subscribers: list[Callable[[], None]] = field(default_factory=list)
     studio_ble_dirty_rev: int = 0
@@ -880,16 +856,6 @@ def peek_domain_data(hass: HomeAssistant) -> LatterDomainData | None:
     return hass.data.get(DOMAIN_DATA_KEY)
 
 
-def get_wallpaper_transcode_sem(hass: HomeAssistant) -> asyncio.Semaphore:
-    """Return the shared per-hass wallpaper/import transcode semaphore (`Semaphore(2)`)."""
-    domain_data = get_domain_data(hass)
-    sem = domain_data.wallpaper_transcode_sem
-    if sem is None:
-        sem = asyncio.Semaphore(_MAX_WALLPAPER_TRANSCODES)
-        domain_data.wallpaper_transcode_sem = sem
-    return sem
-
-
 def prune_removed_entity_runtime_state(
     hass: HomeAssistant, entity_id: str
 ) -> None:
@@ -914,8 +880,10 @@ def reset_domain_runtime_caches(hass: HomeAssistant) -> None:
     domain_data.own_area_writes.clear()
     domain_data.ffmpeg_bin_checked = False
     domain_data.cached_ffmpeg_bin = None
-    domain_data.wallpaper_transcode_sem = None
-    domain_data.inflight_wallpaper_transcodes.clear()
+    for site in domain_data.sites.values():
+        reset_fn = getattr(site, "reset", None)
+        if callable(reset_fn):
+            reset_fn()
     domain_data.probed_lan_ip = ""
     domain_data.half_step_volume_entities.clear()
     domain_data.volume_target_locks.clear()
@@ -968,6 +936,7 @@ def get_latter_system(hass: HomeAssistant) -> LatterSystemHub | None:
             domain_data.global_store,
             domain_data.global_config,
             domain_data.hmac_secret,
+            hooks=domain_data.hub_hooks,
         )
         domain_data.system_hub = sys_obj
         return sys_obj

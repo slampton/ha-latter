@@ -32,9 +32,11 @@ from custom_components.latter.hub_registry import (
     get_domain_data,
     get_global_config,
 )
-from custom_components.latter.studio import (
-    payload as payload_mod,
-    settings_cleaners as cleaners,
+from custom_components.latter.studio import settings_cleaners as cleaners
+from custom_components.latter.studio.domains import (
+    common as common_mod,
+    devices as devices_mod,
+    system as system_mod,
 )
 from tests.helpers.ble_and_ws import ensure_bluetooth_manager
 from tests.helpers.ha_setup import (
@@ -333,30 +335,30 @@ async def test_payload_locale_overlays_and_preload_paths(
     (locales_dir / "list.json").write_text('["not_a_dict"]', encoding="utf-8")
 
     orig_lang = hass.config.language
-    orig_cache = dict(payload_mod._LOCALE_OVERLAYS_CACHE)
-    orig_loaded = payload_mod._LOCALES_LOADED
-    orig_scheduled = payload_mod._LOCALES_PRELOAD_SCHEDULED
-    monkeypatch.setattr(payload_mod, "__file__", str(tmp_path / "payload.py"))
+    orig_cache = dict(common_mod._LOCALE_OVERLAYS_CACHE)
+    orig_loaded = common_mod._LOCALES_LOADED
+    orig_scheduled = common_mod._LOCALES_PRELOAD_SCHEDULED
+    monkeypatch.setattr(common_mod, "__file__", str(tmp_path / "domains" / "common.py"))
 
     try:
         # 1. Direct sync load parses valid non-English dicts, skips en.json, malformed JSON, and non-dict JSON
-        loaded = payload_mod.load_studio_locales_sync()
+        loaded = common_mod.load_studio_locales_sync()
         assert loaded == {"fr": {"hello": "Bonjour"}, "pt-br": {"save": "Salvar"}}
 
         # 2. Worker-thread call (no running event loop) loads synchronously via except RuntimeError branch
-        payload_mod._LOCALE_OVERLAYS_CACHE.clear()
-        payload_mod._LOCALES_LOADED = False
-        payload_mod._LOCALES_PRELOAD_SCHEDULED = False
+        common_mod._LOCALE_OVERLAYS_CACHE.clear()
+        common_mod._LOCALES_LOADED = False
+        common_mod._LOCALES_PRELOAD_SCHEDULED = False
         await hass.async_add_executor_job(
-            payload_mod._schedule_locale_preload_if_needed, hass
+            common_mod._schedule_locale_preload_if_needed, hass
         )
-        assert payload_mod._LOCALES_LOADED is True
-        assert payload_mod._LOCALE_OVERLAYS_CACHE["fr"] == {"hello": "Bonjour"}
+        assert common_mod._LOCALES_LOADED is True
+        assert common_mod._LOCALE_OVERLAYS_CACHE["fr"] == {"hello": "Bonjour"}
 
         # 3. Event-loop resolve when unloaded schedules via hass.async_create_task and coalesces re-entry
-        payload_mod._LOCALE_OVERLAYS_CACHE.clear()
-        payload_mod._LOCALES_LOADED = False
-        payload_mod._LOCALES_PRELOAD_SCHEDULED = False
+        common_mod._LOCALE_OVERLAYS_CACHE.clear()
+        common_mod._LOCALES_LOADED = False
+        common_mod._LOCALES_PRELOAD_SCHEDULED = False
         hass.config.language = "fr"
         preload_gate = asyncio.Event()
         orig_exec = hass.async_add_executor_job
@@ -367,55 +369,55 @@ async def test_payload_locale_overlays_and_preload_paths(
 
         with monkeypatch.context() as mp_gate:
             mp_gate.setattr(hass, "async_add_executor_job", _gated_exec)
-            assert payload_mod.resolve_studio_locale_strings(hass) == {}
-            assert payload_mod._LOCALES_PRELOAD_SCHEDULED is True
+            assert common_mod.resolve_studio_locale_strings(hass) == {}
+            assert common_mod._LOCALES_PRELOAD_SCHEDULED is True
             # Re-entry while preload is already scheduled returns early
-            payload_mod._schedule_locale_preload_if_needed(hass)
+            common_mod._schedule_locale_preload_if_needed(hass)
             preload_gate.set()
             await hass.async_block_till_done()
-        assert payload_mod._LOCALES_LOADED is True
-        assert payload_mod._LOCALES_PRELOAD_SCHEDULED is False
+        assert common_mod._LOCALES_LOADED is True
+        assert common_mod._LOCALES_PRELOAD_SCHEDULED is False
 
         # 4. Exact language match, base language fallback, unknown language miss, and English short-circuit
         hass.config.language = "pt-BR"
-        assert payload_mod.resolve_studio_locale_strings(hass) == {"save": "Salvar"}
+        assert common_mod.resolve_studio_locale_strings(hass) == {"save": "Salvar"}
         hass.config.language = "fr-CA"
-        assert payload_mod.resolve_studio_locale_strings(hass) == {"hello": "Bonjour"}
+        assert common_mod.resolve_studio_locale_strings(hass) == {"hello": "Bonjour"}
         hass.config.language = "de"
-        assert payload_mod.resolve_studio_locale_strings(hass) == {}
+        assert common_mod.resolve_studio_locale_strings(hass) == {}
         hass.config.language = "en-US"
-        assert payload_mod.resolve_studio_locale_strings(hass) == {}
+        assert common_mod.resolve_studio_locale_strings(hass) == {}
 
         # 5. Executor preload exception handling resets _LOCALES_PRELOAD_SCHEDULED cleanly
-        payload_mod._LOCALES_PRELOAD_SCHEDULED = True
+        common_mod._LOCALES_PRELOAD_SCHEDULED = True
         with patch.object(
-            payload_mod, "load_studio_locales_sync", side_effect=RuntimeError("disk error")
+            common_mod, "load_studio_locales_sync", side_effect=RuntimeError("disk error")
         ):
-            await payload_mod._async_preload_studio_locales(hass)
-        assert payload_mod._LOCALES_PRELOAD_SCHEDULED is False
+            await common_mod._async_preload_studio_locales(hass)
+        assert common_mod._LOCALES_PRELOAD_SCHEDULED is False
 
         # 6. Event-loop fallback when hass lacks async_create_task schedules on running_loop
-        payload_mod._LOCALES_LOADED = False
-        payload_mod._LOCALES_PRELOAD_SCHEDULED = False
-        with patch.object(payload_mod, "hasattr", create=True, return_value=False):
-            payload_mod._schedule_locale_preload_if_needed(hass)
-        pending = list(payload_mod._LOCALES_PRELOAD_TASKS)
+        common_mod._LOCALES_LOADED = False
+        common_mod._LOCALES_PRELOAD_SCHEDULED = False
+        with patch.object(common_mod, "hasattr", create=True, return_value=False):
+            common_mod._schedule_locale_preload_if_needed(hass)
+        pending = list(common_mod._LOCALES_PRELOAD_TASKS)
         assert len(pending) == 1
         await asyncio.gather(*pending)
         await hass.async_block_till_done()
-        assert payload_mod._LOCALES_LOADED is True
-        assert not payload_mod._LOCALES_PRELOAD_TASKS
+        assert common_mod._LOCALES_LOADED is True
+        assert not common_mod._LOCALES_PRELOAD_TASKS
     finally:
         hass.config.language = orig_lang
-        payload_mod._LOCALE_OVERLAYS_CACHE.clear()
-        payload_mod._LOCALE_OVERLAYS_CACHE.update(orig_cache)
-        payload_mod._LOCALES_LOADED = orig_loaded
-        payload_mod._LOCALES_PRELOAD_SCHEDULED = orig_scheduled
+        common_mod._LOCALE_OVERLAYS_CACHE.clear()
+        common_mod._LOCALE_OVERLAYS_CACHE.update(orig_cache)
+        common_mod._LOCALES_LOADED = orig_loaded
+        common_mod._LOCALES_PRELOAD_SCHEDULED = orig_scheduled
 
 
 async def test_payload_combined_system_and_studio_logs(hass: Any) -> None:
     """Cover _extract_system_log_entry and get_combined_system_and_studio_logs across dict, list, and error stores."""
-    payload_mod.log_studio_event(hass, "info", "studio", "Studio panel connected")
+    common_mod.log_studio_event(hass, "info", "studio", "Studio panel connected")
 
     latter_rec = MagicMock()
     latter_rec.to_dict.return_value = {
@@ -452,7 +454,7 @@ async def test_payload_combined_system_and_studio_logs(hass: Any) -> None:
             "k3": esphome_plain_rec,
         }
         hass.data["system_log"] = dict_handler
-        combined = payload_mod.get_combined_system_and_studio_logs(hass)
+        combined = common_mod.get_combined_system_and_studio_logs(hass)
         sources = [entry["source"] for entry in combined]
         assert "studio" in sources
         assert "ha:custom_components.latter.rpc" in sources
@@ -469,7 +471,7 @@ async def test_payload_combined_system_and_studio_logs(hass: Any) -> None:
         list_handler = MagicMock()
         list_handler.records = [latter_rec, object()]
         hass.data["system_log"] = list_handler
-        combined_list = payload_mod.get_combined_system_and_studio_logs(hass)
+        combined_list = common_mod.get_combined_system_and_studio_logs(hass)
         assert any(e["source"] == "ha:custom_components.latter.rpc" for e in combined_list)
 
         # 3. Corrupt system_log handler raising on iteration is swallowed gracefully
@@ -479,7 +481,7 @@ async def test_payload_combined_system_and_studio_logs(hass: Any) -> None:
                 raise RuntimeError("corrupt log store")
 
         hass.data["system_log"] = _BrokenLogHandler()
-        combined_fallback = payload_mod.get_combined_system_and_studio_logs(hass)
+        combined_fallback = common_mod.get_combined_system_and_studio_logs(hass)
         assert len(combined_fallback) == 1
         assert combined_fallback[0]["source"] == "studio"
     finally:
@@ -684,11 +686,11 @@ async def test_payload_device_system_catalog_online_and_edge_branches(
 
     # 1. Online checks on probe_coord: unloaded runtime_data -> False (`HS-15`), available=False -> False,
     #    available=True -> True, unavailable Wi-Fi sensor via lookup -> False, hibernating -> False
-    assert payload_mod.is_coordinator_online_for_studio(hass, probe_coord) is False
+    assert common_mod.is_coordinator_online_for_studio(hass, probe_coord) is False
     probe_esp_entry.runtime_data = SimpleNamespace(available=False)
-    assert payload_mod.is_coordinator_online_for_studio(hass, probe_coord) is False
+    assert common_mod.is_coordinator_online_for_studio(hass, probe_coord) is False
     probe_esp_entry.runtime_data = SimpleNamespace(available=True)
-    assert payload_mod.is_coordinator_online_for_studio(hass, probe_coord) is True
+    assert common_mod.is_coordinator_online_for_studio(hass, probe_coord) is True
     register_entity(
         hass,
         "sensor.probe_node_wi_fi_signal",
@@ -698,18 +700,18 @@ async def test_payload_device_system_catalog_online_and_edge_branches(
         original_name="Wi-Fi Signal",
     )
     hass.states.async_set("sensor.probe_node_wi_fi_signal", STATE_UNAVAILABLE)
-    probe_lookup = payload_mod._DeviceEntityLookup.for_device(
+    probe_lookup = common_mod._DeviceEntityLookup.for_device(
         er.async_get(hass), probe_dev.id
     )
     assert (
-        payload_mod.is_coordinator_online_for_studio(
+        common_mod.is_coordinator_online_for_studio(
             hass, probe_coord, lookup=probe_lookup
         )
         is False
     )
-    probe_coord._entered_hibernate = True
-    assert payload_mod.is_coordinator_online_for_studio(hass, probe_coord) is False
-    probe_coord._entered_hibernate = False
+    probe_coord.transport.entered_hibernate = True
+    assert common_mod.is_coordinator_online_for_studio(hass, probe_coord) is False
+    probe_coord.transport.entered_hibernate = False
 
     # 2. Repair issue filtering (non-Latter issue skipped, active Latter issue returned)
     ir.async_create_issue(
@@ -737,21 +739,21 @@ async def test_payload_device_system_catalog_online_and_edge_branches(
         {"speaker": "", "target": "number.ignored"},
         "invalid_entry",
     ]
-    assert payload_mod._extract_volume_overrides_map(hass) == {
+    assert system_mod._extract_volume_overrides_map(hass) == {
         "media_player.wall_panel_music": "number.avr_vol"
     }
     global_cfg["volume_overrides"] = "invalid"
-    assert payload_mod._extract_volume_overrides_map(hass) == {}
+    assert system_mod._extract_volume_overrides_map(hass) == {}
 
     # 4. Screensaver active quick action, square pref coercions, MA default_speaker canonicalization,
     #    malformed battery sensor int, project_firmware update check, and catalog remotes/calendars
-    wall_coord.display_power_state = 1
+    wall_coord.prefs.display_power_state = 1
     get_domain_data(hass).ma_counterpart_cache.clear()
     assert wall_coord.local_speaker == "media_player.wall_panel_music"
     assert wall_coord.local_ma_speaker == "media_player.wall_panel_ma"
     assert wall_coord.is_round_display is False
 
-    wall_payload = payload_mod.build_studio_state_payload(hass, wall_coord, include_catalog=True)
+    wall_payload = system_mod.build_studio_state_payload(hass, wall_coord, include_catalog=True)
     assert wall_payload["config"]["default_speaker"] == "media_player.wall_panel_music"
     assert wall_payload["config"]["start_screen"] == "Time App"
 
@@ -789,7 +791,7 @@ async def test_payload_device_system_catalog_online_and_edge_branches(
 
     # 5. Primary firmware update fallback when only a C6 co-processor update exists
     assert (
-        payload_mod._select_primary_fw_update_entity(
+        devices_mod._select_primary_fw_update_entity(
             [{"entity_id": "update.p4_c6_co_processor_firmware"}]
         )
         == "update.p4_c6_co_processor_firmware"
@@ -808,7 +810,7 @@ async def test_payload_device_system_catalog_online_and_edge_branches(
         return list(orig_states_for_domain(domain))
 
     with patch.object(idx, "states_for_domain", side_effect=_dup_states_for_domain):
-        shortcuts = payload_mod._build_shortcut_entities_catalog(
+        shortcuts = system_mod._build_shortcut_entities_catalog(
             hass, idx, {"office": "Office"}, er.async_get(hass)
         )
     assert sum(1 for item in shortcuts if item["id"] == "light.office_lamp") == 1
@@ -826,7 +828,7 @@ async def test_payload_device_system_catalog_online_and_edge_branches(
         "get_opt",
         side_effect=lambda k, d=None: "" if k == CONF_DEFAULT_AREA else orig_stat_get_opt(k, d),
     ):
-        stat_payload = payload_mod.build_studio_state_payload(
+        stat_payload = system_mod.build_studio_state_payload(
             hass, stat_coord, include_catalog=False
         )
     assert stat_payload["speaker_volume"] is None
@@ -835,7 +837,7 @@ async def test_payload_device_system_catalog_online_and_edge_branches(
     # 8. Clear ESPHome device area on stationary device -> unassigned area tuple ("", "", False)
     dr.async_get(hass).async_update_device(stat_dev.id, area_id=None)
     await hass.async_block_till_done()
-    sys_after_clear = payload_mod.build_system_section(hass, "sub_stationary")
+    sys_after_clear = system_mod.build_system_section(hass, "sub_stationary")
     stat_row = next(
         d for d in sys_after_clear["system_devices"] if d["subentry_id"] == "sub_stationary"
     )
@@ -859,7 +861,7 @@ async def test_payload_device_system_catalog_online_and_edge_branches(
             "screensaver_photo_source": ss_preset,
         }
     )
-    wall_payload = payload_mod.build_studio_state_payload(
+    wall_payload = system_mod.build_studio_state_payload(
         hass, wall_coord, include_catalog=True
     )
     assert "wallpapers" not in wall_payload

@@ -30,8 +30,8 @@ from custom_components.latter.presence.ble_discovery import (
 from custom_components.latter.presence.ble_fabric import get_ble_fabric
 from custom_components.latter.presence.ble_registry import mac_to_int, parse_ibeacon_identity
 from custom_components.latter.presence.ble_tracker import LatterNativeBleTracker
-from custom_components.latter.studio.device_commands import _cmd_save_device_config
-from custom_components.latter.studio.payload import build_studio_state_payload
+from custom_components.latter.studio.domains.devices import _cmd_save_device_config
+from custom_components.latter.studio.domains.system import build_studio_state_payload
 from tests.helpers import (
     add_mock_entry,
     ensure_area,
@@ -253,7 +253,7 @@ async def test_companion_app_ble_transmitter_discovery_dedupe_and_major_minor_is
     )
     assert sys_dev_row["model_label"] == "Pixel 9 Pro (HA Companion App)"
 
-    tracker = coord.ble_tracker
+    tracker = coord.presence.ble_tracker
     assert tracker is not None
     assert tracker.detected_ref_power_dbm == -56.0
     assert tracker.effective_ref_power_dbm == -56.0
@@ -727,15 +727,15 @@ async def test_derive_device_beacon_uuid_rotation_and_override_precedence(
     await c2.async_on_global_config_updated({CONF_SYSTEM_BLE_UUID})
     await c3.async_on_global_config_updated({CONF_SYSTEM_BLE_UUID})
 
-    assert c1.ble_beacon_uuid == derive_device_beacon_uuid(sys_uuid_a, mac_1)
-    assert c2.ble_beacon_uuid == derive_device_beacon_uuid(sys_uuid_a, mac_2)
-    assert c1.ble_beacon_uuid != c2.ble_beacon_uuid
-    assert c3.ble_beacon_uuid == explicit_override_uuid
-    assert c_tag.ble_beacon_uuid == sys_uuid_a
-    assert c1.ble_tracker is not None and c1.ble_tracker.beacon_uuid == c1.ble_beacon_uuid
-    assert c2.ble_tracker is not None and c2.ble_tracker.beacon_uuid == c2.ble_beacon_uuid
-    assert calls_p1[-1].data["uuid"] == c1.ble_beacon_uuid
-    assert calls_p2[-1].data["uuid"] == c2.ble_beacon_uuid
+    assert c1.presence.ble_beacon_uuid == derive_device_beacon_uuid(sys_uuid_a, mac_1)
+    assert c2.presence.ble_beacon_uuid == derive_device_beacon_uuid(sys_uuid_a, mac_2)
+    assert c1.presence.ble_beacon_uuid != c2.presence.ble_beacon_uuid
+    assert c3.presence.ble_beacon_uuid == explicit_override_uuid
+    assert c_tag.presence.ble_beacon_uuid == sys_uuid_a
+    assert c1.presence.ble_tracker is not None and c1.presence.ble_tracker.beacon_uuid == c1.presence.ble_beacon_uuid
+    assert c2.presence.ble_tracker is not None and c2.presence.ble_tracker.beacon_uuid == c2.presence.ble_beacon_uuid
+    assert calls_p1[-1].data["uuid"] == c1.presence.ble_beacon_uuid
+    assert calls_p2[-1].data["uuid"] == c2.presence.ble_beacon_uuid
 
     # Pre-upgrade device_hello carrying stale shared system_ble_uuid MUST NOT clobber derived UUID
     await c1.async_handle_device_hello(
@@ -748,8 +748,8 @@ async def test_derive_device_beacon_uuid_rotation_and_override_precedence(
     c1 = entry.runtime_data.coordinators["sub_p1"]
     c2 = entry.runtime_data.coordinators["sub_p2"]
     c3 = entry.runtime_data.coordinators["sub_p3"]
-    assert c1.ble_tracker is not None
-    assert c1.ble_tracker._target_uuid_hex == c1.ble_beacon_uuid.replace("-", "").lower()
+    assert c1.presence.ble_tracker is not None
+    assert c1.presence.ble_tracker._target_uuid_hex == c1.presence.ble_beacon_uuid.replace("-", "").lower()
 
     # Whereas a tracker still on compile-time DEFAULT_BLE_BEACON_UUID adopts a non-default manifest UUID
     default_trk = LatterNativeBleTracker(
@@ -766,13 +766,13 @@ async def test_derive_device_beacon_uuid_rotation_and_override_precedence(
     c1.update_device_config(
         {**c1.device_data, CONF_BLE_BEACON_UUID: DEFAULT_BLE_BEACON_UUID.lower().replace("-", "")}
     )
-    assert c1.ble_beacon_uuid == derive_device_beacon_uuid(sys_uuid_a, mac_1)
+    assert c1.presence.ble_beacon_uuid == derive_device_beacon_uuid(sys_uuid_a, mac_1)
 
     # Studio saving back the displayed auto-derived UUID (or undashed default) keeps it unpinned ("")
     await _cmd_save_device_config(
         hass,
         c1,
-        {"config": {CONF_BLE_BEACON_UUID: c1.ble_beacon_uuid.lower()}},
+        {"config": {CONF_BLE_BEACON_UUID: c1.presence.ble_beacon_uuid.lower()}},
         get_global_config(hass),
         {},
     )
@@ -794,7 +794,7 @@ async def test_derive_device_beacon_uuid_rotation_and_override_precedence(
         get_global_config(hass),
         {},
     )
-    assert c1.ble_beacon_uuid == manual_uuid
+    assert c1.presence.ble_beacon_uuid == manual_uuid
     await _cmd_save_device_config(
         hass,
         c1,
@@ -802,17 +802,17 @@ async def test_derive_device_beacon_uuid_rotation_and_override_precedence(
         get_global_config(hass),
         {},
     )
-    assert c1.ble_beacon_uuid == derive_device_beacon_uuid(sys_uuid_a, mac_1)
+    assert c1.presence.ble_beacon_uuid == derive_device_beacon_uuid(sys_uuid_a, mac_1)
 
     # Rotating CONF_SYSTEM_BLE_UUID rotates unpinned derived UUIDs & trackers while keeping explicit override untouched
     get_global_config(hass)[CONF_SYSTEM_BLE_UUID] = sys_uuid_b
     await c1.async_on_global_config_updated({CONF_SYSTEM_BLE_UUID})
     await c2.async_on_global_config_updated({CONF_SYSTEM_BLE_UUID})
     await c3.async_on_global_config_updated({CONF_SYSTEM_BLE_UUID})
-    assert c1.ble_beacon_uuid == derive_device_beacon_uuid(sys_uuid_b, mac_1)
-    assert c2.ble_beacon_uuid == derive_device_beacon_uuid(sys_uuid_b, mac_2)
-    assert c1.ble_tracker is not None and c1.ble_tracker.beacon_uuid == c1.ble_beacon_uuid
-    assert c3.ble_beacon_uuid == explicit_override_uuid
+    assert c1.presence.ble_beacon_uuid == derive_device_beacon_uuid(sys_uuid_b, mac_1)
+    assert c2.presence.ble_beacon_uuid == derive_device_beacon_uuid(sys_uuid_b, mac_2)
+    assert c1.presence.ble_tracker is not None and c1.presence.ble_tracker.beacon_uuid == c1.presence.ble_beacon_uuid
+    assert c3.presence.ble_beacon_uuid == explicit_override_uuid
 
     assert await hass.config_entries.async_unload(entry.entry_id) is True
 
@@ -1091,8 +1091,8 @@ async def test_identical_p4_c6_devices_isolated_by_derived_uuid_and_suppressed_f
     await c1.async_on_global_config_updated({CONF_SYSTEM_BLE_UUID})
     await c2.async_on_global_config_updated({CONF_SYSTEM_BLE_UUID})
 
-    uuid_1 = c1.ble_beacon_uuid
-    uuid_2 = c2.ble_beacon_uuid
+    uuid_1 = c1.presence.ble_beacon_uuid
+    uuid_2 = c2.presence.ble_beacon_uuid
     assert uuid_1 == derive_device_beacon_uuid(sys_uuid, p4_mac_1)
     assert uuid_2 == derive_device_beacon_uuid(sys_uuid, p4_mac_2)
     assert uuid_1 != uuid_2
@@ -1125,12 +1125,12 @@ async def test_identical_p4_c6_devices_isolated_by_derived_uuid_and_suppressed_f
             local_name="Latter C6 Beacon Two",
         ),
     )
-    assert c1.ble_tracker is not None and c1.ble_tracker.current_area_id == "living_room"
-    assert c1.ble_tracker.packets_seen == 1
-    assert c1.ble_tracker.matched_ble_addresses == [c6_mac_1]
-    assert c2.ble_tracker is not None and c2.ble_tracker.current_area_id == "kitchen"
-    assert c2.ble_tracker.packets_seen == 1
-    assert c2.ble_tracker.matched_ble_addresses == [c6_mac_2]
+    assert c1.presence.ble_tracker is not None and c1.presence.ble_tracker.current_area_id == "living_room"
+    assert c1.presence.ble_tracker.packets_seen == 1
+    assert c1.presence.ble_tracker.matched_ble_addresses == [c6_mac_1]
+    assert c2.presence.ble_tracker is not None and c2.presence.ble_tracker.current_area_id == "kitchen"
+    assert c2.presence.ble_tracker.packets_seen == 1
+    assert c2.presence.ble_tracker.matched_ble_addresses == [c6_mac_2]
 
     # Add HA `ibeacon` entities for managed Latter UUIDs + default/system UUIDs + an unrelated unmanaged Tile tag
     for idx, (m_uuid, tag_slug) in enumerate(

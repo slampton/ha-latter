@@ -730,10 +730,10 @@ async def test_fresh_auto_adoption_resolves_desk_wrist_pocket_on_hello(
             client_seq=0,
         )
         assert sub_coord.device_group == want_group
-        assert sub_coord.native_ble_tracking_enabled is want_ble
+        assert sub_coord.presence.native_ble_tracking_enabled is want_ble
         assert str(sub_coord.get_opt(CONF_DEFAULT_AREA) or "") == want_area
         if not want_ble:
-            assert sub_coord.active_area_id == want_area
+            assert sub_coord.presence.active_area_id == want_area
         assert CONF_AUTO_GROUP_PENDING not in sub_coord.device_data
         assert CONF_AUTO_BLE_PENDING not in sub_coord.device_data
         await hass.async_block_till_done()

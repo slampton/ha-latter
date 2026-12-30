@@ -70,15 +70,25 @@ def _make_fake_coord(
     volume_overrides: dict[str, str] | None = None,
 ) -> SimpleNamespace:
     packer = DomainPayloadPacker(epoch=12345)
-    coord = SimpleNamespace(
-        hass=hass,
+    domain_payloads: dict[str, Any] = {
+        "remote_catalog": None,
+        "remote_live": None,
+        "area_telemetry": None,
+        "active_media": None,
+    }
+    domain_cache = SimpleNamespace(
+        get_payload=lambda dom: domain_payloads.get(dom),
+        set_payload=lambda dom, val, rev=None: domain_payloads.__setitem__(dom, val),
+        clear=lambda *doms: [domain_payloads.__setitem__(d, None) for d in doms],
+    )
+    media = SimpleNamespace(
         active_remote_slot=active_slot,
+        get_remote_slots=lambda: slots,
+        active_speaker="",
+        remote_session_active=False,
+    )
+    prefs = SimpleNamespace(
         volume_overrides=dict(volume_overrides or {}),
-        cached_remote_catalog_payload=None,
-        cached_remote_live_payload=None,
-        cached_area_telemetry_payload=None,
-        cached_media_payload=None,
-        active_area_id="",
         alarm_entities=(),
         thermostat_entities=(),
         lock_entities=(),
@@ -86,17 +96,32 @@ def _make_fake_coord(
         vacuum_entities=(),
         dock_items=(),
         pinned_items=(),
-        get_remote_slots=lambda: slots,
+    )
+    presence = SimpleNamespace(
+        active_area_id="",
+        replace_area_listener_unsubs=MagicMock(),
+        replace_area_debounce_unsub=MagicMock(),
+        on_area_changed_push_slots=None,
+    )
+    transport = SimpleNamespace(
+        packer=packer,
         pack_domain_payload=packer.pack,
         pack_remote_catalog_frames=packer.pack_remote_catalog,
+    )
+    coord = SimpleNamespace(
+        hass=hass,
+        device_slug="test_remote",
+        media=media,
+        prefs=prefs,
+        presence=presence,
+        domain_cache=domain_cache,
+        transport=transport,
         schedule_persist_runtime_state=MagicMock(),
         async_notify_listeners=MagicMock(),
         schedule_debounced_notify=MagicMock(),
         invalidate_domains=MagicMock(),
-        replace_area_listener_unsubs=MagicMock(),
-        replace_area_debounce_unsub=MagicMock(),
     )
-    coord.get_remote_catalog_payload = lambda: build_remote_catalog_payload(coord)
+    domain_cache.get_remote_catalog_payload = lambda: build_remote_catalog_payload(coord)
     return coord
 
 
@@ -532,7 +557,7 @@ async def test_remote_volume_parity_set_guards_and_platform_fallback() -> None:
 
     hass._calls.clear()
     for bad_num in ("number.unavail_vol", "number.bad_bounds"):
-        coord_num.volume_overrides = {"media_player.lineout": bad_num}
+        coord_num.prefs.volume_overrides = {"media_player.lineout": bad_num}
         await async_execute_remote_action(hass, coord_num, slot=1, action="volume_set", volume_level=55.0)
     assert hass._calls == []
 
@@ -684,8 +709,8 @@ async def test_build_remote_config_payload_live_volume_telemetry_and_caps() -> N
     assert attrs_num["vol_caps"] == 11
 
     # 5. Unavailable override -> caps = 0 (does NOT fall back to remote.*)
-    coord_num.cached_remote_live_payload = None
-    coord_num.volume_overrides = {"media_player.lineout": "number.offline_gain"}
+    coord_num.domain_cache.clear("remote_live")
+    coord_num.prefs.volume_overrides = {"media_player.lineout": "number.offline_gain"}
     _, attrs_unavail = build_remote_live_payload(coord_num)
     assert attrs_unavail["vol_target_name"] == "Offline Gain"
     assert attrs_unavail["vol_pct"] is None
@@ -709,8 +734,8 @@ async def test_build_remote_config_payload_live_volume_telemetry_and_caps() -> N
     assert attrs_atv["vol_caps"] == REM_VOL_STEP
     assert attrs_atv["vol_pct"] is None
 
-    coord_fb.cached_remote_live_payload = None
-    coord_fb.get_remote_slots()[0]["platform"] = "androidtv_remote"
+    coord_fb.domain_cache.clear("remote_live")
+    coord_fb.media.get_remote_slots()[0]["platform"] = "androidtv_remote"
     _, attrs_shield = build_remote_live_payload(coord_fb)
     assert attrs_shield["vol_caps"] == (REM_VOL_STEP | REM_VOL_MUTE)
 
@@ -805,7 +830,7 @@ async def test_telemetry_bind_remotes_tracks_volume_override_targets() -> None:
             },
         )
     )
-    assert coord.cached_remote_live_payload is None
+    assert coord.domain_cache.get_payload("remote_live") is None
     coord.schedule_debounced_notify.assert_called_once()
 
 

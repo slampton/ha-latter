@@ -41,15 +41,7 @@ class _BleTrackerLike(Protocol):
     def packets_seen(self) -> int: ...
 
 
-class CoordinatorHealthTarget(Protocol):
-    """Structural interface audited by `async_audit_coordinator_health` (avoids `coordinator` cycle)."""
-
-    entry: ConfigEntry[Any]
-    subentry_id: str
-
-    @property
-    def device_slug(self) -> str: ...
-
+class _PresenceHealthLike(Protocol):
     @property
     def ble_tracker(self) -> _BleTrackerLike | None: ...
 
@@ -61,6 +53,19 @@ class CoordinatorHealthTarget(Protocol):
 
     @property
     def native_ble_tracking_enabled(self) -> bool: ...
+
+
+class CoordinatorHealthTarget(Protocol):
+    """Structural interface audited by `async_audit_coordinator_health` (avoids `coordinator` cycle)."""
+
+    entry: ConfigEntry[Any]
+    subentry_id: str
+
+    @property
+    def device_slug(self) -> str: ...
+
+    @property
+    def presence(self) -> _PresenceHealthLike: ...
 
     @property
     def is_roaming_device(self) -> bool: ...
@@ -149,15 +154,16 @@ def async_audit_coordinator_health(
         ir.async_delete_issue(hass, DOMAIN, missing_issue_id)
 
     ble_issue_id = ble_no_proxies_issue_id(sub_id)
-    tracker = coordinator.ble_tracker
+    pres = coordinator.presence
+    tracker = pres.ble_tracker
     has_seen_ble = bool(
         (tracker is not None and tracker.packets_seen > 0)
-        or coordinator.ble_scanner_offsets
-        or coordinator.ble_area_signatures
+        or pres.ble_scanner_offsets
+        or pres.ble_area_signatures
     )
     if (
         hass.is_running
-        and coordinator.native_ble_tracking_enabled
+        and pres.native_ble_tracking_enabled
         and coordinator.is_roaming_device
         and not has_seen_ble
     ):
@@ -224,7 +230,7 @@ class LinkMaPlayerRepairFlow(RepairsFlow):
         if user_input is not None:
             choice = str(user_input.get(CONF_MA_PLAYER_ENTITY) or "").strip()
             if choice in valid:
-                async_set_ma_player_link(self.hass, coordinator, choice)
+                await async_set_ma_player_link(self.hass, coordinator, choice)
                 ir.async_delete_issue(
                     self.hass, DOMAIN, link_ma_player_issue_id(self._subentry_id)
                 )

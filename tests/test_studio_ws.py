@@ -598,7 +598,7 @@ async def test_studio_ws_multi_tab_shared_system_snapshot(
 
     from custom_components.latter.const import STUDIO_REV
     from custom_components.latter.studio import commands as studio_cmds
-    from custom_components.latter.studio.payload import build_system_section
+    from custom_components.latter.studio.domains.system import build_system_section
     from tests.helpers.ble_and_ws import call_ws, make_ws_connection
     from tests.helpers.ha_setup import flush_debouncers
 

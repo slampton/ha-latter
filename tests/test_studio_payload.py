@@ -146,7 +146,7 @@ class TestEntitySections(unittest.TestCase):
             )
             sections.setdefault(sec, []).append({"entity_id": ent})
         self.assertEqual(set(sections), {"other", "battery"})
-        payload_src = read_py_tree("studio/payload.py")
+        payload_src = read_py_tree("studio/domains/devices.py", "studio/domains/system.py")
         self.assertIn('"has_battery": coordinator.has_battery', payload_src)
         self.assertNotIn('("sleep" in sec_ids)', payload_src)
         self.assertNotIn('s.get("count"', payload_src)
@@ -327,7 +327,7 @@ async def test_build_studio_state_payload_device_ble_tag_and_system_scopes(
     hass: Any, setup_latter_hub: Any
 ) -> None:
     """Verify real Home Assistant Studio state payload builder across Device, BLE Tag, and System scopes."""
-    from custom_components.latter.studio.payload import build_studio_state_payload
+    from custom_components.latter.studio.domains.system import build_studio_state_payload
     from tests.helpers.ha_setup import register_entity
 
     entry, sys_obj, coord = await setup_latter_hub(hass, with_device=True, with_ble_tag=True)
@@ -396,7 +396,11 @@ async def test_studio_payload_skip_sections_and_single_pass_optimizations(
         CONF_WALLPAPER_MODE,
         CONF_WALLPAPER_SOURCE,
     )
-    from custom_components.latter.studio import payload as payload_mod
+    from custom_components.latter.studio.domains import (
+        photos as photos_domain,
+        presence as presence_domain,
+        system as system_domain,
+    )
     from custom_components.latter.studio.state_gates import HEAVY_SUBSCRIPTION_SECTIONS
 
     entry, sys_obj, coord = await setup_latter_hub(hass, with_device=True, with_ble_tag=True)
@@ -411,15 +415,15 @@ async def test_studio_payload_skip_sections_and_single_pass_optimizations(
             CONF_SCREENSAVER_PHOTO_IDS: ["preset:ocean_waves", "missing_ss_id"],
         }
     )
-    coord.current_wallpaper = "preset:ocean_waves"
+    coord.visuals.current_wallpaper = "preset:ocean_waves"
 
     # 1) Skipping all heavy sections + device_photo_previews omits them, skips build_photo_pool_preview,
     #    yet still computes active thumb URL and cleans favorite/screensaver ID lists.
     all_skipped = (*HEAVY_SUBSCRIPTION_SECTIONS, "device_photo_previews")
     with patch.object(
-        payload_mod, "build_photo_pool_preview", side_effect=AssertionError("should not be called")
+        photos_domain, "build_photo_pool_preview", side_effect=AssertionError("should not be called")
     ):
-        slim = payload_mod.build_studio_state_payload(
+        slim = system_domain.build_studio_state_payload(
             hass,
             coord,
             include_catalog=True,
@@ -442,17 +446,17 @@ async def test_studio_payload_skip_sections_and_single_pass_optimizations(
         grp_calls.append(args[1].subentry_id)
         return resolve_effective_device_group(*args, **kwargs)
 
-    with patch.object(payload_mod, "resolve_effective_device_group", side_effect=_spy_resolve_grp):
-        payload_mod.build_studio_state_payload(hass, coord, include_catalog=False)
+    with patch.object(system_domain, "resolve_effective_device_group", side_effect=_spy_resolve_grp):
+        system_domain.build_studio_state_payload(hass, coord, include_catalog=False)
     assert grp_calls == [coord.subentry_id]
 
     # 3) BLE tag model description is cached across repeated pushes (zero repeated BT scans)
-    payload_mod._BLE_MODEL_CACHE.clear()
+    presence_domain._BLE_MODEL_CACHE.clear()
     with patch.object(
-        payload_mod, "describe_ble_target_model", return_value="Apple AirTag"
+        presence_domain, "describe_ble_target_model", return_value="Apple AirTag"
     ) as mock_desc:
-        p1 = payload_mod.build_studio_state_payload(hass, tag_coord, include_catalog=False)
-        p2 = payload_mod.build_studio_state_payload(hass, tag_coord, include_catalog=False)
+        p1 = system_domain.build_studio_state_payload(hass, tag_coord, include_catalog=False)
+        p2 = system_domain.build_studio_state_payload(hass, tag_coord, include_catalog=False)
     assert mock_desc.call_count == 1
     row1 = next(d for d in p1["system_devices"] if d["subentry_id"] == tag_coord.subentry_id)
     row2 = next(d for d in p2["system_devices"] if d["subentry_id"] == tag_coord.subentry_id)
@@ -460,14 +464,14 @@ async def test_studio_payload_skip_sections_and_single_pass_optimizations(
     assert row2["model_label"] == "Apple AirTag"
 
     # 4) Stationary mains-powered display sets has_battery=False; security_pin_policy shared control omits inverted option_labels
-    coord._runtime.hello_manifest = {
+    coord.runtime.hello_manifest = {
         "v": 1,
         "w": 720,
         "h": 720,
         "battery": 0,
         "stationary": 1,
     }
-    wall_payload = payload_mod.build_studio_state_payload(
+    wall_payload = system_domain.build_studio_state_payload(
         hass, coord, include_catalog=False
     )
     assert wall_payload["capabilities"]["has_battery"] is False
@@ -486,11 +490,11 @@ async def test_system_shared_controls_subgroup_layout_and_ordering(
     hass: Any, setup_latter_hub: Any
 ) -> None:
     """Verify every `system_controls` entry emits a canonical subgroup in deterministic section order (D-096)."""
-    from custom_components.latter.studio.payload import build_studio_state_payload
+    from custom_components.latter.studio.domains.system import build_studio_state_payload
 
     entry, _sys_obj, coord = await setup_latter_hub(hass, with_device=True)
     assert coord is not None
-    coord._runtime.hello_manifest = {
+    coord.runtime.hello_manifest = {
         "display": 1,
         "w": 466,
         "h": 466,
@@ -560,7 +564,7 @@ async def test_system_devices_ble_hint_fields_for_calibration_d098(
 ) -> None:
     """Verify `system_devices[]` emits real beacon mode, display power state, and Companion TX fields (D-098)."""
     from custom_components.latter.const import CONF_BLE_TARGET_ADDRESS
-    from custom_components.latter.studio.payload import build_studio_state_payload
+    from custom_components.latter.studio.domains.system import build_studio_state_payload
 
     entry, _sys_obj, coord = await setup_latter_hub(
         hass,
@@ -569,7 +573,7 @@ async def test_system_devices_ble_hint_fields_for_calibration_d098(
         extra_device_data={"ble_beacon_mode": "Handheld + Screen Off"},
     )
     assert coord is not None
-    coord._runtime.hello_manifest = {
+    coord.runtime.hello_manifest = {
         "display": 1,
         "w": 466,
         "h": 466,
@@ -578,7 +582,7 @@ async def test_system_devices_ble_hint_fields_for_calibration_d098(
         "ble": 1,
         "stationary": 0,
     }
-    coord.display_power_state = 2
+    coord.prefs.display_power_state = 2
 
     payload = build_studio_state_payload(hass, coord, include_catalog=False)
     devs_by_sub = {d["subentry_id"]: d for d in payload["system_devices"]}
@@ -644,7 +648,7 @@ async def test_system_devices_ble_hint_fields_for_calibration_d098(
     assert ble_dev_high["ble_transmitter_low_power"] is False
 
     # Stationary mains Device does not emit handheld `ble_beacon_mode`
-    coord._runtime.hello_manifest = {
+    coord.runtime.hello_manifest = {
         "display": 1,
         "w": 480,
         "h": 480,
@@ -669,7 +673,7 @@ async def test_resolve_entity_display_name_and_system_scope_links_entry_id(
     from types import SimpleNamespace
 
     from custom_components.latter.hub_registry import resolve_entity_display_name
-    from custom_components.latter.studio.payload import build_studio_state_payload
+    from custom_components.latter.studio.domains.system import build_studio_state_payload
     from tests.helpers import add_mock_entry, prepare_latter_dependencies, register_entity
 
     await prepare_latter_dependencies(hass)

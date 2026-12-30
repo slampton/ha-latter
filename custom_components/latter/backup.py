@@ -3,65 +3,28 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Mapping
 import re
 import secrets
 from typing import Any, Final
 
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers import area_registry as ar
+from homeassistant.helpers import area_registry as ar, device_registry as dr
 from homeassistant.util import dt as dt_util
 
 from .const import (
-    CONF_ACTIVITY_CARD,
-    CONF_ACTIVITY_SOURCES,
-    CONF_AREA_CATEGORIES,
-    CONF_AREA_FOLLOW_DWELL_S,
-    CONF_AREA_HANDOFF,
-    CONF_ASSIGNED_PERSON,
-    CONF_BLE_AUTO_SWITCH,
-    CONF_BLE_BEACON_UUID,
-    CONF_BLE_CATEGORY,
     CONF_BLE_DEVICE_ATTENUATION,
     CONF_BLE_DEVICE_AWAY_TIMEOUT_S,
     CONF_BLE_DEVICE_MAX_RADIUS_M,
     CONF_BLE_REF_POWER,
     CONF_BLE_TARGET_ADDRESS,
-    CONF_BROADCAST_SPEAKER_ENTITIES,
-    CONF_CAMERA_CAROUSEL_ENTITIES,
-    CONF_CAMERA_PINNED_ENTITY,
-    CONF_CAMERA_VISIBLE_ENTITIES,
-    CONF_DEFAULT_AREA,
-    CONF_DEFAULT_SPEAKER,
-    CONF_DEVICE_CUSTOM_COLOR,
     CONF_DEVICE_GROUP,
-    CONF_DEVICE_REMOTE_GROUP,
     CONF_DEVICE_SLUG,
-    CONF_DOCK_ITEMS,
     CONF_GAMES_ITEMS,
-    CONF_HOME_CATEGORIES,
-    CONF_MA_PLAYER_ENTITY,
-    CONF_NATIVE_BLE_TRACKING,
-    CONF_PINNED_ITEMS,
-    CONF_PINNED_PAGE_TITLES,
-    CONF_SCREENSAVER_CAMERA_ENTITY,
-    CONF_SCREENSAVER_CAMERA_GRID_ENTITIES,
-    CONF_SCREENSAVER_CYCLE_MINUTES,
-    CONF_SCREENSAVER_PHOTO_COLLECTION,
-    CONF_SCREENSAVER_PHOTO_IDS,
-    CONF_SCREENSAVER_PHOTO_MODE,
-    CONF_SCREENSAVER_PHOTO_SOURCE,
-    CONF_SCREENSAVER_SHUFFLE,
     CONF_SECURITY_PIN_HASH,
-    CONF_SECURITY_PIN_POLICY,
     CONF_SITE_ID,
-    CONF_SYNC_DEVICE_AREA,
     CONF_SYSTEM_CONFIG_REV,
     CONF_TOOLS_ITEMS,
-    CONF_WALLPAPER_COLLECTION,
-    CONF_WALLPAPER_CYCLE_MINUTES,
-    CONF_WALLPAPER_FAVORITES,
-    CONF_WALLPAPER_MODE,
-    CONF_WALLPAPER_SOURCE,
     DEFAULT_DEVICE_GROUP,
     DEFAULT_SITE_ID,
     GLOBAL_CONFIG_KEYS,
@@ -78,12 +41,16 @@ from .hub_registry import (
     peek_domain_data,
     peek_global_config,
 )
+from .identity import device_mac, get_bound_esphome_device
 from .protocol_codec import REMOTE_MAX_RECORDS
 from .protocol_specs import DEVICE_PREF_SPECS, resolve_device_pref_value
-from .studio.settings_cleaners import (
+from .setting_specs import (
     BACKUP_EXTRA_SYSTEM_KEYS,
+    DEVICE_CONFIG_EXPORT_KEYS as DEVICE_CONFIG_EXPORT_KEYS,
     DEVICE_SETTING_KEYS,
     SYSTEM_SETTING_KEYS,
+)
+from .studio.settings_cleaners import (
     SettingsScopeError,
     clean_device_settings,
     clean_system_backup_settings,
@@ -95,62 +62,40 @@ from .wallpapers.store import (
 
 _MAX_SITE_ID_LEN: Final = 64
 _MAX_REMOTE_SLOTS: Final = REMOTE_MAX_RECORDS
+_MAC_RE: Final = re.compile(r"^(?:[0-9a-fA-F]{2}[:\-]){5}[0-9a-fA-F]{2}$|^[0-9a-fA-F]{12}$")
 
 
 class BackupConflictError(ValueError):
     """Raised when `expected_config_rev` mismatches the live revision during backup restore."""
 
-DEVICE_CONFIG_EXPORT_KEYS: Final[tuple[str, ...]] = (
-    CONF_DEVICE_SLUG,
-    CONF_DEVICE_GROUP,
-    CONF_DEFAULT_SPEAKER,
-    CONF_MA_PLAYER_ENTITY,
-    CONF_DEFAULT_AREA,
-    CONF_NATIVE_BLE_TRACKING,
-    CONF_BLE_BEACON_UUID,
-    CONF_BLE_TARGET_ADDRESS,
-    CONF_BLE_CATEGORY,
-    CONF_BLE_REF_POWER,
-    CONF_BLE_DEVICE_ATTENUATION,
-    CONF_BLE_DEVICE_MAX_RADIUS_M,
-    CONF_BLE_DEVICE_AWAY_TIMEOUT_S,
-    CONF_ASSIGNED_PERSON,
-    CONF_BLE_AUTO_SWITCH,
-    CONF_SYNC_DEVICE_AREA,
-    CONF_AREA_FOLLOW_DWELL_S,
-    CONF_AREA_HANDOFF,
-    CONF_DOCK_ITEMS,
-    CONF_PINNED_ITEMS,
-    CONF_PINNED_PAGE_TITLES,
-    CONF_AREA_CATEGORIES,
-    CONF_HOME_CATEGORIES,
-    CONF_CAMERA_VISIBLE_ENTITIES,
-    CONF_CAMERA_CAROUSEL_ENTITIES,
-    CONF_CAMERA_PINNED_ENTITY,
-    CONF_SCREENSAVER_CAMERA_ENTITY,
-    CONF_SCREENSAVER_CAMERA_GRID_ENTITIES,
-    CONF_BROADCAST_SPEAKER_ENTITIES,
-    CONF_TOOLS_ITEMS,
-    CONF_GAMES_ITEMS,
-    CONF_ACTIVITY_CARD,
-    CONF_ACTIVITY_SOURCES,
-    CONF_WALLPAPER_MODE,
-    CONF_WALLPAPER_SOURCE,
-    CONF_WALLPAPER_COLLECTION,
-    CONF_WALLPAPER_FAVORITES,
-    CONF_WALLPAPER_CYCLE_MINUTES,
-    CONF_SCREENSAVER_PHOTO_MODE,
-    CONF_SCREENSAVER_PHOTO_SOURCE,
-    CONF_SCREENSAVER_PHOTO_COLLECTION,
-    CONF_SCREENSAVER_PHOTO_IDS,
-    CONF_SCREENSAVER_CYCLE_MINUTES,
-    CONF_SCREENSAVER_SHUFFLE,
-    CONF_DEVICE_CUSTOM_COLOR,
-    CONF_SECURITY_PIN_POLICY,
-    CONF_DEVICE_REMOTE_GROUP,
-    CONF_SITE_ID,
-    *tuple(s.key for s in DEVICE_PREF_SPECS if s.key != "weather_sim_condition"),
-)
+
+def _normalize_mac(raw: str) -> str:
+    clean = str(raw or "").strip()
+    if not clean or not _MAC_RE.fullmatch(clean):
+        return ""
+    return str(dr.format_mac(clean)).lower()
+
+
+def resolve_coordinator_backup_identity(
+    hass: HomeAssistant, coordinator: Any
+) -> tuple[str, str, str]:
+    """Return `(backup_key, unique_id, mac)` for `coordinator` (stable `unique_id`/MAC, slug fallback)."""
+    live_sub = (
+        coordinator.live_subentry()
+        if callable(getattr(coordinator, "live_subentry", None))
+        else getattr(coordinator, "subentry", None)
+    )
+    uid = str(getattr(live_sub, "unique_id", "") or "").strip()
+    mac = ""
+    esp_dev_id = getattr(coordinator, "esphome_device_id", None)
+    if esp_dev_id:
+        esp_dev = get_bound_esphome_device(hass, esp_dev_id)
+        if esp_dev is not None:
+            mac = _normalize_mac(device_mac(esp_dev))
+    if not mac:
+        mac = _normalize_mac(str(coordinator.get_opt(CONF_BLE_TARGET_ADDRESS) or ""))
+    backup_key = uid or (f"mac:{mac}" if mac else str(coordinator.device_slug))
+    return backup_key, uid, mac
 
 
 async def async_pre_backup(hass: HomeAssistant) -> None:
@@ -166,8 +111,8 @@ async def async_post_backup(hass: HomeAssistant) -> None:
     """Complete Home Assistant Core backup hook."""
 
 
-def _serialize_device_snapshot(_hass: HomeAssistant, coordinator: Any) -> dict[str, Any]:
-    """Build a portable dictionary snapshot of a single device's Latter config & live ESPHome controls."""
+def _serialize_device_snapshot(hass: HomeAssistant, coordinator: Any) -> dict[str, Any]:
+    """Build a portable dictionary snapshot of a single device's Latter config & stable identity."""
     pref_keys = {s.key for s in DEVICE_PREF_SPECS}
     dev_cfg: dict[str, Any] = {}
     for k in DEVICE_CONFIG_EXPORT_KEYS:
@@ -177,18 +122,22 @@ def _serialize_device_snapshot(_hass: HomeAssistant, coordinator: Any) -> dict[s
         elif k in pref_keys:
             dev_cfg[k] = resolve_device_pref_value(coordinator.device_data, k)
         elif k == CONF_TOOLS_ITEMS:
-            dev_cfg[k] = coordinator.tools_items_csv
+            dev_cfg[k] = coordinator.prefs.tools_items_csv
         elif k == CONF_GAMES_ITEMS:
-            dev_cfg[k] = coordinator.games_items_csv
+            dev_cfg[k] = coordinator.prefs.games_items_csv
     dev_cfg.setdefault(CONF_DEVICE_GROUP, DEFAULT_DEVICE_GROUP)
+    backup_key, uid, mac = resolve_coordinator_backup_identity(hass, coordinator)
     return {
+        "backup_key": backup_key,
+        "unique_id": uid,
+        "mac": mac,
         "device_slug": coordinator.device_slug,
         "title": coordinator.device_slug.replace("_", " ").title(),
         "device_group": str(dev_cfg.get(CONF_DEVICE_GROUP) or DEFAULT_DEVICE_GROUP),
         "display_shape": coordinator.display_shape,
-        "active_area_id": coordinator.active_area_id or "",
-        "active_speaker": coordinator.active_speaker,
-        "active_remote_slot": coordinator.active_remote_slot,
+        "active_area_id": coordinator.presence.active_area_id or "",
+        "active_speaker": coordinator.media.active_speaker,
+        "active_remote_slot": coordinator.media.active_remote_slot,
         "device_config": dev_cfg,
     }
 
@@ -200,7 +149,7 @@ def build_backup_bundle(
     target_coordinator: Any | None = None,
     name: str = "",
 ) -> dict[str, Any]:
-    """Construct a complete, portable JSON backup bundle for `'system'` or `'device'` scope."""
+    """Construct a complete, portable JSON backup bundle keyed by stable `unique_id`/MAC (slug fallback)."""
     now = dt_util.now()
     now_iso = now.isoformat(timespec="seconds")
     clean_scope = "system" if scope == "system" else "device"
@@ -214,9 +163,15 @@ def build_backup_bundle(
     }
 
     if clean_scope == "system":
-        devices_map = {coord.device_slug: _serialize_device_snapshot(hass, coord) for coord in coordinators}
+        devices_map: dict[str, dict[str, Any]] = {}
+        for coord in coordinators:
+            snap = _serialize_device_snapshot(hass, coord)
+            key = str(snap["backup_key"] or coord.device_slug)
+            if key in devices_map:
+                key = str(coord.subentry_id or coord.device_slug)
+            devices_map[key] = snap
         label = name.strip() or f"System Backup ({now.strftime('%Y-%m-%d %H:%M')})"
-        photo_lib = export_photo_library_metadata()
+        photo_lib = export_photo_library_metadata(hass)
         return {
             "id": backup_id,
             "schema": "latter.backup.v1",
@@ -291,16 +246,16 @@ def _build_restored_device_config(
     return merged
 
 
-async def _async_apply_device_snapshot_to_coordinator(
+async def _async_apply_device_snapshot_locked(
     hass: HomeAssistant,
     coord: Any,
     dev_snap: dict[str, Any],
     *,
     preserve_slug: bool = True,
 ) -> None:
-    """Restore a pre-validated device snapshot onto a target `LatterCoordinator`."""
+    """Restore a pre-validated device snapshot assuming caller already holds `coord.config_lock`."""
     incoming_cfg = dict(dev_snap.get("device_config") or {})
-    await coord.async_mutate_device_config(
+    await coord.prefs.async_mutate_device_config_locked(
         lambda _cur: _build_restored_device_config(
             coord, incoming_cfg, preserve_slug=preserve_slug
         ),
@@ -310,12 +265,33 @@ async def _async_apply_device_snapshot_to_coordinator(
 
     raw_area_id = str(dev_snap.get("active_area_id") or "").strip()
     if raw_area_id and ar.async_get(hass).async_get_area(raw_area_id) is not None:
-        coord.active_area_id = raw_area_id
+        coord.presence.active_area_id = raw_area_id
     raw_slot = dev_snap.get("active_remote_slot")
     if isinstance(raw_slot, int) and not isinstance(raw_slot, bool):
-        coord.active_remote_slot = max(1, min(_MAX_REMOTE_SLOTS, int(raw_slot)))
+        coord.media.active_remote_slot = max(1, min(_MAX_REMOTE_SLOTS, int(raw_slot)))
 
     coord.schedule_persist_runtime_state()
+
+
+async def _async_apply_device_snapshot_to_coordinator(
+    hass: HomeAssistant,
+    coord: Any,
+    dev_snap: dict[str, Any],
+    *,
+    preserve_slug: bool = True,
+    expected_device_rev: int | None = None,
+) -> None:
+    """Restore a pre-validated device snapshot onto a target `LatterCoordinator`."""
+    async with coord.config_lock:
+        if expected_device_rev is not None and int(expected_device_rev) != int(
+            coord.prefs.device_config_rev
+        ):
+            raise BackupConflictError(
+                "Settings changed in another session; refreshed latest state."
+            )
+        await _async_apply_device_snapshot_locked(
+            hass, coord, dev_snap, preserve_slug=preserve_slug
+        )
 
 
 def _preclean_system_global_config(global_cfg_in: dict[str, Any]) -> dict[str, Any]:
@@ -364,10 +340,74 @@ async def _async_commit_system_global_config(
         sys_obj.bind_feed_listeners()
 
 
+def _index_backup_device_snapshots(
+    raw_devices: Mapping[str, Any],
+) -> tuple[
+    dict[str, tuple[str, dict[str, Any]]],
+    dict[str, tuple[str, dict[str, Any]]],
+    dict[str, tuple[str, dict[str, Any]]],
+]:
+    """Validate snapshot types and index by `(by_unique_id, by_mac, by_slug)`."""
+    by_uid: dict[str, tuple[str, dict[str, Any]]] = {}
+    by_mac: dict[str, tuple[str, dict[str, Any]]] = {}
+    by_slug: dict[str, tuple[str, dict[str, Any]]] = {}
+    for raw_key, snap in raw_devices.items():
+        bkey = str(raw_key)
+        if not isinstance(snap, dict):
+            raise ValueError(f"Backup bundle device entry '{bkey}' must be an object")
+        uid = str(snap.get("unique_id") or "").strip()
+        mac = _normalize_mac(str(snap.get("mac") or ""))
+        if not mac and bkey.startswith("mac:"):
+            mac = _normalize_mac(bkey[4:])
+        slug = str(snap.get("device_slug") or "").strip()
+        if uid:
+            by_uid.setdefault(uid, (bkey, snap))
+        if bkey and bkey not in by_uid:
+            by_uid.setdefault(bkey, (bkey, snap))
+        if mac:
+            by_mac.setdefault(mac, (bkey, snap))
+        if slug:
+            by_slug.setdefault(slug, (bkey, snap))
+        if bkey and bkey not in by_slug:
+            by_slug.setdefault(bkey, (bkey, snap))
+    return by_uid, by_mac, by_slug
+
+
+def _match_coordinator_snapshot(
+    hass: HomeAssistant,
+    coord: Any,
+    indexes: tuple[
+        dict[str, tuple[str, dict[str, Any]]],
+        dict[str, tuple[str, dict[str, Any]]],
+        dict[str, tuple[str, dict[str, Any]]],
+    ],
+    claimed_keys: set[str],
+) -> tuple[str, dict[str, Any], str] | None:
+    """Resolve `(backup_key, snap, matched_by)` by `unique_id` -> `mac` -> `device_slug`."""
+    by_uid, by_mac, by_slug = indexes
+    _bkey, uid, mac = resolve_coordinator_backup_identity(hass, coord)
+    for lookup, probe, reason in (
+        (by_uid, uid, "unique_id"),
+        (by_mac, mac, "mac"),
+        (by_slug, str(coord.device_slug), "device_slug"),
+    ):
+        if probe and (hit := lookup.get(probe)) is not None and hit[0] not in claimed_keys:
+            return hit[0], hit[1], reason
+    return None
+
+
 def _validate_system_bundle_phase1(
-    bundle: dict[str, Any], coordinators: list[Any]
-) -> tuple[dict[str, Any] | None, list[tuple[Any, dict[str, Any]]]]:
-    """Validate and pre-clean the entire System bundle before mutating any state."""
+    hass: HomeAssistant,
+    bundle: dict[str, Any],
+    coordinators: list[Any],
+    *,
+    expected_device_revs: Mapping[str, int] | None = None,
+) -> tuple[
+    dict[str, Any] | None,
+    list[tuple[Any, dict[str, Any], str, str]],
+    list[dict[str, Any]],
+]:
+    """Stage & validate the entire System bundle before mutating any state."""
     sanitized_sys: dict[str, Any] | None = None
     if (raw_global := bundle.get("global_config")) is not None:
         if not isinstance(raw_global, dict):
@@ -381,21 +421,52 @@ def _validate_system_bundle_phase1(
     if "preset_collections" in bundle and bundle["preset_collections"] is not None and not isinstance(bundle["preset_collections"], dict):
         raise ValueError("Backup bundle 'preset_collections' must be an object")
 
-    planned_devices: list[tuple[Any, dict[str, Any]]] = []
+    planned_devices: list[tuple[Any, dict[str, Any], str, str]] = []
+    skipped_outcomes: list[dict[str, Any]] = []
     if (raw_devices := bundle.get("devices")) is not None:
         if not isinstance(raw_devices, dict):
             raise ValueError("Backup bundle 'devices' must be an object")
+        indexes = _index_backup_device_snapshots(raw_devices)
+        claimed_keys: set[str] = set()
         for coord in coordinators:
-            if (snap := raw_devices.get(coord.device_slug)) is not None:
-                if not isinstance(snap, dict):
-                    raise ValueError(
-                        f"Backup bundle device entry '{coord.device_slug}' must be an object"
-                    )
-                _build_restored_device_config(
-                    coord, dict(snap.get("device_config") or {}), preserve_slug=True
+            matched = _match_coordinator_snapshot(hass, coord, indexes, claimed_keys)
+            if matched is None:
+                skipped_outcomes.append(
+                    {
+                        "subentry_id": coord.subentry_id,
+                        "device_slug": coord.device_slug,
+                        "status": "skipped",
+                        "reason": "not_in_backup",
+                    }
                 )
-                planned_devices.append((coord, snap))
-    return sanitized_sys, planned_devices
+                continue
+            bkey, snap, matched_by = matched
+            claimed_keys.add(bkey)
+            if (
+                expected_device_revs is not None
+                and (exp_rev := expected_device_revs.get(coord.subentry_id)) is not None
+                and int(exp_rev) != int(coord.prefs.device_config_rev)
+            ):
+                raise BackupConflictError(
+                    "Settings changed in another session; refreshed latest state."
+                )
+            _build_restored_device_config(
+                coord, dict(snap.get("device_config") or {}), preserve_slug=True
+            )
+            planned_devices.append((coord, snap, bkey, matched_by))
+        for raw_key, snap in raw_devices.items():
+            bkey = str(raw_key)
+            if bkey not in claimed_keys:
+                skipped_outcomes.append(
+                    {
+                        "backup_key": bkey,
+                        "device_slug": str(snap.get("device_slug") or ""),
+                        "unique_id": str(snap.get("unique_id") or ""),
+                        "status": "unmatched",
+                        "reason": "device_not_found",
+                    }
+                )
+    return sanitized_sys, planned_devices, skipped_outcomes
 
 
 async def async_restore_backup_bundle(
@@ -406,6 +477,7 @@ async def async_restore_backup_bundle(
     *,
     expected_system_rev: int | None = None,
     expected_device_rev: int | None = None,
+    expected_device_revs: Mapping[str, int] | None = None,
 ) -> dict[str, Any]:
     """Restore a System or Device backup bundle atomically (Phase 1 validate, Phase 2 commit)."""
     if not isinstance(bundle, dict) or bundle.get("schema") != "latter.backup.v1":
@@ -413,8 +485,11 @@ async def async_restore_backup_bundle(
 
     scope = str(bundle.get("scope") or "device")
     if scope == "system":
-        sanitized_sys, planned_devices = _validate_system_bundle_phase1(
-            bundle, coordinators
+        sanitized_sys, planned_devices, tail_outcomes = _validate_system_bundle_phase1(
+            hass,
+            bundle,
+            coordinators,
+            expected_device_revs=expected_device_revs,
         )
         if sanitized_sys is not None or expected_system_rev is not None:
             await _async_commit_system_global_config(
@@ -431,20 +506,46 @@ async def async_restore_backup_bundle(
                 bundle.get("photo_metadata"),
                 bundle.get("preset_collections"),
             )
-        restored_slugs = {coord.device_slug for coord, _snap in planned_devices}
+        restored_outcomes: list[dict[str, Any]] = []
         if len(planned_devices) > 1:
             await asyncio.gather(
                 *(
                     _async_apply_device_snapshot_to_coordinator(
-                        hass, coord, snap, preserve_slug=True
+                        hass,
+                        coord,
+                        snap,
+                        preserve_slug=True,
+                        expected_device_rev=(
+                            expected_device_revs.get(coord.subentry_id)
+                            if expected_device_revs is not None
+                            else None
+                        ),
                     )
-                    for coord, snap in planned_devices
+                    for coord, snap, _bkey, _mby in planned_devices
                 )
             )
         elif planned_devices:
-            coord, snap = planned_devices[0]
+            coord, snap, _bkey, _mby = planned_devices[0]
             await _async_apply_device_snapshot_to_coordinator(
-                hass, coord, snap, preserve_slug=True
+                hass,
+                coord,
+                snap,
+                preserve_slug=True,
+                expected_device_rev=(
+                    expected_device_revs.get(coord.subentry_id)
+                    if expected_device_revs is not None
+                    else None
+                ),
+            )
+        for coord, _snap, bkey, matched_by in planned_devices:
+            restored_outcomes.append(
+                {
+                    "subentry_id": coord.subentry_id,
+                    "device_slug": coord.device_slug,
+                    "backup_key": bkey,
+                    "matched_by": matched_by,
+                    "status": "restored",
+                }
             )
         sys_obj = get_latter_system(hass)
         if sys_obj is not None:
@@ -463,7 +564,11 @@ async def async_restore_backup_bundle(
                 )
             )
         notify_studio_subscribers(hass)
-        return {"scope": "system", "restored_devices": len(restored_slugs)}
+        return {
+            "scope": "system",
+            "restored_devices": len(restored_outcomes),
+            "per_device_outcomes": [*restored_outcomes, *tail_outcomes],
+        }
 
     dev_snap = bundle.get("device")
     if not isinstance(dev_snap, dict):
@@ -477,12 +582,12 @@ async def async_restore_backup_bundle(
     )
     async with target_coordinator.config_lock:
         if expected_device_rev is not None and int(expected_device_rev) != int(
-            getattr(target_coordinator, "device_config_rev", 0)
+            target_coordinator.prefs.device_config_rev
         ):
             raise BackupConflictError(
                 "Settings changed in another session; refreshed latest state."
             )
-        await _async_apply_device_snapshot_to_coordinator(
+        await _async_apply_device_snapshot_locked(
             hass, target_coordinator, dev_snap, preserve_slug=True
         )
     notify_studio_subscribers(hass)
@@ -490,4 +595,12 @@ async def async_restore_backup_bundle(
         "scope": "device",
         "target_device": target_coordinator.device_slug,
         "restored_devices": 1,
+        "per_device_outcomes": [
+            {
+                "subentry_id": target_coordinator.subentry_id,
+                "device_slug": target_coordinator.device_slug,
+                "status": "restored",
+                "matched_by": "target",
+            }
+        ],
     }

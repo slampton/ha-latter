@@ -23,7 +23,7 @@ from custom_components.latter.media.linking import (
 )
 from custom_components.latter.media.playback import execute_coordinator_media_command
 from custom_components.latter.services.rpc_slots import async_push_browse_slots
-from custom_components.latter.studio.payload import build_studio_state_payload
+from custom_components.latter.studio.domains.system import build_studio_state_payload
 from tests.helpers import (
     add_mock_entry,
     mock_service,
@@ -412,7 +412,7 @@ async def test_b1_b2_b4_b6_b7_shuffle_and_browse_cache(
         }
 
         # B-2: Long-press single-track Play Next inside a browsed album does NOT expand container
-        coord.browsed_container = (
+        coord.media.browsed_container = (
             "library://album/1",
             "album",
             frozenset({"library://track/10", "library://track/11"}),
@@ -587,10 +587,8 @@ async def test_ma_non_speaker_guards_across_linking_repairs_curation_and_studio(
     )
     from custom_components.latter.repairs import LinkMaPlayerRepairFlow
     from custom_components.latter.studio.commands import async_execute_studio_command
-    from custom_components.latter.studio.payload import (
-        StudioCommandError,
-        build_base_entity_catalog,
-    )
+    from custom_components.latter.studio.domains.common import StudioCommandError
+    from custom_components.latter.studio.domains.system import build_base_entity_catalog
 
     _entry, _sys_obj, coord = await setup_latter_hub(hass)
     area_reg = ar.async_get(hass)
@@ -676,8 +674,8 @@ async def test_conflicting_external_ma_player_rejected_healed_and_deduplicated(
         compatible_ma_player_entries,
     )
     from custom_components.latter.studio.commands import async_execute_studio_command
-    from custom_components.latter.studio.payload import (
-        StudioCommandError,
+    from custom_components.latter.studio.domains.common import StudioCommandError
+    from custom_components.latter.studio.domains.system import (
         build_base_entity_catalog,
         tailor_catalog_for_coordinator,
     )
@@ -832,6 +830,6 @@ async def test_conflicting_external_ma_player_rejected_healed_and_deduplicated(
             scope="device",
             coordinator=coord,
         )
-        assert coord.active_speaker == "media_player.garage_hifi"
+        assert coord.media.active_speaker == "media_player.garage_hifi"
     finally:
         clear_ma_counterpart_cache(hass)

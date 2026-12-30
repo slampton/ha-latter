@@ -14,10 +14,9 @@ from custom_components.latter.const import (
 from custom_components.latter.hub_registry import get_system_config_rev
 from custom_components.latter.protocol_specs import normalize_alarms_summary
 from custom_components.latter.studio.commands import async_execute_studio_command
-from custom_components.latter.studio.payload import (
-    StudioCommandError,
-    build_studio_state_payload,
-)
+from custom_components.latter.studio.domains.common import StudioCommandError
+from custom_components.latter.studio.domains.presence import _cmd_add_ble_device
+from custom_components.latter.studio.domains.system import build_studio_state_payload
 from custom_components.latter.studio.settings_cleaners import (
     SettingsScopeError,
     clean_device_settings,
@@ -27,11 +26,11 @@ from custom_components.latter.studio.settings_cleaners import (
 )
 from custom_components.latter.studio.state_gates import (
     HEAVY_SUBSCRIPTION_SECTIONS,
+    ActorContext,
     SectionHashGate,
     SectionTokenGate,
     SubscriptionTokenSnapshot,
 )
-from custom_components.latter.studio.system_commands import _cmd_add_ble_device
 from custom_components.latter.wallpapers.models import _MAX_CROP_ZOOM, normalize_crop
 
 
@@ -225,7 +224,7 @@ async def test_wave7_command_guards_concurrency_and_square_wallpaper_dedup(
     assert exc_ghost.value.code == "invalid_format"
 
     # 2) set_device_photo_pool rejects stale expected_config_rev with conflict
-    stale_rev = coord.device_config_rev + 99
+    stale_rev = coord.prefs.device_config_rev + 99
     with pytest.raises(StudioCommandError) as exc_conflict:
         await async_execute_studio_command(
             hass,
@@ -241,7 +240,8 @@ async def test_wave7_command_guards_concurrency_and_square_wallpaper_dedup(
         )
     assert exc_conflict.value.code == "conflict"
 
-    # 3) allow_sensitive=False rejects all admin_ui_only_commands with not_allowed
+    # 3) MCP actor rejects all admin_ui_only_commands with not_allowed
+    mcp_actor = ActorContext(origin="mcp")
     assert {"set_security_pin", "rotate_signing_key", "remove_device"} <= set(
         ADMIN_UI_ONLY_STUDIO_COMMANDS
     )
@@ -256,7 +256,7 @@ async def test_wave7_command_guards_concurrency_and_square_wallpaper_dedup(
                 sensitive_cmd,
                 payload,
                 scope="system",
-                allow_sensitive=False,
+                actor=mcp_actor,
             )
         assert exc_sens.value.code == "not_allowed"
 
@@ -266,7 +266,7 @@ async def test_wave7_command_guards_concurrency_and_square_wallpaper_dedup(
         "save_system_config",
         {"config": {CONF_WEATHER_ENTITY: ""}},
         scope="system",
-        allow_sensitive=False,
+        actor=mcp_actor,
     )
     assert sys_extra["system_config_rev"] == get_system_config_rev(hass)
 
@@ -277,17 +277,17 @@ async def test_wave7_command_guards_concurrency_and_square_wallpaper_dedup(
             "target": "wallpaper",
             "mode": "single",
             "source_id": "preset:ocean_waves",
-            "expected_config_rev": coord.device_config_rev,
+            "expected_config_rev": coord.prefs.device_config_rev,
         },
         scope="device",
         coordinator=coord,
-        allow_sensitive=False,
+        actor=mcp_actor,
     )
     assert dev_extra["system_config_rev"] == get_system_config_rev(hass)
-    assert dev_extra["device_config_rev"] == coord.device_config_rev
+    assert dev_extra["device_config_rev"] == coord.prefs.device_config_rev
 
     # 5) Square display omits full wallpaper catalogs in favor of compact previews & library counts
-    coord._runtime.hello_manifest = {"v": 1, "w": 720, "h": 720, "shape": "square"}
+    coord.runtime.hello_manifest = {"v": 1, "w": 720, "h": 720, "shape": "square"}
     sq_payload = build_studio_state_payload(hass, coord, include_catalog=False)
     assert "system_wallpapers" not in sq_payload
     assert "wallpapers" not in sq_payload

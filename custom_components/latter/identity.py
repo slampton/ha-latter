@@ -9,24 +9,19 @@ from typing import Any, Final
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import (
-    area_registry as ar,
     device_registry as dr,
     entity_registry as er,
 )
 
-from .config_defaults import compute_hardware_defaults
 from .const import (
-    CONF_DEVICE_GROUP,
     CONF_ESPHOME_DEVICE_ID,
     CONF_IGNORED_DISCOVERED_DEVICES,
-    DEFAULT_DEVICE_GROUP,
     DEFAULT_DISPLAY_SHAPE,
     DOMAIN,
     SUBENTRY_DEVICE,
     normalize_device_slug,
 )
 from .hub_registry import peek_domain_data, peek_global_config
-from .protocol_specs import humanize_device_model_label
 
 _DEFAULT_DISPLAY_DIM: Final = 480
 _DEFAULT_ALIGNED_DIM: Final = 480
@@ -198,7 +193,11 @@ def manifest_supports_hw_jpeg(manifest: Mapping[str, Any]) -> bool:
 
 LATTER_CONTRACT_ACTION_SUFFIXES: Final[tuple[str, ...]] = (
     "_latter_push_v1",
+    "_latter_set_slots",
+    "_latter_ping",
+    "_latter_device_command",
 )
+_LATTER_PROJECT_PREFIX: Final = "latter."
 
 
 def _esphome_entry_for_device(
@@ -327,10 +326,21 @@ def find_device_entity_by_suffix(
     return None
 
 
+def _esphome_project_name_for_device(
+    hass: HomeAssistant, device: dr.DeviceEntry
+) -> str:
+    ce = _esphome_entry_for_device(hass, device)
+    if ce is None:
+        return ""
+    runtime_data = getattr(ce, "runtime_data", None)
+    dev_info = getattr(runtime_data, "device_info", None)
+    return str(getattr(dev_info, "project_name", "") or "").strip().lower()
+
+
 def is_latter_compatible_esphome_device(
     hass: HomeAssistant, device: dr.DeviceEntry
 ) -> bool:
-    """Return True ONLY if the ESPHome device implements the Latter API contract or runs Latter firmware."""
+    """Return True ONLY if the ESPHome device exposes Latter contract services, a `device_hello` manifest, or `latter.*` project signature."""
     node = esphome_node_name(hass, device)
     if node:
         esphome_services = hass.services.async_services_for_domain("esphome")
@@ -340,8 +350,14 @@ def is_latter_compatible_esphome_device(
         ):
             return True
 
-    model_str = f"{device.model or ''} {device.sw_version or ''}".lower()
-    return "latter" in model_str
+    if peek_unbound_hello_manifest(hass, device.id):
+        return True
+
+    if _esphome_project_name_for_device(hass, device).startswith(_LATTER_PROJECT_PREFIX):
+        return True
+
+    sw_ver = str(device.sw_version or "").strip().lower()
+    return _LATTER_PROJECT_PREFIX in sw_ver
 
 
 def find_esphome_device_by_mac(
@@ -427,10 +443,10 @@ def get_ignored_discovered_device_ids(hass: HomeAssistant) -> set[str]:
     return {str(x).strip() for x in raw_list if str(x or "").strip()}
 
 
-def get_discovered_latter_devices(
+def iter_unbound_latter_devices(
     hass: HomeAssistant, *, only_ignored: bool = False
-) -> list[dict[str, Any]]:
-    """Return unbound ESPHome devices running Latter firmware ready for Studio adoption (or ignored)."""
+) -> list[dr.DeviceEntry]:
+    """Return unbound Latter-compatible ESPHome `DeviceEntry` objects sorted deterministically by name."""
     configured_ids: set[str] = set()
     configured_uids: set[str] = set()
     for entry in hass.config_entries.async_entries(DOMAIN):
@@ -444,7 +460,6 @@ def get_discovered_latter_devices(
                 configured_uids.add(str(sub.unique_id))
 
     ignored_ids = get_ignored_discovered_device_ids(hass)
-    area_reg = ar.async_get(hass)
     candidates = [
         dev
         for dev in iter_devices(dr.async_get(hass))
@@ -455,30 +470,4 @@ def get_discovered_latter_devices(
         and is_latter_compatible_esphome_device(hass, dev)
     ]
     candidates.sort(key=lambda d: str(d.name_by_user or d.name or d.id).lower())
-
-    out: list[dict[str, Any]] = []
-    for dev in candidates:
-        manifest = peek_unbound_hello_manifest(hass, dev.id)
-        esp_area_id = str(dev.area_id or "").strip()
-        hw_defs = compute_hardware_defaults(
-            manifest,
-            esp_area_id=esp_area_id,
-        )
-        raw_model = str(dev.model or "").strip()
-        model_label = humanize_device_model_label(
-            raw_model, manifest, fallback="Latter ESPHome Device"
-        )
-        area_obj = area_reg.async_get_area(esp_area_id) if esp_area_id else None
-        out.append(
-            {
-                "esphome_device_id": dev.id,
-                "node_name": esphome_node_name(hass, dev),
-                "title": device_title(dev),
-                "model_label": model_label,
-                "area_name": area_obj.name if area_obj else "",
-                "default_group": str(
-                    hw_defs.get(CONF_DEVICE_GROUP) or DEFAULT_DEVICE_GROUP
-                ),
-            }
-        )
-    return out
+    return candidates

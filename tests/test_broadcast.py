@@ -176,8 +176,8 @@ async def test_broadcast_delivery_excludes_caller_and_bedtime_displays(
 
     # Home Hub catalog packs custom broadcast phrases at field index 10 and device_runtime_config enables 'intercom'
     caller.invalidate_domains("device_runtime_config", "home_hub_catalog")
-    _rc_st, rc_attrs = caller.get_device_runtime_config_payload()
-    _st, attrs = caller.get_home_hub_catalog_payload()
+    _rc_st, rc_attrs = caller.domain_cache.get_device_runtime_config_payload()
+    _st, attrs = caller.domain_cache.get_home_hub_catalog_payload()
     assert "intercom" in rc_attrs["home_categories"].split(",")
     assert json.loads(attrs["frames"][0])["d"]["broadcast_phrases"] == [
         "Dinner is ready",
@@ -244,7 +244,7 @@ async def test_broadcast_delivery_excludes_caller_and_bedtime_displays(
         },
     )
     assert conn.errors == []
-    assert caller.effective_broadcast_speakers == ["media_player.kitchen_sonos"]
+    assert caller.prefs.effective_broadcast_speakers == ["media_player.kitchen_sonos"]
 
     res_subset = await hass.services.async_call(
         DOMAIN,

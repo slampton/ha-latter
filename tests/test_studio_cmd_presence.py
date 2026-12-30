@@ -12,7 +12,7 @@ from pytest_homeassistant.common import async_fire_time_changed
 
 from custom_components.latter.const import CONF_SECURITY_PIN_HASH, STUDIO_REV
 from custom_components.latter.presence.ble_fabric import get_ble_fabric
-from custom_components.latter.studio.payload import log_studio_event
+from custom_components.latter.studio.domains.common import log_studio_event
 from tests.helpers import (
     call_ws,
     ensure_area,
@@ -89,9 +89,9 @@ async def test_studio_logs_gating_and_ble_survey_delta_stream(
     )
     assert 12 in conn.subscriptions
     fabric = get_ble_fabric(hass)
-    assert coord._ble_tracker is not None
+    assert coord.presence.ble_tracker is not None
     conn.messages.clear()
-    fabric.emit_survey_delta(coord._ble_tracker)
+    fabric.emit_survey_delta(coord.presence.ble_tracker)
     assert conn.messages == []
     async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=0.5))
     await hass.async_block_till_done()
@@ -112,7 +112,7 @@ async def test_studio_logs_gating_and_ble_survey_delta_stream(
     # Unsubscribe cleans up listeners
     conn.subscriptions.pop(12)()
     conn.messages.clear()
-    fabric.emit_survey_delta(coord._ble_tracker)
+    fabric.emit_survey_delta(coord.presence.ble_tracker)
     async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=1))
     await hass.async_block_till_done()
     assert conn.messages == []
@@ -264,7 +264,7 @@ async def test_studio_commands_security_pin_secrecy_and_presence_calibration(
         assert caps["grid_rows"] == coord.grid_rows
 
         # Coordinator Protocol v1 shortcuts frame emits compact JSON shortcut records + pinned_page_titles
-        _sc_rev, sc_frames = coord.get_shortcuts_payload()
+        _sc_rev, sc_frames = coord.domain_cache.get_shortcuts_payload()
         sc_d = json.loads(sc_frames[0])["d"]
         assert len(sc_d) == 6
         dock_wire = sc_d["dock_items"]
@@ -354,7 +354,7 @@ async def test_studio_commands_security_pin_secrecy_and_presence_calibration(
             },
             studio_rev=STUDIO_REV,
         )
-        _sc_rev2, sc_frames2 = coord.get_shortcuts_payload()
+        _sc_rev2, sc_frames2 = coord.domain_cache.get_shortcuts_payload()
         pinned_wire2 = json.loads(sc_frames2[0])["d"]["pinned_items"]
         assert pinned_wire2[0] == {
             "k": "page",
@@ -478,8 +478,8 @@ async def test_studio_commands_security_pin_secrecy_and_presence_calibration(
             "button.pocket_actions_restart_device",
         }
 
-        assert coord._ble_tracker is not None
-        coord._ble_tracker.ingest_proxy_observation(
+        assert coord.presence.ble_tracker is not None
+        coord.presence.ble_tracker.ingest_proxy_observation(
             "AA:BB:CC:00:00:11", -56, time.monotonic(), "Living Room Proxy"
         )
         st_offset = await _sys_cmd(
@@ -565,7 +565,7 @@ async def test_studio_commands_security_pin_secrecy_and_presence_calibration(
             "save_device_config",
             {"config": {"device_remote_group": "group:living_tv"}},
         )
-        assert coord.device_remote_group == "group:living_tv"
+        assert coord.prefs.device_remote_group == "group:living_tv"
         assert rg_saved["config"]["device_remote_group"] == "group:living_tv"
 
         # Unknown remote group in save_device_config and retired set_device_remote_group must fail
@@ -671,7 +671,7 @@ async def test_proto_subscribe_diet_and_optimistic_concurrency(
     # Without `survey_subentry_id`, BLE survey deltas are NOT streamed on this subscription
     fabric = get_ble_fabric(hass)
     conn.messages.clear()
-    fabric.emit_survey_delta(coord._ble_tracker)
+    fabric.emit_survey_delta(coord.presence.ble_tracker)
     assert [
         m for m in conn.messages if m["event"].get("type") == "ble_survey_delta"
     ] == []
@@ -714,15 +714,15 @@ async def test_proto_subscribe_diet_and_optimistic_concurrency(
     assert conn.messages == []
 
     # Timestamp-based `LatterTimerEndsSensor` updates timer state cleanly with NO 1 Hz `_unsub_timer_tick` loop!
-    coord.handle_timer_alarm_state(
+    coord.prefs.handle_timer_alarm_state(
         timer_running=True,
         timer_paused=False,
         remaining_sec=45,
         ringing=False,
     )
     await hass.async_block_till_done()
-    assert coord.timer_running is True
-    assert bool(coord.timer_ends_at_utc)
+    assert coord.prefs.timer_running is True
+    assert bool(coord.prefs.timer_ends_at_utc)
     assert getattr(coord, "_unsub_timer_tick", None) is None
     conn.messages.clear()
     async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=2))
@@ -732,7 +732,7 @@ async def test_proto_subscribe_diet_and_optimistic_concurrency(
     async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=5))
     await hass.async_block_till_done()
     assert conn.messages == []
-    coord.handle_timer_alarm_state(
+    coord.prefs.handle_timer_alarm_state(
         timer_running=False,
         timer_paused=False,
         remaining_sec=0,
@@ -755,8 +755,8 @@ async def test_proto_subscribe_diet_and_optimistic_concurrency(
     )
     conn_survey.messages.clear()
     # Foreign tracker delta is ignored (even after timer window)
-    assert tag_coord._ble_tracker is not None
-    fabric.emit_survey_delta(tag_coord._ble_tracker)
+    assert tag_coord.presence.ble_tracker is not None
+    fabric.emit_survey_delta(tag_coord.presence.ble_tracker)
     async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=0.5))
     await hass.async_block_till_done()
     assert [
@@ -765,8 +765,8 @@ async def test_proto_subscribe_diet_and_optimistic_concurrency(
 
     # Rapid burst does zero pre-coalesce work and emits a single compact `ble_survey_delta` after 250 ms
     conn_survey.messages.clear()
-    fabric.emit_survey_delta(coord._ble_tracker)
-    fabric.emit_survey_delta(coord._ble_tracker)
+    fabric.emit_survey_delta(coord.presence.ble_tracker)
+    fabric.emit_survey_delta(coord.presence.ble_tracker)
     assert conn_survey.messages == []
     async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=0.5))
     await hass.async_block_till_done()
@@ -929,8 +929,8 @@ async def test_copy_pinned_from_device_and_custom_hex_accent(
         studio_rev=STUDIO_REV,
     )
     assert not conn.errors
-    assert src.pinned_items[0]["accent"] == "#38BDF8"
-    assert src.pinned_items[1]["accent"] == "#FF5500"
+    assert src.prefs.pinned_items[0]["accent"] == "#38BDF8"
+    assert src.prefs.pinned_items[1]["accent"] == "#FF5500"
 
     # Error guards: empty source, self, unknown, BLE tag source, BLE tag target, stale rev
     for mid, sub_id, payload, expected_err in (
@@ -944,7 +944,7 @@ async def test_copy_pinned_from_device_and_custom_hex_accent(
             dst.subentry_id,
             {
                 "source_subentry_id": src.subentry_id,
-                "expected_config_rev": dst.device_config_rev + 99,
+                "expected_config_rev": dst.prefs.device_config_rev + 99,
             },
             "conflict",
         ),
@@ -964,7 +964,7 @@ async def test_copy_pinned_from_device_and_custom_hex_accent(
 
     # Success: deep-copy pinned_items + pinned_page_titles from src -> dst
     conn.errors.clear()
-    prev_dst_rev = dst.device_config_rev
+    prev_dst_rev = dst.prefs.device_config_rev
     await call_ws(
         hass,
         conn,
@@ -981,9 +981,9 @@ async def test_copy_pinned_from_device_and_custom_hex_accent(
     assert not conn.errors
     res_payload = conn.results[-1][1]
     assert res_payload["device_config_rev"] == prev_dst_rev + 1
-    assert dst.pinned_items == src.pinned_items
-    assert dst.pinned_page_titles == {"0": "Main", "1": "More"}
-    assert dst.pinned_items is not src.pinned_items
-    assert dst.pinned_items[0] is not src.pinned_items[0]
+    assert dst.prefs.pinned_items == src.prefs.pinned_items
+    assert dst.prefs.pinned_page_titles == {"0": "Main", "1": "More"}
+    assert dst.prefs.pinned_items is not src.prefs.pinned_items
+    assert dst.prefs.pinned_items[0] is not src.prefs.pinned_items[0]
 
     assert await hass.config_entries.async_unload(entry.entry_id) is True

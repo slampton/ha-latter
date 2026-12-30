@@ -17,9 +17,10 @@ from PIL import Image, ImageDraw, ImageFont, ImageOps
 
 from ..hub_registry import get_domain_data
 from ..media_cache import (
-    TRANSCODE_SEMAPHORE,
+    ImageCacheStore,
+    MediaBudgetManager,
+    build_circular_mask_surfaces,
     flatten_image_to_rgb,
-    get_circular_mask_surfaces,
     validate_pil_image_dimensions,
 )
 
@@ -349,6 +350,8 @@ def transcode_camera_frame(
     fast_live: bool = True,
     quality: int | None = None,
     exact_size: tuple[int, int] | None = None,
+    budget: MediaBudgetManager | None = None,
+    image_cache: ImageCacheStore | None = None,
 ) -> bytes:
     """Decode `raw_bytes`, frame to 16px-aligned dimensions, and encode Baseline 4:2:0 JPEG."""
     target_w = align16(max_w)
@@ -356,7 +359,8 @@ def transcode_camera_frame(
     fit_mode = normalize_fit_mode(fit)
     rot_deg = normalize_rotation(rot)
 
-    with TRANSCODE_SEMAPHORE, Image.open(io.BytesIO(raw_bytes)) as img:
+    gate = budget.acquire_pillow_sync() if budget is not None else contextlib.nullcontext()
+    with gate, Image.open(io.BytesIO(raw_bytes)) as img:
         validate_pil_image_dimensions(img)
         orig_w, orig_h = img.size
         eff_dims = (orig_h, orig_w) if rot_deg in (_ROT_90, _ROT_270) else (orig_w, orig_h)
@@ -378,7 +382,9 @@ def transcode_camera_frame(
                 centering=(0.5, 0.5),
             )
             if circular_mask:
-                mask, black_bg = get_circular_mask_surfaces(target_w, target_h)
+                mask, black_bg = build_circular_mask_surfaces(
+                    target_w, target_h, image_cache=image_cache
+                )
                 framed = Image.composite(framed, black_bg, mask)
         else:
             framed = _frame_contain_image(
@@ -617,6 +623,7 @@ def compose_grid_frame(
     fit: str = "contain",
     quality: int = 72,
     exact_sizes: Sequence[tuple[int, int] | None] | None = None,
+    budget: MediaBudgetManager | None = None,
 ) -> bytes:
     """Composite up to 4 camera frames into one 16px-aligned 2x2 Baseline 4:2:0 JPEG."""
     out_w = align16(width)
@@ -637,7 +644,8 @@ def compose_grid_frame(
     )
 
     out = io.BytesIO()
-    with TRANSCODE_SEMAPHORE:
+    gate = budget.acquire_pillow_sync() if budget is not None else contextlib.nullcontext()
+    with gate:
         for idx in range(_GRID_QUADRANTS):
             qx, qy = offsets[idx]
             raw = frames[idx] if idx < len(frames) else None

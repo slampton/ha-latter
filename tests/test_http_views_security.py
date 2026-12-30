@@ -380,7 +380,7 @@ async def test_wallpaper_upload_rbac_limits_and_proxy_views(
         },
         mark_applied=True,
     )
-    with patch.object(coord, "bind_wallpaper_cycle_timer") as rebind_spy:
+    with patch.object(coord.visuals, "bind_wallpaper_cycle_timer") as rebind_spy:
         r_200_uncat = await upload_view.post(
             _MultipartRequest(
                 is_admin=True,
@@ -394,7 +394,7 @@ async def test_wallpaper_upload_rbac_limits_and_proxy_views(
     assert rebind_spy.call_count == 1
 
     # Proxy serves the uploaded wallpaper & hits LRU cache on second request
-    dev_sig = coord.sign_payload_resource(
+    dev_sig = coord.transport.sign_payload_resource(
         f"wallpaper:{uploaded_src}|466|466|circle|wallpaper"
     )
     r_wp_miss = await wp_view.get(
@@ -416,7 +416,7 @@ async def test_wallpaper_upload_rbac_limits_and_proxy_views(
     assert r_wp_hit.headers["X-Latter-Cache"] == "HIT"
 
     # Screensaver mode (darken=1.0) serves brighter pixels than wallpaper mode (darken=0.78)
-    ss_sig = coord.sign_payload_resource(
+    ss_sig = coord.transport.sign_payload_resource(
         f"wallpaper:{uploaded_src}|466|466|square|screensaver"
     )
     r_ss = await wp_view.get(
@@ -433,7 +433,7 @@ async def test_wallpaper_upload_rbac_limits_and_proxy_views(
         assert sum(im_ss.getpixel((233, 233))) > sum(im_wp.getpixel((233, 233)))
 
     # Studio original mode & separate thumbnail LRU cache
-    orig_sig = coord.sign_payload_resource(
+    orig_sig = coord.transport.sign_payload_resource(
         f"wallpaper:{uploaded_src}|1200|1200|square|original"
     )
     r_orig = await wp_view.get(
@@ -495,7 +495,7 @@ async def test_wallpaper_upload_rbac_limits_and_proxy_views(
             "wallpaper_source": uploaded_src,
         }
     )
-    coord._runtime.hello_manifest = {
+    coord.runtime.hello_manifest = {
         "v": 2,
         "contract": 1,
         "w": 720,
@@ -505,7 +505,7 @@ async def test_wallpaper_upload_rbac_limits_and_proxy_views(
     }
     assert coord.art_dimensions == (720, 720)
     assert coord.wallpaper_dimensions == (720, 720)
-    wp_720_url = coord.build_wallpaper_url()
+    wp_720_url = coord.visuals.build_wallpaper_url()
     assert "w=720&h=720&shape=square&mode=wallpaper" in wp_720_url
     r_wp_720 = await wp_view.get(_make_get_request(wp_720_url), coord.device_slug)
     assert r_wp_720.status == 200
@@ -523,7 +523,7 @@ async def test_wallpaper_upload_rbac_limits_and_proxy_views(
         assert img_720_def.size == (720, 720)
 
     # 1280x800 landscape tablet manifest gets square 800x800 album art and 1280x800 wallpaper
-    coord._runtime.hello_manifest = {
+    coord.runtime.hello_manifest = {
         "v": 2,
         "contract": 1,
         "w": 1280,
@@ -535,7 +535,7 @@ async def test_wallpaper_upload_rbac_limits_and_proxy_views(
     assert coord.display_shape == "square"
     assert coord.art_dimensions == (800, 800)
     assert coord.wallpaper_dimensions == (1280, 800)
-    wp_1280_url = coord.build_wallpaper_url()
+    wp_1280_url = coord.visuals.build_wallpaper_url()
     assert "w=1280&h=800&shape=square&mode=wallpaper" in wp_1280_url
     r_wp_1280 = await wp_view.get(_make_get_request(wp_1280_url), coord.device_slug)
     assert r_wp_1280.status == 200
@@ -544,18 +544,18 @@ async def test_wallpaper_upload_rbac_limits_and_proxy_views(
 
     # 320x480 portrait Remote gets square 320x320 album art and 320x480 wallpaper;
     # 1024x600 stays native; 1920x1200 and 1920x1920 scale proportionally down to WALLPAPER_MAX_DIM=1280
-    coord._runtime.hello_manifest = {
+    coord.runtime.hello_manifest = {
         "v": 2, "contract": 1, "w": 320, "h": 480, "shape": "rect", "art_edge": 320, "display": 1
     }
     assert coord.art_dimensions == (320, 320)
     assert coord.wallpaper_dimensions == (320, 480)
-    coord._runtime.hello_manifest = {"v": 2, "contract": 1, "w": 1024, "h": 600, "shape": "rect", "display": 1}
+    coord.runtime.hello_manifest = {"v": 2, "contract": 1, "w": 1024, "h": 600, "shape": "rect", "display": 1}
     assert coord.art_dimensions == (600, 600)
     assert coord.wallpaper_dimensions == (1024, 600)
-    coord._runtime.hello_manifest = {"v": 2, "contract": 1, "w": 1920, "h": 1200, "shape": "rect", "display": 1}
+    coord.runtime.hello_manifest = {"v": 2, "contract": 1, "w": 1920, "h": 1200, "shape": "rect", "display": 1}
     assert coord.art_dimensions == (800, 800)
     assert coord.wallpaper_dimensions == (1280, 800)
-    coord._runtime.hello_manifest = {"v": 2, "contract": 1, "w": 1920, "h": 1920, "shape": "square", "display": 1}
+    coord.runtime.hello_manifest = {"v": 2, "contract": 1, "w": 1920, "h": 1920, "shape": "square", "display": 1}
     assert coord.art_dimensions == (1280, 1280)
     assert coord.wallpaper_dimensions == (1280, 1280)
 
@@ -576,10 +576,10 @@ async def test_artwork_camera_map_and_brand_icon_views(
 
     # 1) Artwork Transcoder View: SSRF block, 8 MB cap, valid transcode + LRU hit
     art_view = LatterArtworkTranscoderView(hass)
-    art_sig = coord.sign_payload_resource("artwork|466|466|square")
+    art_sig = coord.transport.sign_payload_resource("artwork|466|466|square")
 
     # External HTTP/HTTPS artwork URL blocked (403 — Zero-WAN local-only artwork)
-    hass.states.async_set(coord.active_speaker, "playing", {"entity_picture": "http://93.184.216.34/cover.jpg"})
+    hass.states.async_set(coord.media.active_speaker, "playing", {"entity_picture": "http://93.184.216.34/cover.jpg"})
     r_ssrf = await art_view.get(
         _make_get_request(f"/api/latter/artwork/{coord.device_slug}?w=466&h=466&sig={art_sig}"),
         coord.device_slug,
@@ -588,7 +588,7 @@ async def test_artwork_camera_map_and_brand_icon_views(
 
     # > 8 MB local HA proxy image rejected (413)
     hass.states.async_set(
-        coord.active_speaker,
+        coord.media.active_speaker,
         "playing",
         {"entity_picture": "/api/media_player_proxy/media_player.pocket_assistant_music?token=huge"},
     )
@@ -607,7 +607,7 @@ async def test_artwork_camera_map_and_brand_icon_views(
     valid_jpeg = _make_jpeg_bytes(100, 100)
     seen_art_kwargs: list[dict[str, Any]] = []
     hass.states.async_set(
-        coord.active_speaker,
+        coord.media.active_speaker,
         "playing",
         {
             "entity_picture": "/api/media_player_proxy/media_player.pocket_assistant_music?token=ok1"
@@ -647,7 +647,7 @@ async def test_artwork_camera_map_and_brand_icon_views(
     assert r_art_hit.headers["X-Latter-Cache"] == "HIT"
 
     # 1280x800 signed artwork proxy URL passes HMAC validation (`_DEFAULT_MAX_DIM = 1920`, no 1200px clamp 403)
-    art_1280_sig = coord.sign_payload_resource("artwork|1280|800|square")
+    art_1280_sig = coord.transport.sign_payload_resource("artwork|1280|800|square")
     r_art_1280 = await art_view.get(
         _make_get_request(
             f"/api/latter/artwork/{coord.device_slug}?w=1280&h=800&sig={art_1280_sig}"
@@ -663,7 +663,7 @@ async def test_artwork_camera_map_and_brand_icon_views(
     get_global_config(hass)[CONF_CAMERA_ENTITIES] = ["camera.porch"]
     hass.states.async_set("camera.porch", "streaming", {"friendly_name": "Porch"})
 
-    unlisted_sig = coord.sign_payload_resource("camera:camera.hidden|466|466|circle")
+    unlisted_sig = coord.transport.sign_payload_resource("camera:camera.hidden|466|466|circle")
     r_unlisted = await cam_view.get(
         _make_get_request(
             f"/api/latter/camera/{coord.device_slug}?entity_id=camera.hidden&w=466&h=466&shape=circle&sig={unlisted_sig}"
@@ -672,7 +672,7 @@ async def test_artwork_camera_map_and_brand_icon_views(
     )
     assert r_unlisted.status == 404
 
-    cam_sig = coord.sign_payload_resource("camera:camera.porch|466|466|circle")
+    cam_sig = coord.transport.sign_payload_resource("camera:camera.porch|466|466|circle")
     r_bad_rot = await cam_view.get(
         _make_get_request(
             f"/api/latter/camera/{coord.device_slug}?entity_id=camera.porch&w=466&h=466&shape=circle&rot=45&sig={cam_sig}"
@@ -694,7 +694,7 @@ async def test_artwork_camera_map_and_brand_icon_views(
     # 3) Protocol-relative //evil.example.com artwork path is also blocked (403)
     assert seen_art_kwargs and seen_art_kwargs[0].get("allow_redirects") is False
     hass.states.async_set(
-        coord.active_speaker,
+        coord.media.active_speaker,
         "playing",
         {"entity_picture": "//evil.example.com/cover.jpg"},
     )
@@ -709,7 +709,7 @@ async def test_artwork_camera_map_and_brand_icon_views(
     # 4) Camera Stream & 2x2 Grid Views: signed allow-list, bad sig, unauthorized camera rejection
     stream_view = LatterCameraStreamView(hass)
     grid_view = LatterCameraGridView(hass)
-    stream_url = coord.build_camera_stream_url()
+    stream_url = coord.transport.build_camera_stream_url()
     assert "/api/latter/camera_stream/" in stream_url
     stream_sig = parse_qs(urlsplit(stream_url).query)["sig"][0]
 
@@ -775,7 +775,7 @@ async def test_real_aiohttp_client_http_views_end_to_end(
     assert resp_forbid.status == 403
 
     # Valid HMAC-signed wallpaper request returns 200 Baseline JPEG over real HTTP GET
-    wp_url = coord._url_signer.build_wallpaper_url(
+    wp_url = coord.transport.url_signer.build_wallpaper_url(
         coord.device_slug,
         "preset:forest_mountains",
         466,
@@ -846,11 +846,11 @@ async def test_adversarial_cross_device_replay_query_tamper_and_upload_unauth(
     grid_view = LatterCameraGridView(hass)
     audio_view = LatterCameraAudioStreamView(hass)
 
-    sig_wp_a = coord_a.sign_payload_resource("wallpaper:preset:forest_mountains|466|466|circle|wallpaper")
-    sig_art_a = coord_a.sign_payload_resource("artwork|466|466|square")
-    sig_cam_a = coord_a.sign_payload_resource("camera:camera.porch|466|466|circle")
-    sig_stream_a = parse_qs(urlsplit(coord_a.build_camera_stream_url()).query)["sig"][0]
-    sig_aud_a = coord_a.sign_on_demand_resource("camera_audio:camera.porch|strong|flac")
+    sig_wp_a = coord_a.transport.sign_payload_resource("wallpaper:preset:forest_mountains|466|466|circle|wallpaper")
+    sig_art_a = coord_a.transport.sign_payload_resource("artwork|466|466|square")
+    sig_cam_a = coord_a.transport.sign_payload_resource("camera:camera.porch|466|466|circle")
+    sig_stream_a = parse_qs(urlsplit(coord_a.transport.build_camera_stream_url()).query)["sig"][0]
+    sig_aud_a = coord_a.transport.sign_on_demand_resource("camera_audio:camera.porch|strong|flac")
 
     assert (await wp_view.get(_make_get_request(f"/api/latter/wallpaper/{coord_b.device_slug}?src=preset:forest_mountains&w=466&h=466&shape=circle&mode=wallpaper&sig={sig_wp_a}"), coord_b.device_slug)).status == 403
     assert (await art_view.get(_make_get_request(f"/api/latter/artwork/{coord_b.device_slug}?w=466&h=466&shape=square&sig={sig_art_a}"), coord_b.device_slug)).status == 403

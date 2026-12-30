@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
+import contextlib
+from contextvars import ContextVar
 from datetime import UTC, date, datetime, timedelta
 import hashlib
 import json
@@ -115,7 +117,42 @@ _DOMAIN_FIELD_COUNTS: Final[dict[str, int]] = {
 }
 
 _LOGGER = logging.getLogger(__name__)
-_PROTO_TRUNCATION_COUNTS: dict[str, int] = {}
+
+
+class ProtoTruncationTracker:
+    """Site-scoped counter for clipped Protocol v1 records (zero process-global state)."""
+
+    __slots__ = ("_counts",)
+
+    def __init__(self) -> None:
+        """Initialize an empty Protocol v1 truncation tracker."""
+        self._counts: dict[str, int] = {}
+
+    def record(self, context: str, dropped_count: int = 1) -> None:
+        """Record clipped Protocol v1 records and emit a deduplicated first-occurrence warning."""
+        dropped = max(1, int(dropped_count))
+        key = str(context or "proto_records").strip() or "proto_records"
+        prev = self._counts.get(key, 0)
+        self._counts[key] = prev + dropped
+        if prev == 0:
+            _LOGGER.warning(
+                "Protocol v1 cap clipped %d record(s) in %s (further clips counted in Diagnostics)",
+                dropped,
+                key,
+            )
+
+    def stats(self) -> dict[str, int]:
+        """Return non-zero Protocol v1 record truncation counts keyed by domain/field context."""
+        return {k: v for k, v in sorted(self._counts.items()) if v > 0}
+
+    def reset(self) -> None:
+        """Clear accumulated Protocol v1 truncation counters."""
+        self._counts.clear()
+
+
+_ACTIVE_TRUNCATION_TRACKER: ContextVar[ProtoTruncationTracker | None] = ContextVar(
+    "latter_proto_truncation_tracker", default=None
+)
 
 _ASCII_CTRL_TRANS: Final[dict[int, str]] = {
     **{c: " " for c in range(_CTRL_MAX_ORD + 1)},
@@ -123,28 +160,57 @@ _ASCII_CTRL_TRANS: Final[dict[int, str]] = {
 }
 
 
-def record_proto_truncation(context: str, dropped_count: int = 1) -> None:
-    """Record clipped Protocol v1 records and emit a deduplicated first-occurrence warning."""
-    dropped = max(1, int(dropped_count))
-    key = str(context or "proto_records").strip() or "proto_records"
-    prev = _PROTO_TRUNCATION_COUNTS.get(key, 0)
-    _PROTO_TRUNCATION_COUNTS[key] = prev + dropped
-    if prev == 0:
-        _LOGGER.warning(
-            "Protocol v1 cap clipped %d record(s) in %s (further clips counted in Diagnostics)",
-            dropped,
-            key,
-        )
+@contextlib.contextmanager
+def bind_proto_truncation_tracker(
+    tracker: ProtoTruncationTracker,
+) -> Iterator[ProtoTruncationTracker]:
+    """Bind `tracker` as the active Protocol v1 truncation sink for the current context."""
+    token = _ACTIVE_TRUNCATION_TRACKER.set(tracker)
+    try:
+        yield tracker
+    finally:
+        _ACTIVE_TRUNCATION_TRACKER.reset(token)
 
 
-def get_proto_truncation_stats() -> dict[str, int]:
-    """Return non-zero Protocol v1 record truncation counts keyed by domain/field context."""
-    return {k: v for k, v in sorted(_PROTO_TRUNCATION_COUNTS.items()) if v > 0}
+def _current_truncation_tracker() -> ProtoTruncationTracker:
+    tracker = _ACTIVE_TRUNCATION_TRACKER.get()
+    if tracker is None:
+        tracker = ProtoTruncationTracker()
+        _ACTIVE_TRUNCATION_TRACKER.set(tracker)
+    return tracker
 
 
-def reset_proto_truncation_stats() -> None:
-    """Clear accumulated Protocol v1 truncation counters (used by tests)."""
-    _PROTO_TRUNCATION_COUNTS.clear()
+def record_proto_truncation(
+    context: str,
+    dropped_count: int = 1,
+    *,
+    tracker: ProtoTruncationTracker | None = None,
+) -> None:
+    """Record clipped Protocol v1 records onto `tracker` (or the context-bound tracker)."""
+    target = tracker if tracker is not None else _current_truncation_tracker()
+    target.record(context, dropped_count)
+
+
+def get_proto_truncation_stats(
+    *, tracker: ProtoTruncationTracker | None = None
+) -> dict[str, int]:
+    """Return non-zero Protocol v1 record truncation counts from `tracker` (or current context)."""
+    target = tracker if tracker is not None else _ACTIVE_TRUNCATION_TRACKER.get()
+    return target.stats() if target is not None else {}
+
+
+def reset_proto_truncation_stats(
+    *, tracker: ProtoTruncationTracker | None = None
+) -> None:
+    """Clear accumulated Protocol v1 truncation counters on `tracker` (or current context)."""
+    if tracker is not None:
+        tracker.reset()
+        return
+    existing = _ACTIVE_TRUNCATION_TRACKER.get()
+    if existing is not None:
+        existing.reset()
+    else:
+        _ACTIVE_TRUNCATION_TRACKER.set(ProtoTruncationTracker())
 
 
 def encode_proto_json(obj: Any) -> str:

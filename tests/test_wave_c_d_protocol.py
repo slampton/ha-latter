@@ -136,8 +136,8 @@ async def test_multi_panel_alarms_studio_backup_repairs_and_per_panel_pin(
 
         # Catalog & Live frames pack both panels in lockstep order
         coord.invalidate_domains("home_hub_catalog", "home_hub_live")
-        _, cat_attrs = coord.get_home_hub_catalog_payload()
-        _, live_attrs = coord.get_home_hub_live_payload()
+        _, cat_attrs = coord.domain_cache.get_home_hub_catalog_payload()
+        _, live_attrs = coord.domain_cache.get_home_hub_live_payload()
         cat_d = json.loads(cat_attrs["frames"][0])["d"]
         live_d = json.loads(live_attrs["payload"])["d"]
         assert len(cat_attrs["alarms"]) == 2
@@ -148,8 +148,8 @@ async def test_multi_panel_alarms_studio_backup_repairs_and_per_panel_pin(
 
         # Per-panel PIN dispatch: panel 1 uses native HA numeric code; panel 2 uses Latter System PIN
         get_global_config(hass)[CONF_SECURITY_PIN_HASH] = hash_security_pin("2580")
-        coord._runtime.hello_manifest = {**coord.hardware_manifest, "stationary": 1}
-        assert coord.refresh_pin_session_key() is True
+        coord.runtime.hello_manifest = {**coord.hardware_manifest, "stationary": 1}
+        assert coord.transport.refresh_pin_session_key() is True
 
         disarm_calls: list[dict[str, Any]] = []
         mock_service(
@@ -161,8 +161,8 @@ async def test_multi_panel_alarms_studio_backup_repairs_and_per_panel_pin(
 
         # Panel 2 (no native code_format) enforces Latter System PIN ("2580")
         bad_pin = wrap_pin_code(
-            coord.pin_session_key_id,
-            coord.pin_session_key_bytes,
+            coord.transport.pin_key_id,
+            coord.transport.pin_key_bytes,
             1,
             "alarm_control_panel.guest_house",
             "disarm",
@@ -181,8 +181,8 @@ async def test_multi_panel_alarms_studio_backup_repairs_and_per_panel_pin(
         assert exc_bad.value.translation_key == "security_pin_invalid"
 
         good_guest_pin = wrap_pin_code(
-            coord.pin_session_key_id,
-            coord.pin_session_key_bytes,
+            coord.transport.pin_key_id,
+            coord.transport.pin_key_bytes,
             2,
             "alarm_control_panel.guest_house",
             "disarm",
@@ -204,8 +204,8 @@ async def test_multi_panel_alarms_studio_backup_repairs_and_per_panel_pin(
         # Alias "home_hub.alarm" targets primary panel (alarm_entities[0]) with native numeric PIN
         disarm_calls.clear()
         good_main_pin = wrap_pin_code(
-            coord.pin_session_key_id,
-            coord.pin_session_key_bytes,
+            coord.transport.pin_key_id,
+            coord.transport.pin_key_bytes,
             3,
             "home_hub.alarm",
             "disarm",
@@ -310,7 +310,7 @@ async def test_chunked_catalogs_live_alignment_and_missing_entity_stability(
         await hass.async_block_till_done()
 
         coord.invalidate_domains("home_hub_catalog", "home_hub_live")
-        _, hh_cat = coord.get_home_hub_catalog_payload()
+        _, hh_cat = coord.domain_cache.get_home_hub_catalog_payload()
         assert len(hh_cat["frames"]) == (36 + HOME_HUB_CHUNK_SIZE - 1) // HOME_HUB_CHUNK_SIZE
         # Chunk 0 carries broadcast_phrases; subsequent chunks leave broadcast_phrases empty
         hh_d0 = json.loads(hh_cat["frames"][0])["d"]
@@ -321,8 +321,8 @@ async def test_chunked_catalogs_live_alignment_and_missing_entity_stability(
 
         # Temporarily remove one lock state AFTER catalog is cached: live still keeps exact 10 slots (1:1 index alignment!)
         hass.states.async_remove("lock.l_3")
-        coord.cached_home_hub_live_payload = None
-        _, hh_live = coord.get_home_hub_live_payload()
+        coord.domain_cache.clear("home_hub_live")
+        _, hh_live = coord.domain_cache.get_home_hub_live_payload()
         live_d = json.loads(hh_live["payload"])["d"]
         assert live_d["catalog_rev"] == hh_cat["rev"]
         lock_states = live_d["locks_state"]
@@ -336,7 +336,7 @@ async def test_chunked_catalogs_live_alignment_and_missing_entity_stability(
             hass.states.async_set(eid, "idle", {"friendly_name": eid})
         global_cfg[CONF_CAMERA_ENTITIES] = cams
         coord.invalidate_domains("cameras_catalog", "cameras_live")
-        _, cam_cat = coord.get_cameras_catalog_payload()
+        _, cam_cat = coord.domain_cache.get_cameras_catalog_payload()
         assert len(cam_cat["frames"]) == (18 + CAMERAS_CHUNK_SIZE - 1) // CAMERAS_CHUNK_SIZE
         assert "/api/latter/camera_stream/" in json.loads(cam_cat["frames"][0])["d"]["camera_stream_url"]
         assert json.loads(cam_cat["frames"][1])["d"].get("camera_stream_url", "") == ""
@@ -349,8 +349,8 @@ async def test_chunked_catalogs_live_alignment_and_missing_entity_stability(
             )
         global_cfg[CONF_REMOTES_LIST] = rems
         coord.invalidate_domains("remote_catalog", "remote_live")
-        _, rem_cat = coord.get_remote_catalog_payload()
-        _, rem_live = coord.get_remote_live_payload()
+        _, rem_cat = coord.domain_cache.get_remote_catalog_payload()
+        _, rem_live = coord.domain_cache.get_remote_live_payload()
         assert len(rem_cat["frames"]) == (20 + REMOTE_CHUNK_SIZE - 1) // REMOTE_CHUNK_SIZE
         rem_live_d = json.loads(rem_live["payload"])["d"]
         assert rem_live_d["catalog_rev"] == rem_cat["rev"]
@@ -369,9 +369,9 @@ async def test_incremental_device_prefs_patch_and_granular_domain_invalidation(
         calls = get_service_calls(hass)
 
         # 1. Cold push establishes full device_prefs baseline
-        coord.clear_last_pushed_proto()
+        coord.transport.clear_last_pushed_proto()
         calls.clear()
-        await coord.async_push_dirty_proto_domains()
+        await coord.transport.async_push_dirty_proto_domains()
         prefs_calls = [
             c
             for c in calls
@@ -384,7 +384,7 @@ async def test_incremental_device_prefs_patch_and_granular_domain_invalidation(
 
         # 2. Unchanged push emits zero prefs frames
         calls.clear()
-        await coord.async_push_dirty_proto_domains()
+        await coord.transport.async_push_dirty_proto_domains()
         assert not [
             c
             for c in calls
@@ -452,24 +452,24 @@ async def test_incremental_device_prefs_patch_and_granular_domain_invalidation(
         assert json.loads(patch_wire)["d"]["changes"] == {"day_brightness": 91}
 
         # 6. Granular domain invalidation: notifications & wallpaper updates do not dirty area_telemetry
-        coord.get_area_telemetry_payload()
-        coord.get_device_media_urls_payload()
-        coord.get_device_runtime_config_payload()
-        assert coord.cached_area_telemetry_payload is not None
-        assert coord.cached_device_media_urls_payload is not None
-        assert coord.cached_device_runtime_config_payload is not None
+        coord.domain_cache.get_area_telemetry_payload()
+        coord.domain_cache.get_device_media_urls_payload()
+        coord.domain_cache.get_device_runtime_config_payload()
+        assert coord.domain_cache.get_payload("area_telemetry") is not None
+        assert coord.domain_cache.get_payload("device_media_urls") is not None
+        assert coord.domain_cache.get_payload("device_runtime_config") is not None
 
         coord.invalidate_domains("device_media_urls")
-        assert coord.cached_device_media_urls_payload is None
-        assert coord.cached_area_telemetry_payload is not None
-        assert coord.cached_device_runtime_config_payload is not None
+        assert coord.domain_cache.get_payload("device_media_urls") is None
+        assert coord.domain_cache.get_payload("area_telemetry") is not None
+        assert coord.domain_cache.get_payload("device_runtime_config") is not None
 
-        coord.get_device_media_urls_payload()
+        coord.domain_cache.get_device_media_urls_payload()
         coord.async_dispatch_notification(
             title="Test", message="Isolated alert", priority="normal", duration=10
         )
-        assert coord.cached_area_telemetry_payload is not None
-        assert coord.cached_device_media_urls_payload is not None
-        assert coord.cached_device_runtime_config_payload is not None
+        assert coord.domain_cache.get_payload("area_telemetry") is not None
+        assert coord.domain_cache.get_payload("device_media_urls") is not None
+        assert coord.domain_cache.get_payload("device_runtime_config") is not None
     finally:
         assert await hass.config_entries.async_unload(entry.entry_id) is True

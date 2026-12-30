@@ -11,8 +11,8 @@ import pytest
 
 from custom_components.latter.const import PROTOCOL_CAP_BITS
 from custom_components.latter.coordinator.protocol_transport import (
+    CoordinatorTransport,
     _collect_dirty_proto_icon_slugs,
-    async_push_non_core_icons,
 )
 from custom_components.latter.mdi_pack import (
     MdiCatalog,
@@ -114,18 +114,22 @@ async def test_async_push_non_core_icons_gates_and_deduplicates() -> None:
     coord = SimpleNamespace(
         hass=hass,
         esphome_device_id="dev1",
+        is_cleaned_up=False,
         is_ble_tag=False,
-        is_hibernating=False,
         supports_icon_cache=True,
         firmware_proto_caps=cap_bit,
+    )
+    transport = SimpleNamespace(
+        _coord=coord,
+        entered_hibernate=False,
         pushed_icon_hashes=set(),
+        packer=DomainPayloadPacker(epoch=5),
         is_transport_unavailable=lambda: False,
     )
-    packer = DomainPayloadPacker(epoch=5)
 
     # First call pushes exotic icon once
-    ok = await async_push_non_core_icons(
-        coord, ["mdi:abacus", "mdi:lightbulb"], svc="desk_latter_push_v1", packer=packer
+    ok = await CoordinatorTransport.async_push_non_core_icons(
+        transport, ["mdi:abacus", "mdi:lightbulb"], svc="desk_latter_push_v1"
     )
     assert ok is True
     assert hass.services.async_call.await_count == 1
@@ -133,26 +137,26 @@ async def test_async_push_non_core_icons_gates_and_deduplicates() -> None:
     assert call_args.args[0] == "esphome"
     assert call_args.args[1] == "desk_latter_push_v1"
     assert call_args.args[2]["domain"] == "icon_pack"
-    assert mdi_icon_hash("mdi:abacus") in coord.pushed_icon_hashes
+    assert mdi_icon_hash("mdi:abacus") in transport.pushed_icon_hashes
 
     # Second call with same slug is deduplicated (0 additional calls)
-    ok2 = await async_push_non_core_icons(
-        coord, ["mdi:abacus"], svc="desk_latter_push_v1", packer=packer
+    ok2 = await CoordinatorTransport.async_push_non_core_icons(
+        transport, ["mdi:abacus"], svc="desk_latter_push_v1"
     )
     assert ok2 is True
     assert hass.services.async_call.await_count == 1
 
     # Clearing pushed_icon_hashes (reboot) causes re-push
-    coord.pushed_icon_hashes.clear()
-    await async_push_non_core_icons(
-        coord, ["mdi:abacus"], svc="desk_latter_push_v1", packer=packer
+    transport.pushed_icon_hashes.clear()
+    await CoordinatorTransport.async_push_non_core_icons(
+        transport, ["mdi:abacus"], svc="desk_latter_push_v1"
     )
     assert hass.services.async_call.await_count == 2
 
     # Legacy/no-cache firmware skips cleanly
-    coord.pushed_icon_hashes.clear()
+    transport.pushed_icon_hashes.clear()
     coord.supports_icon_cache = False
-    await async_push_non_core_icons(
-        coord, ["mdi:abacus"], svc="desk_latter_push_v1", packer=packer
+    await CoordinatorTransport.async_push_non_core_icons(
+        transport, ["mdi:abacus"], svc="desk_latter_push_v1"
     )
     assert hass.services.async_call.await_count == 2

@@ -39,7 +39,6 @@ from ..protocol_specs import STUDIO_LIMITS
 from .browse import async_lookup_ma_track_uri, invalidate_browse_cache
 from .linking import (
     interpolate_speaker_position,
-    register_speaker_rebind_callback,
     resolve_ma_counterpart_entity,
 )
 from .lyrics import async_fetch_and_push_music_lyrics, build_lyrics_track_key
@@ -474,7 +473,7 @@ def resolve_speaker_media_snapshot(
 ) -> SpeakerMediaSnapshot:
     """Resolve live speaker state, counterpart attributes, and active track metadata without side effects."""
     hass = coordinator.hass
-    active_spk = coordinator.active_speaker
+    active_spk = coordinator.media.active_speaker
     state_obj = hass.states.get(active_spk)
     resolved_ma = (
         resolve_ma_counterpart_entity(hass, active_spk)
@@ -553,32 +552,31 @@ def _sync_active_speaker_media_snapshot(coordinator: Any) -> None:
     ma_cid = str(snap.m_attrs.get("media_content_id") or "")
     if is_ephemeral_announcement_uri(local_cid):
         return
+    media = coordinator.media
     prev_track = (
-        coordinator.last_media_uri,
-        coordinator.last_media_title,
-        coordinator.last_media_artist,
+        media.last_media_uri,
+        media.last_media_title,
+        media.last_media_artist,
     )
     for cand in (ma_cid, local_cid):
         if cand and not is_ephemeral_announcement_uri(cand):
-            coordinator.last_media_uri = cand
+            media.last_media_uri = cand
             break
-    coordinator.last_media_type = snap.media_type
-    coordinator.last_media_title = snap.title
-    coordinator.last_media_artist = snap.artist
-    coordinator.last_media_album = snap.album
+    media.last_media_type = snap.media_type
+    media.last_media_title = snap.title
+    media.last_media_artist = snap.artist
+    media.last_media_album = snap.album
     if snap.duration > 0:
-        coordinator.last_media_duration = snap.duration
+        media.last_media_duration = snap.duration
     if snap.position > 0:
-        coordinator.last_media_position = snap.position
+        media.last_media_position = snap.position
     new_track = (
-        coordinator.last_media_uri,
-        coordinator.last_media_title,
-        coordinator.last_media_artist,
+        media.last_media_uri,
+        media.last_media_title,
+        media.last_media_artist,
     )
-    if (snap.state == STATE_PAUSED or new_track != prev_track) and hasattr(
-        coordinator, "sync_persisted_media_position"
-    ):
-        coordinator.sync_persisted_media_position()
+    if snap.state == STATE_PAUSED or new_track != prev_track:
+        media.sync_persisted_media_position()
 
 
 _SPEECH_MEDIA_TYPES: Final[frozenset[str]] = frozenset(
@@ -594,7 +592,8 @@ def resolve_default_speaker_entity(coordinator: Any) -> str:
     local = str(coordinator.local_speaker or "").strip()
     if local:
         return local
-    area_fb = getattr(coordinator, "resolve_area_fallback_speaker", None)
+    media = getattr(coordinator, "media", coordinator)
+    area_fb = getattr(media, "resolve_area_fallback_speaker", None)
     return str(area_fb() or "").strip() if callable(area_fb) else ""
 
 
@@ -619,36 +618,38 @@ def is_default_speaker_entity(coordinator: Any, entity_id: str | None) -> bool:
 def _maybe_schedule_proactive_lyrics_push(
     coordinator: Any, prev_lyr_key: str, new_state: State | None
 ) -> None:
+    media = coordinator.media
     new_lyr_key = build_lyrics_track_key(
-        coordinator.last_media_title, coordinator.last_media_artist
+        media.last_media_title, media.last_media_artist
     )
     if not new_lyr_key or coordinator.is_transport_unavailable():
         return
-    power_state = getattr(coordinator, "display_power_state", 0)
-    if coordinator.lyrics_watch_active and power_state != 0:
-        coordinator.lyrics_watch_active = False
+    prefs = getattr(coordinator, "prefs", coordinator)
+    power_state = getattr(prefs, "display_power_state", 0)
+    if media.lyrics_watch_active and power_state != 0:
+        media.lyrics_watch_active = False
     is_playable_music = (
         new_state is not None
         and new_state.state == STATE_PLAYING
-        and coordinator.last_media_type not in _SPEECH_MEDIA_TYPES
+        and media.last_media_type not in _SPEECH_MEDIA_TYPES
         and not bool(coordinator.get_device_pref("bedtime_active"))
     )
-    watch_ok = coordinator.lyrics_watch_active and is_playable_music and power_state == 0
+    watch_ok = media.lyrics_watch_active and is_playable_music and power_state == 0
     is_lyrics_auto = (
-        is_default_speaker_entity(coordinator, coordinator.active_speaker)
+        is_default_speaker_entity(coordinator, media.active_speaker)
         and str(coordinator.get_device_pref(CONF_MUSIC_AUTO_OPEN) or "") == "Lyrics"
         and is_playable_music
         and power_state != 2
     )
     if watch_ok:
-        if new_lyr_key in (prev_lyr_key, coordinator.last_pushed_lyrics_key):
+        if new_lyr_key in (prev_lyr_key, media.last_pushed_lyrics_key):
             return
     elif is_lyrics_auto:
-        if new_lyr_key == coordinator.last_pushed_lyrics_key:
+        if new_lyr_key == media.last_pushed_lyrics_key:
             return
     else:
         return
-    coordinator.last_pushed_lyrics_key = new_lyr_key
+    media.last_pushed_lyrics_key = new_lyr_key
     coordinator.create_background_task(
         async_fetch_and_push_music_lyrics(
             coordinator.hass,
@@ -676,13 +677,14 @@ def _maybe_auto_switch_to_default_speaker(
         str(new_state.attributes.get("media_content_id") or "")
     ):
         return False
-    cur_st = coordinator.hass.states.get(coordinator.active_speaker)
+    cur_spk = coordinator.media.active_speaker
+    cur_st = coordinator.hass.states.get(cur_spk)
     if cur_st is not None and cur_st.state in (STATE_PLAYING, STATE_BUFFERING):
         return False
     _LOGGER.debug(
         "Switching %s active_speaker from idle '%s' to playing default_speaker '%s'",
         coordinator.device_slug,
-        coordinator.active_speaker,
+        cur_spk,
         default_spk,
     )
     coordinator.apply_active_speaker_change(
@@ -701,23 +703,28 @@ def _maybe_auto_switch_to_default_speaker(
 @callback
 def bind_coordinator_speaker_listener(coordinator: Any) -> None:
     """Subscribe to state changes on the active `media_player`, its volume/MA counterparts, and the default speaker."""
-    coordinator.replace_speaker_state_unsub(None)
-    coordinator.tracked_ma_counterpart = None
-    if not coordinator.active_speaker:
+    media = coordinator.media
+    media.replace_speaker_state_unsub(None)
+    media.tracked_ma_counterpart = None
+    if not media.active_speaker:
         return
 
-    tracked = [coordinator.active_speaker]
-    vol_target = coordinator.get_volume_target_entity(coordinator.active_speaker)
-    if vol_target and vol_target != coordinator.active_speaker:
+    tracked = [media.active_speaker]
+    vol_target = coordinator.prefs.get_volume_target_entity(media.active_speaker)
+    if vol_target and vol_target != media.active_speaker:
         tracked.append(vol_target)
-    ma_counterpart = resolve_ma_counterpart_entity(coordinator.hass, coordinator.active_speaker)
-    coordinator.tracked_ma_counterpart = ma_counterpart
+    ma_counterpart = resolve_ma_counterpart_entity(
+        coordinator.hass, media.active_speaker
+    )
+    media.tracked_ma_counterpart = ma_counterpart
     if ma_counterpart and ma_counterpart not in tracked:
         tracked.append(ma_counterpart)
 
     default_spk = resolve_default_speaker_entity(coordinator)
     default_watched: set[str] = set()
-    if default_spk and not is_default_speaker_entity(coordinator, coordinator.active_speaker):
+    if default_spk and not is_default_speaker_entity(
+        coordinator, media.active_speaker
+    ):
         if default_spk not in tracked:
             tracked.append(default_spk)
             default_watched.add(default_spk)
@@ -745,33 +752,33 @@ def bind_coordinator_speaker_listener(coordinator: Any) -> None:
                 expected_pos = interpolate_speaker_position(old_state)
                 actual_pos = interpolate_speaker_position(new_state)
                 if actual_pos > 0:
-                    coordinator.last_media_position = actual_pos
+                    media.last_media_position = actual_pos
                 if abs(actual_pos - expected_pos) < _MEDIA_POSITION_DRIFT_THRESHOLD_S:
                     return
-            coordinator.cached_media_anchor = None
-            coordinator.cached_media_payload = None
+            coordinator.domain_cache.cached_media_anchor = None
+            coordinator.domain_cache.clear("active_media")
             _sync_active_speaker_media_snapshot(coordinator)
             coordinator.schedule_debounced_notify()
             return
 
         prev_lyr_key = build_lyrics_track_key(
-            coordinator.last_media_title, coordinator.last_media_artist
+            media.last_media_title, media.last_media_artist
         )
-        coordinator.cached_media_anchor = None
-        coordinator.cached_media_payload = None
+        coordinator.domain_cache.cached_media_anchor = None
+        coordinator.domain_cache.clear("active_media")
         _sync_active_speaker_media_snapshot(coordinator)
         if (
             new_state is None
             or new_state.state in (STATE_PAUSED, STATE_IDLE, STATE_OFF, "stopped")
-        ) and hasattr(coordinator, "sync_persisted_media_position"):
-            coordinator.sync_persisted_media_position()
+        ):
+            media.sync_persisted_media_position()
         _maybe_schedule_proactive_lyrics_push(coordinator, prev_lyr_key, new_state)
         if is_volume_or_mute_changed(old_state, new_state):
             handle_volume_state_change(coordinator, changed_eid, "active_media")
             return
         coordinator.async_notify_listeners()
 
-    coordinator.replace_speaker_state_unsub(
+    media.replace_speaker_state_unsub(
         async_track_state_change_event(coordinator.hass, tracked, _on_speaker_state_change)
     )
 
@@ -803,11 +810,12 @@ def enforce_local_speaker_if_remote_idle(coordinator: Any, reason: str) -> None:
     default_spk = resolve_default_speaker_entity(coordinator)
     if not default_spk:
         return
-    if is_default_speaker_entity(coordinator, coordinator.active_speaker):
+    media = coordinator.media
+    if is_default_speaker_entity(coordinator, media.active_speaker):
         if (
             coordinator.local_speaker
             and coordinator.is_local_speaker_entity(default_spk)
-            and coordinator.active_speaker != coordinator.local_speaker
+            and media.active_speaker != coordinator.local_speaker
         ):
             coordinator.apply_active_speaker_change(
                 coordinator.local_speaker,
@@ -819,11 +827,11 @@ def enforce_local_speaker_if_remote_idle(coordinator: Any, reason: str) -> None:
             bind_coordinator_speaker_listener(coordinator)
         return
 
-    remote_state = coordinator.hass.states.get(coordinator.active_speaker)
+    remote_state = coordinator.hass.states.get(media.active_speaker)
     if not (remote_state and remote_state.state in (STATE_PLAYING, STATE_BUFFERING)):
         _LOGGER.debug(
             "Resetting active_speaker from idle '%s' (state=%s) to default_speaker '%s' (%s)",
-            coordinator.active_speaker,
+            media.active_speaker,
             remote_state.state if remote_state else "missing",
             default_spk,
             reason,
@@ -851,33 +859,39 @@ def _populate_transfer_hold_state(
         for k, v in prev_state.attributes.items():
             if v not in (None, "") or k not in p_attrs:
                 p_attrs[k] = v
+    media = coordinator.media
     prev_is_local = coordinator.is_local_speaker_entity(prev_speaker)
-    coordinator.transfer_hold_until = time.monotonic() + TRANSFER_HOLD_WINDOW_SECONDS
-    coordinator.transfer_hold_position = handoff_pos or (
-        coordinator.last_media_position if prev_is_local else 0.0
+    media.transfer_hold_until = time.monotonic() + TRANSFER_HOLD_WINDOW_SECONDS
+    media.transfer_hold_position = handoff_pos or (
+        media.last_media_position if prev_is_local else 0.0
     )
-    coordinator.transfer_hold_title = str(
-        p_attrs.get("media_title") or (coordinator.last_media_title if prev_is_local else "") or ""
+    media.transfer_hold_title = str(
+        p_attrs.get("media_title")
+        or (media.last_media_title if prev_is_local else "")
+        or ""
     )
-    coordinator.transfer_hold_artist = str(
+    media.transfer_hold_artist = str(
         p_attrs.get("media_artist")
         or p_attrs.get("media_series_title")
         or p_attrs.get("media_album_artist")
-        or (coordinator.last_media_artist if prev_is_local else "")
+        or (media.last_media_artist if prev_is_local else "")
         or ""
     )
-    coordinator.transfer_hold_album = str(
-        p_attrs.get("media_album_name") or (coordinator.last_media_album if prev_is_local else "") or ""
+    media.transfer_hold_album = str(
+        p_attrs.get("media_album_name")
+        or (media.last_media_album if prev_is_local else "")
+        or ""
     )
-    coordinator.transfer_hold_duration = parse_float(
-        p_attrs.get("media_duration"), coordinator.last_media_duration if prev_is_local else 0.0
+    media.transfer_hold_duration = parse_float(
+        p_attrs.get("media_duration"),
+        media.last_media_duration if prev_is_local else 0.0,
     )
-    coordinator.transfer_hold_track_key = (
-        f"{coordinator.transfer_hold_title}|{coordinator.transfer_hold_artist}|{coordinator.transfer_hold_album}"
-        if coordinator.transfer_hold_title
+    media.transfer_hold_track_key = (
+        f"{media.transfer_hold_title}|{media.transfer_hold_artist}|{media.transfer_hold_album}"
+        if media.transfer_hold_title
         else ""
     )
-    coordinator.transfer_hold_source_speaker = prev_speaker
+    media.transfer_hold_source_speaker = prev_speaker
     return p_attrs
 
 
@@ -885,6 +899,7 @@ def _populate_transfer_hold_state(
 def _start_active_speaker_queue_transfer(
     coordinator: Any, prev_speaker: str, speaker_entity_id: str
 ) -> None:
+    media = coordinator.media
     prev_state = coordinator.hass.states.get(prev_speaker)
     prev_ma = resolve_ma_counterpart_entity(coordinator.hass, prev_speaker)
     prev_ma_st = (
@@ -908,7 +923,7 @@ def _start_active_speaker_queue_transfer(
         else prev_state
     )
     handoff_pos = interpolate_speaker_position(handoff_src)
-    coordinator.transfer_hold_spinup_until = (
+    media.transfer_hold_spinup_until = (
         time.monotonic() + _SPINUP_GUARD_S if was_playing else 0.0
     )
     if not (was_active and (prev_state is not None or prev_ma_st is not None)):
@@ -919,15 +934,15 @@ def _start_active_speaker_queue_transfer(
     raw_prev_cid = str(p_attrs.get("media_content_id") or "")
     media_cid = str(
         ("" if is_ephemeral_announcement_uri(raw_prev_cid) else raw_prev_cid)
-        or coordinator.last_media_uri
+        or media.last_media_uri
         or ""
     )
     media_ctype = str(
-        p_attrs.get("media_content_type") or coordinator.last_media_type or "music"
+        p_attrs.get("media_content_type") or media.last_media_type or "music"
     )
 
-    gen = coordinator.next_queue_transfer_gen()
-    coordinator.transfer_hold_in_flight = True
+    gen = media.next_queue_transfer_gen()
+    media.transfer_hold_in_flight = True
 
     async def _do_transfer() -> None:
         try:
@@ -942,15 +957,15 @@ def _start_active_speaker_queue_transfer(
                 media_ctype,
             )
         finally:
-            if coordinator.queue_transfer_gen == gen:
-                coordinator.transfer_hold_in_flight = False
-                coordinator.cached_media_payload = None
+            if media.queue_transfer_gen == gen:
+                media.transfer_hold_in_flight = False
+                coordinator.domain_cache.clear("active_media")
                 coordinator.async_notify_listeners()
 
     task = coordinator.create_background_task(
         _do_transfer(), f"latter_queue_transfer_{coordinator.device_slug}"
     )
-    coordinator.track_queue_transfer_task(task)
+    media.track_queue_transfer_task(task)
 
 
 @callback
@@ -962,7 +977,8 @@ def set_coordinator_active_speaker(
     if not speaker_entity_id:
         return
 
-    prev_speaker = coordinator.active_speaker
+    media = coordinator.media
+    prev_speaker = media.active_speaker
     if speaker_entity_id != prev_speaker:
         if transfer_queue:
             _start_active_speaker_queue_transfer(
@@ -976,7 +992,7 @@ def set_coordinator_active_speaker(
                 persist=True,
             )
         else:
-            coordinator.next_queue_transfer_gen()
+            media.next_queue_transfer_gen()
             coordinator.apply_active_speaker_change(
                 speaker_entity_id,
                 update_last_speaker=True,
@@ -1024,7 +1040,7 @@ def resolve_effective_favorite(
     raw_source_fav: bool | None,
 ) -> bool:
     """Resolve current track `favorite` state, honoring optimistic toggles until source updates."""
-    overrides = coordinator.media_favorite_overrides
+    overrides = coordinator.media.favorite_overrides
     keys = [
         k
         for k in (
@@ -1096,11 +1112,18 @@ async def _async_resolve_favorite_toggle_plan(
     explicit_media_id: str | None,
 ) -> _FavoriteTogglePlan | None:
     hass = coordinator.hass
+    media = coordinator.media
     title = str(
-        m_attrs.get("media_title") or attrs.get("media_title") or coordinator.last_media_title or ""
+        m_attrs.get("media_title")
+        or attrs.get("media_title")
+        or media.last_media_title
+        or ""
     ).strip()
     artist = str(
-        m_attrs.get("media_artist") or attrs.get("media_artist") or coordinator.last_media_artist or ""
+        m_attrs.get("media_artist")
+        or attrs.get("media_artist")
+        or media.last_media_artist
+        or ""
     ).strip()
 
     _shuf, _rep, live_q_fav, _q_cnt, live_q_uri, _is_dyn = read_live_ma_queue_state(hass, ma_target)
@@ -1116,7 +1139,7 @@ async def _async_resolve_favorite_toggle_plan(
                     live_q_uri,
                     str(m_attrs.get("media_content_id") or "").strip(),
                     str(attrs.get("media_content_id") or "").strip(),
-                    coordinator.last_media_uri.strip(),
+                    media.last_media_uri.strip(),
                 )
                 if cand_uri and "://" in cand_uri and not is_ephemeral_announcement_uri(cand_uri)
             ),
@@ -1165,7 +1188,7 @@ async def _async_execute_favorite_toggle(
     if plan is None:
         return
 
-    overrides = coordinator.media_favorite_overrides
+    overrides = coordinator.media.favorite_overrides
     matches_source = (
         plan.raw_source_fav is not None and plan.target_fav == plan.raw_source_fav
     ) or (plan.raw_source_fav is None and not plan.target_fav)
@@ -1244,10 +1267,11 @@ async def _async_handle_play_resume_command(
     target_spk, ma_target, cmd_target = targets
     state_obj, ma_state_obj, cur_state = states
     hass = coordinator.hass
+    media = coordinator.media
     now = time.monotonic()
-    if now < coordinator.resuming_guard_until:
+    if now < media.resuming_guard_until:
         return
-    coordinator.resuming_guard_until = now + _PLAY_GUARD_S
+    media.resuming_guard_until = now + _PLAY_GUARD_S
 
     cmd_target_st = hass.states.get(cmd_target)
     has_loaded_media = bool(
@@ -1268,31 +1292,31 @@ async def _async_handle_play_resume_command(
 
     is_local = coordinator.is_local_speaker_entity(target_spk)
     has_resumable_context = bool(
-        coordinator.last_media_uri
-        or coordinator.last_media_title
+        media.last_media_uri
+        or media.last_media_title
         or (ma_target and hass.services.has_service("music_assistant", "get_queue"))
     )
     if has_resumable_context and (
         play_failed_empty
         or (
             cur_state in (STATE_IDLE, STATE_OFF, "stopped")
-            and (not has_loaded_media or (is_local and coordinator.local_needs_cold_resume))
+            and (not has_loaded_media or (is_local and media.local_needs_cold_resume))
         )
     ):
-        coordinator.resuming_guard_until = time.monotonic() + _COLD_RESUME_GUARD_S
+        media.resuming_guard_until = time.monotonic() + _COLD_RESUME_GUARD_S
         resumed = await async_resume_idle_speaker_queue(
             hass,
             target_spk,
-            coordinator.last_media_uri,
-            coordinator.last_media_position,
-            coordinator.last_media_type,
-            last_media_title=coordinator.last_media_title,
-            last_media_artist=coordinator.last_media_artist,
+            media.last_media_uri,
+            media.last_media_position,
+            media.last_media_type,
+            last_media_title=media.last_media_title,
+            last_media_artist=media.last_media_artist,
             immediate=play_failed_empty,
             already_tried_ma=bool(ma_target and cmd_target == ma_target),
         )
         if resumed:
-            coordinator.local_needs_cold_resume = False
+            media.local_needs_cold_resume = False
             _sync_active_speaker_media_snapshot(coordinator)
             coordinator.async_notify_listeners()
 
@@ -1303,7 +1327,7 @@ async def _async_execute_mute_toggle(
     ma_target: str | None,
     cmd_target: str,
 ) -> None:
-    vol_target = coordinator.get_volume_target_entity(target_spk)
+    vol_target = coordinator.prefs.get_volume_target_entity(target_spk)
     mute_entity = vol_target or cmd_target
     mute_st = coordinator.hass.states.get(mute_entity)
     if (
@@ -1360,15 +1384,15 @@ async def _async_handle_group_or_transport_tail(
         "stop": "media_stop",
         "unjoin": "unjoin",
     }
+    media = coordinator.media
     if cmd in ("pause", "stop"):
-        coordinator.transfer_hold_spinup_until = 0.0
-        coordinator.resuming_guard_until = 0.0
-        if hasattr(coordinator, "sync_persisted_media_position"):
-            coordinator.sync_persisted_media_position()
+        media.transfer_hold_spinup_until = 0.0
+        media.resuming_guard_until = 0.0
+        media.sync_persisted_media_position()
     if svc_name := simple_services.get(cmd):
         await hass.services.async_call("media_player", svc_name, {ATTR_ENTITY_ID: cmd_target}, blocking=False)
     elif cmd == "clear_queue":
-        coordinator.transfer_hold_spinup_until = 0.0
+        media.transfer_hold_spinup_until = 0.0
         if ma_target and (domain_data := peek_domain_data(hass)) is not None:
             domain_data.ma_queue_counts[ma_target] = 0
         await hass.services.async_call("media_player", "clear_playlist", {ATTR_ENTITY_ID: cmd_target}, blocking=False)
@@ -1407,8 +1431,9 @@ async def _async_execute_play_slot_command(
     opts: tuple[str | None, str | None, bool],
 ) -> None:
     media_type, enqueue, radio_mode = opts
-    coordinator.local_needs_cold_resume = False
-    coordinator.resuming_guard_until = 0.0
+    media = coordinator.media
+    media.local_needs_cold_resume = False
+    media.resuming_guard_until = 0.0
     norm_enq = (enqueue or "").strip().lower()
     shuffle_flag: bool | None = None
     if norm_enq == "shuffle":
@@ -1422,7 +1447,7 @@ async def _async_execute_play_slot_command(
     start_item = _resolve_podcast_start_item(
         coordinator, media_id, media_type, radio_mode=radio_mode
     )
-    browsed = getattr(coordinator, "browsed_container", None)
+    browsed = media.browsed_container
     if (
         not radio_mode
         and browsed is not None
@@ -1463,7 +1488,9 @@ async def execute_coordinator_media_command(
 ) -> None:
     """Execute a unified media playback, queue, or player toggle command."""
     hass = coordinator.hass
-    target_spk = (speaker or coordinator.active_speaker or coordinator.local_speaker).strip()
+    target_spk = (
+        speaker or coordinator.media.active_speaker or coordinator.local_speaker
+    ).strip()
     cmd = command.strip().lower()
     if not target_spk and cmd != "lyrics_fetch":
         return
@@ -1516,6 +1543,3 @@ async def execute_coordinator_media_command(
         await _async_handle_group_or_transport_tail(
             coordinator, cmd, (target_spk, ma_target, cmd_target), seek_position, group_members
         )
-
-
-register_speaker_rebind_callback(bind_coordinator_speaker_listener)

@@ -13,14 +13,21 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import logging
 from typing import Any, Final
 
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import ATTR_ENTITY_ID, STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import entity_registry as er, issue_registry as ir
+
+from ..const import DOMAIN
+from ..repairs_keys import (
+    ISSUE_MA_CAPABILITIES_DEGRADED,
+    ma_capabilities_degraded_issue_id,
+)
+from ..site_runtime import get_site_runtime, peek_site_runtime
 
 _LOGGER = logging.getLogger(__name__)
 _MAX_GET_QUEUE_LIMIT: Final[int] = 500
@@ -259,8 +266,103 @@ def format_ma_audio_format(fmt_obj: Any) -> str:
     return " · ".join([head, *tail]) if tail else head
 
 
-def get_ma_mass_client(hass: HomeAssistant) -> Any | None:
-    """Resolve the active Music Assistant runtime client (`ma_entry.runtime_data.mass`), or None."""
+@dataclass(slots=True, frozen=True)
+class MaCapabilityReport:
+    """Connect-time and runtime health snapshot of the 7 private `mass.*` entrypoints."""
+
+    connected: bool = False
+    capabilities: dict[str, bool] = field(default_factory=dict)
+    degraded: tuple[str, ...] = ()
+    runtime_errors: dict[str, str] = field(default_factory=dict)
+
+    @property
+    def is_degraded(self) -> bool:
+        """Return True when MA is connected and at least one capability is unavailable or failing."""
+        return self.connected and bool(self.degraded or self.runtime_errors)
+
+    def as_dict(self) -> dict[str, Any]:
+        """Serialize capability report for Diagnostics and Latter Studio."""
+        return {
+            "connected": self.connected,
+            "degraded": list(self.degraded),
+            "capabilities": dict(self.capabilities),
+            "runtime_errors": dict(self.runtime_errors),
+        }
+
+
+MA_PRIVATE_CAPABILITY_KEYS: Final[tuple[str, ...]] = (
+    "players_lookup",
+    "queue_state",
+    "queue_mutations",
+    "item_favorite",
+    "item_hydration",
+    "track_lyrics",
+    "library_and_recents",
+)
+
+
+def _sync_ma_capabilities_repair(
+    hass: HomeAssistant, report: MaCapabilityReport
+) -> None:
+    issue_id = ma_capabilities_degraded_issue_id()
+    if report.is_degraded:
+        degraded_names = sorted(
+            set(report.degraded) | set(report.runtime_errors.keys())
+        )
+        ir.async_create_issue(
+            hass,
+            DOMAIN,
+            issue_id,
+            is_fixable=False,
+            severity=ir.IssueSeverity.WARNING,
+            translation_key=ISSUE_MA_CAPABILITIES_DEGRADED,
+            translation_placeholders={
+                "degraded_capabilities": ", ".join(degraded_names)
+            },
+        )
+    else:
+        ir.async_delete_issue(hass, DOMAIN, issue_id)
+
+
+def _evaluate_mass_capabilities(mass: Any) -> dict[str, bool]:
+    players = getattr(mass, "players", None)
+    pqs = getattr(mass, "player_queues", None)
+    music = getattr(mass, "music", None)
+    metadata = getattr(mass, "metadata", None)
+    return {
+        "players_lookup": players is not None
+        and (
+            callable(getattr(players, "get", None))
+            or (
+                isinstance(players, Iterable)
+                and not isinstance(players, (str, bytes, Mapping))
+            )
+        ),
+        "queue_state": pqs is not None
+        and (callable(getattr(pqs, "get", None)) or isinstance(pqs, Mapping)),
+        "queue_mutations": pqs is not None
+        and all(
+            callable(getattr(pqs, fn, None))
+            for fn in ("play_index", "delete_item", "move_item")
+        ),
+        "item_favorite": callable(getattr(music, "set_item_favorite", None)),
+        "item_hydration": callable(getattr(music, "get_item_by_uri", None))
+        and callable(getattr(music, "get_track", None)),
+        "track_lyrics": callable(getattr(metadata, "get_track_lyrics", None))
+        or callable(getattr(mass, "send_command", None)),
+        "library_and_recents": callable(getattr(music, "recently_played", None))
+        and all(
+            callable(getattr(music, fn, None))
+            for fn in (
+                "get_library_tracks",
+                "get_library_artists",
+                "get_library_albums",
+            )
+        ),
+    }
+
+
+def _resolve_raw_mass_client(hass: HomeAssistant) -> Any | None:
     for entry in sorted(
         hass.config_entries.async_entries("music_assistant"),
         key=lambda e: 0 if e.state is ConfigEntryState.LOADED else 1,
@@ -270,6 +372,108 @@ def get_ma_mass_client(hass: HomeAssistant) -> Any | None:
         if (mass := getattr(runtime_data, "mass", None)) is not None:
             return mass
     return None
+
+
+def probe_ma_capabilities(
+    hass: HomeAssistant, *, force: bool = False
+) -> MaCapabilityReport:
+    """Probe the 7 private `mass.*` entrypoints once per connected client, surfacing degradation."""
+    mass = _resolve_raw_mass_client(hass)
+    site = get_site_runtime(hass)
+    if mass is None:
+        if site.ma_probed_client_id != 0 or site.ma_capability_report is None:
+            empty = MaCapabilityReport(connected=False)
+            site.ma_capability_report = empty
+            site.ma_probed_client_id = 0
+            site.ma_logged_degraded_keys.clear()
+            _sync_ma_capabilities_repair(hass, empty)
+        return site.ma_capability_report  # type: ignore[no-any-return]
+
+    client_id = id(mass)
+    if (
+        not force
+        and site.ma_probed_client_id == client_id
+        and isinstance(site.ma_capability_report, MaCapabilityReport)
+    ):
+        return site.ma_capability_report
+
+    caps = _evaluate_mass_capabilities(mass)
+    degraded = tuple(k for k in MA_PRIVATE_CAPABILITY_KEYS if not caps.get(k, False))
+    prior_errors = (
+        dict(site.ma_capability_report.runtime_errors)
+        if (
+            site.ma_probed_client_id == client_id
+            and isinstance(site.ma_capability_report, MaCapabilityReport)
+        )
+        else {}
+    )
+    if site.ma_probed_client_id != client_id:
+        site.ma_logged_degraded_keys.clear()
+    report = MaCapabilityReport(
+        connected=True,
+        capabilities=caps,
+        degraded=degraded,
+        runtime_errors=prior_errors,
+    )
+    site.ma_capability_report = report
+    site.ma_probed_client_id = client_id
+    if degraded:
+        new_keys = [k for k in degraded if k not in site.ma_logged_degraded_keys]
+        if new_keys:
+            site.ma_logged_degraded_keys.update(new_keys)
+            _LOGGER.warning(
+                "Music Assistant private client is missing capabilities %s; "
+                "falling back to public HA services where available",
+                ", ".join(new_keys),
+            )
+    _sync_ma_capabilities_repair(hass, report)
+    return report
+
+
+def _record_ma_capability_error(
+    hass: HomeAssistant, cap_key: str, detail: str, err: Exception
+) -> None:
+    """Log a deduplicated WARNING and record runtime MA capability degradation."""
+    report = probe_ma_capabilities(hass)
+    site = peek_site_runtime(hass)
+    err_summary = f"{type(err).__name__}: {err}"
+    if site is not None:
+        log_key = f"runtime:{cap_key}"
+        if log_key not in site.ma_logged_degraded_keys:
+            site.ma_logged_degraded_keys.add(log_key)
+            _LOGGER.warning(
+                "Music Assistant capability '%s' degraded during %s: %s",
+                cap_key,
+                detail,
+                err,
+            )
+        if report.runtime_errors.get(cap_key) != err_summary:
+            updated_errors = {**report.runtime_errors, cap_key: err_summary}
+            updated_report = MaCapabilityReport(
+                connected=report.connected,
+                capabilities=dict(report.capabilities),
+                degraded=report.degraded,
+                runtime_errors=updated_errors,
+            )
+            site.ma_capability_report = updated_report
+            _sync_ma_capabilities_repair(hass, updated_report)
+    else:
+        _LOGGER.warning(
+            "Music Assistant capability '%s' degraded during %s: %s",
+            cap_key,
+            detail,
+            err,
+        )
+
+
+def get_ma_mass_client(hass: HomeAssistant) -> Any | None:
+    """Resolve the active Music Assistant runtime client and run the connect-time capability probe once."""
+    mass = _resolve_raw_mass_client(hass)
+    if mass is not None:
+        site = peek_site_runtime(hass)
+        if site is None or site.ma_probed_client_id != id(mass):
+            probe_ma_capabilities(hass)
+    return mass
 
 
 def lookup_mass_player(hass: HomeAssistant, player_id: str) -> Any | None:
@@ -285,7 +489,9 @@ def lookup_mass_player(hass: HomeAssistant, player_id: str) -> Any | None:
             if (found := players.get(player_id)) is not None:
                 return found
         except (AttributeError, KeyError, TypeError, ValueError, RuntimeError) as err:
-            _LOGGER.debug("mass.players.get(%s) skipped: %s", player_id, err)
+            _record_ma_capability_error(
+                hass, "players_lookup", f"players.get({player_id})", err
+            )
     if isinstance(players, Iterable) and not isinstance(players, (str, bytes, Mapping)):
         for item in players:
             if str(attr_or_key(item, "player_id") or "").strip() == player_id:
@@ -318,7 +524,9 @@ def resolve_ma_queue_id_sync(
             if act_src and pqs is not None and hasattr(pqs, "get") and pqs.get(act_src) is not None:
                 return act_src
         except (AttributeError, KeyError, TypeError, ValueError, RuntimeError) as err:
-            _LOGGER.debug("resolve_ma_queue_id_sync(%s) skipped: %s", ma_target, err)
+            _record_ma_capability_error(
+                hass, "players_lookup", f"resolve_ma_queue_id_sync({ma_target})", err
+            )
     return uid
 
 
@@ -352,7 +560,10 @@ def read_live_ma_queue_state_sync(
     queue_id = resolve_ma_queue_id_sync(hass, ma_target, mass) or ma_target
     try:
         q_obj = pqs.get(queue_id)
-    except (AttributeError, KeyError, TypeError, ValueError, RuntimeError):
+    except (AttributeError, KeyError, TypeError, ValueError, RuntimeError) as err:
+        _record_ma_capability_error(
+            hass, "queue_state", f"player_queues.get({queue_id})", err
+        )
         return MaLiveQueueState()
     if q_obj is None:
         return MaLiveQueueState()
@@ -419,7 +630,7 @@ def find_ma_favorite_button_entity(
 
 
 async def _async_apply_mass_favorite(
-    music_ctrl: Any, item_uri: str, *, target_fav: bool
+    hass: HomeAssistant, music_ctrl: Any, item_uri: str, *, target_fav: bool
 ) -> bool:
     if music_ctrl is None or not item_uri:
         return False
@@ -431,7 +642,9 @@ async def _async_apply_mass_favorite(
         await set_fav(item_uri, True if target_fav else None)
         return True
     except Exception as err:  # noqa: BLE001
-        _LOGGER.debug("mass.music.set_item_favorite for '%s' failed: %s", item_uri, err)
+        _record_ma_capability_error(
+            hass, "item_favorite", f"set_item_favorite({item_uri})", err
+        )
         return False
 
 
@@ -465,7 +678,7 @@ async def async_set_favorite(
 
     mass = get_ma_mass_client(hass)
     return await _async_apply_mass_favorite(
-        getattr(mass, "music", None), item_uri, target_fav=target_fav
+        hass, getattr(mass, "music", None), item_uri, target_fav=target_fav
     )
 
 
@@ -538,7 +751,9 @@ async def async_queue_mutate(
                 await pqs.move_item(queue_id, clean_qid, pos_shift=shift_int)
                 return True
     except Exception as err:  # noqa: BLE001
-        _LOGGER.debug("MA queue %s(%s) failed: %s", action, clean_qid, err)
+        _record_ma_capability_error(
+            hass, "queue_mutations", f"{action}({clean_qid})", err
+        )
     return False
 
 
@@ -623,7 +838,9 @@ def read_current_queue_media_item_sync(
         if m_obj is not None:
             return extract_item_dict(m_obj)
     except (AttributeError, KeyError, TypeError, ValueError, RuntimeError) as err:
-        _LOGGER.debug("Reading in-memory queue media_item for %s skipped: %s", qid, err)
+        _record_ma_capability_error(
+            hass, "queue_state", f"current_item.media_item({qid})", err
+        )
     return None
 
 
@@ -640,7 +857,9 @@ async def async_hydrate_item_by_uri(
     try:
         raw = await get_by_uri(uri)
     except Exception as err:  # noqa: BLE001
-        _LOGGER.debug("MA item hydration failed for %s: %s", uri, err)
+        _record_ma_capability_error(
+            hass, "item_hydration", f"get_item_by_uri({uri})", err
+        )
         return None
     item_d = extract_item_dict(raw)
     return item_d or None
@@ -659,7 +878,9 @@ async def async_fetch_provider_track(
     try:
         raw = await get_track(item_id, provider_instance)
     except Exception as err:  # noqa: BLE001
-        _LOGGER.debug("MA provider track fetch failed (%s/%s): %s", provider_instance, item_id, err)
+        _record_ma_capability_error(
+            hass, "item_hydration", f"get_track({provider_instance}/{item_id})", err
+        )
         return None
     item_d = extract_item_dict(raw)
     return item_d or None
@@ -677,14 +898,18 @@ async def async_get_track_lyrics_raw(
         try:
             return await get_lyr(track_item)
         except Exception as err:  # noqa: BLE001
-            _LOGGER.debug("mass.metadata.get_track_lyrics skipped: %s", err)
+            _record_ma_capability_error(
+                hass, "track_lyrics", "metadata.get_track_lyrics", err
+            )
         return None
     send_cmd = getattr(mass, "send_command", None)
     if callable(send_cmd):
         try:
             return await send_cmd("metadata/get_track_lyrics", track=track_item)
         except Exception as err:  # noqa: BLE001
-            _LOGGER.debug("mass.send_command('metadata/get_track_lyrics') skipped: %s", err)
+            _record_ma_capability_error(
+                hass, "track_lyrics", "send_command(metadata/get_track_lyrics)", err
+            )
     return None
 
 
@@ -709,7 +934,9 @@ async def async_get_library_items_rich(
             if isinstance(res, Sequence) and not isinstance(res, (str, bytes)) and res:
                 return [extract_item_dict(x) for x in res]
         except Exception as err:  # noqa: BLE001
-            _LOGGER.debug("mass.music.%s(%r) failed: %s", method_name, search, err)
+            _record_ma_capability_error(
+                hass, "library_and_recents", f"music.{method_name}({search!r})", err
+            )
     if not config_entry_id:
         return []
     return await async_call_ma_get_library(
@@ -769,14 +996,18 @@ def _normalize_recent_item(raw: Any, fallback_type: str = "") -> dict[str, Any] 
     return {"name": name, "id": uri, "type": mtype, "active": False}
 
 
-async def _async_query_mass_recently_played(mass: Any, limit: int) -> list[dict[str, Any]]:
+async def _async_query_mass_recently_played(
+    hass: HomeAssistant, mass: Any, limit: int
+) -> list[dict[str, Any]]:
     recent_fn = getattr(getattr(mass, "music", None), "recently_played", None) if mass is not None else None
     if not callable(recent_fn):
         return []
     try:
         raw_items = await recent_fn(limit=limit)
     except Exception as err:  # noqa: BLE001
-        _LOGGER.debug("MA recently_played failed, falling back to get_library: %s", err)
+        _record_ma_capability_error(
+            hass, "library_and_recents", "music.recently_played", err
+        )
         return []
     if not isinstance(raw_items, list):
         return []
@@ -797,7 +1028,9 @@ async def async_get_recently_played_items(
     limit: int = 40,
 ) -> list[dict[str, Any]]:
     """Return Recently Played items: cross-type MA playlog first, native `get_library` fallback."""
-    mass_items = await _async_query_mass_recently_played(get_ma_mass_client(hass), limit)
+    mass_items = await _async_query_mass_recently_played(
+        hass, get_ma_mass_client(hass), limit
+    )
     if mass_items:
         return mass_items
 

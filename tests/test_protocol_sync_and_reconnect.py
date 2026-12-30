@@ -48,11 +48,11 @@ from custom_components.latter.presence.ble_tracker import (
 )
 from custom_components.latter.services.rpc_dispatcher import async_dispatch_bound_rpc
 from custom_components.latter.services.rpc_slots import async_push_browse_slots
-from custom_components.latter.studio.payload import (
+from custom_components.latter.studio.domains.groups import compute_controls_signature
+from custom_components.latter.studio.domains.system import (
+    _cmd_clear_internal_logs,
     build_studio_state_payload,
-    compute_controls_signature,
 )
-from custom_components.latter.studio.system_commands import _cmd_clear_internal_logs
 from tests.helpers import (
     TEST_CORE_REV,
     ensure_area,
@@ -67,7 +67,7 @@ from tests.helpers import (
 
 
 def _prefs_fields(coord: Any) -> tuple[int, dict[str, Any]]:
-    rev, payload = coord.get_device_prefs_payload()
+    rev, payload = coord.domain_cache.get_device_prefs_payload()
     return rev, json.loads(str(payload["payload"]))
 
 
@@ -107,12 +107,12 @@ async def test_protocol_v1_device_prefs_cumulative_ack_and_save_custom_color(
     assert env["d"]["acked_client_seq"] == 4
 
     # Out-of-order lower client_seq for same boot_id must NOT regress acked_client_seq
-    coord.record_pref_client_ack("12345", 2)
+    coord.prefs.record_pref_client_ack("12345", 2)
     _, env_oo = _prefs_fields(coord)
     assert env_oo["d"]["acked_client_seq"] == 4
 
     # New boot_id resets acked_client_seq cleanly
-    coord.record_pref_client_ack("99999", 1)
+    coord.prefs.record_pref_client_ack("99999", 1)
     _, nb_env = _prefs_fields(coord)
     assert nb_env["d"]["acked_boot_id"] == 99999
     assert nb_env["d"]["acked_client_seq"] == 1
@@ -124,7 +124,7 @@ async def test_protocol_v1_device_prefs_cumulative_ack_and_save_custom_color(
         hass,
         coord,
         "set_device_prefs",
-        {"base_seq": coord.prefs_seq, "changes": "", "boot_id": "99999", "client_seq": 2},
+        {"base_seq": coord.prefs.prefs_seq, "changes": "", "boot_id": "99999", "client_seq": 2},
     )
     _, env_empty = _prefs_fields(coord)
     proto_rev_empty = int(env_empty["r"])
@@ -136,7 +136,7 @@ async def test_protocol_v1_device_prefs_cumulative_ack_and_save_custom_color(
         coord,
         "set_device_prefs",
         {
-            "base_seq": coord.prefs_seq,
+            "base_seq": coord.prefs.prefs_seq,
             "changes": json.dumps({"unknown_bogus_key": "123"}),
             "boot_id": "99999",
             "client_seq": 3,
@@ -277,17 +277,17 @@ async def test_runtime_dirty_flush_close_and_first_boot_capability_reload(
     entry, _sys_obj, coord = await setup_latter_hub(hass)
 
     # Clean runtime flush_if_dirty is a no-op; dirty state flushes and clears dirty flag
-    coord._runtime._dirty = False
+    coord.runtime._dirty = False
     save_spy = AsyncMock()
-    with patch.object(coord._runtime.store, "async_save", save_spy):
+    with patch.object(coord.runtime.store, "async_save", save_spy):
         await coord.async_flush_runtime_state_if_dirty()
         save_spy.assert_not_awaited()
-        coord.prefs_seq += 1
+        coord.prefs.prefs_seq += 1
         coord.schedule_persist_runtime_state()
-        assert coord._runtime.is_dirty is True
+        assert coord.runtime.is_dirty is True
         await coord.async_flush_runtime_state_if_dirty()
         save_spy.assert_awaited_once()
-        assert coord._runtime.is_dirty is False
+        assert coord.runtime.is_dirty is False
 
     # First-boot hello adding a previously False capability flushes runtime state BEFORE async_schedule_reload
     call_order: list[str] = []
@@ -299,12 +299,11 @@ async def test_runtime_dirty_flush_close_and_first_boot_capability_reload(
         call_order.append("reload")
 
     with (
-        patch.object(
-            coord,
-            "_capability_fingerprint",
+        patch(
+            "custom_components.latter.coordinator.hello_prefs.capability_fingerprint",
             side_effect=[
-                (False, False, False, False, False, False, False, False),
-                (True, False, False, False, False, False, False, False),
+                (False, False, False, False),
+                (True, False, False, False),
             ],
         ),
         patch.object(coord, "async_flush_runtime_state", side_effect=_flush_spy),
@@ -317,9 +316,9 @@ async def test_runtime_dirty_flush_close_and_first_boot_capability_reload(
     assert call_order == ["flush", "reload"]
 
     # Unload flushes dirty runtime and closes store read-only
-    coord._runtime._dirty = True
+    coord.runtime._dirty = True
     assert await hass.config_entries.async_unload(entry.entry_id)
-    assert coord._runtime._closed is True
+    assert coord.runtime._closed is True
 
 
 async def test_area_reset_sticky_reconnect_optimistic_guard_media_zero_and_feeds(
@@ -331,13 +330,13 @@ async def test_area_reset_sticky_reconnect_optimistic_guard_media_zero_and_feeds
 
     # 1. async_set_active_area resets last_area_page/filter and cancels pending debounce on change
     debounce_unsub = MagicMock()
-    coord.last_area_page = 3
-    coord.last_area_filter = "light"
-    coord.replace_area_debounce_unsub(debounce_unsub)
+    coord.presence.last_area_page = 3
+    coord.presence.last_area_filter = "light"
+    coord.presence.replace_area_debounce_unsub(debounce_unsub)
     coord.async_set_active_area("office", handoff_media=False, sync_device_registry=False)
-    assert coord.active_area_id == "office"
-    assert coord.last_area_page == 1
-    assert coord.last_area_filter == ""
+    assert coord.presence.active_area_id == "office"
+    assert coord.presence.last_area_page == 1
+    assert coord.presence.last_area_filter == ""
     debounce_unsub.assert_called_once()
 
     # 2. Sticky area with ble_auto_switch=False survives reconnect and post-delay reconnect
@@ -349,22 +348,22 @@ async def test_area_reset_sticky_reconnect_optimistic_guard_media_zero_and_feeds
     fake_tracker = MagicMock()
     fake_tracker.current_area_id = "kitchen"
     fake_tracker.packets_seen = 1
-    orig_tracker = coord._ble_tracker
-    coord._ble_tracker = fake_tracker
+    orig_tracker = coord.presence.ble_tracker
+    coord.presence.ble_tracker = fake_tracker
     try:
-        await coord._async_handle_reconnect()
-        await coord._async_finish_reconnect_post_delay()
-        assert coord.active_area_id == "office"
+        await coord.transport.async_handle_reconnect()
+        await coord.transport.async_finish_reconnect_post_delay()
+        assert coord.presence.active_area_id == "office"
     finally:
-        coord._ble_tracker = orig_tracker
+        coord.presence.ble_tracker = orig_tracker
 
     # 3. Optimistic screen/screensaver state must NOT mutate when device command returns False
-    coord.display_power_state = 2
+    coord.prefs.display_power_state = 2
     with patch.object(coord, "async_send_device_command", AsyncMock(return_value=False)):
         await coord.async_set_screen_light(turn_on=False)
-        assert coord.display_power_state == 2
+        assert coord.prefs.display_power_state == 2
         await coord.async_set_screensaver(True)
-        assert coord.display_power_state == 2
+        assert coord.prefs.display_power_state == 2
 
     # 4. build_active_media_payload preserves media_position == 0.0 and clears expired transfer_hold_spinup_until
     hass.states.async_set(
@@ -377,10 +376,10 @@ async def test_area_reset_sticky_reconnect_optimistic_guard_media_zero_and_feeds
             "volume_level": 0.5,
         },
     )
-    coord.active_speaker = "media_player.office_speaker"
-    coord.transfer_hold_spinup_until = time.monotonic() - 5.0
+    coord.media.active_speaker = "media_player.office_speaker"
+    coord.media.transfer_hold_spinup_until = time.monotonic() - 5.0
     _rev, media_payload = build_active_media_payload(coord)
-    assert coord.transfer_hold_spinup_until == 0.0
+    assert coord.media.transfer_hold_spinup_until == 0.0
     assert json.loads(str(media_payload["payload"]))["d"]["position"] == 0
 
     # 5. seed_bedtime_schedule_trackers seeds existing schedule trackers & feeds call targeted invalidate_domains
@@ -609,7 +608,7 @@ async def test_studio_ble_dirty_rev_notifications_offline_status_and_controls_si
     )
     assert dev_row["is_online"] is False
     assert dev_row["status_code"] == "offline"
-    assert payload["live"]["active_wallpaper_id"] == coord.wallpaper_source
+    assert payload["live"]["active_wallpaper_id"] == coord.visuals.wallpaper_source
 
     # 4. compute_controls_signature changes when wallpaper_source changes
     sig_a = compute_controls_signature(hass, [coord])

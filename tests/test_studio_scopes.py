@@ -311,23 +311,20 @@ class TestPanelCacheBuster(unittest.TestCase):
 
 
 def _const_tables() -> tuple[dict[str, str], tuple[str, ...]]:
-    """Return ({CONST_NAME: value}, GLOBAL_CONFIG_KEYS values) read from const.py by AST."""
+    """Return ({CONST_NAME: value}, GLOBAL_CONFIG_KEYS values) from const.py and setting_specs.py."""
+    from custom_components.latter import setting_specs
+
     tree = ast.parse((LATTER_DIR / "const.py").read_text(encoding="utf-8"))
     names: dict[str, str] = {}
-    global_names: list[str] = []
     for node in tree.body:
         target = value = None
         if isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
             target, value = node.target.id, node.value
         elif isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Name):
             target, value = node.targets[0].id, node.value
-        if target is None:
-            continue
-        if isinstance(value, ast.Constant) and isinstance(value.value, str):
+        if target is not None and isinstance(value, ast.Constant) and isinstance(value.value, str):
             names[target] = value.value
-        elif target == "GLOBAL_CONFIG_KEYS" and isinstance(value, ast.Tuple):
-            global_names = [elt.id for elt in value.elts if isinstance(elt, ast.Name)]
-    return names, tuple(names[n] for n in global_names)
+    return names, tuple(setting_specs.GLOBAL_CONFIG_KEYS)
 
 
 class TestSaveScopes(unittest.TestCase):

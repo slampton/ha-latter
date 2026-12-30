@@ -149,7 +149,7 @@ async def test_sixteen_new_config_entities_gating_options_and_pruning(
     reloaded_coord = next(iter(_entry.runtime_data.coordinators.values()))
 
     # D-090 lifted: both round and rectangular displays expose all 8 unified clock faces
-    reloaded_coord._runtime.hello_manifest = {
+    reloaded_coord.runtime.hello_manifest = {
         "w": 466,
         "h": 466,
         "shape": "circle",
@@ -168,7 +168,7 @@ async def test_sixteen_new_config_entities_gating_options_and_pruning(
     assert cf_state is not None
     assert "Chronograph" in cf_state.attributes["options"]
 
-    reloaded_coord._runtime.hello_manifest = {
+    reloaded_coord.runtime.hello_manifest = {
         "w": 480,
         "h": 480,
         "shape": "square",
@@ -245,7 +245,7 @@ async def test_sixteen_new_config_entities_gating_options_and_pruning(
     assert bool(reloaded_coord.get_opt(CONF_SYNC_DEVICE_AREA)) is False
 
     # Reconcile capability pruning: stationary wall panel with no IMU prunes roaming/IMU entities
-    reloaded_coord._runtime.hello_manifest = {
+    reloaded_coord.runtime.hello_manifest = {
         "v": 1,
         "w": 720,
         "h": 720,
@@ -254,7 +254,9 @@ async def test_sixteen_new_config_entities_gating_options_and_pruning(
         "battery": 0,
         "stationary": 1,
     }
-    reloaded_coord.reconcile_capability_entities()
+    from custom_components.latter.coordinator.device_sync import reconcile_capability_entities
+
+    reconcile_capability_entities(reloaded_coord)
     assert ent_reg.async_get(f"select.{slug}_pickup_to_wake") is None
     assert ent_reg.async_get(f"switch.{slug}_ble_auto_switch") is None
     assert ent_reg.async_get(f"switch.{slug}_voice_follows_me") is None
@@ -319,15 +321,15 @@ async def test_verify_settings_pin_rpc_ok_denied_locked_and_no_pin(
     # 2. Configure Device PIN and mint session key -> valid wrapped PIN returns ok
     pin_hash = hash_security_pin("2468")
     coord.update_device_config({**coord.device_data, CONF_SECURITY_PIN_HASH: pin_hash})
-    assert coord.refresh_pin_session_key() is True
+    assert coord.transport.refresh_pin_session_key() is True
     nonce = 0
 
     def _wrap(pin: str) -> str:
         nonlocal nonce
         nonce += 1
         return wrap_pin_code(
-            coord.pin_session_key_id,
-            coord.pin_session_key_bytes,
+            coord.transport.pin_key_id,
+            coord.transport.pin_key_bytes,
             nonce,
             "system.settings",
             "unlock",
@@ -373,7 +375,7 @@ async def test_dnd_allow_critical_and_doorbell_reply_phrases_wire_and_backup(
     assert get_global_config(hass)[CONF_DOORBELL_REPLY_PHRASES] == custom_phrases
 
     coord.invalidate_domains("cameras_catalog")
-    _st, cam_attrs = coord.get_cameras_catalog_payload()
+    _st, cam_attrs = coord.domain_cache.get_cameras_catalog_payload()
     cam_d = json.loads(cam_attrs["frames"][0])["d"]
     assert "Coming right out!" in cam_d["doorbell_reply_phrases"]
     assert "Leave on bench" in cam_d["doorbell_reply_phrases"]
