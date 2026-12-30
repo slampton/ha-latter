@@ -778,6 +778,7 @@ class LatterDomainData:
     rpc_event_unsub: Callable[[], None] | None = None
     rpc_receivers_by_esphome_id: dict[str, Any] = field(default_factory=dict)
     unbound_hello_manifests: dict[str, dict[str, Any]] = field(default_factory=dict)
+    unbound_ping_last_mono: dict[str, float] = field(default_factory=dict)
     rpc_recorder_excluded: bool = False
     own_area_writes: dict[str, tuple[str, float]] = field(default_factory=dict)
 
@@ -908,6 +909,7 @@ def reset_domain_runtime_caches(hass: HomeAssistant) -> None:
     domain_data.ble_scanner_cache.clear()
     domain_data.slot_push_failures.clear()
     domain_data.slot_push_last_warn.clear()
+    domain_data.unbound_ping_last_mono.clear()
 
 
 def get_global_config(hass: HomeAssistant) -> dict[str, Any]:

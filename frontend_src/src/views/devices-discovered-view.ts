@@ -184,9 +184,16 @@ export function renderDevicesDiscoveredView(store: StudioStore): TemplateResult 
                 (d) => {
                   const title =
                     d.title || d.node_name || store.t("discovered.default_latter_title");
-                  const defGrpName =
-                    groupNameMap.get(d.default_group) ||
-                    entityLabel((d.default_group || "custom").replace(/_/g, " "));
+                  const hasDetectedGroup = Boolean(
+                    d.default_group && d.default_group !== "custom",
+                  );
+                  const autoGroupLabel = hasDetectedGroup
+                    ? store.t("discovered.auto_group_option", {
+                        group:
+                          groupNameMap.get(d.default_group) ||
+                          entityLabel(d.default_group.replace(/_/g, " ")),
+                      })
+                    : store.t("discovered.auto_group_pending");
                   const meta: string[] = [
                     d.model_label || store.t("discovered.default_latter_model"),
                   ];
@@ -218,9 +225,7 @@ export function renderDevicesDiscoveredView(store: StudioStore): TemplateResult 
                         }}
                       >
                         <option value="auto" .selected=${live(curGrp === "auto")}>
-                          ${store.t("discovered.group_prefix", {
-                            name: store.t("discovered.auto_group_option", { group: defGrpName }),
-                          })}
+                          ${store.t("discovered.group_prefix", { name: autoGroupLabel })}
                         </option>
                         <option value="custom" .selected=${live(curGrp === "custom")}>
                           ${store.t("discovered.group_prefix", { name: store.t("common.custom") })}

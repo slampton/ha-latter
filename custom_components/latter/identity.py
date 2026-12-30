@@ -22,7 +22,7 @@ from .const import (
     SUBENTRY_DEVICE,
     normalize_device_slug,
 )
-from .hub_registry import peek_domain_data, peek_global_config
+from .hub_registry import get_domain_data, peek_domain_data, peek_global_config
 
 _DEFAULT_DISPLAY_DIM: Final = 480
 _DEFAULT_ALIGNED_DIM: Final = 480
@@ -412,6 +412,32 @@ def is_valid_hardware_manifest(manifest: Any) -> bool:
 def normalize_hardware_manifest(manifest: Any) -> dict[str, Any]:
     """Return a shallow dict copy of `manifest` when valid, else `{}`."""
     return dict(manifest) if is_valid_hardware_manifest(manifest) else {}
+
+
+_MAX_UNBOUND_HELLO_CACHE: Final = 32
+
+
+def cache_unbound_hello_manifest(
+    hass: HomeAssistant,
+    dev_id: str | None,
+    manifest: Mapping[str, Any] | None,
+) -> bool:
+    """Store a normalized `device_hello` manifest for an unbound ESPHome device (LRU cap 32).
+
+    Returns True when the stored manifest was newly added or changed.
+    """
+    clean_id = str(dev_id or "").strip()
+    norm = normalize_hardware_manifest(manifest)
+    if not clean_id or not norm:
+        return False
+    domain_data = get_domain_data(hass)
+    cache = domain_data.unbound_hello_manifests
+    prev = cache.pop(clean_id, None)
+    cache[clean_id] = norm
+    domain_data.unbound_ping_last_mono.pop(clean_id, None)
+    while len(cache) > _MAX_UNBOUND_HELLO_CACHE:
+        cache.pop(next(iter(cache)), None)
+    return prev != norm
 
 
 def peek_unbound_hello_manifest(

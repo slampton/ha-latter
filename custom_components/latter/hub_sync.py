@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from datetime import datetime, timedelta
+import logging
 import time
 from typing import Any
 
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import EVENT_CORE_CONFIG_UPDATE
 from homeassistant.core import (
     Event,
@@ -28,6 +30,7 @@ from .const import (
     CONF_IGNORED_DISCOVERED_DEVICES,
     CONF_SYSTEM_CONFIG_REV,
     CONF_WEATHER_ENTITY,
+    DOMAIN,
     FORECAST_REFRESH_INTERVAL_MINUTES,
 )
 from .feeds import (
@@ -46,7 +49,13 @@ from .hub_registry import (
     get_system_config_rev,
     iter_coordinators,
     notify_studio_subscribers,
+    peek_domain_data,
 )
+from .identity import esphome_service, peek_unbound_hello_manifest
+
+_LOGGER = logging.getLogger(__name__)
+_UNBOUND_PING_ACTION = "latter_ping"
+_UNBOUND_PING_COOLDOWN_S = 30.0
 
 _SKY_TRACKED_ENTITIES: tuple[str, ...] = ("sun.sun", "sensor.moon_phase", "sensor.moon")
 _SKY_IMMEDIATE_PUSH_KEYS: tuple[str, ...] = (
@@ -660,3 +669,61 @@ async def async_broadcast_global_config(
                 )
             )
     notify_studio_subscribers(hass)
+
+
+async def _async_ping_unbound_services(
+    hass: HomeAssistant, services: list[str]
+) -> None:
+    async def _call_one(service: str) -> None:
+        try:
+            await hass.services.async_call("esphome", service, {}, blocking=True)
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.debug("Unbound esphome.%s probe failed: %s", service, err)
+
+    await asyncio.gather(*(_call_one(svc) for svc in services))
+
+
+@callback
+def schedule_unbound_manifest_probes(
+    hass: HomeAssistant, dev_ids: Iterable[str]
+) -> list[str]:
+    """Schedule a throttled background `latter_ping` for online unbound devices missing a manifest."""
+    domain_data = peek_domain_data(hass)
+    if domain_data is None or hass.is_stopping:
+        return []
+    loaded_entry = next(
+        (
+            e
+            for e in hass.config_entries.async_entries(DOMAIN)
+            if e.state == ConfigEntryState.LOADED
+        ),
+        None,
+    )
+    if loaded_entry is None:
+        return []
+    now_mono = time.monotonic()
+    services: list[str] = []
+    seen: set[str] = set()
+    for raw_id in dev_ids:
+        dev_id = str(raw_id or "").strip()
+        if not dev_id or dev_id in seen:
+            continue
+        seen.add(dev_id)
+        if peek_unbound_hello_manifest(hass, dev_id):
+            continue
+        last_mono = domain_data.unbound_ping_last_mono.get(dev_id, 0.0)
+        if last_mono > 0.0 and (now_mono - last_mono) < _UNBOUND_PING_COOLDOWN_S:
+            continue
+        svc = esphome_service(hass, dev_id, _UNBOUND_PING_ACTION)
+        if not svc:
+            continue
+        domain_data.unbound_ping_last_mono[dev_id] = now_mono
+        services.append(svc)
+    if not services:
+        return []
+    loaded_entry.async_create_background_task(
+        hass,
+        _async_ping_unbound_services(hass, services),
+        name="latter_probe_unbound_manifests",
+    )
+    return services

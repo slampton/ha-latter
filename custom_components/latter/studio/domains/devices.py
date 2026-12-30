@@ -93,7 +93,11 @@ from ...hub_registry import (
     iter_coordinators,
     peek_domain_data,
 )
-from ...hub_sync import async_broadcast_global_config, async_save_global_config
+from ...hub_sync import (
+    async_broadcast_global_config,
+    async_save_global_config,
+    schedule_unbound_manifest_probes,
+)
 from ...identity import (
     bound_elsewhere,
     device_entities,
@@ -563,10 +567,24 @@ def build_discovered_latter_devices(
     """Build Studio presentation rows for unbound (or ignored) Latter ESPHome devices."""
     area_reg = ar.async_get(hass)
     out: list[dict[str, Any]] = []
+    missing_manifest_ids: list[str] = []
     for dev in iter_unbound_latter_devices(hass, only_ignored=only_ignored):
         manifest = peek_unbound_hello_manifest(hass, dev.id)
+        has_dims = bool(
+            manifest
+            and int(manifest.get("w") or 0) > 0
+            and int(manifest.get("h") or 0) > 0
+        )
         esp_area_id = str(dev.area_id or "").strip()
-        hw_defs = compute_hardware_defaults(manifest, esp_area_id=esp_area_id)
+        if has_dims:
+            hw_defs = compute_hardware_defaults(manifest, esp_area_id=esp_area_id)
+            default_group = str(
+                hw_defs.get(CONF_DEVICE_GROUP) or DEFAULT_DEVICE_GROUP
+            )
+        else:
+            default_group = ""
+            if not only_ignored:
+                missing_manifest_ids.append(dev.id)
         model_label = humanize_device_model_label(
             str(dev.model or "").strip(), manifest, fallback="Latter ESPHome Device"
         )
@@ -578,11 +596,11 @@ def build_discovered_latter_devices(
                 "title": device_title(dev),
                 "model_label": model_label,
                 "area_name": area_obj.name if area_obj else "",
-                "default_group": str(
-                    hw_defs.get(CONF_DEVICE_GROUP) or DEFAULT_DEVICE_GROUP
-                ),
+                "default_group": default_group,
             }
         )
+    if missing_manifest_ids:
+        schedule_unbound_manifest_probes(hass, missing_manifest_ids)
     return out
 
 

@@ -1442,6 +1442,7 @@ export const EN_STRINGS = {
   "discovered.meta_nearest_area": "Nearest Area: {area}",
   "discovered.group_select_aria": "Device group for {title}",
   "discovered.auto_group_option": "Auto ({group})",
+  "discovered.auto_group_pending": "Auto-detect",
   "discovered.person_select_aria": "Assigned person for {title}",
   "discovered.adopt_aria": "Adopt {title}",
   "discovered.ignore_aria": "Ignore {title}",

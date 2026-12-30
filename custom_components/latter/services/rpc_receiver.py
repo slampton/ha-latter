@@ -16,8 +16,12 @@ from homeassistant.helpers.recorder import DATA_INSTANCE as RECORDER_DATA_INSTAN
 from ..const import LATTER_RPC_EVENT_TYPE, LATTER_RPC_PAYLOAD_KEY, RPC_DEVICE_HELLO
 from ..coordinator import LatterCoordinator
 from ..coordinator.core import esphome_runtime_entry_data
-from ..hub_registry import LatterDomainData, get_domain_data, peek_domain_data
-from ..identity import normalize_hardware_manifest
+from ..hub_registry import (
+    get_domain_data,
+    notify_studio_subscribers,
+    peek_domain_data,
+)
+from ..identity import cache_unbound_hello_manifest, normalize_hardware_manifest
 from ..protocol_specs import PROTOCOL_LIMITS
 from .rpc_dispatcher import async_dispatch_bound_rpc
 
@@ -29,7 +33,6 @@ RECONNECT_DEFER_SECONDS: Final[float] = 0.5
 
 _HEADER_PARTS_COUNT: Final[int] = 2
 _MAX_BOOT_ID_HEX_LEN: Final[int] = 16
-_MAX_UNBOUND_HELLO_CACHE: Final[int] = 32
 _HEX_CHARS: Final[frozenset[str]] = frozenset("0123456789abcdefABCDEF")
 _ALLOWED_RPC_EVENT_KEYS: Final[frozenset[str]] = frozenset(
     {"device_id", LATTER_RPC_PAYLOAD_KEY}
@@ -146,17 +149,12 @@ def _extract_hello_manifest(raw_frame: str) -> dict[str, Any]:
     return normalize_hardware_manifest(raw_manifest)
 
 
-def _cache_unbound_hello(
-    domain_data: LatterDomainData, dev_id: str, raw_frame: str
-) -> None:
+def _cache_unbound_hello(hass: HomeAssistant, dev_id: str, raw_frame: str) -> None:
     manifest = _extract_hello_manifest(raw_frame)
     if not manifest:
         return
-    cache = domain_data.unbound_hello_manifests
-    cache.pop(dev_id, None)
-    cache[dev_id] = manifest
-    while len(cache) > _MAX_UNBOUND_HELLO_CACHE:
-        cache.pop(next(iter(cache)), None)
+    if cache_unbound_hello_manifest(hass, dev_id, manifest):
+        notify_studio_subscribers(hass)
 
 
 @callback
@@ -179,7 +177,7 @@ def _handle_rpc_bus_event(hass: HomeAssistant, event: Event[Any]) -> None:
     if receiver is not None:
         receiver.handle_rpc_frame(raw_frame)
         return
-    _cache_unbound_hello(domain_data, dev_id, raw_frame)
+    _cache_unbound_hello(hass, dev_id, raw_frame)
 
 
 @callback
@@ -198,8 +196,10 @@ def ensure_rpc_event_router(hass: HomeAssistant) -> None:
 
 
 @callback
-def async_stop_rpc_event_router(hass: HomeAssistant) -> None:
-    """Unsubscribe the domain-wide `esphome.latter_rpc` router and clear cached manifests."""
+def async_stop_rpc_event_router(
+    hass: HomeAssistant, *, clear_unbound_manifests: bool = False
+) -> None:
+    """Unsubscribe the domain-wide `esphome.latter_rpc` router (preserving unbound manifests across reloads)."""
     domain_data = peek_domain_data(hass)
     if domain_data is None:
         return
@@ -208,7 +208,8 @@ def async_stop_rpc_event_router(hass: HomeAssistant) -> None:
     if callable(unsub):
         unsub()
     domain_data.rpc_receivers_by_esphome_id.clear()
-    domain_data.unbound_hello_manifests.clear()
+    if clear_unbound_manifests:
+        domain_data.unbound_hello_manifests.clear()
     domain_data.rpc_recorder_excluded = False
 
 
@@ -328,7 +329,10 @@ class LatterRpcReceiver:
             if dev_id:
                 domain_data = get_domain_data(self.hass)
                 domain_data.rpc_receivers_by_esphome_id[dev_id] = self
-                domain_data.unbound_hello_manifests.pop(dev_id, None)
+                cached_manifest = domain_data.unbound_hello_manifests.pop(dev_id, None)
+                if cached_manifest and not self.coordinator.runtime.hello_manifest:
+                    self.coordinator.runtime.hello_manifest = dict(cached_manifest)
+                    self.coordinator.schedule_persist_runtime_state()
         if not dev_id:
             self._clear_availability_subs()
             return

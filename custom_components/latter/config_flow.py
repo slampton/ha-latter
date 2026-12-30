@@ -204,10 +204,15 @@ def _apply_onboarding_profile_and_defaults(
     hw_defaults = detect_hardware_defaults(hass, dev, hw_manifest)
     merged: dict[str, Any] = {**hw_defaults, **(existing or {})}
     raw_grp_id = str(user_input.get(CONF_DEVICE_GROUP) or "auto").strip()
-    if not existing and raw_grp_id == "auto" and not hw_manifest:
-        merged[CONF_AUTO_GROUP_PENDING] = True
+    if not existing and not hw_manifest:
+        if raw_grp_id == "auto":
+            merged[CONF_AUTO_GROUP_PENDING] = True
+        else:
+            merged.pop(CONF_AUTO_GROUP_PENDING, None)
         if bool(user_input.get(CONF_NATIVE_BLE_TRACKING, True)):
             merged[CONF_AUTO_BLE_PENDING] = True
+        else:
+            merged.pop(CONF_AUTO_BLE_PENDING, None)
     else:
         merged.pop(CONF_AUTO_GROUP_PENDING, None)
         merged.pop(CONF_AUTO_BLE_PENDING, None)

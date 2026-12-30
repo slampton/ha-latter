@@ -738,4 +738,43 @@ async def test_fresh_auto_adoption_resolves_desk_wrist_pocket_on_hello(
         assert CONF_AUTO_BLE_PENDING not in sub_coord.device_data
         await hass.async_block_till_done()
 
+    # 3) Explicit group override while manifest is unknown still sets CONF_AUTO_BLE_PENDING
+    #    so stationary panels do not stay stuck with BLE tracking ON once `device_hello` arrives.
+    manual_desk, _ = make_esphome_device(
+        hass,
+        slug="manual_desk_defer",
+        mac="aa:bb:cc:22:00:05",
+        name="Manual Desk Defer",
+        area_id="office",
+        stationary=1,
+        wearable=0,
+        shape="square",
+        w=720,
+        h=720,
+    )
+    res_manual = await hass.config_entries.subentries.async_init(
+        (entry.entry_id, SUBENTRY_DEVICE),
+        context={"source": SOURCE_USER},
+        data={CONF_ESPHOME_DEVICE_ID: manual_desk.id, CONF_DEVICE_GROUP: "wall_panels"},
+    )
+    await hass.async_block_till_done()
+    assert res_manual["type"] == FlowResultType.CREATE_ENTRY
+    manual_coord = next(
+        c for c in entry.runtime_data.coordinators.values() if c.esphome_device_id == manual_desk.id
+    )
+    assert CONF_AUTO_GROUP_PENDING not in manual_coord.device_data
+    assert manual_coord.device_data.get(CONF_AUTO_BLE_PENDING) is True
+    await manual_coord.async_handle_device_hello(
+        boot_id="boot_manual_desk_defer",
+        manifest_raw=json.dumps(get_test_manifest(hass, manual_desk.id)),
+        prefs_seq=0,
+        dirty_prefs="",
+        client_seq=0,
+    )
+    assert manual_coord.device_group == "wall_panels"
+    assert manual_coord.presence.native_ble_tracking_enabled is False
+    assert str(manual_coord.get_opt(CONF_DEFAULT_AREA) or "") == "office"
+    assert CONF_AUTO_BLE_PENDING not in manual_coord.device_data
+    await hass.async_block_till_done()
+
     assert await hass.config_entries.async_unload(entry.entry_id) is True

@@ -822,6 +822,24 @@ describe("Latter Studio frontend performance optimizations", () => {
     assert.equal(discHtml.includes(`Beacon ${String(DISCOVERED_BLE_PAGE_SIZE).padStart(2, "0")}`), true);
     assert.equal(discHtml.includes(`Beacon ${String(DISCOVERED_BLE_PAGE_SIZE + 1).padStart(2, "0")}`), false);
     assert.equal(discHtml.includes("btn-discovered-ble-show-more"), true);
+    assert.equal(discHtml.includes("Group: Auto (Wall panels)"), true);
+
+    // Discovered Latter device without a manifest yet renders "Group: Auto-detect" (never fabricating "Handhelds")
+    const { store: pendingStore } = createHarness({
+      discovered_latter_devices: [
+        {
+          esphome_device_id: "esp_pending",
+          node_name: "latter_pending",
+          title: "Pending Panel",
+          model_label: "Latter ESPHome Device",
+          area_name: "Garage",
+          default_group: "",
+        },
+      ],
+    });
+    const pendingDiscHtml = flattenTemplateStrings(renderDevicesDiscoveredView(pendingStore));
+    assert.equal(pendingDiscHtml.includes("Group: Auto-detect"), true);
+    assert.equal(pendingDiscHtml.includes("Auto (Handhelds)"), false);
 
     // System presence view skips collapsed <details> bodies and renders typed fusion_sensor_choices
     store.openFusionAreas.clear();

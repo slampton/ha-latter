@@ -1,5 +1,5 @@
 // AUTO-GENERATED FILE — DO NOT EDIT DIRECTLY.
-import{a as qt,b as Qn,c as N,d as H,e as ee,f as z,g as bt,h as li,i as ci,j as ri,k as di,l as en,m as pi,n as ot,o as Ke,p as jt,q as ie,r as ui,s as Ie,t as Pa,u as Pe}from"./latter-studio-chunk-chunk-SF26DOIR.js";import{$ as Ct,A as Ce,Aa as $a,Ba as wa,Ca as $e,Cb as ai,Da as Un,Db as Ja,E as a,Ea as Wn,Eb as Ca,Fa as Kt,Fb as Ta,G as s,Ga as Kn,H as Tn,Ha as Sa,Ia as qn,Ib as ni,Ja as Te,Jb as Ea,Ka as Mt,L as T,M as K,Ma as Xa,N as Se,Na as jn,O as Qa,Oa as zn,Ob as ii,Pb as oi,Ra as it,Rb as si,Sa as ve,T as En,Ta as Ee,U as Ya,Ua as vt,V as Pn,Va as ka,W as Mn,Wa as Le,X as ct,Xa as Ae,Y as Ve,Ya as Lt,Z as rt,Za as At,_ as dt,a as te,aa as Ln,b as W,ba as An,c as gn,ca as In,d as Ut,da as xn,e as _a,ea as Dn,f as ma,fa as Rn,fb as Zn,g as St,ga as On,gb as Yn,h as kt,ha as Tt,ia as Bn,ja as Et,ka as Hn,l as hn,la as fa,ma as Nn,n as fn,na as Vn,o as yn,oa as he,ob as Fe,p as $n,pa as et,pb as fe,q as wn,qa as Fn,qb as Xn,r as Sn,s as kn,sa as ya,t as va,ta as A,tb as Jn,u as ba,ua as Pt,ub as ei,v as ga,va as Wt,w as Cn,wa as Gn,xb as ti,y as ha,ya as We,z as Za,za as le}from"./latter-studio-chunk-chunk-WHJ46DUJ.js";var Po=new Set(["UTC","Etc/UTC","GMT","Etc/GMT","Etc/GMT+0","Etc/GMT-0","Etc/GMT0"]),Mo=/^[A-Za-z0-9_+-]+(?:\/[A-Za-z0-9_+-]+)+$/;function zt(e){let t=String(e||"").trim();return!!(t&&!Po.has(t)&&Mo.test(t))}function xe(e,t=te.clock_label_max_bytes,n=!0){return qn(e,{maxLength:t,byteLimit:!0,trimEdges:n,disallowSemicolon:!0})}function Lo(e){let t=e.split("/").pop()||e;return xe(t.replace(/_/g," "))||e}function Zt(e){let t=[],n=new Set;for(let o of String(e??"").split(";")){let i=o.trim();if(!i)continue;let u=i.indexOf("|");if(u<0)continue;let l=i.slice(0,u),r=i.slice(u+1).trim();if(!zt(r))continue;let g=xe(l)||Lo(r),b=`${g.toLowerCase()}|${r}`;if(!n.has(b)&&(n.add(b),t.push({label:g,iana:r}),t.length>=Tt))break}return t}function tn(e){return e.slice(0,Tt).map(t=>{let n=xe(t.label);return n?`${n}|${t.iana}`:""}).filter(Boolean).join(";")}var _i=600;function mi(e){let t=e.state?.config||{},n=e.entity.getPref("world_clocks"),o=Zt(n?.value??t.world_clocks??"");if(o.length>=Tt)return!1;let i=e.host?.renderRoot??null,u=i?.getElementById("cfg-world_clock_new_label"),l=i?.getElementById("cfg-world_clocks_add"),r=xe(u?.value??e.worldClockNewLabel),g=(l?.value??e.worldClockNewZone).trim();return!r||!zt(g)||o.some(_=>_.iana===g&&_.label.toLowerCase()===r.toLowerCase())?!1:(e.worldClockNewLabel="",e.worldClockNewZone="",u&&(u.value=""),l&&(l.value=""),e.worldClockRowSeq+=1,e.worldClockRowKeys.push(`wc-${e.worldClockRowSeq}`),e.entity.stageDeviceSetting("world_clocks",tn([...o,{label:r,iana:g}])),!0)}function vi(e){let n=e.state?.config||{},o=hn,i=new Set(o.map(c=>c.iana)),u=e.entity.getPref("local_clock_label"),l=xe(u?.value??n.local_clock_label??""),r=e.entity.getPref("show_utc_clock"),g=r?!!r.value:!!n.show_utc_clock,b=e.entity.getPref("world_clocks"),_=Zt(b?.value??n.world_clocks??""),v=_.length>=Tt;for(;e.worldClockRowKeys.length<_.length;)e.worldClockRowSeq+=1,e.worldClockRowKeys.push(`wc-${e.worldClockRowSeq}`);e.worldClockRowKeys.length>_.length&&(e.worldClockRowKeys.length=_.length);let m=c=>{let w=c&&!i.has(c)?a`<option value=${c} .selected=${T(!0)}>${c}</option>`:s;return a`${w}${o.map(I=>a`<option value=${I.iana} .selected=${T(I.iana===c)}>${I.label}</option>`)}`},p=(c,w,I)=>{e.entity.stageDeviceSetting("world_clocks",tn(c),w,I)},f=(c,w,I,F,C=!0)=>{if(c<0||c>=_.length)return;let R=_[c];if(!R)return;let L=(w.iana??R.iana).trim();if(!zt(L))return;let G=w.label!==void 0?xe(w.label,32,C):R.label;if(!G.trim()||_.some((B,Z)=>Z!==c&&B.iana===L&&B.label.toLowerCase()===G.trim().toLowerCase()))return;let Y=_.map((B,Z)=>Z===c?{label:G.trim(),iana:L}:{...B});p(Y,I,F)},S=(c,w)=>{if(c<0||w<0||c>=_.length||w>=_.length||c===w)return;let I=[..._],[F]=I.splice(c,1);if(F){if(I.splice(w,0,F),e.worldClockRowKeys.length===_.length){let[C]=e.worldClockRowKeys.splice(c,1);C!==void 0&&e.worldClockRowKeys.splice(w,0,C)}p(I)}},d=c=>{c>=0&&c<e.worldClockRowKeys.length&&e.worldClockRowKeys.splice(c,1),p(_.filter((w,I)=>I!==c))},h=()=>e.host?.renderRoot??null,$=()=>{if(v)return;let c=h(),w=c?.getElementById("cfg-world_clock_new_label"),I=c?.getElementById("cfg-world_clocks_add"),F=xe(w?.value??e.worldClockNewLabel),C=(I?.value??e.worldClockNewZone).trim();if(!F){e.showToast(e.t("dialogs.toast_enter_city"),!0),w?.focus();return}if(!zt(C)){e.showToast(e.t("dialogs.toast_select_tz"),!0),I?.focus();return}if(_.some(L=>L.iana===C&&L.label.toLowerCase()===F.toLowerCase())){e.showToast(e.t("dialogs.toast_dup_world_clock"),!0);return}e.worldClockNewLabel="",e.worldClockNewZone="",w&&(w.value=""),I&&(I.value=""),e.worldClockRowSeq+=1,e.worldClockRowKeys.push(`wc-${e.worldClockRowSeq}`),p([..._,{label:F,iana:C}],"btn-world_clock_add")},P=e.entity.getPref("time_format"),D=e.entity.getPrefSpec("time_format"),k=P?.options&&P.options.length>0?P.options:D?.options||[],x=P?.value??n.time_format,M=x!=null&&String(x).trim()!==""?String(x):et(e.hass);return a`<div class="settings-list">
+import{a as qt,b as Qn,c as N,d as H,e as ee,f as z,g as bt,h as li,i as ci,j as ri,k as di,l as en,m as pi,n as ot,o as Ke,p as jt,q as ie,r as ui,s as Ie,t as Pa,u as Pe}from"./latter-studio-chunk-chunk-QQQX5UDY.js";import{$ as Ct,A as Ce,Aa as $a,Ba as wa,Ca as $e,Cb as ai,Da as Un,Db as Ja,E as a,Ea as Wn,Eb as Ca,Fa as Kt,Fb as Ta,G as s,Ga as Kn,H as Tn,Ha as Sa,Ia as qn,Ib as ni,Ja as Te,Jb as Ea,Ka as Mt,L as C,M as K,Ma as Xa,N as Se,Na as jn,O as Qa,Oa as zn,Ob as ii,Pb as oi,Ra as it,Rb as si,Sa as ve,T as En,Ta as Ee,U as Ya,Ua as vt,V as Pn,Va as ka,W as Mn,Wa as Le,X as ct,Xa as Ae,Y as Ve,Ya as Lt,Z as rt,Za as At,_ as dt,a as te,aa as Ln,b as W,ba as An,c as gn,ca as In,d as Ut,da as xn,e as _a,ea as Dn,f as ma,fa as Rn,fb as Zn,g as St,ga as On,gb as Yn,h as kt,ha as Tt,ia as Bn,ja as Et,ka as Hn,l as hn,la as fa,ma as Nn,n as fn,na as Vn,o as yn,oa as he,ob as Fe,p as $n,pa as et,pb as fe,q as wn,qa as Fn,qb as Xn,r as Sn,s as kn,sa as ya,t as va,ta as I,tb as Jn,u as ba,ua as Pt,ub as ei,v as ga,va as Wt,w as Cn,wa as Gn,xb as ti,y as ha,ya as We,z as Za,za as le}from"./latter-studio-chunk-chunk-6XFRNQQ7.js";var Po=new Set(["UTC","Etc/UTC","GMT","Etc/GMT","Etc/GMT+0","Etc/GMT-0","Etc/GMT0"]),Mo=/^[A-Za-z0-9_+-]+(?:\/[A-Za-z0-9_+-]+)+$/;function zt(e){let t=String(e||"").trim();return!!(t&&!Po.has(t)&&Mo.test(t))}function xe(e,t=te.clock_label_max_bytes,n=!0){return qn(e,{maxLength:t,byteLimit:!0,trimEdges:n,disallowSemicolon:!0})}function Lo(e){let t=e.split("/").pop()||e;return xe(t.replace(/_/g," "))||e}function Zt(e){let t=[],n=new Set;for(let o of String(e??"").split(";")){let i=o.trim();if(!i)continue;let u=i.indexOf("|");if(u<0)continue;let l=i.slice(0,u),r=i.slice(u+1).trim();if(!zt(r))continue;let g=xe(l)||Lo(r),b=`${g.toLowerCase()}|${r}`;if(!n.has(b)&&(n.add(b),t.push({label:g,iana:r}),t.length>=Tt))break}return t}function tn(e){return e.slice(0,Tt).map(t=>{let n=xe(t.label);return n?`${n}|${t.iana}`:""}).filter(Boolean).join(";")}var _i=600;function mi(e){let t=e.state?.config||{},n=e.entity.getPref("world_clocks"),o=Zt(n?.value??t.world_clocks??"");if(o.length>=Tt)return!1;let i=e.host?.renderRoot??null,u=i?.getElementById("cfg-world_clock_new_label"),l=i?.getElementById("cfg-world_clocks_add"),r=xe(u?.value??e.worldClockNewLabel),g=(l?.value??e.worldClockNewZone).trim();return!r||!zt(g)||o.some(_=>_.iana===g&&_.label.toLowerCase()===r.toLowerCase())?!1:(e.worldClockNewLabel="",e.worldClockNewZone="",u&&(u.value=""),l&&(l.value=""),e.worldClockRowSeq+=1,e.worldClockRowKeys.push(`wc-${e.worldClockRowSeq}`),e.entity.stageDeviceSetting("world_clocks",tn([...o,{label:r,iana:g}])),!0)}function vi(e){let n=e.state?.config||{},o=hn,i=new Set(o.map(c=>c.iana)),u=e.entity.getPref("local_clock_label"),l=xe(u?.value??n.local_clock_label??""),r=e.entity.getPref("show_utc_clock"),g=r?!!r.value:!!n.show_utc_clock,b=e.entity.getPref("world_clocks"),_=Zt(b?.value??n.world_clocks??""),v=_.length>=Tt;for(;e.worldClockRowKeys.length<_.length;)e.worldClockRowSeq+=1,e.worldClockRowKeys.push(`wc-${e.worldClockRowSeq}`);e.worldClockRowKeys.length>_.length&&(e.worldClockRowKeys.length=_.length);let m=c=>{let S=c&&!i.has(c)?a`<option value=${c} .selected=${C(!0)}>${c}</option>`:s;return a`${S}${o.map(A=>a`<option value=${A.iana} .selected=${C(A.iana===c)}>${A.label}</option>`)}`},p=(c,S,A)=>{e.entity.stageDeviceSetting("world_clocks",tn(c),S,A)},f=(c,S,A,V,T=!0)=>{if(c<0||c>=_.length)return;let x=_[c];if(!x)return;let L=(S.iana??x.iana).trim();if(!zt(L))return;let G=S.label!==void 0?xe(S.label,32,T):x.label;if(!G.trim()||_.some((B,Z)=>Z!==c&&B.iana===L&&B.label.toLowerCase()===G.trim().toLowerCase()))return;let Y=_.map((B,Z)=>Z===c?{label:G.trim(),iana:L}:{...B});p(Y,A,V)},w=(c,S)=>{if(c<0||S<0||c>=_.length||S>=_.length||c===S)return;let A=[..._],[V]=A.splice(c,1);if(V){if(A.splice(S,0,V),e.worldClockRowKeys.length===_.length){let[T]=e.worldClockRowKeys.splice(c,1);T!==void 0&&e.worldClockRowKeys.splice(S,0,T)}p(A)}},d=c=>{c>=0&&c<e.worldClockRowKeys.length&&e.worldClockRowKeys.splice(c,1),p(_.filter((S,A)=>A!==c))},h=()=>e.host?.renderRoot??null,$=()=>{if(v)return;let c=h(),S=c?.getElementById("cfg-world_clock_new_label"),A=c?.getElementById("cfg-world_clocks_add"),V=xe(S?.value??e.worldClockNewLabel),T=(A?.value??e.worldClockNewZone).trim();if(!V){e.showToast(e.t("dialogs.toast_enter_city"),!0),S?.focus();return}if(!zt(T)){e.showToast(e.t("dialogs.toast_select_tz"),!0),A?.focus();return}if(_.some(L=>L.iana===T&&L.label.toLowerCase()===V.toLowerCase())){e.showToast(e.t("dialogs.toast_dup_world_clock"),!0);return}e.worldClockNewLabel="",e.worldClockNewZone="",S&&(S.value=""),A&&(A.value=""),e.worldClockRowSeq+=1,e.worldClockRowKeys.push(`wc-${e.worldClockRowSeq}`),p([..._,{label:V,iana:T}],"btn-world_clock_add")},P=e.entity.getPref("time_format"),R=e.entity.getPrefSpec("time_format"),k=P?.options&&P.options.length>0?P.options:R?.options||[],D=P?.value??n.time_format,M=D!=null&&String(D).trim()!==""?String(D):et(e.hass);return a`<div class="settings-list">
     ${k.length>0?ee({id:"cfg-modal-time_format",label:e.tPrefLabel("time_format"),description:e.t("dev_interface.time_format_desc"),value:k.includes(M)?M:k[0],rawOptions:k.map(c=>({value:c,label:e.tPrefOption("time_format",c)})),onChange:c=>e.entity.stageDeviceSetting("time_format",c,"cfg-modal-time_format")}):s}
     ${H({id:"time-local-clock-label",label:e.t("dialogs.local_clock_label"),forId:"cfg-modal-local_clock_label",description:e.t("dialogs.local_clock_desc"),control:a`<input
         type="text"
@@ -8,42 +8,42 @@ import{a as qt,b as Qn,c as N,d as H,e as ee,f as z,g as bt,h as li,i as ci,j as
         enterkeyhint="done"
         placeholder=${e.t("dialogs.optional_label_placeholder")}
         .value=${K(l)}
-        @input=${c=>{let w=xe(c.currentTarget.value,te.clock_label_max_bytes,!1);e.entity.stageDeviceSetting("local_clock_label",w,"cfg-modal-local_clock_label",_i)}}
-        @change=${c=>{let w=c.currentTarget,I=xe(w.value);w.value=I,e.entity.stageDeviceSetting("local_clock_label",I,"cfg-modal-local_clock_label")}}
-        @keydown=${c=>{if(!vt(c))return;c.preventDefault();let w=c.currentTarget,I=xe(w.value);w.value=I,e.entity.stageDeviceSetting("local_clock_label",I,"cfg-modal-local_clock_label"),e.entity.flushAllPendingSettings()}}
+        @input=${c=>{let S=xe(c.currentTarget.value,te.clock_label_max_bytes,!1);e.entity.stageDeviceSetting("local_clock_label",S,"cfg-modal-local_clock_label",_i)}}
+        @change=${c=>{let S=c.currentTarget,A=xe(S.value);S.value=A,e.entity.stageDeviceSetting("local_clock_label",A,"cfg-modal-local_clock_label")}}
+        @keydown=${c=>{if(!vt(c))return;c.preventDefault();let S=c.currentTarget,A=xe(S.value);S.value=A,e.entity.stageDeviceSetting("local_clock_label",A,"cfg-modal-local_clock_label"),e.entity.flushAllPendingSettings()}}
       />`})}
     ${z({id:"cfg-modal-show_utc_clock",label:e.t("dialogs.show_utc_label"),description:e.t("dialogs.show_utc_desc"),checked:g,onChange:c=>{e.entity.stageDeviceSetting("show_utc_clock",c,"cfg-modal-show_utc_clock")}})}
     ${H({id:"time-world-clocks",label:e.t("dialogs.world_clocks_label"),description:e.t("dialogs.world_clocks_desc"),stacked:!0,control:a`<div class="stack">
-        ${_.length>0?ot({id:"world-clocks-list",ariaLabel:e.t("dialogs.world_clocks_aria"),items:_,getKey:(c,w)=>e.worldClockRowKeys[w]||`wc-row-${w}`,getLabel:c=>c.label,onReorder:S,overlay:e.localeOverlay,renderContent:(c,w)=>{let I=`cfg-world_clock_${w+1}_label`,F=`cfg-world_clock_${w+1}_zone`;return a`<div class="list-row-main">
+        ${_.length>0?ot({id:"world-clocks-list",ariaLabel:e.t("dialogs.world_clocks_aria"),items:_,getKey:(c,S)=>e.worldClockRowKeys[S]||`wc-row-${S}`,getLabel:c=>c.label,onReorder:w,overlay:e.localeOverlay,renderContent:(c,S)=>{let A=`cfg-world_clock_${S+1}_label`,V=`cfg-world_clock_${S+1}_zone`;return a`<div class="list-row-main">
                   <div class="stacked-field">
-                    <label for=${I}>
-                      ${e.t("dialogs.world_clock_city_label",{index:w+1})}
+                    <label for=${A}>
+                      ${e.t("dialogs.world_clock_city_label",{index:S+1})}
                     </label>
                     <input
                       type="text"
-                      id=${I}
+                      id=${A}
                       maxlength=${String(te.clock_label_max_bytes)}
                       enterkeyhint="done"
                       placeholder=${e.t("dialogs.city_label_placeholder")}
                       .value=${K(c.label)}
-                      @input=${C=>{let R=xe(C.currentTarget.value,te.clock_label_max_bytes,!1);R.trim()&&f(w,{label:R},I,_i,!1)}}
-                      @change=${C=>{let R=C.currentTarget,L=xe(R.value);if(!L){R.value=c.label,e.showToast(e.t("dialogs.toast_city_empty"),!0);return}R.value=L,f(w,{label:L},I)}}
-                      @keydown=${C=>{if(!vt(C))return;C.preventDefault();let R=C.currentTarget,L=xe(R.value);if(!L){R.value=c.label,e.showToast(e.t("dialogs.toast_city_empty"),!0);return}R.value=L,f(w,{label:L},I),e.entity.flushAllPendingSettings()}}
+                      @input=${T=>{let x=xe(T.currentTarget.value,te.clock_label_max_bytes,!1);x.trim()&&f(S,{label:x},A,_i,!1)}}
+                      @change=${T=>{let x=T.currentTarget,L=xe(x.value);if(!L){x.value=c.label,e.showToast(e.t("dialogs.toast_city_empty"),!0);return}x.value=L,f(S,{label:L},A)}}
+                      @keydown=${T=>{if(!vt(T))return;T.preventDefault();let x=T.currentTarget,L=xe(x.value);if(!L){x.value=c.label,e.showToast(e.t("dialogs.toast_city_empty"),!0);return}x.value=L,f(S,{label:L},A),e.entity.flushAllPendingSettings()}}
                     />
                   </div>
                   <div class="stacked-field">
-                    <label for=${F}>
-                      ${e.t("dialogs.world_clock_zone_label",{index:w+1})}
+                    <label for=${V}>
+                      ${e.t("dialogs.world_clock_zone_label",{index:S+1})}
                     </label>
                     <select
-                      id=${F}
-                      .value=${T(c.iana)}
-                      @change=${C=>f(w,{iana:C.currentTarget.value},F)}
+                      id=${V}
+                      .value=${C(c.iana)}
+                      @change=${T=>f(S,{iana:T.currentTarget.value},V)}
                     >
                       ${m(c.iana)}
                     </select>
                   </div>
-                </div>`},renderActions:(c,w)=>Ee(e.t("action.remove_item",{item:`${c.label} (${c.iana})`}),()=>d(w))}):s}
+                </div>`},renderActions:(c,S)=>Ee(e.t("action.remove_item",{item:`${c.label} (${c.iana})`}),()=>d(S))}):s}
         <div class="list-row">
           <div class="list-row-main">
             <div class="stacked-field">
@@ -67,10 +67,10 @@ import{a as qt,b as Qn,c as N,d as H,e as ee,f as z,g as bt,h as li,i as ci,j as
               <select
                 id="cfg-world_clocks_add"
                 ?disabled=${v}
-                .value=${T(e.worldClockNewZone)}
+                .value=${C(e.worldClockNewZone)}
                 @change=${c=>{e.worldClockNewZone=c.currentTarget.value,e.host.requestUpdate()}}
               >
-                <option value="" .selected=${T(!e.worldClockNewZone)}>
+                <option value="" .selected=${C(!e.worldClockNewZone)}>
                   ${v?e.t("dialogs.max_world_clocks"):e.t("dialogs.select_tz_placeholder")}
                 </option>
                 ${v?s:m(e.worldClockNewZone)}
@@ -88,7 +88,7 @@ import{a as qt,b as Qn,c as N,d as H,e as ee,f as z,g as bt,h as li,i as ci,j as
           </button>
         </div>
       </div>`})}
-  </div>`}var an=!1;function Ao(){an||(an=!0,import("./latter-studio-chunk-latter-pinned-grid-editor-TVMVQX4Q.js").catch(()=>{an=!1}))}function Ma(e,t,n){let o=e.filter(r=>Fe(r,n)),i=new Map(o.map(r=>[r.token,r])),u=new Set,l=[];for(let r of t){let g=i.get(r);!g||u.has(r)||(u.add(r),l.push({token:r,label:g.label,enabled:!0}))}for(let r of o)u.has(r.token)||l.push({token:r.token,label:r.label,enabled:!1});return l}function nn(e,t,n){let o=e.entity.getPref(t),i=e.entity.getPrefSpec(t);return o?.options&&o.options.length>0?o.options:i?.options||[]}function bi(e,t,n){let o=e.entity.getPref(t),i=e.state?.config?.[t],u=e.entity.getPrefSpec(t),l=o?.value??i,r=t==="time_format"?et(e.hass):u?.default??"",g=l!=null&&String(l).trim()!==""?String(l):String(r);return n.length>0&&!n.includes(g)?n[0]??g:g}function qe(e,t,n,o,i){let u=nn(e,t,o);if(u.length===0)return s;let l=bi(e,t,u);return ee({id:n||void 0,label:e.tPrefLabel(t),description:i,value:l,rawOptions:u.map(r=>({value:r,label:e.tPrefOption(t,r)})),onChange:r=>e.entity.stageDeviceSetting(t,r,n||void 0)})}function gi(e){let t=e.appConfigModal.app;if(!t)return s;let n=e.state,o=n?.config||{},i=n?.capabilities,u=e.t(Mn[t]),l,r=s,g=!0;if(t==="pinned")g=!1,Ao(),l=a`<latter-pinned-grid-editor .store=${e}></latter-pinned-grid-editor>`;else if(t==="home_hub"){let b=e.entity.getEnabledHomeCategories(),_=Ma(ma,b,i),v=e.entity.getSystemBroadcastSpeakers(),m=e.entity.getBroadcastSpeakers(),p=new Map((n?.catalog?.ma_speakers||[]).map(h=>[h.id,h])),f=h=>le(p.get(h)?.name,h),S=new Set(m),d=[...m.map(h=>({token:h,label:f(h),enabled:!0})),...v.filter(h=>!S.has(h)).map(h=>({token:h,label:f(h),enabled:!1}))];l=a`<div class="settings-list">
+  </div>`}var an=!1;function Ao(){an||(an=!0,import("./latter-studio-chunk-latter-pinned-grid-editor-2UKHNPQN.js").catch(()=>{an=!1}))}function Ma(e,t,n){let o=e.filter(r=>Fe(r,n)),i=new Map(o.map(r=>[r.token,r])),u=new Set,l=[];for(let r of t){let g=i.get(r);!g||u.has(r)||(u.add(r),l.push({token:r,label:g.label,enabled:!0}))}for(let r of o)u.has(r.token)||l.push({token:r.token,label:r.label,enabled:!1});return l}function nn(e,t,n){let o=e.entity.getPref(t),i=e.entity.getPrefSpec(t);return o?.options&&o.options.length>0?o.options:i?.options||[]}function bi(e,t,n){let o=e.entity.getPref(t),i=e.state?.config?.[t],u=e.entity.getPrefSpec(t),l=o?.value??i,r=t==="time_format"?et(e.hass):u?.default??"",g=l!=null&&String(l).trim()!==""?String(l):String(r);return n.length>0&&!n.includes(g)?n[0]??g:g}function qe(e,t,n,o,i){let u=nn(e,t,o);if(u.length===0)return s;let l=bi(e,t,u);return ee({id:n||void 0,label:e.tPrefLabel(t),description:i,value:l,rawOptions:u.map(r=>({value:r,label:e.tPrefOption(t,r)})),onChange:r=>e.entity.stageDeviceSetting(t,r,n||void 0)})}function gi(e){let t=e.appConfigModal.app;if(!t)return s;let n=e.state,o=n?.config||{},i=n?.capabilities,u=e.t(Mn[t]),l,r=s,g=!0;if(t==="pinned")g=!1,Ao(),l=a`<latter-pinned-grid-editor .store=${e}></latter-pinned-grid-editor>`;else if(t==="home_hub"){let b=e.entity.getEnabledHomeCategories(),_=Ma(ma,b,i),v=e.entity.getSystemBroadcastSpeakers(),m=e.entity.getBroadcastSpeakers(),p=new Map((n?.catalog?.ma_speakers||[]).map(h=>[h.id,h])),f=h=>le(p.get(h)?.name,h),w=new Set(m),d=[...m.map(h=>({token:h,label:f(h),enabled:!0})),...v.filter(h=>!w.has(h)).map(h=>({token:h,label:f(h),enabled:!1}))];l=a`<div class="settings-list">
       ${H({label:e.t("dialogs.home_cats_label"),description:e.t("dialogs.home_cats_desc"),stacked:!0,control:Ke({id:"home-categories-pills",ariaLabel:e.t("dialogs.home_cats_label"),items:_,onToggle:(h,$)=>e.entity.toggleHomeCategoryToken(h,$),onReorder:(h,$)=>e.entity.reorderHomeCategories(h,$),overlay:e.localeOverlay})})}
       ${H({id:"home-broadcast-speakers-row",label:e.t("dialogs.broadcast_speakers_label"),description:e.t("dialogs.broadcast_speakers_desc"),stacked:!0,control:v.length>0?Ke({id:"broadcast-speakers-pills",ariaLabel:e.t("dialogs.broadcast_speakers_label"),items:d,onToggle:(h,$)=>e.entity.toggleBroadcastSpeaker(h,$),onReorder:(h,$)=>e.entity.reorderBroadcastSpeakers(h,$),overlay:e.localeOverlay}):a`<p class="empty-state">
                 ${e.t("dialogs.broadcast_speakers_empty_system")}
@@ -100,9 +100,9 @@ import{a as qt,b as Qn,c as N,d as H,e as ee,f as z,g as bt,h as li,i as ci,j as
       class="btn btn-text"
     >
       ${e.t("action.open_shared_entities")}
-    </button>`}else if(t==="cameras"){let b=e.entity.getSystemCameraEntities(),_=e.entity.getVisibleCameras(),v=e.entity.getCarouselCameras(),m=new Map((n?.catalog?.cameras||[]).map(M=>[M.id,M])),p=n?.system_config?.camera_configs||{},f=M=>String(p[M]?.label||"").trim()||le(m.get(M)?.name,M),S=new Set(_),d=[..._.map(M=>({token:M,label:f(M),enabled:!0})),...b.filter(M=>!S.has(M)).map(M=>({token:M,label:f(M),enabled:!1}))],h=new Set(v),$=[...v.map(M=>({token:M,label:f(M),enabled:!0})),..._.filter(M=>!h.has(M)).map(M=>({token:M,label:f(M),enabled:!1}))],P=e.entity.getPinnedCamera(),D=P?f(P):"",k=nn(e,"camera_default_view",i),x=bi(e,"camera_default_view",k);l=a`<div class="settings-list">
+    </button>`}else if(t==="cameras"){let b=e.entity.getSystemCameraEntities(),_=e.entity.getVisibleCameras(),v=e.entity.getCarouselCameras(),m=new Map((n?.catalog?.cameras||[]).map(M=>[M.id,M])),p=n?.system_config?.camera_configs||{},f=M=>String(p[M]?.label||"").trim()||le(m.get(M)?.name,M),w=new Set(_),d=[..._.map(M=>({token:M,label:f(M),enabled:!0})),...b.filter(M=>!w.has(M)).map(M=>({token:M,label:f(M),enabled:!1}))],h=new Set(v),$=[...v.map(M=>({token:M,label:f(M),enabled:!0})),..._.filter(M=>!h.has(M)).map(M=>({token:M,label:f(M),enabled:!1}))],P=e.entity.getPinnedCamera(),R=P?f(P):"",k=nn(e,"camera_default_view",i),D=bi(e,"camera_default_view",k);l=a`<div class="settings-list">
       ${b.length>0?ee({id:"cfg-modal-camera_pinned_entity",label:e.t("dialogs.camera_pinned_label"),description:e.t("dialogs.camera_pinned_desc"),value:P,rawOptions:[{value:"",label:e.t("dialogs.camera_pinned_none")},..._.map(M=>({value:M,label:f(M)}))],onChange:M=>e.entity.setPinnedCamera(M)}):s}
-      ${k.length>0?ee({id:"cfg-modal-camera_default_view",label:e.tPrefLabel("camera_default_view"),description:e.t("dialogs.camera_default_view_desc"),value:x==="Pinned"&&!P?"Grid":x,rawOptions:k.map(M=>({value:M,disabled:M==="Pinned"&&!P,label:M==="Pinned"&&P?e.t("dialogs.camera_default_pinned_option",{camera:D}):e.tPrefOption("camera_default_view",M)})),onChange:M=>e.entity.stageDeviceSetting("camera_default_view",M,"cfg-modal-camera_default_view")}):s}
+      ${k.length>0?ee({id:"cfg-modal-camera_default_view",label:e.tPrefLabel("camera_default_view"),description:e.t("dialogs.camera_default_view_desc"),value:D==="Pinned"&&!P?"Grid":D,rawOptions:k.map(M=>({value:M,disabled:M==="Pinned"&&!P,label:M==="Pinned"&&P?e.t("dialogs.camera_default_pinned_option",{camera:R}):e.tPrefOption("camera_default_view",M)})),onChange:M=>e.entity.stageDeviceSetting("camera_default_view",M,"cfg-modal-camera_default_view")}):s}
       ${qe(e,"camera_framing","cfg-modal-camera_framing",i,e.t("dialogs.camera_framing_desc"))}
       ${qe(e,"camera_carousel_interval","cfg-modal-camera_carousel_interval",i,e.t("dialogs.camera_carousel_interval_desc"))}
       ${qe(e,"camera_stream_mode","cfg-modal-camera_stream_mode",i,e.t("dialogs.camera_stream_mode_desc"))}
@@ -153,15 +153,15 @@ import{a as qt,b as Qn,c as N,d as H,e as ee,f as z,g as bt,h as li,i as ci,j as
       class="btn btn-text"
     >
       ${e.t("action.open_shared_entities")}
-    </button>`}else if(t==="time")g=!1,l=vi(e);else if(t==="clock"){let _=e.entity.getPref("show_clock_seconds")?.value??o.show_clock_seconds,v=Te(_,!0),m=e.entity.getPref("clock_show_weather")?.value??o.clock_show_weather,p=Te(m,!0),f=e.entity.getPref("clock_show_alarm")?.value??o.clock_show_alarm,S=Te(f,!0);l=a`<div class="settings-list">
+    </button>`}else if(t==="time")g=!1,l=vi(e);else if(t==="clock"){let _=e.entity.getPref("show_clock_seconds")?.value??o.show_clock_seconds,v=Te(_,!0),m=e.entity.getPref("clock_show_weather")?.value??o.clock_show_weather,p=Te(m,!0),f=e.entity.getPref("clock_show_alarm")?.value??o.clock_show_alarm,w=Te(f,!0);l=a`<div class="settings-list">
       ${qe(e,"clock_face","cfg-modal-clock_face",i)}
       ${qe(e,"time_format","cfg-modal-time_format",i)}
       ${z({id:"cfg-modal-show_clock_seconds",label:e.tPrefLabel("show_clock_seconds"),description:e.t("dialogs.show_clock_seconds_desc"),checked:v,onChange:d=>e.entity.stageDeviceSetting("show_clock_seconds",d,"cfg-modal-show_clock_seconds")})}
       ${z({id:"cfg-modal-clock_show_weather",label:e.tPrefLabel("clock_show_weather"),description:e.t("dialogs.clock_show_weather_desc"),checked:p,onChange:d=>e.entity.stageDeviceSetting("clock_show_weather",d,"cfg-modal-clock_show_weather")})}
-      ${z({id:"cfg-modal-clock_show_alarm",label:e.tPrefLabel("clock_show_alarm"),description:e.t("dialogs.clock_show_alarm_desc"),checked:S,onChange:d=>e.entity.stageDeviceSetting("clock_show_alarm",d,"cfg-modal-clock_show_alarm")})}
-    </div>`}else if(t==="calendar"){let b=e.entity.getPref("calendar_lookahead_days"),_=Mt(b?.value??o.calendar_lookahead_days??30),v=nn(e,"calendar_week_start",i),m=v.length>0?v:On,f=e.entity.getPref("calendar_week_start")?.value??o.calendar_week_start,S=f!=null&&String(f).trim()!==""?String(f):ya(e.hass),d=m.includes(S)?S:m[0]||"Sunday";l=a`<div class="settings-list">
+      ${z({id:"cfg-modal-clock_show_alarm",label:e.tPrefLabel("clock_show_alarm"),description:e.t("dialogs.clock_show_alarm_desc"),checked:w,onChange:d=>e.entity.stageDeviceSetting("clock_show_alarm",d,"cfg-modal-clock_show_alarm")})}
+    </div>`}else if(t==="calendar"){let b=e.entity.getPref("calendar_lookahead_days"),_=Mt(b?.value??o.calendar_lookahead_days??30),v=nn(e,"calendar_week_start",i),m=v.length>0?v:On,f=e.entity.getPref("calendar_week_start")?.value??o.calendar_week_start,w=f!=null&&String(f).trim()!==""?String(f):ya(e.hass),d=m.includes(w)?w:m[0]||"Sunday";l=a`<div class="settings-list">
       ${qe(e,"calendar_default_tab","cfg-modal-calendar_default_tab",i,e.t("dialogs.calendar_default_tab_desc"))}
-      ${ee({id:"cfg-modal-calendar_lookahead_days",label:e.t("dialogs.calendar_lookahead_label"),description:e.t("dialogs.calendar_lookahead_desc"),value:String(_),rawOptions:va.map(h=>({value:String(h),label:e.t("dev_display.cal_days",{days:A(h,e.hass,0)})})),onChange:h=>e.entity.stageDeviceSetting("calendar_lookahead_days",Number(h),"cfg-modal-calendar_lookahead_days")})}
+      ${ee({id:"cfg-modal-calendar_lookahead_days",label:e.t("dialogs.calendar_lookahead_label"),description:e.t("dialogs.calendar_lookahead_desc"),value:String(_),rawOptions:va.map(h=>({value:String(h),label:e.t("dev_display.cal_days",{days:I(h,e.hass,0)})})),onChange:h=>e.entity.stageDeviceSetting("calendar_lookahead_days",Number(h),"cfg-modal-calendar_lookahead_days")})}
       ${ee({id:"cfg-modal-calendar_week_start",label:e.t("dialogs.calendar_week_start_label"),description:e.t("dialogs.calendar_week_start_desc"),value:d,rawOptions:m.map(h=>({value:h,label:e.tPrefOption("calendar_week_start",h)})),onChange:h=>e.entity.stageDeviceSetting("calendar_week_start",h,"cfg-modal-calendar_week_start")})}
     </div>`,r=a`<button
       type="button"
@@ -260,20 +260,20 @@ import{a as qt,b as Qn,c as N,d as H,e as ee,f as z,g as bt,h as li,i as ci,j as
 
         ${H({label:e.t("shared.cam_cfg_unlock"),description:e.t("shared.cam_cfg_unlock_desc"),forId:"cam-cfg-unlock",control:a`<select
             id="cam-cfg-unlock"
-            .value=${T(t.unlockEntity)}
+            .value=${C(t.unlockEntity)}
             @change=${v=>{e.cameraConfigModal={...e.cameraConfigModal,unlockEntity:v.currentTarget.value},e.host.requestUpdate()}}
           >
-            <option value="" .selected=${T(!t.unlockEntity)}>
+            <option value="" .selected=${C(!t.unlockEntity)}>
               ${e.t("shared.cam_cfg_unlock_none")}
             </option>
-            ${!_&&t.unlockEntity?a`<option value=${t.unlockEntity} .selected=${T(!0)}>${t.unlockEntity}</option>`:s}
+            ${!_&&t.unlockEntity?a`<option value=${t.unlockEntity} .selected=${C(!0)}>${t.unlockEntity}</option>`:s}
             ${g.length?a`<optgroup label=${e.t("shared.door_locks")}>
-                  ${g.map(v=>a`<option value=${v.id} .selected=${T(t.unlockEntity===v.id)}>
+                  ${g.map(v=>a`<option value=${v.id} .selected=${C(t.unlockEntity===v.id)}>
                       ${le(v.name,v.id)}
                     </option>`)}
                 </optgroup>`:s}
             ${b.length?a`<optgroup label=${e.t("shared.garage_doors")}>
-                  ${b.map(v=>a`<option value=${v.id} .selected=${T(t.unlockEntity===v.id)}>
+                  ${b.map(v=>a`<option value=${v.id} .selected=${C(t.unlockEntity===v.id)}>
                       ${le(v.name,v.id)}
                     </option>`)}
                 </optgroup>`:s}
@@ -295,7 +295,7 @@ import{a as qt,b as Qn,c as N,d as H,e as ee,f as z,g as bt,h as li,i as ci,j as
       </div>
     </div>
     <div data-dialog-live-polite role="status" aria-live="polite" aria-atomic="true" class="sr-only"></div>
-  </dialog>`}function xo(e){let t=e.getContext("2d");if(!t)return;let n=e.width,o=n/2,i=t.createImageData(n,n),u=i.data;for(let l=0;l<n;l+=1)for(let r=0;r<n;r+=1){let g=r-o,b=l-o,_=Math.sqrt(g*g+b*b),v=(l*n+r)*4;if(_>o){u[v+3]=0;continue}let m=Math.min(1,_/o),p=(Math.atan2(b,g)*180/Math.PI+360)%360,[f,S,d]=Un(p,m,1);u[v]=f,u[v+1]=S,u[v+2]=d,u[v+3]=255}t.putImageData(i,0,0)}function $i(e,t){let n=e.getBoundingClientRect();if(!n.width||!n.height)return null;let o=n.width/2,i=n.height/2,u=t.clientX-n.left-o,l=t.clientY-n.top-i,r=Math.min(o,i),g=Math.min(1,Math.sqrt(u*u+l*l)/r),b=(Math.atan2(l,u)*180/Math.PI+360)%360;return Wn(b,g,1)}var La=new WeakMap;function wi(e){let t=La.get(e);return t||(t={rafId:null,pendingHex:null},La.set(e,t)),t}function It(e){let t=La.get(e);t&&(t.rafId!==null&&typeof cancelAnimationFrame=="function"&&cancelAnimationFrame(t.rafId),t.rafId=null,t.pendingHex=null),e.cancelTransientTimer("color_wheel_raf")}function Yt(e,t){let n=t.pendingHex;t.pendingHex=null,n&&e.colorWheelModal.open&&e.host.isConnected!==!1&&n!==e.colorWheelModal.hex&&(e.colorWheelModal={...e.colorWheelModal,hex:n},e.host.requestUpdate())}function Si(e,t){if(t.colorWheelModal.open&&!t.colorWheelModal.painted){let n=e.getElementById("latter-cw-canvas");n&&(xo(n),t.colorWheelModal.painted=!0)}else t.colorWheelModal.open||(It(t),t.colorWheelModal.painted&&(t.colorWheelModal.painted=!1))}function ki(e){let t=e.colorWheelModal,n=()=>{e.colorWheelModal.open&&!e.colorWheelModal.busy&&(It(e),e.clearFieldError("latter-cw-hex"),e.tools.closeColorWheelModal())},o=h=>{Le(h)||n()},i=Ae(n,()=>e.colorWheelModal.busy);if(!t.open)return a`<dialog
+  </dialog>`}function xo(e){let t=e.getContext("2d");if(!t)return;let n=e.width,o=n/2,i=t.createImageData(n,n),u=i.data;for(let l=0;l<n;l+=1)for(let r=0;r<n;r+=1){let g=r-o,b=l-o,_=Math.sqrt(g*g+b*b),v=(l*n+r)*4;if(_>o){u[v+3]=0;continue}let m=Math.min(1,_/o),p=(Math.atan2(b,g)*180/Math.PI+360)%360,[f,w,d]=Un(p,m,1);u[v]=f,u[v+1]=w,u[v+2]=d,u[v+3]=255}t.putImageData(i,0,0)}function $i(e,t){let n=e.getBoundingClientRect();if(!n.width||!n.height)return null;let o=n.width/2,i=n.height/2,u=t.clientX-n.left-o,l=t.clientY-n.top-i,r=Math.min(o,i),g=Math.min(1,Math.sqrt(u*u+l*l)/r),b=(Math.atan2(l,u)*180/Math.PI+360)%360;return Wn(b,g,1)}var La=new WeakMap;function wi(e){let t=La.get(e);return t||(t={rafId:null,pendingHex:null},La.set(e,t)),t}function It(e){let t=La.get(e);t&&(t.rafId!==null&&typeof cancelAnimationFrame=="function"&&cancelAnimationFrame(t.rafId),t.rafId=null,t.pendingHex=null),e.cancelTransientTimer("color_wheel_raf")}function Yt(e,t){let n=t.pendingHex;t.pendingHex=null,n&&e.colorWheelModal.open&&e.host.isConnected!==!1&&n!==e.colorWheelModal.hex&&(e.colorWheelModal={...e.colorWheelModal,hex:n},e.host.requestUpdate())}function Si(e,t){if(t.colorWheelModal.open&&!t.colorWheelModal.painted){let n=e.getElementById("latter-cw-canvas");n&&(xo(n),t.colorWheelModal.painted=!0)}else t.colorWheelModal.open||(It(t),t.colorWheelModal.painted&&(t.colorWheelModal.painted=!1))}function ki(e){let t=e.colorWheelModal,n=()=>{e.colorWheelModal.open&&!e.colorWheelModal.busy&&(It(e),e.clearFieldError("latter-cw-hex"),e.tools.closeColorWheelModal())},o=h=>{Le(h)||n()},i=Ae(n,()=>e.colorWheelModal.busy);if(!t.open)return a`<dialog
       id="latter-cw-modal"
       aria-labelledby="latter-cw-title"
       closedby=${t.busy?"none":"any"}
@@ -306,7 +306,7 @@ import{a as qt,b as Qn,c as N,d as H,e as ee,f as z,g as bt,h as li,i as ci,j as
       class="studio-dialog"
     >
       ${s}
-    </dialog>`;let u=h=>{let $=h,P=$.currentTarget;P.setPointerCapture?.($.pointerId);let D=$i(P,$);D&&D!==e.colorWheelModal.hex&&(It(e),e.colorWheelModal={...e.colorWheelModal,hex:D},e.host.requestUpdate())},l=h=>{let $=h;if($.buttons===0)return;let P=$.currentTarget,D=$i(P,$);if(!D)return;let k=wi(e),x=k.pendingHex??e.colorWheelModal.hex;D!==x&&(k.pendingHex=D,k.rafId===null&&(typeof requestAnimationFrame=="function"?(e.registerTransientTimer("color_wheel_raf",()=>It(e)),k.rafId=requestAnimationFrame(()=>{k.rafId=null,Yt(e,k),e.cancelTransientTimer("color_wheel_raf")})):Yt(e,k)))},r=h=>{let $=h,P=$.currentTarget;P.hasPointerCapture?.($.pointerId)&&P.releasePointerCapture($.pointerId);let D=La.get(e);D&&(D.rafId!==null&&typeof cancelAnimationFrame=="function"&&cancelAnimationFrame(D.rafId),D.rafId=null,Yt(e,D),e.cancelTransientTimer("color_wheel_raf"))},g=h=>{let $=h.toUpperCase();e.clearFieldError("latter-cw-hex");let P=wi(e),D=P.pendingHex??e.colorWheelModal.hex;$!==D&&(P.pendingHex=$,P.rafId===null&&(typeof requestAnimationFrame=="function"?(e.registerTransientTimer("color_wheel_raf",()=>It(e)),P.rafId=requestAnimationFrame(()=>{P.rafId=null,Yt(e,P),e.cancelTransientTimer("color_wheel_raf")})):Yt(e,P)))},b=h=>{g(h.currentTarget.value)},_=h=>{let $=h.currentTarget.value.toUpperCase();It(e),e.clearFieldError("latter-cw-hex"),$!==e.colorWheelModal.hex&&(e.colorWheelModal={...e.colorWheelModal,hex:$},e.host.requestUpdate())},v=h=>{let $=h.currentTarget.value.toUpperCase();$e($)&&e.clearFieldError("latter-cw-hex"),e.colorWheelModal={...e.colorWheelModal,hex:$},e.host.requestUpdate()},m=h=>{e.colorWheelModal={...e.colorWheelModal,name:h.currentTarget.value}},p=$e(t.hex),f=p?t.hex:Kt(e.host),S=e.fieldErrors["latter-cw-hex"]||"",d=!!S||t.hex.trim()!==""&&!p;return a`<dialog
+    </dialog>`;let u=h=>{let $=h,P=$.currentTarget;P.setPointerCapture?.($.pointerId);let R=$i(P,$);R&&R!==e.colorWheelModal.hex&&(It(e),e.colorWheelModal={...e.colorWheelModal,hex:R},e.host.requestUpdate())},l=h=>{let $=h;if($.buttons===0)return;let P=$.currentTarget,R=$i(P,$);if(!R)return;let k=wi(e),D=k.pendingHex??e.colorWheelModal.hex;R!==D&&(k.pendingHex=R,k.rafId===null&&(typeof requestAnimationFrame=="function"?(e.registerTransientTimer("color_wheel_raf",()=>It(e)),k.rafId=requestAnimationFrame(()=>{k.rafId=null,Yt(e,k),e.cancelTransientTimer("color_wheel_raf")})):Yt(e,k)))},r=h=>{let $=h,P=$.currentTarget;P.hasPointerCapture?.($.pointerId)&&P.releasePointerCapture($.pointerId);let R=La.get(e);R&&(R.rafId!==null&&typeof cancelAnimationFrame=="function"&&cancelAnimationFrame(R.rafId),R.rafId=null,Yt(e,R),e.cancelTransientTimer("color_wheel_raf"))},g=h=>{let $=h.toUpperCase();e.clearFieldError("latter-cw-hex");let P=wi(e),R=P.pendingHex??e.colorWheelModal.hex;$!==R&&(P.pendingHex=$,P.rafId===null&&(typeof requestAnimationFrame=="function"?(e.registerTransientTimer("color_wheel_raf",()=>It(e)),P.rafId=requestAnimationFrame(()=>{P.rafId=null,Yt(e,P),e.cancelTransientTimer("color_wheel_raf")})):Yt(e,P)))},b=h=>{g(h.currentTarget.value)},_=h=>{let $=h.currentTarget.value.toUpperCase();It(e),e.clearFieldError("latter-cw-hex"),$!==e.colorWheelModal.hex&&(e.colorWheelModal={...e.colorWheelModal,hex:$},e.host.requestUpdate())},v=h=>{let $=h.currentTarget.value.toUpperCase();$e($)&&e.clearFieldError("latter-cw-hex"),e.colorWheelModal={...e.colorWheelModal,hex:$},e.host.requestUpdate()},m=h=>{e.colorWheelModal={...e.colorWheelModal,name:h.currentTarget.value}},p=$e(t.hex),f=p?t.hex:Kt(e.host),w=e.fieldErrors["latter-cw-hex"]||"",d=!!w||t.hex.trim()!==""&&!p;return a`<dialog
     id="latter-cw-modal"
     aria-labelledby="latter-cw-title"
     closedby=${t.busy?"none":"any"}
@@ -336,7 +336,7 @@ import{a as qt,b as Qn,c as N,d as H,e as ee,f as z,g as bt,h as li,i as ci,j as
           type="color"
           id="latter-cw-native"
           aria-label=${e.t("dialogs.cw_color_aria")}
-          .value=${T(f)}
+          .value=${C(f)}
           @input=${b}
           @change=${_}
         />
@@ -345,7 +345,7 @@ import{a as qt,b as Qn,c as N,d as H,e as ee,f as z,g as bt,h as li,i as ci,j as
           id="latter-cw-hex"
           aria-label=${e.t("dialogs.cw_hex_aria")}
           aria-invalid=${d?"true":s}
-          aria-describedby=${S?"latter-cw-hex-error":s}
+          aria-describedby=${w?"latter-cw-hex-error":s}
           placeholder="#RRGGBB"
           maxlength="7"
           spellcheck="false"
@@ -355,7 +355,7 @@ import{a as qt,b as Qn,c as N,d as H,e as ee,f as z,g as bt,h as li,i as ci,j as
           @input=${v}
         />
       </div>
-      ${S?a`<span id="latter-cw-hex-error" class="field-error-text">${S}</span>`:s}
+      ${w?a`<span id="latter-cw-hex-error" class="field-error-text">${w}</span>`:s}
       <div class="stacked-field">
         <label for="latter-cw-name">${e.t("dialogs.cw_name_label")}</label>
         <input
@@ -491,16 +491,16 @@ import{a as qt,b as Qn,c as N,d as H,e as ee,f as z,g as bt,h as li,i as ci,j as
         <label for="ble-candidate-picker">${e.t("dialogs.ble_discovered_label")}</label>
         <select
           id="ble-candidate-picker"
-          .value=${T(t.candidateAddr)}
+          .value=${C(t.candidateAddr)}
           @change=${_=>e.tools.selectBleCandidateInModal(_.currentTarget.value)}
         >
-          <option value="" .selected=${T(!t.candidateAddr)}>
+          <option value="" .selected=${C(!t.candidateAddr)}>
             ${e.t("dialogs.ble_enter_manually")}
           </option>
-          ${t.candidateAddr&&!l.some(_=>(_.target_address||"")===t.candidateAddr)?a`<option value=${t.candidateAddr} .selected=${T(!0)} disabled>
+          ${t.candidateAddr&&!l.some(_=>(_.target_address||"")===t.candidateAddr)?a`<option value=${t.candidateAddr} .selected=${C(!0)} disabled>
                 ${t.candidateAddr}
               </option>`:s}
-          ${l.map(_=>{let v=_.target_address||"",m=_.label||`${_.title||v}${_.area_name?` (${_.area_name})`:""}`;return a`<option value=${v} .selected=${T(v===t.candidateAddr)}>
+          ${l.map(_=>{let v=_.target_address||"",m=_.label||`${_.title||v}${_.area_name?` (${_.area_name})`:""}`;return a`<option value=${v} .selected=${C(v===t.candidateAddr)}>
               ${m}
             </option>`})}
         </select>
@@ -544,7 +544,7 @@ import{a as qt,b as Qn,c as N,d as H,e as ee,f as z,g as bt,h as li,i as ci,j as
         <label for="ble-custom-person">${e.t("dialogs.ble_person_label")}</label>
         <select
           id="ble-custom-person"
-          .value=${T(t.assignedPerson)}
+          .value=${C(t.assignedPerson)}
           @change=${_=>{e.addBleModal={...e.addBleModal,assignedPerson:_.currentTarget.value}}}
         >
           ${it(u,t.assignedPerson,e.t("common.unassigned"))}
@@ -651,7 +651,7 @@ import{a as qt,b as Qn,c as N,d as H,e as ee,f as z,g as bt,h as li,i as ci,j as
       class="studio-dialog photo-dialog"
     >
       ${s}
-    </dialog>`;let u=e.state?.photo_collections||[],l=t.images.filter($=>!$.too_large),r=l.slice(0,Xt),g=new Set(t.selectedPaths),b=r.length>0&&r.every($=>g.has($.relpath)),_=Math.max(1,Math.ceil(t.images.length/Jt)),v=Math.max(1,Math.min(t.page||1,_)),m=t.images.slice((v-1)*Jt,v*Jt),p=t.subpath?t.subpath.split("/").filter(Boolean):[],f=(p.length>0?p[p.length-1]:void 0)??(t.root||e.t("media_import.default_root")),S=$=>{if(!g.has($)&&t.selectedPaths.length>=Xt){e.showToast(e.t("media_import.batch_limit_error",{max:Xt}),!0);return}let P=g.has($)?t.selectedPaths.filter(D=>D!==$):[...t.selectedPaths,$];e.mediaImportModal={...e.mediaImportModal,selectedPaths:P},e.host.requestUpdate()},d=()=>{if(b){e.mediaImportModal={...e.mediaImportModal,selectedPaths:[]},e.host.requestUpdate();return}let $=r.map(P=>P.relpath);e.mediaImportModal={...e.mediaImportModal,selectedPaths:$},l.length>Xt&&e.showToast(e.t("media_import.batch_limit_selected",{max:Xt})),e.host.requestUpdate()},h=t.importing?e.t("media_import.importing_btn"):t.selectedPaths.length===1?e.t("media_import.import_btn_one"):e.t("media_import.import_btn_many",{count:A(t.selectedPaths.length,e.hass,0)});return a`<dialog
+    </dialog>`;let u=e.state?.photo_collections||[],l=t.images.filter($=>!$.too_large),r=l.slice(0,Xt),g=new Set(t.selectedPaths),b=r.length>0&&r.every($=>g.has($.relpath)),_=Math.max(1,Math.ceil(t.images.length/Jt)),v=Math.max(1,Math.min(t.page||1,_)),m=t.images.slice((v-1)*Jt,v*Jt),p=t.subpath?t.subpath.split("/").filter(Boolean):[],f=(p.length>0?p[p.length-1]:void 0)??(t.root||e.t("media_import.default_root")),w=$=>{if(!g.has($)&&t.selectedPaths.length>=Xt){e.showToast(e.t("media_import.batch_limit_error",{max:Xt}),!0);return}let P=g.has($)?t.selectedPaths.filter(R=>R!==$):[...t.selectedPaths,$];e.mediaImportModal={...e.mediaImportModal,selectedPaths:P},e.host.requestUpdate()},d=()=>{if(b){e.mediaImportModal={...e.mediaImportModal,selectedPaths:[]},e.host.requestUpdate();return}let $=r.map(P=>P.relpath);e.mediaImportModal={...e.mediaImportModal,selectedPaths:$},l.length>Xt&&e.showToast(e.t("media_import.batch_limit_selected",{max:Xt})),e.host.requestUpdate()},h=t.importing?e.t("media_import.importing_btn"):t.selectedPaths.length===1?e.t("media_import.import_btn_one"):e.t("media_import.import_btn_many",{count:I(t.selectedPaths.length,e.hass,0)});return a`<dialog
     id="latter-media-import-modal"
     aria-labelledby="latter-media-import-title"
     closedby=${t.importing?"none":"any"}
@@ -670,10 +670,10 @@ import{a as qt,b as Qn,c as N,d as H,e as ee,f as z,g as bt,h as li,i as ci,j as
               id="media-import-root-select"
               aria-label=${e.t("media_import.root_label")}
               ?disabled=${t.loading||t.importing}
-              .value=${T(t.root)}
+              .value=${C(t.root)}
               @change=${$=>{e.entity.browseMediaFolder($.currentTarget.value,"")}}
             >
-              ${t.roots.map($=>a`<option value=${$.id} .selected=${T($.id===t.root)}>
+              ${t.roots.map($=>a`<option value=${$.id} .selected=${C($.id===t.root)}>
                   ${$.name}
                 </option>`)}
             </select>`:s}
@@ -708,12 +708,12 @@ import{a as qt,b as Qn,c as N,d as H,e as ee,f as z,g as bt,h as li,i as ci,j as
             >
               ${t.roots.find($=>$.id===t.root)?.name||t.root}
             </button>
-            ${p.map(($,P)=>{let D=p.slice(0,P+1).join("/"),k=P===p.length-1;return a`<span aria-hidden="true">/</span>
+            ${p.map(($,P)=>{let R=p.slice(0,P+1).join("/"),k=P===p.length-1;return a`<span aria-hidden="true">/</span>
                 <button
                   type="button"
                   ?disabled=${t.loading||t.importing||k}
                   aria-current=${k?"page":s}
-                  @click=${()=>{e.entity.browseMediaFolder(t.root,D)}}
+                  @click=${()=>{e.entity.browseMediaFolder(t.root,R)}}
                   class="btn btn-text btn-compact"
                 >
                   ${$}
@@ -748,7 +748,7 @@ import{a as qt,b as Qn,c as N,d as H,e as ee,f as z,g as bt,h as li,i as ci,j as
                               aria-label=${$.name}
                               aria-pressed=${P?"true":"false"}
                               ?disabled=${$.too_large||t.importing}
-                              @click=${()=>S($.relpath)}
+                              @click=${()=>w($.relpath)}
                               class="photo-tile-thumb-btn"
                             >
                               <span class="photo-tile-check-badge" aria-hidden="true">
@@ -779,7 +779,7 @@ import{a as qt,b as Qn,c as N,d as H,e as ee,f as z,g as bt,h as li,i as ci,j as
                             class="photo-pagination"
                           >
                             <span class="row-description">
-                              ${e.t("photos.page_status",{start:A((v-1)*Jt+1,e.hass,0),end:A(Math.min(v*Jt,t.images.length),e.hass,0),total:A(t.images.length,e.hass,0)})}
+                              ${e.t("photos.page_status",{start:I((v-1)*Jt+1,e.hass,0),end:I(Math.min(v*Jt,t.images.length),e.hass,0),total:I(t.images.length,e.hass,0)})}
                             </span>
                             <div class="photo-toolbar-end">
                               <button
@@ -810,13 +810,13 @@ import{a as qt,b as Qn,c as N,d as H,e as ee,f as z,g as bt,h as li,i as ci,j as
                 id="media-import-collection"
                 aria-label=${e.t("media_import.collection_label")}
                 ?disabled=${t.importing||t.useNewFolderCollection}
-                .value=${T(t.collectionId)}
+                .value=${C(t.collectionId)}
                 @change=${$=>{e.mediaImportModal={...e.mediaImportModal,collectionId:$.currentTarget.value},e.host.requestUpdate()}}
               >
-                <option value="" .selected=${T(!t.collectionId)}>
+                <option value="" .selected=${C(!t.collectionId)}>
                   ${e.t("photo_upload.no_collection")}
                 </option>
-                ${u.map($=>a`<option value=${$.id} .selected=${T(t.collectionId===$.id)}>
+                ${u.map($=>a`<option value=${$.id} .selected=${C(t.collectionId===$.id)}>
                     ${$.name}
                   </option>`)}
               </select>
@@ -849,7 +849,7 @@ import{a as qt,b as Qn,c as N,d as H,e as ee,f as z,g as bt,h as li,i as ci,j as
       ${t.importing&&e.mediaImportProgress?a`<div class="stack">
             <div role="status" class="photo-upload-status">
               <span>
-                ${e.t("media_import.progress_batch",{done:A(e.mediaImportProgress.done,e.hass,0),total:A(e.mediaImportProgress.total,e.hass,0)})}
+                ${e.t("media_import.progress_batch",{done:I(e.mediaImportProgress.done,e.hass,0),total:I(e.mediaImportProgress.total,e.hass,0)})}
               </span>
             </div>
             <progress
@@ -892,7 +892,7 @@ import{a as qt,b as Qn,c as N,d as H,e as ee,f as z,g as bt,h as li,i as ci,j as
       class="studio-dialog photo-dialog"
     >
       ${s}
-    </dialog>`;let u=t.target==="screensaver"||t.target==="group_screensaver"||t.target==="batch_screensaver",r=(t.target==="wallpaper"||t.target==="screensaver")&&String(e.state?.config?.display_shape||"square")==="circle"?"circle":"",g=e.state?.photo_collections||[],b=Aa.get(e),_=b&&b.timer!==null?b.committedQuery:t.search;b&&b.timer===null&&(b.committedQuery=t.search);let v=t.items||[],m=t.total??v.length,p=Math.max(1,t.totalPages||1),f=Math.max(1,Math.min(t.page||1,p)),S=t.collectionPreviewItems||[],d=t.collectionPreviewTotal??S.length,h=t.selectedIds,$=new Set(h),P=c=>{if(t.singleOnly){let I=$.has(c)?[]:[c];e.photoPickerModal={...e.photoPickerModal,selectedIds:I},e.host.requestUpdate();return}if(!$.has(c)&&h.length>=W.photo_pool_ids_max){e.showToast(e.t("lists.max_entries_reached",{cap:W.photo_pool_ids_max}),!0);return}let w=$.has(c)?h.filter(I=>I!==c):[...h,c];e.photoPickerModal={...e.photoPickerModal,selectedIds:w},e.host.requestUpdate()},D=!t.busy&&(t.mode==="collection"?!!t.collectionId:h.length>0),k=u?e.t("photo_picker.title_screensaver"):e.t("photo_picker.title_wallpaper"),x=[{id:Ve,label:e.t("photos.filter_all")},{id:rt,label:e.t("photos.filter_defaults")},{id:dt,label:e.t("photos.filter_my_photos")},{id:Ct,label:e.t("photos.filter_uncategorized")}],M=()=>{let c=e.activeSubentryId,w=e.currentScope,I=t.target,F=t.mode,C=[...h],R=t.collectionId,L=t.search,G=t.filterCollection,j=t.page,Y=t.groupId,B=t.singleOnly,Z=t.batchKey,Q=J=>{if(e.currentScope!==w||w==="device"&&e.activeSubentryId!==c)return;let ye=J.length>0&&F==="photos"?B?[J[0]]:Array.from(new Set([...C,...J])).slice(0,W.photo_pool_ids_max):C;e.entity.openPhotoPickerModal(I,{groupId:Y,initialMode:F,initialCollectionId:R,initialSelectedIds:ye,singleOnly:B,batchKey:Z}),e.photoPickerModal={...e.photoPickerModal,search:L,filterCollection:G,page:j},e.entity.loadPhotoPickerPage(!0)};n(),e.entity.openPhotoUploadModal({defaultCollectionId:R.startsWith("col_")?R:"",onComplete:J=>{Q(J)}}),e.photoUploadModal={...e.photoUploadModal,onCancel:()=>{Q([])}}};return a`<dialog
+    </dialog>`;let u=t.target==="screensaver"||t.target==="group_screensaver"||t.target==="batch_screensaver",r=(t.target==="wallpaper"||t.target==="screensaver")&&String(e.state?.config?.display_shape||"square")==="circle"?"circle":"",g=e.state?.photo_collections||[],b=Aa.get(e),_=b&&b.timer!==null?b.committedQuery:t.search;b&&b.timer===null&&(b.committedQuery=t.search);let v=t.items||[],m=t.total??v.length,p=Math.max(1,t.totalPages||1),f=Math.max(1,Math.min(t.page||1,p)),w=t.collectionPreviewItems||[],d=t.collectionPreviewTotal??w.length,h=t.selectedIds,$=new Set(h),P=c=>{if(t.singleOnly){let A=$.has(c)?[]:[c];e.photoPickerModal={...e.photoPickerModal,selectedIds:A},e.host.requestUpdate();return}if(!$.has(c)&&h.length>=W.photo_pool_ids_max){e.showToast(e.t("lists.max_entries_reached",{cap:W.photo_pool_ids_max}),!0);return}let S=$.has(c)?h.filter(A=>A!==c):[...h,c];e.photoPickerModal={...e.photoPickerModal,selectedIds:S},e.host.requestUpdate()},R=!t.busy&&(t.mode==="collection"?!!t.collectionId:h.length>0),k=u?e.t("photo_picker.title_screensaver"):e.t("photo_picker.title_wallpaper"),D=[{id:Ve,label:e.t("photos.filter_all")},{id:rt,label:e.t("photos.filter_defaults")},{id:dt,label:e.t("photos.filter_my_photos")},{id:Ct,label:e.t("photos.filter_uncategorized")}],M=()=>{let c=e.activeSubentryId,S=e.currentScope,A=t.target,V=t.mode,T=[...h],x=t.collectionId,L=t.search,G=t.filterCollection,j=t.page,Y=t.groupId,B=t.singleOnly,Z=t.batchKey,Q=J=>{if(e.currentScope!==S||S==="device"&&e.activeSubentryId!==c)return;let ye=J.length>0&&V==="photos"?B?[J[0]]:Array.from(new Set([...T,...J])).slice(0,W.photo_pool_ids_max):T;e.entity.openPhotoPickerModal(A,{groupId:Y,initialMode:V,initialCollectionId:x,initialSelectedIds:ye,singleOnly:B,batchKey:Z}),e.photoPickerModal={...e.photoPickerModal,search:L,filterCollection:G,page:j},e.entity.loadPhotoPickerPage(!0)};n(),e.entity.openPhotoUploadModal({defaultCollectionId:x.startsWith("col_")?x:"",onComplete:J=>{Q(J)}}),e.photoUploadModal={...e.photoUploadModal,onCancel:()=>{Q([])}}};return a`<dialog
     id="latter-photo-picker-modal"
     aria-labelledby="latter-photo-picker-title"
     closedby=${t.busy?"none":"any"}
@@ -922,7 +922,7 @@ import{a as qt,b as Qn,c as N,d as H,e as ee,f as z,g as bt,h as li,i as ci,j as
       ${t.singleOnly?s:a`<div
             role="radiogroup"
             aria-label=${e.t("photo_picker.mode_aria")}
-            @keydown=${c=>ka(c,["photos","collection"],t.mode,w=>{e.photoPickerModal={...e.photoPickerModal,mode:w},e.entity.loadPhotoPickerPage(!0)},w=>`#btn-picker-mode-${w}`)}
+            @keydown=${c=>ka(c,["photos","collection"],t.mode,S=>{e.photoPickerModal={...e.photoPickerModal,mode:S},e.entity.loadPhotoPickerPage(!0)},S=>`#btn-picker-mode-${S}`)}
             class="segmented"
           >
             <button
@@ -956,20 +956,20 @@ import{a as qt,b as Qn,c as N,d as H,e as ee,f as z,g as bt,h as li,i as ci,j as
               </label>
               <select
                 id="photo-picker-collection-select"
-                .value=${T(t.collectionId)}
+                .value=${C(t.collectionId)}
                 @change=${c=>{e.photoPickerModal={...e.photoPickerModal,collectionId:c.currentTarget.value},e.entity.loadPhotoPickerPage(!0)}}
               >
-                ${x.map(c=>a`<option value=${c.id} .selected=${T(t.collectionId===c.id)}>
+                ${D.map(c=>a`<option value=${c.id} .selected=${C(t.collectionId===c.id)}>
                     ${c.label}
                   </option>`)}
-                ${g.map(c=>a`<option value=${c.id} .selected=${T(t.collectionId===c.id)}>
-                    ${c.name} (${A(c.count,e.hass,0)})
+                ${g.map(c=>a`<option value=${c.id} .selected=${C(t.collectionId===c.id)}>
+                    ${c.name} (${I(c.count,e.hass,0)})
                   </option>`)}
               </select>
             </div>
             <div class="photo-pool-preview">
-              ${S.length>0?a`<div class="photo-pool-thumbs">
-                    ${S.slice(0,5).map(c=>a`<img
+              ${w.length>0?a`<div class="photo-pool-thumbs">
+                    ${w.slice(0,5).map(c=>a`<img
                         src=${c.thumb_url||""}
                         alt=${c.name||c.id}
                         loading="lazy"
@@ -984,7 +984,7 @@ import{a as qt,b as Qn,c as N,d as H,e as ee,f as z,g as bt,h as li,i as ci,j as
                   ${Ta(e,t.collectionId)}
                 </span>
                 <span class="photo-pool-meta">
-                  ${d===1?e.t("sys_overview.photos_count_one"):e.t("sys_overview.photos_count_many",{count:A(d,e.hass,0)})}
+                  ${d===1?e.t("sys_overview.photos_count_one"):e.t("sys_overview.photos_count_many",{count:I(d,e.hass,0)})}
                 </span>
               </div>
             </div>
@@ -1002,15 +1002,15 @@ import{a as qt,b as Qn,c as N,d as H,e as ee,f as z,g as bt,h as li,i as ci,j as
               <select
                 id="photo-picker-filter-col"
                 aria-label=${e.t("photo_picker.collection_label")}
-                .value=${T(t.filterCollection)}
+                .value=${C(t.filterCollection)}
                 @change=${c=>{e.photoPickerModal={...e.photoPickerModal,filterCollection:c.currentTarget.value,page:1},e.entity.loadPhotoPickerPage(!0)}}
               >
-                ${x.map(c=>a`<option value=${c.id} .selected=${T(t.filterCollection===c.id)}>
+                ${D.map(c=>a`<option value=${c.id} .selected=${C(t.filterCollection===c.id)}>
                     ${c.label}
                   </option>`)}
                 ${g.map(c=>a`<option
                     value=${c.id}
-                    .selected=${T(t.filterCollection===c.id)}
+                    .selected=${C(t.filterCollection===c.id)}
                   >
                     ${c.name}
                   </option>`)}
@@ -1022,7 +1022,7 @@ import{a as qt,b as Qn,c as N,d as H,e as ee,f as z,g as bt,h as li,i as ci,j as
                 ${t.singleOnly?e.t("photo_picker.single_hint"):e.t("photo_picker.custom_hint")}
               </span>
               <span class="chip chip-primary">
-                ${h.length===1?e.t("photo_picker.custom_selected_one"):e.t("photo_picker.custom_selected_many",{count:A(h.length,e.hass,0)})}
+                ${h.length===1?e.t("photo_picker.custom_selected_one"):e.t("photo_picker.custom_selected_many",{count:I(h.length,e.hass,0)})}
               </span>
               ${h.length>0?a`<button
                     type="button"
@@ -1038,15 +1038,15 @@ import{a as qt,b as Qn,c as N,d as H,e as ee,f as z,g as bt,h as li,i as ci,j as
             ${t.loading&&v.length===0?a`<p class="loading-state">${e.t("shell.loading")}</p>`:m===0?a`<p class="empty-state">
                     ${_.trim()?e.t("photo_picker.no_search_matches"):e.t("photo_picker.empty")}
                   </p>`:a`<div class="photo-picker-grid">
-                    ${v.map(c=>{let w=$.has(c.id),I=c.thumb_url||"";return a`<button
+                    ${v.map(c=>{let S=$.has(c.id),A=c.thumb_url||"";return a`<button
                         type="button"
                         data-photo-id=${c.id}
-                        aria-pressed=${w?"true":"false"}
+                        aria-pressed=${S?"true":"false"}
                         @click=${()=>P(c.id)}
-                        class="photo-picker-item ${w?"selected":""}"
+                        class="photo-picker-item ${S?"selected":""}"
                       >
-                        ${I?a`<img
-                              src=${I}
+                        ${A?a`<img
+                              src=${A}
                               alt=""
                               loading="lazy"
                               decoding="async"
@@ -1065,7 +1065,7 @@ import{a as qt,b as Qn,c as N,d as H,e as ee,f as z,g as bt,h as li,i as ci,j as
                         class="photo-pagination"
                       >
                         <span class="row-description">
-                          ${e.t("photos.page_status",{start:A((f-1)*Mi+1,e.hass,0),end:A(Math.min(f*Mi,m),e.hass,0),total:A(m,e.hass,0)})}
+                          ${e.t("photos.page_status",{start:I((f-1)*Mi+1,e.hass,0),end:I(Math.min(f*Mi,m),e.hass,0),total:I(m,e.hass,0)})}
                         </span>
                         <div class="photo-toolbar-end">
                           <button
@@ -1102,7 +1102,7 @@ import{a as qt,b as Qn,c as N,d as H,e as ee,f as z,g as bt,h as li,i as ci,j as
         <button
           type="button"
           id="btn-picker-apply"
-          ?disabled=${!D}
+          ?disabled=${!R}
           @click=${()=>{e.entity.applyPhotoPickerModal()}}
           class="btn btn-primary"
         >
@@ -1111,7 +1111,7 @@ import{a as qt,b as Qn,c as N,d as H,e as ee,f as z,g as bt,h as li,i as ci,j as
       </div>
     </div>
     <div data-dialog-live-polite role="status" aria-live="polite" aria-atomic="true" class="sr-only"></div>
-  </dialog>`}var ln=!1,cn=!1;function Bo(){ln||(ln=!0,import("./latter-studio-chunk-latter-photo-dialogs-P3BLMF24.js").catch(()=>{ln=!1}))}function Ho(){cn||(cn=!0,import("./latter-studio-chunk-latter-shortcut-modal-NMUYUD2Y.js").catch(()=>{cn=!1}))}var Ai=new WeakMap;function No(e){let t=Ai.get(e);return t||(t=[],Ai.set(e,t)),t}function Vo(e){let t=e.activeElement??(typeof document<"u"?document.activeElement:null);for(;t&&t.shadowRoot?.activeElement;)t=t.shadowRoot.activeElement;return typeof HTMLElement>"u"||!(t instanceof HTMLElement)||typeof document<"u"&&(t===document.body||t===document.documentElement)||t===e.host?null:t}function Ii(e){if(!(!e||!e.isConnected||typeof e.focus!="function")&&!("disabled"in e&&e.disabled))try{e.focus({preventScroll:!0})}catch{e.focus()}}function xi(e,t,n){if(n?.syncOpenStates!==!1){let o=!!t.confirmModal.open,i=[["latter-confirm-modal",o],["latter-reset-modal",t.resetModal.open],["latter-add-dev-modal",t.addBleModal.open],["latter-cw-modal",t.colorWheelModal.open],["latter-save-group-modal",t.saveGroupModal.open],["latter-app-config-modal",t.appConfigModal.open],["latter-camera-config-modal",t.cameraConfigModal.open],["latter-media-import-modal",t.mediaImportModal.open],["latter-photo-picker-modal",t.photoPickerModal.open]],u=[...i,["latter-shortcut-modal",t.shortcutModal.open],["latter-photo-upload-modal",t.photoUploadModal.open],["latter-photo-edit-modal",t.photoEditModal.open]],l=null;for(let[v,m]of u)if(o?v==="latter-confirm-modal":m){l=v;break}let r=No(e),g=Vo(e),b=null,_=null;if(l!==null){let v=r.findIndex(m=>m.id===l);v>=0?v<r.length-1&&(b=r[v+1]?.opener?.deref()??null,_=l,r.length=v+1):r.push({id:l,opener:g&&typeof WeakRef=="function"?new WeakRef(g):null})}else r.length>0&&(b=r[0]?.opener?.deref()??null,r.length=0);for(let[v,m]of i){if(o?v==="latter-confirm-modal":m)continue;let f=e.getElementById(v);if(f&&f.open&&typeof f.close=="function"){m&&o&&(f.dataset.suspendedByConfirm="1");try{f.close()}catch{f.removeAttribute("open")}}}for(let[v,m]of i){if(!(o?v==="latter-confirm-modal":m))continue;let f=e.getElementById(v);if(f&&!f.open&&typeof f.showModal=="function"){f.dataset?.suspendedByConfirm&&delete f.dataset.suspendedByConfirm;try{f.showModal()}catch{f.setAttribute("open","")}}}if(b&&b.isConnected)if(_){let v=e.getElementById(_);if(!v)for(let m of["latter-shortcut-modal","latter-photo-upload-dialog","latter-photo-edit-dialog"]){let f=e.querySelector(m)?.shadowRoot?.getElementById(_);if(f){v=f;break}}v&&v.contains(b)&&Ii(b)}else b.closest?.("dialog")||Ii(b)}Si(e,t)}function Di(e){return e.shortcutModal.open&&Ho(),(e.photoUploadModal.open||e.photoEditModal.open)&&Bo(),a`
+  </dialog>`}var ln=!1,cn=!1;function Bo(){ln||(ln=!0,import("./latter-studio-chunk-latter-photo-dialogs-TFJE672B.js").catch(()=>{ln=!1}))}function Ho(){cn||(cn=!0,import("./latter-studio-chunk-latter-shortcut-modal-HIGY27GF.js").catch(()=>{cn=!1}))}var Ai=new WeakMap;function No(e){let t=Ai.get(e);return t||(t=[],Ai.set(e,t)),t}function Vo(e){let t=e.activeElement??(typeof document<"u"?document.activeElement:null);for(;t&&t.shadowRoot?.activeElement;)t=t.shadowRoot.activeElement;return typeof HTMLElement>"u"||!(t instanceof HTMLElement)||typeof document<"u"&&(t===document.body||t===document.documentElement)||t===e.host?null:t}function Ii(e){if(!(!e||!e.isConnected||typeof e.focus!="function")&&!("disabled"in e&&e.disabled))try{e.focus({preventScroll:!0})}catch{e.focus()}}function xi(e,t,n){if(n?.syncOpenStates!==!1){let o=!!t.confirmModal.open,i=[["latter-confirm-modal",o],["latter-reset-modal",t.resetModal.open],["latter-add-dev-modal",t.addBleModal.open],["latter-cw-modal",t.colorWheelModal.open],["latter-save-group-modal",t.saveGroupModal.open],["latter-app-config-modal",t.appConfigModal.open],["latter-camera-config-modal",t.cameraConfigModal.open],["latter-media-import-modal",t.mediaImportModal.open],["latter-photo-picker-modal",t.photoPickerModal.open]],u=[...i,["latter-shortcut-modal",t.shortcutModal.open],["latter-photo-upload-modal",t.photoUploadModal.open],["latter-photo-edit-modal",t.photoEditModal.open]],l=null;for(let[v,m]of u)if(o?v==="latter-confirm-modal":m){l=v;break}let r=No(e),g=Vo(e),b=null,_=null;if(l!==null){let v=r.findIndex(m=>m.id===l);v>=0?v<r.length-1&&(b=r[v+1]?.opener?.deref()??null,_=l,r.length=v+1):r.push({id:l,opener:g&&typeof WeakRef=="function"?new WeakRef(g):null})}else r.length>0&&(b=r[0]?.opener?.deref()??null,r.length=0);for(let[v,m]of i){if(o?v==="latter-confirm-modal":m)continue;let f=e.getElementById(v);if(f&&f.open&&typeof f.close=="function"){m&&o&&(f.dataset.suspendedByConfirm="1");try{f.close()}catch{f.removeAttribute("open")}}}for(let[v,m]of i){if(!(o?v==="latter-confirm-modal":m))continue;let f=e.getElementById(v);if(f&&!f.open&&typeof f.showModal=="function"){f.dataset?.suspendedByConfirm&&delete f.dataset.suspendedByConfirm;try{f.showModal()}catch{f.setAttribute("open","")}}}if(b&&b.isConnected)if(_){let v=e.getElementById(_);if(!v)for(let m of["latter-shortcut-modal","latter-photo-upload-dialog","latter-photo-edit-dialog"]){let f=e.querySelector(m)?.shadowRoot?.getElementById(_);if(f){v=f;break}}v&&v.contains(b)&&Ii(b)}else b.closest?.("dialog")||Ii(b)}Si(e,t)}function Di(e){return e.shortcutModal.open&&Ho(),(e.photoUploadModal.open||e.photoEditModal.open)&&Bo(),a`
     ${Ci(e)}
     ${Ti(e)}
     ${ki(e)}
@@ -1128,19 +1128,19 @@ import{a as qt,b as Qn,c as N,d as H,e as ee,f as z,g as bt,h as li,i as ci,j as
               ${De?a`<span class="chip chip-primary">${e.t("dev_audio.ww_active_chip")}</span>`:s}
             </label>`,control:a`<select
               id=${oe}
-              .value=${T(J)}
+              .value=${C(J)}
               @change=${X=>e.entity.stageDeviceSetting(B.sensKey,X.currentTarget.value,oe)}
             >
-              ${ye.map(X=>a`<option value=${X} .selected=${T(X===J)}>
+              ${ye.map(X=>a`<option value=${X} .selected=${C(X===J)}>
                   ${Sa(B.sensKey,X,e.tPrefOption(B.sensKey,X))}
                 </option>`)}
-            </select>`})];if(J==="Custom"&&Q){let X=Q.min??77,Re=Q.max??254,ge=Q.step??1,ke=Number(Q.value),Be=Number.isFinite(ke)?ke:X,re=e.tPrefLabel(B.cutoffKey,Q.label),pe=`cfg-${B.cutoffKey}`;be.push(bt({id:pe,label:re,ariaLabel:re,description:e.t("dev_audio.ww_cutoff_desc"),value:Be,min:X,max:Re,step:ge,formatValue:Kn,hass:e.hass,onCommit:Oe=>e.entity.stageDeviceSetting(B.cutoffKey,Oe,pe)}))}return be}),p=e.entity.getPrefs(["alert_volume","volume_step_size","game_sound_effects"]),f=B=>{if(B==="alert_volume")return e.t("dev_audio.alert_volume_desc");if(B==="volume_step_size")return e.t("dev_audio.local_volume_step_desc");if(B==="game_sound_effects")return e.t("dev_audio.game_sfx_desc")},S=e.entity.isDevicePrefManagedByGroup("wake_word_mode"),d=!!n.native_ble_tracking&&o.is_roaming_device!==!1,h=Number(n.area_follow_dwell_s??10),$=String(n.ma_player_entity||"").trim(),P=String(i.resolved_ma_player||"").trim(),D=String(i.ma_link_source||"").trim(),k=i.ma_link_matched===!1,x=D==="manual",M=t?.catalog?.ma_players,c=!!((k||x)&&(M&&M.length>0||P||$||k)),w=k?e.t("dev_audio.ma_player_unmatched_desc"):e.t("dev_audio.ma_player_manual_desc",{entity:P||$}),I=String(i.local_speaker||t?.speaker_volume?.entity_id||"").trim(),F=t?.catalog?.ma_speakers||[],C=F;if(I){let B=F.find(Q=>Q.id===I),Z=F.filter(Q=>Q.id!==I);C=B?[B,...Z]:[{id:I,name:I},...Z]}let R=String(n.default_speaker||"").trim()||I,G=((t?.system_devices||[]).find(B=>B.subentry_id===e.activeSubentryId)||(t?.system_devices||[]).find(B=>B.is_current))?.is_online===!1,j=t?.speaker_volume?G?{...t.speaker_volume,state:"unavailable"}:t.speaker_volume:null,Y=!!j||p.length>0;return a`<section id="view-audio_voice">
+            </select>`})];if(J==="Custom"&&Q){let X=Q.min??77,Re=Q.max??254,ge=Q.step??1,ke=Number(Q.value),Be=Number.isFinite(ke)?ke:X,re=e.tPrefLabel(B.cutoffKey,Q.label),pe=`cfg-${B.cutoffKey}`;be.push(bt({id:pe,label:re,ariaLabel:re,description:e.t("dev_audio.ww_cutoff_desc"),value:Be,min:X,max:Re,step:ge,formatValue:Kn,hass:e.hass,onCommit:Oe=>e.entity.stageDeviceSetting(B.cutoffKey,Oe,pe)}))}return be}),p=e.entity.getPrefs(["alert_volume","volume_step_size","game_sound_effects"]),f=B=>{if(B==="alert_volume")return e.t("dev_audio.alert_volume_desc");if(B==="volume_step_size")return e.t("dev_audio.local_volume_step_desc");if(B==="game_sound_effects")return e.t("dev_audio.game_sfx_desc")},w=e.entity.isDevicePrefManagedByGroup("wake_word_mode"),d=!!n.native_ble_tracking&&o.is_roaming_device!==!1,h=Number(n.area_follow_dwell_s??10),$=String(n.ma_player_entity||"").trim(),P=String(i.resolved_ma_player||"").trim(),R=String(i.ma_link_source||"").trim(),k=i.ma_link_matched===!1,D=R==="manual",M=t?.catalog?.ma_players,c=!!((k||D)&&(M&&M.length>0||P||$||k)),S=k?e.t("dev_audio.ma_player_unmatched_desc"):e.t("dev_audio.ma_player_manual_desc",{entity:P||$}),A=String(i.local_speaker||t?.speaker_volume?.entity_id||"").trim(),V=t?.catalog?.ma_speakers||[],T=V;if(A){let B=V.find(Q=>Q.id===A),Z=V.filter(Q=>Q.id!==A);T=B?[B,...Z]:[{id:A,name:A},...Z]}let x=String(n.default_speaker||"").trim()||A,G=((t?.system_devices||[]).find(B=>B.subentry_id===e.activeSubentryId)||(t?.system_devices||[]).find(B=>B.is_current))?.is_online===!1,j=t?.speaker_volume?G?{...t.speaker_volume,state:"unavailable"}:t.speaker_volume:null,Y=!!j||p.length>0;return a`<section id="view-audio_voice">
     ${Ie(e)}
 
     <div class="columns">
       <div class="column">
-        ${N({heading:a`<h2 class="card-title">${e.t("dev_audio.card_voice_wake")}</h2>`,headerActions:S?a`<span class="group-managed-hint">
-                ${e.t("dev_common.managed_by_group",{group:S})}
+        ${N({heading:a`<h2 class="card-title">${e.t("dev_audio.card_voice_wake")}</h2>`,headerActions:w?a`<span class="group-managed-hint">
+                ${e.t("dev_common.managed_by_group",{group:w})}
               </span>`:s,contentClass:"settings-list",body:a`${u?ie(e,u,void 0,e.t("dev_audio.wake_word_mode_desc")):s}
             ${b.map(B=>Pe(e,B))}
             ${r?ie(e,r,void 0,e.t("dev_audio.wake_screen_on_assist_desc")):s}
@@ -1158,8 +1158,8 @@ import{a as qt,b as Qn,c as N,d as H,e as ee,f as z,g as bt,h as li,i as ci,j as
       <div class="column">
         ${N({id:"card-music-playback",handoffActive:e.isHandoffTarget("card-music-playback"),heading:a`<h2 class="card-title">
             ${e.t("dev_audio.card_music_playback")}
-          </h2>`,contentClass:"settings-list",body:a`${ee({id:"cfg-default_speaker",label:e.t("dev_audio.default_speaker_label"),description:e.t("dev_audio.default_speaker_desc"),value:R,choices:C,includeEmptyOption:!I,emptyOptionLabel:e.t("dev_audio.default_speaker_area_auto"),onChange:B=>e.entity.stageDeviceSetting("default_speaker",B,"cfg-default_speaker")})}
-            ${c?ee({rowId:"row-ma-player-entity",id:"cfg-ma_player_entity",label:e.t("dev_audio.ma_player_label"),description:w,descId:"desc-ma-player-entity",value:$,choices:M,emptyOptionLabel:e.t("dev_audio.ma_player_auto"),onChange:B=>e.entity.stageDeviceSetting("ma_player_entity",B,"cfg-ma_player_entity")}):s}
+          </h2>`,contentClass:"settings-list",body:a`${ee({id:"cfg-default_speaker",label:e.t("dev_audio.default_speaker_label"),description:e.t("dev_audio.default_speaker_desc"),value:x,choices:T,includeEmptyOption:!A,emptyOptionLabel:e.t("dev_audio.default_speaker_area_auto"),onChange:B=>e.entity.stageDeviceSetting("default_speaker",B,"cfg-default_speaker")})}
+            ${c?ee({rowId:"row-ma-player-entity",id:"cfg-ma_player_entity",label:e.t("dev_audio.ma_player_label"),description:S,descId:"desc-ma-player-entity",value:$,choices:M,emptyOptionLabel:e.t("dev_audio.ma_player_auto"),onChange:B=>e.entity.stageDeviceSetting("ma_player_entity",B,"cfg-ma_player_entity")}):s}
             ${z({id:"cfg-area_handoff",label:e.tPrefLabel("area_handoff"),description:e.t("dev_audio.area_handoff_desc"),checked:!!n.area_handoff,onChange:B=>e.entity.stageDeviceSetting("area_handoff",B,"cfg-area_handoff")})}`})}
         ${Y?N({id:"card-device-sound",heading:a`<h2 class="card-title">
                 ${e.t("dev_audio.card_device_sound")}
@@ -1167,7 +1167,7 @@ import{a as qt,b as Qn,c as N,d as H,e as ee,f as z,g as bt,h as li,i as ci,j as
                 ${p.map(B=>ie(e,B,void 0,f(B.key)))}`}):s}
       </div>
     </div>
-  </section>`}function Oi(e,t,n,o,i){let u=i?.previews||[],l=i?.total_count??u.length;if(t==="off"||t==="single"&&!n)return{title:e.t("common.disabled"),meta:e.t("dev_display.pool_off_meta")};if(t==="single"){let g=(u[0]||e.photoKnownMetaCache.get(n)||null)?.name||n;return{title:g,meta:e.t("dev_display.pool_single_meta",{name:g})}}if(t==="collection"){let r=i?.collection_name||Ta(e,o);return{title:r,meta:l===1?e.t("dev_display.pool_collection_one_meta",{collection:r}):e.t("dev_display.pool_collection_meta",{collection:r,count:A(l,e.hass,0)})}}return{title:l===1?e.t("dev_display.pool_custom_one_meta"):e.t("dev_display.pool_custom_meta",{count:A(l,e.hass,0)}),meta:l>0?u.slice(0,3).map(r=>r.name||r.id).join(", ")+(l>3?"\u2026":""):e.t("dev_display.pool_off_meta")}}function Bi(e){let t=e.state,n=t?.config||{},o=t?.live||{},i=(t?.system_config?.custom_colors||[]).filter(O=>$e(O.hex)),l=((t?.system_devices||[]).find(O=>O.subentry_id===e.activeSubentryId)||(t?.system_devices||[]).find(O=>O.is_current))?.is_online===!1,r=String(n.display_shape||"square")==="circle"?"circle":"",g=t?.device_photo_previews||null,b=e.entity.getPref("screensaver_mode"),_=e.entity.getPref("screensaver_style"),v=e.entity.getPref("screensaver_clock_face"),m=e.entity.getPref("screensaver_brightness"),p=e.entity.getPref("screensaver_photo_clock"),f=e.entity.getPref("screensaver_camera_layout"),S=e.entity.getPref("screensaver_camera_clock"),d=e.entity.getPref("clock_show_weather"),h=e.entity.getPref("clock_show_alarm"),P=String(b?.value??n.screensaver_mode??"Docked Only")==="Never",D=String(_?.value??n.screensaver_style??"Clock Face"),k=!P&&D==="Clock Face",x=!P&&D==="Photo Frame",M=!P&&D==="Camera View",c=String(f?.value??n.screensaver_camera_layout??"Grid")==="Single"?"Single":"Grid",w=Te(S?.value??n.screensaver_camera_clock,!1),I=e.entity.getVisibleCameras(),F=t?.system_config?.camera_configs||{},C=new Map((t?.catalog?.cameras||[]).map(O=>[O.id,O])),R=O=>String(F[O]?.label||"").trim()||le(C.get(O)?.name,O),L=String(n.screensaver_camera_entity||"").trim(),G=I.includes(L)?L:"",j=Array.isArray(n.screensaver_camera_grid_entities)?n.screensaver_camera_grid_entities.map(O=>String(O||"").trim()).filter((O,y,U)=>O&&I.includes(O)&&U.indexOf(O)===y).slice(0,te.screensaver_camera_grid_max):[],Y=j.length>0,B=Te(d?.value??n.clock_show_weather,!0),Z=Te(h?.value??n.clock_show_alarm,!0),Q=Number(m?.value??n.screensaver_brightness??0),J=Number.isFinite(Q)&&Q>=1?Math.min(100,Math.max(1,Math.round(Q))):0,ye=J===0,de=Te(p?.value??n.screensaver_photo_clock,!1),De=String(n.screensaver_photo_mode||"off"),oe=String(n.screensaver_photo_source||""),be=String(n.screensaver_photo_collection||""),X=Number(n.screensaver_cycle_minutes??5),Re=!!n.screensaver_shuffle,ge=g?.screensaver,ke=ge?.total_count??0,Be=Oi(e,De,oe,be,ge),re=[];o.active_screensaver_photo_thumb_url&&re.push(o.active_screensaver_photo_thumb_url);for(let O of ge?.previews||[]){let y=O.thumb_url||"";y&&!re.includes(y)&&re.length<3&&re.push(y)}let pe=!!o.screensaver_active,Oe=!!(b||_||m),E=e.entity.getPref("va_visual_profile"),q=!!(e.entity.getPref("bedtime_active")?.value??n.bedtime_active),se=!!(e.entity.getPref("bedtime_schedule")?.value??n.bedtime_schedule),ae=q||se,Me=e.entity.isDevicePrefManagedByGroup("screensaver_mode"),ce=e.entity.isDevicePrefManagedByGroup("va_visual_profile"),ue=e.entity.isDevicePrefManagedByGroup("accent_color"),tt=e.entity.getPref("auto_brightness_mode"),V=String(tt?.value??"").trim(),je=V==="Disabled",ze=V==="Time Schedule",we=V==="Ambient Light",ta=Number(e.entity.getPref("day_brightness")?.value??n.day_brightness??80),aa=Number(e.entity.getPref("night_brightness")?.value??n.night_brightness??20),at=String(o.active_area_id||"").trim(),Ze=String(o.active_area_name||"").trim(),Qe=String(o.active_area_lux_display||"").trim(),ut=String(o.active_area_illuminance_unit||"lx").trim()||"lx",Ye=at?(o.area_presence_grid||[]).find(O=>O.area_id===at):void 0,Ot=String(o.active_area_illuminance_name||Ye?.illuminance_resolved_name||"").trim(),gt=o.active_area_ambient_pct!==null&&o.active_area_ambient_pct!==void 0?Number(o.active_area_ambient_pct):null,ht;if(we)if(Qe&&gt!==null&&Number.isFinite(gt)){let O=jn(gt,aa,ta),y={area:Ze||e.t("common.unknown"),lux:Qe,unit:ut,level:A(gt,e.hass,0),screen:A(O,e.hass,0)};ht=Ot?e.t("dev_display.ambient_live_status_sensor",{...y,sensor:Ot}):e.t("dev_display.ambient_live_status",y)}else Ze&&Ze!=="Unassigned"?ht=e.t("dev_display.ambient_fallback_status",{area:Ze}):ht=e.t("dev_display.ambient_unassigned_status");let na=!!(Ze&&Ze!=="Unassigned"&&Ye&&Ye.illuminance_entity!=="disabled"&&((Ye.illuminance_sensor_choices?.length||0)>0||Ye.illuminance_resolved_entity)),Bt=e.entity.getPrefs(["auto_brightness_mode","manual_brightness","day_brightness","night_brightness","day_start_hour","night_start_hour"]).filter(O=>!(tt&&(je&&(O.key==="day_brightness"||O.key==="night_brightness")||!je&&O.key==="manual_brightness"||!ze&&(O.key==="day_start_hour"||O.key==="night_start_hour")))),Ga=t?.capabilities||{},Ht=e.entity.getPref("accent_color"),He=e.entity.getPrefSpec("glass_style"),ia=!He||Fe(He,Ga),st=ia?e.entity.getPref("glass_style"):void 0,_e=e.can("devices.write"),Ua=e.can("devices.operate"),oa=st?.options&&st.options.length>0?st.options:He?.options&&He.options.length>0?He.options:[],_t=String(st?.value??n.glass_style??He?.default??""),Wa=oa.includes(_t)?_t:String(He?.default??oa[0]??""),sa=Kt(e.host),Ka=$e(sa)?sa.toUpperCase():Kt(null),Ge=$e(n.device_custom_color)?String(n.device_custom_color).toUpperCase():Ka,ft=`--swatch-color:${Ge}`,qa=(e.entity.getPref("home_screen_enabled")?.value??n.home_screen_enabled)!==!1,ja=Te(e.entity.getPref("weather_background")?.value??n.weather_background,!0),Nt=Te(e.entity.getPref("weather_app_background")?.value??n.weather_app_background,!0),la=String(n.wallpaper_source||""),ca=String(n.wallpaper_collection||""),Vt=Number(n.wallpaper_cycle_minutes||0),yt=String(n.wallpaper_mode||"off"),$t=g?.wallpaper,ra=$t?.total_count??0,da=$t?.previews?.[0]||null,pa=yt!=="off"&&(ra>0||!!la),ua=Oi(e,yt,la||da?.id||o.active_wallpaper_id||"",ca,$t),Xe=[];o.active_wallpaper_thumb_url?Xe.push(o.active_wallpaper_thumb_url):da?.thumb_url&&Xe.push(da.thumb_url);for(let O of $t?.previews||[]){let y=O.thumb_url||"";y&&!Xe.includes(y)&&Xe.length<3&&Xe.push(y)}let mt="";if(pa){let O=qa&&ja;O&&Nt?mt=e.t("dev_display.wp_override_home_and_weather"):O?mt=e.t("dev_display.wp_override_home_only"):Nt&&(mt=e.t("dev_display.wp_override_weather_only"))}let nt=e.entity.getPref("wallpaper_scrim"),Ne=e.entity.getPrefSpec("wallpaper_scrim"),Ft=nt?.options&&nt.options.length>0?nt.options:Ne?.options&&Ne.options.length>0?Ne.options:[],Gt=String(nt?.value??n.wallpaper_scrim??Ne?.default??""),za=Ft.includes(Gt)?Gt:String(Ne?.default??Ft[0]??"");return a`<section id="view-display">
+  </section>`}function Oi(e,t,n,o,i){let u=i?.previews||[],l=i?.total_count??u.length;if(t==="off"||t==="single"&&!n)return{title:e.t("common.disabled"),meta:e.t("dev_display.pool_off_meta")};if(t==="single"){let g=(u[0]||e.photoKnownMetaCache.get(n)||null)?.name||n;return{title:g,meta:e.t("dev_display.pool_single_meta",{name:g})}}if(t==="collection"){let r=i?.collection_name||Ta(e,o);return{title:r,meta:l===1?e.t("dev_display.pool_collection_one_meta",{collection:r}):e.t("dev_display.pool_collection_meta",{collection:r,count:I(l,e.hass,0)})}}return{title:l===1?e.t("dev_display.pool_custom_one_meta"):e.t("dev_display.pool_custom_meta",{count:I(l,e.hass,0)}),meta:l>0?u.slice(0,3).map(r=>r.name||r.id).join(", ")+(l>3?"\u2026":""):e.t("dev_display.pool_off_meta")}}function Bi(e){let t=e.state,n=t?.config||{},o=t?.live||{},i=(t?.system_config?.custom_colors||[]).filter(O=>$e(O.hex)),l=((t?.system_devices||[]).find(O=>O.subentry_id===e.activeSubentryId)||(t?.system_devices||[]).find(O=>O.is_current))?.is_online===!1,r=String(n.display_shape||"square")==="circle"?"circle":"",g=t?.device_photo_previews||null,b=e.entity.getPref("screensaver_mode"),_=e.entity.getPref("screensaver_style"),v=e.entity.getPref("screensaver_clock_face"),m=e.entity.getPref("screensaver_brightness"),p=e.entity.getPref("screensaver_photo_clock"),f=e.entity.getPref("screensaver_camera_layout"),w=e.entity.getPref("screensaver_camera_clock"),d=e.entity.getPref("clock_show_weather"),h=e.entity.getPref("clock_show_alarm"),P=String(b?.value??n.screensaver_mode??"Docked Only")==="Never",R=String(_?.value??n.screensaver_style??"Clock Face"),k=!P&&R==="Clock Face",D=!P&&R==="Photo Frame",M=!P&&R==="Camera View",c=String(f?.value??n.screensaver_camera_layout??"Grid")==="Single"?"Single":"Grid",S=Te(w?.value??n.screensaver_camera_clock,!1),A=e.entity.getVisibleCameras(),V=t?.system_config?.camera_configs||{},T=new Map((t?.catalog?.cameras||[]).map(O=>[O.id,O])),x=O=>String(V[O]?.label||"").trim()||le(T.get(O)?.name,O),L=String(n.screensaver_camera_entity||"").trim(),G=A.includes(L)?L:"",j=Array.isArray(n.screensaver_camera_grid_entities)?n.screensaver_camera_grid_entities.map(O=>String(O||"").trim()).filter((O,y,U)=>O&&A.includes(O)&&U.indexOf(O)===y).slice(0,te.screensaver_camera_grid_max):[],Y=j.length>0,B=Te(d?.value??n.clock_show_weather,!0),Z=Te(h?.value??n.clock_show_alarm,!0),Q=Number(m?.value??n.screensaver_brightness??0),J=Number.isFinite(Q)&&Q>=1?Math.min(100,Math.max(1,Math.round(Q))):0,ye=J===0,de=Te(p?.value??n.screensaver_photo_clock,!1),De=String(n.screensaver_photo_mode||"off"),oe=String(n.screensaver_photo_source||""),be=String(n.screensaver_photo_collection||""),X=Number(n.screensaver_cycle_minutes??5),Re=!!n.screensaver_shuffle,ge=g?.screensaver,ke=ge?.total_count??0,Be=Oi(e,De,oe,be,ge),re=[];o.active_screensaver_photo_thumb_url&&re.push(o.active_screensaver_photo_thumb_url);for(let O of ge?.previews||[]){let y=O.thumb_url||"";y&&!re.includes(y)&&re.length<3&&re.push(y)}let pe=!!o.screensaver_active,Oe=!!(b||_||m),E=e.entity.getPref("va_visual_profile"),q=!!(e.entity.getPref("bedtime_active")?.value??n.bedtime_active),se=!!(e.entity.getPref("bedtime_schedule")?.value??n.bedtime_schedule),ae=q||se,Me=e.entity.isDevicePrefManagedByGroup("screensaver_mode"),ce=e.entity.isDevicePrefManagedByGroup("va_visual_profile"),ue=e.entity.isDevicePrefManagedByGroup("accent_color"),tt=e.entity.getPref("auto_brightness_mode"),F=String(tt?.value??"").trim(),je=F==="Disabled",ze=F==="Time Schedule",we=F==="Ambient Light",ta=Number(e.entity.getPref("day_brightness")?.value??n.day_brightness??80),aa=Number(e.entity.getPref("night_brightness")?.value??n.night_brightness??20),at=String(o.active_area_id||"").trim(),Ze=String(o.active_area_name||"").trim(),Qe=String(o.active_area_lux_display||"").trim(),ut=String(o.active_area_illuminance_unit||"lx").trim()||"lx",Ye=at?(o.area_presence_grid||[]).find(O=>O.area_id===at):void 0,Ot=String(o.active_area_illuminance_name||Ye?.illuminance_resolved_name||"").trim(),gt=o.active_area_ambient_pct!==null&&o.active_area_ambient_pct!==void 0?Number(o.active_area_ambient_pct):null,ht;if(we)if(Qe&&gt!==null&&Number.isFinite(gt)){let O=jn(gt,aa,ta),y={area:Ze||e.t("common.unknown"),lux:Qe,unit:ut,level:I(gt,e.hass,0),screen:I(O,e.hass,0)};ht=Ot?e.t("dev_display.ambient_live_status_sensor",{...y,sensor:Ot}):e.t("dev_display.ambient_live_status",y)}else Ze&&Ze!=="Unassigned"?ht=e.t("dev_display.ambient_fallback_status",{area:Ze}):ht=e.t("dev_display.ambient_unassigned_status");let na=!!(Ze&&Ze!=="Unassigned"&&Ye&&Ye.illuminance_entity!=="disabled"&&((Ye.illuminance_sensor_choices?.length||0)>0||Ye.illuminance_resolved_entity)),Bt=e.entity.getPrefs(["auto_brightness_mode","manual_brightness","day_brightness","night_brightness","day_start_hour","night_start_hour"]).filter(O=>!(tt&&(je&&(O.key==="day_brightness"||O.key==="night_brightness")||!je&&O.key==="manual_brightness"||!ze&&(O.key==="day_start_hour"||O.key==="night_start_hour")))),Ga=t?.capabilities||{},Ht=e.entity.getPref("accent_color"),He=e.entity.getPrefSpec("glass_style"),ia=!He||Fe(He,Ga),st=ia?e.entity.getPref("glass_style"):void 0,_e=e.can("devices.write"),Ua=e.can("devices.operate"),oa=st?.options&&st.options.length>0?st.options:He?.options&&He.options.length>0?He.options:[],_t=String(st?.value??n.glass_style??He?.default??""),Wa=oa.includes(_t)?_t:String(He?.default??oa[0]??""),sa=Kt(e.host),Ka=$e(sa)?sa.toUpperCase():Kt(null),Ge=$e(n.device_custom_color)?String(n.device_custom_color).toUpperCase():Ka,ft=`--swatch-color:${Ge}`,qa=(e.entity.getPref("home_screen_enabled")?.value??n.home_screen_enabled)!==!1,ja=Te(e.entity.getPref("weather_background")?.value??n.weather_background,!0),Nt=Te(e.entity.getPref("weather_app_background")?.value??n.weather_app_background,!0),la=String(n.wallpaper_source||""),ca=String(n.wallpaper_collection||""),Vt=Number(n.wallpaper_cycle_minutes||0),yt=String(n.wallpaper_mode||"off"),$t=g?.wallpaper,ra=$t?.total_count??0,da=$t?.previews?.[0]||null,pa=yt!=="off"&&(ra>0||!!la),ua=Oi(e,yt,la||da?.id||o.active_wallpaper_id||"",ca,$t),Xe=[];o.active_wallpaper_thumb_url?Xe.push(o.active_wallpaper_thumb_url):da?.thumb_url&&Xe.push(da.thumb_url);for(let O of $t?.previews||[]){let y=O.thumb_url||"";y&&!Xe.includes(y)&&Xe.length<3&&Xe.push(y)}let mt="";if(pa){let O=qa&&ja;O&&Nt?mt=e.t("dev_display.wp_override_home_and_weather"):O?mt=e.t("dev_display.wp_override_home_only"):Nt&&(mt=e.t("dev_display.wp_override_weather_only"))}let nt=e.entity.getPref("wallpaper_scrim"),Ne=e.entity.getPrefSpec("wallpaper_scrim"),Ft=nt?.options&&nt.options.length>0?nt.options:Ne?.options&&Ne.options.length>0?Ne.options:[],Gt=String(nt?.value??n.wallpaper_scrim??Ne?.default??""),za=Ft.includes(Gt)?Gt:String(Ne?.default??Ft[0]??"");return a`<section id="view-display">
     ${Ie(e)}
 
     <div class="columns">
@@ -1199,7 +1199,7 @@ import{a as qt,b as Qn,c as N,d as H,e as ee,f as z,g as bt,h as li,i as ci,j as
                         ${ye?s:bt({id:"cfg-screensaver_brightness",label:e.tPrefLabel("screensaver_brightness"),disabled:!_e,value:J,min:1,max:100,step:1,unit:"%",is24h:et(e.hass).startsWith("24"),hass:e.hass,onCommit:O=>e.entity.stageDeviceSetting("screensaver_brightness",O,"cfg-screensaver_brightness")})}`}
                 </div>
 
-                ${x?a`<div id="screensaver-photo-frame-section" class="stack">
+                ${D?a`<div id="screensaver-photo-frame-section" class="stack">
                       <div class="photo-pool-preview">
                         ${re.length>0?a`<div class="photo-pool-thumbs">
                               ${re.map(O=>a`<img
@@ -1241,7 +1241,7 @@ import{a as qt,b as Qn,c as N,d as H,e as ee,f as z,g as bt,h as li,i as ci,j as
                     </div>`:s}
 
                 ${M?a`<div id="screensaver-camera-view-section" class="stack">
-                      ${I.length===0?a`<div id="screensaver-camera-empty-hint" class="alert">
+                      ${A.length===0?a`<div id="screensaver-camera-empty-hint" class="alert">
                             <div class="alert-body">
                               <span>${e.t("dev_display.screensaver_camera_empty")}</span>
                             </div>
@@ -1259,69 +1259,69 @@ import{a as qt,b as Qn,c as N,d as H,e as ee,f as z,g as bt,h as li,i as ci,j as
                         ${H({label:e.tPrefLabel("screensaver_camera_layout"),forId:"cfg-screensaver_camera_layout",control:a`<select
                             id="cfg-screensaver_camera_layout"
                             ?disabled=${!_e}
-                            .value=${T(c)}
+                            .value=${C(c)}
                             @change=${O=>e.entity.stageDeviceSetting("screensaver_camera_layout",O.currentTarget.value,"cfg-screensaver_camera_layout")}
                           >
-                            <option value="Grid" .selected=${T(c==="Grid")}>
+                            <option value="Grid" .selected=${C(c==="Grid")}>
                               ${e.t("dev_display.screensaver_camera_layout_grid")}
                             </option>
-                            <option value="Single" .selected=${T(c==="Single")}>
+                            <option value="Single" .selected=${C(c==="Single")}>
                               ${e.t("dev_display.screensaver_camera_layout_single")}
                             </option>
                           </select>`})}
 
-                        ${c==="Single"&&I.length>0?H({label:e.t("dev_display.screensaver_camera_single_label"),description:e.t("dev_display.screensaver_camera_single_desc"),forId:"cfg-screensaver_camera_entity",control:a`<select
+                        ${c==="Single"&&A.length>0?H({label:e.t("dev_display.screensaver_camera_single_label"),description:e.t("dev_display.screensaver_camera_single_desc"),forId:"cfg-screensaver_camera_entity",control:a`<select
                                 id="cfg-screensaver_camera_entity"
                                 ?disabled=${!_e}
-                                .value=${T(G)}
+                                .value=${C(G)}
                                 @change=${O=>e.entity.stageDeviceSetting("screensaver_camera_entity",O.currentTarget.value,"cfg-screensaver_camera_entity")}
                               >
-                                <option value="" .selected=${T(G==="")}>
+                                <option value="" .selected=${C(G==="")}>
                                   ${e.t("dev_display.screensaver_camera_single_auto")}
                                 </option>
-                                ${I.map(O=>a`<option
+                                ${A.map(O=>a`<option
                                     value=${O}
-                                    .selected=${T(G===O)}
+                                    .selected=${C(G===O)}
                                   >
-                                    ${R(O)}
+                                    ${x(O)}
                                   </option>`)}
                               </select>`}):s}
 
-                        ${c==="Grid"&&I.length>1?a`${H({label:e.t("dev_display.screensaver_camera_grid_label"),forId:"cfg-screensaver_camera_grid_mode",control:a`<select
+                        ${c==="Grid"&&A.length>1?a`${H({label:e.t("dev_display.screensaver_camera_grid_label"),forId:"cfg-screensaver_camera_grid_mode",control:a`<select
                                   id="cfg-screensaver_camera_grid_mode"
                                   ?disabled=${!_e}
-                                  .value=${T(Y?"custom":"auto")}
-                                  @change=${O=>{let y=O.currentTarget.value;e.entity.stageDeviceSetting("screensaver_camera_grid_entities",y==="custom"?I.slice(0,te.screensaver_camera_grid_max):[],"cfg-screensaver_camera_grid_mode")}}
+                                  .value=${C(Y?"custom":"auto")}
+                                  @change=${O=>{let y=O.currentTarget.value;e.entity.stageDeviceSetting("screensaver_camera_grid_entities",y==="custom"?A.slice(0,te.screensaver_camera_grid_max):[],"cfg-screensaver_camera_grid_mode")}}
                                 >
-                                  <option value="auto" .selected=${T(!Y)}>
+                                  <option value="auto" .selected=${C(!Y)}>
                                     ${e.t("dev_display.screensaver_camera_grid_auto")}
                                   </option>
-                                  <option value="custom" .selected=${T(Y)}>
+                                  <option value="custom" .selected=${C(Y)}>
                                     ${e.t("dev_display.screensaver_camera_grid_custom")}
                                   </option>
                                 </select>`})}
-                              ${Y?["dev_display.screensaver_camera_slot_0","dev_display.screensaver_camera_slot_1","dev_display.screensaver_camera_slot_2","dev_display.screensaver_camera_slot_3"].slice(0,Math.min(te.screensaver_camera_grid_max,I.length)).map((O,y)=>{let U=j[y]||"",ne=new Set(j.filter((me,Je)=>Je!==y));return H({label:e.t(O),forId:`cfg-screensaver_camera_grid_${y}`,control:a`<select
+                              ${Y?["dev_display.screensaver_camera_slot_0","dev_display.screensaver_camera_slot_1","dev_display.screensaver_camera_slot_2","dev_display.screensaver_camera_slot_3"].slice(0,Math.min(te.screensaver_camera_grid_max,A.length)).map((O,y)=>{let U=j[y]||"",ne=new Set(j.filter((me,Je)=>Je!==y));return H({label:e.t(O),forId:`cfg-screensaver_camera_grid_${y}`,control:a`<select
                                           id=${`cfg-screensaver_camera_grid_${y}`}
                                           ?disabled=${!_e}
-                                          .value=${T(U)}
-                                          @change=${me=>{let Je=me.currentTarget.value,lt=[...j];for(;lt.length<=y;)lt.push("");lt[y]=Je;let Ue=[];for(let wt of lt)wt&&I.includes(wt)&&!Ue.includes(wt)&&Ue.push(wt);e.entity.stageDeviceSetting("screensaver_camera_grid_entities",Ue.slice(0,te.screensaver_camera_grid_max),`cfg-screensaver_camera_grid_${y}`)}}
+                                          .value=${C(U)}
+                                          @change=${me=>{let Je=me.currentTarget.value,lt=[...j];for(;lt.length<=y;)lt.push("");lt[y]=Je;let Ue=[];for(let wt of lt)wt&&A.includes(wt)&&!Ue.includes(wt)&&Ue.push(wt);e.entity.stageDeviceSetting("screensaver_camera_grid_entities",Ue.slice(0,te.screensaver_camera_grid_max),`cfg-screensaver_camera_grid_${y}`)}}
                                         >
                                           ${y>0?a`<option
                                                 value=""
-                                                .selected=${T(U==="")}
+                                                .selected=${C(U==="")}
                                               >
                                                 ${e.t("dev_display.screensaver_camera_slot_empty")}
                                               </option>`:s}
-                                          ${I.map(me=>a`<option
+                                          ${A.map(me=>a`<option
                                               value=${me}
-                                              .selected=${T(U===me)}
+                                              .selected=${C(U===me)}
                                               ?disabled=${ne.has(me)}
                                             >
-                                              ${R(me)}
+                                              ${x(me)}
                                             </option>`)}
                                         </select>`})}):s}`:s}
 
-                        ${z({id:"cfg-screensaver_camera_clock",label:e.tPrefLabel("screensaver_camera_clock"),description:e.t("dev_display.screensaver_camera_clock_desc"),disabled:!_e,checked:w,onChange:O=>e.entity.stageDeviceSetting("screensaver_camera_clock",O,"cfg-screensaver_camera_clock")})}
+                        ${z({id:"cfg-screensaver_camera_clock",label:e.tPrefLabel("screensaver_camera_clock"),description:e.t("dev_display.screensaver_camera_clock_desc"),disabled:!_e,checked:S,onChange:O=>e.entity.stageDeviceSetting("screensaver_camera_clock",O,"cfg-screensaver_camera_clock")})}
                       </div>
                     </div>`:s}
 
@@ -1369,17 +1369,17 @@ import{a as qt,b as Qn,c as N,d as H,e as ee,f as z,g as bt,h as li,i as ci,j as
                 <select
                   id="dev-custom-color-select"
                   ?disabled=${!_e}
-                  .value=${T(Ge)}
+                  .value=${C(Ge)}
                   @change=${O=>{let y=O.currentTarget.value;$e(y)&&e.entity.applyDeviceCustomColor(y,!0)}}
                 >
                   ${i.length?a`
-                        ${i.some(O=>O.hex.toUpperCase()===Ge)?s:a`<option value=${Ge} .selected=${T(!0)}>
+                        ${i.some(O=>O.hex.toUpperCase()===Ge)?s:a`<option value=${Ge} .selected=${C(!0)}>
                               ${e.t("dev_display.current_color_option",{hex:Ge})}
                             </option>`}
-                        ${i.map(O=>{let y=O.hex.toUpperCase();return a`<option value=${y} .selected=${T(y===Ge)}>
+                        ${i.map(O=>{let y=O.hex.toUpperCase();return a`<option value=${y} .selected=${C(y===Ge)}>
                             ${O.name||y} (${y})
                           </option>`})}
-                      `:a`<option value=${Ge} .selected=${T(!0)}>
+                      `:a`<option value=${Ge} .selected=${C(!0)}>
                         ${e.t("dev_display.current_color_option",{hex:Ge})}
                       </option>`}
                 </select>
@@ -1464,7 +1464,7 @@ import{a as qt,b as Qn,c as N,d as H,e as ee,f as z,g as bt,h as li,i as ci,j as
                 </div>`:s}`})}
       </div>
     </div>
-  </section>`}var Hi=new WeakMap,Fo=new Map,Go=new Map(gn.map(e=>[e.token,e]));function Uo(e){if(!e||e.length===0)return Fo;let t=Hi.get(e);return t||(t=new Map(e.map(n=>[n.id,n])),Hi.set(e,t)),t}function Ia(e){return oi(e)}function Ni(e,t,n){let o=`dev_interface.activity_src_${t}`,i=e.t(o);return i===o?n:i}function Vi(e){let t=e.state,n=t?.config||{},o=t?.capabilities||{},i=t?.system_config?.remote_groups||[],u=e.entity.getPref("home_screen_enabled"),l=u?!!u.value:n.home_screen_enabled!==!1,r=e.entity.getPref("start_screen"),g=r?.options&&r.options.length>0?r.options:In,b=(l?g:g.filter(y=>y!=="Home")).map(y=>({value:y,label:e.tPrefOption("start_screen",y)})),_=String(r?.value??n.start_screen??(l?"Home":"Time App")),v=!l&&_==="Home"?"Time App":_,m=l?null:Pn[v]||null,p=e.entity.getPref("home_clock_tap_action"),f=(p?.options&&p.options.length>0?p.options:xn).map(y=>({value:y,label:e.tPrefOption("home_clock_tap_action",y)})),S=String(p?.value??n.home_clock_tap_action??"Time App"),d=e.entity.getPref("home_date_tap_action"),h=(d?.options&&d.options.length>0?d.options:Dn).map(y=>({value:y,label:e.tPrefOption("home_date_tap_action",y)})),$=String(d?.value??n.home_date_tap_action??"Overview"),P=e.entity.getPref("home_weather_tap_action"),D=(P?.options&&P.options.length>0?P.options:Rn).map(y=>({value:y,label:e.tPrefOption("home_weather_tap_action",y)})),k=String(P?.value??n.home_weather_tap_action??"Current Weather"),x=e.entity.getPref("return_to_home_timeout"),M=(x?.options&&x.options.length>0?x.options:Nn).map(y=>({value:y,label:e.tPrefOption("return_to_home_timeout",y)})),c=String(x?.value??n.return_to_home_timeout??"30s"),w=n.activity_card!==!1,I=e.entity.getEnabledActivitySources(),F=new Set(I),C=new Map(Ut.map(y=>[y.token,y])),R=[...I.map(y=>C.get(y)).filter(y=>!!(y&&Fe(y,o))).map(y=>({token:y.token,label:Ni(e,y.token,y.label),enabled:!0})),...Ut.filter(y=>!F.has(y.token)&&Fe(y,o)).map(y=>({token:y.token,label:Ni(e,y.token,y.label),enabled:!1}))],L=e.entity.getDockItems(),G=e.entity.getPinnedItems(),j=e.entity.getEnabledHomeCategories(),Y=e.entity.getEnabledAreaCategories(),B=e.entity.getEnabledToolsItems(),Z=new Map(St.map(y=>[y.token,y])),Q=B.filter(y=>{let U=Z.get(y);return U?Fe(U,o):!0}).length,J=e.entity.getEnabledGamesItems(),ye=new Map(kt.map(y=>[y.token,y])),de=J.filter(y=>{let U=ye.get(y);return U?Fe(U,o):!0}).length,De=(t?.system_devices||[]).find(y=>y.subentry_id===e.activeSubentryId),oe=String(n.device_remote_group||De?.device_remote_group||"area_auto").trim()||"area_auto",be=e.entity.getPref("album_art_style"),X=String(be?.value??n.album_art_style??"Full Screen"),Re=e.tPrefOption("album_art_style",X),ge=e.entity.getPref("album_sort_order"),ke=String(ge?.value??n.album_sort_order??"Alphabetical"),Be=e.tPrefOption("album_sort_order",ke),re=e.entity.getPref("show_utc_clock"),pe=re?!!re.value:!!n.show_utc_clock,Oe=e.entity.getPref("world_clocks"),E=Zt(Oe?.value??n.world_clocks??"").length,q=e.entity.getPref("clock_face"),se=e.entity.getPrefSpec("clock_face"),ae=q?.options&&q.options.length>0?q.options:se?.options||[],Me=String(q?.value??n.clock_face??"Minimal Digital"),ce=(ae.length>0&&!ae.includes(Me)?ae[0]:void 0)??Me,ue=ae.map(y=>({value:y,label:e.tPrefOption("clock_face",y)})),tt=e.tPrefOption("clock_face",ce),V=e.entity.getPref("time_format"),je=e.entity.getPrefSpec("time_format"),ze=V?.options&&V.options.length>0?V.options:je?.options||[],we=V?.value??n.time_format,ta=we!=null&&String(we).trim()!==""?String(we):et(e.hass),aa=(ze.length>0&&!ze.includes(ta)?ze[0]:void 0)??ta,at=ze.map(y=>({value:y,label:e.tPrefOption("time_format",y)})),Ze=aa.startsWith("24")?e.t("dev_interface.clock_24h"):e.t("dev_interface.clock_12h"),Qe=(y,U=!0)=>{let ne=e.entity.getPref(y);return Te(ne?.value??n[y],U)},ut=Qe("home_show_time",!0),Ye=Qe("home_show_date",!0),Ot=Qe("home_show_weather",!0),gt=e.entity.getPrefSpec("home_show_battery")||{capability:"battery"},ht=Fe(gt,o),na=Qe("home_show_battery",!0),bn=Qe("wake_greeting",!0),Bt=Qe("weather_background",!0),Ga=["home_sun","home_moon"].map(y=>{let U=e.entity.getPref(y);return{token:y,label:e.tPrefLabel(y,U?.label),enabled:Qe(y,!0)}}),Ht=()=>ue.length>0?ee({id:"cfg-clock_face",label:e.tPrefLabel("clock_face"),description:e.t("dev_interface.clock_face_desc"),value:ce,rawOptions:ue,onChange:y=>{e.entity.stageDeviceSetting("clock_face",y,"cfg-clock_face")}}):s,He=e.entity.getPref("calendar_default_tab"),ia=String(He?.value??n.calendar_default_tab??"Overview"),st=e.tPrefOption("calendar_default_tab",ia),_e=e.entity.getPref("calendar_lookahead_days"),Ua=Mt(_e?.value??n.calendar_lookahead_days??30),_t=e.entity.getPref("calendar_week_start")?.value??n.calendar_week_start,Wa=_t!=null&&String(_t).trim()!==""?String(_t):ya(e.hass),sa=e.tPrefOption("calendar_week_start",Wa==="Monday"?"Monday":"Sunday"),Ka=e.entity.getSystemCameraEntities(),Ge=e.entity.getVisibleCameras(),ft=e.entity.getPinnedCamera(),qa=t?.system_config?.camera_configs||{},ja=new Map((t?.catalog?.cameras||[]).map(y=>[y.id,y])),Nt=ft?String(qa[ft]?.label||"").trim()||le(ja.get(ft)?.name,ft):"",la=e.entity.getPref("camera_default_view"),ca=String(la?.value??n.camera_default_view??"Grid"),Vt=ca==="Pinned"&&Nt?e.t("dialogs.camera_default_pinned_option",{camera:Nt}):e.tPrefOption("camera_default_view",ca),yt=e.entity.getPref("camera_framing"),$t=String(yt?.value??n.camera_framing??"Uncropped"),ra=e.tPrefOption("camera_framing",$t),pa=e.entity.getPref("weather_app_background")?.value??n.weather_app_background,ua=Te(pa,!0),Xe=y=>{switch(y){case"app:pinned":{if(G.length===0)return e.t("dev_interface.pinned_empty_meta");let U=ei(o),ne=ti(G,U.cols,U.rows).pageCount;return e.t("dev_interface.pinned_count_meta",{count:A(G.length,e.hass,0),shortcutWord:G.length===1?e.t("dev_interface.word_shortcut_one"):e.t("dev_interface.word_shortcut_many"),pages:A(ne,e.hass,0),pageWord:ne===1?e.t("dev_interface.word_page_one"):e.t("dev_interface.word_page_many")})}case"app:music":return e.t("dev_interface.music_meta",{art:Re,albums:Be});case"app:home_hub":return j.length===1?e.t("dev_interface.categories_enabled_one"):e.t("dev_interface.categories_enabled_many",{count:A(j.length,e.hass,0)});case"app:cameras":return Ka.length===0?e.t("dev_interface.cameras_empty_meta"):Ge.length===1?e.t("dev_interface.cameras_meta_one",{view:Vt,framing:ra}):e.t("dev_interface.cameras_meta_many",{view:Vt,framing:ra,count:A(Ge.length,e.hass,0)});case"app:area":return Y.length===1?e.t("dev_interface.categories_enabled_one"):e.t("dev_interface.categories_enabled_many",{count:A(Y.length,e.hass,0)});case"app:remote":{if(oe==="all")return e.t("dev_interface.remote_all");if(oe.startsWith("group:")){let U=oe.slice(6);return i.find(ne=>ne.id===U)?.name||U}return e.t("dev_interface.remote_follow_area")}case"app:weather":return ua?e.t("dev_interface.weather_meta_live_sky"):e.t("dev_interface.weather_meta_wallpaper");case"app:time":return pe&&E>0?E===1?e.t("dev_interface.time_utc_world_one"):e.t("dev_interface.time_utc_world_many",{count:A(E,e.hass,0)}):E>0?E===1?e.t("dev_interface.time_world_one"):e.t("dev_interface.time_world_many",{count:A(E,e.hass,0)}):pe?e.t("dev_interface.time_local_utc"):e.t("dev_interface.time_local");case"app:clock":return`${tt} \u2022 ${Ze}`;case"app:calendar":return e.t("dev_interface.calendar_meta",{tab:st,days:A(Ua,e.hass,0),weekday:sa});case"app:tools":return Q===1?e.t("dev_interface.tools_enabled_one"):e.t("dev_interface.tools_enabled_many",{count:A(Q,e.hass,0)});case"app:games":return de===1?e.t("dev_interface.games_enabled_one"):e.t("dev_interface.games_enabled_many",{count:A(de,e.hass,0)});default:return y}},mt=Uo(t?.catalog?.shortcut_entities),nt=Go,Ne=e.entity.isDevicePrefManagedByGroup("home_screen_enabled"),Ft=new Set(L.filter(y=>Ia(y)).map(y=>y.target)),Gt=En.filter(y=>!Ft.has(y)),za=(()=>{let y=new Map;return L.map(U=>{let ne=Ia(U)?`native:${U.target}`:`custom:${U.kind}:${U.target}:${U.action}:${U.label}:${U.icon}`,me=(y.get(ne)||0)+1;return y.set(ne,me),me===1?ne:`${ne}#${me}`})})(),O=y=>{if(Ia(y))return{title:nt.get(y.target)?.label||y.target,meta:Xe(y.target),icon:Ea[y.target]||"mdi:apps"};if(y.kind==="route"){let Ue=nt.get(y.target),wt=y.label||Ue?.label||y.target,Eo=Ue?`${Ue.group} \u2022 ${Ue.label}`:y.target;return{title:wt,meta:e.t("dev_interface.custom_route_meta",{target:Eo}),icon:y.icon||Ea[y.target]||"mdi:apps"}}let U=mt.get(y.target),ne=y.target.split(".",1)[0]||"",me=ni(ne,y.action,Ue=>e.t(Ue)),Je=y.label||U?.name||y.target,lt=y.confirm?e.t("dev_interface.custom_entity_confirm_meta",{action:me,target:y.target}):e.t("dev_interface.custom_entity_tap_meta",{action:me,target:y.target});return{title:Je,meta:lt,icon:y.icon||U?.icon||"mdi:flash"}};return a`<section id="view-interface">
+  </section>`}var Hi=new WeakMap,Fo=new Map,Go=new Map(gn.map(e=>[e.token,e]));function Uo(e){if(!e||e.length===0)return Fo;let t=Hi.get(e);return t||(t=new Map(e.map(n=>[n.id,n])),Hi.set(e,t)),t}function Ia(e){return oi(e)}function Ni(e,t,n){let o=`dev_interface.activity_src_${t}`,i=e.t(o);return i===o?n:i}function Vi(e){let t=e.state,n=t?.config||{},o=t?.capabilities||{},i=t?.system_config?.remote_groups||[],u=e.entity.getPref("home_screen_enabled"),l=u?!!u.value:n.home_screen_enabled!==!1,r=e.entity.getPref("start_screen"),g=r?.options&&r.options.length>0?r.options:In,b=(l?g:g.filter(y=>y!=="Home")).map(y=>({value:y,label:e.tPrefOption("start_screen",y)})),_=String(r?.value??n.start_screen??(l?"Home":"Time App")),v=!l&&_==="Home"?"Time App":_,m=l?null:Pn[v]||null,p=e.entity.getPref("home_clock_tap_action"),f=(p?.options&&p.options.length>0?p.options:xn).map(y=>({value:y,label:e.tPrefOption("home_clock_tap_action",y)})),w=String(p?.value??n.home_clock_tap_action??"Time App"),d=e.entity.getPref("home_date_tap_action"),h=(d?.options&&d.options.length>0?d.options:Dn).map(y=>({value:y,label:e.tPrefOption("home_date_tap_action",y)})),$=String(d?.value??n.home_date_tap_action??"Overview"),P=e.entity.getPref("home_weather_tap_action"),R=(P?.options&&P.options.length>0?P.options:Rn).map(y=>({value:y,label:e.tPrefOption("home_weather_tap_action",y)})),k=String(P?.value??n.home_weather_tap_action??"Current Weather"),D=e.entity.getPref("return_to_home_timeout"),M=(D?.options&&D.options.length>0?D.options:Nn).map(y=>({value:y,label:e.tPrefOption("return_to_home_timeout",y)})),c=String(D?.value??n.return_to_home_timeout??"30s"),S=n.activity_card!==!1,A=e.entity.getEnabledActivitySources(),V=new Set(A),T=new Map(Ut.map(y=>[y.token,y])),x=[...A.map(y=>T.get(y)).filter(y=>!!(y&&Fe(y,o))).map(y=>({token:y.token,label:Ni(e,y.token,y.label),enabled:!0})),...Ut.filter(y=>!V.has(y.token)&&Fe(y,o)).map(y=>({token:y.token,label:Ni(e,y.token,y.label),enabled:!1}))],L=e.entity.getDockItems(),G=e.entity.getPinnedItems(),j=e.entity.getEnabledHomeCategories(),Y=e.entity.getEnabledAreaCategories(),B=e.entity.getEnabledToolsItems(),Z=new Map(St.map(y=>[y.token,y])),Q=B.filter(y=>{let U=Z.get(y);return U?Fe(U,o):!0}).length,J=e.entity.getEnabledGamesItems(),ye=new Map(kt.map(y=>[y.token,y])),de=J.filter(y=>{let U=ye.get(y);return U?Fe(U,o):!0}).length,De=(t?.system_devices||[]).find(y=>y.subentry_id===e.activeSubentryId),oe=String(n.device_remote_group||De?.device_remote_group||"area_auto").trim()||"area_auto",be=e.entity.getPref("album_art_style"),X=String(be?.value??n.album_art_style??"Full Screen"),Re=e.tPrefOption("album_art_style",X),ge=e.entity.getPref("album_sort_order"),ke=String(ge?.value??n.album_sort_order??"Alphabetical"),Be=e.tPrefOption("album_sort_order",ke),re=e.entity.getPref("show_utc_clock"),pe=re?!!re.value:!!n.show_utc_clock,Oe=e.entity.getPref("world_clocks"),E=Zt(Oe?.value??n.world_clocks??"").length,q=e.entity.getPref("clock_face"),se=e.entity.getPrefSpec("clock_face"),ae=q?.options&&q.options.length>0?q.options:se?.options||[],Me=String(q?.value??n.clock_face??"Minimal Digital"),ce=(ae.length>0&&!ae.includes(Me)?ae[0]:void 0)??Me,ue=ae.map(y=>({value:y,label:e.tPrefOption("clock_face",y)})),tt=e.tPrefOption("clock_face",ce),F=e.entity.getPref("time_format"),je=e.entity.getPrefSpec("time_format"),ze=F?.options&&F.options.length>0?F.options:je?.options||[],we=F?.value??n.time_format,ta=we!=null&&String(we).trim()!==""?String(we):et(e.hass),aa=(ze.length>0&&!ze.includes(ta)?ze[0]:void 0)??ta,at=ze.map(y=>({value:y,label:e.tPrefOption("time_format",y)})),Ze=aa.startsWith("24")?e.t("dev_interface.clock_24h"):e.t("dev_interface.clock_12h"),Qe=(y,U=!0)=>{let ne=e.entity.getPref(y);return Te(ne?.value??n[y],U)},ut=Qe("home_show_time",!0),Ye=Qe("home_show_date",!0),Ot=Qe("home_show_weather",!0),gt=e.entity.getPrefSpec("home_show_battery")||{capability:"battery"},ht=Fe(gt,o),na=Qe("home_show_battery",!0),bn=Qe("wake_greeting",!0),Bt=Qe("weather_background",!0),Ga=["home_sun","home_moon"].map(y=>{let U=e.entity.getPref(y);return{token:y,label:e.tPrefLabel(y,U?.label),enabled:Qe(y,!0)}}),Ht=()=>ue.length>0?ee({id:"cfg-clock_face",label:e.tPrefLabel("clock_face"),description:e.t("dev_interface.clock_face_desc"),value:ce,rawOptions:ue,onChange:y=>{e.entity.stageDeviceSetting("clock_face",y,"cfg-clock_face")}}):s,He=e.entity.getPref("calendar_default_tab"),ia=String(He?.value??n.calendar_default_tab??"Overview"),st=e.tPrefOption("calendar_default_tab",ia),_e=e.entity.getPref("calendar_lookahead_days"),Ua=Mt(_e?.value??n.calendar_lookahead_days??30),_t=e.entity.getPref("calendar_week_start")?.value??n.calendar_week_start,Wa=_t!=null&&String(_t).trim()!==""?String(_t):ya(e.hass),sa=e.tPrefOption("calendar_week_start",Wa==="Monday"?"Monday":"Sunday"),Ka=e.entity.getSystemCameraEntities(),Ge=e.entity.getVisibleCameras(),ft=e.entity.getPinnedCamera(),qa=t?.system_config?.camera_configs||{},ja=new Map((t?.catalog?.cameras||[]).map(y=>[y.id,y])),Nt=ft?String(qa[ft]?.label||"").trim()||le(ja.get(ft)?.name,ft):"",la=e.entity.getPref("camera_default_view"),ca=String(la?.value??n.camera_default_view??"Grid"),Vt=ca==="Pinned"&&Nt?e.t("dialogs.camera_default_pinned_option",{camera:Nt}):e.tPrefOption("camera_default_view",ca),yt=e.entity.getPref("camera_framing"),$t=String(yt?.value??n.camera_framing??"Uncropped"),ra=e.tPrefOption("camera_framing",$t),pa=e.entity.getPref("weather_app_background")?.value??n.weather_app_background,ua=Te(pa,!0),Xe=y=>{switch(y){case"app:pinned":{if(G.length===0)return e.t("dev_interface.pinned_empty_meta");let U=ei(o),ne=ti(G,U.cols,U.rows).pageCount;return e.t("dev_interface.pinned_count_meta",{count:I(G.length,e.hass,0),shortcutWord:G.length===1?e.t("dev_interface.word_shortcut_one"):e.t("dev_interface.word_shortcut_many"),pages:I(ne,e.hass,0),pageWord:ne===1?e.t("dev_interface.word_page_one"):e.t("dev_interface.word_page_many")})}case"app:music":return e.t("dev_interface.music_meta",{art:Re,albums:Be});case"app:home_hub":return j.length===1?e.t("dev_interface.categories_enabled_one"):e.t("dev_interface.categories_enabled_many",{count:I(j.length,e.hass,0)});case"app:cameras":return Ka.length===0?e.t("dev_interface.cameras_empty_meta"):Ge.length===1?e.t("dev_interface.cameras_meta_one",{view:Vt,framing:ra}):e.t("dev_interface.cameras_meta_many",{view:Vt,framing:ra,count:I(Ge.length,e.hass,0)});case"app:area":return Y.length===1?e.t("dev_interface.categories_enabled_one"):e.t("dev_interface.categories_enabled_many",{count:I(Y.length,e.hass,0)});case"app:remote":{if(oe==="all")return e.t("dev_interface.remote_all");if(oe.startsWith("group:")){let U=oe.slice(6);return i.find(ne=>ne.id===U)?.name||U}return e.t("dev_interface.remote_follow_area")}case"app:weather":return ua?e.t("dev_interface.weather_meta_live_sky"):e.t("dev_interface.weather_meta_wallpaper");case"app:time":return pe&&E>0?E===1?e.t("dev_interface.time_utc_world_one"):e.t("dev_interface.time_utc_world_many",{count:I(E,e.hass,0)}):E>0?E===1?e.t("dev_interface.time_world_one"):e.t("dev_interface.time_world_many",{count:I(E,e.hass,0)}):pe?e.t("dev_interface.time_local_utc"):e.t("dev_interface.time_local");case"app:clock":return`${tt} \u2022 ${Ze}`;case"app:calendar":return e.t("dev_interface.calendar_meta",{tab:st,days:I(Ua,e.hass,0),weekday:sa});case"app:tools":return Q===1?e.t("dev_interface.tools_enabled_one"):e.t("dev_interface.tools_enabled_many",{count:I(Q,e.hass,0)});case"app:games":return de===1?e.t("dev_interface.games_enabled_one"):e.t("dev_interface.games_enabled_many",{count:I(de,e.hass,0)});default:return y}},mt=Uo(t?.catalog?.shortcut_entities),nt=Go,Ne=e.entity.isDevicePrefManagedByGroup("home_screen_enabled"),Ft=new Set(L.filter(y=>Ia(y)).map(y=>y.target)),Gt=En.filter(y=>!Ft.has(y)),za=(()=>{let y=new Map;return L.map(U=>{let ne=Ia(U)?`native:${U.target}`:`custom:${U.kind}:${U.target}:${U.action}:${U.label}:${U.icon}`,me=(y.get(ne)||0)+1;return y.set(ne,me),me===1?ne:`${ne}#${me}`})})(),O=y=>{if(Ia(y))return{title:nt.get(y.target)?.label||y.target,meta:Xe(y.target),icon:Ea[y.target]||"mdi:apps"};if(y.kind==="route"){let Ue=nt.get(y.target),wt=y.label||Ue?.label||y.target,Eo=Ue?`${Ue.group} \u2022 ${Ue.label}`:y.target;return{title:wt,meta:e.t("dev_interface.custom_route_meta",{target:Eo}),icon:y.icon||Ea[y.target]||"mdi:apps"}}let U=mt.get(y.target),ne=y.target.split(".",1)[0]||"",me=ni(ne,y.action,Ue=>e.t(Ue)),Je=y.label||U?.name||y.target,lt=y.confirm?e.t("dev_interface.custom_entity_confirm_meta",{action:me,target:y.target}):e.t("dev_interface.custom_entity_tap_meta",{action:me,target:y.target});return{title:Je,meta:lt,icon:y.icon||U?.icon||"mdi:flash"}};return a`<section id="view-interface">
     ${Ie(e)}
 
     <div class="columns">
@@ -1474,10 +1474,10 @@ import{a as qt,b as Qn,c as N,d as H,e as ee,f as z,g as bt,h as li,i as ci,j as
               </span>`:s,contentClass:"settings-list",body:a`${z({id:"cfg-home_screen_enabled",label:e.tPrefLabel("home_screen_enabled"),description:e.t("dev_interface.enable_home_desc"),checked:l,onChange:y=>{e.entity.stageDeviceSetting("home_screen_enabled",y,"cfg-home_screen_enabled")}})}
             ${H({label:e.tPrefLabel("start_screen"),forId:"cfg-start_screen",description:l?e.t("dev_interface.start_screen_multi_desc"):e.t("dev_interface.start_screen_single_desc"),control:a`<select
                   id="cfg-start_screen"
-                  .value=${T(v)}
+                  .value=${C(v)}
                   @change=${y=>{e.entity.stageDeviceSetting("start_screen",y.currentTarget.value,"cfg-start_screen")}}
                 >
-                  ${b.map(y=>a`<option value=${y.value} .selected=${T(y.value===v)}>
+                  ${b.map(y=>a`<option value=${y.value} .selected=${C(y.value===v)}>
                         ${y.label}
                       </option>`)}
                 </select>
@@ -1496,16 +1496,16 @@ import{a as qt,b as Qn,c as N,d as H,e as ee,f as z,g as bt,h as li,i as ci,j as
                     ${e.t("dev_interface.section_home_elements")}
                   </h3>
                   ${z({id:"cfg-home_show_time",label:e.tPrefLabel("home_show_time"),checked:ut,onChange:y=>{e.entity.stageDeviceSetting("home_show_time",y,"cfg-home_show_time")}})}
-                  ${ut?a`${ee({id:"cfg-home_clock_tap_action",label:e.tPrefLabel("home_clock_tap_action"),description:e.t("dev_interface.home_clock_tap_desc"),value:S,rawOptions:f,onChange:y=>{e.entity.stageDeviceSetting("home_clock_tap_action",y,"cfg-home_clock_tap_action")}})}
-                        ${S==="Clock Face"||v==="Clock Face"?Ht():s}`:s}
+                  ${ut?a`${ee({id:"cfg-home_clock_tap_action",label:e.tPrefLabel("home_clock_tap_action"),description:e.t("dev_interface.home_clock_tap_desc"),value:w,rawOptions:f,onChange:y=>{e.entity.stageDeviceSetting("home_clock_tap_action",y,"cfg-home_clock_tap_action")}})}
+                        ${w==="Clock Face"||v==="Clock Face"?Ht():s}`:s}
                   ${z({id:"cfg-home_show_date",label:e.tPrefLabel("home_show_date"),checked:Ye,onChange:y=>{e.entity.stageDeviceSetting("home_show_date",y,"cfg-home_show_date")}})}
                   ${Ye?ee({id:"cfg-home_date_tap_action",label:e.tPrefLabel("home_date_tap_action"),description:e.t("dev_interface.home_date_tap_desc"),value:$,rawOptions:h,onChange:y=>{e.entity.stageDeviceSetting("home_date_tap_action",y,"cfg-home_date_tap_action")}}):s}
                   ${z({id:"cfg-home_show_weather",label:e.tPrefLabel("home_show_weather"),checked:Ot,onChange:y=>{e.entity.stageDeviceSetting("home_show_weather",y,"cfg-home_show_weather")}})}
-                  ${Ot?ee({id:"cfg-home_weather_tap_action",label:e.tPrefLabel("home_weather_tap_action"),description:e.t("dev_interface.home_weather_tap_desc"),value:k,rawOptions:D,onChange:y=>{e.entity.stageDeviceSetting("home_weather_tap_action",y,"cfg-home_weather_tap_action")}}):s}
+                  ${Ot?ee({id:"cfg-home_weather_tap_action",label:e.tPrefLabel("home_weather_tap_action"),description:e.t("dev_interface.home_weather_tap_desc"),value:k,rawOptions:R,onChange:y=>{e.entity.stageDeviceSetting("home_weather_tap_action",y,"cfg-home_weather_tap_action")}}):s}
                   ${ht?z({id:"cfg-home_show_battery",label:e.tPrefLabel("home_show_battery"),checked:na,onChange:y=>{e.entity.stageDeviceSetting("home_show_battery",y,"cfg-home_show_battery")}}):s}
                   ${z({id:"cfg-wake_greeting",label:e.tPrefLabel("wake_greeting"),description:e.t("dev_interface.wake_greeting_desc"),checked:bn,onChange:y=>{e.entity.stageDeviceSetting("wake_greeting",y,"cfg-wake_greeting")}})}
-                  ${z({id:"cfg-activity_card",label:e.tPrefLabel("activity_card"),description:e.t("dev_interface.activity_card_desc"),checked:w,onChange:y=>e.entity.stageDeviceSetting("activity_card",y,"cfg-activity_card")})}
-                  ${w?H({id:"activity-sources",label:e.tPrefLabel("activity_sources"),description:e.t("dev_interface.activity_sources_desc"),stacked:!0,control:Ke({id:"activity-sources-pills",ariaLabel:e.tPrefLabel("activity_sources"),items:R,onToggle:(y,U)=>{e.entity.toggleActivitySource(y,U)},onReorder:(y,U)=>{e.entity.reorderActivitySources(y,U)},overlay:e.localeOverlay})}):s}
+                  ${z({id:"cfg-activity_card",label:e.tPrefLabel("activity_card"),description:e.t("dev_interface.activity_card_desc"),checked:S,onChange:y=>e.entity.stageDeviceSetting("activity_card",y,"cfg-activity_card")})}
+                  ${S?H({id:"activity-sources",label:e.tPrefLabel("activity_sources"),description:e.t("dev_interface.activity_sources_desc"),stacked:!0,control:Ke({id:"activity-sources-pills",ariaLabel:e.tPrefLabel("activity_sources"),items:x,onToggle:(y,U)=>{e.entity.toggleActivitySource(y,U)},onReorder:(y,U)=>{e.entity.reorderActivitySources(y,U)},overlay:e.localeOverlay})}):s}
                   <h3 class="subsection-title">
                     ${e.t("dev_interface.section_home_background")}
                   </h3>
@@ -1544,7 +1544,7 @@ import{a as qt,b as Qn,c as N,d as H,e as ee,f as z,g as bt,h as li,i as ci,j as
                             type="checkbox"
                             role="switch"
                             aria-label=${e.t("dev_interface.show_on_dock_aria",{title:ne.title})}
-                            .checked=${T(!0)}
+                            .checked=${C(!0)}
                             @change=${Je=>e.entity.toggleNativeDockApp(y.target,Je.currentTarget.checked)}
                             class="switch"
                           />`}return a`<button
@@ -1619,7 +1619,7 @@ import{a as qt,b as Qn,c as N,d as H,e as ee,f as z,g as bt,h as li,i as ci,j as
                               role="switch"
                               aria-label=${e.t("dev_interface.show_on_dock_aria",{title:ne})}
                               ?disabled=${L.length>=Qa}
-                              .checked=${T(!1)}
+                              .checked=${C(!1)}
                               @change=${lt=>e.entity.toggleNativeDockApp(y,lt.currentTarget.checked)}
                               class="switch"
                             />
@@ -1627,30 +1627,30 @@ import{a as qt,b as Qn,c as N,d as H,e as ee,f as z,g as bt,h as li,i as ci,j as
                     </div>`:s}`}):s}
       </div>
     </div>
-  </section>`}function rn(e,t){let{curDevEntry:n,isBleOnly:o}=t,i=e.state,u=i?.config||{},l=String(u.effective_ble_category||n?.ble_category||"ble_tag"),r=String(u.ble_category||"auto").trim().toLowerCase(),g=r==="phone"||r==="ble_tag"?r:"auto",b=i?.device_groups||[],_=String(u.device_group||"custom").trim()||"custom",v=_==="custom"||b.some(S=>S.id===_)?_:"custom",m=i?.system_config?.remote_groups||[],p=String(u.device_remote_group||n?.device_remote_group||"area_auto").trim()||"area_auto",f=e.t("dev_overview.remote_follow_area");if(p==="all")f=e.t("dev_overview.remote_all_system");else if(p.startsWith("group:")){let S=p.slice(6);f=m.find(d=>d.id===S)?.name||S}return N({id:"card-device-assignments",title:e.t("card.assignments"),contentClass:"settings-list",body:a`${o?H({label:e.t("dev_overview.device_category_label"),forId:"cfg-ble_category",description:e.t("dev_overview.device_category_desc"),control:a`<select
+  </section>`}function rn(e,t){let{curDevEntry:n,isBleOnly:o}=t,i=e.state,u=i?.config||{},l=String(u.effective_ble_category||n?.ble_category||"ble_tag"),r=String(u.ble_category||"auto").trim().toLowerCase(),g=r==="phone"||r==="ble_tag"?r:"auto",b=i?.device_groups||[],_=String(u.device_group||"custom").trim()||"custom",v=_==="custom"||b.some(w=>w.id===_)?_:"custom",m=i?.system_config?.remote_groups||[],p=String(u.device_remote_group||n?.device_remote_group||"area_auto").trim()||"area_auto",f=e.t("dev_overview.remote_follow_area");if(p==="all")f=e.t("dev_overview.remote_all_system");else if(p.startsWith("group:")){let w=p.slice(6);f=m.find(d=>d.id===w)?.name||w}return N({id:"card-device-assignments",title:e.t("card.assignments"),contentClass:"settings-list",body:a`${o?H({label:e.t("dev_overview.device_category_label"),forId:"cfg-ble_category",description:e.t("dev_overview.device_category_desc"),control:a`<select
               id="cfg-ble_category"
-              .value=${T(g)}
-              @change=${S=>e.entity.stageDeviceSetting("ble_category",S.currentTarget.value,"cfg-ble_category")}
+              .value=${C(g)}
+              @change=${w=>e.entity.stageDeviceSetting("ble_category",w.currentTarget.value,"cfg-ble_category")}
             >
-              <option value="auto" .selected=${T(g==="auto")}>
+              <option value="auto" .selected=${C(g==="auto")}>
                 ${e.t("dev_overview.auto_category_option",{category:l==="phone"?e.t("status.phone"):e.t("status.ble_tag")})}
               </option>
-              <option value="phone" .selected=${T(g==="phone")}>
+              <option value="phone" .selected=${C(g==="phone")}>
                 ${e.t("status.phone")}
               </option>
-              <option value="ble_tag" .selected=${T(g==="ble_tag")}>
+              <option value="ble_tag" .selected=${C(g==="ble_tag")}>
                 ${e.t("status.ble_tag")}
               </option>
             </select>`}):H({label:e.t("dev_overview.device_group_label"),forId:"cfg-device_group",description:v==="custom"?e.t("dev_overview.device_group_custom_desc"):e.t("dev_overview.device_group_preset_desc"),control:a`<select
                 id="cfg-device_group"
-                .value=${T(v)}
-                @change=${S=>e.entity.stageDeviceSetting("device_group",S.currentTarget.value,"cfg-device_group")}
+                .value=${C(v)}
+                @change=${w=>e.entity.stageDeviceSetting("device_group",w.currentTarget.value,"cfg-device_group")}
               >
-                <option value="custom" .selected=${T(v==="custom")}>
+                <option value="custom" .selected=${C(v==="custom")}>
                   ${e.t("common.custom")}
                 </option>
-                ${b.map(S=>a`<option value=${S.id} .selected=${T(S.id===v)}>
-                      ${S.name}
+                ${b.map(w=>a`<option value=${w.id} .selected=${C(w.id===v)}>
+                      ${w.name}
                     </option>`)}
               </select>
               ${v==="custom"?a`<button
@@ -1669,7 +1669,7 @@ import{a as qt,b as Qn,c as N,d as H,e as ee,f as z,g as bt,h as li,i as ci,j as
               >
                 ${e.t("action.manage_groups")}
               </button>`})}
-      ${ee({id:"cfg-assigned_person",label:e.t("dev_overview.assigned_person_label"),description:e.t("dev_overview.assigned_person_desc"),value:u.assigned_person,choices:i?.catalog?.persons,emptyOptionLabel:e.t("dev_overview.unassigned_option"),onChange:S=>e.entity.stageDeviceSetting("assigned_person",S,"cfg-assigned_person")})}
+      ${ee({id:"cfg-assigned_person",label:e.t("dev_overview.assigned_person_label"),description:e.t("dev_overview.assigned_person_desc"),value:u.assigned_person,choices:i?.catalog?.persons,emptyOptionLabel:e.t("dev_overview.unassigned_option"),onChange:w=>e.entity.stageDeviceSetting("assigned_person",w,"cfg-assigned_person")})}
       ${o?s:H({label:e.t("dev_overview.remote_group_label"),description:e.t("dev_overview.remote_group_desc"),control:a`<span class="chip">${f}</span>
               <button
                 type="button"
@@ -1678,7 +1678,7 @@ import{a as qt,b as Qn,c as N,d as H,e as ee,f as z,g as bt,h as li,i as ci,j as
                 class="btn btn-text btn-compact"
               >
                 ${e.t("action.configure")}
-              </button>`})}`})}var Fi=5;function Wo(e,t){return[...t].toSorted((n,o)=>{if(!!n.is_winner!=!!o.is_winner)return n.is_winner?-1:1;let i=n.is_fresh!==!1,u=o.is_fresh!==!1;if(i!==u)return i?-1:1;let l=n.effective_rssi!==null&&n.effective_rssi!==void 0&&Number.isFinite(Number(n.effective_rssi))?Number(n.effective_rssi):-999,r=o.effective_rssi!==null&&o.effective_rssi!==void 0&&Number.isFinite(Number(o.effective_rssi))?Number(o.effective_rssi):-999;if(l!==r)return r-l;let g=n.area_name||n.scanner_name||n.scanner_source||"",b=o.area_name||o.scanner_name||o.scanner_source||"";return he(g,b,e.hass)})}function Gi(e,t){let{curDevEntry:n}=t,o=Wo(e,n?.ble_survey_rows||[]),i=o.slice(0,Fi),u=o.slice(Fi),l=r=>{let g=r.area_name||r.scanner_name||r.scanner_source||e.t("common.unknown"),b=r.scanner_name||r.scanner_source||"",_=r.effective_rssi!==null&&r.effective_rssi!==void 0&&Number.isFinite(Number(r.effective_rssi)),v=_?Number(r.effective_rssi):null,m=_?`${A(v,e.hass,0)} dBm`:e.t("signal.no_reading"),p=r.distance_m!==null&&r.distance_m!==void 0&&Number.isFinite(Number(r.distance_m))?` \u2022 ~${Wt(Number(r.distance_m),e.hass)}`:"",f=[];b&&b.toLowerCase()!==g.toLowerCase()&&f.push(b),r.age_seconds!==null&&r.age_seconds!==void 0&&Number.isFinite(Number(r.age_seconds))?f.push(`${Gn(Number(r.age_seconds),e.hass)}${r.is_fresh===!1?e.t("presence_sys.stale_suffix"):""}`):r.is_fresh===!1&&f.push(e.t("presence_sys.stale_suffix").trim());let d=`--signal-pct:${_?wa(v):0}%`,h=r.is_winner?"status-dot online":"status-dot";return a`<div class="ble-proxy-row">
+              </button>`})}`})}var Fi=5;function Wo(e,t){return[...t].toSorted((n,o)=>{if(!!n.is_winner!=!!o.is_winner)return n.is_winner?-1:1;let i=n.is_fresh!==!1,u=o.is_fresh!==!1;if(i!==u)return i?-1:1;let l=n.effective_rssi!==null&&n.effective_rssi!==void 0&&Number.isFinite(Number(n.effective_rssi))?Number(n.effective_rssi):-999,r=o.effective_rssi!==null&&o.effective_rssi!==void 0&&Number.isFinite(Number(o.effective_rssi))?Number(o.effective_rssi):-999;if(l!==r)return r-l;let g=n.area_name||n.scanner_name||n.scanner_source||"",b=o.area_name||o.scanner_name||o.scanner_source||"";return he(g,b,e.hass)})}function Gi(e,t){let{curDevEntry:n}=t,o=Wo(e,n?.ble_survey_rows||[]),i=o.slice(0,Fi),u=o.slice(Fi),l=r=>{let g=r.area_name||r.scanner_name||r.scanner_source||e.t("common.unknown"),b=r.scanner_name||r.scanner_source||"",_=r.effective_rssi!==null&&r.effective_rssi!==void 0&&Number.isFinite(Number(r.effective_rssi)),v=_?Number(r.effective_rssi):null,m=_?`${I(v,e.hass,0)} dBm`:e.t("signal.no_reading"),p=r.distance_m!==null&&r.distance_m!==void 0&&Number.isFinite(Number(r.distance_m))?` \u2022 ~${Wt(Number(r.distance_m),e.hass)}`:"",f=[];b&&b.toLowerCase()!==g.toLowerCase()&&f.push(b),r.age_seconds!==null&&r.age_seconds!==void 0&&Number.isFinite(Number(r.age_seconds))?f.push(`${Gn(Number(r.age_seconds),e.hass)}${r.is_fresh===!1?e.t("presence_sys.stale_suffix"):""}`):r.is_fresh===!1&&f.push(e.t("presence_sys.stale_suffix").trim());let d=`--signal-pct:${_?wa(v):0}%`,h=r.is_winner?"status-dot online":"status-dot";return a`<div class="ble-proxy-row">
       <div class="ble-proxy-row-head">
         <span class="ble-proxy-row-title">
           <span class=${h} aria-hidden="true"></span>
@@ -1695,11 +1695,11 @@ import{a as qt,b as Qn,c as N,d as H,e as ee,f as z,g as bt,h as li,i as ci,j as
             ></span>
           </span>`:s}
     </div>`};return N({id:"card-ble-nearby-proxies",title:e.t("card.nearby_proxies"),headerActions:o.length>0?a`<span class="chip ${o.some(r=>r.is_winner)?"chip-primary":""}">
-            ${o.length===1?e.t("sys_overview.proxies_one"):e.t("sys_overview.proxies_many",{count:A(o.length,e.hass,0)})}
+            ${o.length===1?e.t("sys_overview.proxies_one"):e.t("sys_overview.proxies_many",{count:I(o.length,e.hass,0)})}
           </span>`:s,contentClass:"stack",body:o.length>0?a`${i.map(l)}
             ${u.length>0?a`<details id="overview-more-proxies-drawer" class="sub-collapsible">
                   <summary>
-                    ${e.t("dev_overview.more_proxies_drawer",{count:A(u.length,e.hass,0)})}
+                    ${e.t("dev_overview.more_proxies_drawer",{count:I(u.length,e.hass,0)})}
                   </summary>
                   <div class="card-content stack">${u.map(l)}</div>
                 </details>`:s}`:a`<div class="stack">
@@ -1719,9 +1719,9 @@ import{a as qt,b as Qn,c as N,d as H,e as ee,f as z,g as bt,h as li,i as ci,j as
             class="btn btn-text"
           >
             ${e.t("dev_overview.open_in_presence")}
-          </button>`:s})}function xa(e){if(e.device_command)return e.device_command;if(e.device_class==="identify")return"find_my";if(e.device_class==="restart")return"restart";let t=(e.key||e.entity_id.split(".",2)[1]||"").toLowerCase();return t==="find_my"||t.endsWith("_find_my_device")||t.endsWith("_find_my")?"find_my":t==="trigger_va"||t.endsWith("_trigger_voice_assistant")||t.endsWith("_trigger_va")?"trigger_va":t==="activate_screensaver"||t.endsWith("_activate_screensaver")?"activate_screensaver":t==="deactivate_screensaver"||t.endsWith("_deactivate_screensaver")?"deactivate_screensaver":t==="hibernate"||t.endsWith("_hibernate_device")||t.endsWith("_hibernate")?"hibernate":t==="restart"||t.endsWith("_actions_restart_device")?"restart":""}function Ko(e,t,n){switch(t){case"find_my":return e.t("dev_overview.qa_find_my");case"trigger_va":return e.t("dev_overview.qa_trigger_va");case"activate_screensaver":return e.t("dev_overview.qa_activate_screensaver");case"deactivate_screensaver":return e.t("dev_overview.qa_exit_screensaver");case"restart":return e.t("dev_overview.qa_restart");default:return We(n)}}function qo(e,t){let n=e.hass?.states?.[t]?.attributes?.friendly_name,o=typeof n=="string"?n.trim():"";if(o)return o;let i=(e.state?.catalog?.ma_speakers||[]).find(l=>l.id===t)?.name||"",u=` (${t})`;if(i.endsWith(u)){let l=i.slice(0,-u.length).trim();if(l)return l}return i.trim()||t}function Ui(e,t){let{isBleOnly:n,isOffline:o}=t;if(n)return s;let i=e.state,u=i?.config||{},l=i?.live||{},r=e.entity.getSectionItems("actions"),g=r.filter(w=>w.domain==="button"),b=(i?.quick_actions||[]).map(w=>{let I=w.device_command||w.key,F=w.device_class||(I==="find_my"?"identify":I==="restart"?"restart":void 0);return{entity_id:`cmd:${w.key}`,domain:"button",name:Ko(e,I,w.label),state:w.state,key:w.key,device_command:w.device_command,...F!==void 0?{device_class:F}:{}}}),_=new Set(b.map(w=>xa(w)).filter(Boolean)),v=g.filter(w=>{let I=xa(w);return!I||!_.has(I)}),m=b.concat(v),p=m.filter(w=>xa(w)!=="restart"),f=m.find(w=>xa(w)==="restart")||null,S=i?.speaker_volume?.entity_id||"",d=r.filter(w=>w.domain!=="button");i?.speaker_volume&&!d.some(w=>w.entity_id===S)&&d.push(i.speaker_volume);let h=String(l.local_speaker||S).trim(),$=String(u.default_speaker||"").trim(),D=!!($&&$!==h)?e.t("dev_overview.speaker_volume_desc_remote",{speaker:qo(e,$)}):e.t("dev_overview.speaker_volume_desc"),k=e.entity.getPref("do_not_disturb"),x=o?d.map(w=>({...w,state:"unavailable"})):d,M=p.length>0||!!k||x.length>0||!!f,c=()=>{f&&e.entity.requestRestartDevice(f)};return N({id:"card-device-quick-actions",title:e.t("card.quick_actions"),contentClass:"settings-list",body:M?a`${ui(e,p,o)}
+          </button>`:s})}function xa(e){if(e.device_command)return e.device_command;if(e.device_class==="identify")return"find_my";if(e.device_class==="restart")return"restart";let t=(e.key||e.entity_id.split(".",2)[1]||"").toLowerCase();return t==="find_my"||t.endsWith("_find_my_device")||t.endsWith("_find_my")?"find_my":t==="trigger_va"||t.endsWith("_trigger_voice_assistant")||t.endsWith("_trigger_va")?"trigger_va":t==="activate_screensaver"||t.endsWith("_activate_screensaver")?"activate_screensaver":t==="deactivate_screensaver"||t.endsWith("_deactivate_screensaver")?"deactivate_screensaver":t==="hibernate"||t.endsWith("_hibernate_device")||t.endsWith("_hibernate")?"hibernate":t==="restart"||t.endsWith("_actions_restart_device")?"restart":""}function Ko(e,t,n){switch(t){case"find_my":return e.t("dev_overview.qa_find_my");case"trigger_va":return e.t("dev_overview.qa_trigger_va");case"activate_screensaver":return e.t("dev_overview.qa_activate_screensaver");case"deactivate_screensaver":return e.t("dev_overview.qa_exit_screensaver");case"restart":return e.t("dev_overview.qa_restart");default:return We(n)}}function qo(e,t){let n=e.hass?.states?.[t]?.attributes?.friendly_name,o=typeof n=="string"?n.trim():"";if(o)return o;let i=(e.state?.catalog?.ma_speakers||[]).find(l=>l.id===t)?.name||"",u=` (${t})`;if(i.endsWith(u)){let l=i.slice(0,-u.length).trim();if(l)return l}return i.trim()||t}function Ui(e,t){let{isBleOnly:n,isOffline:o}=t;if(n)return s;let i=e.state,u=i?.config||{},l=i?.live||{},r=e.entity.getSectionItems("actions"),g=r.filter(S=>S.domain==="button"),b=(i?.quick_actions||[]).map(S=>{let A=S.device_command||S.key,V=S.device_class||(A==="find_my"?"identify":A==="restart"?"restart":void 0);return{entity_id:`cmd:${S.key}`,domain:"button",name:Ko(e,A,S.label),state:S.state,key:S.key,device_command:S.device_command,...V!==void 0?{device_class:V}:{}}}),_=new Set(b.map(S=>xa(S)).filter(Boolean)),v=g.filter(S=>{let A=xa(S);return!A||!_.has(A)}),m=b.concat(v),p=m.filter(S=>xa(S)!=="restart"),f=m.find(S=>xa(S)==="restart")||null,w=i?.speaker_volume?.entity_id||"",d=r.filter(S=>S.domain!=="button");i?.speaker_volume&&!d.some(S=>S.entity_id===w)&&d.push(i.speaker_volume);let h=String(l.local_speaker||w).trim(),$=String(u.default_speaker||"").trim(),R=!!($&&$!==h)?e.t("dev_overview.speaker_volume_desc_remote",{speaker:qo(e,$)}):e.t("dev_overview.speaker_volume_desc"),k=e.entity.getPref("do_not_disturb"),D=o?d.map(S=>({...S,state:"unavailable"})):d,M=p.length>0||!!k||D.length>0||!!f,c=()=>{f&&e.entity.requestRestartDevice(f)};return N({id:"card-device-quick-actions",title:e.t("card.quick_actions"),contentClass:"settings-list",body:M?a`${ui(e,p,o)}
           ${k?ie(e,k):s}
-          ${x.map(w=>Pe(e,w,S&&w.entity_id===S?D:void 0))}
+          ${D.map(S=>Pe(e,S,w&&S.entity_id===w?R:void 0))}
           ${f?H({id:"row-restart-device",label:e.t("dev_overview.restart_device"),description:e.t("dev_overview.restart_device_desc"),control:a`<button
                   type="button"
                   id="btn-restart-device"
@@ -1731,7 +1731,7 @@ import{a as qt,b as Qn,c as N,d as H,e as ee,f as z,g as bt,h as li,i as ci,j as
                   class="btn btn-danger btn-compact"
                 >
                   ${e.t("dev_overview.restart_btn")}
-                </button>`}):s}`:a`<p class="empty-state">${e.t("dev_overview.empty_quick_actions")}</p>`})}var jo="M12,6.5A2.5,2.5 0 0,1 14.5,9A2.5,2.5 0 0,1 12,11.5A2.5,2.5 0 0,1 9.5,9A2.5,2.5 0 0,1 12,6.5M12,2A7,7 0 0,1 19,9C19,14.25 12,22 12,22C12,22 5,14.25 5,9A7,7 0 0,1 12,2M12,4A5,5 0 0,0 7,9C7,10 7,12 12,18.71C17,12 17,10 17,9A5,5 0 0,0 12,4Z",zo="M16,20H8V6H16M16.67,4H15V2H9V4H7.33A1.33,1.33 0 0,0 6,5.33V20.67C6,21.4 6.6,22 7.33,22H16.67A1.33,1.33 0 0,0 18,20.67V5.33C18,4.6 17.4,4 16.67,4Z",Zo="M16,7V3H14V7H10V3H8V7H8C7,7 6,8 6,9V14.5L9.5,18V21H14.5V18L18,14.5V9C18,8 17,7 16,7M16,13.67L12.5,17.17V19H11.5V17.17L8,13.67V9H16V13.67Z",Qo="M12,2A10,10 0 0,0 2,12A10,10 0 0,0 12,22A10,10 0 0,0 22,12C22,10.84 21.79,9.69 21.39,8.61L19.79,10.21C19.93,10.8 20,11.4 20,12A8,8 0 0,1 12,20A8,8 0 0,1 4,12A8,8 0 0,1 12,4C12.6,4 13.2,4.07 13.79,4.21L15.4,2.6C14.31,2.21 13.16,2 12,2M19,2A2,2 0 0,0 17,4A2,2 0 0,0 19,6A2,2 0 0,0 21,4A2,2 0 0,0 19,2M12,6A6,6 0 0,0 6,12A6,6 0 0,0 12,18A6,6 0 0,0 18,12H16A4,4 0 0,1 12,16A4,4 0 0,1 8,12A4,4 0 0,1 12,8V6M12,10A2,2 0 0,0 10,12A2,2 0 0,0 12,14A2,2 0 0,0 14,12A2,2 0 0,0 12,10Z",Yo="M12,21L15.6,16.2C14.6,15.45 13.35,15 12,15C10.65,15 9.4,15.45 8.4,16.2L12,21M12,3C7.95,3 4.21,4.34 1.2,6.6L3,9C5.5,7.12 8.62,6 12,6C15.38,6 18.5,7.12 21,9L22.8,6.6C19.79,4.34 16.05,3 12,3M12,9C9.3,9 6.81,9.89 4.8,11.4L6.6,13.8C8.1,12.67 9.97,12 12,12C14.03,12 15.9,12.67 17.4,13.8L19.2,11.4C17.19,9.89 14.7,9 12,9Z",Xo="M14.88,16.29L13,18.17V14.41M13,5.83L14.88,7.71L13,9.58M17.71,7.71L12,2H11V9.58L6.41,5L5,6.41L10.59,12L5,17.58L6.41,19L11,14.41V22H12L17.71,16.29L13.41,12L17.71,7.71Z",Jo="M17,17H7V7H17M21,11V9H19V7C19,5.89 18.1,5 17,5H15V3H13V5H11V3H9V5H7C5.89,5 5,5.89 5,7V9H3V11H5V13H3V15H5V17A2,2 0 0,0 7,19H9V21H11V19H13V21H15V19H17A2,2 0 0,0 19,17V15H21V13H19V11M15,15H9V9H15V15Z",es="M21.41,11.58L12.41,2.58C12.05,2.22 11.55,2 11,2H4C2.9,2 2,2.9 2,4V11C2,11.55 2.22,12.05 2.59,12.42L11.59,21.42C11.95,21.78 12.45,22 13,22C13.55,22 14.05,21.78 14.41,21.41L21.41,14.41C21.78,14.05 22,13.55 22,13C22,12.45 21.77,11.94 21.41,11.58M13,20.01L4,11V4H11V3.99L20,12.99L13,20.01M6.5,5A1.5,1.5 0 0,1 8,6.5A1.5,1.5 0 0,1 6.5,8A1.5,1.5 0 0,1 5,6.5A1.5,1.5 0 0,1 6.5,5Z";function ts(e,t){return t===null||!Number.isFinite(t)?e.t("signal.no_reading"):t>=-60?e.t("signal.excellent"):t>=-70?e.t("signal.good"):t>=-80?e.t("signal.fair"):e.t("signal.weak")}function Wi(e,t){let{curDevEntry:n,winRow:o,isBleOnly:i,hasOpenInHa:u}=t,l=e.state,r=l?.config||{},g=l?.live||{},b=l?.links||{},_=l?.capabilities||{},v=l?.esphome,m=!!(_.has_battery||n?.has_battery),p=!i&&m&&n?.battery_level!==null&&n?.battery_level!==void 0&&Number.isFinite(Number(n.battery_level)),f=p?Math.max(0,Math.min(100,Math.round(Number(n?.battery_level)))):0,S=`--signal-pct:${f}%`,d=n?.is_charging?e.t("status.charging"):n?.is_usb_connected?e.t("status.plugged_in"):p?e.t("status.on_battery"):e.t("dev_overview.waiting_for_reading"),h=o||(n?.ble_survey_rows||[]).find(ge=>ge.is_winner),$=n?.ble_winning_rssi!==null&&n?.ble_winning_rssi!==void 0?Number(n.ble_winning_rssi):h&&h.effective_rssi!==null&&h.effective_rssi!==void 0?Number(h.effective_rssi):null,P=n?.ble_winning_distance_m!==null&&n?.ble_winning_distance_m!==void 0?Number(n.ble_winning_distance_m):h&&h.distance_m!==null&&h.distance_m!==void 0?Number(h.distance_m):null,D=null;!i&&n?.wifi_rssi!==null&&n?.wifi_rssi!==void 0?D=Number(n.wifi_rssi):i&&$!==null&&Number.isFinite($)&&(D=$);let k=D!==null&&Number.isFinite(D),x=k?`${A(D,e.hass,0)} dBm`:e.t("common.unknown"),c=`--signal-pct:${k?wa(D):0}%`,w=!!n?.has_assigned_area,I=w?n?.area_label||g.active_area_name||e.t("common.unknown"):g.active_area_name||e.t("common.unknown"),F=String(r.effective_ble_category||n?.ble_category||"ble_tag"),C=g.ble_closest_proxy&&P!==null&&Number.isFinite(P)?` (~${Wt(P,e.hass)})`:"",R=!!((i||_.has_ble_beacon&&r.native_ble_tracking)&&g.ble_closest_proxy),L=i?F==="phone"?e.t("status.phone"):e.t("status.ble_tag"):w?e.t("status.stationary"):e.t("status.roaming"),G=R?`${L} \u2022 ${g.ble_closest_proxy}${C}`:L,j=String(g.device_sw_version||v?.device?.sw_version||"").replace(/^v/i,""),Y=j?`v${j}`:e.t("common.unknown"),B=(v?.sections||[]).flatMap(ge=>(ge.items||[]).filter(ke=>ke.domain==="update")),Z=String(g.fw_update_entity||B[0]?.entity_id||"").trim(),Q=Z?B.find(ge=>ge.entity_id===Z):B[0],J=String(Q?.state??(Z?e.hass?.states?.[Z]?.state:"")??"").trim(),ye=!!(Z&&J&&J!=="unavailable"&&J!=="unknown"),de=n?.is_online!==!1,De=g.firmware_outdated?e.t("status.firmware_update_required"):de&&g.fw_update_available?e.t("status.update"):de&&ye?e.t("status.up_to_date"):e.t("common.unknown"),oe="chip",be="status-dot",X=e.t("common.unknown");i?n?.status_code==="online"||n?.is_online||h||$!==null?(oe="chip chip-success",be="status-dot online",X=e.t("status.online")):n?.status_code==="scanning"?X=e.t("status.scanning"):n?.status_code==="away"?X=e.t("status.away"):n?.status_label&&(X=n.status_label):n?.is_online&&g.firmware_outdated?(oe="chip chip-warning",be="status-dot update",X=e.t("status.firmware_update_required")):n?.is_online&&g.fw_update_available?(oe="chip chip-warning",be="status-dot update",X=e.t("status.update")):n?.is_online?(oe="chip chip-success",be="status-dot online",X=e.t("status.online")):n?.is_online===!1&&(X=g.is_ble_sleep_expected?e.t("status.sleeping"):e.t("status.offline"));let Re=m?a`<span class="status-tile-head">
+                </button>`}):s}`:a`<p class="empty-state">${e.t("dev_overview.empty_quick_actions")}</p>`})}var jo="M12,6.5A2.5,2.5 0 0,1 14.5,9A2.5,2.5 0 0,1 12,11.5A2.5,2.5 0 0,1 9.5,9A2.5,2.5 0 0,1 12,6.5M12,2A7,7 0 0,1 19,9C19,14.25 12,22 12,22C12,22 5,14.25 5,9A7,7 0 0,1 12,2M12,4A5,5 0 0,0 7,9C7,10 7,12 12,18.71C17,12 17,10 17,9A5,5 0 0,0 12,4Z",zo="M16,20H8V6H16M16.67,4H15V2H9V4H7.33A1.33,1.33 0 0,0 6,5.33V20.67C6,21.4 6.6,22 7.33,22H16.67A1.33,1.33 0 0,0 18,20.67V5.33C18,4.6 17.4,4 16.67,4Z",Zo="M16,7V3H14V7H10V3H8V7H8C7,7 6,8 6,9V14.5L9.5,18V21H14.5V18L18,14.5V9C18,8 17,7 16,7M16,13.67L12.5,17.17V19H11.5V17.17L8,13.67V9H16V13.67Z",Qo="M12,2A10,10 0 0,0 2,12A10,10 0 0,0 12,22A10,10 0 0,0 22,12C22,10.84 21.79,9.69 21.39,8.61L19.79,10.21C19.93,10.8 20,11.4 20,12A8,8 0 0,1 12,20A8,8 0 0,1 4,12A8,8 0 0,1 12,4C12.6,4 13.2,4.07 13.79,4.21L15.4,2.6C14.31,2.21 13.16,2 12,2M19,2A2,2 0 0,0 17,4A2,2 0 0,0 19,6A2,2 0 0,0 21,4A2,2 0 0,0 19,2M12,6A6,6 0 0,0 6,12A6,6 0 0,0 12,18A6,6 0 0,0 18,12H16A4,4 0 0,1 12,16A4,4 0 0,1 8,12A4,4 0 0,1 12,8V6M12,10A2,2 0 0,0 10,12A2,2 0 0,0 12,14A2,2 0 0,0 14,12A2,2 0 0,0 12,10Z",Yo="M12,21L15.6,16.2C14.6,15.45 13.35,15 12,15C10.65,15 9.4,15.45 8.4,16.2L12,21M12,3C7.95,3 4.21,4.34 1.2,6.6L3,9C5.5,7.12 8.62,6 12,6C15.38,6 18.5,7.12 21,9L22.8,6.6C19.79,4.34 16.05,3 12,3M12,9C9.3,9 6.81,9.89 4.8,11.4L6.6,13.8C8.1,12.67 9.97,12 12,12C14.03,12 15.9,12.67 17.4,13.8L19.2,11.4C17.19,9.89 14.7,9 12,9Z",Xo="M14.88,16.29L13,18.17V14.41M13,5.83L14.88,7.71L13,9.58M17.71,7.71L12,2H11V9.58L6.41,5L5,6.41L10.59,12L5,17.58L6.41,19L11,14.41V22H12L17.71,16.29L13.41,12L17.71,7.71Z",Jo="M17,17H7V7H17M21,11V9H19V7C19,5.89 18.1,5 17,5H15V3H13V5H11V3H9V5H7C5.89,5 5,5.89 5,7V9H3V11H5V13H3V15H5V17A2,2 0 0,0 7,19H9V21H11V19H13V21H15V19H17A2,2 0 0,0 19,17V15H21V13H19V11M15,15H9V9H15V15Z",es="M21.41,11.58L12.41,2.58C12.05,2.22 11.55,2 11,2H4C2.9,2 2,2.9 2,4V11C2,11.55 2.22,12.05 2.59,12.42L11.59,21.42C11.95,21.78 12.45,22 13,22C13.55,22 14.05,21.78 14.41,21.41L21.41,14.41C21.78,14.05 22,13.55 22,13C22,12.45 21.77,11.94 21.41,11.58M13,20.01L4,11V4H11V3.99L20,12.99L13,20.01M6.5,5A1.5,1.5 0 0,1 8,6.5A1.5,1.5 0 0,1 6.5,8A1.5,1.5 0 0,1 5,6.5A1.5,1.5 0 0,1 6.5,5Z";function ts(e,t){return t===null||!Number.isFinite(t)?e.t("signal.no_reading"):t>=-60?e.t("signal.excellent"):t>=-70?e.t("signal.good"):t>=-80?e.t("signal.fair"):e.t("signal.weak")}function Wi(e,t){let{curDevEntry:n,winRow:o,isBleOnly:i,hasOpenInHa:u}=t,l=e.state,r=l?.config||{},g=l?.live||{},b=l?.links||{},_=l?.capabilities||{},v=l?.esphome,m=!!(_.has_battery||n?.has_battery),p=!i&&m&&n?.battery_level!==null&&n?.battery_level!==void 0&&Number.isFinite(Number(n.battery_level)),f=p?Math.max(0,Math.min(100,Math.round(Number(n?.battery_level)))):0,w=`--signal-pct:${f}%`,d=n?.is_charging?e.t("status.charging"):n?.is_usb_connected?e.t("status.plugged_in"):p?e.t("status.on_battery"):e.t("dev_overview.waiting_for_reading"),h=o||(n?.ble_survey_rows||[]).find(ge=>ge.is_winner),$=n?.ble_winning_rssi!==null&&n?.ble_winning_rssi!==void 0?Number(n.ble_winning_rssi):h&&h.effective_rssi!==null&&h.effective_rssi!==void 0?Number(h.effective_rssi):null,P=n?.ble_winning_distance_m!==null&&n?.ble_winning_distance_m!==void 0?Number(n.ble_winning_distance_m):h&&h.distance_m!==null&&h.distance_m!==void 0?Number(h.distance_m):null,R=null;!i&&n?.wifi_rssi!==null&&n?.wifi_rssi!==void 0?R=Number(n.wifi_rssi):i&&$!==null&&Number.isFinite($)&&(R=$);let k=R!==null&&Number.isFinite(R),D=k?`${I(R,e.hass,0)} dBm`:e.t("common.unknown"),c=`--signal-pct:${k?wa(R):0}%`,S=!!n?.has_assigned_area,A=S?n?.area_label||g.active_area_name||e.t("common.unknown"):g.active_area_name||e.t("common.unknown"),V=String(r.effective_ble_category||n?.ble_category||"ble_tag"),T=g.ble_closest_proxy&&P!==null&&Number.isFinite(P)?` (~${Wt(P,e.hass)})`:"",x=!!((i||_.has_ble_beacon&&r.native_ble_tracking)&&g.ble_closest_proxy),L=i?V==="phone"?e.t("status.phone"):e.t("status.ble_tag"):S?e.t("status.stationary"):e.t("status.roaming"),G=x?`${L} \u2022 ${g.ble_closest_proxy}${T}`:L,j=String(g.device_sw_version||v?.device?.sw_version||"").replace(/^v/i,""),Y=j?`v${j}`:e.t("common.unknown"),B=(v?.sections||[]).flatMap(ge=>(ge.items||[]).filter(ke=>ke.domain==="update")),Z=String(g.fw_update_entity||B[0]?.entity_id||"").trim(),Q=Z?B.find(ge=>ge.entity_id===Z):B[0],J=String(Q?.state??(Z?e.hass?.states?.[Z]?.state:"")??"").trim(),ye=!!(Z&&J&&J!=="unavailable"&&J!=="unknown"),de=n?.is_online!==!1,De=g.firmware_outdated?e.t("status.firmware_update_required"):de&&g.fw_update_available?e.t("status.update"):de&&ye?e.t("status.up_to_date"):e.t("common.unknown"),oe="chip",be="status-dot",X=e.t("common.unknown");i?n?.status_code==="online"||n?.is_online||h||$!==null?(oe="chip chip-success",be="status-dot online",X=e.t("status.online")):n?.status_code==="scanning"?X=e.t("status.scanning"):n?.status_code==="away"?X=e.t("status.away"):n?.status_label&&(X=n.status_label):n?.is_online&&g.firmware_outdated?(oe="chip chip-warning",be="status-dot update",X=e.t("status.firmware_update_required")):n?.is_online&&g.fw_update_available?(oe="chip chip-warning",be="status-dot update",X=e.t("status.update")):n?.is_online?(oe="chip chip-success",be="status-dot online",X=e.t("status.online")):n?.is_online===!1&&(X=g.is_ble_sleep_expected?e.t("status.sleeping"):e.t("status.offline"));let Re=m?a`<span class="status-tile-head">
           ${ve(zo)}
           <span>${e.t("dev_overview.tile_battery")}</span>
         </span>
@@ -1742,7 +1742,7 @@ import{a as qt,b as Qn,c as N,d as H,e as ee,f as z,g as bt,h as li,i as ci,j as
         ${p?a`<span class="signal-track" aria-hidden="true">
               <span
                 class="signal-fill${f<=20&&!n?.is_charging?" low":""}"
-                style=${S}
+                style=${w}
               ></span>
             </span>`:s}`:a`<span class="status-tile-head">
           ${ve(Zo)}
@@ -1778,10 +1778,10 @@ import{a as qt,b as Qn,c as N,d as H,e as ee,f as z,g as bt,h as li,i as ci,j as
         <span class="status-tile-head">
           ${ve(jo)}
           <span id="st-area-label">
-            ${w?e.t("dev_overview.tile_area"):e.t("dev_overview.tile_current_area")}
+            ${S?e.t("dev_overview.tile_area"):e.t("dev_overview.tile_current_area")}
           </span>
         </span>
-        <strong class="status-tile-value">${I}</strong>
+        <strong class="status-tile-value">${A}</strong>
         <span class="status-tile-meta">${G}</span>
       </button>
 
@@ -1819,11 +1819,11 @@ import{a as qt,b as Qn,c as N,d as H,e as ee,f as z,g as bt,h as li,i as ci,j as
             ${i?e.t("dev_overview.tile_ble_signal"):e.t("dev_overview.tile_wifi_signal")}
           </span>
         </span>
-        <strong class="status-tile-value">${x}</strong>
-        <span class="status-tile-meta">${ts(e,D)}</span>
+        <strong class="status-tile-value">${D}</strong>
+        <span class="status-tile-meta">${ts(e,R)}</span>
         ${k?a`<span class="signal-track" aria-hidden="true">
               <span
-                class="signal-fill${D!==null&&D<-80?" low":""}"
+                class="signal-fill${R!==null&&R<-80?" low":""}"
                 style=${c}
               ></span>
             </span>`:s}
@@ -1856,7 +1856,7 @@ import{a as qt,b as Qn,c as N,d as H,e as ee,f as z,g as bt,h as li,i as ci,j as
             <strong class="status-tile-value">${Y}</strong>
             <span class="status-tile-meta">${De}</span>
           </button>`}
-    </div>`})}var Ki=[{time:"07:00",enabled:!1,recurrence:1},{time:"08:30",enabled:!1,recurrence:2}];function as(e){let t=(e||"").trim(),n=/^(\d{1,2}):(\d{2})\|([01])\|([0-3])$/.exec(t);if(!n)return null;let o=Number(n[1]),i=Number(n[2]);return o<0||o>23||i<0||i>59?null:{time:`${String(o).padStart(2,"0")}:${String(i).padStart(2,"0")}`,enabled:n[3]==="1",recurrence:Number(n[4])}}function qi(e){if(e==null)return Ki.map(i=>({...i}));let t=String(e).trim();if(!t)return[];let n=t.split(";").map(i=>i.trim()).filter(i=>i.length>0).slice(0,Et);if(n.length===0)return[];let o=[];for(let i of n){let u=as(i);if(!u)return Ki.map(l=>({...l}));o.push(u)}return o}function Da(e){return e.slice(0,Et).map(t=>`${t.time}|${t.enabled?1:0}|${t.recurrence}`).join(";")}function dn(e){let t=Math.max(0,Math.floor(Number(e)||0)),n=Math.floor(t/3600),o=Math.floor(t%3600/60),i=t%60;return n>0?`${String(n).padStart(2,"0")}:${String(o).padStart(2,"0")}:${String(i).padStart(2,"0")}`:`${String(o).padStart(2,"0")}:${String(i).padStart(2,"0")}`}var ji=new WeakMap;function ns(e,t){let n=e.activeSubentryId||"",o=ji.get(e);for((!o||o.subentryId!==n)&&(o={subentryId:n,keys:[],seq:0},ji.set(e,o));o.keys.length<t;)o.keys.push(`alarm-slot-${++o.seq}`);return o.keys.length>t&&(o.keys.length=t),o}function zi(e,t){let{isBleOnly:n,isOffline:o}=t,i=e.state,u=i?.config||{},l=i?.live||{};if(n)return s;let r=e.entity.getPref("alarms_summary"),g=r?.value!==void 0?r.value:u.alarms_summary!==void 0?u.alarms_summary:Bn,b=qi(g),_=ns(e,b.length),v=(w,I,F)=>{if(w<0||w>=b.length)return;let C=b.map(G=>({...G})),R=C[w];if(!R)return;let L={...R,...I};/^\d{2}:\d{2}$/.test(L.time)&&(C[w]=L,e.entity.stageDeviceSetting("alarms_summary",Da(C),F))},m=()=>{if(b.length>=Et)return;_.keys.push(`alarm-slot-${++_.seq}`);let w=[...b.map(I=>({...I})),{time:"08:00",enabled:!1,recurrence:0}];e.entity.stageDeviceSetting("alarms_summary",Da(w),`cfg-alarm_${w.length}_time`)},p=w=>{if(w<0||w>=b.length)return;_.keys.splice(w,1);let I=b.filter((F,C)=>C!==w).map(F=>({...F}));e.entity.stageDeviceSetting("alarms_summary",Da(I))},f=e.activeTimerRemainingSec(),S=e.activeStopwatchElapsedSec(),d=!!(l.timer_running||l.timer_paused),h=!!(l.stopwatch_running||l.stopwatch_paused),$=!!l.alarm_ringing,P=b.filter(w=>w.enabled).toSorted((w,I)=>he(w.time,I.time,e.hass)),D=zn(e),k=P[0],x=k?e.t("dev_overview.alarms_enabled_summary",{count:A(P.length,e.hass,0),nextTime:Fn(k.time,D,e.hass)}):e.t("common.all_off"),M=k?"chip chip-primary":"chip",c=[{value:0,label:e.t("dev_overview.alarm_rec_daily")},{value:1,label:e.t("dev_overview.alarm_rec_weekdays")},{value:2,label:e.t("dev_overview.alarm_rec_weekends")},{value:3,label:e.t("dev_overview.alarm_rec_once")}];return N({id:"card-device-timers-alarms",title:e.t("card.timers_alarms"),body:a`${$?a`<div id="overview-ringing-alert" role="alert" class="alert alert-warning">
+    </div>`})}var Ki=[{time:"07:00",enabled:!1,recurrence:1},{time:"08:30",enabled:!1,recurrence:2}];function as(e){let t=(e||"").trim(),n=/^(\d{1,2}):(\d{2})\|([01])\|([0-3])$/.exec(t);if(!n)return null;let o=Number(n[1]),i=Number(n[2]);return o<0||o>23||i<0||i>59?null:{time:`${String(o).padStart(2,"0")}:${String(i).padStart(2,"0")}`,enabled:n[3]==="1",recurrence:Number(n[4])}}function qi(e){if(e==null)return Ki.map(i=>({...i}));let t=String(e).trim();if(!t)return[];let n=t.split(";").map(i=>i.trim()).filter(i=>i.length>0).slice(0,Et);if(n.length===0)return[];let o=[];for(let i of n){let u=as(i);if(!u)return Ki.map(l=>({...l}));o.push(u)}return o}function Da(e){return e.slice(0,Et).map(t=>`${t.time}|${t.enabled?1:0}|${t.recurrence}`).join(";")}function dn(e){let t=Math.max(0,Math.floor(Number(e)||0)),n=Math.floor(t/3600),o=Math.floor(t%3600/60),i=t%60;return n>0?`${String(n).padStart(2,"0")}:${String(o).padStart(2,"0")}:${String(i).padStart(2,"0")}`:`${String(o).padStart(2,"0")}:${String(i).padStart(2,"0")}`}var ji=new WeakMap;function ns(e,t){let n=e.activeSubentryId||"",o=ji.get(e);for((!o||o.subentryId!==n)&&(o={subentryId:n,keys:[],seq:0},ji.set(e,o));o.keys.length<t;)o.keys.push(`alarm-slot-${++o.seq}`);return o.keys.length>t&&(o.keys.length=t),o}function zi(e,t){let{isBleOnly:n,isOffline:o}=t,i=e.state,u=i?.config||{},l=i?.live||{};if(n)return s;let r=e.entity.getPref("alarms_summary"),g=r?.value!==void 0?r.value:u.alarms_summary!==void 0?u.alarms_summary:Bn,b=qi(g),_=ns(e,b.length),v=(S,A,V)=>{if(S<0||S>=b.length)return;let T=b.map(G=>({...G})),x=T[S];if(!x)return;let L={...x,...A};/^\d{2}:\d{2}$/.test(L.time)&&(T[S]=L,e.entity.stageDeviceSetting("alarms_summary",Da(T),V))},m=()=>{if(b.length>=Et)return;_.keys.push(`alarm-slot-${++_.seq}`);let S=[...b.map(A=>({...A})),{time:"08:00",enabled:!1,recurrence:0}];e.entity.stageDeviceSetting("alarms_summary",Da(S),`cfg-alarm_${S.length}_time`)},p=S=>{if(S<0||S>=b.length)return;_.keys.splice(S,1);let A=b.filter((V,T)=>T!==S).map(V=>({...V}));e.entity.stageDeviceSetting("alarms_summary",Da(A))},f=e.activeTimerRemainingSec(),w=e.activeStopwatchElapsedSec(),d=!!(l.timer_running||l.timer_paused),h=!!(l.stopwatch_running||l.stopwatch_paused),$=!!l.alarm_ringing,P=b.filter(S=>S.enabled).toSorted((S,A)=>he(S.time,A.time,e.hass)),R=zn(e),k=P[0],D=k?e.t("dev_overview.alarms_enabled_summary",{count:I(P.length,e.hass,0),nextTime:Fn(k.time,R,e.hass)}):e.t("common.all_off"),M=k?"chip chip-primary":"chip",c=[{value:0,label:e.t("dev_overview.alarm_rec_daily")},{value:1,label:e.t("dev_overview.alarm_rec_weekdays")},{value:2,label:e.t("dev_overview.alarm_rec_weekends")},{value:3,label:e.t("dev_overview.alarm_rec_once")}];return N({id:"card-device-timers-alarms",title:e.t("card.timers_alarms"),body:a`${$?a`<div id="overview-ringing-alert" role="alert" class="alert alert-warning">
             <span>${e.t("dev_overview.ringing_alert_text")}</span>
             <button
               type="button"
@@ -1888,7 +1888,7 @@ import{a as qt,b as Qn,c as N,d as H,e as ee,f as z,g as bt,h as li,i as ci,j as
                   ${l.stopwatch_running?e.t("dev_overview.running"):e.t("dev_overview.paused")}
                 </span>
                 <strong class="kv-value">
-                  ${dn(S)}
+                  ${dn(w)}
                 </strong>
                 <button
                   type="button"
@@ -1903,13 +1903,13 @@ import{a as qt,b as Qn,c as N,d as H,e as ee,f as z,g as bt,h as li,i as ci,j as
           id="overview-alarms-drawer"
           class="sub-collapsible summary-row"
           ?open=${e.overviewAlarmsOpen}
-          @toggle=${w=>{e.overviewAlarmsOpen=w.currentTarget.open}}
+          @toggle=${S=>{e.overviewAlarmsOpen=S.currentTarget.open}}
         >
           <summary>
             <span class="row-label">${e.t("dev_overview.alarms_label")}</span>
             <span class="summary-row-end">
               <span id="overview-alarms-chip" class=${M}>
-                ${x}
+                ${D}
               </span>
               <span class="summary-chevron" aria-hidden="true">▾</span>
             </span>
@@ -1921,45 +1921,45 @@ import{a as qt,b as Qn,c as N,d as H,e as ee,f as z,g as bt,h as li,i as ci,j as
               role="group"
               aria-label=${e.t("dev_overview.alarms_group_aria")}
             >
-              ${b.length===0?a`<p class="row-description">${e.t("dev_overview.no_alarms_configured")}</p>`:Se(b,(w,I)=>_.keys[I]??`alarm-slot-${I}`,(w,I)=>{let F=`cfg-alarm_${I+1}_time`,C=`cfg-alarm_${I+1}_recurrence`,R=`cfg-alarm_${I+1}_enabled`;return a`<div class="list-row">
+              ${b.length===0?a`<p class="row-description">${e.t("dev_overview.no_alarms_configured")}</p>`:Se(b,(S,A)=>_.keys[A]??`alarm-slot-${A}`,(S,A)=>{let V=`cfg-alarm_${A+1}_time`,T=`cfg-alarm_${A+1}_recurrence`,x=`cfg-alarm_${A+1}_enabled`;return a`<div class="list-row">
                         <div class="list-row-main">
                           <div class="stacked-field">
-                            <label for=${F}>
-                              ${e.t("dev_overview.alarm_time_label",{index:I+1})}
+                            <label for=${V}>
+                              ${e.t("dev_overview.alarm_time_label",{index:A+1})}
                             </label>
                             <input
                               type="time"
-                              id=${F}
+                              id=${V}
                               step="60"
-                              .value=${K(w.time)}
-                              @change=${L=>{let G=L.currentTarget.value;G&&v(I,{time:G.slice(0,5)},F)}}
+                              .value=${K(S.time)}
+                              @change=${L=>{let G=L.currentTarget.value;G&&v(A,{time:G.slice(0,5)},V)}}
                             />
                           </div>
                           <div class="stacked-field">
-                            <label for=${C}>
-                              ${e.t("dev_overview.alarm_schedule_label",{index:I+1})}
+                            <label for=${T}>
+                              ${e.t("dev_overview.alarm_schedule_label",{index:A+1})}
                             </label>
                             <select
-                              id=${C}
-                              .value=${T(String(w.recurrence))}
-                              @change=${L=>v(I,{recurrence:Number(L.currentTarget.value)},C)}
+                              id=${T}
+                              .value=${C(String(S.recurrence))}
+                              @change=${L=>v(A,{recurrence:Number(L.currentTarget.value)},T)}
                             >
                               ${c.map(L=>a`<option
                                     value=${String(L.value)}
-                                    .selected=${T(L.value===w.recurrence)}
+                                    .selected=${C(L.value===S.recurrence)}
                                   >
                                     ${L.label}
                                   </option>`)}
                             </select>
                           </div>
                         </div>
-                        <label for=${R} class="inline-switch">
+                        <label for=${x} class="inline-switch">
                           <span>${e.t("common.enabled")}</span>
                           <input
                             type="checkbox"
-                            id=${R}
-                            .checked=${T(w.enabled)}
-                            @change=${L=>v(I,{enabled:L.currentTarget.checked},R)}
+                            id=${x}
+                            .checked=${C(S.enabled)}
+                            @change=${L=>v(A,{enabled:L.currentTarget.checked},x)}
                             role="switch"
                             class="switch"
                           />
@@ -1967,7 +1967,7 @@ import{a as qt,b as Qn,c as N,d as H,e as ee,f as z,g as bt,h as li,i as ci,j as
                         <button
                           type="button"
                           class="btn btn-secondary btn-compact"
-                          @click=${()=>p(I)}
+                          @click=${()=>p(A)}
                         >
                           ${e.t("dev_overview.delete_alarm")}
                         </button>
@@ -1985,7 +1985,7 @@ import{a as qt,b as Qn,c as N,d as H,e as ee,f as z,g as bt,h as li,i as ci,j as
             </div>
           </div>
         </details>
-      </div>`})}function pt(e){let t=e.state,n=t?.config||{},o=t?.live||{},i=t?.links||{},u=n.kind==="ble_tag",l=(t?.system_devices||[]).find(d=>d.subentry_id===e.activeSubentryId)||(t?.system_devices||[]).find(d=>d.is_current),r=!u&&l?.is_online===!1,g=(l?.ble_survey_rows||[]).find(d=>d.is_winner),b=(t?.issues||[]).filter(d=>d.subentry_id&&d.subentry_id===e.activeSubentryId),_=b.some(d=>d.severity==="error"||d.severity==="critical"),v=u?o.ble_transmitter_status:null,m=String(v?.state||"").trim(),p=!!v&&!!m&&m.toLowerCase()!=="transmitting",f=!!(i.esphome_device_id||i.latter_device_id),S=e.entity.getSectionItems("other");return a`<section id="view-dashboard" class="stack">
+      </div>`})}function pt(e){let t=e.state,n=t?.config||{},o=t?.live||{},i=t?.links||{},u=n.kind==="ble_tag",l=(t?.system_devices||[]).find(d=>d.subentry_id===e.activeSubentryId)||(t?.system_devices||[]).find(d=>d.is_current),r=!u&&l?.is_online===!1,g=(l?.ble_survey_rows||[]).find(d=>d.is_winner),b=(t?.issues||[]).filter(d=>d.subentry_id&&d.subentry_id===e.activeSubentryId),_=b.some(d=>d.severity==="error"||d.severity==="critical"),v=u?o.ble_transmitter_status:null,m=String(v?.state||"").trim(),p=!!v&&!!m&&m.toLowerCase()!=="transmitting",f=!!(i.esphome_device_id||i.latter_device_id),w=e.entity.getSectionItems("other");return a`<section id="view-dashboard" class="stack">
     ${Ie(e)}
     ${Pa(e)}
 
@@ -2031,10 +2031,10 @@ import{a as qt,b as Qn,c as N,d as H,e as ee,f as z,g as bt,h as li,i as ci,j as
       <div class="column">
         ${u?Gi(e,{curDevEntry:l}):a`${rn(e,{curDevEntry:l,isBleOnly:u})}
               ${zi(e,{isBleOnly:u,isOffline:r})}`}
-        ${S.length?N({title:e.t("card.sensors_controls"),contentClass:"settings-list",body:S.map(d=>Pe(e,d))}):s}
+        ${w.length?N({title:e.t("card.sensors_controls"),contentClass:"settings-list",body:w.map(d=>Pe(e,d))}):s}
       </div>
     </div>
-  </section>`}var Zi=new Set(["button","switch","select","number"]);function Qi(e){let n=e.state?.capabilities?.has_battery===!1,o=e.entity.getPrefs(["tap_to_wake","pickup_to_wake","battery_screen_timeout","docked_idle_timeout","battery_hibernate_timeout"]),i=e.entity.getPrefs(["do_not_disturb","notify_wake_policy","dnd_allow_critical"]),u=e.entity.getPrefs(["bedtime_active","bedtime_display","bedtime_brightness","bedtime_mute_wake_word","bedtime_schedule","bedtime_start_hour","bedtime_end_hour"]),l=!!u.find(S=>S.key==="bedtime_schedule")?.value,r=u.filter(S=>l||S.key!=="bedtime_start_hour"&&S.key!=="bedtime_end_hour"),g=e.entity.getSectionItems("battery"),b=g.filter(S=>Zi.has(S.domain)),_=g.filter(S=>!Zi.has(S.domain)),v=g.length>0,m=!o.length&&!i.length&&!r.length&&!v,p=e.entity.isDevicePrefManagedByGroup("docked_idle_timeout")||e.entity.isDevicePrefManagedByGroup("tap_to_wake"),f=S=>{switch(S){case"tap_to_wake":return e.t("dev_power.tap_to_wake_desc");case"pickup_to_wake":return e.t("dev_power.pickup_to_wake_desc");case"battery_screen_timeout":return e.t("dev_power.battery_screen_timeout_desc");case"docked_idle_timeout":return n?e.t("dev_power.idle_screen_timeout_desc"):e.t("dev_power.docked_idle_timeout_desc");case"battery_hibernate_timeout":return e.t("dev_power.battery_hibernate_timeout_desc");case"do_not_disturb":return e.t("dev_power.do_not_disturb_desc");case"bedtime_active":return e.t("dev_power.bedtime_mode_desc");case"bedtime_schedule":return e.t("dev_power.bedtime_schedule_desc");case"bedtime_display":return e.t("dev_power.bedtime_idle_display_desc");default:return}};return a`<section id="view-power">
+  </section>`}var Zi=new Set(["button","switch","select","number"]);function Qi(e){let n=e.state?.capabilities?.has_battery===!1,o=e.entity.getPrefs(["tap_to_wake","pickup_to_wake","battery_screen_timeout","docked_idle_timeout","battery_hibernate_timeout"]),i=e.entity.getPrefs(["do_not_disturb","notify_wake_policy","dnd_allow_critical"]),u=e.entity.getPrefs(["bedtime_active","bedtime_display","bedtime_brightness","bedtime_mute_wake_word","bedtime_schedule","bedtime_start_hour","bedtime_end_hour"]),l=!!u.find(w=>w.key==="bedtime_schedule")?.value,r=u.filter(w=>l||w.key!=="bedtime_start_hour"&&w.key!=="bedtime_end_hour"),g=e.entity.getSectionItems("battery"),b=g.filter(w=>Zi.has(w.domain)),_=g.filter(w=>!Zi.has(w.domain)),v=g.length>0,m=!o.length&&!i.length&&!r.length&&!v,p=e.entity.isDevicePrefManagedByGroup("docked_idle_timeout")||e.entity.isDevicePrefManagedByGroup("tap_to_wake"),f=w=>{switch(w){case"tap_to_wake":return e.t("dev_power.tap_to_wake_desc");case"pickup_to_wake":return e.t("dev_power.pickup_to_wake_desc");case"battery_screen_timeout":return e.t("dev_power.battery_screen_timeout_desc");case"docked_idle_timeout":return n?e.t("dev_power.idle_screen_timeout_desc"):e.t("dev_power.docked_idle_timeout_desc");case"battery_hibernate_timeout":return e.t("dev_power.battery_hibernate_timeout_desc");case"do_not_disturb":return e.t("dev_power.do_not_disturb_desc");case"bedtime_active":return e.t("dev_power.bedtime_mode_desc");case"bedtime_schedule":return e.t("dev_power.bedtime_schedule_desc");case"bedtime_display":return e.t("dev_power.bedtime_idle_display_desc");default:return}};return a`<section id="view-power">
     ${Ie(e)}
 
     <div class="columns">
@@ -2055,22 +2055,22 @@ import{a as qt,b as Qn,c as N,d as H,e as ee,f as z,g as bt,h as li,i as ci,j as
                     </div>`:s}
               </div>
               <div class="card-content settings-list">
-                ${o.map(S=>ie(e,S,S.key==="docked_idle_timeout"&&n?e.t("dev_power.idle_screen_timeout_label"):void 0,f(S.key)))}
+                ${o.map(w=>ie(e,w,w.key==="docked_idle_timeout"&&n?e.t("dev_power.idle_screen_timeout_label"):void 0,f(w.key)))}
               </div>
             </div>`:m?N({title:e.t("view.power"),body:a`<p class="empty-state">${e.t("dev_power.empty")}</p>`}):s}
         ${v?N({id:"card-power-battery",title:e.t("dev_power.card_power_battery"),contentClass:"stack",body:a`${b.length?a`<div class="settings-list">
-                      ${b.map(S=>Pe(e,S))}
+                      ${b.map(w=>Pe(e,w))}
                     </div>`:s}
                 ${_.length?a`<div class="kv-list">
-                      ${_.map(S=>Pe(e,S))}
+                      ${_.map(w=>Pe(e,w))}
                     </div>`:s}`}):s}
       </div>
       <div class="column">
-        ${i.length?N({id:"card-dnd-notifications",title:e.t("dev_power.card_dnd_notifications"),subtitle:e.t("dev_power.card_dnd_notifications_subtitle"),contentClass:"settings-list",body:a`${i.map(S=>ie(e,S,void 0,f(S.key)))}`}):s}
-        ${r.length?N({id:"card-bedtime-mode",handoffActive:e.isHandoffTarget("card-bedtime-mode"),title:e.t("dev_power.card_bedtime"),subtitle:e.t("dev_power.card_bedtime_subtitle"),contentClass:"settings-list",body:a`${r.map(S=>ie(e,S,void 0,f(S.key)))}`}):s}
+        ${i.length?N({id:"card-dnd-notifications",title:e.t("dev_power.card_dnd_notifications"),subtitle:e.t("dev_power.card_dnd_notifications_subtitle"),contentClass:"settings-list",body:a`${i.map(w=>ie(e,w,void 0,f(w.key)))}`}):s}
+        ${r.length?N({id:"card-bedtime-mode",handoffActive:e.isHandoffTarget("card-bedtime-mode"),title:e.t("dev_power.card_bedtime"),subtitle:e.t("dev_power.card_bedtime_subtitle"),contentClass:"settings-list",body:a`${r.map(w=>ie(e,w,void 0,f(w.key)))}`}):s}
       </div>
     </div>
-  </section>`}var xt=3.28084;function Yi(e){let t=e.state,n=t?.config||{},o=t?.system_config,i=String(e.hass?.config?.unit_system?.length||"").toLowerCase(),u=i==="mi"||i==="ft",l=n.kind==="ble_tag",r=l||!!n.native_ble_tracking,g=t?.live?.ble_detected_ref_power,b=g!=null&&Number.isFinite(Number(g)),_=b?e.t("dev_presence.ref_power_placeholder_detected",{dbm:A(Number(g),e.hass,0)}):e.t("common.auto"),v=n.ble_ref_power!==null&&n.ble_ref_power!==void 0?String(n.ble_ref_power):"",m=l?t?.live?.ble_transmitter_status:null,p=String(m?.tx_power||"").trim(),f=String(m?.advertise_mode||"").trim(),S=p.toLowerCase().replace(/[^a-z]/g,""),d=f.toLowerCase().replace(/[^a-z]/g,""),h=!!m&&(S==="ultralow"||S==="low"||d==="lowpower"),$=e.entity.getPref("ble_beacon_mode"),P=e.entity.isDevicePrefManagedByGroup("ble_beacon_mode"),D=()=>a`<div class="stacked-field">
+  </section>`}var xt=3.28084;function Yi(e){let t=e.state,n=t?.config||{},o=t?.system_config,i=String(e.hass?.config?.unit_system?.length||"").toLowerCase(),u=i==="mi"||i==="ft",l=n.kind==="ble_tag",r=l||!!n.native_ble_tracking,g=t?.live?.ble_detected_ref_power,b=g!=null&&Number.isFinite(Number(g)),_=b?e.t("dev_presence.ref_power_placeholder_detected",{dbm:I(Number(g),e.hass,0)}):e.t("common.auto"),v=n.ble_ref_power!==null&&n.ble_ref_power!==void 0?String(n.ble_ref_power):"",m=l?t?.live?.ble_transmitter_status:null,p=String(m?.tx_power||"").trim(),f=String(m?.advertise_mode||"").trim(),w=p.toLowerCase().replace(/[^a-z]/g,""),d=f.toLowerCase().replace(/[^a-z]/g,""),h=!!m&&(w==="ultralow"||w==="low"||d==="lowpower"),$=e.entity.getPref("ble_beacon_mode"),P=e.entity.isDevicePrefManagedByGroup("ble_beacon_mode"),R=()=>a`<div class="stacked-field">
       <label for="cfg-ble_target_address">
         ${e.t("dev_presence.target_addr_label")}
       </label>
@@ -2102,7 +2102,7 @@ import{a as qt,b as Qn,c as N,d as H,e as ee,f as z,g as bt,h as li,i as ci,j as
         aria-describedby="ble-ref-power-help"
         placeholder=${_}
         .value=${K(v)}
-        @change=${k=>{let x=k.currentTarget,M=x.value.trim();if(M===""){e.entity.stageDeviceSetting("ble_ref_power",null,"cfg-ble_ref_power");return}let c=Number(M);if(!Number.isFinite(c)){x.value=v;return}let w=Math.max(W.ble_ref_power_min_dbm,Math.min(W.ble_ref_power_max_dbm,Math.round(c)));x.value=String(w),e.entity.stageDeviceSetting("ble_ref_power",w,"cfg-ble_ref_power")}}
+        @change=${k=>{let D=k.currentTarget,M=D.value.trim();if(M===""){e.entity.stageDeviceSetting("ble_ref_power",null,"cfg-ble_ref_power");return}let c=Number(M);if(!Number.isFinite(c)){D.value=v;return}let S=Math.max(W.ble_ref_power_min_dbm,Math.min(W.ble_ref_power_max_dbm,Math.round(c)));D.value=String(S),e.entity.stageDeviceSetting("ble_ref_power",S,"cfg-ble_ref_power")}}
       />
       <span id="ble-ref-power-help" class="help-text">
         ${e.t("dev_presence.ref_power_help")}
@@ -2128,19 +2128,19 @@ import{a as qt,b as Qn,c as N,d as H,e as ee,f as z,g as bt,h as li,i as ci,j as
       </div>
 
       <div class="column">
-        ${r?N({id:"card-ble-identity",handoffActive:e.isHandoffTarget("card-ble-identity"),title:e.t("dev_presence.card_ble_identity"),contentClass:"stack",body:a`${l?D():s}
+        ${r?N({id:"card-ble-identity",handoffActive:e.isHandoffTarget("card-ble-identity"),title:e.t("dev_presence.card_ble_identity"),contentClass:"stack",body:a`${l?R():s}
                 ${h?a`<div id="ble-companion-power-tip" class="alert">
                       <div class="alert-body">
                         <strong>${e.t("dev_presence.companion_low_title")}</strong>
                         <span>
-                          ${e.t("dev_presence.companion_low_body",{txPower:p||e.t("dev_presence.companion_default_power"),modeSuffix:f?e.t("dev_presence.companion_mode_suffix",{mode:f}):"",refSuffix:b?e.t("dev_presence.companion_ref_suffix",{dbm:A(Number(g),e.hass,0)}):""})}
+                          ${e.t("dev_presence.companion_low_body",{txPower:p||e.t("dev_presence.companion_default_power"),modeSuffix:f?e.t("dev_presence.companion_mode_suffix",{mode:f}):"",refSuffix:b?e.t("dev_presence.companion_ref_suffix",{dbm:I(Number(g),e.hass,0)}):""})}
                         </span>
                       </div>
                     </div>`:s}
-                ${(()=>{let k=Number(o?.ble_attenuation??2.2),x=Number(o?.ble_max_radius_m??12),M=u?`${A(Math.round(x*xt*10)/10,e.hass,1)} ft`:`${A(x,e.hass,1)} m`,c=Number(o?.ble_away_timeout_s??180),w=n.ble_device_attenuation!==null&&n.ble_device_attenuation!==void 0?String(n.ble_device_attenuation):"",I=n.ble_device_max_radius_m!==null&&n.ble_device_max_radius_m!==void 0?String(u?Math.round(Number(n.ble_device_max_radius_m)*xt*10)/10:n.ble_device_max_radius_m):"",F=n.ble_device_away_timeout_s!==null&&n.ble_device_away_timeout_s!==void 0?String(n.ble_device_away_timeout_s):"";return a`<details class="sub-collapsible">
+                ${(()=>{let k=Number(o?.ble_attenuation??2.2),D=Number(o?.ble_max_radius_m??12),M=u?`${I(Math.round(D*xt*10)/10,e.hass,1)} ft`:`${I(D,e.hass,1)} m`,c=Number(o?.ble_away_timeout_s??180),S=n.ble_device_attenuation!==null&&n.ble_device_attenuation!==void 0?String(n.ble_device_attenuation):"",A=n.ble_device_max_radius_m!==null&&n.ble_device_max_radius_m!==void 0?String(u?Math.round(Number(n.ble_device_max_radius_m)*xt*10)/10:n.ble_device_max_radius_m):"",V=n.ble_device_away_timeout_s!==null&&n.ble_device_away_timeout_s!==void 0?String(n.ble_device_away_timeout_s):"";return a`<details class="sub-collapsible">
                     <summary>${e.t("dev_presence.advanced_overrides")}</summary>
                     <div class="stack">
-                      ${l?s:a`${D()}
+                      ${l?s:a`${R()}
                             <div class="stacked-field">
                               <label for="cfg-ble_beacon_uuid">
                                 ${e.t("dev_presence.ibeacon_uuid_label")}
@@ -2153,7 +2153,7 @@ import{a as qt,b as Qn,c as N,d as H,e as ee,f as z,g as bt,h as li,i as ci,j as
                                 autocapitalize="none"
                                 placeholder=${e.t("dev_presence.ibeacon_uuid_placeholder")}
                                 .value=${K(String(n.ble_beacon_uuid||""))}
-                                @change=${C=>e.entity.stageDeviceSetting("ble_beacon_uuid",C.currentTarget.value.trim(),"cfg-ble_beacon_uuid")}
+                                @change=${T=>e.entity.stageDeviceSetting("ble_beacon_uuid",T.currentTarget.value.trim(),"cfg-ble_beacon_uuid")}
                               />
                             </div>`}
                       <div class="stacked-field">
@@ -2167,12 +2167,12 @@ import{a as qt,b as Qn,c as N,d as H,e as ee,f as z,g as bt,h as li,i as ci,j as
                           max=${String(W.ble_attenuation_max)}
                           step="0.1"
                           aria-describedby="ble-dev-atten-help"
-                          placeholder=${e.t("dev_presence.system_default_placeholder",{val:A(k,e.hass,1)})}
-                          .value=${K(w)}
-                          @change=${C=>{let R=C.currentTarget,L=R.value.trim();if(L===""){e.entity.stageDeviceSetting("ble_device_attenuation",null,"cfg-ble_device_attenuation");return}let G=Number(L);if(!Number.isFinite(G)){R.value=w;return}let j=Math.max(W.ble_attenuation_min,Math.min(W.ble_attenuation_max,Math.round(G*100)/100));R.value=String(j),e.entity.stageDeviceSetting("ble_device_attenuation",j,"cfg-ble_device_attenuation")}}
+                          placeholder=${e.t("dev_presence.system_default_placeholder",{val:I(k,e.hass,1)})}
+                          .value=${K(S)}
+                          @change=${T=>{let x=T.currentTarget,L=x.value.trim();if(L===""){e.entity.stageDeviceSetting("ble_device_attenuation",null,"cfg-ble_device_attenuation");return}let G=Number(L);if(!Number.isFinite(G)){x.value=S;return}let j=Math.max(W.ble_attenuation_min,Math.min(W.ble_attenuation_max,Math.round(G*100)/100));x.value=String(j),e.entity.stageDeviceSetting("ble_device_attenuation",j,"cfg-ble_device_attenuation")}}
                         />
                         <span id="ble-dev-atten-help" class="help-text">
-                          ${e.t("dev_presence.override_attenuation_help",{val:A(k,e.hass,1)})}
+                          ${e.t("dev_presence.override_attenuation_help",{val:I(k,e.hass,1)})}
                         </span>
                       </div>
                       <div class="stacked-field">
@@ -2187,8 +2187,8 @@ import{a as qt,b as Qn,c as N,d as H,e as ee,f as z,g as bt,h as li,i as ci,j as
                           step=${u?"1":"0.5"}
                           aria-describedby="ble-dev-radius-help"
                           placeholder=${e.t("dev_presence.system_default_placeholder",{val:M})}
-                          .value=${K(I)}
-                          @change=${C=>{let R=C.currentTarget,L=R.value.trim();if(L===""){e.entity.stageDeviceSetting("ble_device_max_radius_m",null,"cfg-ble_device_max_radius_m");return}let G=Number(L);if(!Number.isFinite(G)){R.value=I;return}let j=u?Math.max(W.ble_max_radius_min_m,Math.min(W.ble_max_radius_max_m,Math.round(G/xt*10)/10)):Math.max(W.ble_max_radius_min_m,Math.min(W.ble_max_radius_max_m,Math.round(G*10)/10)),Y=u?Math.round(j*xt*10)/10:j;R.value=String(Y),e.entity.stageDeviceSetting("ble_device_max_radius_m",j,"cfg-ble_device_max_radius_m")}}
+                          .value=${K(A)}
+                          @change=${T=>{let x=T.currentTarget,L=x.value.trim();if(L===""){e.entity.stageDeviceSetting("ble_device_max_radius_m",null,"cfg-ble_device_max_radius_m");return}let G=Number(L);if(!Number.isFinite(G)){x.value=A;return}let j=u?Math.max(W.ble_max_radius_min_m,Math.min(W.ble_max_radius_max_m,Math.round(G/xt*10)/10)):Math.max(W.ble_max_radius_min_m,Math.min(W.ble_max_radius_max_m,Math.round(G*10)/10)),Y=u?Math.round(j*xt*10)/10:j;x.value=String(Y),e.entity.stageDeviceSetting("ble_device_max_radius_m",j,"cfg-ble_device_max_radius_m")}}
                         />
                         <span id="ble-dev-radius-help" class="help-text">
                           ${e.t("dev_presence.override_max_radius_help",{val:M})}
@@ -2205,31 +2205,31 @@ import{a as qt,b as Qn,c as N,d as H,e as ee,f as z,g as bt,h as li,i as ci,j as
                           max=${String(W.ble_away_timeout_max_s)}
                           step="15"
                           aria-describedby="ble-dev-away-help"
-                          placeholder=${e.t("dev_presence.system_default_placeholder",{val:`${A(c,e.hass,0)} s`})}
-                          .value=${K(F)}
-                          @change=${C=>{let R=C.currentTarget,L=R.value.trim();if(L===""){e.entity.stageDeviceSetting("ble_device_away_timeout_s",null,"cfg-ble_device_away_timeout_s");return}let G=Number(L);if(!Number.isFinite(G)){R.value=F;return}let j=Math.max(W.ble_away_timeout_min_s,Math.min(W.ble_away_timeout_max_s,Math.round(G)));R.value=String(j),e.entity.stageDeviceSetting("ble_device_away_timeout_s",j,"cfg-ble_device_away_timeout_s")}}
+                          placeholder=${e.t("dev_presence.system_default_placeholder",{val:`${I(c,e.hass,0)} s`})}
+                          .value=${K(V)}
+                          @change=${T=>{let x=T.currentTarget,L=x.value.trim();if(L===""){e.entity.stageDeviceSetting("ble_device_away_timeout_s",null,"cfg-ble_device_away_timeout_s");return}let G=Number(L);if(!Number.isFinite(G)){x.value=V;return}let j=Math.max(W.ble_away_timeout_min_s,Math.min(W.ble_away_timeout_max_s,Math.round(G)));x.value=String(j),e.entity.stageDeviceSetting("ble_device_away_timeout_s",j,"cfg-ble_device_away_timeout_s")}}
                         />
                         <span id="ble-dev-away-help" class="help-text">
-                          ${e.t("dev_presence.override_away_timeout_help",{val:A(c,e.hass,0)})}
+                          ${e.t("dev_presence.override_away_timeout_help",{val:I(c,e.hass,0)})}
                         </span>
                       </div>
                     </div>
                   </details>`})()}`}):s}
       </div>
     </div>
-  </section>`}var Ra=new Set(["update","button","switch","select","number"]);function is(e){let t=String(e??"").trim();return t!==""&&t!=="unknown"&&t!=="unavailable"}function os(e){return e.key==="rpc_outbox"||e.entity_id.endsWith("_system_rpc_outbox")}var Xi=new Set(["wifi_signal","wi_fi_signal","ip_address","mac_address","firmware_version","latter_core","core_rev"]);function ss(e){return e.domain==="sensor"&&e.device_class==="signal_strength"||e.key&&Xi.has(e.key)?!0:Array.from(Xi).some(t=>e.entity_id.endsWith(`_${t}`))}function Ji(e){if(!Number.isFinite(e)||e<0)return"\u2014";let t=Math.round(e);if(t<60)return`${t}s`;let n=Math.floor(t/60);if(n<60){let l=t%60;return l>0?`${n}m ${l}s`:`${n}m`}let o=Math.floor(n/60);if(o<24){let l=n%60;return l>0?`${o}h ${l}m`:`${o}h`}let i=Math.floor(o/24),u=o%24;return u>0?`${i}d ${u}h`:`${i}d`}function ls(e,t,n){if(!e||typeof e!="object")return[];let o=[],i=e.int_ram_free_kb,u=e.int_ram_min_kb,l=e.int_ram_largest_kb;if(i!=null&&Number.isFinite(Number(i))||u!=null&&Number.isFinite(Number(u))||l!=null&&Number.isFinite(Number(l))){let b=_=>_!=null&&Number.isFinite(Number(_))?A(Number(_),t,0):"\u2014";o.push({label:Ce("dev_tools.telem_int_ram",void 0,n),value:`${b(i)} / ${b(u)} / ${b(l)} KB`})}let r=e.psram_min_kb;r!=null&&Number.isFinite(Number(r))&&Number(r)>0&&o.push({label:Ce("dev_tools.telem_psram_min",void 0,n),value:`${A(Number(r),t,0)} KB`}),typeof e.ble_active=="boolean"&&o.push({label:Ce("dev_tools.telem_ble_beacon",void 0,n),value:e.ble_active?Ce("common.active",void 0,n):Ce("common.disabled",void 0,n)});let g=e.link;if(g&&typeof g=="object"&&!Array.isArray(g)){let b=g.up_s;b!=null&&Number.isFinite(Number(b))&&o.push({label:Ce("dev_tools.telem_uptime",void 0,n),value:Ji(Number(b))});let _=typeof g.rst=="string"?g.rst.trim():"";_&&o.push({label:Ce("dev_tools.telem_last_reset",void 0,n),value:_,code:!0});let v=g.disc;if(v!=null&&Number.isFinite(Number(v))){let $=Number(g.bto??0),P=Number.isFinite($)&&$>0?Ce("dev_tools.telem_beacon_timeouts",{count:A($,t,0)},n):"";o.push({label:Ce("dev_tools.telem_wifi_disc",void 0,n),value:`${A(Number(v),t,0)}${P}`})}let m=g.rssi_avg,p=g.rssi_min;m!=null&&p!==void 0&&p!==null&&Number.isFinite(Number(m))&&Number.isFinite(Number(p))&&o.push({label:Ce("dev_tools.telem_wifi_avg_min",void 0,n),value:`${A(Number(m),t,0)} / ${A(Number(p),t,0)} dBm`});let f=g.ha;if(f!=null&&Number.isFinite(Number(f))){let $=Number(g.gap_s??0),P=Number.isFinite($)&&$>0?Ce("dev_tools.telem_max_gap",{duration:Ji($)},n):"";o.push({label:Ce("dev_tools.telem_ha_sessions",void 0,n),value:`${A(Number(f),t,0)}${P}`})}let S=g.nvs_w,d=g.nvs_e,h=g.nvs_max_ms;S!=null&&Number.isFinite(Number(S))&&Number.isFinite(Number(d??0))&&Number.isFinite(Number(h??0))&&o.push({label:Ce("dev_tools.telem_nvs_writes",void 0,n),value:Ce("dev_tools.telem_nvs_value",{writes:A(Number(S),t,0),erases:A(Number(d??0),t,0),maxMs:A(Number(h??0),t,0)},n)})}return o}var cs=1e4,eo=new WeakMap;function rs(e,t,n,o=Date.now()){if(!t||n)return!1;let i=String(e.activeSubentryId||"").trim();if(!i)return!1;let u=eo.get(e);u||(u=new Map,eo.set(e,u));let l=u.get(i);return l!==void 0&&o>=l&&o-l<cs?!1:(u.set(i,o),e.entity.runDeviceAction("request_telemetry"),!0)}function to(e){let t=e.state,n=t?.config||{},o=t?.live||{},i=t?.links||{},u=t?.esphome,l=n.kind==="ble_tag",r=(t?.system_devices||[]).find(V=>V.subentry_id===e.activeSubentryId)||(t?.system_devices||[]).find(V=>V.is_current),g=!l&&r?.is_online===!1,b=e.entity.getSectionItems("network"),_=e.entity.getSectionItems("battery"),v=b.filter(V=>Ra.has(V.domain)),m=b.filter(V=>!Ra.has(V.domain)&&!os(V)&&!ss(V)),p=_.filter(V=>Ra.has(V.domain)),f=_.filter(V=>!Ra.has(V.domain)),S=(V,je)=>{let ze=V.find(we=>we.key===je||we.entity_id.endsWith(`_${je}`));return is(ze?.state)?String(ze?.state).trim():""},d=V=>S(b,V),h=V=>S(_,V),$=(r?.ble_survey_rows||[]).find(V=>V.is_winner),P=r?.ble_winning_rssi!==null&&r?.ble_winning_rssi!==void 0?Number(r.ble_winning_rssi):$&&$.effective_rssi!==null&&$.effective_rssi!==void 0?Number($.effective_rssi):null,D=e.t("common.unknown");if(l)P!==null&&Number.isFinite(P)&&(D=`${A(P,e.hass,0)} dBm`);else if(r?.wifi_rssi!==null&&r?.wifi_rssi!==void 0)D=`${A(r.wifi_rssi,e.hass,0)} dBm`;else{let V=d("wi_fi_signal")||d("wifi_signal");V&&(D=Number.isFinite(Number(V))?`${A(Number(V),e.hass,0)} dBm`:V)}let k=!!(t?.capabilities?.has_battery||r?.has_battery||f.length),x=h("battery_level"),M=r?.battery_level!==null&&r?.battery_level!==void 0&&Number.isFinite(Number(r.battery_level))?Number(r.battery_level):x!==""&&Number.isFinite(Number(x))?Number(x):null,c=[];M!==null&&c.push(Pt(M,e.hass));let w=h("battery_voltage");w!==""&&Number.isFinite(Number(w))&&c.push(`${A(Number(w),e.hass,2)} V`);let I=h("battery_charge_state");I?c.push(I):r?.is_charging?c.push(e.t("status.charging")):r?.is_usb_connected?c.push(e.t("status.plugged_in")):M!==null&&c.push(e.t("status.on_battery"));let F=c.length>0?c.join(" \u2022 "):e.t("common.unknown"),C=String(o.device_sw_version||u?.device?.sw_version||d("firmware_version")||"").replace(/^v/i,""),R=C?`v${C}`:e.t("common.unknown"),L=r?.model_label||u?.device?.model||e.t("common.unknown"),G=r?.ip_address||d("ip_address")||"",j=u?.device?.mac||d("mac_address")||"",Y=String(o.resolved_ma_player||"").trim(),B=String(o.ma_link_source||"").trim(),Z=o.ma_link_matched===!1,Q=!l&&(!!Y||Z),J=B==="sendspin"?e.t("dev_audio.ma_source_sendspin"):B==="device_registry"?e.t("dev_audio.ma_source_device_registry"):B==="mac"?e.t("dev_audio.ma_source_mac"):B==="model"?e.t("dev_audio.ma_source_model"):B==="direct"?e.t("dev_audio.ma_source_direct"):B==="manual"?e.t("dev_audio.ma_source_manual"):e.t("dev_audio.ma_source_auto"),ye=e.entity.getPref("weather_sim_condition"),de=ls(o.telemetry,e.hass,e.localeOverlay),De=!!o.telemetry?.profiler_on,oe=!l,be=String(n.security_pin_policy||"auto"),X=o.effective_security_pin_policy||be,Re=e.tPrefOption("security_pin_policy",X),ge=ha((V,je)=>e.t(V,je)).map(V=>({value:V.value,label:e.tPrefOption("security_pin_policy",V.value)||V.label})),ke=e.can("security.admin"),Be=e.can("devices.write"),re=e.entity.getPref("settings_access_policy"),pe=e.entity.getPrefSpec("settings_access_policy"),Oe=re?.options&&re.options.length>0?re.options:pe?.options&&pe.options.length>0?pe.options:[],E=String(re?.value??n.settings_access_policy??pe?.default??Oe[0]??""),q=!l,se=e.hasDeviceSecurityPin,ae=e.hasSystemSecurityPin,Me=e.hasConfiguredSecurityPin,ce=e.fieldErrors["dev-security-pin-input"]||"",ue=!Me&&(be==="require_pin"||X==="require_pin"||q&&E==="Require PIN"),tt=!!(i.esphome_device_id||i.latter_device_id);return a`<section id="view-system">
+  </section>`}var Ra=new Set(["update","button","switch","select","number"]);function is(e){let t=String(e??"").trim();return t!==""&&t!=="unknown"&&t!=="unavailable"}function os(e){return e.key==="rpc_outbox"||e.entity_id.endsWith("_system_rpc_outbox")}var Xi=new Set(["wifi_signal","wi_fi_signal","ip_address","mac_address","firmware_version","latter_core","core_rev"]);function ss(e){return e.domain==="sensor"&&e.device_class==="signal_strength"||e.key&&Xi.has(e.key)?!0:Array.from(Xi).some(t=>e.entity_id.endsWith(`_${t}`))}function Ji(e){if(!Number.isFinite(e)||e<0)return"\u2014";let t=Math.round(e);if(t<60)return`${t}s`;let n=Math.floor(t/60);if(n<60){let l=t%60;return l>0?`${n}m ${l}s`:`${n}m`}let o=Math.floor(n/60);if(o<24){let l=n%60;return l>0?`${o}h ${l}m`:`${o}h`}let i=Math.floor(o/24),u=o%24;return u>0?`${i}d ${u}h`:`${i}d`}function ls(e,t,n){if(!e||typeof e!="object")return[];let o=[],i=e.int_ram_free_kb,u=e.int_ram_min_kb,l=e.int_ram_largest_kb;if(i!=null&&Number.isFinite(Number(i))||u!=null&&Number.isFinite(Number(u))||l!=null&&Number.isFinite(Number(l))){let b=_=>_!=null&&Number.isFinite(Number(_))?I(Number(_),t,0):"\u2014";o.push({label:Ce("dev_tools.telem_int_ram",void 0,n),value:`${b(i)} / ${b(u)} / ${b(l)} KB`})}let r=e.psram_min_kb;r!=null&&Number.isFinite(Number(r))&&Number(r)>0&&o.push({label:Ce("dev_tools.telem_psram_min",void 0,n),value:`${I(Number(r),t,0)} KB`}),typeof e.ble_active=="boolean"&&o.push({label:Ce("dev_tools.telem_ble_beacon",void 0,n),value:e.ble_active?Ce("common.active",void 0,n):Ce("common.disabled",void 0,n)});let g=e.link;if(g&&typeof g=="object"&&!Array.isArray(g)){let b=g.up_s;b!=null&&Number.isFinite(Number(b))&&o.push({label:Ce("dev_tools.telem_uptime",void 0,n),value:Ji(Number(b))});let _=typeof g.rst=="string"?g.rst.trim():"";_&&o.push({label:Ce("dev_tools.telem_last_reset",void 0,n),value:_,code:!0});let v=g.disc;if(v!=null&&Number.isFinite(Number(v))){let $=Number(g.bto??0),P=Number.isFinite($)&&$>0?Ce("dev_tools.telem_beacon_timeouts",{count:I($,t,0)},n):"";o.push({label:Ce("dev_tools.telem_wifi_disc",void 0,n),value:`${I(Number(v),t,0)}${P}`})}let m=g.rssi_avg,p=g.rssi_min;m!=null&&p!==void 0&&p!==null&&Number.isFinite(Number(m))&&Number.isFinite(Number(p))&&o.push({label:Ce("dev_tools.telem_wifi_avg_min",void 0,n),value:`${I(Number(m),t,0)} / ${I(Number(p),t,0)} dBm`});let f=g.ha;if(f!=null&&Number.isFinite(Number(f))){let $=Number(g.gap_s??0),P=Number.isFinite($)&&$>0?Ce("dev_tools.telem_max_gap",{duration:Ji($)},n):"";o.push({label:Ce("dev_tools.telem_ha_sessions",void 0,n),value:`${I(Number(f),t,0)}${P}`})}let w=g.nvs_w,d=g.nvs_e,h=g.nvs_max_ms;w!=null&&Number.isFinite(Number(w))&&Number.isFinite(Number(d??0))&&Number.isFinite(Number(h??0))&&o.push({label:Ce("dev_tools.telem_nvs_writes",void 0,n),value:Ce("dev_tools.telem_nvs_value",{writes:I(Number(w),t,0),erases:I(Number(d??0),t,0),maxMs:I(Number(h??0),t,0)},n)})}return o}var cs=1e4,eo=new WeakMap;function rs(e,t,n,o=Date.now()){if(!t||n)return!1;let i=String(e.activeSubentryId||"").trim();if(!i)return!1;let u=eo.get(e);u||(u=new Map,eo.set(e,u));let l=u.get(i);return l!==void 0&&o>=l&&o-l<cs?!1:(u.set(i,o),e.entity.runDeviceAction("request_telemetry"),!0)}function to(e){let t=e.state,n=t?.config||{},o=t?.live||{},i=t?.links||{},u=t?.esphome,l=n.kind==="ble_tag",r=(t?.system_devices||[]).find(F=>F.subentry_id===e.activeSubentryId)||(t?.system_devices||[]).find(F=>F.is_current),g=!l&&r?.is_online===!1,b=e.entity.getSectionItems("network"),_=e.entity.getSectionItems("battery"),v=b.filter(F=>Ra.has(F.domain)),m=b.filter(F=>!Ra.has(F.domain)&&!os(F)&&!ss(F)),p=_.filter(F=>Ra.has(F.domain)),f=_.filter(F=>!Ra.has(F.domain)),w=(F,je)=>{let ze=F.find(we=>we.key===je||we.entity_id.endsWith(`_${je}`));return is(ze?.state)?String(ze?.state).trim():""},d=F=>w(b,F),h=F=>w(_,F),$=(r?.ble_survey_rows||[]).find(F=>F.is_winner),P=r?.ble_winning_rssi!==null&&r?.ble_winning_rssi!==void 0?Number(r.ble_winning_rssi):$&&$.effective_rssi!==null&&$.effective_rssi!==void 0?Number($.effective_rssi):null,R=e.t("common.unknown");if(l)P!==null&&Number.isFinite(P)&&(R=`${I(P,e.hass,0)} dBm`);else if(r?.wifi_rssi!==null&&r?.wifi_rssi!==void 0)R=`${I(r.wifi_rssi,e.hass,0)} dBm`;else{let F=d("wi_fi_signal")||d("wifi_signal");F&&(R=Number.isFinite(Number(F))?`${I(Number(F),e.hass,0)} dBm`:F)}let k=!!(t?.capabilities?.has_battery||r?.has_battery||f.length),D=h("battery_level"),M=r?.battery_level!==null&&r?.battery_level!==void 0&&Number.isFinite(Number(r.battery_level))?Number(r.battery_level):D!==""&&Number.isFinite(Number(D))?Number(D):null,c=[];M!==null&&c.push(Pt(M,e.hass));let S=h("battery_voltage");S!==""&&Number.isFinite(Number(S))&&c.push(`${I(Number(S),e.hass,2)} V`);let A=h("battery_charge_state");A?c.push(A):r?.is_charging?c.push(e.t("status.charging")):r?.is_usb_connected?c.push(e.t("status.plugged_in")):M!==null&&c.push(e.t("status.on_battery"));let V=c.length>0?c.join(" \u2022 "):e.t("common.unknown"),T=String(o.device_sw_version||u?.device?.sw_version||d("firmware_version")||"").replace(/^v/i,""),x=T?`v${T}`:e.t("common.unknown"),L=r?.model_label||u?.device?.model||e.t("common.unknown"),G=r?.ip_address||d("ip_address")||"",j=u?.device?.mac||d("mac_address")||"",Y=String(o.resolved_ma_player||"").trim(),B=String(o.ma_link_source||"").trim(),Z=o.ma_link_matched===!1,Q=!l&&(!!Y||Z),J=B==="sendspin"?e.t("dev_audio.ma_source_sendspin"):B==="device_registry"?e.t("dev_audio.ma_source_device_registry"):B==="mac"?e.t("dev_audio.ma_source_mac"):B==="model"?e.t("dev_audio.ma_source_model"):B==="direct"?e.t("dev_audio.ma_source_direct"):B==="manual"?e.t("dev_audio.ma_source_manual"):e.t("dev_audio.ma_source_auto"),ye=e.entity.getPref("weather_sim_condition"),de=ls(o.telemetry,e.hass,e.localeOverlay),De=!!o.telemetry?.profiler_on,oe=!l,be=String(n.security_pin_policy||"auto"),X=o.effective_security_pin_policy||be,Re=e.tPrefOption("security_pin_policy",X),ge=ha((F,je)=>e.t(F,je)).map(F=>({value:F.value,label:e.tPrefOption("security_pin_policy",F.value)||F.label})),ke=e.can("security.admin"),Be=e.can("devices.write"),re=e.entity.getPref("settings_access_policy"),pe=e.entity.getPrefSpec("settings_access_policy"),Oe=re?.options&&re.options.length>0?re.options:pe?.options&&pe.options.length>0?pe.options:[],E=String(re?.value??n.settings_access_policy??pe?.default??Oe[0]??""),q=!l,se=e.hasDeviceSecurityPin,ae=e.hasSystemSecurityPin,Me=e.hasConfiguredSecurityPin,ce=e.fieldErrors["dev-security-pin-input"]||"",ue=!Me&&(be==="require_pin"||X==="require_pin"||q&&E==="Require PIN"),tt=!!(i.esphome_device_id||i.latter_device_id);return a`<section id="view-system">
     ${Ie(e)}
     ${Pa(e)}
 
     <div class="columns">
       <div class="column">
         ${N({id:"card-device-diagnostics",handoffActive:e.isHandoffTarget("card-device-diagnostics"),heading:a`<h2 class="card-title">${e.t("card.diagnostics")}</h2>`,contentClass:"stack",body:a`${v.length?a`<div class="settings-list">
-                  ${v.map(V=>Pe(e,V))}
+                  ${v.map(F=>Pe(e,F))}
                 </div>`:s}
             <div class="kv-list">
               ${l?a`<div class="kv-row">
                       <span>${e.t("dev_tools.ble_signal")}</span>
-                      <strong>${D}</strong>
+                      <strong>${R}</strong>
                     </div>
                     <div class="kv-row">
                       <span>${e.t("dev_tools.ble_target")}</span>
@@ -2250,7 +2250,7 @@ import{a as qt,b as Qn,c as N,d as H,e as ee,f as z,g as bt,h as li,i as ci,j as
                     </div>
                     <div class="kv-row">
                       <span>${e.t("dev_tools.firmware_version")}</span>
-                      <strong>${R}</strong>
+                      <strong>${x}</strong>
                     </div>
                     <div class="kv-row">
                       <span>${e.t("dev_tools.firmware_core")}</span>
@@ -2266,7 +2266,7 @@ import{a as qt,b as Qn,c as N,d as H,e as ee,f as z,g as bt,h as li,i as ci,j as
                         </div>`:s}
                     <div class="kv-row">
                       <span>${e.t("dev_tools.wifi_signal")}</span>
-                      <strong>${D}</strong>
+                      <strong>${R}</strong>
                     </div>
                     <div class="kv-row">
                       <span>${e.t("dev_tools.ip_address")}</span>
@@ -2280,7 +2280,7 @@ import{a as qt,b as Qn,c as N,d as H,e as ee,f as z,g as bt,h as li,i as ci,j as
                         </div>`:s}
                     ${k?a`<div id="diag-battery-row" class="kv-row">
                           <span>${e.t("dev_tools.battery")}</span>
-                          <strong>${F}</strong>
+                          <strong>${V}</strong>
                         </div>`:s}
                     ${Q?a`<div id="diag-ma-player-row" class="kv-row">
                           <span>${e.t("dev_tools.ma_builtin_link")}</span>
@@ -2290,7 +2290,7 @@ import{a as qt,b as Qn,c as N,d as H,e as ee,f as z,g as bt,h as li,i as ci,j as
                                 ${e.t("dev_tools.ma_unmatched")}
                               </span>`}
                         </div>`:s}
-                    ${m.map(V=>Pe(e,V))}`}
+                    ${m.map(F=>Pe(e,F))}`}
             </div>
             <div class="settings-list">
               ${i.latter_device_id||i.entry_id?H({id:"row-diagnostics",label:e.t("dev_tools.diagnostics_file_label"),description:e.t("dev_tools.diagnostics_file_desc"),control:a`<button
@@ -2310,13 +2310,13 @@ import{a as qt,b as Qn,c as N,d as H,e as ee,f as z,g as bt,h as li,i as ci,j as
             </div>
             ${oe?a`<details
                   class="sub-collapsible"
-                  @toggle=${V=>{rs(e,V.currentTarget.open,g)}}
+                  @toggle=${F=>{rs(e,F.currentTarget.open,g)}}
                 >
                   <summary>${e.t("card.developer_telemetry")}</summary>
                   <div class="card-content">
                     <div class="settings-list">
                       ${ye?ie(e,ye):s}
-                      ${z({id:"dev-telemetry-profiler",label:e.t("dev_tools.profiler_label"),description:e.t("dev_tools.profiler_desc"),disabled:g||!e.can("devices.operate")||e.entity.isDeviceActionPending("set_profiler_on")||e.entity.isDeviceActionPending("set_profiler_off"),checked:De,onChange:V=>{e.entity.runDeviceAction(V?"set_profiler_on":"set_profiler_off")}})}
+                      ${z({id:"dev-telemetry-profiler",label:e.t("dev_tools.profiler_label"),description:e.t("dev_tools.profiler_desc"),disabled:g||!e.can("devices.operate")||e.entity.isDeviceActionPending("set_profiler_on")||e.entity.isDeviceActionPending("set_profiler_off"),checked:De,onChange:F=>{e.entity.runDeviceAction(F?"set_profiler_on":"set_profiler_off")}})}
                       ${H({id:"row-refresh-telemetry",label:e.t("dev_tools.refresh_telemetry_label"),description:e.t("dev_tools.refresh_telemetry_desc"),control:a`<button
                           type="button"
                           id="btn-refresh-telemetry"
@@ -2326,14 +2326,14 @@ import{a as qt,b as Qn,c as N,d as H,e as ee,f as z,g as bt,h as li,i as ci,j as
                         >
                           ${e.t("action.refresh")}
                         </button>`})}
-                      ${p.map(V=>Pe(e,V))}
+                      ${p.map(F=>Pe(e,F))}
                     </div>
                     ${f.length||de.length?a`<div class="kv-list">
-                          ${f.map(V=>Pe(e,V))}
-                          ${de.map(V=>a`<div class="kv-row">
-                              <span>${V.label}</span>
+                          ${f.map(F=>Pe(e,F))}
+                          ${de.map(F=>a`<div class="kv-row">
+                              <span>${F.label}</span>
                               <strong>
-                                ${V.code?a`<code>${V.value}</code>`:V.value}
+                                ${F.code?a`<code>${F.value}</code>`:F.value}
                               </strong>
                             </div>`)}
                         </div>`:s}
@@ -2350,8 +2350,8 @@ import{a as qt,b as Qn,c as N,d as H,e as ee,f as z,g as bt,h as li,i as ci,j as
 
       <div class="column">
         ${l?s:a`${N({id:"card-device-security",title:e.t("card.perimeter_security"),subtitle:e.t("dev_tools.perimeter_subtitle"),contentClass:"settings-list",body:a`${ee({id:"cfg-security_pin_policy",label:e.tPrefLabel("security_pin_policy"),description:a`${e.t("dev_tools.pin_policy_desc_prefix")}
-                      <strong>${Re}</strong>.`,disabled:!Be,value:be,rawOptions:ge,onChange:V=>e.entity.stageDeviceSetting("security_pin_policy",V,"cfg-security_pin_policy")})}
-                  ${q?ee({id:"cfg-settings_access_policy",label:e.tPrefLabel("settings_access_policy",pe?.label),description:e.t("dev_system.settings_access_policy_desc"),disabled:!Be,value:Oe.includes(E)?E:Oe[0]||"Open",rawOptions:Oe.map(V=>({value:V,label:e.tPrefOption("settings_access_policy",V)})),onChange:V=>e.entity.stageDeviceSetting("settings_access_policy",V,"cfg-settings_access_policy")}):s}
+                      <strong>${Re}</strong>.`,disabled:!Be,value:be,rawOptions:ge,onChange:F=>e.entity.stageDeviceSetting("security_pin_policy",F,"cfg-security_pin_policy")})}
+                  ${q?ee({id:"cfg-settings_access_policy",label:e.tPrefLabel("settings_access_policy",pe?.label),description:e.t("dev_system.settings_access_policy_desc"),disabled:!Be,value:Oe.includes(E)?E:Oe[0]||"Open",rawOptions:Oe.map(F=>({value:F,label:e.tPrefOption("settings_access_policy",F)})),onChange:F=>e.entity.stageDeviceSetting("settings_access_policy",F,"cfg-settings_access_policy")}):s}
                   ${ue?a`<div id="dev-pin-missing-alert" class="alert alert-warning">
                         <div class="alert-body">
                           <span>${e.t("dev_system.pin_required_warning")}</span>
@@ -2375,7 +2375,7 @@ import{a as qt,b as Qn,c as N,d as H,e as ee,f as z,g as bt,h as li,i as ci,j as
                         aria-describedby=${ce?"dev-security-pin-error":s}
                         placeholder=${se?e.t("dev_tools.pin_placeholder_replace"):e.t("dev_tools.pin_placeholder_new")}
                         .value=${K(e.devicePinDraft)}
-                        @input=${V=>{e.fieldErrors["dev-security-pin-input"]&&e.clearFieldError("dev-security-pin-input"),e.devicePinDraft=V.currentTarget.value,e.host.requestUpdate()}}
+                        @input=${F=>{e.fieldErrors["dev-security-pin-input"]&&e.clearFieldError("dev-security-pin-input"),e.devicePinDraft=F.currentTarget.value,e.host.requestUpdate()}}
                       />
                       <button
                         type="button"
@@ -2455,7 +2455,7 @@ import{a as qt,b as Qn,c as N,d as H,e as ee,f as z,g as bt,h as li,i as ci,j as
               </button>`})}`})}
       </div>
     </div>
-  </section>`}var ds="https://slampton.github.io/esphome-latter-core/",ps="https://github.com/slampton/ha-latter/blob/main/docs/getting-started.md",Oa=30,us=120,Dt=new WeakMap,Ba=new WeakMap;function _s(e){let t=Ba.get(e);t&&(t.timer!==null&&(clearTimeout(t.timer),t.timer=null),t.committedQuery=e.discoveredBleSearch),e.cancelTransientTimer("discovered_ble_search")}function ms(e,t){let n=Ba.get(e);n||(n={timer:null,committedQuery:e.discoveredBleSearch},Ba.set(e,n)),e.discoveredBleSearch=t,Dt.delete(e),e.cancelTransientTimer("discovered_ble_search"),n.timer!==null&&(clearTimeout(n.timer),n.timer=null),n.timer=setTimeout(()=>{n.timer=null,n.committedQuery=e.discoveredBleSearch,e.cancelTransientTimer("discovered_ble_search"),e.host.isConnected!==!1&&e.host.requestUpdate()},us),e.registerTransientTimer("discovered_ble_search",()=>{_s(e)})}function vs(e,t){return(t.target_address||Ha(e,t)).toLowerCase()}function ao(e){return e.esphome_device_id||e.node_name||e.title}function Ha(e,t){return t.title||t.target_address||e.t("status.ble_tag")}function bs(e,t,n,o){let i=Ha(e,t),u=Ha(e,n),l=t.target_address||"",r=n.target_address||"";if(o==="rssi"){let b=t.rssi!==null&&t.rssi!==void 0,_=n.rssi!==null&&n.rssi!==void 0;if(b!==_)return b?-1:1;if(b&&_&&t.rssi!==n.rssi)return Number(n.rssi)-Number(t.rssi)}else if(o==="area"){let b=String(t.area_name||"").trim(),_=String(n.area_name||"").trim();if(!!b!=!!_)return b?-1:1;if(b&&_){let v=he(b,_,e.hass);if(v!==0)return v}}let g=he(i,u,e.hass);return g!==0?g:he(l,r,e.hass)}function no(e){let t=e.state,n=t?.discovered_latter_devices||[],o=t?.ignored_latter_devices||[],i=!!e.discoveredBlePaused,u=i&&Array.isArray(e.discoveredBleFrozenSnapshot)?e.discoveredBleFrozenSnapshot:t?.discovered_ble_devices||[],l=t?.device_groups||[],r=t?.catalog?.persons||[],g=new Map;for(let k of l)k&&k.id&&g.set(k.id,k.name||We(k.id.replace(/_/g," ")));let b=e.discoveredBleKindFilter||"all",_=e.discoveredBleSort||"name",v=Ba.get(e),m=v&&v.timer!==null?v.committedQuery:e.discoveredBleSearch;v&&v.timer===null&&(v.committedQuery=e.discoveredBleSearch);let p=(m||"").trim().toLowerCase(),f=u.filter(k=>b==="tracker"&&!k.is_tracker||b==="named"&&k.is_tracker?!1:p?[k.title,k.target_address,k.kind,k.area_name].filter(Boolean).join(" ").toLowerCase().includes(p):!0).toSorted((k,x)=>bs(e,k,x,_)),S=Dt.get(e)??Oa,d=f.slice(0,S),h=Math.max(0,f.length-d.length),$=e.discoveredLatterGroupDrafts,P=e.discoveredLatterPersonDrafts,D=e.discoveredBlePersonDrafts;return a`<section id="view-discovered_devices">
+  </section>`}var ds="https://slampton.github.io/esphome-latter-core/",ps="https://github.com/slampton/ha-latter/blob/main/docs/getting-started.md",Oa=30,us=120,Dt=new WeakMap,Ba=new WeakMap;function _s(e){let t=Ba.get(e);t&&(t.timer!==null&&(clearTimeout(t.timer),t.timer=null),t.committedQuery=e.discoveredBleSearch),e.cancelTransientTimer("discovered_ble_search")}function ms(e,t){let n=Ba.get(e);n||(n={timer:null,committedQuery:e.discoveredBleSearch},Ba.set(e,n)),e.discoveredBleSearch=t,Dt.delete(e),e.cancelTransientTimer("discovered_ble_search"),n.timer!==null&&(clearTimeout(n.timer),n.timer=null),n.timer=setTimeout(()=>{n.timer=null,n.committedQuery=e.discoveredBleSearch,e.cancelTransientTimer("discovered_ble_search"),e.host.isConnected!==!1&&e.host.requestUpdate()},us),e.registerTransientTimer("discovered_ble_search",()=>{_s(e)})}function vs(e,t){return(t.target_address||Ha(e,t)).toLowerCase()}function ao(e){return e.esphome_device_id||e.node_name||e.title}function Ha(e,t){return t.title||t.target_address||e.t("status.ble_tag")}function bs(e,t,n,o){let i=Ha(e,t),u=Ha(e,n),l=t.target_address||"",r=n.target_address||"";if(o==="rssi"){let b=t.rssi!==null&&t.rssi!==void 0,_=n.rssi!==null&&n.rssi!==void 0;if(b!==_)return b?-1:1;if(b&&_&&t.rssi!==n.rssi)return Number(n.rssi)-Number(t.rssi)}else if(o==="area"){let b=String(t.area_name||"").trim(),_=String(n.area_name||"").trim();if(!!b!=!!_)return b?-1:1;if(b&&_){let v=he(b,_,e.hass);if(v!==0)return v}}let g=he(i,u,e.hass);return g!==0?g:he(l,r,e.hass)}function no(e){let t=e.state,n=t?.discovered_latter_devices||[],o=t?.ignored_latter_devices||[],i=!!e.discoveredBlePaused,u=i&&Array.isArray(e.discoveredBleFrozenSnapshot)?e.discoveredBleFrozenSnapshot:t?.discovered_ble_devices||[],l=t?.device_groups||[],r=t?.catalog?.persons||[],g=new Map;for(let k of l)k&&k.id&&g.set(k.id,k.name||We(k.id.replace(/_/g," ")));let b=e.discoveredBleKindFilter||"all",_=e.discoveredBleSort||"name",v=Ba.get(e),m=v&&v.timer!==null?v.committedQuery:e.discoveredBleSearch;v&&v.timer===null&&(v.committedQuery=e.discoveredBleSearch);let p=(m||"").trim().toLowerCase(),f=u.filter(k=>b==="tracker"&&!k.is_tracker||b==="named"&&k.is_tracker?!1:p?[k.title,k.target_address,k.kind,k.area_name].filter(Boolean).join(" ").toLowerCase().includes(p):!0).toSorted((k,D)=>bs(e,k,D,_)),w=Dt.get(e)??Oa,d=f.slice(0,w),h=Math.max(0,f.length-d.length),$=e.discoveredLatterGroupDrafts,P=e.discoveredLatterPersonDrafts,R=e.discoveredBlePersonDrafts;return a`<section id="view-discovered_devices">
     ${N({id:"card-discovered-latter",handoffActive:e.isHandoffTarget("card-discovered-latter"),title:e.t("discovered.latter_devices"),headerActions:a`<button
         type="button"
         @click=${()=>e.openHaPage("/config/integrations/integration/latter")}
@@ -2463,47 +2463,47 @@ import{a as qt,b as Qn,c as N,d as H,e as ee,f as z,g as bt,h as li,i as ci,j as
       >
         ${e.t("action.open_integration")}
       </button>`,contentClass:"stack",body:a`<div id="latter-adopt-table-box" class="settings-list">
-          ${n.length?Se(n,k=>ao(k),k=>{let x=k.title||k.node_name||e.t("discovered.default_latter_title"),M=g.get(k.default_group)||We((k.default_group||"custom").replace(/_/g," ")),c=[k.model_label||e.t("discovered.default_latter_model")];k.node_name&&c.push(e.t("discovered.meta_node",{node:k.node_name})),k.area_name&&c.push(e.t("discovered.meta_area",{area:k.area_name}));let w=$.get(k.esphome_device_id)||"auto",I=P.get(k.esphome_device_id)||"",F=e.isCommandPending(`adopt_latter:${k.esphome_device_id}`)||e.isCommandPending(`ignore_latter:${k.esphome_device_id}`);return H({descId:`disc-latter-desc-${k.esphome_device_id}`,label:x,description:c.join(" \u2022 "),control:a`<select
-                        aria-label=${e.t("discovered.group_select_aria",{title:x})}
-                        .value=${T(w)}
-                        @change=${C=>{$.set(k.esphome_device_id,C.currentTarget.value||"auto"),e.host.requestUpdate()}}
+          ${n.length?Se(n,k=>ao(k),k=>{let D=k.title||k.node_name||e.t("discovered.default_latter_title"),c=!!(k.default_group&&k.default_group!=="custom")?e.t("discovered.auto_group_option",{group:g.get(k.default_group)||We(k.default_group.replace(/_/g," "))}):e.t("discovered.auto_group_pending"),S=[k.model_label||e.t("discovered.default_latter_model")];k.node_name&&S.push(e.t("discovered.meta_node",{node:k.node_name})),k.area_name&&S.push(e.t("discovered.meta_area",{area:k.area_name}));let A=$.get(k.esphome_device_id)||"auto",V=P.get(k.esphome_device_id)||"",T=e.isCommandPending(`adopt_latter:${k.esphome_device_id}`)||e.isCommandPending(`ignore_latter:${k.esphome_device_id}`);return H({descId:`disc-latter-desc-${k.esphome_device_id}`,label:D,description:S.join(" \u2022 "),control:a`<select
+                        aria-label=${e.t("discovered.group_select_aria",{title:D})}
+                        .value=${C(A)}
+                        @change=${x=>{$.set(k.esphome_device_id,x.currentTarget.value||"auto"),e.host.requestUpdate()}}
                       >
-                        <option value="auto" .selected=${T(w==="auto")}>
-                          ${e.t("discovered.group_prefix",{name:e.t("discovered.auto_group_option",{group:M})})}
+                        <option value="auto" .selected=${C(A==="auto")}>
+                          ${e.t("discovered.group_prefix",{name:c})}
                         </option>
-                        <option value="custom" .selected=${T(w==="custom")}>
+                        <option value="custom" .selected=${C(A==="custom")}>
                           ${e.t("discovered.group_prefix",{name:e.t("common.custom")})}
                         </option>
-                        ${l.map(C=>a`<option value=${C.id} .selected=${T(w===C.id)}>
-                              ${e.t("discovered.group_prefix",{name:C.name})}
+                        ${l.map(x=>a`<option value=${x.id} .selected=${C(A===x.id)}>
+                              ${e.t("discovered.group_prefix",{name:x.name})}
                             </option>`)}
                       </select>
                       <select
-                        aria-label=${e.t("discovered.person_select_aria",{title:x})}
-                        .value=${T(I)}
-                        @change=${C=>{P.set(k.esphome_device_id,C.currentTarget.value||""),e.host.requestUpdate()}}
+                        aria-label=${e.t("discovered.person_select_aria",{title:D})}
+                        .value=${C(V)}
+                        @change=${x=>{P.set(k.esphome_device_id,x.currentTarget.value||""),e.host.requestUpdate()}}
                       >
-                        <option value="" .selected=${T(!I)}>
+                        <option value="" .selected=${C(!V)}>
                           ${e.t("common.no_person")}
                         </option>
-                        ${r.map(C=>a`<option value=${C.id} .selected=${T(I===C.id)}>
-                              ${e.t("discovered.person_prefix",{name:C.name})}
+                        ${r.map(x=>a`<option value=${x.id} .selected=${C(V===x.id)}>
+                              ${e.t("discovered.person_prefix",{name:x.name})}
                             </option>`)}
                       </select>
                       <button
                         type="button"
-                        ?disabled=${F}
-                        aria-label=${e.t("discovered.adopt_aria",{title:x})}
-                        @click=${()=>{e.tools.adoptLatterDevice(k.esphome_device_id,x,$.get(k.esphome_device_id)||"auto",P.get(k.esphome_device_id)||"")}}
+                        ?disabled=${T}
+                        aria-label=${e.t("discovered.adopt_aria",{title:D})}
+                        @click=${()=>{e.tools.adoptLatterDevice(k.esphome_device_id,D,$.get(k.esphome_device_id)||"auto",P.get(k.esphome_device_id)||"")}}
                         class="btn btn-secondary btn-compact"
                       >
                         ${e.t("action.adopt")}
                       </button>
                       <button
                         type="button"
-                        ?disabled=${F}
-                        aria-label=${e.t("discovered.ignore_aria",{title:x})}
-                        @click=${()=>{e.tools.ignoreDiscoveredDevice(k.esphome_device_id,x)}}
+                        ?disabled=${T}
+                        aria-label=${e.t("discovered.ignore_aria",{title:D})}
+                        @click=${()=>{e.tools.ignoreDiscoveredDevice(k.esphome_device_id,D)}}
                         class="btn btn-text btn-compact"
                       >
                         ${e.t("action.ignore")}
@@ -2533,22 +2533,22 @@ import{a as qt,b as Qn,c as N,d as H,e as ee,f as z,g as bt,h as li,i as ci,j as
               id="discovered-ignored-drawer"
               class="sub-collapsible summary-row"
               ?open=${e.discoveredIgnoredOpen}
-              @toggle=${k=>{let x=k.currentTarget.open;e.discoveredIgnoredOpen!==x&&(e.discoveredIgnoredOpen=x,e.host.requestUpdate())}}
+              @toggle=${k=>{let D=k.currentTarget.open;e.discoveredIgnoredOpen!==D&&(e.discoveredIgnoredOpen=D,e.host.requestUpdate())}}
             >
               <summary>
                 <span class="row-label">
-                  ${e.t("discovered.ignored_count",{count:A(o.length,e.hass,0)})}
+                  ${e.t("discovered.ignored_count",{count:I(o.length,e.hass,0)})}
                 </span>
                 <span class="summary-row-end">
                   <span class="summary-chevron" aria-hidden="true">▾</span>
                 </span>
               </summary>
               ${e.discoveredIgnoredOpen?a`<div class="card-content settings-list">
-                    ${Se(o,k=>`ignored::${ao(k)}`,k=>{let x=k.title||k.node_name||e.t("discovered.default_latter_title"),M=[k.model_label||e.t("discovered.default_latter_model")];return k.node_name&&M.push(e.t("discovered.meta_node",{node:k.node_name})),k.area_name&&M.push(e.t("discovered.meta_area",{area:k.area_name})),H({descId:`disc-ignored-desc-${k.esphome_device_id}`,label:x,description:M.join(" \u2022 "),control:a`<button
+                    ${Se(o,k=>`ignored::${ao(k)}`,k=>{let D=k.title||k.node_name||e.t("discovered.default_latter_title"),M=[k.model_label||e.t("discovered.default_latter_model")];return k.node_name&&M.push(e.t("discovered.meta_node",{node:k.node_name})),k.area_name&&M.push(e.t("discovered.meta_area",{area:k.area_name})),H({descId:`disc-ignored-desc-${k.esphome_device_id}`,label:D,description:M.join(" \u2022 "),control:a`<button
                             type="button"
                             ?disabled=${e.isCommandPending(`unignore_latter:${k.esphome_device_id}`)}
-                            aria-label=${e.t("discovered.restore_aria",{title:x})}
-                            @click=${()=>{e.tools.unignoreDiscoveredDevice(k.esphome_device_id,x)}}
+                            aria-label=${e.t("discovered.restore_aria",{title:D})}
+                            @click=${()=>{e.tools.unignoreDiscoveredDevice(k.esphome_device_id,D)}}
                             class="btn btn-secondary btn-compact"
                           >
                             ${e.t("action.unignore")}
@@ -2569,32 +2569,32 @@ import{a as qt,b as Qn,c as N,d as H,e as ee,f as z,g as bt,h as li,i as ci,j as
         <select
           id="discovered-ble-filter"
           aria-label=${e.t("discovered.filter_ble_aria")}
-          .value=${T(b)}
-          @change=${k=>{let x=k.currentTarget.value;e.discoveredBleKindFilter=x==="tracker"||x==="named"?x:"all",Dt.delete(e),e.host.requestUpdate()}}
+          .value=${C(b)}
+          @change=${k=>{let D=k.currentTarget.value;e.discoveredBleKindFilter=D==="tracker"||D==="named"?D:"all",Dt.delete(e),e.host.requestUpdate()}}
         >
-          <option value="all" .selected=${T(b==="all")}>
+          <option value="all" .selected=${C(b==="all")}>
             ${e.t("discovered.all_ble")}
           </option>
-          <option value="tracker" .selected=${T(b==="tracker")}>
+          <option value="tracker" .selected=${C(b==="tracker")}>
             ${e.t("discovered.phones_trackers")}
           </option>
-          <option value="named" .selected=${T(b==="named")}>
+          <option value="named" .selected=${C(b==="named")}>
             ${e.t("discovered.named_ble")}
           </option>
         </select>
         <select
           id="discovered-ble-sort"
           aria-label=${e.t("discovered.sort_ble_aria")}
-          .value=${T(_)}
-          @change=${k=>{let x=k.currentTarget.value;e.discoveredBleSort=x==="rssi"||x==="area"?x:"name",Dt.delete(e),e.host.requestUpdate()}}
+          .value=${C(_)}
+          @change=${k=>{let D=k.currentTarget.value;e.discoveredBleSort=D==="rssi"||D==="area"?D:"name",Dt.delete(e),e.host.requestUpdate()}}
         >
-          <option value="name" .selected=${T(_==="name")}>
+          <option value="name" .selected=${C(_==="name")}>
             ${e.t("discovered.sort_name")}
           </option>
-          <option value="rssi" .selected=${T(_==="rssi")}>
+          <option value="rssi" .selected=${C(_==="rssi")}>
             ${e.t("discovered.sort_rssi")}
           </option>
-          <option value="area" .selected=${T(_==="area")}>
+          <option value="area" .selected=${C(_==="area")}>
             ${e.t("discovered.sort_area")}
           </option>
         </select>
@@ -2615,17 +2615,17 @@ import{a as qt,b as Qn,c as N,d as H,e as ee,f as z,g as bt,h as li,i as ci,j as
           ${e.t("action.add_ble_tag")}
         </button>`,contentClass:"settings-list",body:a`<div id="ble-adopt-table-box" class="settings-list">
         ${i?a`<p class="help-text">
-              ${e.t("discovered.paused_hint",{count:A(f.length,e.hass,0)})}
+              ${e.t("discovered.paused_hint",{count:I(f.length,e.hass,0)})}
             </p>`:s}
-        ${d.length?a`${Se(d,k=>vs(e,k),(k,x)=>{let M=Ha(e,k),c=k.target_address||"",w=(c||M).toLowerCase(),I=D.get(w)||"",F=k.kind||e.t("discovered.default_ble_kind"),C=!!c&&!F.toLowerCase().includes(c.toLowerCase()),R=[F,...C?[c]:[]];return k.rssi!==null&&k.rssi!==void 0&&R.push(`${A(k.rssi,e.hass,0)} dBm`),k.area_name&&R.push(e.t("discovered.meta_nearest_area",{area:k.area_name})),H({descId:`disc-ble-desc-${x}-${w.replace(/[^a-z0-9]+/g,"-").slice(0,24)}`,label:M,description:R.join(" \u2022 "),control:a`<select
+        ${d.length?a`${Se(d,k=>vs(e,k),(k,D)=>{let M=Ha(e,k),c=k.target_address||"",S=(c||M).toLowerCase(),A=R.get(S)||"",V=k.kind||e.t("discovered.default_ble_kind"),T=!!c&&!V.toLowerCase().includes(c.toLowerCase()),x=[V,...T?[c]:[]];return k.rssi!==null&&k.rssi!==void 0&&x.push(`${I(k.rssi,e.hass,0)} dBm`),k.area_name&&x.push(e.t("discovered.meta_nearest_area",{area:k.area_name})),H({descId:`disc-ble-desc-${D}-${S.replace(/[^a-z0-9]+/g,"-").slice(0,24)}`,label:M,description:x.join(" \u2022 "),control:a`<select
                         aria-label=${e.t("discovered.person_select_aria",{title:M})}
-                        .value=${T(I)}
-                        @change=${L=>{D.set(w,L.currentTarget.value||""),e.host.requestUpdate()}}
+                        .value=${C(A)}
+                        @change=${L=>{R.set(S,L.currentTarget.value||""),e.host.requestUpdate()}}
                       >
-                        <option value="" .selected=${T(!I)}>
+                        <option value="" .selected=${C(!A)}>
                           ${e.t("common.no_person")}
                         </option>
-                        ${r.map(L=>a`<option value=${L.id} .selected=${T(I===L.id)}>
+                        ${r.map(L=>a`<option value=${L.id} .selected=${C(A===L.id)}>
                               ${e.t("discovered.person_prefix",{name:L.name})}
                             </option>`)}
                       </select>
@@ -2633,24 +2633,24 @@ import{a as qt,b as Qn,c as N,d as H,e as ee,f as z,g as bt,h as li,i as ci,j as
                         type="button"
                         ?disabled=${e.isCommandPending(`adopt_ble:${c.trim().toLowerCase()}`)}
                         aria-label=${e.t("discovered.adopt_aria",{title:M})}
-                        @click=${()=>{e.tools.quickAdoptBleCandidate(M,c,D.get(w)||"")}}
+                        @click=${()=>{e.tools.quickAdoptBleCandidate(M,c,R.get(S)||"")}}
                         class="btn btn-secondary btn-compact"
                       >
                         ${e.t("action.adopt")}
                       </button>`})})}
               ${f.length>Oa?a`<div class="input-action-row">
                     <span class="row-description">
-                      ${e.t("photos.page_status",{start:A(1,e.hass,0),end:A(d.length,e.hass,0),total:A(f.length,e.hass,0)})}
+                      ${e.t("photos.page_status",{start:I(1,e.hass,0),end:I(d.length,e.hass,0),total:I(f.length,e.hass,0)})}
                     </span>
                     ${h>0?a`<button
                           type="button"
                           id="btn-discovered-ble-show-more"
-                          @click=${()=>{Dt.set(e,S+Oa),e.host.requestUpdate()}}
+                          @click=${()=>{Dt.set(e,w+Oa),e.host.requestUpdate()}}
                           class="btn btn-secondary btn-compact"
                         >
-                          ${e.t("discovered.show_more",{more:A(h,e.hass,0)})}
+                          ${e.t("discovered.show_more",{more:I(h,e.hass,0)})}
                         </button>`:s}
-                    ${S>Oa?a`<button
+                    ${w>Oa?a`<button
                           type="button"
                           id="btn-discovered-ble-show-fewer"
                           @click=${()=>{Dt.delete(e),e.host.requestUpdate()}}
@@ -2662,14 +2662,14 @@ import{a as qt,b as Qn,c as N,d as H,e as ee,f as z,g as bt,h as li,i as ci,j as
               ${u.length?e.t("discovered.empty_ble_filtered"):e.t("discovered.empty_ble_none")}
             </p>`}
       </div>`})}
-  </section>`}function ea(e){return e.status_code||"offline"}function io(e){return e==="update"?1:e==="offline"||e==="away"||e==="scanning"?2:3}function gs(e,t,n){switch(n){case"online":return e.t("status.online");case"update":return e.t("status.update");case"away":return e.t("status.away");case"scanning":return e.t("status.scanning");case"offline":return t.status_label&&t.status_label.toLowerCase()==="sleeping"?e.t("status.sleeping"):e.t("status.offline");default:return t.status_label||e.t("common.unknown")}}function oo(e){let t=e.state?.system_devices||[],n=e.state?.device_groups||[],o=e.deviceCategoryFilter||"all",i=t.some(d=>d.kind==="ble_tag"&&d.ble_category==="phone"),u=t.some(d=>d.kind==="ble_tag"&&d.ble_category!=="phone"),l=t.some(d=>!!d.assigned_person),r=t.some(d=>ea(d)==="update"),g=t.some(d=>d.kind!=="ble_tag"&&(!d.device_group||d.device_group==="custom")),b={id:"all",label:e.t("devices.all")},_=[b,{id:"online",label:e.t("devices.online")},{id:"roaming",label:e.t("devices.roaming")},{id:"stationary",label:e.t("devices.stationary")}];o==="native"&&_.push({id:"native",label:e.t("devices.latter_displays")}),o==="ble_tracked"&&_.push({id:"ble_tracked",label:e.t("devices.ble_tracked")}),(i||o==="phone")&&_.push({id:"phone",label:e.t("devices.phones")}),(u||o==="ble_tag")&&_.push({id:"ble_tag",label:e.t("devices.ble_tags")}),(l||o==="assigned_person")&&_.push({id:"assigned_person",label:e.t("devices.assigned_person")}),(r||o==="updates")&&_.push({id:"updates",label:e.t("devices.updates_available")});for(let d of n){if(!d||!d.id||d.id==="custom")continue;let h=`group:${d.id}`;(t.some(P=>P.kind!=="ble_tag"&&P.device_group===d.id)||o===h)&&_.push({id:h,label:e.t("devices.group_prefix",{name:We(d.name)})})}(g||o==="group:custom")&&_.push({id:"group:custom",label:e.t("devices.group_prefix",{name:e.t("common.custom")})});let v=_.find(d=>d.id===o)??b,m=v.id,p=v.label,S=t.filter(d=>{let h=d.kind==="ble_tag",$=h||!!d.is_roaming;return m==="online"?!!d.is_online:m==="native"?!!d.is_latter_native:m==="ble_tracked"?!!d.ble_tracked:m==="assigned_person"?!!d.assigned_person:m==="roaming"?$:m==="stationary"?!$:m==="phone"?h&&d.ble_category==="phone":m==="ble_tag"?h&&d.ble_category!=="phone":m==="updates"?ea(d)==="update":m==="group:custom"?!h&&(!d.device_group||d.device_group==="custom"):m.startsWith("group:")?!h&&d.device_group===m.slice(6):!0}).toSorted((d,h)=>{let $=0;return e.deviceSortField==="status"?($=io(ea(d))-io(ea(h)),$===0&&($=he(d.title||"",h.title||"",e.hass))):e.deviceSortField==="model"?$=he(d.model_label||"",h.model_label||"",e.hass):e.deviceSortField==="area"?$=he(d.area_label||"",h.area_label||"",e.hass):e.deviceSortField==="group"?$=he(d.device_group_name||"",h.device_group_name||"",e.hass):$=he(d.title||"",h.title||"",e.hass),e.deviceSortAsc?$:-$});return a`<section id="view-select_device_prompt">
+  </section>`}function ea(e){return e.status_code||"offline"}function io(e){return e==="update"?1:e==="offline"||e==="away"||e==="scanning"?2:3}function gs(e,t,n){switch(n){case"online":return e.t("status.online");case"update":return e.t("status.update");case"away":return e.t("status.away");case"scanning":return e.t("status.scanning");case"offline":return t.status_label&&t.status_label.toLowerCase()==="sleeping"?e.t("status.sleeping"):e.t("status.offline");default:return t.status_label||e.t("common.unknown")}}function oo(e){let t=e.state?.system_devices||[],n=e.state?.device_groups||[],o=e.deviceCategoryFilter||"all",i=t.some(d=>d.kind==="ble_tag"&&d.ble_category==="phone"),u=t.some(d=>d.kind==="ble_tag"&&d.ble_category!=="phone"),l=t.some(d=>!!d.assigned_person),r=t.some(d=>ea(d)==="update"),g=t.some(d=>d.kind!=="ble_tag"&&(!d.device_group||d.device_group==="custom")),b={id:"all",label:e.t("devices.all")},_=[b,{id:"online",label:e.t("devices.online")},{id:"roaming",label:e.t("devices.roaming")},{id:"stationary",label:e.t("devices.stationary")}];o==="native"&&_.push({id:"native",label:e.t("devices.latter_displays")}),o==="ble_tracked"&&_.push({id:"ble_tracked",label:e.t("devices.ble_tracked")}),(i||o==="phone")&&_.push({id:"phone",label:e.t("devices.phones")}),(u||o==="ble_tag")&&_.push({id:"ble_tag",label:e.t("devices.ble_tags")}),(l||o==="assigned_person")&&_.push({id:"assigned_person",label:e.t("devices.assigned_person")}),(r||o==="updates")&&_.push({id:"updates",label:e.t("devices.updates_available")});for(let d of n){if(!d||!d.id||d.id==="custom")continue;let h=`group:${d.id}`;(t.some(P=>P.kind!=="ble_tag"&&P.device_group===d.id)||o===h)&&_.push({id:h,label:e.t("devices.group_prefix",{name:We(d.name)})})}(g||o==="group:custom")&&_.push({id:"group:custom",label:e.t("devices.group_prefix",{name:e.t("common.custom")})});let v=_.find(d=>d.id===o)??b,m=v.id,p=v.label,w=t.filter(d=>{let h=d.kind==="ble_tag",$=h||!!d.is_roaming;return m==="online"?!!d.is_online:m==="native"?!!d.is_latter_native:m==="ble_tracked"?!!d.ble_tracked:m==="assigned_person"?!!d.assigned_person:m==="roaming"?$:m==="stationary"?!$:m==="phone"?h&&d.ble_category==="phone":m==="ble_tag"?h&&d.ble_category!=="phone":m==="updates"?ea(d)==="update":m==="group:custom"?!h&&(!d.device_group||d.device_group==="custom"):m.startsWith("group:")?!h&&d.device_group===m.slice(6):!0}).toSorted((d,h)=>{let $=0;return e.deviceSortField==="status"?($=io(ea(d))-io(ea(h)),$===0&&($=he(d.title||"",h.title||"",e.hass))):e.deviceSortField==="model"?$=he(d.model_label||"",h.model_label||"",e.hass):e.deviceSortField==="area"?$=he(d.area_label||"",h.area_label||"",e.hass):e.deviceSortField==="group"?$=he(d.device_group_name||"",h.device_group_name||"",e.hass):$=he(d.title||"",h.title||"",e.hass),e.deviceSortAsc?$:-$});return a`<section id="view-select_device_prompt">
     ${N({title:p,headerActions:t.length?a`<select
             id="device-category-filter"
             aria-label=${e.t("devices.filter_aria")}
-            .value=${T(m)}
+            .value=${C(m)}
             @change=${d=>{e.deviceCategoryFilter=d.currentTarget.value||"all",e.host.requestUpdate()}}
           >
-            ${_.map(d=>a`<option value=${d.id} .selected=${T(d.id===m)}>${d.label}</option>`)}
+            ${_.map(d=>a`<option value=${d.id} .selected=${C(d.id===m)}>${d.label}</option>`)}
           </select>`:s,footerActions:t.length?s:a`<button
               type="button"
               @click=${()=>e.openDiscoveredDevices()}
@@ -2690,7 +2690,7 @@ import{a as qt,b as Qn,c as N,d as H,e as ee,f as z,g as bt,h as li,i as ci,j as
               class="btn btn-text"
             >
               ${e.t("devices.open_area_presence")}
-            </button>`,body:S.length?a`<div
+            </button>`,body:w.length?a`<div
             class="table-wrap"
             tabindex="0"
             role="region"
@@ -2713,13 +2713,13 @@ import{a as qt,b as Qn,c as N,d as H,e as ee,f as z,g as bt,h as li,i as ci,j as
                 </tr>
               </thead>
               <tbody>
-                ${Se(S,d=>d.subentry_id,d=>{let h=ea(d),$=gs(e,d,h),P=h==="update"?"update":h==="online"?"online":"",D=d.kind==="ble_tag"?d.ble_category==="phone"?e.t("devices.group_phone"):e.t("devices.group_ble_tag"):d.device_group==="custom"?e.t("common.custom"):d.device_group_name||e.t("common.unknown"),k=`/latter/devices/${encodeURIComponent(d.subentry_id)}`;return a`<tr @click=${c=>{if(!(c.defaultPrevented||c.button!==0||c.shiftKey||c.altKey||c.target?.closest?.("a, button, input, select"))&&!(typeof globalThis.getSelection=="function"&&String(globalThis.getSelection()?.toString()||"").trim()!=="")){if(c.metaKey||c.ctrlKey){globalThis.open?.(k,"_blank","noopener,noreferrer");return}e.switchSystemDevice(d.subentry_id)}}}>
+                ${Se(w,d=>d.subentry_id,d=>{let h=ea(d),$=gs(e,d,h),P=h==="update"?"update":h==="online"?"online":"",R=d.kind==="ble_tag"?d.ble_category==="phone"?e.t("devices.group_phone"):e.t("devices.group_ble_tag"):d.device_group==="custom"?e.t("common.custom"):d.device_group_name||e.t("common.unknown"),k=`/latter/devices/${encodeURIComponent(d.subentry_id)}`;return a`<tr @click=${c=>{if(!(c.defaultPrevented||c.button!==0||c.shiftKey||c.altKey||c.target?.closest?.("a, button, input, select"))&&!(typeof globalThis.getSelection=="function"&&String(globalThis.getSelection()?.toString()||"").trim()!=="")){if(c.metaKey||c.ctrlKey){globalThis.open?.(k,"_blank","noopener,noreferrer");return}e.switchSystemDevice(d.subentry_id)}}}>
                       <th scope="row" class="col-name">
                         <a href=${k} @click=${c=>{c.defaultPrevented||c.button!==0||c.metaKey||c.ctrlKey||c.shiftKey||c.altKey||(c.preventDefault(),c.stopPropagation(),e.switchSystemDevice(d.subentry_id))}}>${d.title}</a>
                       </th>
                       <td>${d.model_label||e.t("common.unknown")}</td>
                       <td>${d.area_label||e.t("common.unknown")}</td>
-                      <td>${D}</td>
+                      <td>${R}</td>
                       <td><span class="status-dot ${P}" aria-hidden="true"></span>${$}</td>
                       <td class="col-open"><span aria-hidden="true" class="col-open-chevron">›</span></td>
                     </tr>`})}
@@ -2729,25 +2729,25 @@ import{a as qt,b as Qn,c as N,d as H,e as ee,f as z,g as bt,h as li,i as ci,j as
               <strong>${e.t("devices.empty_zero_title")}</strong>
               <p class="empty-state">${e.t("devices.empty_zero_body")}</p>
             </div>`})}
-  </section>`}var so=[{id:"display",labelKey:"batch.cat_display"},{id:"interface",labelKey:"batch.cat_interface"},{id:"audio",labelKey:"batch.cat_audio"},{id:"power",labelKey:"batch.cat_power"},{id:"presence",labelKey:"batch.cat_presence"},{id:"system",labelKey:"batch.cat_system"}],hs={brightness:"batch.sub_brightness",screensaver:"batch.sub_screensaver",colors_wallpapers:"batch.sub_colors_wallpapers",voice_visuals:"batch.sub_voice_visuals",home_screen:"batch.sub_home_screen",clock_time:"batch.sub_clock_time",calendar:"batch.sub_calendar",music:"batch.sub_music",cameras:"batch.sub_cameras",weather_sky:"batch.sub_weather_sky",apps_launchers:"batch.sub_apps_launchers",voice_assistant:"batch.sub_voice_assistant",wake_word_sensitivity:"batch.sub_wake_word_sensitivity",sound_playback:"batch.sub_sound_playback",sleep_wake:"batch.sub_sleep_wake",dnd_notifications:"batch.sub_dnd_notifications",bedtime:"batch.sub_bedtime",area_tracking:"batch.sub_area_tracking",security:"batch.sub_security"};function ro(e,t,n){let o=t.pref_key||"",i=fa[o];if(!i||e.batchDraft.has(o))return!0;let u=n.find(r=>r.pref_key===i.sensKey);if(!u)return!1;let l=e.groups.getEffectiveBatchValue(u);return l.staged||!l.mixed?l.value==="Custom":e.groups.filteredControlTargets(u).some(r=>String(r.state)==="Custom")}function lo(e,t,n,o){if(t==="wallpaper_cycle_minutes"||t==="screensaver_cycle_minutes"){let l=Number(n);if(Number.isFinite(l))return Cn(r=>e.t(r),l,o[n]||e.t("dev_display.rot_custom_minutes",{minutes:A(l,e.hass,0)}))}if(t==="device_remote_group"){if(n==="area_auto"||n==="")return e.t("groups.remote_match_area");if(n==="all")return e.t("groups.remote_all_system");if(n.startsWith("group:")){let l=n.slice(6),r=(e.state?.system_config?.remote_groups||[]).find(g=>g.id===l);return r?e.t("groups.remote_group_prefix",{name:r.name}):o[n]||e.t("dialogs.remote_missing_group",{id:l})}}let i=t?e.tPrefOption(t,n):n,u=i!==n?i:o[n]||i;return t?Sa(t,n,u):u}function fs(e,t,n){let o=e.groups.filteredControlTargets(t);if(!o.length)return s;let i=t.pref_key||"";if(i in fa&&!ro(e,t,n))return s;let u=e.groups.getEffectiveBatchValue(t),{value:l,mixed:r,staged:g}=u,b=i==="day_brightness"||i==="night_brightness"?n.find(D=>D.pref_key==="auto_brightness_mode"):void 0,_=b?e.groups.getEffectiveBatchValue(b):null,v=!!(_&&(_.staged||!_.mixed)&&_.value==="Ambient Light"),m=v&&i==="day_brightness"?e.t("dev_display.bright_brightness_label"):v&&i==="night_brightness"?e.t("dev_display.dark_brightness_label"):i?e.tPrefLabel(i,We(t.name)):We(t.name),p=We(t.section_title||t.section),f=o.length===1?e.t("batch.row_meta_one",{section:p}):e.t("batch.row_meta_many",{section:p,count:A(o.length,e.hass,0)}),S=i==="screensaver_brightness"?` \u2022 ${e.t("batch.screensaver_auto_brightness_hint")}`:"",d=r?`${f}${S} \u2022 ${e.t("batch.mixed_hint")}`:`${f}${S}`,h=t.option_labels||{},$=g?a`<span class="chip chip-primary">${e.t("batch.staged_badge")}</span>`:r?a`<span class="chip chip-warning">${e.t("batch.mixed_badge")}</span>`:s,P;if(t.domain==="select"&&(i==="wallpaper_source"||i==="screensaver_photo_source")){let D=i==="screensaver_photo_source",k=new Set,x=[{id:"__off__",name:h[""]||e.t("groups.pool_off")}];for(let w of t.options||[])!w||k.has(w)||(k.add(w),x.push({id:w,name:lo(e,i,w,h)}));if(l&&!k.has(l)){k.add(l);let w=e.photoKnownMetaCache.get(l);x.push({id:l,name:w?.name||l})}let M=r&&!g?"":l||"__off__",c=e.can("groups.write");P=a`<div class="input-action-row">
+  </section>`}var so=[{id:"display",labelKey:"batch.cat_display"},{id:"interface",labelKey:"batch.cat_interface"},{id:"audio",labelKey:"batch.cat_audio"},{id:"power",labelKey:"batch.cat_power"},{id:"presence",labelKey:"batch.cat_presence"},{id:"system",labelKey:"batch.cat_system"}],hs={brightness:"batch.sub_brightness",screensaver:"batch.sub_screensaver",colors_wallpapers:"batch.sub_colors_wallpapers",voice_visuals:"batch.sub_voice_visuals",home_screen:"batch.sub_home_screen",clock_time:"batch.sub_clock_time",calendar:"batch.sub_calendar",music:"batch.sub_music",cameras:"batch.sub_cameras",weather_sky:"batch.sub_weather_sky",apps_launchers:"batch.sub_apps_launchers",voice_assistant:"batch.sub_voice_assistant",wake_word_sensitivity:"batch.sub_wake_word_sensitivity",sound_playback:"batch.sub_sound_playback",sleep_wake:"batch.sub_sleep_wake",dnd_notifications:"batch.sub_dnd_notifications",bedtime:"batch.sub_bedtime",area_tracking:"batch.sub_area_tracking",security:"batch.sub_security"};function ro(e,t,n){let o=t.pref_key||"",i=fa[o];if(!i||e.batchDraft.has(o))return!0;let u=n.find(r=>r.pref_key===i.sensKey);if(!u)return!1;let l=e.groups.getEffectiveBatchValue(u);return l.staged||!l.mixed?l.value==="Custom":e.groups.filteredControlTargets(u).some(r=>String(r.state)==="Custom")}function lo(e,t,n,o){if(t==="wallpaper_cycle_minutes"||t==="screensaver_cycle_minutes"){let l=Number(n);if(Number.isFinite(l))return Cn(r=>e.t(r),l,o[n]||e.t("dev_display.rot_custom_minutes",{minutes:I(l,e.hass,0)}))}if(t==="device_remote_group"){if(n==="area_auto"||n==="")return e.t("groups.remote_match_area");if(n==="all")return e.t("groups.remote_all_system");if(n.startsWith("group:")){let l=n.slice(6),r=(e.state?.system_config?.remote_groups||[]).find(g=>g.id===l);return r?e.t("groups.remote_group_prefix",{name:r.name}):o[n]||e.t("dialogs.remote_missing_group",{id:l})}}let i=t?e.tPrefOption(t,n):n,u=i!==n?i:o[n]||i;return t?Sa(t,n,u):u}function fs(e,t,n){let o=e.groups.filteredControlTargets(t);if(!o.length)return s;let i=t.pref_key||"";if(i in fa&&!ro(e,t,n))return s;let u=e.groups.getEffectiveBatchValue(t),{value:l,mixed:r,staged:g}=u,b=i==="day_brightness"||i==="night_brightness"?n.find(R=>R.pref_key==="auto_brightness_mode"):void 0,_=b?e.groups.getEffectiveBatchValue(b):null,v=!!(_&&(_.staged||!_.mixed)&&_.value==="Ambient Light"),m=v&&i==="day_brightness"?e.t("dev_display.bright_brightness_label"):v&&i==="night_brightness"?e.t("dev_display.dark_brightness_label"):i?e.tPrefLabel(i,We(t.name)):We(t.name),p=We(t.section_title||t.section),f=o.length===1?e.t("batch.row_meta_one",{section:p}):e.t("batch.row_meta_many",{section:p,count:I(o.length,e.hass,0)}),w=i==="screensaver_brightness"?` \u2022 ${e.t("batch.screensaver_auto_brightness_hint")}`:"",d=r?`${f}${w} \u2022 ${e.t("batch.mixed_hint")}`:`${f}${w}`,h=t.option_labels||{},$=g?a`<span class="chip chip-primary">${e.t("batch.staged_badge")}</span>`:r?a`<span class="chip chip-warning">${e.t("batch.mixed_badge")}</span>`:s,P;if(t.domain==="select"&&(i==="wallpaper_source"||i==="screensaver_photo_source")){let R=i==="screensaver_photo_source",k=new Set,D=[{id:"__off__",name:h[""]||e.t("groups.pool_off")}];for(let S of t.options||[])!S||k.has(S)||(k.add(S),D.push({id:S,name:lo(e,i,S,h)}));if(l&&!k.has(l)){k.add(l);let S=e.photoKnownMetaCache.get(l);D.push({id:l,name:S?.name||l})}let M=r&&!g?"":l||"__off__",c=e.can("groups.write");P=a`<div class="input-action-row">
       ${$}
-      ${qt({id:`batch-ctrl-${i}`,value:M,options:x,ariaLabel:m,placeholder:r&&!g?e.t("batch.mixed_badge"):h[""]||e.t("groups.pool_off"),allowClear:!1,disabled:!c,maxResults:80,host:e.host,overlay:e.localeOverlay,onChange:w=>{e.groups.stageBatchSetting(i,w==="__off__"?"":w)}})}
+      ${qt({id:`batch-ctrl-${i}`,value:M,options:D,ariaLabel:m,placeholder:r&&!g?e.t("batch.mixed_badge"):h[""]||e.t("groups.pool_off"),allowClear:!1,disabled:!c,maxResults:80,host:e.host,overlay:e.localeOverlay,onChange:S=>{e.groups.stageBatchSetting(i,S==="__off__"?"":S)}})}
       <button
         type="button"
         ?disabled=${!c}
-        @click=${()=>e.entity.openPhotoPickerModal(D?"batch_screensaver":"batch_wallpaper",{singleOnly:!0,batchKey:i,initialSelectedIds:l?[l]:[]})}
+        @click=${()=>e.entity.openPhotoPickerModal(R?"batch_screensaver":"batch_wallpaper",{singleOnly:!0,batchKey:i,initialSelectedIds:l?[l]:[]})}
         class="btn btn-secondary btn-compact"
       >
         ${e.t("photo_picker.choose_photo_btn")}
       </button>
-    </div>`}else if(t.domain==="select"||t.domain==="switch"||t.domain==="number"){let D=pi({store:e,fc:t,prefKey:i,label:m,curState:l,mixed:r,staged:g,statusBadge:$,formatOptionLabel:k=>lo(e,i,k,h)});if(!D)return s;P=D}else if(t.domain==="color"){let D=e.can("groups.write"),k=$e(l)?l.toUpperCase():"#3898FF";P=a`${$}
+    </div>`}else if(t.domain==="select"||t.domain==="switch"||t.domain==="number"){let R=pi({store:e,fc:t,prefKey:i,label:m,curState:l,mixed:r,staged:g,statusBadge:$,formatOptionLabel:k=>lo(e,i,k,h)});if(!R)return s;P=R}else if(t.domain==="color"){let R=e.can("groups.write"),k=$e(l)?l.toUpperCase():"#3898FF";P=a`${$}
       <div class="color-inline-group">
         <input
           type="color"
           aria-label=${m}
-          ?disabled=${!D}
-          .value=${T(k)}
-          @change=${x=>e.groups.stageBatchColor(t,x.currentTarget.value)}
+          ?disabled=${!R}
+          .value=${C(k)}
+          @change=${D=>e.groups.stageBatchColor(t,D.currentTarget.value)}
         />
         <input
           type="text"
@@ -2757,35 +2757,35 @@ import{a as qt,b as Qn,c as N,d as H,e as ee,f as z,g as bt,h as li,i as ci,j as
           autocorrect="off"
           autocapitalize="none"
           aria-label=${e.t("dialogs.cw_hex_aria")}
-          ?disabled=${!D}
+          ?disabled=${!R}
           .value=${K(r&&!g?"":k)}
-          @change=${x=>{let M=x.currentTarget,c=M.value.trim().toUpperCase();$e(c)?(M.value=c,e.groups.stageBatchColor(t,c)):M.value=r&&!g?"":k}}
+          @change=${D=>{let M=D.currentTarget,c=M.value.trim().toUpperCase();$e(c)?(M.value=c,e.groups.stageBatchColor(t,c)):M.value=r&&!g?"":k}}
         />
-      </div>`}else if(t.domain==="pills"&&t.options&&t.options.length){let D=e.groups.getEffectiveBatchPillStates(t),k=D.some(c=>c.staged),x=D.some(c=>c.state==="mixed"),M=k?a`<span class="chip chip-primary">${e.t("batch.staged_badge")}</span>`:x?a`<span class="chip chip-warning">${e.t("batch.mixed_badge")}</span>`:s;P=a`<div role="group" aria-label=${m} class="pill-list">
+      </div>`}else if(t.domain==="pills"&&t.options&&t.options.length){let R=e.groups.getEffectiveBatchPillStates(t),k=R.some(c=>c.staged),D=R.some(c=>c.state==="mixed"),M=k?a`<span class="chip chip-primary">${e.t("batch.staged_badge")}</span>`:D?a`<span class="chip chip-warning">${e.t("batch.mixed_badge")}</span>`:s;P=a`<div role="group" aria-label=${m} class="pill-list">
       ${M}
-      ${D.map(c=>{let w=c.state==="on",I=c.state==="mixed",F=I?e.t("batch.mixed_pill_suffix",{label:c.label}):c.label;return a`<span class="pill ${w?"enabled":""}">
+      ${R.map(c=>{let S=c.state==="on",A=c.state==="mixed",V=A?e.t("batch.mixed_pill_suffix",{label:c.label}):c.label;return a`<span class="pill ${S?"enabled":""}">
           <button
             type="button"
-            aria-pressed=${I?"mixed":w?"true":"false"}
+            aria-pressed=${A?"mixed":S?"true":"false"}
             ?disabled=${!e.can("groups.write")}
             @click=${()=>e.groups.stageBatchPillToggle(t,c.token)}
             class="pill-toggle"
           >
-            ${F}
+            ${V}
           </button>
         </span>`})}
     </div>`}else P=a`${$}
       <span class="chip">${r?e.t("batch.mixed_badge"):l}</span>`;return H({label:m,description:d,stacked:t.domain==="pills",control:P})}function co(e,t,n){let o=[],i=new Map;for(let u of t){let l=fs(e,u,n);if(l===s)continue;let r=String(u.subgroup||"").trim(),g=i.get(r);g||(g={subgroup:r,rows:[]},i.set(r,g),o.push(g)),g.rows.push(l)}return o.map(u=>{let l=u.subgroup?hs[u.subgroup]:void 0;return a`<div class="settings-list">
       ${l?a`<h3 class="subsection-title">${e.t(l)}</h3>`:s}
       ${u.rows}
-    </div>`})}function pn(e,t,n,o,i,u,l){if(o<=1){e.groups.applyBatchCopyFromDevice(t,u);return}let g=n.find(b=>b.subentry_id===t)?.title||t;e.openConfirm({kind:"batch_copy_list",title:e.t("batch.confirm_push_list_title",{listLabel:l,target:i}),consequence:e.t("batch.confirm_push_list_body",{listLabel:l,device:g}),confirmLabel:e.t("batch.confirm_push_list_confirm"),danger:!1,blastRadiusCount:o,onConfirm:async()=>{await e.groups.applyBatchCopyFromDevice(t,u)}})}function po(e,t,n,o){let u=new Set(["all","online","roaming","stationary","group:custom",...t.map(d=>`group:${d.id}`)]).has(e.batchTargetFilter||"all")&&e.batchTargetFilter||"all",l=e.batchCategoryFilter||"all",r=u==="all"?e.t("batch.all_latter_devices"):u==="online"?e.t("batch.online_devices"):u==="roaming"?e.t("batch.roaming_devices"):u==="stationary"?e.t("batch.stationary_devices"):u==="group:custom"?e.t("common.custom"):t.find(d=>`group:${d.id}`===u)?.name||u.replace(/^group:/,""),g=e.groups.matchingBatchDevices(),b=new Set(n.map(d=>d.subentry_id)),_=b.has(e.batchCopySourceSubentryId)?e.batchCopySourceSubentryId:b.has(e.activeSubentryId)?e.activeSubentryId:n[0]?.subentry_id||"",v=e.groups.batchDraftCount,m=e.groups.hasBatchDraft,p=e.groups.previewBatchDetachmentCount(),f=g.length===1?e.t("batch.apply_to_one"):e.t("batch.apply_to_n",{count:A(g.length,e.hass,0)}),S=()=>!n.length||!g.length?s:a`<div class="settings-list">
+    </div>`})}function pn(e,t,n,o,i,u,l){if(o<=1){e.groups.applyBatchCopyFromDevice(t,u);return}let g=n.find(b=>b.subentry_id===t)?.title||t;e.openConfirm({kind:"batch_copy_list",title:e.t("batch.confirm_push_list_title",{listLabel:l,target:i}),consequence:e.t("batch.confirm_push_list_body",{listLabel:l,device:g}),confirmLabel:e.t("batch.confirm_push_list_confirm"),danger:!1,blastRadiusCount:o,onConfirm:async()=>{await e.groups.applyBatchCopyFromDevice(t,u)}})}function po(e,t,n,o){let u=new Set(["all","online","roaming","stationary","group:custom",...t.map(d=>`group:${d.id}`)]).has(e.batchTargetFilter||"all")&&e.batchTargetFilter||"all",l=e.batchCategoryFilter||"all",r=u==="all"?e.t("batch.all_latter_devices"):u==="online"?e.t("batch.online_devices"):u==="roaming"?e.t("batch.roaming_devices"):u==="stationary"?e.t("batch.stationary_devices"):u==="group:custom"?e.t("common.custom"):t.find(d=>`group:${d.id}`===u)?.name||u.replace(/^group:/,""),g=e.groups.matchingBatchDevices(),b=new Set(n.map(d=>d.subentry_id)),_=b.has(e.batchCopySourceSubentryId)?e.batchCopySourceSubentryId:b.has(e.activeSubentryId)?e.activeSubentryId:n[0]?.subentry_id||"",v=e.groups.batchDraftCount,m=e.groups.hasBatchDraft,p=e.groups.previewBatchDetachmentCount(),f=g.length===1?e.t("batch.apply_to_one"):e.t("batch.apply_to_n",{count:I(g.length,e.hass,0)}),w=()=>!n.length||!g.length?s:a`<div class="settings-list">
       <h3 class="subsection-title">${e.t("batch.copy_lists_title")}</h3>
       ${H({forId:"batch-copy-source",label:e.t("batch.template_device"),description:e.t("batch.template_device_desc",{target:r}),control:a`<select
           id="batch-copy-source"
-          .value=${T(_)}
+          .value=${C(_)}
           @change=${d=>{e.batchCopySourceSubentryId=d.currentTarget.value,e.host.requestUpdate()}}
         >
-          ${n.map(d=>a`<option value=${d.subentry_id} .selected=${T(d.subentry_id===_)}>
+          ${n.map(d=>a`<option value=${d.subentry_id} .selected=${C(d.subentry_id===_)}>
                 ${d.title}
               </option>`)}
         </select>`})}
@@ -2816,72 +2816,72 @@ import{a as qt,b as Qn,c as N,d as H,e as ee,f as z,g as bt,h as li,i as ci,j as
         </button>
       </div>
     </div>`;return N({id:"card-batch-controls",title:e.t("batch.title"),subtitle:e.t("batch.subtitle"),headerActions:a`${m?a`<span class="chip chip-primary">
-            ${e.t("batch.staged_count",{count:A(v,e.hass,0)})}
+            ${e.t("batch.staged_count",{count:I(v,e.hass,0)})}
           </span>`:s}
       <select
         id="batch-target-filter"
         aria-label=${e.t("batch.target_filter_aria")}
-        .value=${T(u)}
+        .value=${C(u)}
         @change=${d=>e.groups.setBatchTargetFilter(d.currentTarget.value||"all")}
       >
-        <option value="all" .selected=${T(u==="all")}>
+        <option value="all" .selected=${C(u==="all")}>
           ${e.t("batch.all_latter_devices")}
         </option>
-        <option value="online" .selected=${T(u==="online")}>
+        <option value="online" .selected=${C(u==="online")}>
           ${e.t("batch.online_devices")}
         </option>
-        <option value="roaming" .selected=${T(u==="roaming")}>
+        <option value="roaming" .selected=${C(u==="roaming")}>
           ${e.t("batch.roaming_devices")}
         </option>
-        <option value="stationary" .selected=${T(u==="stationary")}>
+        <option value="stationary" .selected=${C(u==="stationary")}>
           ${e.t("batch.stationary_devices")}
         </option>
         ${t.map(d=>a`<option
               value=${`group:${d.id}`}
-              .selected=${T(u===`group:${d.id}`)}
+              .selected=${C(u===`group:${d.id}`)}
             >
               ${d.name}
             </option>`)}
-        <option value="group:custom" .selected=${T(u==="group:custom")}>
+        <option value="group:custom" .selected=${C(u==="group:custom")}>
           ${e.t("common.custom")}
         </option>
       </select>
       <select
         id="batch-cat-filter"
         aria-label=${e.t("batch.category_filter_aria")}
-        .value=${T(l)}
+        .value=${C(l)}
         @change=${d=>{e.batchCategoryFilter=d.currentTarget.value||"all",e.host.requestUpdate()}}
       >
-        <option value="all" .selected=${T(l==="all")}>
+        <option value="all" .selected=${C(l==="all")}>
           ${e.t("batch.all_categories")}
         </option>
-        ${so.map(d=>a`<option value=${d.id} .selected=${T(l===d.id)}>
+        ${so.map(d=>a`<option value=${d.id} .selected=${C(l===d.id)}>
               ${e.t(d.labelKey)}
             </option>`)}
       </select>`,contentClass:"stack",body:g.length?a`<div class="help-text">
-            ${e.t("batch.target_summary",{count:A(g.length,e.hass,0),names:g.map(d=>d.title).join(", ")})}
+            ${e.t("batch.target_summary",{count:I(g.length,e.hass,0),names:g.map(d=>d.title).join(", ")})}
           </div>
 
           ${m&&p>0?a`<div role="status" class="alert alert-warning">
                 <div class="alert-body">
                   <span>
-                    ${p===1?e.t("batch.detachment_note_one"):e.t("batch.detachment_note_many",{count:A(p,e.hass,0)})}
+                    ${p===1?e.t("batch.detachment_note_one"):e.t("batch.detachment_note_many",{count:I(p,e.hass,0)})}
                   </span>
                 </div>
               </div>`:s}
 
           <div id="system-controls-list" class="stack">
-            ${l==="all"?so.map(d=>{let h=o.filter(k=>k.section===d.id),$=h.some(k=>e.groups.filteredControlTargets(k).length>0&&(!(k.pref_key&&k.pref_key in fa)||ro(e,k,o))),P=d.id==="interface"&&n.length>0&&g.length>0;if(!$&&!P)return s;let D=e.openBatchCategories.has(d.id);return a`<details
-                    ?open=${D}
-                    @toggle=${k=>{if(k.target!==k.currentTarget)return;let x=k.currentTarget.open;e.openBatchCategories.has(d.id)!==x&&(x?e.openBatchCategories.add(d.id):e.openBatchCategories.delete(d.id),e.host.requestUpdate())}}
+            ${l==="all"?so.map(d=>{let h=o.filter(k=>k.section===d.id),$=h.some(k=>e.groups.filteredControlTargets(k).length>0&&(!(k.pref_key&&k.pref_key in fa)||ro(e,k,o))),P=d.id==="interface"&&n.length>0&&g.length>0;if(!$&&!P)return s;let R=e.openBatchCategories.has(d.id);return a`<details
+                    ?open=${R}
+                    @toggle=${k=>{if(k.target!==k.currentTarget)return;let D=k.currentTarget.open;e.openBatchCategories.has(d.id)!==D&&(D?e.openBatchCategories.add(d.id):e.openBatchCategories.delete(d.id),e.host.requestUpdate())}}
                     class="sub-collapsible"
                   >
                     <summary>${e.t(d.labelKey)}</summary>
-                    ${D?(()=>{let k=co(e,h,o),x=d.id==="interface"?S():s;return a`<div class="card-content stack">
+                    ${R?(()=>{let k=co(e,h,o),D=d.id==="interface"?w():s;return a`<div class="card-content stack">
                             ${k}
-                            ${x}
+                            ${D}
                           </div>`})():s}
-                  </details>`}):(()=>{let d=o.filter(P=>P.section===l),h=co(e,d,o),$=l==="interface"?S():s;return!h.length&&$===s?a`<p class="empty-state">${e.t("batch.empty_category")}</p>`:a`${h}
+                  </details>`}):(()=>{let d=o.filter(P=>P.section===l),h=co(e,d,o),$=l==="interface"?w():s;return!h.length&&$===s?a`<p class="empty-state">${e.t("batch.empty_category")}</p>`:a`${h}
                   ${$}`})()}
           </div>`:a`<p class="empty-state">
           ${u==="all"?e.t("batch.empty_all"):e.t("batch.empty_target",{target:r})}
@@ -2902,20 +2902,20 @@ import{a as qt,b as Qn,c as N,d as H,e as ee,f as z,g as bt,h as li,i as ci,j as
             class="btn btn-primary"
           >
             ${f}
-          </button>`:s})}var ys=ci,$s=ri,ws=di;function Ss(e,t,n,o,i,u,l,r){let g=i.filter(S=>Fe(S,r)),b=new Set(g.map(S=>S.token)),_=typeof o=="string"?o:u,v=new Set(_.split(",").map(S=>S.trim()).filter(Boolean)),m=e.tPrefLabel(n),p=S=>{let d=new Set(v);if(d.has(S)){let $=Array.from(v).filter(P=>b.has(P)).length;if(d.size<=l||b.has(S)&&$<=l){let P=n==="tools_items"?"common.keep_one_tool_enabled":n==="games_items"?"common.keep_one_game_enabled":"common.keep_one_category_enabled";e.showToast(e.t(P),!0);return}d.delete(S)}else d.add(S);let h=i.map($=>$.token).filter($=>d.has($));e.groups.updateGroupBaseline(t.id,{[n]:h.join(",")})},f=e.can("groups.write");return H({label:m,stacked:!0,control:a`<div
+          </button>`:s})}var ys=ci,$s=ri,ws=di;function Ss(e,t,n,o,i,u,l,r){let g=i.filter(w=>Fe(w,r)),b=new Set(g.map(w=>w.token)),_=typeof o=="string"?o:u,v=new Set(_.split(",").map(w=>w.trim()).filter(Boolean)),m=e.tPrefLabel(n),p=w=>{let d=new Set(v);if(d.has(w)){let $=Array.from(v).filter(P=>b.has(P)).length;if(d.size<=l||b.has(w)&&$<=l){let P=n==="tools_items"?"common.keep_one_tool_enabled":n==="games_items"?"common.keep_one_game_enabled":"common.keep_one_category_enabled";e.showToast(e.t(P),!0);return}d.delete(w)}else d.add(w);let h=i.map($=>$.token).filter($=>d.has($));e.groups.updateGroupBaseline(t.id,{[n]:h.join(",")})},f=e.can("groups.write");return H({label:m,stacked:!0,control:a`<div
       role="group"
       aria-label=${e.t("groups.for_group_aria",{label:m,group:t.name})}
       class="pill-list"
     >
-      ${g.map(S=>{let d=v.has(S.token);return a`<span class="pill ${d?"enabled":""}">
+      ${g.map(w=>{let d=v.has(w.token);return a`<span class="pill ${d?"enabled":""}">
           <button
             type="button"
             aria-pressed=${d?"true":"false"}
             ?disabled=${!f}
-            @click=${()=>p(S.token)}
+            @click=${()=>p(w.token)}
             class="pill-toggle"
           >
-            ${S.label}
+            ${w.label}
           </button>
         </span>`})}
     </div>`})}function uo(e,t,n,o,i,u,l){let g=i.find(b=>b.subentry_id===o)?.title||o;e.openConfirm({kind:"copy_group_baseline",title:e.t("groups.confirm_copy_title",{group:t.name}),consequence:l?e.t("groups.confirm_copy_list_body",{listLabel:l,device:g,group:t.name}):e.t("groups.confirm_copy_body",{group:t.name,device:g}),confirmLabel:e.t("groups.confirm_copy_confirm"),danger:!1,blastRadiusCount:n>0?n:null,onConfirm:async()=>{await e.groups.copyDeviceToGroupBaseline(t.id,o,u)}})}function _o(e,t,n){let o=String(e||""),i=String(t||""),u=String(n||"");return o==="custom"?"custom":o==="collection"&&u?`collection:${u}`:o==="single"&&i?`single:${i}`:!o&&i?`single:${i}`:"off"}function ks(e,t,n){let o=t.device_config||{};return a`<details class="sub-collapsible" open>
@@ -2930,78 +2930,78 @@ import{a as qt,b as Qn,c as N,d as H,e as ee,f as z,g as bt,h as li,i as ci,j as
       ${n.renderSpecSelect("wake_word_mode",o.wake_word_mode)}
       ${n.renderSpecSelect("ble_beacon_mode",o.ble_beacon_mode)}
     </div>
-  </details>`}function Cs(e,t,n){if(!t.include_display)return s;let o=t.id,i=t.device_config||{},u=String(i.accent_color||"Steel Blue"),l=typeof i.device_custom_color=="string"?i.device_custom_color:null,r=$e(l)?String(l).toUpperCase():"#3898FF",g=String(i.screensaver_style??"Clock Face"),b=String(i.screensaver_camera_layout??"Grid")==="Single"?"Single":"Grid",_=e.state?.system_config?.camera_entities||[],v=e.state?.system_config?.camera_configs||{},m=new Map((e.state?.catalog?.cameras||[]).map(C=>[C.id,C])),p=C=>String(v[C]?.label||"").trim()||le(m.get(C)?.name,C),f=String(i.screensaver_camera_entity||"").trim(),S=_.includes(f)?f:"",d=Array.isArray(i.screensaver_camera_grid_entities)?i.screensaver_camera_grid_entities.map(C=>String(C||"").trim()).filter((C,R,L)=>C&&_.includes(C)&&L.indexOf(C)===R).slice(0,te.screensaver_camera_grid_max):[],h=d.length>0,$=e.state?.photo_collections||[],P=[String(i.wallpaper_source||"").trim(),String(i.screensaver_photo_source||"").trim()].filter(C=>!!C&&!e.photoKnownMetaCache.has(C));P.length>0&&e.ws.hass&&queueMicrotask(()=>{e.entity.resolvePhotoMetaByIds(P)});let D=C=>{let R=[];if(C==="custom")R.push({id:"custom",name:e.t("groups.pool_custom")});else if(C.startsWith("single:")){let L=C.slice(7),G=e.photoKnownMetaCache.get(L);R.push({id:C,name:e.t("groups.pool_photo_prefix",{name:G?.name||L})})}return R.push({id:"off",name:e.t("groups.pool_off")},{id:`collection:${Ve}`,name:e.t("groups.pool_all")},{id:`collection:${rt}`,name:e.t("groups.pool_defaults")},{id:`collection:${dt}`,name:e.t("groups.pool_uploads")},...$.map(L=>({id:`collection:${L.id}`,name:e.t("groups.pool_collection_prefix",{name:L.name})}))),R},k=_o(i.wallpaper_mode,i.wallpaper_source,i.wallpaper_collection),x=D(k),M=_o(i.screensaver_photo_mode,i.screensaver_photo_source,i.screensaver_photo_collection),c=D(M),w=Za((C,R)=>e.t(C,R),ba).map(C=>({value:String(C.value),label:C.label})),I=Za((C,R)=>e.t(C,R),ga).map(C=>({value:String(C.value),label:C.label})),F=C=>{let R=C==="group_screensaver",L=String(R?i.screensaver_photo_mode||"off":i.wallpaper_mode||"off"),G=String(R?i.screensaver_photo_source||"":i.wallpaper_source||""),j=String(R?i.screensaver_photo_collection||Ve:i.wallpaper_collection||Ve),Y=Array.isArray(R?i.screensaver_photo_ids:i.wallpaper_favorites)?R?i.screensaver_photo_ids:i.wallpaper_favorites:[];e.entity.openPhotoPickerModal(C,{groupId:o,initialMode:L==="collection"?"collection":"photos",initialCollectionId:j||Ve,initialSelectedIds:L==="single"?G?[G]:[]:L==="custom"?Y:G?[G]:[]})};return a`<details class="sub-collapsible">
+  </details>`}function Cs(e,t,n){if(!t.include_display)return s;let o=t.id,i=t.device_config||{},u=String(i.accent_color||"Steel Blue"),l=typeof i.device_custom_color=="string"?i.device_custom_color:null,r=$e(l)?String(l).toUpperCase():"#3898FF",g=String(i.screensaver_style??"Clock Face"),b=String(i.screensaver_camera_layout??"Grid")==="Single"?"Single":"Grid",_=e.state?.system_config?.camera_entities||[],v=e.state?.system_config?.camera_configs||{},m=new Map((e.state?.catalog?.cameras||[]).map(T=>[T.id,T])),p=T=>String(v[T]?.label||"").trim()||le(m.get(T)?.name,T),f=String(i.screensaver_camera_entity||"").trim(),w=_.includes(f)?f:"",d=Array.isArray(i.screensaver_camera_grid_entities)?i.screensaver_camera_grid_entities.map(T=>String(T||"").trim()).filter((T,x,L)=>T&&_.includes(T)&&L.indexOf(T)===x).slice(0,te.screensaver_camera_grid_max):[],h=d.length>0,$=e.state?.photo_collections||[],P=[String(i.wallpaper_source||"").trim(),String(i.screensaver_photo_source||"").trim()].filter(T=>!!T&&!e.photoKnownMetaCache.has(T));P.length>0&&e.ws.hass&&queueMicrotask(()=>{e.entity.resolvePhotoMetaByIds(P)});let R=T=>{let x=[];if(T==="custom")x.push({id:"custom",name:e.t("groups.pool_custom")});else if(T.startsWith("single:")){let L=T.slice(7),G=e.photoKnownMetaCache.get(L);x.push({id:T,name:e.t("groups.pool_photo_prefix",{name:G?.name||L})})}return x.push({id:"off",name:e.t("groups.pool_off")},{id:`collection:${Ve}`,name:e.t("groups.pool_all")},{id:`collection:${rt}`,name:e.t("groups.pool_defaults")},{id:`collection:${dt}`,name:e.t("groups.pool_uploads")},...$.map(L=>({id:`collection:${L.id}`,name:e.t("groups.pool_collection_prefix",{name:L.name})}))),x},k=_o(i.wallpaper_mode,i.wallpaper_source,i.wallpaper_collection),D=R(k),M=_o(i.screensaver_photo_mode,i.screensaver_photo_source,i.screensaver_photo_collection),c=R(M),S=Za((T,x)=>e.t(T,x),ba).map(T=>({value:String(T.value),label:T.label})),A=Za((T,x)=>e.t(T,x),ga).map(T=>({value:String(T.value),label:T.label})),V=T=>{let x=T==="group_screensaver",L=String(x?i.screensaver_photo_mode||"off":i.wallpaper_mode||"off"),G=String(x?i.screensaver_photo_source||"":i.wallpaper_source||""),j=String(x?i.screensaver_photo_collection||Ve:i.wallpaper_collection||Ve),Y=Array.isArray(x?i.screensaver_photo_ids:i.wallpaper_favorites)?x?i.screensaver_photo_ids:i.wallpaper_favorites:[];e.entity.openPhotoPickerModal(T,{groupId:o,initialMode:L==="collection"?"collection":"photos",initialCollectionId:j||Ve,initialSelectedIds:L==="single"?G?[G]:[]:L==="custom"?Y:G?[G]:[]})};return a`<details class="sub-collapsible">
     <summary>${e.t("groups.section_display")}</summary>
     <div class="card-content settings-list">
       ${H({label:e.t("groups.wallpaper_pool_label"),control:a`<div class="input-action-row">
-          ${qt({id:`grp-${o}-wallpaper-pool`,value:k,options:x,ariaLabel:e.t("groups.for_group_aria",{label:e.t("groups.wallpaper_pool_label"),group:t.name}),allowClear:!1,disabled:!e.can("groups.write"),maxResults:80,host:e.host,overlay:e.localeOverlay,onChange:C=>{C!=="custom"&&(C.startsWith("collection:")?e.groups.updateGroupBaseline(o,{wallpaper_mode:"collection",wallpaper_collection:C.slice(11),wallpaper_source:""}):C.startsWith("single:")?e.groups.updateGroupBaseline(o,{wallpaper_mode:"single",wallpaper_source:C.slice(7),wallpaper_collection:""}):e.groups.updateGroupBaseline(o,{wallpaper_mode:"off",wallpaper_source:"",wallpaper_collection:""}))}})}
+          ${qt({id:`grp-${o}-wallpaper-pool`,value:k,options:D,ariaLabel:e.t("groups.for_group_aria",{label:e.t("groups.wallpaper_pool_label"),group:t.name}),allowClear:!1,disabled:!e.can("groups.write"),maxResults:80,host:e.host,overlay:e.localeOverlay,onChange:T=>{T!=="custom"&&(T.startsWith("collection:")?e.groups.updateGroupBaseline(o,{wallpaper_mode:"collection",wallpaper_collection:T.slice(11),wallpaper_source:""}):T.startsWith("single:")?e.groups.updateGroupBaseline(o,{wallpaper_mode:"single",wallpaper_source:T.slice(7),wallpaper_collection:""}):e.groups.updateGroupBaseline(o,{wallpaper_mode:"off",wallpaper_source:"",wallpaper_collection:""}))}})}
           <button
             type="button"
             ?disabled=${!e.can("groups.write")}
-            @click=${()=>F("group_wallpaper")}
+            @click=${()=>V("group_wallpaper")}
             class="btn btn-secondary btn-compact"
           >
             ${e.t("photo_picker.choose_photo_btn")}
           </button>
         </div>`})}
-      ${n.renderLabeledSelect("wallpaper_cycle_minutes",i.wallpaper_cycle_minutes,w,"0",!0)}
+      ${n.renderLabeledSelect("wallpaper_cycle_minutes",i.wallpaper_cycle_minutes,S,"0",!0)}
       ${n.renderSpecSelect("wallpaper_scrim",i.wallpaper_scrim)}
       ${n.renderSpecSelect("screensaver_style",i.screensaver_style)}
       ${g==="Clock Face"?n.renderSpecSelect("screensaver_clock_face",i.screensaver_clock_face):s}
-      ${(()=>{let C=Number(i.screensaver_brightness??0),R=Number.isFinite(C)&&C>=1?Math.min(100,Math.max(1,Math.round(C))):0,L=R===0;return a`${z({label:e.t("dev_display.screensaver_auto_brightness_label"),ariaLabel:e.t("groups.for_group_aria",{label:e.t("dev_display.screensaver_auto_brightness_label"),group:t.name}),checked:L,onChange:G=>{e.groups.updateGroupBaseline(o,{screensaver_brightness:G?0:20})}})}
-          ${L?s:bt({label:e.tPrefLabel("screensaver_brightness"),ariaLabel:e.t("groups.for_group_aria",{label:e.tPrefLabel("screensaver_brightness"),group:t.name}),value:R,min:1,max:100,step:1,unit:"%",is24h:et(e.hass).startsWith("24"),hass:e.hass,onCommit:G=>{e.groups.updateGroupBaseline(o,{screensaver_brightness:G})}})}`})()}
+      ${(()=>{let T=Number(i.screensaver_brightness??0),x=Number.isFinite(T)&&T>=1?Math.min(100,Math.max(1,Math.round(T))):0,L=x===0;return a`${z({label:e.t("dev_display.screensaver_auto_brightness_label"),ariaLabel:e.t("groups.for_group_aria",{label:e.t("dev_display.screensaver_auto_brightness_label"),group:t.name}),checked:L,onChange:G=>{e.groups.updateGroupBaseline(o,{screensaver_brightness:G?0:20})}})}
+          ${L?s:bt({label:e.tPrefLabel("screensaver_brightness"),ariaLabel:e.t("groups.for_group_aria",{label:e.tPrefLabel("screensaver_brightness"),group:t.name}),value:x,min:1,max:100,step:1,unit:"%",is24h:et(e.hass).startsWith("24"),hass:e.hass,onCommit:G=>{e.groups.updateGroupBaseline(o,{screensaver_brightness:G})}})}`})()}
       ${g==="Photo Frame"?a`${H({label:e.t("groups.screensaver_pool_label"),control:a`<div class="input-action-row">
-                ${qt({id:`grp-${o}-screensaver-pool`,value:M,options:c,ariaLabel:e.t("groups.for_group_aria",{label:e.t("groups.screensaver_pool_label"),group:t.name}),allowClear:!1,disabled:!e.can("groups.write"),maxResults:80,host:e.host,overlay:e.localeOverlay,onChange:C=>{C!=="custom"&&(C.startsWith("collection:")?e.groups.updateGroupBaseline(o,{screensaver_photo_mode:"collection",screensaver_photo_collection:C.slice(11),screensaver_photo_source:""}):C.startsWith("single:")?e.groups.updateGroupBaseline(o,{screensaver_photo_mode:"single",screensaver_photo_source:C.slice(7),screensaver_photo_collection:""}):e.groups.updateGroupBaseline(o,{screensaver_photo_mode:"off",screensaver_photo_source:"",screensaver_photo_collection:""}))}})}
+                ${qt({id:`grp-${o}-screensaver-pool`,value:M,options:c,ariaLabel:e.t("groups.for_group_aria",{label:e.t("groups.screensaver_pool_label"),group:t.name}),allowClear:!1,disabled:!e.can("groups.write"),maxResults:80,host:e.host,overlay:e.localeOverlay,onChange:T=>{T!=="custom"&&(T.startsWith("collection:")?e.groups.updateGroupBaseline(o,{screensaver_photo_mode:"collection",screensaver_photo_collection:T.slice(11),screensaver_photo_source:""}):T.startsWith("single:")?e.groups.updateGroupBaseline(o,{screensaver_photo_mode:"single",screensaver_photo_source:T.slice(7),screensaver_photo_collection:""}):e.groups.updateGroupBaseline(o,{screensaver_photo_mode:"off",screensaver_photo_source:"",screensaver_photo_collection:""}))}})}
                 <button
                   type="button"
-                  @click=${()=>F("group_screensaver")}
+                  @click=${()=>V("group_screensaver")}
                   class="btn btn-secondary btn-compact"
                 >
                   ${e.t("photo_picker.choose_photo_btn")}
                 </button>
               </div>`})}
-            ${n.renderLabeledSelect("screensaver_cycle_minutes",i.screensaver_cycle_minutes,I,"5",!0)}
-            ${z({label:e.tPrefLabel("screensaver_shuffle"),ariaLabel:e.t("groups.for_group_aria",{label:e.tPrefLabel("screensaver_shuffle"),group:t.name}),checked:!!i.screensaver_shuffle,onChange:C=>{e.groups.updateGroupBaseline(o,{screensaver_shuffle:C})}})}
+            ${n.renderLabeledSelect("screensaver_cycle_minutes",i.screensaver_cycle_minutes,A,"5",!0)}
+            ${z({label:e.tPrefLabel("screensaver_shuffle"),ariaLabel:e.t("groups.for_group_aria",{label:e.tPrefLabel("screensaver_shuffle"),group:t.name}),checked:!!i.screensaver_shuffle,onChange:T=>{e.groups.updateGroupBaseline(o,{screensaver_shuffle:T})}})}
             ${n.renderSpecSwitch("screensaver_photo_clock",i.screensaver_photo_clock)}`:s}
       ${g==="Camera View"?a`${n.renderSpecSelect("screensaver_camera_layout",i.screensaver_camera_layout)}
             ${b==="Single"&&_.length>0?H({label:e.t("groups.screensaver_camera_entity_label"),control:a`<select
                     aria-label=${e.t("groups.for_group_aria",{label:e.t("groups.screensaver_camera_entity_label"),group:t.name})}
-                    .value=${T(S)}
-                    @change=${C=>{e.groups.updateGroupBaseline(o,{screensaver_camera_entity:C.currentTarget.value})}}
+                    .value=${C(w)}
+                    @change=${T=>{e.groups.updateGroupBaseline(o,{screensaver_camera_entity:T.currentTarget.value})}}
                   >
-                    <option value="" .selected=${T(S==="")}>
+                    <option value="" .selected=${C(w==="")}>
                       ${e.t("dev_display.screensaver_camera_single_auto")}
                     </option>
-                    ${_.map(C=>a`<option
-                        value=${C}
-                        .selected=${T(S===C)}
+                    ${_.map(T=>a`<option
+                        value=${T}
+                        .selected=${C(w===T)}
                       >
-                        ${p(C)}
+                        ${p(T)}
                       </option>`)}
                   </select>`}):s}
             ${b==="Grid"&&_.length>1?a`${H({label:e.t("groups.screensaver_camera_grid_label"),control:a`<select
                       aria-label=${e.t("groups.for_group_aria",{label:e.t("groups.screensaver_camera_grid_label"),group:t.name})}
-                      .value=${T(h?"custom":"auto")}
-                      @change=${C=>{let R=C.currentTarget.value;e.groups.updateGroupBaseline(o,{screensaver_camera_grid_entities:R==="custom"?_.slice(0,te.screensaver_camera_grid_max):[]})}}
+                      .value=${C(h?"custom":"auto")}
+                      @change=${T=>{let x=T.currentTarget.value;e.groups.updateGroupBaseline(o,{screensaver_camera_grid_entities:x==="custom"?_.slice(0,te.screensaver_camera_grid_max):[]})}}
                     >
-                      <option value="auto" .selected=${T(!h)}>
+                      <option value="auto" .selected=${C(!h)}>
                         ${e.t("dev_display.screensaver_camera_grid_auto")}
                       </option>
-                      <option value="custom" .selected=${T(h)}>
+                      <option value="custom" .selected=${C(h)}>
                         ${e.t("dev_display.screensaver_camera_grid_custom")}
                       </option>
                     </select>`})}
-                  ${h?["dev_display.screensaver_camera_slot_0","dev_display.screensaver_camera_slot_1","dev_display.screensaver_camera_slot_2","dev_display.screensaver_camera_slot_3"].slice(0,Math.min(te.screensaver_camera_grid_max,_.length)).map((C,R)=>{let L=d[R]||"",G=new Set(d.filter((j,Y)=>Y!==R));return H({label:e.t(C),control:a`<select
-                              aria-label=${e.t("groups.for_group_aria",{label:e.t(C),group:t.name})}
-                              .value=${T(L)}
-                              @change=${j=>{let Y=j.currentTarget.value,B=[...d];for(;B.length<=R;)B.push("");B[R]=Y;let Z=[];for(let Q of B)Q&&_.includes(Q)&&!Z.includes(Q)&&Z.push(Q);e.groups.updateGroupBaseline(o,{screensaver_camera_grid_entities:Z.slice(0,te.screensaver_camera_grid_max)})}}
+                  ${h?["dev_display.screensaver_camera_slot_0","dev_display.screensaver_camera_slot_1","dev_display.screensaver_camera_slot_2","dev_display.screensaver_camera_slot_3"].slice(0,Math.min(te.screensaver_camera_grid_max,_.length)).map((T,x)=>{let L=d[x]||"",G=new Set(d.filter((j,Y)=>Y!==x));return H({label:e.t(T),control:a`<select
+                              aria-label=${e.t("groups.for_group_aria",{label:e.t(T),group:t.name})}
+                              .value=${C(L)}
+                              @change=${j=>{let Y=j.currentTarget.value,B=[...d];for(;B.length<=x;)B.push("");B[x]=Y;let Z=[];for(let Q of B)Q&&_.includes(Q)&&!Z.includes(Q)&&Z.push(Q);e.groups.updateGroupBaseline(o,{screensaver_camera_grid_entities:Z.slice(0,te.screensaver_camera_grid_max)})}}
                             >
-                              ${R>0?a`<option value="" .selected=${T(L==="")}>
+                              ${x>0?a`<option value="" .selected=${C(L==="")}>
                                     ${e.t("dev_display.screensaver_camera_slot_empty")}
                                   </option>`:s}
                               ${_.map(j=>a`<option
                                   value=${j}
-                                  .selected=${T(L===j)}
+                                  .selected=${C(L===j)}
                                   ?disabled=${G.has(j)}
                                 >
                                   ${p(j)}
@@ -3013,8 +3013,8 @@ import{a as qt,b as Qn,c as N,d as H,e as ee,f as z,g as bt,h as li,i as ci,j as
               <input
                 type="color"
                 aria-label=${e.t("groups.for_group_aria",{label:e.tPrefLabel("device_custom_color"),group:t.name})}
-                .value=${T(r)}
-                @change=${C=>{let R=C.currentTarget.value.toUpperCase();$e(R)&&e.groups.updateGroupBaseline(o,{device_custom_color:R})}}
+                .value=${C(r)}
+                @change=${T=>{let x=T.currentTarget.value.toUpperCase();$e(x)&&e.groups.updateGroupBaseline(o,{device_custom_color:x})}}
               />
               <input
                 type="text"
@@ -3025,13 +3025,13 @@ import{a as qt,b as Qn,c as N,d as H,e as ee,f as z,g as bt,h as li,i as ci,j as
                 autocapitalize="none"
                 aria-label=${e.t("dialogs.cw_hex_aria")}
                 .value=${K(r)}
-                @change=${C=>{let R=C.currentTarget,L=R.value.trim().toUpperCase();$e(L)?(R.value=L,e.groups.updateGroupBaseline(o,{device_custom_color:L})):R.value=r}}
+                @change=${T=>{let x=T.currentTarget,L=x.value.trim().toUpperCase();$e(L)?(x.value=L,e.groups.updateGroupBaseline(o,{device_custom_color:L})):x.value=r}}
               />
             </div>`}):s}
       ${n.renderSpecSelect("glass_style",i.glass_style)}
       ${n.renderSpecSelect("va_visual_profile",i.va_visual_profile)}
     </div>
-  </details>`}function Ts(e,t,n){if(!t.include_interface)return s;let o=t.id,i=t.device_config||{},u=va.map(C=>({value:String(C),label:e.t("dev_display.cal_days",{days:A(C,e.hass,0)})})),l=e.state?.system_config?.remote_groups||[],r=[{value:"area_auto",label:e.t("groups.remote_match_area")},...l.map(C=>({value:`group:${C.id}`,label:e.t("groups.remote_group_prefix",{name:C.name})})),{value:"all",label:e.t("groups.remote_all_system")}],g=Array.isArray(i.dock_items)?i.dock_items.length:fn.length,b=Array.isArray(i.pinned_items)?i.pinned_items.length:0,_=typeof i.world_clocks=="string"?i.world_clocks.trim():"",v=_?_.split(";").filter(Boolean).length:0,m=Array.isArray(i.broadcast_speaker_entities)?i.broadcast_speaker_entities.length:0,p=Array.isArray(i.camera_visible_entities)?i.camera_visible_entities.length:0,f=i.home_screen_enabled!==!1,S=i.weather_background!==!1,d=i.activity_card!==!1,h=e.state?.system_config?.camera_entities||[],$=e.state?.system_config?.camera_configs||{},P=new Map((e.state?.catalog?.cameras||[]).map(C=>[C.id,C])),D=C=>String($[C]?.label||"").trim()||le(P.get(C)?.name,C),k=String(i.camera_pinned_entity||"").trim(),x=h.includes(k)?k:"",M=x?D(x):"",c=e.entity.getPrefSpec("camera_default_view"),w=c?.options||[],I=typeof i.camera_default_view=="string"&&w.includes(i.camera_default_view)?i.camera_default_view:String(c?.default??w[0]??"Grid"),F=I==="Pinned"&&!x?"Grid":I;return a`<details class="sub-collapsible">
+  </details>`}function Ts(e,t,n){if(!t.include_interface)return s;let o=t.id,i=t.device_config||{},u=va.map(T=>({value:String(T),label:e.t("dev_display.cal_days",{days:I(T,e.hass,0)})})),l=e.state?.system_config?.remote_groups||[],r=[{value:"area_auto",label:e.t("groups.remote_match_area")},...l.map(T=>({value:`group:${T.id}`,label:e.t("groups.remote_group_prefix",{name:T.name})})),{value:"all",label:e.t("groups.remote_all_system")}],g=Array.isArray(i.dock_items)?i.dock_items.length:fn.length,b=Array.isArray(i.pinned_items)?i.pinned_items.length:0,_=typeof i.world_clocks=="string"?i.world_clocks.trim():"",v=_?_.split(";").filter(Boolean).length:0,m=Array.isArray(i.broadcast_speaker_entities)?i.broadcast_speaker_entities.length:0,p=Array.isArray(i.camera_visible_entities)?i.camera_visible_entities.length:0,f=i.home_screen_enabled!==!1,w=i.weather_background!==!1,d=i.activity_card!==!1,h=e.state?.system_config?.camera_entities||[],$=e.state?.system_config?.camera_configs||{},P=new Map((e.state?.catalog?.cameras||[]).map(T=>[T.id,T])),R=T=>String($[T]?.label||"").trim()||le(P.get(T)?.name,T),k=String(i.camera_pinned_entity||"").trim(),D=h.includes(k)?k:"",M=D?R(D):"",c=e.entity.getPrefSpec("camera_default_view"),S=c?.options||[],A=typeof i.camera_default_view=="string"&&S.includes(i.camera_default_view)?i.camera_default_view:String(c?.default??S[0]??"Grid"),V=A==="Pinned"&&!D?"Grid":A;return a`<details class="sub-collapsible">
     <summary>${e.t("groups.section_interface")}</summary>
     <div class="card-content settings-list">
       <h4 class="subsection-title">${e.t("batch.sub_home_screen")}</h4>
@@ -3048,9 +3048,9 @@ import{a as qt,b as Qn,c as N,d as H,e as ee,f as z,g as bt,h as li,i as ci,j as
             ${n.renderSpecSwitch("wake_greeting",i.wake_greeting)}
             ${n.renderSpecSwitch("weather_background",i.weather_background)}`:s}
       ${n.renderSpecSwitch("weather_app_background",i.weather_app_background)}
-      ${f&&S?a`${n.renderSpecSwitch("home_sun",i.home_sun)}
+      ${f&&w?a`${n.renderSpecSwitch("home_sun",i.home_sun)}
             ${n.renderSpecSwitch("home_moon",i.home_moon)}`:s}
-      ${f?a`${z({label:e.tPrefLabel("activity_card"),ariaLabel:e.t("groups.for_group_aria",{label:e.tPrefLabel("activity_card"),group:t.name}),checked:d,onChange:C=>{e.groups.updateGroupBaseline(o,{activity_card:C})}})}
+      ${f?a`${z({label:e.tPrefLabel("activity_card"),ariaLabel:e.t("groups.for_group_aria",{label:e.tPrefLabel("activity_card"),group:t.name}),checked:d,onChange:T=>{e.groups.updateGroupBaseline(o,{activity_card:T})}})}
             ${d?n.renderPills("activity_sources",i.activity_sources,Ut,yn,0):s}`:s}
 
       <h4 class="subsection-title">${e.t("batch.sub_clock_time")}</h4>
@@ -3084,8 +3084,8 @@ import{a as qt,b as Qn,c as N,d as H,e as ee,f as z,g as bt,h as li,i as ci,j as
       ${n.renderSpecSelect("podcast_sort_order",i.podcast_sort_order)}
 
       <h4 class="subsection-title">${e.t("batch.sub_cameras")}</h4>
-      ${h.length>0?ee({label:e.tPrefLabel("camera_pinned_entity"),ariaLabel:e.t("groups.for_group_aria",{label:e.tPrefLabel("camera_pinned_entity"),group:t.name}),value:x,rawOptions:[{value:"",label:e.t("dialogs.camera_pinned_none")},...h.map(C=>({value:C,label:D(C)}))],onChange:C=>{e.groups.updateGroupBaseline(o,C?{camera_pinned_entity:C}:i.camera_default_view==="Pinned"?{camera_pinned_entity:"",camera_default_view:"Grid"}:{camera_pinned_entity:""})}}):s}
-      ${ee({label:e.tPrefLabel("camera_default_view",c?.label),ariaLabel:e.t("groups.for_group_aria",{label:e.tPrefLabel("camera_default_view",c?.label),group:t.name}),value:F,rawOptions:w.map(C=>({value:C,disabled:C==="Pinned"&&!x,label:C==="Pinned"&&x?e.t("dialogs.camera_default_pinned_option",{camera:M}):e.tPrefOption("camera_default_view",C)})),onChange:C=>{e.groups.updateGroupBaseline(o,{camera_default_view:C})}})}
+      ${h.length>0?ee({label:e.tPrefLabel("camera_pinned_entity"),ariaLabel:e.t("groups.for_group_aria",{label:e.tPrefLabel("camera_pinned_entity"),group:t.name}),value:D,rawOptions:[{value:"",label:e.t("dialogs.camera_pinned_none")},...h.map(T=>({value:T,label:R(T)}))],onChange:T=>{e.groups.updateGroupBaseline(o,T?{camera_pinned_entity:T}:i.camera_default_view==="Pinned"?{camera_pinned_entity:"",camera_default_view:"Grid"}:{camera_pinned_entity:""})}}):s}
+      ${ee({label:e.tPrefLabel("camera_default_view",c?.label),ariaLabel:e.t("groups.for_group_aria",{label:e.tPrefLabel("camera_default_view",c?.label),group:t.name}),value:V,rawOptions:S.map(T=>({value:T,disabled:T==="Pinned"&&!D,label:T==="Pinned"&&D?e.t("dialogs.camera_default_pinned_option",{camera:M}):e.tPrefOption("camera_default_view",T)})),onChange:T=>{e.groups.updateGroupBaseline(o,{camera_default_view:T})}})}
       ${n.renderSpecSelect("camera_framing",i.camera_framing)}
       ${n.renderSpecSelect("camera_carousel_interval",i.camera_carousel_interval)}
       ${n.renderSpecSelect("camera_stream_mode",i.camera_stream_mode)}
@@ -3093,38 +3093,38 @@ import{a as qt,b as Qn,c as N,d as H,e as ee,f as z,g as bt,h as li,i as ci,j as
       ${n.renderSpecSelect("camera_doorbell_popup",i.camera_doorbell_popup)}
 
       <h4 class="subsection-title">${e.t("batch.sub_security")}</h4>
-      ${n.renderLabeledSelect("security_pin_policy",String(i.security_pin_policy||"auto"),ha((C,R)=>e.t(C,R)).map(C=>({value:C.value,label:e.tPrefOption("security_pin_policy",C.value)||C.label})),"auto")}
+      ${n.renderLabeledSelect("security_pin_policy",String(i.security_pin_policy||"auto"),ha((T,x)=>e.t(T,x)).map(T=>({value:T.value,label:e.tPrefOption("security_pin_policy",T.value)||T.label})),"auto")}
       ${n.renderSpecSelect("settings_access_policy",i.settings_access_policy)}
       ${n.hasLatterDevices?a`<h4 class="subsection-title">${e.t("batch.copy_lists_title")}</h4>
-            ${H({descId:`grp-${o}-dock-desc`,label:e.t("card.app_dock"),description:g===1?e.t("groups.dock_baseline_desc_one"):e.t("groups.dock_baseline_desc_many",{count:A(g,e.hass,0)}),control:a`<button
+            ${H({descId:`grp-${o}-dock-desc`,label:e.t("card.app_dock"),description:g===1?e.t("groups.dock_baseline_desc_one"):e.t("groups.dock_baseline_desc_many",{count:I(g,e.hass,0)}),control:a`<button
                 type="button"
                 @click=${()=>n.requestCopyKeys(["dock_items"],e.t("card.app_dock"))}
                 class="btn btn-secondary btn-compact"
               >
                 ${e.t("groups.copy_dock")}
               </button>`})}
-            ${H({descId:`grp-${o}-pinned-desc`,label:e.t("dialogs.pinned_label"),description:b===1?e.t("groups.pinned_baseline_desc_one"):e.t("groups.pinned_baseline_desc_many",{count:A(b,e.hass,0)}),control:a`<button
+            ${H({descId:`grp-${o}-pinned-desc`,label:e.t("dialogs.pinned_label"),description:b===1?e.t("groups.pinned_baseline_desc_one"):e.t("groups.pinned_baseline_desc_many",{count:I(b,e.hass,0)}),control:a`<button
                 type="button"
                 @click=${()=>n.requestCopyKeys(["pinned_items","pinned_page_titles"],e.t("dialogs.pinned_label"))}
                 class="btn btn-secondary btn-compact"
               >
                 ${e.t("groups.copy_pinned")}
               </button>`})}
-            ${H({descId:`grp-${o}-clocks-desc`,label:e.t("dialogs.world_clocks_label"),description:v===1?e.t("groups.clocks_baseline_desc_one"):e.t("groups.clocks_baseline_desc_many",{count:A(v,e.hass,0)}),control:a`<button
+            ${H({descId:`grp-${o}-clocks-desc`,label:e.t("dialogs.world_clocks_label"),description:v===1?e.t("groups.clocks_baseline_desc_one"):e.t("groups.clocks_baseline_desc_many",{count:I(v,e.hass,0)}),control:a`<button
                 type="button"
                 @click=${()=>n.requestCopyKeys(["world_clocks"],e.t("dialogs.world_clocks_label"))}
                 class="btn btn-secondary btn-compact"
               >
                 ${e.t("groups.copy_clocks")}
               </button>`})}
-            ${H({descId:`grp-${o}-speakers-desc`,label:e.t("dialogs.broadcast_speakers_label"),description:m===0?e.t("groups.speakers_baseline_desc_all"):m===1?e.t("groups.speakers_baseline_desc_one"):e.t("groups.speakers_baseline_desc_many",{count:A(m,e.hass,0)}),control:a`<button
+            ${H({descId:`grp-${o}-speakers-desc`,label:e.t("dialogs.broadcast_speakers_label"),description:m===0?e.t("groups.speakers_baseline_desc_all"):m===1?e.t("groups.speakers_baseline_desc_one"):e.t("groups.speakers_baseline_desc_many",{count:I(m,e.hass,0)}),control:a`<button
                 type="button"
                 @click=${()=>n.requestCopyKeys(["broadcast_speaker_entities"],e.t("dialogs.broadcast_speakers_label"))}
                 class="btn btn-secondary btn-compact"
               >
                 ${e.t("groups.copy_speakers")}
               </button>`})}
-            ${H({descId:`grp-${o}-cameras-desc`,label:e.t("dialogs.app_cameras"),description:p===0?e.t("groups.cameras_baseline_desc_all"):p===1?e.t("groups.cameras_baseline_desc_one"):e.t("groups.cameras_baseline_desc_many",{count:A(p,e.hass,0)}),control:a`<button
+            ${H({descId:`grp-${o}-cameras-desc`,label:e.t("dialogs.app_cameras"),description:p===0?e.t("groups.cameras_baseline_desc_all"):p===1?e.t("groups.cameras_baseline_desc_one"):e.t("groups.cameras_baseline_desc_many",{count:I(p,e.hass,0)}),control:a`<button
                 type="button"
                 @click=${()=>n.requestCopyKeys(["camera_visible_entities","camera_carousel_entities","camera_pinned_entity"],e.t("dialogs.app_cameras"))}
                 class="btn btn-secondary btn-compact"
@@ -3138,7 +3138,7 @@ import{a as qt,b as Qn,c as N,d as H,e as ee,f as z,g as bt,h as li,i as ci,j as
     class="sub-collapsible"
   >
     <summary>${e.t("groups.baseline_settings")}</summary>
-    ${u?(()=>{let l=li(t,n),r=!!t.include_display,g=!!t.include_interface,b=e.groupCopySourceDrafts.get(i)||e.activeSubentryId||o[0]?.subentry_id||"",_={caps:l,hasLatterDevices:o.length>0,renderSpecSelect:(m,p,f)=>ys(e,t,m,p,l,f),renderSpecSwitch:(m,p,f=!0)=>$s(e,t,m,p,l,f),renderLabeledSelect:(m,p,f,S,d=!1)=>ws(e,t,m,p,f,S,d),renderPills:(m,p,f,S,d)=>Ss(e,t,m,p,f,S,d,l),requestCopyKeys:(m,p)=>uo(e,t,n.length,b,o,m,p)},v=e.can("groups.write");return a`<div class="card-content stack">
+    ${u?(()=>{let l=li(t,n),r=!!t.include_display,g=!!t.include_interface,b=e.groupCopySourceDrafts.get(i)||e.activeSubentryId||o[0]?.subentry_id||"",_={caps:l,hasLatterDevices:o.length>0,renderSpecSelect:(m,p,f)=>ys(e,t,m,p,l,f),renderSpecSwitch:(m,p,f=!0)=>$s(e,t,m,p,l,f),renderLabeledSelect:(m,p,f,w,d=!1)=>ws(e,t,m,p,f,w,d),renderPills:(m,p,f,w,d)=>Ss(e,t,m,p,f,w,d,l),requestCopyKeys:(m,p)=>uo(e,t,n.length,b,o,m,p)},v=e.can("groups.write");return a`<div class="card-content stack">
             <div class="settings-list">
               ${z({descId:`grp-${i}-include-display-desc`,label:e.t("groups.include_display"),description:e.t("groups.include_display_desc"),ariaLabel:e.t("groups.for_group_aria",{label:e.t("groups.include_display"),group:t.name}),disabled:!v,checked:r,onChange:m=>{e.groups.updateGroupScope(i,{include_display:m})}})}
               ${z({descId:`grp-${i}-include-interface-desc`,label:e.t("groups.include_interface"),description:e.t("groups.include_interface_desc"),ariaLabel:e.t("groups.for_group_aria",{label:e.t("groups.include_interface"),group:t.name}),disabled:!v,checked:g,onChange:m=>{e.groups.updateGroupScope(i,{include_interface:m})}})}
@@ -3148,10 +3148,10 @@ import{a as qt,b as Qn,c as N,d as H,e as ee,f as z,g as bt,h as li,i as ci,j as
                   <h4 class="subsection-title">${e.t("groups.copy_from_device")}</h4>
                   ${H({descId:`grp-${i}-copy-source-desc`,label:e.t("groups.source_device"),description:e.t("groups.source_device_desc"),control:a`<select
                         aria-label=${e.t("groups.copy_into_aria",{name:t.name})}
-                        .value=${T(b)}
+                        .value=${C(b)}
                         @change=${m=>{e.groupCopySourceDrafts.set(i,m.currentTarget.value),e.host.requestUpdate()}}
                       >
-                        ${o.map(m=>a`<option value=${m.subentry_id} .selected=${T(m.subentry_id===b)}>
+                        ${o.map(m=>a`<option value=${m.subentry_id} .selected=${C(m.subentry_id===b)}>
                               ${m.title}
                             </option>`)}
                       </select>
@@ -3237,15 +3237,15 @@ import{a as qt,b as Qn,c as N,d as H,e as ee,f as z,g as bt,h as li,i as ci,j as
                     <select
                       id="new-group-source"
                       aria-label=${e.t("groups.copy_from_aria")}
-                      .value=${T(e.newGroupSourceSubentryId)}
+                      .value=${C(e.newGroupSourceSubentryId)}
                       @change=${b=>{e.newGroupSourceSubentryId=b.currentTarget.value}}
                     >
-                      <option value="" .selected=${T(!e.newGroupSourceSubentryId)}>
+                      <option value="" .selected=${C(!e.newGroupSourceSubentryId)}>
                         ${e.t("groups.start_from_defaults")}
                       </option>
                       ${o.map(b=>a`<option
                             value=${b.subentry_id}
-                            .selected=${T(b.subentry_id===e.newGroupSourceSubentryId)}
+                            .selected=${C(b.subentry_id===e.newGroupSourceSubentryId)}
                           >
                             ${e.t("groups.copy_from_prefix",{title:b.title})}
                           </option>`)}
@@ -3271,7 +3271,7 @@ import{a as qt,b as Qn,c as N,d as H,e as ee,f as z,g as bt,h as li,i as ci,j as
                 </div>`:s}
 
             <div id="device-groups-list" class="stack">
-              ${i.length?Se(i,b=>b.id,b=>{let _=l.get(b.id)||[],v=Vn.has(b.id)||!!b.builtin,m=[b.description||"",_.length?e.t("groups.devices_list_meta",{names:_.map(S=>S.title).join(", ")}):e.t("groups.no_devices_assigned")].filter(Boolean),p=`group-box-${b.id}`,f=e.isHandoffTarget(p);return a`<div
+              ${i.length?Se(i,b=>b.id,b=>{let _=l.get(b.id)||[],v=Vn.has(b.id)||!!b.builtin,m=[b.description||"",_.length?e.t("groups.devices_list_meta",{names:_.map(w=>w.title).join(", ")}):e.t("groups.no_devices_assigned")].filter(Boolean),p=`group-box-${b.id}`,f=e.isHandoffTarget(p);return a`<div
                         id=${p}
                         class="area-presence-box${f?" handoff-active":""}"
                       >
@@ -3279,7 +3279,7 @@ import{a as qt,b as Qn,c as N,d as H,e as ee,f as z,g as bt,h as li,i as ci,j as
                           <div class="area-box-heading">
                             <h3 class="area-box-title">${b.name}</h3>
                             <span class="chip ${_.length?"chip-primary":""}">
-                              ${_.length===1?e.t("groups.members_one"):e.t("groups.members_many",{count:A(_.length,e.hass,0)})}
+                              ${_.length===1?e.t("groups.members_one"):e.t("groups.members_many",{count:I(_.length,e.hass,0)})}
                             </span>
                             ${b.include_display?a`<span class="chip">
                                   ${e.t("groups.scope_display_chip")}
@@ -3322,7 +3322,7 @@ import{a as qt,b as Qn,c as N,d as H,e as ee,f as z,g as bt,h as li,i as ci,j as
                   <div class="area-box-heading">
                     <h3 class="area-box-title">${e.t("groups.custom_summary_title")}</h3>
                     <span class="chip ${r.length?"chip-primary":""}">
-                      ${r.length===1?e.t("groups.members_one"):e.t("groups.members_many",{count:A(r.length,e.hass,0)})}
+                      ${r.length===1?e.t("groups.members_one"):e.t("groups.members_many",{count:I(r.length,e.hass,0)})}
                     </span>
                   </div>
                   <div class="area-box-actions">
@@ -3346,7 +3346,7 @@ import{a as qt,b as Qn,c as N,d as H,e as ee,f as z,g as bt,h as li,i as ci,j as
         ${po(e,i,o,u)}
       </div>
     </div>
-  </section>`}var Es="M4,6H20V16H4M20,18A2,2 0 0,0 22,16V6C22,4.89 21.1,4 20,4H4C2.89,4 2,4.89 2,6V16A2,2 0 0,0 4,18H0V20H24V18H20Z",Ps="M12,6.5A2.5,2.5 0 0,1 14.5,9A2.5,2.5 0 0,1 12,11.5A2.5,2.5 0 0,1 9.5,9A2.5,2.5 0 0,1 12,6.5M12,2A7,7 0 0,1 19,9C19,14.25 12,22 12,22C12,22 5,14.25 5,9A7,7 0 0,1 12,2M12,4A5,5 0 0,0 7,9C7,10 7,12 12,18.71C17,12 17,10 17,9A5,5 0 0,0 12,4Z",Ms="M12,2A10,10 0 0,0 2,12A10,10 0 0,0 12,22A10,10 0 0,0 22,12C22,10.84 21.79,9.69 21.39,8.61L19.79,10.21C19.93,10.8 20,11.4 20,12A8,8 0 0,1 12,20A8,8 0 0,1 4,12A8,8 0 0,1 12,4C12.6,4 13.2,4.07 13.79,4.21L15.4,2.6C14.31,2.21 13.16,2 12,2M19,2A2,2 0 0,0 17,4A2,2 0 0,0 19,6A2,2 0 0,0 21,4A2,2 0 0,0 19,2M12,6A6,6 0 0,0 6,12A6,6 0 0,0 12,18A6,6 0 0,0 18,12H16A4,4 0 0,1 12,16A4,4 0 0,1 8,12A4,4 0 0,1 12,8V6M12,10A2,2 0 0,0 10,12A2,2 0 0,0 12,14A2,2 0 0,0 14,12A2,2 0 0,0 12,10Z",Ls="M17,17H7V7H17M21,11V9H19V7C19,5.89 18.1,5 17,5H15V3H13V5H11V3H9V5H7C5.89,5 5,5.89 5,7V9H3V11H5V13H3V15H5V17A2,2 0 0,0 7,19H9V21H11V19H13V21H15V19H17A2,2 0 0,0 19,17V15H21V13H19V11M15,15H9V9H15V15Z";function Va(e){return!e.is_online&&e.kind!=="ble_tag"&&String(e.status_label||"").trim().toLowerCase()==="sleeping"}function go(e){return!e.is_online&&e.kind==="ble_tag"&&(e.status_code==="away"||String(e.status_label||"").trim().toLowerCase()==="away")}function ho(e){return!e.is_online&&e.kind==="ble_tag"&&(e.status_code==="scanning"||String(e.status_label||"").trim().toLowerCase()==="scanning")}function un(e){return e.kind!=="ble_tag"&&!!e.has_battery&&!e.is_charging&&e.battery_level!==null&&e.battery_level!==void 0&&Number.isFinite(Number(e.battery_level))&&Number(e.battery_level)<=20}function Na(e){return e.is_online||Va(e)}function bo(e){return e.is_online?0:Va(e)?1:ho(e)?2:go(e)?3:4}function As(e){return un(e)?"status-dot update":e.is_online?"status-dot online":"status-dot"}function fo(e){let t=e.state,n=t?.system_devices||[],o=t?.issues||[],i=t?.discovered_latter_devices||[],u=t?.live?.area_presence_grid||[],l=t?.ble_area_signatures||[],r=n.length,g=n.filter(E=>E.is_online).length,b=n.filter(E=>Va(E)).length,_=n.filter(E=>go(E)).length,v=n.filter(E=>ho(E)).length,m=Math.max(0,r-g-b-_-v),p=n.filter(E=>un(E)).length,f=n.filter(E=>E.kind!=="ble_tag").length,S=n.filter(E=>E.kind==="ble_tag"&&E.ble_category==="phone").length,d=n.filter(E=>E.kind==="ble_tag"&&E.ble_category!=="phone").length,h=n.filter(E=>E.ble_tracked||E.kind==="ble_tag").length,$=n.filter(E=>!!E.assigned_person).length,P=Math.max(n.filter(E=>E.status_code==="update"||E.status_label==="Update available").length,Number(t?.update_check?.available||0)),D=!!(t?.update_check&&t.update_check.checked>0),k=t?.version?`v${String(t.version).replace(/^v/i,"")}`:e.t("common.unknown"),x=Number(t?.ble_proxy_count??0),M=o.some(E=>E.severity==="error"||E.severity==="critical"),c="chip",w="status-dot",I=e.t("sys_overview.no_devices");o.length>0?(c=M?"chip chip-error":"chip chip-warning",w="status-dot update",I=o.length===1?e.t("sys_overview.issues_one"):e.t("sys_overview.issues_many",{count:A(o.length,e.hass,0)})):r>0&&P>0?(c="chip chip-warning",w="status-dot update",I=P===1?e.t("sys_overview.updates_one"):e.t("sys_overview.updates_many",{count:A(P,e.hass,0)})):r>0&&m===r?I=e.t("status.offline"):r>0&&m>0?(c="chip chip-warning",w="status-dot update",I=e.t("sys_overview.offline_count",{count:A(m,e.hass,0)})):r>0&&p>0?(c="chip chip-warning",w="status-dot update",I=e.t("sys_overview.low_battery_count",{count:A(p,e.hass,0)})):r>0&&g===r?(c="chip chip-success",w="status-dot online",I=e.t("sys_overview.all_online")):r>0&&(c="chip chip-success",w="status-dot online",I=e.t("sys_overview.healthy"));let C=`--signal-pct:${r>0?Math.round(g/r*100):0}%`,R=[];if(r===0)R.push(e.t("sys_overview.ready_to_onboard"));else{let E=m>0||b>0||_>0||v>0;m>0&&R.push(e.t("sys_overview.offline_count",{count:A(m,e.hass,0)})),p>0&&R.push(e.t("sys_overview.low_battery_count",{count:A(p,e.hass,0)})),b>0&&R.push(e.t("sys_overview.sleeping_count",{count:A(b,e.hass,0)})),_>0&&R.push(e.t("sys_overview.away_count",{count:A(_,e.hass,0)})),v>0&&R.push(e.t("sys_overview.scanning_count",{count:A(v,e.hass,0)})),E||(R.push(f===1?e.t("sys_overview.displays_one"):e.t("sys_overview.displays_many",{count:A(f,e.hass,0)})),S>0&&R.push(S===1?e.t("sys_overview.phones_one"):e.t("sys_overview.phones_many",{count:A(S,e.hass,0)})),d>0&&R.push(d===1?e.t("sys_overview.ble_tags_one"):e.t("sys_overview.ble_tags_many",{count:A(d,e.hass,0)})))}let L=new Map;for(let E of l)E.area_id&&L.set(E.area_id,E);let G=new Map;for(let E of u)E.area_id&&G.set(E.area_id,E);let j=new Map;for(let E of t?.catalog?.persons||[])E.id&&j.set(E.id,E.name||E.id);let Y=new Map,B=new Map,Z=new Map;for(let E of n)if(E.area_id){if(E.has_assigned_area){let q=B.get(E.area_id);q||(q=[],B.set(E.area_id,q)),q.push(E)}else if(Na(E)){let q=Z.get(E.area_id);q||(q=[],Z.set(E.area_id,q)),q.push(E)}}let Q=[],J=new Set;for(let E of u)E.area_id&&!J.has(E.area_id)&&(J.add(E.area_id),Q.push(E.area_id));for(let E of l)E.area_id&&!J.has(E.area_id)&&(J.add(E.area_id),Q.push(E.area_id));for(let E of t?.catalog?.areas||[])E.id&&(Y.set(E.id,E.name),J.has(E.id)||(J.add(E.id),Q.push(E.id)));let ye=Q.map(E=>{let q=G.get(E),se=L.get(E),ae=q?.area_name||se?.area_name||Y.get(E)||E;return{areaId:E,areaName:ae,isOccupied:!!q?.is_occupied,occupants:q?.occupant_names||[],stationedDevices:B.get(E)||[],roamingDevicesHere:Z.get(E)||[],activeSensorCount:(q?.active_sensors||[]).length}}),de=ye.length,De=ye.filter(E=>E.isOccupied).toSorted((E,q)=>he(E.areaName,q.areaName,e.hass)),oe=ye.filter(E=>!E.isOccupied).toSorted((E,q)=>{let se=E.stationedDevices.length>0,ae=q.stationedDevices.length>0;return se!==ae?se?-1:1:he(E.areaName,q.areaName,e.hass)}),be=De.length,X=n.filter(E=>!E.has_assigned_area&&(E.is_roaming||E.kind==="ble_tag")).toSorted((E,q)=>{let se=bo(E)-bo(q);return se!==0?se:he(E.title||"",q.title||"",e.hass)}),Re=X.filter(Na).length,ge=X.length>6,ke=ge?X.filter(Na):X,Be=ge?X.filter(E=>!Na(E)):[],re=i.slice(0,3).map(E=>E.title||E.node_name).join(", ")+(i.length>3?"\u2026":""),pe=E=>{let q=[],se=new Set,ae=ce=>{let ue=ce.trim();if(!ue)return;let tt=ue.toLowerCase();se.has(tt)||(se.add(tt),q.push(ue))};for(let ce of E.occupants)ae(ce);for(let ce of E.roamingDevicesHere)ae(ce.title);q.length===0&&E.activeSensorCount>0&&q.push(E.activeSensorCount===1?e.t("sys_overview.active_sensors_one"):e.t("sys_overview.active_sensors_many",{count:A(E.activeSensorCount,e.hass,0)})),q.length===0&&q.push(e.t("sys_overview.occupied"));let Me=[...E.roamingDevicesHere,...E.stationedDevices];return a`<details id=${`overview-area-${E.areaId}`} class="overview-box">
+  </section>`}var Es="M4,6H20V16H4M20,18A2,2 0 0,0 22,16V6C22,4.89 21.1,4 20,4H4C2.89,4 2,4.89 2,6V16A2,2 0 0,0 4,18H0V20H24V18H20Z",Ps="M12,6.5A2.5,2.5 0 0,1 14.5,9A2.5,2.5 0 0,1 12,11.5A2.5,2.5 0 0,1 9.5,9A2.5,2.5 0 0,1 12,6.5M12,2A7,7 0 0,1 19,9C19,14.25 12,22 12,22C12,22 5,14.25 5,9A7,7 0 0,1 12,2M12,4A5,5 0 0,0 7,9C7,10 7,12 12,18.71C17,12 17,10 17,9A5,5 0 0,0 12,4Z",Ms="M12,2A10,10 0 0,0 2,12A10,10 0 0,0 12,22A10,10 0 0,0 22,12C22,10.84 21.79,9.69 21.39,8.61L19.79,10.21C19.93,10.8 20,11.4 20,12A8,8 0 0,1 12,20A8,8 0 0,1 4,12A8,8 0 0,1 12,4C12.6,4 13.2,4.07 13.79,4.21L15.4,2.6C14.31,2.21 13.16,2 12,2M19,2A2,2 0 0,0 17,4A2,2 0 0,0 19,6A2,2 0 0,0 21,4A2,2 0 0,0 19,2M12,6A6,6 0 0,0 6,12A6,6 0 0,0 12,18A6,6 0 0,0 18,12H16A4,4 0 0,1 12,16A4,4 0 0,1 8,12A4,4 0 0,1 12,8V6M12,10A2,2 0 0,0 10,12A2,2 0 0,0 12,14A2,2 0 0,0 14,12A2,2 0 0,0 12,10Z",Ls="M17,17H7V7H17M21,11V9H19V7C19,5.89 18.1,5 17,5H15V3H13V5H11V3H9V5H7C5.89,5 5,5.89 5,7V9H3V11H5V13H3V15H5V17A2,2 0 0,0 7,19H9V21H11V19H13V21H15V19H17A2,2 0 0,0 19,17V15H21V13H19V11M15,15H9V9H15V15Z";function Va(e){return!e.is_online&&e.kind!=="ble_tag"&&String(e.status_label||"").trim().toLowerCase()==="sleeping"}function go(e){return!e.is_online&&e.kind==="ble_tag"&&(e.status_code==="away"||String(e.status_label||"").trim().toLowerCase()==="away")}function ho(e){return!e.is_online&&e.kind==="ble_tag"&&(e.status_code==="scanning"||String(e.status_label||"").trim().toLowerCase()==="scanning")}function un(e){return e.kind!=="ble_tag"&&!!e.has_battery&&!e.is_charging&&e.battery_level!==null&&e.battery_level!==void 0&&Number.isFinite(Number(e.battery_level))&&Number(e.battery_level)<=20}function Na(e){return e.is_online||Va(e)}function bo(e){return e.is_online?0:Va(e)?1:ho(e)?2:go(e)?3:4}function As(e){return un(e)?"status-dot update":e.is_online?"status-dot online":"status-dot"}function fo(e){let t=e.state,n=t?.system_devices||[],o=t?.issues||[],i=t?.discovered_latter_devices||[],u=t?.live?.area_presence_grid||[],l=t?.ble_area_signatures||[],r=n.length,g=n.filter(E=>E.is_online).length,b=n.filter(E=>Va(E)).length,_=n.filter(E=>go(E)).length,v=n.filter(E=>ho(E)).length,m=Math.max(0,r-g-b-_-v),p=n.filter(E=>un(E)).length,f=n.filter(E=>E.kind!=="ble_tag").length,w=n.filter(E=>E.kind==="ble_tag"&&E.ble_category==="phone").length,d=n.filter(E=>E.kind==="ble_tag"&&E.ble_category!=="phone").length,h=n.filter(E=>E.ble_tracked||E.kind==="ble_tag").length,$=n.filter(E=>!!E.assigned_person).length,P=Math.max(n.filter(E=>E.status_code==="update"||E.status_label==="Update available").length,Number(t?.update_check?.available||0)),R=!!(t?.update_check&&t.update_check.checked>0),k=t?.version?`v${String(t.version).replace(/^v/i,"")}`:e.t("common.unknown"),D=Number(t?.ble_proxy_count??0),M=o.some(E=>E.severity==="error"||E.severity==="critical"),c="chip",S="status-dot",A=e.t("sys_overview.no_devices");o.length>0?(c=M?"chip chip-error":"chip chip-warning",S="status-dot update",A=o.length===1?e.t("sys_overview.issues_one"):e.t("sys_overview.issues_many",{count:I(o.length,e.hass,0)})):r>0&&P>0?(c="chip chip-warning",S="status-dot update",A=P===1?e.t("sys_overview.updates_one"):e.t("sys_overview.updates_many",{count:I(P,e.hass,0)})):r>0&&m===r?A=e.t("status.offline"):r>0&&m>0?(c="chip chip-warning",S="status-dot update",A=e.t("sys_overview.offline_count",{count:I(m,e.hass,0)})):r>0&&p>0?(c="chip chip-warning",S="status-dot update",A=e.t("sys_overview.low_battery_count",{count:I(p,e.hass,0)})):r>0&&g===r?(c="chip chip-success",S="status-dot online",A=e.t("sys_overview.all_online")):r>0&&(c="chip chip-success",S="status-dot online",A=e.t("sys_overview.healthy"));let T=`--signal-pct:${r>0?Math.round(g/r*100):0}%`,x=[];if(r===0)x.push(e.t("sys_overview.ready_to_onboard"));else{let E=m>0||b>0||_>0||v>0;m>0&&x.push(e.t("sys_overview.offline_count",{count:I(m,e.hass,0)})),p>0&&x.push(e.t("sys_overview.low_battery_count",{count:I(p,e.hass,0)})),b>0&&x.push(e.t("sys_overview.sleeping_count",{count:I(b,e.hass,0)})),_>0&&x.push(e.t("sys_overview.away_count",{count:I(_,e.hass,0)})),v>0&&x.push(e.t("sys_overview.scanning_count",{count:I(v,e.hass,0)})),E||(x.push(f===1?e.t("sys_overview.displays_one"):e.t("sys_overview.displays_many",{count:I(f,e.hass,0)})),w>0&&x.push(w===1?e.t("sys_overview.phones_one"):e.t("sys_overview.phones_many",{count:I(w,e.hass,0)})),d>0&&x.push(d===1?e.t("sys_overview.ble_tags_one"):e.t("sys_overview.ble_tags_many",{count:I(d,e.hass,0)})))}let L=new Map;for(let E of l)E.area_id&&L.set(E.area_id,E);let G=new Map;for(let E of u)E.area_id&&G.set(E.area_id,E);let j=new Map;for(let E of t?.catalog?.persons||[])E.id&&j.set(E.id,E.name||E.id);let Y=new Map,B=new Map,Z=new Map;for(let E of n)if(E.area_id){if(E.has_assigned_area){let q=B.get(E.area_id);q||(q=[],B.set(E.area_id,q)),q.push(E)}else if(Na(E)){let q=Z.get(E.area_id);q||(q=[],Z.set(E.area_id,q)),q.push(E)}}let Q=[],J=new Set;for(let E of u)E.area_id&&!J.has(E.area_id)&&(J.add(E.area_id),Q.push(E.area_id));for(let E of l)E.area_id&&!J.has(E.area_id)&&(J.add(E.area_id),Q.push(E.area_id));for(let E of t?.catalog?.areas||[])E.id&&(Y.set(E.id,E.name),J.has(E.id)||(J.add(E.id),Q.push(E.id)));let ye=Q.map(E=>{let q=G.get(E),se=L.get(E),ae=q?.area_name||se?.area_name||Y.get(E)||E;return{areaId:E,areaName:ae,isOccupied:!!q?.is_occupied,occupants:q?.occupant_names||[],stationedDevices:B.get(E)||[],roamingDevicesHere:Z.get(E)||[],activeSensorCount:(q?.active_sensors||[]).length}}),de=ye.length,De=ye.filter(E=>E.isOccupied).toSorted((E,q)=>he(E.areaName,q.areaName,e.hass)),oe=ye.filter(E=>!E.isOccupied).toSorted((E,q)=>{let se=E.stationedDevices.length>0,ae=q.stationedDevices.length>0;return se!==ae?se?-1:1:he(E.areaName,q.areaName,e.hass)}),be=De.length,X=n.filter(E=>!E.has_assigned_area&&(E.is_roaming||E.kind==="ble_tag")).toSorted((E,q)=>{let se=bo(E)-bo(q);return se!==0?se:he(E.title||"",q.title||"",e.hass)}),Re=X.filter(Na).length,ge=X.length>6,ke=ge?X.filter(Na):X,Be=ge?X.filter(E=>!Na(E)):[],re=i.slice(0,3).map(E=>E.title||E.node_name).join(", ")+(i.length>3?"\u2026":""),pe=E=>{let q=[],se=new Set,ae=ce=>{let ue=ce.trim();if(!ue)return;let tt=ue.toLowerCase();se.has(tt)||(se.add(tt),q.push(ue))};for(let ce of E.occupants)ae(ce);for(let ce of E.roamingDevicesHere)ae(ce.title);q.length===0&&E.activeSensorCount>0&&q.push(E.activeSensorCount===1?e.t("sys_overview.active_sensors_one"):e.t("sys_overview.active_sensors_many",{count:I(E.activeSensorCount,e.hass,0)})),q.length===0&&q.push(e.t("sys_overview.occupied"));let Me=[...E.roamingDevicesHere,...E.stationedDevices];return a`<details id=${`overview-area-${E.areaId}`} class="overview-box">
       <summary>
         <span class="overview-box-head">
           <span class="overview-box-title">
@@ -3380,7 +3380,7 @@ import{a as qt,b as Qn,c as N,d as H,e as ee,f as z,g as bt,h as li,i as ci,j as
           ${E.activeSensorCount>0?a`<div class="kv-row">
                 <span class="kv-label">${e.t("sys_overview.sensors_label")}</span>
                 <span class="kv-value">
-                  ${E.activeSensorCount===1?e.t("sys_overview.active_sensors_one"):e.t("sys_overview.active_sensors_many",{count:A(E.activeSensorCount,e.hass,0)})}
+                  ${E.activeSensorCount===1?e.t("sys_overview.active_sensors_one"):e.t("sys_overview.active_sensors_many",{count:I(E.activeSensorCount,e.hass,0)})}
                 </span>
               </div>`:s}
         </div>
@@ -3478,7 +3478,7 @@ import{a as qt,b as Qn,c as N,d as H,e as ee,f as z,g as bt,h as li,i as ci,j as
           <div class="alert-body">
             <strong>${e.t("sys_overview.discovered_banner_title")}</strong>
             <p class="row-description">
-              ${i.length===1?e.t("sys_overview.discovered_banner_one",{names:re}):e.t("sys_overview.discovered_banner_many",{count:A(i.length,e.hass,0),names:re})}
+              ${i.length===1?e.t("sys_overview.discovered_banner_one",{names:re}):e.t("sys_overview.discovered_banner_many",{count:I(i.length,e.hass,0),names:re})}
             </p>
           </div>
           <button
@@ -3506,7 +3506,7 @@ import{a as qt,b as Qn,c as N,d as H,e as ee,f as z,g as bt,h as li,i as ci,j as
           ${e.t("sys_overview.check_fw_updates")}
         </button>
         <span id="sys-status-chip" class=${c}>
-          <span class=${w} aria-hidden="true"></span>${I}
+          <span class=${S} aria-hidden="true"></span>${A}
         </span>`,contentClass:"stack",body:a`<div class="status-tiles">
         <button
           type="button"
@@ -3519,13 +3519,13 @@ import{a as qt,b as Qn,c as N,d as H,e as ee,f as z,g as bt,h as li,i as ci,j as
             <span>${e.t("sys_overview.tile_devices")}</span>
           </span>
           <strong class="status-tile-value">
-            ${r>0?e.t("sys_overview.online_ratio",{online:A(g,e.hass,0),total:A(r,e.hass,0)}):e.t("sys_overview.zero_devices")}
+            ${r>0?e.t("sys_overview.online_ratio",{online:I(g,e.hass,0),total:I(r,e.hass,0)}):e.t("sys_overview.zero_devices")}
           </strong>
-          <span class="status-tile-meta">${R.join(" \u2022 ")}</span>
+          <span class="status-tile-meta">${x.join(" \u2022 ")}</span>
           ${r>0?a`<span class="signal-track" aria-hidden="true">
                 <span
                   class="signal-fill${m>0&&g===0?" low":""}"
-                  style=${C}
+                  style=${T}
                 ></span>
               </span>`:s}
         </button>
@@ -3541,10 +3541,10 @@ import{a as qt,b as Qn,c as N,d as H,e as ee,f as z,g as bt,h as li,i as ci,j as
             <span>${e.t("sys_overview.tile_areas")}</span>
           </span>
           <strong class="status-tile-value">
-            ${de>0?e.t("sys_overview.occupied_count",{count:A(be,e.hass,0)}):e.t("common.unknown")}
+            ${de>0?e.t("sys_overview.occupied_count",{count:I(be,e.hass,0)}):e.t("common.unknown")}
           </strong>
           <span class="status-tile-meta">
-            ${de>0?e.t("sys_overview.areas_proxies_meta",{areas:de===1?e.t("sys_overview.areas_one"):e.t("sys_overview.areas_many",{count:A(de,e.hass,0)}),proxies:x===1?e.t("sys_overview.proxies_one"):e.t("sys_overview.proxies_many",{count:A(x,e.hass,0)})}):e.t("sys_overview.no_areas")}
+            ${de>0?e.t("sys_overview.areas_proxies_meta",{areas:de===1?e.t("sys_overview.areas_one"):e.t("sys_overview.areas_many",{count:I(de,e.hass,0)}),proxies:D===1?e.t("sys_overview.proxies_one"):e.t("sys_overview.proxies_many",{count:I(D,e.hass,0)})}):e.t("sys_overview.no_areas")}
           </span>
         </button>
 
@@ -3559,10 +3559,10 @@ import{a as qt,b as Qn,c as N,d as H,e as ee,f as z,g as bt,h as li,i as ci,j as
             <span>${e.t("sys_overview.tile_people_roaming")}</span>
           </span>
           <strong class="status-tile-value">
-            ${$===1?e.t("sys_overview.people_assigned_one"):e.t("sys_overview.people_assigned_many",{count:A($,e.hass,0)})}
+            ${$===1?e.t("sys_overview.people_assigned_one"):e.t("sys_overview.people_assigned_many",{count:I($,e.hass,0)})}
           </strong>
           <span class="status-tile-meta">
-            ${e.t("sys_overview.ble_tracked_meta",{count:A(h,e.hass,0)})}
+            ${e.t("sys_overview.ble_tracked_meta",{count:I(h,e.hass,0)})}
           </span>
         </button>
 
@@ -3578,7 +3578,7 @@ import{a as qt,b as Qn,c as N,d as H,e as ee,f as z,g as bt,h as li,i as ci,j as
           </span>
           <strong class="status-tile-value">${k}</strong>
           <span class="status-tile-meta">
-            ${P>0?P===1?e.t("sys_overview.fw_updates_one"):e.t("sys_overview.fw_updates_many",{count:A(P,e.hass,0)}):D?e.t("status.up_to_date"):e.t("sys_overview.release_not_checked")}
+            ${P>0?P===1?e.t("sys_overview.fw_updates_one"):e.t("sys_overview.fw_updates_many",{count:I(P,e.hass,0)}):R?e.t("status.up_to_date"):e.t("sys_overview.release_not_checked")}
           </span>
         </button>
       </div>`})}
@@ -3606,7 +3606,7 @@ import{a as qt,b as Qn,c as N,d as H,e as ee,f as z,g as bt,h as li,i as ci,j as
                   </div>`}
             ${oe.length>0?a`<details id="overview-clear-areas-drawer" class="sub-collapsible">
                   <summary>
-                    ${e.t("sys_overview.clear_areas_drawer",{count:A(oe.length,e.hass,0)})}
+                    ${e.t("sys_overview.clear_areas_drawer",{count:I(oe.length,e.hass,0)})}
                   </summary>
                   <div class="card-content kv-list">
                     ${oe.map(E=>a`<div class="kv-row">
@@ -3629,11 +3629,11 @@ import{a as qt,b as Qn,c as N,d as H,e as ee,f as z,g as bt,h as li,i as ci,j as
 
       <div class="column">
         ${N({id:"card-roaming-devices",title:e.t("card.roaming_devices"),headerActions:X.length>0?a`<span class="chip ${Re>0?"chip-primary":""}">
-                  ${e.t("sys_overview.roaming_home_ratio",{home:A(Re,e.hass,0),total:A(X.length,e.hass,0)})}
+                  ${e.t("sys_overview.roaming_home_ratio",{home:I(Re,e.hass,0),total:I(X.length,e.hass,0)})}
                 </span>`:s,contentClass:"stack",body:a`${X.length>0?a`${ke.map(Oe)}
                   ${Be.length>0?a`<details id="overview-roaming-away-drawer" class="sub-collapsible">
                         <summary>
-                          ${e.t("sys_overview.roaming_away_drawer",{count:A(Be.length,e.hass,0)})}
+                          ${e.t("sys_overview.roaming_away_drawer",{count:I(Be.length,e.hass,0)})}
                         </summary>
                         <div class="card-content stack">
                           ${Be.map(Oe)}
@@ -3659,7 +3659,7 @@ import{a as qt,b as Qn,c as N,d as H,e as ee,f as z,g as bt,h as li,i as ci,j as
                 </div>`}`})}
       </div>
     </div>
-  </section>`}var Is="M20.71,7.04C21.1,6.65 21.1,6 20.71,5.63L18.37,3.29C18,2.9 17.35,2.9 16.96,3.29L15.12,5.12L18.87,8.87M3,17.25V21H6.75L17.81,9.93L14.06,6.18L3,17.25Z",xs="M19,6.41L17.59,5L12,10.59L6.41,5L5,6.41L10.59,12L5,17.59L6.41,19L12,13.41L17.59,19L19,17.59L13.41,12L19,6.41Z",Ds=120,Fa=new WeakMap;function Rs(e){let t=Fa.get(e);t&&(t.timer!==null&&(clearTimeout(t.timer),t.timer=null),t.committedQuery=e.photosSearch),e.cancelTransientTimer("photos_search")}function Os(e,t){let n=Fa.get(e);n||(n={timer:null,committedQuery:e.photosSearch},Fa.set(e,n)),e.photosSearch=t,e.photosPage=1,e.cancelTransientTimer("photos_search"),n.timer!==null&&(clearTimeout(n.timer),n.timer=null),n.timer=setTimeout(()=>{n.timer=null,n.committedQuery=e.photosSearch,e.cancelTransientTimer("photos_search"),e.host.isConnected!==!1&&e.entity.loadPhotosPage(!0)},Ds),e.registerTransientTimer("photos_search",()=>{Rs(e)})}function yo(e){let t=e.state,n=t?.photo_collections||[],o=new Map(n.map(c=>[c.id,c.name])),i=e.photosFilterCollection===Ve||e.photosFilterCollection===rt||e.photosFilterCollection===dt||e.photosFilterCollection===Ct||n.some(c=>c.id===e.photosFilterCollection)?e.photosFilterCollection:Ve,u=Fa.get(e),l=u&&u.timer!==null?u.committedQuery:e.photosSearch;u&&u.timer===null&&(u.committedQuery=e.photosSearch);let r=`${i}|${l.trim()}|${Math.max(1,e.photosPage||1)}|${t?.wallpaper_token??0}`;e.ws.hass&&!e.photosPageLoading&&!e.photosPageError&&e.photosPageQueryKey!==r&&(!u||u.timer===null)&&queueMicrotask(()=>{e.currentScope==="system"&&e.currentViewId==="photos"&&e.entity.loadPhotosPage()});let g=e.photosPageData,b=g?.counts||t?.photo_library_counts||{},_=Number(b[Ve]??0),v=Number(b[rt]??0),m=Number(b[dt]??0),p=Number(b[Ct]??0),f=g?.items||[],S=g?.total??f.length,d=Math.max(1,g?.total_pages??Math.ceil(S/ct)),h=Math.min(Math.max(1,g?.page??(e.photosPage||1)),d),$=(h-1)*ct,P=e.photosSelectedIds.size,D=0;for(let c of e.photosSelectedIds){let w=e.photoKnownMetaCache.get(c);(w?Ja(w):c.startsWith("photo:"))&&(D+=1)}let k=c=>{e.photosFilterCollection=c,e.photosPage=1,e.entity.loadPhotosPage(!0)},x=c=>{e.photosSelectedIds.has(c)?e.photosSelectedIds.delete(c):e.photosSelectedIds.add(c),e.host.requestUpdate()},M=[{id:Ve,label:e.t("photos.filter_all"),count:_},{id:rt,label:e.t("photos.filter_defaults"),count:v},{id:dt,label:e.t("photos.filter_my_photos"),count:m},{id:Ct,label:e.t("photos.filter_uncategorized"),count:p}];return a`<section id="view-photos" class="stack">
+  </section>`}var Is="M20.71,7.04C21.1,6.65 21.1,6 20.71,5.63L18.37,3.29C18,2.9 17.35,2.9 16.96,3.29L15.12,5.12L18.87,8.87M3,17.25V21H6.75L17.81,9.93L14.06,6.18L3,17.25Z",xs="M19,6.41L17.59,5L12,10.59L6.41,5L5,6.41L10.59,12L5,17.59L6.41,19L12,13.41L17.59,19L19,17.59L13.41,12L19,6.41Z",Ds=120,Fa=new WeakMap;function Rs(e){let t=Fa.get(e);t&&(t.timer!==null&&(clearTimeout(t.timer),t.timer=null),t.committedQuery=e.photosSearch),e.cancelTransientTimer("photos_search")}function Os(e,t){let n=Fa.get(e);n||(n={timer:null,committedQuery:e.photosSearch},Fa.set(e,n)),e.photosSearch=t,e.photosPage=1,e.cancelTransientTimer("photos_search"),n.timer!==null&&(clearTimeout(n.timer),n.timer=null),n.timer=setTimeout(()=>{n.timer=null,n.committedQuery=e.photosSearch,e.cancelTransientTimer("photos_search"),e.host.isConnected!==!1&&e.entity.loadPhotosPage(!0)},Ds),e.registerTransientTimer("photos_search",()=>{Rs(e)})}function yo(e){let t=e.state,n=t?.photo_collections||[],o=new Map(n.map(c=>[c.id,c.name])),i=e.photosFilterCollection===Ve||e.photosFilterCollection===rt||e.photosFilterCollection===dt||e.photosFilterCollection===Ct||n.some(c=>c.id===e.photosFilterCollection)?e.photosFilterCollection:Ve,u=Fa.get(e),l=u&&u.timer!==null?u.committedQuery:e.photosSearch;u&&u.timer===null&&(u.committedQuery=e.photosSearch);let r=`${i}|${l.trim()}|${Math.max(1,e.photosPage||1)}|${t?.wallpaper_token??0}`;e.ws.hass&&!e.photosPageLoading&&!e.photosPageError&&e.photosPageQueryKey!==r&&(!u||u.timer===null)&&queueMicrotask(()=>{e.currentScope==="system"&&e.currentViewId==="photos"&&e.entity.loadPhotosPage()});let g=e.photosPageData,b=g?.counts||t?.photo_library_counts||{},_=Number(b[Ve]??0),v=Number(b[rt]??0),m=Number(b[dt]??0),p=Number(b[Ct]??0),f=g?.items||[],w=g?.total??f.length,d=Math.max(1,g?.total_pages??Math.ceil(w/ct)),h=Math.min(Math.max(1,g?.page??(e.photosPage||1)),d),$=(h-1)*ct,P=e.photosSelectedIds.size,R=0;for(let c of e.photosSelectedIds){let S=e.photoKnownMetaCache.get(c);(S?Ja(S):c.startsWith("photo:"))&&(R+=1)}let k=c=>{e.photosFilterCollection=c,e.photosPage=1,e.entity.loadPhotosPage(!0)},D=c=>{e.photosSelectedIds.has(c)?e.photosSelectedIds.delete(c):e.photosSelectedIds.add(c),e.host.requestUpdate()},M=[{id:Ve,label:e.t("photos.filter_all"),count:_},{id:rt,label:e.t("photos.filter_defaults"),count:v},{id:dt,label:e.t("photos.filter_my_photos"),count:m},{id:Ct,label:e.t("photos.filter_uncategorized"),count:p}];return a`<section id="view-photos" class="stack">
     ${N({id:"card-photo-library",handoffActive:e.isHandoffTarget("card-photo-library"),title:e.t("card.photo_library"),subtitle:e.t("photos.subtitle"),headerActions:a`<button
           type="button"
           id="btn-photos-upload"
@@ -3715,20 +3715,20 @@ import{a as qt,b as Qn,c as N,d as H,e as ee,f as z,g as bt,h as li,i as ci,j as
             </div>`:s}
 
         <div id="photos-collection-strip" class="collection-strip" role="group" aria-label=${e.t("photo_edit.collections_label")}>
-          ${M.map(c=>{let w=i===c.id;return a`<div class="collection-chip-wrap ${w?"active":""}">
+          ${M.map(c=>{let S=i===c.id;return a`<div class="collection-chip-wrap ${S?"active":""}">
               <button
                 type="button"
                 data-collection-filter=${c.id}
-                aria-pressed=${w?"true":"false"}
+                aria-pressed=${S?"true":"false"}
                 @click=${()=>k(c.id)}
                 class="collection-chip-btn"
               >
                 <span>${c.label}</span>
-                <span>(${A(c.count,e.hass,0)})</span>
+                <span>(${I(c.count,e.hass,0)})</span>
               </button>
             </div>`})}
 
-          ${n.map(c=>{let w=i===c.id;return e.photosRenamingCollectionId===c.id?a`<div class="input-action-row">
+          ${n.map(c=>{let S=i===c.id;return e.photosRenamingCollectionId===c.id?a`<div class="input-action-row">
                 <input
                   type="text"
                   id="input-rename-collection"
@@ -3736,8 +3736,8 @@ import{a as qt,b as Qn,c as N,d as H,e as ee,f as z,g as bt,h as li,i as ci,j as
                   aria-label=${e.t("photos.rename_collection_aria",{name:c.name})}
                   placeholder=${e.t("photos.rename_collection_placeholder")}
                   .value=${K(e.photosRenamingCollectionName)}
-                  @input=${F=>{e.photosRenamingCollectionName=F.currentTarget.value}}
-                  @keydown=${F=>{vt(F)?(F.preventDefault(),e.entity.renamePhotoCollection(c.id,e.photosRenamingCollectionName)):F.key==="Escape"&&(e.photosRenamingCollectionId="",e.photosRenamingCollectionName="",e.host.requestUpdate())}}
+                  @input=${V=>{e.photosRenamingCollectionName=V.currentTarget.value}}
+                  @keydown=${V=>{vt(V)?(V.preventDefault(),e.entity.renamePhotoCollection(c.id,e.photosRenamingCollectionName)):V.key==="Escape"&&(e.photosRenamingCollectionId="",e.photosRenamingCollectionName="",e.host.requestUpdate())}}
                 />
                 <button
                   type="button"
@@ -3754,16 +3754,16 @@ import{a as qt,b as Qn,c as N,d as H,e as ee,f as z,g as bt,h as li,i as ci,j as
                 >
                   ${e.t("action.cancel")}
                 </button>
-              </div>`:a`<div class="collection-chip-wrap ${w?"active":""}">
+              </div>`:a`<div class="collection-chip-wrap ${S?"active":""}">
               <button
                 type="button"
                 data-collection-filter=${c.id}
-                aria-pressed=${w?"true":"false"}
+                aria-pressed=${S?"true":"false"}
                 @click=${()=>k(c.id)}
                 class="collection-chip-btn"
               >
                 <span>${c.name}</span>
-                <span>(${A(c.count,e.hass,0)})</span>
+                <span>(${I(c.count,e.hass,0)})</span>
               </button>
               <button
                 type="button"
@@ -3813,7 +3813,7 @@ import{a as qt,b as Qn,c as N,d as H,e as ee,f as z,g as bt,h as li,i as ci,j as
         ${e.photosSelectMode?a`<div id="photos-bulk-bar" class="photo-bulk-bar">
               <div class="photo-toolbar-start">
                 <span class="chip chip-primary">
-                  ${P===1?e.t("photos.selected_count_one"):e.t("photos.selected_count_many",{count:A(P,e.hass,0)})}
+                  ${P===1?e.t("photos.selected_count_one"):e.t("photos.selected_count_many",{count:I(P,e.hass,0)})}
                 </span>
                 <button
                   type="button"
@@ -3837,15 +3837,15 @@ import{a as qt,b as Qn,c as N,d as H,e as ee,f as z,g as bt,h as li,i as ci,j as
                 ${n.length>0?a`<select
                         id="select-bulk-collection"
                         aria-label=${e.t("photos.bulk_collection_aria")}
-                        .value=${T(e.photosBulkTargetCollectionId)}
+                        .value=${C(e.photosBulkTargetCollectionId)}
                         @change=${c=>{e.photosBulkTargetCollectionId=c.currentTarget.value,e.host.requestUpdate()}}
                       >
-                        <option value="" .selected=${T(!e.photosBulkTargetCollectionId)}>
+                        <option value="" .selected=${C(!e.photosBulkTargetCollectionId)}>
                           ${e.t("photos.bulk_choose_collection")}
                         </option>
                         ${n.map(c=>a`<option
                             value=${c.id}
-                            .selected=${T(e.photosBulkTargetCollectionId===c.id)}
+                            .selected=${C(e.photosBulkTargetCollectionId===c.id)}
                           >
                             ${c.name}
                           </option>`)}
@@ -3871,15 +3871,15 @@ import{a as qt,b as Qn,c as N,d as H,e as ee,f as z,g as bt,h as li,i as ci,j as
                 <button
                   type="button"
                   id="btn-bulk-delete-photos"
-                  ?disabled=${D===0}
-                  aria-describedby=${P>0&&D===0?"photos-delete-defaults-hint":s}
+                  ?disabled=${R===0}
+                  aria-describedby=${P>0&&R===0?"photos-delete-defaults-hint":s}
                   @click=${()=>e.entity.requestBulkDeletePhotos()}
                   class="btn btn-danger btn-compact"
                 >
                   ${e.t("photos.bulk_delete_btn")}
                 </button>
               </div>
-              ${P>0&&D===0?a`<span id="photos-delete-defaults-hint" class="row-description">
+              ${P>0&&R===0?a`<span id="photos-delete-defaults-hint" class="row-description">
                     ${e.t("photos.delete_defaults_hint")}
                   </span>`:s}
             </div>`:s}
@@ -3896,22 +3896,22 @@ import{a as qt,b as Qn,c as N,d as H,e as ee,f as z,g as bt,h as li,i as ci,j as
             </div>`:s}
 
         <div id="photos-grid" class="photo-grid">
-          ${e.photosPageLoading&&f.length===0?a`<p class="loading-state">${e.t("shell.loading")}</p>`:f.length===0?a`<p class="empty-state">${e.t("photos.empty_library")}</p>`:Se(f,c=>c.id,c=>{let w=e.photosSelectedIds.has(c.id),I=Ca(c),F=Ja(c),C=c.thumb_url||"",R=(c.collections||[]).map(Y=>o.get(Y)).filter(Y=>!!Y),L=()=>{e.photosSelectMode?x(c.id):e.entity.openPhotoEditModal(c)},G=I?e.t("photos.badge_dynamic"):F?c.source_kind==="media_import"?e.t("photos.badge_media"):"":e.t("photos.badge_default"),j=e.photosSelectMode?e.t("photos.select_photo_aria",{name:c.name||c.id}):e.t("photos.edit_photo_aria",{name:c.name||c.id});return a`<div
+          ${e.photosPageLoading&&f.length===0?a`<p class="loading-state">${e.t("shell.loading")}</p>`:f.length===0?a`<p class="empty-state">${e.t("photos.empty_library")}</p>`:Se(f,c=>c.id,c=>{let S=e.photosSelectedIds.has(c.id),A=Ca(c),V=Ja(c),T=c.thumb_url||"",x=(c.collections||[]).map(Y=>o.get(Y)).filter(Y=>!!Y),L=()=>{e.photosSelectMode?D(c.id):e.entity.openPhotoEditModal(c)},G=A?e.t("photos.badge_dynamic"):V?c.source_kind==="media_import"?e.t("photos.badge_media"):"":e.t("photos.badge_default"),j=e.photosSelectMode?e.t("photos.select_photo_aria",{name:c.name||c.id}):e.t("photos.edit_photo_aria",{name:c.name||c.id});return a`<div
                     data-photo-id=${c.id}
-                    class="photo-tile ${w?"selected":""}"
+                    class="photo-tile ${S?"selected":""}"
                   >
                     <button
                       type="button"
                       aria-label=${G?`${j}, ${G}`:j}
-                      aria-pressed=${e.photosSelectMode?w?"true":"false":s}
+                      aria-pressed=${e.photosSelectMode?S?"true":"false":s}
                       @click=${L}
                       class="photo-tile-thumb-btn"
                     >
                       ${e.photosSelectMode?a`<span class="photo-tile-check-badge" aria-hidden="true">
-                            ${w?"\u2713":""}
+                            ${S?"\u2713":""}
                           </span>`:s}
-                      ${C?a`<img
-                            src=${C}
+                      ${T?a`<img
+                            src=${T}
                             alt=""
                             loading="lazy"
                             decoding="async"
@@ -3923,20 +3923,20 @@ import{a as qt,b as Qn,c as N,d as H,e as ee,f as z,g as bt,h as li,i as ci,j as
                     </button>
                     <div class="photo-tile-meta">
                       <span class="photo-tile-name">${c.name||c.id}</span>
-                      ${R.length>0?a`<div class="photo-tile-sub">
-                            ${R.slice(0,2).map(Y=>a`<span class="chip">${Y}</span>`)}
-                            ${R.length>2?a`<span class="chip">+${R.length-2}</span>`:s}
+                      ${x.length>0?a`<div class="photo-tile-sub">
+                            ${x.slice(0,2).map(Y=>a`<span class="chip">${Y}</span>`)}
+                            ${x.length>2?a`<span class="chip">+${x.length-2}</span>`:s}
                           </div>`:s}
                     </div>
                   </div>`})}
         </div>
 
-        ${S>ct?a`<nav
+        ${w>ct?a`<nav
               aria-label=${e.t("common.pagination_nav_aria")}
               class="photo-pagination"
             >
               <span class="row-description">
-                ${e.t("photos.page_status",{start:A($+1,e.hass,0),end:A(Math.min($+f.length,S),e.hass,0),total:A(S,e.hass,0)})}
+                ${e.t("photos.page_status",{start:I($+1,e.hass,0),end:I(Math.min($+f.length,w),e.hass,0),total:I(w,e.hass,0)})}
               </span>
               <div class="photo-toolbar-end">
                 <button
@@ -3985,7 +3985,7 @@ import{a as qt,b as Qn,c as N,d as H,e as ee,f as z,g as bt,h as li,i as ci,j as
                         <span class="field-label">${e.t("remotes.when_playing_on")}</span>
                         <select
                           aria-label=${e.t("remotes.speaker_aria")}
-                          .value=${T(m.speaker)}
+                          .value=${C(m.speaker)}
                           @change=${f=>e.entity.updateVolumeOverrideRow(p,"speaker",f.currentTarget.value)}
                         >
                           ${it(g,m.speaker,e.t("remotes.choose_speaker"))}
@@ -3995,7 +3995,7 @@ import{a as qt,b as Qn,c as N,d as H,e as ee,f as z,g as bt,h as li,i as ci,j as
                         <span class="field-label">${e.t("remotes.change_volume_on")}</span>
                         <select
                           aria-label=${e.t("remotes.volume_target_aria")}
-                          .value=${T(m.target)}
+                          .value=${C(m.target)}
                           @change=${f=>e.entity.updateVolumeOverrideRow(p,"target",f.currentTarget.value)}
                         >
                           ${it(b,m.target,e.t("remotes.choose_volume_target"))}
@@ -4016,7 +4016,7 @@ import{a as qt,b as Qn,c as N,d as H,e as ee,f as z,g as bt,h as li,i as ci,j as
           >
             ${e.t("remotes.add_group")}
           </button>`,body:a`<div id="remote-groups-list" class="stack">
-            ${l.length?Se(l,m=>m.id,(m,p)=>{let f=Array.isArray(m.remotes)?m.remotes:[],S=f.filter(P=>_.includes(P)).concat(_.filter(P=>!f.includes(P))),d=`rg-name-${m.id}`,h=`rg-area-${m.id}`,$=!m.area_id||r.some(P=>P.id===m.area_id);return a`<div class="list-block">
+            ${l.length?Se(l,m=>m.id,(m,p)=>{let f=Array.isArray(m.remotes)?m.remotes:[],w=f.filter(P=>_.includes(P)).concat(_.filter(P=>!f.includes(P))),d=`rg-name-${m.id}`,h=`rg-area-${m.id}`,$=!m.area_id||r.some(P=>P.id===m.area_id);return a`<div class="list-block">
                       <div class="list-row-head">
                         <div class="list-row-main">
                           <div class="stacked-field">
@@ -4035,16 +4035,16 @@ import{a as qt,b as Qn,c as N,d as H,e as ee,f as z,g as bt,h as li,i as ci,j as
                             <select
                               id=${h}
                               aria-label=${e.t("remotes.area_aria")}
-                              .value=${T(m.area_id||"")}
+                              .value=${C(m.area_id||"")}
                               @change=${P=>e.entity.updateRemoteGroupField(m.id,"area_id",P.currentTarget.value)}
                             >
-                              <option value="" .selected=${T(!m.area_id)}>
+                              <option value="" .selected=${C(!m.area_id)}>
                                 ${e.t("remotes.no_area_option")}
                               </option>
-                              ${!$&&m.area_id?a`<option value=${m.area_id} .selected=${T(!0)} disabled>
+                              ${!$&&m.area_id?a`<option value=${m.area_id} .selected=${C(!0)} disabled>
                                     ${e.t("common.missing_suffix",{id:m.area_id})}
                                   </option>`:s}
-                              ${r.map(P=>a`<option value=${P.id} .selected=${T(P.id===m.area_id)}>
+                              ${r.map(P=>a`<option value=${P.id} .selected=${C(P.id===m.area_id)}>
                                     ${P.name}
                                   </option>`)}
                             </select>
@@ -4057,7 +4057,7 @@ import{a as qt,b as Qn,c as N,d as H,e as ee,f as z,g as bt,h as li,i as ci,j as
                           ${e.t("remotes.group_remotes_label")}
                         </span>
                         <div role="group" aria-labelledby=${`rg-remotes-${p}`} class="pill-list">
-                          ${S.length?S.map(P=>{let D=f.indexOf(P),k=D>=0,x=v(P),M=k?D===0?e.t("remotes.primary_badge",{name:x}):e.t("remotes.numbered_badge",{index:D+1,name:x}):e.t("remotes.add_badge",{name:x});return a`<span class="pill ${k?"enabled":""}">
+                          ${w.length?w.map(P=>{let R=f.indexOf(P),k=R>=0,D=v(P),M=k?R===0?e.t("remotes.primary_badge",{name:D}):e.t("remotes.numbered_badge",{index:R+1,name:D}):e.t("remotes.add_badge",{name:D});return a`<span class="pill ${k?"enabled":""}">
                                   <button
                                     type="button"
                                     aria-pressed=${k?"true":"false"}
@@ -4075,13 +4075,13 @@ import{a as qt,b as Qn,c as N,d as H,e as ee,f as z,g as bt,h as li,i as ci,j as
           </div>`})}
       </div>
     </div>
-  </section>`}var Bs="M12,1L3,5V11C3,16.55 6.84,21.74 12,23C17.16,21.74 21,16.55 21,11V5L12,1M12,7C13.4,7 14.8,8.1 14.8,9.5V11C15.4,11 16,11.6 16,12.3V15.8C16,16.4 15.4,17 14.7,17H9.2C8.6,17 8,16.4 8,15.7V12.2C8,11.6 8.6,11 9.2,11V9.5C9.2,8.1 10.6,7 12,7M12,8.2C11.2,8.2 10.5,8.7 10.5,9.5V11H13.5V9.5C13.5,8.7 12.8,8.2 12,8.2Z",Hs="M15,13V5A3,3 0 0,0 9,5V13A5,5 0 1,0 15,13M12,4A1,1 0 0,1 13,5V8H11V5A1,1 0 0,1 12,4Z",Ns="M12,17A2,2 0 0,0 14,15C14,13.89 13.1,13 12,13A2,2 0 0,0 10,15A2,2 0 0,0 12,17M18,8A2,2 0 0,1 20,10V20A2,2 0 0,1 18,22H6A2,2 0 0,1 4,20V10C4,8.89 4.9,8 6,8H7V6A5,5 0 0,1 12,1A5,5 0 0,1 17,6V8H18M12,3A3,3 0 0,0 9,6V8H15V6A3,3 0 0,0 12,3Z",Vs="M19,20H17V11H7V20H5V9L12,5L19,9V20M8,12H16V14H8V12M8,15H16V17H8V15M16,18V20H8V18H16Z",Fs="M12,2A10,10 0 0,1 22,12A10,10 0 0,1 12,22A10,10 0 0,1 2,12A10,10 0 0,1 12,2M12,4A8,8 0 0,0 4,12C4,13.38 4.35,14.68 4.97,15.81L18.81,7.82C17.34,5.53 14.84,4 12,4M19.56,9.5L5.72,17.5C7.19,19.62 9.45,21 12,21A8,8 0 0,0 20,13C20,11.75 19.84,10.58 19.56,9.5M12,11A2,2 0 0,1 14,13A2,2 0 0,1 12,15A2,2 0 0,1 10,13A2,2 0 0,1 12,11Z",Gs="M12,8H4A2,2 0 0,0 2,10V14A2,2 0 0,0 4,16H5V20A1,1 0 0,0 6,21H8A1,1 0 0,0 9,20V16H12L17,20V4L12,8M21.5,12C21.5,13.71 20.54,15.26 19,16V8C20.53,8.75 21.5,10.3 21.5,12Z",wo="M20,2H4A2,2 0 0,0 2,4V22L6,18H20A2,2 0 0,0 22,16V4A2,2 0 0,0 20,2M6,9H18V11H6M14,14H6V12H14M18,8H6V6H18";function _n(e,t){let n=new Map;return e.map(o=>{let i=o?`${t}:${o}`:`${t}:__empty__`,u=(n.get(i)||0)+1;return n.set(i,u),u===1?i:`${i}#${u}`})}function Rt(e,t){let n=String(t||"").trim();if(!(!n||!e))return e.find(o=>o.id===n)}function So(e,t){switch(t){case"scene":return e.t("shared.area_domain_scene");case"light":return e.t("shared.area_domain_light");case"cover":return e.t("shared.area_domain_cover");case"fan":return e.t("shared.area_domain_fan");case"switch":case"input_boolean":return e.t("shared.area_domain_switch");case"climate":return e.t("shared.area_domain_climate");case"media_player":return e.t("shared.area_domain_media_player");default:return t}}function ko(e){let t=e.state,n=t?.system_config,o=t?.catalog||{},i=n?.camera_entities||[],u=n?.calendar_entities||[],l=(n?.custom_colors||[]).filter(p=>$e(p.hex)),r=n?.doorbell_noise_reduction||"strong",g=[{value:"strong",label:e.t("shared.filter_strong")},{value:"light",label:e.t("shared.filter_light")},{value:"off",label:e.t("shared.filter_off")}],b=[{key:"weather_entity",label:e.t("shared.weather_label"),choices:o.weathers}],_={key:"broadcast_speakers",title:e.t("shared.broadcast_speakers"),addLabel:e.t("shared.add_speaker"),emptyPlaceholder:e.t("shared.choose_speaker"),selectAriaLabel:e.t("shared.speaker_aria"),removeAriaLabel:e.t("shared.remove_speaker"),icon:Gs,maxItems:fe.broadcast_speakers,items:n?.broadcast_speakers||[],choices:o.ma_speakers},v=[{key:"alarm_entities",title:e.t("shared.security_alarms"),addLabel:e.t("shared.add_alarm"),emptyPlaceholder:e.t("shared.choose_alarm"),selectAriaLabel:e.t("shared.alarm_aria"),removeAriaLabel:e.t("shared.remove_alarm"),icon:Bs,maxItems:fe.alarm_entities,items:n?.alarm_entities||[],choices:o.alarms},{key:"thermostat_entities",title:e.t("shared.thermostat_zones"),addLabel:e.t("shared.add_zone"),emptyPlaceholder:e.t("shared.choose_thermostat"),selectAriaLabel:e.t("shared.thermostat_aria"),removeAriaLabel:e.t("shared.remove_thermostat"),icon:Hs,maxItems:fe.thermostat_entities,items:n?.thermostat_entities||[],choices:o.climates},{key:"lock_entities",title:e.t("shared.door_locks"),addLabel:e.t("shared.add_lock"),emptyPlaceholder:e.t("shared.choose_lock"),selectAriaLabel:e.t("shared.lock_aria"),removeAriaLabel:e.t("shared.remove_lock"),icon:Ns,maxItems:fe.lock_entities,items:n?.lock_entities||[],choices:o.locks},{key:"garage_entities",title:e.t("shared.garage_doors"),addLabel:e.t("shared.add_garage"),emptyPlaceholder:e.t("shared.choose_garage"),selectAriaLabel:e.t("shared.garage_aria"),removeAriaLabel:e.t("shared.remove_garage"),icon:Vs,maxItems:fe.garage_entities,items:n?.garage_entities||[],choices:o.garages},{key:"vacuum_entities",title:e.t("shared.robot_vacuums"),addLabel:e.t("shared.add_vacuum"),emptyPlaceholder:e.t("shared.choose_vacuum"),selectAriaLabel:e.t("shared.vacuum_aria"),removeAriaLabel:e.t("shared.remove_vacuum"),icon:Fs,maxItems:fe.vacuum_entities,items:n?.vacuum_entities||[],choices:o.vacuums}],m=p=>{let f=p.items.filter(S=>!!String(S||"").trim()).length;return a`<div id="hub-domain-${p.key}" class="hub-domain-box">
+  </section>`}var Bs="M12,1L3,5V11C3,16.55 6.84,21.74 12,23C17.16,21.74 21,16.55 21,11V5L12,1M12,7C13.4,7 14.8,8.1 14.8,9.5V11C15.4,11 16,11.6 16,12.3V15.8C16,16.4 15.4,17 14.7,17H9.2C8.6,17 8,16.4 8,15.7V12.2C8,11.6 8.6,11 9.2,11V9.5C9.2,8.1 10.6,7 12,7M12,8.2C11.2,8.2 10.5,8.7 10.5,9.5V11H13.5V9.5C13.5,8.7 12.8,8.2 12,8.2Z",Hs="M15,13V5A3,3 0 0,0 9,5V13A5,5 0 1,0 15,13M12,4A1,1 0 0,1 13,5V8H11V5A1,1 0 0,1 12,4Z",Ns="M12,17A2,2 0 0,0 14,15C14,13.89 13.1,13 12,13A2,2 0 0,0 10,15A2,2 0 0,0 12,17M18,8A2,2 0 0,1 20,10V20A2,2 0 0,1 18,22H6A2,2 0 0,1 4,20V10C4,8.89 4.9,8 6,8H7V6A5,5 0 0,1 12,1A5,5 0 0,1 17,6V8H18M12,3A3,3 0 0,0 9,6V8H15V6A3,3 0 0,0 12,3Z",Vs="M19,20H17V11H7V20H5V9L12,5L19,9V20M8,12H16V14H8V12M8,15H16V17H8V15M16,18V20H8V18H16Z",Fs="M12,2A10,10 0 0,1 22,12A10,10 0 0,1 12,22A10,10 0 0,1 2,12A10,10 0 0,1 12,2M12,4A8,8 0 0,0 4,12C4,13.38 4.35,14.68 4.97,15.81L18.81,7.82C17.34,5.53 14.84,4 12,4M19.56,9.5L5.72,17.5C7.19,19.62 9.45,21 12,21A8,8 0 0,0 20,13C20,11.75 19.84,10.58 19.56,9.5M12,11A2,2 0 0,1 14,13A2,2 0 0,1 12,15A2,2 0 0,1 10,13A2,2 0 0,1 12,11Z",Gs="M12,8H4A2,2 0 0,0 2,10V14A2,2 0 0,0 4,16H5V20A1,1 0 0,0 6,21H8A1,1 0 0,0 9,20V16H12L17,20V4L12,8M21.5,12C21.5,13.71 20.54,15.26 19,16V8C20.53,8.75 21.5,10.3 21.5,12Z",wo="M20,2H4A2,2 0 0,0 2,4V22L6,18H20A2,2 0 0,0 22,16V4A2,2 0 0,0 20,2M6,9H18V11H6M14,14H6V12H14M18,8H6V6H18";function _n(e,t){let n=new Map;return e.map(o=>{let i=o?`${t}:${o}`:`${t}:__empty__`,u=(n.get(i)||0)+1;return n.set(i,u),u===1?i:`${i}#${u}`})}function Rt(e,t){let n=String(t||"").trim();if(!(!n||!e))return e.find(o=>o.id===n)}function So(e,t){switch(t){case"scene":return e.t("shared.area_domain_scene");case"light":return e.t("shared.area_domain_light");case"cover":return e.t("shared.area_domain_cover");case"fan":return e.t("shared.area_domain_fan");case"switch":case"input_boolean":return e.t("shared.area_domain_switch");case"climate":return e.t("shared.area_domain_climate");case"media_player":return e.t("shared.area_domain_media_player");default:return t}}function ko(e){let t=e.state,n=t?.system_config,o=t?.catalog||{},i=n?.camera_entities||[],u=n?.calendar_entities||[],l=(n?.custom_colors||[]).filter(p=>$e(p.hex)),r=n?.doorbell_noise_reduction||"strong",g=[{value:"strong",label:e.t("shared.filter_strong")},{value:"light",label:e.t("shared.filter_light")},{value:"off",label:e.t("shared.filter_off")}],b=[{key:"weather_entity",label:e.t("shared.weather_label"),choices:o.weathers}],_={key:"broadcast_speakers",title:e.t("shared.broadcast_speakers"),addLabel:e.t("shared.add_speaker"),emptyPlaceholder:e.t("shared.choose_speaker"),selectAriaLabel:e.t("shared.speaker_aria"),removeAriaLabel:e.t("shared.remove_speaker"),icon:Gs,maxItems:fe.broadcast_speakers,items:n?.broadcast_speakers||[],choices:o.ma_speakers},v=[{key:"alarm_entities",title:e.t("shared.security_alarms"),addLabel:e.t("shared.add_alarm"),emptyPlaceholder:e.t("shared.choose_alarm"),selectAriaLabel:e.t("shared.alarm_aria"),removeAriaLabel:e.t("shared.remove_alarm"),icon:Bs,maxItems:fe.alarm_entities,items:n?.alarm_entities||[],choices:o.alarms},{key:"thermostat_entities",title:e.t("shared.thermostat_zones"),addLabel:e.t("shared.add_zone"),emptyPlaceholder:e.t("shared.choose_thermostat"),selectAriaLabel:e.t("shared.thermostat_aria"),removeAriaLabel:e.t("shared.remove_thermostat"),icon:Hs,maxItems:fe.thermostat_entities,items:n?.thermostat_entities||[],choices:o.climates},{key:"lock_entities",title:e.t("shared.door_locks"),addLabel:e.t("shared.add_lock"),emptyPlaceholder:e.t("shared.choose_lock"),selectAriaLabel:e.t("shared.lock_aria"),removeAriaLabel:e.t("shared.remove_lock"),icon:Ns,maxItems:fe.lock_entities,items:n?.lock_entities||[],choices:o.locks},{key:"garage_entities",title:e.t("shared.garage_doors"),addLabel:e.t("shared.add_garage"),emptyPlaceholder:e.t("shared.choose_garage"),selectAriaLabel:e.t("shared.garage_aria"),removeAriaLabel:e.t("shared.remove_garage"),icon:Vs,maxItems:fe.garage_entities,items:n?.garage_entities||[],choices:o.garages},{key:"vacuum_entities",title:e.t("shared.robot_vacuums"),addLabel:e.t("shared.add_vacuum"),emptyPlaceholder:e.t("shared.choose_vacuum"),selectAriaLabel:e.t("shared.vacuum_aria"),removeAriaLabel:e.t("shared.remove_vacuum"),icon:Fs,maxItems:fe.vacuum_entities,items:n?.vacuum_entities||[],choices:o.vacuums}],m=p=>{let f=p.items.filter(w=>!!String(w||"").trim()).length;return a`<div id="hub-domain-${p.key}" class="hub-domain-box">
       <div class="hub-domain-head">
         <span class="hub-domain-title">
           ${ve(p.icon)}
           <span>${p.title}</span>
           ${f>0?a`<span class="chip chip-primary">
-                ${A(f,e.hass,0)}
+                ${I(f,e.hass,0)}
               </span>`:a`<span class="hub-domain-empty">
                 ${e.t("common.none_configured")}
               </span>`}
@@ -4095,10 +4095,10 @@ import{a as qt,b as Qn,c as N,d as H,e as ee,f as z,g as bt,h as li,i as ci,j as
           ${p.addLabel}
         </button>
       </div>
-      ${p.items.length?(()=>{let S=_n(p.items,"ent");return ot({id:`hub-list-${p.key}`,ariaLabel:p.title,items:p.items,overlay:e.localeOverlay,getKey:(d,h)=>S[h]??`ent:${h}`,getLabel:(d,h)=>Rt(p.choices,d)?.name||d||`${p.selectAriaLabel} ${h+1}`,onReorder:(d,h)=>e.entity.reorderStringListRows(p.key,d,h),renderContent:(d,h)=>{let $=Rt(p.choices,d);return a`<div class="hub-slot-row">
+      ${p.items.length?(()=>{let w=_n(p.items,"ent");return ot({id:`hub-list-${p.key}`,ariaLabel:p.title,items:p.items,overlay:e.localeOverlay,getKey:(d,h)=>w[h]??`ent:${h}`,getLabel:(d,h)=>Rt(p.choices,d)?.name||d||`${p.selectAriaLabel} ${h+1}`,onReorder:(d,h)=>e.entity.reorderStringListRows(p.key,d,h),renderContent:(d,h)=>{let $=Rt(p.choices,d);return a`<div class="hub-slot-row">
                   <select
                     aria-label=${p.selectAriaLabel}
-                    .value=${T(d)}
+                    .value=${C(d)}
                     @change=${P=>e.entity.updateStringListRow(p.key,h,P.currentTarget.value)}
                   >
                     ${it(p.choices,d,p.emptyPlaceholder)}
@@ -4111,10 +4111,10 @@ import{a as qt,b as Qn,c as N,d as H,e as ee,f as z,g as bt,h as li,i as ci,j as
     <div class="columns">
       <div class="column">
         ${N({id:"card-whole-home",handoffActive:e.isHandoffTarget("card-whole-home"),title:e.t("card.home_hub_weather"),subtitle:e.t("shared.home_hub_subtitle"),contentClass:"stack",body:a`<div class="settings-list">
-              ${b.map(p=>{let f=String(n?.[p.key]||""),S=`cfg-${p.key}`;return H({label:p.label,forId:S,control:a`<select
-                    id=${S}
-                    .value=${T(f)}
-                    @change=${d=>e.entity.stageSystemSetting(p.key,d.currentTarget.value,S)}
+              ${b.map(p=>{let f=String(n?.[p.key]||""),w=`cfg-${p.key}`;return H({label:p.label,forId:w,control:a`<select
+                    id=${w}
+                    .value=${C(f)}
+                    @change=${d=>e.entity.stageSystemSetting(p.key,d.currentTarget.value,w)}
                   >
                     ${it(p.choices,f,e.t("common.none_option"))}
                   </select>`})})}
@@ -4125,7 +4125,7 @@ import{a as qt,b as Qn,c as N,d as H,e as ee,f as z,g as bt,h as li,i as ci,j as
         ${N({id:"card-voice-broadcasts",handoffActive:e.isHandoffTarget("card-voice-broadcasts"),title:e.t("card.voice_broadcasts"),subtitle:e.t("shared.voice_broadcasts_subtitle"),contentClass:"stack",body:a`<div class="settings-list">
               ${(()=>{let p=String(n?.tts_entity||"");return H({label:e.t("shared.tts_engine_label"),description:e.t("shared.tts_engine_desc"),forId:"cfg-tts_entity",control:a`<select
                     id="cfg-tts_entity"
-                    .value=${T(p)}
+                    .value=${C(p)}
                     @change=${f=>e.entity.stageSystemSetting("tts_entity",f.currentTarget.value,"cfg-tts_entity")}
                   >
                     ${it(o.tts_engines,p,e.t("shared.tts_engine_auto"))}
@@ -4134,13 +4134,13 @@ import{a as qt,b as Qn,c as N,d as H,e as ee,f as z,g as bt,h as li,i as ci,j as
 
             ${m(_)}
 
-            ${(()=>{let p=n?.broadcast_phrases||[],f=p.filter(S=>!!String(S||"").trim()).length;return a`<div id="hub-domain-broadcast_phrases" class="hub-domain-box">
+            ${(()=>{let p=n?.broadcast_phrases||[],f=p.filter(w=>!!String(w||"").trim()).length;return a`<div id="hub-domain-broadcast_phrases" class="hub-domain-box">
                 <div class="hub-domain-head">
                   <span class="hub-domain-title">
                     ${ve(wo)}
                     <span>${e.t("shared.broadcast_phrases")}</span>
                     ${f>0?a`<span class="chip chip-primary">
-                          ${A(f,e.hass,0)}
+                          ${I(f,e.hass,0)}
                         </span>`:a`<span class="hub-domain-empty">
                           ${e.t("common.none_configured")}
                         </span>`}
@@ -4154,7 +4154,7 @@ import{a as qt,b as Qn,c as N,d as H,e as ee,f as z,g as bt,h as li,i as ci,j as
                     ${e.t("shared.add_phrase")}
                   </button>
                 </div>
-                ${p.length?(()=>{let S=_n(p,"phrase");return ot({id:"hub-list-broadcast_phrases",ariaLabel:e.t("shared.broadcast_phrases"),items:p,overlay:e.localeOverlay,getKey:(d,h)=>S[h]??`phrase:${h}`,getLabel:(d,h)=>d||`${e.t("shared.phrase_aria")} ${h+1}`,onReorder:(d,h)=>e.entity.reorderStringListRows("broadcast_phrases",d,h),renderContent:(d,h)=>a`<div class="hub-slot-row">
+                ${p.length?(()=>{let w=_n(p,"phrase");return ot({id:"hub-list-broadcast_phrases",ariaLabel:e.t("shared.broadcast_phrases"),items:p,overlay:e.localeOverlay,getKey:(d,h)=>w[h]??`phrase:${h}`,getLabel:(d,h)=>d||`${e.t("shared.phrase_aria")} ${h+1}`,onReorder:(d,h)=>e.entity.reorderStringListRows("broadcast_phrases",d,h),renderContent:(d,h)=>a`<div class="hub-slot-row">
                           <input
                             type="text"
                             maxlength=${String(te.broadcast_phrase_max_bytes)}
@@ -4188,11 +4188,11 @@ import{a as qt,b as Qn,c as N,d as H,e as ee,f as z,g as bt,h as li,i as ci,j as
               ${ee({id:"cfg-doorbell_noise_reduction",label:e.t("shared.doorbell_filter_label"),description:e.t("shared.doorbell_filter_desc"),value:r,rawOptions:g,onChange:p=>e.entity.stageSystemSetting("doorbell_noise_reduction",p,"cfg-doorbell_noise_reduction")})}
             </div>
 
-            ${jt({id:"cameras-list",items:i,choices:o.cameras,emptyOptionLabel:e.t("shared.choose_camera"),emptyStateText:e.t("shared.empty_cameras"),selectAriaLabel:e.t("shared.camera_aria"),removeAriaLabel:e.t("shared.remove_camera"),stacked:!0,slotLabel:p=>p===0?e.t("shared.camera_slot_primary"):e.t("shared.camera_slot_n",{index:p+1}),slotMeta:(p,f)=>{let S=Qt(e,p),d=S.meta,h=[];S.label&&h.push(a`<span class="chip chip-primary">
-                      ${e.t("shared.cam_cap_label",{label:S.label})}
-                    </span>`);let $=String(d?.stream_kind||"").trim().toLowerCase();if($==="rtsp"?h.push(a`<span class="chip">${e.t("shared.cam_cap_rtsp")}</span>`):$==="mjpeg"?h.push(a`<span class="chip">${e.t("shared.cam_cap_mjpeg")}</span>`):$==="snapshot"&&h.push(a`<span class="chip">${e.t("shared.cam_cap_snapshot")}</span>`),d?.is_doorbell&&h.push(a`<span class="chip chip-primary">${e.t("shared.cam_cap_doorbell")}</span>`),S.showListen&&h.push(a`<span class="chip">${e.t("shared.cam_cap_listen")}</span>`),S.showTalk&&h.push(a`<span class="chip">${e.t("shared.cam_cap_talk")}</span>`),S.showReply&&h.push(a`<span class="chip">${e.t("shared.cam_cap_reply")}</span>`),S.unlockEntity){let D=Rt(o.locks,S.unlockEntity)||Rt(o.garages,S.unlockEntity),k=le(D?.name,S.unlockEntity);h.push(a`<span class="chip">
+            ${jt({id:"cameras-list",items:i,choices:o.cameras,emptyOptionLabel:e.t("shared.choose_camera"),emptyStateText:e.t("shared.empty_cameras"),selectAriaLabel:e.t("shared.camera_aria"),removeAriaLabel:e.t("shared.remove_camera"),stacked:!0,slotLabel:p=>p===0?e.t("shared.camera_slot_primary"):e.t("shared.camera_slot_n",{index:p+1}),slotMeta:(p,f)=>{let w=Qt(e,p),d=w.meta,h=[];w.label&&h.push(a`<span class="chip chip-primary">
+                      ${e.t("shared.cam_cap_label",{label:w.label})}
+                    </span>`);let $=String(d?.stream_kind||"").trim().toLowerCase();if($==="rtsp"?h.push(a`<span class="chip">${e.t("shared.cam_cap_rtsp")}</span>`):$==="mjpeg"?h.push(a`<span class="chip">${e.t("shared.cam_cap_mjpeg")}</span>`):$==="snapshot"&&h.push(a`<span class="chip">${e.t("shared.cam_cap_snapshot")}</span>`),d?.is_doorbell&&h.push(a`<span class="chip chip-primary">${e.t("shared.cam_cap_doorbell")}</span>`),w.showListen&&h.push(a`<span class="chip">${e.t("shared.cam_cap_listen")}</span>`),w.showTalk&&h.push(a`<span class="chip">${e.t("shared.cam_cap_talk")}</span>`),w.showReply&&h.push(a`<span class="chip">${e.t("shared.cam_cap_reply")}</span>`),w.unlockEntity){let R=Rt(o.locks,w.unlockEntity)||Rt(o.garages,w.unlockEntity),k=le(R?.name,w.unlockEntity);h.push(a`<span class="chip">
                       ${e.t("shared.cam_cap_unlock",{entity:k})}
-                    </span>`)}let P=f===0?a`<span class="help-text">${e.t("shared.camera_primary_hint")}</span>`:s;return h.length===0&&P===s?s:a`${h.length>0?a`<span class="hub-slot-meta">${h}</span>`:s}${P}`},extraActions:p=>{let f=p?Qt(e,p):null,S=p?Rt(o.cameras,p):void 0,d=f?.label||le(S?.name,p);return a`<button
+                    </span>`)}let P=f===0?a`<span class="help-text">${e.t("shared.camera_primary_hint")}</span>`:s;return h.length===0&&P===s?s:a`${h.length>0?a`<span class="hub-slot-meta">${h}</span>`:s}${P}`},extraActions:p=>{let f=p?Qt(e,p):null,w=p?Rt(o.cameras,p):void 0,d=f?.label||le(w?.name,p);return a`<button
                     type="button"
                     ?disabled=${!p}
                     aria-label=${d?e.t("action.configure_item",{item:d}):s}
@@ -4211,13 +4211,13 @@ import{a as qt,b as Qn,c as N,d as H,e as ee,f as z,g as bt,h as li,i as ci,j as
                     ${e.t("shared.preview")}
                   </button>`},onReorder:(p,f)=>e.entity.reorderStringListRows("camera_entities",p,f),onChange:(p,f)=>e.entity.updateStringListRow("camera_entities",p,f),onRemove:p=>e.entity.removeStringListRow("camera_entities",p)})}
 
-            ${(()=>{let p=n?.doorbell_reply_phrases||[],f=p.filter(S=>!!String(S||"").trim()).length;return a`<div id="hub-domain-doorbell_reply_phrases" class="hub-domain-box">
+            ${(()=>{let p=n?.doorbell_reply_phrases||[],f=p.filter(w=>!!String(w||"").trim()).length;return a`<div id="hub-domain-doorbell_reply_phrases" class="hub-domain-box">
                 <div class="hub-domain-head">
                   <span class="hub-domain-title">
                     ${ve(wo)}
                     <span>${e.t("shared.doorbell_reply_phrases")}</span>
                     ${f>0?a`<span class="chip chip-primary">
-                          ${A(f,e.hass,0)}
+                          ${I(f,e.hass,0)}
                         </span>`:a`<span class="hub-domain-empty">
                           ${e.t("common.none_configured")}
                         </span>`}
@@ -4231,7 +4231,7 @@ import{a as qt,b as Qn,c as N,d as H,e as ee,f as z,g as bt,h as li,i as ci,j as
                     ${e.t("shared.add_phrase")}
                   </button>
                 </div>
-                ${p.length?(()=>{let S=_n(p,"reply");return ot({id:"hub-list-doorbell_reply_phrases",ariaLabel:e.t("shared.doorbell_reply_phrases"),items:p,overlay:e.localeOverlay,getKey:(d,h)=>S[h]??`reply:${h}`,getLabel:(d,h)=>d||`${e.t("shared.doorbell_reply_aria")} ${h+1}`,onReorder:(d,h)=>e.entity.reorderStringListRows("doorbell_reply_phrases",d,h),renderContent:(d,h)=>a`<div class="hub-slot-row">
+                ${p.length?(()=>{let w=_n(p,"reply");return ot({id:"hub-list-doorbell_reply_phrases",ariaLabel:e.t("shared.doorbell_reply_phrases"),items:p,overlay:e.localeOverlay,getKey:(d,h)=>w[h]??`reply:${h}`,getLabel:(d,h)=>d||`${e.t("shared.doorbell_reply_aria")} ${h+1}`,onReorder:(d,h)=>e.entity.reorderStringListRows("doorbell_reply_phrases",d,h),renderContent:(d,h)=>a`<div class="hub-slot-row">
                           <input
                             type="text"
                             maxlength=${String(te.doorbell_reply_phrase_max_bytes)}
@@ -4243,7 +4243,7 @@ import{a as qt,b as Qn,c as N,d as H,e as ee,f as z,g as bt,h as li,i as ci,j as
                         </div>`,renderActions:(d,h)=>Ee(e.t("shared.remove_doorbell_phrase"),()=>e.entity.removeStringListRow("doorbell_reply_phrases",h))})})():s}
               </div>`})()}
 
-            ${e.cameraPreviewUrl?(()=>{let p=e.activeCameraPreviewEntity,f=p?Qt(e,p):null,S=p?Rt(o.cameras,p):void 0,d=f?.label||le(S?.name,p);return a`<div id="cam-preview-box" class="cam-preview">
+            ${e.cameraPreviewUrl?(()=>{let p=e.activeCameraPreviewEntity,f=p?Qt(e,p):null,w=p?Rt(o.cameras,p):void 0,d=f?.label||le(w?.name,p);return a`<div id="cam-preview-box" class="cam-preview">
                     <div class="input-action-row">
                       <span class="field-label">
                         ${e.t("shared.preview_heading",{entity:d})}
@@ -4277,40 +4277,40 @@ import{a as qt,b as Qn,c as N,d as H,e as ee,f as z,g as bt,h as li,i as ci,j as
             ${e.t("shared.test_door_speaker_link")}
           </button>`})}
 
-        ${(()=>{let p=n?.area_pinned_entities||{},f=o.area_entities||{},S=(o.areas||[]).filter(M=>{let c=f[M.id],w=p[M.id];return c&&c.length>0||w&&w.length>0}),d=S.some(M=>M.id===e.selectedPinnedAreaId)?e.selectedPinnedAreaId:S[0]?.id||"",h=d?f[d]||[]:[],$=new Map(h.map(M=>[M.id,M])),P=d?p[d]||[]:[],D=new Set(P),k=h.filter(M=>!D.has(M.id)),x=k.some(M=>M.id===e.pendingPinnedAreaEntityId)?e.pendingPinnedAreaEntityId:"";return N({id:"card-area-pinned",handoffActive:e.isHandoffTarget("card-area-pinned"),title:e.t("card.area_pinned"),subtitle:e.t("shared.area_pinned_subtitle"),contentClass:"stack",body:S.length?a`<div class="settings-list">
+        ${(()=>{let p=n?.area_pinned_entities||{},f=o.area_entities||{},w=(o.areas||[]).filter(M=>{let c=f[M.id],S=p[M.id];return c&&c.length>0||S&&S.length>0}),d=w.some(M=>M.id===e.selectedPinnedAreaId)?e.selectedPinnedAreaId:w[0]?.id||"",h=d?f[d]||[]:[],$=new Map(h.map(M=>[M.id,M])),P=d?p[d]||[]:[],R=new Set(P),k=h.filter(M=>!R.has(M.id)),D=k.some(M=>M.id===e.pendingPinnedAreaEntityId)?e.pendingPinnedAreaEntityId:"";return N({id:"card-area-pinned",handoffActive:e.isHandoffTarget("card-area-pinned"),title:e.t("card.area_pinned"),subtitle:e.t("shared.area_pinned_subtitle"),contentClass:"stack",body:w.length?a`<div class="settings-list">
                     ${H({label:e.t("shared.area_pinned_area_label"),forId:"sys-area-pinned-select",control:a`<select
                         id="sys-area-pinned-select"
                         aria-label=${e.t("shared.area_pinned_select_aria")}
-                        .value=${T(d)}
+                        .value=${C(d)}
                         @change=${M=>{e.selectedPinnedAreaId=M.currentTarget.value,e.pendingPinnedAreaEntityId="",e.host.requestUpdate()}}
                       >
-                        ${S.map(M=>{let c=(p[M.id]||[]).length,w=c>0?e.t("shared.area_pinned_count",{name:M.name,count:A(c,e.hass,0)}):M.name;return a`<option
+                        ${w.map(M=>{let c=(p[M.id]||[]).length,S=c>0?e.t("shared.area_pinned_count",{name:M.name,count:I(c,e.hass,0)}):M.name;return a`<option
                             value=${M.id}
-                            .selected=${T(M.id===d)}
+                            .selected=${C(M.id===d)}
                           >
-                            ${w}
+                            ${S}
                           </option>`})}
                       </select>`})}
                   </div>
-                  ${P.length?ot({id:"sys-area-pinned-list",ariaLabel:e.t("card.area_pinned"),items:P,overlay:e.localeOverlay,getKey:M=>`area-pin:${d}:${M}`,getLabel:M=>$.get(M)?.name||M,onReorder:(M,c)=>e.entity.reorderAreaPinnedEntities(d,M,c),renderContent:M=>{let c=$.get(M),w=c?.domain||M.split(".",1)[0]||"";return a`<div class="hub-slot-row">
+                  ${P.length?ot({id:"sys-area-pinned-list",ariaLabel:e.t("card.area_pinned"),items:P,overlay:e.localeOverlay,getKey:M=>`area-pin:${d}:${M}`,getLabel:M=>$.get(M)?.name||M,onReorder:(M,c)=>e.entity.reorderAreaPinnedEntities(d,M,c),renderContent:M=>{let c=$.get(M),S=c?.domain||M.split(".",1)[0]||"";return a`<div class="hub-slot-row">
                             <span>${c?.name||M}</span>
-                            ${w?a`<span class="hub-slot-meta">
-                                  <span class="chip">${So(e,w)}</span>
+                            ${S?a`<span class="hub-slot-meta">
+                                  <span class="chip">${So(e,S)}</span>
                                 </span>`:s}
                           </div>`},renderActions:(M,c)=>Ee(e.t("shared.area_pinned_remove_aria",{name:$.get(M)?.name||M}),()=>e.entity.removeAreaPinnedEntity(d,c))}):a`<p class="empty-state">${e.t("shared.area_pinned_empty")}</p>`}
                   ${k.length>0&&P.length<W.area_pinned_entities_max?a`<div class="input-action-row">
                         <select
                           id="sys-area-pinned-add"
                           aria-label=${e.t("shared.area_pinned_add_aria")}
-                          .value=${T(x)}
+                          .value=${C(D)}
                           @change=${M=>{e.pendingPinnedAreaEntityId=M.currentTarget.value,e.host.requestUpdate()}}
                         >
-                          <option value="" .selected=${T(x==="")}>
+                          <option value="" .selected=${C(D==="")}>
                             ${e.t("shared.area_pinned_add_placeholder")}
                           </option>
                           ${k.map(M=>a`<option
                               value=${M.id}
-                              .selected=${T(M.id===x)}
+                              .selected=${C(M.id===D)}
                             >
                               ${`${M.name} (${So(e,M.domain)})`}
                             </option>`)}
@@ -4319,8 +4319,8 @@ import{a as qt,b as Qn,c as N,d as H,e as ee,f as z,g as bt,h as li,i as ci,j as
                           type="button"
                           id="btn-area-pinned-add"
                           class="btn btn-secondary btn-compact"
-                          ?disabled=${!x}
-                          @click=${()=>{d&&x&&e.entity.addAreaPinnedEntity(d,x)}}
+                          ?disabled=${!D}
+                          @click=${()=>{d&&D&&e.entity.addAreaPinnedEntity(d,D)}}
                         >
                           ${e.t("shared.area_pinned_add_btn")}
                         </button>
@@ -4334,14 +4334,14 @@ import{a as qt,b as Qn,c as N,d as H,e as ee,f as z,g as bt,h as li,i as ci,j as
           >
             ${e.t("shared.add_color")}
           </button>`,contentClass:"settings-list",body:a`<div id="sys-custom-colors-list" class="settings-list">
-            ${l.length?l.map(p=>{let f=p.hex.toUpperCase(),S=`--swatch-color:${f}`;return H({descId:`custom-color-desc-${f}`,labelHtml:a`<span class="row-label">
-                      <span class="swatch" style=${S} aria-hidden="true"></span>
+            ${l.length?l.map(p=>{let f=p.hex.toUpperCase(),w=`--swatch-color:${f}`;return H({descId:`custom-color-desc-${f}`,labelHtml:a`<span class="row-label">
+                      <span class="swatch" style=${w} aria-hidden="true"></span>
                       ${p.name||f}
                     </span>`,description:a`<code>${f}</code>`,control:Ee(e.t("shared.delete_color_aria",{name:p.name||f}),()=>e.entity.deleteCustomColor(f))})}):a`<p class="empty-state">${e.t("shared.empty_colors")}</p>`}
           </div>`})}
       </div>
     </div>
-  </section>`}var Ws="https://github.com/slampton/ha-latter",Ks="https://github.com/slampton/ha-latter/issues";function Co(e){let t=e.state,n=t?.system_devices||[],o=n.filter(L=>L.kind!=="ble_tag"),i=n.length-o.length,l=(t?.system_config?.camera_entities||[]).map(L=>String(L||"").trim()).filter(Boolean)[0]||"",r=t?.system_config?.camera_configs||{},g=l?(t?.catalog?.cameras||[]).find(L=>L.id===l):void 0,b=l?String(r[l]?.label||"").trim()||le(g?.name,l):"",_=e.can("intercom.test"),v=e.can("logs.read"),m=e.can("backup.manage"),p=e.can("security.admin"),f=!!(_&&l&&o.length>0),S=l?o.length?e.t("tools_sys.doorbell_desc_ready",{camera:b}):e.t("tools_sys.doorbell_desc_no_dev"):e.t("tools_sys.doorbell_desc_no_cam"),d=e.fieldErrors["ann-title"]||"",h=e.fieldErrors["ann-message"]||"",$=e.fieldErrors["sys-security-pin-input"]||"",P=e.hasSystemSecurityPin,D=e.announceMode==="broadcast",k=o,x=D&&e.announceTarget!=="all"&&e.announceTarget!=="occupied_areas"?"all":e.announceTarget,M=L=>{e.announceMode=L,L==="broadcast"&&e.announceTarget!=="all"&&e.announceTarget!=="occupied_areas"&&(e.announceTarget="all"),e.host.requestUpdate()},c=t?.system_info,w=c?.ha_version||e.hass?.config?.version||e.t("common.unknown"),I=c?.integration_version||t?.version||"",F=I?`v${I}`:e.t("common.unknown"),C=c?.supported_protocol_rev?c.min_protocol_rev&&c.min_protocol_rev!==c.supported_protocol_rev?`v${c.min_protocol_rev}\u2013v${c.supported_protocol_rev}`:`v${c.supported_protocol_rev}`:e.t("common.unknown"),R=`rev ${String(c?.studio_rev??92)}`;return a`<section id="view-system_tools">
+  </section>`}var Ws="https://github.com/slampton/ha-latter",Ks="https://github.com/slampton/ha-latter/issues";function Co(e){let t=e.state,n=t?.system_devices||[],o=n.filter(L=>L.kind!=="ble_tag"),i=n.length-o.length,l=(t?.system_config?.camera_entities||[]).map(L=>String(L||"").trim()).filter(Boolean)[0]||"",r=t?.system_config?.camera_configs||{},g=l?(t?.catalog?.cameras||[]).find(L=>L.id===l):void 0,b=l?String(r[l]?.label||"").trim()||le(g?.name,l):"",_=e.can("intercom.test"),v=e.can("logs.read"),m=e.can("backup.manage"),p=e.can("security.admin"),f=!!(_&&l&&o.length>0),w=l?o.length?e.t("tools_sys.doorbell_desc_ready",{camera:b}):e.t("tools_sys.doorbell_desc_no_dev"):e.t("tools_sys.doorbell_desc_no_cam"),d=e.fieldErrors["ann-title"]||"",h=e.fieldErrors["ann-message"]||"",$=e.fieldErrors["sys-security-pin-input"]||"",P=e.hasSystemSecurityPin,R=e.announceMode==="broadcast",k=o,D=R&&e.announceTarget!=="all"&&e.announceTarget!=="occupied_areas"?"all":e.announceTarget,M=L=>{e.announceMode=L,L==="broadcast"&&e.announceTarget!=="all"&&e.announceTarget!=="occupied_areas"&&(e.announceTarget="all"),e.host.requestUpdate()},c=t?.system_info,S=c?.ha_version||e.hass?.config?.version||e.t("common.unknown"),A=c?.integration_version||t?.version||"",V=A?`v${A}`:e.t("common.unknown"),T=c?.supported_protocol_rev?c.min_protocol_rev&&c.min_protocol_rev!==c.supported_protocol_rev?`v${c.min_protocol_rev}\u2013v${c.supported_protocol_rev}`:`v${c.supported_protocol_rev}`:e.t("common.unknown"),x=`rev ${String(c?.studio_rev??92)}`;return a`<section id="view-system_tools">
     <div class="columns">
       <div class="column">
         ${N({id:"card-notifications-announcements",title:e.t("card.notifications_announcements"),subtitle:e.t("tools_sys.announce_subtitle"),contentClass:"stack",body:a`<div
@@ -4353,8 +4353,8 @@ import{a as qt,b as Qn,c as N,d as H,e as ee,f as z,g as bt,h as li,i as ci,j as
               <button
                 type="button"
                 data-mode="notify"
-                tabindex=${D?"-1":"0"}
-                aria-checked=${String(!D)}
+                tabindex=${R?"-1":"0"}
+                aria-checked=${String(!R)}
                 @click=${()=>M("notify")}
                 role="radio"
               >
@@ -4363,8 +4363,8 @@ import{a as qt,b as Qn,c as N,d as H,e as ee,f as z,g as bt,h as li,i as ci,j as
               <button
                 type="button"
                 data-mode="broadcast"
-                tabindex=${D?"0":"-1"}
-                aria-checked=${String(D)}
+                tabindex=${R?"0":"-1"}
+                aria-checked=${String(R)}
                 @click=${()=>M("broadcast")}
                 role="radio"
               >
@@ -4376,28 +4376,28 @@ import{a as qt,b as Qn,c as N,d as H,e as ee,f as z,g as bt,h as li,i as ci,j as
               <label for="ann-target">${e.t("tools_sys.target_label")}</label>
               <select
                 id="ann-target"
-                .value=${T(x)}
+                .value=${C(D)}
                 @change=${L=>{e.announceTarget=L.currentTarget.value||"all",e.host.requestUpdate()}}
               >
-                <option value="all" .selected=${T(x==="all")}>
-                  ${D?e.t("tools_sys.all_broadcast_speakers"):e.t("tools_sys.all_displays")}
+                <option value="all" .selected=${C(D==="all")}>
+                  ${R?e.t("tools_sys.all_broadcast_speakers"):e.t("tools_sys.all_displays")}
                 </option>
                 <option
                   value="occupied_areas"
-                  .selected=${T(x==="occupied_areas")}
+                  .selected=${C(D==="occupied_areas")}
                 >
                   ${e.t("tools_sys.occupied_areas_only")}
                 </option>
-                ${D?s:k.map(L=>a`<option
+                ${R?s:k.map(L=>a`<option
                           value=${L.device_slug}
-                          .selected=${T(x===L.device_slug)}
+                          .selected=${C(D===L.device_slug)}
                         >
                           ${e.t("tools_sys.device_prefix",{title:L.title})}
                         </option>`)}
               </select>
             </div>
 
-            ${D?s:a`<div class="stacked-field">
+            ${R?s:a`<div class="stacked-field">
                     <label for="ann-title">${e.t("tools_sys.notification_title")}</label>
                     <input
                       type="text"
@@ -4416,16 +4416,16 @@ import{a as qt,b as Qn,c as N,d as H,e as ee,f as z,g as bt,h as li,i as ci,j as
                       <label for="ann-priority">${e.t("tools_sys.priority")}</label>
                       <select
                         id="ann-priority"
-                        .value=${T(e.announcePriority)}
+                        .value=${C(e.announcePriority)}
                         @change=${L=>{e.announcePriority=L.currentTarget.value}}
                       >
-                        <option value="normal" .selected=${T(e.announcePriority==="normal")}>
+                        <option value="normal" .selected=${C(e.announcePriority==="normal")}>
                           ${e.t("tools_sys.priority_normal")}
                         </option>
-                        <option value="warning" .selected=${T(e.announcePriority==="warning")}>
+                        <option value="warning" .selected=${C(e.announcePriority==="warning")}>
                           ${e.t("tools_sys.priority_warning")}
                         </option>
-                        <option value="critical" .selected=${T(e.announcePriority==="critical")}>
+                        <option value="critical" .selected=${C(e.announcePriority==="critical")}>
                           ${e.t("tools_sys.priority_critical")}
                         </option>
                       </select>
@@ -4434,7 +4434,7 @@ import{a as qt,b as Qn,c as N,d as H,e as ee,f as z,g as bt,h as li,i as ci,j as
                       <input
                         type="checkbox"
                         role="switch"
-                        .checked=${T(e.announceIncludeCamera)}
+                        .checked=${C(e.announceIncludeCamera)}
                         @change=${L=>{e.announceIncludeCamera=L.currentTarget.checked}}
                         class="switch"
                       />
@@ -4467,7 +4467,7 @@ import{a as qt,b as Qn,c as N,d as H,e as ee,f as z,g as bt,h as li,i as ci,j as
               >
                 ${e.t("tools_sys.send_now")}
               </button>
-              ${D?a`<button
+              ${R?a`<button
                     type="button"
                     id="btn-configure-broadcast-speakers"
                     @click=${()=>e.openSystemSection("shared_entities","card-voice-broadcasts")}
@@ -4480,19 +4480,19 @@ import{a as qt,b as Qn,c as N,d as H,e as ee,f as z,g as bt,h as li,i as ci,j as
         ${N({id:"card-doorbell-intercom-audio",handoffActive:e.isHandoffTarget("card-doorbell-intercom-audio"),title:e.t("card.doorbell_intercom_audio"),subtitle:e.t("tools_sys.doorbell_subtitle"),contentClass:"settings-list",body:a`${H({label:e.t("tools_sys.source_device"),forId:"doorbell-test-device",description:e.t("tools_sys.source_device_desc"),control:a`<select
                 id="doorbell-test-device"
                 ?disabled=${!f}
-                .value=${T(e.doorbellTestSubentryId)}
+                .value=${C(e.doorbellTestSubentryId)}
                 @change=${L=>{e.doorbellTestSubentryId=L.currentTarget.value,e.host.requestUpdate()}}
               >
                 ${o.length?o.map(L=>a`<option
                           value=${L.subentry_id}
-                          .selected=${T(L.subentry_id===e.doorbellTestSubentryId)}
+                          .selected=${C(L.subentry_id===e.doorbellTestSubentryId)}
                         >
                           ${L.title}
-                        </option>`):a`<option value="" .selected=${T(!e.doorbellTestSubentryId)}>
+                        </option>`):a`<option value="" .selected=${C(!e.doorbellTestSubentryId)}>
                       ${e.t("tools_sys.no_latter_devices")}
                     </option>`}
               </select>`})}
-            ${H({id:"row-doorbell-test-reply",label:e.t("tools_sys.test_door_reply"),forId:"doorbell-test-reply",description:S,stacked:!0,control:a`<div class="input-action-row">
+            ${H({id:"row-doorbell-test-reply",label:e.t("tools_sys.test_door_reply"),forId:"doorbell-test-reply",description:w,stacked:!0,control:a`<div class="input-action-row">
                 <input
                   type="text"
                   id="doorbell-test-reply"
@@ -4535,21 +4535,21 @@ import{a as qt,b as Qn,c as N,d as H,e as ee,f as z,g as bt,h as li,i as ci,j as
                 <div class="input-action-row">
                   <select
                     aria-label=${e.t("tools_sys.logs_filter_aria")}
-                    .value=${T(e.logFilter)}
+                    .value=${C(e.logFilter)}
                     @change=${L=>{e.logFilter=L.currentTarget.value||"all",e.host.requestUpdate()}}
                   >
-                    <option value="all" .selected=${T(e.logFilter==="all")}>
+                    <option value="all" .selected=${C(e.logFilter==="all")}>
                       ${e.t("tools_sys.logs_all")}
                     </option>
-                    <option value="latter" .selected=${T(e.logFilter==="latter")}>
+                    <option value="latter" .selected=${C(e.logFilter==="latter")}>
                       ${e.t("tools_sys.logs_studio")}
                     </option>
-                    <option value="errors" .selected=${T(e.logFilter==="errors")}>
+                    <option value="errors" .selected=${C(e.logFilter==="errors")}>
                       ${e.t("tools_sys.logs_errors")}
                     </option>
                     ${n.map(L=>a`<option
                           value=${`device:${L.device_slug}`}
-                          .selected=${T(e.logFilter===`device:${L.device_slug}`)}
+                          .selected=${C(e.logFilter===`device:${L.device_slug}`)}
                         >
                           ${e.t("tools_sys.device_prefix",{title:L.title})}
                         </option>`)}
@@ -4601,15 +4601,15 @@ import{a as qt,b as Qn,c as N,d as H,e as ee,f as z,g as bt,h as li,i as ci,j as
               <div class="input-action-row">
                 <select
                   id="bkp-scope-select"
-                  .value=${T(e.backupExportScope)}
+                  .value=${C(e.backupExportScope)}
                   @change=${L=>{e.backupExportScope=L.currentTarget.value,e.host.requestUpdate()}}
                 >
-                  <option value="system" .selected=${T(e.backupExportScope==="system")}>
+                  <option value="system" .selected=${C(e.backupExportScope==="system")}>
                     ${e.t("tools_sys.entire_system")}
                   </option>
                   ${n.map(L=>a`<option
                         value=${`device:${L.subentry_id}`}
-                        .selected=${T(e.backupExportScope===`device:${L.subentry_id}`)}
+                        .selected=${C(e.backupExportScope===`device:${L.subentry_id}`)}
                       >
                         ${e.t("tools_sys.device_prefix",{title:L.title})}
                       </option>`)}
@@ -4640,15 +4640,15 @@ import{a as qt,b as Qn,c as N,d as H,e as ee,f as z,g as bt,h as li,i as ci,j as
               <label for="bkp-restore-device">${e.t("tools_sys.target_device_restore")}</label>
               <select
                 id="bkp-restore-device"
-                .value=${T(e.backupRestoreSubentryId)}
+                .value=${C(e.backupRestoreSubentryId)}
                 @change=${L=>{e.backupRestoreSubentryId=L.currentTarget.value,e.host.requestUpdate()}}
               >
-                <option value="" .selected=${T(!e.backupRestoreSubentryId)}>
+                <option value="" .selected=${C(!e.backupRestoreSubentryId)}>
                   ${e.t("tools_sys.auto_system_backup")}
                 </option>
                 ${n.map(L=>a`<option
                       value=${L.subentry_id}
-                      .selected=${T(L.subentry_id===e.backupRestoreSubentryId)}
+                      .selected=${C(L.subentry_id===e.backupRestoreSubentryId)}
                     >
                       ${L.title}
                     </option>`)}
@@ -4745,19 +4745,19 @@ import{a as qt,b as Qn,c as N,d as H,e as ee,f as z,g as bt,h as li,i as ci,j as
             </a>`,body:a`<div class="kv-list">
               <div class="kv-row">
                 <span>${e.t("support.ha_version")}</span>
-                <strong>${w}</strong>
+                <strong>${S}</strong>
               </div>
               <div class="kv-row">
                 <span>${e.t("support.integration_version")}</span>
-                <strong>${F}</strong>
+                <strong>${V}</strong>
               </div>
               <div class="kv-row">
                 <span>${e.t("support.protocol_rev")}</span>
-                <strong>${C}</strong>
+                <strong>${T}</strong>
               </div>
               <div class="kv-row">
                 <span>${e.t("support.studio_rev")}</span>
-                <strong>${R}</strong>
+                <strong>${x}</strong>
               </div>
               <div class="kv-row">
                 <span>${e.t("support.managed_devices")}</span>
@@ -4784,7 +4784,7 @@ import{a as qt,b as Qn,c as N,d as H,e as ee,f as z,g as bt,h as li,i as ci,j as
             </div>`})}
       </div>
     </div>
-  </section>`}var mn=!1;function qs(){mn||(mn=!0,import("./latter-studio-chunk-system-presence-view-WQOVJTUD.js").catch(()=>{mn=!1}))}function To(e){if(e.currentScope==="system")switch(e.currentViewId){case"shared_entities":return ko(e);case"photos":return yo(e);case"remotes":return $o(e);case"system_sync":return vo(e);case"area_tracking":return qs(),a`<latter-system-presence-view .store=${e}></latter-system-presence-view>`;case"system_tools":return Co(e);default:return fo(e)}let t=e.currentViewId;if(t==="discovered_devices")return no(e);if(!e.deviceSelected||t==="select_device_prompt")return oo(e);switch(t){case"display":return e.deviceHasView("display")?Bi(e):pt(e);case"interface":return e.deviceHasView("interface")?Vi(e):pt(e);case"audio_voice":return e.deviceHasView("audio_voice")?Ri(e):pt(e);case"power":return e.deviceHasView("power")?Qi(e):pt(e);case"presence":return e.deviceHasView("presence")?Yi(e):pt(e);case"system":return e.deviceHasView("system")?to(e):pt(e);default:return pt(e)}}var js=[{viewId:"system_overview",labelKey:"view.system_overview"},{viewId:"shared_entities",labelKey:"view.shared_entities"},{viewId:"photos",labelKey:"view.photos"},{viewId:"remotes",labelKey:"view.remotes"},{viewId:"system_sync",labelKey:"view.system_sync"},{viewId:"area_tracking",labelKey:"view.area_tracking"},{viewId:"system_tools",labelKey:"view.system_tools"}],zs=[{viewId:"dashboard",labelKey:"view.dashboard"},{viewId:"display",labelKey:"view.display",id:"nav-btn-display"},{viewId:"interface",labelKey:"view.interface",id:"nav-btn-interface"},{viewId:"audio_voice",labelKey:"view.audio_voice",id:"nav-btn-audio_voice"},{viewId:"power",labelKey:"view.power",id:"nav-btn-power"},{viewId:"presence",labelKey:"view.presence"},{viewId:"system",labelKey:"view.device_system"}],vn=class extends Tn{static styles=Zn;store;_narrow=!1;_dark=null;_showMenu=null;_route=null;_panel=null;_routeInitialized=!1;_lastRouteHeadingKey="";_lastLocaleSig="";_lastModalOpenSig="";_lastToastSeq=0;constructor(){super(),this.store=new si(this),new Yn(this,Xn,this.store),this.addController(this.store)}requestUpdate(t,n,o){super.requestUpdate(t,n,o),this.store?.notifySubscribers()}_upgradeProperty(t){if(Object.prototype.hasOwnProperty.call(this,t)){let n=this[t];delete this[t],this[t]=n}}connectedCallback(){this._upgradeProperty("hass"),this._upgradeProperty("narrow"),this._upgradeProperty("route"),this._upgradeProperty("panel"),this._routeInitialized?typeof globalThis.location?.pathname=="string"&&globalThis.location.pathname.startsWith("/latter")&&this._applyRoute({subscribe:!1}):(this._routeInitialized=!0,this._applyRoute({subscribe:!1})),super.connectedCallback()}disconnectedCallback(){this._lastModalOpenSig="",this._lastToastSeq=0,super.disconnectedCallback()}_syncShowMenu(t){let n=this._narrow||t?.dockedSidebar==="always_hidden";this._showMenu!==n&&(this._showMenu=n,this.toggleAttribute("show-menu",n))}set hass(t){let n=!!t?.themes?.darkMode;this._dark!==n&&(this._dark=n,this.toggleAttribute("dark",n)),this._syncShowMenu(t);let o=t?.locale,i=`${o?.language??t?.language??""}|${o?.time_format??""}|${o?.number_format??""}|${o?.date_format??""}|${o?.first_weekday??""}|${o?.time_zone??""}|${t?.config?.time_zone??""}|${t?.config?.unit_system?.length??""}`,u=!!(this._lastLocaleSig&&this._lastLocaleSig!==i);this._lastLocaleSig=i,this.store.setHass(t),u&&this.requestUpdate()}get hass(){return this.store.hass}set narrow(t){let n=!!t;this._narrow!==n&&(this._narrow=n,this.toggleAttribute("narrow",n),this._syncShowMenu(this.store.hass))}get narrow(){return this._narrow}set panel(t){this._panel=t}get panel(){return this._panel}set route(t){let n=this._route?.path??null;this._route=t,this._routeInitialized&&t&&t.path!==n&&this._applyRoute()}get route(){return this._route}_applyRoute(t){this.store.applyRoute(this._route,t)}_computeModalOpenSig(){let t=this.store;return[t.confirmModal.open,t.resetModal.open,t.addBleModal.open,t.colorWheelModal.open,t.saveGroupModal.open,t.appConfigModal.open,t.cameraConfigModal.open,t.shortcutModal.open,t.photoUploadModal.open,t.photoEditModal.open,t.mediaImportModal.open,t.photoPickerModal.open].map(n=>n?"1":"0").join("")}_onNavLinkClick(t,n){t.defaultPrevented||t.button!==0||t.metaKey||t.ctrlKey||t.shiftKey||t.altKey||(t.preventDefault(),n())}_onRootKeyDown(t){if(t.ctrlKey||t.metaKey||t.altKey||t.key==="Escape"||t.key==="Tab")return;let o=(typeof t.composedPath=="function"?t.composedPath():[])[0]??t.target;if(!o||typeof o.tagName!="string")return;let i=o.tagName.toUpperCase();(i==="INPUT"||i==="TEXTAREA"||i==="SELECT")&&t.stopPropagation()}_onMainFocusOut(t){let o=(typeof t.composedPath=="function"?t.composedPath():[])[0]??t.target;if(!o||typeof o.tagName!="string"||o.getAttribute("role")==="combobox")return;let i=o.tagName.toUpperCase();if(i==="TEXTAREA"){this.store.entity.flushAllPendingSettings();return}if(i==="INPUT"){let u=String(o.type||"text").toLowerCase();(u==="text"||u==="number"||u==="search"||u==="password"||u==="tel"||u==="url"||u==="email")&&this.store.entity.flushAllPendingSettings()}}updated(t){let n=this.renderRoot,o=this._computeModalOpenSig(),i=o!==this._lastModalOpenSig;this._lastModalOpenSig=o,(i||this.store.colorWheelModal.open)&&xi(n,this.store,{syncOpenStates:i});let u=n.getElementById("studio-toast"),l=this.store.toastSeq!==this._lastToastSeq;if(this._lastToastSeq=this.store.toastSeq,u&&typeof u.showPopover=="function")try{(l||i)&&u.matches(":popover-open")&&typeof u.hidePopover=="function"&&u.hidePopover(),u.matches(":popover-open")||u.showPopover()}catch{}let r=this.store.pageSubtitle?`${this.store.pageTitle} \u2014 ${this.store.pageSubtitle}`:this.store.pageTitle,g=r?`${r} \u2014 Latter Studio`:"Latter Studio";document.title!==g&&(document.title=g);let b=`${this.store.currentScope}|${this.store.currentViewId}|${this.store.activeSubentryId}`;if(this._lastRouteHeadingKey&&this._lastRouteHeadingKey!==b){this.store.recordPoliteAnnouncementSilent(r);let p=n.activeElement,f=document.activeElement;(p&&(p.classList?.contains("nav-btn")||p.classList?.contains("nav-back-btn")||p.classList?.contains("scope-tab"))||!p&&(!f||f===document.body||f===this))&&!this.store.hasOpenModal&&n.getElementById("unified-page-title")?.focus?.({preventScroll:!0})}this._lastRouteHeadingKey=b;let _=null,v=null;if(this.store.hasOpenModal){let p=n.querySelectorAll("dialog.studio-dialog[open]"),f=p.length>0?p[p.length-1]:null;f&&(_=f.querySelector("[data-dialog-live-polite]"),v=f.querySelector("[data-dialog-live-assertive]"))}let m=_??n.getElementById("studio-live-polite");m&&m.textContent!==this.store.politeAnnouncement&&(m.textContent=this.store.politeAnnouncement),v&&v.textContent!==this.store.assertiveAnnouncement&&(v.textContent=this.store.assertiveAnnouncement)}_renderDeviceNav(){let t=this.store.activeSubentryId,n=encodeURIComponent(t),o=this.store.pageSubtitle||this.store.t("common.unknown"),i=this.store.state?.system_devices||[],u=zs.filter(l=>this.store.deviceHasView(l.viewId));return a`<nav
+  </section>`}var mn=!1;function qs(){mn||(mn=!0,import("./latter-studio-chunk-system-presence-view-ONNV4PTL.js").catch(()=>{mn=!1}))}function To(e){if(e.currentScope==="system")switch(e.currentViewId){case"shared_entities":return ko(e);case"photos":return yo(e);case"remotes":return $o(e);case"system_sync":return vo(e);case"area_tracking":return qs(),a`<latter-system-presence-view .store=${e}></latter-system-presence-view>`;case"system_tools":return Co(e);default:return fo(e)}let t=e.currentViewId;if(t==="discovered_devices")return no(e);if(!e.deviceSelected||t==="select_device_prompt")return oo(e);switch(t){case"display":return e.deviceHasView("display")?Bi(e):pt(e);case"interface":return e.deviceHasView("interface")?Vi(e):pt(e);case"audio_voice":return e.deviceHasView("audio_voice")?Ri(e):pt(e);case"power":return e.deviceHasView("power")?Qi(e):pt(e);case"presence":return e.deviceHasView("presence")?Yi(e):pt(e);case"system":return e.deviceHasView("system")?to(e):pt(e);default:return pt(e)}}var js=[{viewId:"system_overview",labelKey:"view.system_overview"},{viewId:"shared_entities",labelKey:"view.shared_entities"},{viewId:"photos",labelKey:"view.photos"},{viewId:"remotes",labelKey:"view.remotes"},{viewId:"system_sync",labelKey:"view.system_sync"},{viewId:"area_tracking",labelKey:"view.area_tracking"},{viewId:"system_tools",labelKey:"view.system_tools"}],zs=[{viewId:"dashboard",labelKey:"view.dashboard"},{viewId:"display",labelKey:"view.display",id:"nav-btn-display"},{viewId:"interface",labelKey:"view.interface",id:"nav-btn-interface"},{viewId:"audio_voice",labelKey:"view.audio_voice",id:"nav-btn-audio_voice"},{viewId:"power",labelKey:"view.power",id:"nav-btn-power"},{viewId:"presence",labelKey:"view.presence"},{viewId:"system",labelKey:"view.device_system"}],vn=class extends Tn{static styles=Zn;store;_narrow=!1;_dark=null;_showMenu=null;_route=null;_panel=null;_routeInitialized=!1;_lastRouteHeadingKey="";_lastLocaleSig="";_lastModalOpenSig="";_lastToastSeq=0;constructor(){super(),this.store=new si(this),new Yn(this,Xn,this.store),this.addController(this.store)}requestUpdate(t,n,o){super.requestUpdate(t,n,o),this.store?.notifySubscribers()}_upgradeProperty(t){if(Object.prototype.hasOwnProperty.call(this,t)){let n=this[t];delete this[t],this[t]=n}}connectedCallback(){this._upgradeProperty("hass"),this._upgradeProperty("narrow"),this._upgradeProperty("route"),this._upgradeProperty("panel"),this._routeInitialized?typeof globalThis.location?.pathname=="string"&&globalThis.location.pathname.startsWith("/latter")&&this._applyRoute({subscribe:!1}):(this._routeInitialized=!0,this._applyRoute({subscribe:!1})),super.connectedCallback()}disconnectedCallback(){this._lastModalOpenSig="",this._lastToastSeq=0,super.disconnectedCallback()}_syncShowMenu(t){let n=this._narrow||t?.dockedSidebar==="always_hidden";this._showMenu!==n&&(this._showMenu=n,this.toggleAttribute("show-menu",n))}set hass(t){let n=!!t?.themes?.darkMode;this._dark!==n&&(this._dark=n,this.toggleAttribute("dark",n)),this._syncShowMenu(t);let o=t?.locale,i=`${o?.language??t?.language??""}|${o?.time_format??""}|${o?.number_format??""}|${o?.date_format??""}|${o?.first_weekday??""}|${o?.time_zone??""}|${t?.config?.time_zone??""}|${t?.config?.unit_system?.length??""}`,u=!!(this._lastLocaleSig&&this._lastLocaleSig!==i);this._lastLocaleSig=i,this.store.setHass(t),u&&this.requestUpdate()}get hass(){return this.store.hass}set narrow(t){let n=!!t;this._narrow!==n&&(this._narrow=n,this.toggleAttribute("narrow",n),this._syncShowMenu(this.store.hass))}get narrow(){return this._narrow}set panel(t){this._panel=t}get panel(){return this._panel}set route(t){let n=this._route?.path??null;this._route=t,this._routeInitialized&&t&&t.path!==n&&this._applyRoute()}get route(){return this._route}_applyRoute(t){this.store.applyRoute(this._route,t)}_computeModalOpenSig(){let t=this.store;return[t.confirmModal.open,t.resetModal.open,t.addBleModal.open,t.colorWheelModal.open,t.saveGroupModal.open,t.appConfigModal.open,t.cameraConfigModal.open,t.shortcutModal.open,t.photoUploadModal.open,t.photoEditModal.open,t.mediaImportModal.open,t.photoPickerModal.open].map(n=>n?"1":"0").join("")}_onNavLinkClick(t,n){t.defaultPrevented||t.button!==0||t.metaKey||t.ctrlKey||t.shiftKey||t.altKey||(t.preventDefault(),n())}_onRootKeyDown(t){if(t.ctrlKey||t.metaKey||t.altKey||t.key==="Escape"||t.key==="Tab")return;let o=(typeof t.composedPath=="function"?t.composedPath():[])[0]??t.target;if(!o||typeof o.tagName!="string")return;let i=o.tagName.toUpperCase();(i==="INPUT"||i==="TEXTAREA"||i==="SELECT")&&t.stopPropagation()}_onMainFocusOut(t){let o=(typeof t.composedPath=="function"?t.composedPath():[])[0]??t.target;if(!o||typeof o.tagName!="string"||o.getAttribute("role")==="combobox")return;let i=o.tagName.toUpperCase();if(i==="TEXTAREA"){this.store.entity.flushAllPendingSettings();return}if(i==="INPUT"){let u=String(o.type||"text").toLowerCase();(u==="text"||u==="number"||u==="search"||u==="password"||u==="tel"||u==="url"||u==="email")&&this.store.entity.flushAllPendingSettings()}}updated(t){let n=this.renderRoot,o=this._computeModalOpenSig(),i=o!==this._lastModalOpenSig;this._lastModalOpenSig=o,(i||this.store.colorWheelModal.open)&&xi(n,this.store,{syncOpenStates:i});let u=n.getElementById("studio-toast"),l=this.store.toastSeq!==this._lastToastSeq;if(this._lastToastSeq=this.store.toastSeq,u&&typeof u.showPopover=="function")try{(l||i)&&u.matches(":popover-open")&&typeof u.hidePopover=="function"&&u.hidePopover(),u.matches(":popover-open")||u.showPopover()}catch{}let r=this.store.pageSubtitle?`${this.store.pageTitle} \u2014 ${this.store.pageSubtitle}`:this.store.pageTitle,g=r?`${r} \u2014 Latter Studio`:"Latter Studio";document.title!==g&&(document.title=g);let b=`${this.store.currentScope}|${this.store.currentViewId}|${this.store.activeSubentryId}`;if(this._lastRouteHeadingKey&&this._lastRouteHeadingKey!==b){this.store.recordPoliteAnnouncementSilent(r);let p=n.activeElement,f=document.activeElement;(p&&(p.classList?.contains("nav-btn")||p.classList?.contains("nav-back-btn")||p.classList?.contains("scope-tab"))||!p&&(!f||f===document.body||f===this))&&!this.store.hasOpenModal&&n.getElementById("unified-page-title")?.focus?.({preventScroll:!0})}this._lastRouteHeadingKey=b;let _=null,v=null;if(this.store.hasOpenModal){let p=n.querySelectorAll("dialog.studio-dialog[open]"),f=p.length>0?p[p.length-1]:null;f&&(_=f.querySelector("[data-dialog-live-polite]"),v=f.querySelector("[data-dialog-live-assertive]"))}let m=_??n.getElementById("studio-live-polite");m&&m.textContent!==this.store.politeAnnouncement&&(m.textContent=this.store.politeAnnouncement),v&&v.textContent!==this.store.assertiveAnnouncement&&(v.textContent=this.store.assertiveAnnouncement)}_renderDeviceNav(){let t=this.store.activeSubentryId,n=encodeURIComponent(t),o=this.store.pageSubtitle||this.store.t("common.unknown"),i=this.store.state?.system_devices||[],u=zs.filter(l=>this.store.deviceHasView(l.viewId));return a`<nav
       id="nav-scope-device"
       aria-label=${this.store.t("nav.device_pages_label")}
       class="nav-list"
@@ -4803,10 +4803,10 @@ import{a as qt,b as Qn,c as N,d as H,e as ee,f as z,g as bt,h as li,i as ci,j as
               id="nav-device-switcher"
               class="nav-device-switcher"
               aria-label=${this.store.t("nav.switch_device_aria")}
-              .value=${T(t)}
+              .value=${C(t)}
               @change=${l=>{let r=l.currentTarget.value;r&&r!==this.store.activeSubentryId&&this.store.switchToSiblingDevice(r)}}
             >
-              ${i.map(l=>a`<option value=${l.subentry_id} .selected=${T(l.subentry_id===t)}>
+              ${i.map(l=>a`<option value=${l.subentry_id} .selected=${C(l.subentry_id===t)}>
                     ${l.title||l.device_slug||l.subentry_id}
                   </option>`)}
             </select>`:a`<div id="nav-selected-device-label" class="nav-device-title">
@@ -4948,12 +4948,12 @@ import{a as qt,b as Qn,c as N,d as H,e as ee,f as z,g as bt,h as li,i as ci,j as
           ${r.length>1?a`<select
                 id="hdr-site-select"
                 aria-label=${this.store.t("shell.site_selector")}
-                .value=${T(this.store.scopeContext.site_id)}
+                .value=${C(this.store.scopeContext.site_id)}
                 @change=${m=>this.store.setSiteScope(m.currentTarget.value)}
               >
                 ${r.map(m=>a`<option
                     value=${m.id}
-                    .selected=${T(m.id===this.store.scopeContext.site_id)}
+                    .selected=${C(m.id===this.store.scopeContext.site_id)}
                   >
                     ${m.name}
                   </option>`)}

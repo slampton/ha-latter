@@ -7,14 +7,22 @@ from typing import Any
 from homeassistant.helpers import device_registry as dr
 import pytest
 
-from custom_components.latter.const import STUDIO_REV
+from custom_components.latter.const import (
+    RPC_DEVICE_HELLO,
+    STUDIO_REV,
+    SUPPORTED_PROTOCOL_REV,
+)
+from custom_components.latter.hub_registry import get_domain_data
 from custom_components.latter.studio.domains.system import build_studio_state_payload
 from tests.helpers import (
+    TEST_CORE_REV,
     add_mock_entry,
     call_ws,
     ensure_area,
     find_entity_instance,
+    fire_latter_rpc,
     get_platform_entities,
+    get_service_calls,
     make_ws_connection,
     register_device,
     register_entity,
@@ -119,8 +127,11 @@ async def test_discovered_latter_devices_and_add_latter_device_command(
         model="smart-plug",
     )
 
+    calls = get_service_calls(hass)
+    calls.clear()
     conn = make_ws_connection(hass)
     await call_ws(hass, conn, 1, "latter/system/get_state", studio_rev=STUDIO_REV)
+    await hass.async_block_till_done()
     st = conn.results[-1][1]
     discovered = st["discovered_latter_devices"]
     assert len(discovered) == 1
@@ -130,13 +141,52 @@ async def test_discovered_latter_devices_and_add_latter_device_command(
     assert discovered[0]["model_label"] == "Kitchen Panel Board"
     assert "kitchen_panel-board" not in discovered[0]["model_label"]
     assert discovered[0]["area_name"] == "Kitchen"
-    assert discovered[0]["default_group"] == "handhelds"
+    # Before a hardware manifest arrives, Studio must report pending auto-detect ("") rather than fabricating "handhelds"
+    assert discovered[0]["default_group"] == ""
+    assert any(
+        call.domain == "esphome" and call.service == "kitchen_panel_latter_ping"
+        for call in calls
+    )
+
+    # Once the unbound device answers `latter_ping` with `device_hello`, Studio notifies subscribers and resolves the true group
+    notified: list[int] = []
+
+    def _on_studio_notify() -> None:
+        notified.append(1)
+
+    get_domain_data(hass).studio_subscribers.append(_on_studio_notify)
+    fire_latter_rpc(
+        hass,
+        unbound_dev.id,
+        "a1b2c3d4",
+        1,
+        RPC_DEVICE_HELLO,
+        {
+            "boot_id": "a1b2c3d4",
+            "manifest": {
+                "v": 2,
+                "w": 480,
+                "h": 480,
+                "shape": "square",
+                "stationary": 1,
+                "battery": 0,
+                "wearable": 0,
+                "core_rev": TEST_CORE_REV,
+                "proto_rev": SUPPORTED_PROTOCOL_REV,
+            },
+        },
+    )
+    await hass.async_block_till_done()
+    assert len(notified) >= 1
+    get_domain_data(hass).studio_subscribers.remove(_on_studio_notify)
+    await call_ws(hass, conn, 2, "latter/system/get_state", studio_rev=STUDIO_REV)
+    assert conn.results[-1][1]["discovered_latter_devices"][0]["default_group"] == "wall_panels"
 
     # Ignore / unignore discovered ESPHome Latter device (`D-066`)
     await call_ws(
         hass,
         conn,
-        2,
+        3,
         "latter/system/command",
         command="ignore_discovered_device",
         payload={"esphome_device_id": unbound_dev.id},
@@ -153,7 +203,7 @@ async def test_discovered_latter_devices_and_add_latter_device_command(
     await call_ws(
         hass,
         conn,
-        3,
+        4,
         "latter/system/command",
         command="unignore_discovered_device",
         payload={"esphome_device_id": unbound_dev.id},
@@ -225,6 +275,115 @@ async def test_discovered_latter_devices_and_add_latter_device_command(
         "device_group": "auto",
         "assigned_person": "person.alex",
     }
+
+    assert await hass.config_entries.async_unload(entry.entry_id) is True
+
+
+async def test_removing_multiple_devices_preserves_manifests_across_reloads(
+    hass: Any, setup_latter_hub: Any, make_esphome_device: Any
+) -> None:
+    """Removing bound devices preserves their hardware manifests across entry reloads and sequential re-adoption."""
+    entry, _sys_obj, _coord = await setup_latter_hub(hass)
+    ensure_area(hass, "Garage", area_id="garage")
+    ensure_area(hass, "Office", area_id="office")
+    ensure_area(hass, "Bedroom", area_id="bedroom")
+
+    specs = (
+        ("garage_desk", "aa:bb:cc:33:00:01", "Garage Desk", "garage", {"stationary": 1, "wearable": 0, "shape": "square", "w": 720, "h": 720}, 0, "wall_panels"),
+        ("office_desk", "aa:bb:cc:33:00:02", "Office Desk", "office", {"stationary": 1, "wearable": 0, "shape": "square", "w": 720, "h": 720}, 0, "wall_panels"),
+        ("pocket_unit", "aa:bb:cc:33:00:03", "Pocket Unit", "bedroom", {"stationary": 0, "wearable": 0, "shape": "circle", "w": 466, "h": 466}, 1, "pocket_carry"),
+        ("wrist_unit", "aa:bb:cc:33:00:04", "Wrist Unit", "bedroom", {"stationary": 0, "wearable": 1, "shape": "rect", "w": 410, "h": 502}, 1, "wearables"),
+    )
+    conn = make_ws_connection(hass)
+    added_sub_ids: list[str] = []
+    dev_by_slug: dict[str, str] = {}
+
+    for idx, (slug, mac, title, area_id, hw_kw, batt, _want_grp) in enumerate(specs, start=1):
+        dev, _ = make_esphome_device(
+            hass,
+            slug=slug,
+            mac=mac,
+            name=title,
+            area_id=area_id,
+            **hw_kw,
+        )
+        dev_by_slug[slug] = dev.id
+        manifest = {
+            "v": 2,
+            "battery": batt,
+            "core_rev": TEST_CORE_REV,
+            "proto_rev": SUPPORTED_PROTOCOL_REV,
+            **hw_kw,
+        }
+        fire_latter_rpc(
+            hass,
+            dev.id,
+            f"b00{idx}0001",
+            1,
+            RPC_DEVICE_HELLO,
+            {"boot_id": f"b00{idx}0001", "manifest": manifest},
+        )
+        await hass.async_block_till_done()
+        await call_ws(
+            hass,
+            conn,
+            10 + idx,
+            "latter/system/command",
+            command="add_latter_device",
+            payload={"esphome_device_id": dev.id, "device_group": "auto"},
+            studio_rev=STUDIO_REV,
+        )
+        assert not conn.errors
+        await hass.async_block_till_done()
+        sub_id = str(conn.results[-1][1]["adopted_subentry_id"])
+        added_sub_ids.append(sub_id)
+        # Newly bound coordinator must immediately inherit the unbound hello manifest without waiting for a second hello
+        c = entry.runtime_data.coordinators[sub_id]
+        assert c.hardware_manifest.get("w") == hw_kw["w"]
+
+    # Remove all 4 devices one by one (each removal reloads the Latter config entry)
+    for idx, sub_id in enumerate(added_sub_ids, start=1):
+        await call_ws(
+            hass,
+            conn,
+            40 + idx,
+            "latter/system/command",
+            command="remove_device",
+            payload={"subentry_id": sub_id},
+            studio_rev=STUDIO_REV,
+        )
+        assert not conn.errors
+        await hass.async_block_till_done()
+
+    # All 4 removed devices must retain their exact auto-detected hardware groups (not "handhelds")
+    await call_ws(hass, conn, 60, "latter/system/get_state", studio_rev=STUDIO_REV)
+    disc_map = {
+        d["esphome_device_id"]: d["default_group"]
+        for d in conn.results[-1][1]["discovered_latter_devices"]
+    }
+    for slug, _mac, _title, _area, _hw_kw, _batt, want_grp in specs:
+        assert disc_map[dev_by_slug[slug]] == want_grp
+
+    # Adopting one device reloads the entry but must NOT wipe manifests for the remaining 3
+    await call_ws(
+        hass,
+        conn,
+        61,
+        "latter/system/command",
+        command="add_latter_device",
+        payload={"esphome_device_id": dev_by_slug["garage_desk"], "device_group": "auto"},
+        studio_rev=STUDIO_REV,
+    )
+    assert not conn.errors
+    await hass.async_block_till_done()
+    await call_ws(hass, conn, 62, "latter/system/get_state", studio_rev=STUDIO_REV)
+    rem_map = {
+        d["esphome_device_id"]: d["default_group"]
+        for d in conn.results[-1][1]["discovered_latter_devices"]
+    }
+    assert rem_map[dev_by_slug["office_desk"]] == "wall_panels"
+    assert rem_map[dev_by_slug["pocket_unit"]] == "pocket_carry"
+    assert rem_map[dev_by_slug["wrist_unit"]] == "wearables"
 
     assert await hass.config_entries.async_unload(entry.entry_id) is True
 

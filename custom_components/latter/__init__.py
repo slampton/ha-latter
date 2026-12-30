@@ -9,6 +9,7 @@ import logging
 from pathlib import Path
 import secrets
 import shutil
+import time
 from typing import Any
 import uuid
 
@@ -96,12 +97,15 @@ from .hub_sync import (
 )
 from .identity import (
     LATTER_CONTRACT_ACTION_SUFFIXES,
+    cache_unbound_hello_manifest,
     device_unique_id,
     esphome_service,
     get_ignored_discovered_device_ids,
     is_esphome_device,
     is_latter_compatible_esphome_device,
     iter_devices,
+    iter_unbound_latter_devices,
+    peek_unbound_hello_manifest,
 )
 from .intercom import async_shutdown_call_hubs
 from .mdi_pack import warm_mdi_catalog
@@ -736,13 +740,26 @@ async def async_setup_entry(hass: HomeAssistant, entry: LatterConfigEntry) -> bo
 async def _async_ping_bound_devices(
     hass: HomeAssistant, sys_obj: LatterSystemHub
 ) -> None:
-    """Call each bound Device's `latter_ping` action; the firmware answers with `latter.device_hello`."""
+    """Call each bound (and missing-manifest unbound) Device's `latter_ping` action; firmware answers with `latter.device_hello`."""
 
     async def _call(service: str) -> None:
         await hass.services.async_call("esphome", service, {}, blocking=True)
 
+    bound_ids = [
+        coord.esphome_device_id for coord in list(sys_obj.coordinators.values())
+    ]
+    unbound_missing_ids = [
+        dev.id
+        for dev in iter_unbound_latter_devices(hass)
+        if not peek_unbound_hello_manifest(hass, dev.id)
+    ]
+    if unbound_missing_ids and (domain_data := peek_domain_data(hass)) is not None:
+        now_mono = time.monotonic()
+        for dev_id in unbound_missing_ids:
+            domain_data.unbound_ping_last_mono[dev_id] = now_mono
+
     pinged = await async_ping_bound_devices(
-        [coord.esphome_device_id for coord in list(sys_obj.coordinators.values())],
+        [*bound_ids, *unbound_missing_ids],
         lambda dev_id, action: esphome_service(hass, dev_id, action),
         _call,
         lambda service, err: _LOGGER.debug("esphome.%s failed: %s", service, err),
@@ -764,6 +781,12 @@ async def _async_update_listener(hass: HomeAssistant, entry: LatterConfigEntry) 
         for removed_id in loaded_sub_ids - current_sub_ids:
             async_delete_device_issues(hass, removed_id)
             if (removed_coord := sys_obj.coordinators.get(removed_id)) is not None:
+                if removed_coord.esphome_device_id and removed_coord.hardware_manifest:
+                    cache_unbound_hello_manifest(
+                        hass,
+                        removed_coord.esphome_device_id,
+                        removed_coord.hardware_manifest,
+                    )
                 await removed_coord.async_remove_runtime_store()
             else:
                 await Store[dict[str, Any]](
@@ -894,6 +917,8 @@ async def async_remove_entry(hass: HomeAssistant, entry: LatterConfigEntry) -> N
                 domain_data.global_store = None
                 domain_data.global_config.clear()
                 domain_data.sites.clear()
+                domain_data.unbound_hello_manifests.clear()
+                domain_data.unbound_ping_last_mono.clear()
         wallpaper_root = Path(hass.config.path(*PRIVATE_DIR_PARTS))
         await hass.async_add_executor_job(shutil.rmtree, wallpaper_root, True)
     _async_scan_all_esphome_devices_for_discovery(hass)
