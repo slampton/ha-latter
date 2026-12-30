@@ -52,6 +52,7 @@ from ..const import (
     derive_device_beacon_uuid,
 )
 from ..identity import get_bound_esphome_device
+from ..intercom.call_hub import peek_call_hub
 from ..presence.ble_discovery import classify_ble_target_category
 from ..presence.ble_math import (
     BLE_ATTEN_MAX,
@@ -656,6 +657,10 @@ class CoordinatorPresence:
             if not self._coord.is_ble_tag:
                 self._coord.media.refresh_remote_session_pinning()
                 bind_coordinator_area_listeners(self._coord)
+                if (
+                    hub := peek_call_hub(self._coord.hass, self._coord.site_id)
+                ) is not None:
+                    hub.invalidate_site_peers()
             self._coord.schedule_persist_runtime_state()
             self._coord.async_notify_listeners()
             if (
@@ -722,6 +727,10 @@ class CoordinatorPresence:
                     "assigned_person": self.assigned_person,
                 },
             )
+            if not self._coord.is_ble_tag and (
+                hub := peek_call_hub(self._coord.hass, self._coord.site_id)
+            ) is not None:
+                hub.invalidate_site_peers()
 
         if self._coord.is_ble_tag:
             self._coord.schedule_persist_runtime_state()

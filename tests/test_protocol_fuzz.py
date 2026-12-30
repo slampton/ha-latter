@@ -564,9 +564,10 @@ class TestHypothesisProtocolAndSecurityFuzz(unittest.TestCase):
         env_hh = json.loads(frame_hh)
         self.assertLessEqual(len(env_hh["d"]), 6)
 
-        _rev_cam, frame_cam = packer.pack("cameras_live", subfields[0])
-        env_cam = json.loads(frame_cam)
-        self.assertLessEqual(len(env_cam["d"]), 1)
+        padded_ic = [*subfields[:12], *([""] * (12 - min(12, len(subfields))))]
+        _rev_ic, frame_ic = packer.pack("intercom_call", *padded_ic)
+        env_ic = json.loads(frame_ic)
+        self.assertLessEqual(len(env_ic["d"]), 12)
 
         encoded_recs = protocol_codec.encode_proto_json(
             [[protocol_codec.clean_proto_text(col) for col in row] for row in records]

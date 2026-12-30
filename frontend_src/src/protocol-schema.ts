@@ -1,8 +1,8 @@
 // AUTO-GENERATED FROM protocol_v1.json + studio_contract.json BY tools/gen_studio_schema.py — DO NOT EDIT MANUALLY.
 
-export const STUDIO_REV = 91;
-export const PROTOCOL_REV = 1;
-export const MIN_PROTOCOL_REV = 1;
+export const STUDIO_REV = 92;
+export const PROTOCOL_REV = 2;
+export const MIN_PROTOCOL_REV = 2;
 
 export const PROTOCOL_CAP_BITS = {
   "json_v1": 0,
@@ -91,6 +91,9 @@ export const PROTOCOL_LIMITS = {
   notify_message_max_bytes: 160,
   icon_pack_chunk_size: 16,
   icon_pack_max_bytes: 1024,
+  intercom_peers_max: 32,
+  intercom_peer_name_max_bytes: 32,
+  intercom_call_id_max_bytes: 24,
 } as const;
 
 export const STUDIO_LIMITS = {
@@ -147,7 +150,9 @@ export const STUDIO_LIMITS = {
   illuminance_bright_lux_max: 100000.0,
   half_step_volume_entities_max: 128,
   persisted_matched_ble_addresses_max: 8,
-  camera_audio_streams_max: 4,
+  intercom_calls_max: 4,
+  intercom_ring_timeout_s: 30,
+  intercom_max_duration_s: 300,
   camera_stream_subscribers_max: 32,
   camera_stream_subscribers_per_device_max: 2,
   photo_library_page_size_max: 72,

@@ -37,6 +37,7 @@ REQUIRED_REDACTED_KEYS: Final[frozenset[str]] = frozenset(
         "security_pin_hash",
         "system_ble_uuid",
         "wallpaper_url",
+        "ws_url",
     }
 )
 
@@ -351,6 +352,7 @@ _ALLOWED_UNAUTH_HTTP_VIEW_RELS: Final[frozenset[str]] = frozenset(
         "custom_components/latter/http/proxy_views.py",
         "custom_components/latter/http/wallpaper_views.py",
         "custom_components/latter/http/camera_views.py",
+        "custom_components/latter/http/intercom_views.py",
     }
 )
 
@@ -666,10 +668,14 @@ def _check_http_and_runtime_sources(
         http_combined = "\n".join(
             p.read_text(encoding="utf-8") for p in sorted(http_dir.glob("*.py"))
         )
-        if "verify_resource(" not in http_combined or "camera_audio:" not in http_combined:
+        if (
+            "verify_resource(" not in http_combined
+            or "intercom_ws:" not in http_combined
+            or "intercom_tx:" not in http_combined
+        ):
             failures.append(
                 "[SECURITY] custom_components/latter/http/ must verify HMAC resource "
-                "signatures including camera_audio params"
+                "signatures including intercom_ws and intercom_tx params"
             )
 
     for pf in all_latter_py:

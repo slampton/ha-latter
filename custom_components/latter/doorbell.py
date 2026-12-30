@@ -1,4 +1,4 @@
-"""Doorbell target resolution, ring auto-detection, camera popup reflex, listen stream, and push-to-talk replies."""
+"""Doorbell target resolution, ring auto-detection, camera popup reflex, and quick replies."""
 
 from __future__ import annotations
 
@@ -14,17 +14,9 @@ from homeassistant.const import ATTR_ENTITY_ID, STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.core import Event, EventStateChangedData, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
-from homeassistant.helpers.event import (
-    async_call_later,
-    async_track_state_change_event,
-)
+from homeassistant.helpers.event import async_track_state_change_event
 from homeassistant.util import dt as dt_util
 
-from .cameras.audio_streams import (
-    async_stop_device_audio,
-    get_camera_audio_manager,
-)
-from .const import DOMAIN, DOORBELL_NOISE_REDUCTION_LEVELS, normalize_noise_reduction
 from .hub_registry import get_area_state_index, resolve_entity_display_name
 from .identity import esphome_service
 from .media.tts_queue import async_announce_on_targets, resolve_default_tts_entity
@@ -182,64 +174,6 @@ def resolve_doorbell_ring_entities(
     return ring_to_cam
 
 
-def _cancel_pending_reply(coordinator: Any) -> None:
-    ic = coordinator.intercom
-    prev_task = ic.doorbell_reply_task
-    if (
-        prev_task is not None
-        and not prev_task.done()
-        and prev_task is not asyncio.current_task()
-    ):
-        prev_task.cancel()
-    ic.doorbell_reply_task = None
-    ic.doorbell_reply_resume_listen = False
-
-
-def _select_intercom_camera(
-    coordinator: Any, camera_entity: str | None, camera_index: int | None
-) -> str:
-    ic = coordinator.intercom
-    cams = list(coordinator.prefs.visible_camera_entities or ())
-    explicit_cam = (camera_entity or "").strip()
-    if explicit_cam and explicit_cam not in set(cams):
-        raise ServiceValidationError(
-            f"Camera '{explicit_cam}' is not configured as visible on {coordinator.device_title}.",
-            translation_domain=DOMAIN,
-            translation_key="not_supported",
-        )
-    if camera_index is not None and cams and not isinstance(camera_index, bool):
-        try:
-            idx = max(0, min(len(cams) - 1, int(camera_index)))
-            ic.active_carousel_camera = cams[idx]
-        except (TypeError, ValueError):
-            pass
-
-    cam_set = set(cams)
-    active_cam = (
-        ic.active_carousel_camera if ic.active_carousel_camera in cam_set else ""
-    )
-    default_cam = (
-        coordinator.prefs.camera_entity
-        if coordinator.prefs.camera_entity in cam_set
-        else ""
-    )
-    cam_ent = explicit_cam or active_cam or default_cam or (cams[0] if cams else "")
-    if cam_ent:
-        ic.active_carousel_camera = cam_ent
-    return cam_ent
-
-
-async def _async_stop_local_speaker(hass: HomeAssistant, local_spk: str) -> None:
-    if not local_spk:
-        return
-    try:
-        await hass.services.async_call(
-            "media_player", "media_stop", {ATTR_ENTITY_ID: local_spk}, blocking=False
-        )
-    except Exception as err:  # noqa: BLE001
-        _LOGGER.debug("Doorbell media_stop on %s skipped: %s", local_spk, err)
-
-
 async def _async_boost_door_speaker_if_quiet(
     hass: HomeAssistant, door_spk: str
 ) -> float | None:
@@ -281,15 +215,6 @@ async def _async_restore_door_speaker_volume(
         )
     except Exception as err:  # noqa: BLE001
         _LOGGER.debug("Doorbell speaker volume restore on %s skipped: %s", door_spk, err)
-
-
-async def _async_restore_saved_door_speaker_vol(
-    hass: HomeAssistant, coordinator: Any
-) -> None:
-    saved = coordinator.intercom.doorbell_saved_speaker_vol
-    coordinator.intercom.doorbell_saved_speaker_vol = None
-    if saved is not None:
-        await _async_restore_door_speaker_volume(hass, saved[0], saved[1])
 
 
 async def async_speak_to_doorbell_speaker(
@@ -392,196 +317,6 @@ async def _async_wait_door_speaker_done(
             await asyncio.sleep(min(1.2, remaining))
     finally:
         unsub()
-
-
-async def async_reset_doorbell_session(hass: HomeAssistant, coordinator: Any) -> None:
-    """Reset doorbell intercom talk/listen state and reap any active FFmpeg audio stream."""
-    ic = coordinator.intercom
-    async with ic.doorbell_talk_lock:
-        ic.cancel_doorbell_listen_watchdog()
-        _cancel_pending_reply(coordinator)
-        await _async_restore_saved_door_speaker_vol(hass, coordinator)
-        prev_state = ic.doorbell_talk_state
-        ic.doorbell_talk_state = "idle"
-        await async_stop_device_audio(hass, coordinator.subentry_id)
-        if prev_state != "idle":
-            coordinator.invalidate_domains("cameras_live")
-
-
-async def _async_handle_doorbell_talk_locked(
-    hass: HomeAssistant,
-    coordinator: Any,
-    *,
-    cam_ent: str,
-    local_spk: str,
-    target_info: dict[str, Any],
-    message: str,
-    resume_listen: bool = False,
-) -> dict[str, Any]:
-    ic = coordinator.intercom
-    spoken_text = (message or "").strip() or _DEFAULT_QUICK_REPLY
-    prev_task = ic.doorbell_reply_task
-    inherit_resume = False
-    if prev_task is not None and not prev_task.done():
-        prev_task.cancel()
-        inherit_resume = ic.doorbell_reply_resume_listen
-    was_listening = (
-        bool(resume_listen)
-        or ic.doorbell_talk_state == "listening"
-        or (ic.doorbell_talk_state == "talking" and inherit_resume)
-    )
-    ic.doorbell_reply_resume_listen = was_listening
-    ic.doorbell_talk_state = "talking"
-    coordinator.invalidate_domains("cameras_live")
-
-    await async_stop_device_audio(hass, coordinator.subentry_id)
-    if local_spk and was_listening:
-        await _async_stop_local_speaker(hass, local_spk)
-
-    door_spk = target_info["door_speaker"]
-    if door_spk:
-        prev_vol = await async_speak_to_doorbell_speaker(
-            hass,
-            door_spk,
-            spoken_text,
-            tts_lead_in=bool(target_info["tts_lead_in"]),
-        )
-        if prev_vol is not None:
-            saved = ic.doorbell_saved_speaker_vol
-            if saved is not None and saved[0] != door_spk:
-                await _async_restore_saved_door_speaker_vol(hass, coordinator)
-            if ic.doorbell_saved_speaker_vol is None:
-                ic.doorbell_saved_speaker_vol = (door_spk, prev_vol)
-
-    max_wait_s = max(2.2, min(12.0, len(spoken_text) * 0.1 + 2.0))
-
-    async def _post_reply_restore() -> None:
-        await _async_wait_door_speaker_done(hass, door_spk, max_wait_s)
-        async with ic.doorbell_talk_lock:
-            if ic.doorbell_talk_state != "talking":
-                return
-            await _async_restore_saved_door_speaker_vol(hass, coordinator)
-            if was_listening and local_spk:
-                cams = set(coordinator.prefs.visible_camera_entities or ())
-                if cam_ent in cams:
-                    await _async_start_camera_audio_listen(
-                        hass, coordinator, local_spk, cam_ent
-                    )
-                    return
-            ic.doorbell_talk_state = "idle"
-            ic.doorbell_reply_resume_listen = False
-            ic.doorbell_reply_task = None
-            coordinator.invalidate_domains("cameras_live")
-
-    ic.doorbell_reply_task = coordinator.create_background_task(
-        _post_reply_restore(),
-        f"latter_doorbell_reply_{coordinator.device_slug}",
-    )
-    return target_info
-
-
-_LISTEN_CONNECT_WATCHDOG_S: Final[float] = 10.0
-
-
-async def _async_start_camera_audio_listen(
-    hass: HomeAssistant, coordinator: Any, local_spk: str, cam_ent: str
-) -> None:
-    if not local_spk or not cam_ent:
-        return
-    ic = coordinator.intercom
-    ic.cancel_doorbell_listen_watchdog()
-    _cancel_pending_reply(coordinator)
-    await _async_restore_saved_door_speaker_vol(hass, coordinator)
-    ic.doorbell_talk_state = "listening"
-    coordinator.invalidate_domains("cameras_live")
-    nr_norm = normalize_noise_reduction(ic.doorbell_noise_reduction)
-    stream_url = coordinator.transport.build_camera_audio_url(
-        cam_ent, nr_norm, "flac"
-    )
-
-    @callback
-    def _on_listen_connect_timeout(_now: Any) -> None:
-        if (
-            ic.doorbell_talk_state == "listening"
-            and not get_camera_audio_manager(hass).has_active_stream(
-                coordinator.subentry_id
-            )
-        ):
-            ic.doorbell_talk_state = "idle"
-            coordinator.invalidate_domains("cameras_live")
-
-    ic.schedule_doorbell_listen_watchdog(
-        async_call_later(hass, _LISTEN_CONNECT_WATCHDOG_S, _on_listen_connect_timeout)
-    )
-    try:
-        await hass.services.async_call(
-            "media_player",
-            "play_media",
-            {
-                ATTR_ENTITY_ID: local_spk,
-                "media_content_id": stream_url,
-                "media_content_type": "music",
-                "announce": True,
-            },
-            blocking=False,
-        )
-    except Exception as err:  # noqa: BLE001
-        _LOGGER.debug("Failed starting camera audio listen on %s: %s", local_spk, err)
-        ic.cancel_doorbell_listen_watchdog()
-        if ic.doorbell_talk_state == "listening":
-            ic.doorbell_talk_state = "idle"
-            coordinator.invalidate_domains("cameras_live")
-
-
-async def async_execute_doorbell_intercom(
-    hass: HomeAssistant,
-    coordinator: Any,
-    action: str,
-    camera_entity: str | None = None,
-    message: str = "",
-    noise_reduction: str | None = None,
-    camera_index: int | None = None,
-    resume_listen: bool = False,
-) -> dict[str, Any]:
-    """Execute a doorbell listen or push-to-talk reply action."""
-    act = (action or "").strip().lower()
-    ic = coordinator.intercom
-    async with ic.doorbell_talk_lock:
-        if (
-            noise_reduction
-            and (nr_val := noise_reduction.strip().lower())
-            in DOORBELL_NOISE_REDUCTION_LEVELS
-        ):
-            ic.doorbell_noise_reduction = nr_val
-
-        cam_ent = _select_intercom_camera(coordinator, camera_entity, camera_index)
-        target_info = resolve_doorbell_targets(
-            hass, cam_ent, coordinator.prefs.volume_overrides
-        )
-        local_spk = coordinator.local_speaker
-
-        if act in ("talk_message", "quick_reply"):
-            return await _async_handle_doorbell_talk_locked(
-                hass,
-                coordinator,
-                cam_ent=cam_ent,
-                local_spk=local_spk,
-                target_info=target_info,
-                message=message,
-                resume_listen=resume_listen,
-            )
-
-        if act == "listen_stop":
-            ic.cancel_doorbell_listen_watchdog()
-            _cancel_pending_reply(coordinator)
-            await _async_restore_saved_door_speaker_vol(hass, coordinator)
-            ic.doorbell_talk_state = "idle"
-            coordinator.invalidate_domains("cameras_live")
-            await async_stop_device_audio(hass, coordinator.subentry_id)
-            await _async_stop_local_speaker(hass, local_spk)
-        elif act == "listen_start":
-            await _async_start_camera_audio_listen(hass, coordinator, local_spk, cam_ent)
-    return target_info
 
 
 def _is_valid_ring_transition(event: Event[EventStateChangedData]) -> str | None:

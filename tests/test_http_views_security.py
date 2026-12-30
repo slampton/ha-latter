@@ -801,7 +801,10 @@ async def test_adversarial_cross_device_replay_query_tamper_and_upload_unauth(
 ) -> None:
     """Reject cross-device signature replay, query parameter tampering, and unauthenticated uploads."""
     from custom_components.latter.const import CONF_DEVICE_SLUG, CONF_ESPHOME_DEVICE_ID, SUBENTRY_DEVICE
-    from custom_components.latter.http.camera_views import LatterCameraAudioStreamView
+    from custom_components.latter.http.intercom_views import (
+        LatterIntercomDoorbellTxView,
+        LatterIntercomWsView,
+    )
     from tests.helpers import make_subentry
 
     install_camera_mocks(monkeypatch)
@@ -844,27 +847,29 @@ async def test_adversarial_cross_device_replay_query_tamper_and_upload_unauth(
     snap_view = LatterCameraSnapshotView(hass)
     stream_view = LatterCameraStreamView(hass)
     grid_view = LatterCameraGridView(hass)
-    audio_view = LatterCameraAudioStreamView(hass)
+    ws_view = LatterIntercomWsView(hass)
+    tx_view = LatterIntercomDoorbellTxView(hass)
 
     sig_wp_a = coord_a.transport.sign_payload_resource("wallpaper:preset:forest_mountains|466|466|circle|wallpaper")
     sig_art_a = coord_a.transport.sign_payload_resource("artwork|466|466|square")
     sig_cam_a = coord_a.transport.sign_payload_resource("camera:camera.porch|466|466|circle")
     sig_stream_a = parse_qs(urlsplit(coord_a.transport.build_camera_stream_url()).query)["sig"][0]
-    sig_aud_a = coord_a.transport.sign_on_demand_resource("camera_audio:camera.porch|strong|flac")
+    sig_ws_a = coord_a.transport.sign_on_demand_resource("intercom_ws:ic_99")
+    sig_tx_a = coord_a.transport.sign_on_demand_resource("intercom_tx:ic_99")
 
     assert (await wp_view.get(_make_get_request(f"/api/latter/wallpaper/{coord_b.device_slug}?src=preset:forest_mountains&w=466&h=466&shape=circle&mode=wallpaper&sig={sig_wp_a}"), coord_b.device_slug)).status == 403
     assert (await art_view.get(_make_get_request(f"/api/latter/artwork/{coord_b.device_slug}?w=466&h=466&shape=square&sig={sig_art_a}"), coord_b.device_slug)).status == 403
     assert (await snap_view.get(_make_get_request(f"/api/latter/camera/{coord_b.device_slug}?entity_id=camera.porch&w=466&h=466&shape=circle&sig={sig_cam_a}"), coord_b.device_slug)).status == 403
     assert (await stream_view.get(_make_get_request(f"/api/latter/camera_stream/{coord_b.device_slug}?entity_id=camera.porch&sig={sig_stream_a}"), coord_b.device_slug)).status == 403
     assert (await grid_view.get(_make_get_request(f"/api/latter/camera_grid/{coord_b.device_slug}?cameras=camera.porch&sig={sig_stream_a}"), coord_b.device_slug)).status == 403
-    assert (await audio_view.get(_make_get_request(f"/api/latter/camera_audio/{coord_b.device_slug}?entity_id=camera.porch&nr=strong&fmt=flac&sig={sig_aud_a}"), coord_b.device_slug)).status == 403
+    assert (await ws_view.get(_make_get_request(f"/api/latter/intercom/ws/{coord_b.device_slug}?call_id=ic_99&sig={sig_ws_a}"), coord_b.device_slug)).status == 403
 
     # 3) Query-param tampering on coord_a fails 403
     assert (await wp_view.get(_make_get_request(f"/api/latter/wallpaper/{coord_a.device_slug}?src=preset:ocean_waves&w=466&h=466&shape=circle&mode=wallpaper&sig={sig_wp_a}"), coord_a.device_slug)).status == 403
     assert (await wp_view.get(_make_get_request(f"/api/latter/wallpaper/{coord_a.device_slug}?src=preset:forest_mountains&w=480&h=466&shape=circle&mode=wallpaper&sig={sig_wp_a}"), coord_a.device_slug)).status == 403
     assert (await art_view.get(_make_get_request(f"/api/latter/artwork/{coord_a.device_slug}?w=480&h=466&shape=square&sig={sig_art_a}"), coord_a.device_slug)).status == 403
     assert (await snap_view.get(_make_get_request(f"/api/latter/camera/{coord_a.device_slug}?entity_id=camera.porch&w=480&h=466&shape=circle&sig={sig_cam_a}"), coord_a.device_slug)).status == 403
-    assert (await audio_view.get(_make_get_request(f"/api/latter/camera_audio/{coord_a.device_slug}?entity_id=camera.porch&nr=off&fmt=flac&sig={sig_aud_a}"), coord_a.device_slug)).status == 403
-    assert (await audio_view.get(_make_get_request(f"/api/latter/camera_audio/{coord_a.device_slug}?entity_id=camera.porch&nr=strong&fmt=wav&sig={sig_aud_a}"), coord_a.device_slug)).status == 403
+    assert (await ws_view.get(_make_get_request(f"/api/latter/intercom/ws/{coord_a.device_slug}?call_id=ic_other&sig={sig_ws_a}"), coord_a.device_slug)).status == 403
+    assert (await tx_view.get(_make_get_request(f"/api/latter/intercom/tx/ic_other?sig={sig_tx_a}"), "ic_other")).status in (403, 404)
 
     assert await hass.config_entries.async_unload(entry.entry_id) is True

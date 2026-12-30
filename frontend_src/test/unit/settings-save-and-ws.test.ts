@@ -19,7 +19,7 @@ import { setDevicePhotoPoolOp } from "../../src/state/photo-ops.js";
 import { createHeadlessStore, flattenWithDirectives } from "./test-harness.js";
 
 describe("SettingsSaveController, WS payloads, conflict revert & lifecycle", () => {
-  it("constructs STUDIO_REV=91 WS payloads with snapshot-isolated saves and expected_config_rev", async () => {
+  it("constructs STUDIO_REV=92 WS payloads with snapshot-isolated saves and expected_config_rev", async () => {
     const { store, wsLog } = createHeadlessStore();
     store.applyRoute({ prefix: "/latter", path: "devices/sub_desk/overview" });
 

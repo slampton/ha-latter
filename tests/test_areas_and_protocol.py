@@ -2179,7 +2179,8 @@ async def test_uncapped_system_lists_and_domain_invalidation_isolation(
             "home_hub_catalog",
             "home_hub_live",
             "cameras_catalog",
-            "cameras_live",
+            "intercom_call",
+            "intercom_peers",
         )
         _, area_attrs = coord.domain_cache.get_area_telemetry_payload()
         _, hub_cat_attrs = coord.domain_cache.get_home_hub_catalog_payload()

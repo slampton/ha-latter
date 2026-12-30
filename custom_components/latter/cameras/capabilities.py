@@ -137,7 +137,8 @@ def resolve_camera_capabilities(
     except (TypeError, ValueError):
         supported_features = 0
     has_stream = bool(supported_features & _CAMERA_FEATURE_STREAM)
-    has_talkback = bool(door_speaker)
+    has_native_two_way = attrs.get("two_way_audio") is True
+    has_talkback = bool(door_speaker or has_native_two_way)
 
     doorbell_cams = (
         set(doorbell_ring_map.values())

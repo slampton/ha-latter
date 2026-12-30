@@ -28,9 +28,11 @@ from ..hub_registry import (
     get_area_state_index,
     is_media_position_only_tick,
     is_volume_or_mute_changed,
+    iter_coordinators,
     peek_global_config,
     resolve_entity_display_name,
 )
+from ..intercom.call_hub import get_call_hub
 from ..media.playback import handle_volume_state_change
 from ..protocol_codec import (
     AREA_CLIMATES_MAX_RECORDS,
@@ -82,11 +84,12 @@ __all__ = [
     "bind_coordinator_area_listeners",
     "build_area_telemetry_payload",
     "build_cameras_catalog_payload",
-    "build_cameras_live_payload",
     "build_device_media_urls_payload",
     "build_device_runtime_config_payload",
     "build_home_hub_catalog_payload",
     "build_home_hub_live_payload",
+    "build_intercom_call_payload",
+    "build_intercom_peers_payload",
     "get_area_climate_telemetry",
     "get_area_climates_summary",
     "get_available_home_categories",
@@ -260,8 +263,8 @@ def _is_intercom_available(
     if coordinator is not None:
         prefs = getattr(coordinator, "prefs", coordinator)
         eff_speakers = getattr(prefs, "effective_broadcast_speakers", None)
-        if isinstance(eff_speakers, (list, tuple)):
-            return bool(eff_speakers)
+        if isinstance(eff_speakers, (list, tuple)) and eff_speakers:
+            return True
     hass_obj = hass or (
         getattr(coordinator, "hass", None) if coordinator is not None else None
     )
@@ -271,6 +274,10 @@ def _is_intercom_available(
             str(s or "").strip().startswith("media_player.") for s in raw_spks
         ):
             return True
+        cur_sub = getattr(coordinator, "subentry_id", None) if coordinator is not None else None
+        for other in iter_coordinators(hass_obj):
+            if not getattr(other, "is_ble_tag", False) and other.subentry_id != cur_sub:
+                return True
     return False
 
 
@@ -599,26 +606,62 @@ def build_cameras_catalog_payload(coordinator: Any) -> tuple[str, dict[str, Any]
     return res
 
 
-def build_cameras_live_payload(coordinator: Any) -> tuple[str, dict[str, Any]]:
-    """Compute live doorbell talkback state for Protocol v1 `cameras_live`."""
+def build_intercom_call_payload(coordinator: Any) -> tuple[str, dict[str, Any]]:
+    """Compute live two-way intercom/doorbell call state for Protocol v1 `intercom_call`."""
     now_m = time.monotonic()
-    cached = coordinator.domain_cache.get_payload("cameras_live")
+    cached = coordinator.domain_cache.get_payload("intercom_call")
     if cached is not None and (now_m - cached[0]) < _AREA_CACHE_TTL_S:
         cached_payload: tuple[str, dict[str, Any]] = cached[1]
         return cached_payload
 
-    talk_state = coordinator.intercom.doorbell_talk_state
-    live_rev, live_payload = coordinator.transport.pack_domain_payload(
-        "cameras_live", talk_state
+    hub = get_call_hub(coordinator.hass, coordinator.site_id)
+    view = hub.build_device_call_view(coordinator)
+    call_rev, call_payload = coordinator.transport.pack_domain_payload(
+        "intercom_call", *view.as_domain_tuple()
     )
     attrs: dict[str, Any] = {
-        "doorbell_talk_state": talk_state,
-        "rev": live_rev,
-        "payload": live_payload,
+        "call_id": view.call_id,
+        "state": view.state,
+        "kind": view.kind,
+        "peer_id": view.peer_id,
+        "peer_name": view.peer_name,
+        "peer_area": view.peer_area,
+        "camera_entity": view.camera_entity,
+        "duplex": view.duplex,
+        "muted": view.muted,
+        "talking": view.talking,
+        "started_at": view.started_at,
+        "rev": call_rev,
+        "payload": call_payload,
     }
-    res = (talk_state, attrs)
+    res = (view.state, attrs)
     coordinator.domain_cache.set_payload(
-        "cameras_live", (time.monotonic(), res), rev=live_rev
+        "intercom_call", (time.monotonic(), res), rev=call_rev
+    )
+    return res
+
+
+def build_intercom_peers_payload(coordinator: Any) -> tuple[str, dict[str, Any]]:
+    """Compute callable Latter Devices and Areas directory for Protocol v1 `intercom_peers`."""
+    now_m = time.monotonic()
+    cached = coordinator.domain_cache.get_payload("intercom_peers")
+    if cached is not None and (now_m - cached[0]) < _AREA_CACHE_TTL_S:
+        cached_payload: tuple[str, dict[str, Any]] = cached[1]
+        return cached_payload
+
+    hub = get_call_hub(coordinator.hass, coordinator.site_id)
+    peers = hub.build_peers_list(coordinator)
+    peers_rev, peers_payload = coordinator.transport.pack_domain_payload(
+        "intercom_peers", peers
+    )
+    attrs: dict[str, Any] = {
+        "peers": peers,
+        "rev": peers_rev,
+        "payload": peers_payload,
+    }
+    res = (str(len(peers)), attrs)
+    coordinator.domain_cache.set_payload(
+        "intercom_peers", (time.monotonic(), res), rev=peers_rev
     )
     return res
 

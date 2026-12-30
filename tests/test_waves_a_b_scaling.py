@@ -16,9 +16,6 @@ from pytest_homeassistant.common import async_fire_time_changed
 
 from custom_components.latter.areas.registry import resolve_area_climate_telemetry
 from custom_components.latter.areas.telemetry import _AREA_CACHE_TTL_S
-from custom_components.latter.cameras.audio_streams import (
-    MAX_CONCURRENT_AUDIO_STREAMS,
-)
 from custom_components.latter.cameras.stream_hub import (
     MAX_STREAM_SUBSCRIBERS_PER_DEVICE,
     MAX_TOTAL_STREAM_SUBSCRIBERS,
@@ -80,7 +77,7 @@ async def test_wave_a_selective_domain_caches_and_stream_limits(
     assert _AREA_CACHE_TTL_S == 15.0
     assert REMOTE_CACHE_TTL_S == 15.0
     assert MEDIA_CACHE_TTL_S == 15.0
-    assert MAX_CONCURRENT_AUDIO_STREAMS == STUDIO_LIMITS["camera_audio_streams_max"] == 4
+    assert STUDIO_LIMITS["intercom_calls_max"] == 4
     assert MAX_TOTAL_STREAM_SUBSCRIBERS == STUDIO_LIMITS["camera_stream_subscribers_max"] == 32
     assert (
         MAX_STREAM_SUBSCRIBERS_PER_DEVICE

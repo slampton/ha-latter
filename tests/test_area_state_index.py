@@ -19,7 +19,6 @@ from custom_components.latter.areas.registry import (
     infer_area_icon_from_name,
     resolve_area_icon,
 )
-from custom_components.latter.cameras.audio_streams import async_shutdown_doorbell_streams
 from custom_components.latter.const import (
     CONF_CAMERA_ENTITIES,
     CONF_DEFAULT_AREA,
@@ -34,10 +33,9 @@ from custom_components.latter.feeds import (
     compute_moon_phase,
     read_sun_and_moon_fields,
 )
-from custom_components.latter.http.camera_views import (
-    LatterCameraAudioStreamView,
-    _build_silence_wav,
-    build_noise_reduction_filter,
+from custom_components.latter.http.intercom_views import (
+    LatterIntercomDoorbellTxView,
+    LatterIntercomWsView,
 )
 from custom_components.latter.hub_registry import (
     get_area_state_index,
@@ -45,6 +43,8 @@ from custom_components.latter.hub_registry import (
     get_global_config,
     is_media_position_only_tick,
 )
+from custom_components.latter.intercom.doorbell_bridge import build_noise_reduction_filter
+from custom_components.latter.intercom.session import build_streaming_wav_header
 from tests.helpers import ensure_area, mock_service, register_device, register_entity
 
 
@@ -316,7 +316,7 @@ async def test_calendar_feeds_and_doorbell_ring_reflex(
     assert "afftdn" not in build_noise_reduction_filter("off")
     assert "nf=-20" in build_noise_reduction_filter("light")
     assert "nf=-26" in build_noise_reduction_filter("strong")
-    wav_bytes = _build_silence_wav(100, 48000)
+    wav_bytes = build_streaming_wav_header()
     assert wav_bytes[:4] == b"RIFF"
 
     prev_alert_id = coord.intercom.alert_id
@@ -332,50 +332,34 @@ async def test_calendar_feeds_and_doorbell_ring_reflex(
     assert coord.intercom.alert_title == "Doorbell Ringing"
     assert "/api/latter/camera/" in coord.intercom.alert_camera_url
 
-    # Camera Audio Stream HTTP View auth & HMAC render-parameter binding (`camera_audio:<cam>|<nr>|<fmt>`)
-    audio_view = LatterCameraAudioStreamView(hass)
-    r_404 = await audio_view.get(_make_query_request("/api/latter/camera_audio/unknown"), "unknown")
+    # Intercom WebSocket & Doorbell TX HTTP Views enforce device lookup + HMAC signature binding
+    ws_view = LatterIntercomWsView(hass)
+    r_404 = await ws_view.get(_make_query_request("/api/latter/intercom/ws/unknown"), "unknown")
     assert r_404.status == 404
 
-    r_403 = await audio_view.get(
+    r_403 = await ws_view.get(
         _make_query_request(
-            f"/api/latter/camera_audio/{coord.device_slug}?entity_id=camera.front_door_high&sig=bad"
+            f"/api/latter/intercom/ws/{coord.device_slug}?call_id=ic_1&sig=bad"
         ),
         coord.device_slug,
     )
     assert r_403.status == 403
 
-    unauth_sig = coord.transport.sign_on_demand_resource("camera_audio:camera.secret_cam|strong|flac")
-    r_unauth = await audio_view.get(
-        _make_query_request(
-            f"/api/latter/camera_audio/{coord.device_slug}?entity_id=camera.secret_cam&nr=strong&fmt=flac&sig={unauth_sig}"
-        ),
+    signed_ws_url = coord.transport.build_intercom_ws_url("ic_1")
+    assert "call_id=ic_1" in signed_ws_url and "&sig=" in signed_ws_url
+    r_tampered = await ws_view.get(
+        _make_query_request(signed_ws_url.replace("call_id=ic_1", "call_id=ic_2")),
         coord.device_slug,
     )
-    assert r_unauth.status == 403
+    assert r_tampered.status == 403
 
-    # Query tampering on nr= or fmt= MUST be rejected with 403!
-    signed_flac_url = coord.transport.build_camera_audio_url("camera.front_door_high", "strong", "flac")
-    assert "&nr=strong&fmt=flac&" in signed_flac_url
-    assert "&sig=" in signed_flac_url
-    r_tampered_nr = await audio_view.get(
-        _make_query_request(signed_flac_url.replace("&nr=strong", "&nr=off")),
-        coord.device_slug,
+    tx_view = LatterIntercomDoorbellTxView(hass)
+    r_tx_403 = await tx_view.get(
+        _make_query_request("/api/latter/intercom/tx/ic_1?sig=bad"),
+        "ic_1",
     )
-    assert r_tampered_nr.status == 403
-    r_tampered_fmt = await audio_view.get(
-        _make_query_request(signed_flac_url.replace("&fmt=flac", "&fmt=wav")),
-        coord.device_slug,
-    )
-    assert r_tampered_fmt.status == 403
+    assert r_tx_403.status == 403
 
-    signed_wav_url = coord.transport.build_camera_audio_url("camera.front_door_high", "strong", "wav")
-    r_no_rtsp = await audio_view.get(_make_query_request(signed_wav_url), coord.device_slug)
-    # Without RTSP stream URL configured, returns silent WAV fallback cleanly
-    assert r_no_rtsp.status == 200
-    assert r_no_rtsp.body[:4] == b"RIFF"
-
-    await async_shutdown_doorbell_streams(hass)
     assert await hass.config_entries.async_unload(entry.entry_id) is True
 
 

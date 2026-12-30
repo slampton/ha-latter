@@ -480,7 +480,7 @@ describe("Presence calibration, illuminance & Photo Library controllers", () => 
   });
 
   it("enforces System Photo Library upload contract, picker/collection pagination reset, crop bounds, and batch upload totalCount", async () => {
-    assert.equal(STUDIO_REV, 91);
+    assert.equal(STUDIO_REV, 92);
     const picker = emptyPhotoPickerModalState();
     assert.equal(picker.page, 1);
     assert.equal(picker.open, false);

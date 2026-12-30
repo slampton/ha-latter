@@ -24,10 +24,6 @@ from custom_components.latter.cameras import (
     stream_hub as hub_mod,
     transcode as transcode_mod,
 )
-from custom_components.latter.cameras.audio_streams import (
-    async_shutdown_doorbell_streams,
-    get_camera_audio_manager,
-)
 from custom_components.latter.cameras.capabilities import (
     _resolve_platform_and_stream_kind,
     resolve_camera_capabilities,
@@ -65,22 +61,21 @@ from custom_components.latter.const import (
     DAY_NIGHT_SKY_PRESET_ID,
 )
 from custom_components.latter.http import (
-    camera_views,
     proxy_views,
     signing as signing_mod,
     wallpaper_views,
 )
 from custom_components.latter.http.camera_views import (
-    LatterCameraAudioStreamView,
     LatterCameraGridView,
     LatterCameraSnapshotView,
     LatterCameraStreamView,
-    _async_pipe_ffmpeg_audio,
     _async_stream_mjpeg_iterator,
-    _AudioStreamConfig,
-    _build_camera_audio_ffmpeg_cmd,
     _clamp_video_query_dim,
     _parse_grid_requested_cameras,
+)
+from custom_components.latter.http.intercom_views import (
+    LatterIntercomDoorbellTxView,
+    LatterIntercomWsView,
 )
 from custom_components.latter.http.proxy_views import (
     LatterArtworkTranscoderView,
@@ -395,7 +390,8 @@ async def test_url_signing_edge_branches(
         )
         == ""
     )
-    assert signer.build_camera_audio_url("dev", "  ", "light") == ""
+    assert signer.build_intercom_ws_url("dev", "  ") == ""
+    assert signer.build_intercom_doorbell_tx_url("  ") == ""
     assert signer.build_wallpaper_url("dev", "   ", 466, 466, "square") == ""
     assert (
         signer.build_wallpaper_url(
@@ -1186,14 +1182,6 @@ async def test_camera_views_snapshot_stream_grid_and_audio(
     p_kill_gone = _KillGoneSubproc(hang_terminate=True)
     await async_terminate_ffmpeg_process(p_kill_gone, 0.01, kill_wait_s=0.02)  # type: ignore[arg-type]
 
-    # async_shutdown_doorbell_streams terminates tracked procs on per-hass CameraAudioStreamManager
-    audio_mgr_init = get_camera_audio_manager(hass)
-    p_tracked = _FakeSubproc()
-    await audio_mgr_init.async_register_process("sub_shutdown_test", p_tracked)  # type: ignore[arg-type]
-    await async_shutdown_doorbell_streams(hass)
-    assert p_tracked.terminated is True
-    assert audio_mgr_init.has_active_stream("sub_shutdown_test") is False
-
     # Uninitialized snapshot checks
     snap_view = LatterCameraSnapshotView(hass)
     r_unk = await snap_view.get(
@@ -1264,7 +1252,7 @@ async def test_camera_views_snapshot_stream_grid_and_audio(
             assert writes == [b"chunk1", b"chunk2"]
 
     # 2) Hub-backed tests
-    images, streams = install_camera_mocks(
+    images, _streams = install_camera_mocks(
         monkeypatch,
         images={
             "camera.porch": make_jpeg_bytes(320, 240),
@@ -1382,7 +1370,8 @@ async def test_camera_views_snapshot_stream_grid_and_audio(
         # Stream & Grid validation: WAN client (403), unknown device (404), empty allow-list (404), display=0 (400)
         stream_view = LatterCameraStreamView(hass)
         grid_view = LatterCameraGridView(hass)
-        audio_view = LatterCameraAudioStreamView(hass)
+        ws_view = LatterIntercomWsView(hass)
+        tx_view = LatterIntercomDoorbellTxView(hass)
 
         r_wan_stream = await stream_view.get(
             _make_get_request(
@@ -1399,7 +1388,7 @@ async def test_camera_views_snapshot_stream_grid_and_audio(
         )
         assert r_unk_stream.status == 404
 
-        # Empty camera allow-list -> 404 on stream, grid, and audio
+        # Empty camera allow-list -> 404 on stream and grid
         get_global_config(hass)[CONF_CAMERA_ENTITIES] = []
         coord.intercom.active_carousel_camera = ""
         max_w, max_h = coord.video_max_dims
@@ -1422,20 +1411,23 @@ async def test_camera_views_snapshot_stream_grid_and_audio(
         )
         assert r_empty_grid.status == 404
 
-        r_wan_audio = await audio_view.get(
+        r_wan_ws = await ws_view.get(
             _make_get_request(
-                f"/api/latter/camera_audio/{coord.device_slug}?sig=x",
+                f"/api/latter/intercom/ws/{coord.device_slug}?call_id=ic_1&sig=x",
                 remote="93.184.216.34",
             ),
             coord.device_slug,
         )
-        assert r_wan_audio.status == 403
+        assert r_wan_ws.status == 403
 
-        r_empty_audio = await audio_view.get(
-            _make_get_request(f"/api/latter/camera_audio/{coord.device_slug}?sig=x"),
-            coord.device_slug,
+        r_wan_tx = await tx_view.get(
+            _make_get_request(
+                "/api/latter/intercom/tx/ic_1?sig=x",
+                remote="93.184.216.34",
+            ),
+            "ic_1",
         )
-        assert r_empty_audio.status == 404
+        assert r_wan_tx.status == 403
 
         # Manifest with video=null -> video_max_dims == (0, 0) -> 400
         orig_hello_manifest = coord.runtime.hello_manifest
@@ -1455,184 +1447,8 @@ async def test_camera_views_snapshot_stream_grid_and_audio(
         assert r_headless.status == 400
         coord.runtime.hello_manifest = orig_hello_manifest
 
-        # _build_camera_audio_ffmpeg_cmd variants (RTSP/FLAC vs HTTP/WAV)
-        cfg_rtsp = _AudioStreamConfig(
-            coord=coord,
-            cam_ent="camera.porch",
-            nr_level="aggressive",
-            fmt="flac",
-            out_rate=48000,
-            out_ch=1,
-        )
-        cmd_rtsp = _build_camera_audio_ffmpeg_cmd(
-            "/usr/bin/ffmpeg", "rtsp://10.0.0.10/porch", cfg_rtsp
-        )
-        assert "-rtsp_transport" in cmd_rtsp
-        assert cmd_rtsp[cmd_rtsp.index("-c:a") + 1] == "flac"
-        assert cmd_rtsp[cmd_rtsp.index("-f") + 1] == "flac"
-
-        cfg_http = _AudioStreamConfig(
-            coord=coord,
-            cam_ent="camera.porch",
-            nr_level="light",
-            fmt="wav",
-            out_rate=16000,
-            out_ch=2,
-        )
-        cmd_http = _build_camera_audio_ffmpeg_cmd(
-            "/usr/bin/ffmpeg", "http://10.0.0.10/audio", cfg_http
-        )
-        assert "-rtsp_transport" not in cmd_http
-        assert cmd_http[cmd_http.index("-c:a") + 1] == "pcm_s16le"
-        assert cmd_http[cmd_http.index("-f") + 1] == "wav"
-        assert cmd_http[cmd_http.index("-ac") + 1] == "2"
-
-        # Audio stream view: semaphore 429, active stream replacement + piping, error exits
-        get_global_config(hass)[CONF_CAMERA_ENTITIES] = ["camera.porch"]
-        audio_sig = coord.transport.sign_on_demand_resource(
-            "camera_audio:camera.porch|aggressive|flac"
-        )
-        audio_url = (
-            f"/api/latter/camera_audio/{coord.device_slug}"
-            f"?entity_id=camera.porch&nr=aggressive&fmt=flac&sig={audio_sig}"
-        )
-
-        audio_mgr = get_camera_audio_manager(hass)
+        # Cached off-loop shutil.which lookup when ffmpeg manager raises (stored on LatterDomainData)
         with monkeypatch.context() as mp:
-            mp.setattr(
-                ha_ffmpeg,
-                "get_ffmpeg_manager",
-                lambda _h: SimpleNamespace(binary="/usr/bin/ffmpeg"),
-            )
-            # Exhaust semaphore (MAX_CONCURRENT_AUDIO_STREAMS) -> 429
-            from custom_components.latter.cameras.audio_streams import (
-                MAX_CONCURRENT_AUDIO_STREAMS,
-            )
-
-            for _ in range(MAX_CONCURRENT_AUDIO_STREAMS):
-                assert await audio_mgr.async_acquire_slot() is True
-            try:
-                r_audio_429 = await audio_view.get(
-                    _make_get_request(audio_url), coord.device_slug
-                )
-                assert r_audio_429.status == 429
-            finally:
-                for _ in range(MAX_CONCURRENT_AUDIO_STREAMS):
-                    audio_mgr.release_slot()
-
-            # Happy path with pre-existing process replaced and audio chunks piped
-            prev_proc = _FakeSubproc()
-            await audio_mgr.async_register_process(coord.subentry_id, prev_proc)  # type: ignore[arg-type]
-            new_proc = _FakeSubproc([b"fLaC", b"audio_payload"])
-            audio_written: list[bytes] = []
-
-            async def _spawn_audio(*_cmd: str, **_kw: Any) -> _FakeSubproc:
-                return new_proc
-
-            async def _noop_prepare(_self: Any, _req: Any) -> None:
-                return None
-
-            async def _rec_write(_self: Any, data: bytes) -> None:
-                audio_written.append(data)
-
-            mp.setattr(asyncio, "create_subprocess_exec", _spawn_audio)
-            mp.setattr(web.StreamResponse, "prepare", _noop_prepare)
-            mp.setattr(web.StreamResponse, "write", _rec_write)
-
-            r_audio_ok = await audio_view.get(
-                _make_get_request(audio_url), coord.device_slug
-            )
-            assert r_audio_ok.status == 200
-            assert prev_proc.terminated is True
-            assert new_proc.terminated is True
-            assert b"".join(audio_written) == b"fLaCaudio_payload"
-            assert audio_mgr.has_active_stream(coord.subentry_id) is False
-
-            # ConnectionResetError and RuntimeError during _async_pipe_ffmpeg_audio
-            for err_cls in (ConnectionResetError, RuntimeError):
-                err_proc = _FakeSubproc([b"chunkA"])
-
-                async def _spawn_err(
-                    *_cmd: str, _p: _FakeSubproc = err_proc, **_kw: Any
-                ) -> _FakeSubproc:
-                    return _p
-
-                async def _err_write(
-                    _self: Any, _data: bytes, _cls: type[Exception] = err_cls
-                ) -> None:
-                    raise _cls("write aborted")
-
-                mp.setattr(asyncio, "create_subprocess_exec", _spawn_err)
-                mp.setattr(web.StreamResponse, "write", _err_write)
-                r_aborted = await _async_pipe_ffmpeg_audio(
-                    hass, _make_get_request(audio_url), cfg_rtsp, cmd_rtsp
-                )
-                assert r_aborted.status == 200
-                assert err_proc.terminated is True
-
-            # Audio read timeout terminates wedged RTSP subprocess cleanly
-            stall_ev = asyncio.Event()
-            wedged_proc = _FakeSubproc([], stall_event=stall_ev)
-
-            async def _spawn_wedged(*_cmd: str, **_kw: Any) -> _FakeSubproc:
-                return wedged_proc
-
-            mp.setattr(asyncio, "create_subprocess_exec", _spawn_wedged)
-            mp.setattr(web.StreamResponse, "write", _rec_write)
-            mp.setattr(camera_views, "_AUDIO_READ_TIMEOUT_S", 0.02)
-            r_timeout = await _async_pipe_ffmpeg_audio(
-                hass, _make_get_request(audio_url), cfg_rtsp, cmd_rtsp
-            )
-            assert r_timeout.status == 200
-            assert wedged_proc.terminated is True
-            assert audio_mgr.has_active_stream(coord.subentry_id) is False
-            stall_ev.set()
-
-            # Camera-switch self-deadlock regression: Device A switches while both audio slots are full
-            mp.setattr(camera_views, "_AUDIO_READ_TIMEOUT_S", 5.0)
-            stream1_stall = asyncio.Event()
-            stream1_started = asyncio.Event()
-
-            class _SwitchingSubproc(_FakeSubproc):
-                def terminate(self) -> None:
-                    super().terminate()
-                    stream1_stall.set()
-
-            proc_first = _SwitchingSubproc([b"fLaC"], stall_event=stream1_stall)
-            proc_second = _FakeSubproc([b"fLaC_new"])
-            spawn_iter = iter([proc_first, proc_second])
-
-            async def _spawn_switch(*_cmd: str, **_kw: Any) -> _FakeSubproc:
-                p = next(spawn_iter)
-                if p is proc_first:
-                    stream1_started.set()
-                return p
-
-            mp.setattr(asyncio, "create_subprocess_exec", _spawn_switch)
-            # Occupy remaining slots for other devices; Device A occupies the final slot
-            other_slots = MAX_CONCURRENT_AUDIO_STREAMS - 1
-            for _ in range(other_slots):
-                assert await audio_mgr.async_acquire_slot() is True
-            try:
-                t_first = asyncio.create_task(
-                    audio_view.get(_make_get_request(audio_url), coord.device_slug)
-                )
-                await asyncio.wait_for(stream1_started.wait(), timeout=1.0)
-                await asyncio.sleep(0.01)
-                assert audio_mgr._media_budget.is_exhausted("audio") is True
-                # Device A switches cameras -> reaps proc_first BEFORE acquiring slot -> 200 (not 429!)
-                r_switched = await audio_view.get(
-                    _make_get_request(audio_url), coord.device_slug
-                )
-                assert r_switched.status == 200
-                assert proc_first.terminated is True
-                assert proc_second.terminated is True
-                await asyncio.wait_for(t_first, timeout=1.0)
-            finally:
-                for _ in range(other_slots):
-                    audio_mgr.release_slot()
-
-            # Cached off-loop shutil.which lookup when ffmpeg manager raises (stored on LatterDomainData)
             which_calls = 0
 
             def _raise_mgr(_h: Any) -> Any:
@@ -1651,17 +1467,7 @@ async def test_camera_views_snapshot_stream_grid_and_audio(
             assert await async_resolve_ffmpeg_binary(hass) == "/usr/local/bin/ffmpeg"
             assert await async_resolve_ffmpeg_binary(hass) == "/usr/local/bin/ffmpeg"
             assert which_calls == 1
-
-        # Silence WAV fallback when stream URL is disallowed
-        streams["camera.porch"] = "file:///etc/passwd"
-        r_silence = await audio_view.get(
-            _make_get_request(audio_url), coord.device_slug
-        )
-        assert r_silence.status == 200
-        assert r_silence.content_type == "audio/wav"
-        assert r_silence.body.startswith(b"RIFF")
     finally:
-        await async_shutdown_doorbell_streams(hass)
         assert await hass.config_entries.async_unload(entry.entry_id) is True
 
 
@@ -1676,7 +1482,7 @@ async def test_camera_views_real_aiohttp_mjpeg_and_audio_wire(
     """Verify real aiohttp_client HTTP wire streaming for single MJPEG, 2x2 grid, and FFmpeg audio."""
     _ = socket_enabled
     assert await async_setup_component(hass, "http", {}) is True
-    _images, streams = install_camera_mocks(
+    _images, _streams = install_camera_mocks(
         monkeypatch,
         images={"camera.porch": make_jpeg_bytes(320, 240)},
         streams={},
@@ -1708,27 +1514,6 @@ async def test_camera_views_real_aiohttp_mjpeg_and_audio_wire(
             assert resp_g.status == 200
             chunk_g = await resp_g.content.read(1024)
             assert b"--latterframe\r\n" in chunk_g
-
-        # Audio WAV stream over real HTTP with fake FFmpeg subprocess
-        streams["camera.porch"] = "rtsp://10.0.0.10/porch"
-        audio_sig = coord.transport.sign_on_demand_resource("camera_audio:camera.porch|light|wav")
-        with monkeypatch.context() as mp:
-            mp.setattr(
-                ha_ffmpeg,
-                "get_ffmpeg_manager",
-                lambda _h: SimpleNamespace(binary="/usr/bin/ffmpeg"),
-            )
-
-            async def _spawn_wav(*_cmd: str, **_kw: Any) -> _FakeSubproc:
-                return _FakeSubproc([b"RIFF", b"WAVEdata"])
-
-            mp.setattr(asyncio, "create_subprocess_exec", _spawn_wav)
-            async with client.get(
-                f"/api/latter/camera_audio/{coord.device_slug}?entity_id=camera.porch&nr=light&fmt=wav&sig={audio_sig}"
-            ) as resp_a:
-                assert resp_a.status == 200
-                assert resp_a.content_type == "audio/wav"
-                assert await resp_a.read() == b"RIFFWAVEdata"
 
         # Allow closed MJPEG/grid handlers to observe disconnect cleanly before unload
         await asyncio.sleep(0.12)

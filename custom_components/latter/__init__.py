@@ -40,7 +40,6 @@ from .audit_log import (
     audit_storage_key_for_site,
     get_audit_store,
 )
-from .cameras.audio_streams import async_shutdown_doorbell_streams
 from .const import (
     CONF_AREA_CLIMATE_CONFIG,
     CONF_AREA_FUSION_CONFIG,
@@ -64,11 +63,14 @@ from .const import (
 from .coordinator import LatterCoordinator
 from .doorbell import bind_coordinator_doorbell_listener
 from .http.camera_views import (
-    LatterCameraAudioStreamView,
     LatterCameraGridView,
     LatterCameraSnapshotView,
     LatterCameraStreamView,
     async_shutdown_camera_feeds,
+)
+from .http.intercom_views import (
+    LatterIntercomDoorbellTxView,
+    LatterIntercomWsView,
 )
 from .http.proxy_views import LatterArtworkTranscoderView
 from .http.wallpaper_views import LatterWallpaperProxyView, LatterWallpaperUploadView
@@ -101,6 +103,7 @@ from .identity import (
     is_latter_compatible_esphome_device,
     iter_devices,
 )
+from .intercom import async_shutdown_call_hubs
 from .mdi_pack import warm_mdi_catalog
 from .media.browse import clear_browse_cache
 from .media.linking import async_heal_coordinator_ma_links, clear_ma_counterpart_cache
@@ -208,7 +211,7 @@ class LatterAppContainer:
 
 @callback
 def async_register_http_views(hass: HomeAssistant) -> None:
-    """Register all 7 local-only signed/admin HTTP views once on `hass.http`."""
+    """Register all local-only signed/admin HTTP and WebSocket views once on `hass.http`."""
     domain_data = get_domain_data(hass)
     if domain_data.views_registered:
         return
@@ -219,7 +222,8 @@ def async_register_http_views(hass: HomeAssistant) -> None:
     hass.http.register_view(LatterCameraSnapshotView(hass))
     hass.http.register_view(LatterCameraStreamView(hass))
     hass.http.register_view(LatterCameraGridView(hass))
-    hass.http.register_view(LatterCameraAudioStreamView(hass))
+    hass.http.register_view(LatterIntercomWsView(hass))
+    hass.http.register_view(LatterIntercomDoorbellTxView(hass))
 
 
 async def async_ping_bound_devices(
@@ -578,7 +582,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
                 for unsub in unsubs:
                     unsub()
             await async_shutdown_camera_feeds(hass)
-            await async_shutdown_doorbell_streams(hass)
+            await async_shutdown_call_hubs(hass)
             await _async_flush_all_audit_stores(hass, close=True)
             clear_browse_cache(hass)
             clear_ma_counterpart_cache(hass)
@@ -819,7 +823,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: LatterConfigEntry) -> b
         )
         if not other_loaded:
             await async_shutdown_camera_feeds(hass)
-            await async_shutdown_doorbell_streams(hass)
+            await async_shutdown_call_hubs(hass)
             await _async_flush_all_audit_stores(hass, close=True)
             clear_browse_cache(hass)
             clear_ma_counterpart_cache(hass)

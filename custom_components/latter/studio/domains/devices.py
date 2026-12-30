@@ -1086,9 +1086,11 @@ async def _cmd_save_device_config(
             revoke_dev = getattr(dd.camera_hub, "revoke_device_streams", None)
             if callable(revoke_dev):
                 revoke_dev(coordinator.subentry_id)
-            stop_aud = getattr(dd.camera_audio_manager, "async_stop_device", None)
-            if callable(stop_aud):
-                await stop_aud(coordinator.subentry_id)
+            site = dd.sites.get(coordinator.site_id)
+            call_hub = getattr(site, "call_hub", None)
+            end_dev = getattr(call_hub, "async_handle_device_disconnect", None)
+            if callable(end_dev):
+                await end_dev(coordinator.subentry_id)
     if not did_save:
         return
     await evaluate_bedtime_if_ready(hass)

@@ -93,8 +93,8 @@ Bound ESPHome displays emit atomic `<8hex_boot_id>:<seq>|<json>` frames (`<= 16 
 | **Calendar & Intercom** | `calendar_fetch` | Fetches and deduplicates up to 128 structured events across configured Site calendars (`[start_date .. end_date]`, up to 60 days) and pushes chunks via `latter_set_calendar_view`. |
 | | `calendar_create_event` | Creates a timed, all-day, or RFC 5545 recurring (`rrule`) event on a writable configured Site calendar. |
 | | `calendar_delete_event` | Deletes an event (or recurring instance) on a writable configured Site calendar. |
-| | `intercom_broadcast` | Bound-device counterpart of `latter.intercom_broadcast` from the Home Hub **Broadcast** tab. |
-| | `doorbell_intercom` | Controls live camera audio (`listen_start` \| `listen_stop` \| `listen_toggle`), TTS `talk_message` / `quick_reply`, `set_noise_reduction`, and `select_camera`. |
+| | `intercom_broadcast` | Bound-device counterpart of `latter.intercom_broadcast` from the Home Hub **Intercom → Broadcast** tab. |
+| | `intercom_call` | Unified live two-way audio intercom & doorbell call control (`call_device`, `call_area`, `call_doorbell`, `listen_doorbell`, `answer`, `decline`, `hangup`, `mute`, `unmute`, `ptt_start`, `ptt_stop`, and 1-tap `quick_reply`). |
 
 ### Session-Key PIN Unwrapping & Perimeter Security (`services/rpc_dispatcher.py` & `protocol_policy.py`)
 

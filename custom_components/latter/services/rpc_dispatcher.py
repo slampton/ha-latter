@@ -42,8 +42,8 @@ from ..const import (
     RPC_DEVICE_HELLO,
     RPC_DEVICE_TELEMETRY,
     RPC_DISPLAY_STATE,
-    RPC_DOORBELL_INTERCOM,
     RPC_INTERCOM_BROADCAST,
+    RPC_INTERCOM_CALL,
     RPC_MEDIA_COMMAND,
     RPC_MEDIA_VOLUME,
     RPC_MUSIC_BROWSE,
@@ -58,7 +58,6 @@ from ..const import (
     RPC_VERIFY_SETTINGS_PIN,
 )
 from ..coordinator import LatterCoordinator
-from ..doorbell import async_execute_doorbell_intercom
 from ..hub_registry import (
     get_domain_data,
     get_global_config,
@@ -71,6 +70,7 @@ from ..hub_sync import (
     async_refresh_hub_calendar,
     async_save_global_config,
 )
+from ..intercom.call_hub import get_call_hub
 from ..media.browse import async_browse_media_items
 from ..media.linking import resolve_ma_counterpart_entity
 from ..media.lyrics import async_fetch_and_push_music_lyrics
@@ -114,14 +114,6 @@ _ALARM_ARM_VERBS: frozenset[str] = frozenset(
     {"arm_home", "arm_away", "arm_night", "arm_vacation"}
 )
 _ALL_ALARM_VERBS: frozenset[str] = _ALARM_ARM_VERBS | {"disarm"}
-_DOORBELL_INTERCOM_ACTIONS: frozenset[str] = frozenset(
-    {
-        "listen_start",
-        "listen_stop",
-        "talk_message",
-        "quick_reply",
-    }
-)
 
 
 async def _async_wait_state_change_or_timeout(
@@ -1011,42 +1003,23 @@ class LatterRpcDispatcher:
     ) -> None:
         await async_execute_calendar_delete_event(self.hass, coord, data)
 
-    async def _rpc_doorbell_intercom(
+    async def _rpc_intercom_call(
         self, coord: LatterCoordinator, data: dict[str, object]
     ) -> dict[str, object]:
-        action = str(data.get("action") or "").strip().lower()
-        if action not in _DOORBELL_INTERCOM_ACTIONS:
-            raise ServiceValidationError(
-                f"Unsupported doorbell intercom action '{action}'.",
-                translation_domain=DOMAIN,
-                translation_key="not_supported",
-            )
-        cam_ent = str(data.get("camera_entity") or "").strip() or None
-        msg = str(data.get("message") or "").strip()
-        nr_level = str(data.get("noise_reduction") or "").strip() or None
-        raw_idx = data.get("camera_index")
-        cam_idx = (
-            parse_int(raw_idx, 0)
-            if raw_idx is not None and str(raw_idx).strip() != ""
-            else None
-        )
-        resume_listen = parse_bool(data.get("resume_listen"), default=False)
-        info = await async_execute_doorbell_intercom(
-            hass=self.hass,
-            coordinator=coord,
-            action=action,
-            camera_entity=cam_ent,
-            message=msg,
-            noise_reduction=nr_level,
-            camera_index=cam_idx,
-            resume_listen=resume_listen,
-        )
+        payload: dict[str, object] = {
+            "action": str(data.get("action") or "").strip().lower(),
+            "call_id": str(data.get("call_id") or "").strip(),
+            "target_id": str(data.get("target_id") or "").strip(),
+            "camera_entity": str(data.get("camera_entity") or "").strip(),
+            "camera_index": data.get("camera_index"),
+            "message": str(data.get("message") or "").strip(),
+            "noise_reduction": str(data.get("noise_reduction") or "").strip().lower(),
+            "aec_available": data.get("aec_available"),
+        }
+        hub = get_call_hub(self.hass, coord.site_id)
+        info = await hub.async_handle_rpc(coord, payload)
         return {
-            "status": "ok",
             "device_slug": coord.device_slug,
-            "action": action,
-            "doorbell_talk_state": coord.intercom.doorbell_talk_state,
-            "doorbell_noise_reduction": coord.intercom.doorbell_noise_reduction,
             **info,
         }
 
@@ -1173,7 +1146,7 @@ class LatterRpcDispatcher:
         RPC_CALENDAR_CREATE_EVENT: _rpc_calendar_create_event,
         RPC_CALENDAR_DELETE_EVENT: _rpc_calendar_delete_event,
         RPC_INTERCOM_BROADCAST: _rpc_intercom_broadcast,
-        RPC_DOORBELL_INTERCOM: _rpc_doorbell_intercom,
+        RPC_INTERCOM_CALL: _rpc_intercom_call,
         RPC_SAVE_CUSTOM_COLOR: _rpc_save_custom_color,
         RPC_SHORTCUT_ACTION: _rpc_shortcut_action,
         RPC_SET_DEVICE_PREFS: _rpc_set_device_prefs,

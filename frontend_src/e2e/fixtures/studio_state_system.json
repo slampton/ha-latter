@@ -682,7 +682,7 @@
     ]
   },
   "speaker_volume": null,
-  "studio_rev": 91,
+  "studio_rev": 92,
   "subentry_id": "",
   "subscribed_resources": [
     "system",
@@ -4527,9 +4527,9 @@
       "degraded": [],
       "runtime_errors": {}
     },
-    "min_protocol_rev": 1,
-    "studio_rev": 91,
-    "supported_protocol_rev": 1
+    "min_protocol_rev": 2,
+    "studio_rev": 92,
+    "supported_protocol_rev": 2
   },
   "title": "",
   "type": "state",

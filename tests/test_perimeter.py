@@ -148,7 +148,8 @@ async def test_home_hub_rebuild_alarm_caps_separate_pins_climate_cover_and_categ
         "home_hub_catalog",
         "home_hub_live",
         "cameras_catalog",
-        "cameras_live",
+        "intercom_call",
+        "intercom_peers",
     )
     _hh_st, hh_cat_attrs = coord.domain_cache.get_home_hub_catalog_payload()
     _hhl_st, hh_live_attrs = coord.domain_cache.get_home_hub_live_payload()

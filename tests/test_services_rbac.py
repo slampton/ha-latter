@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from typing import Any
+from unittest.mock import patch
 
 from homeassistant.core import Context, SupportsResponse
 from homeassistant.exceptions import ServiceValidationError, Unauthorized
@@ -27,7 +28,7 @@ from custom_components.latter.const import (
     RPC_CALENDAR_DELETE_EVENT,
     RPC_CALENDAR_FETCH,
     RPC_DEVICE_HELLO,
-    RPC_DOORBELL_INTERCOM,
+    RPC_INTERCOM_CALL,
     RPC_MEDIA_COMMAND,
     RPC_MEDIA_VOLUME,
     RPC_MUSIC_BROWSE,
@@ -513,7 +514,7 @@ async def test_all_domain_services_ma_link_and_browse_lru(
 async def test_remote_calendar_notify_intercom_and_doorbell_services(
     hass: Any, setup_latter_hub: Any
 ) -> None:
-    """Exercise remote_action, calendar CRUD/fetch, notify, intercom_broadcast, and doorbell_intercom."""
+    """Exercise remote_action, calendar CRUD/fetch, notify, intercom_broadcast, and intercom_call."""
     entry, sys_obj, coord = await setup_latter_hub(hass)
 
     calls_log: list[tuple[str, str, dict[str, Any]]] = []
@@ -792,27 +793,76 @@ async def test_remote_calendar_notify_intercom_and_doorbell_services(
         )
     assert exc_ic.value.translation_key == "invalid_intercom_media_url"
 
-    # 4) doorbell_intercom (listen_start, talk_message, quick_reply, listen_stop; legacy actions rejected)
+    # 4) intercom_call (listen_doorbell, call_doorbell, mute, unmute, ptt_start, ptt_stop, quick_reply, hangup; legacy actions rejected)
+    db_dev = register_device(
+        hass,
+        config_entry_id="entry_db_rbac",
+        entry_domain="unifiprotect",
+        identifiers={("unifiprotect", "front_rbac")},
+        name="Front Doorbell",
+    )
+    register_entity(
+        hass,
+        "camera.front",
+        platform="unifiprotect",
+        device_id=db_dev.id,
+        config_entry_id="entry_db_rbac",
+    )
+    register_entity(
+        hass,
+        "media_player.front_speaker",
+        platform="unifiprotect",
+        device_id=db_dev.id,
+        config_entry_id="entry_db_rbac",
+    )
     get_global_config(hass)[CONF_CAMERA_ENTITIES] = ["camera.front"]
     hass.states.async_set("camera.front", "streaming", {"friendly_name": "Front"})
     hass.states.async_set("media_player.front_speaker", "idle", {"volume_level": 0.2})
-    for db_act in ("listen_start", "talk_message", "quick_reply", "listen_stop"):
-        res_db = await sys_obj.rpc_dispatcher.async_dispatch(
-            coord,
-            RPC_DOORBELL_INTERCOM,
-            {
-                "action": db_act,
-                "camera_entity": "camera.front",
-                "noise_reduction": "light",
-                "message": "Leave it on the mat",
-            },
-        )
-        assert res_db["status"] == "ok"
-    for dead_act in ("listen_toggle", "talk", "select_camera", "set_noise_reduction"):
+
+    async def _idle_rx(self_b: Any, _cmd: Any) -> None:
+        await self_b._stop_event.wait()
+
+    with (
+        patch(
+            "custom_components.latter.intercom.doorbell_bridge.DoorbellBridge._async_get_camera_stream_url",
+            return_value="rtsp://10.0.0.10/front",
+        ),
+        patch(
+            "custom_components.latter.intercom.doorbell_bridge.async_resolve_ffmpeg_binary",
+            return_value="/usr/bin/ffmpeg",
+        ),
+        patch(
+            "custom_components.latter.intercom.doorbell_bridge.DoorbellBridge._async_rx_loop",
+            new=_idle_rx,
+        ),
+    ):
+        for ic_act, expected_status in (
+            ("listen_doorbell", "active"),
+            ("call_doorbell", "active"),
+            ("mute", "ok"),
+            ("unmute", "ok"),
+            ("ptt_start", "ok"),
+            ("ptt_stop", "ok"),
+            ("quick_reply", "ok"),
+            ("hangup", "ended"),
+        ):
+            res_ic = await sys_obj.rpc_dispatcher.async_dispatch(
+                coord,
+                RPC_INTERCOM_CALL,
+                {
+                    "action": ic_act,
+                    "camera_entity": "camera.front",
+                    "noise_reduction": "light",
+                    "message": "Leave it on the mat",
+                    "aec_available": True,
+                },
+            )
+            assert res_ic["status"] == expected_status
+    for dead_act in ("listen_start", "talk_message", "listen_stop", "select_camera"):
         with pytest.raises(ServiceValidationError):
             await sys_obj.rpc_dispatcher.async_dispatch(
                 coord,
-                RPC_DOORBELL_INTERCOM,
+                RPC_INTERCOM_CALL,
                 {"action": dead_act, "camera_entity": "camera.front"},
             )
 

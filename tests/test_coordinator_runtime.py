@@ -1121,12 +1121,19 @@ async def test_telemetry_prefs_timer_commands_proto_transport_and_target_matchin
     )
     assert match_coordinator_target(hass, [coord], via_child.id) is coord
 
-    # 20) `async_cleanup` cancels in-flight `doorbell_reply_task`, then `async_setup` recreates `_rpc_receiver` & catches audit error
-    reply_task = hass.async_create_task(asyncio.sleep(60), name="cov_doorbell_reply")
-    coord.intercom.doorbell_reply_task = reply_task
+    # 20) `async_cleanup` cancels background tasks & ring listener, then `async_setup` recreates `_rpc_receiver` & catches audit error
+    ring_unsub_called = False
+
+    def _ring_unsub() -> None:
+        nonlocal ring_unsub_called
+        ring_unsub_called = True
+
+    coord.intercom.replace_doorbell_ring_unsub(_ring_unsub)
+    bg_task = coord.create_background_task(asyncio.sleep(60), "cov_intercom_bg")
     coord.async_cleanup()
     await hass.async_block_till_done()
-    assert reply_task.cancelled()
+    assert ring_unsub_called is True
+    assert bg_task.cancelled()
 
     from custom_components.latter.repairs import async_audit_coordinator_health
 

@@ -119,10 +119,7 @@ from ..const import (
     MIN_PROTOCOL_REV,
     SUPPORTED_PROTOCOL_REV,
 )
-from ..doorbell import (
-    async_reset_doorbell_session,
-    bind_coordinator_doorbell_listener,
-)
+from ..doorbell import bind_coordinator_doorbell_listener
 from ..groups.device_groups import (
     active_group_keys,
     get_device_groups,
@@ -130,6 +127,7 @@ from ..groups.device_groups import (
 )
 from ..hub_registry import get_latter_system, peek_global_config
 from ..identity import get_bound_esphome_device
+from ..intercom.call_hub import peek_call_hub
 from ..media.playback import bind_coordinator_speaker_listener
 from ..presence.ble_fabric import get_ble_fabric
 from ..protocol_codec import (
@@ -448,7 +446,7 @@ def _compute_device_dirty_domains(changed_keys: set[str]) -> tuple[str, ...]:
     if changed_keys & _DEV_HOME_HUB_DOMAIN_KEYS:
         dirty.extend(("home_hub_catalog", "home_hub_live"))
     if changed_keys & _DEV_CAMERAS_DOMAIN_KEYS:
-        dirty.extend(("cameras_catalog", "cameras_live"))
+        dirty.extend(("cameras_catalog", "intercom_call"))
     if changed_keys & _DEV_MEDIA_DOMAIN_KEYS:
         dirty.append("active_media")
     if changed_keys & _DEV_REMOTE_DOMAIN_KEYS:
@@ -469,7 +467,7 @@ def _compute_global_dirty_domains(changed_keys: set[str]) -> tuple[str, ...]:
     if changed_keys & _GLOBAL_HOME_HUB_DOMAIN_KEYS:
         dirty.extend(("home_hub_catalog", "home_hub_live"))
     if changed_keys & _GLOBAL_CAMERAS_DOMAIN_KEYS:
-        dirty.extend(("cameras_catalog", "cameras_live"))
+        dirty.extend(("cameras_catalog", "intercom_call"))
     if changed_keys & _GLOBAL_SPEAKER_LISTENER_KEYS:
         dirty.append("active_media")
     if changed_keys & _GLOBAL_REMOTE_DOMAIN_KEYS:
@@ -565,13 +563,18 @@ def apply_device_telemetry_update(
             link_dict = {}
 
     link_state = str(link_dict.get("state") or "").strip().lower()
+    hib_changed = False
     if link_state == "hibernating":
         if not coord.transport.entered_hibernate:
             coord.transport.entered_hibernate = True
+            hib_changed = True
             coord.schedule_persist_runtime_state()
     elif link_dict and coord.transport.entered_hibernate:
         coord.transport.entered_hibernate = False
+        hib_changed = True
         coord.schedule_persist_runtime_state()
+    if hib_changed and (hub := peek_call_hub(coord.hass, coord.site_id)) is not None:
+        hub.invalidate_site_peers()
 
     prev_ble = coord.prefs.device_telemetry.get("ble_active")
     ble_active = parse_opt_bool(payload.get("ble_active"))
@@ -1396,11 +1399,13 @@ class CoordinatorPrefs:
                 async with self.timer_sync_lock:
                     self.slot_timer_ids.clear()
                 self.handle_timer_alarm_state(False, False, 0, False)
-            if (
-                is_new_boot
-                or self._coord.intercom.doorbell_talk_state != "idle"
-            ):
-                await async_reset_doorbell_session(self._coord.hass, self._coord)
+            hub = peek_call_hub(self._coord.hass, self._coord.site_id)
+            if hub is not None:
+                if is_new_boot or hub.has_active_call(self._coord.subentry_id):
+                    await hub.async_handle_device_disconnect(
+                        self._coord.subentry_id
+                    )
+                hub.invalidate_site_peers()
 
             dev_seq = max(0, int(prefs_seq or 0))
             incoming_prefs = parse_dirty_prefs_records(dirty_prefs)
@@ -1495,6 +1500,12 @@ class CoordinatorPrefs:
                 self.last_sent_prefs_ack = (-1, -1)
             if "screensaver_mode" in cleaned or "screensaver_style" in cleaned:
                 self._coord.visuals.bind_screensaver_cycle_timer()
+            if (
+                CONF_DO_NOT_DISTURB in cleaned or "bedtime_active" in cleaned
+            ) and (
+                hub := peek_call_hub(self._coord.hass, self._coord.site_id)
+            ) is not None:
+                hub.invalidate_site_peers()
             if needs_apply:
                 await self.async_apply_options()
                 self._coord.async_update_listeners()
@@ -1616,6 +1627,13 @@ class CoordinatorPrefs:
             return
         if presence_changed:
             get_ble_fabric(self._coord.hass).notify_occupancy_listeners()
+        if (
+            changed_keys is None
+            or bool(changed_keys & {CONF_DO_NOT_DISTURB, "bedtime_active", CONF_DEFAULT_AREA})
+        ) and (
+            hub := peek_call_hub(self._coord.hass, self._coord.site_id)
+        ) is not None:
+            hub.invalidate_site_peers()
         if changed_keys is None or bool(changed_keys - _DEV_KNOWN_OPTION_KEYS):
             self._coord.async_notify_listeners()
         elif not changed_keys:

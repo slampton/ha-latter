@@ -10,11 +10,12 @@ from homeassistant.core import callback
 from ..areas.telemetry import (
     build_area_telemetry_payload,
     build_cameras_catalog_payload,
-    build_cameras_live_payload,
     build_device_media_urls_payload,
     build_device_runtime_config_payload,
     build_home_hub_catalog_payload,
     build_home_hub_live_payload,
+    build_intercom_call_payload,
+    build_intercom_peers_payload,
 )
 from ..feeds import (
     apply_coordinator_calendar_snapshot,
@@ -45,7 +46,8 @@ DOMAIN_CACHE_NAMES: Final[tuple[str, ...]] = (
     "home_hub_catalog",
     "home_hub_live",
     "cameras_catalog",
-    "cameras_live",
+    "intercom_call",
+    "intercom_peers",
     "remote_catalog",
     "remote_live",
     "device_prefs",
@@ -227,9 +229,13 @@ class DomainCacheStore:
         with bind_proto_truncation_tracker(self._trunc_tracker()):
             return build_cameras_catalog_payload(self._coord)
 
-    def get_cameras_live_payload(self) -> tuple[str, dict[str, Any]]:
-        """Build or return cached `cameras_live` domain payload."""
-        return build_cameras_live_payload(self._coord)
+    def get_intercom_call_payload(self) -> tuple[str, dict[str, Any]]:
+        """Build or return cached `intercom_call` domain payload."""
+        return build_intercom_call_payload(self._coord)
+
+    def get_intercom_peers_payload(self) -> tuple[str, dict[str, Any]]:
+        """Build or return cached `intercom_peers` domain payload."""
+        return build_intercom_peers_payload(self._coord)
 
     def get_active_media_payload(self) -> tuple[str | None, dict[str, Any]]:
         """Build or return cached `active_media` domain payload."""

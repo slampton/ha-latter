@@ -10,8 +10,7 @@ from types import SimpleNamespace
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
-from aiohttp import web
-from homeassistant.components import camera as ha_camera, ffmpeg as ha_ffmpeg
+from homeassistant.components import camera as ha_camera
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import area_registry as ar
@@ -22,10 +21,6 @@ from custom_components.latter.backup import (
     DEVICE_CONFIG_EXPORT_KEYS,
     async_restore_backup_bundle,
     build_backup_bundle,
-)
-from custom_components.latter.cameras.audio_streams import (
-    async_shutdown_doorbell_streams,
-    get_camera_audio_manager,
 )
 from custom_components.latter.cameras.stream_hub import (
     _MAX_CONCURRENT_GRID_PRODUCERS,
@@ -62,13 +57,11 @@ from custom_components.latter.const import (
     SUPPORTED_PROTOCOL_REV,
 )
 from custom_components.latter.doorbell import (
-    async_reset_doorbell_session,
     async_speak_to_doorbell_speaker,
     bind_coordinator_doorbell_listener,
 )
 from custom_components.latter.http import wallpaper_views
 from custom_components.latter.http.camera_views import (
-    LatterCameraAudioStreamView,
     LatterCameraGridView,
     LatterCameraSnapshotView,
 )
@@ -84,7 +77,6 @@ from custom_components.latter.media_cache import (
     flatten_image_to_rgb,
 )
 from custom_components.latter.protocol_policy import is_sensitive_perimeter_action
-from custom_components.latter.services import rpc_dispatcher
 from custom_components.latter.services.rpc_dispatcher import async_dispatch_bound_rpc
 from custom_components.latter.site_runtime import clear_site_http_caches
 from custom_components.latter.studio.settings_cleaners import (
@@ -177,7 +169,7 @@ async def test_p0_1_configured_unlock_entity_requires_pin_on_rpc(
     hass: Any, setup_latter_hub: Any
 ) -> None:
     """Configured garage_entities & camera_configs[*].unlock_entity require perimeter PIN."""
-    assert STUDIO_REV == 91
+    assert STUDIO_REV == 92
     assert MIN_PROTOCOL_REV <= SUPPORTED_PROTOCOL_REV
     assert (
         is_sensitive_perimeter_action(
@@ -405,81 +397,41 @@ async def test_p0_3_p1_4_p1_5_p1_8_p1_9_p1_10_p1_11_f10_cameras_and_doorbell(
             assert grid_im.size == (464, 288)
             assert grid_im.info.get("progressive", 0) == 0
 
-        # CameraAudioStreamManager on_ended resets doorbell_talk_state on natural audio finish
-        coord.intercom.doorbell_talk_state = "listening"
-        audio_view = LatterCameraAudioStreamView(hass)
-        audio_sig = coord.transport.sign_on_demand_resource("camera_audio:camera.front_door|off|flac")
-        audio_url = (
-            f"/api/latter/camera_audio/{coord.device_slug}"
-            f"?entity_id=camera.front_door&nr=off&fmt=flac&sig={audio_sig}"
+        # CallHub doorbell lifecycle + RPC allowlist + stateless quick reply
+        from custom_components.latter.intercom import get_call_hub
+
+        call_hub = get_call_hub(hass)
+        res_start = await async_dispatch_bound_rpc(
+            hass,
+            coord,
+            "intercom_call",
+            {
+                "action": "listen_doorbell",
+                "camera_entity": "camera.front_door",
+                "noise_reduction": "off",
+            },
         )
-        with monkeypatch.context() as mp:
-            mp.setattr(
-                ha_ffmpeg,
-                "get_ffmpeg_manager",
-                lambda _h: SimpleNamespace(binary="/usr/bin/ffmpeg"),
-            )
+        assert res_start["status"] == "active"
+        assert call_hub.build_device_call_view(coord).state == "active"
 
-            async def _spawn_done(*_cmd: str, **_kw: Any) -> _FakeSubproc:
-                return _FakeSubproc([b"fLaC"])
-
-            async def _noop_prepare(_self: Any, _req: Any) -> None:
-                return None
-
-            async def _noop_write(_self: Any, _data: bytes) -> None:
-                return None
-
-            mp.setattr(asyncio, "create_subprocess_exec", _spawn_done)
-            mp.setattr(web.StreamResponse, "prepare", _noop_prepare)
-            mp.setattr(web.StreamResponse, "write", _noop_write)
-            r_aud = await audio_view.get(_make_get_request(audio_url), coord.device_slug)
-        assert r_aud.status == 200
-        assert coord.intercom.doorbell_talk_state == "idle"
-
-        # reset_doorbell_session stops active audio proc; intercom allowlist + resume_listen
-        audio_mgr = get_camera_audio_manager(hass)
-        fake_proc = _FakeSubproc()
-        await audio_mgr.async_register_process(coord.subentry_id, fake_proc)  # type: ignore[arg-type]
-        coord.intercom.doorbell_talk_state = "listening"
-        coord.intercom.doorbell_reply_resume_listen = True
-        await async_reset_doorbell_session(hass, coord)
-        assert fake_proc.terminated is True
-        assert coord.intercom.doorbell_talk_state == "idle"
-        assert coord.intercom.doorbell_reply_resume_listen is False
-
-        intercom_calls: list[dict[str, Any]] = []
-
-        async def _spy_intercom(*_a: Any, **kw: Any) -> dict[str, Any]:
-            intercom_calls.append(dict(kw))
-            return {}
-
-        with monkeypatch.context() as mp:
-            mp.setattr(rpc_dispatcher, "async_execute_doorbell_intercom", _spy_intercom)
-            with pytest.raises(ServiceValidationError):
-                await async_dispatch_bound_rpc(
-                    hass,
-                    coord,
-                    "doorbell_intercom",
-                    {"action": "rm_rf", "camera_entity": "camera.front_door"},
-                )
-            assert intercom_calls == []
-
+        with pytest.raises(ServiceValidationError):
             await async_dispatch_bound_rpc(
                 hass,
                 coord,
-                "doorbell_intercom",
-                {
-                    "action": "talk_message",
-                    "camera_entity": "camera.front_door",
-                    "message": "One moment",
-                    "resume_listen": True,
-                },
+                "intercom_call",
+                {"action": "rm_rf", "camera_entity": "camera.front_door"},
             )
-            assert len(intercom_calls) == 1
-            assert intercom_calls[0]["resume_listen"] is True
 
-        # Stateless async_speak_to_doorbell_speaker boosts quiet door speaker + sends TTS without mutating intercom state
-        coord.intercom.doorbell_talk_state = "idle"
+        res_hangup = await async_dispatch_bound_rpc(
+            hass,
+            coord,
+            "intercom_call",
+            {"action": "hangup"},
+        )
+        assert res_hangup["status"] == "ended"
+        assert call_hub.build_device_call_view(coord).state == "idle"
+
+        # Stateless async_speak_to_doorbell_speaker boosts quiet door speaker + sends TTS
         calls = get_service_calls(hass)
         calls.clear()
         hass.states.async_set("tts.piper", "idle")
@@ -488,7 +440,7 @@ async def test_p0_3_p1_4_p1_5_p1_8_p1_9_p1_10_p1_11_f10_cameras_and_doorbell(
             hass, "media_player.front_door_speaker", "Hello there", tts_lead_in=True
         )
         assert prev_vol == pytest.approx(0.1)
-        assert coord.intercom.doorbell_talk_state == "idle"
+        assert call_hub.build_device_call_view(coord).state == "idle"
         assert any(
             c.domain == "media_player" and c.service == "volume_set" for c in calls
         )
@@ -542,17 +494,13 @@ async def test_p0_3_p1_4_p1_5_p1_8_p1_9_p1_10_p1_11_f10_cameras_and_doorbell(
         assert len(dispatched) == 1
         assert dispatched[0]["chime"] is True
 
-        # EVENT_HOMEASSISTANT_STOP shuts down both video stream hub and audio manager
+        # EVENT_HOMEASSISTANT_STOP shuts down both video stream hub and CallHub
         hub_instance = get_camera_stream_hub(hass)
-        stop_proc = _FakeSubproc()
-        await get_camera_audio_manager(hass).async_register_process(coord.subentry_id, stop_proc)  # type: ignore[arg-type]
         hass.bus.async_fire(EVENT_HOMEASSISTANT_STOP)
         await hass.async_block_till_done()
-        assert stop_proc.terminated is True
         assert get_domain_data(hass).camera_hub is None
         assert hub_instance is not None
     finally:
-        await async_shutdown_doorbell_streams(hass)
         assert await hass.config_entries.async_unload(entry.entry_id) is True
 
 

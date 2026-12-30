@@ -14,6 +14,7 @@ from homeassistant.helpers import device_registry as dr
 from .audit_log import iter_audit_stores
 from .coordinator import LatterCoordinator, resolve_coordinator
 from .hub_registry import LatterSystemHub, get_latter_system
+from .intercom.call_hub import peek_call_hub
 from .media.ma_backend import probe_ma_capabilities
 from .presence.ble_registry import get_all_scanners_diagnostic_map
 from .protocol_codec import get_proto_truncation_stats
@@ -39,6 +40,7 @@ REDACTED_FIELD_KEYS: frozenset[str] = frozenset(
         "security_pin_hash",
         "system_ble_uuid",
         "wallpaper_url",
+        "ws_url",
     }
 )
 
@@ -151,7 +153,8 @@ def _build_coordinator_diagnostics(coordinator: LatterCoordinator) -> dict[str, 
         hub_cat_state, hub_cat_attrs = cache.get_home_hub_catalog_payload()
         hub_live_state, hub_live_attrs = cache.get_home_hub_live_payload()
         cam_cat_state, cam_cat_attrs = cache.get_cameras_catalog_payload()
-        cam_live_state, cam_live_attrs = cache.get_cameras_live_payload()
+        ic_call_state, ic_call_attrs = cache.get_intercom_call_payload()
+        ic_peers_state, ic_peers_attrs = cache.get_intercom_peers_payload()
         rem_cat_state, rem_cat_attrs = cache.get_remote_catalog_payload()
         rem_live_state, rem_live_attrs = cache.get_remote_live_payload()
         sensors_diag = {
@@ -163,7 +166,8 @@ def _build_coordinator_diagnostics(coordinator: LatterCoordinator) -> dict[str, 
             "home_hub_catalog": {"state": hub_cat_state, "attributes": hub_cat_attrs},
             "home_hub_live": {"state": hub_live_state, "attributes": hub_live_attrs},
             "cameras_catalog": {"state": cam_cat_state, "attributes": cam_cat_attrs},
-            "cameras_live": {"state": cam_live_state, "attributes": cam_live_attrs},
+            "intercom_call": {"state": ic_call_state, "attributes": ic_call_attrs},
+            "intercom_peers": {"state": ic_peers_state, "attributes": ic_peers_attrs},
             "remote_catalog": {"state": rem_cat_state, "attributes": rem_cat_attrs},
             "remote_live": {"state": rem_live_state, "attributes": rem_live_attrs},
             "weather_forecast": {
@@ -221,9 +225,12 @@ async def async_get_config_entry_diagnostics(
 
     site = get_site_runtime(hass)
     merged_truncs: dict[str, int] = {}
+    active_calls: list[dict[str, Any]] = []
     for s_rt in iter_site_runtimes(hass):
         for tk, tv in get_proto_truncation_stats(tracker=s_rt.proto_truncations).items():
             merged_truncs[tk] = merged_truncs.get(tk, 0) + tv
+        if (hub := peek_call_hub(hass, s_rt.site_id)) is not None:
+            active_calls.extend(hub.active_call_summaries())
     all_audit_entries = [
         rec
         for store in iter_audit_stores(hass)
@@ -241,6 +248,7 @@ async def async_get_config_entry_diagnostics(
         "system_config": dict(sys_obj.config),
         "proto_truncated_records": merged_truncs,
         "media_budget": site.media_budget.snapshot(),
+        "active_calls": active_calls,
         "ma_capabilities": probe_ma_capabilities(hass).as_dict(),
         "security_audit_log": all_audit_entries[-50:],
         "ble_scanners": get_all_scanners_diagnostic_map(hass),

@@ -520,7 +520,21 @@ async def test_home_hub_strict_shared_entities_no_auto_discovery(
         ("vacuum", "return_to_base", {"entity_id": "vacuum.unassigned_vac"})
     ]
 
-    # Assigning Broadcast speakers enables 'intercom' (Broadcast); unconfigured speakers keep it hidden even with 2 displays
+    # Assigning Broadcast speakers enables 'intercom' on a single display; adding a 2nd display enables Device<->Device Call too
+    global_cfg[CONF_BROADCAST_SPEAKERS] = ["media_player.living_room_tv"]
+    coord.invalidate_domains("device_runtime_config", "home_hub_catalog", "home_hub_live")
+    assert (
+        coord.domain_cache.get_device_runtime_config_payload()[1]["home_categories"]
+        == "alarm,intercom,thermostat,entry,vacuum"
+    )
+
+    global_cfg.pop(CONF_BROADCAST_SPEAKERS)
+    coord.invalidate_domains("device_runtime_config", "home_hub_catalog", "home_hub_live")
+    assert (
+        coord.domain_cache.get_device_runtime_config_payload()[1]["home_categories"]
+        == "alarm,thermostat,entry,vacuum"
+    )
+
     esp_dev_2, mac_2 = make_esphome_device(
         hass,
         slug="kitchen_panel",
@@ -548,21 +562,7 @@ async def test_home_hub_strict_shared_entities_no_auto_discovery(
     coord.invalidate_domains("device_runtime_config", "home_hub_catalog", "home_hub_live")
     assert (
         coord.domain_cache.get_device_runtime_config_payload()[1]["home_categories"]
-        == "alarm,thermostat,entry,vacuum"
-    )
-
-    global_cfg[CONF_BROADCAST_SPEAKERS] = ["media_player.living_room_tv"]
-    coord.invalidate_domains("device_runtime_config", "home_hub_catalog", "home_hub_live")
-    assert (
-        coord.domain_cache.get_device_runtime_config_payload()[1]["home_categories"]
         == "alarm,intercom,thermostat,entry,vacuum"
-    )
-
-    global_cfg.pop(CONF_BROADCAST_SPEAKERS)
-    coord.invalidate_domains("device_runtime_config", "home_hub_catalog", "home_hub_live")
-    assert (
-        coord.domain_cache.get_device_runtime_config_payload()[1]["home_categories"]
-        == "alarm,thermostat,entry,vacuum"
     )
 
     assert await hass.config_entries.async_unload(entry.entry_id) is True

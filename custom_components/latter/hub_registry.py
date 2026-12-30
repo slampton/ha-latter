@@ -704,10 +704,11 @@ class LatterSystemHub:
         revoke_video = getattr(cam_hub, "async_revoke_all_streams", None)
         if callable(revoke_video):
             await revoke_video()
-        aud_mgr = domain_data.camera_audio_manager
-        shutdown_audio = getattr(aud_mgr, "async_shutdown", None)
-        if callable(shutdown_audio):
-            await shutdown_audio()
+        for site in list(domain_data.sites.values()):
+            call_hub = getattr(site, "call_hub", None)
+            shutdown_calls = getattr(call_hub, "async_shutdown", None)
+            if callable(shutdown_calls):
+                await shutdown_calls()
         coords_snapshot = list(self.coordinators.values())
         for coord in coords_snapshot:
             coord.transport.update_hmac_secret(new_secret)
@@ -782,7 +783,6 @@ class LatterDomainData:
 
     area_state_index: AreaStateIndex | None = None
     camera_hub: Any = None
-    camera_audio_manager: Any = None
     ffmpeg_bin_checked: bool = False
     cached_ffmpeg_bin: str | None = None
     sites: dict[str, Any] = field(default_factory=dict)

@@ -1,8 +1,7 @@
-"""Per-Device doorbell intercom session and alert/notification state collaborator."""
+"""Per-Device doorbell ring listeners, noise reduction preference, and alert/notification state."""
 
 from __future__ import annotations
 
-import asyncio
 from collections.abc import Callable
 import time
 from typing import TYPE_CHECKING, Final
@@ -26,7 +25,7 @@ _DEFAULT_ALERT_DURATION_S: Final = PROTOCOL_LIMITS["notify_duration_default_s"]
 
 
 class IntercomSession:
-    """Owns doorbell intercom state, ring listeners/cooldowns, and alert/notification state."""
+    """Owns doorbell ring listeners/cooldowns, noise reduction setting, and alert state."""
 
     def __init__(self, coord: LatterCoordinator) -> None:
         """Initialize doorbell intercom and alert state for `coord`."""
@@ -40,11 +39,6 @@ class IntercomSession:
         self.alert_camera_url: str = ""
         self.alert_camera_entity: str = ""
         self.active_carousel_camera: str = ""
-        self.doorbell_talk_state: str = "idle"
-        self.doorbell_talk_lock: asyncio.Lock = asyncio.Lock()
-        self.doorbell_reply_task: asyncio.Task[object] | None = None
-        self.doorbell_reply_resume_listen: bool = False
-        self.doorbell_saved_speaker_vol: tuple[str, float] | None = None
         self.doorbell_noise_reduction: str = normalize_noise_reduction(
             coord.get_opt(
                 CONF_DOORBELL_NOISE_REDUCTION, DEFAULT_DOORBELL_NOISE_REDUCTION
@@ -53,7 +47,6 @@ class IntercomSession:
         self.doorbell_ring_map: dict[str, str] = {}
         self.doorbell_ring_cooldown_until: dict[str, float] = {}
         self._unsub_doorbell_ring_state: Callable[[], None] | None = None
-        self._unsub_doorbell_listen_watchdog: Callable[[], None] | None = None
 
     @callback
     def refresh_noise_reduction(self) -> None:
@@ -77,21 +70,6 @@ class IntercomSession:
         if self._unsub_doorbell_ring_state is not None:
             self._unsub_doorbell_ring_state()
         self._unsub_doorbell_ring_state = unsub
-
-    @callback
-    def cancel_doorbell_listen_watchdog(self) -> None:
-        """Cancel any pending doorbell listen-connect watchdog timer."""
-        if self._unsub_doorbell_listen_watchdog is not None:
-            self._unsub_doorbell_listen_watchdog()
-            self._unsub_doorbell_listen_watchdog = None
-
-    @callback
-    def schedule_doorbell_listen_watchdog(
-        self, unsub: Callable[[], None]
-    ) -> None:
-        """Arm a doorbell listen-connect watchdog timer."""
-        self.cancel_doorbell_listen_watchdog()
-        self._unsub_doorbell_listen_watchdog = unsub
 
     async def async_dismiss_alert(self) -> None:
         """Dismiss any active ringing alarm/timer/alert on the Device."""
@@ -140,13 +118,6 @@ class IntercomSession:
 
     @callback
     def cleanup(self) -> None:
-        """Cancel reply tasks, watchdogs, and ring listeners on coordinator unload."""
+        """Cancel ring listeners on coordinator unload."""
         self.doorbell_ring_cooldown_until.clear()
-        if (
-            self.doorbell_reply_task is not None
-            and not self.doorbell_reply_task.done()
-        ):
-            self.doorbell_reply_task.cancel()
-        self.doorbell_reply_task = None
         self.replace_doorbell_ring_unsub(None)
-        self.cancel_doorbell_listen_watchdog()

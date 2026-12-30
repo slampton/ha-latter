@@ -1099,15 +1099,16 @@ class LatterCoordinator:
                 revoke_dev = getattr(cam_hub, "revoke_device_streams", None)
                 if callable(revoke_dev):
                     revoke_dev(self.subentry_id)
-                aud_mgr = dd.camera_audio_manager
+                site = dd.sites.get(self.site_id)
+                call_hub = getattr(site, "call_hub", None)
                 if (
-                    aud_mgr is not None
-                    and hasattr(aud_mgr, "has_active_stream")
-                    and aud_mgr.has_active_stream(self.subentry_id)
+                    call_hub is not None
+                    and hasattr(call_hub, "has_active_call")
+                    and call_hub.has_active_call(self.subentry_id)
                 ):
                     self.hass.async_create_task(
-                        aud_mgr.async_stop_device(self.subentry_id),
-                        f"latter_cleanup_audio_{self.device_slug}",
+                        call_hub.async_handle_device_disconnect(self.subentry_id),
+                        f"latter_cleanup_intercom_{self.device_slug}",
                     )
         self.transport.cleanup()
         self.intercom.cleanup()

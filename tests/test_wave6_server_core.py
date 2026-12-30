@@ -48,9 +48,9 @@ from custom_components.latter.const import (
     EVENT_LATTER,
     PRESENCE_UNRECORDED_ATTRS,
 )
-from custom_components.latter.http.camera_views import (
-    _AudioStreamConfig,
-    _build_camera_audio_ffmpeg_cmd,
+from custom_components.latter.intercom import get_call_hub
+from custom_components.latter.intercom.doorbell_bridge import (
+    build_doorbell_rx_ffmpeg_cmd,
 )
 from custom_components.latter.media import (
     lyrics as lyrics_mod,
@@ -157,16 +157,8 @@ def test_ffmpeg_cli_hardening_and_lru_cache_put() -> None:
     assert "-rw_timeout" in http_cmd
     assert "-timeout" not in http_cmd
 
-    audio_cfg = _AudioStreamConfig(
-        coord=SimpleNamespace(subentry_id="sub1"),
-        cam_ent="camera.front",
-        nr_level="light",
-        fmt="flac",
-        out_rate=16000,
-        out_ch=1,
-    )
-    audio_cmd = _build_camera_audio_ffmpeg_cmd(
-        "/usr/bin/ffmpeg", "rtsp://cam.local/live", audio_cfg
+    audio_cmd = build_doorbell_rx_ffmpeg_cmd(
+        "/usr/bin/ffmpeg", "rtsp://cam.local/live", "light"
     )
     assert "-nostdin" in audio_cmd
     assert "-timeout" in audio_cmd
@@ -503,17 +495,11 @@ async def test_doorbell_listen_rollback_remotes_power_and_calendar_iso(
     """[A-18][A-19][A-20] Doorbell rollback, Studio error propagation, remote power fallback, ISO calendar."""
     entry, _sys_obj, coord = await setup_latter_hub(hass)
 
-    # 1. Missing play_media service rolls doorbell_talk_state back from listening -> idle
-    hass.services.async_remove("media_player", "play_media")
-    coord.intercom.doorbell_saved_speaker_vol = ("media_player.door", 0.35)
-    vol_calls: list[dict[str, Any]] = []
-    mock_service(hass, "media_player", "volume_set", lambda c: vol_calls.append(dict(c.data)))
-    await doorbell_mod._async_start_camera_audio_listen(
-        hass, coord, coord.local_speaker, "camera.front_door"
-    )
-    assert coord.intercom.doorbell_talk_state == "idle"
-    assert coord.intercom.doorbell_saved_speaker_vol is None
-    assert any(c.get("volume_level") == 0.35 for c in vol_calls)
+    # 1. Missing configured camera returns error without stranding an active call
+    call_hub = get_call_hub(hass)
+    res_empty = await call_hub.async_start_doorbell_call(coord, listen_only=True)
+    assert res_empty["status"] == "unavailable"
+    assert call_hub.build_device_call_view(coord).state == "idle"
 
     # 2. Studio quick-reply propagates HomeAssistantError
     with (

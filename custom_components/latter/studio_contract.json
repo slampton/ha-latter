@@ -1,6 +1,6 @@
 {
   "studio_contract": {
-    "studio_rev": 91,
+    "studio_rev": 92,
     "admin_ui_only_commands": [
       "set_security_pin",
       "rotate_signing_key",
@@ -559,7 +559,9 @@
     "illuminance_bright_lux_max": 100000.0,
     "half_step_volume_entities_max": 128,
     "persisted_matched_ble_addresses_max": 8,
-    "camera_audio_streams_max": 4,
+    "intercom_calls_max": 4,
+    "intercom_ring_timeout_s": 30,
+    "intercom_max_duration_s": 300,
     "camera_stream_subscribers_max": 32,
     "camera_stream_subscribers_per_device_max": 2,
     "photo_library_page_size_max": 72

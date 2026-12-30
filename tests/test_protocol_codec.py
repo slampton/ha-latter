@@ -43,7 +43,8 @@ class TestProtocolV1Contract(unittest.TestCase):
             "home_hub_catalog": 8,
             "home_hub_live": 6,
             "cameras_catalog": 7,
-            "cameras_live": 1,
+            "intercom_call": 12,
+            "intercom_peers": 1,
             "active_media": 21,
             "remote_catalog": 4,
             "remote_live": 10,
@@ -299,6 +300,7 @@ class TestStructuredJsonFields(unittest.TestCase):
                 ("shortcuts", "pinned_items"),
                 ("shortcuts", "pinned_page_titles"),
                 ("icon_pack", "icons"),
+                ("intercom_peers", "peers"),
             },
         )
         ctx_src = read_py_tree("areas")

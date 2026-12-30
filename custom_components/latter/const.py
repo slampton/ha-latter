@@ -21,7 +21,7 @@ from .setting_specs import GLOBAL_CONFIG_KEYS as GLOBAL_CONFIG_KEYS
 
 DOMAIN: Final = "latter"
 INTEGRATION_VERSION: Final = "0.9.0"
-STUDIO_REV: Final[int] = 91
+STUDIO_REV: Final[int] = 92
 if int(STUDIO_CONTRACT["studio_rev"]) != STUDIO_REV:
     raise RuntimeError("const.py STUDIO_REV is out of sync with studio_contract.json")
 ADMIN_UI_ONLY_STUDIO_COMMANDS: Final[frozenset[str]] = frozenset(
@@ -245,7 +245,7 @@ RPC_CALENDAR_FETCH: Final = "calendar_fetch"
 RPC_CALENDAR_CREATE_EVENT: Final = "calendar_create_event"
 RPC_CALENDAR_DELETE_EVENT: Final = "calendar_delete_event"
 RPC_INTERCOM_BROADCAST: Final = "intercom_broadcast"
-RPC_DOORBELL_INTERCOM: Final = "doorbell_intercom"
+RPC_INTERCOM_CALL: Final = "intercom_call"
 RPC_SAVE_CUSTOM_COLOR: Final = "save_custom_color"
 RPC_SHORTCUT_ACTION: Final = "shortcut_action"
 RPC_SET_DEVICE_PREFS: Final = "set_device_prefs"
@@ -269,7 +269,7 @@ ALL_RPC_METHODS: Final[tuple[str, ...]] = (
     RPC_CALENDAR_CREATE_EVENT,
     RPC_CALENDAR_DELETE_EVENT,
     RPC_INTERCOM_BROADCAST,
-    RPC_DOORBELL_INTERCOM,
+    RPC_INTERCOM_CALL,
     RPC_SAVE_CUSTOM_COLOR,
     RPC_SHORTCUT_ACTION,
     RPC_SET_DEVICE_PREFS,
@@ -287,7 +287,8 @@ API_WALLPAPER_UPLOAD_PATH: Final = "/api/latter/wallpaper/upload"
 API_CAMERA_PROXY_PATH: Final = "/api/latter/camera/{target_device}"
 API_CAMERA_STREAM_PATH: Final = "/api/latter/camera_stream/{target_device}"
 API_CAMERA_GRID_PATH: Final = "/api/latter/camera_grid/{target_device}"
-API_CAMERA_AUDIO_STREAM_PATH: Final = "/api/latter/camera_audio/{target_device}"
+API_INTERCOM_WS_PATH: Final = "/api/latter/intercom/ws/{target_device}"
+API_INTERCOM_DOORBELL_TX_PATH: Final = "/api/latter/intercom/tx/{call_id}"
 
 # Feed refresh intervals
 FORECAST_REFRESH_INTERVAL_MINUTES: Final = 30

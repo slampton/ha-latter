@@ -335,7 +335,7 @@ async def test_chunked_catalogs_live_alignment_and_missing_entity_stability(
         for eid in cams:
             hass.states.async_set(eid, "idle", {"friendly_name": eid})
         global_cfg[CONF_CAMERA_ENTITIES] = cams
-        coord.invalidate_domains("cameras_catalog", "cameras_live")
+        coord.invalidate_domains("cameras_catalog", "intercom_call")
         _, cam_cat = coord.domain_cache.get_cameras_catalog_payload()
         assert len(cam_cat["frames"]) == (18 + CAMERAS_CHUNK_SIZE - 1) // CAMERAS_CHUNK_SIZE
         assert "/api/latter/camera_stream/" in json.loads(cam_cat["frames"][0])["d"]["camera_stream_url"]

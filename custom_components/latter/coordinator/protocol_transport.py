@@ -18,7 +18,6 @@ from homeassistant.helpers.event import async_call_later
 from homeassistant.util import dt as dt_util
 
 from ..const import DOMAIN
-from ..doorbell import async_reset_doorbell_session
 from ..feeds import async_fetch_calendar_window
 from ..http.signing import UrlSigner
 from ..hub_registry import peek_domain_data, resolve_entity_display_name
@@ -27,6 +26,7 @@ from ..identity import (
     esphome_service,
     resolve_esphome_noise_psk,
 )
+from ..intercom.call_hub import peek_call_hub
 from ..mdi_pack import (
     get_mdi_catalog,
     resolve_non_core_icon_bytecodes,
@@ -299,8 +299,12 @@ def collect_priority_domain_pairs(
             str(cache.get_home_hub_live_payload()[1].get("payload") or ""),
         ),
         (
-            "cameras_live",
-            str(cache.get_cameras_live_payload()[1].get("payload") or ""),
+            "intercom_call",
+            str(cache.get_intercom_call_payload()[1].get("payload") or ""),
+        ),
+        (
+            "intercom_peers",
+            str(cache.get_intercom_peers_payload()[1].get("payload") or ""),
         ),
         (
             "remote_live",
@@ -633,18 +637,13 @@ class CoordinatorTransport:
             self._coord.video_max_fps,
         )
 
-    def build_camera_audio_url(
-        self,
-        camera_entity_id: str | None = None,
-        nr_level: str | None = None,
-        fmt: str = "flac",
-    ) -> str:
-        return self.url_signer.build_camera_audio_url(
-            self._coord.device_slug,
-            (camera_entity_id or self._coord.prefs.camera_entity or "").strip(),
-            nr_level or self._coord.intercom.doorbell_noise_reduction,
-            fmt,
+    def build_intercom_ws_url(self, call_id: str) -> str:
+        return self.url_signer.build_intercom_ws_url(
+            self._coord.device_slug, call_id
         )
+
+    def build_intercom_doorbell_tx_url(self, call_id: str) -> str:
+        return self.url_signer.build_intercom_doorbell_tx_url(call_id)
 
     def build_proxy_art_url(self, cache_bust: str) -> str:
         width, height = self._coord.art_dimensions
@@ -738,11 +737,14 @@ class CoordinatorTransport:
         if self._unsub_reconnect_post_delay is not None:
             self._unsub_reconnect_post_delay()
             self._unsub_reconnect_post_delay = None
-        if self._coord.intercom.doorbell_talk_state != "idle":
-            self._coord.create_background_task(
-                async_reset_doorbell_session(self._coord.hass, self._coord),
-                f"latter_doorbell_reset_{self._coord.device_slug}",
-            )
+        hub = peek_call_hub(self._coord.hass, self._coord.site_id)
+        if hub is not None:
+            if hub.has_active_call(self._coord.subentry_id):
+                self._coord.create_background_task(
+                    hub.async_handle_device_disconnect(self._coord.subentry_id),
+                    f"latter_intercom_disc_{self._coord.device_slug}",
+                )
+            hub.invalidate_site_peers()
         self._coord.async_update_listeners()
 
     @callback
@@ -754,6 +756,8 @@ class CoordinatorTransport:
         self.clear_last_pushed_area_slots_sig()
         self.refresh_pin_session_key()
         self._coord.domain_cache.force_republish_all()
+        if (hub := peek_call_hub(self._coord.hass, self._coord.site_id)) is not None:
+            hub.invalidate_site_peers()
         self._coord.async_update_listeners()
 
     async def async_finish_reconnect_post_delay(self) -> None:
@@ -1064,6 +1068,19 @@ class CoordinatorTransport:
                     await self.async_push_device_prefs_or_patch(
                         svc, force_full=force_full_prefs
                     )
+                    ic_payload = str(
+                        self._coord.domain_cache.get_intercom_call_payload()[1].get(
+                            "payload"
+                        )
+                        or ""
+                    )
+                    if ic_payload:
+                        await async_push_domain_pairs(
+                            self._coord,
+                            svc,
+                            (("intercom_call", ic_payload),),
+                            self.last_pushed_proto,
+                        )
                     return
 
                 if not await self.async_push_device_prefs_or_patch(

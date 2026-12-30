@@ -6,6 +6,7 @@ import asyncio
 from datetime import timedelta
 import json
 from typing import Any
+from unittest.mock import patch
 
 from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.core import Event, State
@@ -29,14 +30,15 @@ from custom_components.latter.coordinator.runtime import (
 )
 from custom_components.latter.doorbell import (
     _async_boost_door_speaker_if_quiet,
-    _async_stop_local_speaker,
     _is_valid_ring_transition,
-    async_execute_doorbell_intercom,
+    async_schedule_door_speaker_restore,
+    async_speak_to_doorbell_speaker,
     bind_coordinator_doorbell_listener,
     resolve_doorbell_ring_entities,
     resolve_doorbell_targets,
 )
 from custom_components.latter.hub_registry import get_global_config
+from custom_components.latter.intercom import get_call_hub
 from custom_components.latter.remotes import (
     REM_VOL_HALF_STEP,
     REM_VOL_HAS_LEVEL,
@@ -237,13 +239,7 @@ async def test_doorbell_targets_ring_discovery_and_transition_validation(
 
 
 async def test_doorbell_speaker_helpers_and_volume_boost(hass: Any) -> None:
-    """Cover local speaker stop guards/errors and door speaker quiet-volume boost edge cases."""
-    # Empty local speaker returns immediately
-    await _async_stop_local_speaker(hass, "")
-
-    # Unregistered `media_player.media_stop` raises real ServiceNotFound, caught & logged cleanly
-    await _async_stop_local_speaker(hass, "media_player.desk_speaker")
-
+    """Cover door speaker quiet-volume boost edge cases."""
     vol_calls: list[dict[str, Any]] = []
     mock_service(
         hass,
@@ -277,9 +273,10 @@ async def test_doorbell_speaker_helpers_and_volume_boost(hass: Any) -> None:
 async def test_doorbell_intercom_talk_reply_restore_and_task_fallbacks(
     hass: Any, setup_latter_hub: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Cover doorbell camera index/toggle, listen errors, and talk restore."""
+    """Cover CallHub doorbell camera index/listen/upgrade, quick reply volume boost/restore, and disconnect cleanup."""
     entry, _sys_obj, coord = await setup_latter_hub(hass)
     try:
+        call_hub = get_call_hub(hass)
         # Seed UniFi doorbell camera + sibling door speaker + second camera
         db_dev = register_device(
             hass,
@@ -318,69 +315,56 @@ async def test_doorbell_intercom_talk_reply_restore_and_task_fallbacks(
 
         # Non-visible explicit camera raises ServiceValidationError
         with pytest.raises(ServiceValidationError) as exc_cam:
-            await async_execute_doorbell_intercom(
-                hass, coord, action="listen_start", camera_entity="camera.hidden_cam"
+            await call_hub.async_start_doorbell_call(
+                coord,
+                camera_entity="camera.hidden_cam",
+                listen_only=True,
             )
         assert exc_cam.value.translation_domain == DOMAIN
         assert exc_cam.value.translation_key == "not_supported"
 
-        # `listen_start` with valid `camera_index`, `noise_reduction`, and invalid non-int index
-        info_idx = await async_execute_doorbell_intercom(
-            hass,
-            coord,
-            action="listen_start",
-            camera_index=1,
-            noise_reduction="strong",
-        )
-        assert info_idx["camera_entity"] == "camera.side_gate"
-        assert coord.intercom.active_carousel_camera == "camera.side_gate"
-        assert coord.intercom.doorbell_noise_reduction == "strong"
-        assert coord.intercom.doorbell_talk_state == "listening"
+        # Listen by camera_index -> active listen_only call, then instant upgrade to 2-way
+        async def _idle_rx(self_b: Any, _cmd: Any) -> None:
+            await self_b._stop_event.wait()
 
-        bad_index: Any = "not_a_number"
-        info_bad = await async_execute_doorbell_intercom(
-            hass, coord, action="listen_stop", camera_index=bad_index
-        )
-        assert info_bad["camera_entity"] == "camera.side_gate"
-        assert coord.intercom.doorbell_talk_state == "idle"
-
-        # `listen_start` -> `listen_stop` with explicit camera_entity
-        await async_execute_doorbell_intercom(
-            hass, coord, action="listen_start", camera_entity="camera.front_door"
-        )
-        assert coord.intercom.doorbell_talk_state == "listening"
-        await async_execute_doorbell_intercom(hass, coord, action="listen_stop")
-        assert coord.intercom.doorbell_talk_state == "idle"
-
-        # `_async_start_camera_audio_listen` early return when no cameras configured
-        get_global_config(hass)[CONF_CAMERA_ENTITIES] = []
-        coord.intercom.active_carousel_camera = ""
-        await async_execute_doorbell_intercom(hass, coord, action="listen_start")
-        assert coord.intercom.doorbell_talk_state == "idle"
-
-        # Restore cameras and trigger `media_player.play_media` ServiceNotFound exception path
-        get_global_config(hass)[CONF_CAMERA_ENTITIES] = [
-            "camera.front_door",
-            "camera.side_gate",
-        ]
-        play_calls: list[dict[str, Any]] = []
-        hass.services.async_remove("media_player", "play_media")
-        try:
-            await async_execute_doorbell_intercom(
-                hass, coord, action="listen_start", camera_entity="camera.front_door"
+        with (
+            patch(
+                "custom_components.latter.intercom.doorbell_bridge.DoorbellBridge._async_get_camera_stream_url",
+                return_value="rtsp://10.0.0.10/side",
+            ),
+            patch(
+                "custom_components.latter.intercom.doorbell_bridge.async_resolve_ffmpeg_binary",
+                return_value="/usr/bin/ffmpeg",
+            ),
+            patch(
+                "custom_components.latter.intercom.doorbell_bridge.DoorbellBridge._async_rx_loop",
+                new=_idle_rx,
+            ),
+        ):
+            info_idx = await call_hub.async_start_doorbell_call(
+                coord,
+                camera_index=1,
+                listen_only=True,
+                noise_reduction="strong",
             )
-            # Failed play_media rolls doorbell_talk_state back to idle instead of stranding listening ([A-18])
-            assert coord.intercom.doorbell_talk_state == "idle"
-        finally:
-            mock_service(
-                hass,
-                "media_player",
-                "play_media",
-                lambda call: play_calls.append(dict(call.data)),
-            )
+            assert info_idx["camera_entity"] == "camera.side_gate"
+            assert coord.intercom.active_carousel_camera == "camera.side_gate"
+            assert coord.intercom.doorbell_noise_reduction == "strong"
+            assert call_hub.build_device_call_view(coord).duplex == "listen"
 
-        # 3) Full talk lifecycle: quiet speaker boost, unifiprotect lead-in, re-entrant cancel,
-        # TTS announce failure, post-reply resume listen, post-reply idle, and non-talking abort.
+            info_up = await call_hub.async_start_doorbell_call(
+                coord,
+                camera_entity="camera.side_gate",
+                listen_only=False,
+                aec_available=True,
+            )
+            assert info_up["call_id"] == info_idx["call_id"]
+            assert call_hub.build_device_call_view(coord).duplex == "full"
+
+            await call_hub.async_hangup_call(coord)
+            assert call_hub.build_device_call_view(coord).state == "idle"
+
+        # Quick reply boosts quiet UniFi door speaker, sends `... ` lead-in TTS, and restores volume
         vol_calls: list[dict[str, Any]] = []
         tts_calls: list[dict[str, Any]] = []
         mock_service(
@@ -396,112 +380,27 @@ async def test_doorbell_intercom_talk_reply_restore_and_task_fallbacks(
             lambda call: tts_calls.append(dict(call.data)),
         )
 
-        orig_sleep = asyncio.sleep
-        reply_gate = asyncio.Event()
-
-        async def _gated_sleep(delay: float, result: Any = None) -> Any:
-            if delay >= 2.0:
-                await reply_gate.wait()
-                return result
-            return await orig_sleep(delay, result)
+        async def _fast_wait(_h: Any, _spk: str, _max_s: float) -> None:
+            return None
 
         with monkeypatch.context() as mp:
-            mp.setattr(doorbell_mod.asyncio, "sleep", _gated_sleep)
-
-            # Start listening cleanly with play_media restored, then talk while listening -> boosts door speaker, speaks with `... ` lead-in
-            await async_execute_doorbell_intercom(
-                hass, coord, action="listen_start", camera_entity="camera.front_door"
-            )
-            assert coord.intercom.doorbell_talk_state == "listening"
-            await async_execute_doorbell_intercom(
+            mp.setattr(doorbell_mod, "_async_wait_door_speaker_done", _fast_wait)
+            prev_vol = await async_speak_to_doorbell_speaker(
                 hass,
-                coord,
-                action="talk_message",
-                camera_entity="camera.front_door",
-                message="Coming now",
+                "media_player.front_door_spk",
+                "Coming now",
+                tts_lead_in=True,
             )
-            assert coord.intercom.doorbell_talk_state == "talking"
-            assert coord.intercom.doorbell_reply_resume_listen is True
+            assert prev_vol == pytest.approx(0.12)
             assert vol_calls == [
                 {"entity_id": "media_player.front_door_spk", "volume_level": 0.80}
             ]
-            assert len(tts_calls) == 1
             assert tts_calls[0]["message"] == "... Coming now"
-            assert tts_calls[0]["media_player_entity_id"] == ["media_player.front_door_spk"]
-
-            first_task = coord.intercom.doorbell_reply_task
-            assert first_task is not None
-            await orig_sleep(0)
-            assert not first_task.done()
-
-            # Re-entrant quick_reply while first task is pending + failing TTS announce
-            def _fail_tts(_call: Any) -> None:
-                raise HomeAssistantError("TTS backend unavailable")
-
-            mock_service(hass, "tts", "speak", _fail_tts)
-            await async_execute_doorbell_intercom(
-                hass,
-                coord,
-                action="quick_reply",
-                camera_entity="camera.front_door",
-                message="",
+            async_schedule_door_speaker_restore(
+                hass, coord, "media_player.front_door_spk", "Coming now", prev_vol
             )
-            await orig_sleep(0)
-            assert first_task.cancelled()
-            assert coord.intercom.doorbell_reply_resume_listen is True
-
-            # Release gate -> `_post_reply_restore` restores door speaker volume (0.12) & resumes listen_start
-            second_task = coord.intercom.doorbell_reply_task
-            assert second_task is not None
-            reply_gate.set()
-            await second_task
-            assert coord.intercom.doorbell_talk_state == "listening"
-            assert coord.intercom.doorbell_saved_speaker_vol is None
+            await hass.async_block_till_done()
             assert {"entity_id": "media_player.front_door_spk", "volume_level": 0.12} in vol_calls
-            assert len(play_calls) >= 1
-
-            # Stop listening, then talk while idle -> `_post_reply_restore` returns to idle
-            await async_execute_doorbell_intercom(hass, coord, action="listen_stop")
-            assert coord.intercom.doorbell_talk_state == "idle"
-            mock_service(
-                hass,
-                "tts",
-                "speak",
-                lambda call: tts_calls.append(dict(call.data)),
-            )
-            await async_execute_doorbell_intercom(
-                hass,
-                coord,
-                action="talk_message",
-                camera_entity="camera.front_door",
-                message="Thank you",
-            )
-            idle_restore_task = coord.intercom.doorbell_reply_task
-            assert idle_restore_task is not None
-            await idle_restore_task
-            assert coord.intercom.doorbell_talk_state == "idle"
-
-            # `_post_reply_restore` exits early when talk_state changed away from "talking"
-            reply_gate.clear()
-            await async_execute_doorbell_intercom(
-                hass,
-                coord,
-                action="talk_message",
-                camera_entity="camera.front_door",
-                message="Hold on",
-            )
-            abort_task = coord.intercom.doorbell_reply_task
-            assert abort_task is not None
-            await orig_sleep(0)
-            coord.intercom.doorbell_talk_state = "idle"
-            reply_gate.set()
-            await abort_task
-            assert coord.intercom.doorbell_talk_state == "idle"
-            assert coord.intercom.doorbell_saved_speaker_vol == ("media_player.front_door_spk", 0.12)
-            vol_calls.clear()
-            await doorbell_mod.async_reset_doorbell_session(hass, coord)
-            assert coord.intercom.doorbell_saved_speaker_vol is None
-            assert vol_calls == [{"entity_id": "media_player.front_door_spk", "volume_level": 0.12}]
     finally:
         assert await hass.config_entries.async_unload(entry.entry_id) is True
 

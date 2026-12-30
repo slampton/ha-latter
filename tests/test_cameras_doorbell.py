@@ -314,7 +314,7 @@ async def test_stage2_manifest_video_caps_studio_and_http_streaming(
             camera_entity="camera.front_door",
         )
         assert coord.intercom.alert_camera_entity == "camera.front_door"
-        coord.invalidate_domains("cameras_catalog", "cameras_live")
+        coord.invalidate_domains("cameras_catalog", "intercom_call")
 
         _cam_st, cam_attrs = coord.domain_cache.get_cameras_catalog_payload()
         cam_d = json.loads(cam_attrs["frames"][0])["d"]

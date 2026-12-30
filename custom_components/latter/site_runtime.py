@@ -70,6 +70,7 @@ class SiteRuntime:
     )
     inflight_lyrics: dict[str, Any] = field(default_factory=dict)
     audit_store: Any = None
+    call_hub: Any = None
 
     def reset(self) -> None:
         """Clear transient caches, in-flight tasks, and counters on unload/HA stop."""

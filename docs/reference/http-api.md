@@ -1,6 +1,6 @@
 # HTTP API Reference
 
-Latter registers **7 local-only `HomeAssistantView` endpoints** under `/api/latter/` ([`http/`](../../custom_components/latter/http/), [`cameras/`](../../custom_components/latter/cameras/), [`wallpapers/`](../../custom_components/latter/wallpapers/)).
+Latter registers **8 local-only `HomeAssistantView` endpoints** under `/api/latter/` ([`http/`](../../custom_components/latter/http/), [`cameras/`](../../custom_components/latter/cameras/), [`intercom/`](../../custom_components/latter/intercom/), [`wallpapers/`](../../custom_components/latter/wallpapers/)).
 
 Device media, MJPEG stream, and audio endpoints allow an ESP32 on the local LAN to fetch baseline JPEGs, live MJPEG frames, and camera audio streams without carrying a long-lived Home Assistant bearer token; Studio multipart photo uploads use Home Assistant's authenticated administrator session. Every endpoint operates **100% locally on your LAN (Zero-WAN)** with private/loopback/link-local client IP enforcement.
 
@@ -17,7 +17,8 @@ Latter stores a 256-bit HMAC root secret in `.storage/latter.site` (rotatable an
 | **Camera snapshot** (device & Studio preview) | Day-bucketed / `600 s` Studio HMAC | 48 h device / 10 min Studio | `camera:<entity_id>\|<w>\|<h>\|<shape>` or `camera_allow:<allowlist_hash>\|<w>\|<h>\|<shape>` |
 | **Camera live MJPEG stream** (single) | Day-bucketed HMAC | 48 h | `camera_stream:<allowlist_hash>\|<max_w>\|<max_h>\|<max_fps>` |
 | **Camera live MJPEG grid** (2×2 & `single_frame=1`) | Day-bucketed HMAC | 48 h | `camera_stream:<allowlist_hash>\|<max_w>\|<max_h>\|<max_fps>` |
-| **Doorbell camera audio** | Exact-expiry HMAC | 10 minutes | `camera_audio:<entity_id>\|<nr>\|<fmt>` |
+| **Intercom / doorbell two-way WebSocket** | Exact-expiry HMAC (`"privacy"` subkey) | 10 minutes | `intercom_ws:<call_id>` |
+| **Doorbell live TX WAV stream** | Exact-expiry HMAC (`"privacy"` subkey) | 10 minutes | `intercom_tx:<call_id>` |
 | **Studio photo upload** | HA Admin `Bearer` | Current admin session | `requires_auth = True` + `hass_user.is_admin` |
 
 Day-bucketed signatures stay identical throughout a UTC day so Protocol v1 content hashes remain stable and devices avoid redundant image downloads. LAN IPv4 addresses are resolved asynchronously via `homeassistant.components.network.async_get_source_ip` (zero blocking sockets on the event loop) so ESP32 clients never hit `.local` mDNS names.
@@ -60,9 +61,13 @@ Streams live baseline-JPEG frames (`multipart/x-mixed-replace`) for a single con
 Streams a server-composited `2×2` baseline-JPEG quad view (`multipart/x-mixed-replace`) across up to 4 configured cameras for the on-device **Cameras → Grid** tab, or returns a single composited `image/jpeg` when `single_frame=1` is passed (used in `Snapshots` mode).
 - **Query params:** `sig` (**required**, binding the Device's `camera_stream:` allowlist hash and video caps), `cameras` (comma-separated `camera.*` entities, validated against the allowlist), `w`, `h`, `fps`, `fit` (`contain` \| `fill`), optional `single_frame` (`1` \| `true`).
 
-### 7. `GET /api/latter/camera_audio/{target_device}` *(experimental)*
-Streams a camera's RTSP/HTTP audio through `ffmpeg` (`-protocol_whitelist`, `-t 120`, `-rw_timeout 5000000`) at the device manifest's sample rate (`48 kHz` mono FLAC/WAV on current boards), managed per-`hass` by `CameraAudioStreamManager` (`cameras/audio_streams.py`, at most 2 concurrent streams system-wide; `429` when full; reaped cleanly on `listen_stop`, disconnect, unload, and `EVENT_HOMEASSISTANT_STOP`).
-- **Query params:** `sig` (**required**, binding `entity_id`, `nr`, `fmt`), `entity_id`, `nr` (`strong` \| `light` \| `off`), `fmt` (`flac` \| `wav`).
+### 7. `GET /api/latter/intercom/ws/{target_device}`
+Full-duplex binary PCM16 WebSocket endpoint (`16 kHz` mono, `20 ms` = `640 B` PCM + `8 B` header = `648 B`/frame) managed per-Site by `CallHub` (`intercom/call_hub.py`, at most `4` concurrent calls, `30 s` ring timeout, `300 s` max call duration, zero Python DSP on Device-to-Device calls, bounded drop-oldest frame queues). Serves both Device ↔ Device / Area hunt-group Intercom and live 2-way / listen-only Doorbell calls.
+- **Query params:** `call_id` (**required**), `sig` (**required**, binding `intercom_ws:<call_id>` under the Device's `"privacy"` HKDF subkey).
+
+### 8. `GET /api/latter/intercom/tx/{call_id}`
+Serves an unbounded streaming `16 kHz` mono PCM16 RIFF/WAVE (`audio/wav`) uplink feed from an active `DoorbellBridge` (`intercom/doorbell_bridge.py`) to either Home Assistant's `go2rtc` RTSP/ONVIF backchannel or a doorbell `media_player` talkback speaker (with automatic silence keepalive when muted/idle and single-consumer generation superseding). Returns uniform `403 Forbidden` when `call_id` is inactive or `sig` is invalid to prevent LAN call-ID enumeration.
+- **Query params:** `sig` (**required**, binding `intercom_tx:<call_id>` under the calling Device's `"privacy"` HKDF subkey).
 
 ### Studio Static Mount
 Latter Studio serves its content-hashed admin `panel_custom` bundle (`latter-studio.js` + lazy `latter-studio-mdi.js` + precompressed `.gz`/`.br` siblings) from a versioned static mount (`/latter_ui_<ver>`). Aside from `POST /api/latter/wallpaper/upload`, Studio communicates exclusively over admin-gated WebSocket commands (`latter/system/*` and `latter/device/*`, version-locked via `STUDIO_REV` in `const.py` / `studio_contract.json`). Integration brand icons live in `custom_components/latter/brand/` and are served natively by Home Assistant.

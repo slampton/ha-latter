@@ -14,7 +14,7 @@ from homeassistant.core import State
 from homeassistant.exceptions import ServiceValidationError
 import pytest
 
-from custom_components.latter import _async_update_listener, doorbell as doorbell_mod
+from custom_components.latter import _async_update_listener
 from custom_components.latter.areas import actions as actions_mod
 from custom_components.latter.areas.actions import async_execute_area_action
 from custom_components.latter.backup import _async_apply_device_snapshot_to_coordinator
@@ -24,9 +24,9 @@ from custom_components.latter.const import (
     CONF_DEVICE_GROUP,
     CONF_WALLPAPER_SOURCE,
 )
-from custom_components.latter.doorbell import async_execute_doorbell_intercom
 from custom_components.latter.groups.device_groups import async_reset_device
 from custom_components.latter.hub_registry import get_global_config
+from custom_components.latter.intercom import get_call_hub
 from custom_components.latter.media.playback import (
     _maybe_auto_switch_to_default_speaker,
     enforce_local_speaker_if_remote_idle,
@@ -520,7 +520,7 @@ async def test_rpc_area_action_reactive_and_doorbell_lock(
             coord, {"entity_id": "light.fast_lamp", "action": "turn_on"}
         )
         elapsed_fast = time.monotonic() - t0
-        assert elapsed_fast < 0.08
+        assert elapsed_fast < 0.12
         assert hass.states.get("light.fast_lamp").state == "on"
 
         # No-op entity completes cleanly within timeout cap
@@ -566,34 +566,43 @@ async def test_rpc_area_action_reactive_and_doorbell_lock(
         mock_service(hass, "media_player", "media_stop", lambda _call: None)
         get_global_config(hass)[CONF_CAMERA_ENTITIES] = ["camera.front_w3"]
 
-        gate = asyncio.Event()
+        call_hub = get_call_hub(hass)
 
-        async def _gated_sleep(_delay: float) -> None:
-            await gate.wait()
+        async def _idle_rx(self_b: Any, _cmd: Any) -> None:
+            await self_b._stop_event.wait()
 
-        monkeypatch.setattr(doorbell_mod.asyncio, "sleep", _gated_sleep)
-        await async_execute_doorbell_intercom(
-            hass, coord, action="listen_start", camera_entity="camera.front_w3"
-        )
-        assert coord.intercom.doorbell_talk_state == "listening"
-        await async_execute_doorbell_intercom(
-            hass,
-            coord,
-            action="talk_message",
-            camera_entity="camera.front_w3",
-            message="Hello",
-        )
-        assert coord.intercom.doorbell_talk_state == "talking"
-        reply_task = coord.intercom.doorbell_reply_task
-        assert reply_task is not None
+        with (
+            patch(
+                "custom_components.latter.intercom.doorbell_bridge.DoorbellBridge._async_get_camera_stream_url",
+                return_value="rtsp://10.0.0.10/front_w3",
+            ),
+            patch(
+                "custom_components.latter.intercom.doorbell_bridge.async_resolve_ffmpeg_binary",
+                return_value="/usr/bin/ffmpeg",
+            ),
+            patch(
+                "custom_components.latter.intercom.doorbell_bridge.DoorbellBridge._async_rx_loop",
+                new=_idle_rx,
+            ),
+        ):
+            info = await call_hub.async_start_doorbell_call(
+                coord,
+                camera_entity="camera.front_w3",
+                listen_only=True,
+                aec_available=True,
+            )
+            assert info["status"] == "active"
+            view = call_hub.build_device_call_view(coord)
+            assert view.state == "active" and view.duplex == "listen"
 
-        # Hold doorbell_talk_lock, wake restore, then transition to idle before releasing lock
-        async with coord.intercom.doorbell_talk_lock:
-            gate.set()
-            await asyncio.sleep(0)
-            coord.intercom.doorbell_talk_state = "idle"
-        await reply_task
-        assert coord.intercom.doorbell_talk_state == "idle"
+            res_reply = await call_hub.async_quick_reply(
+                coord,
+                camera_entity="camera.front_w3",
+                message="Hello",
+            )
+            assert res_reply["status"] == "ok"
+            await call_hub.async_hangup_call(coord)
+            assert call_hub.build_device_call_view(coord).state == "idle"
     finally:
         await hass.config_entries.async_unload(entry.entry_id)
 

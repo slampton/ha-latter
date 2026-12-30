@@ -19,7 +19,6 @@ from homeassistant.helpers.network import NoURLAvailableError, get_url
 from ..const import (
     DAY_NIGHT_SKY_NATIVE_URL,
     DAY_NIGHT_SKY_PRESET_ID,
-    normalize_noise_reduction,
 )
 from ..hub_registry import get_domain_data, peek_domain_data
 from ..site_runtime import peek_site_runtime
@@ -38,7 +37,8 @@ _PRIVACY_RESOURCE_PREFIXES: Final[tuple[str, ...]] = (
     "camera:",
     "camera_allow:",
     "camera_stream:",
-    "camera_audio:",
+    "intercom_ws:",
+    "intercom_tx:",
 )
 
 
@@ -336,27 +336,41 @@ class UrlSigner:
         )
         return f"{base_url}/api/latter/camera_stream/{quote(device_slug, safe='._-')}?sig={sig}"
 
-    def build_camera_audio_url(
+    def build_intercom_ws_url(
         self,
         device_slug: str,
-        camera_entity_id: str | None,
-        nr_level: str,
-        fmt: str = "flac",
+        call_id: str,
     ) -> str:
-        """Build the on-demand LAN HTTP camera audio stream URL signing `camera_audio:<entity>|<nr>|<fmt>`."""
-        cam_ent = (camera_entity_id or "").strip()
-        if not cam_ent:
+        """Build the on-demand LAN WebSocket URL signing `intercom_ws:<call_id>`."""
+        clean_id = (call_id or "").strip()
+        if not clean_id:
             return ""
-        nr_norm = normalize_noise_reduction(nr_level)
-        fmt_norm = "wav" if str(fmt or "").strip().lower() == "wav" else "flac"
         base_url = self.get_lan_base_url()
-        sig = self.sign_on_demand_resource(
-            f"camera_audio:{cam_ent}|{nr_norm}|{fmt_norm}"
-        )
+        if base_url.startswith("https://"):
+            ws_base = "wss://" + base_url[len("https://") :]
+        elif base_url.startswith("http://"):
+            ws_base = "ws://" + base_url[len("http://") :]
+        else:
+            ws_base = f"ws://{base_url}"
+        sig = self.sign_on_demand_resource(f"intercom_ws:{clean_id}")
         return (
-            f"{base_url}/api/latter/camera_audio/{quote(device_slug, safe='._-')}"
-            f"?entity_id={quote(cam_ent, safe='._-')}&nr={quote(nr_norm, safe='._-')}"
-            f"&fmt={quote(fmt_norm, safe='._-')}&v={int(time.time())}&sig={sig}"
+            f"{ws_base}/api/latter/intercom/ws/{quote(device_slug, safe='._-')}"
+            f"?call_id={quote(clean_id, safe='._-')}&sig={sig}"
+        )
+
+    def build_intercom_doorbell_tx_url(
+        self,
+        call_id: str,
+    ) -> str:
+        """Build the on-demand LAN streaming WAV URL signing `intercom_tx:<call_id>`."""
+        clean_id = (call_id or "").strip()
+        if not clean_id:
+            return ""
+        base_url = self.get_lan_base_url()
+        sig = self.sign_on_demand_resource(f"intercom_tx:{clean_id}")
+        return (
+            f"{base_url}/api/latter/intercom/tx/{quote(clean_id, safe='._-')}"
+            f"?sig={sig}"
         )
 
     def build_wallpaper_url(

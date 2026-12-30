@@ -1845,7 +1845,7 @@
     "ma_link_matched": true,
     "ma_link_source": "",
     "proto_caps": 63,
-    "proto_rev": 1,
+    "proto_rev": 2,
     "resolved_ma_player": "",
     "screensaver_active": false,
     "stopwatch_elapsed_sec": 0,
@@ -1941,7 +1941,7 @@
     "step": 5,
     "unit": "%"
   },
-  "studio_rev": 91,
+  "studio_rev": 92,
   "subentry_id": "sub_pocket",
   "subscribed_resources": [
     "system",
@@ -5787,9 +5787,9 @@
       "degraded": [],
       "runtime_errors": {}
     },
-    "min_protocol_rev": 1,
-    "studio_rev": 91,
-    "supported_protocol_rev": 1
+    "min_protocol_rev": 2,
+    "studio_rev": 92,
+    "supported_protocol_rev": 2
   },
   "title": "Pocket Assistant",
   "type": "state",
