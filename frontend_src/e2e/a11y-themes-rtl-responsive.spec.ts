@@ -9,6 +9,8 @@ import {
   expectZeroAxeViolations,
   expectZeroHorizontalOverflow,
   mountStudio,
+  navigateStudio,
+  waitForStudioViewReady,
 } from "./studio-harness.js";
 
 type AuditRoute = { label: string; path: string; openDrawers?: boolean };
@@ -91,11 +93,7 @@ async function mountAndAuditRoutes(
   }
 
   for (const route of routes) {
-    await page.evaluate((nextPath) => {
-      window.history.pushState(null, "", nextPath);
-      window.dispatchEvent(new Event("location-changed"));
-    }, route.path);
-    await page.waitForTimeout(30);
+    await navigateStudio(page, route.path);
 
     if (route.openDrawers) {
       for (let i = 0; i < 50; i += 1) {
@@ -130,11 +128,7 @@ test.describe("WCAG 2.2 AA axe-core, Light/Dark Themes, Mobile 360x800 & RTL E2E
       await mountAndAuditRoutes(page, darkMode, themeLabel, DEVICE_ROUTES);
 
       const gotoRoute = async (nextPath: string): Promise<void> => {
-        await page.evaluate((p) => {
-          window.history.pushState(null, "", p);
-          window.dispatchEvent(new Event("location-changed"));
-        }, nextPath);
-        await page.waitForTimeout(30);
+        await navigateStudio(page, nextPath);
       };
 
       // 1. Clock/Time appConfigModal over device-interface-view (`C4` duplicate-ID + contrast check)
@@ -407,11 +401,7 @@ test.describe("WCAG 2.2 AA axe-core, Light/Dark Themes, Mobile 360x800 & RTL E2E
       "/latter/devices/sub_desk/overview",
       "/latter/devices/sub_desk/display",
     ]) {
-      await page.evaluate((p) => {
-        window.history.pushState(null, "", p);
-        window.dispatchEvent(new Event("location-changed"));
-      }, reflowPath);
-      await page.waitForTimeout(25);
+      await navigateStudio(page, reflowPath);
       await expectZeroHorizontalOverflow(page, `400% zoom 320x256 :: ${reflowPath}`);
     }
   });
@@ -444,6 +434,8 @@ test.describe("WCAG 2.2 AA axe-core, Light/Dark Themes, Mobile 360x800 & RTL E2E
     });
 
     // Verify visible borders on `.alert-warning` and `.chip` in forced-colors mode (`M9`)
+    await expect(page.locator(".alert-warning").first()).toBeVisible();
+    await expect(page.locator(".chip").first()).toBeVisible();
     const borderMetrics = await page.evaluate(() => {
       const sr = document.querySelector("latter-studio")!.shadowRoot!;
       const readBorder = (sel: string) => {
@@ -479,10 +471,7 @@ test.describe("WCAG 2.2 AA axe-core, Light/Dark Themes, Mobile 360x800 & RTL E2E
     expect(navBadgeBorder?.width ?? 0).toBeGreaterThanOrEqual(1);
 
     // Check `.pinned-grid-tile.tile-inverted` border inside Pinned Grid modal
-    await page.evaluate(() => {
-      window.history.pushState(null, "", "/latter/devices/sub_desk/interface");
-      window.dispatchEvent(new Event("location-changed"));
-    });
+    await navigateStudio(page, "/latter/devices/sub_desk/interface");
     await page
       .locator("#dock-shortcuts-container .dock-row")
       .filter({ hasText: "Pinned" })
@@ -500,10 +489,7 @@ test.describe("WCAG 2.2 AA axe-core, Light/Dark Themes, Mobile 360x800 & RTL E2E
     expect(tileBorder?.width ?? 0).toBeGreaterThanOrEqual(1);
     await page.locator("#latter-app-config-modal").getByRole("button", { name: "Done" }).click();
 
-    await page.evaluate(() => {
-      window.history.pushState(null, "", "/latter/devices/sub_desk/system");
-      window.dispatchEvent(new Event("location-changed"));
-    });
+    await navigateStudio(page, "/latter/devices/sub_desk/system");
 
     // Click and Tab through form controls to trigger :focus-visible in Chromium forced-colors mode
     const pinPolicy = page.locator("#cfg-security_pin_policy");
@@ -527,10 +513,7 @@ test.describe("WCAG 2.2 AA axe-core, Light/Dark Themes, Mobile 360x800 & RTL E2E
     expect(focusedStyle!.outlineWidth).toBeGreaterThanOrEqual(2);
 
     // Also verify text/password input focus-visible ring explicitly on System -> Tools
-    await page.evaluate(() => {
-      window.history.pushState(null, "", "/latter/system/tools");
-      window.dispatchEvent(new Event("location-changed"));
-    });
+    await navigateStudio(page, "/latter/system/tools");
     const sysPin = page.locator("#sys-security-pin-input");
     await expect(sysPin).toBeVisible();
     await page.locator("#card-perimeter-security").locator("select, button, input").first().focus();
@@ -591,11 +574,7 @@ test.describe("WCAG 2.2 AA axe-core, Light/Dark Themes, Mobile 360x800 & RTL E2E
       "/latter/devices/sub_desk/audio",
       "/latter/devices/sub_desk/system",
     ]) {
-      await page.evaluate((p) => {
-        window.history.pushState(null, "", p);
-        window.dispatchEvent(new Event("location-changed"));
-      }, mobilePath);
-      await page.waitForTimeout(25);
+      await navigateStudio(page, mobilePath);
       await expectZeroHorizontalOverflow(page, `Mobile 360x800 :: ${mobilePath}`);
     }
   });
@@ -630,18 +609,14 @@ test.describe("WCAG 2.2 AA axe-core, Light/Dark Themes, Mobile 360x800 & RTL E2E
       "/latter/devices/sub_desk/audio",
       "/latter/devices/sub_desk/system",
     ]) {
-      await page.evaluate((p) => {
-        window.history.pushState(null, "", p);
-        window.dispatchEvent(new Event("location-changed"));
-      }, rtlPath);
-      await page.waitForTimeout(25);
+      await navigateStudio(page, rtlPath);
       await expectZeroHorizontalOverflow(page, `RTL 1440x900 :: ${rtlPath}`);
     }
     await expectZeroAxeViolations(page, "RTL Dark :: Device Interface");
 
     // Resize to Mobile 360x800 in RTL and verify zero horizontal overflow
     await page.setViewportSize({ width: 360, height: 800 });
-    await page.waitForTimeout(25);
+    await waitForStudioViewReady(page);
     await expectZeroHorizontalOverflow(page, "RTL 360x800 :: Device Interface");
   });
 
@@ -658,10 +633,7 @@ test.describe("WCAG 2.2 AA axe-core, Light/Dark Themes, Mobile 360x800 & RTL E2E
     await expectZeroAxeViolations(page, "Phase 6 :: Lazy <latter-system-presence-view>");
 
     // 2. Navigate to Device Interface -> encapsulated <latter-sortable-list> + lazy <latter-pinned-grid-editor>
-    await page.evaluate(() => {
-      window.history.pushState(null, "", "/latter/devices/sub_desk/interface");
-      window.dispatchEvent(new Event("location-changed"));
-    });
+    await navigateStudio(page, "/latter/devices/sub_desk/interface");
     await expect(page.locator("latter-sortable-list").first()).toBeVisible();
     const hasSortableShadow = await page
       .locator("latter-sortable-list")
@@ -713,10 +685,7 @@ test.describe("WCAG 2.2 AA axe-core, Light/Dark Themes, Mobile 360x800 & RTL E2E
       )
       .toBe(true);
 
-    await page.evaluate(() => {
-      window.history.pushState(null, "", "/latter/devices/sub_desk/display");
-      window.dispatchEvent(new Event("location-changed"));
-    });
+    await navigateStudio(page, "/latter/devices/sub_desk/display");
     await expect(page.locator("#cfg-glass_style")).toBeDisabled();
     await expectZeroAxeViolations(page, "Phase 6 :: Viewer RBAC & Multi-site");
   });

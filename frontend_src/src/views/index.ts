@@ -113,7 +113,9 @@ function renderLazyView(key: LazyViewKey, store: StudioStore): TemplateResult {
       </div>
     </div>`;
   }
-  return html`<div class="loading-state" role="status">${store.t("shell.loading_view")}</div>`;
+  return html`<div class="loading-state" role="status" data-lazy-view-loading="1">
+    ${store.t("shell.loading_view")}
+  </div>`;
 }
 
 export function renderActiveView(store: StudioStore): TemplateResult {

@@ -749,7 +749,7 @@ export async function mountStudio(
   });
 
   await page.goto(`http://studio.local${initialPath}`);
-  await page.locator("latter-studio #studio-root:not(.is-loading)").waitFor({ state: "visible" });
+  await waitForStudioViewReady(page);
 
   return {
     hub,
@@ -762,6 +762,42 @@ export async function mountStudio(
       }, payload);
     },
   };
+}
+
+/** Wait deterministically for `<latter-studio>`, active device hydration, and any lazy view/island chunk. */
+export async function waitForStudioViewReady(page: Page): Promise<void> {
+  await page.locator("latter-studio #studio-root:not(.is-loading)").waitFor({ state: "visible" });
+  await page.evaluate(async () => {
+    const el = document.querySelector("latter-studio") as {
+      updateComplete?: Promise<unknown>;
+    } | null;
+    if (el?.updateComplete) await el.updateComplete;
+  });
+  await expect(
+    page.locator(
+      "latter-studio #studio-loading, latter-studio #studio-device-loading, latter-studio [data-lazy-view-loading]",
+    ),
+  ).toHaveCount(0);
+  await page.evaluate(async () => {
+    const el = document.querySelector("latter-studio") as {
+      updateComplete?: Promise<unknown>;
+      shadowRoot?: ShadowRoot | null;
+    } | null;
+    if (el?.updateComplete) await el.updateComplete;
+    const presenceIsland = el?.shadowRoot?.querySelector("latter-system-presence-view") as {
+      updateComplete?: Promise<unknown>;
+    } | null;
+    if (presenceIsland?.updateComplete) await presenceIsland.updateComplete;
+  });
+}
+
+/** Navigate via HA's `location-changed` event and wait for the target lazy view chunk to finish rendering. */
+export async function navigateStudio(page: Page, nextPath: string): Promise<void> {
+  await page.evaluate((p) => {
+    window.history.pushState(null, "", p);
+    window.dispatchEvent(new Event("location-changed"));
+  }, nextPath);
+  await waitForStudioViewReady(page);
 }
 
 export async function expectZeroAxeViolations(page: Page, contextLabel: string): Promise<void> {
