@@ -10,7 +10,7 @@ This guide takes one Device from the box to fully working in about 20 minutes—
 - **2.4 GHz Wi-Fi.** Neither the ESP32-S3 nor the ESP32-C6 co-processor on the P4 boards joins 5 GHz networks.
 - **Optional:** [Music Assistant](https://music-assistant.io) for library browsing and queue transfer, and one ESPHome Bluetooth proxy per Area for roaming presence.
 
-> **Standalone BLE presence (no display yet)?** Skip Steps 1–2, install Latter in Step 3, then go to **Settings → Devices & Services → Add Integration → Latter** and leave **Initial ESPHome Device (optional)** blank. Click **Configure** to open **Latter Studio**, where you can adopt phones/tags under **Devices → Discovered** and tune **System → BLE & Area presence**. → [Existing ESPHome devices](existing-esphome.md)
+> **Standalone BLE presence (no display yet)?** Skip Steps 1–2, install Latter in Step 3, then go to **Settings → Devices & Services → Add Integration → Latter** and leave **Initial ESPHome Device (optional)** blank. Click **Configure** to open **Latter Studio**, where you can adopt phones/tags under **Devices → Discovered** and tune **System → Areas & presence**. → [Existing ESPHome devices](existing-esphome.md)
 
 ---
 
@@ -70,13 +70,13 @@ Every change reaches online Devices within a second or two—nothing needs to be
 
 ## 7. Optional: Calibrate BLE Area Presence
 
-With **Track the Area with BLE Proxies** enabled and one Area-assigned ESPHome Bluetooth proxy per Area, Latter provisions a unique per-Device 128-bit BLE UUID derived from your System's private CSPRNG secret and enables the Device's beacon automatically (`device_prefs.ble_beacon_enabled`). Open **System → BLE & Area presence** in Studio, keep **Live stream on** active, walk between Areas, and click **Calibrate Area** anywhere a neighboring proxy wins or in proxy-less interior Areas. → [Presence guide](presence.md)
+With **Track the Area with BLE Proxies** enabled and one Area-assigned ESPHome Bluetooth proxy per Area, Latter provisions a unique per-Device 128-bit BLE UUID derived from your System's private CSPRNG secret and enables the Device's beacon automatically (`device_prefs.ble_beacon_enabled`). Open **System → Areas & presence** in Studio, keep **Live stream on** active, walk between Areas, and click **Calibrate Area** anywhere a neighboring proxy wins or in proxy-less interior Areas. → [Presence guide](presence.md)
 
 ---
 
 ## Performance & System Requirements
 
-`ha-latter` is local-push (`iot_class: local_push`) with zero polling loops, zero 1 Hz background timers (`sensor.<slug>_timer_ends` uses `TIMESTAMP`), targeted O(1) Bluetooth matchers (unrelated neighborhood BLE traffic never enters Python), `_unrecorded_attributes` on volatile presence fields, 45 s debounced `.storage` writes, bounded image/camera concurrency, and a ~160 KB Brotli Latter Studio UI with hash-gated WebSocket updates.
+`ha-latter` is local-push (`iot_class: local_push`) with zero polling loops, zero 1 Hz background timers (`sensor.<slug>_timer_ends` uses `TIMESTAMP`), targeted O(1) Bluetooth matchers (unrelated neighborhood BLE traffic never enters Python), `_unrecorded_attributes` on volatile presence fields, 45 s debounced `.storage` writes, bounded image/camera concurrency, and a code-split ~116 KB initial Brotli Latter Studio UI with resource-scoped WebSocket updates.
 
 | Tier | Target Hardware | Recommended Scale | Camera Streaming Guidance |
 | :--- | :--- | :--- | :--- |

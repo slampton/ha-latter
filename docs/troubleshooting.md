@@ -50,11 +50,11 @@ Latter serves images from Home Assistant's numeric LAN IP, because ESP32 firmwar
 - **Proxies lack an Area.** Every Bluetooth proxy must be assigned to an Area in Home Assistant. Home Assistant raises a repair issue, **"No Area-assigned Bluetooth proxies found"**, when Latter can't map any scanner to an area.
 - **Bluetooth area tracking is off.** Check that **Track the Area with BLE Proxies** is enabled in **Studio → Devices → your device → Presence → Track the Area with BLE Proxies** (or via **Reconfigure or Replace Hardware** under **Settings → Devices & Services → Latter**).
 - **The device's beacon is paused on battery.** On battery boards, check **BLE Beacon Mode** under **Studio → Devices → your device → Presence** (*Handheld Only* pauses advertising when the screen turns off on battery; choose *Handheld + Screen Off* or *Always* to advertise while the screen is off, and check **BLE radio** inside **Studio → Devices → your device → System → Developer & telemetry**).
-- **Look at the live readings.** Open **Studio → System → BLE & Area Presence** and click **Live Stream On**. If an Area never shows a reading, its proxy isn't hearing the device.
+- **Look at the live readings.** Open **Studio → System → Areas & presence** and click **Live stream on**. If an Area never shows a reading, its proxy isn't hearing the device.
 
 **The device keeps choosing the neighboring area**
 
-Calibrate it. Stand in the Area that should win, open **Studio → System → BLE & Area presence → Walk-around BLE calibration**, and click **Calibrate Area**. → [Calibrating & capturing signatures](presence.md#calibrating--capturing-signatures)
+Calibrate it. Stand in the Area that should win, open **Studio → System → Areas & presence → Walk-around BLE calibration**, and click **Calibrate Area**. → [Calibrating & capturing signatures](presence.md#calibrating--capturing-signatures)
 
 **A phone isn't tracked**
 
@@ -95,9 +95,9 @@ The update didn't boot, so the device went back to the previous firmware. Check 
 
 **A repair or Studio banner says the device firmware is outdated**
 
-The device reported a `core_rev` older than `ha-latter`'s minimum firmware core revision. Existing controls continue running non-blockingly, and the warning repair and Studio badge clear automatically as soon as you update the device firmware in ESPHome or via **Project Firmware** OTA.
+The device reported a Protocol v1 `proto_rev` older than `ha-latter`'s `MIN_PROTOCOL_REV`. Existing controls continue running non-blockingly, and the warning repair and Studio badge clear automatically as soon as you update the device firmware in ESPHome or via **Project Firmware** OTA.
 
-The last reported reset reason, crash flag, rollback flag and firmware core rev for each Device are in Latter's diagnostics download.
+The last reported reset reason, crash flag, rollback flag, protocol rev, and firmware core rev for each Device are in Latter's diagnostics download.
 
 **Firmware updates are very slow or stall at 0%, or the device drops off Wi-Fi**
 
@@ -112,4 +112,4 @@ Start one update at a time: ESPHome Device Builder runs simultaneous uploads in 
 
 ## Getting help
 
-When you [open an issue](https://github.com/slampton/ha-latter/issues), open **Studio → System → Tools → Support & diagnostics** and click **Download System diagnostics** (or **Device → System → Diagnostics → Download diagnostics** for a single Device; also available via **Settings → Devices & Services → Latter → ⋮ → Download diagnostics**) and **Copy version summary** to paste your exact Home Assistant, Latter integration, minimum firmware core, and Studio contract versions. Latter automatically redacts URL `sig=` signatures, Protocol v1 `payload` blobs, security PINs/hashes, BLE UUIDs/addresses, calendar titles and locations, and MAC dictionary keys, though you should still review the file (for example, LAN IP addresses) before posting it publicly.
+When you [open an issue](https://github.com/slampton/ha-latter/issues), open **Studio → System → Tools → Support & diagnostics** and click **Download System diagnostics** (or **Device → System → Diagnostics → Download diagnostics** for a single Device; also available via **Settings → Devices & Services → Latter → ⋮ → Download diagnostics**) and **Copy version summary** to paste your exact Home Assistant, Latter integration, protocol compatibility, and Studio contract versions. Latter automatically redacts URL `sig=` signatures, Protocol v1 `payload` blobs, security PINs/hashes, BLE UUIDs/addresses, calendar titles and locations, and MAC dictionary keys, though you should still review the file (for example, LAN IP addresses) before posting it publicly.

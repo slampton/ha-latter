@@ -2,14 +2,14 @@
 
 Latter tracks which Area each Device is in using the Bluetooth proxies across your System. It then puts that Area to work: moving a roaming Device's Home Assistant Area so Assist targets where you stand, scoping Area Controls, handing off active media, and routing occupied-Area notifications and intercom broadcasts.
 
-![Latter Studio — BLE & Area presence and Walk-around BLE calibration](media/studio-ble-presence.png)
+![Latter Studio — Areas & presence and Walk-around BLE calibration](media/studio-ble-presence.png)
 
 ---
 
 ## What you need
 
 - **Bluetooth scanners assigned to your Areas** in Home Assistant. ESPHome Bluetooth proxies (`bluetooth_proxy: active: true`) are tested; local USB adapters, Shelly proxies, and other scanners exposed by Home Assistant's `bluetooth` integration work through the same passive callback pipeline.
-  - **Proxy-less Areas work too:** interior Areas without their own proxy (for example a guest bath, hallway, or pantry surrounded by 2–3 proxies in neighboring Areas) can be resolved by calibrating an Area signature in **Studio → System → BLE & Area Presence → Walk-Around BLE Calibration**.
+  - **Proxy-less Areas work too:** interior Areas without their own proxy (for example a guest bath, hallway, or pantry surrounded by 2–3 proxies in neighboring Areas) can be resolved by calibrating an Area signature in **Studio → System → Areas & presence → Walk-Around BLE Calibration**.
 - **Optional:** Home Assistant **Floors** assigned to your Areas. Configuring Floors enables the `6.0 dB` cross-floor vertical attenuation penalty and automatically creates `sensor.<slug>_current_floor` and `sensor.<person>_current_floor` entities.
 
 ## What can be tracked
@@ -79,7 +79,7 @@ Not all keychain finders work the same way over RF. Local BLE beacons broadcast 
 
 ## How the spatial engine decides
 
-All filtering, multi-scanner spatial scoring, Area fingerprinting, hysteresis, and sensor-fusion parameters live in [`custom_components/latter/presence/`](../custom_components/latter/presence/), with System-wide defaults tunable live in **Studio → System → BLE & Area Presence → Advanced BLE Settings** and optional per-Device overrides under **Studio → Devices → `<Device>` → Presence → BLE Identity → Advanced BLE overrides**.
+All filtering, multi-scanner spatial scoring, Area fingerprinting, hysteresis, and sensor-fusion parameters live in [`custom_components/latter/presence/`](../custom_components/latter/presence/), with System-wide defaults tunable live in **Studio → System → Areas & presence → Advanced BLE Settings** and optional per-Device overrides under **Studio → Devices → `<Device>` → Presence → BLE Identity → Advanced BLE overrides**.
 
 1. **Collect.** Latter registers targeted passive Home Assistant Bluetooth callbacks (`BluetoothCallbackMatcher(manufacturer_id=0x004C, manufacturer_data_start=[0x02, 0x15], connectable=False)` for Apple iBeacons, conditional `BluetoothCallbackMatcher(service_data_uuid="0000feaa-0000-1000-8000-00805f9b34fb", connectable=False)` when an Eddystone-UID tracker is active, and per-address `async_register_advertisement_callback` / `BluetoothCallbackMatcher(address=...)` listeners for static-payload beacons) plus instant `state_changed` RPA handoff for `private_ble_device` trackers. Readings at or below `−100 dBm` are dropped, and a **3.0 dBm RSSI hysteresis deadband** suppresses minor fluctuations while the winning Area is unchanged.
 2. **Filter per scanner (never blended).** Every scanner (`source` MAC) maintains its own `ScannerObservationState`—two proxies in the same Area never contaminate each other's filter:
@@ -106,7 +106,7 @@ All filtering, multi-scanner spatial scoring, Area fingerprinting, hysteresis, a
 
 Walls, foil-backed insulation, and receiver antenna designs mean raw RSSI varies across proxy hardware and tricky boundaries.
 
-1. **Walk-Around BLE Calibration (`Studio → System → BLE & Area Presence → Walk-Around BLE Calibration`):**
+1. **Walk-Around BLE Calibration (`Studio → System → Areas & presence → Walk-Around BLE Calibration`):**
    - Choose your **Carried Device** (the picker lists strictly actively BLE-tracked Devices and BLE Tags, excluding stationary displays with BLE tracking off) and keep **Live Stream On** active (`ble_survey_delta` WebSocket stream; click **Pause stream** whenever you want to freeze live proxy bars, packet rates, and packet counts for inspection). If the banner warns that no packets arrived in the last 12 seconds, wake or hold the Device so its Bluetooth beacon broadcasts.
    - Stand in the target Area for 5–10 seconds while checking **Nearby Bluetooth Proxies** (each signal bar leads with its Home Assistant Area name, proxy chip, `Active Winner` / `Low scan rate` badge, effective RSSI, estimated distance, and live packet rate in Hz). You can also click **Calibrate** on any Area box in **Area Presence & Sensors** to smoothly scroll to **Walk-Around BLE Calibration** and highlight the calibration target box until you click **Calibrate Area** / **Add spot** or **Dismiss**.
    - Select the Area in **Standing In Area** and click **Calibrate Area** (or **Add spot** to append up to **6** standing positions/orientations in larger Areas). Latter records the normalized multi-scanner fingerprint (`mean`, `std`, and sample count in 1 m-equivalent `norm_dbm` space) for tight boundary zones or **proxy-less Areas** surrounded by neighboring scanners, generalizing automatically across Devices with different TX powers, and automatically registers that Area's occupancy/occupants entities immediately without reloading. Click **Clear Signature** in that Area's box under **Area Presence & Sensors** at any time to return it to standard path-loss scoring.
@@ -115,7 +115,7 @@ Walls, foil-backed insulation, and receiver antenna designs mean raw RSSI varies
 3. **Per-Device Calibration & Overrides (`Studio → Devices → <Device> → Presence → BLE Identity`):**
    - Leave **Reference Power (1 Meter)** blank to use the auto-detected advertised 1 m power shown in the placeholder, or enter a calibrated value (`−90` to `−30 dBm`) for cases, pockets, or custom tags.
    - Expand **Advanced BLE overrides** to override System defaults for **Wall signal drop-off**, **Maximum Area radius**, or **Away timeout** on a single Device (for example, extending away timeout on a slow-advertising keychain tag).
-4. **Advanced BLE Settings & Diagnostics (`Studio → System → BLE & Area Presence → Advanced BLE Settings`):**
+4. **Advanced BLE Settings & Diagnostics (`Studio → System → Areas & presence → Advanced BLE Settings`):**
    - Expand **Advanced BLE Settings** if your Site needs custom System-wide **Away Timeout** (`30–900 s`), **Maximum Area Radius** (`2–50 m`), **Maximum Movement Speed** (`0.5–15 m/s`), or **Wall signal drop-off** (`1.5–4.5`).
    - Run the **`latter.dump_ble_diagnostics`** action in **Developer Tools → Actions** (or from templates/scripts) to inspect every registered Bluetooth proxy, live per-scanner raw/filtered RSSI, estimated metric distances, packet rates, `last_seen` / `area_last_seen` timestamps, and canonical Person resolution.
 5. **Recommended ESPHome `bluetooth_proxy` Scan Parameters:**
@@ -135,7 +135,7 @@ Latter creates one occupancy binary sensor and one occupants sensor per mapped A
 | Door or opening closed | `+0.08` |
 | Occupancy sensor explicitly off, no motion, weak BLE | `−0.18` |
 
-Presence modes, set per Area in Studio (**System → BLE & Area Presence → Area Presence & Sensors** via **Presence Mode**, with **Occupied At** threshold and **Sensors That Count** inside **Occupancy & sensor settings**):
+Presence modes, set per Area in Studio (**System → Areas & presence → Area Presence & Sensors** via **Presence Mode**, with **Occupied At** threshold and **Sensors That Count** inside **Occupancy & sensor settings**):
 
 | Mode | Behavior |
 | :--- | :--- |
@@ -185,7 +185,7 @@ Sensors are discovered automatically by device class (`occupancy`, `presence`, `
 1. Ensure each Bluetooth proxy is assigned to its Home Assistant Area (and assign Floors to your Areas if your Site has multiple levels).
 2. Open **Studio → Devices → Discovered**, adopt your Latter Devices, Android phones (`HA Companion App`), iPhones/watches (`Private BLE Device`), and local BLE tags, and set **Assigned Person** on personal Devices.
 3. Attach `device_tracker.<slug>` to each person in **Settings → People** if you want BLE Home/Away zone tracking.
-4. Walk your Site with **Studio → System → BLE & Area Presence → Walk-Around BLE Calibration** (**Live Stream On**): select your **Carried Device**, click **Calibrate Area** in any proxy-less Area or tight doorway boundary, and expand **Antenna Trim** inside any proxy row whose hardware needs gain normalization.
+4. Walk your Site with **Studio → System → Areas & presence → Walk-Around BLE Calibration** (**Live Stream On**): select your **Carried Device**, click **Calibrate Area** in any proxy-less Area or tight doorway boundary, and expand **Antenna Trim** inside any proxy row whose hardware needs gain normalization.
 5. Point your automations at `sensor.latter_system_<person>_current_area`, `sensor.latter_system_<person>_current_floor`, or `binary_sensor.latter_system_<area>_occupancy`.
 
 ---
