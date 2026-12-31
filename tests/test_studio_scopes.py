@@ -29,7 +29,7 @@ class TestShortcutPolicy(unittest.TestCase):
     """dock_items and pinned_items share one Universal Shortcut Engine across Protocol v1, HA, and Studio."""
 
     def test_normalize_dock_and_pinned_lists(self) -> None:
-        dock_out = settings.normalize_dock_items(
+        dock_out = protocol_specs.normalize_dock_items(
             [
                 {"kind": "route", "target": "app:pinned"},
                 {
@@ -58,7 +58,7 @@ class TestShortcutPolicy(unittest.TestCase):
         self.assertEqual((dock_out[2]["badge_style"], dock_out[2]["accent"]), ("", "gold"))
         self.assertTrue(dock_out[2]["confirm"])
 
-        pinned_out = settings.normalize_pinned_items(
+        pinned_out = protocol_specs.normalize_pinned_items(
             [
                 {"kind": "route", "target": "time:stopwatch"},
                 {"kind": "route", "target": "music:album_tracks"},
@@ -95,7 +95,7 @@ class TestShortcutPolicy(unittest.TestCase):
             [{"kind": "entity", "target": "light.desk", "action": "toggle", "accent": "magenta"}],
         ):
             with self.assertRaises(ValueError):
-                settings.normalize_pinned_items(bad_pinned, strict=True)
+                protocol_specs.normalize_pinned_items(bad_pinned, strict=True)
             with self.assertRaises(settings.SettingsScopeError):
                 settings.clean_device_settings({"pinned_items": bad_pinned})
 
@@ -150,7 +150,7 @@ class TestShortcutPolicy(unittest.TestCase):
         self.assertEqual(protocol_specs.tile_grid_dims_for_screen(410, 502, is_round=False), (2, 3))
 
         # Dock items never emit grid placement or span fields
-        dock_with_grid = settings.normalize_dock_items(
+        dock_with_grid = protocol_specs.normalize_dock_items(
             [{"kind": "route", "target": "app:music", "page": 0, "col": 0, "row": 0, "col_span": 2, "row_span": 2}],
             strict=True,
         )
@@ -158,7 +158,7 @@ class TestShortcutPolicy(unittest.TestCase):
             self.assertNotIn(gkey, dock_with_grid[0])
 
         # Pinned items preserve valid placement & >1 spans while omitting 1x1 spans
-        pinned = settings.normalize_pinned_items(
+        pinned = protocol_specs.normalize_pinned_items(
             [
                 {
                     "kind": "route",
@@ -199,12 +199,12 @@ class TestShortcutPolicy(unittest.TestCase):
             {"kind": "route", "target": "app:music", "row_span": 4},
         ):
             with self.assertRaises(ValueError):
-                settings.normalize_pinned_items([bad_item], strict=True)
+                protocol_specs.normalize_pinned_items([bad_item], strict=True)
             with self.assertRaises(settings.SettingsScopeError):
                 settings.clean_device_settings({"pinned_items": [bad_item]})
 
         # Non-strict mode drops partial/invalid placement and clamps spans
-        relaxed = settings.normalize_pinned_items(
+        relaxed = protocol_specs.normalize_pinned_items(
             [
                 {"kind": "route", "target": "app:music", "page": 0, "col": 1, "col_span": 9, "row_span": 0},
                 {"kind": "route", "target": "app:weather", "page": 99, "col": 0, "row": 0, "col_span": "bad"},
@@ -218,7 +218,7 @@ class TestShortcutPolicy(unittest.TestCase):
         self.assertNotIn("col_span", relaxed[1])
 
         # Pinned page titles: sorting, sanitization, truncation, empty drops, and strict errors
-        self.assertEqual(settings.normalize_pinned_page_titles(None, strict=True), {})
+        self.assertEqual(protocol_specs.normalize_pinned_page_titles(None, strict=True), {})
         cleaned_titles = settings.clean_device_settings(
             {
                 "pinned_page_titles": {
@@ -236,16 +236,16 @@ class TestShortcutPolicy(unittest.TestCase):
         )
         for bad_titles in ("not_a_dict", {"32": "Too High"}, {"-1": "Neg"}, {True: "Bool"}, {"0": 123}):
             with self.assertRaises(ValueError):
-                settings.normalize_pinned_page_titles(bad_titles, strict=True)
+                protocol_specs.normalize_pinned_page_titles(bad_titles, strict=True)
             with self.assertRaises(settings.SettingsScopeError):
                 settings.clean_device_settings({"pinned_page_titles": bad_titles})
         self.assertEqual(
-            settings.normalize_pinned_page_titles(
+            protocol_specs.normalize_pinned_page_titles(
                 {"bad": "Skip", "99": "Skip", "1": 123, "0": "Valid"}, strict=False
             ),
             {"0": "Valid"},
         )
-        self.assertEqual(settings.normalize_pinned_page_titles("not_a_dict", strict=False), {})
+        self.assertEqual(protocol_specs.normalize_pinned_page_titles("not_a_dict", strict=False), {})
 
     def test_media_handoff_is_one_latter_setting(self) -> None:
         protocol_json = json.loads((LATTER_DIR / "protocol_v1.json").read_text(encoding="utf-8"))

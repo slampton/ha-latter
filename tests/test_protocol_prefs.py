@@ -223,7 +223,7 @@ class TestDevicePrefsProtocol(unittest.TestCase):
             self.assertNotIn(retired_key, studio_scope.DEVICE_SETTING_KEYS)
             with self.assertRaises(studio_scope.SettingsScopeError):
                 studio_scope.clean_device_settings({retired_key: "1"})
-        self.assertEqual(len(studio_scope.DEVICE_PREF_SPECS), 87)
+        self.assertEqual(len(protocol_specs.DEVICE_PREF_SPECS), 87)
         self.assertEqual(
             protocol_specs.DEVICE_PREF_SPEC_MAP["home_clock_tap_action"].options,
             ("Time App", "Clock Face", "None"),
@@ -530,18 +530,18 @@ class TestDevicePrefsProtocol(unittest.TestCase):
         from datetime import UTC, datetime
 
         self.assertEqual(
-            studio_scope.sanitize_clock_label("  San  Francisco | Bay ; Home  "),
+            protocol_specs.sanitize_clock_label("  San  Francisco | Bay ; Home  "),
             "San Francisco Bay Home",
         )
         self.assertEqual(
-            studio_scope.sanitize_clock_label("1234567890123456789012345678901é"),
+            protocol_specs.sanitize_clock_label("1234567890123456789012345678901é"),
             "1234567890123456789012345678901",
         )
         cleaned_lbl = studio_scope.clean_device_settings({"local_clock_label": "  Harbor | Studio  "})
         self.assertEqual(cleaned_lbl["local_clock_label"], "Harbor Studio")
 
         self.assertEqual(
-            studio_scope.normalize_world_clocks_spec(
+            protocol_specs.normalize_world_clocks_spec(
                 " Akron |America/New_York ; Kyoto|Asia/Tokyo ; akron|America/New_York ; "
                 "Hanoi|Asia/Bangkok ; Bangkok|Asia/Bangkok ",
                 strict=True,
@@ -549,13 +549,13 @@ class TestDevicePrefsProtocol(unittest.TestCase):
             "Akron|America/New_York;Kyoto|Asia/Tokyo;Hanoi|Asia/Bangkok;Bangkok|Asia/Bangkok",
         )
         self.assertEqual(
-            studio_scope.normalize_world_clocks_spec(
+            protocol_specs.normalize_world_clocks_spec(
                 "Baker Island|Etc/GMT+12;Kiritimati|Pacific/Kiritimati",
                 strict=True,
             ),
             "Baker Island|Etc/GMT+12;Kiritimati|Pacific/Kiritimati",
         )
-        self.assertEqual(studio_scope.normalize_world_clocks_spec("", strict=True), "")
+        self.assertEqual(protocol_specs.normalize_world_clocks_spec("", strict=True), "")
         for bad_wc in (
             " |America/New_York",
             "|Europe/London",
@@ -567,31 +567,31 @@ class TestDevicePrefsProtocol(unittest.TestCase):
             "London|Europe/London;Tokyo|Asia/Tokyo;Kolkata|Asia/Kolkata;Sydney|Australia/Sydney;NYC|America/New_York",
         ):
             with self.assertRaises(ValueError):
-                studio_scope.normalize_world_clocks_spec(bad_wc, strict=True)
+                protocol_specs.normalize_world_clocks_spec(bad_wc, strict=True)
             with self.assertRaises(studio_scope.SettingsScopeError):
                 studio_scope.clean_device_settings({"world_clocks": bad_wc})
 
         self.assertEqual(
-            studio_scope.normalize_alarms_summary("", strict=True),
+            protocol_specs.normalize_alarms_summary("", strict=True),
             "",
         )
         self.assertEqual(
-            studio_scope.normalize_alarms_summary("7:05|1|0", strict=True),
+            protocol_specs.normalize_alarms_summary("7:05|1|0", strict=True),
             "07:05|1|0",
         )
         self.assertEqual(
-            studio_scope.normalize_alarms_summary("6:07|1|0;08:30|0|2;23:59|1|3", strict=True),
+            protocol_specs.normalize_alarms_summary("6:07|1|0;08:30|0|2;23:59|1|3", strict=True),
             "06:07|1|0;08:30|0|2;23:59|1|3",
         )
         six_alarms = ";".join(f"{7 + i:02d}:00|0|1" for i in range(6))
         self.assertEqual(
-            studio_scope.normalize_alarms_summary(six_alarms, strict=True),
+            protocol_specs.normalize_alarms_summary(six_alarms, strict=True),
             six_alarms,
         )
         seven_alarms = ";".join(f"{7 + i:02d}:00|0|1" for i in range(7))
         for bad_alarms in (seven_alarms, "25:00|1|0;08:30|0|2", "07:60|1|0;08:30|0|2", "07:00|1|9;08:30|0|2"):
             with self.assertRaises(ValueError):
-                studio_scope.normalize_alarms_summary(bad_alarms, strict=True)
+                protocol_specs.normalize_alarms_summary(bad_alarms, strict=True)
             with self.assertRaises(studio_scope.SettingsScopeError):
                 studio_scope.clean_device_settings({"alarms_summary": bad_alarms})
 

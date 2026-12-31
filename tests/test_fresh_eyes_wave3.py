@@ -87,7 +87,7 @@ from custom_components.latter.studio.commands import _actor_from_ws_connection
 from custom_components.latter.studio.domains.common import (
     is_coordinator_online_for_studio,
 )
-from custom_components.latter.studio.domains.devices import (
+from custom_components.latter.studio.domains.devices_queries import (
     build_system_device_item,
 )
 from custom_components.latter.studio.settings_cleaners import (

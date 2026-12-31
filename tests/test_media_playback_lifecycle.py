@@ -20,6 +20,13 @@ import pytest
 from custom_components.latter import media_cache
 from custom_components.latter.hub_registry import get_domain_data, peek_domain_data
 from custom_components.latter.media import linking as linking_mod
+from custom_components.latter.media.commands import (
+    execute_coordinator_media_command,
+    normalize_repeat_mode,
+    read_live_ma_queue_state,
+    resolve_effective_favorite,
+    resolve_raw_source_favorite,
+)
 from custom_components.latter.media.linking import (
     _arm_ma_reconnect_grace,
     _candidate_identity,
@@ -47,17 +54,6 @@ from custom_components.latter.media.ma_backend import (
     resolve_ma_queue_id_sync,
 )
 from custom_components.latter.media.playback import (
-    VOLUME_MUTE_FLAG,
-    VOLUME_SET_FLAG,
-    VOLUME_STEP_FLAG,
-    async_execute_volume_action,
-    execute_coordinator_media_command,
-    normalize_repeat_mode,
-    read_live_ma_queue_state,
-    read_volume_from_target,
-    resolve_canonical_volume,
-    resolve_effective_favorite,
-    resolve_raw_source_favorite,
     resolve_speaker_media_snapshot,
     set_coordinator_active_speaker,
 )
@@ -69,6 +65,14 @@ from custom_components.latter.media.state_payload import (
     _read_muted_from_targets,
     build_active_media_payload,
     compute_media_caps,
+)
+from custom_components.latter.media.volume_control import (
+    VOLUME_MUTE_FLAG,
+    VOLUME_SET_FLAG,
+    VOLUME_STEP_FLAG,
+    async_execute_volume_action,
+    read_volume_from_target,
+    resolve_canonical_volume,
 )
 from custom_components.latter.protocol_codec import parse_float, parse_opt_float
 from tests.helpers import (
@@ -503,7 +507,7 @@ async def test_playback_queue_state_listeners_and_coordinator_commands(
         )
         coord.media.active_speaker = "media_player.pocket_assistant_music"
         with patch(
-            "custom_components.latter.media.playback.async_set_favorite",
+            "custom_components.latter.media.commands.async_set_favorite",
             AsyncMock(return_value=True),
         ):
             await execute_coordinator_media_command(coord, "favorite_toggle")

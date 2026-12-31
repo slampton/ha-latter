@@ -13,7 +13,7 @@ from homeassistant.core import Event, State
 import pytest
 
 from custom_components.latter.areas import telemetry as telemetry_mod
-from custom_components.latter.media.playback import (
+from custom_components.latter.media.volume_control import (
     VOLUME_MUTE_FLAG,
     VOLUME_SET_FLAG,
     VOLUME_STEP_FLAG,

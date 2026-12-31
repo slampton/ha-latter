@@ -74,7 +74,7 @@ from ..intercom.call_hub import get_call_hub
 from ..media.browse import async_browse_media_items
 from ..media.linking import resolve_ma_counterpart_entity
 from ..media.lyrics import async_fetch_and_push_music_lyrics
-from ..media.playback import async_execute_volume_action
+from ..media.volume_control import async_execute_volume_action
 from ..protocol_codec import parse_bool, parse_int, parse_opt_float
 from ..protocol_policy import (
     PinWrapError,

@@ -13,7 +13,8 @@ from PIL import Image
 import pytest
 
 from custom_components.latter.cameras import (
-    stream_hub as cameras_mod,
+    grid_hub as grid_hub_mod,
+    ingest_tiers as tiers_mod,
     transcode as transcode_mod,
 )
 from custom_components.latter.cameras.stream_hub import LatterCameraStreamHub
@@ -134,13 +135,13 @@ async def test_rtsp_tier_1_ingest_fanout_and_zero_copy(
     monkeypatch.setattr(asyncio, "create_subprocess_exec", _fake_exec)
 
     transcode_calls: list[tuple[int, int]] = []
-    orig_transcode = cameras_mod.transcode_camera_frame
+    orig_transcode = tiers_mod.transcode_camera_frame
 
     def _spy_transcode(raw: bytes, max_w: int, max_h: int, **kwargs: Any) -> bytes:
         transcode_calls.append((max_w, max_h))
         return orig_transcode(raw, max_w, max_h, **kwargs)
 
-    monkeypatch.setattr(cameras_mod, "transcode_camera_frame", _spy_transcode)
+    monkeypatch.setattr(tiers_mod, "transcode_camera_frame", _spy_transcode)
 
     hub = LatterCameraStreamHub(hass, idle_timeout_s=0.1)
     try:
@@ -538,14 +539,14 @@ async def test_grid_shared_producer_and_dirty_frame_skip(
 ) -> None:
     """Multiple clients share 1 grid compositor and unchanged tiles skip redundant Pillow encodes."""
     compose_calls = 0
-    orig_compose = cameras_mod.compose_grid_frame
+    orig_compose = grid_hub_mod.compose_grid_frame
 
     def _spy_compose(*args: Any, **kwargs: Any) -> bytes:
         nonlocal compose_calls
         compose_calls += 1
         return orig_compose(*args, **kwargs)
 
-    monkeypatch.setattr(cameras_mod, "compose_grid_frame", _spy_compose)
+    monkeypatch.setattr(grid_hub_mod, "compose_grid_frame", _spy_compose)
 
     frame_a1 = _make_baseline_420_jpeg(384, 224)
     frame_a2 = _make_baseline_420_jpeg(384, 224)

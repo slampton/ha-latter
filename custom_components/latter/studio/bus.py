@@ -31,8 +31,8 @@ from .domains.common import (
     get_combined_system_and_studio_logs,
     resolve_target_coordinator,
 )
-from .domains.devices import build_discovered_latter_devices
-from .domains.groups import build_system_shared_controls
+from .domains.devices_queries import build_discovered_latter_devices
+from .domains.groups_controls import build_system_shared_controls
 from .domains.presence import build_discovered_ble_devices
 from .domains.system import (
     build_entity_catalog,

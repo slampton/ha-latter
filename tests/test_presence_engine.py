@@ -1289,7 +1289,7 @@ async def test_ble_tracker_targets_matching_rpa_pruning_and_entity_fallbacks(
     missing_dev_reg = MagicMock()
     missing_dev_reg.async_get.return_value = None
     with patch(
-        "custom_components.latter.presence.ble_tracker.dr.async_get",
+        "custom_components.latter.presence.ble_matching.dr.async_get",
         return_value=missing_dev_reg,
     ):
         assert trk_bt_ident._fallback_device_mac_for_entity(bt_nomac_ent) == ""

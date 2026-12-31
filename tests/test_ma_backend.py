@@ -16,12 +16,12 @@ from custom_components.latter.media import (
     lyrics as ma_lyrics,
     ma_backend,
 )
+from custom_components.latter.media.commands import execute_coordinator_media_command
 from custom_components.latter.media.linking import (
     clear_ma_counterpart_cache,
     ma_player_entities,
     resolve_ma_counterpart_with_source,
 )
-from custom_components.latter.media.playback import execute_coordinator_media_command
 from custom_components.latter.services.rpc_slots import async_push_browse_slots
 from custom_components.latter.studio.domains.system import build_studio_state_payload
 from tests.helpers import (

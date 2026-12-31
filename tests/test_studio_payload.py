@@ -146,7 +146,11 @@ class TestEntitySections(unittest.TestCase):
             )
             sections.setdefault(sec, []).append({"entity_id": ent})
         self.assertEqual(set(sections), {"other", "battery"})
-        payload_src = read_py_tree("studio/domains/devices.py", "studio/domains/system.py")
+        payload_src = read_py_tree(
+            "studio/domains/devices.py",
+            "studio/domains/devices_queries.py",
+            "studio/domains/system.py",
+        )
         self.assertIn('"has_battery": coordinator.has_battery', payload_src)
         self.assertNotIn('("sleep" in sec_ids)', payload_src)
         self.assertNotIn('s.get("count"', payload_src)

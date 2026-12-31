@@ -81,7 +81,7 @@ from custom_components.latter.coordinator.core import (
     match_coordinator_target,
 )
 from custom_components.latter.coordinator.device_sync import init_startup_speaker_and_area
-from custom_components.latter.coordinator.hello_prefs import (
+from custom_components.latter.coordinator.hello_manifest import (
     _parse_nonneg_kb,
     apply_device_health_update,
     compute_changed_pref_keys,

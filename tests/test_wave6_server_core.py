@@ -53,9 +53,9 @@ from custom_components.latter.intercom.doorbell_bridge import (
     build_doorbell_rx_ffmpeg_cmd,
 )
 from custom_components.latter.media import (
+    commands as commands_mod,
     lyrics as lyrics_mod,
     ma_backend as ma_backend_mod,
-    playback as playback_mod,
     state_payload as state_payload_mod,
     tts_queue as tts_queue_mod,
 )
@@ -416,7 +416,7 @@ async def test_favorite_rollback_lyrics_singleflight_and_dynamic_bio_format(
     )
     coord.async_set_active_speaker("media_player.office_speaker", transfer_queue=False)
 
-    with patch.object(playback_mod, "async_set_favorite", AsyncMock(return_value=False)):
+    with patch.object(commands_mod, "async_set_favorite", AsyncMock(return_value=False)):
         await coord.async_execute_media_command(
             "favorite_toggle", speaker="media_player.office_speaker"
         )

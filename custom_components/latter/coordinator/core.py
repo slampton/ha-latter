@@ -88,7 +88,8 @@ from .device_sync import (
     sync_ha_device_name,
 )
 from .domain_cache import DomainCacheStore
-from .hello_prefs import CoordinatorPrefs, sync_outdated_firmware_issue
+from .hello_manifest import sync_outdated_firmware_issue
+from .hello_prefs import CoordinatorPrefs
 from .intercom_state import IntercomSession
 from .media_state import CoordinatorMedia
 from .protocol_transport import CoordinatorTransport, esphome_runtime_entry_data

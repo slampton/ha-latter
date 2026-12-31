@@ -366,7 +366,7 @@ _RPC_DELEGATED_HELPERS: Final[dict[str, tuple[tuple[str, str, str], ...]]] = {
     ),
     "device_telemetry": (
         (
-            "custom_components/latter/coordinator/hello_prefs.py",
+            "custom_components/latter/coordinator/hello_manifest.py",
             "apply_device_telemetry_update",
             "payload",
         ),
@@ -996,6 +996,9 @@ def _check_ble_hotpath_and_yaml_rev(
 
 
 _STUDIO_ENTITY_CLEANER_RELS: Final[tuple[str, ...]] = (
+    "custom_components/latter/studio/cleaner_types.py",
+    "custom_components/latter/studio/area_settings_cleaners.py",
+    "custom_components/latter/studio/device_settings_cleaners.py",
     "custom_components/latter/studio/settings_cleaners.py",
 )
 

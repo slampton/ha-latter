@@ -1,19 +1,16 @@
-"""Multi-scanner `LatterNativeBleTracker`, Kalman velocity-gated RSSI filter, vector signature scorer, and target/RPA matcher."""
+"""Multi-scanner `LatterNativeBleTracker` orchestrating Kalman RSSI scoring, signatures, and RPA matching."""
 
 from __future__ import annotations
 
-from collections import deque
 from collections.abc import Callable, Iterable, Mapping
 import logging
 import math
-import re
 import time
-from typing import Any, Final, Protocol
+from typing import Any, Final
 
 from homeassistant.core import Event, EventStateChangedData, HomeAssistant, callback
 from homeassistant.helpers import (
     area_registry as ar,
-    device_registry as dr,
     entity_registry as er,
 )
 from homeassistant.helpers.event import async_call_later, async_track_state_change_event
@@ -26,9 +23,17 @@ from ..const import (
     DEFAULT_BLE_MAX_RADIUS_M,
     DEFAULT_BLE_MAX_VELOCITY_MPS,
 )
-from ..hub_registry import peek_domain_data
-from ..identity import get_bound_esphome_device, iter_devices
 from ..protocol_specs import STUDIO_LIMITS
+from .ble_matching import (
+    build_scanner_calibration_row,
+    capture_area_signature_vector,
+    extract_entity_target_metadata,
+    fallback_device_mac_for_entity,
+    matches_eddystone_service_data,
+    matches_ibeacon_payload,
+    parse_explicit_non_entity_target,
+    resolve_scanner_display_name,
+)
 from .ble_math import (
     BLE_ATTEN_MAX,
     BLE_ATTEN_MIN,
@@ -43,16 +48,7 @@ from .ble_math import (
     CORROBORATION_BONUS_DB,
     CORROBORATION_MIN_DBM,
     CROSS_FLOOR_ATTENUATION_DB,
-    EDDYSTONE_UUID_PREFIX,
-    KALMAN_MEASUREMENT_VAR,
     RSSI_HYSTERESIS_DEADBAND_DBM,
-    SIGNATURE_CAPTURE_WINDOW_SECONDS,
-    SIGNATURE_ERR_SLOPE,
-    SIGNATURE_MATCH_BONUS_DB,
-    SIGNATURE_MAX_COMBINED_ERR_DB,
-    SIGNATURE_PEAK_SCORE_DBM,
-    SIGNATURE_RING_MAX_SAMPLES,
-    SIGNATURE_RING_WINDOW_SECONDS,
     SILENCE_DECAY_DB_PER_S,
     SILENCE_GRACE_SECONDS,
     STALE_PROXY_SECONDS,
@@ -60,12 +56,9 @@ from .ble_math import (
     WAKE_COALESCE_SECONDS,
     AreaDecision,
     ScannerObservationState,
-    continuous_distance_m,
     decide_area,
-    distance_m_to_norm_dbm,
     normalize_ble_area_signatures,
     normalize_ble_scanner_offsets,
-    resolve_companion_tx_ref_power_dbm,
     rssi_to_distance_m,
     safe_rssi_int,
     within_rssi_deadband,
@@ -74,19 +67,26 @@ from .ble_registry import (
     APPLE_COMPANY_ID,
     IBEACON_PREFIX,
     MATCHED_BLE_ADDRESS_TTL_SECONDS,
-    SURVEY_RETENTION_SECONDS,
+    SURVEY_RETENTION_SECONDS as SURVEY_RETENTION_SECONDS,
     WAKE_GAP_SECONDS,
     coerce_uint16,
     current_ble_scanners,
     extract_adv_ref_power_dbm,
-    extract_ibeacon_entity_identity,
     get_ble_proxy_area_ids,
     get_ble_signature_area_ids,
     int_to_mac,
     mac_to_int,
     normalize_uuid_hex,
-    parse_ibeacon_identity,
     resolve_scanner_area_id,
+)
+from .ble_scoring import (
+    BleFabricPort as BleFabricPort,
+    _clamp_float_param as _clamp_float_param,
+    discover_target_device_macs as discover_target_device_macs,
+    get_active_ble_fabric as get_active_ble_fabric,
+    score_signature_area as score_signature_area,
+    score_signature_vector as score_signature_vector,
+    update_scanner_kalman_state as update_scanner_kalman_state,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -96,12 +96,7 @@ _PERSISTED_MATCHED_ADDRESSES: Final[int] = int(
     STUDIO_LIMITS["persisted_matched_ble_addresses_max"]
 )
 _UUID_HEX_LEN: Final = 32
-_EDDYSTONE_NS_HEX_LEN: Final = 20
 _IBEACON_MIN_BYTES: Final = 20
-_IBEACON_FULL_BYTES: Final = 22
-_EDDYSTONE_MIN_SVC_BYTES: Final = 12
-_EDDYSTONE_UID_MIN_BYTES: Final = 18
-_EDDYSTONE_FRAME_MASK: Final = 0xF0
 _MIN_REF_DBM: Final[float] = float(BLE_REF_MIN_DBM)
 _MAX_REF_DBM: Final[float] = float(BLE_REF_MAX_DBM)
 _MIN_ATTENUATION: Final[float] = float(BLE_ATTEN_MIN)
@@ -112,20 +107,8 @@ _MIN_VELOCITY_MPS: Final[float] = float(BLE_VEL_MIN_MPS)
 _MAX_VELOCITY_MPS: Final[float] = float(BLE_VEL_MAX_MPS)
 _MIN_AWAY_TIMEOUT_S: Final[float] = float(BLE_AWAY_MIN_S)
 _MAX_AWAY_TIMEOUT_S: Final[float] = float(BLE_AWAY_MAX_S)
-_MEDIAN_WINDOW_LEN: Final = 3
-_INITIAL_KALMAN_VAR: Final = 6.0
-_MIN_OBS_DT_S: Final = 0.05
-_CLOCK_SKEW_RESET_S: Final = -1.0
-_SPIKE_THRESHOLD_DB: Final = 6.0
-_MAX_SPIKE_Q_VAR: Final = 36.0
-_MIN_CONT_DIST_M: Final = 0.05
-_MIN_PAIR_SCANNERS: Final = 2
-_SIG_MISSING_MIN_MU_DBM: Final = -78.0
-_SIG_UNEXPECTED_MIN_DBM: Final = -75.0
-_SCORE_ROUND_DIGITS: Final = 6
-_ESP_MAC_OFFSETS: Final[tuple[int, ...]] = (-1, 0, 1, 2)
 _RECENT_WAKE_PACKET_S: Final = 6.0
-_ESP_ADJACENT_MAC_DELTA: Final = 2
+_SCORE_ROUND_DIGITS: Final = 6
 _MISSING_RSSI_SENTINEL: Final = -999
 _MIN_VALID_RSSI_DBM: Final = -100
 _MAX_FUTURE_SKEW_S: Final = 60.0
@@ -133,345 +116,6 @@ _POLL_DEDUPE_EPS_S: Final = 1e-4
 _ADV_DEDUPE_EPS_S: Final = 1e-6
 _EARLY_MAC_DISCOVERY_PKTS: Final = 3
 _MIN_CORROBORATED_SCANNERS: Final = 2
-
-
-class BleFabricPort(Protocol):
-    """Port implemented by `LatterBleFabric` without introducing a tracker -> fabric import cycle."""
-
-    def has_tracker(self, tracker: Any) -> bool:
-        """Return True if `tracker` is currently registered on the fabric."""
-
-    def register_tracker(self, tracker: Any) -> None:
-        """Register `tracker` with the shared passive BLE scanner fabric."""
-
-    def unregister_tracker(self, tracker: Any) -> None:
-        """Unregister `tracker` from the shared BLE scanner fabric."""
-
-    def sync_tracker_addresses(self) -> None:
-        """Refresh per-MAC advertisement subscriptions across active trackers."""
-
-    def seed_tracker_from_scanners_once(
-        self, tracker: Any, *, only_address: str = ""
-    ) -> None:
-        """Seed `tracker` from live Home Assistant Bluetooth scanner state."""
-
-    def notify_occupancy_listeners(self) -> None:
-        """Notify subscribed Area and person occupancy entities."""
-
-    def notify_distance_listeners(self) -> None:
-        """Notify subscribed diagnostic distance sensors on same-Area RSSI changes."""
-
-    def emit_survey_delta(self, tracker: Any) -> None:
-        """Push live survey telemetry for `tracker` to active Studio subscribers."""
-
-
-def get_active_ble_fabric(
-    hass: HomeAssistant, *, create: bool = False
-) -> BleFabricPort | None:
-    """Return the active `LatterBleFabric` (creating it via wired `ble_fabric_factory` when `create=True`)."""
-    domain_data = peek_domain_data(hass)
-    if domain_data is None:
-        return None
-    if domain_data.ble_fabric is not None:
-        fabric_existing: BleFabricPort = domain_data.ble_fabric
-        return fabric_existing
-    if create and domain_data.ble_fabric_factory is not None:
-        created: BleFabricPort = domain_data.ble_fabric_factory(hass)
-        return created
-    return None
-
-
-def discover_target_device_macs(
-    hass: HomeAssistant, esphome_device_id: str | None
-) -> set[int]:
-    """Find known Wi-Fi/BLE MAC address integers (`-1..+2` across Espressif's 4-MAC block)."""
-    dev = get_bound_esphome_device(hass, esphome_device_id)
-    if dev is None:
-        return set()
-
-    mac_ints: set[int] = set()
-    for _conn_type, conn_val in dev.connections:
-        m_int = mac_to_int(str(conn_val))
-        if m_int is not None:
-            for offset in _ESP_MAC_OFFSETS:
-                mac_ints.add(m_int + offset)
-    for _domain, ident_val in dev.identifiers:
-        m_int = mac_to_int(str(ident_val))
-        if m_int is not None:
-            for offset in _ESP_MAC_OFFSETS:
-                mac_ints.add(m_int + offset)
-    return mac_ints
-
-
-def _median_of_recent_samples(samples: deque[tuple[float, float]]) -> float:
-    n = len(samples)
-    if n == 1:
-        return samples[0][1]
-    if n == 2:
-        return 0.5 * (samples[0][1] + samples[1][1])
-    a, b, c = samples[0][1], samples[1][1], samples[2][1]
-    if a > b:
-        a, b = b, a
-    if b > c:
-        b, c = c, b
-    return a if a > b else b
-
-
-def _apply_symmetric_velocity_gate(
-    *,
-    prev_x_dbm: float,
-    pre_dbm: float,
-    offset_db: float,
-    ref_shift: float,
-    attenuation: float,
-    max_step_m: float,
-) -> float:
-    prev_norm = prev_x_dbm + offset_db - ref_shift
-    cand_norm = pre_dbm + offset_db - ref_shift
-    prev_dist = continuous_distance_m(prev_norm, attenuation)
-    cand_dist = continuous_distance_m(cand_norm, attenuation)
-    if pre_dbm < prev_x_dbm:
-        max_allowed_dist = prev_dist + max_step_m
-        if cand_dist > max_allowed_dist:
-            return distance_m_to_norm_dbm(max_allowed_dist, attenuation) - offset_db + ref_shift
-        return pre_dbm
-    if pre_dbm > prev_x_dbm:
-        min_allowed_dist = max(_MIN_CONT_DIST_M, prev_dist - max_step_m)
-        if cand_dist < min_allowed_dist:
-            return distance_m_to_norm_dbm(min_allowed_dist, attenuation) - offset_db + ref_shift
-        return pre_dbm
-    return pre_dbm
-
-
-def update_scanner_kalman_state(
-    scanner_states: dict[str, ScannerObservationState],
-    norm_source: str,
-    raw_rssi: int,
-    obs_time: float,
-    scanner_name: str,
-    *,
-    offset_db: float,
-    ref_shift: float,
-    attenuation: float,
-    max_velocity_mps: float,
-) -> ScannerObservationState:
-    """Update per-scanner 3-sample median, symmetric velocity-gated Kalman filter, and ring buffer."""
-    st = scanner_states.get(norm_source)
-    raw_f = float(raw_rssi)
-    if st is None:
-        st = ScannerObservationState(
-            source=norm_source,
-            scanner_name=scanner_name or norm_source,
-            raw_rssi=int(raw_rssi),
-            recent_raw=deque(((obs_time, raw_f),), maxlen=_MEDIAN_WINDOW_LEN),
-            x_dbm=raw_f,
-            p_var=_INITIAL_KALMAN_VAR,
-            last_obs_time=obs_time,
-            packet_count=1,
-            ring_buffer=deque(((obs_time, raw_f),), maxlen=SIGNATURE_RING_MAX_SAMPLES),
-        )
-        scanner_states[norm_source] = st
-        return st
-
-    if scanner_name and scanner_name.upper() != norm_source:
-        st.scanner_name = scanner_name
-    st.raw_rssi = int(raw_rssi)
-    dt_raw = obs_time - st.last_obs_time
-
-    if st.packet_count <= 0 or dt_raw > STALE_PROXY_SECONDS or dt_raw < _CLOCK_SKEW_RESET_S:
-        st.recent_raw.clear()
-        st.recent_raw.append((obs_time, raw_f))
-        st.x_dbm = raw_f
-        st.p_var = _INITIAL_KALMAN_VAR
-        st.last_obs_time = obs_time
-        st.packet_count = 1
-    else:
-        dt = max(_MIN_OBS_DT_S, dt_raw)
-        while st.recent_raw and (obs_time - st.recent_raw[0][0]) > STALE_PROXY_SECONDS:
-            st.recent_raw.popleft()
-        st.recent_raw.append((obs_time, raw_f))
-
-        pre_dbm = _median_of_recent_samples(st.recent_raw)
-        gated_dbm = _apply_symmetric_velocity_gate(
-            prev_x_dbm=st.x_dbm,
-            pre_dbm=pre_dbm,
-            offset_db=offset_db,
-            ref_shift=ref_shift,
-            attenuation=attenuation,
-            max_step_m=max_velocity_mps * dt,
-        )
-
-        q_var = 2.5 * dt
-        delta_gated = abs(gated_dbm - st.x_dbm)
-        if delta_gated > _SPIKE_THRESHOLD_DB:
-            q_var += min(_MAX_SPIKE_Q_VAR, 0.25 * (delta_gated**2))
-        p_pred = st.p_var + q_var
-        kalman_gain = p_pred / (p_pred + KALMAN_MEASUREMENT_VAR)
-        st.x_dbm = st.x_dbm + kalman_gain * (gated_dbm - st.x_dbm)
-        st.p_var = (1.0 - kalman_gain) * p_pred
-        st.last_obs_time = max(st.last_obs_time, obs_time)
-        st.packet_count += 1
-
-    while st.ring_buffer and (obs_time - st.ring_buffer[0][0]) > SIGNATURE_CAPTURE_WINDOW_SECONDS:
-        st.ring_buffer.popleft()
-    st.ring_buffer.append((obs_time, st.x_dbm))
-    return st
-
-
-def _compute_pairwise_diff_rmse(
-    src_meta: list[tuple[str, float, float, float, float]],
-    fallback_rmse: float,
-) -> float:
-    pair_sq_err = 0.0
-    pair_weight = 0.0
-    for idx_a, (_src_a, mu_a, sig_a, w_a, eff_a) in enumerate(src_meta):
-        for _src_b, mu_b, sig_b, w_b, eff_b in src_meta[idx_a + 1 :]:
-            pw = math.sqrt(w_a * w_b)
-            obs_delta = eff_a - eff_b
-            sig_delta = mu_a - mu_b
-            sigma_pair = math.hypot(sig_a, sig_b)
-            p_err = abs(obs_delta - sig_delta) * (4.24264 / sigma_pair)
-            pair_sq_err += pw * (p_err**2)
-            pair_weight += pw
-    return math.sqrt(pair_sq_err / pair_weight) if pair_weight > 0.0 else fallback_rmse
-
-
-def score_signature_vector(
-    area_id: str,
-    sig: Mapping[str, Any],
-    *,
-    fresh_norm: Mapping[str, float],
-    fresh_ages: Mapping[str, float],
-    resolve_scanner_area: Callable[[str], str | None],
-    is_cross_floor: Callable[[str], bool],
-) -> tuple[float, str] | None:
-    """Score `area_id` using joint multi-scanner Gaussian + pairwise-differential vector matching."""
-    sig_scanners = sig.get("scanners")
-    if not isinstance(sig_scanners, Mapping) or not sig_scanners or not fresh_norm:
-        return None
-
-    matched_srcs = [src for src in sig_scanners if src in fresh_norm]
-    if not matched_srcs:
-        return None
-
-    weighted_sq_err = 0.0
-    total_weight = 0.0
-    missing_penalty = 0.0
-    src_meta: list[tuple[str, float, float, float, float]] = []
-
-    for src, stats in sig_scanners.items():
-        if not isinstance(stats, Mapping):
-            continue
-        mu = float(stats.get("mean", -75.0))
-        sigma = max(2.5, float(stats.get("std", 3.5)))
-        w = max(0.25, min(2.0, (mu - (-95.0)) / 25.0))
-        if src in fresh_norm:
-            diff = fresh_norm[src] - mu
-            if diff > 0.0 and resolve_scanner_area(src) == area_id:
-                diff *= 0.15
-            eff_err = abs(diff) * (3.0 / sigma)
-            weighted_sq_err += w * (eff_err**2)
-            total_weight += w
-            src_meta.append((src, mu, sigma, w, mu + diff))
-        elif mu >= _SIG_MISSING_MIN_MU_DBM:
-            missing_penalty += 6.0 + 0.65 * (mu - _SIG_MISSING_MIN_MU_DBM)
-
-    if total_weight <= 0.0 or not src_meta:
-        return None
-
-    unexpected_penalty = sum(
-        0.75 * (obs_val - _SIG_MISSING_MIN_MU_DBM)
-        for obs_src, obs_val in fresh_norm.items()
-        if obs_src not in sig_scanners and obs_val >= _SIG_UNEXPECTED_MIN_DBM
-    )
-    abs_rmse_db = math.sqrt(weighted_sq_err / total_weight)
-
-    if len(src_meta) >= _MIN_PAIR_SCANNERS:
-        diff_rmse_db = _compute_pairwise_diff_rmse(src_meta, abs_rmse_db)
-        combined_err_db = (
-            0.45 * abs_rmse_db
-            + 0.55 * diff_rmse_db
-            + missing_penalty
-            + unexpected_penalty
-        )
-    else:
-        single_pen = 3.0 if len(sig_scanners) >= _MIN_PAIR_SCANNERS else 0.0
-        combined_err_db = (
-            abs_rmse_db + missing_penalty + unexpected_penalty + single_pen
-        )
-
-    if combined_err_db > SIGNATURE_MAX_COMBINED_ERR_DB:
-        return None
-
-    max_spot_mu = max(
-        (
-            float(st.get("mean", -75.0))
-            for st in sig_scanners.values()
-            if isinstance(st, Mapping)
-        ),
-        default=-75.0,
-    )
-    spot_peak_dbm = min(
-        SIGNATURE_PEAK_SCORE_DBM,
-        max_spot_mu + SIGNATURE_MATCH_BONUS_DB,
-    )
-    min_age_s = min(fresh_ages[s] for s in matched_srcs)
-    decay_db = SILENCE_DECAY_DB_PER_S * max(0.0, min_age_s - SILENCE_GRACE_SECONDS)
-    score = spot_peak_dbm - (SIGNATURE_ERR_SLOPE * combined_err_db) - decay_db
-    if is_cross_floor(area_id):
-        score -= CROSS_FLOOR_ATTENUATION_DB
-
-    best_src = min(
-        matched_srcs,
-        key=lambda s: (-round(fresh_norm[s], _SCORE_ROUND_DIGITS), s),
-    )
-    return score, best_src
-
-
-def score_signature_area(
-    area_id: str,
-    sig: Mapping[str, Any],
-    *,
-    fresh_norm: Mapping[str, float],
-    fresh_ages: Mapping[str, float],
-    resolve_scanner_area: Callable[[str], str | None],
-    is_cross_floor: Callable[[str], bool],
-) -> tuple[float, str, Mapping[str, Any]] | None:
-    """Evaluate all saved training spots for `area_id` and return the highest-scoring spot."""
-    spots = sig.get("spots")
-    if not isinstance(spots, list) or not spots:
-        return None
-    best: tuple[float, str, Mapping[str, Any]] | None = None
-    for spot in spots:
-        if not isinstance(spot, Mapping):
-            continue
-        res = score_signature_vector(
-            area_id,
-            spot,
-            fresh_norm=fresh_norm,
-            fresh_ages=fresh_ages,
-            resolve_scanner_area=resolve_scanner_area,
-            is_cross_floor=is_cross_floor,
-        )
-        if res is None:
-            continue
-        sp_score, sp_best_src = res
-        sp_scanners = spot.get("scanners")
-        if not isinstance(sp_scanners, Mapping):
-            continue
-        if best is None or sp_score > best[0]:
-            best = (sp_score, sp_best_src, sp_scanners)
-    return best
-
-
-def _clamp_float_param(val: object, low: float, high: float, default: float) -> float:
-    if isinstance(val, bool) or not isinstance(val, (int, float, str)):
-        return default
-    try:
-        parsed = float(val)
-    except (TypeError, ValueError):
-        return default
-    return max(low, min(high, parsed)) if math.isfinite(parsed) else default
 
 
 class LatterNativeBleTracker:
@@ -766,57 +410,18 @@ class LatterNativeBleTracker:
     def _extract_entity_target_metadata(
         self, st: Any, ent_entry: er.RegistryEntry | None
     ) -> tuple[str, tuple[str, int | None, int | None] | None]:
-        parsed_ib: tuple[str, int | None, int | None] | None = None
-        cur_mac = ""
-        if st is not None:
-            cur_mac = str(
-                st.attributes.get("current_address")
-                or st.attributes.get("mac")
-                or st.attributes.get("address")
-                or ""
-            ).strip()
-            raw_id = str(st.attributes.get("id") or st.attributes.get("uuid") or "").strip()
-            if raw_id:
-                parsed_ib = parse_ibeacon_identity(
-                    raw_id, st.attributes.get("major"), st.attributes.get("minor")
-                )
-            mp_raw = (
-                st.attributes.get("Measured power")
-                if st.attributes.get("Measured power") is not None
-                else st.attributes.get("measured_power")
-            )
-            tx_lvl = (
-                st.attributes.get("Transmitting power")
-                if st.attributes.get("Transmitting power") is not None
-                else st.attributes.get("transmitting_power")
-            )
-            ent_ref = resolve_companion_tx_ref_power_dbm(mp_raw, tx_lvl)
-            if ent_ref is not None:
-                self._entity_ref_power_dbm = ent_ref
-                self.detected_ref_power_dbm = ent_ref
-        if (
-            parsed_ib is None
-            and ent_entry is not None
-            and ent_entry.platform == "ibeacon"
-        ):
-            parsed_ib = extract_ibeacon_entity_identity(self.hass, ent_entry, st)
+        cur_mac, parsed_ib, ent_ref = extract_entity_target_metadata(
+            self.hass, st, ent_entry
+        )
+        if ent_ref is not None:
+            self._entity_ref_power_dbm = ent_ref
+            self.detected_ref_power_dbm = ent_ref
         return cur_mac, parsed_ib
 
     def _fallback_device_mac_for_entity(
         self, ent_entry: er.RegistryEntry | None
     ) -> str:
-        if ent_entry is None or not ent_entry.device_id:
-            return ""
-        dev_entry = dr.async_get(self.hass).async_get(ent_entry.device_id)
-        if not isinstance(dev_entry, dr.DeviceEntry):
-            return ""
-        for _ct, cv in dev_entry.connections:
-            if mac_to_int(str(cv)) is not None:
-                return str(cv)
-        for _dom, iv in dev_entry.identifiers:
-            if mac_to_int(str(iv)) is not None:
-                return str(iv)
-        return ""
+        return fallback_device_mac_for_entity(self.hass, ent_entry)
 
     @callback
     def _seed_entity_target_address(
@@ -870,30 +475,13 @@ class LatterNativeBleTracker:
             self._seed_entity_target_address(t_addr, sync_fabric=sync_fabric)
             return
 
-        stripped = t_addr.strip()
-        if not stripped.lower().startswith(("eddystone:", "bthome:")):
-            parsed_direct = parse_ibeacon_identity(stripped)
-            if parsed_direct is not None:
-                self._target_uuid_hex, self._explicit_major, self._explicit_minor = (
-                    parsed_direct
-                )
-                return
-        for prefix in ("eddystone:", "ibeacon:", "bthome:"):
-            if stripped.lower().startswith(prefix):
-                stripped = stripped[len(prefix) :].strip()
-                break
-        hex_only = re.sub(r"[^0-9a-f]", "", stripped.lower())
-        if len(hex_only) == _UUID_HEX_LEN:
-            self._target_uuid_hex = hex_only
-            return
-        if len(hex_only) == _EDDYSTONE_NS_HEX_LEN:
-            self._target_eddystone_namespace_hex = hex_only
-            return
-        norm_u = normalize_uuid_hex(stripped.split(":", 1)[0])
-        if len(norm_u) == _UUID_HEX_LEN:
-            self._target_uuid_hex = norm_u
-        elif len(norm_u) == _EDDYSTONE_NS_HEX_LEN:
-            self._target_eddystone_namespace_hex = norm_u
+        uuid_hex, major, minor, eddy_ns = parse_explicit_non_entity_target(t_addr)
+        if uuid_hex is not None:
+            self._target_uuid_hex = uuid_hex
+            if major is not None or minor is not None:
+                self._explicit_major, self._explicit_minor = major, minor
+        elif eddy_ns is not None:
+            self._target_eddystone_namespace_hex = eddy_ns
 
     @callback
     def update_manifest_beacon(self, beacon: dict[str, Any] | None) -> None:
@@ -944,58 +532,25 @@ class LatterNativeBleTracker:
         return major_val, minor_val
 
     def _matches_ibeacon_payload(self, apple_bytes: bytes) -> bool:
-        if apple_bytes[2:18].hex().lower() != self._target_uuid_hex:
-            return False
-        major_val = (apple_bytes[18] << 8) | apple_bytes[19]
-        minor_val: int | None = (
-            (apple_bytes[20] << 8) | apple_bytes[21]
-            if len(apple_bytes) >= _IBEACON_FULL_BYTES
-            else None
-        )
         expected_major, expected_minor = self._resolve_beacon_major_minor()
-        major_mismatch = (
-            major_val != expected_major
-            if self._explicit_major is not None
-            else (
-                expected_major is not None
-                and expected_major >= 0
-                and major_val != expected_major
-            )
-        )
-        if major_mismatch:
-            return False
-        if self._explicit_minor is not None:
-            return minor_val == expected_minor
-        if self._explicit_major is not None:
-            return True
-        return (
-            minor_val == expected_minor
-            if (expected_minor is not None and expected_minor >= 0)
-            else not bool(self._esphome_device_id)
+        return matches_ibeacon_payload(
+            apple_bytes,
+            target_uuid_hex=self._target_uuid_hex,
+            explicit_major=self._explicit_major,
+            explicit_minor=self._explicit_minor,
+            expected_major=expected_major,
+            expected_minor=expected_minor,
+            has_esphome_device_id=bool(self._esphome_device_id),
         )
 
     def _matches_eddystone_service_data(
         self, service_data: Mapping[str, bytes]
     ) -> bool:
-        for svc_uuid, svc_bytes in service_data.items():
-            u_low = str(svc_uuid).lower()
-            if (
-                (u_low.startswith(EDDYSTONE_UUID_PREFIX) or u_low == "feaa")
-                and isinstance(svc_bytes, (bytes, bytearray))
-                and len(svc_bytes) >= _EDDYSTONE_MIN_SVC_BYTES
-            ):
-                raw_b = bytes(svc_bytes)
-                if len(raw_b) >= _EDDYSTONE_UID_MIN_BYTES and (raw_b[0] & _EDDYSTONE_FRAME_MASK) == 0x00:
-                    uid_32 = raw_b[2:18].hex().lower()
-                    ns_20 = raw_b[2:12].hex().lower()
-                    if self._target_uuid_hex and uid_32 == self._target_uuid_hex:
-                        return True
-                    if (
-                        self._target_eddystone_namespace_hex
-                        and ns_20 == self._target_eddystone_namespace_hex
-                    ):
-                        return True
-        return False
+        return matches_eddystone_service_data(
+            service_data,
+            target_uuid_hex=self._target_uuid_hex,
+            target_eddystone_namespace_hex=self._target_eddystone_namespace_hex,
+        )
 
     def matches_raw_adv(
         self,
@@ -1285,103 +840,12 @@ class LatterNativeBleTracker:
     def _resolve_scanner_display_name(
         self, scanner_source: str, registered_names: Mapping[str, str]
     ) -> str:
-        norm = scanner_source.strip().upper()
-        if registered_names.get(norm):
-            return registered_names[norm]
-        st = self._scanner_states.get(norm)
-        if st is not None and st.scanner_name and st.scanner_name.upper() != norm:
-            return st.scanner_name
-        domain_data = peek_domain_data(self.hass)
-        idx = domain_data.area_state_index if domain_data is not None else None
-        reg_rev = idx.registry_rev if idx is not None and idx.started else -1
-        if (
-            reg_rev >= 0
-            and (cached := self._scanner_name_cache.get(norm)) is not None
-            and cached[0] == reg_rev
-        ):
-            return cached[1]
-        resolved = norm
-        if (src_int := mac_to_int(norm)) is not None:
-            for dev in iter_devices(dr.async_get(self.hass)):
-                for _ct, cv in dev.connections:
-                    c_int = mac_to_int(str(cv))
-                    if (
-                        c_int is not None
-                        and abs(src_int - c_int) <= _ESP_ADJACENT_MAC_DELTA
-                        and (lbl := str(dev.name_by_user or dev.name or "").strip())
-                    ):
-                        resolved = lbl
-                        break
-                if resolved != norm:
-                    break
-        if reg_rev >= 0:
-            if len(self._scanner_name_cache) >= 64:
-                self._scanner_name_cache.clear()
-            self._scanner_name_cache[norm] = (reg_rev, resolved)
-        return resolved
+        return resolve_scanner_display_name(self, scanner_source, registered_names)
 
     def _build_scanner_calibration_row(
         self, src: str, now: float, registered_names: Mapping[str, str], area_reg: ar.AreaRegistry
     ) -> dict[str, Any]:
-        ref_shift = self.effective_ref_power_dbm - TX_POWER_1M_DBM
-        winner_src = self.closest_scanner.strip().upper() if self.closest_scanner else ""
-        area_id = resolve_scanner_area_id(self.hass, src) or ""
-        area_obj = area_reg.async_get_area(area_id) if area_id else None
-        offset_db = round(self._get_scanner_offset(src), 1)
-        st = self._scanner_states.get(src)
-
-        obs_sample: tuple[int, float, float] | None = None
-        if st is not None and st.packet_count > 0:
-            obs_sample = (int(st.raw_rssi), st.x_dbm, max(0.0, now - st.last_obs_time))
-        elif src in self._unmapped_rssi:
-            un_raw, un_ts = self._unmapped_rssi[src]
-            obs_sample = (int(un_raw), float(un_raw), max(0.0, now - un_ts))
-
-        raw_rssi: int | None = None
-        effective_rssi: int | None = None
-        dist_m: float | None = None
-        age_s: int | None = None
-        is_fresh = False
-        packet_count = int(st.packet_count) if st is not None else 0
-        packet_rate_hz: float | None = None
-        if obs_sample is not None and obs_sample[2] <= SURVEY_RETENTION_SECONDS:
-            raw_rssi, x_val, elapsed = obs_sample
-            norm_dbm = x_val + offset_db - ref_shift
-            effective_rssi = round(norm_dbm)
-            dist_m = rssi_to_distance_m(norm_dbm, attenuation=self._attenuation)
-            age_s = round(elapsed)
-            is_fresh = elapsed <= STALE_PROXY_SECONDS
-            if st is not None and st.ring_buffer:
-                recent_ts = [
-                    ts
-                    for ts, _val in st.ring_buffer
-                    if (now - ts) <= SIGNATURE_CAPTURE_WINDOW_SECONDS
-                ]
-                if len(recent_ts) >= _MIN_PAIR_SCANNERS:
-                    span_s = max(1.0, recent_ts[-1] - recent_ts[0])
-                    packet_rate_hz = round(len(recent_ts) / span_s, 2)
-                elif len(recent_ts) == 1:
-                    packet_rate_hz = round(
-                        1.0 / max(1.0, now - recent_ts[0]), 2
-                    )
-                else:
-                    packet_rate_hz = 0.0
-
-        return {
-            "scanner_source": src,
-            "scanner_name": self._resolve_scanner_display_name(src, registered_names),
-            "area_id": area_id,
-            "area_name": area_obj.name if area_obj else "",
-            "raw_rssi": raw_rssi,
-            "offset_db": offset_db,
-            "effective_rssi": effective_rssi,
-            "distance_m": dist_m,
-            "age_seconds": age_s,
-            "packet_count": packet_count,
-            "packet_rate_hz": packet_rate_hz,
-            "is_fresh": is_fresh,
-            "is_winner": bool(is_fresh and self.current_area_id and src == winner_src),
-        }
+        return build_scanner_calibration_row(self, src, now, registered_names, area_reg)
 
     def get_scanner_calibration_telemetry(self) -> list[dict[str, Any]]:
         """Return per-scanner BLE calibration and site survey telemetry in canonical meters."""
@@ -1415,23 +879,7 @@ class LatterNativeBleTracker:
 
     def capture_area_signature(self) -> dict[str, dict[str, float | int]]:
         """Capture normalized 1 m-equivalent multi-scanner RSSI vector across recent scanners (`<= 15 s`)."""
-        now = time.monotonic()
-        ref_shift = self.effective_ref_power_dbm - TX_POWER_1M_DBM
-        captured: dict[str, dict[str, float | int]] = {}
-        for src, st in self._scanner_states.items():
-            if st.packet_count <= 0 or (now - st.last_obs_time) > SIGNATURE_CAPTURE_WINDOW_SECONDS:
-                continue
-            shift = self._get_scanner_offset(src) - ref_shift
-            samples = (
-                [f + shift for ts, f in st.ring_buffer if (now - ts) <= SIGNATURE_RING_WINDOW_SECONDS]
-                or [f + shift for ts, f in st.ring_buffer if (now - ts) <= SIGNATURE_CAPTURE_WINDOW_SECONDS]
-                or [st.x_dbm + shift]
-            )
-            n_cnt = len(samples)
-            mean_val = sum(samples) / float(n_cnt)
-            variance = sum((v - mean_val) ** 2 for v in samples) / float(n_cnt) if n_cnt > 1 else 0.0
-            captured[src] = {"mean": round(mean_val, 1), "std": round(max(2.5, math.sqrt(variance)), 1), "n": n_cnt}
-        return captured
+        return capture_area_signature_vector(self, time.monotonic())
 
     @callback
     def async_on_ble_advertisement(

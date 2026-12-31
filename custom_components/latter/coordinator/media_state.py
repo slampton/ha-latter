@@ -14,9 +14,9 @@ from homeassistant.helpers.event import async_call_later
 from ..areas.curation import find_area_media_entities
 from ..areas.telemetry import bind_coordinator_area_listeners
 from ..const import CONF_DEFAULT_AREA, CONF_DEFAULT_SPEAKER
+from ..media.commands import execute_coordinator_media_command
 from ..media.playback import (
     bind_coordinator_speaker_listener,
-    execute_coordinator_media_command,
     set_coordinator_active_speaker,
 )
 from ..protocol_codec import REMOTE_MAX_RECORDS

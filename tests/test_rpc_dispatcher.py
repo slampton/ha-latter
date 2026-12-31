@@ -23,16 +23,14 @@ from custom_components.latter.const import (
     CONF_MA_PLAYER_ENTITY,
     SUBENTRY_DEVICE,
 )
+from custom_components.latter.media.commands import execute_coordinator_media_command
 from custom_components.latter.media.linking import (
     async_set_ma_player_link,
     clear_ma_counterpart_cache,
     resolve_ma_counterpart_entity,
     suggest_ma_player_for,
 )
-from custom_components.latter.media.playback import (
-    execute_coordinator_media_command,
-    set_coordinator_active_speaker,
-)
+from custom_components.latter.media.playback import set_coordinator_active_speaker
 from custom_components.latter.media.state_payload import build_active_media_payload
 from custom_components.latter.services.rpc_dispatcher import (
     LatterRpcDispatcher,

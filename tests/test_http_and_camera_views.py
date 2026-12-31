@@ -21,6 +21,7 @@ import pytest
 
 from custom_components.latter.cameras import (
     capabilities as cap_mod,
+    ingest_tiers as tiers_mod,
     stream_hub as hub_mod,
     transcode as transcode_mod,
 )
@@ -1640,7 +1641,7 @@ async def test_stream_hub_rtsp_and_lifecycle_branches(
         stall = asyncio.Event()
         ing_to = CameraIngest(entity_id="camera.rtsp2")
         with monkeypatch.context() as mp:
-            mp.setattr(hub_mod, "FFMPEG_READ_TIMEOUT_SECONDS", 0.02)
+            mp.setattr(tiers_mod, "FFMPEG_READ_TIMEOUT_SECONDS", 0.02)
             assert (
                 await hub._async_read_rtsp_stdout_loop(
                     ing_to,
@@ -1749,7 +1750,7 @@ async def test_stream_hub_rtsp_and_lifecycle_branches(
 
         # _async_run_ingest branches: closed after rtsp, closed after mjpeg, mjpeg_ok continue, snapshot exit, crash
         with monkeypatch.context() as mp:
-            mp.setattr(hub_mod, "_TIER_RETRY_BACKOFF_S", 0.001)
+            mp.setattr(tiers_mod, "_TIER_RETRY_BACKOFF_S", 0.001)
 
             # Closed after rtsp step
             ing_r1 = CameraIngest(entity_id="camera.run1")
@@ -1908,7 +1909,7 @@ async def test_stream_hub_mjpeg_snapshot_waiter_and_grid_branches(
 
         with monkeypatch.context() as mp:
             mp.setattr(ha_camera, "async_get_mjpeg_stream", _hang_mjpeg)
-            mp.setattr(hub_mod, "FFMPEG_READ_TIMEOUT_SECONDS", 0.02)
+            mp.setattr(tiers_mod, "FFMPEG_READ_TIMEOUT_SECONDS", 0.02)
             assert (
                 await hub._async_run_mjpeg_tier(
                     CameraIngest(entity_id="camera.hang_mjpeg")

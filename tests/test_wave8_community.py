@@ -14,7 +14,7 @@ from custom_components.latter.const import (
     SERVICE_SET_ACTIVE_AREA,
     SERVICE_SET_ACTIVE_SPEAKER,
 )
-from custom_components.latter.coordinator.hello_prefs import (
+from custom_components.latter.coordinator.hello_manifest import (
     apply_device_health_update,
     sync_outdated_firmware_issue,
 )

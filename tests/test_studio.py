@@ -89,7 +89,11 @@ class TestPayloadDiet(unittest.TestCase):
         self.assertIn(".catalog", ts_src)
 
     def test_doorbell_detail_is_rendered(self) -> None:
-        payload_src = read_py_tree("studio/domains/system.py", "studio/domains/devices.py")
+        payload_src = read_py_tree(
+            "studio/domains/system.py",
+            "studio/domains/devices.py",
+            "studio/domains/devices_queries.py",
+        )
         cmds_src = read_py_tree("studio/commands.py", "studio/bus.py", "studio/domains")
         self.assertNotIn("_build_doorbells", payload_src)
         self.assertNotIn('"preview_url":', payload_src)
@@ -105,7 +109,11 @@ class TestPayloadDiet(unittest.TestCase):
         self.assertNotIn("onAssignedPersonChanged", ts_src)
 
     def test_status_card_renders_its_fields(self) -> None:
-        payload_src = read_py_tree("studio/domains/system.py", "studio/domains/devices.py")
+        payload_src = read_py_tree(
+            "studio/domains/system.py",
+            "studio/domains/devices.py",
+            "studio/domains/devices_queries.py",
+        )
         en_json = json.loads((LATTER_DIR / "studio" / "locales" / "en.json").read_text(encoding="utf-8"))
         self.assertIn('"core_rev": str(coordinator.hardware_manifest.get("core_rev") or ""),', payload_src)
         self.assertIn('"firmware_outdated": bool(coordinator.firmware_outdated),', payload_src)

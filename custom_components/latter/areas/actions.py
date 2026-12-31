@@ -20,7 +20,7 @@ from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 
 from ..const import CONF_ALARM_ENTITIES, DOMAIN
 from ..hub_registry import peek_global_config
-from ..media.playback import async_execute_volume_action
+from ..media.volume_control import async_execute_volume_action
 from ..protocol_policy import is_valid_pin_digits, normalize_effective_area_action
 from .curation import get_entity_level, get_home_alarms_summary
 

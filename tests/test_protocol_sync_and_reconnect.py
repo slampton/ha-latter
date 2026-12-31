@@ -48,7 +48,9 @@ from custom_components.latter.presence.ble_tracker import (
 )
 from custom_components.latter.services.rpc_dispatcher import async_dispatch_bound_rpc
 from custom_components.latter.services.rpc_slots import async_push_browse_slots
-from custom_components.latter.studio.domains.groups import compute_controls_signature
+from custom_components.latter.studio.domains.groups_controls import (
+    compute_controls_signature,
+)
 from custom_components.latter.studio.domains.system import (
     _cmd_clear_internal_logs,
     build_studio_state_payload,

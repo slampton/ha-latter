@@ -32,10 +32,13 @@ from custom_components.latter.hub_registry import (
     get_domain_data,
     get_global_config,
 )
-from custom_components.latter.studio import settings_cleaners as cleaners
+from custom_components.latter.studio import (
+    device_settings_cleaners as dev_cleaners,
+    settings_cleaners as cleaners,
+)
 from custom_components.latter.studio.domains import (
     common as common_mod,
-    devices as devices_mod,
+    devices_queries as devices_queries_mod,
     system as system_mod,
 )
 from tests.helpers.ble_and_ws import ensure_bluetooth_manager
@@ -289,7 +292,7 @@ def test_settings_cleaners_area_device_and_announcement_edge_cases() -> None:
         )
 
     # Generic text pref fallback, invalid select option, invalid security_pin_policy
-    assert cleaners._clean_text_pref_spec("generic_text_pref", "  trimmed  ") == "trimmed"
+    assert dev_cleaners._clean_text_pref_spec("generic_text_pref", "  trimmed  ") == "trimmed"
     with pytest.raises(cleaners.SettingsScopeError, match="Unknown option for time_format"):
         cleaners.clean_device_settings({"time_format": "99-Hour"})
     with pytest.raises(cleaners.SettingsScopeError, match="Unknown security PIN policy"):
@@ -809,7 +812,7 @@ async def test_payload_device_system_catalog_online_and_edge_branches(
 
     # 5. Primary firmware update fallback when only a C6 co-processor update exists
     assert (
-        devices_mod._select_primary_fw_update_entity(
+        devices_queries_mod._select_primary_fw_update_entity(
             [{"entity_id": "update.p4_c6_co_processor_firmware"}]
         )
         == "update.p4_c6_co_processor_firmware"

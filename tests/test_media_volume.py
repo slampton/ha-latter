@@ -24,9 +24,7 @@ from custom_components.latter.hub_registry import (
     peek_domain_data,
 )
 from custom_components.latter.media.playback import (
-    async_execute_volume_action,
     bind_coordinator_speaker_listener,
-    resolve_volume_half_step_cap,
 )
 from custom_components.latter.media.state_payload import (
     MEDIA_CAP_FAVORITE,
@@ -42,6 +40,10 @@ from custom_components.latter.media.state_payload import (
     MEDIA_CAP_VOLUME_MUTE,
     MEDIA_CAP_VOLUME_SET,
     build_active_media_payload,
+)
+from custom_components.latter.media.volume_control import (
+    async_execute_volume_action,
+    resolve_volume_half_step_cap,
 )
 from custom_components.latter.protocol_specs import PROTOCOL_V1_DATA
 from tests.helpers import (

@@ -786,10 +786,10 @@ async def test_optimistic_favorite_double_tap_pops_override(
 
     from unittest.mock import AsyncMock, patch
 
-    from custom_components.latter.media import playback as playback_mod
+    from custom_components.latter.media import commands as commands_mod
 
     try:
-        with patch.object(playback_mod, "async_set_favorite", AsyncMock(return_value=True)):
+        with patch.object(commands_mod, "async_set_favorite", AsyncMock(return_value=True)):
             await coord.async_execute_media_command(
                 "favorite_toggle", speaker="media_player.ma_fav_spk"
             )

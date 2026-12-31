@@ -14,7 +14,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
 from .hub_registry import get_area_state_index, resolve_entity_display_name
-from .media.playback import (
+from .media.volume_control import (
     VOLUME_MUTE_FLAG,
     VOLUME_SET_FLAG,
     VOLUME_STEP_FLAG,

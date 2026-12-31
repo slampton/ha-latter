@@ -10,7 +10,7 @@ from homeassistant.core import State
 import pytest
 
 from custom_components.latter.const import RPC_MEDIA_VOLUME, RPC_REMOTE_ACTION
-from custom_components.latter.media.playback import VOLUME_MUTE_FLAG, VOLUME_SET_FLAG
+from custom_components.latter.media.volume_control import VOLUME_MUTE_FLAG, VOLUME_SET_FLAG
 from custom_components.latter.services import rpc_dispatcher as rpc_mod
 from custom_components.latter.services.rpc_dispatcher import LatterRpcDispatcher
 

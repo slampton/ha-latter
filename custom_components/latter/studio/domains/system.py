@@ -89,7 +89,7 @@ from .common import (
     log_studio_event,
     resolve_studio_locale_strings,
 )
-from .devices import (
+from .devices_queries import (
     build_device_capabilities,
     build_device_config_data,
     build_device_live_payload,
@@ -99,7 +99,7 @@ from .devices import (
     build_speaker_volume_payload,
     build_system_device_item,
 )
-from .groups import _CoordMeta, build_system_shared_controls
+from .groups_controls import _CoordMeta, build_system_shared_controls
 from .photos import resolve_device_photo_pools_and_previews
 from .presence import build_discovered_ble_devices
 
