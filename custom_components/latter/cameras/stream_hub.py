@@ -16,6 +16,7 @@ from homeassistant.core import HomeAssistant
 if TYPE_CHECKING:
     from aiohttp import web
 
+from ..const import DEFAULT_SITE_ID
 from ..hub_registry import (
     get_domain_data,
     peek_domain_data,
@@ -142,16 +143,16 @@ class LatterCameraStreamHub:
     ) -> None:
         """Initialize the shared video hub backed by the Site's unified `MediaBudgetManager`."""
         self.hass = hass
-        self._max_concurrent_ingests = max(1, int(max_concurrent_ingests))
         self._idle_timeout_s = max(0.05, float(idle_timeout_s))
         self._media_budget = (
             media_budget
             if media_budget is not None
             else MediaBudgetManager(
-                max_video=self._max_concurrent_ingests,
+                max_video=max(1, int(max_concurrent_ingests)),
                 max_grid=_MAX_CONCURRENT_GRID_COMPOSES,
             )
         )
+        self._max_concurrent_ingests = self._media_budget.capacity_for("video")
         self._image_cache = image_cache
         self._ingests: dict[str, _CameraIngest] = {}
         self._subscribe_locks: dict[str, asyncio.Lock] = {}
@@ -159,17 +160,20 @@ class LatterCameraStreamHub:
         self._grid_reservations: int = 0
         self._grid_locks: dict[_GridProducerKey, asyncio.Lock] = {}
         self._rtsp_output_dims: dict[tuple[str, int, int, str, int], tuple[int, int]] = {}
-        self._device_stream_handles: dict[str, list[asyncio.Event]] = {}
+        self._device_stream_handles: dict[str, list[tuple[asyncio.Event, frozenset[str]]]] = {}
         self._all_stream_handles: set[asyncio.Event] = set()
         self._reap_tasks: set[asyncio.Task[None]] = set()
         self._reap_procs_by_cam: dict[str, tuple[asyncio.subprocess.Process, asyncio.Task[None]]] = {}
 
-    def _register_stream_handle(self, device_id: str) -> asyncio.Event:
+    def _register_stream_handle(
+        self, device_id: str, cameras: tuple[str, ...] | list[str] | set[str] = ()
+    ) -> asyncio.Event:
         """Register an active stream handle enforcing per-device (evict oldest) and global caps."""
+        cam_set = frozenset(str(c).strip() for c in cameras if str(c).strip())
         if device_id:
             bucket = self._device_stream_handles.setdefault(device_id, [])
             while len(bucket) >= MAX_STREAM_SUBSCRIBERS_PER_DEVICE:
-                oldest = bucket.pop(0)
+                oldest, _oldest_cams = bucket.pop(0)
                 self._all_stream_handles.discard(oldest)
                 oldest.set()
         if len(self._all_stream_handles) >= MAX_TOTAL_STREAM_SUBSCRIBERS:
@@ -179,26 +183,52 @@ class LatterCameraStreamHub:
         revoke_ev = asyncio.Event()
         self._all_stream_handles.add(revoke_ev)
         if device_id:
-            self._device_stream_handles.setdefault(device_id, []).append(revoke_ev)
+            self._device_stream_handles.setdefault(device_id, []).append(
+                (revoke_ev, cam_set)
+            )
         return revoke_ev
 
     def _unregister_stream_handle(self, device_id: str, revoke_ev: asyncio.Event) -> None:
         self._all_stream_handles.discard(revoke_ev)
         if device_id and (bucket := self._device_stream_handles.get(device_id)) is not None:
-            if revoke_ev in bucket:
-                bucket.remove(revoke_ev)
+            for idx, (ev, _cams) in enumerate(bucket):
+                if ev is revoke_ev:
+                    bucket.pop(idx)
+                    break
             if not bucket:
                 self._device_stream_handles.pop(device_id, None)
 
-    def revoke_device_streams(self, device_id: str) -> int:
-        """Immediately signal all active video/grid stream subscribers for `device_id` to terminate."""
+    def revoke_device_streams(
+        self, device_id: str, *, removed_cameras: set[str] | frozenset[str] | None = None
+    ) -> int:
+        """Signal active video/grid stream subscribers for `device_id` (optionally scoped to `removed_cameras`)."""
         if not device_id:
             return 0
-        handles = self._device_stream_handles.pop(device_id, [])
-        for ev in handles:
-            self._all_stream_handles.discard(ev)
-            ev.set()
-        return len(handles)
+        if removed_cameras is None:
+            handles = self._device_stream_handles.pop(device_id, [])
+            for ev, _cams in handles:
+                self._all_stream_handles.discard(ev)
+                ev.set()
+            return len(handles)
+        if not removed_cameras:
+            return 0
+        bucket = self._device_stream_handles.get(device_id)
+        if not bucket:
+            return 0
+        kept: list[tuple[asyncio.Event, frozenset[str]]] = []
+        revoked = 0
+        for ev, cams in bucket:
+            if not cams or bool(cams & removed_cameras):
+                self._all_stream_handles.discard(ev)
+                ev.set()
+                revoked += 1
+            else:
+                kept.append((ev, cams))
+        if kept:
+            self._device_stream_handles[device_id] = kept
+        else:
+            self._device_stream_handles.pop(device_id, None)
+        return revoked
 
     async def async_revoke_all_streams(self) -> int:
         """Immediately revoke all active camera video/grid subscribers across all Devices."""
@@ -1134,7 +1164,7 @@ class LatterCameraStreamHub:
         device_id: str = "",
     ) -> AsyncIterator[bytes]:
         """Yield Baseline 4:2:0 JPEG frames for one camera from the shared `_CameraIngest` pool."""
-        revoke_ev = self._register_stream_handle(device_id)
+        revoke_ev = self._register_stream_handle(device_id, (entity_id,))
         try:
             ingest, sub = await self._subscribe(
                 entity_id, width, height, fps, fit=fit, rot=rot, circular_mask=circular_mask
@@ -1351,9 +1381,7 @@ class LatterCameraStreamHub:
     async def _async_run_grid_producer(self, producer: _GridProducer) -> None:
         interval = 1.0 / float(producer.fps)
         try:
-            first_deadline = time.monotonic() + min(
-                _GRID_FIRST_FRAME_CAP_S, interval * 2.0
-            )
+            first_deadline = time.monotonic() + _GRID_FIRST_FRAME_CAP_S
             while (
                 not producer.closed
                 and producer.attached
@@ -1640,7 +1668,7 @@ class LatterCameraStreamHub:
         fit_mode = normalize_fit_mode(fit)
         labels = tuple(self._resolve_grid_labels(list(cams), label_overrides or {}))
 
-        revoke_ev = self._register_stream_handle(device_id)
+        revoke_ev = self._register_stream_handle(device_id, cams)
         try:
             producer, token = await self._subscribe_grid(
                 cams, labels, out_w, out_h, target_fps, fit_mode, stale_after_s
@@ -1697,12 +1725,14 @@ class LatterCameraStreamHub:
             yield format_mjpeg_chunk(frame)
 
 
-def get_camera_stream_hub(hass: HomeAssistant) -> LatterCameraStreamHub:
+def get_camera_stream_hub(
+    hass: HomeAssistant, *, site_id: str = DEFAULT_SITE_ID
+) -> LatterCameraStreamHub:
     """Return (or lazily create) the singleton `LatterCameraStreamHub` on `LatterDomainData`."""
     domain_data = get_domain_data(hass)
     hub = domain_data.camera_hub
     if not isinstance(hub, LatterCameraStreamHub):
-        site = get_site_runtime(hass)
+        site = get_site_runtime(hass, site_id)
         hub = LatterCameraStreamHub(
             hass,
             media_budget=site.media_budget,

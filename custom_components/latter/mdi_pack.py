@@ -15,7 +15,7 @@ from __future__ import annotations
 import base64
 from bisect import bisect_left
 from collections import OrderedDict
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 import hashlib
 from pathlib import Path
 import struct
@@ -244,12 +244,13 @@ class MdiCatalog:
         self,
         slugs: Iterable[str],
         *,
-        already_pushed: set[int] | None = None,
+        already_pushed: Collection[int] | None = None,
+        include_outline: bool = True,
     ) -> dict[str, str]:
-        """Return `{hex_hash: b64_bytecode}` for every non-core slug (and its outline/solid pair)."""
+        """Return `{hex_hash: b64_bytecode}` for every non-core slug (and optional outline/solid pair)."""
         if not self._ensure_loaded():
             return {}
-        pushed = already_pushed or set()
+        pushed = already_pushed if already_pushed is not None else ()
         candidates: list[int] = []
         seen_local: set[int] = set()
 
@@ -272,10 +273,11 @@ class MdiCatalog:
             if clean.startswith(("mdi:", "mdi-")):
                 clean = clean[4:]
             _consider(clean)
-            if clean.endswith("-outline"):
-                _consider(clean[:-8])
-            else:
-                _consider(f"{clean}-outline")
+            if include_outline:
+                if clean.endswith("-outline"):
+                    _consider(clean[:-8])
+                else:
+                    _consider(f"{clean}-outline")
 
         out: dict[str, str] = {}
         for h in sorted(candidates):
@@ -309,7 +311,10 @@ def is_core_mdi_icon(slug: str) -> bool:
 def resolve_non_core_icon_bytecodes(
     slugs: Iterable[str],
     *,
-    already_pushed: set[int] | None = None,
+    already_pushed: Collection[int] | None = None,
+    include_outline: bool = True,
 ) -> dict[str, str]:
-    """Resolve non-core `mdi:*` slugs (and outline/solid pairs) to `{hex_hash: base64}`."""
-    return get_mdi_catalog().resolve_non_core_bytecodes(slugs, already_pushed=already_pushed)
+    """Resolve non-core `mdi:*` slugs (and optional outline/solid pairs) to `{hex_hash: base64}`."""
+    return get_mdi_catalog().resolve_non_core_bytecodes(
+        slugs, already_pushed=already_pushed, include_outline=include_outline
+    )

@@ -1056,6 +1056,46 @@ def _check_studio_entity_cleaners(
                 )
 
 
+def _check_global_store_and_own_writes(
+    parsed_trees: dict[str, ast.Module],
+    failures: list[str],
+) -> None:
+    """Ban direct global_store.async_save() bypasses (M-15) and own_writes.pop() inside finally (M-12)."""
+    for rel, tree in sorted(parsed_trees.items()):
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+                chain = call_attr_chain(node.func)
+                if (
+                    node.func.attr == "async_save"
+                    and ("global_store" in chain or (rel == "custom_components/latter/hub_registry.py" and chain == "self.store.async_save"))
+                    and rel != "custom_components/latter/hub_registry.py"
+                ):
+                    failures.append(
+                        f"[GLOBAL CONFIG SAVE] {rel}:{node.lineno} calls {chain}() directly "
+                        "(must route through async_save_global_config() under get_system_config_lock())"
+                    )
+                if (
+                    rel == "custom_components/latter/hub_registry.py"
+                    and node.func.attr == "async_save"
+                    and chain == "self.store.async_save"
+                ):
+                    failures.append(
+                        f"[GLOBAL CONFIG SAVE] {rel}:{node.lineno} calls self.store.async_save() directly "
+                        "(must route through async_save_global_config())"
+                    )
+            if isinstance(node, ast.Try) and node.finalbody:
+                failures.extend(
+                    f"[AREA SYNC ECHO] {rel}:{sub.lineno} pops own_writes inside finally: "
+                    "(breaks nested EventBus suppression; pop only on except:)"
+                    for stmt in node.finalbody
+                    for sub in ast.walk(stmt)
+                    if isinstance(sub, ast.Call)
+                    and isinstance(sub.func, ast.Attribute)
+                    and sub.func.attr == "pop"
+                    and "own_writes" in call_attr_chain(sub.func)
+                )
+
+
 def check_ast_and_runtime_invariants(
     root: Path,
     parsed_trees: dict[str, ast.Module],
@@ -1097,6 +1137,7 @@ def check_ast_and_runtime_invariants(
     _check_diagnostics_redaction(parsed_trees, failures)
     _check_backup_system_key_parity(parsed_trees, failures)
     _check_studio_entity_cleaners(parsed_trees, failures)
+    _check_global_store_and_own_writes(parsed_trees, failures)
     _check_services_and_rpc_split(latter_dir, parsed_trees, failures)
     _check_rpc_field_parity(latter_dir, parsed_trees, failures)
     _check_outbound_device_action_payloads(latter_dir, parsed_trees, failures)

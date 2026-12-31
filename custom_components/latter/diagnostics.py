@@ -226,7 +226,9 @@ async def async_get_config_entry_diagnostics(
     site = get_site_runtime(hass)
     merged_truncs: dict[str, int] = {}
     active_calls: list[dict[str, Any]] = []
+    site_budgets: dict[str, Any] = {}
     for s_rt in iter_site_runtimes(hass):
+        site_budgets[s_rt.site_id] = s_rt.media_budget.snapshot()
         for tk, tv in get_proto_truncation_stats(tracker=s_rt.proto_truncations).items():
             merged_truncs[tk] = merged_truncs.get(tk, 0) + tv
         if (hub := peek_call_hub(hass, s_rt.site_id)) is not None:
@@ -248,6 +250,7 @@ async def async_get_config_entry_diagnostics(
         "system_config": dict(sys_obj.config),
         "proto_truncated_records": merged_truncs,
         "media_budget": site.media_budget.snapshot(),
+        "site_media_budgets": site_budgets,
         "active_calls": active_calls,
         "ma_capabilities": probe_ma_capabilities(hass).as_dict(),
         "security_audit_log": all_audit_entries[-50:],

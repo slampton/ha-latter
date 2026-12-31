@@ -28,7 +28,6 @@ from .const import (
     CONF_AREA_FUSION_CONFIG,
     CONF_CALENDAR_ENTITIES,
     CONF_IGNORED_DISCOVERED_DEVICES,
-    CONF_SYSTEM_CONFIG_REV,
     CONF_WEATHER_ENTITY,
     DOMAIN,
     FORECAST_REFRESH_INTERVAL_MINUTES,
@@ -44,9 +43,9 @@ from .http.signing import UrlSigner
 from .hub_registry import (
     HubRuntimeHooks,
     LatterSystemHub,
+    async_save_global_config,
     get_domain_data,
     get_latter_system,
-    get_system_config_rev,
     iter_coordinators,
     notify_studio_subscribers,
     peek_domain_data,
@@ -612,25 +611,10 @@ def attach_hub_sync_methods(sys_obj: LatterSystemHub) -> LatterSystemHub:
     return sys_obj
 
 
-async def async_save_global_config(
-    hass: HomeAssistant, updates: dict[str, Any]
-) -> tuple[dict[str, Any], set[str]]:
-    """Persist changed System config keys to `.storage/latter.site` and return `(global_cfg, changed_keys)`."""
-    domain_data = get_domain_data(hass)
-    global_cfg = domain_data.global_config
-    if not updates:
-        return global_cfg, set()
-    changed_keys = {k for k, v in updates.items() if global_cfg.get(k) != v}
-    if not changed_keys:
-        return global_cfg, set()
-    global_cfg.update(updates)
-    cur_rev = get_system_config_rev(hass)
-    global_cfg[CONF_SYSTEM_CONFIG_REV] = cur_rev + 1
-    store = domain_data.global_store
-    if store is not None:
-        await store.async_save(global_cfg)
-    return global_cfg, changed_keys
-
+__all__ = [
+    "async_broadcast_global_config",
+    "async_save_global_config",
+]
 
 _NON_COORDINATOR_GLOBAL_KEYS: frozenset[str] = frozenset(
     {CONF_IGNORED_DISCOVERED_DEVICES, CONF_AREA_FUSION_CONFIG}

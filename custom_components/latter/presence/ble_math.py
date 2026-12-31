@@ -89,12 +89,16 @@ def normalize_ble_scanner_offsets(
             raise ValueError("ble_scanner_offsets must be a mapping")
         return {}
     out: dict[str, float] = {}
+    if max_entries is not None and len(raw) > max_entries and strict:
+        raise ValueError(f"ble_scanner_offsets supports at most {max_entries} entries")
     items = list(raw.items())[:max_entries] if max_entries is not None else raw.items()
     for key, val_raw in items:
         src_k = str(key or "").strip().upper()
         if max_key_len is not None:
             src_k = src_k[:max_key_len]
         if not src_k:
+            if strict:
+                raise ValueError("ble_scanner_offsets keys cannot be empty")
             continue
         if isinstance(val_raw, bool) or not isinstance(val_raw, (int, float, str)):
             if strict:

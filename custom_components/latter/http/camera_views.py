@@ -62,11 +62,19 @@ class _SnapshotTarget:
     is_circle: bool
 
 
-def _allowed_camera_entities_for_device(coord: LatterCoordinator) -> set[str]:
-    """Return canonical camera allow-list for `coord`: visible cameras plus active alert camera."""
+def _allowed_camera_entities_for_device(
+    coord: LatterCoordinator, *, include_alert_camera: bool = True
+) -> set[str]:
+    """Return canonical camera allow-list for `coord` (optionally including unexpired alert camera)."""
     allowed = set(coord.prefs.visible_camera_entities)
-    if coord.intercom.alert_camera_entity:
-        allowed.add(coord.intercom.alert_camera_entity)
+    if include_alert_camera:
+        alert_cam = getattr(
+            coord.intercom,
+            "active_alert_camera_entity",
+            coord.intercom.alert_camera_entity,
+        )
+        if alert_cam:
+            allowed.add(alert_cam)
     return allowed
 
 
@@ -360,7 +368,9 @@ class LatterCameraStreamView(HomeAssistantView):
             return err_resp or web.Response(status=HTTPStatus.NOT_FOUND)
 
         allowed = coord.prefs.visible_camera_entities
-        allowed_set = _allowed_camera_entities_for_device(coord)
+        allowed_set = _allowed_camera_entities_for_device(
+            coord, include_alert_camera=False
+        )
         cam_entity = (
             request.query.get("entity_id")
             or coord.intercom.active_carousel_camera

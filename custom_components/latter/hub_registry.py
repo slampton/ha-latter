@@ -681,11 +681,17 @@ class LatterSystemHub:
             else []
         )
 
-    async def async_rotate_hmac_secret(self) -> None:
+    async def async_rotate_hmac_secret(
+        self,
+        *,
+        on_locked_check: Callable[[], None] | None = None,
+    ) -> None:
         """Mint a fresh 256-bit HMAC signing secret, revoke active streams, and rotate session keys."""
         new_hex = secrets.token_hex(32)
         new_secret = bytes.fromhex(new_hex)
         async with get_system_config_lock(self.hass):
+            if on_locked_check is not None:
+                on_locked_check()
             self.hmac_secret = new_secret
             hooks = self._effective_hooks()
             if hooks.url_signer_factory is not None:
@@ -697,9 +703,9 @@ class LatterSystemHub:
             domain_data = get_domain_data(self.hass)
             domain_data.hmac_secret = new_secret
             domain_data.privacy_subkey_epoch += 1
-            global_cfg = self.live_global_config()
-            global_cfg["hmac_secret_hex"] = new_hex
-            await self.store.async_save(global_cfg)
+            await async_save_global_config(
+                self.hass, {"hmac_secret_hex": new_hex}, store_override=self.store
+            )
         cam_hub = domain_data.camera_hub
         revoke_video = getattr(cam_hub, "async_revoke_all_streams", None)
         if callable(revoke_video):
@@ -910,6 +916,50 @@ def reset_domain_runtime_caches(hass: HomeAssistant) -> None:
     domain_data.slot_push_failures.clear()
     domain_data.slot_push_last_warn.clear()
     domain_data.unbound_ping_last_mono.clear()
+    for cal_task in list(domain_data.inflight_calendar_windows.values()):
+        done_fn = getattr(cal_task, "done", None)
+        cancel_fn = getattr(cal_task, "cancel", None)
+        if callable(done_fn) and callable(cancel_fn) and not done_fn():
+            cancel_fn()
+    domain_data.inflight_calendar_windows.clear()
+
+
+async def async_persist_global_config_snapshot(
+    hass: HomeAssistant, *, bump_rev: bool = False
+) -> dict[str, Any]:
+    """Persist the current in-memory `global_config` snapshot under `get_system_config_lock()`."""
+    domain_data = get_domain_data(hass)
+    global_cfg = domain_data.global_config
+    if bump_rev:
+        global_cfg[CONF_SYSTEM_CONFIG_REV] = get_system_config_rev(hass) + 1
+    if (sys_obj := get_latter_system(hass)) is not None:
+        sys_obj.config = global_cfg
+    if domain_data.global_store is not None:
+        await domain_data.global_store.async_save(global_cfg)
+    return global_cfg
+
+
+async def async_save_global_config(
+    hass: HomeAssistant,
+    updates: Mapping[str, Any],
+    *,
+    store_override: Store[dict[str, Any]] | None = None,
+) -> tuple[dict[str, Any], set[str]]:
+    """Persist changed System config keys to `.storage/latter.site` and return `(global_cfg, changed_keys)`."""
+    domain_data = get_domain_data(hass)
+    global_cfg = get_global_config(hass)
+    if not updates:
+        return global_cfg, set()
+    changed_keys = {k for k, v in updates.items() if global_cfg.get(k) != v}
+    if not changed_keys:
+        return global_cfg, set()
+    global_cfg.update(updates)
+    cur_rev = get_system_config_rev(hass)
+    global_cfg[CONF_SYSTEM_CONFIG_REV] = cur_rev + 1
+    store = store_override if store_override is not None else domain_data.global_store
+    if store is not None:
+        await store.async_save(global_cfg)
+    return global_cfg, changed_keys
 
 
 def get_global_config(hass: HomeAssistant) -> dict[str, Any]:

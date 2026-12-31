@@ -6,6 +6,7 @@ import asyncio
 import contextlib
 from http import HTTPStatus
 import logging
+import time
 from typing import Final
 
 from aiohttp import WSMsgType, web
@@ -32,6 +33,8 @@ _WS_MAX_MSG_SIZE: Final[int] = 4096
 _WS_HEARTBEAT_S: Final[float] = 15.0
 _WS_SEND_TIMEOUT_S: Final[float] = 5.0
 _TX_WRITE_TIMEOUT_S: Final[float] = 5.0
+_WS_UPLINK_MAX_FPS: Final[float] = 100.0
+_WS_UPLINK_BURST_FRAMES: Final[float] = 120.0
 
 
 async def _async_ws_sender_loop(
@@ -106,9 +109,21 @@ class LatterIntercomWsView(HomeAssistantView):
             _async_ws_sender_loop(ws, part.rx_queue),
             name=f"latter_ic_ws_tx_{slug}",
         )
+        tokens = _WS_UPLINK_BURST_FRAMES
+        last_refill = time.monotonic()
         try:
             async for msg in ws:
                 if msg.type == WSMsgType.BINARY:
+                    now = time.monotonic()
+                    elapsed = max(0.0, now - last_refill)
+                    last_refill = now
+                    tokens = min(
+                        _WS_UPLINK_BURST_FRAMES,
+                        tokens + elapsed * _WS_UPLINK_MAX_FPS,
+                    )
+                    if tokens < 1.0:
+                        continue
+                    tokens -= 1.0
                     data = msg.data
                     if isinstance(data, (bytes, bytearray)) and len(data) <= INTERCOM_FRAME_TOTAL_BYTES * 2:
                         hub.route_uplink_frame(

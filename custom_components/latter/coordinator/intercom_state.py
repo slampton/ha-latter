@@ -38,6 +38,7 @@ class IntercomSession:
         self.alert_chime: bool = True
         self.alert_camera_url: str = ""
         self.alert_camera_entity: str = ""
+        self.alert_camera_expires_mono: float = 0.0
         self.active_carousel_camera: str = ""
         self.doorbell_noise_reduction: str = normalize_noise_reduction(
             coord.get_opt(
@@ -71,8 +72,25 @@ class IntercomSession:
             self._unsub_doorbell_ring_state()
         self._unsub_doorbell_ring_state = unsub
 
+    @property
+    def active_alert_camera_entity(self) -> str:
+        """Return `alert_camera_entity` only while its notification TTL is unexpired."""
+        if not self.alert_camera_entity:
+            return ""
+        if self.alert_camera_expires_mono <= 0.0:
+            return ""
+        if time.monotonic() > self.alert_camera_expires_mono:
+            self.alert_camera_entity = ""
+            self.alert_camera_url = ""
+            self.alert_camera_expires_mono = 0.0
+            return ""
+        return self.alert_camera_entity
+
     async def async_dismiss_alert(self) -> None:
-        """Dismiss any active ringing alarm/timer/alert on the Device."""
+        """Dismiss any active ringing alarm/timer/alert on the Device and clear ephemeral camera access."""
+        self.alert_camera_entity = ""
+        self.alert_camera_url = ""
+        self.alert_camera_expires_mono = 0.0
         await self._coord.async_send_device_command("dismiss_ringing")
 
     @callback
@@ -96,6 +114,11 @@ class IntercomSession:
         self.alert_chime = bool(chime)
         clean_cam = str(camera_entity or "").strip()
         self.alert_camera_entity = clean_cam
+        self.alert_camera_expires_mono = (
+            time.monotonic() + max(self.alert_duration, 60)
+            if clean_cam
+            else 0.0
+        )
         self.alert_camera_url = (
             self._coord.transport.build_camera_snapshot_url(
                 clean_cam, cache_bust=f"{self.alert_id}_{int(time.time())}"
@@ -118,6 +141,9 @@ class IntercomSession:
 
     @callback
     def cleanup(self) -> None:
-        """Cancel ring listeners on coordinator unload."""
+        """Cancel ring listeners and clear ephemeral alert camera grants on coordinator unload."""
+        self.alert_camera_entity = ""
+        self.alert_camera_url = ""
+        self.alert_camera_expires_mono = 0.0
         self.doorbell_ring_cooldown_until.clear()
         self.replace_doorbell_ring_unsub(None)

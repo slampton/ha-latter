@@ -91,7 +91,6 @@ from ...hub_registry import (
     get_global_config,
     get_system_config_lock,
     iter_coordinators,
-    peek_domain_data,
 )
 from ...hub_sync import (
     async_broadcast_global_config,
@@ -432,8 +431,14 @@ def build_system_device_item(
         or c_manifest
     )
     tracker = coord.presence.ble_tracker
-    build_survey = survey_subentry_id is None or (
-        bool(survey_subentry_id) and coord.subentry_id == survey_subentry_id
+    build_survey = (
+        survey_subentry_id is None
+        or (bool(survey_subentry_id) and coord.subentry_id == survey_subentry_id)
+        or (
+            bool(current_subentry_id)
+            and coord.subentry_id == current_subentry_id
+            and (coord.is_ble_tag or coord.presence.native_ble_tracking_enabled)
+        )
     )
     c_survey_rows = (
         tracker.get_scanner_calibration_telemetry()
@@ -1057,9 +1062,6 @@ async def _cmd_save_device_config(
         ma_link_changed = merged_device.get(CONF_MA_PLAYER_ENTITY, "") != current.get(
             CONF_MA_PLAYER_ENTITY, ""
         )
-        cam_allow_changed = merged_device.get(
-            CONF_CAMERA_VISIBLE_ENTITIES
-        ) != current.get(CONF_CAMERA_VISIBLE_ENTITIES)
         group_changed, new_grp_id, target_grp = _resolve_device_group_transition(
             hass, coordinator, updates, merged_device
         )
@@ -1100,15 +1102,6 @@ async def _cmd_save_device_config(
                 async_refresh_ma_link(hass, coordinator)
             await coordinator.async_apply_options()
             did_save = True
-        if did_save and cam_allow_changed and (dd := peek_domain_data(hass)) is not None:
-            revoke_dev = getattr(dd.camera_hub, "revoke_device_streams", None)
-            if callable(revoke_dev):
-                revoke_dev(coordinator.subentry_id)
-            site = dd.sites.get(coordinator.site_id)
-            call_hub = getattr(site, "call_hub", None)
-            end_dev = getattr(call_hub, "async_handle_device_disconnect", None)
-            if callable(end_dev):
-                await end_dev(coordinator.subentry_id)
     if not did_save:
         return
     await evaluate_bedtime_if_ready(hass)

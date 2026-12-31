@@ -22,7 +22,7 @@ from homeassistant.const import ATTR_ENTITY_ID, STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er, issue_registry as ir
 
-from ..const import DOMAIN
+from ..const import DEFAULT_SITE_ID, DOMAIN
 from ..repairs_keys import (
     ISSUE_MA_CAPABILITIES_DEGRADED,
     ma_capabilities_degraded_issue_id,
@@ -375,11 +375,11 @@ def _resolve_raw_mass_client(hass: HomeAssistant) -> Any | None:
 
 
 def probe_ma_capabilities(
-    hass: HomeAssistant, *, force: bool = False
+    hass: HomeAssistant, *, force: bool = False, site_id: str = DEFAULT_SITE_ID
 ) -> MaCapabilityReport:
     """Probe the 7 private `mass.*` entrypoints once per connected client, surfacing degradation."""
     mass = _resolve_raw_mass_client(hass)
-    site = get_site_runtime(hass)
+    site = get_site_runtime(hass, site_id)
     if mass is None:
         if site.ma_probed_client_id != 0 or site.ma_capability_report is None:
             empty = MaCapabilityReport(connected=False)

@@ -25,7 +25,6 @@ from .const import (
     CONF_GAMES_ITEMS,
     CONF_SECURITY_PIN_HASH,
     CONF_SITE_ID,
-    CONF_SYSTEM_CONFIG_REV,
     CONF_TOOLS_ITEMS,
     DEFAULT_DEVICE_GROUP,
     DEFAULT_SITE_ID,
@@ -33,6 +32,7 @@ from .const import (
     INTEGRATION_VERSION,
 )
 from .hub_registry import (
+    async_persist_global_config_snapshot,
     get_domain_data,
     get_latter_system,
     get_system_config_lock,
@@ -352,12 +352,8 @@ async def _async_commit_system_global_config_locked(
     for k in GLOBAL_CONFIG_KEYS:
         if k != CONF_SECURITY_PIN_HASH and k in sanitized_sys:
             global_cfg[k] = sanitized_sys[k]
-    global_cfg[CONF_SYSTEM_CONFIG_REV] = get_system_config_rev(hass) + 1
     domain_data.device_groups_cache = None
-    if (sys_obj := get_latter_system(hass)) is not None:
-        sys_obj.config = global_cfg
-    if domain_data.global_store is not None:
-        await domain_data.global_store.async_save(global_cfg)
+    await async_persist_global_config_snapshot(hass, bump_rev=True)
 
 
 async def _async_rollback_system_global_config_locked(
@@ -368,11 +364,8 @@ async def _async_rollback_system_global_config_locked(
     domain_data.global_config.clear()
     domain_data.global_config.update(prev_global_cfg)
     domain_data.device_groups_cache = None
-    if (sys_obj := get_latter_system(hass)) is not None:
-        sys_obj.config = domain_data.global_config
-    if domain_data.global_store is not None:
-        with contextlib.suppress(Exception):
-            await domain_data.global_store.async_save(domain_data.global_config)
+    with contextlib.suppress(Exception):
+        await async_persist_global_config_snapshot(hass, bump_rev=False)
 
 
 def _index_backup_device_snapshots(

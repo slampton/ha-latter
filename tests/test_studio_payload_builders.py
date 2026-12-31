@@ -145,10 +145,14 @@ def test_settings_cleaners_system_and_view_edge_cases() -> None:
     )
     assert len(capped_rgs["remote_groups"]) == cleaners.MAX_REMOTE_GROUPS
 
-    # Non-mapping custom color entry skipped, remotes_list normalized; ignored_discovered_devices lives in backup scope
+    # Non-mapping custom color rejected strictly (L-8), valid custom_colors + remotes_list normalized
+    with pytest.raises(cleaners.SettingsScopeError, match="custom_colors"):
+        cleaners.clean_system_settings(
+            {"custom_colors": ["bad_item", {"name": "Ocean", "hex": "#112233"}]}
+        )
     sys_misc = cleaners.clean_system_settings(
         {
-            "custom_colors": ["bad_item", {"name": "Ocean", "hex": "#112233"}],
+            "custom_colors": [{"name": "Ocean", "hex": "#112233"}],
             "remotes_list": ["remote.den_tv", "media_player.avr", "remote.den_tv"],
         }
     )

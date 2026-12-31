@@ -175,6 +175,8 @@ def build_persisted_snapshot(coord: LatterCoordinator) -> dict[str, Any]:
         "last_device_health": prefs.last_device_health,
         "hello_manifest": coord.runtime.hello_manifest,
         "last_boot_id": coord.runtime.last_boot_id,
+        "pin_key_id": coord.transport.pin_key_id,
+        "pin_last_nonce": coord.transport.pin_last_nonce,
         "entered_hibernate": coord.transport.entered_hibernate,
         "matched_ble_addresses": list(
             presence.matched_ble_addresses[:_PERSISTED_MATCHED_ADDRESSES]
@@ -247,6 +249,12 @@ def apply_stored_runtime(
             coord.runtime.hello_manifest = saved_manifest
         if saved_boot_id := str(stored.get("last_boot_id") or "").strip():
             coord.runtime.last_boot_id = saved_boot_id
+        saved_pin_key_id = str(stored.get("pin_key_id") or "").strip()
+        saved_pin_nonce = max(0, int(stored.get("pin_last_nonce") or 0))
+        if saved_pin_key_id and saved_pin_nonce > 0:
+            coord.transport.restore_persisted_pin_nonce(
+                saved_pin_key_id, saved_pin_nonce
+            )
         coord.transport.entered_hibernate = bool(
             stored.get("entered_hibernate")
         )

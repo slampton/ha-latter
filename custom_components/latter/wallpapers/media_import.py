@@ -14,6 +14,7 @@ import stat
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any
 
+from ..const import DEFAULT_SITE_ID
 from ..media_cache import MediaBudgetManager
 from ..site_runtime import PhotoLibraryRuntime, get_site_runtime
 from .models import (
@@ -339,6 +340,14 @@ def _stage_late_item_outside_lock(
     """Encode and stage an item outside `PhotoLibraryRuntime.lock` when a raced duplicate vanished."""
     relpath, norm_rel, resolved, content_sha256, _opt_staged = item
     try:
+        size_bytes = resolved.stat().st_size
+        if size_bytes <= 0:
+            return None, {"path": relpath, "error": "Empty media file"}
+        if size_bytes > MAX_WALLPAPER_UPLOAD_BYTES:
+            return None, {
+                "path": relpath,
+                "error": "Media file exceeds 15 MB limit",
+            }
         jpeg_bytes, width, height = encode_original_jpeg(
             resolved.read_bytes(), budget=budget
         )
@@ -561,6 +570,7 @@ def _init_media_import_batch_sync(
     paths: Sequence[str],
     collection_id: str | None,
     new_collection_name: str | None,
+    site_id: str = DEFAULT_SITE_ID,
 ) -> tuple[str, list[str], Path, Path, str, str, set[str]]:
     """Validate batch inputs, ensure `originals/` exists, and snapshot existing content hashes."""
     root_key = str(root or "").strip()
@@ -578,7 +588,7 @@ def _init_media_import_batch_sync(
     if not path_list:
         return root_key, path_list, wp_root, orig_dir, cid, new_col_raw, set()
     orig_dir.mkdir(parents=True, exist_ok=True)
-    runtime = get_site_runtime(hass).photo_library
+    runtime = get_site_runtime(hass, site_id).photo_library
     with runtime.lock:
         initial_snap = ensure_loaded_locked(runtime, wp_root)
         if cid and cid not in {c.id for c in initial_snap.collections}:
@@ -626,9 +636,10 @@ async def async_import_media_photos(
     *,
     new_collection_name: str | None = None,
     media_budget: MediaBudgetManager | None = None,
+    site_id: str = DEFAULT_SITE_ID,
 ) -> dict[str, Any]:
     """Batch-import images from HA `/media`, acquiring/releasing the Site's image budget per photo."""
-    site = get_site_runtime(hass)
+    site = get_site_runtime(hass, site_id)
     eff_budget = media_budget if media_budget is not None else site.media_budget
     root_key, path_list, wp_root, orig_dir, cid, new_col_raw, initial_shas = (
         await hass.async_add_executor_job(
@@ -639,6 +650,7 @@ async def async_import_media_photos(
             paths,
             collection_id,
             new_collection_name,
+            site_id,
         )
     )
     if not path_list or not isinstance(media_dirs, Mapping):
@@ -718,9 +730,10 @@ def import_media_photos_sync(
     deduplicate: bool = True,
     *,
     new_collection_name: str | None = None,
+    site_id: str = DEFAULT_SITE_ID,
 ) -> dict[str, Any]:
     """Batch-import images from HA `/media` into the Photo Library with lock-free staged disk writes."""
-    site = get_site_runtime(hass)
+    site = get_site_runtime(hass, site_id)
     root_key, path_list, wp_root, orig_dir, cid, new_col_raw, initial_shas = (
         _init_media_import_batch_sync(
             hass,
@@ -729,6 +742,7 @@ def import_media_photos_sync(
             paths,
             collection_id,
             new_collection_name,
+            site_id,
         )
     )
     if not path_list or not isinstance(media_dirs, Mapping):

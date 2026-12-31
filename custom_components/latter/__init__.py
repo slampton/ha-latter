@@ -79,6 +79,8 @@ from .hub_registry import (
     HubRuntimeHooks,
     LatterDomainData,
     LatterSystemHub,
+    async_persist_global_config_snapshot,
+    async_save_global_config,
     async_stop_area_state_index,
     get_area_state_index,
     get_domain_data,
@@ -91,6 +93,7 @@ from .hub_registry import (
     reset_domain_runtime_caches,
 )
 from .hub_sync import (
+    async_broadcast_global_config,
     attach_hub_sync_methods,
     build_hub_feed_hooks,
     seed_bedtime_schedule_trackers,
@@ -313,8 +316,8 @@ async def _async_ensure_global_store(hass: HomeAssistant) -> dict[str, Any]:
             global_cfg[CONF_SYSTEM_BLE_UUID] = sys_ble_uuid
             changed = True
 
-        if changed and domain_data.global_store is not None:
-            await domain_data.global_store.async_save(global_cfg)
+        if changed:
+            await async_persist_global_config_snapshot(hass)
 
     LatterAppContainer.ensure(hass)
     sys_obj = get_latter_system(hass)
@@ -494,9 +497,10 @@ async def _async_prune_deleted_area_from_site_config(
     domain_data = peek_domain_data(hass)
     if domain_data is None or domain_data.global_store is None:
         return
+    changed_keys: set[str] = set()
     async with get_system_config_lock(hass):
         cfg = domain_data.global_config
-        changed = False
+        updates: dict[str, Any] = {}
         for map_key in (
             CONF_AREA_FUSION_CONFIG,
             CONF_AREA_ILLUMINANCE_CONFIG,
@@ -506,10 +510,13 @@ async def _async_prune_deleted_area_from_site_config(
         ):
             mapping = cfg.get(map_key)
             if isinstance(mapping, dict) and area_id in mapping:
-                mapping.pop(area_id, None)
-                changed = True
-        if changed and domain_data.global_store is not None:
-            await domain_data.global_store.async_save(cfg)
+                pruned = dict(mapping)
+                pruned.pop(area_id, None)
+                updates[map_key] = pruned
+        if updates:
+            _, changed_keys = await async_save_global_config(hass, updates)
+    if changed_keys:
+        await async_broadcast_global_config(hass, changed_keys)
 
 
 @callback

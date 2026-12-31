@@ -25,6 +25,7 @@ from ..const import (
     API_WALLPAPER_UPLOAD_PATH,
     DAY_NIGHT_SKY_PRESET_ID,
     DEFAULT_ART_SIZE,
+    DEFAULT_SITE_ID,
     normalize_device_slug,
 )
 from ..coordinator import resolve_coordinator
@@ -97,18 +98,22 @@ def _consume_unretrieved_exception(task: asyncio.Task[bytes]) -> None:
         task.exception()
 
 
-def _get_wallpaper_transcode_site(hass: HomeAssistant) -> SiteRuntime:
-    return get_site_runtime(hass)
+def _get_wallpaper_transcode_site(
+    hass: HomeAssistant, site_id: str = DEFAULT_SITE_ID
+) -> SiteRuntime:
+    return get_site_runtime(hass, site_id)
 
 
 async def _async_coalesced_transcode(
     hass: HomeAssistant,
     cache_key: ImageCacheKey,
     produce: Callable[[], Awaitable[bytes]],
+    *,
+    site_id: str = DEFAULT_SITE_ID,
 ) -> bytes:
     """Coalesce duplicate concurrent transcodes on Site-scoped state with ref-counted cancellation."""
     loop = asyncio.get_running_loop()
-    site = _get_wallpaper_transcode_site(hass)
+    site = _get_wallpaper_transcode_site(hass, site_id)
     inflight = site.inflight_wallpaper_transcodes
     entry = inflight.get(cache_key)
     if entry is None or entry.task.done() or entry.task.get_loop() is not loop:
@@ -168,6 +173,7 @@ class _WallpaperTargetSpec:
     height: int
     is_circle: bool
     mode_raw: str
+    site_id: str = DEFAULT_SITE_ID
 
 
 @dataclass(slots=True)
@@ -508,6 +514,7 @@ def _resolve_wallpaper_target(
             f"wallpaper:{wp_source}|{width}|{height}|{shape_str}|{mode_raw}",
             sig=request.query.get("sig"),
         )
+        site_id = coordinator.site_id
     elif normalize_device_slug(target_device) == "system":
         sys_obj = get_latter_system(hass)
         if sys_obj is None or sys_obj.url_signer is None:
@@ -526,6 +533,7 @@ def _resolve_wallpaper_target(
             f"wallpaper:{wp_source}|{width}|{height}|{shape_str}|{mode_raw}",
             sig=request.query.get("sig"),
         )
+        site_id = DEFAULT_SITE_ID
     else:
         return None, web.Response(
             status=HTTPStatus.NOT_FOUND, text="Unknown target device"
@@ -533,7 +541,10 @@ def _resolve_wallpaper_target(
 
     if not verified:
         return None, web.Response(status=HTTPStatus.FORBIDDEN, text="Invalid signature")
-    return _WallpaperTargetSpec(wp_source, width, height, is_circle, mode_raw), None
+    return (
+        _WallpaperTargetSpec(wp_source, width, height, is_circle, mode_raw, site_id),
+        None,
+    )
 
 
 async def _async_render_wallpaper_source(
@@ -545,7 +556,7 @@ async def _async_render_wallpaper_source(
     is_night: bool,
 ) -> tuple[bytes | None, web.Response | None]:
     """Render a preset or transcode a photo library item into Baseline JPEG."""
-    site = get_site_runtime(hass)
+    site = get_site_runtime(hass, spec.site_id)
     if spec.wp_source.startswith("preset:"):
         try:
             jpeg_bytes = await _async_coalesced_transcode(
@@ -564,6 +575,7 @@ async def _async_render_wallpaper_source(
                         image_cache=site.image_cache,
                     )
                 ),
+                site_id=spec.site_id,
             )
         except Exception as err:  # noqa: BLE001
             _LOGGER.debug("Wallpaper preset rendering failed: %s", err)
@@ -575,7 +587,7 @@ async def _async_render_wallpaper_source(
 
     if parse_photo_source(spec.wp_source) is not None:
         wp_root = get_wallpaper_root(hass)
-        crop = get_photo_crop(hass, spec.wp_source)
+        crop = get_photo_crop(hass, spec.wp_source, site_id=spec.site_id)
         try:
             jpeg_bytes = await _async_coalesced_transcode(
                 hass,
@@ -596,6 +608,7 @@ async def _async_render_wallpaper_source(
                         image_cache=site.image_cache,
                     )
                 ),
+                site_id=spec.site_id,
             )
         except FileNotFoundError:
             return None, web.Response(
@@ -661,12 +674,14 @@ class LatterWallpaperProxyView(HomeAssistantView):
         if mode_raw == "original":
             cache_tag = f"wp:{spec.wp_source}:orig"
         elif parse_photo_source(spec.wp_source) is not None:
-            crop_hash = get_photo_crop(self.hass, spec.wp_source).crop_hash()
+            crop_hash = get_photo_crop(
+                self.hass, spec.wp_source, site_id=spec.site_id
+            ).crop_hash()
             cache_tag = f"wp:{spec.wp_source}:{crop_hash}"
         elif spec.wp_source == DAY_NIGHT_SKY_PRESET_ID and mode_raw == "screensaver":
             cache_tag = f"wp:{spec.wp_source}:{'night' if is_night else 'day'}"
 
-        img_cache = get_site_runtime(self.hass).image_cache
+        img_cache = get_site_runtime(self.hass, spec.site_id).image_cache
         cache_bucket, cache_limit = img_cache.cache_for_dims(spec.width, spec.height)
         cache_key = (cache_tag, spec.width, spec.height, spec.is_circle, darken_factor)
         cached_bytes = img_cache.get(cache_bucket, cache_key)

@@ -8,7 +8,7 @@ from http import HTTPStatus
 import ipaddress
 import logging
 import time
-from typing import TypedDict, Unpack
+from typing import Any, Final, TypedDict, Unpack
 
 from aiohttp import ClientTimeout, web
 from homeassistant.components.media_player.const import (
@@ -21,7 +21,7 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.http import HomeAssistantView
 from homeassistant.helpers.network import NoURLAvailableError, get_url
 
-from ..const import API_ARTWORK_PROXY_PATH
+from ..const import API_ARTWORK_PROXY_PATH, DEFAULT_SITE_ID
 from ..coordinator import LatterCoordinator, resolve_coordinator
 from ..media.linking import resolve_ma_counterpart_entity
 from ..media_cache import (
@@ -118,18 +118,70 @@ def _is_private_or_loopback_ip(raw_host: str) -> bool:
     return any(ip in net for net in _PRIVATE_V6_NETS)
 
 
+_SINGLE_PROXY_IP_HEADERS: Final[tuple[str, ...]] = (
+    "X-Real-IP",
+    "CF-Connecting-IP",
+    "True-Client-IP",
+)
+
+
+def _get_all_header_values(headers: Any, name: str) -> list[str]:
+    """Return every header value matching `name` (case-insensitively)."""
+    getall = getattr(headers, "getall", None)
+    if callable(getall):
+        vals = getall(name, None)
+        if vals is not None:
+            return [str(v) for v in vals]
+    low = name.lower()
+    val = headers.get(name)
+    if val is None:
+        val = headers.get(low)
+    return [str(val)] if val is not None else []
+
+
+def _parse_forwarded_for_hosts(raw_forwarded: str) -> list[str]:
+    """Extract all `for=` node values from an RFC 7239 `Forwarded` header."""
+    hosts: list[str] = []
+    for element in raw_forwarded.split(","):
+        for param in element.split(";"):
+            k, sep, v = param.partition("=")
+            if not sep or k.strip().lower() != "for":
+                continue
+            cleaned = v.strip()
+            if len(cleaned) >= 2 and cleaned[0] == '"' and cleaned[-1] == '"':
+                cleaned = cleaned[1:-1].strip()
+            hosts.append(cleaned)
+    return hosts
+
+
 def is_private_or_loopback_client(request: web.Request) -> bool:
-    """Fail-closed check requiring `request.remote` (and leftmost `X-Forwarded-For`, if any) to be local/LAN."""
+    """Fail-closed check requiring `request.remote` and ALL forwarded client hops to be local/LAN."""
     host_str = str(getattr(request, "remote", None) or "").strip()
     if not host_str or not _is_private_or_loopback_ip(host_str):
         return False
     headers = getattr(request, "headers", None)
-    if headers:
-        raw_xff = headers.get("X-Forwarded-For") or headers.get("x-forwarded-for")
-        if raw_xff:
-            first_hop = str(raw_xff).split(",", 1)[0].strip()
-            if not first_hop or not _is_private_or_loopback_ip(first_hop):
+    if not headers:
+        return True
+
+    for raw_xff in _get_all_header_values(headers, "X-Forwarded-For"):
+        if not raw_xff.strip():
+            continue
+        hops = [h.strip() for h in raw_xff.split(",")]
+        if not hops or any(not h or not _is_private_or_loopback_ip(h) for h in hops):
+            return False
+
+    for hdr_name in _SINGLE_PROXY_IP_HEADERS:
+        for raw_val in _get_all_header_values(headers, hdr_name):
+            clean_val = raw_val.strip()
+            if clean_val and not _is_private_or_loopback_ip(clean_val):
                 return False
+
+    for raw_fwd in _get_all_header_values(headers, "Forwarded"):
+        if not raw_fwd.strip():
+            continue
+        fwd_hosts = _parse_forwarded_for_hosts(raw_fwd)
+        if any(not h or not _is_private_or_loopback_ip(h) for h in fwd_hosts):
+            return False
     return True
 
 
@@ -246,6 +298,8 @@ async def _async_try_entity_media_image(
     request: web.Request,
     candidates: list[str],
     dims: tuple[int, int, bool],
+    *,
+    site_id: str = DEFAULT_SITE_ID,
 ) -> tuple[bytes | None, tuple[str, int, int, bool, float] | None, web.Response | None]:
     """Query `media_player` entity `async_get_media_image()`, returning `(raw_bytes, cache_key, early_response)`."""
     comp = hass.data.get(MEDIA_PLAYER_DATA_COMPONENT)
@@ -277,7 +331,7 @@ async def _async_try_entity_media_image(
                     tok = f"{title}|{artist}|{album}"
         if tok:
             ent_cache_key = (f"ent:{spk}:{tok}", width, height, circular, 1.0)
-            img_cache = get_site_runtime(hass).image_cache
+            img_cache = get_site_runtime(hass, site_id).image_cache
             cached_ent = img_cache.get(img_cache.artwork, ent_cache_key)
             if cached_ent is not None:
                 return (
@@ -351,6 +405,8 @@ async def _async_fetch_local_ha_artwork(
     request: web.Request,
     pic_path: str | None,
     dims: tuple[int, int, bool],
+    *,
+    site_id: str = DEFAULT_SITE_ID,
 ) -> tuple[bytes | None, tuple[str, int, int, bool, float] | None, web.Response | None]:
     """Fetch local `/` HA artwork path with redirect blocking and 8 MB byte ceiling."""
     if not pic_path:
@@ -372,7 +428,7 @@ async def _async_fetch_local_ha_artwork(
     width, height, circular = dims
     pic_url = f"{base_url.rstrip('/')}{raw_pic}"
     cache_key = (pic_url, width, height, circular, 1.0)
-    img_cache = get_site_runtime(hass).image_cache
+    img_cache = get_site_runtime(hass, site_id).image_cache
     cached_bytes = img_cache.get(img_cache.artwork, cache_key)
     if cached_bytes is not None:
         return None, None, build_cached_jpeg_response(request, cached_bytes, hit=True)
@@ -399,14 +455,15 @@ async def _async_serve_speaker_artwork(
 
     candidates, pic_path = _resolve_artwork_candidates_and_path(hass, coordinator)
     dims = (width, height, circular)
+    site_id = coordinator.site_id
     raw_bytes, cache_key, early_resp = await _async_try_entity_media_image(
-        hass, request, candidates, dims
+        hass, request, candidates, dims, site_id=site_id
     )
     if early_resp is not None:
         return early_resp
     if raw_bytes is None:
         raw_bytes, cache_key, early_resp = await _async_fetch_local_ha_artwork(
-            hass, request, pic_path, dims
+            hass, request, pic_path, dims, site_id=site_id
         )
         if early_resp is not None or raw_bytes is None:
             return early_resp or web.Response(
@@ -429,7 +486,7 @@ async def _async_serve_speaker_artwork(
         )
 
     if cache_key is not None:
-        img_cache = get_site_runtime(hass).image_cache
+        img_cache = get_site_runtime(hass, site_id).image_cache
         img_cache.put(img_cache.artwork, cache_key, jpeg_bytes, MAX_ART_CACHE_ENTRIES)
     return build_cached_jpeg_response(request, jpeg_bytes, hit=False)
 

@@ -11,6 +11,7 @@ from typing import Any, Final
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.util import dt as dt_util
 
+from .const import DEFAULT_SITE_ID
 from .hub_registry import (
     get_area_state_index,
     get_domain_data,
@@ -302,6 +303,7 @@ async def async_fetch_raw_calendar_events(
     max_events: int = MAX_AGENDA_EVENTS,
     *,
     raise_on_all_failed: bool = False,
+    site_id: str = DEFAULT_SITE_ID,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """Fetch and deduplicate upcoming events once across calendars for the entire Site."""
     targets = discover_calendars(hass, calendar_entities)[:CALENDAR_SOURCES_MAX]
@@ -331,7 +333,9 @@ async def async_fetch_raw_calendar_events(
                 break
 
     today = now_local.date()
-    with bind_proto_truncation_tracker(get_site_runtime(hass).proto_truncations):
+    with bind_proto_truncation_tracker(
+        get_site_runtime(hass, site_id).proto_truncations
+    ):
         records = calendar_agenda_records(unique_events, today)
     raw_rows: list[dict[str, Any]] = [
         {
@@ -510,6 +514,7 @@ async def async_fetch_weather_snapshot(
     *,
     fetch_forecasts: bool = True,
     prev_forecasts: tuple[list[dict[str, Any]], float | None, float | None] | None = None,
+    site_id: str = DEFAULT_SITE_ID,
 ) -> tuple[list[dict[str, Any]], dict[str, Any]] | None:
     """Fetch the daily/twice-daily forecast with `weather.get_forecasts`; return `(forecast_5d, weather + sky)`."""
     sky = read_sun_and_moon_fields(hass)
@@ -548,7 +553,7 @@ async def async_fetch_weather_snapshot(
         )
         if days:
             with bind_proto_truncation_tracker(
-                get_site_runtime(hass).proto_truncations
+                get_site_runtime(hass, site_id).proto_truncations
             ):
                 fc_recs = forecast_records(days[:FORECAST_MAX_RECORDS])
             today_high = days[0].get("high")

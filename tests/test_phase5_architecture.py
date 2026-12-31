@@ -1727,7 +1727,7 @@ async def test_phase5_edge_cases_malformed_bundles_photo_target_and_subscribe_mi
         conn,
         21,
         "latter/system/subscribe",
-        resources=["system", f"device/{coord1.subentry_id}", "presence"],
+        resources=["system", "site/primary", f"device/{coord1.subentry_id}", "presence"],
         survey_subentry_id=coord1.subentry_id,
         studio_rev=STUDIO_REV,
     )

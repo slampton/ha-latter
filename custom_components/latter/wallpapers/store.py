@@ -579,11 +579,12 @@ def update_photo_metadata(
     name: str | None = None,
     crop: Mapping[str, Any] | None = None,
     collections: Sequence[str] | None = None,
+    site_id: str = DEFAULT_SITE_ID,
 ) -> dict[str, Any]:
     """Update a photo's name, non-destructive crop, or collections (presets support collections only)."""
     pid = str(photo_id or "").strip()
     root = get_wallpaper_root(hass)
-    site = get_site_runtime(hass)
+    site = get_site_runtime(hass, site_id)
     runtime = site.photo_library
     crop_changed = False
     with runtime.lock:
@@ -720,10 +721,11 @@ def bulk_update_photos(
     add_collection: str | None = None,
     remove_collection: str | None = None,
     delete: bool = False,
+    site_id: str = DEFAULT_SITE_ID,
 ) -> dict[str, Any]:
     """Batch-assign/remove a collection or batch-delete custom photos in one atomic index write."""
     root = get_wallpaper_root(hass)
-    site = get_site_runtime(hass)
+    site = get_site_runtime(hass, site_id)
     runtime = site.photo_library
     target_ids = list(dict.fromkeys(str(p or "").strip() for p in (photo_ids or ()) if str(p or "").strip()))
     if not target_ids:
@@ -747,16 +749,18 @@ def bulk_update_photos(
         new_pcols = dict(snap.preset_collections)
 
         if delete:
+            deleted_set: set[str] = set()
             for pid in target_ids:
                 if pid not in new_photos:
                     continue
                 if (target_path := resolve_photo_path(root, pid)) is not None:
                     paths_to_unlink.append(target_path)
                 new_photos.pop(pid, None)
-                if pid in new_order:
-                    new_order.remove(pid)
+                deleted_set.add(pid)
                 deleted_ids.append(pid)
                 updated_count += 1
+            if deleted_set:
+                new_order = [pid for pid in new_order if pid not in deleted_set]
         else:
             updated_count = _apply_bulk_collection_tags(
                 target_ids, new_photos, new_pcols, add_cid, rem_cid
@@ -782,9 +786,13 @@ def bulk_update_photos(
     return {"updated": updated_count, "deleted_ids": deleted_ids}
 
 
-def delete_photo(hass: HomeAssistant, photo_id: str) -> bool:
+def delete_photo(
+    hass: HomeAssistant, photo_id: str, *, site_id: str = DEFAULT_SITE_ID
+) -> bool:
     """Delete a custom photo (`photo:<key>`) from private storage and `index.json`."""
-    return bool(bulk_update_photos(hass, [photo_id], delete=True)["deleted_ids"])
+    return bool(
+        bulk_update_photos(hass, [photo_id], delete=True, site_id=site_id)["deleted_ids"]
+    )
 
 
 def _commit_encoded_upload(
@@ -800,6 +808,7 @@ def _commit_encoded_upload(
     collection_id: str | None = None,
     source_kind: str = "upload",
     media_source_path: str = "",
+    site_id: str = DEFAULT_SITE_ID,
 ) -> dict[str, Any]:
     """Atomically write an already-encoded original JPEG into the Photo Library index."""
     jpeg_bytes, width, height = encoded
@@ -812,7 +821,7 @@ def _commit_encoded_upload(
     root = get_wallpaper_root(hass)
     orig_dir = originals_dir(root)
     orig_dir.mkdir(parents=True, exist_ok=True)
-    site = get_site_runtime(hass)
+    site = get_site_runtime(hass, site_id)
     runtime = site.photo_library
 
     with runtime.lock:
@@ -899,6 +908,7 @@ def save_uploaded_photo_file(
     collection_id: str | None = None,
     source_kind: str = "upload",
     media_source_path: str = "",
+    site_id: str = DEFAULT_SITE_ID,
 ) -> dict[str, Any]:
     """Validate, stream-hash, decode from temp file without buffering raw bytes in RAM, and save."""
     size_bytes = file_path.stat().st_size
@@ -908,7 +918,7 @@ def save_uploaded_photo_file(
         raise ValueError("Photo upload exceeds 15 MB limit")
     content_sha256 = _sha256_file_stream(file_path)
     encoded = encode_original_jpeg_file(
-        file_path, budget=get_site_runtime(hass).media_budget
+        file_path, budget=get_site_runtime(hass, site_id).media_budget
     )
     return _commit_encoded_upload(
         hass,
@@ -922,6 +932,7 @@ def save_uploaded_photo_file(
         collection_id=collection_id,
         source_kind=source_kind,
         media_source_path=media_source_path,
+        site_id=site_id,
     )
 
 
@@ -937,6 +948,7 @@ def save_uploaded_photo_bytes(
     collection_id: str | None = None,
     source_kind: str = "upload",
     media_source_path: str = "",
+    site_id: str = DEFAULT_SITE_ID,
 ) -> dict[str, Any]:
     """Validate, EXIF-transpose, downscale to `<= 1600 px` outside lock, and save into the Photo Library."""
     if not raw_bytes:
@@ -946,7 +958,7 @@ def save_uploaded_photo_bytes(
 
     content_sha256 = hashlib.sha256(raw_bytes).hexdigest()
     encoded = encode_original_jpeg(
-        raw_bytes, budget=get_site_runtime(hass).media_budget
+        raw_bytes, budget=get_site_runtime(hass, site_id).media_budget
     )
     return _commit_encoded_upload(
         hass,
@@ -960,6 +972,7 @@ def save_uploaded_photo_bytes(
         collection_id=collection_id,
         source_kind=source_kind,
         media_source_path=media_source_path,
+        site_id=site_id,
     )
 
 
@@ -1048,10 +1061,12 @@ def restore_photo_library_metadata(
     collections_in: Any,
     photo_metadata_in: Any,
     preset_collections_in: Any = None,
+    *,
+    site_id: str = DEFAULT_SITE_ID,
 ) -> None:
     """Restore collections and photo/preset metadata onto existing library originals (executor)."""
     root = get_wallpaper_root(hass)
-    site = get_site_runtime(hass)
+    site = get_site_runtime(hass, site_id)
     runtime = site.photo_library
     evict_ids: list[str] = []
 

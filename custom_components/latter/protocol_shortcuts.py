@@ -498,8 +498,8 @@ def shortcut_records(
             rec["ac"] = accent
         _populate_shortcut_grid_fields(it, rec)
         if kind == "entity":
-            value_text = sanitize_shortcut_label(
-                it.get("value_text"), max_chars=SHORTCUT_VALUE_TEXT_MAX
+            value_text = clean_proto_text(
+                it.get("value_text"), SHORTCUT_VALUE_TEXT_MAX
             )
             if value_text:
                 rec["v"] = value_text

@@ -15,6 +15,7 @@ from typing import Any, Final
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
 
+from ..const import DEFAULT_SITE_ID
 from ..identity import esphome_service
 from ..protocol_codec import (
     encode_proto_json,
@@ -60,23 +61,34 @@ _LRC_EMPTY_MARKER_RE: Final = re.compile(r"^[\s♪♫♬♩·•…\-\u2013\u201
 _UNSAFE_CTRL_RE: Final = re.compile(r"[\x00-\x1f\x7f\u2028\u2029]+")
 
 
-def get_lyrics_bio_cache(hass: HomeAssistant) -> OrderedDict[str, dict[str, Any]]:
+def get_lyrics_bio_cache(
+    hass: HomeAssistant, *, site_id: str = DEFAULT_SITE_ID
+) -> OrderedDict[str, dict[str, Any]]:
     """Return the Site-scoped 64-entry LRU lyrics and artist/album metadata cache."""
-    return get_site_runtime(hass).lyrics_bio_cache
+    return get_site_runtime(hass, site_id).lyrics_bio_cache
 
 
-def clear_lyrics_cache(hass: HomeAssistant) -> None:
+def clear_lyrics_cache(
+    hass: HomeAssistant, *, site_id: str = DEFAULT_SITE_ID
+) -> None:
     """Clear the Site-scoped 64-entry LRU lyrics and artist/album metadata cache."""
-    site = peek_site_runtime(hass)
+    site = peek_site_runtime(hass, site_id)
     if site is None:
         return
     site.lyrics_bio_cache.clear()
+    for task in list(site.inflight_lyrics.values()):
+        done_fn = getattr(task, "done", None)
+        cancel_fn = getattr(task, "cancel", None)
+        if callable(done_fn) and callable(cancel_fn) and not done_fn():
+            cancel_fn()
     site.inflight_lyrics.clear()
 
 
-def cache_get(hass: HomeAssistant, cache_key: str) -> dict[str, Any] | None:
+def cache_get(
+    hass: HomeAssistant, cache_key: str, *, site_id: str = DEFAULT_SITE_ID
+) -> dict[str, Any] | None:
     """Fetch an entry from the Site-scoped 64-entry LRU lyrics/bio cache."""
-    site = peek_site_runtime(hass)
+    site = peek_site_runtime(hass, site_id)
     if site is None:
         return None
     cache = site.lyrics_bio_cache
@@ -87,10 +99,14 @@ def cache_get(hass: HomeAssistant, cache_key: str) -> dict[str, Any] | None:
 
 
 def cache_put(
-    hass: HomeAssistant, cache_key: str, entry: dict[str, Any] | None = None
+    hass: HomeAssistant,
+    cache_key: str,
+    entry: dict[str, Any] | None = None,
+    *,
+    site_id: str = DEFAULT_SITE_ID,
 ) -> dict[str, Any]:
     """Insert or touch an entry in the Site-scoped 64-entry LRU lyrics/bio cache."""
-    cache = get_site_runtime(hass).lyrics_bio_cache
+    cache = get_site_runtime(hass, site_id).lyrics_bio_cache
     if entry is not None:
         cache[cache_key] = entry
     bucket = cache.setdefault(cache_key, {})
@@ -572,6 +588,7 @@ async def async_fetch_track_lyrics(
     fallback_artist: str = "",
     fallback_album: str = "",
     max_lines: int = MAX_LYRIC_LINES,
+    site_id: str = DEFAULT_SITE_ID,
 ) -> tuple[str, bool, list[dict[str, Any]]]:
     """Fetch full-track LRC or plain lyrics strictly from local Music Assistant (singleflight per track)."""
     title, artist, _album, clean_title, _clean_album, cache_key = _normalize_search_metadata(
@@ -583,13 +600,13 @@ async def async_fetch_track_lyrics(
 
     cap = max(1, int(max_lines))
     now_m = time.monotonic()
-    if (cached := cache_get(hass, cache_key)) is not None:
+    if (cached := cache_get(hass, cache_key, site_id=site_id)) is not None:
         if isinstance(payload := cached.get("lyrics_payload"), dict):
             return track_key, bool(payload.get("synced")), list(payload.get("lines") or [])[:cap]
         if now_m < float(cached.get("lyrics_miss_until") or 0.0):
             return track_key, False, []
 
-    inflight_map = get_site_runtime(hass).inflight_lyrics
+    inflight_map = get_site_runtime(hass, site_id).inflight_lyrics
     inflight = inflight_map.get(cache_key)
     if inflight is None or inflight.done():
         inflight = hass.async_create_task(

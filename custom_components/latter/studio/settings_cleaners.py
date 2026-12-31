@@ -491,9 +491,15 @@ def _custom_colors(val: object, *, strict: bool = False) -> list[CustomColorDict
     out: list[CustomColorDict] = []
     for item in val:
         if not isinstance(item, Mapping):
+            if strict:
+                raise SettingsScopeError("custom_colors entries must be objects")
             continue
         hex_val = _text(item.get("hex")).upper()
-        if HEX_RGB_RE.fullmatch(hex_val) and all(p["hex"] != hex_val for p in out):
+        if not HEX_RGB_RE.fullmatch(hex_val):
+            if strict:
+                raise SettingsScopeError(f"Invalid custom_colors hex value: {hex_val!r}")
+            continue
+        if all(p["hex"] != hex_val for p in out):
             out.append({"name": _text(item.get("name"))[:MAX_CUSTOM_COLOR_NAME_LEN] or hex_val, "hex": hex_val})
     if len(out) > MAX_CUSTOM_COLORS:
         if strict:
@@ -512,9 +518,15 @@ def _ignored_device_ids(val: object, *, strict: bool = False) -> list[str]:
     out: list[str] = []
     for item in val:
         if not isinstance(item, str):
+            if strict:
+                raise SettingsScopeError("ignored_discovered_devices entries must be strings")
             continue
         dev_id = item.strip()[:_MAX_ENTITY_ID_LEN]
-        if dev_id and dev_id not in out:
+        if not dev_id:
+            if strict:
+                raise SettingsScopeError("ignored_discovered_devices entries cannot be empty")
+            continue
+        if dev_id not in out:
             out.append(dev_id)
     if len(out) > MAX_IGNORED_DISCOVERED:
         if strict:

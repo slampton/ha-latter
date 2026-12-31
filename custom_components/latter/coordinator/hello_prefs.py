@@ -125,7 +125,11 @@ from ..groups.device_groups import (
     get_device_groups,
     resolve_effective_device_group,
 )
-from ..hub_registry import get_latter_system, peek_global_config
+from ..hub_registry import (
+    get_latter_system,
+    peek_domain_data,
+    peek_global_config,
+)
 from ..identity import get_bound_esphome_device
 from ..intercom.call_hub import peek_call_hub
 from ..media.playback import bind_coordinator_speaker_listener
@@ -393,6 +397,8 @@ _DEV_PREFS_DOMAIN_KEYS: Final[frozenset[str]] = frozenset(
         CONF_NATIVE_BLE_TRACKING,
         CONF_DEVICE_GROUP,
         CONF_DO_NOT_DISTURB,
+        CONF_TOOLS_ITEMS,
+        CONF_GAMES_ITEMS,
     }
 )
 _DEV_KNOWN_OPTION_KEYS: Final[frozenset[str]] = (
@@ -781,6 +787,33 @@ def _apply_pending_hardware_autodetect(
     return True
 
 
+async def _async_refresh_global_feeds(
+    coord: LatterCoordinator,
+    changed_keys: set[str] | None,
+    *,
+    skip_shared_feed_refresh: bool,
+) -> None:
+    if coord.is_ble_tag:
+        return
+    if changed_keys is None or CONF_SYSTEM_BLE_UUID in changed_keys:
+        await coord.transport.async_push_beacon_uuid()
+    if skip_shared_feed_refresh:
+        return
+    sys_obj = get_latter_system(coord.hass)
+    if changed_keys is None or CONF_WEATHER_ENTITY in changed_keys:
+        await (
+            sys_obj.async_refresh_weather_forecast(coalesce=True)
+            if sys_obj
+            else coord.domain_cache.async_refresh_weather_forecast()
+        )
+    if changed_keys is None or CONF_CALENDAR_ENTITIES in changed_keys:
+        await (
+            sys_obj.async_refresh_calendar_agenda(coalesce=True)
+            if sys_obj
+            else coord.domain_cache.async_refresh_calendar_agenda()
+        )
+
+
 def _dedup_scoped_ids(raw: Any, allowed: set[str], limit: int) -> list[str]:
     if not isinstance(raw, (list, tuple)):
         return []
@@ -843,6 +876,29 @@ class CoordinatorPrefs:
 
         self.structural_snapshot: dict[str, Any] = {}
         self.applied_options_snapshot: dict[str, Any] = {}
+        self._last_visible_cameras: frozenset[str] = frozenset(
+            self.visible_camera_entities
+        )
+
+    async def _async_revoke_removed_camera_access(self) -> None:
+        """Revoke active streams and doorbell calls only for cameras removed from this Device."""
+        current_visible = frozenset(self.visible_camera_entities)
+        removed = self._last_visible_cameras - current_visible
+        self._last_visible_cameras = current_visible
+        if not removed or self._coord.is_ble_tag:
+            return
+        if (dd := peek_domain_data(self._coord.hass)) is not None:
+            revoke_dev = getattr(dd.camera_hub, "revoke_device_streams", None)
+            if callable(revoke_dev):
+                revoke_dev(self._coord.subentry_id, removed_cameras=removed)
+        if (
+            hub := peek_call_hub(self._coord.hass, self._coord.site_id)
+        ) is not None:
+            revoke_calls = getattr(
+                hub, "async_revoke_doorbell_calls_for_cameras", None
+            )
+            if callable(revoke_calls):
+                await revoke_calls(removed, subentry_id=self._coord.subentry_id)
 
     def _initial_brightness_pct(self) -> int:
         raw_bri = resolve_device_pref_value(
@@ -1512,7 +1568,14 @@ class CoordinatorPrefs:
             else:
                 self.mark_options_applied()
                 self._coord.async_update_listeners()
-                self._coord.async_notify_listeners()
+                dirty_domains = (
+                    _compute_device_dirty_domains(set(cleaned))
+                    if cleaned
+                    else ("device_prefs",)
+                )
+                if "device_prefs" not in dirty_domains:
+                    dirty_domains = ("device_prefs", *dirty_domains)
+                self._coord.invalidate_domains(*dirty_domains, persist=False)
             return cleaned
 
     async def async_handle_set_device_prefs(
@@ -1625,6 +1688,7 @@ class CoordinatorPrefs:
             await self._coord.transport.async_push_beacon_uuid()
         if self._coord.is_cleaned_up:
             return
+        await self._async_revoke_removed_camera_access()
         if presence_changed:
             get_ble_fabric(self._coord.hass).notify_occupancy_listeners()
         if (
@@ -1662,6 +1726,10 @@ class CoordinatorPrefs:
             not changed_keys or changed_keys <= _GLOBAL_NOOP_COORDINATOR_KEYS
         ):
             return
+        if changed_keys is None or CONF_CAMERA_ENTITIES in changed_keys:
+            revoke_fn = getattr(self, "_async_revoke_removed_camera_access", None)
+            if callable(revoke_fn):
+                await revoke_fn()
         pres = self._coord.presence
         if (
             changed_keys is None or CONF_SYSTEM_BLE_UUID in changed_keys
@@ -1696,26 +1764,11 @@ class CoordinatorPrefs:
             )
         ):
             self._rebind_listeners_for_global_keys(changed_keys)
-        if not self._coord.is_ble_tag:
-            if changed_keys is None or CONF_SYSTEM_BLE_UUID in changed_keys:
-                await self._coord.transport.async_push_beacon_uuid()
-            if not skip_shared_feed_refresh:
-                sys_obj = get_latter_system(self._coord.hass)
-                if changed_keys is None or CONF_WEATHER_ENTITY in changed_keys:
-                    await (
-                        sys_obj.async_refresh_weather_forecast(coalesce=True)
-                        if sys_obj
-                        else self._coord.domain_cache.async_refresh_weather_forecast()
-                    )
-                if (
-                    changed_keys is None
-                    or CONF_CALENDAR_ENTITIES in changed_keys
-                ):
-                    await (
-                        sys_obj.async_refresh_calendar_agenda(coalesce=True)
-                        if sys_obj
-                        else self._coord.domain_cache.async_refresh_calendar_agenda()
-                    )
+        await _async_refresh_global_feeds(
+            self._coord,
+            changed_keys,
+            skip_shared_feed_refresh=skip_shared_feed_refresh,
+        )
         if changed_keys is None:
             self._coord.async_notify_listeners()
         else:

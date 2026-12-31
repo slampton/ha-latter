@@ -73,8 +73,13 @@ class SiteRuntime:
     call_hub: Any = None
 
     def reset(self) -> None:
-        """Clear transient caches, in-flight tasks, and counters on unload/HA stop."""
+        """Clear transient caches, cancel in-flight tasks, and reset counters on unload/HA stop."""
         self.image_cache.clear()
+        for task in list(self.inflight_wallpaper_transcodes.values()):
+            done_fn = getattr(task, "done", None)
+            cancel_fn = getattr(task, "cancel", None)
+            if callable(done_fn) and callable(cancel_fn) and not done_fn():
+                cancel_fn()
         self.inflight_wallpaper_transcodes.clear()
         with self.wallpaper_catalog_lock:
             self.wallpaper_catalog_cache.clear()
@@ -83,7 +88,13 @@ class SiteRuntime:
         self.ma_probed_client_id = 0
         self.ma_logged_degraded_keys.clear()
         self.lyrics_bio_cache.clear()
+        for task in list(self.inflight_lyrics.values()):
+            done_fn = getattr(task, "done", None)
+            cancel_fn = getattr(task, "cancel", None)
+            if callable(done_fn) and callable(cancel_fn) and not done_fn():
+                cancel_fn()
         self.inflight_lyrics.clear()
+        self.audit_store = None
 
 
 def normalize_site_id(site_id: str | None) -> str:

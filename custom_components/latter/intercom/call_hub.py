@@ -16,6 +16,7 @@ from homeassistant.helpers import area_registry as ar
 from homeassistant.helpers.event import async_call_later
 
 from ..const import (
+    CONF_DEFAULT_AREA,
     DEFAULT_SITE_ID,
     DOMAIN,
     DOORBELL_NOISE_REDUCTION_LEVELS,
@@ -28,8 +29,12 @@ from ..doorbell import (
     resolve_doorbell_targets,
 )
 from ..hub_registry import iter_coordinators
-from ..protocol_codec import clean_proto_text
-from ..protocol_specs import PROTOCOL_LIMITS, STUDIO_LIMITS
+from ..protocol_codec import (
+    clean_proto_text,
+    encode_proto_json,
+    record_proto_truncation,
+)
+from ..protocol_specs import PROTOCOL_LIMITS, PROTOCOL_V1_DATA, STUDIO_LIMITS
 from ..site_runtime import get_site_runtime, iter_site_runtimes, peek_site_runtime
 from .doorbell_bridge import DoorbellBridge
 from .session import (
@@ -52,6 +57,10 @@ RING_TIMEOUT_S: Final[float] = float(STUDIO_LIMITS["intercom_ring_timeout_s"])
 MAX_CALL_DURATION_S: Final[float] = float(STUDIO_LIMITS["intercom_max_duration_s"])
 INTERCOM_PEERS_MAX: Final[int] = int(PROTOCOL_LIMITS["intercom_peers_max"])
 INTERCOM_PEER_NAME_MAX: Final[int] = int(PROTOCOL_LIMITS["intercom_peer_name_max_bytes"])
+_INTERCOM_PEERS_MAX_BODY_BYTES: Final[int] = max(
+    512,
+    int(PROTOCOL_V1_DATA["domains"]["intercom_peers"]["max_payload_bytes"]) - 96,
+)
 _WS_DISCONNECT_GRACE_S: Final[float] = 2.0
 
 
@@ -92,8 +101,9 @@ def _coord_area_info(hass: HomeAssistant, coord: Any) -> tuple[str, str]:
     pres = getattr(coord, "presence", None)
     area_id = str(getattr(pres, "active_area_id", "") or "").strip()
     if not area_id:
-        prefs = getattr(coord, "prefs", None)
-        area_id = str(getattr(prefs, "default_area", "") or "").strip()
+        area_id = str(getattr(pres, "configured_default_area", "") or "").strip()
+    if not area_id and hasattr(coord, "get_opt"):
+        area_id = str(coord.get_opt(CONF_DEFAULT_AREA, "") or "").strip()
     if not area_id:
         return ("", "")
     entry = ar.async_get(hass).async_get_area(area_id)
@@ -389,7 +399,20 @@ class CallHub:
                     "s": "r" if ready_cnt > 0 else "d",
                 }
             )
-        return peers[:INTERCOM_PEERS_MAX]
+        dropped = 0
+        if len(peers) > INTERCOM_PEERS_MAX:
+            dropped += len(peers) - INTERCOM_PEERS_MAX
+            peers = peers[:INTERCOM_PEERS_MAX]
+        while (
+            peers
+            and len(encode_proto_json({"peers": peers}).encode("utf-8"))
+            > _INTERCOM_PEERS_MAX_BODY_BYTES
+        ):
+            peers.pop()
+            dropped += 1
+        if dropped > 0:
+            record_proto_truncation("intercom_peers.peers", dropped)
+        return peers
 
     def _schedule_ring_timeout(self, sess: CallSession) -> None:
         @callback
@@ -1073,25 +1096,30 @@ class CallHub:
     def route_uplink_frame(
         self, call_id: str, sender_subentry_id: str, frame: bytes
     ) -> None:
-        """Forward a binary PCM16 WebSocket frame from `sender_subentry_id` to its peer or doorbell."""
+        """Validate and forward a binary PCM16 WebSocket frame from `sender_subentry_id`."""
         sess = self._sessions.get(call_id)
         if sess is None or sess.state != "active":
             return
         sender = sess.participants.get(sender_subentry_id)
         if sender is None or sender.duplex == "listen" or sender.muted:
             return
+        if sender.duplex == "ptt" and not sender.talking:
+            return
+
+        unpacked = unpack_audio_frame(frame)
+        if unpacked is None:
+            return
+        flags, _seq, _ts, pcm = unpacked
+        if not (flags & INTERCOM_FLAG_TALKING):
+            return
 
         if sess.kind == "doorbell":
             bridge = sess.doorbell_bridge
             if isinstance(bridge, DoorbellBridge):
-                unpacked = unpack_audio_frame(frame)
-                if unpacked is not None:
-                    flags, _seq, _ts, pcm = unpacked
-                    if flags & INTERCOM_FLAG_TALKING:
-                        bridge.push_uplink_pcm(pcm)
+                bridge.push_uplink_pcm(pcm)
             return
 
-        # Device-to-Device / Area call: O(1) raw-bytes forward with zero Python DSP!
+        # Device-to-Device / Area call: O(1) validated raw-bytes forward with zero Python DSP!
         for sid, peer in sess.participants.items():
             if sid != sender_subentry_id and peer.connected:
                 queue_put_drop_oldest(peer.rx_queue, frame)
@@ -1116,6 +1144,27 @@ class CallHub:
         if sess is None or not isinstance(sess.doorbell_bridge, DoorbellBridge):
             return None
         return sess.doorbell_bridge
+
+    async def async_revoke_doorbell_calls_for_cameras(
+        self,
+        removed_cameras: Iterable[str],
+        *,
+        subentry_id: str | None = None,
+    ) -> int:
+        """End only active doorbell calls targeting `removed_cameras`, preserving Device/Area calls."""
+        removed = {str(c or "").strip() for c in removed_cameras if str(c or "").strip()}
+        if not removed:
+            return 0
+        to_end: list[str] = []
+        for cid, sess in list(self._sessions.items()):
+            if sess.kind != "doorbell" or sess.camera_entity not in removed:
+                continue
+            if subentry_id is not None and subentry_id not in sess.participants:
+                continue
+            to_end.append(cid)
+        for cid in to_end:
+            await self._async_end_session(cid, reason="camera_revoked")
+        return len(to_end)
 
     async def async_shutdown(self) -> None:
         """Terminate all active and ringing calls cleanly on unload or HA stop."""

@@ -196,13 +196,19 @@ class SecurityAuditStore:
         """Persist any dirty audit entries immediately (and optionally close for unload)."""
         if close:
             self._closed = True
-        if not self._dirty:
-            return
-        try:
-            await self._store.async_save(self._serialize())
-            self._dirty = False
-        except Exception as err:  # noqa: BLE001
-            _LOGGER.warning("Failed to persist Latter audit log for site '%s': %s", self.site_id, err)
+        if self._dirty:
+            try:
+                await self._store.async_save(self._serialize())
+                self._dirty = False
+            except Exception as err:  # noqa: BLE001
+                _LOGGER.warning(
+                    "Failed to persist Latter audit log for site '%s': %s",
+                    self.site_id,
+                    err,
+                )
+        if close:
+            self._entries.clear()
+            self._loaded = False
 
     def clear(self) -> None:
         """Clear buffered audit entries and schedule empty persistence."""

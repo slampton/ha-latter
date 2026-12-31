@@ -42,7 +42,6 @@ import probatio as vol
 
 from ..areas.registry import format_ambient_lux, get_tracked_illuminance_entity_ids
 from ..const import (
-    DEFAULT_SITE_ID,
     DOMAIN,
     INTEGRATION_VERSION,
     STUDIO_REV,
@@ -158,7 +157,7 @@ def _actor_from_ws_connection(
     return ActorContext(
         user_id=user_id,
         role="admin",
-        site_scope=DEFAULT_SITE_ID,
+        site_scope="*",
         origin="studio",
         expected_rev=expected_rev,
     )
@@ -307,6 +306,14 @@ async def ws_handle_get_state(
     connection.send_result(msg["id"], res)
 
 
+def _site_allowed_for_sub(
+    actor: ActorContext, site_filter: str | None, site_id: str
+) -> bool:
+    return actor_allows_site(actor, site_id) and (
+        site_filter in (None, "*") or site_id == site_filter
+    )
+
+
 def _register_ble_survey_listener(
     hass: HomeAssistant,
     connection: ActiveConnection,
@@ -315,6 +322,7 @@ def _register_ble_survey_listener(
     ble_fabric: Any,
     *,
     actor: ActorContext = DEFAULT_STUDIO_ACTOR,
+    site_filter: str | None = None,
 ) -> tuple[Callable[[], None], Callable[[], None]]:
     """Attach a site-scoped 4 Hz coalesced BLE survey listener and return `(unsub, cancel_timer)`."""
     survey_timer_cancel: list[Any] = [None]
@@ -322,8 +330,8 @@ def _register_ble_survey_listener(
 
     def _survey_allowed() -> bool:
         survey_coord = resolve_target_coordinator(hass, survey_sub_id)
-        return survey_coord is not None and actor_allows_site(
-            actor, survey_coord.site_id
+        return survey_coord is not None and _site_allowed_for_sub(
+            actor, site_filter, survey_coord.site_id
         )
 
     @callback
@@ -385,8 +393,7 @@ def _scoped_subscribe_coordinators(
     return [
         c
         for c in iter_coordinators(hass)
-        if actor_allows_site(actor, c.site_id)
-        and (site_filter in (None, "*") or c.site_id == site_filter)
+        if _site_allowed_for_sub(actor, site_filter, c.site_id)
     ]
 
 
@@ -445,7 +452,9 @@ def _rebind_subscribed_entity_states(
         if spec.device_subentry_id
         else None
     )
-    if target is not None and not actor_allows_site(actor, target.site_id):
+    if target is not None and not _site_allowed_for_sub(
+        actor, spec.site_id, target.site_id
+    ):
         target = None
     entity_ids = sorted({
         e.entity_id
@@ -586,7 +595,13 @@ def _attach_subscription_listeners(
         if spec.include_presence and survey_sub_id:
             unsubs.extend(
                 _register_ble_survey_listener(
-                    hass, connection, msg_id, survey_sub_id, ble_fabric, actor=actor
+                    hass,
+                    connection,
+                    msg_id,
+                    survey_sub_id,
+                    ble_fabric,
+                    actor=actor,
+                    site_filter=spec.site_id,
                 )
             )
 
@@ -630,7 +645,9 @@ def _live_spec_for_actor(
     eff_spec = spec
     if spec.device_subentry_id:
         target = resolve_target_coordinator(hass, spec.device_subentry_id)
-        if target is not None and not actor_allows_site(actor, target.site_id):
+        if target is not None and not _site_allowed_for_sub(
+            actor, spec.site_id, target.site_id
+        ):
             eff_spec = ResourceSubscriptionSpec(
                 include_system=spec.include_system,
                 site_id=spec.site_id,
@@ -647,8 +664,8 @@ def _live_spec_for_actor(
     eff_survey = survey_sub_id
     if eff_survey:
         survey_coord = resolve_target_coordinator(hass, eff_survey)
-        if survey_coord is not None and not actor_allows_site(
-            actor, survey_coord.site_id
+        if survey_coord is not None and not _site_allowed_for_sub(
+            actor, spec.site_id, survey_coord.site_id
         ):
             eff_survey = ""
     return eff_spec, eff_survey

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import base64
+from collections import OrderedDict
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from datetime import date, datetime, timedelta
 import json
@@ -29,6 +31,7 @@ from ..identity import (
 from ..intercom.call_hub import peek_call_hub
 from ..mdi_pack import (
     get_mdi_catalog,
+    mdi_icon_hash,
     resolve_non_core_icon_bytecodes,
     warm_mdi_catalog,
 )
@@ -40,6 +43,7 @@ from ..protocol_codec import (
     pack_calendar_window_chunks,
     pack_device_prefs_fields,
     pack_weather_forecast_fields,
+    record_proto_truncation,
 )
 from ..protocol_policy import derive_pin_session_key
 from ..protocol_shortcuts import (
@@ -62,6 +66,8 @@ if TYPE_CHECKING:
 
 _LOGGER = logging.getLogger(__name__)
 _MAX_PREFS_PATCH_KEYS: Final = 12
+_FIRMWARE_ICON_CACHE_MAX_SLOTS: Final = 64
+_FIRMWARE_ICON_CACHE_MAX_BYTES: Final = 24576
 
 
 def esphome_runtime_entry_data(
@@ -85,6 +91,8 @@ def resolve_shortcut_wire_items(
     max_len: int,
 ) -> list[dict[str, Any]]:
     """Resolve live HA entity states, labels, and MDI icons for shortcut wire items."""
+    if len(items) > max_len:
+        record_proto_truncation("shortcuts.items", len(items) - max_len)
     grid_keys = ("page", "col", "row", "col_span", "row_span")
     ent_reg = er.async_get(hass)
     resolved: list[dict[str, Any]] = []
@@ -446,13 +454,15 @@ class CoordinatorTransport:
         self.lyrics_push_seq: int = 0
         self.cal_view_push_seq: int = 0
         self.last_pushed_proto: dict[str, str] = {}
-        self.pushed_icon_hashes: set[int] = set()
+        self.pushed_icon_hashes: OrderedDict[int, int] = OrderedDict()
         self.last_pushed_beacon_uuid: tuple[str, str] | None = None
         self.last_pushed_area_slots_sig: tuple[Any, ...] | None = None
         self.deferred_area_slots_dirty: bool = False
         self.pin_key_id: str = ""
         self.pin_key_bytes: bytes = b""
         self.pin_last_nonce: int = 0
+        self._persisted_pin_key_id: str = ""
+        self._persisted_pin_last_nonce: int = 0
         self.entered_hibernate: bool = False
         self.transport_reconnect_sync_mono: float = 0.0
         self.last_reconnect_snapshot: tuple[str | None, str] | None = None
@@ -701,6 +711,16 @@ class CoordinatorTransport:
         )
 
     @callback
+    def restore_persisted_pin_nonce(self, key_id: str, last_nonce: int) -> None:
+        """Seed persisted `(pin_key_id, pin_last_nonce)` before `refresh_pin_session_key()`."""
+        clean_id = str(key_id or "").strip()
+        clean_nonce = max(0, int(last_nonce or 0))
+        self._persisted_pin_key_id = clean_id
+        self._persisted_pin_last_nonce = clean_nonce
+        if clean_id and clean_id == self.pin_key_id and clean_nonce > self.pin_last_nonce:
+            self.pin_last_nonce = clean_nonce
+
+    @callback
     def refresh_pin_session_key(self) -> bool:
         """Derive per-boot HMAC PIN session key in RAM from ESPHome Noise PSK + `last_boot_id`."""
         if self._coord.is_ble_tag or self._coord.is_cleaned_up:
@@ -719,12 +739,23 @@ class CoordinatorTransport:
         if key_id != self.pin_key_id or key_bytes != self.pin_key_bytes:
             self.pin_key_id = key_id
             self.pin_key_bytes = key_bytes
-            self.pin_last_nonce = 0
+            if self._persisted_pin_key_id == key_id:
+                self.pin_last_nonce = max(0, self._persisted_pin_last_nonce)
+            else:
+                self.pin_last_nonce = 0
+                self._persisted_pin_key_id = ""
+                self._persisted_pin_last_nonce = 0
         return True
 
     @callback
     def record_pin_nonce(self, nonce: int) -> None:
-        self.pin_last_nonce = nonce
+        self.pin_last_nonce = max(self.pin_last_nonce, int(nonce))
+        if self.pin_key_id:
+            self._persisted_pin_key_id = self.pin_key_id
+            self._persisted_pin_last_nonce = self.pin_last_nonce
+        sched = getattr(self._coord, "schedule_persist_runtime_state", None)
+        if callable(sched):
+            sched()
 
     @callback
     def on_transport_disconnected(self) -> None:
@@ -974,6 +1005,49 @@ class CoordinatorTransport:
             self.clear_last_pushed_beacon_uuid()
             _LOGGER.debug("esphome.%s failed: %s", svc, err)
 
+    def _touch_pushed_icon_lru(self, slug_list: list[str]) -> None:
+        cache = self.pushed_icon_hashes
+        if not isinstance(cache, OrderedDict):
+            return
+        for raw_slug in slug_list:
+            clean = str(raw_slug or "").strip().lower()
+            if clean.startswith(("mdi:", "mdi-")):
+                clean = clean[4:]
+            if not clean:
+                continue
+            for cand in (
+                clean,
+                clean[:-8] if clean.endswith("-outline") else f"{clean}-outline",
+            ):
+                h_cand = mdi_icon_hash(cand)
+                if h_cand in cache:
+                    cache.move_to_end(h_cand)
+
+    def _record_pushed_icon_frame(self, frame: str) -> None:
+        data = json.loads(frame).get("d")
+        icons_obj = data.get("icons") if isinstance(data, Mapping) else None
+        if not isinstance(icons_obj, Mapping):
+            return
+        cache = self.pushed_icon_hashes
+        for hex_h, b64_bc in icons_obj.items():
+            h_val = int(hex_h, 16)
+            if not isinstance(cache, OrderedDict):
+                cache.add(h_val)
+                continue
+            try:
+                bc_len = len(base64.b64decode(str(b64_bc)))
+            except (ValueError, TypeError):
+                bc_len = 256
+            cache[h_val] = max(1, bc_len)
+            cache.move_to_end(h_val)
+            total_bytes = sum(cache.values())
+            while (
+                len(cache) > _FIRMWARE_ICON_CACHE_MAX_SLOTS
+                or total_bytes > _FIRMWARE_ICON_CACHE_MAX_BYTES
+            ) and len(cache) > 1:
+                _, evicted_len = cache.popitem(last=False)
+                total_bytes -= evicted_len
+
     async def async_push_non_core_icons(
         self, slugs: Iterable[str], *, svc: str | None = None
     ) -> bool:
@@ -988,8 +1062,10 @@ class CoordinatorTransport:
             return True
         if not get_mdi_catalog().is_loaded:
             await self._coord.hass.async_add_executor_job(warm_mdi_catalog)
+        slug_list = list(slugs)
+        CoordinatorTransport._touch_pushed_icon_lru(self, slug_list)
         icon_map = resolve_non_core_icon_bytecodes(
-            slugs, already_pushed=self.pushed_icon_hashes
+            slug_list, already_pushed=self.pushed_icon_hashes
         )
         if not icon_map:
             return True
@@ -1009,11 +1085,7 @@ class CoordinatorTransport:
                     {"domain": "icon_pack", "payload": frame},
                     blocking=True,
                 )
-                data = json.loads(frame).get("d")
-                icons_obj = data.get("icons") if isinstance(data, Mapping) else None
-                if isinstance(icons_obj, Mapping):
-                    for hex_h in icons_obj:
-                        self.pushed_icon_hashes.add(int(hex_h, 16))
+                CoordinatorTransport._record_pushed_icon_frame(self, frame)
             except Exception as err:  # noqa: BLE001
                 _LOGGER.debug("esphome.%s (icon_pack) failed: %s", eff_svc, err)
                 if self.is_transport_unavailable():

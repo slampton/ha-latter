@@ -39,6 +39,7 @@ from .protocol_specs import (
 )
 
 SHORTCUTS_CHUNK_SIZE: Final = PROTOCOL_LIMITS["shortcuts_chunk_size"]
+SHORTCUTS_MAX_CHUNKS: Final = PROTOCOL_LIMITS["shortcuts_max_chunks"]
 HOME_HUB_CHUNK_SIZE: Final = PROTOCOL_LIMITS["home_hub_chunk_size"]
 HOME_HUB_MAX_CHUNKS: Final = PROTOCOL_LIMITS["home_hub_max_chunks"]
 CAMERAS_CHUNK_SIZE: Final = PROTOCOL_LIMITS["cameras_chunk_size"]
@@ -53,7 +54,8 @@ _CTRL_MAX_ORD: Final = 0x1F
 _DEL_ORD: Final = 0x7F
 _DAYS_PER_WEEK: Final = 7
 _MINUTES_PER_HOUR: Final = 60
-_MAX_CAL_CHUNK_SIZE: Final = PROTOCOL_LIMITS["calendar_window_max_chunks"]
+CALENDAR_WINDOW_MAX_CHUNKS: Final = PROTOCOL_LIMITS["calendar_window_max_chunks"]
+_YMD_DATE_MAX_BYTES: Final = 10
 _MAX_CAL_IDX: Final = PROTOCOL_LIMITS["calendar_sources_max_records"] - 1
 _MAX_MINUTE_IN_DAY: Final = 1439
 _MIDNIGHT_END_MINUTE: Final = 1440
@@ -114,6 +116,11 @@ _DOMAIN_FIELD_NAMES: Final[dict[str, tuple[str, ...]]] = {
 }
 _DOMAIN_FIELD_COUNTS: Final[dict[str, int]] = {
     dom: len(names) for dom, names in _DOMAIN_FIELD_NAMES.items()
+}
+_DOMAIN_MAX_PAYLOAD_BYTES: Final[dict[str, int]] = {
+    dom: int(spec["max_payload_bytes"])
+    for dom, spec in PROTOCOL_V1_DATA.get("domains", {}).items()
+    if isinstance(spec, Mapping) and "max_payload_bytes" in spec
 }
 
 _LOGGER = logging.getLogger(__name__)
@@ -883,15 +890,14 @@ def pack_calendar_window_chunks(
     chunk_size: int = CALENDAR_WINDOW_CHUNK_SIZE,
 ) -> list[dict[str, Any]]:
     """Pack up to 128 structured calendar events into compact JSON `latter_set_calendar_view` chunks."""
-    eff_chunk_size = max(1, min(_MAX_CAL_CHUNK_SIZE, int(chunk_size)))
     if len(events) > CALENDAR_WINDOW_MAX_EVENTS:
         record_proto_truncation(
             "calendar_window.events", len(events) - CALENDAR_WINDOW_MAX_EVENTS
         )
     encoded_records: list[dict[str, Any]] = []
     for ev in events[:CALENDAR_WINDOW_MAX_EVENTS]:
-        start_ymd = clean_proto_text(ev.get("start_ymd"), 10)
-        end_ymd = clean_proto_text(ev.get("end_ymd") or start_ymd, 10)
+        start_ymd = clean_proto_text(ev.get("start_ymd"), _YMD_DATE_MAX_BYTES)
+        end_ymd = clean_proto_text(ev.get("end_ymd") or start_ymd, _YMD_DATE_MAX_BYTES)
         if not start_ymd:
             continue
         all_day = bool(ev.get("all_day"))
@@ -917,11 +923,18 @@ def pack_calendar_window_chunks(
             rec["d"] = desc
         encoded_records.append(rec)
 
+    min_chunk_for_cap = max(
+        1, math.ceil(len(encoded_records) / CALENDAR_WINDOW_MAX_CHUNKS)
+    )
+    eff_chunk_size = max(
+        min_chunk_for_cap,
+        min(CALENDAR_WINDOW_MAX_EVENTS, max(1, int(chunk_size))),
+    )
     chunk_count = max(1, math.ceil(len(encoded_records) / eff_chunk_size))
     clean_req = max(0, int(req_id))
     clean_push_seq = max(0, int(push_seq))
-    clean_ws = clean_proto_text(window_start, 10)
-    clean_we = clean_proto_text(window_end, 10)
+    clean_ws = clean_proto_text(window_start, _YMD_DATE_MAX_BYTES)
+    clean_we = clean_proto_text(window_end, _YMD_DATE_MAX_BYTES)
     return [
         {
             "req_id": clean_req,
@@ -986,6 +999,14 @@ class DomainPayloadPacker:
         cur_rev = self._bump_or_keep_rev(domain, digest)
         return cur_rev, self._envelope(cur_rev, data_obj)
 
+    def _fits_domain_budget(
+        self, domain: str, rev: int, data_obj: Mapping[str, Any]
+    ) -> bool:
+        max_bytes = _DOMAIN_MAX_PAYLOAD_BYTES.get(domain, 0)
+        if max_bytes <= 0:
+            return True
+        return len(self._envelope(rev, data_obj).encode("utf-8")) <= max_bytes
+
     def pack_shortcuts(
         self,
         dock_records: Sequence[Mapping[str, Any]],
@@ -994,7 +1015,7 @@ class DomainPayloadPacker:
         *,
         chunk_size: int = SHORTCUTS_CHUNK_SIZE,
     ) -> tuple[int, tuple[str, ...]]:
-        """Pack chunked `shortcuts` frames sharing one content-hashed revision across all chunks."""
+        """Pack byte-budgeted chunked `shortcuts` frames sharing one content-hashed revision."""
         eff_chunk_size = max(1, int(chunk_size))
         dock_list = list(dock_records)
         pinned_list = list(pinned_records)
@@ -1002,10 +1023,41 @@ class DomainPayloadPacker:
         digest_src = encode_proto_json({"dk": dock_list, "pn": pinned_list, "pt": titles_dict})
         digest = hashlib.sha256(digest_src.encode("utf-8")).hexdigest()[:16]
         cur_rev = self._bump_or_keep_rev("shortcuts", digest)
-        pinned_total = len(pinned_list)
-        chunk_count = max(1, math.ceil(pinned_total / eff_chunk_size))
+
+        chunk_pinned_lists: list[list[Mapping[str, Any]]] = [[]]
+        dropped_pinned = 0
+        for rec in pinned_list:
+            cur_idx = len(chunk_pinned_lists) - 1
+            cur_bucket = chunk_pinned_lists[cur_idx]
+            cand_bucket = [*cur_bucket, rec]
+            probe: dict[str, Any] = {
+                "chunk_index": cur_idx,
+                "chunk_count": SHORTCUTS_MAX_CHUNKS,
+                "pinned_total": len(pinned_list),
+                "pinned_items": cand_bucket,
+            }
+            if cur_idx == 0:
+                if dock_list:
+                    probe["dock_items"] = dock_list
+                if titles_dict:
+                    probe["pinned_page_titles"] = titles_dict
+            if (
+                len(cur_bucket) < eff_chunk_size
+                and self._fits_domain_budget("shortcuts", cur_rev, probe)
+            ):
+                cur_bucket.append(rec)
+                continue
+            if len(chunk_pinned_lists) >= SHORTCUTS_MAX_CHUNKS:
+                dropped_pinned += 1
+                continue
+            chunk_pinned_lists.append([rec])
+
+        if dropped_pinned > 0:
+            record_proto_truncation("shortcuts.items", dropped_pinned)
+        pinned_total = sum(len(b) for b in chunk_pinned_lists)
+        chunk_count = len(chunk_pinned_lists)
         frames: list[str] = []
-        for chunk_idx in range(chunk_count):
+        for chunk_idx, chunk_slice in enumerate(chunk_pinned_lists):
             data_obj: dict[str, Any] = {
                 "chunk_index": chunk_idx,
                 "chunk_count": chunk_count,
@@ -1016,7 +1068,6 @@ class DomainPayloadPacker:
                     data_obj["dock_items"] = dock_list
                 if titles_dict:
                     data_obj["pinned_page_titles"] = titles_dict
-            chunk_slice = pinned_list[chunk_idx * eff_chunk_size : (chunk_idx + 1) * eff_chunk_size]
             if chunk_slice:
                 data_obj["pinned_items"] = chunk_slice
             frames.append(self._envelope(cur_rev, data_obj))
@@ -1033,7 +1084,7 @@ class DomainPayloadPacker:
         *,
         chunk_size: int = HOME_HUB_CHUNK_SIZE,
     ) -> tuple[int, tuple[str, ...]]:
-        """Pack chunked `home_hub_catalog` frames sharing one content-hashed revision."""
+        """Pack byte-budgeted chunked `home_hub_catalog` frames sharing one content-hashed revision."""
         eff_chunk = max(1, int(chunk_size))
         lists = (
             list(alarms_meta),
@@ -1047,20 +1098,6 @@ class DomainPayloadPacker:
         digest = hashlib.sha256(digest_src.encode("utf-8")).hexdigest()[:16]
         cur_rev = self._bump_or_keep_rev("home_hub_catalog", digest)
 
-        chunk_buckets: list[list[list[Mapping[str, Any]]]] = []
-        cur_bucket: list[list[Mapping[str, Any]]] = [[], [], [], [], []]
-        cur_used = 0
-        for list_idx, rec_list in enumerate(lists):
-            for rec in rec_list:
-                if cur_used >= eff_chunk:
-                    chunk_buckets.append(cur_bucket)
-                    cur_bucket = [[], [], [], [], []]
-                    cur_used = 0
-                cur_bucket[list_idx].append(rec)
-                cur_used += 1
-        if cur_used > 0 or not chunk_buckets:
-            chunk_buckets.append(cur_bucket)
-
         keys = (
             "alarms_meta",
             "thermostats_meta",
@@ -1068,6 +1105,40 @@ class DomainPayloadPacker:
             "garages_meta",
             "vacuums_meta",
         )
+        chunk_buckets: list[list[list[Mapping[str, Any]]]] = [
+            [[], [], [], [], []]
+        ]
+        cur_used = 0
+        dropped = 0
+        for list_idx, rec_list in enumerate(lists):
+            for rec in rec_list:
+                cidx = len(chunk_buckets) - 1
+                cur_bucket = chunk_buckets[cidx]
+                cur_bucket[list_idx].append(rec)
+                probe: dict[str, Any] = {
+                    "chunk_index": cidx,
+                    "chunk_count": HOME_HUB_MAX_CHUNKS,
+                    **{k: recs for k, recs in zip(keys, cur_bucket, strict=True) if recs},
+                }
+                if cidx == 0 and phrases_list:
+                    probe["broadcast_phrases"] = phrases_list
+                fits = cur_used < eff_chunk and self._fits_domain_budget(
+                    "home_hub_catalog", cur_rev, probe
+                )
+                if fits:
+                    cur_used += 1
+                    continue
+                cur_bucket[list_idx].pop()
+                if len(chunk_buckets) >= HOME_HUB_MAX_CHUNKS:
+                    dropped += 1
+                    continue
+                next_bucket: list[list[Mapping[str, Any]]] = [[], [], [], [], []]
+                next_bucket[list_idx].append(rec)
+                chunk_buckets.append(next_bucket)
+                cur_used = 1
+
+        if dropped > 0:
+            record_proto_truncation("home_hub_catalog.items", dropped)
         chunk_count = len(chunk_buckets)
         frames: list[str] = []
         for cidx, bucket in enumerate(chunk_buckets):
@@ -1091,7 +1162,7 @@ class DomainPayloadPacker:
         *,
         chunk_size: int = CAMERAS_CHUNK_SIZE,
     ) -> tuple[int, tuple[str, ...]]:
-        """Pack chunked `cameras_catalog` frames sharing one content-hashed revision."""
+        """Pack byte-budgeted chunked `cameras_catalog` frames sharing one content-hashed revision."""
         eff_chunk = max(1, int(chunk_size))
         snap_s = clean_proto_text(camera_snapshot_url)
         stream_s = clean_proto_text(camera_stream_url)
@@ -1104,9 +1175,41 @@ class DomainPayloadPacker:
         digest = hashlib.sha256(digest_src.encode("utf-8")).hexdigest()[:16]
         cur_rev = self._bump_or_keep_rev("cameras_catalog", digest)
 
-        chunk_count = max(1, math.ceil(len(cams_list) / eff_chunk))
+        chunk_cams: list[list[Mapping[str, Any]]] = [[]]
+        dropped = 0
+        for rec in cams_list:
+            cidx = len(chunk_cams) - 1
+            cur_bucket = chunk_cams[cidx]
+            cand_bucket = [*cur_bucket, rec]
+            probe: dict[str, Any] = {
+                "chunk_index": cidx,
+                "chunk_count": CAMERAS_MAX_CHUNKS,
+                "cameras_summary": cand_bucket,
+            }
+            if cidx == 0:
+                if snap_s:
+                    probe["camera_snapshot_url"] = snap_s
+                if stream_s:
+                    probe["camera_stream_url"] = stream_s
+                if replies_list:
+                    probe["doorbell_reply_phrases"] = replies_list
+                if ss_s:
+                    probe["screensaver_cameras"] = ss_s
+            if len(cur_bucket) < eff_chunk and self._fits_domain_budget(
+                "cameras_catalog", cur_rev, probe
+            ):
+                cur_bucket.append(rec)
+                continue
+            if len(chunk_cams) >= CAMERAS_MAX_CHUNKS:
+                dropped += 1
+                continue
+            chunk_cams.append([rec])
+
+        if dropped > 0:
+            record_proto_truncation("cameras_catalog.summary", dropped)
+        chunk_count = len(chunk_cams)
         frames: list[str] = []
-        for cidx in range(chunk_count):
+        for cidx, chunk_slice in enumerate(chunk_cams):
             data_obj: dict[str, Any] = {
                 "chunk_index": cidx,
                 "chunk_count": chunk_count,
@@ -1120,7 +1223,6 @@ class DomainPayloadPacker:
                     data_obj["doorbell_reply_phrases"] = replies_list
                 if ss_s:
                     data_obj["screensaver_cameras"] = ss_s
-            chunk_slice = cams_list[cidx * eff_chunk : (cidx + 1) * eff_chunk]
             if chunk_slice:
                 data_obj["cameras_summary"] = chunk_slice
             frames.append(self._envelope(cur_rev, data_obj))
@@ -1132,22 +1234,45 @@ class DomainPayloadPacker:
         *,
         chunk_size: int = REMOTE_CHUNK_SIZE,
     ) -> tuple[int, tuple[str, ...]]:
-        """Pack chunked `remote_catalog` frames sharing one content-hashed revision."""
+        """Pack byte-budgeted chunked `remote_catalog` frames sharing one content-hashed revision."""
         eff_chunk = max(1, int(chunk_size))
         slots_list = list(slots_meta)
         digest = hashlib.sha256(encode_proto_json(slots_list).encode("utf-8")).hexdigest()[:16]
         cur_rev = self._bump_or_keep_rev("remote_catalog", digest)
 
-        total_count = len(slots_list)
-        chunk_count = max(1, math.ceil(total_count / eff_chunk))
+        chunk_slots: list[list[Mapping[str, Any]]] = [[]]
+        dropped = 0
+        for rec in slots_list:
+            cidx = len(chunk_slots) - 1
+            cur_bucket = chunk_slots[cidx]
+            cand_bucket = [*cur_bucket, rec]
+            probe: dict[str, Any] = {
+                "chunk_index": cidx,
+                "chunk_count": REMOTE_MAX_CHUNKS,
+                "total_count": len(slots_list),
+                "slots_meta": cand_bucket,
+            }
+            if len(cur_bucket) < eff_chunk and self._fits_domain_budget(
+                "remote_catalog", cur_rev, probe
+            ):
+                cur_bucket.append(rec)
+                continue
+            if len(chunk_slots) >= REMOTE_MAX_CHUNKS:
+                dropped += 1
+                continue
+            chunk_slots.append([rec])
+
+        if dropped > 0:
+            record_proto_truncation("remote_catalog.slots", dropped)
+        total_count = sum(len(b) for b in chunk_slots)
+        chunk_count = len(chunk_slots)
         frames: list[str] = []
-        for cidx in range(chunk_count):
+        for cidx, chunk_slice in enumerate(chunk_slots):
             data_obj: dict[str, Any] = {
                 "chunk_index": cidx,
                 "chunk_count": chunk_count,
                 "total_count": total_count,
             }
-            chunk_slice = slots_list[cidx * eff_chunk : (cidx + 1) * eff_chunk]
             if chunk_slice:
                 data_obj["slots_meta"] = chunk_slice
             frames.append(self._envelope(cur_rev, data_obj))
@@ -1159,7 +1284,7 @@ class DomainPayloadPacker:
         *,
         chunk_size: int = ICON_PACK_CHUNK_SIZE,
     ) -> tuple[int, tuple[str, ...]]:
-        """Pack chunked `icon_pack` frames (`{"icons": {hex_hash: b64_bytecode}}`)."""
+        """Pack byte-budgeted chunked `icon_pack` frames (`{"icons": {hex_hash: b64_bytecode}}`)."""
         eff_chunk = max(1, int(chunk_size))
         items = sorted(
             (str(k).strip().lower(), str(v).strip())
@@ -1170,12 +1295,37 @@ class DomainPayloadPacker:
             return self._domain_revs.get("icon_pack", 1), ()
         frames: list[str] = []
         cur_rev = self._domain_revs.get("icon_pack", 1)
-        for idx in range(0, len(items), eff_chunk):
-            batch = dict(items[idx : idx + eff_chunk])
+        batch: dict[str, str] = {}
+
+        def _flush_batch() -> None:
+            nonlocal cur_rev, batch
+            if not batch:
+                return
             cur_rev = max(1, self._domain_revs.get("icon_pack", 1)) + 1
             self._domain_revs["icon_pack"] = cur_rev
             self.rev = max(self.rev, cur_rev)
             frames.append(self._envelope(cur_rev, {"icons": batch}))
+            batch = {}
+
+        dropped = 0
+        for key, val in items:
+            probe_rev = max(1, self._domain_revs.get("icon_pack", 1)) + 1
+            if batch and (
+                len(batch) >= eff_chunk
+                or not self._fits_domain_budget(
+                    "icon_pack", probe_rev, {"icons": {**batch, key: val}}
+                )
+            ):
+                _flush_batch()
+            if not self._fits_domain_budget(
+                "icon_pack", probe_rev, {"icons": {**batch, key: val}}
+            ):
+                dropped += 1
+                continue
+            batch[key] = val
+        _flush_batch()
+        if dropped > 0:
+            record_proto_truncation("icon_pack.icons", dropped)
         return cur_rev, tuple(frames)
 
     def pack_device_prefs_patch(

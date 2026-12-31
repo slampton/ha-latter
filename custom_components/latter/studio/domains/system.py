@@ -976,16 +976,6 @@ async def _cmd_save_system_config(
         if changed:
             _, changed_keys = await async_save_global_config(hass, changed)
     if changed_keys:
-        if "camera_entities" in changed_keys:
-            dd = get_domain_data(hass)
-            revoke_all = getattr(dd.camera_hub, "async_revoke_all_streams", None)
-            if callable(revoke_all):
-                await revoke_all()
-            for site in list(dd.sites.values()):
-                call_hub = getattr(site, "call_hub", None)
-                shutdown_calls = getattr(call_hub, "async_shutdown", None)
-                if callable(shutdown_calls):
-                    await shutdown_calls()
         await async_broadcast_global_config(hass, changed_keys)
         log_studio_event(hass, "INFO", "studio", "Saved System settings")
 

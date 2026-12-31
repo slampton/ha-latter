@@ -1611,7 +1611,22 @@ async def test_backup_sensor_and_binary_sensor_edge_cases(
                 {CONF_WEATHER_ENTITY: "weather.home"}
             )
 
-    # async_restore_backup_bundle system global_config keys & ignored devices (329, 332)
+    # async_restore_backup_bundle rejects malformed ignored_discovered_devices strictly (L-8)
+    with pytest.raises(ValueError, match="ignored_discovered_devices"):
+        await backup_mod.async_restore_backup_bundle(
+            hass,
+            {
+                "schema": "latter.backup.v1",
+                "scope": "system",
+                "global_config": {
+                    CONF_IGNORED_DISCOVERED_DEVICES: ["esp_ignored_1", "  ", 123],
+                },
+                "devices": {},
+            },
+            [coord],
+        )
+
+    # async_restore_backup_bundle system global_config keys & deduplicated ignored devices
     sys_res = await backup_mod.async_restore_backup_bundle(
         hass,
         {
@@ -1619,7 +1634,7 @@ async def test_backup_sensor_and_binary_sensor_edge_cases(
             "scope": "system",
             "global_config": {
                 CONF_WEATHER_ENTITY: "weather.home",
-                CONF_IGNORED_DISCOVERED_DEVICES: ["esp_ignored_1", "  ", 123],
+                CONF_IGNORED_DISCOVERED_DEVICES: ["esp_ignored_1", "esp_ignored_1"],
             },
             "devices": {},
         },

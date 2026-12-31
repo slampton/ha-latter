@@ -56,12 +56,15 @@ async def _cmd_rotate_signing_key(
     _extra: dict[str, Any],
     _actor: ActorContext = DEFAULT_STUDIO_ACTOR,
 ) -> None:
-    async with get_system_config_lock(hass):
-        check_expected_system_rev_locked(hass, body)
     sys_obj = get_latter_system(hass)
     if sys_obj is None:
         raise StudioCommandError("not_ready", "Latter System is not initialized")
-    await sys_obj.async_rotate_hmac_secret()
+    if body.get("expected_config_rev") is not None:
+        await sys_obj.async_rotate_hmac_secret(
+            on_locked_check=lambda: check_expected_system_rev_locked(hass, body)
+        )
+    else:
+        await sys_obj.async_rotate_hmac_secret()
     log_studio_event(hass, "INFO", "system", "Rotated HTTP resource signing key")
 
 

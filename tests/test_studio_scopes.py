@@ -374,6 +374,8 @@ class TestSaveScopes(unittest.TestCase):
                 {"camera_entities": [f"camera.c{i}" for i in range(132)]}
             )
         cams = [f"camera.c{i}" for i in range(128)] + ["camera.c1", ""]
+        with self.assertRaises(settings.SettingsScopeError):
+            settings.clean_system_settings({"custom_colors": [{"hex": "blue"}]})
         out = settings.clean_system_settings(
             {
                 "camera_entities": cams,
@@ -385,7 +387,6 @@ class TestSaveScopes(unittest.TestCase):
                 "doorbell_noise_reduction": "loud",
                 "custom_colors": [
                     {"name": "", "hex": "#00ff88"},
-                    {"hex": "blue"},
                     {"hex": "#00FF88"},
                 ],
                 "remote_groups": [

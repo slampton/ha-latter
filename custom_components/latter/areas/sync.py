@@ -17,6 +17,17 @@ from ..presence.ble_registry import get_ble_proxy_area_ids, get_ble_signature_ar
 _LOGGER = logging.getLogger(__name__)
 
 
+_OWN_AREA_WRITE_PRUNE_S: float = 10.0
+
+
+def _prune_stale_own_writes(
+    own_writes: dict[str, tuple[str, float]], now_mono: float
+) -> None:
+    for dev_id, (_area, ts) in list(own_writes.items()):
+        if (now_mono - ts) > _OWN_AREA_WRITE_PRUNE_S:
+            own_writes.pop(dev_id, None)
+
+
 def sync_esphome_device_area(
     hass: HomeAssistant,
     esphome_device_id: str,
@@ -43,6 +54,7 @@ def sync_esphome_device_area(
     dev = dev_reg.async_get(esphome_device_id)
     own_writes = get_domain_data(hass).own_area_writes
     now_mono = time.monotonic()
+    _prune_stale_own_writes(own_writes, now_mono)
     record: dict[str, Any] | None = None
 
     esp_mac: str | None = None
@@ -56,8 +68,9 @@ def sync_esphome_device_area(
             own_writes[esphome_device_id] = (norm_area or "", now_mono)
             try:
                 dev_reg.async_update_device(esphome_device_id, area_id=norm_area)
-            finally:
+            except Exception:
                 own_writes.pop(esphome_device_id, None)
+                raise
             record = {
                 "timestamp": dt_util.now().isoformat(timespec="seconds"),
                 "from_area": prev_area,
@@ -82,8 +95,9 @@ def sync_esphome_device_area(
                 own_writes[child.id] = (norm_area or "", now_mono)
                 try:
                     dev_reg.async_update_device(child.id, area_id=norm_area)
-                finally:
+                except Exception:
                     own_writes.pop(child.id, None)
+                    raise
                 if record is None:
                     record = {
                         "timestamp": dt_util.now().isoformat(timespec="seconds"),
