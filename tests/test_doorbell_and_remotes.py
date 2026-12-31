@@ -236,6 +236,32 @@ async def test_doorbell_targets_ring_discovery_and_transition_validation(
         _is_valid_ring_transition(_make_state_event("event.ring", old_ts, fresh_ts))
         == "event.ring"
     )
+    # First ring after HA startup (`unknown` / `None` -> fresh ISO) and live ring right after
+    # reconnect (`unavailable` -> fresh ISO) MUST fire, while stale reconnect replays stay ignored.
+    assert (
+        _is_valid_ring_transition(_make_state_event("event.ring", STATE_UNKNOWN, fresh_ts))
+        == "event.ring"
+    )
+    assert (
+        _is_valid_ring_transition(_make_state_event("event.ring", None, fresh_ts))
+        == "event.ring"
+    )
+    assert (
+        _is_valid_ring_transition(_make_state_event("event.ring", STATE_UNAVAILABLE, fresh_ts))
+        == "event.ring"
+    )
+    assert (
+        _is_valid_ring_transition(_make_state_event("event.ring", STATE_UNAVAILABLE, stale_ts))
+        is None
+    )
+    assert (
+        _is_valid_ring_transition(_make_state_event("event.ring", STATE_UNKNOWN, stale_ts))
+        is None
+    )
+    assert (
+        _is_valid_ring_transition(_make_state_event("event.ring", fresh_ts, fresh_ts))
+        is None
+    )
 
 
 async def test_doorbell_speaker_helpers_and_volume_boost(hass: Any) -> None:
@@ -467,8 +493,8 @@ async def test_doorbell_ring_listener_ble_tag_cooldown_invalid_and_push_error(
         ]
         hass.states.async_set("camera.porch_door", "streaming", {"friendly_name": "Porch"})
         hass.states.async_set("camera.side_door", "streaming", {"friendly_name": "Side Door"})
-        base_ts = (dt_util.utcnow() - timedelta(minutes=10)).isoformat()
-        hass.states.async_set("event.porch_door_ring", base_ts)
+        # Start `event.porch_door_ring` in `unknown` (standard HA boot state prior to first press)
+        hass.states.async_set("event.porch_door_ring", STATE_UNKNOWN)
         hass.states.async_set("binary_sensor.side_door_ring", "off")
 
         bind_coordinator_doorbell_listener(coord)
@@ -477,11 +503,15 @@ async def test_doorbell_ring_listener_ble_tag_cooldown_invalid_and_push_error(
             "binary_sensor.side_door_ring": "camera.side_door",
         }
 
-        # Invalid transition (stale timestamp) is ignored cleanly
+        # Invalid transition (stale timestamp from `unknown`) is ignored cleanly
         stale_ts = (dt_util.utcnow() - timedelta(minutes=5)).isoformat()
         hass.states.async_set("event.porch_door_ring", stale_ts)
         await hass.async_block_till_done()
         assert coord.intercom.alert_id == 0
+
+        # Reset to `unknown` so the live ring directly exercises the cold-start `unknown` -> fresh ISO path
+        hass.states.async_set("event.porch_door_ring", STATE_UNKNOWN)
+        await hass.async_block_till_done()
 
         # Failing ESPHome popup service triggers debug error handler cleanly
         notify_attempts: list[dict[str, Any]] = []

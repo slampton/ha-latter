@@ -323,18 +323,27 @@ def _is_valid_ring_transition(event: Event[EventStateChangedData]) -> str | None
     entity_id = event.data.get("entity_id")
     old_state = event.data.get("old_state")
     new_state = event.data.get("new_state")
-    if not entity_id or new_state is None or old_state is None:
+    if not entity_id or new_state is None:
         return None
-    if old_state.state in (STATE_UNAVAILABLE, STATE_UNKNOWN):
+    if new_state.state in (STATE_UNAVAILABLE, STATE_UNKNOWN, "off"):
         return None
-    if new_state.state in (STATE_UNAVAILABLE, STATE_UNKNOWN, "off") or old_state.state == new_state.state:
+    if old_state is not None and old_state.state == new_state.state:
+        return None
+    if entity_id.startswith("event."):
+        # HA `event.*` entities boot as `unknown` until their first firing; rely on
+        # the ISO-8601 timestamp freshness window so the first ring after startup fires
+        # while stale reconnect replays (`unavailable` -> old timestamp) stay ignored.
+        ev_dt = dt_util.parse_datetime(new_state.state)
+        if ev_dt is None:
+            return None
+        ev_utc = dt_util.as_utc(ev_dt)
+        if abs((dt_util.utcnow() - ev_utc).total_seconds()) > _EVENT_FRESHNESS_S:
+            return None
+        return str(entity_id)
+    if old_state is None or old_state.state in (STATE_UNAVAILABLE, STATE_UNKNOWN):
         return None
     if entity_id.startswith("binary_sensor.") and new_state.state != "on":
         return None
-    if entity_id.startswith("event."):
-        ev_dt = dt_util.parse_datetime(new_state.state)
-        if ev_dt is None or abs((dt_util.utcnow() - ev_dt).total_seconds()) > _EVENT_FRESHNESS_S:
-            return None
     return str(entity_id)
 
 
