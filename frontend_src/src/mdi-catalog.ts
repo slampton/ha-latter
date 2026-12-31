@@ -11,8 +11,9 @@ import {
   PACKED_MDI_CHUNKS,
 } from "./mdi-chunks.js";
 import { SHORTCUT_DOMAIN_ACTIONS as PROTOCOL_SHORTCUT_DOMAIN_ACTIONS } from "./protocol-schema.js";
+import { normalizeMdiIconSlug } from "./utils/format.js";
 
-export { MDI_TOTAL_ICON_COUNT };
+export { MDI_TOTAL_ICON_COUNT, normalizeMdiIconSlug };
 export type MdiIconStyleFilter = "all" | "solid" | "outline";
 export interface ShortcutDomainActionSpec {
   readonly action: string;
@@ -205,20 +206,6 @@ export const ROUTE_PREVIEW_ICONS: Readonly<Record<string, string>> = {
   "settings:update": "mdi:cellphone-arrow-down",
   "settings:info": "mdi:information",
 };
-
-const MDI_SLUG_PATTERN = /^mdi:[a-z0-9]+(?:-[a-z0-9]+)*$/;
-const BARE_MDI_SLUG_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
-
-export function normalizeMdiIconSlug(raw: unknown): string {
-  let clean = String(raw ?? "").trim().toLowerCase().replace(/_/g, "-");
-  if (!clean) return "";
-  if (clean.startsWith("mdi-")) {
-    clean = `mdi:${clean.slice(4)}`;
-  } else if (!clean.startsWith("mdi:") && BARE_MDI_SLUG_PATTERN.test(clean)) {
-    clean = `mdi:${clean}`;
-  }
-  return MDI_SLUG_PATTERN.test(clean) ? clean : "";
-}
 
 export const CURATED_MDI_ICONS: ReadonlyArray<string> = [
   "mdi:pin",

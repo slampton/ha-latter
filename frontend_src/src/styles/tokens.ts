@@ -1,15 +1,10 @@
 /**
  * Latter Studio Design System Tokens (`:host`, `:host([dark])`), RTL Root Reset,
- * Upgrade/Offline Banners, Reduced-Motion Reset, & Composed `STUDIO_STYLES` (`docs/studio-design.md` §3, `D-061`, `D-066`).
+ * Upgrade/Offline Banners, Reduced-Motion Reset, & Forced-Colors Overrides (`docs/studio-design.md` §3, `D-061`, `D-066`).
  * Literal font sizes, pixel spacing, and colors appear ONLY inside `:host` / `:host([dark])`.
  */
 
 import { css } from "../lib/lit.js";
-import { CARD_STYLES } from "./cards.js";
-import { CONTROL_STYLES } from "./controls.js";
-import { DATA_STYLES } from "./data.js";
-import { DIALOG_STYLES } from "./dialogs.js";
-import { LAYOUT_STYLES } from "./layout.js";
 
 export const TOKEN_STYLES = css`
   :host {
@@ -571,16 +566,4 @@ export const FORCED_COLORS_STYLES = css`
       color: GrayText;
     }
   }
-`;
-
-export { CARD_STYLES, CONTROL_STYLES, DATA_STYLES, DIALOG_STYLES, LAYOUT_STYLES };
-
-export const STUDIO_STYLES = css`
-  ${TOKEN_STYLES}
-  ${LAYOUT_STYLES}
-  ${CARD_STYLES}
-  ${CONTROL_STYLES}
-  ${DATA_STYLES}
-  ${DIALOG_STYLES}
-  ${FORCED_COLORS_STYLES}
 `;

@@ -1,48 +1,78 @@
 /**
- * Modular Native `<dialog>` Orchestrator for Latter Studio (`D-053`, `D-062`, `D-064`).
- * - Two-pass close-before-open orchestration so two modals are never open simultaneously
- * - Closed `<dialog>` shells render empty (`!modal.open` short-circuit)
- * - Uses native `showModal()` lifecycle and per-store `colorWheelModal.painted` state (no module globals)
+ * Modular Native `<dialog>` Orchestrator for Latter Studio (`D-053`, `D-062`, `D-064`, `D-078`).
+ * - Dynamically `import()`s every modal dialog and island chunk on first open so zero modal code
+ *   ships in the initial Studio bundle.
+ * - Fails open (`H-18`): any modal chunk load rejection closes the modal state immediately so
+ *   `<header>` and `.app-shell` are never permanently `inert`-locked, and surfaces a retryable toast.
+ * - Two-pass close-before-open orchestration so two modals are never open simultaneously.
+ * - Coordinates opener focus restoration cleanly across host dialogs and island `<dialog>`s (`M-18`).
  */
 
 import { html, nothing, type TemplateResult } from "../lib/lit.js";
 import type { StudioStore } from "../state/store.js";
-import {
-  renderAppConfigDialog,
-  renderAppConfigModalBody,
-} from "./dialogs/app-config.js";
-import { renderCameraConfigDialog } from "./dialogs/camera-config-modal.js";
-import {
-  renderColorWheelDialog,
-  syncColorWheelCanvas,
-} from "./dialogs/color-wheel.js";
-import {
-  renderAddBleDialog,
-  renderResetDeviceDialog,
-  renderSaveGroupDialog,
-} from "./dialogs/device-modals.js";
-import { renderMediaImportDialog } from "./dialogs/media-import-modal.js";
-import { renderPhotoPickerDialog } from "./dialogs/photo-picker-modal.js";
 
-export { renderAppConfigModalBody };
+type AppConfigModule = typeof import("./dialogs/app-config.js");
+type CameraConfigModule = typeof import("./dialogs/camera-config-modal.js");
+type ColorWheelModule = typeof import("./dialogs/color-wheel.js");
+type DeviceModalsModule = typeof import("./dialogs/device-modals.js");
+type MediaImportModule = typeof import("./dialogs/media-import-modal.js");
+type PhotoPickerModule = typeof import("./dialogs/photo-picker-modal.js");
 
-let photoDialogsChunkRequested = false;
-let shortcutModalChunkRequested = false;
-
-function ensurePhotoDialogsIsland(): void {
-  if (photoDialogsChunkRequested) return;
-  photoDialogsChunkRequested = true;
-  void import("./islands/latter-photo-dialogs.js").catch(() => {
-    photoDialogsChunkRequested = false;
-  });
+interface LazyChunkState<T> {
+  status: "idle" | "loading" | "ready";
+  mod: T | null;
 }
 
-function ensureShortcutModalIsland(): void {
-  if (shortcutModalChunkRequested) return;
-  shortcutModalChunkRequested = true;
-  void import("./islands/latter-shortcut-modal.js").catch(() => {
-    shortcutModalChunkRequested = false;
-  });
+const appConfigChunk: LazyChunkState<AppConfigModule> = { status: "idle", mod: null };
+const cameraConfigChunk: LazyChunkState<CameraConfigModule> = { status: "idle", mod: null };
+const colorWheelChunk: LazyChunkState<ColorWheelModule> = { status: "idle", mod: null };
+const deviceModalsChunk: LazyChunkState<DeviceModalsModule> = { status: "idle", mod: null };
+const mediaImportChunk: LazyChunkState<MediaImportModule> = { status: "idle", mod: null };
+const photoPickerChunk: LazyChunkState<PhotoPickerModule> = { status: "idle", mod: null };
+const photoDialogsIslandChunk: LazyChunkState<true> = { status: "idle", mod: null };
+const shortcutModalIslandChunk: LazyChunkState<true> = { status: "idle", mod: null };
+
+/** Compact readiness signature for lazy dialog chunks so `<latter-studio>` re-syncs native `showModal()`. */
+export function getLoadedModalChunkSig(): string {
+  return [
+    deviceModalsChunk.status === "ready",
+    colorWheelChunk.status === "ready",
+    appConfigChunk.status === "ready",
+    cameraConfigChunk.status === "ready",
+    mediaImportChunk.status === "ready",
+    photoPickerChunk.status === "ready",
+    photoDialogsIslandChunk.status === "ready",
+    shortcutModalIslandChunk.status === "ready",
+  ]
+    .map((ready) => (ready ? "1" : "0"))
+    .join("");
+}
+
+function ensureModalChunk<T>(
+  state: LazyChunkState<T>,
+  loader: () => Promise<T>,
+  store: StudioStore,
+  onFailureCloseModal: () => void,
+): T | null {
+  if (state.status === "ready") return state.mod;
+  if (state.status === "loading") return null;
+  state.status = "loading";
+  void loader()
+    .then((mod) => {
+      state.mod = mod;
+      state.status = "ready";
+      store.host.requestUpdate();
+    })
+    .catch(() => {
+      state.mod = null;
+      state.status = "idle";
+      onFailureCloseModal();
+      store.showToast(store.t("shell.chunk_load_failed"), true, undefined, {
+        targetModal: false,
+      });
+      store.host.requestUpdate();
+    });
+  return null;
 }
 
 interface DialogFocusFrame {
@@ -188,29 +218,14 @@ export function syncStudioDialogs(
       }
     }
 
-    // Pass 3: restore focus across stacked/suspended modal returns (including islands) and root modal dismissal (`M10`).
+    // Pass 3: restore focus across stacked/suspended host modal returns and root modal dismissal.
+    // Closed island `<dialog>`s restore their own `_suspendedOpener` right after `showModal()` (`M-18`).
     if (restoreTarget && restoreTarget.isConnected) {
       if (restoreInsideDialogId) {
-        let parentDlg = renderRoot.getElementById(
+        const parentDlg = renderRoot.getElementById(
           restoreInsideDialogId,
         ) as HTMLDialogElement | null;
-        if (!parentDlg) {
-          for (const tag of [
-            "latter-shortcut-modal",
-            "latter-photo-upload-dialog",
-            "latter-photo-edit-dialog",
-          ]) {
-            const island = renderRoot.querySelector(tag);
-            const hit = island?.shadowRoot?.getElementById(
-              restoreInsideDialogId,
-            ) as HTMLDialogElement | null;
-            if (hit) {
-              parentDlg = hit;
-              break;
-            }
-          }
-        }
-        if (parentDlg && parentDlg.contains(restoreTarget)) {
+        if (parentDlg && parentDlg.open && parentDlg.contains(restoreTarget)) {
           focusElementSafe(restoreTarget);
         }
       } else if (!restoreTarget.closest?.("dialog")) {
@@ -219,23 +234,102 @@ export function syncStudioDialogs(
     }
   }
 
-  syncColorWheelCanvas(renderRoot, store);
+  if (store.colorWheelModal.open && colorWheelChunk.mod) {
+    colorWheelChunk.mod.syncColorWheelCanvas(renderRoot, store);
+  }
 }
 
 export function renderStudioDialogs(store: StudioStore): TemplateResult {
+  const needDeviceModals =
+    store.resetModal.open || store.addBleModal.open || store.saveGroupModal.open;
+  const deviceMod = needDeviceModals
+    ? ensureModalChunk(
+        deviceModalsChunk,
+        () => import("./dialogs/device-modals.js"),
+        store,
+        () => {
+          if (store.resetModal.open) store.tools.closeResetDeviceModal();
+          if (store.addBleModal.open) store.tools.closeAddBleModal();
+          if (store.saveGroupModal.open) store.groups.closeSaveGroupModal();
+        },
+      )
+    : deviceModalsChunk.mod;
+
+  const colorWheelMod = store.colorWheelModal.open
+    ? ensureModalChunk(
+        colorWheelChunk,
+        () => import("./dialogs/color-wheel.js"),
+        store,
+        () => store.tools.closeColorWheelModal(),
+      )
+    : colorWheelChunk.mod;
+
+  const appConfigMod = store.appConfigModal.open
+    ? ensureModalChunk(
+        appConfigChunk,
+        () => import("./dialogs/app-config.js"),
+        store,
+        () => store.entity.closeAppConfigModal(),
+      )
+    : appConfigChunk.mod;
+
+  const cameraConfigMod = store.cameraConfigModal.open
+    ? ensureModalChunk(
+        cameraConfigChunk,
+        () => import("./dialogs/camera-config-modal.js"),
+        store,
+        () => {
+          store.modalError = "";
+          store.cameraConfigModal = { ...store.cameraConfigModal, open: false };
+        },
+      )
+    : cameraConfigChunk.mod;
+
+  const mediaImportMod = store.mediaImportModal.open
+    ? ensureModalChunk(
+        mediaImportChunk,
+        () => import("./dialogs/media-import-modal.js"),
+        store,
+        () => store.entity.closeMediaImportModal(),
+      )
+    : mediaImportChunk.mod;
+
+  const photoPickerMod = store.photoPickerModal.open
+    ? ensureModalChunk(
+        photoPickerChunk,
+        () => import("./dialogs/photo-picker-modal.js"),
+        store,
+        () => store.entity.closePhotoPickerModal(),
+      )
+    : photoPickerChunk.mod;
+
   if (store.shortcutModal.open) {
-    ensureShortcutModalIsland();
+    ensureModalChunk(
+      shortcutModalIslandChunk,
+      () => import("./islands/latter-shortcut-modal.js").then(() => true as const),
+      store,
+      () => store.entity.closeShortcutModal(),
+    );
   }
   if (store.photoUploadModal.open || store.photoEditModal.open) {
-    ensurePhotoDialogsIsland();
+    ensureModalChunk(
+      photoDialogsIslandChunk,
+      () => import("./islands/latter-photo-dialogs.js").then(() => true as const),
+      store,
+      () => {
+        if (store.photoUploadModal.open) store.entity.closePhotoUploadModal();
+        if (store.photoEditModal.open) store.entity.closePhotoEditModal();
+      },
+    );
   }
+
   return html`
-    ${renderResetDeviceDialog(store)}
-    ${renderAddBleDialog(store)}
-    ${renderColorWheelDialog(store)}
-    ${renderSaveGroupDialog(store)}
-    ${renderAppConfigDialog(store)}
-    ${renderCameraConfigDialog(store)}
+    ${deviceMod ? deviceMod.renderResetDeviceDialog(store) : nothing}
+    ${deviceMod ? deviceMod.renderAddBleDialog(store) : nothing}
+    ${colorWheelMod ? colorWheelMod.renderColorWheelDialog(store) : nothing}
+    ${deviceMod ? deviceMod.renderSaveGroupDialog(store) : nothing}
+    ${appConfigMod ? appConfigMod.renderAppConfigDialog(store) : nothing}
+    ${cameraConfigMod ? cameraConfigMod.renderCameraConfigDialog(store) : nothing}
     ${store.shortcutModal.open
       ? html`<latter-shortcut-modal .store=${store}></latter-shortcut-modal>`
       : nothing}
@@ -245,7 +339,7 @@ export function renderStudioDialogs(store: StudioStore): TemplateResult {
     ${store.photoEditModal.open
       ? html`<latter-photo-edit-dialog .store=${store}></latter-photo-edit-dialog>`
       : nothing}
-    ${renderMediaImportDialog(store)}
-    ${renderPhotoPickerDialog(store)}
+    ${mediaImportMod ? mediaImportMod.renderMediaImportDialog(store) : nothing}
+    ${photoPickerMod ? photoPickerMod.renderPhotoPickerDialog(store) : nothing}
   `;
 }

@@ -331,7 +331,10 @@ export function renderColorWheelDialog(store: StudioStore): TemplateResult {
         </button>
         <button
           type="button"
-          ?disabled=${modal.busy}
+          ?disabled=${modal.busy ||
+          !(modal.targetScope === "device"
+            ? store.can("devices.write")
+            : store.can("system.write"))}
           @click=${() => void store.tools.saveColorWheelSelection()}
           class="btn btn-primary"
         >

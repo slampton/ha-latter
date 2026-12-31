@@ -27,14 +27,9 @@ import {
   TOOLS_ITEMS_CATALOG,
 } from "../constants.js";
 import type { StudioTranslationKey } from "../i18n/index.js";
-import {
-  ensureMdiCatalogLoaded,
-  isKnownMdiIcon,
-  normalizeMdiIconSlug,
-  SHORTCUT_DOMAIN_ACTIONS,
-} from "../mdi-catalog.js";
+import { SHORTCUT_DOMAIN_ACTIONS as PROTOCOL_SHORTCUT_DOMAIN_ACTIONS } from "../protocol-schema.js";
 import type { ShortcutAccent, ShortcutBadgeStyle, ShortcutItem } from "../types.js";
-import { sanitizeWireLabel } from "../utils/format.js";
+import { normalizeMdiIconSlug, sanitizeWireLabel } from "../utils/format.js";
 import {
   canPlaceTile,
   deletePageAndShift,
@@ -404,13 +399,11 @@ export function normalizeShortcutArray(raw: unknown, isDock: boolean): ShortcutI
       const dotIdx = target.indexOf(".");
       if (dotIdx <= 0) continue;
       const domain = target.slice(0, dotIdx);
-      const validActions = SHORTCUT_DOMAIN_ACTIONS[domain];
+      const validActions = PROTOCOL_SHORTCUT_DOMAIN_ACTIONS[domain];
       const defaultAct = validActions?.[0];
       if (!validActions || !defaultAct) continue;
       const rawAct = String(rec.action || "").trim().toLowerCase();
-      const action = validActions.some((a) => a.action === rawAct)
-        ? rawAct
-        : defaultAct.action;
+      const action = validActions.includes(rawAct) ? rawAct : defaultAct;
       const built: ShortcutItem = {
         kind: "entity",
         target,
@@ -661,7 +654,7 @@ export function openShortcutModalOp(
   const entities = store.state?.catalog?.shortcut_entities || [];
   const firstEnt = entities[0];
   const firstDomain = firstEnt ? firstEnt.domain : "light";
-  const firstAction = SHORTCUT_DOMAIN_ACTIONS[firstDomain]?.[0]?.action || "toggle";
+  const firstAction = PROTOCOL_SHORTCUT_DOMAIN_ACTIONS[firstDomain]?.[0] || "toggle";
 
   const pinnedTotalPages = !isDock
     ? computePinnedTotalPages(
@@ -693,7 +686,7 @@ export function openShortcutModalOp(
 
     if (existing.kind === "entity") {
       const dom = existing.target.split(".", 1)[0] || firstDomain;
-      const effAct = existing.action || SHORTCUT_DOMAIN_ACTIONS[dom]?.[0]?.action || "toggle";
+      const effAct = existing.action || PROTOCOL_SHORTCUT_DOMAIN_ACTIONS[dom]?.[0] || "toggle";
       store.shortcutModal = {
         open: true,
         listKey,
@@ -807,8 +800,10 @@ export function openShortcutModalOp(
     };
   }
   store.host.requestUpdate();
-  void ensureMdiCatalogLoaded()
-    .then(() => {
+  void import("../mdi-catalog.js")
+    .then(async (mod) => {
+      cachedMdiCatalog = mod;
+      await mod.ensureMdiCatalogLoaded();
       if (store.shortcutModal.open) {
         store.host.requestUpdate();
       }
@@ -816,6 +811,12 @@ export function openShortcutModalOp(
     .catch(() => {
       // Curated icons remain synchronously available offline.
     });
+}
+
+let cachedMdiCatalog: typeof import("../mdi-catalog.js") | null = null;
+
+function isKnownShortcutIcon(icon: string): boolean {
+  return cachedMdiCatalog ? cachedMdiCatalog.isKnownMdiIcon(icon) : Boolean(icon);
 }
 
 export function saveShortcutModalOp(store: StudioStoreContext): void {
@@ -841,14 +842,14 @@ export function saveShortcutModalOp(store: StudioStoreContext): void {
   let cleanIcon = "";
   if (rawSelectedIcon) {
     const candidate = normalizeMdiIconSlug(rawSelectedIcon);
-    if (!candidate || !isKnownMdiIcon(candidate)) {
+    if (!candidate || !isKnownShortcutIcon(candidate)) {
       store.showToast(store.t("shortcuts.select_supported_icon"), true);
       return;
     }
     cleanIcon = candidate;
   } else if (rawTypedIcon) {
     const candidate = normalizeMdiIconSlug(rawTypedIcon);
-    if (candidate && isKnownMdiIcon(candidate)) {
+    if (candidate && isKnownShortcutIcon(candidate)) {
       cleanIcon = candidate;
     } else {
       store.showToast(store.t("shortcuts.pick_matching_icon"), true);
@@ -911,10 +912,8 @@ export function saveShortcutModalOp(store: StudioStoreContext): void {
       return;
     }
     const dom = entId.slice(0, dotIdx);
-    const validActs = SHORTCUT_DOMAIN_ACTIONS[dom] || [];
-    const act = validActs.some((a) => a.action === modal.action)
-      ? modal.action
-      : validActs[0]?.action || "";
+    const validActs = PROTOCOL_SHORTCUT_DOMAIN_ACTIONS[dom] || [];
+    const act = validActs.includes(modal.action) ? modal.action : validActs[0] || "";
     if (!act) {
       store.showToast(store.t("shortcuts.unsupported_domain", { domain: dom }), true);
       return;

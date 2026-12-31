@@ -1470,7 +1470,7 @@ export function renderPhotoEditDialog(store: StudioStore): TemplateResult {
           ? html`<button
               type="button"
               id="btn-edit-delete-photo"
-              ?disabled=${modal.busy}
+              ?disabled=${modal.busy || !store.can("photos.write")}
               @click=${() => {
                 const pid = modal.photoId;
                 const pname = modal.name || photo?.name || pid;
@@ -1495,7 +1495,7 @@ export function renderPhotoEditDialog(store: StudioStore): TemplateResult {
             ? html`<button
                 type="button"
                 id="btn-edit-save-photo"
-                ?disabled=${modal.busy || isReadOnlyBuiltIn}
+                ?disabled=${modal.busy || isReadOnlyBuiltIn || !store.can("photos.write")}
                 @click=${() => void store.entity.savePhotoEditModal()}
                 class="btn btn-primary"
               >

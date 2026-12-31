@@ -7,8 +7,13 @@
  */
 
 import {
+  type CatalogItem,
   DEVICE_PREF_SPECS_MAP,
   GROUP_ARCHETYPE_CAPABILITIES,
+  PROTOCOL_LIMITS,
+  VIRTUAL_COLLECTION_ALL,
+  VIRTUAL_COLLECTION_DEFAULTS,
+  VIRTUAL_COLLECTION_UPLOADS,
   WAKE_WORD_BY_CUTOFF_KEY,
 } from "../constants.js";
 import {
@@ -35,8 +40,10 @@ import {
   defaultLocaleTimeFormat,
   entityLabel,
   fmtNumber,
+  formatCatalogEntityLabel,
   formatWakeWordCutoff,
   formatWakeWordPresetOption,
+  isValidHexColor,
   snapCalendarLookaheadDays,
 } from "../utils/format.js";
 import { isDeviceTime24h } from "./controls/aria-helpers.js";
@@ -44,9 +51,15 @@ import {
   renderHourSelectControl,
   renderHourSelectRow,
   renderRangeControl,
+  renderRangeRow,
+  renderSelectRow,
   renderSettingsRow,
   renderSwitchRow,
 } from "./controls/rows.js";
+import {
+  type ComboboxOptionItem,
+  renderEntityCombobox,
+} from "./controls/combobox.js";
 
 function deriveMembersHasImu(members: readonly SystemDeviceEntry[]): boolean | undefined {
   if (members.length === 0) return undefined;
@@ -396,6 +409,453 @@ export function renderUnifiedGroupLabeledSelect(
           </option>`,
       )}
     </select>`,
+  });
+}
+
+/**
+ * Render a schema-driven Group Baseline multi-select pill list with trait filtering and RBAC gating.
+ */
+export function renderUnifiedGroupPills(
+  store: StudioStore,
+  group: DeviceGroup,
+  key: string,
+  currentVal: unknown,
+  catalog: ReadonlyArray<CatalogItem>,
+  defaultCsv: string,
+  minRequired: number,
+  caps: DeviceCapabilities,
+): TemplateResult {
+  const supportedCatalog = catalog.filter((c) => isCatalogItemSupported(c, caps));
+  const supportedTokens = new Set(supportedCatalog.map((c) => c.token));
+  const csvStr = typeof currentVal === "string" ? currentVal : defaultCsv;
+  const activeSet = new Set(
+    csvStr
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean),
+  );
+  const label = store.tPrefLabel(key);
+  const canWriteGroups = store.can("groups.write");
+
+  const toggleTok = (tok: string): void => {
+    const next = new Set(activeSet);
+    if (next.has(tok)) {
+      const visibleActiveCount = Array.from(activeSet).filter((t) =>
+        supportedTokens.has(t),
+      ).length;
+      if (
+        next.size <= minRequired ||
+        (supportedTokens.has(tok) && visibleActiveCount <= minRequired)
+      ) {
+        const msgKey =
+          key === "tools_items"
+            ? "common.keep_one_tool_enabled"
+            : key === "games_items"
+              ? "common.keep_one_game_enabled"
+              : "common.keep_one_category_enabled";
+        store.showToast(store.t(msgKey), true);
+        return;
+      }
+      next.delete(tok);
+    } else {
+      next.add(tok);
+    }
+    const ordered = catalog.map((c) => c.token).filter((t) => next.has(t));
+    void store.groups.updateGroupBaseline(group.id, { [key]: ordered.join(",") });
+  };
+
+  return renderSettingsRow({
+    label,
+    stacked: true,
+    control: html`<div
+      role="group"
+      aria-label=${store.t("groups.for_group_aria", { label, group: group.name })}
+      class="pill-list"
+    >
+      ${supportedCatalog.map((item) => {
+        const on = activeSet.has(item.token);
+        return html`<span class="pill ${on ? "enabled" : ""}">
+          <button
+            type="button"
+            aria-pressed=${on ? "true" : "false"}
+            ?disabled=${!canWriteGroups}
+            @click=${() => toggleTok(item.token)}
+            class="pill-toggle"
+          >
+            ${item.label}
+          </button>
+        </span>`;
+      })}
+    </div>`,
+  });
+}
+
+function encodeGroupPoolValue(modeVal: unknown, sourceVal: unknown, colVal: unknown): string {
+  const mode = String(modeVal || "");
+  const src = String(sourceVal || "");
+  const col = String(colVal || "");
+  if (mode === "custom") return "custom";
+  if (mode === "collection" && col) return `collection:${col}`;
+  if (mode === "single" && src) return `single:${src}`;
+  if (!mode && src) return `single:${src}`;
+  return "off";
+}
+
+/**
+ * Render a unified Group Baseline photo pool combobox + picker trigger row (`wallpaper` or `screensaver`)
+ * with RBAC `groups.write` enforcement.
+ */
+export function renderUnifiedGroupPhotoPoolRow(
+  store: StudioStore,
+  group: DeviceGroup,
+  target: "group_wallpaper" | "group_screensaver",
+): TemplateResult {
+  const gid = group.id;
+  const cfg = group.device_config || {};
+  const isSs = target === "group_screensaver";
+  const label = store.t(isSs ? "groups.screensaver_pool_label" : "groups.wallpaper_pool_label");
+  const modeKey = isSs ? "screensaver_photo_mode" : "wallpaper_mode";
+  const srcKey = isSs ? "screensaver_photo_source" : "wallpaper_source";
+  const colKey = isSs ? "screensaver_photo_collection" : "wallpaper_collection";
+  const idsKey = isSs ? "screensaver_photo_ids" : "wallpaper_favorites";
+  const currentVal = encodeGroupPoolValue(cfg[modeKey], cfg[srcKey], cfg[colKey]);
+  const photoCollections = store.state?.photo_collections || [];
+  const canWriteGroups = store.can("groups.write");
+
+  const options: ComboboxOptionItem[] = [];
+  if (currentVal === "custom") {
+    options.push({ id: "custom", name: store.t("groups.pool_custom") });
+  } else if (currentVal.startsWith("single:")) {
+    const pid = currentVal.slice(7);
+    const cached = store.photoKnownMetaCache.get(pid);
+    options.push({
+      id: currentVal,
+      name: store.t("groups.pool_photo_prefix", { name: cached?.name || pid }),
+    });
+  }
+  options.push(
+    { id: "off", name: store.t("groups.pool_off") },
+    { id: `collection:${VIRTUAL_COLLECTION_ALL}`, name: store.t("groups.pool_all") },
+    { id: `collection:${VIRTUAL_COLLECTION_DEFAULTS}`, name: store.t("groups.pool_defaults") },
+    { id: `collection:${VIRTUAL_COLLECTION_UPLOADS}`, name: store.t("groups.pool_uploads") },
+    ...photoCollections.map((c) => ({
+      id: `collection:${c.id}`,
+      name: store.t("groups.pool_collection_prefix", { name: c.name }),
+    })),
+  );
+
+  const openPicker = (): void => {
+    const modeRaw = String(cfg[modeKey] || "off");
+    const srcRaw = String(cfg[srcKey] || "");
+    const colRaw = String(cfg[colKey] || VIRTUAL_COLLECTION_ALL);
+    const idsRaw = Array.isArray(cfg[idsKey]) ? (cfg[idsKey] as string[]) : [];
+    store.entity.openPhotoPickerModal(target, {
+      groupId: gid,
+      initialMode: modeRaw === "collection" ? "collection" : "photos",
+      initialCollectionId: colRaw || VIRTUAL_COLLECTION_ALL,
+      initialSelectedIds:
+        modeRaw === "single"
+          ? srcRaw
+            ? [srcRaw]
+            : []
+          : modeRaw === "custom"
+            ? idsRaw
+            : srcRaw
+              ? [srcRaw]
+              : [],
+    });
+  };
+
+  return renderSettingsRow({
+    label,
+    control: html`<div class="input-action-row">
+      ${renderEntityCombobox({
+        id: `grp-${gid}-${isSs ? "screensaver" : "wallpaper"}-pool`,
+        value: currentVal,
+        options,
+        ariaLabel: store.t("groups.for_group_aria", { label, group: group.name }),
+        allowClear: false,
+        disabled: !canWriteGroups,
+        maxResults: 80,
+        host: store.host,
+        overlay: store.localeOverlay,
+        onChange: (raw) => {
+          if (raw === "custom") return;
+          if (raw.startsWith("collection:")) {
+            void store.groups.updateGroupBaseline(gid, {
+              [modeKey]: "collection",
+              [colKey]: raw.slice(11),
+              [srcKey]: "",
+            });
+          } else if (raw.startsWith("single:")) {
+            void store.groups.updateGroupBaseline(gid, {
+              [modeKey]: "single",
+              [srcKey]: raw.slice(7),
+              [colKey]: "",
+            });
+          } else {
+            void store.groups.updateGroupBaseline(gid, {
+              [modeKey]: "off",
+              [srcKey]: "",
+              [colKey]: "",
+            });
+          }
+        },
+      })}
+      <button
+        type="button"
+        ?disabled=${!canWriteGroups}
+        @click=${openPicker}
+        class="btn btn-secondary btn-compact"
+      >
+        ${store.t("photo_picker.choose_photo_btn")}
+      </button>
+    </div>`,
+  });
+}
+
+/**
+ * Render unified Group Baseline screensaver brightness switch + slider with RBAC gating.
+ */
+export function renderUnifiedGroupScreensaverBrightness(
+  store: StudioStore,
+  group: DeviceGroup,
+): TemplateResult {
+  const gid = group.id;
+  const cfg = group.device_config || {};
+  const canWriteGroups = store.can("groups.write");
+  const rawSsBri = Number(cfg.screensaver_brightness ?? 0);
+  const ssBriVal =
+    Number.isFinite(rawSsBri) && rawSsBri >= 1
+      ? Math.min(100, Math.max(1, Math.round(rawSsBri)))
+      : 0;
+  const ssAutoBrightness = ssBriVal === 0;
+  return html`${renderSwitchRow({
+      label: store.t("dev_display.screensaver_auto_brightness_label"),
+      ariaLabel: store.t("groups.for_group_aria", {
+        label: store.t("dev_display.screensaver_auto_brightness_label"),
+        group: group.name,
+      }),
+      disabled: !canWriteGroups,
+      checked: ssAutoBrightness,
+      onChange: (checked) =>
+        void store.groups.updateGroupBaseline(gid, {
+          screensaver_brightness: checked ? 0 : 20,
+        }),
+    })}
+    ${!ssAutoBrightness
+      ? renderRangeRow({
+          label: store.tPrefLabel("screensaver_brightness"),
+          ariaLabel: store.t("groups.for_group_aria", {
+            label: store.tPrefLabel("screensaver_brightness"),
+            group: group.name,
+          }),
+          disabled: !canWriteGroups,
+          value: ssBriVal,
+          min: 1,
+          max: 100,
+          step: 1,
+          unit: "%",
+          is24h: defaultLocaleTimeFormat(store.hass).startsWith("24"),
+          hass: store.hass,
+          onCommit: (nextVal) =>
+            void store.groups.updateGroupBaseline(gid, {
+              screensaver_brightness: nextVal,
+            }),
+        })
+      : nothing}`;
+}
+
+/**
+ * Render unified Group Baseline camera screensaver single/grid selectors with RBAC gating.
+ */
+export function renderUnifiedGroupCameraScreensaverRows(
+  store: StudioStore,
+  group: DeviceGroup,
+  caps: DeviceCapabilities,
+): TemplateResult {
+  const gid = group.id;
+  const cfg = group.device_config || {};
+  const canWriteGroups = store.can("groups.write");
+  const layout =
+    String(cfg.screensaver_camera_layout ?? "Grid") === "Single" ? "Single" : "Grid";
+  const sysCameras = store.state?.system_config?.camera_entities || [];
+  const camConfigs = store.state?.system_config?.camera_configs || {};
+  const camCatalog = new Map((store.state?.catalog?.cameras || []).map((c) => [c.id, c]));
+  const camLabel = (entityId: string): string => {
+    const customLbl = String(camConfigs[entityId]?.label || "").trim();
+    return customLbl || formatCatalogEntityLabel(camCatalog.get(entityId)?.name, entityId);
+  };
+  const singleRaw = String(cfg.screensaver_camera_entity || "").trim();
+  const singleCam = sysCameras.includes(singleRaw) ? singleRaw : "";
+  const gridCams = Array.isArray(cfg.screensaver_camera_grid_entities)
+    ? cfg.screensaver_camera_grid_entities
+        .map((c) => String(c || "").trim())
+        .filter((id, idx, arr) => id && sysCameras.includes(id) && arr.indexOf(id) === idx)
+        .slice(0, PROTOCOL_LIMITS.screensaver_camera_grid_max)
+    : [];
+  const gridCustom = gridCams.length > 0;
+  const slotKeys = [
+    "dev_display.screensaver_camera_slot_0",
+    "dev_display.screensaver_camera_slot_1",
+    "dev_display.screensaver_camera_slot_2",
+    "dev_display.screensaver_camera_slot_3",
+  ] as const;
+
+  return html`${renderUnifiedGroupSelect(
+      store,
+      group,
+      "screensaver_camera_layout",
+      cfg.screensaver_camera_layout,
+      caps,
+    )}
+    ${layout === "Single" && sysCameras.length > 0
+      ? renderSelectRow({
+          label: store.t("groups.screensaver_camera_entity_label"),
+          ariaLabel: store.t("groups.for_group_aria", {
+            label: store.t("groups.screensaver_camera_entity_label"),
+            group: group.name,
+          }),
+          disabled: !canWriteGroups,
+          value: singleCam,
+          rawOptions: [
+            { value: "", label: store.t("dev_display.screensaver_camera_single_auto") },
+            ...sysCameras.map((id) => ({ value: id, label: camLabel(id) })),
+          ],
+          onChange: (val) =>
+            void store.groups.updateGroupBaseline(gid, { screensaver_camera_entity: val }),
+        })
+      : nothing}
+    ${layout === "Grid" && sysCameras.length > 1
+      ? html`${renderSelectRow({
+            label: store.t("groups.screensaver_camera_grid_label"),
+            ariaLabel: store.t("groups.for_group_aria", {
+              label: store.t("groups.screensaver_camera_grid_label"),
+              group: group.name,
+            }),
+            disabled: !canWriteGroups,
+            value: gridCustom ? "custom" : "auto",
+            rawOptions: [
+              { value: "auto", label: store.t("dev_display.screensaver_camera_grid_auto") },
+              { value: "custom", label: store.t("dev_display.screensaver_camera_grid_custom") },
+            ],
+            onChange: (mode) =>
+              void store.groups.updateGroupBaseline(gid, {
+                screensaver_camera_grid_entities:
+                  mode === "custom"
+                    ? sysCameras.slice(0, PROTOCOL_LIMITS.screensaver_camera_grid_max)
+                    : [],
+              }),
+          })}
+          ${gridCustom
+            ? slotKeys
+                .slice(0, Math.min(PROTOCOL_LIMITS.screensaver_camera_grid_max, sysCameras.length))
+                .map((slotKey, slotIdx) => {
+                  const slotVal = gridCams[slotIdx] || "";
+                  const otherPicks = new Set(gridCams.filter((_, i) => i !== slotIdx));
+                  return renderSelectRow({
+                    label: store.t(slotKey),
+                    ariaLabel: store.t("groups.for_group_aria", {
+                      label: store.t(slotKey),
+                      group: group.name,
+                    }),
+                    disabled: !canWriteGroups,
+                    value: slotVal,
+                    rawOptions: [
+                      ...(slotIdx > 0
+                        ? [{ value: "", label: store.t("dev_display.screensaver_camera_slot_empty") }]
+                        : []),
+                      ...sysCameras.map((id) => ({
+                        value: id,
+                        label: camLabel(id),
+                        disabled: otherPicks.has(id),
+                      })),
+                    ],
+                    onChange: (picked) => {
+                      const nextSlots = [...gridCams];
+                      while (nextSlots.length <= slotIdx) nextSlots.push("");
+                      nextSlots[slotIdx] = picked;
+                      const cleaned: string[] = [];
+                      for (const id of nextSlots) {
+                        if (id && sysCameras.includes(id) && !cleaned.includes(id)) {
+                          cleaned.push(id);
+                        }
+                      }
+                      void store.groups.updateGroupBaseline(gid, {
+                        screensaver_camera_grid_entities: cleaned.slice(
+                          0,
+                          PROTOCOL_LIMITS.screensaver_camera_grid_max,
+                        ),
+                      });
+                    },
+                  });
+                })
+            : nothing}`
+      : nothing}
+    ${renderUnifiedGroupSwitch(
+      store,
+      group,
+      "screensaver_camera_clock",
+      cfg.screensaver_camera_clock,
+      caps,
+    )}`;
+}
+
+/**
+ * Render unified Group Baseline custom accent hex color picker + input row with RBAC gating.
+ */
+export function renderUnifiedGroupCustomColorRow(
+  store: StudioStore,
+  group: DeviceGroup,
+): TemplateResult {
+  const gid = group.id;
+  const cfg = group.device_config || {};
+  const canWriteGroups = store.can("groups.write");
+  const rawCustomHex =
+    typeof cfg.device_custom_color === "string" ? cfg.device_custom_color : null;
+  const customHex = isValidHexColor(rawCustomHex)
+    ? String(rawCustomHex).toUpperCase()
+    : "#3898FF";
+  return renderSettingsRow({
+    label: store.tPrefLabel("device_custom_color"),
+    control: html`<div class="color-inline-group">
+      <input
+        type="color"
+        aria-label=${store.t("groups.for_group_aria", {
+          label: store.tPrefLabel("device_custom_color"),
+          group: group.name,
+        })}
+        ?disabled=${!canWriteGroups}
+        .value=${live(customHex)}
+        @change=${(ev: Event) => {
+          const raw = (ev.currentTarget as HTMLInputElement).value.toUpperCase();
+          if (isValidHexColor(raw)) {
+            void store.groups.updateGroupBaseline(gid, { device_custom_color: raw });
+          }
+        }}
+      />
+      <input
+        type="text"
+        maxlength="7"
+        placeholder="#RRGGBB"
+        spellcheck="false"
+        autocorrect="off"
+        autocapitalize="none"
+        aria-label=${store.t("dialogs.cw_hex_aria")}
+        ?disabled=${!canWriteGroups}
+        .value=${focusSafe(customHex)}
+        @change=${(ev: Event) => {
+          const el = ev.currentTarget as HTMLInputElement;
+          const raw = el.value.trim().toUpperCase();
+          if (isValidHexColor(raw)) {
+            el.value = raw;
+            void store.groups.updateGroupBaseline(gid, { device_custom_color: raw });
+          } else {
+            el.value = customHex;
+          }
+        }}
+      />
+    </div>`,
   });
 }
 

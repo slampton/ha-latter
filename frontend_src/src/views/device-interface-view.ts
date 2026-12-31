@@ -538,6 +538,8 @@ export function renderDeviceInterfaceView(store: StudioStore): TemplateResult {
     };
   };
 
+  const canWriteDev = store.can("devices.write");
+
   return html`<section id="view-interface">
     ${renderDeviceOfflineBanner(store)}
 
@@ -557,6 +559,7 @@ export function renderDeviceInterfaceView(store: StudioStore): TemplateResult {
               id: "cfg-home_screen_enabled",
               label: store.tPrefLabel("home_screen_enabled"),
               description: store.t("dev_interface.enable_home_desc"),
+              disabled: !canWriteDev,
               checked: homeScreenEnabled,
               onChange: (checked) => {
                 store.entity.stageDeviceSetting(
@@ -574,6 +577,7 @@ export function renderDeviceInterfaceView(store: StudioStore): TemplateResult {
                 : store.t("dev_interface.start_screen_single_desc"),
               control: html`<select
                   id="cfg-start_screen"
+                  ?disabled=${!canWriteDev}
                   .value=${live(startScreenValue)}
                   @change=${(ev: Event) => {
                     store.entity.stageDeviceSetting(
@@ -606,6 +610,7 @@ export function renderDeviceInterfaceView(store: StudioStore): TemplateResult {
                   id: "cfg-return_to_home_timeout",
                   label: store.tPrefLabel("return_to_home_timeout"),
                   description: store.t("dev_interface.return_timeout_desc"),
+                  disabled: !canWriteDev,
                   value: returnTimeoutValue,
                   rawOptions: rawReturnTimeoutOptions,
                   onChange: (val) => {
@@ -622,6 +627,7 @@ export function renderDeviceInterfaceView(store: StudioStore): TemplateResult {
                   id: "cfg-time_format",
                   label: store.tPrefLabel("time_format"),
                   description: store.t("dev_interface.time_format_desc"),
+                  disabled: !canWriteDev,
                   value: resolvedTimeFormatValue,
                   rawOptions: timeFormatOptions,
                   onChange: (val) => {
@@ -639,6 +645,7 @@ export function renderDeviceInterfaceView(store: StudioStore): TemplateResult {
                   ${renderSwitchRow({
                     id: "cfg-home_show_time",
                     label: store.tPrefLabel("home_show_time"),
+                    disabled: !canWriteDev,
                     checked: homeShowTimeOn,
                     onChange: (checked) => {
                       store.entity.stageDeviceSetting(
@@ -653,6 +660,7 @@ export function renderDeviceInterfaceView(store: StudioStore): TemplateResult {
                           id: "cfg-home_clock_tap_action",
                           label: store.tPrefLabel("home_clock_tap_action"),
                           description: store.t("dev_interface.home_clock_tap_desc"),
+                          disabled: !canWriteDev,
                           value: homeClockTapValue,
                           rawOptions: homeClockTapOptions,
                           onChange: (val) => {
@@ -670,6 +678,7 @@ export function renderDeviceInterfaceView(store: StudioStore): TemplateResult {
                   ${renderSwitchRow({
                     id: "cfg-home_show_date",
                     label: store.tPrefLabel("home_show_date"),
+                    disabled: !canWriteDev,
                     checked: homeShowDateOn,
                     onChange: (checked) => {
                       store.entity.stageDeviceSetting(
@@ -684,6 +693,7 @@ export function renderDeviceInterfaceView(store: StudioStore): TemplateResult {
                         id: "cfg-home_date_tap_action",
                         label: store.tPrefLabel("home_date_tap_action"),
                         description: store.t("dev_interface.home_date_tap_desc"),
+                        disabled: !canWriteDev,
                         value: homeDateTapValue,
                         rawOptions: homeDateTapOptions,
                         onChange: (val) => {
@@ -698,6 +708,7 @@ export function renderDeviceInterfaceView(store: StudioStore): TemplateResult {
                   ${renderSwitchRow({
                     id: "cfg-home_show_weather",
                     label: store.tPrefLabel("home_show_weather"),
+                    disabled: !canWriteDev,
                     checked: homeShowWeatherOn,
                     onChange: (checked) => {
                       store.entity.stageDeviceSetting(
@@ -712,6 +723,7 @@ export function renderDeviceInterfaceView(store: StudioStore): TemplateResult {
                         id: "cfg-home_weather_tap_action",
                         label: store.tPrefLabel("home_weather_tap_action"),
                         description: store.t("dev_interface.home_weather_tap_desc"),
+                        disabled: !canWriteDev,
                         value: homeWeatherTapValue,
                         rawOptions: homeWeatherTapOptions,
                         onChange: (val) => {
@@ -727,6 +739,7 @@ export function renderDeviceInterfaceView(store: StudioStore): TemplateResult {
                     ? renderSwitchRow({
                         id: "cfg-home_show_battery",
                         label: store.tPrefLabel("home_show_battery"),
+                        disabled: !canWriteDev,
                         checked: homeShowBatteryOn,
                         onChange: (checked) => {
                           store.entity.stageDeviceSetting(
@@ -741,6 +754,7 @@ export function renderDeviceInterfaceView(store: StudioStore): TemplateResult {
                     id: "cfg-wake_greeting",
                     label: store.tPrefLabel("wake_greeting"),
                     description: store.t("dev_interface.wake_greeting_desc"),
+                    disabled: !canWriteDev,
                     checked: wakeGreetingOn,
                     onChange: (checked) => {
                       store.entity.stageDeviceSetting(
@@ -754,6 +768,7 @@ export function renderDeviceInterfaceView(store: StudioStore): TemplateResult {
                     id: "cfg-activity_card",
                     label: store.tPrefLabel("activity_card"),
                     description: store.t("dev_interface.activity_card_desc"),
+                    disabled: !canWriteDev,
                     checked: activityCardOn,
                     onChange: (checked) =>
                       store.entity.stageDeviceSetting(
@@ -771,13 +786,17 @@ export function renderDeviceInterfaceView(store: StudioStore): TemplateResult {
                         control: renderPillList({
                           id: "activity-sources-pills",
                           ariaLabel: store.tPrefLabel("activity_sources"),
-                          items: activityPillItems,
+                          items: canWriteDev
+                            ? activityPillItems
+                            : activityPillItems.map((it) => ({ ...it, disabled: true })),
                           onToggle: (token, nextEnabled) => {
                             store.entity.toggleActivitySource(token, nextEnabled);
                           },
-                          onReorder: (fromIdx, toIdx) => {
-                            store.entity.reorderActivitySources(fromIdx, toIdx);
-                          },
+                          onReorder: canWriteDev
+                            ? (fromIdx, toIdx) => {
+                                store.entity.reorderActivitySources(fromIdx, toIdx);
+                              }
+                            : undefined,
                           overlay: store.localeOverlay,
                         }),
                       })
@@ -789,6 +808,7 @@ export function renderDeviceInterfaceView(store: StudioStore): TemplateResult {
                     id: "cfg-weather_background",
                     label: store.tPrefLabel("weather_background"),
                     description: store.t("dev_interface.weather_bg_desc"),
+                    disabled: !canWriteDev,
                     checked: weatherBgOn,
                     onChange: (checked) => {
                       store.entity.stageDeviceSetting(
@@ -806,7 +826,9 @@ export function renderDeviceInterfaceView(store: StudioStore): TemplateResult {
                         control: renderPillList({
                           id: "weather-celestial-pills",
                           ariaLabel: store.t("dev_interface.sun_moon_label"),
-                          items: celestialPillItems,
+                          items: canWriteDev
+                            ? celestialPillItems
+                            : celestialPillItems.map((it) => ({ ...it, disabled: true })),
                           onToggle: (token, nextEnabled) => {
                             store.entity.stageDeviceSetting(token, nextEnabled);
                           },
@@ -840,6 +862,7 @@ export function renderDeviceInterfaceView(store: StudioStore): TemplateResult {
                     rowClass: "dock-row",
                     getKey: (_item, idx) => dockItemKeys[idx] ?? String(idx),
                     getLabel: (item) => resolveDockItemPresentation(item).title,
+                    canMoveItem: () => canWriteDev,
                     onReorder: (fromIdx, toIdx) => {
                       store.entity.reorderShortcutItems("dock_items", fromIdx, toIdx);
                     },
@@ -878,6 +901,7 @@ export function renderDeviceInterfaceView(store: StudioStore): TemplateResult {
                           <input
                             type="checkbox"
                             role="switch"
+                            ?disabled=${!canWriteDev}
                             aria-label=${store.t("dev_interface.show_on_dock_aria", {
                               title: info.title,
                             })}
@@ -892,6 +916,7 @@ export function renderDeviceInterfaceView(store: StudioStore): TemplateResult {
                       }
                       return html`<button
                           type="button"
+                          ?disabled=${!canWriteDev}
                           aria-label=${store.t("action.edit_item", { item: info.title })}
                           @click=${() => store.entity.openShortcutModal("dock_items", idx)}
                           class="btn btn-secondary btn-compact"
@@ -901,6 +926,7 @@ export function renderDeviceInterfaceView(store: StudioStore): TemplateResult {
                         ${renderTrashIconButton(
                           store.t("action.remove_item", { item: info.title }),
                           () => store.entity.removeShortcutItem("dock_items", idx),
+                          !canWriteDev,
                         )}`;
                     },
                     overlay: store.localeOverlay,
@@ -923,7 +949,7 @@ export function renderDeviceInterfaceView(store: StudioStore): TemplateResult {
                   <button
                     type="button"
                     id="btn-add-dock-item"
-                    ?disabled=${dockItems.length >= MAX_DOCK_ITEMS}
+                    ?disabled=${!canWriteDev || dockItems.length >= MAX_DOCK_ITEMS}
                     @click=${() => store.entity.openShortcutModal("dock_items", null)}
                     class="btn btn-secondary"
                   >
@@ -932,6 +958,7 @@ export function renderDeviceInterfaceView(store: StudioStore): TemplateResult {
                   <button
                     type="button"
                     id="btn-reset-dock-items"
+                    ?disabled=${!canWriteDev}
                     @click=${() => store.entity.requestResetDockItems()}
                     class="btn btn-text"
                   >
@@ -982,7 +1009,7 @@ export function renderDeviceInterfaceView(store: StudioStore): TemplateResult {
                               aria-label=${store.t("dev_interface.show_on_dock_aria", {
                                 title: displayTitle,
                               })}
-                              ?disabled=${dockItems.length >= MAX_DOCK_ITEMS}
+                              ?disabled=${!canWriteDev || dockItems.length >= MAX_DOCK_ITEMS}
                               .checked=${live(false)}
                               @change=${(ev: Event) =>
                                 store.entity.toggleNativeDockApp(

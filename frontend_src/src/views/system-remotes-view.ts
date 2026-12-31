@@ -33,6 +33,7 @@ export function renderSystemRemotesView(store: StudioStore): TemplateResult {
     const found = (cat.remotes || []).find((r) => r.id === entId);
     return formatCatalogEntityLabel(found?.name, entId);
   };
+  const canWriteSys = store.can("system.write");
 
   return html`<section id="view-remotes">
     <div class="columns">
@@ -42,7 +43,7 @@ export function renderSystemRemotesView(store: StudioStore): TemplateResult {
           subtitle: store.t("remotes.controls_subtitle"),
           headerActions: html`<button
             type="button"
-            ?disabled=${remotes.length >= STRING_LIST_MAX_ITEMS.remotes_list}
+            ?disabled=${!canWriteSys || remotes.length >= STRING_LIST_MAX_ITEMS.remotes_list}
             @click=${() =>
               store.entity.addStringListRow(
                 "remotes_list",
@@ -57,6 +58,7 @@ export function renderSystemRemotesView(store: StudioStore): TemplateResult {
             id: "remotes-list",
             items: remotes,
             choices: cat.remotes,
+            disabled: !canWriteSys,
             emptyOptionLabel: store.t("remotes.choose_remote"),
             emptyStateText: store.t("remotes.empty_remotes"),
             selectAriaLabel: store.t("remotes.remote_aria"),
@@ -78,7 +80,7 @@ export function renderSystemRemotesView(store: StudioStore): TemplateResult {
           subtitle: store.t("remotes.overrides_subtitle"),
           headerActions: html`<button
             type="button"
-            ?disabled=${volOverrides.length >= STUDIO_LIMITS.volume_overrides_max}
+            ?disabled=${!canWriteSys || volOverrides.length >= STUDIO_LIMITS.volume_overrides_max}
             @click=${() => store.entity.addVolumeOverrideRow()}
             class="btn btn-secondary btn-compact"
           >
@@ -93,6 +95,7 @@ export function renderSystemRemotesView(store: StudioStore): TemplateResult {
                         <span class="field-label">${store.t("remotes.when_playing_on")}</span>
                         <select
                           aria-label=${store.t("remotes.speaker_aria")}
+                          ?disabled=${!canWriteSys}
                           .value=${live(vo.speaker)}
                           @change=${(ev: Event) =>
                             store.entity.updateVolumeOverrideRow(
@@ -112,6 +115,7 @@ export function renderSystemRemotesView(store: StudioStore): TemplateResult {
                         <span class="field-label">${store.t("remotes.change_volume_on")}</span>
                         <select
                           aria-label=${store.t("remotes.volume_target_aria")}
+                          ?disabled=${!canWriteSys}
                           .value=${live(vo.target)}
                           @change=${(ev: Event) =>
                             store.entity.updateVolumeOverrideRow(
@@ -128,8 +132,10 @@ export function renderSystemRemotesView(store: StudioStore): TemplateResult {
                         </select>
                       </div>
                     </div>
-                    ${renderTrashIconButton(store.t("remotes.remove_override_aria"), () =>
-                      store.entity.removeVolumeOverrideRow(idx),
+                    ${renderTrashIconButton(
+                      store.t("remotes.remove_override_aria"),
+                      () => store.entity.removeVolumeOverrideRow(idx),
+                      !canWriteSys,
                     )}
                   </div>`,
                 )
@@ -146,7 +152,7 @@ export function renderSystemRemotesView(store: StudioStore): TemplateResult {
           subtitle: store.t("remotes.groups_subtitle"),
           headerActions: html`<button
             type="button"
-            ?disabled=${remoteGroups.length >= STUDIO_LIMITS.remote_groups_max}
+            ?disabled=${!canWriteSys || remoteGroups.length >= STUDIO_LIMITS.remote_groups_max}
             @click=${() => store.entity.addRemoteGroupRow()}
             class="btn btn-secondary btn-compact"
           >
@@ -174,6 +180,7 @@ export function renderSystemRemotesView(store: StudioStore): TemplateResult {
                             <input
                               type="text"
                               id=${nameId}
+                              ?disabled=${!canWriteSys}
                               maxlength=${String(STUDIO_LIMITS.remote_group_name_max_len)}
                               placeholder=${store.t("remotes.group_name_placeholder")}
                               .value=${focusSafe(grp.name || "")}
@@ -189,6 +196,7 @@ export function renderSystemRemotesView(store: StudioStore): TemplateResult {
                             <label for=${areaId}>${store.t("remotes.loads_in_area")}</label>
                             <select
                               id=${areaId}
+                              ?disabled=${!canWriteSys}
                               aria-label=${store.t("remotes.area_aria")}
                               .value=${live(grp.area_id || "")}
                               @change=${(ev: Event) =>
@@ -218,6 +226,7 @@ export function renderSystemRemotesView(store: StudioStore): TemplateResult {
                         ${renderTrashIconButton(
                           store.t("remotes.delete_group_aria", { name: grp.name || grp.id }),
                           () => store.entity.removeRemoteGroupRow(grp.id),
+                          !canWriteSys,
                         )}
                       </div>
                       <div class="stacked-field">
@@ -241,6 +250,7 @@ export function renderSystemRemotesView(store: StudioStore): TemplateResult {
                                 return html`<span class="pill ${isEn ? "enabled" : ""}">
                                   <button
                                     type="button"
+                                    ?disabled=${!canWriteSys}
                                     aria-pressed=${isEn ? "true" : "false"}
                                     @click=${() => store.entity.toggleRemoteInGroup(grp.id, entId)}
                                     class="pill-toggle"

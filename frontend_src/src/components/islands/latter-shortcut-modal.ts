@@ -6,14 +6,12 @@
  */
 
 import { nothing, type PropertyValues, type TemplateResult } from "../../lib/lit.js";
+import { CARD_STYLES } from "../../styles/cards.js";
+import { CONTROL_STYLES } from "../../styles/controls.js";
+import { DATA_STYLES } from "../../styles/data.js";
+import { DIALOG_STYLES } from "../../styles/dialogs.js";
 import { ISLAND_BASE_STYLES } from "../../styles/island-base.js";
-import {
-  CARD_STYLES,
-  CONTROL_STYLES,
-  DATA_STYLES,
-  DIALOG_STYLES,
-  FORCED_COLORS_STYLES,
-} from "../../styles/tokens.js";
+import { FORCED_COLORS_STYLES } from "../../styles/tokens.js";
 import {
   cancelShortcutIconSearchDebounce,
   clearShortcutEntityOptionsCache,

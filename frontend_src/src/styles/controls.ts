@@ -40,6 +40,12 @@ export const CONTROL_STYLES = css`
     flex-wrap: wrap;
     gap: var(--studio-space-2);
   }
+  .devices-search {
+    display: inline-flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: var(--studio-space-2);
+  }
   .settings-row-control select,
   .settings-row-control .combobox,
   .settings-row-control input[type="text"],

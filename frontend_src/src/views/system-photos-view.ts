@@ -168,6 +168,8 @@ export function renderSystemPhotosView(store: StudioStore): TemplateResult {
     },
   ];
 
+  const canWritePhotos = store.can("photos.write");
+
   return html`<section id="view-photos" class="stack">
     ${renderCard({
       id: "card-photo-library",
@@ -177,6 +179,7 @@ export function renderSystemPhotosView(store: StudioStore): TemplateResult {
       headerActions: html`<button
           type="button"
           id="btn-photos-upload"
+          ?disabled=${!canWritePhotos}
           @click=${() => store.entity.openPhotoUploadModal()}
           class="btn ${store.photosNewCollectionOpen ? "btn-secondary" : "btn-primary"} btn-compact"
         >
@@ -185,6 +188,7 @@ export function renderSystemPhotosView(store: StudioStore): TemplateResult {
         <button
           type="button"
           id="btn-photos-import-media"
+          ?disabled=${!canWritePhotos}
           @click=${() => store.entity.openMediaImportModal()}
           class="btn btn-secondary btn-compact"
         >
@@ -193,6 +197,7 @@ export function renderSystemPhotosView(store: StudioStore): TemplateResult {
         <button
           type="button"
           id="btn-photos-new-collection"
+          ?disabled=${!canWritePhotos}
           aria-expanded=${String(store.photosNewCollectionOpen)}
           aria-controls="photos-new-collection-bar"
           @click=${() => {
@@ -335,6 +340,7 @@ export function renderSystemPhotosView(store: StudioStore): TemplateResult {
               </button>
               <button
                 type="button"
+                ?disabled=${!canWritePhotos}
                 aria-label=${store.t("photos.rename_collection_aria", { name: col.name })}
                 @click=${() => {
                   store.photosRenamingCollectionId = col.id;
@@ -348,7 +354,8 @@ export function renderSystemPhotosView(store: StudioStore): TemplateResult {
               <button
                 type="button"
                 aria-label=${store.t("photos.delete_collection_aria", { name: col.name })}
-                ?disabled=${store.isCommandPending(`delete_photo_collection:${col.id}`)}
+                ?disabled=${!canWritePhotos ||
+                store.isCommandPending(`delete_photo_collection:${col.id}`)}
                 @click=${() => store.entity.requestDeletePhotoCollection(col.id, col.name)}
                 class="collection-chip-action"
               >
@@ -379,6 +386,7 @@ export function renderSystemPhotosView(store: StudioStore): TemplateResult {
             <button
               type="button"
               id="btn-photos-toggle-select"
+              ?disabled=${!canWritePhotos}
               aria-pressed=${String(store.photosSelectMode)}
               @click=${() => {
                 store.photosSelectMode = !store.photosSelectMode;

@@ -121,7 +121,11 @@ export class ToolsController implements ToolsControllerContract {
       } else {
         await this.store.entity.flushSystemSettings();
       }
-      const payload: Record<string, unknown> = { pin: rawPin };
+      const expectedSysRev = this.store.state?.system_config_rev ?? 0;
+      const payload: Record<string, unknown> = {
+        pin: rawPin,
+        ...(expectedSysRev > 0 ? { expected_config_rev: expectedSysRev } : {}),
+      };
       if (targetSubentryId) payload.subentry_id = targetSubentryId;
       const res = await this.store.ws.runSystemCommand(
         "set_security_pin",
@@ -136,6 +140,11 @@ export class ToolsController implements ToolsControllerContract {
       this.store.showToast(this.store.t("security.pin_saved"));
     } catch (err) {
       if (isStudioRevMismatchError(err) || this.store.studioRevMismatch) return;
+      if (isConflictError(err)) {
+        await this.store.refreshState();
+        this.store.showToast(this.store.t("sync.conflict_reloaded"), true);
+        return;
+      }
       this.store.showToast(formatWsError(err, this.store.t("security.pin_save_failed")), true);
     } finally {
       this.store.pinBusy = false;
@@ -155,7 +164,11 @@ export class ToolsController implements ToolsControllerContract {
       } else {
         await this.store.entity.flushSystemSettings();
       }
-      const payload: Record<string, unknown> = { clear: true };
+      const expectedSysRev = this.store.state?.system_config_rev ?? 0;
+      const payload: Record<string, unknown> = {
+        clear: true,
+        ...(expectedSysRev > 0 ? { expected_config_rev: expectedSysRev } : {}),
+      };
       if (targetSubentryId) payload.subentry_id = targetSubentryId;
       const res = await this.store.ws.runSystemCommand(
         "set_security_pin",
@@ -170,6 +183,11 @@ export class ToolsController implements ToolsControllerContract {
       this.store.showToast(this.store.t("security.pin_cleared"));
     } catch (err) {
       if (isStudioRevMismatchError(err) || this.store.studioRevMismatch) return;
+      if (isConflictError(err)) {
+        await this.store.refreshState();
+        this.store.showToast(this.store.t("sync.conflict_reloaded"), true);
+        return;
+      }
       this.store.showToast(formatWsError(err, this.store.t("security.pin_clear_failed")), true);
     } finally {
       this.store.pinBusy = false;
@@ -203,9 +221,12 @@ export class ToolsController implements ToolsControllerContract {
 
   async rotateSigningKey(): Promise<void> {
     try {
+      const expectedSysRev = this.store.state?.system_config_rev ?? 0;
       const res = await this.store.ws.runSystemCommand(
         "rotate_signing_key",
-        {},
+        {
+          ...(expectedSysRev > 0 ? { expected_config_rev: expectedSysRev } : {}),
+        },
         this.store.activeSubentryId || null,
       );
       this.store.entity.clearCameraPreviewCache();
@@ -213,6 +234,11 @@ export class ToolsController implements ToolsControllerContract {
       this.store.showToast(this.store.t("security.signing_key_rotated"));
     } catch (err) {
       if (isStudioRevMismatchError(err) || this.store.studioRevMismatch) return;
+      if (isConflictError(err)) {
+        await this.store.refreshState();
+        this.store.showToast(this.store.t("sync.conflict_reloaded"), true);
+        return;
+      }
       this.store.showToast(formatWsError(err, this.store.t("security.signing_key_rotate_failed")), true);
     }
   }
@@ -412,9 +438,13 @@ export class ToolsController implements ToolsControllerContract {
     if (!subId) return;
     try {
       this.store.entity.discardDeviceBucket(subId);
+      const expectedSysRev = this.store.state?.system_config_rev ?? 0;
       const res = await this.store.ws.runSystemCommand(
         "remove_device",
-        { subentry_id: subId },
+        {
+          subentry_id: subId,
+          ...(expectedSysRev > 0 ? { expected_config_rev: expectedSysRev } : {}),
+        },
         this.store.activeSubentryId || null,
       );
       if (this.store.activeSubentryId === subId) {
@@ -427,6 +457,11 @@ export class ToolsController implements ToolsControllerContract {
       this.store.showToast(this.store.t("dev_system.removed_toast"));
     } catch (err) {
       if (isStudioRevMismatchError(err) || this.store.studioRevMismatch) return;
+      if (isConflictError(err)) {
+        await this.store.refreshState();
+        this.store.showToast(this.store.t("sync.conflict_reloaded"), true);
+        return;
+      }
       this.store.showToast(formatWsError(err, this.store.t("dev_system.remove_failed")), true);
       throw err;
     }
@@ -489,10 +524,12 @@ export class ToolsController implements ToolsControllerContract {
     this.store.host.requestUpdate();
     try {
       this.store.entity.discardDeviceBucket(targetSubentryId);
+      const expectedDevRev = this.store.getKnownDeviceConfigRev(targetSubentryId);
       const res = await this.store.ws.resetDevice({
         subentryId: targetSubentryId,
         deviceSettings: this.store.resetModal.deviceSettings,
         latterOptions: this.store.resetModal.latterOptions,
+        ...(expectedDevRev > 0 ? { expectedConfigRev: expectedDevRev } : {}),
       });
       this.closeResetDeviceModal();
       if (res && this.store.activeSubentryId === targetSubentryId) {
@@ -503,6 +540,11 @@ export class ToolsController implements ToolsControllerContract {
       this.store.resetModal = { ...this.store.resetModal, busy: false };
       this.store.host.requestUpdate();
       if (isStudioRevMismatchError(err) || this.store.studioRevMismatch) return;
+      if (isConflictError(err)) {
+        await this.store.refreshState();
+        this.store.showToast(this.store.t("sync.conflict_reloaded"), true);
+        return;
+      }
       this.store.showToast(formatWsError(err, this.store.t("dev_system.reset_failed")), true);
     }
   }
@@ -553,12 +595,14 @@ export class ToolsController implements ToolsControllerContract {
     if (!esphomeDeviceId) return;
     await this.store.runGuardedCommand(`adopt_latter:${esphomeDeviceId}`, async () => {
       try {
+        const expectedSysRev = this.store.state?.system_config_rev ?? 0;
         const res = await this.store.ws.runSystemCommand(
           "add_latter_device",
           {
             esphome_device_id: esphomeDeviceId,
             device_group: deviceGroup || "auto",
             assigned_person: assignedPerson,
+            ...(expectedSysRev > 0 ? { expected_config_rev: expectedSysRev } : {}),
           },
           this.store.activeSubentryId || null,
         );
@@ -575,6 +619,11 @@ export class ToolsController implements ToolsControllerContract {
         );
       } catch (err) {
         if (isStudioRevMismatchError(err) || this.store.studioRevMismatch) return;
+        if (isConflictError(err)) {
+          await this.store.refreshState();
+          this.store.showToast(this.store.t("sync.conflict_reloaded"), true);
+          return;
+        }
         this.store.showToast(formatWsError(err, this.store.t("discovered.adopt_failed")), true);
       }
     });
@@ -652,6 +701,7 @@ export class ToolsController implements ToolsControllerContract {
     const addrKey = targetAddress.trim().toLowerCase();
     await this.store.runGuardedCommand(`adopt_ble:${addrKey}`, async () => {
       try {
+        const expectedSysRev = this.store.state?.system_config_rev ?? 0;
         const res = await this.store.ws.runSystemCommand(
           "add_ble_device",
           {
@@ -659,6 +709,7 @@ export class ToolsController implements ToolsControllerContract {
             target_address: targetAddress,
             assigned_person: assignedPerson,
             ble_category: bleCategory || "auto",
+            ...(expectedSysRev > 0 ? { expected_config_rev: expectedSysRev } : {}),
           },
           this.store.activeSubentryId || null,
         );
@@ -672,6 +723,11 @@ export class ToolsController implements ToolsControllerContract {
         this.store.showToast(this.store.t("discovered.adopted_toast", { title }));
       } catch (err) {
         if (isStudioRevMismatchError(err) || this.store.studioRevMismatch) return;
+        if (isConflictError(err)) {
+          await this.store.refreshState();
+          this.store.showToast(this.store.t("sync.conflict_reloaded"), true);
+          return;
+        }
         this.store.showToast(formatWsError(err, this.store.t("discovered.add_ble_failed")), true);
       }
     });
@@ -688,6 +744,7 @@ export class ToolsController implements ToolsControllerContract {
     this.store.addBleModal = { ...this.store.addBleModal, busy: true };
     this.store.host.requestUpdate();
     try {
+      const expectedSysRev = this.store.state?.system_config_rev ?? 0;
       const res = await this.store.ws.runSystemCommand(
         "add_ble_device",
         {
@@ -695,6 +752,7 @@ export class ToolsController implements ToolsControllerContract {
           target_address: targetAddress,
           assigned_person: this.store.addBleModal.assignedPerson,
           ble_category: this.store.addBleModal.bleCategory || "auto",
+          ...(expectedSysRev > 0 ? { expected_config_rev: expectedSysRev } : {}),
         },
         this.store.activeSubentryId || null,
       );
@@ -711,6 +769,11 @@ export class ToolsController implements ToolsControllerContract {
       this.store.addBleModal = { ...this.store.addBleModal, busy: false };
       this.store.host.requestUpdate();
       if (isStudioRevMismatchError(err) || this.store.studioRevMismatch) return;
+      if (isConflictError(err)) {
+        await this.store.refreshState();
+        this.store.showToast(this.store.t("sync.conflict_reloaded"), true);
+        return;
+      }
       this.store.showToast(formatWsError(err, this.store.t("discovered.add_ble_failed")), true);
     }
   }
@@ -888,14 +951,18 @@ export class ToolsController implements ToolsControllerContract {
       const parsed = await this.parseBackupBundleFile();
       if (!parsed) return;
       const { bundle, scope, targetId } = parsed;
-      const expectedSysRev =
-        scope === "system" ? (this.store.state?.system_config_rev ?? 0) : 0;
+      const expectedRev =
+        scope === "system"
+          ? (this.store.state?.system_config_rev ?? 0)
+          : targetId
+            ? this.store.getKnownDeviceConfigRev(targetId)
+            : 0;
       const res = await this.store.ws.importBackup({
         scope,
         bundle,
         targetSubentryId: targetId || null,
         selectedSubentryId: this.store.activeSubentryId || null,
-        ...(expectedSysRev > 0 ? { expectedConfigRev: expectedSysRev } : {}),
+        ...(expectedRev > 0 ? { expectedConfigRev: expectedRev } : {}),
       });
       this.store.selectedBackupFile = null;
       this.store.mergeDomRevert({ "input-restore-backup": "" });

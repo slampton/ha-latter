@@ -43,6 +43,9 @@ export function renderOverviewAssignmentsCard(
     remoteSummary = remoteGroups.find((g) => g.id === gid)?.name || gid;
   }
 
+  const canWriteDev = store.can("devices.write");
+  const canWriteGroups = store.can("groups.write");
+
   return renderCard({
     id: "card-device-assignments",
     title: store.t("card.assignments"),
@@ -57,6 +60,7 @@ export function renderOverviewAssignmentsCard(
                 : store.t("dev_overview.device_group_preset_desc"),
             control: html`<select
                 id="cfg-device_group"
+                ?disabled=${!canWriteDev}
                 .value=${live(curGroupId)}
                 @change=${(ev: Event) =>
                   store.entity.stageDeviceSetting(
@@ -79,6 +83,7 @@ export function renderOverviewAssignmentsCard(
                 ? html`<button
                     type="button"
                     id="btn-save-custom-group"
+                    ?disabled=${!canWriteGroups}
                     @click=${() => store.groups.openSaveGroupModal()}
                     class="btn btn-secondary btn-compact"
                   >
@@ -100,6 +105,7 @@ export function renderOverviewAssignmentsCard(
             description: store.t("dev_overview.device_category_desc"),
             control: html`<select
               id="cfg-ble_category"
+              ?disabled=${!canWriteDev}
               .value=${live(curBleCat)}
               @change=${(ev: Event) =>
                 store.entity.stageDeviceSetting(
@@ -128,6 +134,7 @@ export function renderOverviewAssignmentsCard(
         id: "cfg-assigned_person",
         label: store.t("dev_overview.assigned_person_label"),
         description: store.t("dev_overview.assigned_person_desc"),
+        disabled: !canWriteDev,
         value: cfg.assigned_person,
         choices: data?.catalog?.persons,
         emptyOptionLabel: store.t("dev_overview.unassigned_option"),

@@ -16,8 +16,9 @@ import {
   repeat,
   type TemplateResult,
 } from "../../lib/lit.js";
+import { CONTROL_STYLES } from "../../styles/controls.js";
 import { ISLAND_BASE_STYLES } from "../../styles/island-base.js";
-import { CONTROL_STYLES, FORCED_COLORS_STYLES } from "../../styles/tokens.js";
+import { FORCED_COLORS_STYLES } from "../../styles/tokens.js";
 
 export interface ComboboxOptionItem {
   id: string;

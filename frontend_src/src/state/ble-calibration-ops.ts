@@ -551,7 +551,10 @@ export async function calibrateAreaIlluminanceOp(
   store.host.requestUpdate();
   try {
     await store.entity.flushSystemSettings();
-    const payload: Record<string, unknown> = {};
+    const expectedSysRev = store.state?.system_config_rev ?? 0;
+    const payload: Record<string, unknown> = {
+      ...(expectedSysRev > 0 ? { expected_config_rev: expectedSysRev } : {}),
+    };
     if (areaId) payload.area_id = areaId;
     const res = await store.ws.runSystemCommand(
       "calibrate_area_illuminance",
@@ -617,6 +620,11 @@ export async function calibrateAreaIlluminanceOp(
     }
   } catch (err) {
     if (isStudioRevMismatchError(err) || store.studioRevMismatch) return;
+    if (isConflictError(err)) {
+      await store.refreshState();
+      store.showToast(store.t("sync.conflict_reloaded"), true);
+      return;
+    }
     store.showToast(formatWsError(err, store.t("presence_sys.calibrate_lux_failed")), true);
   } finally {
     if (areaId) {

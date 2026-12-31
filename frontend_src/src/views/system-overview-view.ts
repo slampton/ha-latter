@@ -606,7 +606,8 @@ export function renderSystemOverviewView(store: StudioStore): TemplateResult {
         </button>
         <button
           type="button"
-          ?disabled=${store.isCommandPending("check_system_updates")}
+          ?disabled=${!store.can("devices.operate") ||
+          store.isCommandPending("check_system_updates")}
           @click=${() => void store.tools.checkSystemUpdates()}
           class="btn btn-text btn-compact"
         >

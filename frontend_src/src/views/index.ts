@@ -1,61 +1,145 @@
 /**
- * Active-View-Only Router (`D-023`, `D-026`):
- * Renders ONLY the currently active Studio view and gates Device routes via `store.deviceHasView`.
+ * Active-View-Only Lazy Router (`D-023`, `D-026`, `D-078`, `D-111`):
+ * - Keeps the default Managed Devices landing view eager for zero-round-trip startup.
+ * - Dynamically `import()`s all secondary System and Device views into `esbuild` split chunks.
+ * - Tracks per-chunk `loading | ready | error` states with accessible loading and Retry UI (`H-18`).
  */
 
 import { html, type TemplateResult } from "../lib/lit.js";
 import type { StudioStore } from "../state/store.js";
-import { renderDeviceAudioView } from "./device-audio-view.js";
-import { renderDeviceDisplayView } from "./device-display-view.js";
-import { renderDeviceInterfaceView } from "./device-interface-view.js";
-import { renderDeviceOverviewView } from "./device-overview-view.js";
-import { renderDevicePowerView } from "./device-power-view.js";
-import { renderDevicePresenceView } from "./device-presence-view.js";
-import { renderDeviceSystemView } from "./device-system-view.js";
-import { renderDevicesDiscoveredView } from "./devices-discovered-view.js";
 import { renderDevicesListView } from "./devices-list-view.js";
-import { renderSystemGroupsView } from "./system-groups-view.js";
-import { renderSystemOverviewView } from "./system-overview-view.js";
-import { renderSystemPhotosView } from "./system-photos-view.js";
-import { renderSystemRemotesView } from "./system-remotes-view.js";
-import { renderSystemSharedView } from "./system-shared-view.js";
-import { renderSystemToolsView } from "./system-tools-view.js";
 
-let presenceViewChunkRequested = false;
+type ViewRenderer = (store: StudioStore) => TemplateResult;
 
-function ensureSystemPresenceIsland(): void {
-  if (presenceViewChunkRequested) return;
-  presenceViewChunkRequested = true;
-  void import("./system-presence-view.js").catch(() => {
-    presenceViewChunkRequested = false;
-  });
+type LazyViewKey =
+  | "devices_discovered"
+  | "device_overview"
+  | "device_display"
+  | "device_interface"
+  | "device_audio"
+  | "device_power"
+  | "device_presence"
+  | "device_system"
+  | "system_overview"
+  | "system_shared"
+  | "system_photos"
+  | "system_remotes"
+  | "system_groups"
+  | "system_tools"
+  | "system_presence";
+
+interface LazyViewEntry {
+  status: "loading" | "ready" | "error";
+  render?: ViewRenderer;
+}
+
+const lazyViewCache = new Map<LazyViewKey, LazyViewEntry>();
+
+const LAZY_VIEW_LOADERS: Readonly<Record<LazyViewKey, () => Promise<ViewRenderer>>> = {
+  devices_discovered: () =>
+    import("./devices-discovered-view.js").then((m) => m.renderDevicesDiscoveredView),
+  device_overview: () =>
+    import("./device-overview-view.js").then((m) => m.renderDeviceOverviewView),
+  device_display: () =>
+    import("./device-display-view.js").then((m) => m.renderDeviceDisplayView),
+  device_interface: () =>
+    import("./device-interface-view.js").then((m) => m.renderDeviceInterfaceView),
+  device_audio: () =>
+    import("./device-audio-view.js").then((m) => m.renderDeviceAudioView),
+  device_power: () =>
+    import("./device-power-view.js").then((m) => m.renderDevicePowerView),
+  device_presence: () =>
+    import("./device-presence-view.js").then((m) => m.renderDevicePresenceView),
+  device_system: () =>
+    import("./device-system-view.js").then((m) => m.renderDeviceSystemView),
+  system_overview: () =>
+    import("./system-overview-view.js").then((m) => m.renderSystemOverviewView),
+  system_shared: () =>
+    import("./system-shared-view.js").then((m) => m.renderSystemSharedView),
+  system_photos: () =>
+    import("./system-photos-view.js").then((m) => m.renderSystemPhotosView),
+  system_remotes: () =>
+    import("./system-remotes-view.js").then((m) => m.renderSystemRemotesView),
+  system_groups: () =>
+    import("./system-groups-view.js").then((m) => m.renderSystemGroupsView),
+  system_tools: () =>
+    import("./system-tools-view.js").then((m) => m.renderSystemToolsView),
+  system_presence: () =>
+    import("./system-presence-view.js").then(
+      () => (store: StudioStore) =>
+        html`<latter-system-presence-view .store=${store}></latter-system-presence-view>`,
+    ),
+};
+
+function requestLazyView(key: LazyViewKey, store: StudioStore): LazyViewEntry {
+  const existing = lazyViewCache.get(key);
+  if (existing) return existing;
+  const entry: LazyViewEntry = { status: "loading" };
+  lazyViewCache.set(key, entry);
+  void LAZY_VIEW_LOADERS[key]()
+    .then((render) => {
+      lazyViewCache.set(key, { status: "ready", render });
+      store.host.requestUpdate();
+    })
+    .catch(() => {
+      lazyViewCache.set(key, { status: "error" });
+      store.host.requestUpdate();
+    });
+  return entry;
+}
+
+function renderLazyView(key: LazyViewKey, store: StudioStore): TemplateResult {
+  const entry = requestLazyView(key, store);
+  if (entry.status === "ready" && entry.render) {
+    return entry.render(store);
+  }
+  if (entry.status === "error") {
+    return html`<div role="alert" class="alert alert-error">
+      <div class="alert-body">
+        <span>${store.t("shell.chunk_load_failed")}</span>
+      </div>
+      <div class="alert-actions">
+        <button
+          type="button"
+          class="btn btn-secondary btn-compact"
+          @click=${() => {
+            lazyViewCache.delete(key);
+            requestLazyView(key, store);
+            store.host.requestUpdate();
+          }}
+        >
+          ${store.t("shell.retry")}
+        </button>
+      </div>
+    </div>`;
+  }
+  return html`<div class="loading-state" role="status">${store.t("shell.loading_view")}</div>`;
 }
 
 export function renderActiveView(store: StudioStore): TemplateResult {
   if (store.currentScope === "system") {
     switch (store.currentViewId) {
       case "shared_entities":
-        return renderSystemSharedView(store);
+        return renderLazyView("system_shared", store);
       case "photos":
-        return renderSystemPhotosView(store);
+        return renderLazyView("system_photos", store);
       case "remotes":
-        return renderSystemRemotesView(store);
+        return renderLazyView("system_remotes", store);
       case "system_sync":
-        return renderSystemGroupsView(store);
+        return renderLazyView("system_groups", store);
       case "area_tracking":
-        ensureSystemPresenceIsland();
-        return html`<latter-system-presence-view .store=${store}></latter-system-presence-view>`;
+        return renderLazyView("system_presence", store);
       case "system_tools":
-        return renderSystemToolsView(store);
+        return renderLazyView("system_tools", store);
       case "system_overview":
       default:
-        return renderSystemOverviewView(store);
+        return renderLazyView("system_overview", store);
     }
   }
 
   const viewId = store.currentViewId;
   if (viewId === "discovered_devices") {
-    return renderDevicesDiscoveredView(store);
+    return renderLazyView("devices_discovered", store);
   }
 
   if (!store.deviceSelected || viewId === "select_device_prompt") {
@@ -64,31 +148,37 @@ export function renderActiveView(store: StudioStore): TemplateResult {
 
   switch (viewId) {
     case "display":
-      return store.deviceHasView("display")
-        ? renderDeviceDisplayView(store)
-        : renderDeviceOverviewView(store);
+      return renderLazyView(
+        store.deviceHasView("display") ? "device_display" : "device_overview",
+        store,
+      );
     case "interface":
-      return store.deviceHasView("interface")
-        ? renderDeviceInterfaceView(store)
-        : renderDeviceOverviewView(store);
+      return renderLazyView(
+        store.deviceHasView("interface") ? "device_interface" : "device_overview",
+        store,
+      );
     case "audio_voice":
-      return store.deviceHasView("audio_voice")
-        ? renderDeviceAudioView(store)
-        : renderDeviceOverviewView(store);
+      return renderLazyView(
+        store.deviceHasView("audio_voice") ? "device_audio" : "device_overview",
+        store,
+      );
     case "power":
-      return store.deviceHasView("power")
-        ? renderDevicePowerView(store)
-        : renderDeviceOverviewView(store);
+      return renderLazyView(
+        store.deviceHasView("power") ? "device_power" : "device_overview",
+        store,
+      );
     case "presence":
-      return store.deviceHasView("presence")
-        ? renderDevicePresenceView(store)
-        : renderDeviceOverviewView(store);
+      return renderLazyView(
+        store.deviceHasView("presence") ? "device_presence" : "device_overview",
+        store,
+      );
     case "system":
-      return store.deviceHasView("system")
-        ? renderDeviceSystemView(store)
-        : renderDeviceOverviewView(store);
+      return renderLazyView(
+        store.deviceHasView("system") ? "device_system" : "device_overview",
+        store,
+      );
     case "dashboard":
     default:
-      return renderDeviceOverviewView(store);
+      return renderLazyView("device_overview", store);
   }
 }

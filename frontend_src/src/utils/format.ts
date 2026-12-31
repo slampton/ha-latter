@@ -713,19 +713,21 @@ export function triggerJsonDownload(filename: string, data: unknown): void {
 }
 
 export function navigateHaPath(path: string, replace = false): void {
-  if (!path) return;
+  if (!path || typeof globalThis.history === "undefined") return;
   if (replace) {
     globalThis.history.replaceState(null, "", path);
   } else {
     globalThis.history.pushState(null, "", path);
   }
-  globalThis.dispatchEvent(
-    new CustomEvent("location-changed", {
-      bubbles: true,
-      composed: true,
-      detail: { replace },
-    }),
-  );
+  if (typeof globalThis.dispatchEvent === "function" && typeof CustomEvent === "function") {
+    globalThis.dispatchEvent(
+      new CustomEvent("location-changed", {
+        bubbles: true,
+        composed: true,
+        detail: { replace },
+      }),
+    );
+  }
 }
 
 export function truncateUtf8Bytes(raw: string, maxBytes: number): string {
@@ -868,4 +870,18 @@ export function computeAmbientScreenBrightnessPct(
   const hi = Math.max(1, Math.min(100, Math.round(Math.max(dark, bright))));
   const pct = Number.isFinite(ambientPct) ? Math.max(0, Math.min(100, Math.round(ambientPct))) : 0;
   return Math.max(1, Math.min(100, lo + Math.floor((pct * (hi - lo) + 50) / 100)));
+}
+
+const MDI_SLUG_PATTERN = /^mdi:[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const BARE_MDI_SLUG_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+
+export function normalizeMdiIconSlug(raw: unknown): string {
+  let clean = String(raw ?? "").trim().toLowerCase().replace(/_/g, "-");
+  if (!clean) return "";
+  if (clean.startsWith("mdi-")) {
+    clean = `mdi:${clean.slice(4)}`;
+  } else if (!clean.startsWith("mdi:") && BARE_MDI_SLUG_PATTERN.test(clean)) {
+    clean = `mdi:${clean}`;
+  }
+  return MDI_SLUG_PATTERN.test(clean) ? clean : "";
 }

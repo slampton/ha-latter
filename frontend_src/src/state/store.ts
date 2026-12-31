@@ -203,6 +203,7 @@ export class StudioStore implements ReactiveController, StudioStoreContext {
   deviceSortField: "title" | "model" | "area" | "group" | "status" = "title";
   deviceSortAsc = true;
   deviceCategoryFilter = "all";
+  deviceSearchQuery = "";
   discoveredBleSearch = "";
   discoveredBleKindFilter: "all" | "tracker" | "named" = "all";
   discoveredBleSort: "name" | "rssi" | "area" = "name";
@@ -396,6 +397,7 @@ export class StudioStore implements ReactiveController, StudioStoreContext {
         this.handleStudioRevMismatch();
       },
       () => this.localeOverlay,
+      () => this.activeSiteId,
     );
     this.entity = new EntityController(this);
     this.groups = new GroupsController(this);
@@ -439,12 +441,20 @@ export class StudioStore implements ReactiveController, StudioStoreContext {
   setSiteScope(siteId: string): void {
     const clean = String(siteId || "primary").trim().toLowerCase() || "primary";
     if (clean === this.activeSiteId) return;
+    const prevSubId = this.activeSubentryId;
     this.activeSiteId = clean;
-    if (this.currentScope === "device" && this.deviceSelected) {
+    this.deviceSearchQuery = "";
+    this.deviceCategoryFilter = "all";
+    if (this.deviceSelected || prevSubId) {
+      this.onActiveDeviceChanged(prevSubId, "");
       this.deviceSelected = false;
       this.activeSubentryId = "";
-      this.currentViewId = "select_device_prompt";
+      if (this.currentScope === "device") {
+        this.currentViewId = "select_device_prompt";
+      }
     }
+    this.syncUrl(true);
+    this.syncLiveClockTimer();
     this.host.requestUpdate();
     if (this.host.isConnected && !this.studioRevMismatch) {
       void this.ensureSubscription(true);

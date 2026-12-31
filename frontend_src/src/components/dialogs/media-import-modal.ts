@@ -423,7 +423,9 @@ export function renderMediaImportDialog(store: StudioStore): TemplateResult {
         <button
           type="button"
           id="btn-media-import-confirm"
-          ?disabled=${modal.importing || modal.selectedPaths.length === 0}
+          ?disabled=${modal.importing ||
+          !store.can("photos.write") ||
+          modal.selectedPaths.length === 0}
           @click=${() => void store.entity.importSelectedMedia()}
           class="btn btn-primary"
         >

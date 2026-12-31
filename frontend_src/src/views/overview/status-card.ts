@@ -243,7 +243,7 @@ export function renderOverviewStatusCard(
               : store.t("action.open_device_page")}
           </button>`
         : nothing}
-      ${store.activeSubentryId
+      ${store.activeSubentryId && store.can("backup.manage")
         ? html`<button
             type="button"
             id="btn-overview-download-backup"

@@ -162,6 +162,7 @@ export function renderDevicesDiscoveredView(store: StudioStore): TemplateResult 
   const latterDraftGroups = store.discoveredLatterGroupDrafts;
   const latterDraftPersons = store.discoveredLatterPersonDrafts;
   const bleDraftPersons = store.discoveredBlePersonDrafts;
+  const canWriteDev = store.can("devices.write");
 
   return html`<section id="view-discovered_devices">
     ${renderCard({
@@ -260,7 +261,7 @@ export function renderDevicesDiscoveredView(store: StudioStore): TemplateResult 
                       </select>
                       <button
                         type="button"
-                        ?disabled=${latterBusy}
+                        ?disabled=${latterBusy || !canWriteDev}
                         aria-label=${store.t("discovered.adopt_aria", { title })}
                         @click=${() =>
                           void store.tools.adoptLatterDevice(
@@ -275,7 +276,7 @@ export function renderDevicesDiscoveredView(store: StudioStore): TemplateResult 
                       </button>
                       <button
                         type="button"
-                        ?disabled=${latterBusy}
+                        ?disabled=${latterBusy || !canWriteDev}
                         aria-label=${store.t("discovered.ignore_aria", { title })}
                         @click=${() =>
                           void store.tools.ignoreDiscoveredDevice(d.esphome_device_id, title)}
@@ -358,9 +359,8 @@ export function renderDevicesDiscoveredView(store: StudioStore): TemplateResult 
                           description: meta.join(" • "),
                           control: html`<button
                             type="button"
-                            ?disabled=${store.isCommandPending(
-                              `unignore_latter:${d.esphome_device_id}`,
-                            )}
+                            ?disabled=${!canWriteDev ||
+                            store.isCommandPending(`unignore_latter:${d.esphome_device_id}`)}
                             aria-label=${store.t("discovered.restore_aria", { title })}
                             @click=${() =>
                               void store.tools.unignoreDiscoveredDevice(d.esphome_device_id, title)}
@@ -452,6 +452,7 @@ export function renderDevicesDiscoveredView(store: StudioStore): TemplateResult 
         </button>
         <button
           type="button"
+          ?disabled=${!canWriteDev}
           @click=${() => store.tools.openAddBleModal()}
           class="btn btn-primary"
         >
@@ -513,7 +514,8 @@ export function renderDevicesDiscoveredView(store: StudioStore): TemplateResult 
                       </select>
                       <button
                         type="button"
-                        ?disabled=${store.isCommandPending(`adopt_ble:${addr.trim().toLowerCase()}`)}
+                        ?disabled=${!canWriteDev ||
+                        store.isCommandPending(`adopt_ble:${addr.trim().toLowerCase()}`)}
                         aria-label=${store.t("discovered.adopt_aria", { title })}
                         @click=${() =>
                           void store.tools.quickAdoptBleCandidate(

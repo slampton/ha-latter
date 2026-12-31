@@ -124,6 +124,9 @@ export function renderOverviewTimersAlarmsCard(
     { value: 3, label: store.t("dev_overview.alarm_rec_once") },
   ];
 
+  const canOperate = store.can("devices.operate");
+  const canWriteDev = store.can("devices.write");
+
   return renderCard({
     id: "card-device-timers-alarms",
     title: store.t("card.timers_alarms"),
@@ -133,7 +136,7 @@ export function renderOverviewTimersAlarmsCard(
             <button
               type="button"
               id="btn-dismiss-ringing"
-              ?disabled=${isOffline}
+              ?disabled=${isOffline || !canOperate}
               @click=${() =>
                 void store.entity.runDeviceAction(
                   "dismiss_ringing",
@@ -162,7 +165,7 @@ export function renderOverviewTimersAlarmsCard(
                 <button
                   type="button"
                   id="btn-cancel-timer"
-                  ?disabled=${isOffline}
+                  ?disabled=${isOffline || !canOperate}
                   @click=${() =>
                     void store.entity.runDeviceAction(
                       "cancel_timer",
@@ -190,7 +193,7 @@ export function renderOverviewTimersAlarmsCard(
                 <button
                   type="button"
                   id="btn-reset-stopwatch"
-                  ?disabled=${isOffline}
+                  ?disabled=${isOffline || !canOperate}
                   @click=${() =>
                     void store.entity.runDeviceAction(
                       "reset_stopwatch",
@@ -245,6 +248,7 @@ export function renderOverviewTimersAlarmsCard(
                               type="time"
                               id=${timeId}
                               step="60"
+                              ?disabled=${!canWriteDev}
                               .value=${focusSafe(slot.time)}
                               @change=${(ev: Event) => {
                                 const val = (ev.currentTarget as HTMLInputElement).value;
@@ -260,6 +264,7 @@ export function renderOverviewTimersAlarmsCard(
                             </label>
                             <select
                               id=${recId}
+                              ?disabled=${!canWriteDev}
                               .value=${live(String(slot.recurrence))}
                               @change=${(ev: Event) =>
                                 updateAlarmSlot(
@@ -289,6 +294,7 @@ export function renderOverviewTimersAlarmsCard(
                           <input
                             type="checkbox"
                             id=${enId}
+                            ?disabled=${!canWriteDev}
                             .checked=${live(slot.enabled)}
                             @change=${(ev: Event) =>
                               updateAlarmSlot(
@@ -302,6 +308,7 @@ export function renderOverviewTimersAlarmsCard(
                         </label>
                         <button
                           type="button"
+                          ?disabled=${!canWriteDev}
                           class="btn btn-secondary btn-compact"
                           @click=${() => removeAlarmSlot(idx)}
                         >
@@ -315,6 +322,7 @@ export function renderOverviewTimersAlarmsCard(
                     <button
                       type="button"
                       id="btn-add-alarm"
+                      ?disabled=${!canWriteDev}
                       class="btn btn-secondary btn-compact"
                       @click=${() => addAlarmSlot()}
                     >

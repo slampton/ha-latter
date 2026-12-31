@@ -177,7 +177,9 @@ export function renderOverviewQuickActionsCard(
                   type="button"
                   id="btn-restart-device"
                   data-entity-id=${restartButton.entity_id}
-                  ?disabled=${isOffline || String(restartButton.state ?? "") === "unavailable"}
+                  ?disabled=${isOffline ||
+                  !store.can("devices.operate") ||
+                  String(restartButton.state ?? "") === "unavailable"}
                   @click=${onTriggerRestart}
                   class="btn btn-danger btn-compact"
                 >

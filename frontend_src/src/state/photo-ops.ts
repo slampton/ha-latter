@@ -597,9 +597,11 @@ export async function savePhotoEditModalOp(store: StudioStoreContext): Promise<v
   store.host.requestUpdate();
 
   try {
+    const expectedSysRev = store.state?.system_config_rev ?? 0;
     const payload: Record<string, unknown> = {
       photo_id: modal.photoId,
       collections: [...modal.collections],
+      ...(expectedSysRev > 0 ? { expected_config_rev: expectedSysRev } : {}),
     };
     if (uploaded) {
       const cleanName = modal.name.trim();
@@ -625,6 +627,11 @@ export async function savePhotoEditModalOp(store: StudioStoreContext): Promise<v
     store.photoEditModal = { ...store.photoEditModal, busy: false };
     store.host.requestUpdate();
     if (isStudioRevMismatchError(err) || store.studioRevMismatch) return;
+    if (isConflictError(err)) {
+      await store.refreshState();
+      store.showToast(store.t("sync.conflict_reloaded"), true);
+      return;
+    }
     store.showToast(formatWsError(err, store.t("photos.update_photo_failed")), true);
   }
 }
@@ -639,9 +646,13 @@ export async function createPhotoCollectionOp(
   if (!name) return null;
   const result = await store.runGuardedCommand("create_photo_collection", async () => {
     try {
+      const expectedSysRev = store.state?.system_config_rev ?? 0;
       const res = await store.ws.runSystemCommand(
         "create_photo_collection",
-        { name },
+        {
+          name,
+          ...(expectedSysRev > 0 ? { expected_config_rev: expectedSysRev } : {}),
+        },
         store.activeSubentryId || null,
       );
       store.photosNewCollectionOpen = false;
@@ -652,6 +663,11 @@ export async function createPhotoCollectionOp(
       return createdId || null;
     } catch (err) {
       if (isStudioRevMismatchError(err) || store.studioRevMismatch) return null;
+      if (isConflictError(err)) {
+        await store.refreshState();
+        store.showToast(store.t("sync.conflict_reloaded"), true);
+        return null;
+      }
       store.showToast(formatWsError(err, store.t("photos.create_collection_failed")), true);
       return null;
     }
@@ -694,9 +710,14 @@ export async function renamePhotoCollectionOp(
   if (!cleanId || !name) return;
   await store.runGuardedCommand(`rename_photo_collection:${cleanId}`, async () => {
     try {
+      const expectedSysRev = store.state?.system_config_rev ?? 0;
       const res = await store.ws.runSystemCommand(
         "rename_photo_collection",
-        { collection_id: cleanId, name },
+        {
+          collection_id: cleanId,
+          name,
+          ...(expectedSysRev > 0 ? { expected_config_rev: expectedSysRev } : {}),
+        },
         store.activeSubentryId || null,
       );
       store.photosRenamingCollectionId = "";
@@ -705,6 +726,11 @@ export async function renamePhotoCollectionOp(
       store.showToast(store.t("photos.renamed_collection_toast", { name }));
     } catch (err) {
       if (isStudioRevMismatchError(err) || store.studioRevMismatch) return;
+      if (isConflictError(err)) {
+        await store.refreshState();
+        store.showToast(store.t("sync.conflict_reloaded"), true);
+        return;
+      }
       store.showToast(formatWsError(err, store.t("photos.rename_collection_failed")), true);
     }
   });
@@ -726,9 +752,13 @@ export function requestDeletePhotoCollectionOp(
     onConfirm: async () => {
       await store.runGuardedCommand(`delete_photo_collection:${cleanId}`, async () => {
         try {
+          const expectedSysRev = store.state?.system_config_rev ?? 0;
           const res = await store.ws.runSystemCommand(
             "delete_photo_collection",
-            { collection_id: cleanId },
+            {
+              collection_id: cleanId,
+              ...(expectedSysRev > 0 ? { expected_config_rev: expectedSysRev } : {}),
+            },
             store.activeSubentryId || null,
           );
           if (store.photosFilterCollection === cleanId) {
@@ -742,6 +772,11 @@ export function requestDeletePhotoCollectionOp(
           store.showToast(store.t("photos.deleted_collection_toast"));
         } catch (err) {
           if (isStudioRevMismatchError(err) || store.studioRevMismatch) return;
+          if (isConflictError(err)) {
+            await store.refreshState();
+            store.showToast(store.t("sync.conflict_reloaded"), true);
+            return;
+          }
           store.showToast(formatWsError(err, store.t("photos.delete_collection_failed")), true);
         }
       });
@@ -754,9 +789,13 @@ export async function deletePhotoOp(store: StudioStoreContext, photoId: string):
   if (!cleanId) return;
   await store.runGuardedCommand(`delete_photo:${cleanId}`, async () => {
     try {
+      const expectedSysRev = store.state?.system_config_rev ?? 0;
       const res = await store.ws.runSystemCommand(
         "delete_photo",
-        { photo_id: cleanId },
+        {
+          photo_id: cleanId,
+          ...(expectedSysRev > 0 ? { expected_config_rev: expectedSysRev } : {}),
+        },
         store.activeSubentryId || null,
       );
       store.photoKnownMetaCache.delete(cleanId);
@@ -771,6 +810,11 @@ export async function deletePhotoOp(store: StudioStoreContext, photoId: string):
       store.showToast(store.t("photos.deleted_photo_toast"));
     } catch (err) {
       if (isStudioRevMismatchError(err) || store.studioRevMismatch) return;
+      if (isConflictError(err)) {
+        await store.refreshState();
+        store.showToast(store.t("sync.conflict_reloaded"), true);
+        return;
+      }
       store.showToast(formatWsError(err, store.t("photos.delete_photo_failed")), true);
     }
   });
@@ -804,9 +848,13 @@ export async function bulkUpdatePhotosOp(
   if (options.deletePhotos) payload.delete = true;
   await store.runGuardedCommand("bulk_update_photos", async () => {
     try {
+      const expectedSysRev = store.state?.system_config_rev ?? 0;
       const res = await store.ws.runSystemCommand(
         "bulk_update_photos",
-        payload,
+        {
+          ...payload,
+          ...(expectedSysRev > 0 ? { expected_config_rev: expectedSysRev } : {}),
+        },
         store.activeSubentryId || null,
       );
       store.photosSelectedIds.clear();
@@ -838,6 +886,11 @@ export async function bulkUpdatePhotosOp(
       }
     } catch (err) {
       if (isStudioRevMismatchError(err) || store.studioRevMismatch) return;
+      if (isConflictError(err)) {
+        await store.refreshState();
+        store.showToast(store.t("sync.conflict_reloaded"), true);
+        return;
+      }
       store.showToast(formatWsError(err, store.t("photos.bulk_update_failed")), true);
     }
   });
@@ -956,10 +1009,12 @@ export async function importSelectedMediaOp(store: StudioStoreContext): Promise<
   try {
     for (let offset = 0; offset < total; offset += MEDIA_IMPORT_CHUNK_SIZE) {
       const chunk = allPaths.slice(offset, offset + MEDIA_IMPORT_CHUNK_SIZE);
+      const expectedSysRev = store.state?.system_config_rev ?? 0;
       const payload: Record<string, unknown> = {
         root: modal.root,
         paths: chunk,
         deduplicate: modal.deduplicate,
+        ...(expectedSysRev > 0 ? { expected_config_rev: expectedSysRev } : {}),
       };
       if (resolvedCollectionId) {
         payload.collection_id = resolvedCollectionId;
@@ -1018,6 +1073,11 @@ export async function importSelectedMediaOp(store: StudioStoreContext): Promise<
     store.mediaImportModal = { ...store.mediaImportModal, importing: false };
     store.host.requestUpdate();
     if (isStudioRevMismatchError(err) || store.studioRevMismatch) return;
+    if (isConflictError(err)) {
+      await store.refreshState();
+      store.showToast(store.t("sync.conflict_reloaded"), true);
+      return;
+    }
     store.showToast(formatWsError(err, store.t("media_import.import_failed")), true);
   }
 }

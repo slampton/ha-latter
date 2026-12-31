@@ -263,6 +263,7 @@ export function renderCameraConfigDialog(store: StudioStore): TemplateResult {
         <button
           id="cam-cfg-save"
           type="button"
+          ?disabled=${!store.can("system.write")}
           @click=${() => saveCameraConfigModal(store)}
           class="btn btn-primary"
         >

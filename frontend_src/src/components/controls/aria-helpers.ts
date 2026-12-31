@@ -212,10 +212,15 @@ export function renderSvgIcon(pathD: string): TemplateResult {
   return html`<svg viewBox="0 0 24 24" aria-hidden="true"><path d=${pathD}></path></svg>`;
 }
 
-export function renderTrashIconButton(ariaLabel: string, onRemove: () => void): TemplateResult {
+export function renderTrashIconButton(
+  ariaLabel: string,
+  onRemove: () => void,
+  disabled = false,
+): TemplateResult {
   return html`<button
     type="button"
     aria-label=${ariaLabel}
+    ?disabled=${disabled}
     @click=${onRemove}
     class="btn-icon danger"
   >

@@ -8,8 +8,12 @@
  *   `.loading-state` skeleton during `store.deviceLoading`, and shared `renderConfirmDialog`.
  */
 
-import { renderConfirmDialog } from "./components/controls.js";
-import { renderStudioDialogs, syncStudioDialogs } from "./components/dialogs.js";
+import { renderConfirmDialog } from "./components/controls/confirm-dialog.js";
+import {
+  getLoadedModalChunkSig,
+  renderStudioDialogs,
+  syncStudioDialogs,
+} from "./components/dialogs.js";
 import { DEVICE_VIEW_SLUGS, SYSTEM_VIEW_SLUGS } from "./constants.js";
 import type { StudioTranslationKey } from "./i18n/index.js";
 import { ContextProvider } from "./lib/context.js";
@@ -22,7 +26,7 @@ import {
   type TemplateResult,
 } from "./lib/lit.js";
 import { StudioStore, studioStoreContext } from "./state/store.js";
-import { STUDIO_STYLES } from "./styles/tokens.js";
+import { STUDIO_STYLES } from "./styles/studio-styles.js";
 import type { DeviceViewId, HassRoute, HomeAssistant, SystemViewId } from "./types.js";
 import { renderActiveView } from "./views/index.js";
 
@@ -183,22 +187,26 @@ export class LatterStudio extends LitElement {
 
   private _computeModalOpenSig(): string {
     const s = this.store;
-    return [
-      s.confirmModal.open,
-      s.resetModal.open,
-      s.addBleModal.open,
-      s.colorWheelModal.open,
-      s.saveGroupModal.open,
-      s.appConfigModal.open,
-      s.cameraConfigModal.open,
-      s.shortcutModal.open,
-      s.photoUploadModal.open,
-      s.photoEditModal.open,
-      s.mediaImportModal.open,
-      s.photoPickerModal.open,
-    ]
-      .map((open) => (open ? "1" : "0"))
-      .join("");
+    return (
+      [
+        s.confirmModal.open,
+        s.resetModal.open,
+        s.addBleModal.open,
+        s.colorWheelModal.open,
+        s.saveGroupModal.open,
+        s.appConfigModal.open,
+        s.cameraConfigModal.open,
+        s.shortcutModal.open,
+        s.photoUploadModal.open,
+        s.photoEditModal.open,
+        s.mediaImportModal.open,
+        s.photoPickerModal.open,
+      ]
+        .map((open) => (open ? "1" : "0"))
+        .join("") +
+      "|" +
+      getLoadedModalChunkSig()
+    );
   }
 
   private _onNavLinkClick(ev: MouseEvent, navigate: () => void): void {

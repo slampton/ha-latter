@@ -482,7 +482,7 @@ export function renderTimeAppConfigBody(store: StudioStore): TemplateResult {
           <button
             type="button"
             id="btn-world_clock_add"
-            ?disabled=${atWorldClockLimit}
+            ?disabled=${!store.can("devices.write") || atWorldClockLimit}
             @click=${() => onAddWorldClock()}
             class="btn btn-primary"
           >

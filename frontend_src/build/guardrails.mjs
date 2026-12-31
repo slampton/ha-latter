@@ -12,6 +12,9 @@
 import fs from "node:fs";
 import path from "node:path";
 import ts from "typescript";
+import { brotliDeterministic } from "./assets.mjs";
+
+const MAX_EAGER_INITIAL_BROTLI_BYTES = 128 * 1024;
 
 const LEAF_EXACT_MODULES = new Set([
   "src/types.ts",
@@ -374,16 +377,20 @@ function runI18nGuardrails(sourceEntries, enStrings, errors) {
 }
 
 function runForcedColorsOrderGuardrail(sourceEntries, errors) {
-  const tokensEntry = sourceEntries.find((e) => e.relFromFrontend === "src/styles/tokens.ts");
-  if (!tokensEntry) {
-    errors.push("[STUDIO FORCED-COLORS] Missing src/styles/tokens.ts");
+  const stylesEntry = sourceEntries.find(
+    (e) => e.relFromFrontend === "src/styles/studio-styles.ts",
+  );
+  if (!stylesEntry) {
+    errors.push("[STUDIO FORCED-COLORS] Missing src/styles/studio-styles.ts");
     return;
   }
-  const stylesMatch = tokensEntry.text.match(
+  const stylesMatch = stylesEntry.text.match(
     /export\s+const\s+STUDIO_STYLES\s*=\s*css`([\s\S]*?)`/,
   );
   if (!stylesMatch) {
-    errors.push("[STUDIO FORCED-COLORS] Could not locate STUDIO_STYLES in src/styles/tokens.ts");
+    errors.push(
+      "[STUDIO FORCED-COLORS] Could not locate STUDIO_STYLES in src/styles/studio-styles.ts",
+    );
     return;
   }
   const body = stylesMatch[1];
@@ -391,7 +398,7 @@ function runForcedColorsOrderGuardrail(sourceEntries, errors) {
   const forcedPos = body.indexOf("${FORCED_COLORS_STYLES}");
   if (dialogPos < 0 || forcedPos < 0 || forcedPos <= dialogPos) {
     errors.push(
-      "[STUDIO FORCED-COLORS] src/styles/tokens.ts must place ${FORCED_COLORS_STYLES} after ${DIALOG_STYLES} in STUDIO_STYLES",
+      "[STUDIO FORCED-COLORS] src/styles/studio-styles.ts must place ${FORCED_COLORS_STYLES} after ${DIALOG_STYLES} in STUDIO_STYLES",
     );
     return;
   }
@@ -1088,6 +1095,120 @@ export function checkStudioI18nContractParity(frontendDir, sourceEntries, i18nDa
   }
 }
 
+/**
+ * AST check: verify every `runSystemCommand` / `runDeviceCommand` targeting a `requires_rev: true`
+ * command in `studio_contract.json` sends `expected_config_rev` (`[STUDIO REQUIRES_REV]`).
+ */
+function checkRequiresRevCoverage(frontendDir, sourceEntries, errors) {
+  const contractPath = path.resolve(
+    frontendDir,
+    "..",
+    "custom_components",
+    "latter",
+    "studio_contract.json",
+  );
+  if (!fs.existsSync(contractPath)) return;
+  const contract = JSON.parse(fs.readFileSync(contractPath, "utf8"));
+  const policies = contract?.studio_contract?.command_policies || {};
+  const requiresRevCmds = new Set(
+    Object.entries(policies)
+      .filter(([, p]) => Boolean(p?.requires_rev))
+      .map(([name]) => name),
+  );
+
+  for (const item of sourceEntries) {
+    if (!item.relFromFrontend.startsWith("src/state/")) continue;
+    const sf = parseTsSource(item);
+    visitAst(sf, (node) => {
+      if (!ts.isCallExpression(node)) return;
+      const callee = getCalleeName(node.expression);
+      if (callee !== "runSystemCommand" && callee !== "runDeviceCommand") return;
+      const cmdArgIdx = callee === "runSystemCommand" ? 0 : 1;
+      const payloadArgIdx = callee === "runSystemCommand" ? 1 : 2;
+      const cmd = getStringLiteralValue(node.arguments[cmdArgIdx]);
+      if (!cmd || !requiresRevCmds.has(cmd)) return;
+
+      const payloadArg = node.arguments[payloadArgIdx];
+      let hasExpectedRev = false;
+      if (payloadArg) {
+        const argText = payloadArg.getText(sf);
+        if (argText.includes("expected_config_rev")) {
+          hasExpectedRev = true;
+        } else if (ts.isIdentifier(payloadArg)) {
+          // Walk up to enclosing function/method/arrow body and verify `<payloadVar>` sets `expected_config_rev`
+          let cur = node.parent;
+          while (
+            cur &&
+            !ts.isFunctionLike(cur) &&
+            !ts.isSourceFile(cur)
+          ) {
+            cur = cur.parent;
+          }
+          if (cur && cur.getText(sf).includes("expected_config_rev")) {
+            hasExpectedRev = true;
+          }
+        }
+      }
+      if (!hasExpectedRev) {
+        const line = sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1;
+        errors.push(
+          `[STUDIO REQUIRES_REV] ${item.label}:${line} calls ${callee}("${cmd}", ...) without passing expected_config_rev`,
+        );
+      }
+    });
+  }
+}
+
+/**
+ * Verify initial eager load (latter-studio.js + static chunk imports) stays within the Brotli
+ * byte budget and never hoists lazy-only modules (`src/mdi-catalog.ts`) into eager chunks
+ * (`[STUDIO BUNDLE BUDGET]`).
+ */
+function checkInitialBundleBudget(metafile, allBuiltBundles, errors) {
+  const outputs = metafile?.outputs;
+  if (!outputs || typeof outputs !== "object" || !Array.isArray(allBuiltBundles)) return;
+  const entryKey = Object.keys(outputs).find((k) => path.basename(k) === "latter-studio.js");
+  if (!entryKey) return;
+
+  const eagerKeys = new Set([entryKey]);
+  const queue = [entryKey];
+  while (queue.length > 0) {
+    const k = queue.shift();
+    for (const imp of outputs[k]?.imports || []) {
+      if (imp.kind === "import-statement" && !imp.external && !eagerKeys.has(imp.path)) {
+        eagerKeys.add(imp.path);
+        queue.push(imp.path);
+      }
+    }
+  }
+
+  const byBaseName = new Map(
+    allBuiltBundles.map((b) => [path.basename(b.label), b.text]),
+  );
+  let totalBrotli = 0;
+  for (const k of eagerKeys) {
+    const base = path.basename(k);
+    const text = byBaseName.get(base);
+    if (typeof text === "string") {
+      totalBrotli += brotliDeterministic(Buffer.from(text, "utf8")).length;
+    }
+    for (const inp of Object.keys(outputs[k]?.inputs || {})) {
+      const norm = inp.replace(/\\/g, "/");
+      if (norm === "src/mdi-catalog.ts") {
+        errors.push(
+          `[STUDIO BUNDLE BUDGET] Lazy-only module ${norm} was hoisted into eager chunk ${base}`,
+        );
+      }
+    }
+  }
+
+  if (totalBrotli > MAX_EAGER_INITIAL_BROTLI_BYTES) {
+    errors.push(
+      `[STUDIO BUNDLE BUDGET] Initial eager Brotli download (${(totalBrotli / 1024).toFixed(1)} KB) exceeds ${(MAX_EAGER_INITIAL_BROTLI_BYTES / 1024).toFixed(1)} KB budget`,
+    );
+  }
+}
+
 export function runStaticGuardrails(
   frontendDir,
   metafile,
@@ -1139,13 +1260,36 @@ export function runStaticGuardrails(
   ]);
 
   for (const item of sourceEntries) {
-    if (
-      !STATE_ASSIGN_ALLOWED_FILES.has(item.relFromFrontend) &&
-      /\bstore\.state\s*=(?!=)/.test(item.text)
-    ) {
-      errors.push(
-        `[STUDIO STATE OWNER] ${item.label} mutates store.state directly; route payload writes through ingestPayload or an approved state controller`,
-      );
+    if (!STATE_ASSIGN_ALLOWED_FILES.has(item.relFromFrontend)) {
+      const sf = parseTsSource(item);
+      visitAst(sf, (node) => {
+        if (
+          ts.isBinaryExpression(node) &&
+          node.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+          ts.isPropertyAccessExpression(node.left) &&
+          node.left.name.text === "state"
+        ) {
+          const obj = node.left.expression;
+          const objName = ts.isIdentifier(obj)
+            ? obj.text
+            : ts.isPropertyAccessExpression(obj)
+              ? obj.name.text
+              : obj.kind === ts.SyntaxKind.ThisKeyword
+                ? "this"
+                : "";
+          if (
+            objName === "store" ||
+            objName === "s" ||
+            objName === "ctx" ||
+            objName === "this" ||
+            objName.endsWith("Store")
+          ) {
+            errors.push(
+              `[STUDIO STATE OWNER] ${item.label} mutates ${node.left.getText(sf)} directly; route payload writes through ingestPayload or an approved state controller`,
+            );
+          }
+        }
+      });
     }
     const mApi = item.text.match(bannedApiRe);
     if (mApi) errors.push(`[STUDIO INVARIANT] ${item.label} matched forbidden pattern: ${mApi[0]}`);
@@ -1374,6 +1518,8 @@ export function runStaticGuardrails(
   checkStudioContractLimits(sourceEntries, errors);
   checkStudioI18nContractParity(frontendDir, sourceEntries, i18nData, errors);
   runI18nGuardrails(sourceEntries, enStrings, errors);
+  checkRequiresRevCoverage(frontendDir, sourceEntries, errors);
+  checkInitialBundleBudget(metafile, builtList, errors);
 
   if (errors.length > 0) {
     for (const e of errors) {

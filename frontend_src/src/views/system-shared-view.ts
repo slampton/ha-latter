@@ -94,6 +94,7 @@ export function renderSystemSharedView(store: StudioStore): TemplateResult {
   const calendars = sc?.calendar_entities || [];
   const customColors = (sc?.custom_colors || []).filter((p) => isValidHexColor(p.hex));
   const noiseRed = sc?.doorbell_noise_reduction || "strong";
+  const canWriteSys = store.can("system.write");
 
   const doorbellFilterOptions = [
     { value: "strong", label: store.t("shared.filter_strong") },
@@ -221,7 +222,7 @@ export function renderSystemSharedView(store: StudioStore): TemplateResult {
         </span>
         <button
           type="button"
-          ?disabled=${g.items.length >= g.maxItems}
+          ?disabled=${!canWriteSys || g.items.length >= g.maxItems}
           @click=${() => store.entity.addStringListRow(g.key, "", g.maxItems)}
           class="btn btn-secondary btn-compact"
         >
@@ -241,6 +242,7 @@ export function renderSystemSharedView(store: StudioStore): TemplateResult {
                 const meta = findCatalogChoice(g.choices, val);
                 return meta?.name || val || `${g.selectAriaLabel} ${idx + 1}`;
               },
+              canMoveItem: () => canWriteSys,
               onReorder: (fromIdx, toIdx) =>
                 store.entity.reorderStringListRows(g.key, fromIdx, toIdx),
               renderContent: (val, idx) => {
@@ -248,6 +250,7 @@ export function renderSystemSharedView(store: StudioStore): TemplateResult {
                 return html`<div class="hub-slot-row">
                   <select
                     aria-label=${g.selectAriaLabel}
+                    ?disabled=${!canWriteSys}
                     .value=${live(val)}
                     @change=${(ev: Event) =>
                       store.entity.updateStringListRow(
@@ -266,8 +269,10 @@ export function renderSystemSharedView(store: StudioStore): TemplateResult {
                 </div>`;
               },
               renderActions: (_val, idx) =>
-                renderTrashIconButton(g.removeAriaLabel, () =>
-                  store.entity.removeStringListRow(g.key, idx),
+                renderTrashIconButton(
+                  g.removeAriaLabel,
+                  () => store.entity.removeStringListRow(g.key, idx),
+                  !canWriteSys,
                 ),
             });
           })()
@@ -293,6 +298,7 @@ export function renderSystemSharedView(store: StudioStore): TemplateResult {
                   forId: selectId,
                   control: html`<select
                     id=${selectId}
+                    ?disabled=${!canWriteSys}
                     .value=${live(curVal)}
                     @change=${(ev: Event) =>
                       store.entity.stageSystemSetting(
@@ -325,6 +331,7 @@ export function renderSystemSharedView(store: StudioStore): TemplateResult {
                   forId: "cfg-tts_entity",
                   control: html`<select
                     id="cfg-tts_entity"
+                    ?disabled=${!canWriteSys}
                     .value=${live(curTts)}
                     @change=${(ev: Event) =>
                       store.entity.stageSystemSetting(
@@ -363,7 +370,8 @@ export function renderSystemSharedView(store: StudioStore): TemplateResult {
                   </span>
                   <button
                     type="button"
-                    ?disabled=${phrases.length >= STRING_LIST_MAX_ITEMS.broadcast_phrases}
+                    ?disabled=${!canWriteSys ||
+                    phrases.length >= STRING_LIST_MAX_ITEMS.broadcast_phrases}
                     @click=${() =>
                       store.entity.addStringListRow(
                         "broadcast_phrases",
@@ -386,11 +394,13 @@ export function renderSystemSharedView(store: StudioStore): TemplateResult {
                         getKey: (_val, idx) => phraseKeys[idx] ?? `phrase:${idx}`,
                         getLabel: (val, idx) =>
                           val || `${store.t("shared.phrase_aria")} ${idx + 1}`,
+                        canMoveItem: () => canWriteSys,
                         onReorder: (fromIdx, toIdx) =>
                           store.entity.reorderStringListRows("broadcast_phrases", fromIdx, toIdx),
                         renderContent: (val, idx) => html`<div class="hub-slot-row">
                           <input
                             type="text"
+                            ?disabled=${!canWriteSys}
                             maxlength=${String(PROTOCOL_LIMITS.broadcast_phrase_max_bytes)}
                             aria-label=${`${store.t("shared.phrase_aria")} ${idx + 1}`}
                             placeholder=${store.t("shared.phrase_placeholder")}
@@ -404,8 +414,10 @@ export function renderSystemSharedView(store: StudioStore): TemplateResult {
                           />
                         </div>`,
                         renderActions: (_val, idx) =>
-                          renderTrashIconButton(store.t("shared.remove_phrase"), () =>
-                            store.entity.removeStringListRow("broadcast_phrases", idx),
+                          renderTrashIconButton(
+                            store.t("shared.remove_phrase"),
+                            () => store.entity.removeStringListRow("broadcast_phrases", idx),
+                            !canWriteSys,
                           ),
                       });
                     })()
@@ -421,7 +433,7 @@ export function renderSystemSharedView(store: StudioStore): TemplateResult {
           subtitle: store.t("shared.calendars_subtitle"),
           headerActions: html`<button
             type="button"
-            ?disabled=${calendars.length >= STRING_LIST_MAX_ITEMS.calendar_entities}
+            ?disabled=${!canWriteSys || calendars.length >= STRING_LIST_MAX_ITEMS.calendar_entities}
             @click=${() =>
               store.entity.addStringListRow(
                 "calendar_entities",
@@ -436,6 +448,7 @@ export function renderSystemSharedView(store: StudioStore): TemplateResult {
             id: "calendars-list",
             items: calendars,
             choices: cat.calendars,
+            disabled: !canWriteSys,
             emptyOptionLabel: store.t("shared.choose_calendar"),
             emptyStateText: store.t("shared.empty_calendars"),
             selectAriaLabel: store.t("shared.calendar_aria"),
@@ -457,7 +470,7 @@ export function renderSystemSharedView(store: StudioStore): TemplateResult {
           subtitle: store.t("shared.cameras_subtitle"),
           headerActions: html`<button
             type="button"
-            ?disabled=${cameras.length >= STRING_LIST_MAX_ITEMS.camera_entities}
+            ?disabled=${!canWriteSys || cameras.length >= STRING_LIST_MAX_ITEMS.camera_entities}
             @click=${() =>
               store.entity.addStringListRow(
                 "camera_entities",
@@ -474,6 +487,7 @@ export function renderSystemSharedView(store: StudioStore): TemplateResult {
                 id: "cfg-doorbell_noise_reduction",
                 label: store.t("shared.doorbell_filter_label"),
                 description: store.t("shared.doorbell_filter_desc"),
+                disabled: !canWriteSys,
                 value: noiseRed,
                 rawOptions: doorbellFilterOptions,
                 onChange: (val) =>
@@ -489,6 +503,7 @@ export function renderSystemSharedView(store: StudioStore): TemplateResult {
               id: "cameras-list",
               items: cameras,
               choices: cat.cameras,
+              disabled: !canWriteSys,
               emptyOptionLabel: store.t("shared.choose_camera"),
               emptyStateText: store.t("shared.empty_cameras"),
               selectAriaLabel: store.t("shared.camera_aria"),
@@ -558,7 +573,7 @@ export function renderSystemSharedView(store: StudioStore): TemplateResult {
                   eff?.label || formatCatalogEntityLabel(camChoice?.name, camId);
                 return html`<button
                     type="button"
-                    ?disabled=${!camId}
+                    ?disabled=${!camId || !canWriteSys}
                     aria-label=${camName
                       ? store.t("action.configure_item", { item: camName })
                       : nothing}
@@ -604,7 +619,8 @@ export function renderSystemSharedView(store: StudioStore): TemplateResult {
                   </span>
                   <button
                     type="button"
-                    ?disabled=${replyPhrases.length >= STRING_LIST_MAX_ITEMS.doorbell_reply_phrases}
+                    ?disabled=${!canWriteSys ||
+                    replyPhrases.length >= STRING_LIST_MAX_ITEMS.doorbell_reply_phrases}
                     @click=${() =>
                       store.entity.addStringListRow(
                         "doorbell_reply_phrases",
@@ -627,6 +643,7 @@ export function renderSystemSharedView(store: StudioStore): TemplateResult {
                         getKey: (_val, idx) => replyKeys[idx] ?? `reply:${idx}`,
                         getLabel: (val, idx) =>
                           val || `${store.t("shared.doorbell_reply_aria")} ${idx + 1}`,
+                        canMoveItem: () => canWriteSys,
                         onReorder: (fromIdx, toIdx) =>
                           store.entity.reorderStringListRows(
                             "doorbell_reply_phrases",
@@ -636,6 +653,7 @@ export function renderSystemSharedView(store: StudioStore): TemplateResult {
                         renderContent: (val, idx) => html`<div class="hub-slot-row">
                           <input
                             type="text"
+                            ?disabled=${!canWriteSys}
                             maxlength=${String(PROTOCOL_LIMITS.doorbell_reply_phrase_max_bytes)}
                             aria-label=${`${store.t("shared.doorbell_reply_aria")} ${idx + 1}`}
                             placeholder=${store.t("shared.doorbell_reply_placeholder")}
@@ -649,8 +667,10 @@ export function renderSystemSharedView(store: StudioStore): TemplateResult {
                           />
                         </div>`,
                         renderActions: (_val, idx) =>
-                          renderTrashIconButton(store.t("shared.remove_doorbell_phrase"), () =>
-                            store.entity.removeStringListRow("doorbell_reply_phrases", idx),
+                          renderTrashIconButton(
+                            store.t("shared.remove_doorbell_phrase"),
+                            () => store.entity.removeStringListRow("doorbell_reply_phrases", idx),
+                            !canWriteSys,
                           ),
                       });
                     })()
@@ -783,6 +803,7 @@ export function renderSystemSharedView(store: StudioStore): TemplateResult {
                         overlay: store.localeOverlay,
                         getKey: (eid) => `area-pin:${activeAreaId}:${eid}`,
                         getLabel: (eid) => entById.get(eid)?.name || eid,
+                        canMoveItem: () => canWriteSys,
                         onReorder: (fromIdx, toIdx) =>
                           store.entity.reorderAreaPinnedEntities(activeAreaId, fromIdx, toIdx),
                         renderContent: (eid) => {
@@ -803,6 +824,7 @@ export function renderSystemSharedView(store: StudioStore): TemplateResult {
                               name: entById.get(eid)?.name || eid,
                             }),
                             () => store.entity.removeAreaPinnedEntity(activeAreaId, idx),
+                            !canWriteSys,
                           ),
                       })
                     : html`<p class="empty-state">${store.t("shared.area_pinned_empty")}</p>`}
@@ -811,6 +833,7 @@ export function renderSystemSharedView(store: StudioStore): TemplateResult {
                     ? html`<div class="input-action-row">
                         <select
                           id="sys-area-pinned-add"
+                          ?disabled=${!canWriteSys}
                           aria-label=${store.t("shared.area_pinned_add_aria")}
                           .value=${live(pendingEntId)}
                           @change=${(ev: Event) => {
@@ -836,7 +859,7 @@ export function renderSystemSharedView(store: StudioStore): TemplateResult {
                           type="button"
                           id="btn-area-pinned-add"
                           class="btn btn-secondary btn-compact"
-                          ?disabled=${!pendingEntId}
+                          ?disabled=${!canWriteSys || !pendingEntId}
                           @click=${() => {
                             if (activeAreaId && pendingEntId) {
                               store.entity.addAreaPinnedEntity(activeAreaId, pendingEntId);
@@ -858,7 +881,7 @@ export function renderSystemSharedView(store: StudioStore): TemplateResult {
           subtitle: store.t("shared.colors_subtitle"),
           headerActions: html`<button
             type="button"
-            ?disabled=${customColors.length >= STUDIO_LIMITS.custom_colors_max}
+            ?disabled=${!canWriteSys || customColors.length >= STUDIO_LIMITS.custom_colors_max}
             @click=${() => store.tools.openColorWheelModal("system")}
             class="btn btn-secondary btn-compact"
           >
@@ -880,6 +903,7 @@ export function renderSystemSharedView(store: StudioStore): TemplateResult {
                     control: renderTrashIconButton(
                       store.t("shared.delete_color_aria", { name: p.name || h }),
                       () => store.entity.deleteCustomColor(h),
+                      !canWriteSys,
                     ),
                   });
                 })

@@ -117,9 +117,21 @@ export class SubscriptionController {
     }
     const scope = this.store.currentScope;
     const view = this.store.currentViewId;
+    const activeDevEntry = sub
+      ? (this.store.state?.system_devices || []).find((d) => d.subentry_id === sub)
+      : undefined;
+    const isActiveBleOrTracked = Boolean(
+      sub &&
+        (activeDevEntry?.kind === "ble_tag" ||
+          activeDevEntry?.ble_tracked ||
+          (this.store.state?.subentry_id === sub &&
+            (this.store.state?.config?.kind === "ble_tag" ||
+              this.store.state?.config?.native_ble_tracking))),
+    );
     if (
       (scope === "system" && view === "area_tracking") ||
-      (scope === "device" && view === "presence")
+      (scope === "device" && view === "presence") ||
+      (scope === "device" && view === "dashboard" && isActiveBleOrTracked)
     ) {
       resources.push("presence");
     }
@@ -146,14 +158,38 @@ export class SubscriptionController {
     return resources;
   }
 
-  desiredSubscriptionKey(): string {
-    const resources = this.desiredResources();
-    const survey =
+  private desiredSurveySubentryId(): string {
+    if (
       this.store.currentScope === "system" &&
       this.store.currentViewId === "area_tracking" &&
       this.store.bleLiveStreamActive
-        ? this.store.bleSurveySubentryId || ""
-        : "";
+    ) {
+      return this.store.bleSurveySubentryId || "";
+    }
+    if (
+      this.store.currentScope === "device" &&
+      this.store.deviceSelected &&
+      this.store.activeSubentryId &&
+      this.store.currentViewId === "dashboard"
+    ) {
+      const sub = this.store.activeSubentryId;
+      const devEntry = (this.store.state?.system_devices || []).find(
+        (d) => d.subentry_id === sub,
+      );
+      if (
+        devEntry?.kind === "ble_tag" ||
+        (this.store.state?.subentry_id === sub &&
+          this.store.state?.config?.kind === "ble_tag")
+      ) {
+        return sub;
+      }
+    }
+    return "";
+  }
+
+  desiredSubscriptionKey(): string {
+    const resources = this.desiredResources();
+    const survey = this.desiredSurveySubentryId();
     return `${resources.join(",")}|${survey}`;
   }
 
@@ -175,12 +211,7 @@ export class SubscriptionController {
     const resources = this.desiredResources();
     const siteId = String(this.store.activeSiteId || "primary").trim().toLowerCase() || null;
     const targetSubId = this.store.deviceSelected ? this.store.activeSubentryId || null : null;
-    const surveyId =
-      this.store.currentScope === "system" &&
-      this.store.currentViewId === "area_tracking" &&
-      this.store.bleLiveStreamActive
-        ? this.store.bleSurveySubentryId || null
-        : null;
+    const surveyId = this.desiredSurveySubentryId() || null;
     const includeLogs = resources.includes("logs");
     const canReuseStatic = !forceResubscribe && !this.forceFullInitialOnNextSubscribe;
     const includeCatalog = !(canReuseStatic && Boolean(this.store.state?.catalog));
@@ -522,13 +553,11 @@ export class SubscriptionController {
       ...(devicePhotoPreviews !== undefined ? { device_photo_previews: devicePhotoPreviews } : {}),
       ...(bleAreaSignatures !== undefined ? { ble_area_signatures: bleAreaSignatures } : {}),
       ...(catalog !== undefined ? { catalog } : {}),
-      internal_logs:
-        logsWereRequested ||
-        (Array.isArray(incoming.internal_logs) && incoming.internal_logs.length > 0)
-          ? incoming.internal_logs || []
-          : this.store.shouldIncludeLogs()
-            ? prev?.internal_logs || []
-            : [],
+      internal_logs: Array.isArray(incoming.internal_logs)
+        ? incoming.internal_logs
+        : this.store.shouldIncludeLogs() || logsWereRequested
+          ? prev?.internal_logs || []
+          : [],
     };
   }
 

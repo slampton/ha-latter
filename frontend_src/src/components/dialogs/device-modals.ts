@@ -121,7 +121,9 @@ export function renderResetDeviceDialog(store: StudioStore): TemplateResult {
           <button
             type="button"
             id="latter-reset-confirm-btn"
-            ?disabled=${rs.busy || (isBleOnly ? !rs.latterOptions : !rs.deviceSettings && !rs.latterOptions)}
+            ?disabled=${rs.busy ||
+            !store.can("devices.write") ||
+            (isBleOnly ? !rs.latterOptions : !rs.deviceSettings && !rs.latterOptions)}
             @click=${() => void store.tools.confirmResetDevice()}
             class="btn btn-danger-filled"
           >
@@ -310,7 +312,7 @@ export function renderAddBleDialog(store: StudioStore): TemplateResult {
         </button>
         <button
           type="button"
-          ?disabled=${modal.busy}
+          ?disabled=${modal.busy || !store.can("devices.write")}
           @click=${onConfirmAddBle}
           class="btn btn-primary"
         >
@@ -447,7 +449,7 @@ export function renderSaveGroupDialog(store: StudioStore): TemplateResult {
         <button
           type="button"
           id="latter-save-group-confirm-btn"
-          ?disabled=${Boolean(modal.busy)}
+          ?disabled=${Boolean(modal.busy) || !store.can("groups.write")}
           @click=${(ev: Event) => {
             if (!store.saveGroupModal.name.trim()) {
               store.setFieldError("save-group-name", store.t("groups.enter_name_error"));

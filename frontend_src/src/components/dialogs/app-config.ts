@@ -19,6 +19,7 @@ import {
 import { CALENDAR_LOOKAHEAD_VALUES } from "../../i18n/index.js";
 import { html, nothing, type TemplateResult } from "../../lib/lit.js";
 import {
+  checkPrefProtocolSupport,
   isCatalogItemSupported,
   type StudioStore,
 } from "../../state/store.js";
@@ -41,14 +42,23 @@ import {
 } from "../controls.js";
 import { commitPendingWorldClock, renderTimeAppConfigBody } from "./world-clocks.js";
 
-let pinnedGridChunkRequested = false;
+let pinnedGridChunkState: "idle" | "loading" | "ready" | "error" = "idle";
 
-function ensurePinnedGridIsland(): void {
-  if (pinnedGridChunkRequested) return;
-  pinnedGridChunkRequested = true;
-  void import("../islands/latter-pinned-grid-editor.js").catch(() => {
-    pinnedGridChunkRequested = false;
-  });
+function ensurePinnedGridIsland(store: StudioStore): "loading" | "ready" | "error" {
+  if (pinnedGridChunkState === "ready") return "ready";
+  if (pinnedGridChunkState === "loading") return "loading";
+  if (pinnedGridChunkState === "error") return "error";
+  pinnedGridChunkState = "loading";
+  void import("../islands/latter-pinned-grid-editor.js")
+    .then(() => {
+      pinnedGridChunkState = "ready";
+      store.host.requestUpdate();
+    })
+    .catch(() => {
+      pinnedGridChunkState = "error";
+      store.host.requestUpdate();
+    });
+  return "loading";
 }
 
 export function buildOrderedPillItems(
@@ -147,8 +157,31 @@ export function renderAppConfigModalBody(store: StudioStore): TemplateResult | t
 
   if (app === "pinned") {
     donePrimary = false;
-    ensurePinnedGridIsland();
-    body = html`<latter-pinned-grid-editor .store=${store}></latter-pinned-grid-editor>`;
+    const pinnedState = ensurePinnedGridIsland(store);
+    if (pinnedState === "error") {
+      body = html`<div role="alert" class="alert alert-error">
+        <div class="alert-body">
+          <span>${store.t("shell.chunk_load_failed")}</span>
+        </div>
+        <div class="alert-actions">
+          <button
+            type="button"
+            class="btn btn-secondary btn-compact"
+            @click=${() => {
+              pinnedGridChunkState = "idle";
+              ensurePinnedGridIsland(store);
+              store.host.requestUpdate();
+            }}
+          >
+            ${store.t("shell.retry")}
+          </button>
+        </div>
+      </div>`;
+    } else if (pinnedState === "loading") {
+      body = html`<div class="loading-state" role="status">${store.t("shell.loading_view")}</div>`;
+    } else {
+      body = html`<latter-pinned-grid-editor .store=${store}></latter-pinned-grid-editor>`;
+    }
   } else if (app === "home_hub") {
     const enabledHomeCats = store.entity.getEnabledHomeCategories();
     const pillItems = buildOrderedPillItems(HOME_CATEGORIES_CATALOG, enabledHomeCats, caps);
@@ -672,8 +705,11 @@ export function renderAppConfigModalBody(store: StudioStore): TemplateResult | t
       ${store.t("action.open_shared_entities")}
     </button>`;
   } else if (app === "tools") {
+    const canWriteDev = store.can("devices.write");
     const enabledTools = store.entity.getEnabledToolsItems();
-    const pillItems = buildOrderedPillItems(TOOLS_ITEMS_CATALOG, enabledTools, caps);
+    const pillItems = buildOrderedPillItems(TOOLS_ITEMS_CATALOG, enabledTools, caps).map((it) =>
+      canWriteDev ? it : { ...it, disabled: true },
+    );
     body = html`<div class="settings-list">
       ${renderSettingsRow({
         label: store.t("dialogs.tools_label"),
@@ -684,25 +720,40 @@ export function renderAppConfigModalBody(store: StudioStore): TemplateResult | t
           ariaLabel: store.t("dialogs.tools_label"),
           items: pillItems,
           onToggle: (tok, next) => store.entity.toggleToolItemToken(tok, next),
-          onReorder: (fromIdx, toIdx) => store.entity.reorderToolsItems(fromIdx, toIdx),
+          onReorder: canWriteDev
+            ? (fromIdx, toIdx) => store.entity.reorderToolsItems(fromIdx, toIdx)
+            : undefined,
           overlay: store.localeOverlay,
         }),
       })}
     </div>`;
   } else {
+    const canWriteDev = store.can("devices.write");
+    const gamesProto = checkPrefProtocolSupport(
+      { required_cap: "games" },
+      data?.live,
+      store.localeOverlay,
+    );
+    const gamesDisabled = !canWriteDev || !gamesProto.supported;
     const enabledGames = store.entity.getEnabledGamesItems();
-    const pillItems = buildOrderedPillItems(GAMES_ITEMS_CATALOG, enabledGames, caps);
+    const pillItems = buildOrderedPillItems(GAMES_ITEMS_CATALOG, enabledGames, caps).map((it) =>
+      gamesDisabled ? { ...it, disabled: true } : it,
+    );
+    const baseDesc = store.t("dialogs.games_desc");
+    const gamesDesc = gamesProto.hint ? `${baseDesc} (${gamesProto.hint})` : baseDesc;
     body = html`<div class="settings-list">
       ${renderSettingsRow({
         label: store.t("dialogs.games_label"),
-        description: store.t("dialogs.games_desc"),
+        description: gamesDesc,
         stacked: true,
         control: renderPillList({
           id: "games-items-pills",
           ariaLabel: store.t("dialogs.games_label"),
           items: pillItems,
           onToggle: (tok, next) => store.entity.toggleGameItemToken(tok, next),
-          onReorder: (fromIdx, toIdx) => store.entity.reorderGamesItems(fromIdx, toIdx),
+          onReorder: !gamesDisabled
+            ? (fromIdx, toIdx) => store.entity.reorderGamesItems(fromIdx, toIdx)
+            : undefined,
           overlay: store.localeOverlay,
         }),
       })}

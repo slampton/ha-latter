@@ -37,6 +37,7 @@ export function renderSystemGroupsView(store: StudioStore): TemplateResult {
   }
 
   const newGroupNameErr = store.fieldErrors["new-group-name"] || "";
+  const canWriteGroups = store.can("groups.write");
 
   return html`<section id="view-system_sync">
     <div class="columns">
@@ -49,6 +50,7 @@ export function renderSystemGroupsView(store: StudioStore): TemplateResult {
             ? html`<button
                 type="button"
                 id="btn-open-create-group"
+                ?disabled=${!canWriteGroups}
                 @click=${() => store.groups.toggleNewGroupForm(true)}
                 class="btn btn-secondary btn-compact"
               >
@@ -162,7 +164,7 @@ export function renderSystemGroupsView(store: StudioStore): TemplateResult {
                     <button
                       type="button"
                       id="btn-create-device-group"
-                      ?disabled=${store.isCommandPending("create_device_group")}
+                      ?disabled=${!canWriteGroups || store.isCommandPending("create_device_group")}
                       @click=${() => void store.groups.createDeviceGroup()}
                       class="btn btn-primary"
                     >
@@ -233,6 +235,7 @@ export function renderSystemGroupsView(store: StudioStore): TemplateResult {
                               ? html`<button
                                   type="button"
                                   id="btn-reset-group-${g.id}"
+                                  ?disabled=${!canWriteGroups}
                                   aria-label=${store.t("groups.reset_preset_aria", { name: g.name })}
                                   @click=${() =>
                                     store.groups.requestResetDeviceGroup(
@@ -252,6 +255,7 @@ export function renderSystemGroupsView(store: StudioStore): TemplateResult {
                                       g.name,
                                       members.length,
                                     ),
+                                  !canWriteGroups,
                                 )}
                           </div>
                         </div>

@@ -9,14 +9,12 @@ import { StudioIslandElement } from "../components/islands/studio-island-base.js
 import { STUDIO_LIMITS } from "../constants.js";
 import { focusSafe, html, live, nothing, repeat, type TemplateResult } from "../lib/lit.js";
 import type { StudioStore } from "../state/store.js";
+import { CARD_STYLES } from "../styles/cards.js";
+import { CONTROL_STYLES } from "../styles/controls.js";
+import { DATA_STYLES } from "../styles/data.js";
 import { ISLAND_BASE_STYLES } from "../styles/island-base.js";
-import {
-  CARD_STYLES,
-  CONTROL_STYLES,
-  DATA_STYLES,
-  FORCED_COLORS_STYLES,
-  LAYOUT_STYLES,
-} from "../styles/tokens.js";
+import { LAYOUT_STYLES } from "../styles/layout.js";
+import { FORCED_COLORS_STYLES } from "../styles/tokens.js";
 import type {
   AreaClimateSensorChoice,
   AreaIlluminanceSensorChoice,

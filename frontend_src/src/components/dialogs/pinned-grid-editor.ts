@@ -1160,6 +1160,7 @@ export function renderPinnedGridEditor(store: StudioStore): TemplateResult {
               <button
                 type="button"
                 id="btn-pinned-delete-page"
+                ?disabled=${!store.can("devices.write")}
                 @click=${requestDeleteActivePage}
                 class="btn btn-danger btn-compact"
               >
@@ -1519,6 +1520,7 @@ export function renderPinnedGridEditor(store: StudioStore): TemplateResult {
                   <button
                     type="button"
                     id="btn-pinned-toolbar-remove"
+                    ?disabled=${!store.can("devices.write")}
                     aria-label=${store.t("action.remove_item", { item: selInfo.displayTitle })}
                     @click=${() => removeTile(selectedTile.index, selInfo.displayTitle)}
                     class="btn btn-danger btn-compact"
@@ -1584,7 +1586,7 @@ export function renderPinnedGridEditor(store: StudioStore): TemplateResult {
       <button
         type="button"
         id="btn-add-pinned-item"
-        ?disabled=${pinnedItems.length >= MAX_PINNED_ITEMS}
+        ?disabled=${!store.can("devices.write") || pinnedItems.length >= MAX_PINNED_ITEMS}
         @click=${() => store.entity.openShortcutModal("pinned_items", null)}
         class="btn btn-primary"
       >

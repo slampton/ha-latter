@@ -39,6 +39,7 @@ export interface EntitySlotListOptions {
   slotMeta?: (item: string, idx: number) => TemplateResult | typeof nothing;
   extraActions?: (item: string, idx: number) => TemplateResult | typeof nothing;
   stacked?: boolean;
+  disabled?: boolean | undefined;
   onReorder?: (fromIndex: number, toIndex: number) => void;
   onChange: (idx: number, value: string) => void;
   onRemove: (idx: number) => void;
@@ -51,6 +52,7 @@ export function renderEntitySlotList(opts: EntitySlotListOptions): TemplateResul
     </div>`;
   }
 
+  const isDisabled = Boolean(opts.disabled);
   const renderSlotField = (val: string, idx: number, includeLabel = true): TemplateResult => html`<div
     class="stacked-field list-row-grow"
   >
@@ -59,6 +61,7 @@ export function renderEntitySlotList(opts: EntitySlotListOptions): TemplateResul
       : nothing}
     <select
       aria-label=${opts.selectAriaLabel}
+      ?disabled=${isDisabled}
       .value=${live(val)}
       @change=${(ev: Event) =>
         opts.onChange(idx, (ev.currentTarget as HTMLSelectElement).value)}
@@ -68,7 +71,7 @@ export function renderEntitySlotList(opts: EntitySlotListOptions): TemplateResul
     ${opts.slotMeta ? opts.slotMeta(val, idx) : nothing}
   </div>`;
 
-  if (opts.onReorder) {
+  if (opts.onReorder && !isDisabled) {
     return renderSortableList({
       id: opts.id,
       items: opts.items,
@@ -85,7 +88,7 @@ export function renderEntitySlotList(opts: EntitySlotListOptions): TemplateResul
       renderContent: (val, idx) => renderSlotField(val, idx, !opts.stacked),
       renderActions: (val, idx) => html`
         ${opts.extraActions ? opts.extraActions(val, idx) : nothing}
-        ${renderTrashIconButton(opts.removeAriaLabel, () => opts.onRemove(idx))}
+        ${renderTrashIconButton(opts.removeAriaLabel, () => opts.onRemove(idx), isDisabled)}
       `,
     });
   }
@@ -95,7 +98,7 @@ export function renderEntitySlotList(opts: EntitySlotListOptions): TemplateResul
       (val, idx) => html`<div class="list-row">
         ${renderSlotField(val, idx)}
         ${opts.extraActions ? opts.extraActions(val, idx) : nothing}
-        ${renderTrashIconButton(opts.removeAriaLabel, () => opts.onRemove(idx))}
+        ${renderTrashIconButton(opts.removeAriaLabel, () => opts.onRemove(idx), isDisabled)}
       </div>`,
     )}
   </div>`;

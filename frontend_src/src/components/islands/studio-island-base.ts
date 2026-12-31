@@ -22,6 +22,7 @@ export abstract class StudioIslandElement extends LitElement {
   private _explicitStore: StudioStore | null = null;
   private _storeUnsub: (() => void) | null = null;
   private _lastDialogOpener: WeakRef<HTMLElement> | null = null;
+  private _suspendedOpener: WeakRef<HTMLElement> | null = null;
   private _wasDialogOpen = false;
   protected subscribeToStoreUpdates = true;
 
@@ -85,6 +86,7 @@ export abstract class StudioIslandElement extends LitElement {
     this._storeUnsub = null;
     this.onStoreBound(null);
     this._lastDialogOpener = null;
+    this._suspendedOpener = null;
     this._wasDialogOpen = false;
     super.disconnectedCallback();
     if (opener && opener.isConnected && !opener.closest?.("dialog")) {
@@ -116,7 +118,8 @@ export abstract class StudioIslandElement extends LitElement {
           active && typeof WeakRef === "function" ? new WeakRef(active) : null;
       }
       if (!dlg.open) {
-        if (dlg.dataset?.suspendedByConfirm) {
+        const wasSuspended = Boolean(dlg.dataset?.suspendedByConfirm);
+        if (wasSuspended) {
           delete dlg.dataset.suspendedByConfirm;
         }
         dlg.returnValue = "";
@@ -129,11 +132,32 @@ export abstract class StudioIslandElement extends LitElement {
         } else {
           dlg.setAttribute("open", "");
         }
+        if (wasSuspended) {
+          const suspended = this._suspendedOpener?.deref() ?? null;
+          this._suspendedOpener = null;
+          if (
+            suspended &&
+            suspended.isConnected &&
+            dlg.contains(suspended) &&
+            typeof suspended.focus === "function"
+          ) {
+            try {
+              suspended.focus({ preventScroll: true });
+            } catch {
+              suspended.focus();
+            }
+          }
+        }
       }
       this._wasDialogOpen = true;
     } else {
       if (dlg.open) {
         if (wantOpen && suspendedByConfirm) {
+          const active = this._getDeepActiveElement();
+          this._suspendedOpener =
+            active && dlg.contains(active) && typeof WeakRef === "function"
+              ? new WeakRef(active)
+              : null;
           dlg.dataset.suspendedByConfirm = "1";
         }
         if (typeof dlg.close === "function") {
@@ -148,6 +172,7 @@ export abstract class StudioIslandElement extends LitElement {
       }
       if (!wantOpen && this._wasDialogOpen) {
         this._wasDialogOpen = false;
+        this._suspendedOpener = null;
         const opener = this._lastDialogOpener?.deref() ?? null;
         this._lastDialogOpener = null;
         if (opener && opener.isConnected && !opener.closest?.("dialog")) {

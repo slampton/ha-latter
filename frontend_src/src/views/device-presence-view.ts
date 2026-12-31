@@ -25,6 +25,7 @@ export function renderDevicePresenceView(store: StudioStore): TemplateResult {
   const isImperial = unitLength === "mi" || unitLength === "ft";
   const isBleOnly = cfg.kind === "ble_tag";
   const bleTracking = isBleOnly || Boolean(cfg.native_ble_tracking);
+  const canWriteDev = store.can("devices.write");
 
   // Strict `D-003` unknown gating: never substitute a fake `-59 dBm` reading when unknown
   const rawDetectedRef = data?.live?.ble_detected_ref_power;
@@ -61,6 +62,7 @@ export function renderDevicePresenceView(store: StudioStore): TemplateResult {
       <input
         type="text"
         id="cfg-ble_target_address"
+        ?disabled=${!canWriteDev}
         spellcheck="false"
         autocorrect="off"
         autocapitalize="none"
@@ -87,6 +89,7 @@ export function renderDevicePresenceView(store: StudioStore): TemplateResult {
       <input
         type="number"
         id="cfg-ble_ref_power"
+        ?disabled=${!canWriteDev}
         min=${String(STUDIO_LIMITS.ble_ref_power_min_dbm)}
         max=${String(STUDIO_LIMITS.ble_ref_power_max_dbm)}
         step="1"
@@ -144,6 +147,7 @@ export function renderDevicePresenceView(store: StudioStore): TemplateResult {
                   id: "cfg-native_ble_tracking",
                   label: store.t("dev_presence.track_ble_label"),
                   description: store.t("dev_presence.track_ble_desc"),
+                  disabled: !canWriteDev,
                   checked: Boolean(cfg.native_ble_tracking),
                   onChange: (checked) =>
                     store.entity.stageDeviceSetting(
@@ -159,6 +163,7 @@ export function renderDevicePresenceView(store: StudioStore): TemplateResult {
                         id: "cfg-ble_auto_switch",
                         label: store.tPrefLabel("ble_auto_switch"),
                         description: store.t("dev_presence.auto_switch_desc"),
+                        disabled: !canWriteDev,
                         checked: Boolean(cfg.ble_auto_switch),
                         onChange: (checked) =>
                           store.entity.stageDeviceSetting(
@@ -172,6 +177,7 @@ export function renderDevicePresenceView(store: StudioStore): TemplateResult {
                     id: "cfg-default_area",
                     label: store.t("dev_presence.fallback_area_label"),
                     description: store.t("dev_presence.fallback_area_desc"),
+                    disabled: !canWriteDev,
                     value: cfg.default_area,
                     choices: data?.catalog?.areas,
                     emptyOptionLabel: store.t("dev_presence.fallback_area_auto"),
@@ -194,6 +200,7 @@ export function renderDevicePresenceView(store: StudioStore): TemplateResult {
                   id: "cfg-default_area",
                   label: store.t("dev_presence.assigned_area_label"),
                   description: store.t("dev_presence.assigned_area_desc"),
+                  disabled: !canWriteDev,
                   value: cfg.default_area,
                   choices: data?.catalog?.areas,
                   emptyOptionLabel: store.t("dev_overview.unassigned_option"),
@@ -273,6 +280,7 @@ export function renderDevicePresenceView(store: StudioStore): TemplateResult {
                               <input
                                 type="text"
                                 id="cfg-ble_beacon_uuid"
+                                ?disabled=${!canWriteDev}
                                 spellcheck="false"
                                 autocorrect="off"
                                 autocapitalize="none"
@@ -294,6 +302,7 @@ export function renderDevicePresenceView(store: StudioStore): TemplateResult {
                         <input
                           type="number"
                           id="cfg-ble_device_attenuation"
+                          ?disabled=${!canWriteDev}
                           min=${String(STUDIO_LIMITS.ble_attenuation_min)}
                           max=${String(STUDIO_LIMITS.ble_attenuation_max)}
                           step="0.1"
@@ -348,6 +357,7 @@ export function renderDevicePresenceView(store: StudioStore): TemplateResult {
                         <input
                           type="number"
                           id="cfg-ble_device_max_radius_m"
+                          ?disabled=${!canWriteDev}
                           min=${isImperial
                             ? String(Math.round(STUDIO_LIMITS.ble_max_radius_min_m * METERS_TO_FEET * 10) / 10)
                             : String(STUDIO_LIMITS.ble_max_radius_min_m)}
@@ -415,6 +425,7 @@ export function renderDevicePresenceView(store: StudioStore): TemplateResult {
                         <input
                           type="number"
                           id="cfg-ble_device_away_timeout_s"
+                          ?disabled=${!canWriteDev}
                           min=${String(STUDIO_LIMITS.ble_away_timeout_min_s)}
                           max=${String(STUDIO_LIMITS.ble_away_timeout_max_s)}
                           step="15"

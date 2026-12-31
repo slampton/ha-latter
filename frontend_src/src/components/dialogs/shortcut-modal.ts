@@ -1383,6 +1383,7 @@ export function renderShortcutDialog(store: StudioStore): TemplateResult {
           <button
             type="button"
             id="shortcut-save-btn"
+            ?disabled=${!store.can("devices.write")}
             @click=${() => {
               if (
                 !store.shortcutModal.icon.trim() &&

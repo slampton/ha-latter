@@ -27,6 +27,7 @@ export function renderDeviceAudioView(store: StudioStore): TemplateResult {
   const caps = data?.capabilities || {};
   const liveData = data?.live || {};
 
+  const canWriteDev = store.can("devices.write");
   const wwModePref = store.entity.getPref("wake_word_mode");
   const wwDisabled = wwModePref ? String(wwModePref.value) === "Disabled" : false;
 
@@ -96,6 +97,7 @@ export function renderDeviceAudioView(store: StudioStore): TemplateResult {
             </label>`,
             control: html`<select
               id=${selectId}
+              ?disabled=${!canWriteDev}
               .value=${live(curSens)}
               @change=${(ev: Event) =>
                 store.entity.stageDeviceSetting(
@@ -126,6 +128,7 @@ export function renderDeviceAudioView(store: StudioStore): TemplateResult {
               label: cutoffLabel,
               ariaLabel: cutoffLabel,
               description: store.t("dev_audio.ww_cutoff_desc"),
+              disabled: !canWriteDev,
               value: cutoffVal,
               min,
               max,
@@ -234,6 +237,7 @@ export function renderDeviceAudioView(store: StudioStore): TemplateResult {
                     id: "cfg-sync_device_area",
                     label: store.tPrefLabel("sync_device_area"),
                     description: store.t("dev_audio.vfm_desc"),
+                    disabled: !canWriteDev,
                     checked: Boolean(cfg.sync_device_area),
                     onChange: (checked) =>
                       store.entity.stageDeviceSetting(
@@ -249,6 +253,7 @@ export function renderDeviceAudioView(store: StudioStore): TemplateResult {
                         label: store.t("dev_audio.vfm_delay_label"),
                         ariaLabel: store.t("dev_audio.vfm_delay_label"),
                         description: store.t("dev_audio.vfm_delay_desc"),
+                        disabled: !canWriteDev,
                         value: dwellSeconds,
                         min: STUDIO_LIMITS.area_follow_dwell_min_s,
                         max: STUDIO_LIMITS.area_follow_dwell_max_s,
@@ -288,6 +293,7 @@ export function renderDeviceAudioView(store: StudioStore): TemplateResult {
               id: "cfg-default_speaker",
               label: store.t("dev_audio.default_speaker_label"),
               description: store.t("dev_audio.default_speaker_desc"),
+              disabled: !canWriteDev,
               value: defaultSpeakerValue,
               choices: speakerChoices,
               includeEmptyOption: !localSpkId,
@@ -302,6 +308,7 @@ export function renderDeviceAudioView(store: StudioStore): TemplateResult {
                   label: store.t("dev_audio.ma_player_label"),
                   description: maDescription,
                   descId: "desc-ma-player-entity",
+                  disabled: !canWriteDev,
                   value: savedMa,
                   choices: maPlayersCatalog,
                   emptyOptionLabel: store.t("dev_audio.ma_player_auto"),
@@ -317,6 +324,7 @@ export function renderDeviceAudioView(store: StudioStore): TemplateResult {
               id: "cfg-area_handoff",
               label: store.tPrefLabel("area_handoff"),
               description: store.t("dev_audio.area_handoff_desc"),
+              disabled: !canWriteDev,
               checked: Boolean(cfg.area_handoff),
               onChange: (checked) =>
                 store.entity.stageDeviceSetting("area_handoff", checked, "cfg-area_handoff"),

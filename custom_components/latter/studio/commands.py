@@ -921,7 +921,8 @@ async def _async_handle_ws_command_impl(
 
     post_selected = _resolve_post_command_target(hass, selected, extra)
     spec = parse_subscription_resources(
-        _resources_for_command(policy, cmd, post_selected)
+        _resources_for_command(policy, cmd, post_selected),
+        fallback_site_id=msg.get("site_id"),
     )
     try:
         state_payload = get_query_bus(hass).query(
@@ -949,6 +950,7 @@ async def _async_handle_ws_command_impl(
     vol.Required("type"): "latter/system/command",
     vol.Required("command"): str,
     vol.Optional("subentry_id"): vol.Any(str, None),
+    vol.Optional("site_id"): vol.Any(str, None),
     vol.Optional("payload", default={}): dict,
     vol.Required("studio_rev"): int,
 })
@@ -983,6 +985,7 @@ async def ws_handle_device_command(
 @require_admin
 @websocket_command({
     vol.Required("type"): "latter/system/export",
+    vol.Optional("site_id"): vol.Any(str, None),
     vol.Required("studio_rev"): int,
 })
 @async_response
@@ -1042,6 +1045,7 @@ async def ws_handle_device_export(
 @websocket_command({
     vol.Required("type"): "latter/system/import",
     vol.Optional("subentry_id"): vol.Any(str, None),
+    vol.Optional("site_id"): vol.Any(str, None),
     vol.Optional("expected_config_rev"): vol.Any(_non_bool_int, None),
     vol.Required("bundle"): dict,
     vol.Required("studio_rev"): int,
@@ -1068,6 +1072,7 @@ async def ws_handle_system_import(
         spec = parse_subscription_resources(
             ("system", "groups", "photos"),
             fallback_subentry_id=msg.get("subentry_id"),
+            fallback_site_id=msg.get("site_id"),
         )
         state_payload = get_query_bus(hass).query(
             "resource_snapshot",

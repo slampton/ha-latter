@@ -440,7 +440,7 @@ class TestStudioInteractiveFlows(unittest.TestCase):
             globalThis.document ??= { createTreeWalker: () => ({}), createComment: () => ({}) };
             globalThis.dispatchEvent ??= () => true;
             import { StudioStore } from "./src/state/store.js";
-            const { STUDIO_STYLES } = await import("./src/styles/tokens.js");
+            const { STUDIO_STYLES } = await import("./src/styles/studio-styles.js");
             globalThis.history = { pushState() {}, replaceState() {} };
             const host = {
               isConnected: false,

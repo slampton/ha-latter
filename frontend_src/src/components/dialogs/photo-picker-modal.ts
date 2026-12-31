@@ -549,7 +549,10 @@ export function renderPhotoPickerDialog(store: StudioStore): TemplateResult {
         <button
           type="button"
           id="btn-picker-apply"
-          ?disabled=${!canApply}
+          ?disabled=${!canApply ||
+          !(modal.target === "group_wallpaper" || modal.target === "group_screensaver"
+            ? store.can("groups.write")
+            : store.can("devices.write"))}
           @click=${() => void store.entity.applyPhotoPickerModal()}
           class="btn btn-primary"
         >

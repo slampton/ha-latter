@@ -1524,7 +1524,8 @@
       "label": "Game sound effects",
       "section": "audio",
       "group_tier": null,
-      "unit": ""
+      "unit": "",
+      "required_cap": "games"
     },
     "ble_beacon_mode": {
       "label": "BLE beacon mode",

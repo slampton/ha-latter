@@ -101,13 +101,21 @@ export class StudioWsClient {
   private readonly getLocaleOverlay:
     | (() => Readonly<Record<string, string>> | null)
     | undefined;
+  private readonly getSiteId: (() => string) | undefined;
 
   constructor(
     onRevMismatch: () => void,
     getLocaleOverlay?: () => Readonly<Record<string, string>> | null,
+    getSiteId?: () => string,
   ) {
     this.onRevMismatch = onRevMismatch;
     this.getLocaleOverlay = getLocaleOverlay;
+    this.getSiteId = getSiteId;
+  }
+
+  private resolveExplicitSiteId(): string | null {
+    const raw = String(this.getSiteId?.() || "").trim().toLowerCase();
+    return raw && raw !== "primary" ? raw : null;
   }
 
   private tr(
@@ -255,16 +263,18 @@ export class StudioWsClient {
       cmd === "check_system_updates" || cmd === "import_media_photos"
         ? WS_LONG_TIMEOUT_MS
         : WS_STANDARD_TIMEOUT_MS;
-    return this.callWS<StudioStatePayload>(
-      {
-        type: "latter/system/command",
-        command: cmd,
-        subentry_id: selectedSubentryId || null,
-        payload,
-        studio_rev: STUDIO_REV,
-      },
-      timeoutMs,
-    );
+    const siteId = this.resolveExplicitSiteId();
+    const msg: Record<string, unknown> = {
+      type: "latter/system/command",
+      command: cmd,
+      subentry_id: selectedSubentryId || null,
+      payload,
+      studio_rev: STUDIO_REV,
+    };
+    if (siteId) {
+      msg.site_id = siteId;
+    }
+    return this.callWS<StudioStatePayload>(msg, timeoutMs);
   }
 
   async browsePhotoLibrary(
@@ -371,10 +381,15 @@ export class StudioWsClient {
         studio_rev: STUDIO_REV,
       });
     }
-    return this.callWS<{ bundle: Record<string, unknown> }>({
+    const siteId = this.resolveExplicitSiteId();
+    const msg: Record<string, unknown> = {
       type: "latter/system/export",
       studio_rev: STUDIO_REV,
-    });
+    };
+    if (siteId) {
+      msg.site_id = siteId;
+    }
+    return this.callWS<{ bundle: Record<string, unknown> }>(msg);
   }
 
   async importBackup(options: {
@@ -388,22 +403,27 @@ export class StudioWsClient {
       if (!options.targetSubentryId) {
         throw new Error(this.tr("ws.choose_device_restore"));
       }
-      return this.callWS<StudioStatePayload>(
-        {
-          type: "latter/device/import",
-          subentry_id: options.targetSubentryId,
-          bundle: options.bundle,
-          studio_rev: STUDIO_REV,
-        },
-        WS_LONG_TIMEOUT_MS,
-      );
+      const msg: Record<string, unknown> = {
+        type: "latter/device/import",
+        subentry_id: options.targetSubentryId,
+        bundle: options.bundle,
+        studio_rev: STUDIO_REV,
+      };
+      if (options.expectedConfigRev && options.expectedConfigRev > 0) {
+        msg.expected_config_rev = options.expectedConfigRev;
+      }
+      return this.callWS<StudioStatePayload>(msg, WS_LONG_TIMEOUT_MS);
     }
+    const siteId = this.resolveExplicitSiteId();
     const msg: Record<string, unknown> = {
       type: "latter/system/import",
       subentry_id: options.selectedSubentryId || null,
       bundle: options.bundle,
       studio_rev: STUDIO_REV,
     };
+    if (siteId) {
+      msg.site_id = siteId;
+    }
     if (options.expectedConfigRev && options.expectedConfigRev > 0) {
       msg.expected_config_rev = options.expectedConfigRev;
     }
@@ -414,17 +434,19 @@ export class StudioWsClient {
     subentryId: string;
     deviceSettings: boolean;
     latterOptions: boolean;
+    expectedConfigRev?: number | undefined;
   }): Promise<StudioStatePayload> {
-    return this.callWS<StudioStatePayload>(
-      {
-        type: "latter/device/reset",
-        subentry_id: options.subentryId,
-        device_settings: options.deviceSettings,
-        latter_options: options.latterOptions,
-        studio_rev: STUDIO_REV,
-      },
-      WS_LONG_TIMEOUT_MS,
-    );
+    const msg: Record<string, unknown> = {
+      type: "latter/device/reset",
+      subentry_id: options.subentryId,
+      device_settings: options.deviceSettings,
+      latter_options: options.latterOptions,
+      studio_rev: STUDIO_REV,
+    };
+    if (options.expectedConfigRev && options.expectedConfigRev > 0) {
+      msg.expected_config_rev = options.expectedConfigRev;
+    }
+    return this.callWS<StudioStatePayload>(msg, WS_LONG_TIMEOUT_MS);
   }
 
   async signHaPath(path: string, expires = 300): Promise<string> {

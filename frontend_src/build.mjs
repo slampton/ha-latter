@@ -19,6 +19,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import * as esbuild from "esbuild";
+import ts from "typescript";
 import {
   assertExactUtf8File,
   verifyCompressedAssets,
@@ -158,6 +159,58 @@ export async function buildBundles(frontendDir, { skipTsc = false } = {}) {
   const mdiChunkUrl = `./latter-studio-mdi.js?v=${mdiDigest}`;
 
   // 2. Build code-split Studio bundle (`latter-studio.js` + lazy `latter-studio-chunk-*.js`)
+  const stylesDirNorm = normalizeFsPath(path.join(frontendDir, "src", "styles"));
+  const minifyLitCssPlugin = {
+    name: "latter-minify-lit-css",
+    setup(build) {
+      build.onLoad({ filter: /\.ts$/ }, async (args) => {
+        const normPath = normalizeFsPath(args.path);
+        if (!normPath.startsWith(stylesDirNorm + path.sep)) return null;
+        const raw = fs.readFileSync(args.path, "utf8");
+        const sf = ts.createSourceFile(
+          args.path,
+          raw,
+          ts.ScriptTarget.Latest,
+          true,
+          ts.ScriptKind.TS,
+        );
+        const replacements = [];
+        const visit = (node) => {
+          if (
+            ts.isTaggedTemplateExpression(node) &&
+            ts.isIdentifier(node.tag) &&
+            node.tag.text === "css" &&
+            ts.isNoSubstitutionTemplateLiteral(node.template)
+          ) {
+            replacements.push({
+              start: node.template.getStart(sf),
+              end: node.template.getEnd(),
+              cssText: node.template.text,
+            });
+          }
+          ts.forEachChild(node, visit);
+        };
+        visit(sf);
+        if (replacements.length === 0) return null;
+        let out = raw;
+        for (let i = replacements.length - 1; i >= 0; i -= 1) {
+          const rep = replacements[i];
+          const min = await esbuild.transform(rep.cssText, {
+            loader: "css",
+            minify: true,
+          });
+          const escaped = min.code
+            .trim()
+            .replace(/\\/g, "\\\\")
+            .replace(/`/g, "\\`")
+            .replace(/\$\{/g, "\\${");
+          out = `${out.slice(0, rep.start)}\`${escaped}\`${out.slice(rep.end)}`;
+        }
+        return { contents: out, loader: "ts" };
+      });
+    },
+  };
+
   const mdiChunksNorm = normalizeFsPath(mdiChunksFile);
   const mdiCatalogNorm = normalizeFsPath(mdiCatalogFile);
   const lazyMdiPlugin = {
@@ -205,7 +258,7 @@ export async function buildBundles(frontendDir, { skipTsc = false } = {}) {
     metafile: true,
     chunkNames: "latter-studio-chunk-[name]-[hash]",
     banner: { js: AUTO_GEN_BANNER },
-    plugins: [lazyMdiPlugin],
+    plugins: [minifyLitCssPlugin, lazyMdiPlugin],
   });
 
   const emittedFiles = (coreResult.outputFiles || [])

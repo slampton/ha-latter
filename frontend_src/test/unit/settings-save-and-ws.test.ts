@@ -679,7 +679,11 @@ describe("SettingsSaveController, WS payloads, conflict revert & lifecycle", () 
       await store.runConfirmedAction();
       const clearCall = wsLog.find((m) => m.command === "set_security_pin");
       assert.ok(clearCall);
-      assert.deepEqual(clearCall.payload, { clear: true, subentry_id: "sub_desk" });
+      assert.deepEqual(clearCall.payload, {
+        clear: true,
+        expected_config_rev: 3,
+        subentry_id: "sub_desk",
+      });
     } finally {
       if (origHistory) Object.defineProperty(globalThis, "history", origHistory);
       else delete (globalThis as Record<string, unknown>).history;

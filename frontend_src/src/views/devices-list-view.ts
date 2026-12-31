@@ -6,8 +6,9 @@
  * - Actionable 0-Device onboarding CTAs.
  */
 
-import { renderCard, renderSortHeader } from "../components/controls.js";
-import { html, live, nothing, repeat, type TemplateResult } from "../lib/lit.js";
+import { renderSortHeader } from "../components/controls/aria-helpers.js";
+import { renderCard } from "../components/controls/rows.js";
+import { focusSafe, html, live, nothing, repeat, type TemplateResult } from "../lib/lit.js";
 import type { StudioStore } from "../state/store.js";
 import type { DeviceStatusCode, SystemDeviceEntry } from "../types.js";
 import { compareLocaleText, entityLabel } from "../utils/format.js";
@@ -101,23 +102,40 @@ export function renderDevicesListView(store: StudioStore): TemplateResult {
   const cat = activeCategory.id;
   const cardHeadingTitle = activeCategory.label;
 
+  const searchNeedle = (store.deviceSearchQuery || "").trim().toLowerCase();
   const filtered = allDevices.filter((d) => {
     const isBleTag = d.kind === "ble_tag";
     const isRoaming = isBleTag || Boolean(d.is_roaming);
-    if (cat === "online") return Boolean(d.is_online);
-    if (cat === "native") return Boolean(d.is_latter_native);
-    if (cat === "ble_tracked") return Boolean(d.ble_tracked);
-    if (cat === "assigned_person") return Boolean(d.assigned_person);
-    if (cat === "roaming") return isRoaming;
-    if (cat === "stationary") return !isRoaming;
-    if (cat === "phone") return isBleTag && d.ble_category === "phone";
-    if (cat === "ble_tag") return isBleTag && d.ble_category !== "phone";
-    if (cat === "updates") return effectiveStatusCode(d) === "update";
-    if (cat === "group:custom") {
-      return !isBleTag && (!d.device_group || d.device_group === "custom");
+    let matchesCategory = true;
+    if (cat === "online") matchesCategory = Boolean(d.is_online);
+    else if (cat === "native") matchesCategory = Boolean(d.is_latter_native);
+    else if (cat === "ble_tracked") matchesCategory = Boolean(d.ble_tracked);
+    else if (cat === "assigned_person") matchesCategory = Boolean(d.assigned_person);
+    else if (cat === "roaming") matchesCategory = isRoaming;
+    else if (cat === "stationary") matchesCategory = !isRoaming;
+    else if (cat === "phone") matchesCategory = isBleTag && d.ble_category === "phone";
+    else if (cat === "ble_tag") matchesCategory = isBleTag && d.ble_category !== "phone";
+    else if (cat === "updates") matchesCategory = effectiveStatusCode(d) === "update";
+    else if (cat === "group:custom") {
+      matchesCategory = !isBleTag && (!d.device_group || d.device_group === "custom");
+    } else if (cat.startsWith("group:")) {
+      matchesCategory = !isBleTag && d.device_group === cat.slice(6);
     }
-    if (cat.startsWith("group:")) return !isBleTag && d.device_group === cat.slice(6);
-    return true;
+    if (!matchesCategory) return false;
+    if (!searchNeedle) return true;
+    const code = effectiveStatusCode(d);
+    const haystack = [
+      d.title,
+      d.model_label,
+      d.area_label,
+      d.device_group_name,
+      d.assigned_person,
+      localizedStatusLabel(store, d, code),
+    ]
+      .filter(Boolean)
+      .join(" ")
+      .toLowerCase();
+    return haystack.includes(searchNeedle);
   });
 
   const sorted = filtered.toSorted((a, b) => {
@@ -141,19 +159,52 @@ export function renderDevicesListView(store: StudioStore): TemplateResult {
     ${renderCard({
       title: cardHeadingTitle,
       headerActions: allDevices.length
-        ? html`<select
-            id="device-category-filter"
-            aria-label=${store.t("devices.filter_aria")}
-            .value=${live(cat)}
-            @change=${(ev: Event) => {
-              store.deviceCategoryFilter = (ev.currentTarget as HTMLSelectElement).value || "all";
-              store.host.requestUpdate();
-            }}
-          >
-            ${baseCategories.map(
-              (o) => html`<option value=${o.id} .selected=${live(o.id === cat)}>${o.label}</option>`,
-            )}
-          </select>`
+        ? html`<search class="devices-search">
+            <label for="device-search-input" class="sr-only">
+              ${store.t("devices.search_label")}
+            </label>
+            <input
+              type="search"
+              id="device-search-input"
+              autocapitalize="none"
+              autocorrect="off"
+              spellcheck="false"
+              placeholder=${store.t("devices.search_placeholder")}
+              .value=${focusSafe(store.deviceSearchQuery)}
+              @input=${(ev: Event) => {
+                store.deviceSearchQuery = (ev.currentTarget as HTMLInputElement).value;
+                store.host.requestUpdate();
+              }}
+            />
+            ${store.deviceSearchQuery
+              ? html`<button
+                  type="button"
+                  id="device-search-clear"
+                  aria-label=${store.t("devices.search_clear")}
+                  @click=${() => {
+                    store.deviceSearchQuery = "";
+                    store.host.requestUpdate();
+                  }}
+                  class="btn btn-text btn-compact"
+                >
+                  ${store.t("devices.search_clear")}
+                </button>`
+              : nothing}
+            <select
+              id="device-category-filter"
+              aria-label=${store.t("devices.filter_aria")}
+              .value=${live(cat)}
+              @change=${(ev: Event) => {
+                store.deviceCategoryFilter = (ev.currentTarget as HTMLSelectElement).value || "all";
+                store.host.requestUpdate();
+              }}
+            >
+              ${baseCategories.map(
+                (o) =>
+                  html`<option value=${o.id} .selected=${live(o.id === cat)}>${o.label}</option>`,
+              )}
+            </select>
+          </search>`
         : nothing,
       footerActions: !allDevices.length
         ? html`<button
@@ -165,6 +216,7 @@ export function renderDevicesListView(store: StudioStore): TemplateResult {
             </button>
             <button
               type="button"
+              ?disabled=${!store.can("devices.write")}
               @click=${() => store.tools.openAddBleModal()}
               class="btn btn-secondary"
             >
@@ -267,7 +319,9 @@ export function renderDevicesListView(store: StudioStore): TemplateResult {
             </table>
           </div>`
         : allDevices.length
-          ? html`<p class="empty-state">${store.t("devices.empty_filtered")}</p>`
+          ? html`<p class="empty-state">
+              ${searchNeedle ? store.t("devices.empty_search") : store.t("devices.empty_filtered")}
+            </p>`
           : html`<div class="stack">
               <strong>${store.t("devices.empty_zero_title")}</strong>
               <p class="empty-state">${store.t("devices.empty_zero_body")}</p>
